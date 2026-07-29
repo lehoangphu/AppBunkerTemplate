@@ -10,6 +10,7 @@ repo root.**
 ```
 webapp/                   # the main web app — this folder IS the deployment package
   app.py                  # WSGI entry point, exposes the module-level `app` object
+  db.py                   # database engine and connection helpers
   registry.py             # list of apps shown on the home page
   requirements.txt        # Python dependencies for the whole web app
   templates/              # shared Jinja templates (`base.html` holds the shared shell)
@@ -19,6 +20,8 @@ webapp/                   # the main web app — this folder IS the deployment p
   translator/             # an app (see the pattern below)
     __init__.py
     templates/translator/index.html
+docker-compose.yml        # local Postgres for development, never deployed
+.env.example              # template for local settings; `.env` is git-ignored
 .github/workflows/        # CI/CD
 .gitignore                # repo-wide, stays at root
 README.md                 # repo-wide, stays at root
@@ -30,6 +33,8 @@ README.md                 # repo-wide, stays at root
   belong to the same main web app — they are not separate deployments.
 - Implement each app as a Flask blueprint and register it in `webapp/app.py`. Add any new
   dependencies to the single `webapp/requirements.txt`.
+- Local-only development tooling (`docker-compose.yml`, `.env`, `.env.example`) stays at the **repo
+  root**, never inside `webapp/`, because everything under `webapp/` is deployed to Azure.
 
 ## Adding a new app
 
@@ -135,7 +140,12 @@ end up at the root of the deployment package. Azure's Oryx build system requires
 
 ## Local development
 
+Start the database, then the app:
+
 ```powershell
+docker compose up -d          # PostgreSQL 18 on localhost:5432
+Copy-Item .env.example .env   # first time only
+
 cd webapp
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -144,6 +154,38 @@ python app.py
 ```
 
 Serves on <http://localhost:8000>; override with the `PORT` environment variable.
+`docker compose down` stops the database, `-v` also drops its data volume.
+
+## Database
+
+PostgreSQL 18 in both environments: a container locally, and Azure Database for PostgreSQL
+flexible server `phuprototype-database` in Azure.
+
+- **Never hardcode credentials.** `webapp/db.py` reads them from the environment, checking
+  `DATABASE_URL`, then `AZURE_POSTGRESQL_CONNECTIONSTRING`, then
+  `CUSTOMCONNSTR_AZURE_POSTGRESQL_CONNECTIONSTRING`. Azure supplies a `Key=Value;` string rather
+  than a URL, so both shapes are parsed and `sslmode` defaults to `require`.
+- Get a connection with `db.get_engine()`; it is a lazily created, pooled SQLAlchemy engine using
+  psycopg 3 (`postgresql+psycopg`).
+
+  ```python
+  from sqlalchemy import text
+
+  import db
+
+  with db.get_engine().connect() as connection:
+      rows = connection.execute(text("select 1")).all()
+  ```
+
+- `db.check_connection()` powers `/health/db`, which returns 200 when the database is reachable
+  and 503 otherwise. Use it to confirm a deployment can actually talk to the database.
+- The Azure server allows connections through a single "Allow Azure services" firewall rule. If
+  connectivity breaks after infrastructure changes, check the firewall rules first — an empty rule
+  list blocks everything, even with a valid connection string.
+- Keep the database dependency optional at import time. The app must still start and serve pages
+  when the database is unreachable; only `/health/db` should fail.
+- The engine sets a short `connect_timeout` and `statement_timeout`. Without them an unreachable
+  server makes requests hang on the OS TCP timeout instead of failing fast — keep them in place.
 
 ## CI/CD and Azure
 
