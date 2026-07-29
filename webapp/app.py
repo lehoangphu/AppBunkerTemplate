@@ -5,18 +5,23 @@ import flask
 from flask import Flask, jsonify, render_template
 
 from registry import SUB_APPS
+from translator import bp as translator_bp
 
 app = Flask(__name__)
+app.register_blueprint(translator_bp)
+
+
+@app.context_processor
+def inject_runtime():
+    return {
+        "python_version": platform.python_version(),
+        "flask_version": flask.__version__,
+    }
 
 
 @app.route("/")
 def index():
-    return render_template(
-        "index.html",
-        apps=SUB_APPS,
-        python_version=platform.python_version(),
-        flask_version=flask.__version__,
-    )
+    return render_template("index.html", apps=SUB_APPS)
 
 
 @app.route("/health")

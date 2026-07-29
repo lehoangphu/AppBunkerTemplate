@@ -10,41 +10,115 @@ repo root.**
 ```
 webapp/                   # the main web app — this folder IS the deployment package
   app.py                  # WSGI entry point, exposes the module-level `app` object
-  registry.py             # list of sub-apps shown on the home page
+  registry.py             # list of apps shown on the home page
   requirements.txt        # Python dependencies for the whole web app
-  templates/              # Jinja templates (`base.html` holds the shared shell)
-  static/                 # CSS and other static assets
-  <sub_app_name>/         # sub-apps providing specific functionality
+  templates/              # shared Jinja templates (`base.html` holds the shared shell)
+    index.html            # home page — the app directory
+  static/                 # shared CSS and other static assets
+    css/style.css
+  translator/             # an app (see the pattern below)
+    __init__.py
+    templates/translator/index.html
 .github/workflows/        # CI/CD
 .gitignore                # repo-wide, stays at root
 README.md                 # repo-wide, stays at root
 ```
 
-- `webapp/` holds **one main web app**. Its entry point is `webapp/app.py`.
-- A piece of functionality that warrants its own module gets a **sub-app folder** at
-  `webapp/<sub_app_name>/`. Sub-apps belong to the same main web app — they are not separate
-  deployments.
-- Implement sub-apps as Flask blueprints and register them in `webapp/app.py`. Add any new
+- `webapp/` holds **one main web app**. Its entry point is `webapp/app.py`, and its home page is a
+  directory of the apps on offer.
+- Each app lives in its own folder at `webapp/<app_name>/` and is served at `/<app_name>`. Apps
+  belong to the same main web app — they are not separate deployments.
+- Implement each app as a Flask blueprint and register it in `webapp/app.py`. Add any new
   dependencies to the single `webapp/requirements.txt`.
 
-## Listing a sub-app on the home page
+## Adding a new app
 
-The home page renders whatever is in `SUB_APPS` in `webapp/registry.py`. It is empty by design
-until the first sub-app ships, and the page shows an empty state in that case. After adding a
-sub-app, append an entry so it appears:
+When asked to "create a new webapp `xyz`", follow this pattern exactly. Everything is derived from
+the app name, lowercased with underscores for spaces (`xyz`):
+
+| Thing            | Value                                        |
+| ---------------- | -------------------------------------------- |
+| Folder           | `webapp/xyz/`                                |
+| URL path         | `/xyz`                                       |
+| Blueprint name   | `xyz`                                        |
+| Templates        | `webapp/xyz/templates/xyz/index.html`        |
+| Home page entry  | a `SubApp` in `webapp/registry.py`           |
+
+### 1. Create the blueprint — `webapp/xyz/__init__.py`
+
+```python
+from flask import Blueprint, render_template
+
+bp = Blueprint(
+    "xyz",
+    __name__,
+    url_prefix="/xyz",
+    template_folder="templates",
+)
+
+
+@bp.route("/", strict_slashes=False)
+def index():
+    return render_template("xyz/index.html")
+```
+
+`strict_slashes=False` makes both `/xyz` and `/xyz/` serve the page directly, with no redirect.
+
+### 2. Add the page — `webapp/xyz/templates/xyz/index.html`
+
+Templates are namespaced in a `templates/<app_name>/` subfolder so app templates never collide.
+Extend the shared shell so every app inherits the same look:
+
+```jinja
+{% extends "base.html" %}
+
+{% block title %}Xyz — Prototype{% endblock %}
+
+{% block content %}
+<main>
+  <nav class="crumb">
+    <a href="{{ url_for('index') }}">&larr; All applications</a>
+  </nav>
+
+  <section class="hero">
+    <p class="eyebrow">Application</p>
+    <h1>Xyz</h1>
+    <p class="lede">One short sentence on what it does.</p>
+  </section>
+</main>
+{% endblock %}
+```
+
+### 3. Register the blueprint in `webapp/app.py`
+
+```python
+from xyz import bp as xyz_bp
+
+app.register_blueprint(xyz_bp)
+```
+
+### 4. Add the home page entry in `webapp/registry.py`
 
 ```python
 SUB_APPS: list[SubApp] = [
     SubApp(
-        name="Example",
+        name="Xyz",
         description="One short sentence on what it does.",
-        url="/example",
-        tag="Utility",  # optional
+        url="/xyz",
+        tag="In development",  # optional; drop it once the app is real
     ),
 ]
 ```
 
-Keep descriptions to a single short sentence — the layout is deliberately minimal.
+### Notes
+
+- Keep descriptions to a single short sentence — the layout is deliberately minimal.
+- Reuse the shared stylesheet at `webapp/static/css/style.css` so apps stay visually consistent.
+  Only add `webapp/<app_name>/static/` for assets genuinely specific to that app, and give the
+  blueprint `static_folder="static"` plus a `static_url_path` if you do.
+- `base.html` gets `python_version` and `flask_version` from a context processor in `app.py`, so
+  app pages never need to pass them.
+- Always finish by confirming the app appears on the home page and its route returns 200.
 
 ## Deployment constraints — read before restructuring
 

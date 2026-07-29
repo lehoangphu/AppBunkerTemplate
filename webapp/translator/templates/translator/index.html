@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+
+{% block title %}Translator — Prototype{% endblock %}
+
+{% block content %}
+<main>
+  <nav class="crumb">
+    <a href="{{ url_for('index') }}">&larr; All applications</a>
+  </nav>
+
+  <section class="hero">
+    <p class="eyebrow">Application</p>
+    <h1>Translator</h1>
+    <p class="lede">Translate text between languages.</p>
+  </section>
+
+  <div class="empty">
+    <p class="empty-title">Not built yet</p>
+    <p class="empty-note">
+      The details for this app are still being defined.
+    </p>
+  </div>
+</main>
+{% endblock %}

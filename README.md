@@ -8,22 +8,24 @@ stack). The home page is a minimal directory of every app on offer.
 ```
 webapp/                 # the Flask application (deployment package root)
   app.py                # WSGI entry point, exposes `app`
-  registry.py           # sub-apps listed on the home page
+  registry.py           # apps listed on the home page
   requirements.txt      # Python dependencies
-  templates/            # Jinja templates
-  static/               # CSS and other assets
-  <sub_app_name>/       # sub-apps providing specific functionality
+  templates/            # shared Jinja templates
+  static/               # shared CSS and other assets
+  translator/           # an app, served at /translator
 .github/workflows/      # CI/CD
 ```
 
-See [AGENTS.md](AGENTS.md) for the conventions coding agents should follow in this repo.
+See [AGENTS.md](AGENTS.md) for the conventions coding agents should follow in this repo, including
+the pattern for adding a new app.
 
 ## Endpoints
 
-| Route     | Description                                          |
-| --------- | ---------------------------------------------------- |
-| `/`       | Home page listing every app on offer                 |
-| `/health` | JSON health check, including the registered app count |
+| Route         | Description                                           |
+| ------------- | ----------------------------------------------------- |
+| `/`           | Home page listing every app on offer                  |
+| `/translator` | Translator app (scaffold — details to be defined)      |
+| `/health`     | JSON health check, including the registered app count |
 
 ## Run locally
 

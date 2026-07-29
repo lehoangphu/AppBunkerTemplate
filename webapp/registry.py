@@ -11,4 +11,11 @@ class SubApp:
     tag: str = ""
 
 
-SUB_APPS: list[SubApp] = []
+SUB_APPS: list[SubApp] = [
+    SubApp(
+        name="Translator",
+        description="Translate text between languages.",
+        url="/translator",
+        tag="In development",
+    ),
+]
