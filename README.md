@@ -9,8 +9,11 @@ Azure App Service web app **PhuPrototype** (Python 3.14 runtime stack).
 webapp/                 # the Flask application (deployment package root)
   app.py                # WSGI entry point, exposes `app`
   requirements.txt      # Python dependencies
+  <sub_app_name>/       # sub-apps providing specific functionality
 .github/workflows/      # CI/CD
 ```
+
+See [AGENTS.md](AGENTS.md) for the conventions coding agents should follow in this repo.
 
 ## Endpoints
 
