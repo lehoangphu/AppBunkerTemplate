@@ -42,15 +42,16 @@ az webapp up --name PhuPrototype --runtime "PYTHON:3.14"
 
 ### GitHub Actions
 
-`.github/workflows/azure-webapps-python.yml` builds and deploys on every push to `main`.
-Two one-time setup steps are required:
+`.github/workflows/azure-webapps-python.yml` builds and deploys on every push to `main`. It
+authenticates to Azure with **OIDC federated credentials**, so no publishing passwords or publish
+profiles are stored in the repo, and SCM basic authentication stays disabled on the web app.
 
-1. **Repo secret** — in Azure, download the web app's publish profile
-   (App Service → Overview → Download publish profile), then add its contents as the GitHub
-   Actions secret `AZUREAPPSERVICE_PUBLISHPROFILE`.
-2. **App setting** — enable Oryx remote build so App Service installs `requirements.txt`:
+The following are already configured:
 
-   ```powershell
-   az webapp config appsettings set --name PhuPrototype --resource-group <your-rg> `
-     --settings SCM_DO_BUILD_DURING_DEPLOYMENT=true
-   ```
+- An Entra app registration with federated credentials trusting
+  `repo:lehoangphu/prototype` (the `Production` environment and the `main` branch)
+- The `Website Contributor` role granted to that identity, scoped to the `PhuPrototype` web app only
+- Repo secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_SUBSCRIPTION_ID` (identifiers, not
+  credentials)
+- The app setting `SCM_DO_BUILD_DURING_DEPLOYMENT=true`, so App Service runs the Oryx build and
+  installs `requirements.txt` during deployment
