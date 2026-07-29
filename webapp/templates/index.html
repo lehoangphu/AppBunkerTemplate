@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block content %}
+<main>
+  <section class="hero">
+    <p class="eyebrow">Application platform</p>
+    <h1>A quiet home for<br />small, useful apps.</h1>
+    <p class="lede">
+      Every app built here is listed below. Nothing more, nothing less.
+    </p>
+  </section>
+
+  <section class="directory" aria-labelledby="apps-heading">
+    <div class="section-head">
+      <h2 id="apps-heading">Applications</h2>
+      <span class="count">{{ '%02d' % apps|length }}</span>
+    </div>
+
+    {% if apps %}
+    <ul class="grid">
+      {% for item in apps %}
+      <li>
+        <a class="card" href="{{ item.url }}">
+          {% if item.tag %}<span class="tag">{{ item.tag }}</span>{% endif %}
+          <h3>{{ item.name }}</h3>
+          <p>{{ item.description }}</p>
+          <span class="go" aria-hidden="true">&rarr;</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="empty">
+      <p class="empty-title">No applications yet</p>
+      <p class="empty-note">
+        This is where apps will appear once the first one ships.
+      </p>
+    </div>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

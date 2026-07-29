@@ -1,14 +1,17 @@
 # prototype
 
-Hello World web app built with [Flask](https://flask.palletsprojects.com/), deployed to the
-Azure App Service web app **PhuPrototype** (Python 3.14 runtime stack).
+Flask web app deployed to the Azure App Service web app **PhuPrototype** (Python 3.14 runtime
+stack). The home page is a minimal directory of every app on offer.
 
 ## Layout
 
 ```
 webapp/                 # the Flask application (deployment package root)
   app.py                # WSGI entry point, exposes `app`
+  registry.py           # sub-apps listed on the home page
   requirements.txt      # Python dependencies
+  templates/            # Jinja templates
+  static/               # CSS and other assets
   <sub_app_name>/       # sub-apps providing specific functionality
 .github/workflows/      # CI/CD
 ```
@@ -17,10 +20,10 @@ See [AGENTS.md](AGENTS.md) for the conventions coding agents should follow in th
 
 ## Endpoints
 
-| Route     | Description                                     |
-| --------- | ----------------------------------------------- |
-| `/`       | Hello World page with Python and Flask versions |
-| `/health` | JSON health check                               |
+| Route     | Description                                          |
+| --------- | ---------------------------------------------------- |
+| `/`       | Home page listing every app on offer                 |
+| `/health` | JSON health check, including the registered app count |
 
 ## Run locally
 

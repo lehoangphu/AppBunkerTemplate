@@ -35,7 +35,7 @@ jobs:
           .venv/bin/python -c "import app; print('WSGI callable:', app.app)"
 
       - name: Zip artifact for deployment
-        run: zip -r ../release.zip . -x '.venv/*' '**/__pycache__/*'
+        run: zip -r ../release.zip . -x '.venv/*' '*__pycache__*'
 
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4

@@ -10,7 +10,10 @@ repo root.**
 ```
 webapp/                   # the main web app — this folder IS the deployment package
   app.py                  # WSGI entry point, exposes the module-level `app` object
+  registry.py             # list of sub-apps shown on the home page
   requirements.txt        # Python dependencies for the whole web app
+  templates/              # Jinja templates (`base.html` holds the shared shell)
+  static/                 # CSS and other static assets
   <sub_app_name>/         # sub-apps providing specific functionality
 .github/workflows/        # CI/CD
 .gitignore                # repo-wide, stays at root
@@ -23,6 +26,25 @@ README.md                 # repo-wide, stays at root
   deployments.
 - Implement sub-apps as Flask blueprints and register them in `webapp/app.py`. Add any new
   dependencies to the single `webapp/requirements.txt`.
+
+## Listing a sub-app on the home page
+
+The home page renders whatever is in `SUB_APPS` in `webapp/registry.py`. It is empty by design
+until the first sub-app ships, and the page shows an empty state in that case. After adding a
+sub-app, append an entry so it appears:
+
+```python
+SUB_APPS: list[SubApp] = [
+    SubApp(
+        name="Example",
+        description="One short sentence on what it does.",
+        url="/example",
+        tag="Utility",  # optional
+    ),
+]
+```
+
+Keep descriptions to a single short sentence — the layout is deliberately minimal.
 
 ## Deployment constraints — read before restructuring
 

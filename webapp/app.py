@@ -2,26 +2,21 @@ import os
 import platform
 
 import flask
-from flask import Flask, jsonify
+from flask import Flask, jsonify, render_template
+
+from registry import SUB_APPS
 
 app = Flask(__name__)
 
 
 @app.route("/")
 def index():
-    return f"""<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Hello World</title>
-  </head>
-  <body>
-    <h1>Hello, World!</h1>
-    <p>Flask {flask.__version__} on Python {platform.python_version()}</p>
-  </body>
-</html>
-"""
+    return render_template(
+        "index.html",
+        apps=SUB_APPS,
+        python_version=platform.python_version(),
+        flask_version=flask.__version__,
+    )
 
 
 @app.route("/health")
@@ -30,6 +25,7 @@ def health():
         status="ok",
         python=platform.python_version(),
         flask=flask.__version__,
+        apps=len(SUB_APPS),
     )
 
 
