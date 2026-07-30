@@ -315,7 +315,7 @@ degrade to an explanatory empty state (see the pattern in the next section).
 
 | Service | Purpose | Env vars |
 | ------- | ------- | -------- |
-| **Azure AI Speech** | Speech-to-text, translation, neural TTS | `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` (`eastus`) |
+| **Azure AI Speech** | Speech-to-text, translation, neural TTS | `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` (`centralus`), `AZURE_SPEECH_ENDPOINT` |
 | **Azure Communication Services** | Voice, chat, telephony, email, SMS | `COMMUNICATION_SERVICES_CONNECTION_STRING` |
 
 - **Azure AI Speech** already backs the Translator. Follow `webapp/translator/speech.py`: the key
