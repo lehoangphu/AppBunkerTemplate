@@ -17,9 +17,11 @@ webapp/                   # the main web app — this folder IS the deployment p
     index.html            # home page — the app directory
   static/                 # shared CSS and other static assets
     css/style.css
-  translator/             # an app (see the pattern below)
-    __init__.py
-    templates/translator/index.html
+  translator/             # an app — everything it owns lives in here
+    __init__.py           # its blueprint and routes
+    templates/translator/ # its pages, namespaced by app name
+      index.html
+    static/               # optional, only for assets unique to this app
 .env.example              # template for local settings; `.env` is git-ignored
 .github/workflows/        # CI/CD
 .gitignore                # repo-wide, stays at root
@@ -28,8 +30,14 @@ README.md                 # repo-wide, stays at root
 
 - `webapp/` holds **one main web app**. Its entry point is `webapp/app.py`, and its home page is a
   directory of the apps on offer.
-- Each app lives in its own folder at `webapp/<app_name>/` and is served at `/<app_name>`. Apps
-  belong to the same main web app — they are not separate deployments.
+- **Every app gets its own folder at `webapp/<app_name>/`, served at `/<app_name>`.** Everything
+  the app owns goes inside it: the blueprint, its routes, any logic modules, its templates, and any
+  assets unique to it.
+- **Never put app-specific files at the `webapp/` root.** That level is reserved for what *every*
+  app shares — `app.py`, `db.py`, `registry.py`, `requirements.txt`, `templates/base.html` and
+  `static/`. A file like `webapp/translator_client.py` is wrong; it belongs at
+  `webapp/translator/client.py`.
+- Apps are part of the same main web app and the same deployment — they are not separate services.
 - Implement each app as a Flask blueprint and register it in `webapp/app.py`. Add any new
   dependencies to the single `webapp/requirements.txt`.
 - Local-only development tooling (`.env`, `.env.example`) stays at the **repo root**, never inside
@@ -46,6 +54,7 @@ the app name, lowercased with underscores for spaces (`xyz`):
 | URL path         | `/xyz`                                       |
 | Blueprint name   | `xyz`                                        |
 | Templates        | `webapp/xyz/templates/xyz/index.html`        |
+| Logic modules    | inside the folder, e.g. `webapp/xyz/service.py` |
 | Home page entry  | a `SubApp` in `webapp/registry.py`           |
 
 ### 1. Create the blueprint — `webapp/xyz/__init__.py`

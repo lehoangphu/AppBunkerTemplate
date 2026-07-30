@@ -13,7 +13,7 @@ webapp/                 # the Flask application (deployment package root)
   requirements.txt      # Python dependencies
   templates/            # shared Jinja templates
   static/               # shared CSS and other assets
-  translator/           # an app, served at /translator
+  translator/           # an app — self-contained, served at /translator
 .env.example            # template for local settings
 .github/workflows/      # CI/CD
 ```
