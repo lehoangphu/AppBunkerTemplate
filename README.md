@@ -14,6 +14,13 @@ webapp/                 # the Flask application (deployment package root)
   templates/            # shared Jinja templates
   static/               # shared CSS and other assets
   translator/           # an app — self-contained, served at /translator
+    languages.py        #   the language table
+    speech.py           #   Azure Speech config and token minting
+    schema.py           #   its own translator_* tables
+    store.py            #   ephemeral relay storage
+    api.py              #   its JSON endpoints
+    static/             #   its own CSS and JS
+    templates/          #   its pages
 .env.example            # template for local settings
 .github/workflows/      # CI/CD
 ```
@@ -26,9 +33,55 @@ the pattern for adding a new app.
 | Route         | Description                                                     |
 | ------------- | --------------------------------------------------------------- |
 | `/`           | Home page listing every app on offer                            |
-| `/translator` | Translator app (scaffold — details to be defined)                |
+| `/translator` | Translator — real-time multilingual voice room                  |
 | `/health`     | JSON health check, including the registered app count           |
 | `/health/db`  | Database connectivity check — 200 when reachable, 503 otherwise |
+
+## Translator
+
+A shared voice room. Each participant picks **one language** — the language they speak *and* the
+language they hear everyone else in. Speak normally and everyone else hears you in theirs.
+
+**No audio ever crosses the server.** Each browser recognises its own microphone locally using the
+Azure Speech SDK, receives translated text for every other language in the room, and POSTs only
+text. Every listener synthesises the speech in their own browser. The server relays short-lived
+text and nothing else.
+
+- **Live captions** appear as people speak, then settle into the transcript when a sentence
+  finishes.
+- **Voice matching** — the speaker's voice gender and pitch travel with the text, so each listener
+  hears a similar-sounding voice in their own language. `Auto` estimates it from the microphone.
+- **Ephemeral by design.** Utterances live 30s, presence 12s, live captions 6s. Rows are pruned
+  opportunistically on write, so there is no cron job and nothing to clean up.
+
+Eight languages ship today (English, Vietnamese, Spanish, French, Chinese, Japanese, Korean,
+German). Adding one is a single row in `webapp/translator/languages.py`.
+
+The microphone requires a **secure context** — `localhost` or HTTPS.
+
+### Configuration
+
+Set these in the repo-root `.env` locally, and as App Service app settings in Azure:
+
+```
+AZURE_SPEECH_KEY=<key>
+AZURE_SPEECH_REGION=eastus
+```
+
+The key never reaches the browser: `POST /translator/speech/token` mints a ~10 minute token that
+the client refreshes on a timer. **Without these set the app degrades gracefully** — the room is
+replaced by a short explanatory note and the rest of the site is unaffected.
+
+| Endpoint                              | Purpose                                          |
+| ------------------------------------- | ------------------------------------------------ |
+| `GET /translator/speech/config`       | Non-secret bootstrap: `enabled`, region, languages |
+| `POST /translator/speech/token`       | Short-lived Speech token                         |
+| `POST /translator/voice/utterances`   | One finished utterance                           |
+| `GET /translator/voice/utterances`    | Rows newer than `?after=<id>`                    |
+| `POST /translator/voice/partial`      | Upsert the caller's live caption                 |
+| `GET /translator/voice/partials`      | Everyone's live captions                         |
+| `POST /translator/voice/presence`     | Heartbeat; returns the roster                    |
+| `POST /translator/voice/leave`        | Leave the room                                   |
 
 ## Run locally
 

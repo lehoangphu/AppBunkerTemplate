@@ -14,8 +14,10 @@ class SubApp:
 SUB_APPS: list[SubApp] = [
     SubApp(
         name="Translator",
-        description="Translate text between languages.",
+        description=(
+            "Join a voice room, pick your language, and hear everyone else speak it. "
+            "Speech is recognised and played back in your browser."
+        ),
         url="/translator",
-        tag="In development",
     ),
 ]

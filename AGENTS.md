@@ -19,9 +19,13 @@ webapp/                   # the main web app — this folder IS the deployment p
     css/style.css
   translator/             # an app — everything it owns lives in here
     __init__.py           # its blueprint and routes
+    languages.py          # its own logic modules
     templates/translator/ # its pages, namespaced by app name
       index.html
     static/               # optional, only for assets unique to this app
+      css/translator.css
+      js/translator.js
+.env                      # local secrets — repo root only, git-ignored, never inside webapp/
 .env.example              # template for local settings; `.env` is git-ignored
 .github/workflows/        # CI/CD
 .gitignore                # repo-wide, stays at root
@@ -40,8 +44,13 @@ README.md                 # repo-wide, stays at root
 - Apps are part of the same main web app and the same deployment — they are not separate services.
 - Implement each app as a Flask blueprint and register it in `webapp/app.py`. Add any new
   dependencies to the single `webapp/requirements.txt`.
+- **Every database table an app creates is prefixed with the app name** — see
+  [Database](#database).
 - Local-only development tooling (`.env`, `.env.example`) stays at the **repo root**, never inside
   `webapp/`, because everything under `webapp/` is deployed to Azure.
+- **All secrets live in the repo-root `.env` and nowhere else.** Never create a second env file
+  inside `webapp/` — it would be deployed, and `load_dotenv()` would not read it anyway. `.gitignore`
+  covers `.env` and `.env.*` while keeping `.env.example` trackable.
 
 ## Adding a new app
 
@@ -55,6 +64,8 @@ the app name, lowercased with underscores for spaces (`xyz`):
 | Blueprint name   | `xyz`                                        |
 | Templates        | `webapp/xyz/templates/xyz/index.html`        |
 | Logic modules    | inside the folder, e.g. `webapp/xyz/service.py` |
+| Static assets    | `webapp/xyz/static/`, served at `/xyz/static/…` |
+| Database tables  | prefixed `xyz_`, e.g. `xyz_items`            |
 | Home page entry  | a `SubApp` in `webapp/registry.py`           |
 
 ### 1. Create the blueprint — `webapp/xyz/__init__.py`
@@ -127,8 +138,13 @@ SUB_APPS: list[SubApp] = [
 
 - Keep descriptions to a single short sentence — the layout is deliberately minimal.
 - Reuse the shared stylesheet at `webapp/static/css/style.css` so apps stay visually consistent.
-  Only add `webapp/<app_name>/static/` for assets genuinely specific to that app, and give the
-  blueprint `static_folder="static"` plus a `static_url_path` if you do.
+  Only add `webapp/<app_name>/static/` for assets genuinely specific to that app. To enable it, give
+  the blueprint `static_folder="static"`; assets then serve from `/<app_name>/static/…` and are
+  referenced with `url_for('<app_name>.static', filename='css/<app_name>.css')`.
+- `base.html` provides `{% block head %}` for per-app stylesheets and `{% block scripts %}` for
+  per-app scripts, so an app never has to duplicate the shared shell.
+- Prefix app-specific CSS classes with the app name (`.tr-…` for Translator) so styles cannot leak
+  between apps, and build on the shared design tokens rather than redefining colours.
 - `base.html` gets `python_version` and `flask_version` from a context processor in `app.py`, so
   app pages never need to pass them.
 - Always finish by confirming the app appears on the home page and its route returns 200.
@@ -187,6 +203,20 @@ Database for PostgreSQL flexible server `phuprototype-database` in Azure.
       rows = connection.execute(text("select 1")).all()
   ```
 
+### Every app prefixes its tables with the app name
+
+**All apps share the one database, so every table an app creates must start with its app name** —
+the same name as its folder, URL path and blueprint. `webapp/translator/` owns
+`translator_utterances`, `translator_presence` and `translator_partials`.
+
+The prefix is what keeps apps' data from mixing and makes ownership obvious from the table name
+alone. A bare table like `sessions` is wrong; it belongs as `<app_name>_sessions`.
+
+- Define tables in the app's own `schema.py`, on a `MetaData` owned by that app.
+- Create them **lazily on first use** and cache the result, rather than at import time, so the app
+  still starts and serves pages when the database is unreachable.
+- Tolerate a concurrent creator — several workers can race on first request, so treat "already
+  exists" as success.
 - `db.check_connection()` powers `/health/db`, which returns 200 when the database is reachable
   and 503 otherwise. Use it to confirm a deployment can actually talk to the database.
 - The Azure server allows connections through a single "Allow Azure services" firewall rule. If
@@ -216,8 +246,23 @@ web app **PhuPrototype** (Linux, Python 3.14) on every push to `main`.
 
 ## Conventions
 
-- Never commit secrets, publish profiles, or credentials.
+- Never commit secrets, publish profiles, or credentials. Secrets belong in the repo-root `.env`.
+- Prefer the standard library and dependencies already present over adding new ones.
 - Verify changes before considering them done: install dependencies, confirm `import app` resolves
   the WSGI callable, and exercise the endpoints.
-- The app currently exposes `/` (Hello World page) and `/health` (JSON health check). Keep
-  `/health` working — it is the quickest way to confirm a deployment succeeded.
+- The app currently exposes `/` (the app directory), `/health` (JSON health check) and `/health/db`
+  (database check). Keep `/health` working — it is the quickest way to confirm a deployment
+  succeeded.
+
+## Third-party service credentials
+
+Apps that call an Azure service follow the same shape as the Translator's Speech integration:
+
+- Name variables `AZURE_<SERVICE>_KEY` / `AZURE_<SERVICE>_REGION`, read them **server-side only**,
+  and set them both in the repo-root `.env` and as App Service app settings
+  (`az webapp config appsettings set`). Never commit them and never inline them in a template.
+- **Never send a service key to the browser.** Expose a small endpoint that mints a short-lived
+  token instead, and let the client refresh it on a timer.
+- Expose a `…/config` endpoint returning an `enabled` flag plus non-secret settings, and have the
+  page degrade to an explanatory empty state when it is false. An app missing its credentials must
+  never break the page or the rest of the site.
