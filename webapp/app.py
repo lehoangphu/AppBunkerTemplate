@@ -3,8 +3,9 @@ import platform
 
 import flask
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template
+from flask import Flask, jsonify, render_template, request
 
+import catalog
 import db
 from registry import SUB_APPS
 from translator import bp as translator_bp
@@ -21,6 +22,10 @@ app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
 
 app.register_blueprint(translator_bp)
 
+# The root page of each registered app, keyed by slug. Serving any of these counts as one "open",
+# which powers the home page's "Most used" ordering. Built once from the registry.
+_APP_PATHS = {catalog.slug_for(item.url): item.url.rstrip("/") for item in SUB_APPS}
+
 
 @app.context_processor
 def inject_runtime():
@@ -30,9 +35,25 @@ def inject_runtime():
     }
 
 
+@app.after_request
+def _track_app_open(response):
+    """Record a page view whenever an app's root page is served (direct load or launcher iframe).
+
+    Kept here, not in each app, so apps stay unaware of tracking. Only successful HTML GETs of an
+    app's own root path count — sub-routes, assets, health checks and errors do not.
+    """
+    if request.method == "GET" and response.status_code == 200:
+        path = request.path.rstrip("/") or "/"
+        for slug, root in _APP_PATHS.items():
+            if path == root:
+                catalog.record_open(slug)
+                break
+    return response
+
+
 @app.route("/")
 def index():
-    return render_template("index.html", apps=SUB_APPS)
+    return render_template("index.html", apps=catalog.list_apps(SUB_APPS))
 
 
 @app.route("/health")

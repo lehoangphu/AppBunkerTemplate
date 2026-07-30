@@ -35,6 +35,12 @@ The two engines are genuinely different trade-offs, which is why both exist:
 Both engines write into **the same room-scoped relay**, so a meeting can mix them: one
 participant on Azure Speech and another on GPT realtime still see and hear each other.
 
+The page renders **standalone** — it extends the bare `base.html`, so opening
+`https://appbunker.org/translator` directly shows only the Translator, with no site masthead or
+sibling navigation. The home launcher (`/`) embeds this same URL in an iframe beneath its masthead
+and counts each load in the `home_app_opens` table; both are external to the app and require nothing
+from it. See the repo's `AGENTS.md` ("The home launcher and app catalog").
+
 ---
 
 ## 2. Where everything lives
@@ -50,7 +56,7 @@ webapp/translator/
   languages.py                   the language table — the single source of truth
   translator.md                  this document
   templates/translator/
-    index.html                   the whole page; extends the shared base.html
+    index.html                   the whole page; extends the bare base.html (renders standalone)
   static/css/
     translator.css               all styling, every class prefixed .tr-
   static/js/

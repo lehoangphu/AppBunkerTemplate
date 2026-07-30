@@ -1,42 +1,89 @@
 {% extends "base.html" %}
 
+{% block title %}Prototype{% endblock %}
+
 {% block content %}
-<main>
-  <section class="hero">
-    <p class="eyebrow">Application platform</p>
-    <h1>A quiet home for<br />small, useful apps.</h1>
-    <p class="lede">
-      Every app built here is listed below. Nothing more, nothing less.
-    </p>
-  </section>
+<header class="masthead">
+  <div class="masthead-left">
+    <a class="wordmark" href="{{ url_for('index') }}">
+      <span class="mark" aria-hidden="true"></span>
+      Prototype
+    </a>
+    <a class="masthead-nav" id="app-back" href="{{ url_for('index') }}" hidden>&larr; All applications</a>
+  </div>
+  <span class="status">
+    <span class="dot" aria-hidden="true"></span>
+    Live
+  </span>
+</header>
 
-  <section class="directory" aria-labelledby="apps-heading">
-    <div class="section-head">
-      <h2 id="apps-heading">Applications</h2>
-      <span class="count">{{ '%02d' % apps|length }}</span>
-    </div>
-
-    {% if apps %}
-    <ul class="grid">
-      {% for item in apps %}
-      <li>
-        <a class="card" href="{{ item.url }}">
-          {% if item.tag %}<span class="tag">{{ item.tag }}</span>{% endif %}
-          <h3>{{ item.name }}</h3>
-          <p>{{ item.description }}</p>
-          <span class="go" aria-hidden="true">&rarr;</span>
-        </a>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <div class="empty">
-      <p class="empty-title">No applications yet</p>
-      <p class="empty-note">
-        This is where apps will appear once the first one ships.
+<main class="launcher">
+  <div id="directory">
+    <section class="hero">
+      <h1>A quiet home for<br />small, useful apps.</h1>
+      <p class="lede">
+        Every app built here is listed below. Nothing more, nothing less.
       </p>
-    </div>
-    {% endif %}
+    </section>
+
+    <section class="directory-list" aria-labelledby="apps-heading">
+      <div class="section-head">
+        <h2 id="apps-heading">Applications</h2>
+        <div class="dir-controls">
+          <div class="dir-tools">
+            <div class="seg" id="app-sort" role="tablist" aria-label="Sort applications">
+              <button class="seg-btn is-on" type="button" role="tab" aria-selected="true" data-sort="latest">Latest</button>
+              <button class="seg-btn" type="button" role="tab" aria-selected="false" data-sort="popular">Popular</button>
+            </div>
+            <label class="dir-search">
+              <input id="app-search" type="search" placeholder="Search apps" autocomplete="off" spellcheck="false" aria-label="Search applications" />
+            </label>
+          </div>
+          <span class="count" id="app-count">{{ '%02d' % apps|length }}</span>
+        </div>
+      </div>
+
+      {% if apps %}
+      <ul class="grid" id="app-grid">
+        {% for item in apps %}
+        <li
+          data-slug="{{ item.slug }}"
+          data-name="{{ item.name }}"
+          data-desc="{{ item.description }}"
+          data-opens="{{ item.opens }}"
+          data-first-seen="{{ item.first_seen_at.isoformat() if item.first_seen_at else '' }}"
+        >
+          <a class="card" href="{{ item.url }}" data-app="{{ item.slug }}">
+            {% if item.tag %}<span class="tag">{{ item.tag }}</span>{% endif %}
+            <h3>{{ item.name }}</h3>
+            <p>{{ item.description }}</p>
+            <span class="go" aria-hidden="true">&rarr;</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+
+      <div class="empty" id="app-empty" hidden>
+        <p class="empty-title">No apps match your search</p>
+        <p class="empty-note">Try a different word.</p>
+      </div>
+      {% else %}
+      <div class="empty">
+        <p class="empty-title">No applications yet</p>
+        <p class="empty-note">
+          This is where apps will appear once the first one ships.
+        </p>
+      </div>
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="app-frame" id="app-frame" hidden>
+    <iframe id="app-iframe" title="Application" src="about:blank"></iframe>
   </section>
 </main>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/launcher.js') }}" defer></script>
 {% endblock %}

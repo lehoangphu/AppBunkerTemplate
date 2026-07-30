@@ -11,12 +11,15 @@ repo root.**
 webapp/                   # the main web app — this folder IS the deployment package
   app.py                  # WSGI entry point, exposes the module-level `app` object
   db.py                   # database engine and connection helpers
-  registry.py             # list of apps shown on the home page
+  registry.py             # canonical code list of apps (a SubApp per app)
+  catalog.py              # DB-backed home catalog: first-seen dates + open counts
   requirements.txt        # Python dependencies for the whole web app
-  templates/              # shared Jinja templates (`base.html` holds the shared shell)
-    index.html            # home page — the app directory
+  templates/              # shared Jinja templates
+    base.html             # the bare standalone shell every app extends (no masthead)
+    index.html            # home launcher — masthead + app directory + iframe framing
   static/                 # shared CSS and other static assets
     css/style.css
+    js/launcher.js        # home launcher: iframe router + Latest/Popular + search
   translator/             # an app — everything it owns lives in here
     __init__.py           # its blueprint and routes
     languages.py          # its own logic modules
@@ -33,15 +36,21 @@ webapp/                   # the main web app — this folder IS the deployment p
 README.md                 # repo-wide, stays at root
 ```
 
-- `webapp/` holds **one main web app**. Its entry point is `webapp/app.py`, and its home page is a
-  directory of the apps on offer.
+- `webapp/` holds **one main web app**. Its entry point is `webapp/app.py`. Its home page (`/`) is
+  a **launcher**: a directory of the apps on offer that opens the chosen app in an **iframe** below
+  a pinned masthead, without navigating away.
+- **Apps render standalone.** `base.html` is a bare shell with **no masthead** — an app opened
+  directly at `/<app_name>` shows only itself, with no "Prototype" banner and no sibling discovery.
+  Only the home launcher (`index.html`) carries the masthead and back nav; it frames the same bare
+  `/<app_name>` URL in an iframe (same origin, so no `X-Frame-Options`/CSP to configure). This lets
+  each app be shared and loaded by its own URL as an independent app.
 - **Every app gets its own folder at `webapp/<app_name>/`, served at `/<app_name>`.** Everything
   the app owns goes inside it: the blueprint, its routes, any logic modules, its templates, and any
   assets unique to it.
 - **Never put app-specific files at the `webapp/` root.** That level is reserved for what *every*
-  app shares — `app.py`, `db.py`, `registry.py`, `requirements.txt`, `templates/base.html` and
-  `static/`. A file like `webapp/translator_client.py` is wrong; it belongs at
-  `webapp/translator/client.py`.
+  app shares — `app.py`, `db.py`, `registry.py`, `catalog.py`, `requirements.txt`,
+  `templates/base.html`, `templates/index.html` and `static/`. A file like
+  `webapp/translator_client.py` is wrong; it belongs at `webapp/translator/client.py`.
 - Apps are part of the same main web app and the same deployment — they are not separate services.
 - Implement each app as a Flask blueprint and register it in `webapp/app.py`. Add any new
   dependencies to the single `webapp/requirements.txt`.
@@ -93,21 +102,17 @@ def index():
 ### 2. Add the page — `webapp/xyz/templates/xyz/index.html`
 
 Templates are namespaced in a `templates/<app_name>/` subfolder so app templates never collide.
-Extend the shared shell so every app inherits the same look:
+Extend the bare shell — the app renders **standalone**, with no masthead of its own. The home
+launcher supplies the masthead and back nav when it frames the app:
 
 ```jinja
 {% extends "base.html" %}
 
 {% block title %}Xyz — Prototype{% endblock %}
 
-{% block masthead_nav %}
-<a class="masthead-nav" href="{{ url_for('index') }}">&larr; All applications</a>
-{% endblock %}
-
 {% block content %}
 <main>
   <section class="hero hero-sub">
-    <p class="eyebrow">Application</p>
     <h1>Xyz</h1>
     <p class="lede">One short sentence on what it does.</p>
   </section>
@@ -115,9 +120,9 @@ Extend the shared shell so every app inherits the same look:
 {% endblock %}
 ```
 
-The `masthead_nav` block drops the "← All applications" link into the shared masthead row, next to
-the "Prototype" wordmark, so it costs no extra vertical space. `hero-sub` tightens the hero's top
-padding for a sub-app page (the home page keeps the airy default).
+`hero-sub` tightens the hero's top padding for a sub-app page (the home page keeps the airy
+default). Do **not** add a masthead or a "← All applications" link to an app page — that lives only
+in the home launcher, so an app opened directly by its URL stays clean and self-contained.
 
 ### 3. Register the blueprint in `webapp/app.py`
 
@@ -139,6 +144,12 @@ SUB_APPS: list[SubApp] = [
     ),
 ]
 ```
+
+`registry.py` stays the canonical code list — adding an app is adding a `SubApp` plus its
+blueprint. The home launcher's DB catalog syncs itself from this list (see
+[The home launcher and app catalog](#the-home-launcher-and-app-catalog)); a new app **auto-appears**
+on the home page and is stamped with a `first_seen_at` the first time `/` is served after it ships.
+Nothing else to wire up for it to show, sort or be searchable.
 
 ### 5. Document it — `webapp/xyz/xyz.md`
 
@@ -176,7 +187,64 @@ leave the contract intact do not need it. The user-scope `app-docs` skill covers
   between apps, and build on the shared design tokens rather than redefining colours.
 - `base.html` gets `python_version` and `flask_version` from a context processor in `app.py`, so
   app pages never need to pass them.
+- `base.html` has **no masthead** — it is a bare shell. Do not add site chrome to an app template;
+  the masthead and back nav belong to the home launcher alone (see the next section).
 - Always finish by confirming the app appears on the home page and its route returns 200.
+
+## The home launcher and app catalog
+
+The home page (`webapp/templates/index.html` + `webapp/static/js/launcher.js`) is a single-page
+launcher, and `webapp/catalog.py` is the DB layer behind it. Together they give app isolation and a
+dynamic, DB-backed directory.
+
+### Isolation via iframe framing
+
+- Apps extend the bare `base.html`, so `/<app>` renders standalone. The launcher is the only page
+  with a masthead.
+- **Progressive enhancement.** Each app card is a real `<a href="/<app>">`. `launcher.js` adds an
+  `html.js` flag and intercepts clicks: instead of navigating, it sets `location.hash = "#<slug>"`
+  and loads the app into `#app-iframe` beneath the pinned masthead, revealing the "← All
+  applications" back link and hiding the launcher's own footer. With **JS off**, the card is just a
+  link to the standalone app — nothing is lost. Modified clicks (ctrl/meta/shift/alt/middle) are
+  left alone so "open in new tab" still works.
+- **Hash routing.** `#<slug>` frames that app; an empty hash shows the directory. Deep-linking to
+  `/#<slug>` frames it on load; the back link uses `history.pushState` to drop the hash without a
+  reload. Same-origin iframe, so there is no `X-Frame-Options`/CSP to set.
+- The fill-viewport chain is `.shell` (`min-height:100vh`, flex column) → `main.launcher` (`flex:1`)
+  → `.app-frame` (`flex:1`) → `iframe` (`flex:1`, `min-height:32rem`). Keep it intact or the framed
+  app collapses.
+
+### DB-backed catalog — `webapp/catalog.py`
+
+Two platform-owned tables, prefixed `home_` (the launcher owns them), created lazily and tolerant of
+a down/racing DB exactly like `translator/schema.py`:
+
+| Table | Columns | Drives |
+| ----- | ------- | ------ |
+| `home_apps` | `slug` (PK), `name`, `description`, `url`, `tag`, `first_seen_at` | **Latest** (newest `first_seen_at` first) |
+| `home_app_opens` | `id` (PK), `slug`, `opened_at` — one row per open | **Popular** (`COUNT(*)` per slug) |
+
+- **`registry.py` is the source of truth for metadata; the DB augments it** with `first_seen_at` and
+  open counts. On every `/`, `catalog.list_apps(SUB_APPS)` upserts the registry into `home_apps`
+  (inserting new apps with `first_seen_at = now()`, updating name/desc/url/tag for existing ones —
+  `first_seen_at` never moves), then returns only apps still in the registry, newest-first, each with
+  its `opens` count. A retired app vanishes from the home page but keeps its history.
+- **Open counting** is an `@app.after_request` hook (`_track_app_open`) in `app.py`: on a `200` HTML
+  `GET` whose path exactly matches a registered app root (`_APP_PATHS`), it calls
+  `catalog.record_open(slug)`. It counts both direct loads and iframe framing (the iframe loads
+  `/<app>` too), and matches only the app root — not sub-routes, assets or `/health`. Apps stay fully
+  decoupled from tracking.
+- **Degradation.** `CATALOG_ERRORS = (SQLAlchemyError, OSError, RuntimeError)` — `RuntimeError`
+  matters because `db.get_engine()` raises it when no connection string is configured. If the DB is
+  unreachable, `list_apps()` falls back to the static registry (opens `0`, Latest = registry order)
+  and `record_open()` silently no-ops, so the home page always renders and `/` stays `200`.
+- **Front end (`launcher.js`).** The grid is server-rendered in Latest order with
+  `data-slug/name/desc/opens/first-seen` on each `<li>`. The **Latest/Popular** toggle reorders those
+  `<li>`s client-side (Popular = `data-opens` desc, tie-break newest first) and persists the choice in
+  `localStorage["home-sort"]`; the **search** box substring-matches name+description, toggling
+  `hidden`, updating the count, and showing a "no matches" state. Both controls are gated behind
+  `html.js`, so no-JS still gets a usable Latest grid.
+- Uses `DATABASE_URL` (the same engine as every other app) — no new environment variable.
 
 ## Deployment constraints — read before restructuring
 
@@ -250,6 +318,10 @@ the same name as its folder, URL path and blueprint. `webapp/translator/` owns
 
 The prefix is what keeps apps' data from mixing and makes ownership obvious from the table name
 alone. A bare table like `sessions` is wrong; it belongs as `<app_name>_sessions`.
+
+The home launcher follows the same rule with the reserved `home_` prefix: `webapp/catalog.py` owns
+`home_apps` and `home_app_opens` (see
+[The home launcher and app catalog](#the-home-launcher-and-app-catalog)).
 
 - Define tables in the app's own `schema.py`, on a `MetaData` owned by that app.
 - Create them **lazily on first use** and cache the result, rather than at import time, so the app

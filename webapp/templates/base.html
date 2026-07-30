@@ -13,20 +13,6 @@
   </head>
   <body>
     <div class="shell">
-      <header class="masthead">
-        <div class="masthead-left">
-          <a class="wordmark" href="{{ url_for('index') }}">
-            <span class="mark" aria-hidden="true"></span>
-            Prototype
-          </a>
-          {% block masthead_nav %}{% endblock %}
-        </div>
-        <span class="status">
-          <span class="dot" aria-hidden="true"></span>
-          Live
-        </span>
-      </header>
-
       {% block content %}{% endblock %}
 
       <footer class="colophon">
