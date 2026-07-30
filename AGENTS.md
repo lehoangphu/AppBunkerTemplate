@@ -244,6 +244,36 @@ web app **PhuPrototype** (Linux, Python 3.14) on every push to `main`.
 - The app setting `SCM_DO_BUILD_DURING_DEPLOYMENT=true` makes App Service run the Oryx build and
   install `requirements.txt` during deployment. It must stay enabled.
 
+### Custom domain and TLS
+
+The site is served at **`appbunker.org`** and **`www.appbunker.org`**, alongside the original
+`*.azurewebsites.net` hostname. None of this lives in the repo, so it is easy to break by accident.
+
+- DNS is an **Azure DNS zone** (`appbunker.org`, resource group `prototype`): an `A` record on the
+  apex to the app's inbound IP, a `CNAME` on `www` to the default hostname, and an
+  `asuid.<host>` `TXT` record on each holding the app's `customDomainVerificationId`. **The `asuid`
+  records must stay** — they prove ownership, and certificate renewal fails without them.
+- Each hostname has its own **free App Service managed certificate**, bound as **SNI SSL**. They
+  renew automatically while the hostname binding and DNS are intact, so there is nothing to rotate.
+- Free managed certificates require **Basic (B1) or higher** — they are unavailable on Free/Shared.
+  Downgrading the plan would break HTTPS.
+- A certificate covers exactly one hostname; managed certificates are not wildcards. **Adding a new
+  hostname means issuing and binding another certificate**, otherwise browsers get
+  `ERR_CERT_COMMON_NAME_INVALID` — Azure falls back to its own `*.azurewebsites.net` certificate,
+  which does not match, and the browser shows a full-page "Your connection isn't private" warning.
+
+  ```powershell
+  az webapp config ssl create --resource-group prototype --name PhuPrototype --hostname <host>
+  # wait for issuance, then bind by thumbprint
+  az webapp config ssl bind --resource-group prototype --name PhuPrototype `
+    --certificate-thumbprint <thumbprint> --ssl-type SNI --hostname <host>
+  ```
+
+  Newly created certificates may not appear in `az webapp config ssl list` right away; check with
+  `az webapp config ssl show --certificate-name <host>` instead.
+- `httpsOnly` is enabled, so plain HTTP 301-redirects to HTTPS. A missing certificate therefore
+  breaks *every* visit rather than just HTTPS ones.
+
 ## Conventions
 
 - Never commit secrets, publish profiles, or credentials. Secrets belong in the repo-root `.env`.

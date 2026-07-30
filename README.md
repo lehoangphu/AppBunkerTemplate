@@ -3,6 +3,8 @@
 Flask web app deployed to the Azure App Service web app **PhuPrototype** (Python 3.14 runtime
 stack). The home page is a minimal directory of every app on offer.
 
+Live at **<https://appbunker.org>**.
+
 ## Layout
 
 ```
@@ -183,3 +185,27 @@ The following are already configured:
   credentials)
 - The app setting `SCM_DO_BUILD_DURING_DEPLOYMENT=true`, so App Service runs the Oryx build and
   installs `requirements.txt` during deployment
+
+### Custom domain
+
+The site is served at `appbunker.org` and `www.appbunker.org`, with the original
+`*.azurewebsites.net` hostname still working.
+
+DNS is an Azure DNS zone in the `prototype` resource group: an `A` record on the apex pointing at
+the app's inbound IP, a `CNAME` on `www`, and an `asuid.<host>` `TXT` record for each carrying the
+app's `customDomainVerificationId`. **Leave the `asuid` records in place** — they prove ownership,
+and certificate renewal depends on them.
+
+Each hostname has its own free App Service managed certificate bound as SNI SSL. They renew
+automatically, so there is nothing to rotate. They do require the plan to stay at **Basic (B1) or
+higher**, and each covers exactly one hostname — a new hostname needs its own certificate:
+
+```powershell
+az webapp config ssl create --resource-group prototype --name PhuPrototype --hostname <host>
+az webapp config ssl bind --resource-group prototype --name PhuPrototype `
+  --certificate-thumbprint <thumbprint> --ssl-type SNI --hostname <host>
+```
+
+Without a matching certificate Azure serves its own `*.azurewebsites.net` certificate and browsers
+show a full-page "Your connection isn't private" warning. Because `httpsOnly` is on and HTTP
+301-redirects to HTTPS, that breaks every visit, not just HTTPS ones.
