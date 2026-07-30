@@ -25,6 +25,15 @@
   box-sizing: border-box;
 }
 
+/*
+ * The `hidden` attribute must always win. Author rules like `.empty { display: flex }`
+ * have the same specificity as the UA `[hidden] { display: none }` and load later, so
+ * without this an element stays visible even after JS sets `hidden`.
+ */
+[hidden] {
+  display: none !important;
+}
+
 html {
   -webkit-text-size-adjust: 100%;
 }
