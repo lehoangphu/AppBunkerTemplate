@@ -77,6 +77,68 @@
   padding: 1.25rem;
 }
 
+/* Tabs --------------------------------------------------------------------- */
+
+.tr-tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.tr-tab {
+  flex: 1;
+  padding: 0.5rem 0.75rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: calc(var(--radius) - 1px);
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.tr-tab:hover:not(:disabled):not(.is-on) {
+  color: var(--text);
+}
+
+.tr-tab.is-on {
+  color: var(--surface);
+  background: var(--text);
+}
+
+.tr-tab:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.tr-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The second row is a choice within the first, so it reads one level quieter. */
+.tr-tabs-sub {
+  margin-bottom: 1.25rem;
+  background: none;
+}
+
+.tr-tabs-sub .tr-tab.is-on {
+  color: var(--text);
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.tr-blurb {
+  margin: 0.75rem 0 1rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
 /* Controls ----------------------------------------------------------------- */
 
 .tr-controls {
@@ -168,6 +230,38 @@
   border-color: var(--accent);
 }
 
+.tr-btn-small {
+  padding: 0.25rem 0.55rem;
+  font-size: 0.75rem;
+}
+
+/* Share link --------------------------------------------------------------- */
+
+.tr-share {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.875rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.tr-share-label {
+  font-size: 0.6875rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.tr-share-link {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Notes, roster ------------------------------------------------------------ */
 
 .tr-note {
@@ -256,6 +350,37 @@
   font-style: italic;
 }
 
+/* The GPT engine answers in a couple of seconds, so the card lands first and fills in. */
+.tr-caption.is-pending {
+  border-style: dashed;
+  opacity: 0.72;
+}
+
+.tr-caption.is-pending .tr-caption-text {
+  animation: tr-breathe 1.4s ease-in-out infinite;
+}
+
+.tr-caption.is-failed {
+  border-color: var(--accent);
+}
+
+.tr-caption.is-failed .tr-caption-text {
+  font-size: 0.8125rem;
+  color: var(--accent);
+}
+
+@keyframes tr-breathe {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tr-caption.is-pending .tr-caption-text {
+    animation: none;
+  }
+}
+
 .tr-caption-head {
   display: flex;
   align-items: baseline;
@@ -271,6 +396,14 @@
 .tr-caption-who {
   color: var(--text);
   font-weight: 600;
+}
+
+/* Says which way this line was translated; the head is a flex row so it sits in the middle. */
+.tr-caption-badge {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tr-caption-time {

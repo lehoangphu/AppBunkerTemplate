@@ -15,7 +15,7 @@
   <section class="hero">
     <p class="eyebrow">Application</p>
     <h1>Translator</h1>
-    <p class="lede">Pick your language, then talk — everyone hears you in theirs.</p>
+    <p class="lede">Talk in your language. Everyone else hears theirs.</p>
   </section>
 
   <section class="tr-room" id="tr-room" hidden>
@@ -28,7 +28,39 @@
     </header>
 
     <div class="tr-body">
-      <div class="tr-controls">
+      <div class="tr-tabs" id="tr-engines" role="tablist" aria-label="Translation engine">
+        <button class="tr-tab is-on" type="button" role="tab" aria-selected="true"
+                data-engine="azure">Azure Speech</button>
+        <button class="tr-tab" type="button" role="tab" aria-selected="false"
+                data-engine="gpt">GPT realtime</button>
+      </div>
+      <p class="tr-blurb" id="tr-blurb"></p>
+
+      <div class="tr-tabs tr-tabs-sub" id="tr-modes" role="tablist" aria-label="How you are meeting">
+        <button class="tr-tab is-on" type="button" role="tab" aria-selected="true"
+                data-mode="inperson">In person</button>
+        <button class="tr-tab" type="button" role="tab" aria-selected="false"
+                data-mode="meeting">Online meeting</button>
+      </div>
+
+      <div class="tr-controls" id="tr-pane-inperson">
+        <label class="tr-field">
+          <span class="tr-label">One person speaks</span>
+          <select id="tr-side-a"></select>
+        </label>
+
+        <label class="tr-field">
+          <span class="tr-label">The other speaks</span>
+          <select id="tr-side-b"></select>
+        </label>
+
+        <div class="tr-actions">
+          <button id="tr-start" class="tr-btn tr-btn-primary" type="button">Start listening</button>
+          <button id="tr-stop" class="tr-btn" type="button" hidden>Stop</button>
+        </div>
+      </div>
+
+      <div class="tr-controls" id="tr-pane-meeting" hidden>
         <label class="tr-field">
           <span class="tr-label">Your name</span>
           <input id="tr-name" type="text" maxlength="40" placeholder="Guest" autocomplete="name" />
@@ -48,12 +80,24 @@
           </select>
         </label>
 
+        <label class="tr-field">
+          <span class="tr-label">Room</span>
+          <input id="tr-room-code" type="text" maxlength="24" placeholder="main"
+                 autocomplete="off" spellcheck="false" />
+        </label>
+
         <div class="tr-actions">
-          <button id="tr-join" class="tr-btn tr-btn-primary" type="button">Join voice</button>
+          <button id="tr-join" class="tr-btn tr-btn-primary" type="button">Join meeting</button>
           <button id="tr-mute" class="tr-btn" type="button" hidden>Mute</button>
           <button id="tr-leave" class="tr-btn" type="button" hidden>Leave</button>
         </div>
       </div>
+
+      <p class="tr-share" id="tr-share" hidden>
+        <span class="tr-share-label">Invite others</span>
+        <a class="tr-share-link" id="tr-share-link" href="#"></a>
+        <button class="tr-btn tr-btn-small" id="tr-copy" type="button">Copy</button>
+      </p>
 
       <p class="tr-note" id="tr-note" role="status" hidden></p>
 

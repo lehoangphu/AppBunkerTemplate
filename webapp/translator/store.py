@@ -7,6 +7,7 @@ worker, and nothing to coordinate between workers.
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import delete, insert, select
@@ -28,6 +29,9 @@ MAX_LANG = 16
 MAX_TEXT = 2000
 MAX_CLIENT_ID = 64
 MAX_PITCH_PCT = 30
+MAX_ROOM = 24
+
+_ROOM_SEPARATORS = re.compile(r"[^a-z0-9]+")
 
 
 def _now() -> datetime:
@@ -50,6 +54,19 @@ def clean_lang(value) -> str:
 
 def clean_client_id(value) -> str:
     return clean_text(value, MAX_CLIENT_ID)
+
+
+def clean_room(value) -> str:
+    """Fold a typed room code to a canonical key.
+
+    Every run of unsafe characters collapses to a single hyphen, so ``Team 42``, ``TEAM--42``
+    and ``team_42`` all land in ``team-42``. People share room codes by voice and by hand, so
+    near-misses have to agree or two halves of a meeting end up in different rooms.
+    """
+    if not isinstance(value, str):
+        return DEFAULT_ROOM
+    code = _ROOM_SEPARATORS.sub("-", value.strip().lower()).strip("-")
+    return code[:MAX_ROOM].strip("-") or DEFAULT_ROOM
 
 
 def clean_translations(value) -> dict[str, str]:

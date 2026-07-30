@@ -35,26 +35,48 @@ the pattern for adding a new app.
 | Route         | Description                                                     |
 | ------------- | --------------------------------------------------------------- |
 | `/`           | Home page listing every app on offer                            |
-| `/translator` | Translator — real-time multilingual voice room                  |
+| `/translator` | Translator — live speech translation, in person or in a meeting room |
 | `/health`     | JSON health check, including the registered app count           |
 | `/health/db`  | Database connectivity check — 200 when reachable, 503 otherwise |
 
 ## Translator
 
-A shared voice room. Each participant picks **one language** — the language they speak *and* the
-language they hear everyone else in. Speak normally and everyone else hears you in theirs.
+Live speech translation, in two flavours, each usable two ways.
 
-**No audio ever crosses the server.** Each browser recognises its own microphone locally using the
-Azure Speech SDK, receives translated text for every other language in the room, and POSTs only
-text. Every listener synthesises the speech in their own browser. The server relays short-lived
-text and nothing else.
+|                 | **In person** (one device, two people) | **Online meeting** (many devices) |
+| --------------- | -------------------------------------- | --------------------------------- |
+| **Azure Speech** | Two languages, one microphone. Speech detects which of the two is being spoken and replies in the other. | A shared room. Each person picks one language and hears everyone in it. |
+| **GPT realtime** | The model listens and answers in the target language, in its own voice. Needs no Speech credentials at all. | The model translates for every language in the room; playback uses Azure neural voices. |
+
+Pick an engine and a mode with the tabs at the top of the page. The two engines write to the
+same room, so a meeting can mix them — one participant on Speech and another on GPT still hear
+each other.
+
+**Rooms.** Meeting mode is scoped by a room code, so several meetings can run at once. Codes fold
+to a canonical key (`Team 42`, `TEAM--42` and `team_42` are all `team-42`), and the page offers a
+share link. Omitting the code lands you in `main`.
+
+### How each mode moves audio
+
+- **Azure Speech (both modes)** — no audio ever crosses the server. Each browser recognises its
+  own microphone with the Speech SDK and, in meeting mode, POSTs only text; every listener
+  synthesises locally.
+- **GPT in person** — the browser captures one utterance as PCM and POSTs it; the server runs the
+  realtime model and returns the translated speech as WAV. The model does the whole job, so this
+  mode works even when `AZURE_SPEECH_KEY` is unset.
+- **GPT meeting** — same capture and POST, but the server returns *text* for every language in the
+  room and playback uses Azure neural voices. Synthesising N languages server-side per utterance
+  would be slow and costly; this keeps the fan-out cheap.
+
+Other behaviour:
 
 - **Live captions** appear as people speak, then settle into the transcript when a sentence
-  finishes.
+  finishes. GPT captions show as pending until the model answers.
 - **Voice matching** — the speaker's voice gender and pitch travel with the text, so each listener
   hears a similar-sounding voice in their own language. `Auto` estimates it from the microphone.
 - **Ephemeral by design.** Utterances live 30s, presence 12s, live captions 6s. Rows are pruned
   opportunistically on write, so there is no cron job and nothing to clean up.
+- Capture pauses while translated audio plays, so the microphone does not hear the translation.
 
 Eight languages ship today (English, Vietnamese, Spanish, French, Chinese, Japanese, Korean,
 German). Adding one is a single row in `webapp/translator/languages.py`.
@@ -68,22 +90,51 @@ Set these in the repo-root `.env` locally, and as App Service app settings in Az
 ```
 AZURE_SPEECH_KEY=<key>
 AZURE_SPEECH_REGION=eastus
+
+AZURE_OPENAI_ENDPOINT=<https://…services.ai.azure.com>
+AZURE_OPENAI_API_KEY=<key>
+AZURE_OPENAI_API_VERSION=2025-04-01-preview
+AZURE_OPENAI_REALTIME_DEPLOYMENT=gpt-realtime-2.1
+AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT=gpt-realtime-translate
 ```
 
-The key never reaches the browser: `POST /translator/speech/token` mints a ~10 minute token that
-the client refreshes on a timer. **Without these set the app degrades gracefully** — the room is
-replaced by a short explanatory note and the rest of the site is unaffected.
+No key ever reaches the browser. `POST /translator/speech/token` mints a ~10 minute Speech token
+that the client refreshes on a timer, and the realtime key is used only by the server.
 
-| Endpoint                              | Purpose                                          |
-| ------------------------------------- | ------------------------------------------------ |
+**Each capability degrades on its own** — the page reports exactly what is missing rather than
+failing whole:
+
+| Missing | Effect |
+| --- | --- |
+| `AZURE_SPEECH_KEY` | Both Azure Speech modes and GPT meeting playback are disabled. **GPT in person still works.** |
+| Azure OpenAI vars | Both GPT modes are disabled; Azure Speech is unaffected. |
+| `DATABASE_URL` | Meeting mode is disabled for both engines (it needs the relay). **In-person still works** for both. |
+
+`GET /translator/speech/config` returns `enabled` (Speech), `realtime` (Azure OpenAI) and `relay`
+(database). `GET /translator/gpt/config` returns the same three facts from its own side as
+`enabled` (Azure OpenAI), `speaks` (Speech, needed only for meeting playback) and `relay`. Between
+them the page can say exactly which of the four engine/mode combinations are available.
+
+| Endpoint                              | Purpose                                            |
+| ------------------------------------- | -------------------------------------------------- |
 | `GET /translator/speech/config`       | Non-secret bootstrap: `enabled`, region, languages |
-| `POST /translator/speech/token`       | Short-lived Speech token                         |
-| `POST /translator/voice/utterances`   | One finished utterance                           |
-| `GET /translator/voice/utterances`    | Rows newer than `?after=<id>`                    |
-| `POST /translator/voice/partial`      | Upsert the caller's live caption                 |
-| `GET /translator/voice/partials`      | Everyone's live captions                         |
-| `POST /translator/voice/presence`     | Heartbeat; returns the roster                    |
-| `POST /translator/voice/leave`        | Leave the room                                   |
+| `POST /translator/speech/token`       | Short-lived Speech token                           |
+| `GET /translator/gpt/config`          | Realtime availability and languages                |
+| `POST /translator/gpt/translate`      | PCM body in, translated speech out (in person)     |
+| `POST /translator/gpt/utterance`      | PCM body in, text for every room language out      |
+| `POST /translator/voice/utterances`   | One finished utterance                             |
+| `GET /translator/voice/utterances`    | Rows newer than `?after=<id>`                      |
+| `POST /translator/voice/partial`      | Upsert the caller's live caption                   |
+| `GET /translator/voice/partials`      | Everyone's live captions                           |
+| `POST /translator/voice/presence`     | Heartbeat; returns the roster                      |
+| `POST /translator/voice/leave`        | Leave the room                                     |
+
+Every relay endpoint takes an optional `?room=<code>`; omitting it uses the default room.
+
+> **Note.** `gpt-realtime-translate` is deployed but Azure does not yet accept it for realtime
+> sessions — it returns `OpperationNotSupported` (their spelling) and only exposes a
+> `transcription` intent. `realtime.py` therefore *prefers* it and falls back to
+> `gpt-realtime-2.1`, and will switch over automatically once Azure enables it.
 
 ## Run locally
 

@@ -158,9 +158,19 @@ end up at the root of the deployment package. Azure's Oryx build system requires
 - Do **not** move `app.py` or `requirements.txt` out of `webapp/`, and do not nest them deeper.
 - Do **not** change the workflow to zip the repo root — the build would stop installing
   dependencies and the app would fail at startup with an import error.
-- Keep the WSGI object in `app.py` named `app`. Oryx auto-detects `app:app`, which is why no
-  startup command is configured. Renaming it requires setting an explicit startup command
-  (`gunicorn --bind=0.0.0.0 --timeout 600 app:app`).
+- Keep the WSGI object in `app.py` named `app`. Oryx auto-detects `app:app`; renaming it would
+  require editing the startup command below.
+- An explicit **startup command is configured** and must stay:
+
+  ```
+  gunicorn --bind=0.0.0.0 --timeout 600 --workers 2 --threads 8 --access-logfile '-' --error-logfile '-' app:app
+  ```
+
+  The default is a **single sync worker**, which serialises every request. The Translator's GPT
+  endpoints block for 2–4s calling the realtime model, so one translation would stall polling for
+  everyone else in the meeting. `--threads` switches gunicorn to the `gthread` worker class, giving
+  2 × 8 concurrent requests — the workload is I/O-bound, so threads are the right lever. Reverting
+  to no startup command reintroduces the stall.
 
 ## Local development
 
@@ -281,8 +291,16 @@ The site is served at **`appbunker.org`** and **`www.appbunker.org`**, alongside
 - Verify changes before considering them done: install dependencies, confirm `import app` resolves
   the WSGI callable, and exercise the endpoints.
 - The app currently exposes `/` (the app directory), `/health` (JSON health check) and `/health/db`
-  (database check). Keep `/health` working — it is the quickest way to confirm a deployment
-  succeeded.
+  (database check), plus the Translator's own routes under `/translator/`. Keep `/health` working —
+  it is the quickest way to confirm a deployment succeeded.
+- **A capability that is unavailable must disable only itself.** Report it through the app's
+  `…/config` endpoint as a flag and let the page explain precisely what is missing. The Translator
+  returns `enabled` (Speech), `realtime` (Azure OpenAI) and `relay` (database) separately, so
+  losing the database disables meeting mode while in-person keeps working.
+- **Catch `RuntimeError` around database access, not just `SQLAlchemyError`.** `db.get_engine()`
+  raises `RuntimeError` when no connection string is configured, so a narrow `except` turns a
+  missing database into a 500 HTML page — which breaks JSON clients and violates the rule above.
+  `webapp/translator/api.py` uses `RELAY_ERRORS = (SQLAlchemyError, OSError, RuntimeError)`.
 
 ## Available Azure services and AI models
 
@@ -307,6 +325,42 @@ degrade to an explanatory empty state (see the pattern in the next section).
   variables — don't cross the two.
 - Realtime models pin behaviour to a dated `AZURE_OPENAI_API_VERSION`. Use the one already set
   rather than inventing a newer one.
+
+#### Calling the realtime models — findings, do not re-probe
+
+These were established empirically and cost a lot of time; `webapp/translator/realtime.py` is the
+working reference implementation.
+
+- **The browser cannot reach Azure realtime on this resource at all.** WebSocket subprotocol auth
+  returns 401, and WebRTC with a freshly minted ephemeral client secret *and* a valid SDP offer
+  also returns 401. An earlier 400 (`Offer did not have an audio media section`) was misleading —
+  SDP validation runs *before* auth, so a malformed offer masks the 401. **Call realtime from the
+  server**, as `realtime.py` does: the browser POSTs raw PCM and gets audio or text back.
+- Server-side connection: `wss://{host}/openai/v1/realtime?model={deployment}` with an `api-key`
+  header holding the real key.
+- **`gpt-realtime-translate` is deployed but not yet callable.** Realtime sessions against it fail
+  with 400 `OpperationNotSupported` (Azure's typo), and it exposes only a `transcription` intent.
+  An undeployed model returns `DeploymentNotFound` instead, which is how we know the deployment
+  exists but the capability is not exposed. `realtime.py` therefore tries the translate deployment
+  **first** and falls back to `gpt-realtime-2.1`, caching whichever wins — so it will switch over
+  on its own once Azure enables it. Don't remove the fallback.
+- **Match event names by suffix**, not equality (`endswith("audio.delta")`,
+  `"audio_transcript.done"`, `"input_audio_transcription.completed"`). The prefixes change between
+  API versions; tolerant matching is what makes it work across them.
+- **Never trust it to emit well-formed structured text.** Asked for a minified JSON object, the
+  same prompt returned `({"vi":"…"})` on some calls and `vi":"…` — no opening brace at all — on
+  roughly a quarter of them. This is a speech-first model. Ask for **one `code: value` line per
+  item** and parse defensively; `_parse_translations` also accepts JSON when it arrives intact and
+  salvages a line that lost its leading characters. That took the meeting fan-out from 75% to
+  12/12.
+- **The input transcript arrives on its own schedule.** Whisper's
+  `input_audio_transcription.completed` is independent of the response and can land *after*
+  `response.done`, so breaking out on `response.done` loses it — most often on fast replies. Keep
+  the short grace read (`_await_transcript`), bounded because a silent clip never produces the
+  event at all.
+- A session needs `audio.input.turn_detection: null` when you commit turns manually, PCM at
+  24 kHz mono, and `output_modalities` of `["audio"]` or `["text"]`.
+- Budget **2–4s per call**. That is why the App Service startup command runs threaded workers.
 - **gpt-5.6-terra** uses the newer **v1 Responses API** — its `AZURE_OPENAI_TERRA_ENDPOINT` already
   ends in `/openai/v1/responses`, so it takes **no** `*_API_VERSION` (the `v1` path replaces the
   dated `api-version` query param). Don't append one.

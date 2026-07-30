@@ -60,3 +60,21 @@ BY_CODE: dict[str, Language] = {language.code: language for language in LANGUAGE
 
 def as_client_payload() -> list[dict]:
     return [language.to_client() for language in LANGUAGES]
+
+
+def get(code) -> dict | None:
+    """Look up one language for the API layer, returning ``None`` for anything unknown."""
+    language = BY_CODE.get(code.strip()) if isinstance(code, str) else None
+    return language.to_client() if language else None
+
+
+def targets_for(codes, exclude: str = "") -> list[tuple[str, str]]:
+    """De-duplicated ``(code, label)`` pairs for the languages a room needs, minus the speaker."""
+    seen: list[tuple[str, str]] = []
+    taken: set[str] = {exclude}
+    for code in codes:
+        language = BY_CODE.get(code) if isinstance(code, str) else None
+        if language and language.code not in taken:
+            taken.add(language.code)
+            seen.append((language.code, language.label))
+    return seen

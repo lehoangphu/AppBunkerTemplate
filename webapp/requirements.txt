@@ -3,3 +3,4 @@ gunicorn==26.0.0
 SQLAlchemy==2.0.51
 psycopg[binary]==3.3.4
 python-dotenv==1.2.2
+websockets==17.0

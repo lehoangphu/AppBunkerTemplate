@@ -12,6 +12,13 @@ from translator import bp as translator_bp
 load_dotenv()
 
 app = Flask(__name__)
+
+# The translator's PCM endpoints read the request body into memory, so cap it before Werkzeug
+# allocates anything. Comfortably above realtime.MAX_AUDIO_BYTES (30s of 24 kHz mono PCM) while
+# still bounding what an unauthenticated caller can make a worker allocate. Over this, Flask
+# returns 413 instead of the process growing until App Service kills the container.
+app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
+
 app.register_blueprint(translator_bp)
 
 
