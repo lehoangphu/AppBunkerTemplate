@@ -15,6 +15,9 @@ const PARTIAL_THROTTLE_MS = 300;
 // The recognizer's ~2s default makes the room feel dead; this finalises at natural micro-pauses.
 const SEGMENTATION_SILENCE_MS = 350;
 
+const CONFIG_RETRIES = 3;
+const CONFIG_RETRY_MS = 1500;
+
 const AUTO_SAMPLE_INTERVAL_MS = 80;
 const AUTO_SAMPLE_FRAMES = 25;
 const AUTO_MIN_VOICED = 5;
@@ -26,6 +29,8 @@ const el = (id) => document.getElementById(id);
 const dom = {
   room: el("tr-room"),
   disabled: el("tr-disabled"),
+  offline: el("tr-offline"),
+  retry: el("tr-retry"),
   dot: el("tr-dot"),
   state: el("tr-state"),
   name: el("tr-name"),
@@ -67,6 +72,7 @@ const state = {
   liveRows: new Map(),
   voice: { gender: "female", pitchPct: 0 },
   autoRun: 0,
+  wired: false,
 };
 
 /* Small helpers ------------------------------------------------------------ */
@@ -788,6 +794,24 @@ async function toggleMute() {
 
 /* Boot --------------------------------------------------------------------- */
 
+// Deliberately does NOT reuse getJSON: that folds a failed request and a negative
+// answer into the same null, which is exactly the ambiguity this page must not have.
+async function loadConfig() {
+  for (let attempt = 0; attempt < CONFIG_RETRIES; attempt += 1) {
+    try {
+      const response = await fetch(BASE + "speech/config");
+      if (response.ok) return { config: await response.json() };
+    } catch {
+      /* retry below */
+    }
+    if (attempt < CONFIG_RETRIES - 1) {
+      // A dev server coming back up is usually gone for seconds, not minutes.
+      await new Promise((resolve) => setTimeout(resolve, CONFIG_RETRY_MS));
+    }
+  }
+  return { unreachable: true };
+}
+
 function populateLanguages() {
   dom.lang.replaceChildren();
   for (const language of state.config.languages) {
@@ -799,13 +823,21 @@ function populateLanguages() {
 }
 
 async function boot() {
-  const config = await getJSON("speech/config");
-  if (!config || !config.enabled) {
+  const result = await loadConfig();
+
+  if (result.unreachable) {
+    // A restarting server is the usual cause, and it is nothing like a missing key —
+    // saying "not configured" here would send you off editing environment variables.
+    dom.offline.hidden = false;
+    return;
+  }
+  if (!result.config.enabled) {
     // Nothing broken, just nothing to join.
     dom.disabled.hidden = false;
     return;
   }
 
+  const config = result.config;
   state.config = config;
   state.region = config.region;
   state.byCode = new Map(config.languages.map((language) => [language.code, language]));
@@ -821,6 +853,12 @@ async function boot() {
   if (savedVoice) dom.voice.value = savedVoice;
   state.myCode = dom.lang.value;
 
+  // boot() runs again on retry, so wiring must happen exactly once.
+  if (state.wired) {
+    dom.room.hidden = false;
+    return;
+  }
+
   dom.join.addEventListener("click", () => {
     // Synchronous, before any await — this is what lets audio play on mobile.
     unlockAudio();
@@ -835,8 +873,17 @@ async function boot() {
   window.addEventListener("beforeunload", () => {
     if (state.joined) sendLeaveBeacon();
   });
+  state.wired = true;
 
   dom.room.hidden = false;
 }
+
+dom.retry.addEventListener("click", () => {
+  dom.offline.hidden = true;
+  dom.retry.disabled = true;
+  boot().finally(() => {
+    dom.retry.disabled = false;
+  });
+});
 
 boot();
