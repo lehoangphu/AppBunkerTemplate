@@ -6,14 +6,13 @@
 <link rel="stylesheet" href="{{ url_for('translator.static', filename='css/translator.css') }}" />
 {% endblock %}
 
+{% block masthead_nav %}
+<a class="masthead-nav" href="{{ url_for('index') }}">&larr; All applications</a>
+{% endblock %}
+
 {% block content %}
 <main>
-  <nav class="crumb">
-    <a href="{{ url_for('index') }}">&larr; All applications</a>
-  </nav>
-
-  <section class="hero">
-    <p class="eyebrow">Application</p>
+  <section class="hero hero-sub">
     <h1>Translator</h1>
     <p class="lede">Talk in your language. Everyone else hears theirs.</p>
   </section>

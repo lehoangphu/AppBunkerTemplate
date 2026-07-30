@@ -70,8 +70,28 @@ a {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.75rem;
   padding-bottom: 1.25rem;
   border-bottom: 1px solid var(--line);
+}
+
+.masthead-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.masthead-nav {
+  padding-left: 0.9rem;
+  border-left: 1px solid var(--line);
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  transition: color 140ms ease;
+}
+
+.masthead-nav:hover {
+  color: var(--text);
 }
 
 .wordmark {
@@ -114,28 +134,14 @@ main {
   flex: 1;
 }
 
-.crumb {
-  padding-top: 2rem;
-  font-size: 0.75rem;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-}
-
-.crumb a {
-  transition: color 140ms ease;
-}
-
-.crumb a:hover {
-  color: var(--text);
-}
-
 .hero {
   padding: clamp(3.5rem, 11vw, 8rem) 0 clamp(3rem, 8vw, 5.5rem);
   max-width: 46rem;
 }
 
-.crumb + .hero {
-  padding-top: clamp(2rem, 6vw, 4rem);
+.hero-sub {
+  padding-top: 1.25rem;
+  padding-bottom: clamp(1.5rem, 4vw, 2.5rem);
 }
 
 .eyebrow {

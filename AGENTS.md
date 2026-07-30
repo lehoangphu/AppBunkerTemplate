@@ -100,13 +100,13 @@ Extend the shared shell so every app inherits the same look:
 
 {% block title %}Xyz — Prototype{% endblock %}
 
+{% block masthead_nav %}
+<a class="masthead-nav" href="{{ url_for('index') }}">&larr; All applications</a>
+{% endblock %}
+
 {% block content %}
 <main>
-  <nav class="crumb">
-    <a href="{{ url_for('index') }}">&larr; All applications</a>
-  </nav>
-
-  <section class="hero">
+  <section class="hero hero-sub">
     <p class="eyebrow">Application</p>
     <h1>Xyz</h1>
     <p class="lede">One short sentence on what it does.</p>
@@ -114,6 +114,10 @@ Extend the shared shell so every app inherits the same look:
 </main>
 {% endblock %}
 ```
+
+The `masthead_nav` block drops the "← All applications" link into the shared masthead row, next to
+the "Prototype" wordmark, so it costs no extra vertical space. `hero-sub` tightens the hero's top
+padding for a sub-app page (the home page keeps the airy default).
 
 ### 3. Register the blueprint in `webapp/app.py`
 
