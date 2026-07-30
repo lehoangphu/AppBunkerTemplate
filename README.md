@@ -14,7 +14,6 @@ webapp/                 # the Flask application (deployment package root)
   templates/            # shared Jinja templates
   static/               # shared CSS and other assets
   translator/           # an app, served at /translator
-docker-compose.yml      # local Postgres, dev only — never deployed
 .env.example            # template for local settings
 .github/workflows/      # CI/CD
 ```
@@ -33,11 +32,10 @@ the pattern for adding a new app.
 
 ## Run locally
 
-Start the database first, then the app:
+Set up the database once (see [Database](#database)), then:
 
 ```powershell
-docker compose up -d
-Copy-Item .env.example .env
+Copy-Item .env.example .env   # first time only
 
 cd webapp
 python -m venv .venv
@@ -48,12 +46,33 @@ python app.py
 
 Then browse to <http://localhost:8000>. Set `PORT` to use a different port.
 
-Stop the database with `docker compose down`; add `-v` to also drop its data volume.
-
 ## Database
 
-PostgreSQL 18 in both environments — a container locally, and Azure Database for PostgreSQL
-flexible server `phuprototype-database` in Azure.
+PostgreSQL 18 in both environments — installed natively on the development machine, and Azure
+Database for PostgreSQL flexible server `phuprototype-database` in Azure.
+
+### Local setup
+
+Install the server, which registers a `postgresql-x64-18` Windows service that starts
+automatically:
+
+```powershell
+winget install -e --id PostgreSQL.PostgreSQL.18 --override "--mode unattended --unattendedmodeui none --superpassword postgres --serverport 5432 --enable-components server,commandlinetools"
+```
+
+Then create the role and database that `.env.example` expects:
+
+```powershell
+$bin = "$env:ProgramFiles\PostgreSQL\18\bin"
+$env:PGPASSWORD = 'postgres'
+& "$bin\psql.exe" -U postgres -h localhost -d postgres -c "CREATE ROLE prototype LOGIN PASSWORD 'prototype'"
+& "$bin\psql.exe" -U postgres -h localhost -d postgres -c "CREATE DATABASE prototype OWNER prototype"
+```
+
+These credentials are local-only; the server listens on localhost. Manage the service with
+`Start-Service postgresql-x64-18` / `Stop-Service postgresql-x64-18`.
+
+### Configuration
 
 Connection details are always read from the environment, never from source. `webapp/db.py` checks
 these in order:

@@ -20,7 +20,6 @@ webapp/                   # the main web app — this folder IS the deployment p
   translator/             # an app (see the pattern below)
     __init__.py
     templates/translator/index.html
-docker-compose.yml        # local Postgres for development, never deployed
 .env.example              # template for local settings; `.env` is git-ignored
 .github/workflows/        # CI/CD
 .gitignore                # repo-wide, stays at root
@@ -33,8 +32,8 @@ README.md                 # repo-wide, stays at root
   belong to the same main web app — they are not separate deployments.
 - Implement each app as a Flask blueprint and register it in `webapp/app.py`. Add any new
   dependencies to the single `webapp/requirements.txt`.
-- Local-only development tooling (`docker-compose.yml`, `.env`, `.env.example`) stays at the **repo
-  root**, never inside `webapp/`, because everything under `webapp/` is deployed to Azure.
+- Local-only development tooling (`.env`, `.env.example`) stays at the **repo root**, never inside
+  `webapp/`, because everything under `webapp/` is deployed to Azure.
 
 ## Adding a new app
 
@@ -140,10 +139,10 @@ end up at the root of the deployment package. Azure's Oryx build system requires
 
 ## Local development
 
-Start the database, then the app:
+The database runs as the `postgresql-x64-18` Windows service and starts with the machine, so
+normally only the app needs starting:
 
 ```powershell
-docker compose up -d          # PostgreSQL 18 on localhost:5432
 Copy-Item .env.example .env   # first time only
 
 cd webapp
@@ -154,13 +153,15 @@ python app.py
 ```
 
 Serves on <http://localhost:8000>; override with the `PORT` environment variable.
-`docker compose down` stops the database, `-v` also drops its data volume.
 
 ## Database
 
-PostgreSQL 18 in both environments: a container locally, and Azure Database for PostgreSQL
-flexible server `phuprototype-database` in Azure.
+PostgreSQL 18 in both environments: installed natively on the development machine, and Azure
+Database for PostgreSQL flexible server `phuprototype-database` in Azure.
 
+- **Use a native install locally, not a container.** Install with
+  `winget install -e --id PostgreSQL.PostgreSQL.18`, then create the `prototype` role and database
+  that `.env.example` expects. README.md has the exact commands.
 - **Never hardcode credentials.** `webapp/db.py` reads them from the environment, checking
   `DATABASE_URL`, then `AZURE_POSTGRESQL_CONNECTIONSTRING`, then
   `CUSTOMCONNSTR_AZURE_POSTGRESQL_CONNECTIONSTRING`. Azure supplies a `Key=Value;` string rather
