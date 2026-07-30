@@ -312,6 +312,10 @@ The site is served at **`appbunker.org`** and **`www.appbunker.org`**, alongside
 ## Conventions
 
 - Never commit secrets, publish profiles, or credentials. Secrets belong in the repo-root `.env`.
+- **Adding or changing an environment variable means updating `.env.example` in the same change.**
+  It is the only list of what the app can be configured with that a fresh clone can see, so a
+  missing entry means a capability nobody knows exists. Names, regions, API versions and deployment
+  names go in filled; keys and endpoints stay blank.
 - Prefer the standard library and dependencies already present over adding new ones.
 - Verify changes before considering them done: install dependencies, confirm `import app` resolves
   the WSGI callable, and exercise the endpoints.
@@ -334,23 +338,50 @@ The site is served at **`appbunker.org`** and **`www.appbunker.org`**, alongside
 
 These Azure resources are already provisioned and wired into the repo-root `.env` (and, where an
 app needs them at runtime, into the App Service app settings). Build new apps on top of them rather
-than standing up new services. **Every variable below is read server-side only** — mint short-lived
-tokens or proxy calls through the backend, and never send a key or connection string to the browser.
-Treat each service as optional at import time: an app whose credentials are unset must still load and
-degrade to an explanatory empty state (see the pattern in the next section).
+than standing up new services. `.env.example` lists every variable below with the non-secret values
+already filled in, so start there. **Every variable below is read server-side only** — mint
+short-lived tokens or proxy calls through the backend, and never send a key or connection string to
+the browser. Treat each service as optional at import time: an app whose credentials are unset must
+still load and degrade to an explanatory empty state (see the pattern in the next section).
 
 ### AI models
 
 | Model | Kind | Deployment | Env vars |
 | ----- | ---- | ---------- | -------- |
 | **gpt-5.6-terra** | Azure OpenAI — text (v1 Responses API) | `gpt-5.6-terra` | `AZURE_OPENAI_TERRA_ENDPOINT`, `AZURE_OPENAI_TERRA_KEY`, `AZURE_OPENAI_TERRA_DEPLOYMENT` |
+| **gpt-5-mini** | Azure OpenAI — text, reasoning (v1 Responses API) | `gpt-5-mini` | `AZURE_OPENAI_GPT5_MINI_ENDPOINT`, `AZURE_OPENAI_GPT5_KEY`, `AZURE_OPENAI_GPT5_API_VERSION`, `AZURE_OPENAI_GPT5_MINI_DEPLOYMENT` |
+| **Phi-4-reasoning** | Foundry — text, reasoning (chat completions) | `Phi-4-reasoning` | `AZURE_PHI4_ENDPOINT`, `AZURE_PHI4_API_KEY`, `AZURE_PHI4_API_VERSION`, `AZURE_PHI4_DEPLOYMENT` |
 | **GPT realtime** | Azure OpenAI — realtime speech-to-speech (voice) | `gpt-realtime-2.1` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION` (`2025-04-01-preview`), `AZURE_OPENAI_REALTIME_DEPLOYMENT` |
 | **GPT realtime translate** | Azure OpenAI — realtime speech translation (voice) | `gpt-realtime-translate` | shares `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_API_VERSION`; deployment name in `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` |
 
 - The two realtime deployments **share one Azure OpenAI resource**, so they reuse the same
   `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_API_VERSION` and differ only by
-  deployment name. gpt-5.6-terra lives on a **separate** resource with its own `AZURE_OPENAI_TERRA_*`
-  variables — don't cross the two.
+  deployment name.
+- **`gpt-5.6-terra` is on that same resource**, not a separate one: `AZURE_OPENAI_TERRA_KEY` holds
+  the identical value to `AZURE_OPENAI_API_KEY`, and `AZURE_OPENAI_TERRA_ENDPOINT` is just
+  `AZURE_OPENAI_ENDPOINT` plus the `/openai/v1/responses` path. They are kept as separate variables
+  so an app can be pointed elsewhere later, but **rotating that one key takes out the Translator and
+  terra together**. gpt-5-mini and Phi-4 each live on their own resource, so those keys really are
+  distinct — don't cross them.
+
+  | Variable | Resource | Resource group | Subscription |
+  | -------- | -------- | -------------- | ------------ |
+  | `AZURE_SPEECH_KEY` | `PhuAzureSpeech` | `AI-Hub` | MSFT Employee 150 with limit |
+  | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_TERRA_KEY` | `phucredituscentral-resource` | `AI-Hub` | MSFT Employee 150 with limit |
+  | `AZURE_OPENAI_GPT5_KEY` | `phuopenai-resource` | `AI_150NoLimit` | 150 credit with pay, no limit |
+  | `AZURE_PHI4_API_KEY` | `FoundryNoLimit` | `AI_150NoLimit` | 150 credit with pay, no limit |
+
+  They are spread across two subscriptions, so `az cognitiveservices account keys list` finds only
+  some of them until you `az account set --subscription` to the right one.
+- **Only `AZURE_OPENAI_*` (realtime), `AZURE_OPENAI_TERRA_*`, `AZURE_SPEECH_*` and
+  `COMMUNICATION_SERVICES_CONNECTION_STRING` are set on the App Service.** gpt-5-mini and Phi-4 are
+  configured for local development only, so an app that ships using them must have its variables
+  added to the web app first or it will work locally and fail in production:
+
+  ```powershell
+  az webapp config appsettings set --resource-group prototype --name PhuPrototype `
+    --settings AZURE_PHI4_ENDPOINT=<...> AZURE_PHI4_API_KEY=<...>
+  ```
 - Realtime models pin behaviour to a dated `AZURE_OPENAI_API_VERSION`. Use the one already set
   rather than inventing a newer one.
 
@@ -391,7 +422,12 @@ working reference implementation.
 - Budget **2–4s per call**. That is why the App Service startup command runs threaded workers.
 - **gpt-5.6-terra** uses the newer **v1 Responses API** — its `AZURE_OPENAI_TERRA_ENDPOINT` already
   ends in `/openai/v1/responses`, so it takes **no** `*_API_VERSION` (the `v1` path replaces the
-  dated `api-version` query param). Don't append one.
+  dated `api-version` query param). Don't append one. **gpt-5-mini** is the same shape; **Phi-4**'s
+  endpoint likewise already ends in `/openai/v1/chat/completions`. For all three, POST to the
+  endpoint exactly as configured — appending `/openai/deployments/<name>/…` returns
+  `404 Resource not found`. Authenticate with an `api-key` header.
+- The two text reasoning models spend `max_output_tokens` on reasoning before they emit any text, so
+  a small budget comes back `"status": "incomplete"` with nothing to show. Give them room.
 
 ### Platform services
 
