@@ -1,0 +1,807 @@
+# Translator
+
+**Talk in your language. Everyone else hears theirs.**
+
+Live at <https://appbunker.org/translator> · source in `webapp/translator/`
+
+This document describes how the app works today, in enough detail to rebuild it from
+scratch. It is the specification, not a tour — where a number or a name is load-bearing, it
+says so.
+
+> **Keep this file current.** Any change to how the Translator behaves must be reflected
+> here and mirrored to `Q:\g\documentation\translator.md`. See
+> [Keeping this document honest](#keeping-this-document-honest).
+
+---
+
+## 1. What it does
+
+Two people who don't share a language can talk, either sitting at one device or joining a
+room from anywhere in the world. Two independent engines do the translating, and each works
+in both situations — four combinations in all.
+
+|  | **In person** — one device, two people | **Online meeting** — many devices, many people |
+|---|---|---|
+| **Azure Speech** | One recognizer auto-detects which of the two chosen languages is being spoken and speaks the other back. | Everyone joins a room code, speaks their own language, and hears everyone else in theirs. |
+| **GPT realtime** | The model hears either language and answers in the other, in its own voice. | The model translates each utterance into every language present; the relay carries text and each browser reads it aloud. |
+
+The two engines are genuinely different trade-offs, which is why both exist:
+
+- **Azure Speech** is fast (sub-second) and no audio ever leaves the browser — only text
+  crosses the server. It translates literally.
+- **GPT realtime** takes 2–4 seconds per utterance because the audio round-trips through our
+  server to the model, but it handles idiom, register and tone far better.
+
+Both engines write into **the same room-scoped relay**, so a meeting can mix them: one
+participant on Azure Speech and another on GPT realtime still see and hear each other.
+
+---
+
+## 2. Where everything lives
+
+```
+webapp/translator/
+  __init__.py                    blueprint + the page route; imports api last
+  api.py                         every JSON endpoint
+  realtime.py                    Azure OpenAI realtime client (server-side)
+  speech.py                      Azure AI Speech config + token minting
+  store.py                       relay reads/writes, input cleaning, TTL pruning
+  schema.py                      the three tables, created lazily
+  languages.py                   the language table — the single source of truth
+  translator.md                  this document
+  templates/translator/
+    index.html                   the whole page; extends the shared base.html
+  static/css/
+    translator.css               all styling, every class prefixed .tr-
+  static/js/
+    translator.js                entry point: boot, tabs, session lifecycle
+    shared.js                    BASE, cookies, fetch wrappers, the one AudioContext
+    ui.js                        the only module that touches the DOM
+    speech.js                    Speech SDK loading, token refresh, TTS queue
+    capture.js                   microphone → utterance segmentation (GPT engine)
+    pcm-worklet.js               AudioWorklet: frames + loudness, nothing else
+    voice.js                     male/female pitch estimate for voice matching
+    meeting.js                   engine-agnostic room half: presence, polling, playback
+    azure-engine.js              Azure Speech engine: inPerson() + meeting()
+    gpt-engine.js                GPT realtime engine: inPerson() + meeting()
+```
+
+Nothing else in the repo is Translator-specific except one line in `webapp/app.py`
+(`app.register_blueprint(translator_bp)`), one entry in `webapp/registry.py`, and
+`websockets==17.0` in `webapp/requirements.txt`.
+
+### Blueprint wiring
+
+```python
+# webapp/translator/__init__.py
+bp = Blueprint("translator", __name__, url_prefix="/translator",
+               template_folder="templates", static_folder="static")
+
+@bp.route("/", strict_slashes=False)          # both /translator and /translator/ serve the page
+def index():
+    return render_template("translator/index.html")
+
+from .api import register_api                  # deferred: the blueprint must exist first
+register_api(bp)
+```
+
+The `from .api import register_api` sits at the **bottom of the file on purpose**. `api.py`
+imports nothing from `__init__`, but the deferred import keeps the ordering obvious and stops
+a future edit from creating a cycle.
+
+---
+
+## 3. Architecture
+
+### The shape of it
+
+```mermaid
+flowchart TB
+    subgraph B["Browser"]
+        UI["translator.js — tabs, lifecycle"]
+        AZ["azure-engine.js"]
+        GP["gpt-engine.js"]
+        CAP["capture.js + pcm-worklet.js"]
+        SPK["speech.js — SDK, token, TTS queue"]
+        MTG["meeting.js — presence + polling"]
+    end
+
+    subgraph S["Flask server"]
+        API["api.py"]
+        RT["realtime.py"]
+        SP["speech.py"]
+        ST["store.py → schema.py"]
+    end
+
+    subgraph A["Azure"]
+        SPEECH["AI Speech — STT / translate / neural TTS"]
+        OAI["Azure OpenAI realtime — WebSocket"]
+        PG[("PostgreSQL — 3 ephemeral tables")]
+    end
+
+    UI --> AZ & GP
+    AZ -->|"SDK, browser-side"| SPEECH
+    GP --> CAP
+    CAP -->|"raw PCM16 24 kHz"| API
+    API --> RT -->|"wss + api-key"| OAI
+    SPK -->|"token"| API --> SP -->|"issueToken"| SPEECH
+    SPK -->|"synthesize"| SPEECH
+    AZ & GP --> MTG -->|"poll 250 ms"| API --> ST --> PG
+```
+
+### Why the GPT path runs on the server
+
+This is the single most important design constraint, and it was established the hard way.
+
+**The browser cannot reach Azure realtime on this resource at all.**
+
+- WebSocket with subprotocol authentication → **401**.
+- WebRTC with a freshly minted ephemeral client secret *and* a valid SDP offer → **401**.
+
+An earlier attempt returned `400 Offer did not have an audio media section`, which was
+misleading: SDP validation runs *before* authentication, so a malformed offer masks the 401.
+Once the offer was valid, the 401 appeared.
+
+Only the real subscription key is accepted, and that key must never reach a browser. So the
+browser's job is reduced to cutting the microphone into whole utterances and POSTing them;
+`realtime.py` makes the model call. **Do not re-probe this** — it cost a lot of time to
+establish.
+
+### The four flows
+
+**Azure Speech, in person** — everything happens in the browser. One
+`TranslationRecognizer` is configured with both languages as targets and
+`AutoDetectSourceLanguageConfig` over both locales, with continuous language identification.
+When a phrase finalises, the detected locale decides direction, the opposite language's
+translation is read out of the result, and `speech.js` synthesises it. The server is never
+called except to mint a token.
+
+**Azure Speech, meeting** — one recognizer with the speaker's locale as source and *every
+other language* as a target. Interim results are throttled to `/voice/partial`; final results
+POST to `/voice/utterances` carrying all translations at once. Everyone polls, picks the
+translation for their own language, and speaks it.
+
+**GPT realtime, in person** — `capture.js` cuts an utterance and POSTs raw PCM to
+`/gpt/translate?source=A&target=B`. Because both languages are named, the model interprets in
+whichever direction it hears. It answers with **audio**, returned as base64 WAV and played
+directly. The microphone is paused while the answer plays, or the reply would be captured as a
+new utterance. **This combination needs no Azure Speech at all** — the model both hears and
+speaks.
+
+**GPT realtime, meeting** — the same capture, POSTed to `/gpt/utterance`. The server
+heartbeats presence (so the speaker never expires while the model is thinking), works out
+which languages the room needs, asks for one line per language, stores the result in the
+relay, and returns it. Playback uses **Azure neural voices**, not the model — synthesising N
+languages server-side per utterance would be slow and expensive.
+
+---
+
+## 4. HTTP API
+
+Everything is under `/translator`. There is no authentication — anyone with the URL can use
+it, which is a deliberate simplification for a prototype and a real consideration before wider
+release.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/translator/` | The page |
+| GET | `/translator/speech/config` | Page bootstrap — **all four capability flags** |
+| POST | `/translator/speech/token` | Mint a ~10 minute Speech token |
+| GET | `/translator/gpt/config` | GPT capability report |
+| POST | `/translator/gpt/translate` | In person: PCM in, translated **speech** out |
+| POST | `/translator/gpt/utterance` | Meeting: PCM in, fan out to every language, relay it |
+| POST | `/translator/voice/utterances` | Relay a finished utterance |
+| GET | `/translator/voice/utterances` | Poll utterances after a cursor |
+| POST | `/translator/voice/partial` | Upsert this client's live phrase |
+| GET | `/translator/voice/partials` | Poll everyone's live phrases |
+| POST | `/translator/voice/presence` | Heartbeat, returns the roster |
+| POST | `/translator/voice/leave` | Leave immediately (`sendBeacon`) |
+| GET | `/translator/static/<path>` | App assets |
+
+### `GET /speech/config`
+
+Despite the name this is **the page's bootstrap**, and the client fetches nothing else at
+boot. It carries every capability flag:
+
+```json
+{
+  "enabled": true,          // Azure Speech key + region are set
+  "region": "centralus",    // null when disabled
+  "realtime": true,         // Azure OpenAI endpoint + key + a deployment are set
+  "relay": true,            // a database connection string is configured
+  "defaultRoom": "main",
+  "languages": [ { "code": "en", "label": "English", "locale": "en-US",
+                   "translation": "en",
+                   "voices": { "default": "...", "female": "...", "male": "..." } } ]
+}
+```
+
+> **Note.** `/gpt/config` exists to satisfy the repo convention that every app reports its own
+> capabilities, and it is what health checks should hit. The page itself does **not** call it —
+> `realtime` on `/speech/config` is what drives the GPT tab. If you rebuild this, either keep
+> both or collapse them into one `/config`; don't leave the client reading a flag from an
+> endpoint whose name implies a different engine.
+
+### `POST /speech/token`
+
+No body. `200 {"token": "...", "region": "centralus"}`, or `503` when Speech is unconfigured,
+or `502` when the upstream token service fails. The subscription key never leaves the server;
+the browser refreshes this every 8 minutes against a ~10 minute lifetime.
+
+### `GET /gpt/config`
+
+```json
+{ "enabled": true, "speaks": true, "relay": true, "defaultRoom": "main", "languages": [...] }
+```
+
+`enabled` is the realtime model; **`speaks` is Azure Speech**, because GPT meeting mode needs a
+neural voice to read translations aloud. They are separate so losing one doesn't disable the
+other.
+
+### `POST /gpt/translate` — in person
+
+Body is **raw 24 kHz mono PCM16**, `Content-Type: application/octet-stream`. No transcoding
+happens on either side; this is the format the model wants.
+
+| Query | Required | Meaning |
+|---|---|---|
+| `target` | yes | Language code to answer in. Unknown → `400` |
+| `source` | no | The other language. Supplying it enables bidirectional mode |
+| `voice` | no | Model voice, default `alloy` |
+
+When `source` is present and differs from `target`, the instructions name both languages, so
+the model translates in whichever direction it hears — exactly what two people sharing a
+device need.
+
+```json
+{ "heard": "Good morning everyone.",
+  "text":  "Buenos días a todos.",
+  "audio": "<base64 WAV>", "mime": "audio/wav", "deployment": "gpt-realtime-2.1" }
+```
+
+`503` when realtime is unconfigured, `502` when the model call fails, `413` over 4 MB.
+
+### `POST /gpt/utterance` — meeting
+
+Same raw PCM body. **Returns `201`, not `200`.**
+
+| Query | Meaning |
+|---|---|
+| `room` | Room code — folded server-side |
+| `clientId` | This browser's id, so it can skip its own utterance on poll |
+| `name` | Display name |
+| `lang` | The **speaker's** language code |
+| `voiceGender` | `male` \| `female`, carried to listeners |
+| `pitchPct` | −30…30, carried to listeners |
+
+Order of work matters: presence heartbeat **first** (its return value is the roster, so the
+speaker cannot expire while the model is thinking), then compute targets, then call the model,
+then store.
+
+Returns the stored row plus `roster`. If nothing was recognised it returns
+`200 {"skipped": true, "roster": [...]}` instead — a `200` here means *heard nothing*, which
+is why the success case is `201`.
+
+### The shared relay
+
+Both engines use these, which is what lets a room mix engines.
+
+**`POST /voice/utterances`** — JSON body `{clientId, fromName, sourceLang, sourceText,
+translations, voiceGender, pitchPct, room}`. `sourceText` is required (`400` without it).
+Returns `201` and the stored row.
+
+**`GET /voice/utterances?after=<id>&room=<code>`** — returns a **bare JSON array**, not a
+wrapped object. Oldest first, max 50, only rows newer than the cursor and inside the TTL.
+
+**`POST /voice/partial`** → `204`. Empty `sourceText` **clears** the row rather than storing a
+blank. **`GET /voice/partials?room=`** → bare array.
+
+**`POST /voice/presence`** — `{clientId, name, lang, room}` → `{"roster": [{clientId, name,
+lang}]}`. Prunes stale rows in the same transaction.
+
+**`POST /voice/leave`** → `204`, always, even on failure — it is called via `sendBeacon` and
+the response is never read.
+
+### Errors
+
+| Status | When |
+|---|---|
+| `400` | Unknown target language; missing `sourceText` |
+| `413` | Body over `MAX_CONTENT_LENGTH` (4 MB) — **returned as JSON**, not Flask's HTML page |
+| `502` | Speech token service or the realtime model failed |
+| `503` | A capability is unconfigured, or the database is unreachable |
+
+`RELAY_ERRORS = (SQLAlchemyError, OSError, RuntimeError)` — **the `RuntimeError` is
+essential.** `db.get_engine()` raises it when no connection string is set, so catching only
+SQLAlchemy errors turns a missing database into a 500 HTML page from every relay route, which
+breaks JSON clients.
+
+---
+
+## 5. Database
+
+Three tables, all prefixed `translator_` per the repo-wide rule that every app namespaces its
+tables. Nothing here is durable history.
+
+```mermaid
+erDiagram
+    translator_utterances {
+        int id PK "autoincrement — doubles as the poll cursor"
+        string room "indexed"
+        string client_id "so a client can skip its own row"
+        string from_name
+        string source_lang
+        text source_text
+        text translations "JSON as text, portable across backends"
+        string voice_gender
+        int pitch_pct
+        datetime created_at "indexed, TTL 30s"
+    }
+    translator_presence {
+        int id PK
+        string room
+        string client_id
+        string name
+        string lang
+        datetime last_seen "TTL 12s"
+    }
+    translator_partials {
+        int id PK
+        string room
+        string client_id "one row per client"
+        string from_name
+        string source_lang
+        text source_text
+        text translations
+        datetime updated_at "TTL 6s"
+    }
+```
+
+### Two design rules that matter
+
+**Every write prunes expired rows in the same transaction.** There is no cron job, no
+background worker and nothing to coordinate between gunicorn workers. Rows simply stop being
+returned and get deleted by whoever writes next.
+
+**The schema is created lazily and tolerates a race.** `ensure_schema()` runs on the first API
+call, not at import, so the app still starts and serves pages when the database is
+unreachable. Several workers can race on first request, so a `SQLAlchemyError` from
+`create_all` is swallowed if the tables now exist.
+
+### TTLs
+
+| Constant | Value | Why |
+|---|---|---|
+| `UTTERANCE_TTL` | 30 s | Long enough to survive a slow poll, short enough that a late joiner isn't buried |
+| `PRESENCE_TTL` | 12 s | 4× the 3 s heartbeat, so one dropped beat doesn't evict anyone |
+| `PARTIAL_TTL` | 6 s | Live text is worthless once stale; ghosts must disappear quickly |
+| `UTTERANCE_PAGE_SIZE` | 50 | Bounds a poll after a stall |
+
+Input caps: name 40, lang 16, text 2000, clientId 64, room 24, pitch ±30.
+
+### Room codes — both sides must fold identically
+
+```python
+_ROOM_SEPARATORS = re.compile(r"[^a-z0-9]+")
+code = _ROOM_SEPARATORS.sub("-", value.strip().lower()).strip("-")
+return code[:MAX_ROOM].strip("-") or DEFAULT_ROOM
+```
+
+```javascript
+const code = raw.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+return code.slice(0, 24).replace(/-+$/, "") || state.config.defaultRoom;
+```
+
+`Team 42`, `TEAM--42` and `team_42` all fold to `team-42`. **Each run of unsafe characters
+collapses to a single hyphen** — an earlier version replaced characters one-for-one, so
+`TEAM--42` became `team--42` and the share link pointed at a different room than the one the
+request landed in. The trailing `.strip("-")` after truncation matters too: a code cut at 24
+characters can end on a hyphen.
+
+If you change one side, change the other, and test them against each other with the same
+inputs.
+
+---
+
+## 6. Server modules
+
+### `speech.py`
+
+Reads `AZURE_SPEECH_KEY` / `SPEECH_KEY` and `AZURE_SPEECH_REGION` / `SPEECH_REGION`.
+`is_enabled()` requires **both**. `mint_token()` POSTs to
+`https://{region}.api.cognitive.microsoft.com/sts/v1.0/issueToken` with the key in
+`Ocp-Apim-Subscription-Key` and returns the token — valid roughly ten minutes. Raises
+`SpeechError` on any failure; the API layer turns that into a `502`.
+
+### `languages.py`
+
+The single source of truth. Adding a language is a one-line change to `_TABLE` and nothing
+else.
+
+```python
+# code, label, recognition locale, translation target, female voice, male voice
+("en", "English",            "en-US", "en",      "en-US-JennyNeural",   "en-US-GuyNeural"),
+("vi", "Vietnamese",         "vi-VN", "vi",      "vi-VN-HoaiMyNeural",  "vi-VN-NamMinhNeural"),
+("es", "Spanish",            "es-ES", "es",      "es-ES-ElviraNeural",  "es-ES-AlvaroNeural"),
+("fr", "French",             "fr-FR", "fr",      "fr-FR-DeniseNeural",  "fr-FR-HenriNeural"),
+("zh", "Chinese (Mandarin)", "zh-CN", "zh-Hans", "zh-CN-XiaoxiaoNeural","zh-CN-YunxiNeural"),
+("ja", "Japanese",           "ja-JP", "ja",      "ja-JP-NanamiNeural",  "ja-JP-KeitaNeural"),
+("ko", "Korean",             "ko-KR", "ko",      "ko-KR-SunHiNeural",   "ko-KR-InJoonNeural"),
+("de", "German",             "de-DE", "de",      "de-DE-KatjaNeural",   "de-DE-ConradNeural"),
+```
+
+**Four identifiers per language, and they genuinely differ.** Chinese recognises as `zh-CN`
+but translates to `zh-Hans`. Do not collapse them: `code` is our canonical key everywhere,
+`locale` goes to the recognizer, `translation` goes to `addTargetLanguage()` *and* is the key
+results come back under.
+
+`targets_for(codes, exclude)` returns de-duplicated `(code, label)` pairs for a room minus the
+speaker — this is what decides which languages the model is asked for.
+
+### `realtime.py`
+
+The whole GPT integration. Public surface:
+
+| Function | Purpose |
+|---|---|
+| `is_enabled()` | endpoint + key + at least one deployment |
+| `deployments()` | preferred first, duplicates collapsed |
+| `translate_to_speech(pcm, *, target_label, source_label, pair_label, voice)` | one target, audio + text back |
+| `translate_to_texts(pcm, *, targets)` | many targets, text only |
+| `wav_bytes(pcm)` | wrap PCM16 in a WAV header so the browser can `decodeAudioData` it |
+| `active_deployment()` | which deployment last worked |
+
+Connection: `wss://{host}/openai/v1/realtime?model={deployment}` with the real key in an
+`api-key` header.
+
+Session shape:
+
+```python
+{ "type": "realtime",
+  "instructions": "...",
+  "output_modalities": ["audio"] | ["text"],
+  "audio": { "input": { "format": {"type": "audio/pcm", "rate": 24000},
+                        "turn_detection": None,                       # we commit turns ourselves
+                        "transcription": {"model": "whisper-1"} },
+             "output": { "format": {...}, "voice": "alloy" } } }        # only when audio_out
+```
+
+Then: `session.update` → chunked `input_audio_buffer.append` → `input_audio_buffer.commit` →
+`response.create` → read events until `response.done`.
+
+Audio bounds: minimum 200 ms (below that there is no speech), maximum 30 s.
+
+#### Five findings that the implementation depends on
+
+These were established empirically and are expensive to rediscover.
+
+**1. Match event names by suffix, never equality.** The prefixes change between API versions.
+The code matches `endswith("audio.delta")`, `endswith("audio_transcript.done")`,
+`endswith("input_audio_transcription.completed")`. Tolerant matching is what makes it work
+across versions.
+
+**2. The transcript arrives on its own schedule.** Whisper's
+`input_audio_transcription.completed` is independent of the response and can land *after*
+`response.done` — fast replies routinely win that race. Breaking out on `response.done` loses
+it, and the utterance gets reported as unrecognisable when it was heard perfectly.
+`_await_transcript()` does a bounded 5 s grace read, bounded because a genuinely silent clip
+never produces the event at all.
+
+**3. The model does not reliably emit valid JSON.** Asked for a minified JSON object, the same
+prompt returned `({"vi":"…"})` on some calls and `vi":"…` — *no opening brace at all* — on
+roughly a quarter. This was confirmed by dumping the raw event stream, so it is the model's
+output and not delta loss. It is a speech-first model; never depend on a leading token from
+it.
+
+The fix: ask for **one `code: value` line per language** and parse defensively.
+`_parse_translations()` tries JSON first (in case it arrives intact), then line-by-line, then
+salvages — when exactly one target and one unclaimed line are left over, they can only belong
+to each other. This took meeting fan-out reliability from ~75% to 12/12.
+
+**4. `gpt-realtime-translate` is deployed but not yet callable.** Realtime sessions against it
+fail with `400 OpperationNotSupported` (Azure's typo, not ours) and it exposes only a
+`transcription` intent. An *undeployed* model returns `DeploymentNotFound` instead, which is
+how we know the deployment exists but the capability isn't exposed.
+
+So `_converse()` tries the translate deployment **first** and falls back to
+`gpt-realtime-2.1`, caching whichever wins in the module-global `_chosen`. **Do not remove the
+fallback** — it means the app switches over on its own the moment Azure enables the model.
+
+**5. Budget 2–4 seconds per call.** That is why App Service runs threaded workers (§9).
+
+Thread safety: `_chosen` is a single atomic global rebind, and `asyncio.run()` builds a fresh
+loop per thread, so both are safe under gunicorn's `gthread` worker.
+
+### `store.py` and `schema.py`
+
+Covered in §5. Every public function calls `ensure_schema()` first. `add_utterance()` also
+deletes that client's partial in the same transaction — a final supersedes the live phrase it
+came from. `upsert_partial()` is delete-then-insert rather than a dialect-specific upsert.
+
+---
+
+## 7. Client modules
+
+Ten ES modules, loaded as `<script type="module">`. `BASE` is derived from
+`import.meta.url` (`new URL("../../", import.meta.url).pathname` → `/translator/`), so nothing
+hardcodes the mount path.
+
+| Module | Owns |
+|---|---|
+| `translator.js` | Boot, config load with retry, tabs, session lifecycle, cookies |
+| `ui.js` | **Every** DOM reference — engines never query the document |
+| `shared.js` | `BASE`, cookies, `postJSON`/`getJSON`/`postAudio`, the single `AudioContext` |
+| `speech.js` | SDK import, token refresh, `synthesize()`, the serialised playback queue |
+| `capture.js` | Microphone → utterance segmentation with an adaptive threshold |
+| `pcm-worklet.js` | Audio-thread work only: 2048-sample frames + RMS |
+| `voice.js` | Autocorrelation pitch estimate → `{gender, pitchPct}` |
+| `meeting.js` | Presence, polling, playback — **engine-agnostic** |
+| `azure-engine.js` | `inPerson()` and `meeting()` for Azure Speech |
+| `gpt-engine.js` | `inPerson()` and `meeting()` for GPT realtime |
+
+### The engine contract
+
+Each engine exports `inPerson(context)` and `meeting(context)`, both async, both returning a
+session handle:
+
+```javascript
+{ supportsMute: boolean,
+  async setMuted(value) { ... },   // only when supportsMute
+  async stop() { ... } }           // must be idempotent-safe and always tear down
+```
+
+`context` carries `{config, byCode, speech, clientId, myCode, myName, room, voice, sideA,
+sideB, onNote, onStatus}`. That uniformity is what lets `translator.js` treat the four
+combinations identically.
+
+### Capability gating
+
+```javascript
+function needsSpeech(engine, mode) {
+  return !(engine === "gpt" && mode === "inperson");
+}
+```
+
+GPT face-to-face is the one combination that needs no Azure Speech — the model both hears and
+answers. Everything else needs a token, for recognition or for playback.
+
+`unavailableReason()` turns the three flags into one specific sentence per combination, and
+the Start/Join button is disabled while a reason exists. Face to face never touches the relay,
+so a missing database rules out **meetings only**.
+
+### Boot
+
+`loadConfig()` retries three times, 1.5 s apart. It deliberately does **not** reuse
+`getJSON()`, because that folds a failed request and a negative answer into the same `null` —
+exactly the ambiguity this page must not have:
+
+- **request failed** → "Can't reach the server" + a retry button (a restarting dev server)
+- **`enabled` and `realtime` both false** → "Voice translation isn't configured"
+
+Telling these apart matters. Saying "not configured" when the server is merely restarting
+sends you off editing environment variables for no reason.
+
+`restoreChoices()` restores from cookies (`tr_engine`, `tr_mode`, `tr_lang`, `tr_side_a`,
+`tr_side_b`, `tr_name`, `tr_voice`, `tr_room`). **A `?room=` link beats the cookie and forces
+meeting mode** — someone is waiting in that room; that is the whole point of the link.
+
+### Audio capture (GPT path)
+
+`capture.js` cuts the stream at natural pauses with an **adaptive** threshold:
+
+```javascript
+noise = noise === null ? rms : Math.min(rms, noise * 1.02 + 0.0005);
+const startAt = Math.max(FLOOR_START, noise * START_OVER_NOISE);   // 0.02, 4×
+const stopAt  = Math.max(FLOOR_STOP,  noise * STOP_OVER_NOISE);    // 0.012, 2.5×
+```
+
+It falls to a quiet room quickly and rises to a noisy one slowly, so a passing truck doesn't
+permanently deafen the detector. A fixed threshold either clips quiet speakers in a silent
+room or triggers constantly in a noisy one, and neither is recoverable from the UI.
+
+| Constant | Value | Why |
+|---|---|---|
+| `PREROLL_FRAMES` | 6 (~250 ms) | Kept before onset so the first syllable is never clipped |
+| `HANG_MS` | 700 | Silence that ends an utterance |
+| `MIN_SEGMENT_MS` | 400 | Below this it's a cough |
+| `MAX_SEGMENT_MS` | 15000 | Force a cut so a monologue still gets translated |
+
+The worklet graph terminates in a **muted gain node** connected to the destination: a worklet
+only runs while connected to the destination, but routing the microphone to the speakers would
+howl.
+
+Two failure modes are handled explicitly:
+
+- `startCapture()` unwinds the stream *and* the AudioContext if anything after `getUserMedia`
+  throws (loading the worklet is a network fetch). Without it the microphone stays open with
+  no handle to close it, the tab keeps its recording light on, and each retry strands another
+  context until the browser refuses to make more.
+- Playback pauses capture on both engines, or the translated reply is captured as a new
+  utterance and the room talks to itself.
+
+### Playback
+
+One `AudioContext`, created inside the click that starts a session — mobile browsers only
+allow audio that starts in a user gesture, so `unlockAudio()` **must** run synchronously in
+the handler.
+
+`speech.js` serialises synthesis behind a single `playing` flag: two translations talking over
+each other is worse than one arriving late. A failed synthesis refreshes the token and retries
+**once** (an expired token is the usual cause). Plain text is used when `pitchPct` is 0,
+sidestepping XML escaping entirely; SSML only when pitch is actually being applied.
+
+### Voice matching
+
+`voice.js` samples ~2 s on a throwaway stream, estimates F0 by autocorrelation over 70–350 Hz,
+takes the median of voiced frames, and calls it male below 165 Hz. It returns
+`{gender, pitchPct}` clamped to ±15, or `null` when inconclusive — it is a convenience, never
+a gate.
+
+**`state.voice` is mutated in place, never reassigned.** A running session captured that
+object when it started, so replacing it would strand the session on the old value and make
+both auto-detection and mid-session voice changes silently do nothing. `state.autoRun` is a
+generation counter that cancels sampling already in flight.
+
+### Meeting loop
+
+| Timer | Interval |
+|---|---|
+| Utterance poll | 250 ms |
+| Partial poll | every other tick (500 ms) — live text can lag |
+| Presence heartbeat | 3 s |
+| Partial send throttle | 300 ms |
+
+On join, the cursor is **primed to the newest id** — otherwise a joiner gets the entire
+backlog read aloud at once. Rows whose `clientId` is mine are skipped: I already rendered that
+caption locally. `textForMe()` falls back to `sourceText` when a speaker shares my language,
+since there is no translation entry for it.
+
+---
+
+## 8. Configuration
+
+Every variable is read **server-side only**. Nothing here is ever sent to a browser.
+
+| Variable | Needed for | Notes |
+|---|---|---|
+| `AZURE_SPEECH_KEY` | Azure Speech engine; GPT meeting playback | `SPEECH_KEY` also accepted |
+| `AZURE_SPEECH_REGION` | same | `SPEECH_REGION` also accepted; currently `centralus` |
+| `AZURE_OPENAI_ENDPOINT` | GPT engine | Host of the realtime resource |
+| `AZURE_OPENAI_API_KEY` | GPT engine | The real key — server-side only, always |
+| `AZURE_OPENAI_REALTIME_DEPLOYMENT` | GPT engine | Fallback deployment (`gpt-realtime-2.1`) |
+| `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` | GPT engine | Tried **first** (`gpt-realtime-translate`) |
+| `DATABASE_URL` | Meetings (both engines) | Or the Azure connection-string variants |
+
+Locally these live in the **repo-root `.env`** (git-ignored, never inside `webapp/`). In
+production they are App Service application settings.
+
+`AZURE_OPENAI_API_VERSION` is not read by `realtime.py` — the `/openai/v1/realtime` path
+carries the version. It remains in `.env` for other consumers.
+
+### Degradation — each capability disables only itself
+
+| Missing | Azure in person | Azure meeting | GPT in person | GPT meeting |
+|---|:---:|:---:|:---:|:---:|
+| nothing | ✅ | ✅ | ✅ | ✅ |
+| Speech | ❌ | ❌ | ✅ | ❌ |
+| Azure OpenAI | ✅ | ✅ | ❌ | ❌ |
+| database | ✅ | ❌ | ✅ | ❌ |
+| Speech + OpenAI | ❌ | ❌ | ❌ | ❌ (page shows the disabled state) |
+
+This is a house rule, not an accident: **a capability that is unavailable must disable only
+itself**, report through the app's config endpoint as a flag, and let the page explain exactly
+what is missing.
+
+---
+
+## 9. Deployment
+
+The Translator ships with the rest of `webapp/` — it is not a separate service. Push to `main`
+triggers `.github/workflows/azure-webapps-python.yml`, which zips `webapp/` **from inside the
+folder** and deploys to App Service **PhuPrototype**. Takes about 5–7 minutes.
+
+Two settings the Translator specifically depends on:
+
+**`MAX_CONTENT_LENGTH = 4 MB`** in `webapp/app.py`. The PCM endpoints read the body into
+memory and are unauthenticated, so the cap must be applied before Werkzeug allocates anything.
+Comfortably above `MAX_AUDIO_BYTES` (30 s of 24 kHz PCM ≈ 1.4 MB) while still bounding what a
+caller can make a worker allocate. The 413 is returned as **JSON**, because the only routes
+that can trigger it have callers that parse JSON.
+
+**Threaded gunicorn workers**, set as the App Service startup command:
+
+```
+gunicorn --bind=0.0.0.0 --timeout 600 --workers 2 --threads 8 \
+         --access-logfile '-' --error-logfile '-' app:app
+```
+
+The default is a **single sync worker**, which serialises every request. GPT endpoints block
+for 2–4 s calling the model, so one translation would stall polling for everyone else in the
+meeting. `--threads` switches gunicorn to the `gthread` worker class, giving 2 × 8 concurrent
+requests. The workload is I/O-bound, so threads are the right lever. Reverting to no startup
+command reintroduces the stall.
+
+---
+
+## 10. Rebuilding from scratch
+
+In dependency order:
+
+1. **`languages.py`** — the table. Everything downstream keys off it.
+2. **`schema.py`** — three `translator_`-prefixed tables on their own `MetaData`, created
+   lazily and tolerant of a race.
+3. **`store.py`** — cleaning helpers, TTL constants, prune-on-write, and `clean_room()`.
+4. **`speech.py`** — key/region from the environment, `issueToken` exchange.
+5. **`realtime.py`** — the WebSocket loop, deployment fallback, transcript grace read, and the
+   defensive parser. Read §6 first; the five findings are not optional.
+6. **`api.py`** — the routes in §4, with `RELAY_ERRORS` including `RuntimeError`.
+7. **`__init__.py`** — blueprint with `strict_slashes=False`, `api` imported last.
+8. **Register** in `webapp/app.py`, add to `webapp/registry.py`, add `websockets` to
+   `requirements.txt`, set `MAX_CONTENT_LENGTH`.
+9. **Client**, bottom-up: `shared.js` → `ui.js` → `speech.js` → `pcm-worklet.js` →
+   `capture.js` → `voice.js` → `meeting.js` → the two engines → `translator.js`.
+10. **Template + CSS** — extend `base.html`, prefix every class `.tr-`.
+
+### Verifying a rebuild
+
+Test with **real audio over real HTTP**, not mocks — three of the worst bugs in this app were
+invisible to unit tests and only appeared under repetition.
+
+| Check | How |
+|---|---|
+| Routes | Dump `app.url_map`; expect the 13 rules in §4 |
+| Capability flags | `/speech/config` and `/gpt/config` with each credential blanked in turn |
+| Round trip | Synthesize a sentence with Azure TTS → POST as PCM → assert `heard` matches |
+| Fan-out | Three participants, three languages; assert a translation per language, none for the speaker |
+| Lone speaker | One participant; must still store the utterance, not fail |
+| Room folding | `Team 42`, `TEAM--42`, `team_42` all reach `team-42`; run the **real** client and server functions and cross-compare |
+| Isolation | Two rooms; neither sees the other's rows |
+| Degradation | Blank each credential; assert the matrix in §8 holds |
+| **Reliability** | Run the fan-out **at least ten times**. A 25% failure rate looks like a pass if you run it once |
+
+> To simulate a missing credential, set it to `""` — do not delete it. `load_dotenv()` runs at
+> import and does not override variables that already exist.
+
+---
+
+## 11. Known gaps
+
+1. **The browser half has never been tested end to end.** AudioWorklet capture, tab switching,
+   playback and a real two-device meeting all need real microphones; no headless browser was
+   available. The server half is thoroughly verified; the client half is verified only by
+   static contract checks.
+2. **VAD thresholds are untuned** against real microphones — `FLOOR_START`, `FLOOR_STOP` and
+   `HANG_MS` in `capture.js` are the knobs.
+3. **No authentication.** Anyone with the URL can spend Speech and model quota. Room codes are
+   guessable, so anyone who guesses one joins that meeting.
+4. **`gpt-realtime-translate` is still not callable** — the fallback handles it; nothing to do
+   but wait.
+5. **`/gpt/config` is unused by the page** (see §4).
+6. **Partials are Azure-only.** The GPT path has no interim text, because segmentation happens
+   before the model is called. GPT speakers show a pending caption instead.
+
+---
+
+## Keeping this document honest
+
+This file is the rebuild spec. It is only worth anything if it matches the code.
+
+**Whenever the Translator's behaviour changes**, update this file in the same change, then
+mirror it:
+
+```powershell
+Copy-Item webapp\translator\translator.md Q:\g\documentation\translator.md -Force
+```
+
+Both copies must stay identical. The `app-docs` skill automates this — it fires on any change
+under `webapp/<app>/` and covers every app, not just this one.
+
+What counts as a change worth documenting: a new or removed route, a changed parameter or
+status code, a new table or column, a new environment variable, a changed capability flag or
+degradation rule, a new tuning constant, or any newly discovered behaviour of an upstream
+service. Cosmetic edits and refactors that leave the contract intact do not.
+
+---
+
+*Last verified against the deployed app on 2026-07-30: 26/26 production checks green, real
+audio round-tripped through the live site.*

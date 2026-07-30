@@ -15,8 +15,8 @@ SUB_APPS: list[SubApp] = [
     SubApp(
         name="Translator",
         description=(
-            "Join a voice room, pick your language, and hear everyone else speak it. "
-            "Speech is recognised and played back in your browser."
+            "Talk in your language and everyone else hears theirs — face to face on one "
+            "device, or in an online meeting room."
         ),
         url="/translator",
     ),

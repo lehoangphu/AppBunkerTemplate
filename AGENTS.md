@@ -20,6 +20,7 @@ webapp/                   # the main web app — this folder IS the deployment p
   translator/             # an app — everything it owns lives in here
     __init__.py           # its blueprint and routes
     languages.py          # its own logic modules
+    translator.md         # how it works — the rebuild spec, named after the app
     templates/translator/ # its pages, namespaced by app name
       index.html
     static/               # optional, only for assets unique to this app
@@ -67,6 +68,7 @@ the app name, lowercased with underscores for spaces (`xyz`):
 | Static assets    | `webapp/xyz/static/`, served at `/xyz/static/…` |
 | Database tables  | prefixed `xyz_`, e.g. `xyz_items`            |
 | Home page entry  | a `SubApp` in `webapp/registry.py`           |
+| Documentation    | `webapp/xyz/xyz.md`, mirrored to `Q:\g\documentation\xyz.md` |
 
 ### 1. Create the blueprint — `webapp/xyz/__init__.py`
 
@@ -133,6 +135,29 @@ SUB_APPS: list[SubApp] = [
     ),
 ]
 ```
+
+### 5. Document it — `webapp/xyz/xyz.md`
+
+Every app owns a markdown file named after it, describing how it works **in enough detail to
+rebuild it from scratch**: file map, architecture and why it is shaped that way, every route with
+exact parameters and status codes, database tables, environment variables, the degradation matrix,
+and known gaps.
+
+The file lives in two places and they must stay identical:
+
+| # | Location | Purpose |
+| - | -------- | ------- |
+| 1 | `webapp/xyz/xyz.md` | Source of truth, tracked in git |
+| 2 | `Q:\g\documentation\xyz.md` | Machine-wide mirror, outside any repo |
+
+```powershell
+Copy-Item webapp\xyz\xyz.md Q:\g\documentation\xyz.md -Force
+```
+
+**Update both whenever the app's behaviour changes** — a route, a parameter, a status code, a
+table, an environment variable, a capability flag, or a load-bearing constant. Refactors that
+leave the contract intact do not need it. The user-scope `app-docs` skill covers this; see
+`webapp/translator/translator.md` for the reference example.
 
 ### Notes
 
@@ -301,6 +326,9 @@ The site is served at **`appbunker.org`** and **`www.appbunker.org`**, alongside
   raises `RuntimeError` when no connection string is configured, so a narrow `except` turns a
   missing database into a 500 HTML page — which breaks JSON clients and violates the rule above.
   `webapp/translator/api.py` uses `RELAY_ERRORS = (SQLAlchemyError, OSError, RuntimeError)`.
+- **Changing how an app behaves means updating its `webapp/<app_name>/<app_name>.md` in the same
+  change, and mirroring it to `Q:\g\documentation\<app_name>.md`.** These files are the rebuild
+  specs; a stale one is worse than none.
 
 ## Available Azure services and AI models
 
