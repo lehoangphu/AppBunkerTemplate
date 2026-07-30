@@ -284,6 +284,47 @@ The site is served at **`appbunker.org`** and **`www.appbunker.org`**, alongside
   (database check). Keep `/health` working — it is the quickest way to confirm a deployment
   succeeded.
 
+## Available Azure services and AI models
+
+These Azure resources are already provisioned and wired into the repo-root `.env` (and, where an
+app needs them at runtime, into the App Service app settings). Build new apps on top of them rather
+than standing up new services. **Every variable below is read server-side only** — mint short-lived
+tokens or proxy calls through the backend, and never send a key or connection string to the browser.
+Treat each service as optional at import time: an app whose credentials are unset must still load and
+degrade to an explanatory empty state (see the pattern in the next section).
+
+### AI models
+
+| Model | Kind | Deployment | Env vars |
+| ----- | ---- | ---------- | -------- |
+| **gpt-5.6-terra** | Azure OpenAI — text (v1 Responses API) | `gpt-5.6-terra` | `AZURE_OPENAI_TERRA_ENDPOINT`, `AZURE_OPENAI_TERRA_KEY`, `AZURE_OPENAI_TERRA_DEPLOYMENT` |
+| **GPT realtime** | Azure OpenAI — realtime speech-to-speech (voice) | `gpt-realtime-2.1` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION` (`2025-04-01-preview`), `AZURE_OPENAI_REALTIME_DEPLOYMENT` |
+| **GPT realtime translate** | Azure OpenAI — realtime speech translation (voice) | `gpt-realtime-translate` | shares `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_API_VERSION`; deployment name in `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` |
+
+- The two realtime deployments **share one Azure OpenAI resource**, so they reuse the same
+  `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_API_VERSION` and differ only by
+  deployment name. gpt-5.6-terra lives on a **separate** resource with its own `AZURE_OPENAI_TERRA_*`
+  variables — don't cross the two.
+- Realtime models pin behaviour to a dated `AZURE_OPENAI_API_VERSION`. Use the one already set
+  rather than inventing a newer one.
+- **gpt-5.6-terra** uses the newer **v1 Responses API** — its `AZURE_OPENAI_TERRA_ENDPOINT` already
+  ends in `/openai/v1/responses`, so it takes **no** `*_API_VERSION` (the `v1` path replaces the
+  dated `api-version` query param). Don't append one.
+
+### Platform services
+
+| Service | Purpose | Env vars |
+| ------- | ------- | -------- |
+| **Azure AI Speech** | Speech-to-text, translation, neural TTS | `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` (`eastus`) |
+| **Azure Communication Services** | Voice, chat, telephony, email, SMS | `COMMUNICATION_SERVICES_CONNECTION_STRING` |
+
+- **Azure AI Speech** already backs the Translator. Follow `webapp/translator/speech.py`: the key
+  stays server-side and the browser receives only a ~10-minute token minted from the
+  `issueToken` endpoint.
+- Anything reachable through the SDKs for the above (e.g. Communication Services calling/chat) is
+  fair game; add the client library to `webapp/requirements.txt` and read its connection string
+  from the environment — never inline it.
+
 ## Third-party service credentials
 
 Apps that call an Azure service follow the same shape as the Translator's Speech integration:
