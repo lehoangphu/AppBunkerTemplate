@@ -15,14 +15,15 @@ webapp/                 # the Flask application (deployment package root)
   requirements.txt      # Python dependencies
   templates/            # shared Jinja templates
   static/               # shared CSS and other assets
-  translator/           # an app — self-contained, served at /translator
+  translatordemo/       # an app — self-contained, served at /translatordemo
     languages.py        #   the language table
     speech.py           #   Azure Speech config and token minting
-    schema.py           #   its own translator_* tables
+    schema.py           #   its own translatordemo_* tables
     store.py            #   ephemeral relay storage
     api.py              #   its JSON endpoints
     static/             #   its own CSS and JS
     templates/          #   its pages
+  vietnamese/           # the Vietnamese-first translator, served at /vietnamese
 .env.example            # template for local settings
 .github/workflows/      # CI/CD
 ```
@@ -32,14 +33,15 @@ the pattern for adding a new app.
 
 ## Endpoints
 
-| Route         | Description                                                     |
-| ------------- | --------------------------------------------------------------- |
-| `/`           | Home page listing every app on offer                            |
-| `/translator` | Translator — live speech translation, in person or in a meeting room |
-| `/health`     | JSON health check, including the registered app count           |
-| `/health/db`  | Database connectivity check — 200 when reachable, 503 otherwise |
+| Route              | Description                                                     |
+| ------------------ | --------------------------------------------------------------- |
+| `/`                | Home page listing every app on offer                            |
+| `/translatordemo`  | TranslatorDemo — live speech translation, two engines, two modes |
+| `/vietnamese`      | Translator for Vietnamese — GPT realtime only, bilingual UI     |
+| `/health`          | JSON health check, including the registered app count           |
+| `/health/db`       | Database connectivity check — 200 when reachable, 503 otherwise |
 
-## Translator
+## TranslatorDemo
 
 Live speech translation, in two flavours, each usable two ways.
 
@@ -79,7 +81,7 @@ Other behaviour:
 - Capture pauses while translated audio plays, so the microphone does not hear the translation.
 
 Eight languages ship today (English, Vietnamese, Spanish, French, Chinese, Japanese, Korean,
-German). Adding one is a single row in `webapp/translator/languages.py`.
+German). Adding one is a single row in `webapp/translatordemo/languages.py`.
 
 The microphone requires a **secure context** — `localhost` or HTTPS.
 
@@ -98,7 +100,7 @@ AZURE_OPENAI_REALTIME_DEPLOYMENT=gpt-realtime-2.1
 AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT=gpt-realtime-translate
 ```
 
-No key ever reaches the browser. `POST /translator/speech/token` mints a ~10 minute Speech token
+No key ever reaches the browser. `POST /translatordemo/speech/token` mints a ~10 minute Speech token
 that the client refreshes on a timer, and the realtime key is used only by the server.
 
 **Each capability degrades on its own** — the page reports exactly what is missing rather than
@@ -110,31 +112,33 @@ failing whole:
 | Azure OpenAI vars | Both GPT modes are disabled; Azure Speech is unaffected. |
 | `DATABASE_URL` | Meeting mode is disabled for both engines (it needs the relay). **In-person still works** for both. |
 
-`GET /translator/speech/config` returns `enabled` (Speech), `realtime` (Azure OpenAI) and `relay`
-(database). `GET /translator/gpt/config` returns the same three facts from its own side as
+`GET /translatordemo/speech/config` returns `enabled` (Speech), `realtime` (Azure OpenAI) and `relay`
+(database). `GET /translatordemo/gpt/config` returns the same three facts from its own side as
 `enabled` (Azure OpenAI), `speaks` (Speech, needed only for meeting playback) and `relay`. Between
 them the page can say exactly which of the four engine/mode combinations are available.
 
 | Endpoint                              | Purpose                                            |
 | ------------------------------------- | -------------------------------------------------- |
-| `GET /translator/speech/config`       | Non-secret bootstrap: `enabled`, region, languages |
-| `POST /translator/speech/token`       | Short-lived Speech token                           |
-| `GET /translator/gpt/config`          | Realtime availability and languages                |
-| `POST /translator/gpt/translate`      | PCM body in, translated speech out (in person)     |
-| `POST /translator/gpt/utterance`      | PCM body in, text for every room language out      |
-| `POST /translator/voice/utterances`   | One finished utterance                             |
-| `GET /translator/voice/utterances`    | Rows newer than `?after=<id>`                      |
-| `POST /translator/voice/partial`      | Upsert the caller's live caption                   |
-| `GET /translator/voice/partials`      | Everyone's live captions                           |
-| `POST /translator/voice/presence`     | Heartbeat; returns the roster                      |
-| `POST /translator/voice/leave`        | Leave the room                                     |
+| `GET /translatordemo/speech/config`       | Non-secret bootstrap: `enabled`, region, languages |
+| `POST /translatordemo/speech/token`       | Short-lived Speech token                           |
+| `GET /translatordemo/gpt/config`          | Realtime availability and languages                |
+| `POST /translatordemo/gpt/translate`      | PCM body in, translated speech out (in person)     |
+| `POST /translatordemo/gpt/utterance`      | PCM body in, text for every room language out      |
+| `POST /translatordemo/voice/utterances`   | One finished utterance                             |
+| `GET /translatordemo/voice/utterances`    | Rows newer than `?after=<id>`                      |
+| `POST /translatordemo/voice/partial`      | Upsert the caller's live caption                   |
+| `GET /translatordemo/voice/partials`      | Everyone's live captions                           |
+| `POST /translatordemo/voice/presence`     | Heartbeat; returns the roster                      |
+| `POST /translatordemo/voice/leave`        | Leave the room                                     |
 
 Every relay endpoint takes an optional `?room=<code>`; omitting it uses the default room.
 
-> **Note.** `gpt-realtime-translate` is deployed but Azure does not yet accept it for realtime
-> sessions — it returns `OpperationNotSupported` (their spelling) and only exposes a
-> `transcription` intent. `realtime.py` therefore *prefers* it and falls back to
-> `gpt-realtime-2.1`, and will switch over automatically once Azure enables it.
+> **Note.** The GPT engine uses **`gpt-realtime-translate`**, a purpose-built speech-translation
+> model reached on its own WebSocket path (`/openai/v1/realtime/translations`) with a protocol of
+> its own — one target language per session, source detected automatically, translated text *and*
+> speech streamed back. In-person mode runs both directions at once and keeps whichever produced a
+> translation; meeting mode opens one session per language in the room. `gpt-realtime-2.1` remains
+> as an automatic fallback. See AGENTS.md for the full protocol notes.
 
 ## Run locally
 

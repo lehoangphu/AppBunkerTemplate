@@ -25,6 +25,13 @@ The three deliberate differences:
    runs on the **GPT realtime** model. A static line — *"Powered by the GPT realtime LLM model."* —
    sits where the engine tabs used to be. (Azure neural voices are still used under the hood to read
    meeting translations aloud; that is a capability, not a user-facing engine choice.)
+
+   Because there is no Azure Speech fallback here, **which model answers matters more than it does
+   in TranslatorDemo**: every translation runs on Azure's purpose-built `gpt-realtime-translate`
+   deployment, with the conversational `gpt-realtime-2.1` as an automatic fallback. The two speak
+   different protocols on different WebSocket paths — see *Path A* and the seven findings in
+   [`translatordemo.md`](../translatordemo/translatordemo.md) §6, which `webapp/vietnamese/realtime.py`
+   implements byte-identically.
 2. **Vietnamese defaults.** The in-person pane labels the first speaker **"Your language"** and
    defaults it to **Vietnamese**; the second speaker (**"The other speaks"**) defaults to
    **English**. TranslatorDemo defaults both to the first language in the list (English).
@@ -43,7 +50,7 @@ voice matching — is identical to TranslatorDemo.
 webapp/vietnamese/
   __init__.py                    blueprint + the page route; imports api last
   api.py                         every JSON endpoint (identical to TranslatorDemo)
-  realtime.py                    Azure OpenAI realtime client (server-side)
+  realtime.py                    Azure OpenAI realtime client (server-side); translations path first, conversational fallback
   speech.py                      Azure AI Speech config + token minting
   store.py                       relay reads/writes, input cleaning, TTL pruning
   schema.py                      the three tables, created lazily — prefixed vietnamese_
@@ -187,6 +194,9 @@ for GPT in person, so:
 
 No new environment variables. The app reuses the shared `AZURE_OPENAI_*` (realtime),
 `AZURE_SPEECH_*` and `DATABASE_URL` already set for TranslatorDemo, so `.env.example` is unchanged.
+Both `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` and `AZURE_OPENAI_REALTIME_DEPLOYMENT` name
+deployments on the same resource; either alone enables the app, but with only the translate
+deployment set there is no fallback, so a model failure surfaces as `502`.
 
 ---
 
@@ -196,3 +206,7 @@ No new environment variables. The app reuses the shared `AZURE_OPENAI_*` (realti
   same caveat as TranslatorDemo.
 - The `en` dictionary must be kept in step with `vi`; a key added to one and not the other falls back
   to the raw key id on screen.
+- Long single-breath clips (over ~7 s) can lose their last few words on the translation model, and
+  about one call in a hundred falls through to the conversational fallback — which, with no Azure
+  Speech engine to switch to here, is the only safety net. See TranslatorDemo §11. VAD-cut
+  utterances are unaffected.

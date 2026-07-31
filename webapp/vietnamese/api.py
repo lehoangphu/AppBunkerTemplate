@@ -127,6 +127,8 @@ def register_api(bp) -> None:
                 source_label=source["label"] if source else None,
                 pair_label=target["label"] if bidirectional else None,
                 voice=request.args.get("voice", "alloy"),
+                target_code=target["code"],
+                source_code=source["code"] if source else "",
             )
         except realtime.RealtimeError as exc:
             return jsonify(error=str(exc)), 502
@@ -166,7 +168,9 @@ def register_api(bp) -> None:
         )
 
         try:
-            result = realtime.translate_to_texts(pcm, targets=targets)
+            result = realtime.translate_to_texts(
+                pcm, targets=targets, source_code=speaker_code
+            )
         except realtime.RealtimeError as exc:
             return jsonify(error=str(exc)), 502
 

@@ -428,7 +428,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 | **gpt-5-mini** | Azure OpenAI — text, reasoning (v1 Responses API) | `gpt-5-mini` | `AZURE_OPENAI_GPT5_MINI_ENDPOINT`, `AZURE_OPENAI_GPT5_KEY`, `AZURE_OPENAI_GPT5_API_VERSION`, `AZURE_OPENAI_GPT5_MINI_DEPLOYMENT` |
 | **Phi-4-reasoning** | Foundry — text, reasoning (chat completions) | `Phi-4-reasoning` | `AZURE_PHI4_ENDPOINT`, `AZURE_PHI4_API_KEY`, `AZURE_PHI4_API_VERSION`, `AZURE_PHI4_DEPLOYMENT` |
 | **GPT realtime** | Azure OpenAI — realtime speech-to-speech (voice) | `gpt-realtime-2.1` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION` (`2025-04-01-preview`), `AZURE_OPENAI_REALTIME_DEPLOYMENT` |
-| **GPT realtime translate** | Azure OpenAI — realtime speech translation (voice) | `gpt-realtime-translate` | shares `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_API_VERSION`; deployment name in `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` |
+| **GPT realtime translate** | Azure OpenAI — realtime speech translation (voice), on its own `/openai/v1/realtime/translations` path | `gpt-realtime-translate` | shares `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` (takes **no** api-version); deployment name in `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` |
 
 - The two realtime deployments **share one Azure OpenAI resource**, so they reuse the same
   `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_API_VERSION` and differ only by
@@ -463,7 +463,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 
 #### Calling the realtime models — findings, do not re-probe
 
-These were established empirically and cost a lot of time; `webapp/translator/realtime.py` is the
+These were established empirically and cost a lot of time; `webapp/vietnamese/realtime.py` is the
 working reference implementation.
 
 - **The browser cannot reach Azure realtime on this resource at all.** WebSocket subprotocol auth
@@ -473,21 +473,21 @@ working reference implementation.
   server**, as `realtime.py` does: the browser POSTs raw PCM and gets audio or text back.
 - Server-side connection: `wss://{host}/openai/v1/realtime?model={deployment}` with an `api-key`
   header holding the real key.
-- **`gpt-realtime-translate` is deployed but not yet callable.** Realtime sessions against it fail
-  with 400 `OpperationNotSupported` (Azure's typo), and it exposes only a `transcription` intent.
-  An undeployed model returns `DeploymentNotFound` instead, which is how we know the deployment
-  exists but the capability is not exposed. `realtime.py` therefore tries the translate deployment
-  **first** and falls back to `gpt-realtime-2.1`, caching whichever wins — so it will switch over
-  on its own once Azure enables it. Don't remove the fallback.
+- **`gpt-realtime-translate` answers on a path of its own — `/openai/v1/realtime/translations`.**
+  It is fully working; see the dedicated section below. The long-standing note that it was "not
+  callable" was wrong: `400 OperationNotSupported` on the ordinary realtime path is what a
+  **translation** model returns there, not evidence of a missing capability. `realtime.py` prefers
+  it and keeps `gpt-realtime-2.1` as the fallback. Don't remove the fallback.
 - **Match event names by suffix**, not equality (`endswith("audio.delta")`,
   `"audio_transcript.done"`, `"input_audio_transcription.completed"`). The prefixes change between
   API versions; tolerant matching is what makes it work across them.
-- **Never trust it to emit well-formed structured text.** Asked for a minified JSON object, the
-  same prompt returned `({"vi":"…"})` on some calls and `vi":"…` — no opening brace at all — on
-  roughly a quarter of them. This is a speech-first model. Ask for **one `code: value` line per
-  item** and parse defensively; `_parse_translations` also accepts JSON when it arrives intact and
-  salvages a line that lost its leading characters. That took the meeting fan-out from 75% to
-  12/12.
+- **Never trust the conversational model to emit well-formed structured text.** Asked for a
+  minified JSON object, the same prompt returned `({"vi":"…"})` on some calls and `vi":"…` — no
+  opening brace at all — on roughly a quarter of them. This is a speech-first model. Ask for **one
+  `code: value` line per item** and parse defensively; `_parse_translations` also accepts JSON when
+  it arrives intact and salvages a line that lost its leading characters. That took the meeting
+  fan-out from 75% to 12/12. The translation model removes the problem entirely — one language per
+  session, nothing to parse — which is why it is now preferred.
 - **The input transcript arrives on its own schedule.** Whisper's
   `input_audio_transcription.completed` is independent of the response and can land *after*
   `response.done`, so breaking out on `response.done` loses it — most often on fast replies. Keep
@@ -496,6 +496,61 @@ working reference implementation.
 - A session needs `audio.input.turn_detection: null` when you commit turns manually, PCM at
   24 kHz mono, and `output_modalities` of `["audio"]` or `["text"]`.
 - Budget **2–4s per call**. That is why the App Service startup command runs threaded workers.
+
+#### `gpt-realtime-translate` — a different path and a different protocol
+
+Verified working end to end against both realtime resources, with real speech in and real
+translated speech out. It is **not** reachable through the ordinary realtime API and does not
+speak the conversational protocol. Everything below was measured, not inferred.
+
+- **URL:** `wss://{host}/openai/v1/realtime/translations?model={deployment}`, `api-key` header,
+  **no `api-version`** (the `v1` path replaces it). The ordinary `/openai/v1/realtime` path
+  returns `400 OperationNotSupported` for this model — that is the expected answer for a
+  translation model, not a fault.
+- **Session:** `{"type": "session.update", "session": {"audio": {"input": {"transcription":
+  {"model": "whisper-1"}}, "output": {"language": "<ISO 639-1>"}}}}`. There are **no**
+  `instructions`, no `voice`, no `output_modalities` and no `turn_detection`.
+  `audio.input.language` and `audio.output.voice` are rejected as unknown parameters, and
+  `audio.output.language` must be a **single** code — an array is refused. The source language is
+  detected automatically. **58 target languages** are accepted, covering all eight the apps offer.
+  The default target if you never send `session.update` is `es`.
+- **Audio in:** `{"type": "session.input_audio_buffer.append", "audio": "<base64 PCM16>"}` — note
+  the `session.` prefix; the ordinary `input_audio_buffer.append` is a different event. 24 kHz
+  mono. There is no `commit` and no `response.create`; translation is continuous.
+- **Events out:** `session.input_transcript.delta` (what was said),
+  `session.output_transcript.delta` (the translation) and `session.output_audio.delta` (the
+  translation spoken, PCM16 24 kHz mono). Each carries `elapsed_ms`, a position on the input
+  timeline. **There are no `.done` events of any kind.**
+- **Ending a turn is the one genuinely tricky part.** The model works off the audio timeline, so
+  it only flushes its final segment once it has *heard* silence past the end of the utterance.
+  Appending trailing silence is the lever; waiting longer on our side does nothing. Measured on a
+  7.8s clip: 2.5s of tail completed the sentence 1 time in 3, 4s completed it 3 times in 3, and
+  an 8s idle window with a short tail was still truncated. `realtime.py` scales the tail with the
+  clip (half its length, clamped to 1.5–4s) and then ends on `elapsed_ms` reaching what was sent
+  plus a 1s quiet gap.
+- **A session whose target is the language being spoken returns the transcript and no translation
+  at all.** That is what makes two-way in-person mode work without guessing: run both directions
+  concurrently and the one that produced text is the right one.
+- **Fan out with one session per language, concurrently** — four targets measured at 3.8s wall
+  clock against 3.3s for one. This replaces asking a conversational model for several
+  translations in a single reply, which was the least reliable thing in the app.
+- Latency is comparable to `gpt-realtime-2.1` (~2s floor, ~4–5s typical), and the translations are
+  markedly better.
+- **Only output events carry `elapsed_ms`** — `session.created`, `session.updated` and
+  `session.input_transcript.delta` never do. Keying the end-of-turn test off the presence of that
+  field is therefore both correct and immune to a prefix change.
+- **Budget for roughly one miss in a hundred.** Measured 40/40 good on isolated calls, with 2
+  anomalies across ~200 interactions: a long clip losing its tail, or a session returning the
+  transcript with no translation. `realtime.py` falls through to `gpt-realtime-2.1` and **logs a
+  warning** — keep that log, because the fallback answers rather than erroring, so a rising miss
+  rate is otherwise invisible. Note the fallback translates less well and, face to face,
+  occasionally replies in the wrong language.
+- **Text and audio are separate streams with their own `elapsed_ms`, so wait for the slowest.**
+  Ending the turn on a single combined position lets a finished transcript cut off audio that is
+  still arriving — you get a good translation with nothing to play, and no error anywhere. It
+  costs nothing to do properly: audio normally leads text, so the wait is unchanged (~5.1s
+  median either way).
+
 - **gpt-5.6-terra** uses the newer **v1 Responses API** — its `AZURE_OPENAI_TERRA_ENDPOINT` already
   ends in `/openai/v1/responses`, so it takes **no** `*_API_VERSION` (the `v1` path replaces the
   dated `api-version` query param). Don't append one. **gpt-5-mini** is the same shape; **Phi-4**'s

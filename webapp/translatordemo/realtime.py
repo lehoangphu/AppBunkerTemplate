@@ -9,6 +9,11 @@ Two shapes are offered, because the two modes genuinely need different things:
 
 ``translate_to_speech``  one target language, audio and text back — used face to face.
 ``translate_to_texts``   many target languages, text only — fanned out to a meeting room.
+
+Both prefer the purpose-built **``gpt-realtime-translate``** model, which is reached over its own
+WebSocket path and speaks a protocol of its own (see ``_translate_once``). The general
+conversational realtime model remains as a fallback, so the app keeps working unchanged if the
+translation deployment goes away.
 """
 
 from __future__ import annotations
@@ -16,9 +21,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
 import re
 import struct
+
+logger = logging.getLogger(__name__)
 
 SAMPLE_RATE = 24000
 SAMPLE_WIDTH = 2
@@ -37,14 +45,35 @@ SEND_CHUNK = 32000
 
 TRANSCRIBE_MODEL = "whisper-1"
 
+# gpt-realtime-translate answers on a path of its own. The ordinary realtime path rejects it
+# outright with "The realtime operation does not work with the specified model", which is what
+# made it look undeployable for so long.
+TRANSLATE_PATH = "/openai/v1/realtime/translations"
+
+# 100 ms of 24 kHz mono PCM16 — the unit the translation session is fed in.
+FRAME_BYTES = SAMPLE_RATE * SAMPLE_WIDTH // 10
+FRAME_SECONDS = 0.1
+
+# The translation session is a continuous stream: there is no response.done to wait for, and no
+# way to ask for the turn to end. It works off the *audio timeline*, so it only flushes its last
+# segment once it has heard silence past the end of the utterance. Measured against a 7.8s clip:
+# 2.5s of trailing silence completed the sentence 1 time in 3, 4s completed it 3 times in 3 —
+# and waiting longer on our side made no difference whatever (8s of idle was still truncated).
+# Short clips need far less, so the tail is scaled and clamped rather than fixed.
+TAIL_MAX_SECONDS = 4.0
+TAIL_MIN_SECONDS = 1.5
+TAIL_RATIO = 0.5
+
+# Once the model has consumed everything we sent, a brief silence means it has finished.
+TRANSLATE_IDLE = 1.0
+# A clip with no speech in it produces no output events at all, so the idle test never arms.
+TRANSLATE_SILENT_IDLE = TRANSLATE_IDLE + 2.5
+
 _ENDPOINT_VARS = ("AZURE_OPENAI_ENDPOINT",)
 _KEY_VARS = ("AZURE_OPENAI_API_KEY",)
-# The translate deployment is tried first and the general realtime deployment is the fallback,
-# so this starts working the moment gpt-realtime-translate accepts a realtime session.
-_DEPLOYMENT_VARS = (
-    "AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT",
-    "AZURE_OPENAI_REALTIME_DEPLOYMENT",
-)
+# The general conversational deployment, used when the translation model is unavailable.
+_DEPLOYMENT_VARS = ("AZURE_OPENAI_REALTIME_DEPLOYMENT",)
+_TRANSLATE_DEPLOYMENT_VARS = ("AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT",)
 
 # Which deployment actually answered, cached so we stop paying for the failed attempt.
 _chosen: str | None = None
@@ -84,8 +113,18 @@ def deployments() -> list[str]:
     return out
 
 
+def translate_deployment() -> str:
+    """The purpose-built translation deployment, if one is configured."""
+    return _first(_TRANSLATE_DEPLOYMENT_VARS)
+
+
+def translates() -> bool:
+    """Whether the dedicated translation model can be used for this request."""
+    return bool(endpoint() and api_key() and translate_deployment())
+
+
 def is_enabled() -> bool:
-    return bool(endpoint() and api_key() and deployments())
+    return bool(endpoint() and api_key() and (deployments() or translate_deployment()))
 
 
 def active_deployment() -> str | None:
@@ -337,6 +376,165 @@ def _check_audio(pcm: bytes) -> None:
         raise RealtimeError("That clip was too long — keep utterances under 30 seconds.")
 
 
+# ---------------------------------------------------------------- gpt-realtime-translate
+
+
+def _tail_seconds(pcm: bytes) -> float:
+    """How much silence to append so the model flushes its final segment."""
+    spoken = len(pcm) / (SAMPLE_RATE * SAMPLE_WIDTH)
+    return min(TAIL_MAX_SECONDS, max(TAIL_MIN_SECONDS, spoken * TAIL_RATIO))
+
+
+def _advance(state: dict, key: str, event: dict) -> None:
+    """Record how far along the input timeline one output stream has reached.
+
+    Keyed off the payload rather than the event name: only output events carry
+    ``elapsed_ms``, so this survives the prefix changes that the realtime API is prone to.
+    """
+    position = event.get("elapsed_ms")
+    if position is not None:
+        state[key] = max(state[key], position)
+
+
+async def _translate_once(pcm: bytes, target_code: str) -> dict:
+    """Stream one utterance through a translation session and read the result back.
+
+    The protocol is not the conversational one: the session takes only a target language,
+    detects the source itself, and streams ``session.output_transcript`` and
+    ``session.output_audio`` as it goes. There are no ``.done`` events and no way to end a turn,
+    so the end is inferred — see ``TAIL_MAX_SECONDS``.
+
+    When the speaker is already talking in ``target_code`` the model returns the transcript and
+    **no translation at all**. That is what makes two-way in-person mode possible without ever
+    having to guess which language was spoken.
+    """
+    import websockets  # imported lazily so the app still starts without the dependency
+
+    host = endpoint().split("://", 1)[-1]
+    url = f"wss://{host}{TRANSLATE_PATH}?model={translate_deployment()}"
+
+    heard: list[str] = []
+    text: list[str] = []
+    audio: list[bytes] = []
+    refusal: list[str] = []
+
+    tail_frames = int(_tail_seconds(pcm) / FRAME_SECONDS)
+    sent_ms = (len(pcm) / FRAME_BYTES + tail_frames) * FRAME_SECONDS * 1000
+    loop = asyncio.get_running_loop()
+    # Text and audio are independent streams with their own positions on the input timeline.
+    # Tracking one number for both lets a finished transcript end the turn while the audio is
+    # still in flight, which silently returns a translation with nothing to play.
+    state = {"last": loop.time(), "text_ms": 0, "audio_ms": 0}
+
+    async with websockets.connect(
+        url,
+        additional_headers={"api-key": api_key()},
+        open_timeout=CONNECT_TIMEOUT,
+        max_size=None,
+    ) as ws:
+        await ws.send(
+            json.dumps(
+                {
+                    "type": "session.update",
+                    "session": {
+                        "audio": {
+                            "input": {"transcription": {"model": TRANSCRIBE_MODEL}},
+                            "output": {"language": target_code},
+                        }
+                    },
+                }
+            )
+        )
+
+        async def read() -> None:
+            async for raw in ws:
+                event = json.loads(raw)
+                kind = event.get("type", "")
+                state["last"] = loop.time()
+
+                if kind.endswith("error"):
+                    refusal.append((event.get("error") or {}).get("message", ""))
+                elif kind.endswith("output_transcript.delta"):
+                    text.append(event.get("delta") or "")
+                    _advance(state, "text_ms", event)
+                elif kind.endswith("input_transcript.delta"):
+                    heard.append(event.get("delta") or "")
+                elif kind.endswith("output_audio.delta"):
+                    audio.append(base64.b64decode(event.get("delta") or ""))
+                    _advance(state, "audio_ms", event)
+
+        reader = asyncio.create_task(read())
+        try:
+            async def append(chunk: bytes) -> None:
+                await ws.send(
+                    json.dumps(
+                        {
+                            "type": "session.input_audio_buffer.append",
+                            "audio": base64.b64encode(chunk).decode(),
+                        }
+                    )
+                )
+
+            for offset in range(0, len(pcm), FRAME_BYTES):
+                await append(pcm[offset : offset + FRAME_BYTES])
+            for _ in range(tail_frames):
+                await append(b"\x00" * FRAME_BYTES)
+
+            deadline = loop.time() + RESPONSE_TIMEOUT
+            while loop.time() < deadline:
+                await asyncio.sleep(0.05)
+                if refusal:
+                    break
+                quiet = loop.time() - state["last"]
+                # Only trust a gap once *every* stream that has started has worked through
+                # what we sent — the slowest one decides, or the faster one ends the turn
+                # early and truncates the other.
+                started = [state[k] for k in ("text_ms", "audio_ms") if state[k]]
+                if started and min(started) >= sent_ms * 0.9 and quiet > TRANSLATE_IDLE:
+                    break
+                if quiet > TRANSLATE_SILENT_IDLE:
+                    break
+        finally:
+            reader.cancel()
+            try:
+                await reader
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+
+    if refusal and not text:
+        raise RealtimeError(refusal[0] or "The translation service refused that request.")
+
+    return {
+        "heard": "".join(heard).strip(),
+        "text": "".join(text).strip(),
+        "audio": b"".join(audio),
+    }
+
+
+async def _translate_all(pcm: bytes, codes: list[str]) -> dict[str, dict]:
+    """One session per target language, all at once.
+
+    Fanning out concurrently is what keeps a four-language meeting as quick as a two-language
+    one — measured at 3.8s wall clock for four targets against 3.3s for one.
+    """
+    settled = await asyncio.gather(
+        *(_translate_once(pcm, code) for code in codes), return_exceptions=True
+    )
+    out: dict[str, dict] = {}
+    for code, result in zip(codes, settled):
+        if isinstance(result, dict):
+            out[code] = result
+    if not out:
+        first = next((r for r in settled if isinstance(r, BaseException)), None)
+        raise RealtimeError(f"Could not reach the translation model: {first}")
+    return out
+
+
+def _best_heard(results: dict[str, dict]) -> str:
+    """The source transcript, taken from whichever session heard the most of it."""
+    return max((r["heard"] for r in results.values()), key=len, default="")
+
+
 def translate_to_speech(
     pcm: bytes,
     *,
@@ -344,6 +542,8 @@ def translate_to_speech(
     source_label: str | None = None,
     pair_label: str | None = None,
     voice: str = "alloy",
+    target_code: str = "",
+    source_code: str = "",
 ) -> dict:
     """Translate one utterance and speak it. Returns heard text, translation and WAV audio.
 
@@ -351,6 +551,18 @@ def translate_to_speech(
     need: whichever of the two languages is spoken, the other one comes back.
     """
     _check_audio(pcm)
+
+    if translates() and target_code:
+        try:
+            return _speech_by_translation(pcm, target_code, source_code, bool(pair_label))
+        except Exception as exc:  # noqa: BLE001 — fall back to the conversational model
+            if not deployments():
+                raise
+            # The fallback answers, so the caller sees no error — but it translates less well
+            # and, face to face, sometimes replies in the wrong language. Log it, or a
+            # transient blip degrades quality with nothing to show for it.
+            logger.warning("translation model failed, falling back: %s", exc)
+
     instructions = (
         _pair_instructions(source_label or "", pair_label)
         if pair_label and source_label
@@ -366,7 +578,37 @@ def translate_to_speech(
     }
 
 
-def translate_to_texts(pcm: bytes, *, targets: list[tuple[str, str]]) -> dict:
+def _speech_by_translation(
+    pcm: bytes, target_code: str, source_code: str, bidirectional: bool
+) -> dict:
+    """Face to face, through the translation model.
+
+    Two people share the device, so either language may be spoken and we cannot know which in
+    advance. Both directions are therefore run at once and the winner is simply the one that
+    produced a translation: a session whose target *is* the language being spoken returns the
+    transcript and nothing else, which makes the choice unambiguous rather than a guess.
+    """
+    codes = [target_code]
+    if bidirectional and source_code and source_code != target_code:
+        codes.append(source_code)
+
+    results = asyncio.run(_translate_all(pcm, codes))
+    winner = next((results[c] for c in codes if results.get(c, {}).get("text")), None)
+
+    global _chosen
+    _chosen = translate_deployment()
+
+    return {
+        "heard": _best_heard(results),
+        "text": winner["text"] if winner else "",
+        "audio": wav_bytes(winner["audio"]) if winner and winner["audio"] else b"",
+        "deployment": _chosen,
+    }
+
+
+def translate_to_texts(
+    pcm: bytes, *, targets: list[tuple[str, str]], source_code: str = ""
+) -> dict:
     """Translate one utterance into every target language. Text only, for the meeting relay.
 
     With no targets — the speaker is alone, or everyone in the room shares their language —
@@ -375,6 +617,15 @@ def translate_to_texts(pcm: bytes, *, targets: list[tuple[str, str]]) -> dict:
     """
     _check_audio(pcm)
     translating = bool(targets)
+
+    if translates():
+        try:
+            return _texts_by_translation(pcm, targets, source_code)
+        except Exception as exc:  # noqa: BLE001 — fall back to the conversational model
+            if not deployments():
+                raise
+            logger.warning("translation model failed, falling back: %s", exc)
+
     session = _session(
         _texts_instructions(targets) if translating else _transcribe_instructions(),
         audio_out=False,
@@ -391,6 +642,36 @@ def translate_to_texts(pcm: bytes, *, targets: list[tuple[str, str]]) -> dict:
         "heard": result["heard"],
         "translations": translations,
         "deployment": result["deployment"],
+    }
+
+
+def _texts_by_translation(
+    pcm: bytes, targets: list[tuple[str, str]], source_code: str
+) -> dict:
+    """Meeting fan-out, through the translation model.
+
+    One session per language replaces asking a conversational model for several translations in
+    one reply — which was the single least reliable thing in this app, because that model does
+    not emit dependable structured text. Each session returns one language and nothing to parse.
+
+    With no targets, a session pointed at the speaker's own language transcribes without
+    translating, which is exactly what a lone speaker needs.
+    """
+    codes = [code for code, _ in targets] or [source_code or "en"]
+    results = asyncio.run(_translate_all(pcm, codes))
+
+    global _chosen
+    _chosen = translate_deployment()
+
+    wanted = {code for code, _ in targets}
+    return {
+        "heard": _best_heard(results),
+        "translations": {
+            code: result["text"]
+            for code, result in results.items()
+            if code in wanted and result["text"]
+        },
+        "deployment": _chosen,
     }
 
 

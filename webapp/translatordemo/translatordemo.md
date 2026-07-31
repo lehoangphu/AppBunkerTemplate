@@ -168,15 +168,15 @@ POST to `/voice/utterances` carrying all translations at once. Everyone polls, p
 translation for their own language, and speaks it.
 
 **GPT realtime, in person** — `capture.js` cuts an utterance and POSTs raw PCM to
-`/gpt/translate?source=A&target=B`. Because both languages are named, the model interprets in
-whichever direction it hears. It answers with **audio**, returned as base64 WAV and played
-directly. The microphone is paused while the answer plays, or the reply would be captured as a
-new utterance. **This combination needs no Azure Speech at all** — the model both hears and
+`/gpt/translate?source=A&target=B`. Because both languages are named, the server translates in
+whichever direction was actually spoken. It answers with **audio**, returned as base64 WAV and
+played directly. The microphone is paused while the answer plays, or the reply would be captured
+as a new utterance. **This combination needs no Azure Speech at all** — the model both hears and
 speaks.
 
 **GPT realtime, meeting** — the same capture, POSTed to `/gpt/utterance`. The server
 heartbeats presence (so the speaker never expires while the model is thinking), works out
-which languages the room needs, asks for one line per language, stores the result in the
+which languages the room needs, translates into each of them, stores the result in the
 relay, and returns it. Playback uses **Azure neural voices**, not the model — synthesising N
 languages server-side per utterance would be slow and expensive.
 
@@ -253,17 +253,21 @@ happens on either side; this is the format the model wants.
 |---|---|---|
 | `target` | yes | Language code to answer in. Unknown → `400` |
 | `source` | no | The other language. Supplying it enables bidirectional mode |
-| `voice` | no | Model voice, default `alloy` |
+| `voice` | no | Model voice, default `alloy`. **Only used by the fallback model** — `gpt-realtime-translate` has no voice parameter |
 
-When `source` is present and differs from `target`, the instructions name both languages, so
-the model translates in whichever direction it hears — exactly what two people sharing a
-device need.
+When `source` is present and differs from `target`, bidirectional mode is on, so the translation
+happens in whichever direction was actually spoken — exactly what two people sharing a device
+need. On `gpt-realtime-translate` that means two concurrent sessions, one per direction, and the
+one that produced text wins; on the fallback model the instructions name both languages instead.
 
 ```json
 { "heard": "Good morning everyone.",
   "text":  "Buenos días a todos.",
-  "audio": "<base64 WAV>", "mime": "audio/wav", "deployment": "gpt-realtime-2.1" }
+  "audio": "<base64 WAV>", "mime": "audio/wav", "deployment": "gpt-realtime-translate" }
 ```
+
+`deployment` reports which model actually answered — `gpt-realtime-translate` normally,
+`gpt-realtime-2.1` when the translation model was unavailable or refused the language.
 
 `503` when realtime is unconfigured, `502` when the model call fails, `413` over 4 MB.
 
@@ -282,7 +286,8 @@ Same raw PCM body. **Returns `201`, not `200`.**
 
 Order of work matters: presence heartbeat **first** (its return value is the roster, so the
 speaker cannot expire while the model is thinking), then compute targets, then call the model,
-then store.
+then store. The model call opens **one translation session per language in the room**, all at
+once, so a four-language room costs about the same as a two-language one.
 
 Returns the stored row plus `roster`. If nothing was recognised it returns
 `200 {"skipped": true, "roster": [...]}` instead — a `200` here means *heard nothing*, which
@@ -446,16 +451,60 @@ speaker — this is what decides which languages the model is asked for.
 
 ### `realtime.py`
 
-The whole GPT integration. Public surface:
+The whole GPT integration. **Two different Azure models, two different protocols.** The
+purpose-built translation model is preferred; the conversational one is the fallback.
 
 | Function | Purpose |
 |---|---|
-| `is_enabled()` | endpoint + key + at least one deployment |
-| `deployments()` | preferred first, duplicates collapsed |
-| `translate_to_speech(pcm, *, target_label, source_label, pair_label, voice)` | one target, audio + text back |
-| `translate_to_texts(pcm, *, targets)` | many targets, text only |
+| `is_enabled()` | endpoint + key + at least one deployment (either kind) |
+| `translates()` | endpoint + key + the translation deployment specifically |
+| `deployments()` | the conversational fallback deployments |
+| `translate_deployment()` | the `gpt-realtime-translate` deployment name |
+| `translate_to_speech(pcm, *, target_label, source_label, pair_label, voice, target_code, source_code)` | one target, audio + text back |
+| `translate_to_texts(pcm, *, targets, source_code)` | many targets, text only |
 | `wav_bytes(pcm)` | wrap PCM16 in a WAV header so the browser can `decodeAudioData` it |
 | `active_deployment()` | which deployment last worked |
+
+Both public functions try the translation model first and fall through to the conversational
+model on **any** failure — unless no conversational deployment is configured, in which case the
+error is raised. The fall-through is **logged at warning level**: the caller still gets an
+answer, so a transient failure would otherwise degrade translation quality silently, and face to
+face the fallback occasionally replies in the wrong language. Audio bounds are checked before
+either path: minimum 200 ms (below that there is no speech), maximum 30 s.
+
+#### Path A — `gpt-realtime-translate` (preferred)
+
+Connection: `wss://{host}/openai/v1/realtime/translations?model={deployment}`, real key in an
+`api-key` header, **no `api-version`**. This is *not* the ordinary realtime path, which rejects
+this model with `400 OperationNotSupported`.
+
+Session shape — far smaller than the conversational one:
+
+```python
+{ "audio": { "input":  { "transcription": {"model": "whisper-1"} },
+             "output": { "language": "<ISO 639-1>" } } }
+```
+
+There are **no** `instructions`, no `voice`, no `output_modalities`, no `turn_detection`. The
+source language is detected automatically — `audio.input.language` is rejected as an unknown
+parameter, as is `audio.output.voice`. `audio.output.language` must be a **single** code; an array
+is refused. 58 targets are accepted, covering all eight languages the app offers.
+
+Flow: `session.update` → repeated `session.input_audio_buffer.append` (note the `session.` prefix —
+a different event from the conversational `input_audio_buffer.append`) → read until the turn ends.
+There is no commit and no `response.create`; translation is continuous.
+
+Events back, all `session.`-prefixed and **none of them `.done`**:
+
+| Event | Carries |
+|---|---|
+| `session.input_transcript.delta` | what was said, in the source language |
+| `session.output_transcript.delta` | the translation |
+| `session.output_audio.delta` | the translation spoken, PCM16 24 kHz mono |
+
+Each output event carries `elapsed_ms`, a position on the *input* timeline.
+
+#### Path B — `gpt-realtime-2.1` (fallback)
 
 Connection: `wss://{host}/openai/v1/realtime?model={deployment}` with the real key in an
 `api-key` header.
@@ -475,9 +524,7 @@ Session shape:
 Then: `session.update` → chunked `input_audio_buffer.append` → `input_audio_buffer.commit` →
 `response.create` → read events until `response.done`.
 
-Audio bounds: minimum 200 ms (below that there is no speech), maximum 30 s.
-
-#### Five findings that the implementation depends on
+#### Seven findings that the implementation depends on
 
 These were established empirically and are expensive to rediscover.
 
@@ -486,34 +533,62 @@ The code matches `endswith("audio.delta")`, `endswith("audio_transcript.done")`,
 `endswith("input_audio_transcription.completed")`. Tolerant matching is what makes it work
 across versions.
 
-**2. The transcript arrives on its own schedule.** Whisper's
+**2. The transcript arrives on its own schedule (path B).** Whisper's
 `input_audio_transcription.completed` is independent of the response and can land *after*
 `response.done` — fast replies routinely win that race. Breaking out on `response.done` loses
 it, and the utterance gets reported as unrecognisable when it was heard perfectly.
 `_await_transcript()` does a bounded 5 s grace read, bounded because a genuinely silent clip
 never produces the event at all.
 
-**3. The model does not reliably emit valid JSON.** Asked for a minified JSON object, the same
-prompt returned `({"vi":"…"})` on some calls and `vi":"…` — *no opening brace at all* — on
-roughly a quarter. This was confirmed by dumping the raw event stream, so it is the model's
-output and not delta loss. It is a speech-first model; never depend on a leading token from
-it.
+**3. The conversational model does not reliably emit valid JSON.** Asked for a minified JSON
+object, the same prompt returned `({"vi":"…"})` on some calls and `vi":"…` — *no opening brace at
+all* — on roughly a quarter. This was confirmed by dumping the raw event stream, so it is the
+model's output and not delta loss. It is a speech-first model; never depend on a leading token
+from it.
 
 The fix: ask for **one `code: value` line per language** and parse defensively.
 `_parse_translations()` tries JSON first (in case it arrives intact), then line-by-line, then
 salvages — when exactly one target and one unclaimed line are left over, they can only belong
-to each other. This took meeting fan-out reliability from ~75% to 12/12.
+to each other. This took meeting fan-out reliability from ~75% to 12/12. **Path A removes the
+problem entirely**: one language per session, nothing to parse.
 
-**4. `gpt-realtime-translate` is deployed but not yet callable.** Realtime sessions against it
-fail with `400 OpperationNotSupported` (Azure's typo, not ours) and it exposes only a
-`transcription` intent. An *undeployed* model returns `DeploymentNotFound` instead, which is
-how we know the deployment exists but the capability isn't exposed.
+**4. Ending a translation turn is the hard part, and trailing silence is the only lever.** Path A
+has no `.done` event and no way to ask for the turn to end. The model works off the *audio
+timeline*, so it flushes its final segment only once it has heard silence past the end of the
+utterance — waiting longer on our side does nothing at all. Measured on a 7.8 s clip: 2.5 s of
+trailing silence completed the sentence 1 time in 3, 4 s completed it 3 times in 3, and an 8 s
+idle window with a short tail was **still** truncated.
 
-So `_converse()` tries the translate deployment **first** and falls back to
-`gpt-realtime-2.1`, caching whichever wins in the module-global `_chosen`. **Do not remove the
-fallback** — it means the app switches over on its own the moment Azure enables the model.
+`_tail_seconds()` therefore scales the tail with the clip — `TAIL_RATIO` 0.5 of its length,
+clamped to `TAIL_MIN_SECONDS` 1.5 s and `TAIL_MAX_SECONDS` 4.0 s — and `_translate_once()` ends
+the turn when every stream that has started has reached 90 % of everything sent *and*
+`TRANSLATE_IDLE` (1.0 s) has passed with no events. A clip with no speech in it produces no output
+events at all, so that test never arms; `TRANSLATE_SILENT_IDLE` (3.5 s) is the backstop that stops
+it hanging.
 
-**5. Budget 2–4 seconds per call.** That is why App Service runs threaded workers (§9).
+**Text and audio are independent streams with their own `elapsed_ms`, and the slowest one has to
+decide.** Tracking a single position for both lets a finished transcript end the turn while the
+audio is still in flight — which returns a perfectly good translation with nothing to play, and
+logs nothing, because as far as the code is concerned the call succeeded. `_advance()` keeps
+`text_ms` and `audio_ms` apart and the exit test takes the `min` of the streams that have
+started. It costs nothing in the common case: audio leads text, so text is what the wait was
+already gated on (measured median 5.1 s either way).
+
+**5. A session whose target *is* the language being spoken returns the transcript and no
+translation at all.** This is what makes bidirectional in-person mode work without ever guessing
+which language was spoken: `_speech_by_translation()` runs **both** directions concurrently and
+the winner is simply the one that produced text. It is a deterministic test, not a heuristic.
+
+The same behaviour gives meeting mode a free transcribe-only path: with no targets,
+`_texts_by_translation()` opens one session pointed at the speaker's own language and keeps just
+the transcript.
+
+**6. Fan out concurrently, one session per language.** `_translate_all()` gathers them. Four
+targets measured at 3.8 s wall clock against 3.3 s for one, so a busy room costs little more than
+a quiet one.
+
+**7. Budget 2–4 seconds per call, either path.** That is why App Service runs threaded workers
+(§9). Path A's floor is ~2 s and a typical utterance lands at 4–5 s.
 
 Thread safety: `_chosen` is a single atomic global rebind, and `asyncio.run()` builds a fresh
 loop per thread, so both are safe under gunicorn's `gthread` worker.
@@ -674,15 +749,21 @@ Every variable is read **server-side only**. Nothing here is ever sent to a brow
 | `AZURE_SPEECH_REGION` | same | `SPEECH_REGION` also accepted; currently `centralus` |
 | `AZURE_OPENAI_ENDPOINT` | GPT engine | Host of the realtime resource |
 | `AZURE_OPENAI_API_KEY` | GPT engine | The real key — server-side only, always |
-| `AZURE_OPENAI_REALTIME_DEPLOYMENT` | GPT engine | Fallback deployment (`gpt-realtime-2.1`) |
-| `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` | GPT engine | Tried **first** (`gpt-realtime-translate`) |
+| `AZURE_OPENAI_REALTIME_DEPLOYMENT` | GPT engine | Fallback deployment (`gpt-realtime-2.1`), conversational path |
+| `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` | GPT engine | Preferred deployment (`gpt-realtime-translate`), translations path |
 | `DATABASE_URL` | Meetings (both engines) | Or the Azure connection-string variants |
 
 Locally these live in the **repo-root `.env`** (git-ignored, never inside `webapp/`). In
 production they are App Service application settings.
 
-`AZURE_OPENAI_API_VERSION` is not read by `realtime.py` — the `/openai/v1/realtime` path
-carries the version. It remains in `.env` for other consumers.
+Either deployment variable alone is enough to enable the GPT engine. With only the translate
+deployment there is no fallback, so a failure surfaces as `502` instead of being retried; with
+only the conversational deployment the app behaves exactly as it did before the translation model
+existed. **Both are set in every environment** — they name deployments on the same Azure OpenAI
+resource, so there is no second endpoint or key.
+
+`AZURE_OPENAI_API_VERSION` is not read by `realtime.py` — the `/openai/v1/...` paths carry the
+version. It remains in `.env` for other consumers.
 
 ### Degradation — each capability disables only itself
 
@@ -738,8 +819,9 @@ In dependency order:
    lazily and tolerant of a race.
 3. **`store.py`** — cleaning helpers, TTL constants, prune-on-write, and `clean_room()`.
 4. **`speech.py`** — key/region from the environment, `issueToken` exchange.
-5. **`realtime.py`** — the WebSocket loop, deployment fallback, transcript grace read, and the
-   defensive parser. Read §6 first; the five findings are not optional.
+5. **`realtime.py`** — the translations WebSocket loop first, then the conversational fallback,
+   the transcript grace read, and the defensive parser. Read §6 first; the seven findings are
+   not optional.
 6. **`api.py`** — the routes in §4, with `RELAY_ERRORS` including `RuntimeError`.
 7. **`__init__.py`** — blueprint with `strict_slashes=False`, `api` imported last.
 8. **Register** in `webapp/app.py`, add to `webapp/registry.py`, add `websockets` to
@@ -780,8 +862,15 @@ invisible to unit tests and only appeared under repetition.
    `HANG_MS` in `capture.js` are the knobs.
 3. **No authentication.** Anyone with the URL can spend Speech and model quota. Room codes are
    guessable, so anyone who guesses one joins that meeting.
-4. **`gpt-realtime-translate` is still not callable** — the fallback handles it; nothing to do
-   but wait.
+4. **`gpt-realtime-translate` can lose the tail of a long single-breath clip.** A deliberate
+   7–8 s clip occasionally drops its last few words even at the maximum 4 s tail; utterances cut
+   by the browser's VAD (1–5 s) were reliably complete. See finding 4 in §6 — trailing silence is
+   the only lever and it is already at its ceiling.
+
+   Two other failure modes were chased down and fixed rather than left here: a turn ending while
+   the audio stream was still arriving (see the two-stream rule in §6), and a silent fall-through
+   to the conversational model, which now logs a warning. Measured after both: 20/20 in-person
+   calls complete with audio and in the right language, 40/40 isolated translations good.
 5. **`/gpt/config` is unused by the page** (see §4).
 6. **Partials are Azure-only.** The GPT path has no interim text, because segmentation happens
    before the model is called. GPT speakers show a pending caption instead.
@@ -796,7 +885,7 @@ This file is the rebuild spec. It is only worth anything if it matches the code.
 mirror it:
 
 ```powershell
-Copy-Item webapp\translator\translator.md Q:\g\documentation\translatordemo.md -Force
+Copy-Item webapp\translatordemo\translatordemo.md Q:\g\documentation\translatordemo.md -Force
 ```
 
 Both copies must stay identical. The `app-docs` skill automates this — it fires on any change
