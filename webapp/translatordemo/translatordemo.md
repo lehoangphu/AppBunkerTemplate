@@ -23,16 +23,17 @@ in both situations — four combinations in all.
 |  | **In person** — one device, two people | **Online meeting** — many devices, many people |
 |---|---|---|
 | **Azure Speech** | One recognizer auto-detects which of the two chosen languages is being spoken and speaks the other back. | Everyone joins a room code, speaks their own language, and hears everyone else in theirs. |
-| **GPT realtime** | A live bridge translates **while you are still talking**, like a human interpreter. | The model translates each utterance into every language present; the relay carries text and each browser reads it aloud. |
+| **GPT realtime** | A live bridge translates **while you are still talking**, like a human interpreter. | A live room does the same for everyone at once: each person's voice reaches the others in their own language while the speaker is still talking. |
 
 The two engines are genuinely different trade-offs, which is why both exist:
 
 - **Azure Speech** is fast (sub-second) and no audio ever leaves the browser — only text
   crosses the server. It translates literally.
-- **GPT realtime** handles idiom, register and tone far better. Face to face it is
-  **simultaneous** — the translated voice starts roughly three seconds behind you and stays
-  there, rather than waiting for you to finish. In a meeting it works an utterance at a time and
-  costs 2–4 seconds, because the relay carries whole translated utterances to every language.
+- **GPT realtime** handles idiom, register and tone far better, and is **simultaneous in both
+  situations** — the translated voice starts a couple of seconds behind the speaker and stays
+  there, rather than waiting for them to finish. Measured at 2.4 s into an 8.8 s turn face to face,
+  and 1.5 s into a 10.1 s turn in a three-person meeting. If the socket cannot be opened it falls
+  back to translating one finished utterance at a time, which costs 2–4 seconds per turn.
 
 Both engines write into **the same room-scoped relay**, so a meeting can mix them: one
 participant on Azure Speech and another on GPT realtime still see and hear each other.
@@ -53,6 +54,7 @@ webapp/translatordemo/
   api.py                         every JSON endpoint
   realtime.py                    Azure OpenAI realtime client (server-side)
   stream.py                      the simultaneous in-person bridge (WebSocket)
+  room.py                        the live meeting hub (WebSocket) — fan-out to N participants
   speech.py                      Azure AI Speech config + token minting
   store.py                       relay reads/writes, input cleaning, TTL pruning
   schema.py                      the three tables, created lazily
@@ -74,13 +76,14 @@ webapp/translatordemo/
     voice.js                     male/female pitch estimate for voice matching
     meeting.js                   engine-agnostic room half: presence, polling, playback
     azure-engine.js              Azure Speech engine: inPerson() + meeting()
-    gpt-engine.js                GPT realtime engine: simultaneous() + inPerson() + meeting()
+    gpt-engine.js                GPT realtime engine: simultaneous() + meetingLive() + inPerson() + meeting()
 ```
 
-Nothing else in the repo is TranslatorDemo-specific except three lines in `webapp/app.py`
-(`app.register_blueprint(translatordemo_bp)` and the `register_stream(sock, …)` call, plus the
-`Sock(app)` the whole site shares), one entry in `webapp/registry.py`, and `websockets==17.0`
-plus `flask-sock==0.7.0` in `webapp/requirements.txt`.
+Nothing else in the repo is TranslatorDemo-specific except four lines in `webapp/app.py`
+(`app.register_blueprint(translatordemo_bp)`, the `register_stream(sock, …)` and
+`register_room(sock, …)` calls, plus the `Sock(app)` the whole site shares), one entry in
+`webapp/registry.py`, and `websockets==17.0` plus `flask-sock==0.7.0` in
+`webapp/requirements.txt`.
 
 ### Blueprint wiring
 
@@ -121,7 +124,8 @@ flowchart TB
 
     subgraph S["Flask server"]
         API["api.py"]
-        STR["stream.py"]
+        STR["stream.py — 1:1 bridge"]
+        ROOM["room.py — N-way room hub"]
         RT["realtime.py"]
         SP["speech.py"]
         ST["store.py → schema.py"]
@@ -138,7 +142,10 @@ flowchart TB
     GP --> CAP & STC
     CAP -->|"raw PCM16 24 kHz"| API
     STC <-->|"WebSocket: PCM up, PCM down"| STR
+    STC <-->|"WebSocket: PCM up, everyone's voices down"| ROOM
     STR -->|"2 translation sessions"| OAI
+    ROOM -->|"1 session per speaker × other language"| OAI
+    ROOM -->|"relay copy, for Azure Speech participants"| ST
     API --> RT -->|"wss + api-key"| OAI
     SPK -->|"token"| API --> SP -->|"issueToken"| SPEECH
     SPK -->|"synthesize"| SPEECH
@@ -196,11 +203,24 @@ played directly. The microphone is paused while the answer plays, or the reply w
 as a new utterance. This is what shipped first, and it is why the reply used to arrive only after
 you stopped speaking.
 
-**GPT realtime, meeting** — the same capture, POSTed to `/gpt/utterance`. The server
-heartbeats presence (so the speaker never expires while the model is thinking), works out
-which languages the room needs, translates into each of them, stores the result in the
-relay, and returns it. Playback uses **Azure neural voices**, not the model — synthesising N
-languages server-side per utterance would be slow and expensive.
+**GPT realtime, meeting** — a **live WebSocket room**, `room.py`. Each participant streams their
+microphone up one socket; the server holds a translation session per *(speaker, other language in
+the room)* pair — three people in three languages is six sessions — and fans each speaker's
+translated voice down to whoever speaks that language, prefixed with the speaker's stream id so
+concurrent talkers stay on separate playback queues. **Everyone hears everyone while they are still
+talking**, measured at 1.5 s into a 10.1 s turn. Nobody hears themselves, because a session whose
+target is the language being spoken produces no audio.
+
+The room still writes every finished utterance to the **relay**, so anyone in the same room on the
+Azure Speech engine — who holds no socket here — still gets it. That is also why live meetings still
+report `needsSpeech`.
+
+**GPT realtime, meeting (fallback)** — the same capture as the in-person fallback, POSTed to
+`/gpt/utterance`. The server heartbeats presence (so the speaker never expires while the model is
+thinking), works out which languages the room needs, translates into each of them, stores the result
+in the relay, and returns it. Playback uses **Azure neural voices**, not the model — synthesising N
+languages server-side per utterance would be slow and expensive. Used whenever the socket cannot be
+opened.
 
 ---
 
@@ -217,8 +237,9 @@ release.
 | POST | `/translatordemo/speech/token` | Mint a ~10 minute Speech token |
 | GET | `/translatordemo/gpt/config` | GPT capability report |
 | WS | `/translatordemo/gpt/stream` | In person, live: PCM up, translated **speech** down, both directions |
+| WS | `/translatordemo/gpt/room` | Meeting, live: PCM up, **everyone else's translated speech** down |
 | POST | `/translatordemo/gpt/translate` | In person, one shot: PCM in, translated **speech** out |
-| POST | `/translatordemo/gpt/utterance` | Meeting: PCM in, fan out to every language, relay it |
+| POST | `/translatordemo/gpt/utterance` | Meeting, one shot: PCM in, fan out to every language, relay it |
 | POST | `/translatordemo/voice/utterances` | Relay a finished utterance |
 | GET | `/translatordemo/voice/utterances` | Poll utterances after a cursor |
 | POST | `/translatordemo/voice/partial` | Upsert this client's live phrase |
@@ -306,6 +327,46 @@ The bridge is stateless and unauthenticated, so it is bounded: frames larger tha
 `MAX_FRAME_BYTES` (2 s of PCM) are dropped, and a session is cut at `MAX_SESSION_SECONDS`
 (15 minutes). See §6 (`stream.py`).
 
+### `WS /gpt/room` — meeting, live
+
+The same idea as `/gpt/stream`, but for a room. Each participant holds **one** socket carrying
+their microphone up and **everyone else's** translated voice back down. The server owns every model
+session, because the browser cannot hold Azure's key and does not have anyone else's microphone.
+
+**Up the socket**
+
+| Frame | Meaning |
+|---|---|
+| `{"type":"join","room":"…","clientId":"…","name":"…","lang":"<code>"}` | Must be first. Anything else and the socket is dropped. |
+| binary | Raw PCM16 @ 24 kHz mono, ~100 ms per frame |
+| `{"type":"mute","on":true\|false}` | Stop or resume forwarding without leaving the room |
+| `{"type":"leave"}` | Leave (closing the socket does the same) |
+
+**Down the socket**
+
+| Frame | Meaning |
+|---|---|
+| `{"t":"ready","id":n,"room":"…"}` | Accepted — `id` is this participant's stream id |
+| `{"t":"roster","people":[{"id","clientId","name","lang"}]}` | Sent on every membership change |
+| binary | `<uint32 LE speaker stream id>` + PCM16 @ 24 kHz mono, to play immediately |
+| `{"t":"gap","id":n,"ms":n}` | Leave a pause this long before that speaker's next audio |
+| `{"t":"heard","id":n,"clientId":"…","text":"…"}` | What a speaker said, in their own language, as they say it |
+| `{"t":"said","id":n,"clientId":"…","text":"…"}` | Its translation into **my** language |
+| `{"t":"error","error":"…"}` | Fatal — the client falls back to `/gpt/utterance` |
+
+The **four-byte** stream-id prefix is deliberate: two bytes would be enough for `MAX_PEOPLE`, but
+four keeps `new Int16Array(buffer, 4)` aligned in the browser. Without it a listener would have to
+copy every frame.
+
+Refusals, all sent as an `error` frame followed by a close: a missing `clientId`, an unknown `lang`,
+a room already holding `MAX_PEOPLE`, a room that would exceed `MAX_SESSIONS`, or no
+`gpt-realtime-translate` deployment. Same bounds as `/gpt/stream` otherwise —
+`MAX_FRAME_BYTES` per frame, `MAX_SESSION_SECONDS` per socket.
+
+Every finished utterance is **also written to the relay** (`translatordemo_utterances`), so
+participants on the Azure Speech engine — who hold no socket here — still receive it. See §6
+(`room.py`).
+
 ### `POST /gpt/translate` — in person
 
 The one-shot fallback for the socket above. Body is **raw 24 kHz mono PCM16**,
@@ -334,7 +395,7 @@ one that produced text wins; on the fallback model the instructions name both la
 
 `503` when realtime is unconfigured, `502` when the model call fails, `413` over 32 MB.
 
-### `POST /gpt/utterance` — meeting
+### `POST /gpt/utterance` — meeting, one shot
 
 Same raw PCM body. **Returns `201`, not `200`.**
 
@@ -668,7 +729,9 @@ configuration (`endpoint()`, `api_key()`, `translate_deployment()`, `TRANSLATE_P
 | `register_stream(sock, path)` | Attach `bridge` to a flask-sock `Sock` at `path` |
 | `_open_translation(code)` | One translation session, already told which language to speak |
 | `_pump(azure, client, lang, report_input, stop)` | Forward one session's output to the browser |
-| `_Client` | The browser socket, with every send serialised behind one lock |
+| `_Client` | The browser socket: every send goes through one bounded queue and one writer thread |
+| `_Timeline` | Keeps a set of sessions' input audio continuous — see finding 6 |
+| `_warm(timeline, stop)` | Thread that ticks `_Timeline.fill()` |
 | `_peak(pcm)` | Loudest sample in a PCM16 buffer — the silence test |
 
 | Constant | Value | Why |
@@ -679,8 +742,55 @@ configuration (`endpoint()`, `api_key()`, `translate_deployment()`, `TRANSLATE_P
 | `RECEIVE_TIMEOUT` | 1.0 s | The browser read wakes up this often so an upstream close is noticed |
 | `MAX_FRAME_BYTES` | 2 s of PCM | The browser sends ~100 ms frames; anything this size is not ours |
 | `MAX_SESSION_SECONDS` | 900 | The route is unauthenticated and an idle socket keeps paying for two model sessions |
+| `WARM_AFTER` | 0.4 s | A hole in the input timeline this long starts getting filled with silence |
+| `WARM_MAX_SECONDS` | 2.0 s | Most silence sent in one go, so a long gap is filled over several ticks |
+| `WARM_TICK` | 0.25 s | How often the warmer looks for a hole |
+| `MAX_PENDING` | 120 | Frames a browser may fall behind before it is dropped — ~12 s of audio |
+| `CLOSE_FLUSH` | 2.0 s | How long a refused socket waits for its parting error frame to go out |
+| `SESSION_CLOSE_TIMEOUT` | 1.0 s | `close_timeout` on every model connection. The library default is **10 s**, and a close waits for the peer's handshake and for TCP to terminate — long enough to hold up a caller that has a lock |
+| `SEND_TIMEOUT` | 5.0 s | Ceiling on one `sendall` to the model, armed with `SO_SNDTIMEO`. Applies per underlying `send()`, so a slow but progressing peer is never cut off |
 
-#### Five findings this module depends on
+**`_Client` is a queue, not a lock.** `ws.send` blocks while a listener's TCP send buffer is full —
+a phone on bad wifi, or a half-open connection the OS has not given up on. Holding a lock across
+that is survivable for the in-person bridge, which has one client per pump, but a **room** fans one
+speaker out to several listeners from a single thread: one wedged participant would stall every
+other listener *and* stop the pump draining its model socket. So `event()`/`audio()` enqueue and
+return, a per-client writer thread does the blocking send, and a client that falls `MAX_PENDING`
+frames behind is dropped — dropping the odd frame would desynchronise the audio anyway. Measured
+against the pre-fix client: a wedged listener left a healthy one on **0 of 20 frames after a full
+second**; with the queue it gets all 20 and the send returns in under a millisecond.
+
+`close(timeout)` matters as much as the queue. It stops new frames but lets the backlog drain,
+because every path that *refuses* a socket queues an explanatory `{"t":"error"}` and then returns —
+and returning from the handler is what makes flask-sock close the connection underneath the writer.
+A close that simply stopped the thread would swallow the message the page shows the user; verified
+by building that version and watching 0 frames reach the browser.
+
+If the writer is *still* wedged after `close(timeout)` — its `ws.send` sitting in `sendall` on a
+socket the peer stopped reading — the close falls back to `ws.sock.shutdown(SHUT_RDWR)`. Without
+it a daemon thread can outlive `bridge()` indefinitely, holding a frame backlog and a file
+descriptor for a connection nobody is on. The `shutdown` forces the blocked `sendall` to raise so
+the thread unwinds.
+
+**Sends to the *model* are bounded too, and `settimeout()` is the wrong way to do it.** A frame
+goes up on the **gunicorn worker thread** — `bridge` → `_Timeline.feed` → `_deliver` →
+`conn.send` → `socket.sendall` — and `websockets` leaves the socket blocking with no timeout; it
+only calls `settimeout` while closing. So if the peer stops reading, TCP zero-window probing goes
+on indefinitely and that request thread is parked for good. The startup command runs
+`--workers 1 --threads 32`, and those 32 threads serve **every app in the process**, so enough
+wedged sessions stop the site serving plain HTTP. `MAX_SESSION_SECONDS` cannot rescue it, because
+the thread is parked inside `feed`, not at the loop condition.
+
+The obvious fix is `conn.socket.settimeout(SEND_TIMEOUT)` and it is wrong: `websockets` reads the
+same socket from its own `recv_events` thread, so it would kill every session after that many
+seconds of quiet. Measured on a real socket pair — an idle `recv` raises `TimeoutError` in exactly
+the timeout. `_bound_sends()` uses **`SO_SNDTIMEO`** instead, which arms the send direction only;
+on the same pair a quiet `recv` was untouched after 2.5× the timeout while a wedged `sendall`
+raised. It takes milliseconds as an `int` on Windows and a packed `timeval` on Linux, and a
+platform that refuses the option still gets a working translator. A raise is already a handled
+path: `_deliver` catches it, stops the session, and the pump opens a replacement.
+
+#### Six findings this module depends on
 
 **1. Fed a continuous stream, the model interprets rather than translates.** This was the whole
 point and it had to be measured, because the batch path's pause looks like a model limitation.
@@ -719,6 +829,32 @@ would break the timing silently.
 the main loop notice a session that ended on the Azure side. With `timeout=None` it would block
 forever and need a second thread just to close the socket.
 
+**6. A session left idle too long never speaks again — silently.** The most expensive finding here,
+and the reason `_Timeline` exists. A translation session works off the **audio timeline**. If too
+much wall-clock passes between `session.update` and the first audio frame, it **stops producing
+`session.output_audio.delta` for the rest of its life**. It carries on transcribing and translating
+perfectly — `input_transcript.delta` and `output_transcript.delta` arrive exactly as before — and
+**there is no error of any kind**. Captions scroll and nobody hears a word.
+
+Bracketed with a probe that opened sessions, waited, then fed the same clip: **0, 1, 2, 3, 4, 6, 8
+and 9 s of idle all produced audio; 10, 11, 12 and 14 s never did.** A clean cutoff at 10 s, and not
+a concurrency limit — six sessions fed immediately gave 5/6. **Filling the gap with digital silence
+prevents it entirely**: 4/4 spoke, first delta at 0.2 s.
+
+So `_Timeline` owns the append. `feed(pcm)` sends a real frame and stamps the clock; `fill()` sends
+`min(gap, WARM_MAX_SECONDS)` of zeros once the gap reaches `WARM_AFTER`; a warmer thread ticks every
+`WARM_TICK`. Both writers take the same lock, because the socket thread carrying the microphone and
+the warmer carrying silence must not interleave mid-frame.
+
+This was **not** a new-code bug. The shipped in-person bridge had it too: `getUserMedia`'s
+permission prompt sits between the socket opening (which opens both sessions) and capture starting,
+so anyone slow to click "Allow" got a translator that captioned but never spoke — with nothing in
+any log to say why. After the fix, `test_stream.py`'s first-audio time dropped from 12.6 s to 2.4 s
+and both directions translate again.
+
+The cost is real: warming pays for input audio while a participant is silent or muted. That is the
+price of the session still working when they speak.
+
 Threading: the main thread reads the browser and is the **only** writer to both Azure sockets; one
 pump thread per Azure socket reads it and writes the browser. Two pumps share the browser socket,
 so `_Client` serialises every send behind a `threading.Lock`.
@@ -728,11 +864,143 @@ so `_Client` serialises every send behind a `threading.Lock`.
 without this every app registering a socket collides on the same endpoint and **Flask refuses to
 start** — `AssertionError: View function mapping is overwriting an existing endpoint function`.
 
+### `room.py`
+
+The live meeting hub behind `WS /gpt/room`. It imports its primitives from `stream.py`
+(`_Client`, `_Timeline`, `_open_translation`, `_peak`, and every bound constant), so the two paths
+cannot drift apart.
+
+| Name | Purpose |
+|---|---|
+| `bridge(ws)` | One participant's socket, join to leave |
+| `register_room(sock, path)` | Attach `bridge` at `path`, endpoint derived from the path |
+| `_Room` | One meeting: roster, sessions and a housekeeping thread |
+| `_Person` | One participant: stream id, language, mute flag, `_Timeline`, sessions, `retry_at`, `stop`, warm thread |
+| `_Session` | One `(speaker → target language)` model connection and its pump thread |
+| `_join(code, client_id, name, lang, client)` | Get-or-create the room **and** seat the participant, as one step; returns `(room, person)` |
+| `_pump(room, person, session)` | Forward one session's output to everyone who speaks its language |
+| `_reporter(person, session)` | True for the one session per speaker allowed to report the input transcript |
+
+| Constant | Value | Why |
+|---|---|---|
+| `MAX_PEOPLE` | 8 | A meeting is a conversation, not a broadcast |
+| `MAX_SESSIONS` | 20 | The real ceiling — sessions grow with the **product** of people and languages, not their sum. Eight people in eight languages would be 56 |
+| `IDLE_FLUSH_MS` | 1500 | The quiet period that ends an utterance for relay purposes. The model gives no end-of-turn event, so this is the only boundary available |
+| `FLUSH_TICK` | 0.5 s | How often housekeeping looks for an utterance to flush |
+| `RECONCILE_TICK` | 0.25 s | How often it opens/closes sessions to match the roster |
+| `OPEN_RETRY_SECONDS` | 5.0 s | How long a participant is left alone after a failed session open |
+| `RELAY_LANGS_TTL` | 2.0 s | How long the database roster read is cached |
+
+**How the sessions are chosen.** After every membership change, `_reconcile()` computes, for each
+person, the set of *other* languages in the room, and opens or closes sessions so they match. A
+speaker never gets a session for their own language — which is exactly why nobody hears themselves,
+with no filtering anywhere. Adding the third person to a two-language room costs two sessions; a
+third *language* costs four.
+
+**The room is bigger than its sockets.** The language set is the union of the socket participants'
+languages **and `store.room_languages(code)`** — the presence rows. Anyone on the Azure Speech
+engine, and anyone whose browser fell back to the one-utterance path, has no socket here and exists
+only in the database. Leaving them out makes a mixed room **one-way**: a lone GPT speaker gets zero
+sessions, so `person.heard` never fills and `_flush` writes nothing for the Azure side to poll —
+they hear the room and the room never hears them. `room_languages()` is a read-only query
+(`heartbeat()` writes as well as reads, so it cannot be used to observe a room), cached for
+`RELAY_LANGS_TTL` because the reconciler runs four times a second, and degraded to socket-only
+languages on failure so no database still means socket participants hear each other.
+
+**That degradation catches bare `Exception`, on purpose** — the one place in these apps that does.
+Everywhere else the rule is `RELAY_ERRORS = (SQLAlchemyError, OSError, RuntimeError)`, but
+`_relay_languages()` is called *first* in `_reconcile()`, so anything it lets escape lands in
+`_keep()`'s blanket catch and skips the **entire** cycle: no plan, no teardown, **no sessions
+opened for anybody**, every cycle, for the life of the meeting, in silence. An enumerated tuple is
+a bet that nothing outside it can ever come out of a database driver. Losing that bet costs the
+socket participants their meeting, and before this the reconciler had no database dependency at
+all. It also returns a **copy** of the cache, not the cache object.
+
+**Joining and leaving are one decision, under one lock.** `_join()` does get-or-create **and**
+`_Room.add()` while holding `_rooms_lock`, and `remove()` takes `_rooms_lock` *before* the room's
+own lock. The lock order is **`_rooms_lock` → room lock, never the reverse.** Doing the two halves
+under different locks is a real race, not a theoretical one: the last participant leaving deletes
+the room from the registry and stops its housekeeping thread, so a joiner that fetched the room a
+moment earlier lands in an object nobody else can reach, whose reconciler has already exited — no
+sessions, no warming, a silent socket until `MAX_SESSION_SECONDS`, and anyone else joining that
+code gets a *fresh* room the two halves can never see. Reconnects (a tab reusing its client id)
+make it the normal path, not an edge case. Measured against the pre-fix lock structure: **8
+orphaned seats in 720 concurrent joins.** `add()` evicts a displaced reconnect but leaves closing
+it to `_join`, because closing a session waits on a socket and `_rooms_lock` is process-wide. A
+room created by a join that is then refused is **retired** in the same critical section, or its
+housekeeping thread would run for the life of the process with nobody ever calling `remove()`.
+
+**Nothing that touches a socket happens while a lock is held.** This is the rule that the lock
+ordering above makes load-bearing: because `remove()` now takes the process-wide `_rooms_lock` and
+*then* the room lock, anything slow under the room lock blocks joins to **every room in the
+process**, not just its own. Closing a model session is exactly that — `websockets`' `close()`
+waits for the peer's close handshake *and* for TCP to terminate, up to `close_timeout`, which
+defaults to **10 s**; the browser gives up at `OPEN_TIMEOUT_MS` (8 s), so joiners to unrelated
+meetings would silently fall back to the one-utterance path. `_reconcile()` therefore decides
+under the lock (`stale = person.gone`) and closes after releasing it, and `stream.py` passes
+`SESSION_CLOSE_TIMEOUT` (1 s) to every model connection so no close site anywhere can take ten.
+The invariant is checked mechanically, by walking the module's AST for a blocking call inside a
+`with …lock…` block, because a reader will not spot it — the offending line sat one indent level
+below the `with`, with no blank line between them.
+
+**Warming is per participant, not per room.** Each `_Person` starts its own warm thread in
+`__init__` and stops it via `person.stop`, set by `_drop_sessions()`. A single room-wide warmer
+looks tidier and is wrong: `timeline.fill()` → `_Timeline.feed()` → `session.conn.send()` ends in
+`socket.sendall()` with **no timeout** — `websockets` only arms one during close — so one
+backpressured Azure socket would stall warming for everyone else in the room and carry them past
+the 10 s cliff (§6, `stream.py` finding 6). That is the precise failure warming exists to prevent,
+so it must not be reintroduced by the warmer itself. A room at `MAX_SESSIONS` pushes roughly
+1 MB/s of base64, so backpressure is ordinary, not exotic. A socket-level send timeout is **not**
+an alternative: `websockets.sync` reads the same socket on its own thread, so `settimeout` would
+tear down a healthy connection on the first quiet second.
+
+**Two threads per room plus one per person, and the split matters.** `_keep()` runs reconcile →
+flush; warming runs off it entirely. They cannot share a thread, because `_open_translation` blocks
+for up to `realtime.CONNECT_TIMEOUT` (15 s) — *longer than the 10 s of silence a session tolerates
+before it permanently stops speaking*. One slow connect on a shared thread costs everyone already
+in the room their voice, silently and for the rest of the meeting. Warming fills the timeline for
+**everyone, including muted participants** — a mute must not open a hole, or unmuting after ten
+seconds would return them to a session that has permanently gone quiet.
+
+**A failed open stands off.** `person.retry_at` puts the participant aside for
+`OPEN_RETRY_SECONDS` and `_reconcile` breaks out of their language loop rather than continuing:
+whatever refused one connection will refuse the next, so without it a dead endpoint is retried
+every `RECONCILE_TICK` for the length of the meeting — measured at 24 attempts and 12 error frames
+in 3 s for a two-person room, against 2 and 1 with the backoff.
+
+**Only one session per speaker reports the input transcript.** `_reporter()` picks the
+alphabetically-first target. Without it the "heard" line is emitted once per target language and
+the caption duplicates.
+
+**A pump closes its own connection.** `_pump`'s `finally` sets `stop`, closes the socket, then
+pops the session. The close cannot be left to the call sites: two paths break out of a *live*
+connection — `person.gone`, and a send failure in `_deliver` — and on both the pump pops itself
+before `_drop_sessions`' snapshot can see it. `remove()` flags `gone` under the lock and drops
+after releasing it, so any deschedule in that gap orphans the session; measured at a **6 ms** gap,
+which is nothing (CPython's default switch interval is 5 ms and a full room runs ~40 threads).
+An abandoned `websockets` connection is not collected either — its `recv_events` thread holds a
+strong reference for as long as it runs, and breaking out of `for raw in conn` runs no cleanup —
+so the leak is a live TCP connection to Azure *plus* a thread, held after the participant left.
+Closing an already-closed connection is a no-op, so it is also correct on the normal path.
+
+**Fan-out is by language, not by person.** `_pump` resolves `room.listeners(speaker, lang)` on
+every delta rather than caching it, so someone joining mid-sentence starts hearing immediately and
+someone leaving stops costing sends.
+
+**Concurrent speakers stay separate.** Each audio frame is `struct.pack("<I", speaker.id)` + PCM16,
+so a listener keys its playback queues on the stream id. Verified: two people talking at once
+arrive on two ids, and the third participant hears both.
+
 ### `store.py` and `schema.py`
 
 Covered in §5. Every public function calls `ensure_schema()` first. `add_utterance()` also
 deletes that client's partial in the same transaction — a final supersedes the live phrase it
 came from. `upsert_partial()` is delete-then-insert rather than a dialect-specific upsert.
+
+`room_languages(room)` is the one **read-only** view of the roster: it selects the live `lang`
+values and writes nothing. `heartbeat()` cannot serve this purpose because it refreshes the
+caller's own presence row as a side effect, and the room hub needs to *observe* a room it is not
+a member of. It is what lets `room.py` see participants who are only ever in the database.
 
 ---
 
@@ -756,7 +1024,7 @@ the socket follows the page's scheme.
 | `voice.js` | Autocorrelation pitch estimate → `{gender, pitchPct}` |
 | `meeting.js` | Presence, polling, playback — **engine-agnostic** |
 | `azure-engine.js` | `inPerson()` and `meeting()` for Azure Speech |
-| `gpt-engine.js` | `simultaneous()`, `inPerson()` and `meeting()` for GPT realtime |
+| `gpt-engine.js` | `simultaneous()`, `meetingLive()`, `inPerson()` and `meeting()` for GPT realtime |
 
 ### The engine contract
 
@@ -773,27 +1041,37 @@ session handle:
 sideB, onNote, onStatus}`. That uniformity is what lets `translator.js` treat the four
 combinations identically.
 
-An engine **may** also export `simultaneous(context)`, with the same signature and the same
-handle. Only `gpt-engine.js` does. `translator.js` routes face-to-face sessions through:
+An engine **may** also export `simultaneous(context)` and `meetingLive(context)`, with the same
+signature and the same handle. Only `gpt-engine.js` does. `translator.js` routes both through one
+helper:
 
 ```javascript
-async function startInPerson(engine, context) {
-  if (state.config.simultaneous && engine.simultaneous) {
+async function startLive(live, batch, context, fallbackNote) {
+  if (state.config.simultaneous && live) {
     try {
-      return await engine.simultaneous(context);
+      return await live(context);
     } catch (error) {
       if (error && MIC_REFUSALS.includes(error.name)) throw error;
-      ui.note(/* "…falling back…" */);
+      ui.note(fallbackNote);
     }
   }
-  return engine.inPerson(context);
+  return batch(context);
 }
 ```
+
+with `startInPerson` passing `(engine.simultaneous, engine.inPerson)` and `startMeeting` passing
+`(engine.meetingLive, engine.meeting)`.
 
 `MIC_REFUSALS` is `NotAllowedError`, `NotFoundError`, `NotReadableError`, `SecurityError`. A
 refused or missing microphone will refuse the fallback too, and retrying only prompts the person
 twice for the same thing — every *other* failure (no socket, a proxy that blocks the upgrade, the
 model declining) falls through to the one-shot path.
+
+`meetingLive()` keeps the database-relay `Meeting` object running **alongside** the socket. It has
+to: the relay is what puts this browser in the roster everyone else polls, so participants on the
+Azure Speech engine know to translate into this language, and it is how their utterances arrive.
+Voices that came in over the socket are added to `room.live`, a skip-set `meeting.js` honours in
+`pollUtterances()`/`pollPartials()`, so nothing is heard twice.
 
 ### Capability gating
 
@@ -804,7 +1082,10 @@ function needsSpeech(engine, mode) {
 ```
 
 GPT face-to-face is the one combination that needs no Azure Speech — the model both hears and
-answers. Everything else needs a token, for recognition or for playback.
+answers. **A live GPT meeting still reports `true`**, even though the socket half needs no Speech
+at all, because the relay half does: without a token this browser cannot speak the utterances that
+arrive from Azure Speech participants in the same room. Treating it as optional would silently
+half-break mixed rooms. See §11.
 
 `unavailableReason()` turns the three flags into one specific sentence per combination, and
 the Start/Join button is disabled while a reason exists. Face to face never touches the relay,
@@ -966,17 +1247,21 @@ version. It remains in `.env` for other consumers.
 
 | Missing | Azure in person | Azure meeting | GPT in person | GPT meeting |
 |---|:---:|:---:|:---:|:---:|
-| nothing | ✅ | ✅ | ✅ live | ✅ |
+| nothing | ✅ | ✅ | ✅ live | ✅ live |
 | Speech | ❌ | ❌ | ✅ live | ❌ |
 | Azure OpenAI | ✅ | ✅ | ❌ | ❌ |
-| `gpt-realtime-translate` only | ✅ | ✅ | ⚠️ one shot | ✅ |
+| `gpt-realtime-translate` only | ✅ | ✅ | ⚠️ one shot | ⚠️ one shot |
 | database | ✅ | ❌ | ✅ live | ❌ |
-| WebSockets blocked | ✅ | ✅ | ⚠️ one shot | ✅ |
+| WebSockets blocked | ✅ | ✅ | ⚠️ one shot | ⚠️ one shot |
 | Speech + OpenAI | ❌ | ❌ | ❌ | ❌ (page shows the disabled state) |
 
 "⚠️ one shot" is the pre-existing behaviour: it still translates, it just waits for you to stop
 talking. Losing the live path never loses the feature, which is why `simultaneous` is a separate
 flag and why the client falls back rather than reporting an error.
+
+A live GPT meeting is marked ❌ without Speech or without the database even though the socket half
+needs neither. The relay half needs both, and a meeting that silently stopped reaching Azure Speech
+participants would be worse than one that refuses to start. See §11.
 
 This is a house rule, not an accident: **a capability that is unavailable must disable only
 itself**, report through the app's config endpoint as a flag, and let the page explain exactly
@@ -1003,28 +1288,40 @@ which is why it is 32 MB rather than the 4 MB this app alone would want. The 413
 **Threaded gunicorn workers**, set as the App Service startup command:
 
 ```
-gunicorn --bind=0.0.0.0 --timeout 600 --workers 2 --threads 8 \
+gunicorn --bind=0.0.0.0 --timeout 600 --workers 1 --threads 32 \
          --access-logfile '-' --error-logfile '-' app:app
 ```
 
 The default is a **single sync worker**, which serialises every request. GPT endpoints block
 for 2–4 s calling the model, so one translation would stall polling for everyone else in the
-meeting. `--threads` switches gunicorn to the `gthread` worker class, giving 2 × 8 concurrent
+meeting. `--threads` switches gunicorn to the `gthread` worker class, giving 32 concurrent
 requests. The workload is I/O-bound, so threads are the right lever. Reverting to no startup
 command reintroduces the stall.
 
+**`--workers` must stay at 1, and the plan must stay on one instance.** A meeting room lives in the
+memory of whichever process serves it (`room.py`), so a second worker would put two participants in
+different processes and neither half of the room would hear the other — with no error anywhere,
+just a room where nobody can hear anybody. All the concurrency therefore comes from threads. This
+is the single most load-bearing deployment fact in the app; lifting it means moving rooms onto a
+shared backplane such as Redis pub/sub.
+
 A live in-person session holds **one of those threads for its whole duration**, plus two Azure
-sockets and two pump threads. 2 × 8 is comfortable for a prototype; a real deployment would want
-more workers, or a worker class built for long-lived sockets.
+sockets and two pump threads. A meeting participant holds one thread plus one Azure socket and pump
+thread **per other language in the room**, which is why `MAX_PEOPLE` and `MAX_SESSIONS` exist. 32
+threads is comfortable for a prototype; a real deployment would want a worker class built for
+long-lived sockets.
 
 **WebSockets enabled on the App Service.** Without it Azure's front end refuses the upgrade and
-`/gpt/stream` never connects — the page would silently fall back to the one-shot path everywhere,
-which looks exactly like the model being slow.
+`/gpt/stream` and `/gpt/room` never connect — the page would silently fall back to the one-shot path
+everywhere, which looks exactly like the model being slow.
 
 ```powershell
 az webapp config set --resource-group prototype --name PhuPrototype --web-sockets-enabled true
 az webapp config show --resource-group prototype --name PhuPrototype --query webSockets
 ```
+
+**Always On enabled**, so App Service does not unload the process while a room is idle. Unloading
+would take every room in memory with it.
 
 ---
 
@@ -1041,16 +1338,20 @@ In dependency order:
    the transcript grace read, and the defensive parser. Read §6 first; the seven findings are
    not optional.
 6. **`stream.py`** — the live bridge. Depends only on `realtime.py`'s configuration helpers, so it
-   can come later, but the app is not what it says on the tin without it.
-7. **`api.py`** — the routes in §4, with `RELAY_ERRORS` including `RuntimeError`.
-8. **`__init__.py`** — blueprint with `strict_slashes=False`, `api` imported last.
-9. **Register** in `webapp/app.py`: the blueprint, and `register_stream(sock, "/translatordemo/gpt/stream")`
-   against the shared `Sock(app)`. Add to `webapp/registry.py`, add `websockets` and `flask-sock`
-   to `requirements.txt`, set `MAX_CONTENT_LENGTH`.
-10. **Client**, bottom-up: `shared.js` → `ui.js` → `speech.js` → `pcm-worklet.js` →
+   can come later, but the app is not what it says on the tin without it. **`_Timeline` is not
+   optional** — finding 6 in §6 explains why a session left idle goes permanently mute.
+7. **`room.py`** — the live meeting hub. Imports its primitives from `stream.py`; build that first.
+8. **`api.py`** — the routes in §4, with `RELAY_ERRORS` including `RuntimeError`.
+9. **`__init__.py`** — blueprint with `strict_slashes=False`, `api` imported last.
+10. **Register** in `webapp/app.py`: the blueprint,
+    `register_stream(sock, "/translatordemo/gpt/stream")` and
+    `register_room(sock, "/translatordemo/gpt/room")` against the shared `Sock(app)`. Add to
+    `webapp/registry.py`, add `websockets` and `flask-sock` to `requirements.txt`, set
+    `MAX_CONTENT_LENGTH`.
+11. **Client**, bottom-up: `shared.js` → `ui.js` → `speech.js` → `pcm-worklet.js` →
     `capture.js` → `stream-capture.js` → `player.js` → `voice.js` → `meeting.js` → the two
     engines → `translator.js`.
-11. **Template + CSS** — extend `base.html`, prefix every class `.tr-`.
+12. **Template + CSS** — extend `base.html`, prefix every class `.tr-`.
 
 ### Verifying a rebuild
 
@@ -1059,12 +1360,26 @@ invisible to unit tests and only appeared under repetition.
 
 | Check | How |
 |---|---|
-| Routes | Dump `app.url_map`; expect the 13 HTTP rules in §4 plus the `/gpt/stream` websocket |
+| Routes | Dump `app.url_map`; expect the 13 HTTP rules in §4 plus the `/gpt/stream` and `/gpt/room` websockets |
 | Capability flags | `/speech/config` and `/gpt/config` with each credential blanked in turn |
 | Round trip | Synthesize a sentence with Azure TTS → POST as PCM → assert `heard` matches |
 | **Simultaneity** | Stream a mixed two-language clip up `/gpt/stream` **at 1× real speed** and assert the first audio arrives *before the clip finishes* |
 | **Self-routing** | On the same run, assert each direction was translated and neither session echoed the language it was already speaking |
 | **Silence suppression** | Assert the returned audio is shorter than the call and its RMS is speech, not silence; assert no `gap` exceeds `MAX_GAP_MS` |
+| **Live room** | Three participants in three languages on `/gpt/room`; assert each of the other two heard the speaker in **their own** language, that the speaker heard nothing, and that the first audio arrived well before the turn ended |
+| **Concurrent speakers** | Two people talking at once; assert the third heard both, on **two distinct stream ids** |
+| **Idle tolerance** | Join a room, wait **more than 10 s**, then speak. Audio must still arrive. This is the regression test for finding 6 and it fails silently without warming |
+| **Mixed room** | Assert the live room still wrote the utterance to the relay tables an Azure Speech participant polls |
+| **Relay-only listener** | A lone socket participant in a room whose *only* other member is a presence row must still open a session for that language and write a relay row. Without `room_languages()` a mixed room is one-way and looks fine from the Azure side |
+| **Join/leave race** | Hammer join-and-leave on one room code from a dozen threads; assert every seated participant is in the room the registry hands out and that its `closing` flag is clear. The pre-fix lock structure orphans ~8 seats in 720 joins |
+| **Blocked open** | Make the second `_open_translation` hang; assert the *first* participant's timeline still receives filler frames. This is what a shared reconcile/warm thread breaks, silently |
+| **Dead endpoint** | Make every open fail; assert the retries stand off (`OPEN_RETRY_SECONDS`) instead of firing every `RECONCILE_TICK` |
+| **Wedged listener** | Block one client's `ws.send`; assert a second client still receives every frame and that the send returns immediately |
+| **Blocked send during warming** | Wedge one participant's *model* socket; assert another participant's timeline is still filled. Per-person warm threads pass, a room-wide warmer does not |
+| **Slow close** | Wedge a `session.close()`; assert an unrelated room's join still completes. Also walk the AST and assert no `close`/`send`/`recv`/`join` call sits under a `with …lock…` anywhere in `room.py` |
+| **Unenumerated database fault** | Make `store.room_languages` raise something outside `(SQLAlchemyError, OSError, RuntimeError)`; assert sessions still open for the socket participants. A narrow catch here silently kills every reconcile cycle |
+| **Orphaned session** | Flag a speaking participant `gone` under the room lock, pause a few milliseconds, then run the teardown. Assert their model connection is closed. Without a close in `_pump`'s `finally` it leaks at a 6 ms gap |
+| **Unbounded send** | Assert `SO_SNDTIMEO` is armed, that an idle read survives past `SEND_TIMEOUT`, and that a send to a peer that stopped reading raises. `settimeout()` passes the middle check only by killing the session |
 | Fan-out | Three participants, three languages; assert a translation per language, none for the speaker |
 | Lone speaker | One participant; must still store the utterance, not fail |
 | Room folding | `Team 42`, `TEAM--42`, `team_42` all reach `team-42`; run the **real** client and server functions and cross-compare |
@@ -1106,15 +1421,17 @@ invisible to unit tests and only appeared under repetition.
 5. **`/gpt/config` is unused by the page** (see §4).
 6. **Partials are Azure-only.** The GPT path has no interim text, because segmentation happens
    before the model is called. GPT speakers show a pending caption instead.
-7. **Echo has never been measured with a real room.** The live in-person path cannot pause the
-   microphone while the interpreter speaks — that is the whole point — so it depends entirely on
+7. **Echo has never been measured with a real room.** The live paths cannot pause the
+   microphone while the interpreter speaks — that is the whole point — so they depend entirely on
    the browser's `echoCancellation`. If leakage is bad on a laptop's open speakers, the opposite
-   session hears the translation and translates it back: a feedback loop. The page recommends
-   headphones. This needs a real microphone in a real room to settle.
+   session hears the translation and translates it back: a feedback loop. A live *meeting* is
+   worse, since several other voices may be playing at once. The page recommends headphones. This
+   needs a real microphone in a real room to settle.
 8. **`MAX_GAP_MS` (400 ms) has never been heard end to end.** It was chosen from the measured
    distribution of silent runs, not by listening.
 9. **The live bridge holds a request thread for the whole session.** Fine at prototype scale
-   (2 × 8), a scaling problem beyond it — see §9.
+   (32 threads), a scaling problem beyond it — see §9. A meeting participant is worse: one thread
+   plus one Azure socket and pump thread per *other language in the room*.
 10. **The two live sessions are not guaranteed to stay complementary.** Measured at **1 leak in 16
     runs** (~6 %): a session rendered the language it was already speaking, in audio as well as
     text, so the speaker briefly hears their own words over the translation. There is no
@@ -1122,6 +1439,52 @@ invisible to unit tests and only appeared under repetition.
     bridge does no language identification. `test_stream.py` therefore treats a leak as a reported
     warning rather than a failure; a *persistent* leak across runs is a real regression. See §7,
     trade-off 2.
+11. **Rooms are process-local, so the deployment cannot scale out.** One gunicorn worker, one App
+    Service instance. Two workers would split a room in half with no error anywhere. Lifting this
+    means a shared backplane (Redis pub/sub) — see §9.
+12. **A live GPT meeting still requires Azure Speech and the database**, even though the socket half
+    needs neither. Both are needed for the relay half, which is what keeps a room working when
+    someone in it is on the Azure Speech engine. A GPT-only room would work without them, but
+    nothing currently detects that a room is GPT-only.
+13. **Warming costs money while nobody is talking.** Filling the audio timeline with silence
+    (finding 6 in §6) means paying for input audio for every open session for as long as a
+    participant is connected, muted or not. Accepted deliberately: the alternative is a session
+    that has silently lost its voice.
+14. **Nothing reclaims an abandoned room promptly.** A socket that dies without a `leave` is noticed
+    on the next failed send, and `MAX_SESSION_SECONDS` (15 min) is the backstop. A room whose last
+    participant vanishes uncleanly can therefore hold its sessions open for a while.
+15. **A relay-only participant is only seen every `RELAY_LANGS_TTL`.** `room_languages()` is
+    cached for 2 s, so someone joining a mixed room on the Azure Speech engine waits up to that
+    long plus a session open before the GPT side starts translating for them. Cheap and invisible
+    in practice, but it is a poll, not a notification.
+16. **`_relay_languages()` is not synchronised.** Only `_keep` calls it, so the unguarded cache
+    fields are safe today. A third caller would need a lock.
+17. **A dropped listener is dropped for good.** A client that falls `MAX_PENDING` frames behind is
+    marked dead rather than resynchronised; the browser has to reconnect. That is the right
+    trade for audio, but a participant on a briefly terrible connection loses the room rather
+    than stuttering through it.
+18. **Warming is isolated between people, not within one.** A participant's warm thread fills all
+    of their sessions in turn, so if one of their model sockets backpressures, their *other*
+    sessions stop being warmed for up to `SEND_TIMEOUT` and can cross the 10 s cliff.
+    `_Timeline`'s lock also couples that thread to the same participant's microphone thread — and
+    that thread is a **gunicorn worker**, so the same participant's next frame waits too. The
+    blast radius is one person and it is bounded rather than indefinite, which is what
+    `SEND_TIMEOUT` bought; making it zero would need a send queue per model session, mirroring
+    what `_Client` does for the browser side.
+19. **The `shutdown(SHUT_RDWR)` escape in `_Client.close()` is unverified against a real wedge.**
+    It is the documented way to unblock a thread stuck in `sendall`, and it is only reached after
+    the flush timeout has already expired, but simple-websocket's own teardown path was not
+    inspected — if it later closes and the fd is recycled, the sequence has not been proven safe.
+20. **`SO_SNDTIMEO` was measured on Windows, not on Linux.** The semantics that matter — send
+    bounded, receive untouched — were verified on a real socket pair here, and the Linux branch
+    packs a `timeval` as the platform requires, but the deployment target itself has not been
+    exercised. It fails safe: a platform that refuses the option leaves the pre-existing
+    behaviour, and `_bound_sends` swallows the `OSError`.
+21. **The AST guardrail is narrower than the rule it guards.** It matches the final segment of a
+    call — `close`, `send`, `sendall`, `recv` — so it would not notice `_drop_sessions(person)`,
+    `person.timeline.feed(...)` or `store.add_utterance(...)` moved inside a `with self.lock`, all
+    of which block. All three are outside the locks today; the check catches direct offenders, not
+    blocking reachable through one more call.
 
 ---
 

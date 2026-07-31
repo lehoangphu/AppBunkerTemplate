@@ -64,12 +64,21 @@ const STRINGS = {
     "note.copyManually": "Hãy sao chép liên kết từ thanh địa chỉ.",
     "note.liveFallback":
       "Không mở được luồng dịch trực tiếp — chuyển sang dịch từng câu một.",
+    "note.liveMeetingFallback":
+      "Không mở được cuộc họp trực tiếp — chuyển sang dịch từng câu một.",
     "note.streamEnded": "Luồng dịch trực tiếp đã kết thúc.",
+    "note.meetingEnded": "Luồng cuộc họp trực tiếp đã kết thúc.",
+    "caption.someone": "Ai đó",
     "engine.pickEach": "Hãy chọn ngôn ngữ cho mỗi người.",
     "engine.pickFirst": "Hãy chọn một ngôn ngữ trước.",
     "engine.speakLive":
       "Cứ nói tự nhiên bằng {a} hoặc {b} — bản dịch phát ngay khi bạn còn đang nói. "
       + "Hãy dùng tai nghe để bản dịch không bị nghe lại thành lời mới.",
+    "engine.speakLiveRoom":
+      "Cứ nói tự nhiên — mọi người nghe bằng ngôn ngữ của họ ngay khi bạn còn đang nói. "
+      + "Hãy dùng tai nghe để giọng của họ không bị nghe lại thành lời mới.",
+    "engine.aloneLive":
+      "Hiện chỉ có mình bạn ở đây. Hãy chia sẻ liên kết rồi nói {lang}.",
     "engine.speakPair": "Nói {a} hoặc {b} — dừng lại khi bạn nói xong và câu trả lời sẽ phát.",
     "engine.speakSolo":
       "Nói {lang} — dừng lại khi bạn nói xong và mọi người trong phòng nghe bằng ngôn ngữ của họ.",
@@ -129,12 +138,20 @@ const STRINGS = {
     "note.copyManually": "Copy the link from the address bar instead.",
     "note.liveFallback":
       "Couldn't open the live stream — falling back to translating one utterance at a time.",
+    "note.liveMeetingFallback":
+      "Couldn't open the live meeting — falling back to translating one utterance at a time.",
     "note.streamEnded": "The live translation stream ended.",
+    "note.meetingEnded": "The live meeting stream ended.",
+    "caption.someone": "Someone",
     "engine.pickEach": "Pick a language for each person.",
     "engine.pickFirst": "Pick a language first.",
     "engine.speakLive":
       "Just talk, in {a} or {b} — the translation plays while you're still speaking. "
       + "Use headphones so it isn't heard as new speech.",
+    "engine.speakLiveRoom":
+      "Just talk — the room hears you in their language while you're still speaking. "
+      + "Use headphones so their voices aren't heard as new speech.",
+    "engine.aloneLive": "You're the only one here. Share the link and speak {lang}.",
     "engine.speakPair": "Speak {a} or {b} — pause when you finish and the reply will play.",
     "engine.speakSolo": "Speak {lang} — pause when you finish and the room hears it in their language.",
     "engine.noToken": "Could not get a speech token.",

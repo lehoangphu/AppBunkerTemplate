@@ -52,6 +52,7 @@ webapp/vietnamese/
   api.py                         every JSON endpoint (identical to TranslatorDemo)
   realtime.py                    Azure OpenAI realtime client (server-side); translations path first, conversational fallback
   stream.py                      the simultaneous in-person bridge (WebSocket)
+  room.py                        the live meeting hub (WebSocket) — fan-out to N participants
   speech.py                      Azure AI Speech config + token minting
   store.py                       relay reads/writes, input cleaning, TTL pruning
   schema.py                      the three tables, created lazily — prefixed vietnamese_
@@ -73,20 +74,22 @@ webapp/vietnamese/
     player.js                    gap-free scheduled playback of streaming PCM
     voice.js                     male/female pitch estimate for voice matching
     meeting.js                   engine-agnostic room half: presence, polling, playback
-    gpt-engine.js                GPT realtime engine: simultaneous() + inPerson() + meeting()
+    gpt-engine.js                GPT realtime engine: simultaneous() + meetingLive() + inPerson() + meeting()
 ```
 
-`stream.py`, `stream-capture.js` and `player.js` are **byte-identical to TranslatorDemo's**, as are
-`api.py`, `realtime.py`, `speech.py`, `store.py` and `languages.py`. Only the i18n-bearing modules
-(`translator.js`, `gpt-engine.js`) differ, and only in their user-visible strings.
+`stream.py`, `room.py`, `stream-capture.js`, `player.js` and `meeting.js` are **byte-identical to
+TranslatorDemo's**, as are `api.py`, `realtime.py`, `speech.py`, `store.py` and `languages.py`. Only
+the i18n-bearing modules (`translator.js`, `gpt-engine.js`) differ, and only in their user-visible
+strings.
 
 **There is no `azure-engine.js`** — it was removed, since the Azure Speech engine is not selectable
 here. `translator.css` and `translator.js` keep their filenames (only the app folder differs), so
 each app page loads its own copy and the shared `.tr-` classes never collide.
 
-Wired into the platform by exactly four lines outside this folder: `from vietnamese import bp …`,
-`app.register_blueprint(vietnamese_bp)` and
-`register_vietnamese_stream(sock, "/vietnamese/gpt/stream")` in `webapp/app.py`, and a `SubApp`
+Wired into the platform by exactly five lines outside this folder: `from vietnamese import bp …`,
+`app.register_blueprint(vietnamese_bp)`,
+`register_vietnamese_stream(sock, "/vietnamese/gpt/stream")` and
+`register_vietnamese_room(sock, "/vietnamese/gpt/room")` in `webapp/app.py`, and a `SubApp`
 entry in `webapp/registry.py`.
 
 ### Blueprint wiring
@@ -117,16 +120,18 @@ Identical shape to TranslatorDemo, under the `/vietnamese` prefix:
 | GET | `/vietnamese/speech/token` | short-lived Azure Speech token | 200 / 503 |
 | GET | `/vietnamese/gpt/config` | GPT realtime capability flags | 200 |
 | WS | `/vietnamese/gpt/stream` | in person, live: PCM up, translated speech down | — |
+| WS | `/vietnamese/gpt/room` | meeting, live: PCM up, everyone else's translated speech down | — |
 | POST | `/vietnamese/gpt/translate?source=&target=` | one-shot PCM → translated speech | 200 |
-| POST | `/vietnamese/gpt/utterance?room=&lang=&clientId=&name=` | meeting fan-out | 201 |
+| POST | `/vietnamese/gpt/utterance?room=&lang=&clientId=&name=` | meeting fan-out, one shot | 201 |
 | GET | `/vietnamese/voice/utterances` | relay poll — returns a **bare array** | 200 |
 | POST | `/vietnamese/voice/partial` · GET `/voice/partials` | live partials | 200 |
 | POST | `/vietnamese/voice/presence` · POST `/voice/leave` | roster | 200 |
 
 The config payloads carry the same `enabled` (Speech), `realtime` (Azure OpenAI), `simultaneous`
 (the `gpt-realtime-translate` deployment), `relay` (database) and `speaks` flags as TranslatorDemo.
-Languages ship inside the config, not as a route. The `/gpt/stream` protocol is specified in
-[`translatordemo.md`](../translatordemo/translatordemo.md) §4 and its server half in §6.
+Languages ship inside the config, not as a route. The `/gpt/stream` and `/gpt/room` protocols are
+specified in [`translatordemo.md`](../translatordemo/translatordemo.md) §4 and their server halves
+in §6.
 
 ---
 
@@ -193,28 +198,51 @@ for GPT in person, so:
 `unavailableReason()` maps a missing capability to a localised note: `note.gptOff` (no realtime),
 `note.meetingNeedsSpeech` (meeting without Speech), `note.meetingNeedsDb` (meeting without database).
 
-### Simultaneous in person
+### Simultaneous — face to face *and* in a meeting
 
-Face to face, this app uses the **live bridge** (`stream.py` + `WS /gpt/stream`), so the translated
-voice starts while you are still talking rather than after you stop. The mechanism is TranslatorDemo's
-and is specified there — §3 (the flows), §4 (the socket protocol), §6 (`stream.py`) and §7 (the
-`simultaneous()` engine export and the `startInPerson()` fallback).
+Both modes use a **live WebSocket** so the translated voice starts while you are still talking
+rather than after you stop: `stream.py` + `WS /gpt/stream` face to face, and `room.py` +
+`WS /gpt/room` in a meeting, where each participant's voice reaches everyone else in their own
+language. The mechanism is TranslatorDemo's and is specified there — §3 (the flows), §4 (both
+socket protocols), §6 (`stream.py`, `room.py`) and §7 (the `simultaneous()` / `meetingLive()`
+engine exports and the shared `startLive()` fallback).
 
-Only the strings differ here: `startInPerson()` reports a fallback through
-`i18n.t("note.liveFallback")`, and `simultaneous()` reads its caption labels and status line from
-the dictionaries. The keys the live path adds, which must exist in **both** `vi` and `en`:
+Only the strings differ here: `startInPerson()` and `startMeeting()` report a fallback through
+`i18n.t("note.liveFallback")` / `i18n.t("note.liveMeetingFallback")`, and the live engines read
+their caption labels and status lines from the dictionaries. The keys the live paths add, which
+must exist in **both** `vi` and `en`:
 
 | Key | Used for |
 | --- | --- |
 | `caption.heard` | the row showing what the microphone heard |
 | `caption.interpreter` | the row showing the translation |
+| `caption.someone` | a speaker whose name has not arrived on the roster yet |
 | `status.listening` · `status.speaking` | the live status line |
-| `note.liveFallback` | the bridge failed; dropped to the one-shot path |
-| `note.streamEnded` | the socket closed mid-session |
+| `note.liveFallback` | the in-person bridge failed; dropped to the one-shot path |
+| `note.liveMeetingFallback` | the live room failed; dropped to the one-shot path |
+| `note.streamEnded` | the in-person socket closed mid-session |
+| `note.meetingEnded` | the room socket closed mid-session |
 | `engine.speakLive` | the "just talk, both of you" note, formatted with both language labels |
+| `engine.speakLiveRoom` | the same note for a live meeting |
+| `engine.aloneLive` | you are the only one in the room yet |
 
 This matters more here than in TranslatorDemo: with no Azure Speech engine to switch to, the live
-bridge and the one-shot path are the app's *only* two options face to face.
+socket and the one-shot path are the app's *only* two options in either mode.
+
+A live meeting **still reports `needsSpeech: true`**, even though the socket half needs no Speech at
+all. The room also writes every utterance to the relay so that participants using TranslatorDemo's
+Azure Speech engine in the same room still hear it, and reading *their* utterances aloud needs a
+Speech token. See TranslatorDemo §7 and §11.
+
+**Mixed rooms need the database in both directions.** `room.py` builds its language set from the
+union of the socket participants *and* `store.room_languages(code)`, so a participant who is only a
+presence row still gets a session aimed at their language. This app is the likelier half of a mixed
+room — a Vietnamese speaker here and an English speaker on TranslatorDemo's Azure Speech engine —
+and without that union the pair is **one-way**: the Azure side is heard and never answered. With
+the database down the union degrades to socket participants only, which is exactly the GPT-to-GPT
+case, so nothing breaks that was working. That degradation catches bare `Exception` rather than
+this repo's usual `RELAY_ERRORS` tuple, because it runs first in the reconcile cycle and anything
+escaping it would skip the whole cycle — no sessions for anyone, silently. See TranslatorDemo §6.
 
 ---
 
@@ -226,8 +254,12 @@ bridge and the one-shot path are the app's *only* two options face to face.
 - **Speech configured but database down** → in-person works; meeting mode is disabled with
   `note.meetingNeedsDb`. A capability that is unavailable disables only itself.
 - **No `gpt-realtime-translate`, or WebSockets blocked** → `simultaneous` comes back false (or the
-  socket refuses), and in-person silently drops to the one-shot path with a `note.liveFallback`.
-  Translation still works; it just waits for you to finish.
+  socket refuses), and **both** modes silently drop to the one-shot path with a
+  `note.liveFallback` / `note.liveMeetingFallback`. Translation still works; it just waits for you
+  to finish.
+- **More than one gunicorn worker, or more than one App Service instance** → a live meeting room
+  splits across processes and neither half hears the other, with no error anywhere. The startup
+  command therefore runs `--workers 1 --threads 32`. See TranslatorDemo §9.
 
 No new environment variables. The app reuses the shared `AZURE_OPENAI_*` (realtime),
 `AZURE_SPEECH_*` and `DATABASE_URL` already set for TranslatorDemo, so `.env.example` is unchanged.
@@ -241,9 +273,26 @@ deployment set there is no fallback, so a model failure surfaces as `502`.
 
 - The browser capture/playback half is untested against real microphones (no headless audio here) —
   same caveat as TranslatorDemo.
-- **Echo is unmeasured.** The live in-person path keeps the microphone open while the interpreter
-  speaks, so it depends on the browser's echo cancellation; without headphones the opposite session
-  may hear the translation and translate it back. See TranslatorDemo §11.
+- **Echo is unmeasured.** The live paths keep the microphone open while the interpreter
+  speaks, so they depend on the browser's echo cancellation; without headphones the opposite session
+  may hear the translation and translate it back. A live meeting is worse, since several voices may
+  be playing at once. See TranslatorDemo §11.
+- **A translation session left idle more than ~10 s goes permanently mute** — it keeps captioning
+  and never speaks again, with no error. `stream.py`'s `_Timeline` prevents it by filling the gap
+  with silence, which costs input-audio tokens while nobody is talking. See TranslatorDemo §6,
+  finding 6.
+- **Rooms live in process memory**, so the deployment cannot scale out. See §6 and
+  TranslatorDemo §9.
+- **A participant who is only in the database is picked up on a 2 s poll**, not a notification
+  (`RELAY_LANGS_TTL`), so a mixed room takes a moment plus one session open to start flowing both
+  ways. See TranslatorDemo §6.
+- **A listener that falls more than `MAX_PENDING` frames behind is dropped, not resynchronised** —
+  the browser has to reconnect. Right for audio, hard on a briefly terrible connection. See
+  TranslatorDemo §6.
+- **One participant's backpressured model socket stops *their own* other sessions being warmed**,
+  so those can cross the 10 s cliff. Warming runs per participant, which contains the damage to
+  one person, and `SEND_TIMEOUT` bounds it rather than letting it run indefinitely. See
+  TranslatorDemo §11, gap 18.
 - The `en` dictionary must be kept in step with `vi`; a key added to one and not the other falls back
   to the raw key id on screen.
 - Long single-breath clips (over ~7 s) can lose their last few words on the translation model, and

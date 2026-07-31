@@ -12,8 +12,10 @@ from bookreader import bp as bookreader_bp
 from bookreader.stream import register_stream as register_bookreader_stream
 from registry import SUB_APPS
 from translatordemo import bp as translatordemo_bp
+from translatordemo.room import register_room as register_translatordemo_room
 from translatordemo.stream import register_stream as register_translatordemo_stream
 from vietnamese import bp as vietnamese_bp
+from vietnamese.room import register_room as register_vietnamese_room
 from vietnamese.stream import register_stream as register_vietnamese_stream
 from voiceassistant import bp as voiceassistant_bp
 from voiceassistant.stream import register_stream as register_voiceassistant_stream
@@ -34,13 +36,20 @@ app.register_blueprint(voiceassistant_bp)
 app.register_blueprint(bookreader_bp)
 
 # WebSocket support: the VoiceAssistant's full-duplex voice bridge, the translators' simultaneous
-# face-to-face mode, and the Book Reader's discussion mode. flask-sock rides the existing gunicorn
-# threads (the App Service startup command runs --threads), so no separate server is needed;
-# WebSockets must also be enabled on the App Service itself for the upgrade to survive in production.
+# face-to-face mode and their live meeting rooms, and the Book Reader's discussion mode. flask-sock
+# rides the existing gunicorn threads (the App Service startup command runs --threads), so no
+# separate server is needed; WebSockets must also be enabled on the App Service itself for the
+# upgrade to survive in production.
+#
+# A meeting room lives in the memory of whichever process serves it, so the startup command runs a
+# *single* worker. Raising --workers would split rooms across processes and neither half would hear
+# the other. See AGENTS.md.
 sock = Sock(app)
 register_voiceassistant_stream(sock, "/voiceassistant/stream")
 register_translatordemo_stream(sock, "/translatordemo/gpt/stream")
 register_vietnamese_stream(sock, "/vietnamese/gpt/stream")
+register_translatordemo_room(sock, "/translatordemo/gpt/room")
+register_vietnamese_room(sock, "/vietnamese/gpt/room")
 register_bookreader_stream(sock, "/bookreader/stream")
 
 # The root page of each registered app, keyed by slug. Serving any of these counts as one "open",

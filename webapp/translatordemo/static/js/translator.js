@@ -34,8 +34,8 @@ const ENGINES = {
   gpt: {
     label: "GPT realtime",
     blurb:
-      "Your speech goes to the GPT realtime model. Face to face it interprets simultaneously — " +
-      "you hear the other language while you are still talking.",
+      "Your speech goes to the GPT realtime model, which interprets simultaneously — face to " +
+      "face or in a meeting, the other language starts while you are still talking.",
     run: gpt,
   },
 };
@@ -140,18 +140,37 @@ function setTabsDisabled(disabled) {
 // the button dead. The Azure Speech engine has no streaming path and is unaffected.
 const MIC_REFUSALS = ["NotAllowedError", "NotFoundError", "NotReadableError", "SecurityError"];
 
-async function startInPerson(engine, context) {
-  if (state.config.simultaneous && engine.simultaneous) {
+/** Try the live path, fall back to the batch one — unless the microphone itself was refused. */
+async function startLive(live, batch, context, fallbackNote) {
+  if (state.config.simultaneous && live) {
     try {
-      return await engine.simultaneous(context);
+      return await live(context);
     } catch (error) {
       // A refused or missing microphone will refuse the fallback too, and retrying only prompts
       // the person twice for the same thing.
       if (error && MIC_REFUSALS.includes(error.name)) throw error;
-      ui.note("Couldn't open the live stream — falling back to translating one utterance at a time.");
+      ui.note(fallbackNote);
     }
   }
-  return engine.inPerson(context);
+  return batch(context);
+}
+
+function startInPerson(engine, context) {
+  return startLive(
+    engine.simultaneous,
+    engine.inPerson,
+    context,
+    "Couldn't open the live stream — falling back to translating one utterance at a time."
+  );
+}
+
+function startMeeting(engine, context) {
+  return startLive(
+    engine.meetingLive,
+    engine.meeting,
+    context,
+    "Couldn't open the live meeting — falling back to translating one utterance at a time."
+  );
 }
 
 function roomCode() {
@@ -259,7 +278,7 @@ async function startSession() {
 
     const engine = ENGINES[state.engine].run;
     state.session = meeting
-      ? await engine.meeting(context)
+      ? await startMeeting(engine, context)
       : await startInPerson(engine, context);
 
     setRunningUI(true);

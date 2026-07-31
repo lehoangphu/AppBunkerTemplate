@@ -300,6 +300,31 @@ def heartbeat(*, client_id: str, name: str, lang: str, room: str = DEFAULT_ROOM)
     ]
 
 
+def room_languages(room: str = DEFAULT_ROOM) -> set[str]:
+    """Every language currently present in ``room``, read without touching the roster.
+
+    ``heartbeat`` writes as well as reads, so it cannot be used to *observe* a room. The live
+    room hub needs exactly that: a participant on the Azure Speech engine never opens a socket
+    and exists only as a presence row, but the hub still has to hold a translation session
+    aimed at their language or they hear nothing at all.
+    """
+    ensure_schema()
+
+    now = _now()
+    with db.get_engine().connect() as connection:
+        rows = (
+            connection.execute(
+                select(presence.c.lang).where(
+                    presence.c.room == room, presence.c.last_seen >= now - PRESENCE_TTL
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    return {lang for lang in (clean_lang(row) for row in rows) if lang}
+
+
 def leave(*, client_id: str, room: str = DEFAULT_ROOM) -> None:
     """Remove a participant immediately rather than waiting for their presence to expire."""
     ensure_schema()

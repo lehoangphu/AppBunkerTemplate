@@ -260,14 +260,25 @@ end up at the root of the deployment package. Azure's Oryx build system requires
 - An explicit **startup command is configured** and must stay:
 
   ```
-  gunicorn --bind=0.0.0.0 --timeout 600 --workers 2 --threads 8 --access-logfile '-' --error-logfile '-' app:app
+  gunicorn --bind=0.0.0.0 --timeout 600 --workers 1 --threads 32 --access-logfile '-' --error-logfile '-' app:app
   ```
 
-  The default is a **single sync worker**, which serialises every request. The Translator's GPT
+  The default is a **single sync worker**, which serialises every request. The translators' GPT
   endpoints block for 2–4s calling the realtime model, so one translation would stall polling for
   everyone else in the meeting. `--threads` switches gunicorn to the `gthread` worker class, giving
-  2 × 8 concurrent requests — the workload is I/O-bound, so threads are the right lever. Reverting
+  32 concurrent requests — the workload is I/O-bound, so threads are the right lever. Reverting
   to no startup command reintroduces the stall.
+
+  **`--workers` must stay at 1.** A live meeting room lives in the memory of whichever process
+  serves it (`webapp/<app>/room.py`), so a second worker would put two participants in different
+  processes and neither half of the room would hear the other. The thread count carries the
+  concurrency instead. For the same reason the App Service must stay on **one instance** — scaling
+  out splits rooms exactly the same way. Moving rooms to a shared backplane (Redis pub/sub) is the
+  only way to lift that.
+
+  **WebSockets must stay enabled** on the web app (`az webapp config set --web-sockets-enabled true`)
+  or the upgrade is rejected at Azure's front end and every live path silently falls back to the
+  batch one. **Always On** is enabled too, so the process is not unloaded while a room is idle.
 
 ## Local development
 
@@ -588,6 +599,91 @@ working reference. Measured, not inferred:
   a single-threaded read loop notice an upstream close. Conversely `websockets`' client `recv()`
   *raises* `TimeoutError` on timeout — a test reader that treats that as "hung up" collects
   nothing and makes a working bridge look completely dead.
+- **A translate session that is left idle too long loses its voice — permanently and silently.**
+  This is the single most important finding about this model. The session works off the audio
+  timeline, so if too much wall-clock passes between `session.update` and the first
+  `session.input_audio_buffer.append`, it **stops producing `session.output_audio.delta` for the
+  rest of its life**. It still
+  transcribes and still translates — `session.input_transcript.delta` and
+  `session.output_transcript.delta` arrive exactly as usual — and **there is no error of any kind**.
+  Captions scroll and nobody ever hears a word. Measured seven ways: 0/1/2/3/4/6/8/9 s of idle all
+  spoke; **10, 11, 12 and 14 s never did**. A sharp cutoff at **10 s**, and not a concurrency limit
+  (6 sessions fed immediately gave 5/6).
+  **Filling the gap with digital silence prevents it completely** (4/4 spoke, first delta 0.2 s).
+  `stream.py` owns the primitive: `_Timeline.feed()` stamps every real frame, `_Timeline.fill()`
+  appends `min(gap, WARM_MAX_SECONDS)` of zeros once the gap reaches `WARM_AFTER`, and a warmer
+  thread ticks every `WARM_TICK`. **Never open a session before you can feed it**, or warm it until
+  you can. This bit the shipped face-to-face bridge too: the `getUserMedia` permission prompt sits
+  between the socket opening and capture starting, so anyone slow to click "Allow" got a translator
+  that captioned but never spoke. Warming costs input-audio tokens while a participant is silent or
+  muted; correctness is worth it.
+- **Muting must not create a hole.** A muted participant is still warmed, otherwise unmuting after
+  ten seconds returns them to a session that has gone quiet for good.
+
+##### Live meeting rooms — one hub, N participants
+
+`webapp/<app>/room.py` extends the same idea to a whole room: each participant holds **one**
+WebSocket carrying their microphone up and everyone else's translated voice down.
+
+- **One session per _(speaker, other language present in the room)_ pair**, opened and closed as
+  people join and leave, capped by `MAX_SESSIONS`. A speaker never opens a session for their own
+  language, so nobody hears themselves.
+- **Frames down the socket are `struct.pack("<I", speakerId)` + PCM16.** Four bytes, not two — it
+  keeps `new Int16Array(buffer, 4)` aligned in the browser, and lets a listener keep concurrent
+  speakers on separate playback queues. Verified with two people talking at once.
+- **Only the alphabetically-first session per speaker reports the input transcript**, else the
+  "heard" line is duplicated once per target language.
+- **Utterance boundaries come from idle timers**, since the protocol has no end-of-turn event:
+  `IDLE_FLUSH_MS` server-side, `CAPTION_IDLE_MS` in the browser.
+- The room also **writes each finished utterance to the relay tables**, so participants on the Azure
+  Speech engine — who are not on the socket — still receive it. That is why live meetings still
+  report `needsSpeech`.
+- **A room is bigger than its sockets.** The language set is the union of the socket participants
+  *and* `store.room_languages(code)` — the presence rows. Leave the database half out and a mixed
+  room is silently **one-way**: an Azure Speech participant is heard and never answered, because no
+  session targets their language and nothing is ever written back to the relay.
+- **Join and leave are one decision under one lock, in one order: `_rooms_lock` then the room's
+  own lock.** The last participant leaving deletes the room and stops its housekeeping threads, so
+  a joiner that fetched the room a moment earlier lands in an orphan that never opens a session and
+  never makes a sound. Measured at **8 orphaned seats in 720 concurrent joins** with the two halves
+  under different locks. Reconnects make this the normal path.
+- **Nothing that blocks may share a thread with warming, and warming is per participant.**
+  `_open_translation` can block for `realtime.CONNECT_TIMEOUT` (15 s) — *longer than the 10 s mute
+  cliff above* — so one slow connect on a shared loop costs everyone already in the room their
+  voice, permanently and silently. But warming itself blocks too: `timeline.fill()` ends in
+  `socket.sendall()` with no timeout, so a room-wide warmer lets one backpressured Azure socket
+  starve everybody. Give **each participant** its own warm thread. A failed open stands off for
+  `OPEN_RETRY_SECONDS` instead of retrying every tick.
+- **Never make a network call while holding a lock.** Because `remove()` takes the process-wide
+  `_rooms_lock` and *then* the room lock, anything slow under the room lock blocks joins to every
+  room in the process — and the browser gives up at `OPEN_TIMEOUT_MS`, so unrelated meetings
+  silently drop to the one-utterance fallback. `websockets`' `close()` defaults to a **10 s**
+  `close_timeout`, which is exactly that: decide under the lock, close after releasing it, and pass
+  a short `close_timeout` so no close site can take ten. Check it by walking the AST for a
+  `close`/`send`/`recv` inside a `with …lock…`, not by reading — the offending line sits one indent
+  below the `with`.
+- **Bound the sends to the model with `SO_SNDTIMEO`, never `settimeout()`.** Frames go up on the
+  gunicorn worker thread and `websockets` leaves the socket blocking with no timeout, so a peer
+  that stops reading parks a request thread for good — and those 32 threads serve every app in the
+  process, not just the meeting. `settimeout()` is the trap: `websockets` reads the same socket on
+  its own thread, so it kills any session that goes quiet for that long. Measured both ways on a
+  real socket pair.
+- **A pump must close its own model connection in its `finally`.** Two paths break out of a live
+  socket, and on both the pump removes itself from the roster before the teardown's snapshot sees
+  it. An abandoned `websockets` connection is not collected — its reader thread keeps it alive —
+  so the leak is a socket to Azure plus a thread, per departure.
+- **The relay-language read catches bare `Exception`, deliberately.** It runs first in the reconcile
+  cycle, so anything it lets escape lands in the blanket catch and skips the *whole* cycle — no
+  sessions opened for anyone, every cycle, in silence. This is the one place where the usual
+  `RELAY_ERRORS` tuple is not enough, because no database is a supported state that must never be
+  able to cost the socket participants their meeting.
+- **Fan-out must not block on one listener.** `_Client` enqueues and a per-client writer thread does
+  the send, because `ws.send` blocks on a full TCP buffer and the room fans out serially from one
+  thread. A client `MAX_PENDING` frames behind is dropped rather than allowed to stall the room.
+  `close(timeout)` drains first, or the explanatory error frame never reaches the browser.
+- **Rooms are process-local.** See the App Service startup command above: one worker, one instance.
+
+#### The two v1 Responses API models
 
 - **gpt-5.6-terra** uses the newer **v1 Responses API** — its `AZURE_OPENAI_TERRA_ENDPOINT` already
   ends in `/openai/v1/responses`, so it takes **no** `*_API_VERSION` (the `v1` path replaces the

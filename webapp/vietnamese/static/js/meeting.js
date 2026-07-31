@@ -4,6 +4,11 @@
  * room-scoped relay, so a room where one person is on Azure Speech and another on GPT realtime
  * still works — everyone reads the same stream.
  *
+ * A live GPT meeting keeps this running alongside its socket, for two reasons that have nothing
+ * to do with playback: the heartbeat is what puts this browser in the database roster, so Azure
+ * Speech speakers know to translate into this language, and their utterances only ever arrive
+ * here. Voices already coming over the socket are listed in `live` and skipped.
+ *
  * Each engine supplies its own producer for the outgoing half; this owns the incoming half.
  */
 
@@ -25,6 +30,9 @@ export class Meeting {
     this.voice = voice;
     this.cursor = 0;
     this.mine = new Set();
+    // Clients whose speech already reaches me over a live socket. Their relay rows are a copy
+    // written for anyone *not* on that socket, so replaying them here would double every voice.
+    this.live = new Set();
     this.tick = 0;
     this.timers = { poll: 0, heartbeat: 0 };
     this.partialTimer = 0;
@@ -93,6 +101,8 @@ export class Meeting {
       if (row.id > this.cursor) this.cursor = row.id;
       // Never speak myself back — I already rendered this caption locally.
       if (this.mine.has(row.id) || row.clientId === this.clientId) continue;
+      // Nor anyone whose voice is already arriving live.
+      if (this.live.has(row.clientId)) continue;
 
       ui.removeLiveRow(row.clientId);
       ui.addCaption({
@@ -122,6 +132,7 @@ export class Meeting {
     const seen = new Set();
     for (const row of rows) {
       if (row.clientId === this.clientId) continue;
+      if (this.live.has(row.clientId)) continue;
       seen.add(row.clientId);
       ui.renderLiveRow(row.clientId, {
         who: row.fromName,

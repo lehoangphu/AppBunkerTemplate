@@ -38,6 +38,9 @@ from __future__ import annotations
 
 import base64
 import json
+import queue
+import socket
+import struct
 import sys
 import threading
 import time
@@ -66,6 +69,39 @@ MAX_FRAME_BYTES = realtime.SAMPLE_RATE * realtime.SAMPLE_WIDTH * 2
 # call cannot run forever. Long enough for any real conversation.
 MAX_SESSION_SECONDS = 15 * 60
 
+# A translation session works off the *audio timeline*, and a hole in that timeline costs it its
+# voice: measured across seven targets, a session whose first audio arrived 9 s after
+# ``session.update`` still spoke, while 10 s and beyond returned the transcript and translation as
+# text with no audio at all — for the rest of the call. Nothing errors, so a room simply goes
+# quiet. Any gap longer than this is therefore filled with silence.
+WARM_AFTER = 0.4
+
+# One filler never covers more than this, so a long silence is paced rather than dumped in.
+WARM_MAX_SECONDS = 2.0
+
+# How often the warmer looks for a hole to fill.
+WARM_TICK = 0.25
+
+# Frames a browser may fall behind before it is dropped. ~100 ms of audio each, so this is about
+# 12 s of backlog — far longer than any recoverable network hiccup, and it bounds what one wedged
+# participant can make the server hold.
+MAX_PENDING = 120
+
+# How long a refused socket waits for its parting error frame to go out before the handler returns
+# and flask-sock closes the connection under the writer.
+CLOSE_FLUSH = 2.0
+
+# `websockets` defaults `close_timeout` to 10 s, and its close() waits for the peer's handshake
+# *and* for TCP to terminate. A session is only ever closed because it is finished or its owner is
+# gone, so there is nothing worth waiting that long for — and a close that slow is dangerous
+# rather than merely slow, because it happens on threads other work is waiting behind.
+SESSION_CLOSE_TIMEOUT = 1.0
+
+# Ceiling on one `sendall` to the model, armed with SO_SNDTIMEO — see `_bound_sends`. Generous:
+# a frame is ~100 ms of audio and leaves in microseconds on a healthy socket, and the timeout
+# applies per underlying send(), so a slow-but-progressing peer never trips it.
+SEND_TIMEOUT = 5.0
+
 
 def _peak(pcm: bytes) -> int:
     """Loudest sample in a little-endian PCM16 buffer."""
@@ -84,6 +120,42 @@ def _code(value) -> str:
     return language["code"] if language else ""
 
 
+def _bound_sends(sock) -> None:
+    """Put a ceiling on how long one `sendall` to the model may block.
+
+    Frames go out on the gunicorn worker thread (`bridge` → `_Timeline.feed` → `_deliver` →
+    `conn.send` → `socket.sendall`), and websockets leaves the socket blocking with no timeout —
+    it only calls `settimeout` while closing. So if the peer stops reading, TCP zero-window
+    probing continues indefinitely and that request thread is parked for good. The startup command
+    runs `--workers 1 --threads 32`, and those 32 threads serve *every* app in the process, so
+    enough wedged sessions would stop the site serving plain HTTP. `MAX_SESSION_SECONDS` cannot
+    rescue it, because the thread is parked inside `feed`, not at the loop condition.
+
+    `settimeout()` is **not** the way to do this, and it is the obvious-looking wrong answer:
+    websockets reads the same socket from its own `recv_events` thread, so it would kill every
+    session after this many seconds of quiet. Measured — an idle `recv` raises `TimeoutError` in
+    exactly the timeout. `SO_SNDTIMEO` arms the send direction only; measured on the same pair, a
+    quiet `recv` was untouched after 2.5× the timeout while a wedged `sendall` raised.
+
+    The timeout applies per underlying `send()`, not to the whole `sendall`, so a slow but
+    progressing peer is never cut off. A raise here is already a handled path: `_deliver` catches
+    it and stops the session, and the pump opens a replacement.
+    """
+    try:
+        if sys.platform == "win32":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, int(SEND_TIMEOUT * 1000))
+        else:
+            sock.setsockopt(
+                socket.SOL_SOCKET,
+                socket.SO_SNDTIMEO,
+                struct.pack("ll", int(SEND_TIMEOUT), int(SEND_TIMEOUT % 1 * 1_000_000)),
+            )
+    except OSError:
+        # Bounded sends are a safety net, not a requirement. A platform that refuses the option
+        # should still get a working translator.
+        pass
+
+
 def _open_translation(target_code: str):
     """One keyed socket to the translation model, already told which language to speak."""
     import websockets.sync.client as wsc  # lazy: the app still starts without the dependency
@@ -94,31 +166,97 @@ def _open_translation(target_code: str):
         url,
         additional_headers={"api-key": realtime.api_key()},
         open_timeout=realtime.CONNECT_TIMEOUT,
+        close_timeout=SESSION_CLOSE_TIMEOUT,
         max_size=None,
     )
-    conn.send(
-        json.dumps(
-            {
-                "type": "session.update",
-                "session": {
-                    "audio": {
-                        "input": {"transcription": {"model": realtime.TRANSCRIBE_MODEL}},
-                        "output": {"language": target_code},
-                    }
-                },
-            }
+    _bound_sends(conn.socket)
+    try:
+        conn.send(
+            json.dumps(
+                {
+                    "type": "session.update",
+                    "session": {
+                        "audio": {
+                            "input": {"transcription": {"model": realtime.TRANSCRIBE_MODEL}},
+                            "output": {"language": target_code},
+                        }
+                    },
+                }
+            )
         )
-    )
+    except Exception:
+        # The handshake succeeded, so there is a live socket and a reader thread behind this
+        # connection. Letting the exception out without closing leaks both — nobody upstream has
+        # a reference to hand back.
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+        raise
     return conn
 
 
+class _Timeline:
+    """One participant's microphone feed into their model sessions, kept continuous.
+
+    Two threads write here — the socket thread carrying the microphone, and a warmer filling in
+    the silence when it stops — so both go through one lock. ``deliver`` is supplied by the owner
+    because the in-person bridge holds a fixed pair of sessions while a meeting's set changes as
+    people come and go.
+    """
+
+    def __init__(self, deliver):
+        self._deliver = deliver
+        self._lock = threading.Lock()
+        self.fed = time.monotonic()
+
+    def feed(self, pcm: bytes) -> None:
+        frame = json.dumps(
+            {
+                "type": "session.input_audio_buffer.append",
+                "audio": base64.b64encode(bytes(pcm)).decode(),
+            }
+        )
+        with self._lock:
+            self.fed = time.monotonic()
+            self._deliver(frame)
+
+    def fill(self) -> None:
+        """Cover any hole with silence. Cheap to call often; does nothing while audio flows."""
+        gap = time.monotonic() - self.fed
+        if gap < WARM_AFTER:
+            return
+        span = min(gap, WARM_MAX_SECONDS)
+        self.feed(b"\x00" * (int(span * realtime.SAMPLE_RATE) * realtime.SAMPLE_WIDTH))
+
+
+def _warm(timeline: _Timeline, stop: threading.Event) -> None:
+    while not stop.wait(WARM_TICK):
+        try:
+            timeline.fill()
+        except Exception:  # noqa: BLE001 — the session died; the pump will report it
+            return
+
+
 class _Client:
-    """The browser socket. Both pumps write to it, so every send is serialised behind one lock."""
+    """The browser socket, written to by many threads through one bounded outbound queue.
+
+    A queue rather than a plain lock because a *room* fans one speaker out to several listeners
+    from a single thread. ``ws.send`` blocks while a listener's TCP send buffer is full — a phone
+    on bad wifi, or a half-open connection the OS has not given up on yet — so sending inline
+    would let one wedged participant stall every other listener and back up the model stream
+    behind them. The writer thread absorbs that, and a participant who falls ``MAX_PENDING``
+    frames behind is dropped rather than allowed to hold up the room.
+    """
 
     def __init__(self, ws):
         self._ws = ws
-        self._lock = threading.Lock()
+        self._queue: "queue.Queue" = queue.Queue(MAX_PENDING)
+        self._closing = threading.Event()
+        self._writable = True
         self.alive = True
+        self._writer = threading.Thread(target=self._drain, daemon=True)
+        self._writer.start()
 
     def event(self, payload: dict) -> bool:
         return self._send(json.dumps(payload))
@@ -127,15 +265,63 @@ class _Client:
         return self._send(pcm)
 
     def _send(self, frame) -> bool:
-        with self._lock:
-            if not self.alive:
-                return False
+        if not self.alive:
+            return False
+        try:
+            self._queue.put_nowait(frame)
+            return True
+        except queue.Full:
+            # Backed up beyond recovery. Dropping the odd frame would desynchronise the audio
+            # anyway, so give up on this participant and let their socket loop notice.
+            self.alive = False
+            return False
+
+    def _drain(self) -> None:
+        while True:
+            try:
+                frame = self._queue.get(timeout=WARM_TICK)
+            except queue.Empty:
+                # Only leave once the backlog is gone, so a parting error frame still lands.
+                if self._closing.is_set():
+                    return
+                continue
+            if frame is None:
+                return
+            if not self._writable:
+                continue
             try:
                 self._ws.send(frame)
-                return True
             except Exception:  # noqa: BLE001 — the browser hung up; the caller should stop
+                self._writable = False
                 self.alive = False
-                return False
+
+    def close(self, timeout: float = 0.0) -> None:
+        """Stop accepting frames and let the writer finish. Safe to call more than once.
+
+        ``timeout`` waits for the backlog to go out, which matters on the paths that refuse a
+        socket: the browser needs the error frame before the handler returns and flask-sock
+        closes the connection underneath it.
+        """
+        self.alive = False
+        self._closing.set()
+        try:
+            self._queue.put_nowait(None)
+        except queue.Full:
+            pass
+        if not timeout:
+            return
+        self._writer.join(timeout)
+        if self._writer.is_alive():
+            # Still inside a blocking sendall on a socket that will not drain. Returning now hands
+            # the fd back to flask-sock to close, and a pending write against a *recycled* fd would
+            # land in an unrelated connection, so break the send here instead: shutdown makes it
+            # raise at once, which is also the only way this daemon thread ever exits — TCP would
+            # otherwise hold it for the retransmission timeout.
+            self._writable = False
+            try:
+                self._ws.sock.shutdown(socket.SHUT_RDWR)
+            except Exception:  # noqa: BLE001 — already gone, or not a socket we can reach
+                pass
 
 
 def _pump(azure, client: _Client, lang: str, report_input: bool, stop: threading.Event) -> None:
@@ -212,12 +398,14 @@ def bridge(ws) -> None:
         client.event(
             {"t": "error", "error": "Simultaneous translation isn't configured on this server."}
         )
+        client.close(CLOSE_FLUSH)
         return
 
     source = _code(hello.get("source"))
     target = _code(hello.get("target"))
     if not target:
         client.event({"t": "error", "error": "Unknown target language."})
+        client.close(CLOSE_FLUSH)
         return
 
     # One session per direction — but two people who chose the same language need only one.
@@ -234,6 +422,7 @@ def bridge(ws) -> None:
             except Exception:  # noqa: BLE001
                 pass
         client.event({"t": "error", "error": f"Could not reach the translation model: {exc}"})
+        client.close(CLOSE_FLUSH)
         return
 
     stop = threading.Event()
@@ -241,6 +430,11 @@ def bridge(ws) -> None:
         threading.Thread(
             target=_pump, args=(conn, client, code, index == 0, stop), daemon=True
         ).start()
+
+    # The microphone does not arrive for as long as the browser's permission prompt is on screen,
+    # and a session that waits too long for its first audio never speaks again.
+    timeline = _Timeline(lambda frame: [conn.send(frame) for conn in conns])
+    threading.Thread(target=_warm, args=(timeline, stop), daemon=True).start()
 
     client.event({"t": "ready", "targets": targets})
 
@@ -255,14 +449,7 @@ def bridge(ws) -> None:
             if isinstance(data, (bytes, bytearray)):
                 if len(data) > MAX_FRAME_BYTES:
                     continue
-                frame = json.dumps(
-                    {
-                        "type": "session.input_audio_buffer.append",
-                        "audio": base64.b64encode(bytes(data)).decode(),
-                    }
-                )
-                for conn in conns:
-                    conn.send(frame)
+                timeline.feed(data)
             else:
                 try:
                     control = json.loads(data)
@@ -274,7 +461,7 @@ def bridge(ws) -> None:
         pass
     finally:
         stop.set()
-        client.alive = False
+        client.close(CLOSE_FLUSH)
         for conn in conns:
             try:
                 conn.close()
