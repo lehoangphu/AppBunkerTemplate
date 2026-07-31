@@ -73,6 +73,7 @@ def register_api(bp) -> None:
             region=speech.region() if enabled else None,
             languages=languages.as_client_payload(),
             realtime=realtime.is_enabled(),
+            simultaneous=realtime.translates(),
             relay=db.is_configured(),
             defaultRoom=store.DEFAULT_ROOM,
         )
@@ -91,10 +92,16 @@ def register_api(bp) -> None:
 
     @bp.route("/gpt/config")
     def gpt_config():
-        """``speaks`` is false when the meeting fan-out would have no voice to read text with."""
+        """``speaks`` is false when the meeting fan-out would have no voice to read text with.
+
+        ``simultaneous`` is separate again: only ``gpt-realtime-translate`` streams a translation
+        while someone is still talking, so without it face-to-face mode falls back to answering a
+        whole utterance at a time rather than losing the feature.
+        """
         return jsonify(
             enabled=realtime.is_enabled(),
             speaks=speech.is_enabled(),
+            simultaneous=realtime.translates(),
             languages=languages.as_client_payload(),
             relay=db.is_configured(),
             defaultRoom=store.DEFAULT_ROOM,

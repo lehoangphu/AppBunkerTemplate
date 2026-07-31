@@ -273,8 +273,13 @@ def bridge(ws) -> None:
 
 
 def register_stream(sock, path: str) -> None:
-    """Attach the bridge to a flask-sock ``Sock`` at ``path`` (e.g. ``/voiceassistant/stream``)."""
+    """Attach the bridge to a flask-sock ``Sock`` at ``path`` (e.g. ``/voiceassistant/stream``).
 
-    @sock.route(path)
+    The endpoint name is derived from the path rather than left to default. flask-sock names the
+    route after the decorated function, so every app registering a socket this way would otherwise
+    collide on the same endpoint and Flask would refuse to start.
+    """
+
+    @sock.route(path, endpoint=path.strip("/").replace("/", "_"))
     def _stream(ws):  # noqa: ANN001 — flask-sock passes the Server object
         bridge(ws)

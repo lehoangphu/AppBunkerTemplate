@@ -247,6 +247,11 @@ conversation continues without memory.
 
 Public surface: `register_stream(sock, path)` and `bridge(ws)`.
 
+`register_stream` passes flask-sock an explicit `endpoint=` derived from the path
+(`path.strip("/").replace("/", "_")`). flask-sock names the route after the decorated function, so
+once a **second** app registers a socket the same way — the translators both do — Flask refuses to
+start with `AssertionError: View function mapping is overwriting an existing endpoint function`.
+
 `bridge(ws)` handles one browser session:
 
 1. Reads the opening `start` (JSON) with an `HELLO_TIMEOUT` = 10 s deadline; extracts `conversationId`

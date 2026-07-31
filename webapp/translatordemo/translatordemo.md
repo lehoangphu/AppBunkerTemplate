@@ -23,14 +23,16 @@ in both situations — four combinations in all.
 |  | **In person** — one device, two people | **Online meeting** — many devices, many people |
 |---|---|---|
 | **Azure Speech** | One recognizer auto-detects which of the two chosen languages is being spoken and speaks the other back. | Everyone joins a room code, speaks their own language, and hears everyone else in theirs. |
-| **GPT realtime** | The model hears either language and answers in the other, in its own voice. | The model translates each utterance into every language present; the relay carries text and each browser reads it aloud. |
+| **GPT realtime** | A live bridge translates **while you are still talking**, like a human interpreter. | The model translates each utterance into every language present; the relay carries text and each browser reads it aloud. |
 
 The two engines are genuinely different trade-offs, which is why both exist:
 
 - **Azure Speech** is fast (sub-second) and no audio ever leaves the browser — only text
   crosses the server. It translates literally.
-- **GPT realtime** takes 2–4 seconds per utterance because the audio round-trips through our
-  server to the model, but it handles idiom, register and tone far better.
+- **GPT realtime** handles idiom, register and tone far better. Face to face it is
+  **simultaneous** — the translated voice starts roughly three seconds behind you and stays
+  there, rather than waiting for you to finish. In a meeting it works an utterance at a time and
+  costs 2–4 seconds, because the relay carries whole translated utterances to every language.
 
 Both engines write into **the same room-scoped relay**, so a meeting can mix them: one
 participant on Azure Speech and another on GPT realtime still see and hear each other.
@@ -50,6 +52,7 @@ webapp/translatordemo/
   __init__.py                    blueprint + the page route; imports api last
   api.py                         every JSON endpoint
   realtime.py                    Azure OpenAI realtime client (server-side)
+  stream.py                      the simultaneous in-person bridge (WebSocket)
   speech.py                      Azure AI Speech config + token minting
   store.py                       relay reads/writes, input cleaning, TTL pruning
   schema.py                      the three tables, created lazily
@@ -61,20 +64,23 @@ webapp/translatordemo/
     translator.css               all styling, every class prefixed .tr-
   static/js/
     translator.js                entry point: boot, tabs, session lifecycle
-    shared.js                    BASE, cookies, fetch wrappers, the one AudioContext
+    shared.js                    BASE, wsUrl, cookies, fetch wrappers, the one AudioContext
     ui.js                        the only module that touches the DOM
     speech.js                    Speech SDK loading, token refresh, TTS queue
-    capture.js                   microphone → utterance segmentation (GPT engine)
+    capture.js                   microphone → utterance segmentation (GPT batch path)
+    stream-capture.js            microphone → continuous PCM frames (GPT live path)
     pcm-worklet.js               AudioWorklet: frames + loudness, nothing else
+    player.js                    gap-free scheduled playback of streaming PCM
     voice.js                     male/female pitch estimate for voice matching
     meeting.js                   engine-agnostic room half: presence, polling, playback
     azure-engine.js              Azure Speech engine: inPerson() + meeting()
-    gpt-engine.js                GPT realtime engine: inPerson() + meeting()
+    gpt-engine.js                GPT realtime engine: simultaneous() + inPerson() + meeting()
 ```
 
-Nothing else in the repo is TranslatorDemo-specific except one line in `webapp/app.py`
-(`app.register_blueprint(translatordemo_bp)`), one entry in `webapp/registry.py`, and
-`websockets==17.0` in `webapp/requirements.txt`.
+Nothing else in the repo is TranslatorDemo-specific except three lines in `webapp/app.py`
+(`app.register_blueprint(translatordemo_bp)` and the `register_stream(sock, …)` call, plus the
+`Sock(app)` the whole site shares), one entry in `webapp/registry.py`, and `websockets==17.0`
+plus `flask-sock==0.7.0` in `webapp/requirements.txt`.
 
 ### Blueprint wiring
 
@@ -108,12 +114,14 @@ flowchart TB
         AZ["azure-engine.js"]
         GP["gpt-engine.js"]
         CAP["capture.js + pcm-worklet.js"]
+        STC["stream-capture.js + player.js"]
         SPK["speech.js — SDK, token, TTS queue"]
         MTG["meeting.js — presence + polling"]
     end
 
     subgraph S["Flask server"]
         API["api.py"]
+        STR["stream.py"]
         RT["realtime.py"]
         SP["speech.py"]
         ST["store.py → schema.py"]
@@ -127,8 +135,10 @@ flowchart TB
 
     UI --> AZ & GP
     AZ -->|"SDK, browser-side"| SPEECH
-    GP --> CAP
+    GP --> CAP & STC
     CAP -->|"raw PCM16 24 kHz"| API
+    STC <-->|"WebSocket: PCM up, PCM down"| STR
+    STR -->|"2 translation sessions"| OAI
     API --> RT -->|"wss + api-key"| OAI
     SPK -->|"token"| API --> SP -->|"issueToken"| SPEECH
     SPK -->|"synthesize"| SPEECH
@@ -167,12 +177,24 @@ other language* as a target. Interim results are throttled to `/voice/partial`; 
 POST to `/voice/utterances` carrying all translations at once. Everyone polls, picks the
 translation for their own language, and speaks it.
 
-**GPT realtime, in person** — `capture.js` cuts an utterance and POSTs raw PCM to
+**GPT realtime, in person** — a **live WebSocket bridge**, `stream.py`. `stream-capture.js`
+streams the microphone up continuously as PCM frames; the server holds **two** translation
+sessions, one per direction, and feeds both the same audio; translated speech comes back down the
+same socket and `player.js` schedules it gap-free. **The translation starts while the person is
+still talking** — measured at 2.4 s into a clip whose speaker carried on to 8.8 s. Nothing is
+segmented on the client, because segmenting is precisely what used to make it wait.
+
+If the bridge cannot be opened (no `gpt-realtime-translate` deployment, WebSockets blocked by a
+proxy, the model refusing the session), the client falls back to the **one-shot** path below, so
+this combination never simply stops working. **This combination needs no Azure Speech at all** —
+the model both hears and speaks.
+
+**GPT realtime, in person (fallback)** — `capture.js` cuts an utterance and POSTs raw PCM to
 `/gpt/translate?source=A&target=B`. Because both languages are named, the server translates in
 whichever direction was actually spoken. It answers with **audio**, returned as base64 WAV and
 played directly. The microphone is paused while the answer plays, or the reply would be captured
-as a new utterance. **This combination needs no Azure Speech at all** — the model both hears and
-speaks.
+as a new utterance. This is what shipped first, and it is why the reply used to arrive only after
+you stopped speaking.
 
 **GPT realtime, meeting** — the same capture, POSTed to `/gpt/utterance`. The server
 heartbeats presence (so the speaker never expires while the model is thinking), works out
@@ -191,10 +213,11 @@ release.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/translatordemo/` | The page |
-| GET | `/translatordemo/speech/config` | Page bootstrap — **all four capability flags** |
+| GET | `/translatordemo/speech/config` | Page bootstrap — **all five capability flags** |
 | POST | `/translatordemo/speech/token` | Mint a ~10 minute Speech token |
 | GET | `/translatordemo/gpt/config` | GPT capability report |
-| POST | `/translatordemo/gpt/translate` | In person: PCM in, translated **speech** out |
+| WS | `/translatordemo/gpt/stream` | In person, live: PCM up, translated **speech** down, both directions |
+| POST | `/translatordemo/gpt/translate` | In person, one shot: PCM in, translated **speech** out |
 | POST | `/translatordemo/gpt/utterance` | Meeting: PCM in, fan out to every language, relay it |
 | POST | `/translatordemo/voice/utterances` | Relay a finished utterance |
 | GET | `/translatordemo/voice/utterances` | Poll utterances after a cursor |
@@ -214,6 +237,7 @@ boot. It carries every capability flag:
   "enabled": true,          // Azure Speech key + region are set
   "region": "centralus",    // null when disabled
   "realtime": true,         // Azure OpenAI endpoint + key + a deployment are set
+  "simultaneous": true,     // the gpt-realtime-translate deployment specifically
   "relay": true,            // a database connection string is configured
   "defaultRoom": "main",
   "languages": [ { "code": "en", "label": "English", "locale": "en-US",
@@ -221,6 +245,10 @@ boot. It carries every capability flag:
                    "voices": { "default": "...", "female": "...", "male": "..." } } ]
 }
 ```
+
+`simultaneous` is `realtime.translates()` — deliberately narrower than `realtime`, because the
+live bridge needs the **translation** model and the one-shot path is happy with either. It is what
+`startInPerson()` checks before trying the socket.
 
 > **Note.** `/gpt/config` exists to satisfy the repo convention that every app reports its own
 > capabilities, and it is what health checks should hit. The page itself does **not** call it —
@@ -237,17 +265,52 @@ the browser refreshes this every 8 minutes against a ~10 minute lifetime.
 ### `GET /gpt/config`
 
 ```json
-{ "enabled": true, "speaks": true, "relay": true, "defaultRoom": "main", "languages": [...] }
+{ "enabled": true, "speaks": true, "simultaneous": true, "relay": true,
+  "defaultRoom": "main", "languages": [...] }
 ```
 
 `enabled` is the realtime model; **`speaks` is Azure Speech**, because GPT meeting mode needs a
-neural voice to read translations aloud. They are separate so losing one doesn't disable the
-other.
+neural voice to read translations aloud; `simultaneous` is the translation deployment on its own.
+They are separate so losing one doesn't disable the others.
+
+### `WS /gpt/stream` — in person, live
+
+The simultaneous path. A WebSocket, not HTTP, because the audio has to flow in both directions at
+once for the whole conversation.
+
+**Up the socket**
+
+| Frame | Meaning |
+|---|---|
+| `{"type":"start","source":"<code>","target":"<code>"}` | Must be first. Anything else and the socket is dropped. |
+| binary | Raw PCM16 @ 24 kHz mono, ~100 ms per frame |
+| `{"type":"stop"}` | End the session (closing the socket does the same) |
+
+**Down the socket**
+
+| Frame | Meaning |
+|---|---|
+| `{"t":"ready","targets":["en","vi"]}` | Both sessions are live — do not send audio before this |
+| binary | PCM16 @ 24 kHz mono to play immediately |
+| `{"t":"gap","ms":n}` | Leave a pause this long before the next audio |
+| `{"t":"heard","text":"…"}` | What the microphone heard, in whatever language it was said |
+| `{"t":"said","lang":"en","text":"…"}` | A translation, delta by delta, as it is spoken |
+| `{"t":"error","error":"…"}` | Fatal — the client falls back to `/gpt/translate` |
+
+Errors are reported as an `error` frame and then the socket closes; there is no status code to
+return. Refusals: an unknown `target`, no `gpt-realtime-translate` deployment, or the model
+declining the session. `source` may be omitted or equal to `target`, in which case **one** session
+opens instead of two.
+
+The bridge is stateless and unauthenticated, so it is bounded: frames larger than
+`MAX_FRAME_BYTES` (2 s of PCM) are dropped, and a session is cut at `MAX_SESSION_SECONDS`
+(15 minutes). See §6 (`stream.py`).
 
 ### `POST /gpt/translate` — in person
 
-Body is **raw 24 kHz mono PCM16**, `Content-Type: application/octet-stream`. No transcoding
-happens on either side; this is the format the model wants.
+The one-shot fallback for the socket above. Body is **raw 24 kHz mono PCM16**,
+`Content-Type: application/octet-stream`. No transcoding happens on either side; this is the
+format the model wants.
 
 | Query | Required | Meaning |
 |---|---|---|
@@ -269,7 +332,7 @@ one that produced text wins; on the fallback model the instructions name both la
 `deployment` reports which model actually answered — `gpt-realtime-translate` normally,
 `gpt-realtime-2.1` when the translation model was unavailable or refused the language.
 
-`503` when realtime is unconfigured, `502` when the model call fails, `413` over 4 MB.
+`503` when realtime is unconfigured, `502` when the model call fails, `413` over 32 MB.
 
 ### `POST /gpt/utterance` — meeting
 
@@ -318,7 +381,7 @@ the response is never read.
 | Status | When |
 |---|---|
 | `400` | Unknown target language; missing `sourceText` |
-| `413` | Body over `MAX_CONTENT_LENGTH` (4 MB) — **returned as JSON**, not Flask's HTML page |
+| `413` | Body over `MAX_CONTENT_LENGTH` (32 MB) — **returned as JSON**, not Flask's HTML page |
 | `502` | Speech token service or the realtime model failed |
 | `503` | A capability is unconfigured, or the database is unreachable |
 
@@ -593,6 +656,78 @@ a quiet one.
 Thread safety: `_chosen` is a single atomic global rebind, and `asyncio.run()` builds a fresh
 loop per thread, so both are safe under gunicorn's `gthread` worker.
 
+### `stream.py`
+
+The simultaneous bridge behind `WS /gpt/stream`. It reuses `realtime.py` only for its
+configuration (`endpoint()`, `api_key()`, `translate_deployment()`, `TRANSLATE_PATH`,
+`translates()`); the WebSocket conversation is its own, because it never ends a turn.
+
+| Name | Purpose |
+|---|---|
+| `bridge(ws)` | One browser session end to end |
+| `register_stream(sock, path)` | Attach `bridge` to a flask-sock `Sock` at `path` |
+| `_open_translation(code)` | One translation session, already told which language to speak |
+| `_pump(azure, client, lang, report_input, stop)` | Forward one session's output to the browser |
+| `_Client` | The browser socket, with every send serialised behind one lock |
+| `_peak(pcm)` | Loudest sample in a PCM16 buffer — the silence test |
+
+| Constant | Value | Why |
+|---|---|---|
+| `SILENCE_PEAK` | 200 | Of 32767, ≈ −44 dBFS. The model emits exact zeros between phrases and speech peaks in the thousands |
+| `MAX_GAP_MS` | 400 | The longest pause worth reproducing; real gaps run to whole seconds and replaying them is dead air |
+| `HELLO_TIMEOUT` | 10 s | Wait for the browser's opening handshake |
+| `RECEIVE_TIMEOUT` | 1.0 s | The browser read wakes up this often so an upstream close is noticed |
+| `MAX_FRAME_BYTES` | 2 s of PCM | The browser sends ~100 ms frames; anything this size is not ours |
+| `MAX_SESSION_SECONDS` | 900 | The route is unauthenticated and an idle socket keeps paying for two model sessions |
+
+#### Five findings this module depends on
+
+**1. Fed a continuous stream, the model interprets rather than translates.** This was the whole
+point and it had to be measured, because the batch path's pause looks like a model limitation.
+Against a paced 25 s clip the first audio delta arrived at `elapsed_ms=200`, and the English
+rendering of Vietnamese speech that began at t=0.5 s started at **t=3.5 s, while the speaker was
+still talking**, and stayed about three seconds behind for the rest of the clip.
+
+**2. Two sessions on the same audio route themselves — nearly always.** A session whose target is
+the language being spoken emits the transcript and **no audio at all** (§6, finding 5). So the
+bridge opens **one session per direction**, feeds both every frame, and the output tracks come back
+complementary. Neither the server nor the browser ever has to detect which language was spoken, and
+there is nothing to switch.
+
+It is a behaviour of the model, not a guarantee, and it is **not absolute**: in **1 of 16 measured
+runs** the target-`vi` session rendered the Vietnamese input back as Vietnamese as well as
+translating the English, and the leak reached the **audio**, not just the transcript — that run
+returned 15.2 s of audio against ~9.5 s for the clean ones. When it happens the listener briefly
+hears their own words repeated over the translation. Nothing server-side can prevent it: the leak
+is audio, it streams ahead of the transcript that would identify it, and the bridge has no language
+identification of its own. Accepted as a rare artefact rather than designed around — see §11.
+
+**3. Both sessions emit a continuous full-length track, and most of it is silence.** 58–70 % of
+deltas measured as digital silence. Forwarding it verbatim costs ~100 KB/s to say nothing, and
+would replay the dead air while the other person is talking. Silent deltas are dropped, their
+duration accumulated, and a single `{"t":"gap","ms":n}` sent when speech resumes — clamped to
+`MAX_GAP_MS`, and **never before a session's first word** (a leading gap is just the model warming
+up). A session that never speaks therefore sends literally nothing, which is what makes finding 2
+free.
+
+**4. Audio is binary, events are JSON, and the ordering is the contract.** A `gap` marker must
+land before the audio it precedes. WebSocket delivery is ordered and the browser handles both in
+the same `onmessage`, so nothing else is needed — but a design that batched or re-ordered frames
+would break the timing silently.
+
+**5. `ws.receive(timeout=…)` returns `None` on timeout and *raises* on close.** That is what lets
+the main loop notice a session that ended on the Azure side. With `timeout=None` it would block
+forever and need a second thread just to close the socket.
+
+Threading: the main thread reads the browser and is the **only** writer to both Azure sockets; one
+pump thread per Azure socket reads it and writes the browser. Two pumps share the browser socket,
+so `_Client` serialises every send behind a `threading.Lock`.
+
+`register_stream` derives the Flask endpoint name from the path
+(`path.strip("/").replace("/", "_")`). flask-sock names the route after the decorated function, so
+without this every app registering a socket collides on the same endpoint and **Flask refuses to
+start** — `AssertionError: View function mapping is overwriting an existing endpoint function`.
+
 ### `store.py` and `schema.py`
 
 Covered in §5. Every public function calls `ensure_schema()` first. `add_utterance()` also
@@ -603,22 +738,25 @@ came from. `upsert_partial()` is delete-then-insert rather than a dialect-specif
 
 ## 7. Client modules
 
-Ten ES modules, loaded as `<script type="module">`. `BASE` is derived from
+Twelve ES modules, loaded as `<script type="module">`. `BASE` is derived from
 `import.meta.url` (`new URL("../../", import.meta.url).pathname` → `/translatordemo/`), so nothing
-hardcodes the mount path.
+hardcodes the mount path. `wsUrl(path)` builds on it, swapping `http`→`ws` and `https`→`wss` so
+the socket follows the page's scheme.
 
 | Module | Owns |
 |---|---|
 | `translator.js` | Boot, config load with retry, tabs, session lifecycle, cookies |
 | `ui.js` | **Every** DOM reference — engines never query the document |
-| `shared.js` | `BASE`, cookies, `postJSON`/`getJSON`/`postAudio`, the single `AudioContext` |
+| `shared.js` | `BASE`, `wsUrl`, cookies, `postJSON`/`getJSON`/`postAudio`, the single `AudioContext` |
 | `speech.js` | SDK import, token refresh, `synthesize()`, the serialised playback queue |
 | `capture.js` | Microphone → utterance segmentation with an adaptive threshold |
+| `stream-capture.js` | Microphone → continuous PCM16 frames, no segmentation at all |
 | `pcm-worklet.js` | Audio-thread work only: 2048-sample frames + RMS |
+| `player.js` | `PcmPlayer` — schedules streaming PCM gap-free along an AudioContext cursor |
 | `voice.js` | Autocorrelation pitch estimate → `{gender, pitchPct}` |
 | `meeting.js` | Presence, polling, playback — **engine-agnostic** |
 | `azure-engine.js` | `inPerson()` and `meeting()` for Azure Speech |
-| `gpt-engine.js` | `inPerson()` and `meeting()` for GPT realtime |
+| `gpt-engine.js` | `simultaneous()`, `inPerson()` and `meeting()` for GPT realtime |
 
 ### The engine contract
 
@@ -634,6 +772,28 @@ session handle:
 `context` carries `{config, byCode, speech, clientId, myCode, myName, room, voice, sideA,
 sideB, onNote, onStatus}`. That uniformity is what lets `translator.js` treat the four
 combinations identically.
+
+An engine **may** also export `simultaneous(context)`, with the same signature and the same
+handle. Only `gpt-engine.js` does. `translator.js` routes face-to-face sessions through:
+
+```javascript
+async function startInPerson(engine, context) {
+  if (state.config.simultaneous && engine.simultaneous) {
+    try {
+      return await engine.simultaneous(context);
+    } catch (error) {
+      if (error && MIC_REFUSALS.includes(error.name)) throw error;
+      ui.note(/* "…falling back…" */);
+    }
+  }
+  return engine.inPerson(context);
+}
+```
+
+`MIC_REFUSALS` is `NotAllowedError`, `NotFoundError`, `NotReadableError`, `SecurityError`. A
+refused or missing microphone will refuse the fallback too, and retrying only prompts the person
+twice for the same thing — every *other* failure (no socket, a proxy that blocks the upgrade, the
+model declining) falls through to the one-shot path.
 
 ### Capability gating
 
@@ -668,6 +828,15 @@ meeting mode** — someone is waiting in that room; that is the whole point of t
 
 ### Audio capture (GPT path)
 
+**Two captures, deliberately.** The live path streams; the one-shot path segments.
+
+`stream-capture.js` is the simpler of the two: an AudioContext pinned to 24 kHz, the same
+`pcm-worklet.js`, and **no endpointing whatsoever** — every frame goes up the socket as it is
+produced and the model decides where the sentences are. `getUserMedia` is asked for
+`echoCancellation`, `noiseSuppression` and `autoGainControl`, because the translation now plays
+out of the same speakers the microphone is listening to. It exposes `setPaused()` and `stop()`.
+`downsample()` covers the case where the browser ignores the 24 kHz hint.
+
 `capture.js` cuts the stream at natural pauses with an **adaptive** threshold:
 
 ```javascript
@@ -696,11 +865,25 @@ Two failure modes are handled explicitly:
 - `startCapture()` unwinds the stream *and* the AudioContext if anything after `getUserMedia`
   throws (loading the worklet is a network fetch). Without it the microphone stays open with
   no handle to close it, the tab keeps its recording light on, and each retry strands another
-  context until the browser refuses to make more.
-- Playback pauses capture on both engines, or the translated reply is captured as a new
-  utterance and the room talks to itself.
+  context until the browser refuses to make more. `startStreamCapture()` does the same.
+- Playback pauses capture on both engines' **batch** paths, or the translated reply is captured as
+  a new utterance and the room talks to itself. **The live path cannot do this** — pausing the
+  microphone while the interpreter speaks would deafen it for most of the conversation, which is
+  the one thing simultaneous interpretation must not do. It relies on the browser's echo
+  cancellation instead, and the page recommends headphones.
 
 ### Playback
+
+Two players, matching the two capture paths.
+
+`player.js` (`PcmPlayer`) is the live one. The model sends its voice as a run of small PCM16
+chunks; playing each with a fresh `start()` at "now" would leave audible seams, so every chunk is
+scheduled back-to-back along a cursor on the AudioContext clock. `enqueue(int16)` appends,
+`gap(ms)` advances the cursor without any bytes (that is where the server's suppressed silence
+goes), and `flush()` stops everything. The first chunk gets 50 ms of lead time to absorb network
+jitter; `gap()` is ignored while nothing is queued, since the cursor is already behind the clock
+and a pause there would only add latency to the next word. `onSpeakingChange` drives the status
+line.
 
 One `AudioContext`, created inside the click that starts a session — mobile browsers only
 allow audio that starts in a user gesture, so `unlockAudio()` **must** run synchronously in
@@ -710,6 +893,20 @@ the handler.
 each other is worse than one arriving late. A failed synthesis refreshes the token and retries
 **once** (an expired token is the usual cause). Plain text is used when `pitchPct` is 0,
 sidestepping XML escaping entirely; SSML only when pitch is actually being applied.
+
+### Live captions (simultaneous path)
+
+`simultaneous()` keeps one growing row per stream — keyed `"heard"` for the microphone and
+`"said:<lang>"` per translation — appending each delta and re-rendering. A row is committed to the
+transcript once it has been quiet for `CAPTION_IDLE_MS` (1600 ms); that is the only sentence
+boundary available, since the model sends no end-of-turn marker. `stop()` commits whatever is
+still open.
+
+`openStream()` attaches every handler **before** the socket opens and resolves only on
+`{"t":"ready"}` — the socket opening proves nothing, because the server still has to reach the
+model, and a refusal has to arrive in time for the caller to fall back.
+`OPEN_TIMEOUT_MS` is 8000 ms: long enough for a slow upgrade through a proxy, short enough that
+the fallback still feels like part of pressing the button.
 
 ### Voice matching
 
@@ -769,11 +966,17 @@ version. It remains in `.env` for other consumers.
 
 | Missing | Azure in person | Azure meeting | GPT in person | GPT meeting |
 |---|:---:|:---:|:---:|:---:|
-| nothing | ✅ | ✅ | ✅ | ✅ |
-| Speech | ❌ | ❌ | ✅ | ❌ |
+| nothing | ✅ | ✅ | ✅ live | ✅ |
+| Speech | ❌ | ❌ | ✅ live | ❌ |
 | Azure OpenAI | ✅ | ✅ | ❌ | ❌ |
-| database | ✅ | ❌ | ✅ | ❌ |
+| `gpt-realtime-translate` only | ✅ | ✅ | ⚠️ one shot | ✅ |
+| database | ✅ | ❌ | ✅ live | ❌ |
+| WebSockets blocked | ✅ | ✅ | ⚠️ one shot | ✅ |
 | Speech + OpenAI | ❌ | ❌ | ❌ | ❌ (page shows the disabled state) |
+
+"⚠️ one shot" is the pre-existing behaviour: it still translates, it just waits for you to stop
+talking. Losing the live path never loses the feature, which is why `simultaneous` is a separate
+flag and why the client falls back rather than reporting an error.
 
 This is a house rule, not an accident: **a capability that is unavailable must disable only
 itself**, report through the app's config endpoint as a flag, and let the page explain exactly
@@ -787,13 +990,15 @@ The TranslatorDemo ships with the rest of `webapp/` — it is not a separate ser
 triggers `.github/workflows/azure-webapps-python.yml`, which zips `webapp/` **from inside the
 folder** and deploys to App Service **PhuPrototype**. Takes about 5–7 minutes.
 
-Two settings the TranslatorDemo specifically depends on:
+Three settings the TranslatorDemo specifically depends on:
 
-**`MAX_CONTENT_LENGTH = 4 MB`** in `webapp/app.py`. The PCM endpoints read the body into
+**`MAX_CONTENT_LENGTH = 32 MB`** in `webapp/app.py`. The PCM endpoints read the body into
 memory and are unauthenticated, so the cap must be applied before Werkzeug allocates anything.
 Comfortably above `MAX_AUDIO_BYTES` (30 s of 24 kHz PCM ≈ 1.4 MB) while still bounding what a
-caller can make a worker allocate. The 413 is returned as **JSON**, because the only routes
-that can trigger it have callers that parse JSON.
+caller can make a worker allocate. **The number is not the TranslatorDemo's to choose** — it is
+shared across the whole site, and the Book Reader's upload needs room for a real EPUB or PDF,
+which is why it is 32 MB rather than the 4 MB this app alone would want. The 413 is returned as
+**JSON**, because the only routes that can trigger it have callers that parse JSON.
 
 **Threaded gunicorn workers**, set as the App Service startup command:
 
@@ -807,6 +1012,19 @@ for 2–4 s calling the model, so one translation would stall polling for everyo
 meeting. `--threads` switches gunicorn to the `gthread` worker class, giving 2 × 8 concurrent
 requests. The workload is I/O-bound, so threads are the right lever. Reverting to no startup
 command reintroduces the stall.
+
+A live in-person session holds **one of those threads for its whole duration**, plus two Azure
+sockets and two pump threads. 2 × 8 is comfortable for a prototype; a real deployment would want
+more workers, or a worker class built for long-lived sockets.
+
+**WebSockets enabled on the App Service.** Without it Azure's front end refuses the upgrade and
+`/gpt/stream` never connects — the page would silently fall back to the one-shot path everywhere,
+which looks exactly like the model being slow.
+
+```powershell
+az webapp config set --resource-group prototype --name PhuPrototype --web-sockets-enabled true
+az webapp config show --resource-group prototype --name PhuPrototype --query webSockets
+```
 
 ---
 
@@ -822,13 +1040,17 @@ In dependency order:
 5. **`realtime.py`** — the translations WebSocket loop first, then the conversational fallback,
    the transcript grace read, and the defensive parser. Read §6 first; the seven findings are
    not optional.
-6. **`api.py`** — the routes in §4, with `RELAY_ERRORS` including `RuntimeError`.
-7. **`__init__.py`** — blueprint with `strict_slashes=False`, `api` imported last.
-8. **Register** in `webapp/app.py`, add to `webapp/registry.py`, add `websockets` to
-   `requirements.txt`, set `MAX_CONTENT_LENGTH`.
-9. **Client**, bottom-up: `shared.js` → `ui.js` → `speech.js` → `pcm-worklet.js` →
-   `capture.js` → `voice.js` → `meeting.js` → the two engines → `translator.js`.
-10. **Template + CSS** — extend `base.html`, prefix every class `.tr-`.
+6. **`stream.py`** — the live bridge. Depends only on `realtime.py`'s configuration helpers, so it
+   can come later, but the app is not what it says on the tin without it.
+7. **`api.py`** — the routes in §4, with `RELAY_ERRORS` including `RuntimeError`.
+8. **`__init__.py`** — blueprint with `strict_slashes=False`, `api` imported last.
+9. **Register** in `webapp/app.py`: the blueprint, and `register_stream(sock, "/translatordemo/gpt/stream")`
+   against the shared `Sock(app)`. Add to `webapp/registry.py`, add `websockets` and `flask-sock`
+   to `requirements.txt`, set `MAX_CONTENT_LENGTH`.
+10. **Client**, bottom-up: `shared.js` → `ui.js` → `speech.js` → `pcm-worklet.js` →
+    `capture.js` → `stream-capture.js` → `player.js` → `voice.js` → `meeting.js` → the two
+    engines → `translator.js`.
+11. **Template + CSS** — extend `base.html`, prefix every class `.tr-`.
 
 ### Verifying a rebuild
 
@@ -837,15 +1059,25 @@ invisible to unit tests and only appeared under repetition.
 
 | Check | How |
 |---|---|
-| Routes | Dump `app.url_map`; expect the 13 rules in §4 |
+| Routes | Dump `app.url_map`; expect the 13 HTTP rules in §4 plus the `/gpt/stream` websocket |
 | Capability flags | `/speech/config` and `/gpt/config` with each credential blanked in turn |
 | Round trip | Synthesize a sentence with Azure TTS → POST as PCM → assert `heard` matches |
+| **Simultaneity** | Stream a mixed two-language clip up `/gpt/stream` **at 1× real speed** and assert the first audio arrives *before the clip finishes* |
+| **Self-routing** | On the same run, assert each direction was translated and neither session echoed the language it was already speaking |
+| **Silence suppression** | Assert the returned audio is shorter than the call and its RMS is speech, not silence; assert no `gap` exceeds `MAX_GAP_MS` |
 | Fan-out | Three participants, three languages; assert a translation per language, none for the speaker |
 | Lone speaker | One participant; must still store the utterance, not fail |
 | Room folding | `Team 42`, `TEAM--42`, `team_42` all reach `team-42`; run the **real** client and server functions and cross-compare |
 | Isolation | Two rooms; neither sees the other's rows |
 | Degradation | Blank each credential; assert the matrix in §8 holds |
 | **Reliability** | Run the fan-out **at least ten times**. A 25% failure rate looks like a pass if you run it once |
+
+> Pace the clip. Dumping the whole thing up the socket at once measures nothing — the model would
+> have received the entire utterance before it answered, which is the very thing being tested.
+
+> A socket test's reader thread must **continue** on a receive timeout, not exit. Getting this
+> wrong makes a perfectly working bridge look completely dead: the reader hangs up after the first
+> quiet second and collects nothing, and every assertion fails at once.
 
 > To simulate a missing credential, set it to `""` — do not delete it. `load_dotenv()` runs at
 > import and does not override variables that already exist.
@@ -874,6 +1106,22 @@ invisible to unit tests and only appeared under repetition.
 5. **`/gpt/config` is unused by the page** (see §4).
 6. **Partials are Azure-only.** The GPT path has no interim text, because segmentation happens
    before the model is called. GPT speakers show a pending caption instead.
+7. **Echo has never been measured with a real room.** The live in-person path cannot pause the
+   microphone while the interpreter speaks — that is the whole point — so it depends entirely on
+   the browser's `echoCancellation`. If leakage is bad on a laptop's open speakers, the opposite
+   session hears the translation and translates it back: a feedback loop. The page recommends
+   headphones. This needs a real microphone in a real room to settle.
+8. **`MAX_GAP_MS` (400 ms) has never been heard end to end.** It was chosen from the measured
+   distribution of silent runs, not by listening.
+9. **The live bridge holds a request thread for the whole session.** Fine at prototype scale
+   (2 × 8), a scaling problem beyond it — see §9.
+10. **The two live sessions are not guaranteed to stay complementary.** Measured at **1 leak in 16
+    runs** (~6 %): a session rendered the language it was already speaking, in audio as well as
+    text, so the speaker briefly hears their own words over the translation. There is no
+    server-side fix — the audio streams ahead of the transcript that would identify it, and the
+    bridge does no language identification. `test_stream.py` therefore treats a leak as a reported
+    warning rather than a failure; a *persistent* leak across runs is a real regression. See §7,
+    trade-off 2.
 
 ---
 

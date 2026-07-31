@@ -34,8 +34,8 @@ const ENGINES = {
   gpt: {
     label: "GPT realtime",
     blurb:
-      "Your speech goes to the GPT realtime model, which answers in the other language in its " +
-      "own voice. Slower, but it handles idiom and tone far better.",
+      "Your speech goes to the GPT realtime model. Face to face it interprets simultaneously — " +
+      "you hear the other language while you are still talking.",
     run: gpt,
   },
 };
@@ -132,6 +132,27 @@ function setTabsDisabled(disabled) {
 }
 
 /* Session ------------------------------------------------------------------- */
+
+// GPT face to face runs simultaneously when the server has the streaming translation model: the
+// interpreter speaks while you do, instead of waiting for you to finish. It is one more thing that
+// can fail, though — a blocked WebSocket upgrade, a proxy that drops it, a model that is briefly
+// unreachable — so a failure quietly drops back to posting whole utterances rather than leaving
+// the button dead. The Azure Speech engine has no streaming path and is unaffected.
+const MIC_REFUSALS = ["NotAllowedError", "NotFoundError", "NotReadableError", "SecurityError"];
+
+async function startInPerson(engine, context) {
+  if (state.config.simultaneous && engine.simultaneous) {
+    try {
+      return await engine.simultaneous(context);
+    } catch (error) {
+      // A refused or missing microphone will refuse the fallback too, and retrying only prompts
+      // the person twice for the same thing.
+      if (error && MIC_REFUSALS.includes(error.name)) throw error;
+      ui.note("Couldn't open the live stream — falling back to translating one utterance at a time.");
+    }
+  }
+  return engine.inPerson(context);
+}
 
 function roomCode() {
   // Must fold exactly like clean_room() on the server, or the share link and the room the
@@ -237,7 +258,9 @@ async function startSession() {
     };
 
     const engine = ENGINES[state.engine].run;
-    state.session = meeting ? await engine.meeting(context) : await engine.inPerson(context);
+    state.session = meeting
+      ? await engine.meeting(context)
+      : await startInPerson(engine, context);
 
     setRunningUI(true);
     ui.setStatus(statusLabel(myCode, room));

@@ -551,6 +551,44 @@ speak the conversational protocol. Everything below was measured, not inferred.
   costs nothing to do properly: audio normally leads text, so the wait is unchanged (~5.1s
   median either way).
 
+##### Streaming it continuously — simultaneous interpretation
+
+Everything above describes calling it **one utterance at a time**, which is why the reply only
+starts after the speaker stops. That pause is a property of how it is called, not of the model.
+Fed a continuously paced stream it interprets instead, and `webapp/vietnamese/stream.py` is the
+working reference. Measured, not inferred:
+
+- **Output begins while input is still arriving.** First audio delta at `elapsed_ms=200` on a
+  paced 25s clip; the English rendering of Vietnamese speech starting at t=0.5s began at
+  **t=3.5s, with the speaker still talking**, and held roughly three seconds behind for the rest.
+  End to end through our own socket, first audio at 2.4s against a speaker who carried on to 8.8s.
+- **Pace the input at 1×.** Dumping a whole clip up the socket at once measures nothing — the
+  model has the entire utterance before it answers, which is exactly the case being avoided.
+- **Two sessions on the same stream self-route.** Because a session whose target is the language
+  being spoken emits no audio, running one session per direction over the same microphone gives
+  **perfectly complementary, non-overlapping output tracks** — measured with zero overlap. Neither
+  the server nor the browser ever detects the spoken language, and there is nothing to switch.
+- **Both sessions emit a continuous full-length track and 58–70% of it is digital silence.**
+  Forwarding it verbatim costs ~100 KB/s to say nothing and replays dead air over the other
+  speaker. Drop deltas whose peak sample is below ~200/32767, accumulate the duration, and send a
+  short `gap` marker instead — clamped (400 ms in `stream.py`), and never before a session's first
+  word. A session that never speaks then sends literally nothing, which is what makes the
+  self-routing free.
+- **Nothing else about the session changes** — same `session.update`, same
+  `session.input_audio_buffer.append`, no commit, no `response.create`, no `.done` events. Only
+  the pacing and the fact that you never stop.
+- **Serving it needs WebSockets enabled on the App Service** (`az webapp config set
+  --web-sockets-enabled true`) and threaded gunicorn workers, since each live session holds a
+  request thread for its whole duration.
+- **flask-sock names the route endpoint after the decorated function**, so a second app
+  registering a socket with the same function name makes Flask refuse to start
+  (`View function mapping is overwriting an existing endpoint function`). Pass an explicit
+  `endpoint=` derived from the path.
+- **`ws.receive(timeout=…)` returns `None` on timeout but *raises* on close**, which is what lets
+  a single-threaded read loop notice an upstream close. Conversely `websockets`' client `recv()`
+  *raises* `TimeoutError` on timeout — a test reader that treats that as "hung up" collects
+  nothing and makes a working bridge look completely dead.
+
 - **gpt-5.6-terra** uses the newer **v1 Responses API** — its `AZURE_OPENAI_TERRA_ENDPOINT` already
   ends in `/openai/v1/responses`, so it takes **no** `*_API_VERSION` (the `v1` path replaces the
   dated `api-version` query param). Don't append one. **gpt-5-mini** is the same shape; **Phi-4**'s

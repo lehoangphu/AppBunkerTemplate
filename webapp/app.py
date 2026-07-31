@@ -11,7 +11,9 @@ import db
 from bookreader import bp as bookreader_bp
 from registry import SUB_APPS
 from translatordemo import bp as translatordemo_bp
+from translatordemo.stream import register_stream as register_translatordemo_stream
 from vietnamese import bp as vietnamese_bp
+from vietnamese.stream import register_stream as register_vietnamese_stream
 from voiceassistant import bp as voiceassistant_bp
 from voiceassistant.stream import register_stream as register_voiceassistant_stream
 
@@ -30,11 +32,14 @@ app.register_blueprint(vietnamese_bp)
 app.register_blueprint(voiceassistant_bp)
 app.register_blueprint(bookreader_bp)
 
-# WebSocket support for the VoiceAssistant's full-duplex voice bridge. flask-sock rides the existing
-# gunicorn threads (the App Service startup command runs --threads), so no separate server is needed;
-# WebSockets must also be enabled on the App Service itself for the upgrade to survive in production.
+# WebSocket support: the VoiceAssistant's full-duplex voice bridge, and the translators' simultaneous
+# face-to-face mode. flask-sock rides the existing gunicorn threads (the App Service startup command
+# runs --threads), so no separate server is needed; WebSockets must also be enabled on the App
+# Service itself for the upgrade to survive in production.
 sock = Sock(app)
 register_voiceassistant_stream(sock, "/voiceassistant/stream")
+register_translatordemo_stream(sock, "/translatordemo/gpt/stream")
+register_vietnamese_stream(sock, "/vietnamese/gpt/stream")
 
 # The root page of each registered app, keyed by slug. Serving any of these counts as one "open",
 # which powers the home page's "Most used" ordering. Built once from the registry.
