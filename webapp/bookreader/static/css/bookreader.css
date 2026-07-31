@@ -248,9 +248,16 @@
 
 .br-ctl:disabled,
 .br-play:disabled,
+.br-contents:disabled,
 .br-discuss:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* Chapter jumps carry a word as well as the glyph, so they need room the ±N buttons do not. */
+.br-ctl-chapter {
+  font-size: 0.82rem;
+  white-space: nowrap;
 }
 
 .br-play {
@@ -267,6 +274,73 @@
 
 .br-play:hover:not(:disabled) {
   opacity: 0.9;
+}
+
+/* Speed lives on its own full-width row. Squeezed into the options row it was a 7 rem track with a
+   default thumb — a target barely wider than a fingertip, on the control people adjust most. */
+.br-speed-row {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--line);
+}
+
+.br-speed-label {
+  font-size: 0.82rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.br-speed-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  height: 1.75rem;
+  accent-color: var(--accent);
+  cursor: pointer;
+  /* The custom track and thumb below only apply once the native appearance is off. */
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+}
+
+.br-speed-row input[type="range"]::-webkit-slider-runnable-track {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 22%, var(--line));
+}
+
+.br-speed-row input[type="range"]::-moz-range-track {
+  height: 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 22%, var(--line));
+}
+
+.br-speed-row input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-top: -0.5rem; /* centres the thumb on the 0.5rem track */
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+}
+
+.br-speed-row input[type="range"]::-moz-range-thumb {
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+}
+
+.br-speed-row input[type="range"]:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .br-options {
@@ -306,8 +380,27 @@
   accent-color: var(--accent);
 }
 
-.br-discuss {
+.br-contents {
   margin-left: auto;
+  padding: 0.55rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.br-contents:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+
+.br-contents[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.br-discuss {
   padding: 0.55rem 0.9rem;
   border: 1px solid var(--accent);
   border-radius: var(--radius);
@@ -320,6 +413,97 @@
 
 .br-discuss:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+/* Table of contents ---------------------------------------------------------- */
+
+.br-toc {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.br-toc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.br-toc-head h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.br-toc-close {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 1.3rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 0.25rem;
+}
+
+.br-toc-note {
+  margin: 0.4rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.br-toc-list {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  /* A long contents list must not push the player off screen — scroll it instead. */
+  max-height: 17rem;
+  overflow-y: auto;
+}
+
+.br-toc-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.br-toc-entry {
+  display: flex;
+  align-items: baseline;
+  gap: 0.7rem;
+  width: 100%;
+  padding: 0.55rem 0.4rem;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.br-toc-entry:hover {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.br-toc-entry.is-current {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.br-toc-num {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 1.6rem;
+}
+
+.br-toc-entry.is-current .br-toc-num {
+  color: inherit;
+}
+
+.br-toc-at {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .br-note {
@@ -377,6 +561,25 @@
 
 .br-dot[data-mode="speak"] {
   background: #1f9d55;
+}
+
+/* The microphone is always open in full-duplex mode, so the meter is the only thing that proves it
+   is hearing you — without it a silent model is indistinguishable from a dead microphone. */
+.br-meter {
+  height: 0.3rem;
+  margin: 0.6rem 0 0.5rem;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.br-meter-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.08s linear;
 }
 
 .br-turns {

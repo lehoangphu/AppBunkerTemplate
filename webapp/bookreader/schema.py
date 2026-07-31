@@ -1,15 +1,17 @@
 """The Book Reader's tables, created lazily on first use.
 
 Everything an app stores is prefixed with its name, so ownership is obvious from the table name
-alone: this app owns the five ``bookreader_*`` tables below and nothing else. They are created on
+alone: this app owns the six ``bookreader_*`` tables below and nothing else. They are created on
 first write rather than at import time, so the app still starts and serves its page when the
 database is unreachable — only persistence is lost, never the app.
 
 The shape follows how the app is used:
 
-* A book is uploaded once and read by everyone, so ``books`` and ``blocks`` are public and shared.
-* ``blocks`` is the unit of *everything* — narration, seeking and progress all address a block
-  index, which is why the text is stored pre-split rather than re-split on each request.
+* A book is uploaded once and read by everyone, so ``books``, ``blocks`` and ``chapters`` are public
+  and shared.
+* ``blocks`` is the unit of *everything* — narration, seeking, chapter starts and progress all
+  address a block index, which is why the text is stored pre-split rather than re-split on each
+  request.
 * ``audio`` is a cache, not a source of truth: any row can be deleted at any time and the only cost
   is re-synthesising it. That is what makes least-recently-used eviction safe.
 * ``progress`` and ``discussion`` are per listener. There is no login, so a listener is a random id
@@ -22,6 +24,7 @@ import threading
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Column,
     DateTime,
     Index,
@@ -109,6 +112,21 @@ discussion = Table(
     Column("text", Text, nullable=False, default=""),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Index(f"ix_{TABLE_PREFIX}discussion_thread", "listener_id", "book_id", "id"),
+)
+
+# The book's table of contents, one row per chapter, ordered by `idx` from 0. `start_block` is the
+# block the chapter begins at, which is what makes "jump to chapter" the same operation as any other
+# seek. `generated` marks an outline the app invented for a book that carried no chapters of its own,
+# so the page can label it honestly rather than claiming it is the publisher's contents.
+chapters = Table(
+    f"{TABLE_PREFIX}chapters",
+    metadata,
+    Column("book_id", String(32), nullable=False),
+    Column("idx", Integer, nullable=False),
+    Column("title", String(300), nullable=False, default=""),
+    Column("start_block", Integer, nullable=False, default=0),
+    Column("generated", Boolean, nullable=False, default=False),
+    PrimaryKeyConstraint("book_id", "idx", name=f"pk_{TABLE_PREFIX}chapters"),
 )
 
 _lock = threading.Lock()

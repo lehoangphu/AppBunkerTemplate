@@ -109,3 +109,71 @@ def split(text: str, target: int = TARGET_CHARS) -> list[str]:
         out.pop()
 
     return [block for block in out if block]
+
+
+# When a book carries no structure of its own, the reader still needs somewhere to jump to. Roughly
+# this many evenly spaced marks give a usable "outline" without pretending to be a contents page.
+OUTLINE_SECTIONS = 10
+# A book shorter than this is one sitting — an outline would be noise.
+MIN_BLOCKS_FOR_OUTLINE = 20
+# How much of a block's opening to use as its generated label.
+OUTLINE_LABEL_CHARS = 60
+
+
+def split_sections(
+    sections: list[dict], target: int = TARGET_CHARS
+) -> tuple[list[str], list[dict]]:
+    """Split a book that has chapters into blocks, and report where each chapter starts.
+
+    Returns ``(blocks, chapters)`` where ``chapters`` is ``[{"title", "start_idx"}]``. Each section
+    is split **independently**, so no block ever straddles a chapter boundary — otherwise jumping to
+    a chapter would start mid-sentence in the previous one, and the narration would read the end of
+    one chapter into the beginning of the next.
+
+    Passing a single untitled section is identical to calling :func:`split` on its text.
+    """
+    blocks: list[str] = []
+    chapters: list[dict] = []
+
+    for section in sections or []:
+        part = split(section.get("text") or "", target)
+        if not part:
+            continue
+        chapters.append({"title": (section.get("title") or "").strip(), "start_idx": len(blocks)})
+        blocks.extend(part)
+
+    # One unnamed run of text is just a book, not a table of contents.
+    if len(chapters) <= 1 and not any(chapter["title"] for chapter in chapters):
+        return blocks, []
+
+    return blocks, chapters
+
+
+def outline(blocks: list[str], count: int = OUTLINE_SECTIONS) -> list[dict]:
+    """Generate evenly spaced marks for a book with no chapters of its own.
+
+    The label is the opening words of the block the mark lands on. It is not a chapter title and the
+    UI says so — but it is enough to recognise a place you have already been, which is the whole job
+    of a contents list in an audiobook.
+    """
+    total = len(blocks)
+    if total < MIN_BLOCKS_FOR_OUTLINE:
+        return []
+
+    count = max(2, min(count, total))
+    step = total / count
+    marks: list[dict] = []
+    for position in range(count):
+        start = int(position * step)
+        if marks and start <= marks[-1]["start_idx"]:
+            continue
+        marks.append({"title": _opening_words(blocks[start]), "start_idx": start})
+    return marks
+
+
+def _opening_words(block: str) -> str:
+    text = re.sub(r"\s+", " ", (block or "").strip())
+    if len(text) <= OUTLINE_LABEL_CHARS:
+        return text
+    cut = text.rfind(" ", 0, OUTLINE_LABEL_CHARS)
+    return f"{text[: cut if cut > 20 else OUTLINE_LABEL_CHARS].rstrip()}\u2026"

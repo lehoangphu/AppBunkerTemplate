@@ -71,6 +71,24 @@ def _position_phrase(idx: int, total: int) -> str:
     return f"about {max(1, min(99, percent))}%"
 
 
+def _trim_sections(sections: list[dict], budget: int) -> list[dict]:
+    """Cut sections off at the same character budget the whole-book text was cut at.
+
+    ``MAX_BOOK_CHARS`` truncates the book, so the sections have to be truncated to match — otherwise
+    a chapter list would promise chapters whose text was never stored.
+    """
+    out: list[dict] = []
+    for section in sections:
+        text = section.get("text") or ""
+        if budget <= 0:
+            break
+        if len(text) > budget:
+            text = text[:budget]
+        out.append({"title": section.get("title") or "", "text": text})
+        budget -= len(text)
+    return out
+
+
 def register_api(bp) -> None:
     @bp.app_errorhandler(RequestEntityTooLarge)
     def too_large(exc):
@@ -83,13 +101,18 @@ def register_api(bp) -> None:
         return jsonify(
             narration=tts.is_enabled(),
             discussion=realtime.is_enabled(),
+            # Full-duplex needs the same credentials as discussion *plus* a WebSocket that survives
+            # the proxy. The flag is reported separately so the page can fall back to the one-shot
+            # path rather than presenting a dead microphone button.
+            duplex=realtime.is_enabled(),
+            streamPath="/bookreader/stream",
             persists=db.is_configured(),
             voices=list(tts.VOICES),
-                defaultVoice=tts.DEFAULT_VOICE,
-                discussionVoice=realtime.DEFAULT_VOICE,
-                formats=sorted(extract.SUPPORTED_EXTENSIONS),
-                maxUploadMb=32,
-            )
+            defaultVoice=tts.DEFAULT_VOICE,
+            discussionVoice=realtime.DEFAULT_VOICE,
+            formats=sorted(extract.SUPPORTED_EXTENSIONS),
+            maxUploadMb=32,
+        )
 
     @bp.route("/books")
     def books():
@@ -138,9 +161,24 @@ def register_api(bp) -> None:
             )
             return jsonify(error=f"No text could be read from that file.{hint}"), 422
 
-        block_texts = blocking.split(text)
+        # The book's own structure decides the blocks: each chapter is split on its own so no block
+        # ever straddles two chapters, which is what makes "jump to chapter" land on a sentence
+        # start rather than in the middle of the previous chapter's last thought.
+        sections = parsed.get("sections") or [{"title": "", "text": text}]
+        if parsed.get("sections"):
+            # `text` was capped at MAX_BOOK_CHARS; cap the sections to match, or the contents list
+            # would promise chapters whose text was never stored.
+            sections = _trim_sections(sections, MAX_BOOK_CHARS)
+
+        block_texts, marks = blocking.split_sections(sections)
         if not block_texts:
             return jsonify(error="No readable text was found in that file."), 422
+
+        # A book with no chapters of its own still needs somewhere to jump to, so evenly spaced
+        # marks are generated and flagged as such — the page calls them an outline, not contents.
+        generated = not marks
+        if generated:
+            marks = blocking.outline(block_texts)
 
         title = request.form.get("title") or parsed["title"]
         author = request.form.get("author") or parsed["author"]
@@ -152,6 +190,8 @@ def register_api(bp) -> None:
                 source_format=parsed["format"],
                 source_name=filename,
                 block_texts=block_texts,
+                chapter_marks=marks,
+                generated_outline=generated,
             )
         except STORE_ERRORS:
             return jsonify(error="The library is unavailable, so the upload was not saved."), 503
@@ -179,7 +219,20 @@ def register_api(bp) -> None:
             except STORE_ERRORS:
                 saved = None
 
-        return jsonify(book=book, blockIdx=saved or 0, resumed=saved is not None)
+        # Chapters ride along with the book rather than needing their own request: the reader always
+        # wants both, and a table of contents is a handful of rows.
+        try:
+            toc = store.list_chapters(book_id)
+        except STORE_ERRORS:
+            toc = []
+
+        return jsonify(
+            book=book,
+            blockIdx=saved or 0,
+            resumed=saved is not None,
+            chapters=toc,
+            generatedOutline=bool(toc) and all(chapter["generated"] for chapter in toc),
+        )
 
     @bp.route("/books/<book_id>/blocks")
     def book_blocks(book_id: str):

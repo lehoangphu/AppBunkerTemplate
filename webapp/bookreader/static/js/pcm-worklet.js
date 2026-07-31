@@ -1,7 +1,7 @@
 /* Collects microphone samples into fixed frames and reports each one with its loudness.
  *
- * Segmentation deliberately happens on the main thread: this worklet stays dumb so the audio
- * thread never does more than a copy and a sum.
+ * The worklet stays dumb on purpose: the audio thread does no more than a copy and a sum. What to do
+ * with a frame — send it, measure it, drop it — is decided on the main thread.
  */
 
 const FRAME = 2048;

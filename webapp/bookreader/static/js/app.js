@@ -3,13 +3,16 @@
  * There is no login, so a listener is a random id kept in localStorage. Books are public and shared;
  * progress and discussion are private to that id.
  *
- * Discussion mode and narration are mutually exclusive by design — the microphone is open while you
- * are talking, so the book must not be playing into it. Turning discussion on pauses narration and
- * remembers whether it was playing; turning it off resumes exactly where it stopped.
+ * Discussion mode and narration are mutually exclusive by design — the microphone is open the whole
+ * time you are discussing, so the book must not be playing into it. Turning discussion on pauses
+ * narration and remembers whether it was playing; turning it off resumes exactly where it stopped.
+ * That exclusivity is also what lets the server pin the book excerpt at session start: the position
+ * cannot move while the socket is open.
  */
 
-import { startCapture } from "./capture.js";
+import { PcmPlayer, decodePcm } from "./pcm-player.js";
 import { Narrator } from "./player.js";
+import { startStreamCapture } from "./stream-capture.js";
 
 const BASE = "/bookreader";
 const LISTENER_KEY = "bookreader-listener";
@@ -20,6 +23,10 @@ const SPEED_KEY = "bookreader-speed";
 // window the cursor may get before the next window is fetched.
 const TEXT_WINDOW = 30;
 const TEXT_MARGIN = 4;
+
+// A chapter jump lands on the chapter *before* this many passages back, so tapping ⏮ a moment into
+// a chapter restarts it rather than skipping to the previous one — the same rule a CD player uses.
+const CHAPTER_RESTART_SLACK = 2;
 
 const $ = (id) => document.getElementById(id);
 
@@ -44,17 +51,27 @@ const el = {
   next: $("br-next"),
   back10: $("br-back10"),
   fwd10: $("br-fwd10"),
+  back30: $("br-back30"),
+  fwd30: $("br-fwd30"),
   play: $("br-play"),
   voice: $("br-voice"),
   speed: $("br-speed"),
   speedValue: $("br-speed-value"),
+  contents: $("br-contents"),
   discuss: $("br-discuss"),
   note: $("br-note"),
   text: $("br-text"),
 
+  toc: $("br-toc"),
+  tocTitle: $("br-toc-title"),
+  tocNote: $("br-toc-note"),
+  tocList: $("br-toc-list"),
+  tocClose: $("br-toc-close"),
+
   discussion: $("br-discussion"),
   dot: $("br-dot"),
   discussionState: $("br-discussion-state"),
+  meterFill: $("br-meter-fill"),
   turns: $("br-turns"),
   turnsEmpty: $("br-turns-empty"),
   resume: $("br-resume"),
@@ -68,13 +85,42 @@ const state = {
   config: null,
   book: null,
   idx: 0,
+  chapters: [],
+  generatedOutline: false,
   window: { start: 0, blocks: [] },
   capture: null,
+  socket: null,
+  pcm: null,
+  liveTurn: null,
   discussing: false,
   wasPlaying: false,
-  replyAudio: null,
   saveTimer: null,
 };
+
+/* The playback AudioContext is created and unlocked **synchronously inside the click handler**, and
+ * then reused for every session. It cannot be created later: by the time the microphone permission
+ * prompt has been answered the user activation is gone, and a context created without one starts
+ * suspended on iOS Safari — its clock never advances, so scheduled audio is silent forever and
+ * `onended` never fires. It is deliberately separate from the capture context for the same reason. */
+let playbackContext = null;
+
+function unlockAudio() {
+  try {
+    if (!playbackContext) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      playbackContext = new Ctx();
+    }
+    if (playbackContext.state === "suspended") playbackContext.resume();
+    // A one-sample silent buffer is what actually counts as "played" and lifts the autoplay lock.
+    const source = playbackContext.createBufferSource();
+    source.buffer = playbackContext.createBuffer(1, 1, 22050);
+    source.connect(playbackContext.destination);
+    source.start(0);
+  } catch {
+    /* Discussion audio will be silent; nothing else should break. */
+  }
+  return playbackContext;
+}
 
 /* Identity ------------------------------------------------------------------ */
 
@@ -235,14 +281,120 @@ function renderPosition() {
     narrator.audio.duration > 0 ? narrator.audio.currentTime / narrator.audio.duration : 0;
   const done = Math.min(1, (state.idx + withinBlock) / total);
   el.barFill.style.width = `${(done * 100).toFixed(1)}%`;
+
+  const chapter = currentChapter();
+  const where = chapter ? ` · ${chapter.title || `Section ${chapter.idx + 1}`}` : "";
   el.position.textContent = state.book
-    ? `Passage ${state.idx + 1} of ${total} · ${Math.round(done * 100)}%`
+    ? `Passage ${state.idx + 1} of ${total} · ${Math.round(done * 100)}%${where}`
     : "—";
 
-  el.prev.disabled = state.idx <= 0;
-  el.back10.disabled = state.idx <= 0;
-  el.next.disabled = state.idx >= total - 1;
-  el.fwd10.disabled = state.idx >= total - 1;
+  const atStart = state.idx <= 0;
+  const atEnd = state.idx >= total - 1;
+  el.back10.disabled = atStart;
+  el.back30.disabled = atStart;
+  el.fwd10.disabled = atEnd;
+  el.fwd30.disabled = atEnd;
+  el.prev.disabled = atStart;
+  el.next.disabled = nextChapterStart() === null;
+
+  highlightChapter();
+}
+
+/* Chapters ------------------------------------------------------------------- */
+
+function currentChapter() {
+  let found = null;
+  for (const chapter of state.chapters) {
+    if (chapter.startBlock <= state.idx) found = chapter;
+    else break;
+  }
+  return found;
+}
+
+/** Where ⏮ should go: the start of this chapter, or the previous one if we just started this one. */
+function prevChapterStart() {
+  if (!state.chapters.length) return Math.max(0, state.idx - 1);
+  const chapter = currentChapter();
+  if (!chapter) return 0;
+  if (state.idx - chapter.startBlock > CHAPTER_RESTART_SLACK) return chapter.startBlock;
+  const earlier = state.chapters[chapter.idx - 1];
+  return earlier ? earlier.startBlock : 0;
+}
+
+/** Where ⏭ should go, or null when this is the last chapter. */
+function nextChapterStart() {
+  if (!state.chapters.length) {
+    const total = state.book ? state.book.blockCount || 1 : 1;
+    return state.idx < total - 1 ? state.idx + 1 : null;
+  }
+  const chapter = currentChapter();
+  const next = state.chapters[(chapter ? chapter.idx : -1) + 1];
+  return next ? next.startBlock : null;
+}
+
+function renderChapters() {
+  const generated = state.generatedOutline;
+  el.tocTitle.textContent = generated ? "Outline" : "Contents";
+  el.tocNote.textContent = generated
+    ? "This book carries no chapters of its own, so these are evenly spaced marks labelled with the words they start on."
+    : "";
+  el.tocNote.hidden = !generated;
+
+  const total = state.book ? state.book.blockCount || 1 : 1;
+  el.tocList.replaceChildren(
+    ...state.chapters.map((chapter) => {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "br-toc-entry";
+      button.dataset.idx = String(chapter.idx);
+
+      const number = document.createElement("span");
+      number.className = "br-toc-num";
+      number.textContent = String(chapter.idx + 1);
+
+      const label = document.createElement("span");
+      label.textContent = chapter.title || `Section ${chapter.idx + 1}`;
+
+      const at = document.createElement("span");
+      at.className = "br-toc-at";
+      at.textContent = `${Math.round((chapter.startBlock / total) * 100)}%`;
+
+      button.append(number, label, at);
+      button.addEventListener("click", () => {
+        narrator.seek(chapter.startBlock);
+        closeContents();
+      });
+      item.append(button);
+      return item;
+    })
+  );
+  highlightChapter();
+}
+
+function highlightChapter() {
+  const chapter = currentChapter();
+  for (const node of el.tocList.querySelectorAll(".br-toc-entry")) {
+    node.classList.toggle("is-current", chapter !== null && Number(node.dataset.idx) === chapter.idx);
+  }
+}
+
+function openContents() {
+  if (!state.chapters.length) return;
+  el.toc.hidden = false;
+  el.contents.setAttribute("aria-expanded", "true");
+  const current = el.tocList.querySelector(".br-toc-entry.is-current");
+  if (current) current.scrollIntoView({ block: "nearest" });
+}
+
+function closeContents() {
+  el.toc.hidden = true;
+  el.contents.setAttribute("aria-expanded", "false");
+}
+
+function toggleContents() {
+  if (el.toc.hidden) openContents();
+  else closeContents();
 }
 
 async function ensureText(idx) {
@@ -321,6 +473,8 @@ async function openBook(bookId) {
 
   state.book = data.book;
   state.idx = data.blockIdx || 0;
+  state.chapters = data.chapters || [];
+  state.generatedOutline = Boolean(data.generatedOutline);
   state.window = { start: 0, blocks: [] };
 
   el.title.textContent = data.book.title;
@@ -328,6 +482,11 @@ async function openBook(bookId) {
   el.author.hidden = !data.book.author;
   el.library.hidden = true;
   el.reader.hidden = false;
+
+  closeContents();
+  el.contents.hidden = state.chapters.length === 0;
+  el.contents.textContent = state.generatedOutline ? "☰ Outline" : "☰ Contents";
+  renderChapters();
 
   narrator.load({
     bookId: data.book.id,
@@ -348,6 +507,8 @@ function closeBook() {
   stopDiscussion(false);
   narrator.stop();
   state.book = null;
+  state.chapters = [];
+  closeContents();
   el.reader.hidden = true;
   el.library.hidden = false;
   loadLibrary();
@@ -395,120 +556,225 @@ async function loadDiscussion() {
   }
 }
 
-/** Base64 of a PCM buffer, encoded in chunks.
+/* Full-duplex discussion ------------------------------------------------------
  *
- * `String.fromCharCode(...bytes)` would spread every byte as a separate argument and blow the call
- * stack: capture emits 24 kHz PCM16, so three seconds of speech is already 144,000 arguments and V8
- * throws. Chunking keeps each call small, so a full 20-second question encodes fine.
+ * The microphone streams continuously to `/bookreader/stream` and the reply streams back as PCM,
+ * so the listener can interrupt mid-answer. Turn-taking is decided by the model's server-side VAD;
+ * this side only forwards audio, plays what comes back, and flushes the queue the instant the model
+ * says the listener has started speaking — without that flush the already-buffered answer would talk
+ * over them for seconds after the model had stopped generating.
  */
-function bytesToBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  const chunk = 0x8000;
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
+
+function socketUrl() {
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  const path = (state.config && state.config.streamPath) || `${BASE}/stream`;
+  return `${scheme}//${location.host}${path}`;
 }
 
-function playReply(base64, mime) {
-  return new Promise((resolve) => {
-    if (!base64) {
-      resolve();
+/** Append to the assistant's in-progress turn, creating it on the first delta. */
+function streamAssistant(text) {
+  if (!text) return;
+  if (!state.liveTurn) state.liveTurn = addTurn("assistant", "");
+  const body = state.liveTurn.querySelector("p");
+  body.textContent += text;
+  el.turns.scrollTop = el.turns.scrollHeight;
+}
+
+function handleEvent(event) {
+  switch (event.t) {
+    case "ready":
+      setDiscussionState("Listening…", "listen");
+      break;
+
+    case "speech_started":
+      // Barge-in: drop everything queued so the answer stops the moment they speak.
+      if (state.pcm) state.pcm.flush();
+      state.liveTurn = null;
+      setDiscussionState("Listening…", "listen");
+      break;
+
+    case "speech_stopped":
+      setDiscussionState("Thinking…", "busy");
+      break;
+
+    case "user":
+      if (event.text) addTurn("user", event.text);
+      break;
+
+    case "assistant_delta":
+      setDiscussionState("Speaking…", "speak");
+      streamAssistant(event.text);
+      break;
+
+    case "assistant_done":
+      if (state.liveTurn) {
+        state.liveTurn.querySelector("p").textContent = event.text || "";
+        state.liveTurn = null;
+      } else if (event.text) {
+        addTurn("assistant", event.text);
+      }
+      break;
+
+    case "audio":
+      if (state.pcm) state.pcm.enqueue(decodePcm(event.b64));
+      break;
+
+    case "response_done":
+      if (!state.pcm || !state.pcm.speaking) setDiscussionState("Listening…", "listen");
+      break;
+
+    case "error":
+      addTurn("assistant", event.error || "Something went wrong.", { error: true });
+      setDiscussionState("Error");
+      break;
+
+    default:
+      break;
+  }
+}
+
+function openSocket(bookId, blockIdx) {
+  return new Promise((resolve, reject) => {
+    let socket;
+    try {
+      socket = new WebSocket(socketUrl());
+    } catch (error) {
+      reject(error);
       return;
     }
-    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: mime || "audio/wav" }));
-    const audio = new Audio(url);
-    state.replyAudio = audio;
-    const done = () => {
-      URL.revokeObjectURL(url);
-      if (state.replyAudio === audio) state.replyAudio = null;
-      resolve();
-    };
-    audio.addEventListener("ended", done, { once: true });
-    audio.addEventListener("error", done, { once: true });
-    audio.play().catch(done);
-  });
-}
+    socket.binaryType = "arraybuffer";
 
-async function askQuestion(pcm) {
-  if (!state.discussing) return;
-  // The microphone stays shut for the whole round trip: the model is about to speak, and hearing
-  // itself would start an endless conversation with nobody.
-  if (state.capture) state.capture.setPaused(true);
-  setDiscussionState("Thinking…", "busy");
-  const pending = addTurn("assistant", "…", { pending: true });
-
-  try {
-    const data = await postJson(`${BASE}/books/${state.book.id}/discuss`, {
-      listenerId: LISTENER,
-      blockIdx: state.idx,
-      audio: bytesToBase64(pcm),
+    socket.addEventListener("open", () => {
+      // The book and position are captured by the caller, not read from `state` here: closing the
+      // book clears `state.book`, and a throw inside this listener would leave the promise pending
+      // for ever — a live microphone with nothing able to switch it off.
+      socket.send(
+        JSON.stringify({
+          type: "start",
+          bookId,
+          listenerId: LISTENER,
+          blockIdx,
+          voice: state.config ? state.config.discussionVoice : undefined,
+        })
+      );
+      resolve(socket);
     });
 
-    pending.remove();
-    if (data.skipped) {
-      setDiscussionState("Didn't catch that — try again", "listen");
-      if (state.capture) state.capture.setPaused(false);
-      return;
-    }
+    socket.addEventListener("message", (message) => {
+      if (typeof message.data !== "string") return;
+      try {
+        handleEvent(JSON.parse(message.data));
+      } catch {
+        /* a malformed frame is not worth ending the session over */
+      }
+    });
 
-    addTurn("user", data.heard);
-    if (data.reply) addTurn("assistant", data.reply);
+    socket.addEventListener("close", () => {
+      // The server closes this socket at the end of *every* session, so this is the normal path, not
+      // an edge case. Without a full teardown the microphone would keep recording after the
+      // conversation is over.
+      if (state.socket === socket) {
+        setDiscussionState("Disconnected");
+        stopDiscussion(true);
+      }
+    });
 
-    setDiscussionState("Speaking…", "speak");
-    await playReply(data.audio, data.mime);
-  } catch (error) {
-    pending.remove();
-    addTurn("assistant", error.message, { error: true });
-  }
-
-  if (!state.discussing) return;
-  setDiscussionState("Listening…", "listen");
-  if (state.capture) state.capture.setPaused(false);
+    socket.addEventListener("error", () => reject(new Error("The discussion connection failed.")));
+  });
 }
 
 async function startDiscussion() {
   if (state.discussing || !state.book) return;
 
+  const bookId = state.book.id;
   state.wasPlaying = narrator.playing;
   narrator.pause();
 
   state.discussing = true;
+  state.liveTurn = null;
   el.discussion.hidden = false;
   el.discuss.disabled = true;
-  setDiscussionState("Starting…", "busy");
+  setDiscussionState("Connecting…", "busy");
   await loadDiscussion();
 
+  // Every await below is a window in which "Resume listening" or "← Library" can be pressed. Each
+  // one re-checks, and hands whatever it just acquired to `stopDiscussion` — otherwise a microphone
+  // and a socket would come to life after the only thing that could close them had already run.
+  if (!abandoned(bookId)) return;
+
   try {
-    state.capture = await startCapture({ onSegment: askQuestion });
-    setDiscussionState("Listening…", "listen");
+    const capture = await startStreamCapture({
+      onFrame: (buffer) => {
+        if (state.socket && state.socket.readyState === WebSocket.OPEN) state.socket.send(buffer);
+      },
+      onLevel: (rms) => {
+        el.meterFill.style.width = `${Math.min(100, Math.round(rms * 320))}%`;
+      },
+    });
+    state.capture = capture;
+    if (!abandoned(bookId)) return;
+
+    state.pcm = new PcmPlayer(unlockAudio());
+    state.pcm.onSpeakingChange = (speaking) => {
+      if (!state.discussing) return;
+      setDiscussionState(speaking ? "Speaking…" : "Listening…", speaking ? "speak" : "listen");
+    };
+
+    const socket = await openSocket(bookId, state.idx);
+    state.socket = socket;
+    if (!abandoned(bookId)) return;
+    // It can close between resolving and being assigned, in which case its own close handler saw a
+    // socket that was not yet `state.socket` and did nothing.
+    if (socket.readyState !== WebSocket.OPEN) throw new Error("The discussion connection closed.");
   } catch (error) {
-    setDiscussionState("Microphone unavailable");
+    stopDiscussion(true);
+    el.discussion.hidden = false;
     addTurn(
       "assistant",
       error && error.name === "NotAllowedError"
         ? "I need permission to use the microphone before we can talk."
-        : "The microphone could not be started.",
+        : error.message || "The discussion could not be started.",
       { error: true }
     );
-    el.discuss.disabled = false;
+    setDiscussionState("Unavailable");
   }
 }
 
-function stopDiscussion(resume = true) {
-  if (!state.discussing) return;
-  state.discussing = false;
+/** True while this start is still wanted. Otherwise it tears down and returns false. */
+function abandoned(bookId) {
+  if (state.discussing && state.book && state.book.id === bookId) return true;
+  stopDiscussion(false);
+  return false;
+}
 
+function stopDiscussion(resume = true) {
+  // Guarded on the resources, not on the flag: a session abandoned mid-connect has already cleared
+  // `discussing` while the microphone and socket were still being acquired, and returning early on
+  // the flag alone would strand them with nothing left able to close them.
+  if (!state.discussing && !state.socket && !state.capture && !state.pcm) return;
+  state.discussing = false;
+  state.liveTurn = null;
+
+  if (state.socket) {
+    const socket = state.socket;
+    state.socket = null; // cleared first, so the close handler does not re-enter
+    try {
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "stop" }));
+      socket.close();
+    } catch {
+      /* already closed */
+    }
+  }
+  if (state.pcm) {
+    state.pcm.onSpeakingChange = null;
+    state.pcm.flush();
+    state.pcm = null;
+  }
   if (state.capture) {
     state.capture.stop();
     state.capture = null;
   }
-  if (state.replyAudio) {
-    state.replyAudio.pause();
-    state.replyAudio = null;
-  }
+  el.meterFill.style.width = "0%";
 
   el.discussion.hidden = true;
   el.discuss.disabled = !(state.config && state.config.discussion);
@@ -558,8 +824,7 @@ function applyConfig(config) {
       "Discussion mode is unavailable because the Azure OpenAI realtime model is not configured on this server."
     );
     el.discuss.disabled = true;
-  }
-  el.note.textContent = notes.join(" ");
+  }  el.note.textContent = notes.join(" ");
   el.note.hidden = notes.length === 0;
 
   if (!config.persists) {
@@ -594,10 +859,18 @@ function bind() {
 
   el.back.addEventListener("click", closeBook);
   el.play.addEventListener("click", () => narrator.toggle());
-  el.prev.addEventListener("click", () => narrator.nudge(-1));
-  el.next.addEventListener("click", () => narrator.nudge(1));
+  el.prev.addEventListener("click", () => narrator.seek(prevChapterStart()));
+  el.next.addEventListener("click", () => {
+    const target = nextChapterStart();
+    if (target !== null) narrator.seek(target);
+  });
   el.back10.addEventListener("click", () => narrator.nudge(-10));
   el.fwd10.addEventListener("click", () => narrator.nudge(10));
+  el.back30.addEventListener("click", () => narrator.nudge(-30));
+  el.fwd30.addEventListener("click", () => narrator.nudge(30));
+
+  el.contents.addEventListener("click", toggleContents);
+  el.tocClose.addEventListener("click", closeContents);
 
   el.voice.addEventListener("change", () => {
     remember(VOICE_KEY, el.voice.value);
@@ -611,7 +884,11 @@ function bind() {
     remember(SPEED_KEY, String(speed));
   });
 
-  el.discuss.addEventListener("click", startDiscussion);
+  el.discuss.addEventListener("click", () => {
+    // Synchronously, while the click's user activation is still live — see `unlockAudio`.
+    unlockAudio();
+    startDiscussion();
+  });
   el.resume.addEventListener("click", () => stopDiscussion(true));
   el.forget.addEventListener("click", async () => {
     try {
@@ -623,8 +900,12 @@ function bind() {
     el.turnsEmpty.hidden = false;
   });
 
-  // Space is the universal play/pause, but not while typing in a control.
+  // Space is the universal play/pause, but not while typing in a control. Escape closes contents.
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !el.toc.hidden) {
+      closeContents();
+      return;
+    }
     if (event.code !== "Space" || state.discussing || el.reader.hidden) return;
     const tag = (event.target.tagName || "").toLowerCase();
     if (tag === "input" || tag === "select" || tag === "textarea" || tag === "button") return;
@@ -632,8 +913,10 @@ function bind() {
     narrator.toggle();
   });
 
-  // Leaving mid-passage should not lose the position.
+  // Leaving mid-passage should not lose the position, and an abandoned tab should not hold a
+  // microphone and a realtime session open on the server.
   window.addEventListener("pagehide", () => {
+    stopDiscussion(false);
     if (!state.book) return;
     navigator.sendBeacon?.(
       `${BASE}/books/${state.book.id}/progress`,
@@ -649,7 +932,7 @@ async function init() {
   try {
     applyConfig(await getJson(`${BASE}/config`));
   } catch {
-    applyConfig({ narration: false, discussion: false, persists: false, voices: [] });
+    applyConfig({ narration: false, discussion: false, duplex: false, persists: false, voices: [] });
   }
   await loadLibrary();
 }

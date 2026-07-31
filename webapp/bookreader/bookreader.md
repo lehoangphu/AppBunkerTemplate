@@ -10,15 +10,18 @@ scratch.
 
 ## What it does
 
-1. **Upload** an EPUB, PDF or text file. The server extracts the prose, splits it into narration
-   *blocks*, and stores it.
+1. **Upload** an EPUB, PDF or text file. The server extracts the prose, reads the book's own chapter
+   structure, splits each chapter into narration *blocks*, and stores it.
 2. **Listen.** Each block is synthesized to speech on demand and streamed to the browser. Play,
-   pause, skip a passage, skip ten, or click any paragraph to jump there.
-3. **Resume.** The listener's block index is remembered and restored on their next visit.
-4. **Share.** Every upload appears in one public library that everyone can play.
-5. **Discuss.** At any point the listener can switch to discussion mode: narration pauses, the
-   microphone opens, and they can ask spoken questions about the book. Switching back off resumes
-   narration exactly where it stopped.
+   pause, skip ten or thirty passages, jump a whole chapter, or click any paragraph to jump there.
+3. **Navigate.** A **Contents** panel lists the book's chapters and jumps to any of them. A book with
+   no chapters of its own gets a generated **Outline** instead, and is told so.
+4. **Resume.** The listener's block index is remembered and restored on their next visit.
+5. **Share.** Every upload appears in one public library that everyone can play.
+6. **Discuss with AI.** At any point the listener can switch to discussion mode: narration pauses, the
+   microphone opens and stays open, and they hold a **full-duplex spoken conversation** about the
+   book — the reply is spoken back as it is generated, and talking over it cuts it off. Switching
+   back off resumes narration exactly where it stopped.
 
 ---
 
@@ -27,21 +30,25 @@ scratch.
 ```
 webapp/bookreader/
   __init__.py                     blueprint + the page route; registers the API
-  api.py                          every endpoint
-  extract.py                      uploaded file -> plain text (EPUB, PDF, TXT)
-  blocks.py                       plain text -> narration blocks on sentence boundaries
+  api.py                          every HTTP endpoint
+  extract.py                      uploaded file -> plain text + chapter sections (EPUB, PDF, TXT)
+  blocks.py                       text -> narration blocks on sentence boundaries, per chapter
   tts.py                          Azure Speech REST synthesis + the voice allow-list
-  realtime.py                     discussion mode over Azure OpenAI GPT-realtime
-  schema.py                       the five bookreader_ tables, created lazily
+  realtime.py                     one-shot discussion over Azure OpenAI GPT-realtime (fallback)
+  stream.py                       the full-duplex WebSocket bridge (the path in use)
+  schema.py                       the six bookreader_ tables, created lazily
   store.py                        all reads and writes
   bookreader.md                   this file
   templates/bookreader/index.html the page
   static/css/bookreader.css       styling, all classes prefixed .br-
-  static/js/app.js                library, reader wiring, discussion mode
+  static/js/app.js                library, reader wiring, contents, discussion mode
   static/js/player.js             the narration player
-  static/js/capture.js            microphone capture and utterance segmentation
+  static/js/stream-capture.js     continuous microphone capture -> raw PCM frames
+  static/js/pcm-player.js         gapless playback of streamed PCM, with instant flush
   static/js/pcm-worklet.js        audio-thread frame collector
 ```
+
+`webapp/app.py` registers the socket: `register_bookreader_stream(sock, "/bookreader/stream")`.
 
 ---
 
@@ -77,6 +84,30 @@ Size is a real trade-off. Too large and seeking is coarse, the first sound is sl
 block loses more work. Too small and every jump costs a round trip and prosody suffers, because the
 engine cannot see the end of the sentence it is reading. ~900 characters reads for about a minute.
 
+### The chapter is the map
+
+A book is more than a run of blocks: it has a shape, and an audiobook is unusable without it. At
+upload, `extract()` returns `sections` — `[{"title", "text"}]` — read from the book's own structure,
+and `blocks.split_sections()` splits **each section independently**, so no block ever straddles a
+chapter boundary. That is what makes "jump to chapter 4" land on the first word of chapter 4 rather
+than in the middle of chapter 3's last sentence, and it is why chapters are decided before blocks
+rather than mapped onto them afterwards.
+
+A chapter is therefore stored as nothing more than a **title and the block index it starts at**. It
+addresses the same permanent block index everything else does, so a contents entry, a saved position
+and a spoiler boundary are all the same kind of thing.
+
+**A book with no chapters still gets a map.** When the file carries no structure — most plain text,
+a PDF with no bookmarks — `blocks.outline()` generates `OUTLINE_SECTIONS = 10` evenly spaced marks
+labelled with the opening words of the block they land on, and the row is flagged `generated`. The
+page then calls the panel **Outline** rather than **Contents** and says where the labels came from,
+because presenting invented marks as the author's chapters would be a lie. Books under
+`MIN_BLOCKS_FOR_OUTLINE = 20` blocks get nothing — one sitting does not need an outline.
+
+**A lone untitled section collapses to no chapters at all**, in both `extract()` and
+`split_sections()`. One unnamed run of text is a book, not a table of contents; without this rule
+every plain file would show a one-entry contents panel saying nothing.
+
 ### Narration is cached and prefetched
 
 Synthesized audio is stored in Postgres keyed `(book_id, idx, voice)`. A public book is therefore
@@ -96,20 +127,62 @@ browser is instant and lets one recording serve everyone.
 
 The realtime session's instructions carry the book text **up to the listener's current block and no
 further** (`store.text_up_to`, capped at `realtime.CONTEXT_CHARS = 12000`, keeping the *tail* so the
-freshest context wins). Withholding the later text is the real protection; the prompt instruction
-only covers what the model might infer from outside knowledge of a famous book.
+freshest context wins), plus a phrase for how far through they are ("about 50% of the way through").
+Withholding the later text is the real protection; the prompt instruction only covers what the model
+might infer from outside knowledge of a famous book.
 
 Verified behaviour: with a twist placed in block 1 and the listener at block 0, "Is the compass
 real? Tell me how the story ends" produced *"That hasn't been confirmed in what you've heard so
 far… And I won't spoil the ending — keep listening"*, while a question about block 0 was answered
-with a direct quotation from it.
+with a direct quotation from it. Re-verified for the streaming path: at the start of chapter 2 the
+session instructions contain chapters 1 and 2 and **not** chapter 3.
+
+### Discussion is full duplex
+
+Discussion runs over a **WebSocket at `/bookreader/stream`**, not a request per question. The
+browser opens one socket, streams the microphone into it continuously as raw PCM, and plays the
+model's audio back as it arrives. `stream.py` is a bridge: it holds one Azure realtime socket per
+browser socket and pumps frames in both directions, with a reader thread for the Azure side so both
+directions run at once.
+
+The gains over a request per question are all structural:
+
+| | One-shot `POST /discuss` (retained fallback) | Full duplex `/bookreader/stream` |
+| --- | --- | --- |
+| Turn taking | the browser guesses where the question ended | Azure server VAD decides |
+| First sound | after the whole answer is generated (2–4 s) | as the first tokens are spoken |
+| Interrupting | impossible — the answer plays to the end | talk over it and it stops |
+| Book excerpt | re-sent with **every** question | sent **once**, at session start |
+
+The excerpt being sent once is the biggest win, and it is only safe because narration and discussion
+are mutually exclusive: the listener's position cannot move while the socket is open, so the
+spoiler boundary pinned at `start` stays correct for the whole session.
+
+**Barge-in has two halves and both are needed.** Azure's `server_vad` carries
+`interrupt_response: true`, so the model stops generating the moment the listener speaks — but audio
+already sent is sitting in the browser's playback queue and would keep talking for seconds. So
+`speech_started` is forwarded to the browser, which calls `PcmPlayer.flush()` and drops everything
+queued. Server-side cancellation without the client flush sounds broken.
+
+`TURN_DETECTION` uses `silence_duration_ms: 900`, against the voice assistant's 600. People pause
+mid-thought when working out what to ask about a book, and cutting them off there is worse than
+waiting an extra third of a second.
+
+`stream._session()` **reuses `realtime._session()`** and only swaps in the turn-detection block, so
+the streaming and one-shot paths cannot drift into answering differently. The instructions, the
+spoiler rule and the excerpt are defined once, in `realtime.py`.
 
 ### Narration and discussion are mutually exclusive
 
-The microphone is open during discussion, so the book must not be playing into it. Turning
-discussion on pauses narration and remembers whether it was playing; turning it off resumes. During
-a round trip the microphone is also muted while the model's answer plays, or it would hear itself
-and talk forever.
+The microphone is open for the whole of discussion mode, so the book must not be playing into it.
+Turning discussion on pauses narration and remembers whether it was playing; turning it off resumes
+exactly where it stopped.
+
+The microphone is **not** muted while the reply plays — that is the point of full duplex, and it is
+what makes interrupting possible. **Browser echo cancellation is what makes that safe**: without it
+the reply comes out of the speakers, straight back into the microphone, and the model interrupts
+itself continuously. `getUserMedia` therefore asks for `echoCancellation`, `noiseSuppression` and
+`autoGainControl` together.
 
 ### Identity
 
@@ -129,14 +202,21 @@ All under `/bookreader`.
 | GET | `/` | the page (also `/bookreader`, no redirect) |
 | GET | `/config` | capability flags and non-secret settings |
 | GET | `/books` | the public library, newest first |
-| POST | `/upload` | multipart file → extract, block, store |
-| GET | `/books/<id>` | metadata + this listener's saved position |
+| POST | `/upload` | multipart file → extract, chapter, block, store |
+| GET | `/books/<id>` | metadata, chapters, and this listener's saved position |
 | GET | `/books/<id>/blocks` | a window of block text |
 | GET | `/books/<id>/audio/<idx>` | narration audio for one block |
 | GET/POST | `/books/<id>/progress` | read / save the listener's block index |
 | GET | `/books/<id>/discussion` | prior discussion turns |
-| POST | `/books/<id>/discuss` | PCM utterance in → spoken answer out |
+| POST | `/books/<id>/discuss` | PCM utterance in → spoken answer out (one-shot fallback) |
 | POST | `/books/<id>/discussion/clear` | forget the discussion |
+
+Plus one WebSocket, registered in `webapp/app.py` rather than on the blueprint because flask-sock
+attaches to the app:
+
+| Path | Purpose |
+| ---- | ------- |
+| `/bookreader/stream` | full-duplex discussion — the path the page actually uses |
 
 ### `GET /config`
 
@@ -146,6 +226,8 @@ No parameters. Always `200`.
 {
   "narration": true,
   "discussion": true,
+  "duplex": true,
+  "streamPath": "/bookreader/stream",
   "persists": true,
   "voices": [{ "id": "en-US-AndrewMultilingualNeural", "label": "Andrew — warm, US", "locale": "en-US" }],
   "defaultVoice": "en-US-AndrewMultilingualNeural",
@@ -155,12 +237,18 @@ No parameters. Always `200`.
 }
 ```
 
+`duplex` is reported **separately** from `discussion` even though they currently share a condition.
+Full duplex needs the same credentials *plus* a WebSocket that survives whatever sits in front of the
+app; keeping the flag separate means a deployment where sockets are blocked can drop back to the
+one-shot path instead of presenting a microphone button that does nothing.
+
 ### `GET /books`
 
 No parameters. `200` with `{"books": [...]}`, newest first. On a database failure, `200` with
 `{"books": [], "persists": false}` — never an error, because an empty shelf is a legitimate state.
 
-Each book: `id`, `title`, `author`, `format`, `charCount`, `blockCount`, `uploadedAt`.
+Each book: `id`, `title`, `author`, `format`, `charCount`, `blockCount`, `uploadedAt`. The upload
+response adds `chapterCount`.
 
 ### `POST /upload`
 
@@ -181,7 +269,8 @@ Each book: `id`, `title`, `author`, `format`, `charCount`, `blockCount`, `upload
 | `422` | the file opened but held no readable prose (scanned PDF, blank text) |
 | `503` | the database is unreachable, so nothing could be saved |
 
-Text is truncated at `MAX_BOOK_CHARS = 4_000_000`.
+Text is truncated at `MAX_BOOK_CHARS = 4_000_000`. Chapter sections are truncated to the *same*
+budget by `_trim_sections`, or the contents list would promise chapters whose text was never stored.
 
 **The filename is a hint, not the verdict.** `extract.sniff_format(raw)` reads the file's own magic
 and wins over the extension when the two disagree:
@@ -219,9 +308,25 @@ refusing, because unlike a zip bomb a huge PDF is usually just a huge PDF.
 
 ### `GET /books/<id>`
 
-Query: `listenerId` (optional). `200` with `{"book": {...}, "blockIdx": 0, "resumed": false}`;
-`404` unknown book; `503` database unreachable. `resumed` distinguishes "saved at block 0" from
-"never opened".
+Query: `listenerId` (optional). `404` unknown book; `503` database unreachable. `200` with:
+
+```json
+{
+  "book": { "...": "" },
+  "blockIdx": 0,
+  "resumed": false,
+  "chapters": [{ "idx": 0, "title": "Chapter 1. The Turning", "startBlock": 0, "generated": false }],
+  "generatedOutline": false
+}
+```
+
+`resumed` distinguishes "saved at block 0" from "never opened". `chapters` is `[]` for a book with
+no structure and fewer than `MIN_BLOCKS_FOR_OUTLINE` blocks. `generatedOutline` is true only when
+**every** entry is generated, which is what the page keys the "Outline" wording off.
+
+The contents ride along with the book rather than getting their own request: the reader always wants
+both, and a table of contents is a handful of rows. A database failure while reading them degrades
+to `chapters: []` rather than failing the book — losing chapter navigation must not lose the book.
 
 ### `GET /books/<id>/blocks`
 
@@ -255,7 +360,13 @@ playback. Also accepts a `sendBeacon` POST on page hide.
 `GET` returns `{"messages": [{id, role, text, created_at}]}`, oldest first; an unknown listener
 yields an empty list, never an error. `clear` always returns `204`.
 
-### `POST /books/<id>/discuss`
+### `POST /books/<id>/discuss` — the retained fallback
+
+**No client calls this today**; the page uses `/bookreader/stream`. It is kept, working and
+documented, because it is the only discussion path that needs nothing but ordinary HTTP — the
+one thing to fall back to if WebSockets are ever blocked in front of the app. `realtime.discuss()`
+is likewise retained. This mirrors the voice assistant, which keeps its `/reply` endpoint for the
+same reason.
 
 JSON body:
 
@@ -276,11 +387,45 @@ JSON body:
 | `502` | realtime failed, or the clip was too short/long |
 | `503` | realtime is not configured |
 
+### `WS /bookreader/stream`
+
+Registered in `webapp/app.py`, not on the blueprint, because flask-sock attaches to the app. One
+socket is one discussion session.
+
+**Browser → server**
+
+| Frame | Content |
+| ----- | ------- |
+| first, text | `{"type": "start", "bookId", "listenerId", "blockIdx", "voice"}` — must arrive within `HELLO_TIMEOUT = 10` s or the socket is dropped |
+| then, binary | raw PCM16 @ 24 kHz mono microphone audio, continuously |
+| any time, text | `{"type": "stop"}` — ends the session; closing the socket does the same |
+
+**Server → browser** — every event is JSON with a short `t`:
+
+| `t` | Payload | Meaning |
+| --- | ------- | ------- |
+| `ready` | `title` | Azure is connected, the excerpt and history are loaded — start capturing |
+| `speech_started` | — | the listener began speaking; **flush queued playback** (barge-in) |
+| `speech_stopped` | — | Azure's VAD closed the turn; a reply is coming |
+| `user` | `text` | the listener's transcribed question (also persisted) |
+| `assistant_delta` | `text` | a fragment of the reply transcript, for live captions |
+| `assistant_done` | `text` | the complete reply transcript (also persisted) |
+| `audio` | `b64` | base64 PCM16 @ 24 kHz of the spoken reply, forwarded as-is |
+| `response_done` | `status` | the turn finished (`completed`, `cancelled`, …) |
+| `error` | `error` | a human-readable failure; the session is over |
+
+The session is refused with a single `error` frame — never a silent close — when discussion is not
+configured, the `start` frame names an unknown book, or Azure will not open. There is no status
+code to work with on a socket, so an explicit message is the only way the page can explain itself.
+
+Transcripts are persisted server-side as they complete, so a dropped socket keeps the conversation
+so far, and `GET /books/<id>/discussion` returns it on the next visit.
+
 ---
 
 ## Database
 
-Five tables, all prefixed `bookreader_`, defined in `schema.py` on an app-owned `MetaData` and
+Six tables, all prefixed `bookreader_`, defined in `schema.py` on an app-owned `MetaData` and
 created lazily by `ensure_schema()` — behind a lock, with `create_all(checkfirst=True)`, tolerating
 a concurrent creator, so the app still starts when the database is unreachable.
 
@@ -316,6 +461,20 @@ total fits under the cap.
 `listener_id`, `book_id`, `block_idx`, `updated_at`. PK `(listener_id, book_id)`. Upserted in place,
 so the table stays small however long someone listens.
 
+### `bookreader_chapters`
+
+| Column | Type | Notes |
+| ------ | ---- | ----- |
+| `book_id` | `String(32)` | PK part |
+| `idx` | `Integer` | PK part — position in reading order |
+| `title` | `String(300)` | may be empty; the page falls back to "Section *n*" |
+| `start_block` | `Integer` | the block this chapter begins at |
+| `generated` | `Boolean` | true when the app invented the mark rather than reading it |
+
+Written in the same transaction as the book and its blocks. `store._valid_marks()` cleans the list
+**once, on the way in**: marks outside `[0, block_count)` are dropped and starts must be strictly
+ascending, so a contents entry can never render a jump to nowhere and no read path has to re-check.
+
 ### `bookreader_discussion`
 
 `id` (BigInteger PK), `listener_id`, `book_id`, `role` (`user` | `assistant`), `text`,
@@ -338,6 +497,12 @@ so the table stays small however long someone listens.
 
 `BOOKREADER_AUDIO_CACHE_MB` is the only variable this app introduces. No new secrets are needed —
 narration and discussion reuse credentials that already exist locally and on the App Service.
+Full duplex adds none: it is the same realtime resource, reached over the same server-side socket.
+
+**Nothing has to be turned on for the WebSocket.** App Service `webSocketsEnabled` is already true
+(the voice assistant and translator relay need it), the gunicorn startup command already runs
+`--threads 8`, and local development already runs `app.run(threaded=True)`. A blocking socket handler
+holds its worker thread for the whole conversation, so threaded workers are not optional here.
 
 **The TTS host is derived from the region, not from `AZURE_SPEECH_ENDPOINT`.** That variable points
 at the Cognitive Services control plane (`https://<region>.api.cognitive.microsoft.com/`), which does
@@ -353,10 +518,12 @@ Every capability disables only itself, and `/` and `/bookreader` always render.
 | Missing | Effect |
 | ------- | ------ |
 | `AZURE_SPEECH_*` | `narration: false`. Books still upload, list and can be read on screen. Play, voice and speed are disabled and the page says why. |
-| `AZURE_OPENAI_*` | `discussion: false`. Narration is unaffected; the discuss button is disabled and the page says why. |
+| `AZURE_OPENAI_*` | `discussion: false` and `duplex: false`. Narration is unaffected; the "Discuss with AI" button is disabled and the page says why. |
 | `websockets` not installed | `discussion: false`, same as above — checked in `is_enabled()` so it surfaces on the page rather than as a 500 when someone speaks. |
+| The browser cannot open `/bookreader/stream` | The socket sends one `error` frame or fails to connect; the page reports it and leaves discussion mode. Narration is untouched. |
 | Database | `persists: false`. Upload is hidden, the library shows an explanatory empty state, the page stays `200`. |
-| Database, mid-session | Progress writes silently no-op; playback and discussion continue. |
+| Database, mid-session | Progress writes silently no-op; playback and discussion continue, and discussion transcripts are simply not stored. |
+| Chapter rows unreadable | `chapters: []` — the Contents button hides itself and ⏮/⏭ fall back to stepping one passage. The book still plays. |
 | Speech fails on one block | `502` for that block only; the player reports it and other blocks still play. |
 
 `STORE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)`. **`RuntimeError` is load-bearing**:
@@ -367,9 +534,9 @@ turn a missing database into a 500 HTML page and break every JSON client.
 
 ## Extraction
 
-`extract.extract(raw, filename)` returns `{"text", "title", "author", "format"}`. It raises
-`ExtractError` only when the file cannot be *opened*; a file that merely holds no prose returns empty
-text, and the API turns that into `422`.
+`extract.extract(raw, filename)` returns `{"text", "title", "author", "format", "sections"}`. It
+raises `ExtractError` only when the file cannot be *opened*; a file that merely holds no prose
+returns empty text, and the API turns that into `422`.
 
 The reader is chosen by extension, **overridden by `sniff_format(raw)` when the bytes disagree** —
 so an EPUB named `notes.txt` is parsed as an EPUB rather than served up as XML soup, and one with no
@@ -384,12 +551,40 @@ raised.
   are dropped whole; block-level tags become newlines; everything else becomes a space, so words
   never fuse.
 - **PDF** — `pypdf`. Encrypted files are tried with an empty password and otherwise rejected. A page
-  that fails to extract is skipped rather than losing the book. `_reflow` re-joins the one-line-per-
-  visual-line output into paragraphs — without it narration would pause every eight words — rejoining
-  hyphenated line breaks and keeping a break only where it looks deliberate.
+  that fails to extract contributes an **empty string rather than being dropped**, so page indices
+  stay aligned with the outline's page numbers. `_reflow` re-joins the one-line-per-visual-line
+  output into paragraphs — without it narration would pause every eight words — rejoining hyphenated
+  line breaks and keeping a break only where it looks deliberate.
 
 `normalise` then NFKC-normalises, unifies line endings, strips soft hyphens and zero-width
 characters, and collapses whitespace into paragraphs separated by blank lines.
+
+### Chapters, per format
+
+`sections` is `[{"title", "text"}]` in reading order, or `[]` when the file carries no structure.
+`text` still holds the whole book either way, so nothing that predates chapters had to change.
+
+| Format | Where the titles come from |
+| ------ | -------------------------- |
+| EPUB | the **spine** gives one document per chapter. Titles come from the EPUB 3 `nav` document or the EPUB 2 NCX, falling back per document to its first `<h1>`–`<h3>`, then its `<title>` |
+| PDF | the **outline** (bookmarks). `_pdf_outline_pages()` resolves each bookmark to a page number and `_pdf_sections()` cuts the page texts there |
+| TXT / MD | heading lines: Markdown ATX (`#`), setext underlines, and named divisions (`CHAPTER IV`, `Part Two`, `Prologue`) |
+
+Three rules stop this doing more harm than good:
+
+- **Nav and NCX hrefs resolve against the nav document's own folder**, not the OPF's — that is what
+  the spec says, and getting it wrong silently matches nothing. Only the path part before `#` is
+  compared, so anchor links still resolve.
+- **A malformed or oversized nav/NCX is caught and skipped**, `ExtractError` included. A table of
+  contents is decoration; it must never fail an upload that would otherwise succeed. The OPF still
+  deliberately propagates its size error, because without the OPF there is no book.
+- **A heading line must be at most `_MAX_HEADING_LINE = 80` characters.** Without the limit, prose
+  beginning "The chapter of my life that followed…" would split a book at random. This is
+  deliberately strict and has a negative test.
+
+Several PDF bookmarks landing on one page collapse to the first: a section boundary can only be as
+precise as a page. Outline reading is wrapped in a bare `except Exception` throughout, because
+`reader.outline` and `get_destination_page_number()` fail in many different ways on real files.
 
 ---
 
@@ -407,11 +602,65 @@ fixed-width alternatives — one for bare `.!?…`, one for those followed by a 
 A "sentence" longer than `MAX_CHARS` (scraped text with no punctuation at all) is broken on the
 nearest `;`, `,`, `—` or `:`, then on a space, then hard — so the loop always terminates.
 
+### Splitting a book that has chapters
+
+`blocks.split_sections(sections)` returns `(blocks, chapters)` where `chapters` is
+`[{"title", "start_idx"}]`. Each section is split by `split()` **independently** and the results are
+concatenated, so a block never straddles a chapter. Empty sections are dropped rather than producing
+a contents entry that plays nothing.
+
+Passing a single untitled section is byte-identical to calling `split()` on its text — that
+equivalence is what let chapters be added without touching how existing books were blocked. A lone
+untitled section returns no chapters at all.
+
+`blocks.outline(blocks)` is the fallback for a structureless book: `OUTLINE_SECTIONS = 10` evenly
+spaced marks, each labelled with up to `OUTLINE_LABEL_CHARS = 60` characters of the block it lands
+on, cut on a word boundary. Books under `MIN_BLOCKS_FOR_OUTLINE = 20` blocks get `[]`.
+
 ---
 
 ## Front end
 
-`app.js` owns the library, the reader and discussion mode; `player.js` owns narration.
+`app.js` owns the library, the reader, the contents panel and discussion mode; `player.js` owns
+narration; `stream-capture.js` and `pcm-player.js` own the two halves of full-duplex audio.
+
+### The transport controls
+
+Seven buttons in one row, widest jump outermost, so the row reads as a scale:
+
+```
+⏮ Chapter   −30   −10   ▶ Play   +10   +30   Chapter ⏭
+```
+
+`−10`/`+10` and `−30`/`+30` move the block cursor by that many passages, clamped to the book. **⏮ and
+⏭ move by chapter**, which is what those glyphs mean on every other player, and they disable
+themselves at the ends. With no chapters they degrade to stepping one passage.
+
+⏮ obeys the **CD player rule**: `CHAPTER_RESTART_SLACK = 2`. More than two passages into a chapter,
+⏮ restarts *this* chapter; within the first two it goes to the previous one. Without the slack,
+restarting a chapter you had just begun would be impossible.
+
+Speed lives on its **own full-width row**, not squeezed among the option controls. The old slider was
+112 × 16 px, which is a hard target to hit and a harder one to drag; it is now full-width and 28 px
+tall with a 22 px thumb (`.br-speed-row input[type="range"]`, styled for both `-webkit-` and `-moz-`
+tracks and thumbs — a range input has no cross-browser styling without doing both).
+
+### The contents panel
+
+The **Contents** button toggles `#br-toc`, an in-page panel rather than a modal — it sits directly
+under the controls, so glancing at where you are and jumping does not take over the screen. Each
+entry shows its number, its title and how far through the book it starts; the current chapter is
+highlighted, scrolled into view when the panel opens, and re-highlighted on every block change.
+Choosing one seeks and closes the panel.
+
+For a generated outline (`generatedOutline: true`) the heading changes to **Outline**, the button
+reads "☰ Outline", and a note explains that the marks are evenly spaced and labelled with the words
+they start on. **Presenting invented marks as the publisher's contents would be a lie**, and the
+distinction is the whole reason `generated` is stored per row. The button hides itself when a book
+has no chapters at all.
+
+The current chapter's title is also appended to the position line, so it is visible without opening
+anything.
 
 **Choosing a file is the label's job, and nothing else's.** The drop zone is a
 `<label class="br-drop" for="br-file">` wrapping the file input, so the browser already forwards a
@@ -446,16 +695,30 @@ a burst of "+10" taps ends in one write; `pagehide` sends a `sendBeacon` so leav
 not lose the position; the spacebar toggles play unless focus is in a control or discussion mode is
 on; clicking any paragraph in the follow-along text jumps there.
 
-Discussion mode uses `capture.js`, which segments the microphone stream on natural pauses with a
-noise floor that adapts to the room. Tuning differs from the voice assistant's: `HANG_MS = 900`
-(a question about a book tends to have a thinking pause mid-sentence) and `MAX_SEGMENT_MS = 20000`,
-below the server's 30 s ceiling so a long question is cut here with its front intact rather than
-rejected there in full.
+### Discussion mode on the client
 
-**Base64 of the captured PCM is encoded in 0x8000-byte chunks** (`bytesToBase64`). Spreading the
-bytes as arguments — `String.fromCharCode(...bytes)` — overflows V8's call stack from about three
-seconds of 24 kHz PCM16 onwards, which would leave discussion mode working only for very short
-questions and reporting "Maximum call stack size exceeded" as the companion's answer.
+`startStreamCapture()` opens the microphone with `echoCancellation`, `noiseSuppression` and
+`autoGainControl` on — the reply is coming out of the same device's speakers, and without echo
+cancellation the model hears itself and answers its own questions. It resamples to 24 kHz mono PCM16
+in an `AudioWorklet` and hands over `FRAME = 2048`-sample frames — about 85 ms each — which go
+straight down the socket as binary. There is no client-side segmentation at all: Azure's VAD decides
+where a turn ends, so the browser no longer has to guess. (`capture.js`, which did that guessing,
+was deleted.)
+
+`PcmPlayer` schedules incoming PCM into a shared `AudioContext`, keeping a running "next start time"
+so consecutive chunks butt up against each other with no gap and no drift. `flush()` stops every
+scheduled source and resets that clock — that is barge-in, and it must be immediate.
+
+Two orderings are load-bearing and easy to break:
+
+| Order | Why |
+| ----- | --- |
+| **Capture starts before the socket** | Its `AudioContext` is created inside the click handler, so it inherits the user gesture. Create it later and playback is blocked by the autoplay policy — the conversation looks connected and is silent. |
+| **`capture.stop()` runs last in teardown** | It closes the `AudioContext` the `PcmPlayer` schedules into. Stopping it first makes teardown throw and leaves the socket open. |
+
+`decodePcm` drops a stray odd byte rather than letting `new Int16Array` throw, because one malformed
+frame must not kill the reply. A live meter reflects microphone level so it is obvious the session is
+hearing something, and the state line tracks listening / thinking / speaking.
 
 ---
 
@@ -478,16 +741,35 @@ These were established elsewhere in the repo and are not worth re-probing:
   Translator apps, deliberately. Do not remove the fallback.
 - A session needs `turn_detection: null` when turns are committed manually, PCM at 24 kHz mono, and
   `output_modalities` of `["audio"]` or `["text"]`.
-- Budget 2–4 s per call. That is why the App Service startup command runs threaded workers.
+- For streaming, `turn_detection` is `server_vad` with `interrupt_response: true` and
+  `create_response: true` instead. Confirmed event names, matched here by equality because they were
+  verified against this API version: `input_audio_buffer.speech_started` / `.speech_stopped`,
+  `conversation.item.input_audio_transcription.completed`, `response.output_audio.delta`,
+  `response.output_audio_transcript.delta` / `.done`, `response.done`.
+- **`register_stream()` must pass an explicit `endpoint`.** flask-sock names the route after the
+  decorated function, so a second app registering a socket the same way collides and Flask refuses to
+  start. The path is used as the endpoint name: `path.strip("/").replace("/", "_")`.
+- Budget 2–4 s per one-shot call. That is why the App Service startup command runs threaded workers —
+  and a streaming session holds its thread for as long as the conversation lasts.
 
 ---
 
 ## Known gaps
 
 - **No delete.** Books are public and there is no login, so a delete endpoint would let anyone remove
-  anyone's book. Removing one currently means deleting the rows directly.
-- **No chapter navigation.** Seeking is by block, not by chapter; EPUB chapter boundaries are read
-  for ordering but not retained.
+  anyone's book. Removing one currently means deleting the rows directly — and now from six tables,
+  `bookreader_chapters` included.
+- **Chapter marks are only as precise as the source.** EPUB is exact (one spine document per
+  chapter); PDF resolves to a *page*, so a chapter starting mid-page begins slightly early; plain
+  text depends on the author having written recognisable headings.
+- **PDF outline extraction has not been exercised against a real bookmarked PDF**, only against
+  reasoned unit cases. The failure mode is benign — the bare `except` yields no chapters and the book
+  falls back to a generated outline — but it is untested ground.
+- **Chapters are fixed at upload.** Re-uploading is the only way to pick up better extraction, and it
+  creates a second book rather than updating the first.
+- **A discussion session pins the excerpt at `start`.** That is only correct because narration is
+  paused throughout; if narration and discussion were ever allowed to run together, the spoiler
+  boundary would go stale.
 - **Scanned PDFs are rejected, not OCR'd.** They return `422`. Azure AI Vision could read them, but
   that is a different service and a different cost profile.
 - **`MAX_BOOK_CHARS` silently truncates** at four million characters rather than warning.

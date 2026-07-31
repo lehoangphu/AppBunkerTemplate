@@ -24,7 +24,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 import db
 
-from .schema import audio, blocks, books, discussion, ensure_schema, progress
+from .schema import audio, blocks, books, chapters, discussion, ensure_schema, progress
 
 MAX_LISTENER_ID = 64
 MAX_TITLE = 300
@@ -95,11 +95,17 @@ def add_book(
     source_format: str,
     source_name: str,
     block_texts: list[str],
+    chapter_marks: list[dict] | None = None,
+    generated_outline: bool = False,
 ) -> dict:
-    """Store a parsed book and all of its blocks in one transaction.
+    """Store a parsed book, all of its blocks and its table of contents in one transaction.
 
     All-or-nothing on purpose: a book row whose blocks failed to insert would list in the library
-    and then fail to play.
+    and then fail to play, and a contents list written separately could disagree with the blocks it
+    points at.
+
+    ``chapter_marks`` is ``[{"title", "start_idx"}]``. ``generated_outline`` records that those marks
+    were invented for a book with no chapters of its own, so the reader can say so.
     """
     title = clean_text(title, MAX_TITLE) or "Untitled"
     author = clean_text(author, MAX_AUTHOR)
@@ -110,6 +116,7 @@ def add_book(
     book_id = new_book_id()
     now = _now()
     char_count = sum(len(text) for text in block_texts)
+    marks = _valid_marks(chapter_marks, len(block_texts))
 
     with db.get_engine().begin() as conn:
         conn.execute(
@@ -131,6 +138,20 @@ def add_book(
                 for index, text in enumerate(block_texts)
             ],
         )
+        if marks:
+            conn.execute(
+                insert(chapters),
+                [
+                    {
+                        "book_id": book_id,
+                        "idx": index,
+                        "title": mark["title"],
+                        "start_block": mark["start_idx"],
+                        "generated": bool(generated_outline),
+                    }
+                    for index, mark in enumerate(marks)
+                ],
+            )
 
     return {
         "id": book_id,
@@ -140,7 +161,51 @@ def add_book(
         "charCount": char_count,
         "blockCount": len(block_texts),
         "uploadedAt": now.isoformat(),
+        "chapterCount": len(marks),
     }
+
+
+def _valid_marks(marks: list[dict] | None, block_count: int) -> list[dict]:
+    """Drop chapter marks that do not address a real block, and keep them strictly ascending.
+
+    A mark pointing past the end of the book would render a contents entry that jumps nowhere, so
+    the check happens here — once, on the way in — rather than on every read.
+    """
+    out: list[dict] = []
+    for mark in marks or []:
+        try:
+            start = int(mark.get("start_idx", -1))
+        except (TypeError, ValueError):
+            continue
+        if start < 0 or start >= block_count:
+            continue
+        if out and start <= out[-1]["start_idx"]:
+            continue
+        out.append({"title": clean_text(mark.get("title") or "", MAX_TITLE), "start_idx": start})
+    return out
+
+
+def list_chapters(book_id: str) -> list[dict]:
+    """The book's table of contents, in reading order. Empty when the book has none."""
+    book_id = clean_id(book_id)
+    if not book_id:
+        return []
+    ensure_schema()
+    with db.get_engine().connect() as conn:
+        rows = conn.execute(
+            select(chapters.c.idx, chapters.c.title, chapters.c.start_block, chapters.c.generated)
+            .where(chapters.c.book_id == book_id)
+            .order_by(chapters.c.idx)
+        ).all()
+    return [
+        {
+            "idx": record.idx,
+            "title": record.title,
+            "startBlock": record.start_block,
+            "generated": bool(record.generated),
+        }
+        for record in rows
+    ]
 
 
 def list_books(limit: int = 200) -> list[dict]:
