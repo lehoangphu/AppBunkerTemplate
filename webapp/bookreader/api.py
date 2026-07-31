@@ -107,7 +107,14 @@ def register_api(bp) -> None:
             return jsonify(error="No file was received."), 400
 
         filename = uploaded.filename
-        if not extract.is_supported(filename):
+        raw = uploaded.read()
+        if not raw:
+            return jsonify(error="That file was empty."), 400
+
+        # The extension is checked against the bytes, not on its own. A phone can hand over an EPUB
+        # with a name the picker invented, and rejecting that on the name alone would be wrong when
+        # the file is plainly an EPUB.
+        if not extract.is_supported(filename) and not extract.sniff_format(raw):
             return (
                 jsonify(
                     error="That format is not supported. Upload an EPUB, PDF or text file.",
@@ -115,10 +122,6 @@ def register_api(bp) -> None:
                 ),
                 415,
             )
-
-        raw = uploaded.read()
-        if not raw:
-            return jsonify(error="That file was empty."), 400
 
         try:
             parsed = extract.extract(raw, filename)

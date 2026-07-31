@@ -20,7 +20,12 @@
   <section class="br-library" id="br-library">
     <div class="br-upload" id="br-upload">
       <label class="br-drop" id="br-drop" for="br-file">
-        <input type="file" id="br-file" accept=".epub,.pdf,.txt,.text,.md,.markdown" hidden />
+        <input
+          type="file"
+          id="br-file"
+          class="br-file"
+          accept=".epub,.pdf,.txt,.md,application/epub+zip,application/pdf,text/plain,text/markdown"
+        />
         <span class="br-drop-title">Add a book</span>
         <span class="br-drop-hint" id="br-drop-hint">
           Drop an EPUB, PDF or text file here, or click to choose one. Up to 32&nbsp;MB.

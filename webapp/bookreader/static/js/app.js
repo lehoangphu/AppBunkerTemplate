@@ -571,7 +571,11 @@ function applyConfig(config) {
 }
 
 function bind() {
-  el.drop.addEventListener("click", () => el.file.click());
+  // No click handler on the drop zone: it is a <label for="br-file">, so the browser already
+  // forwards a tap to the input. Calling el.file.click() as well activated the input twice per tap
+  // (the programmatic click bubbles back up to the label, which is the input's ancestor), and on
+  // iOS Safari a second activation while the picker is opening dismisses it — the picker flashed
+  // and vanished, and no file was ever chosen.
   el.file.addEventListener("change", () => upload(el.file.files[0]));
 
   for (const name of ["dragenter", "dragover"]) {

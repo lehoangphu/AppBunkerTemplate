@@ -67,6 +67,31 @@ def is_supported(filename: str) -> bool:
     return extension_of(filename) in SUPPORTED_EXTENSIONS
 
 
+def sniff_format(raw: bytes) -> str:
+    """The format implied by the file's own bytes, or "" if they say nothing useful.
+
+    A phone does not always hand over a helpful filename — iOS in particular can supply a name with
+    no extension, or one the picker invented. EPUB and PDF both start with unambiguous magic, so the
+    content can be trusted over the name. Text is deliberately not sniffed: "decodes as UTF-8" is
+    true of almost any file and would turn a broken upload into a book of mojibake.
+    """
+    if raw.startswith(b"%PDF-"):
+        return "pdf"
+    if raw.startswith(b"PK\x03\x04"):
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                names = set(archive.namelist())
+                if "META-INF/container.xml" in names:
+                    return "epub"
+                if "mimetype" in names:
+                    declared = _read_bounded(archive, "mimetype", 128).strip()
+                    if declared == b"application/epub+zip":
+                        return "epub"
+        except (zipfile.BadZipFile, OSError, KeyError, ExtractError):
+            return ""
+    return ""
+
+
 def format_of(filename: str) -> str:
     ext = extension_of(filename)
     if ext in EPUB_EXTENSIONS:
@@ -288,14 +313,20 @@ def extract(raw: bytes, filename: str) -> dict:
     Returns ``{"text", "title", "author", "format"}``. ``text`` is empty when the file held no
     readable prose — the caller decides what to tell the user. Raises :class:`ExtractError` only
     when the file itself could not be opened.
+
+    The extension picks the reader, but the file's own bytes win when they disagree: a phone can
+    hand over an EPUB named without an extension, and the content is the more reliable witness.
     """
-    ext = extension_of(filename)
-    if ext not in SUPPORTED_EXTENSIONS:
+    fmt = format_of(filename) if is_supported(filename) else ""
+    sniffed = sniff_format(raw)
+    if sniffed and sniffed != fmt:
+        fmt = sniffed
+    if not fmt:
         raise ExtractError("That file type is not supported.")
 
-    if ext in EPUB_EXTENSIONS:
+    if fmt == "epub":
         text, title, author = _extract_epub(raw)
-    elif ext in PDF_EXTENSIONS:
+    elif fmt == "pdf":
         text, title, author = _extract_pdf(raw)
     else:
         text, title, author = normalise(_decode(raw)), "", ""
@@ -304,5 +335,5 @@ def extract(raw: bytes, filename: str) -> dict:
         "text": text,
         "title": title or _title_from_filename(filename) or "Untitled",
         "author": author,
-        "format": format_of(filename),
+        "format": fmt,
     }

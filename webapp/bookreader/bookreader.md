@@ -168,7 +168,7 @@ Each book: `id`, `title`, `author`, `format`, `charCount`, `blockCount`, `upload
 
 | Field | Required | Notes |
 | ----- | -------- | ----- |
-| `file` | yes | `.epub`, `.pdf`, `.txt`, `.text`, `.md`, `.markdown` |
+| `file` | yes | `.epub`, `.pdf`, `.txt`, `.text`, `.md`, `.markdown`, **or** any file whose bytes sniff as EPUB or PDF |
 | `title` | no | overrides the extracted title |
 | `author` | no | overrides the extracted author |
 
@@ -177,11 +177,29 @@ Each book: `id`, `title`, `author`, `format`, `charCount`, `blockCount`, `upload
 | `201` | `{"book": {...}}` |
 | `400` | no file, or the file was empty |
 | `413` | over `MAX_CONTENT_LENGTH` (32 MB) — JSON, not HTML |
-| `415` | unsupported extension; the response repeats `formats` |
+| `415` | the extension **and** the bytes both fail to identify a supported format; the response repeats `formats` |
 | `422` | the file opened but held no readable prose (scanned PDF, blank text) |
 | `503` | the database is unreachable, so nothing could be saved |
 
 Text is truncated at `MAX_BOOK_CHARS = 4_000_000`.
+
+**The filename is a hint, not the verdict.** `extract.sniff_format(raw)` reads the file's own magic
+and wins over the extension when the two disagree:
+
+| Bytes start with | Extra check | Verdict |
+| ---------------- | ----------- | ------- |
+| `%PDF-` | — | `pdf` |
+| `PK\x03\x04` | a `META-INF/container.xml` member, or a `mimetype` member reading `application/epub+zip` | `epub` |
+| anything else | — | `""` — fall back to the extension |
+
+`upload()` therefore reads the bytes **before** deciding, and only returns `415` when the extension
+and the sniff both come up empty. Text is deliberately never sniffed: almost any file decodes as
+UTF-8 or latin-1, so "looks like text" would turn a corrupt upload into a book of mojibake instead
+of an honest rejection. An ordinary (non-EPUB) ZIP is rejected for the same reason.
+
+This exists because **a phone does not always send a usable filename.** iOS hands over names the
+Files picker invented, sometimes with no extension at all, and rejecting on the name alone turned a
+perfectly good EPUB into a `415`.
 
 **Extraction is bounded against decompression bombs.** The upload limit caps only the *compressed*
 size, and deflate reaches roughly 1000:1 on repetitive input — a 200 KB EPUB can decompress to
@@ -353,6 +371,11 @@ turn a missing database into a 500 HTML page and break every JSON client.
 `ExtractError` only when the file cannot be *opened*; a file that merely holds no prose returns empty
 text, and the API turns that into `422`.
 
+The reader is chosen by extension, **overridden by `sniff_format(raw)` when the bytes disagree** —
+so an EPUB named `notes.txt` is parsed as an EPUB rather than served up as XML soup, and one with no
+extension at all still works. When neither the name nor the bytes name a format, `ExtractError` is
+raised.
+
 - **TXT** — decoded defensively: BOM sniffing, then `utf-8`, `cp1252`, `latin-1`, then
   `utf-8` with replacement. Never raises on encoding.
 - **EPUB** — standard library only. `META-INF/container.xml` → the OPF path → the OPF for `dc:title`,
@@ -389,6 +412,20 @@ nearest `;`, `,`, `—` or `:`, then on a space, then hard — so the loop alway
 ## Front end
 
 `app.js` owns the library, the reader and discussion mode; `player.js` owns narration.
+
+**Choosing a file is the label's job, and nothing else's.** The drop zone is a
+`<label class="br-drop" for="br-file">` wrapping the file input, so the browser already forwards a
+tap to the input; `app.js` binds only `change`, never `click`. Three rules keep this working on
+iOS Safari, where it is easy to break and hard to notice:
+
+| Rule | Why |
+| ---- | --- |
+| No `el.file.click()` on the drop zone | The label activates the input *and* the programmatic click bubbles back up to the label — which is the input's ancestor — activating it again. One tap fired the picker twice, and on iOS a second activation while the picker is opening dismisses it. It flashed and vanished, and no `POST /upload` was ever sent. |
+| Visually hide with `.br-file`, never `hidden` | The `hidden` attribute is `display: none`, and Safari will not reliably open the picker for a file input that is not in the layout tree. `.br-file` clips it to 1×1 with `clip-path: inset(50%)` instead, which also leaves it keyboard-focusable — `.br-drop:has(.br-file:focus-visible)` draws the focus ring. |
+| `accept` lists MIME types as well as extensions | iOS maps `accept` tokens to UTIs. Extension-only lists are the classic reason files look greyed out in the Files picker, and `.text`/`.markdown` have no registered UTI at all. The attribute carries `.epub,.pdf,.txt,.md` plus `application/epub+zip`, `application/pdf`, `text/plain`, `text/markdown`; the server still accepts the longer list. |
+
+Picker filtering is a convenience, not a gate — `POST /upload` sniffs the bytes, so a file that
+arrives with a name iOS invented still uploads.
 
 **One `<audio>` element for the whole session.** Swapping `src` on a single element preserves the
 user activation granted by the first Play click, so chaining to the next block never trips the
