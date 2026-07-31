@@ -1,15 +1,15 @@
 {% extends "base.html" %}
 
-{% block title %}Translator — Prototype{% endblock %}
+{% block title %}TranslatorDemo — Prototype{% endblock %}
 
 {% block head %}
-<link rel="stylesheet" href="{{ url_for('translator.static', filename='css/translator.css') }}" />
+<link rel="stylesheet" href="{{ url_for('translatordemo.static', filename='css/translator.css') }}" />
 {% endblock %}
 
 {% block content %}
 <main>
   <section class="hero hero-sub">
-    <h1>Translator</h1>
+    <h1>TranslatorDemo</h1>
     <p class="lede">Talk in your language. Everyone else hears theirs.</p>
   </section>
 
@@ -129,5 +129,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script type="module" src="{{ url_for('translator.static', filename='js/translator.js') }}"></script>
+<script type="module" src="{{ url_for('translatordemo.static', filename='js/translator.js') }}"></script>
 {% endblock %}

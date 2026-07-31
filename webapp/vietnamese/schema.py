@@ -22,7 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 import db
 
-TABLE_PREFIX = "translator_"
+TABLE_PREFIX = "vietnamese_"
 
 metadata = MetaData()
 

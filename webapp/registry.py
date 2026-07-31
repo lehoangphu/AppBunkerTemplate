@@ -13,11 +13,19 @@ class SubApp:
 
 SUB_APPS: list[SubApp] = [
     SubApp(
-        name="Translator",
+        name="TranslatorDemo",
         description=(
             "Talk in your language and everyone else hears theirs — face to face on one "
             "device, or in an online meeting room."
         ),
-        url="/translator",
+        url="/translatordemo",
+    ),
+    SubApp(
+        name="Translator for Vietnamese",
+        description=(
+            "A Vietnamese-first voice translator powered by the GPT realtime model, with a "
+            "Vietnamese ⇄ English interface toggle."
+        ),
+        url="/vietnamese",
     ),
 ]

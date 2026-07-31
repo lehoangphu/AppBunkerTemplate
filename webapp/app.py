@@ -8,7 +8,8 @@ from flask import Flask, jsonify, render_template, request
 import catalog
 import db
 from registry import SUB_APPS
-from translator import bp as translator_bp
+from translatordemo import bp as translatordemo_bp
+from vietnamese import bp as vietnamese_bp
 
 load_dotenv()
 
@@ -20,7 +21,8 @@ app = Flask(__name__)
 # returns 413 instead of the process growing until App Service kills the container.
 app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
 
-app.register_blueprint(translator_bp)
+app.register_blueprint(translatordemo_bp)
+app.register_blueprint(vietnamese_bp)
 
 # The root page of each registered app, keyed by slug. Serving any of these counts as one "open",
 # which powers the home page's "Most used" ordering. Built once from the registry.

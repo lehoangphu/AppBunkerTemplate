@@ -1,15 +1,15 @@
-# Translator
+# TranslatorDemo
 
 **Talk in your language. Everyone else hears theirs.**
 
-Live at <https://appbunker.org/translator> · source in `webapp/translator/`
+Live at <https://appbunker.org/translatordemo> · source in `webapp/translatordemo/`
 
 This document describes how the app works today, in enough detail to rebuild it from
 scratch. It is the specification, not a tour — where a number or a name is load-bearing, it
 says so.
 
-> **Keep this file current.** Any change to how the Translator behaves must be reflected
-> here and mirrored to `Q:\g\documentation\translator.md`. See
+> **Keep this file current.** Any change to how the TranslatorDemo behaves must be reflected
+> here and mirrored to `Q:\g\documentation\translatordemo.md`. See
 > [Keeping this document honest](#keeping-this-document-honest).
 
 ---
@@ -36,7 +36,7 @@ Both engines write into **the same room-scoped relay**, so a meeting can mix the
 participant on Azure Speech and another on GPT realtime still see and hear each other.
 
 The page renders **standalone** — it extends the bare `base.html`, so opening
-`https://appbunker.org/translator` directly shows only the Translator, with no site masthead or
+`https://appbunker.org/translatordemo` directly shows only the TranslatorDemo, with no site masthead or
 sibling navigation. The home launcher (`/`) embeds this same URL in an iframe beneath its masthead
 and counts each load in the `home_app_opens` table; both are external to the app and require nothing
 from it. See the repo's `AGENTS.md` ("The home launcher and app catalog").
@@ -46,7 +46,7 @@ from it. See the repo's `AGENTS.md` ("The home launcher and app catalog").
 ## 2. Where everything lives
 
 ```
-webapp/translator/
+webapp/translatordemo/
   __init__.py                    blueprint + the page route; imports api last
   api.py                         every JSON endpoint
   realtime.py                    Azure OpenAI realtime client (server-side)
@@ -54,8 +54,8 @@ webapp/translator/
   store.py                       relay reads/writes, input cleaning, TTL pruning
   schema.py                      the three tables, created lazily
   languages.py                   the language table — the single source of truth
-  translator.md                  this document
-  templates/translator/
+  translatordemo.md                  this document
+  templates/translatordemo/
     index.html                   the whole page; extends the bare base.html (renders standalone)
   static/css/
     translator.css               all styling, every class prefixed .tr-
@@ -72,20 +72,20 @@ webapp/translator/
     gpt-engine.js                GPT realtime engine: inPerson() + meeting()
 ```
 
-Nothing else in the repo is Translator-specific except one line in `webapp/app.py`
-(`app.register_blueprint(translator_bp)`), one entry in `webapp/registry.py`, and
+Nothing else in the repo is TranslatorDemo-specific except one line in `webapp/app.py`
+(`app.register_blueprint(translatordemo_bp)`), one entry in `webapp/registry.py`, and
 `websockets==17.0` in `webapp/requirements.txt`.
 
 ### Blueprint wiring
 
 ```python
-# webapp/translator/__init__.py
-bp = Blueprint("translator", __name__, url_prefix="/translator",
+# webapp/translatordemo/__init__.py
+bp = Blueprint("translatordemo", __name__, url_prefix="/translatordemo",
                template_folder="templates", static_folder="static")
 
-@bp.route("/", strict_slashes=False)          # both /translator and /translator/ serve the page
+@bp.route("/", strict_slashes=False)          # both /translatordemo and /translatordemo/ serve the page
 def index():
-    return render_template("translator/index.html")
+    return render_template("translatordemo/index.html")
 
 from .api import register_api                  # deferred: the blueprint must exist first
 register_api(bp)
@@ -184,25 +184,25 @@ languages server-side per utterance would be slow and expensive.
 
 ## 4. HTTP API
 
-Everything is under `/translator`. There is no authentication — anyone with the URL can use
+Everything is under `/translatordemo`. There is no authentication — anyone with the URL can use
 it, which is a deliberate simplification for a prototype and a real consideration before wider
 release.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/translator/` | The page |
-| GET | `/translator/speech/config` | Page bootstrap — **all four capability flags** |
-| POST | `/translator/speech/token` | Mint a ~10 minute Speech token |
-| GET | `/translator/gpt/config` | GPT capability report |
-| POST | `/translator/gpt/translate` | In person: PCM in, translated **speech** out |
-| POST | `/translator/gpt/utterance` | Meeting: PCM in, fan out to every language, relay it |
-| POST | `/translator/voice/utterances` | Relay a finished utterance |
-| GET | `/translator/voice/utterances` | Poll utterances after a cursor |
-| POST | `/translator/voice/partial` | Upsert this client's live phrase |
-| GET | `/translator/voice/partials` | Poll everyone's live phrases |
-| POST | `/translator/voice/presence` | Heartbeat, returns the roster |
-| POST | `/translator/voice/leave` | Leave immediately (`sendBeacon`) |
-| GET | `/translator/static/<path>` | App assets |
+| GET | `/translatordemo/` | The page |
+| GET | `/translatordemo/speech/config` | Page bootstrap — **all four capability flags** |
+| POST | `/translatordemo/speech/token` | Mint a ~10 minute Speech token |
+| GET | `/translatordemo/gpt/config` | GPT capability report |
+| POST | `/translatordemo/gpt/translate` | In person: PCM in, translated **speech** out |
+| POST | `/translatordemo/gpt/utterance` | Meeting: PCM in, fan out to every language, relay it |
+| POST | `/translatordemo/voice/utterances` | Relay a finished utterance |
+| GET | `/translatordemo/voice/utterances` | Poll utterances after a cursor |
+| POST | `/translatordemo/voice/partial` | Upsert this client's live phrase |
+| GET | `/translatordemo/voice/partials` | Poll everyone's live phrases |
+| POST | `/translatordemo/voice/presence` | Heartbeat, returns the roster |
+| POST | `/translatordemo/voice/leave` | Leave immediately (`sendBeacon`) |
+| GET | `/translatordemo/static/<path>` | App assets |
 
 ### `GET /speech/config`
 
@@ -326,12 +326,12 @@ breaks JSON clients.
 
 ## 5. Database
 
-Three tables, all prefixed `translator_` per the repo-wide rule that every app namespaces its
+Three tables, all prefixed `translatordemo_` per the repo-wide rule that every app namespaces its
 tables. Nothing here is durable history.
 
 ```mermaid
 erDiagram
-    translator_utterances {
+    translatordemo_utterances {
         int id PK "autoincrement — doubles as the poll cursor"
         string room "indexed"
         string client_id "so a client can skip its own row"
@@ -343,7 +343,7 @@ erDiagram
         int pitch_pct
         datetime created_at "indexed, TTL 30s"
     }
-    translator_presence {
+    translatordemo_presence {
         int id PK
         string room
         string client_id
@@ -351,7 +351,7 @@ erDiagram
         string lang
         datetime last_seen "TTL 12s"
     }
-    translator_partials {
+    translatordemo_partials {
         int id PK
         string room
         string client_id "one row per client"
@@ -529,7 +529,7 @@ came from. `upsert_partial()` is delete-then-insert rather than a dialect-specif
 ## 7. Client modules
 
 Ten ES modules, loaded as `<script type="module">`. `BASE` is derived from
-`import.meta.url` (`new URL("../../", import.meta.url).pathname` → `/translator/`), so nothing
+`import.meta.url` (`new URL("../../", import.meta.url).pathname` → `/translatordemo/`), so nothing
 hardcodes the mount path.
 
 | Module | Owns |
@@ -702,11 +702,11 @@ what is missing.
 
 ## 9. Deployment
 
-The Translator ships with the rest of `webapp/` — it is not a separate service. Push to `main`
+The TranslatorDemo ships with the rest of `webapp/` — it is not a separate service. Push to `main`
 triggers `.github/workflows/azure-webapps-python.yml`, which zips `webapp/` **from inside the
 folder** and deploys to App Service **PhuPrototype**. Takes about 5–7 minutes.
 
-Two settings the Translator specifically depends on:
+Two settings the TranslatorDemo specifically depends on:
 
 **`MAX_CONTENT_LENGTH = 4 MB`** in `webapp/app.py`. The PCM endpoints read the body into
 memory and are unauthenticated, so the cap must be applied before Werkzeug allocates anything.
@@ -734,7 +734,7 @@ command reintroduces the stall.
 In dependency order:
 
 1. **`languages.py`** — the table. Everything downstream keys off it.
-2. **`schema.py`** — three `translator_`-prefixed tables on their own `MetaData`, created
+2. **`schema.py`** — three `translatordemo_`-prefixed tables on their own `MetaData`, created
    lazily and tolerant of a race.
 3. **`store.py`** — cleaning helpers, TTL constants, prune-on-write, and `clean_room()`.
 4. **`speech.py`** — key/region from the environment, `issueToken` exchange.
@@ -792,11 +792,11 @@ invisible to unit tests and only appeared under repetition.
 
 This file is the rebuild spec. It is only worth anything if it matches the code.
 
-**Whenever the Translator's behaviour changes**, update this file in the same change, then
+**Whenever the TranslatorDemo's behaviour changes**, update this file in the same change, then
 mirror it:
 
 ```powershell
-Copy-Item webapp\translator\translator.md Q:\g\documentation\translator.md -Force
+Copy-Item webapp\translator\translator.md Q:\g\documentation\translatordemo.md -Force
 ```
 
 Both copies must stay identical. The `app-docs` skill automates this — it fires on any change

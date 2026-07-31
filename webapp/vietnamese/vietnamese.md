@@ -1,0 +1,198 @@
+# Translator for Vietnamese
+
+**Talk in your language. Everyone else hears theirs — Vietnamese first.**
+
+Live at <https://appbunker.org/vietnamese> · source in `webapp/vietnamese/`
+
+This document describes how the app works today, in enough detail to rebuild it from scratch. It is
+the specification, not a tour — where a number or a name is load-bearing, it says so.
+
+> **Keep this file current.** Any change to how this app behaves must be reflected here and mirrored
+> to `Q:\g\documentation\vietnamese.md`.
+
+---
+
+## 1. What it is
+
+Translator for Vietnamese is a **Vietnamese-first sibling of the TranslatorDemo app**. It shares
+TranslatorDemo's entire architecture and almost all of its code — read
+[`translatordemo.md`](../translatordemo/translatordemo.md) for the full picture of the engines,
+capture pipeline, relay and realtime client. This file only records where the two **differ**.
+
+The three deliberate differences:
+
+1. **One engine, not two.** The Azure Speech / GPT realtime *engine selector* is gone. Every session
+   runs on the **GPT realtime** model. A static line — *"Powered by the GPT realtime LLM model."* —
+   sits where the engine tabs used to be. (Azure neural voices are still used under the hood to read
+   meeting translations aloud; that is a capability, not a user-facing engine choice.)
+2. **Vietnamese defaults.** The in-person pane labels the first speaker **"Your language"** and
+   defaults it to **Vietnamese**; the second speaker (**"The other speaks"**) defaults to
+   **English**. TranslatorDemo defaults both to the first language in the list (English).
+3. **Bilingual interface toggle.** A **Tiếng Việt | English** segmented control localises the whole
+   interface. It defaults to **Vietnamese** and is remembered in a cookie. It only translates the
+   *interface chrome* — the language dropdown names people translate between are unchanged.
+
+Everything else — both **In person** and **Online meeting** modes, the relay, presence, captions,
+voice matching — is identical to TranslatorDemo.
+
+---
+
+## 2. Where everything lives
+
+```
+webapp/vietnamese/
+  __init__.py                    blueprint + the page route; imports api last
+  api.py                         every JSON endpoint (identical to TranslatorDemo)
+  realtime.py                    Azure OpenAI realtime client (server-side)
+  speech.py                      Azure AI Speech config + token minting
+  store.py                       relay reads/writes, input cleaning, TTL pruning
+  schema.py                      the three tables, created lazily — prefixed vietnamese_
+  languages.py                   the language table — the single source of truth
+  vietnamese.md                  this document
+  templates/vietnamese/
+    index.html                   the whole page; extends the bare base.html (renders standalone)
+  static/css/
+    translator.css               all styling, every class prefixed .tr- (shared with the sibling)
+  static/js/
+    i18n.js                      the bilingual layer: dictionaries, t()/tf(), applyStatic()
+    translator.js                entry point: boot, mode tabs, language toggle, session lifecycle
+    shared.js                    BASE, cookies, fetch wrappers, the one AudioContext
+    ui.js                        the only module that touches the DOM
+    speech.js                    Speech SDK loading, token refresh, TTS queue
+    capture.js                   microphone → utterance segmentation
+    pcm-worklet.js               AudioWorklet: frames + loudness, nothing else
+    voice.js                     male/female pitch estimate for voice matching
+    meeting.js                   engine-agnostic room half: presence, polling, playback
+    gpt-engine.js                GPT realtime engine: inPerson() + meeting()
+```
+
+**There is no `azure-engine.js`** — it was removed, since the Azure Speech engine is not selectable
+here. `translator.css` and `translator.js` keep their filenames (only the app folder differs), so
+each app page loads its own copy and the shared `.tr-` classes never collide.
+
+Wired into the platform by exactly three lines outside this folder: `from vietnamese import bp …`
+and `app.register_blueprint(vietnamese_bp)` in `webapp/app.py`, and a `SubApp` entry in
+`webapp/registry.py`.
+
+### Blueprint wiring
+
+```python
+# webapp/vietnamese/__init__.py
+bp = Blueprint("vietnamese", __name__, url_prefix="/vietnamese",
+               template_folder="templates", static_folder="static")
+
+@bp.route("/", strict_slashes=False)          # both /vietnamese and /vietnamese/ serve the page
+def index():
+    return render_template("vietnamese/index.html")
+
+from .api import register_api                  # deferred: the blueprint must exist first
+register_api(bp)
+```
+
+---
+
+## 3. Routes
+
+Identical shape to TranslatorDemo, under the `/vietnamese` prefix:
+
+| Method | Path | Purpose | Status |
+| --- | --- | --- | --- |
+| GET | `/vietnamese` (or `/vietnamese/`) | the page (standalone shell) | 200 |
+| GET | `/vietnamese/speech/config` | Speech capability + language list | 200 |
+| GET | `/vietnamese/speech/token` | short-lived Azure Speech token | 200 / 503 |
+| GET | `/vietnamese/gpt/config` | GPT realtime capability flags | 200 |
+| POST | `/vietnamese/gpt/translate?source=&target=` | one-shot PCM → translated speech | 200 |
+| POST | `/vietnamese/gpt/utterance?room=&lang=&clientId=&name=` | meeting fan-out | 201 |
+| GET | `/vietnamese/voice/utterances` | relay poll — returns a **bare array** | 200 |
+| POST | `/vietnamese/voice/partial` · GET `/voice/partials` | live partials | 200 |
+| POST | `/vietnamese/voice/presence` · POST `/voice/leave` | roster | 200 |
+
+The config payloads carry the same `enabled` (Speech), `realtime` (Azure OpenAI), `relay`
+(database) and `speaks` flags as TranslatorDemo. Languages ship inside the config, not as a route.
+
+---
+
+## 4. Database
+
+Three tables, all prefixed **`vietnamese_`** per the repo-wide rule that every app namespaces its
+tables: `vietnamese_utterances`, `vietnamese_presence`, `vietnamese_partials`. They are created
+lazily on first use (tolerant of a down or racing database) on a `MetaData` owned by
+`schema.py`. Structure and TTL pruning are identical to TranslatorDemo — only the prefix differs.
+
+---
+
+## 5. The bilingual interface (`i18n.js`)
+
+This is the one piece of machinery TranslatorDemo does not have.
+
+- **Two dictionaries**, `vi` and `en`, keyed by short string ids (`hero.title`, `btn.start`,
+  `note.meetingNeedsSpeech`, …). `vi` is the source of truth for what strings exist; `en` mirrors it.
+- **Cookie `vi_uilang`**, values `vi` | `en`, `max-age` one year, `path=/`. Default when unset or
+  invalid: **`vi`**.
+- **`getLang()` / `setLang(lang)`** read and write the cookie and set `document.documentElement.lang`.
+- **`t(key)`** returns the string for the current language, falling back to the key itself so a
+  missing id is visible rather than blank.
+- **`tf(key, params)`** is `t()` plus `{name}` placeholder substitution — used for runtime strings
+  that embed a language label (e.g. *"Speak {a} or {b} …"*).
+- **`applyStatic(root=document)`** fills every element carrying a `data-i18n` attribute
+  (`textContent`) and every `data-i18n-ph` attribute (`placeholder`). Safe to call repeatedly; it
+  runs once at boot and again on every toggle.
+
+**Markup contract.** Static text in `index.html` carries `data-i18n="<key>"` (or
+`data-i18n-ph="<key>"` for input placeholders) and ships its Vietnamese default as the literal
+element text, so the page reads correctly even before JavaScript runs.
+
+**Runtime strings** — status labels, notes, button toggles ("Mute"/"Unmute"), "(you)", "You:",
+"Connecting…", "Copied", the engine prompts and the disabled/offline reasons — go through `t()` /
+`tf()` in `translator.js`, `ui.js`, `gpt-engine.js` and `speech.js` rather than being written in
+English.
+
+**The toggle.** A `#vi-uilang` segmented control (reusing the shared `.tr-tabs` / `.tr-tab` classes)
+holds two buttons, `data-uilang="vi"` and `data-uilang="en"`. Clicking one calls `setLang`, repaints
+the `is-on` state, calls `applyStatic()`, and re-renders the runtime strings currently on screen (the
+status line if a session is live, otherwise the mode pane and any capability note). At boot the app
+calls `applyStatic()` and paints the toggle before the room is shown, so the first paint is already
+in the saved language.
+
+### Vietnamese-first defaults (`translator.js` → `restoreChoices`)
+
+The in-person speakers default to **Vietnamese** (`sideA`) and **English** (`sideB`) when those codes
+exist in the language list, still honouring the `tr_side_a` / `tr_side_b` cookies a returning visitor
+set. The meeting-mode "Your language" select defaults the same way via `tr_lang`.
+
+### GPT-only (`translator.js`, `gpt-engine.js`)
+
+`ENGINES` contains only `gpt`; `state.engine` is fixed to `"gpt"` and there is no engine tab row or
+blurb element, and no saved-engine restore. `needsSpeech(engine, mode)` still returns `false` only
+for GPT in person, so:
+
+| | In person | Online meeting |
+| --- | --- | --- |
+| **Needs Azure Speech?** | no (model hears and speaks) | yes (neural voices read translations aloud) |
+| **Needs database (relay)?** | no | yes |
+| **Needs Azure OpenAI (realtime)?** | yes | yes |
+
+`unavailableReason()` maps a missing capability to a localised note: `note.gptOff` (no realtime),
+`note.meetingNeedsSpeech` (meeting without Speech), `note.meetingNeedsDb` (meeting without database).
+
+---
+
+## 6. Degradation
+
+- **Realtime unconfigured** → the whole app shows the "not configured" empty state (`#tr-disabled`),
+  itself localised.
+- **Server unreachable at boot** → the "can't reach the server" state (`#tr-offline`) with a retry.
+- **Speech configured but database down** → in-person works; meeting mode is disabled with
+  `note.meetingNeedsDb`. A capability that is unavailable disables only itself.
+
+No new environment variables. The app reuses the shared `AZURE_OPENAI_*` (realtime),
+`AZURE_SPEECH_*` and `DATABASE_URL` already set for TranslatorDemo, so `.env.example` is unchanged.
+
+---
+
+## 7. Known gaps
+
+- The browser capture/playback half is untested against real microphones (no headless audio here) —
+  same caveat as TranslatorDemo.
+- The `en` dictionary must be kept in step with `vi`; a key added to one and not the other falls back
+  to the raw key id on screen.
