@@ -1,0 +1,211 @@
+/* VoiceAssistant styling. Every class is prefixed .va- so it cannot leak into another app, and
+ * it builds on the shared design tokens (--surface, --line, --accent…) rather than redefining
+ * colours, so it inherits light and dark mode for free.
+ */
+
+.va-panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+  margin-top: 1.5rem;
+}
+
+.va-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.85rem;
+}
+
+.va-head-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.va-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: background 0.2s ease;
+}
+
+.va-dot[data-mode="listen"] {
+  background: var(--accent);
+  box-shadow: 0 0 0 0.2rem color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.va-dot[data-mode="busy"] {
+  background: #d0a215;
+}
+
+.va-dot[data-mode="speak"] {
+  background: #1f9d55;
+}
+
+.va-dot[data-mode="error"] {
+  background: var(--accent);
+}
+
+.va-state {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.va-body {
+  padding: 1rem;
+}
+
+.va-blurb {
+  margin: 0 0 1rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+/* Transcript --------------------------------------------------------------- */
+
+.va-transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 16rem;
+  max-height: 26rem;
+  overflow-y: auto;
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.va-empty {
+  margin: auto;
+  color: var(--muted);
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.va-msg {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.15rem 0.75rem;
+  max-width: 85%;
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.va-msg-user {
+  align-self: flex-end;
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.va-msg-assistant {
+  align-self: flex-start;
+}
+
+.va-who {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.va-time {
+  font-size: 0.7rem;
+  color: var(--muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.va-text {
+  grid-column: 1 / -1;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.va-msg.is-pending .va-text {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.va-msg.is-error {
+  border-color: var(--accent);
+}
+
+.va-msg.is-error .va-text {
+  color: var(--accent);
+  font-style: normal;
+}
+
+/* Controls ----------------------------------------------------------------- */
+
+.va-controls {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.va-start {
+  flex: 1;
+  padding: 0.7rem 1rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.va-start:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.va-start:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.va-start.is-on {
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.va-clear {
+  padding: 0.7rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.va-clear:hover {
+  border-color: var(--muted);
+}
+
+/* Disabled state ----------------------------------------------------------- */
+
+.va-disabled {
+  margin-top: 1.5rem;
+  padding: 1.25rem;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.va-disabled p {
+  margin: 0;
+}

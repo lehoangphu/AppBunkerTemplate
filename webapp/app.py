@@ -10,6 +10,7 @@ import db
 from registry import SUB_APPS
 from translatordemo import bp as translatordemo_bp
 from vietnamese import bp as vietnamese_bp
+from voiceassistant import bp as voiceassistant_bp
 
 load_dotenv()
 
@@ -23,6 +24,7 @@ app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
 
 app.register_blueprint(translatordemo_bp)
 app.register_blueprint(vietnamese_bp)
+app.register_blueprint(voiceassistant_bp)
 
 # The root page of each registered app, keyed by slug. Serving any of these counts as one "open",
 # which powers the home page's "Most used" ordering. Built once from the registry.

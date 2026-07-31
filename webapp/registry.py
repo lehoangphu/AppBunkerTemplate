@@ -28,4 +28,13 @@ SUB_APPS: list[SubApp] = [
         ),
         url="/vietnamese",
     ),
+    SubApp(
+        name="VoiceAssistant",
+        description=(
+            "Talk to a hands-free voice assistant powered by the GPT realtime model — it "
+            "listens, answers out loud, and remembers your conversation."
+        ),
+        url="/voiceassistant",
+        tag="In development",
+    ),
 ]

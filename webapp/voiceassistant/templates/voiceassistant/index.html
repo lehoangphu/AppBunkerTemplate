@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block title %}VoiceAssistant — Prototype{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('voiceassistant.static', filename='css/voiceassistant.css') }}" />
+{% endblock %}
+
+{% block content %}
+<main>
+  <section class="hero hero-sub">
+    <h1>VoiceAssistant</h1>
+    <p class="lede">
+      Talk to a voice assistant, hands-free. It listens, answers out loud, and remembers your
+      conversation.
+    </p>
+  </section>
+
+  <section class="va-panel" id="va-panel" hidden>
+    <header class="va-head">
+      <span class="va-head-label">
+        <span class="va-dot" id="va-dot" aria-hidden="true"></span>
+        Voice chat
+      </span>
+      <span class="va-state" id="va-state">Off</span>
+    </header>
+
+    <div class="va-body">
+      <p class="va-blurb">Powered by the GPT realtime model.</p>
+
+      <div class="va-transcript" id="va-transcript" role="log" aria-live="polite">
+        <p class="va-empty" id="va-empty">Press start and say hello.</p>
+      </div>
+
+      <div class="va-controls">
+        <button class="va-start" id="va-start" type="button">Start talking</button>
+        <button class="va-clear" id="va-clear" type="button">New chat</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="va-disabled" id="va-disabled" hidden>
+    <p>
+      The voice assistant is not configured on this server yet. Once the Azure OpenAI realtime
+      credentials are set, this page will let you talk to it.
+    </p>
+  </section>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ url_for('voiceassistant.static', filename='js/app.js') }}"></script>
+{% endblock %}
