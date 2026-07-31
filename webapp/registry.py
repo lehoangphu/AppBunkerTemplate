@@ -37,4 +37,13 @@ SUB_APPS: list[SubApp] = [
         url="/voiceassistant",
         tag="In development",
     ),
+    SubApp(
+        name="Book Reader",
+        description=(
+            "Upload a book and listen to it read aloud — then pause any time to talk about it "
+            "with an AI that knows exactly how far you have got."
+        ),
+        url="/bookreader",
+        tag="In development",
+    ),
 ]

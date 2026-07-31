@@ -1,0 +1,493 @@
+/* Book Reader styling. Every class is prefixed .br- so it cannot leak into another app, and it
+ * builds on the shared design tokens (--surface, --line, --accent…) rather than redefining
+ * colours, so it inherits light and dark mode for free.
+ */
+
+/* Upload ------------------------------------------------------------------- */
+
+.br-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 1.75rem 1rem;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.br-drop:hover,
+.br-drop.is-over {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+
+.br-drop.is-busy {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.br-drop-title {
+  font-weight: 600;
+}
+
+.br-drop-hint {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.br-upload-status {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.br-upload-status.is-error {
+  color: var(--accent);
+}
+
+/* Shelf -------------------------------------------------------------------- */
+
+.br-shelf-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 2rem 0 0.75rem;
+}
+
+.br-shelf-head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.br-count {
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.br-shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.br-book {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  width: 100%;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.br-book:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.br-book-title {
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.br-book-author,
+.br-book-meta {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.br-shelf-empty,
+.br-disabled {
+  margin-top: 1rem;
+  padding: 1.25rem;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.br-disabled p {
+  margin: 0;
+}
+
+/* Reader ------------------------------------------------------------------- */
+
+.br-reader-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.br-back {
+  flex: none;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.br-back:hover {
+  border-color: var(--muted);
+}
+
+.br-titles h2 {
+  margin: 0;
+  font-size: 1.2rem;
+  line-height: 1.3;
+}
+
+.br-author {
+  margin: 0.15rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.br-player {
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.br-bar {
+  height: 0.35rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 25%, transparent);
+  overflow: hidden;
+}
+
+.br-bar-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.25s linear;
+}
+
+.br-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.br-status.is-error {
+  color: var(--accent);
+}
+
+.br-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin: 1rem 0 0.25rem;
+  flex-wrap: wrap;
+}
+
+.br-ctl {
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.9rem;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.br-ctl:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+
+.br-ctl:disabled,
+.br-play:disabled,
+.br-discuss:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.br-play {
+  min-width: 7.5rem;
+  padding: 0.6rem 1.1rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.br-play:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.br-options {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.br-option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.br-option select,
+.br-option input[type="range"] {
+  font: inherit;
+  color: var(--text);
+}
+
+.br-option select {
+  padding: 0.35rem 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  max-width: 13rem;
+}
+
+.br-option input[type="range"] {
+  width: 7rem;
+  accent-color: var(--accent);
+}
+
+.br-discuss {
+  margin-left: auto;
+  padding: 0.55rem 0.9rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.br-discuss:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+.br-note {
+  margin: 0.9rem 0 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+/* Discussion --------------------------------------------------------------- */
+
+.br-discussion {
+  margin-top: 1rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.br-discussion-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.7rem 1rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.85rem;
+}
+
+.br-discussion-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.br-discussion-state {
+  color: var(--muted);
+}
+
+.br-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: background 0.2s ease;
+}
+
+.br-dot[data-mode="listen"] {
+  background: var(--accent);
+  box-shadow: 0 0 0 0.2rem color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.br-dot[data-mode="busy"] {
+  background: #d0a215;
+}
+
+.br-dot[data-mode="speak"] {
+  background: #1f9d55;
+}
+
+.br-turns {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  min-height: 9rem;
+  max-height: 22rem;
+  overflow-y: auto;
+  padding: 0.75rem;
+  background: var(--bg);
+}
+
+.br-turns-empty {
+  margin: auto;
+  max-width: 28rem;
+  color: var(--muted);
+  font-size: 0.88rem;
+  text-align: center;
+}
+
+.br-turn {
+  max-width: 85%;
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.br-turn-user {
+  align-self: flex-end;
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.br-turn-who {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.br-turn p {
+  margin: 0.15rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.br-turn.is-pending p {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.br-turn.is-error {
+  border-color: var(--accent);
+}
+
+.br-turn.is-error p {
+  color: var(--accent);
+}
+
+.br-discussion-actions {
+  display: flex;
+  gap: 0.6rem;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.br-resume {
+  flex: 1;
+  padding: 0.6rem 1rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.br-forget {
+  padding: 0.6rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.br-forget:hover {
+  border-color: var(--muted);
+}
+
+/* Follow-along text -------------------------------------------------------- */
+
+.br-text {
+  margin-top: 1rem;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  max-height: 26rem;
+  overflow-y: auto;
+  line-height: 1.7;
+}
+
+.br-block {
+  margin: 0 0 1rem;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: var(--radius);
+  transition: color 0.2s ease;
+}
+
+.br-block:hover {
+  color: var(--text);
+}
+
+.br-block.is-current {
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: -0.6rem 0 0 var(--accent);
+}
+
+@media (max-width: 34rem) {
+  .br-discuss {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .br-play {
+    order: -1;
+    width: 100%;
+  }
+}

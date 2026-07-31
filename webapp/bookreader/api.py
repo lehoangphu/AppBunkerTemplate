@@ -1,0 +1,373 @@
+"""Endpoints for the Book Reader.
+
+Three capabilities, three failure modes, and each one disables only itself:
+
+* no database  -> ``persists: false``; the library and upload are unavailable, the page still loads
+* no Speech    -> ``narration: false``; books still upload and can be read on screen
+* no realtime  -> ``discussion: false``; narration is unaffected
+
+Narration audio is returned as ``audio/mpeg`` bytes rather than base64 JSON, so the browser can hand
+the URL straight to an ``<audio>`` element and let it stream and buffer. Discussion audio *is* base64
+inside JSON, because that response also carries the transcript and reply text.
+"""
+
+from __future__ import annotations
+
+import base64
+
+from flask import Response, jsonify, request
+from sqlalchemy.exc import SQLAlchemyError
+from werkzeug.exceptions import RequestEntityTooLarge
+
+import db
+
+from . import blocks as blocking
+from . import extract, realtime, store, tts
+
+# get_engine() raises RuntimeError when no connection string is set, which is an ordinary state.
+STORE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
+
+# A book longer than this is truncated at upload. Well past any normal novel, and a bound on how
+# much one upload can cost in storage and synthesis.
+MAX_BOOK_CHARS = 4_000_000
+
+# Narration audio is immutable for a given (book, block, voice) — a block's text never changes once
+# written. A long cache lifetime therefore costs nothing and keeps replays off the network.
+AUDIO_CACHE_CONTROL = "public, max-age=604800"
+
+
+def _decode_audio(value) -> bytes:
+    if not isinstance(value, str) or not value:
+        return b""
+    try:
+        return base64.b64decode(value, validate=False)
+    except (ValueError, TypeError):
+        return b""
+
+
+def _int_arg(source, name: str, default: int) -> int:
+    try:
+        return int(source.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _body() -> dict:
+    """The request's JSON object, or an empty dict.
+
+    ``get_json(silent=True) or {}`` is not enough on its own: a JSON array, string or number parses
+    fine and is truthy, so the next ``.get()`` would raise AttributeError and hand a JSON client a
+    500 HTML page.
+    """
+    payload = request.get_json(silent=True)
+    return payload if isinstance(payload, dict) else {}
+
+
+def _position_phrase(idx: int, total: int) -> str:
+    """A human phrase for where the listener is, for the discussion prompt."""
+    if total <= 1:
+        return ""
+    percent = round(((idx + 1) / total) * 100)
+    return f"about {max(1, min(99, percent))}%"
+
+
+def register_api(bp) -> None:
+    @bp.app_errorhandler(RequestEntityTooLarge)
+    def too_large(exc):
+        """Keep 413 as JSON — both upload and discussion callers parse JSON."""
+        return jsonify(error="That file was too large. The limit is 32 MB."), 413
+
+    @bp.route("/config")
+    def config():
+        """Non-secret bootstrap. The page uses these flags to explain what is unavailable."""
+        return jsonify(
+            narration=tts.is_enabled(),
+            discussion=realtime.is_enabled(),
+            persists=db.is_configured(),
+            voices=list(tts.VOICES),
+                defaultVoice=tts.DEFAULT_VOICE,
+                discussionVoice=realtime.DEFAULT_VOICE,
+                formats=sorted(extract.SUPPORTED_EXTENSIONS),
+                maxUploadMb=32,
+            )
+
+    @bp.route("/books")
+    def books():
+        """The public library, newest first."""
+        try:
+            return jsonify(books=store.list_books())
+        except STORE_ERRORS:
+            return jsonify(books=[], persists=False)
+
+    @bp.route("/upload", methods=["POST"])
+    def upload():
+        """Extract, split and store an uploaded book. Returns 201 with the new book."""
+        uploaded = request.files.get("file")
+        if uploaded is None or not uploaded.filename:
+            return jsonify(error="No file was received."), 400
+
+        filename = uploaded.filename
+        if not extract.is_supported(filename):
+            return (
+                jsonify(
+                    error="That format is not supported. Upload an EPUB, PDF or text file.",
+                    formats=sorted(extract.SUPPORTED_EXTENSIONS),
+                ),
+                415,
+            )
+
+        raw = uploaded.read()
+        if not raw:
+            return jsonify(error="That file was empty."), 400
+
+        try:
+            parsed = extract.extract(raw, filename)
+        except extract.ExtractError as exc:
+            return jsonify(error=str(exc)), 422
+
+        text = parsed["text"][:MAX_BOOK_CHARS]
+        if not text.strip():
+            hint = (
+                " A scanned PDF holds images of pages rather than text, so there is nothing to "
+                "narrate."
+                if parsed["format"] == "pdf"
+                else ""
+            )
+            return jsonify(error=f"No text could be read from that file.{hint}"), 422
+
+        block_texts = blocking.split(text)
+        if not block_texts:
+            return jsonify(error="No readable text was found in that file."), 422
+
+        title = request.form.get("title") or parsed["title"]
+        author = request.form.get("author") or parsed["author"]
+
+        try:
+            book = store.add_book(
+                title=title,
+                author=author,
+                source_format=parsed["format"],
+                source_name=filename,
+                block_texts=block_texts,
+            )
+        except STORE_ERRORS:
+            return jsonify(error="The library is unavailable, so the upload was not saved."), 503
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+
+        return jsonify(book=book), 201
+
+    @bp.route("/books/<book_id>")
+    def book_detail(book_id: str):
+        """Book metadata plus this listener's saved position."""
+        listener_id = store.clean_listener_id(request.args.get("listenerId", ""))
+        try:
+            book = store.get_book(book_id)
+        except STORE_ERRORS:
+            return jsonify(error="The library is unavailable."), 503
+
+        if book is None:
+            return jsonify(error="That book was not found."), 404
+
+        saved = None
+        if listener_id:
+            try:
+                saved = store.get_progress(listener_id=listener_id, book_id=book_id)
+            except STORE_ERRORS:
+                saved = None
+
+        return jsonify(book=book, blockIdx=saved or 0, resumed=saved is not None)
+
+    @bp.route("/books/<book_id>/blocks")
+    def book_blocks(book_id: str):
+        """A window of block text, for on-screen reading and highlighting."""
+        start = _int_arg(request.args, "start", 0)
+        count = _int_arg(request.args, "count", 20)
+        try:
+            if store.get_book(book_id) is None:
+                return jsonify(error="That book was not found."), 404
+            return jsonify(blocks=store.list_blocks(book_id=book_id, start=start, count=count))
+        except STORE_ERRORS:
+            return jsonify(error="The library is unavailable."), 503
+
+    @bp.route("/books/<book_id>/audio/<int:idx>")
+    def book_audio(book_id: str, idx: int):
+        """Narration for one block: a cache hit, or synthesize then cache.
+
+        The cache is shared by every listener, which is the point — a public book is narrated once
+        and is instant for everyone afterwards.
+        """
+        if not tts.is_enabled():
+            return jsonify(error="Narration is not configured on the server."), 503
+
+        voice = tts.clean_voice(request.args.get("voice"))
+
+        try:
+            cached = store.read_audio(book_id=book_id, idx=idx, voice=voice)
+        except STORE_ERRORS:
+            cached = None
+
+        if cached:
+            return Response(
+                cached["audio"],
+                mimetype=cached["mime"],
+                headers={"Cache-Control": AUDIO_CACHE_CONTROL, "X-Cache": "hit"},
+            )
+
+        try:
+            text = store.get_block_text(book_id=book_id, idx=idx)
+        except STORE_ERRORS:
+            return jsonify(error="The library is unavailable."), 503
+
+        if text is None:
+            return jsonify(error="That part of the book was not found."), 404
+
+        try:
+            audio, mime = tts.synthesize(text, voice)
+        except tts.TtsError as exc:
+            return jsonify(error=str(exc)), 502
+
+        try:
+            store.write_audio(book_id=book_id, idx=idx, voice=voice, data=audio, mime=mime)
+        except STORE_ERRORS:
+            # Caching is an optimisation; the listener still gets their audio.
+            pass
+
+        return Response(
+            audio,
+            mimetype=mime,
+            headers={"Cache-Control": AUDIO_CACHE_CONTROL, "X-Cache": "miss"},
+        )
+
+    @bp.route("/books/<book_id>/progress", methods=["GET", "POST"])
+    def progress(book_id: str):
+        """Read or save the listener's position, as a block index."""
+        if request.method == "GET":
+            listener_id = store.clean_listener_id(request.args.get("listenerId", ""))
+            if not listener_id:
+                return jsonify(error="A listener id is required."), 400
+            try:
+                saved = store.get_progress(listener_id=listener_id, book_id=book_id)
+            except STORE_ERRORS:
+                return jsonify(blockIdx=0, saved=False, persists=False)
+            return jsonify(blockIdx=saved or 0, saved=saved is not None)
+
+        payload = _body()
+        listener_id = store.clean_listener_id(payload.get("listenerId", ""))
+        if not listener_id:
+            return jsonify(error="A listener id is required."), 400
+
+        block_idx = _int_arg(payload, "blockIdx", -1)
+        if block_idx < 0:
+            return jsonify(error="A block index is required."), 400
+
+        try:
+            store.save_progress(
+                listener_id=listener_id, book_id=book_id, block_idx=block_idx
+            )
+        except STORE_ERRORS:
+            return jsonify(saved=False, persists=False)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+
+        return jsonify(saved=True, blockIdx=block_idx)
+
+    @bp.route("/books/<book_id>/discussion")
+    def discussion(book_id: str):
+        listener_id = store.clean_listener_id(request.args.get("listenerId", ""))
+        if not listener_id:
+            return jsonify(messages=[])
+        try:
+            return jsonify(
+                messages=store.list_discussion(listener_id=listener_id, book_id=book_id)
+            )
+        except STORE_ERRORS:
+            return jsonify(messages=[], persists=False)
+
+    @bp.route("/books/<book_id>/discussion/clear", methods=["POST"])
+    def discussion_clear(book_id: str):
+        payload = _body()
+        listener_id = store.clean_listener_id(payload.get("listenerId", ""))
+        try:
+            store.clear_discussion(listener_id=listener_id, book_id=book_id)
+        except STORE_ERRORS:
+            pass
+        return "", 204
+
+    @bp.route("/books/<book_id>/discuss", methods=["POST"])
+    def discuss(book_id: str):
+        """One spoken question about the book, answered aloud in context of where the listener is."""
+        if not realtime.is_enabled():
+            return jsonify(error="Discussion is not configured on the server."), 503
+
+        payload = _body()
+        pcm = _decode_audio(payload.get("audio"))
+        if not pcm:
+            return jsonify(error="No audio was received."), 400
+
+        listener_id = store.clean_listener_id(payload.get("listenerId", ""))
+        block_idx = max(0, _int_arg(payload, "blockIdx", 0))
+
+        try:
+            book = store.get_book(book_id)
+        except STORE_ERRORS:
+            return jsonify(error="The library is unavailable."), 503
+        if book is None:
+            return jsonify(error="That book was not found."), 404
+
+        # Only text up to the current block — this is the whole of the spoiler protection.
+        try:
+            excerpt = store.text_up_to(
+                book_id=book_id, idx=block_idx, max_chars=realtime.CONTEXT_CHARS
+            )
+        except STORE_ERRORS:
+            excerpt = ""
+
+        history: list[tuple[str, str]] = []
+        if listener_id:
+            try:
+                history = [
+                    (row["role"], row["text"])
+                    for row in store.list_discussion(listener_id=listener_id, book_id=book_id)
+                ]
+            except STORE_ERRORS:
+                history = []
+
+        try:
+            result = realtime.discuss(
+                pcm,
+                title=book["title"],
+                author=book["author"] or "",
+                excerpt=excerpt,
+                position=_position_phrase(block_idx, book["blockCount"] or 1),
+                history=history,
+                voice=realtime.clean_voice(payload.get("voice")),
+            )
+        except realtime.DiscussError as exc:
+            return jsonify(error=str(exc)), 502
+
+        if not result["heard"]:
+            return jsonify(skipped=True), 200
+
+        if listener_id:
+            try:
+                store.add_discussion(
+                    listener_id=listener_id, book_id=book_id, role="user", text=result["heard"]
+                )
+                if result["reply"]:
+                    store.add_discussion(
+                        listener_id=listener_id,
+                        book_id=book_id,
+                        role="assistant",
+                        text=result["reply"],
+                    )
+            except (STORE_ERRORS + (ValueError,)):
+                # Persistence failed; the answer is still good, so return it unstored.
+                pass
+
+        return jsonify(
+            heard=result["heard"],
+            reply=result["reply"],
+            audio=base64.b64encode(result["audio"]).decode() if result["audio"] else "",
+            mime="audio/wav",
+        )

@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+
+{% block title %}Book Reader — Prototype{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('bookreader.static', filename='css/bookreader.css') }}" />
+{% endblock %}
+
+{% block content %}
+<main>
+  <section class="hero hero-sub">
+    <h1>Book Reader</h1>
+    <p class="lede">
+      Upload a book and listen to it read aloud — then pause any time to talk about it with an AI
+      that knows exactly how far you have got, and never spoils what comes next.
+    </p>
+  </section>
+
+  <!-- Library ------------------------------------------------------------- -->
+  <section class="br-library" id="br-library">
+    <div class="br-upload" id="br-upload">
+      <label class="br-drop" id="br-drop" for="br-file">
+        <input type="file" id="br-file" accept=".epub,.pdf,.txt,.text,.md,.markdown" hidden />
+        <span class="br-drop-title">Add a book</span>
+        <span class="br-drop-hint" id="br-drop-hint">
+          Drop an EPUB, PDF or text file here, or click to choose one. Up to 32&nbsp;MB.
+        </span>
+      </label>
+      <p class="br-upload-status" id="br-upload-status" hidden></p>
+    </div>
+
+    <header class="br-shelf-head">
+      <h2>Library</h2>
+      <span class="br-count" id="br-count"></span>
+    </header>
+
+    <ul class="br-shelf" id="br-shelf"></ul>
+    <p class="br-shelf-empty" id="br-shelf-empty" hidden>
+      No books yet. Add one above — everything uploaded here is shared with everyone.
+    </p>
+  </section>
+
+  <!-- Reader -------------------------------------------------------------- -->
+  <section class="br-reader" id="br-reader" hidden>
+    <header class="br-reader-head">
+      <button class="br-back" id="br-back" type="button">← Library</button>
+      <div class="br-titles">
+        <h2 id="br-title">…</h2>
+        <p class="br-author" id="br-author"></p>
+      </div>
+    </header>
+
+    <div class="br-player">
+      <div class="br-progress">
+        <div class="br-bar"><span class="br-bar-fill" id="br-bar-fill"></span></div>
+        <div class="br-progress-meta">
+          <span id="br-position">—</span>
+          <span id="br-status" class="br-status">Ready</span>
+        </div>
+      </div>
+
+      <div class="br-controls">
+        <button class="br-ctl" id="br-prev" type="button" title="Back one passage">⏮</button>
+        <button class="br-ctl br-ctl-back" id="br-back10" type="button" title="Back 10 passages">−10</button>
+        <button class="br-play" id="br-play" type="button">▶ Play</button>
+        <button class="br-ctl br-ctl-fwd" id="br-fwd10" type="button" title="Forward 10 passages">+10</button>
+        <button class="br-ctl" id="br-next" type="button" title="Forward one passage">⏭</button>
+      </div>
+
+      <div class="br-options">
+        <label class="br-option">
+          <span>Voice</span>
+          <select id="br-voice"></select>
+        </label>
+        <label class="br-option">
+          <span>Speed <b id="br-speed-value">1.0×</b></span>
+          <input type="range" id="br-speed" min="0.5" max="2" step="0.1" value="1" />
+        </label>
+        <button class="br-discuss" id="br-discuss" type="button">Discuss this book</button>
+      </div>
+
+      <p class="br-note" id="br-note" hidden></p>
+    </div>
+
+    <!-- Discussion -->
+    <div class="br-discussion" id="br-discussion" hidden>
+      <header class="br-discussion-head">
+        <span class="br-discussion-label">
+          <span class="br-dot" id="br-dot" aria-hidden="true"></span>
+          Discussion mode
+        </span>
+        <span class="br-discussion-state" id="br-discussion-state">Listening…</span>
+      </header>
+      <div class="br-turns" id="br-turns" role="log" aria-live="polite">
+        <p class="br-turns-empty" id="br-turns-empty">
+          Narration is paused. Ask anything about the book so far — it only knows what you have
+          already heard.
+        </p>
+      </div>
+      <div class="br-discussion-actions">
+        <button class="br-resume" id="br-resume" type="button">Resume listening</button>
+        <button class="br-forget" id="br-forget" type="button">Forget this discussion</button>
+      </div>
+    </div>
+
+    <!-- The text, so you can follow along -->
+    <div class="br-text" id="br-text"></div>
+  </section>
+
+  <section class="br-disabled" id="br-disabled" hidden>
+    <p id="br-disabled-text"></p>
+  </section>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ url_for('bookreader.static', filename='js/app.js') }}"></script>
+{% endblock %}

@@ -8,6 +8,7 @@ from flask_sock import Sock
 
 import catalog
 import db
+from bookreader import bp as bookreader_bp
 from registry import SUB_APPS
 from translatordemo import bp as translatordemo_bp
 from vietnamese import bp as vietnamese_bp
@@ -18,15 +19,16 @@ load_dotenv()
 
 app = Flask(__name__)
 
-# The translator's PCM endpoints read the request body into memory, so cap it before Werkzeug
-# allocates anything. Comfortably above realtime.MAX_AUDIO_BYTES (30s of 24 kHz mono PCM) while
-# still bounding what an unauthenticated caller can make a worker allocate. Over this, Flask
+# Two different callers push against this cap. The realtime PCM endpoints read the request body into
+# memory, so it must sit comfortably above realtime.MAX_AUDIO_BYTES (30s of 24 kHz mono PCM); the
+# Book Reader's upload must fit a real EPUB or PDF, which 4 MB does not. Over the limit Flask
 # returns 413 instead of the process growing until App Service kills the container.
-app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 
 app.register_blueprint(translatordemo_bp)
 app.register_blueprint(vietnamese_bp)
 app.register_blueprint(voiceassistant_bp)
+app.register_blueprint(bookreader_bp)
 
 # WebSocket support for the VoiceAssistant's full-duplex voice bridge. flask-sock rides the existing
 # gunicorn threads (the App Service startup command runs --threads), so no separate server is needed;
