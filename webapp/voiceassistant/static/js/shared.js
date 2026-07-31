@@ -8,6 +8,12 @@
 
 export const BASE = new URL("../../", import.meta.url).pathname;
 
+/** The WebSocket URL for a path under this app, e.g. wsUrl("stream"). */
+export function wsUrl(path) {
+  const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${scheme}//${window.location.host}${BASE}${path}`;
+}
+
 export function setCookie(name, value) {
   document.cookie = `${name}=${encodeURIComponent(value)}; max-age=31536000; path=/; SameSite=Lax`;
 }
@@ -92,6 +98,11 @@ export function unlockAudio() {
   } catch {
     /* Playback will simply stay silent; nothing else should break. */
   }
+  return context;
+}
+
+/** The one shared playback AudioContext, or null before the first unlockAudio(). */
+export function audioContext() {
   return context;
 }
 

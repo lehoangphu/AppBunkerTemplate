@@ -4,6 +4,7 @@ import platform
 import flask
 from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template, request
+from flask_sock import Sock
 
 import catalog
 import db
@@ -11,6 +12,7 @@ from registry import SUB_APPS
 from translatordemo import bp as translatordemo_bp
 from vietnamese import bp as vietnamese_bp
 from voiceassistant import bp as voiceassistant_bp
+from voiceassistant.stream import register_stream as register_voiceassistant_stream
 
 load_dotenv()
 
@@ -25,6 +27,12 @@ app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
 app.register_blueprint(translatordemo_bp)
 app.register_blueprint(vietnamese_bp)
 app.register_blueprint(voiceassistant_bp)
+
+# WebSocket support for the VoiceAssistant's full-duplex voice bridge. flask-sock rides the existing
+# gunicorn threads (the App Service startup command runs --threads), so no separate server is needed;
+# WebSockets must also be enabled on the App Service itself for the upgrade to survive in production.
+sock = Sock(app)
+register_voiceassistant_stream(sock, "/voiceassistant/stream")
 
 # The root page of each registered app, keyed by slug. Serving any of these counts as one "open",
 # which powers the home page's "Most used" ordering. Built once from the registry.
@@ -78,4 +86,4 @@ def health_db():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8000)))
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8000)), threaded=True)

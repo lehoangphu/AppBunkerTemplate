@@ -1,25 +1,25 @@
-/* The VoiceAssistant entry point.
+/* The VoiceAssistant entry point — full-duplex voice chat.
  *
- * A hands-free spoken chat: the microphone is cut into whole utterances by the shared capture
- * pipeline, each one is posted to the server, and the assistant's reply is shown and played back.
- * Memory lives on the server — the browser sends only its conversation id and restores the
- * transcript on load.
+ * The browser holds one WebSocket to the server for the whole conversation. The microphone streams
+ * continuously up it; the assistant's voice streams back down and is played gap-free. Turn-taking is
+ * the model's job: its server-side VAD decides when the user is speaking, and the instant it does we
+ * flush the assistant's queued audio so the user can cut in — true barge-in, both directions.
  *
- * The reply arrives as the model speaks it, so while it plays the microphone is paused: otherwise
- * the assistant would hear itself and answer its own voice.
+ * Memory still lives on the server: the browser sends only its conversation id when the socket
+ * opens, the server seeds prior turns and persists new ones, and the transcript is restored on load.
  */
 
-import { startCapture } from "./capture.js";
+import { PcmPlayer } from "./player.js";
+import { startStreamCapture } from "./stream-capture.js";
 import {
   base64ToBytes,
-  bytesToBase64,
   conversationId,
   getJSON,
   newConversation,
-  playArrayBuffer,
   postJSON,
   timeLabel,
   unlockAudio,
+  wsUrl,
 } from "./shared.js";
 
 const dom = {
@@ -34,10 +34,15 @@ const dom = {
 };
 
 let convo = conversationId();
+let ws = null;
 let capture = null;
+let player = null;
 let running = false;
-let busy = false; // a reply is being fetched or played — hold new utterances until it clears
-let queue = Promise.resolve();
+let userTalking = false;
+
+let userBubble = null; // the pending "…" bubble while the user speaks, filled by the transcript
+let assistantBubble = null; // the current assistant bubble, grown by transcript deltas
+let assistantText = "";
 
 /* Transcript --------------------------------------------------------------- */
 
@@ -77,11 +82,6 @@ function addBubble({ role, text, iso, pending }) {
       if (value !== undefined) body.textContent = value;
       dom.transcript.scrollTop = dom.transcript.scrollHeight;
     },
-    fail(value) {
-      row.classList.remove("is-pending");
-      row.classList.add("is-error");
-      body.textContent = value;
-    },
     remove() {
       row.remove();
     },
@@ -102,74 +102,142 @@ function setState(label, mode) {
   if (dom.dot) dom.dot.dataset.mode = mode || "";
 }
 
-/* Session ------------------------------------------------------------------ */
+/* Incoming events ---------------------------------------------------------- */
 
-async function handleSegment(pcm) {
-  // One turn at a time: the model takes a couple of seconds and clips must not interleave.
-  if (busy) return;
-  busy = true;
-  if (capture) capture.setPaused(true);
-  setState("Thinking…", "busy");
+function finishAssistant() {
+  if (assistantBubble) assistantBubble.resolve(assistantText || "…");
+  assistantBubble = null;
+  assistantText = "";
+}
 
-  const heardBubble = addBubble({ role: "user", text: "…", pending: true });
-
-  try {
-    const result = await postJSON("reply", {
-      audio: bytesToBase64(pcm),
-      conversationId: convo,
-    });
-
-    if (!result || result.error) {
-      heardBubble.fail(result && result.error ? result.error : "Something went wrong.");
-      return;
-    }
-    if (result.skipped || !result.heard) {
-      heardBubble.remove();
-      return;
-    }
-
-    heardBubble.resolve(result.heard);
-
-    if (result.reply) {
-      addBubble({
-        role: "assistant",
-        text: result.reply,
-        iso: result.replyMessage && result.replyMessage.created_at,
-      });
-    }
-
-    if (result.audio) {
-      setState("Speaking…", "speak");
-      try {
-        await playArrayBuffer(base64ToBytes(result.audio));
-      } catch {
-        /* A single undecodable reply must not stall the session. */
-      }
-    }
-  } finally {
-    busy = false;
-    if (running) {
-      if (capture) capture.setPaused(false);
+function onEvent(event) {
+  switch (event.t) {
+    case "ready":
       setState("Listening…", "listen");
+      break;
+
+    case "audio": {
+      const bytes = base64ToBytes(event.b64);
+      if (bytes && bytes.byteLength) player.enqueue(new Int16Array(bytes));
+      break;
     }
+
+    case "speech_started":
+      // The user cut in: silence the assistant at once and open a bubble for what they're saying.
+      userTalking = true;
+      player.flush();
+      finishAssistant();
+      if (!userBubble) userBubble = addBubble({ role: "user", text: "…", pending: true });
+      setState("Hearing you…", "listen");
+      break;
+
+    case "speech_stopped":
+      userTalking = false;
+      setState("Thinking…", "busy");
+      break;
+
+    case "user": {
+      const text = (event.text || "").trim();
+      if (!userBubble) userBubble = addBubble({ role: "user", text, pending: false });
+      if (text) userBubble.resolve(text);
+      else userBubble.remove();
+      userBubble = null;
+      break;
+    }
+
+    case "assistant_delta":
+      if (!assistantBubble) {
+        assistantBubble = addBubble({ role: "assistant", text: "" });
+        assistantText = "";
+      }
+      assistantText += event.text || "";
+      assistantBubble.set(assistantText);
+      if (!userTalking) setState("Speaking…", "speak");
+      break;
+
+    case "assistant_done":
+      if (event.text) assistantText = event.text;
+      finishAssistant();
+      break;
+
+    case "response_done":
+      finishAssistant();
+      if (running && !userTalking && !player.speaking) setState("Listening…", "listen");
+      break;
+
+    case "error":
+      setState(event.error || "Something went wrong", "error");
+      break;
+
+    default:
+      break;
   }
 }
 
+/* Session ------------------------------------------------------------------ */
+
+function openSocket() {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(wsUrl("stream"));
+    socket.binaryType = "arraybuffer";
+    let opened = false;
+
+    socket.onopen = () => {
+      opened = true;
+      socket.send(JSON.stringify({ type: "start", conversationId: convo }));
+      resolve(socket);
+    };
+    socket.onmessage = (message) => {
+      try {
+        onEvent(JSON.parse(message.data));
+      } catch {
+        /* ignore a malformed frame */
+      }
+    };
+    socket.onerror = () => {
+      if (!opened) reject(new Error("socket error"));
+    };
+    socket.onclose = () => {
+      if (running) stop();
+    };
+  });
+}
+
 async function start() {
-  unlockAudio();
+  const context = unlockAudio();
   dom.start.disabled = true;
-  setState("Starting…", "busy");
+  setState("Connecting…", "busy");
+
+  player = new PcmPlayer(context);
+  player.onSpeakingChange = (speaking) => {
+    if (speaking) {
+      if (!userTalking) setState("Speaking…", "speak");
+    } else if (running && !userTalking) {
+      setState("Listening…", "listen");
+    }
+  };
 
   try {
-    capture = await startCapture({
-      onSegment: (pcm) => {
-        queue = queue.then(() => handleSegment(pcm)).catch(() => {});
-      },
-      onLevel: (_rms, speaking) => {
-        if (running && !busy) setState(speaking ? "Hearing you…" : "Listening…", "listen");
+    ws = await openSocket();
+  } catch {
+    dom.start.disabled = false;
+    setState("Could not connect", "error");
+    return;
+  }
+
+  try {
+    capture = await startStreamCapture({
+      onFrame: (buffer) => {
+        if (ws && ws.readyState === WebSocket.OPEN) ws.send(buffer);
       },
     });
-  } catch (error) {
+  } catch {
+    try {
+      ws.close();
+    } catch {
+      /* ignore */
+    }
+    ws = null;
     dom.start.disabled = false;
     setState("Microphone blocked", "error");
     return;
@@ -182,14 +250,34 @@ async function start() {
   setState("Listening…", "listen");
 }
 
-async function stop() {
+function stop() {
+  if (!running && !ws && !capture) return;
   running = false;
-  dom.start.disabled = true;
+  userTalking = false;
+
   if (capture) {
     capture.stop();
     capture = null;
   }
-  await queue.catch(() => {});
+  if (ws) {
+    try {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "stop" }));
+      ws.close();
+    } catch {
+      /* ignore */
+    }
+    ws = null;
+  }
+  if (player) {
+    player.flush();
+    player = null;
+  }
+  finishAssistant();
+  if (userBubble) {
+    userBubble.remove();
+    userBubble = null;
+  }
+
   dom.start.disabled = false;
   dom.start.textContent = "Start talking";
   dom.start.classList.remove("is-on");
@@ -197,6 +285,7 @@ async function stop() {
 }
 
 async function clearConversation() {
+  if (running) stop();
   await postJSON("clear", { conversationId: convo });
   convo = newConversation();
   renderHistory([]);
@@ -229,7 +318,6 @@ async function boot() {
       renderHistory(history.messages);
     }
   } else if (dom.clear) {
-    // Nothing to clear when nothing is stored.
     dom.clear.hidden = true;
   }
 
