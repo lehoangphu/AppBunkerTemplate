@@ -14,8 +14,10 @@ scratch.
    structure, splits each chapter into narration *blocks*, and stores it.
 2. **Listen.** Each block is synthesized to speech on demand and streamed to the browser. Play,
    pause, skip ten or thirty passages, jump a whole chapter, or click any paragraph to jump there.
-3. **Navigate.** A **Contents** panel lists the book's chapters and jumps to any of them. A book with
-   no chapters of its own gets a generated **Outline** instead, and is told so.
+3. **Navigate.** A **Contents** panel lists the book's chapters and jumps to any of them, with a
+   filter once there are enough to be worth searching. A book with no chapters of its own gets a
+   generated **Outline** instead, and is told so. Nothing in the reader ever scrolls the page for
+   you.
 4. **Resume.** The listener's block index is remembered and restored on their next visit.
 5. **Share.** Every upload appears in one public library that everyone can play.
 6. **Discuss with AI.** At any point the listener can switch to discussion mode: narration pauses, the
@@ -32,7 +34,8 @@ webapp/bookreader/
   __init__.py                     blueprint + the page route; registers the API
   api.py                          every HTTP endpoint
   extract.py                      uploaded file -> plain text + chapter sections (EPUB, PDF, TXT)
-  blocks.py                       text -> narration blocks on sentence boundaries, per chapter
+  blocks.py                       text -> narration blocks on sentence boundaries, per chapter;
+                                  also recovers a contents list from already-split text
   tts.py                          Azure Speech REST synthesis + the voice allow-list
   realtime.py                     one-shot discussion over Azure OpenAI GPT-realtime (fallback)
   stream.py                       the full-duplex WebSocket bridge (the path in use)
@@ -107,6 +110,80 @@ because presenting invented marks as the author's chapters would be a lie. Books
 **A lone untitled section collapses to no chapters at all**, in both `extract()` and
 `split_sections()`. One unnamed run of text is a book, not a table of contents; without this rule
 every plain file would show a one-entry contents panel saying nothing.
+
+### Recovering the contents of a book uploaded before chapters existed
+
+Books stored before chapter support shipped have blocks but **no chapter rows**, and the original
+file is not kept — only the split text. Their contents button would be hidden forever. So when
+`GET /books/<id>` finds no chapters, `store.backfill_chapters()` runs `blocks.recover_chapters()`
+over the stored text once, writes what it finds, and every later request reads the table.
+
+The recovery problem is that a heading survives *inside* the prose. Splitting flattened
+`3\nRed Coast I\n` into `"…the ice was black. 3 Red Coast I Ye Wenjie heard…"`, so a chapter opening
+is indistinguishable from an endnote marker **when you look at one candidate at a time**.
+
+**What separates them is the sequence, not the token.** Chapter numbers climb once, monotonically,
+through the whole book; endnote markers restart and interleave. `recover_chapters()` therefore
+collects every `<number> <Title-ish>` candidate and keeps the **longest run in which both the block
+index and the chapter number strictly ascend**, with number steps no larger than
+`RECOVER_MAX_STEP = 6`. On the reference book the chapter run is 35 long and the endnote run only 7,
+so it wins outright. Fewer than `RECOVER_MIN_CHAPTERS = 4` marks means the pattern was noise and
+nothing is stored.
+
+| Constant | Value | Why |
+| -------- | ----- | --- |
+| `RECOVER_MAX_NUMBER` | `199` | Above this a "number" is a year or a quantity, not a chapter. |
+| `RECOVER_MAX_STEP` | `6` | Real books skip the odd number; a jump of 40 means two unrelated sequences got spliced. |
+| `RECOVER_MIN_CHAPTERS` | `4` | Three ascending numbers happen by chance. |
+| `RECOVER_TITLE_WORDS` | `8` | A cap on how far a title may run before the prose is assumed to have started. |
+| `RECOVER_MAX_CANDIDATES` | `50 000` | Past this the text is not a book with chapters; give up rather than allocate. |
+
+**The run must be found in linear time, and the obvious implementation is not.** Comparing every
+candidate pair is O(n²) in the *candidate* count, which is a property of the stored text rather than
+anything this code controls: layout-heavy PDF prose keeps its newlines, and every numbered line then
+looks like a heading. A 24 000-candidate book took **23 s** that way — inside a single web request,
+with the whole scan repeating on the next open if a worker timeout killed it.
+
+The fix is to notice that a valid predecessor can only carry one of `RECOVER_MAX_STEP` chapter
+numbers. `recover_chapters()` therefore keeps `best_by_number`, the best chain ending at each chapter
+number, and merges each block's candidates into it **only at block boundaries** — which is exactly
+what enforces "the predecessor is in a strictly earlier block". Six lookups per candidate instead of
+n: the same 24 000 candidates take **0.13 s**, with byte-identical output. `RECOVER_MAX_CANDIDATES`
+then bounds the memory the candidate list itself can take; hitting it returns `[]` and the book falls
+back to a generated outline.
+
+**The heading boundary must accept an ALL-CAPS predecessor.** `_RECOVER_HEADING` matches a number at
+the start of a block, after sentence punctuation, **or** after `(?<=[A-Z]{2})\s`. Without that last
+alternative chapter 1 is missed on any book with a part title, because it reads
+`"…Copyright PART I SILENT SPRING 1 The Madness Years…"`.
+
+**Titles over-read, and that is accepted.** Nothing marks where the heading ends and the chapter's
+first sentence begins. `_recovered_title()` keeps words while they still look like a title and stops
+at the first ordinary lower-case word, at digits (`"China, 1967"`), or at `:`/`;`/`—`; it then pops a
+trailing sentence-starter (`the`, `a`, `it`, `he`, `she`, `this`, …). The results read
+`"The Madness Years China"` and `"Red Coast I Ye Wenjie"` — one word long, and entirely recognisable,
+which is the job. A test fixture whose real title *ends* in a trailer word will lose it; that is the
+rule working, not a bug.
+
+**`_drop_crammed()` removes back matter.** Endnote markers bunched in the last few blocks climb just
+like chapter numbers. Any mark closer to its predecessor than `median_gap // 5` blocks is dropped,
+which kills them while keeping a legitimate `Translator's Note` 38 blocks after the previous chapter.
+**Deduplicating titles would be wrong** — the reference book really does have five distinct chapters
+all called "Three Body".
+
+**`RECOVER_MIN_CHAPTERS` is applied again after pruning.** Pruning can take a run below the floor,
+and a three-entry "Contents" written with `generated = False` would suppress the honest ten-mark
+outline *permanently*, because backfill only runs while a book has no chapters at all.
+
+Recovered chapters are stored with **`generated = False`**: they are the book's own chapters, not
+invented marks, so the panel says "Contents" and carries no disclaimer. There is deliberately no
+third "recovered" value, because `metadata.create_all(checkfirst=True)` cannot add a column to a
+table that already exists in production — it would need a migration to buy a distinction nobody sees.
+
+Two workers can race on the same first request, so the insert is
+`on_conflict_do_nothing(index_elements=["book_id", "idx"])` followed by a re-read through
+`list_chapters()`. A scan is linear in the number of blocks — 0.05 s for the 982-block reference
+book, 0.23 s for a synthetic 4000-block one — and runs once per book ever.
 
 ### Narration is cached and prefetched
 
@@ -324,6 +401,14 @@ Query: `listenerId` (optional). `404` unknown book; `503` database unreachable. 
 no structure and fewer than `MIN_BLOCKS_FOR_OUTLINE` blocks. `generatedOutline` is true only when
 **every** entry is generated, which is what the page keys the "Outline" wording off.
 
+**Empty chapters trigger a one-time recovery.** If `list_chapters()` comes back empty the route calls
+`store.backfill_chapters(book_id)`, which scans the stored block text for a chapter sequence and
+stores whatever it finds (see [Recovering the contents of a book uploaded before chapters
+existed](#recovering-the-contents-of-a-book-uploaded-before-chapters-existed)). It costs one linear
+scan the first time a legacy book is opened and nothing afterwards. A book that genuinely has no
+chapters is re-scanned on each open, which is cheap and keeps the code free of a "we already tried"
+flag column.
+
 The contents ride along with the book rather than getting their own request: the reader always wants
 both, and a table of contents is a handful of rows. A database failure while reading them degrades
 to `chapters: []` rather than failing the book — losing chapter navigation must not lose the book.
@@ -474,6 +559,10 @@ so the table stays small however long someone listens.
 Written in the same transaction as the book and its blocks. `store._valid_marks()` cleans the list
 **once, on the way in**: marks outside `[0, block_count)` are dropped and starts must be strictly
 ascending, so a contents entry can never render a jump to nowhere and no read path has to re-check.
+
+Rows may also arrive later, from `store.backfill_chapters()`, for a book uploaded before chapters
+existed. Those are stored with `generated = False`, because they are the book's own chapters read
+back out of its text; only `blocks.outline()`'s evenly spaced marks are `generated = True`.
 
 ### `bookreader_discussion`
 
@@ -650,8 +739,19 @@ tracks and thumbs — a range input has no cross-browser styling without doing b
 The **Contents** button toggles `#br-toc`, an in-page panel rather than a modal — it sits directly
 under the controls, so glancing at where you are and jumping does not take over the screen. Each
 entry shows its number, its title and how far through the book it starts; the current chapter is
-highlighted, scrolled into view when the panel opens, and re-highlighted on every block change.
-Choosing one seeks and closes the panel.
+highlighted with an accent bar and a tinted row, scrolled into view **within the list** when the
+panel opens, and re-highlighted on every block change. Choosing one seeks and closes the panel.
+
+**Long contents get a filter.** From `TOC_FILTER_FROM = 12` chapters the `#br-toc-filter` search box
+appears above the list; it substring-matches a precomputed `data-search` (number + title, lower-cased)
+and toggles `hidden` on each `<li>`, showing `#br-toc-empty` when nothing matches. Below that many
+chapters a filter is just another thing to look at. The list itself is capped at `22rem` with
+`overflow-y: auto` and `overscroll-behavior: contain`, so a 35-chapter book cannot push the player
+off screen and scrolling to the end of the list does not start scrolling the page behind it.
+
+Because the rows hide rather than unmount, the separator rule is
+`li:not([hidden]) + li:not([hidden])` — plain `li + li` leaves a stray border above the first visible
+row after filtering.
 
 For a generated outline (`generatedOutline: true`) the heading changes to **Outline**, the button
 reads "☰ Outline", and a note explains that the marks are evenly spaced and labelled with the words
@@ -661,6 +761,36 @@ has no chapters at all.
 
 The current chapter's title is also appended to the position line, so it is visible without opening
 anything.
+
+### The page never scrolls itself
+
+Jumping to a chapter, following the narration, opening the contents — none of them may move the
+window. The listener puts the page where they want it and it stays there.
+
+**`scrollIntoView()` is the reason this was broken**, and `{block: "nearest"}` does not fix it: the
+method walks *every* scrollable ancestor up to the document, so scrolling a paragraph into view
+inside `.br-text` also scrolls the document to bring `.br-text` into view. It is replaced by
+`scrollWithin(box, node)`, which measures
+`node.getBoundingClientRect().top - box.getBoundingClientRect().top` and assigns nothing but
+`box.scrollTop`. Both `.br-text` and `.br-toc-list` are already their own scroll containers, so the
+container is always the right place to scroll.
+
+Two smaller sources of the same bug:
+
+- **Focusing an off-screen element scrolls to it.** `openContents()` focuses the filter with
+  `{ preventScroll: true }` — and **only when `(pointer: fine)` matches**. `preventScroll` suppresses
+  the scroll `focus()` itself causes, but nothing stops a phone browser scrolling the document to
+  keep the field clear of the software keyboard it just raised. The contents panel is exactly where
+  that keyboard lands, so touch devices get no auto-focus at all.
+- **iOS Safari zooms — and therefore scrolls — when a control under 16px takes focus.** A
+  `@media (pointer: coarse)` rule raises `.br-toc-filter` and the voice `<select>` to `1rem`.
+
+`openBook()` keeps a window reset, because library → reader is a change of view rather than a move
+within one, but it is instant and conditional on `window.scrollY > 0`.
+
+**Testing this needs care.** Playwright scrolls an element into view before clicking it, which
+silently defeats any assertion about `window.scrollY`; the browser checks click through
+`page.evaluate(el => el.click())` instead.
 
 **Choosing a file is the label's job, and nothing else's.** The drop zone is a
 `<label class="br-drop" for="br-file">` wrapping the file input, so the browser already forwards a
@@ -766,7 +896,13 @@ These were established elsewhere in the repo and are not worth re-probing:
   reasoned unit cases. The failure mode is benign — the bare `except` yields no chapters and the book
   falls back to a generated outline — but it is untested ground.
 - **Chapters are fixed at upload.** Re-uploading is the only way to pick up better extraction, and it
-  creates a second book rather than updating the first.
+  creates a second book rather than updating the first. The one exception is recovery: a book with
+  *no* chapters is re-scanned on every open until it has some.
+- **Recovered titles over-read.** With no marker between a flattened heading and the first sentence,
+  `_recovered_title()` guesses where to stop and usually keeps a word too many —
+  `"The Madness Years China"`. Recognisable, not exact.
+- **Recovery only understands numbered chapters.** A book whose chapters are named but unnumbered, or
+  numbered in words ("Chapter Twelve"), yields nothing and keeps the generated outline.
 - **A discussion session pins the excerpt at `start`.** That is only correct because narration is
   paused throughout; if narration and discussion were ever allowed to run together, the spoiler
   boundary would go stale.

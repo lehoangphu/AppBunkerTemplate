@@ -456,11 +456,35 @@
   margin: 0.6rem 0 0;
   padding: 0;
   /* A long contents list must not push the player off screen — scroll it instead. */
-  max-height: 17rem;
+  max-height: 22rem;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-.br-toc-list li + li {
+.br-toc-filter {
+  width: 100%;
+  margin-top: 0.7rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+.br-toc-filter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.br-toc-empty {
+  margin: 0.8rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.br-toc-list li:not([hidden]) + li:not([hidden]) {
   border-top: 1px solid var(--line);
 }
 
@@ -486,6 +510,13 @@
 .br-toc-entry.is-current {
   color: var(--accent);
   font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.br-toc-label {
+  flex: 1;
+  min-width: 0;
 }
 
 .br-toc-num {
@@ -716,5 +747,15 @@
   .br-play {
     order: -1;
     width: 100%;
+  }
+}
+
+/* iOS Safari zooms the whole page when a control smaller than 16px takes focus,
+   which would undo the "the page never scrolls itself" rule the moment you tap
+   the filter. Touch pointers therefore get a full 16px. */
+@media (pointer: coarse) {
+  .br-toc-filter,
+  .br-option select {
+    font-size: 1rem;
   }
 }

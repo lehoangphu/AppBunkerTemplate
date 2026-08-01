@@ -24,6 +24,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 import db
 
+from . import blocks as blocks_mod
 from .schema import audio, blocks, books, chapters, discussion, ensure_schema, progress
 
 MAX_LISTENER_ID = 64
@@ -206,6 +207,63 @@ def list_chapters(book_id: str) -> list[dict]:
         }
         for record in rows
     ]
+
+
+def backfill_chapters(book_id: str) -> list[dict]:
+    """Give a book that was stored without a contents list one, derived from its own blocks.
+
+    Books uploaded before the app extracted chapters have no chapter rows, and their source file is
+    long gone — blocks are all that is left. That is enough: :func:`blocks_mod.recover_chapters`
+    finds the headings still embedded in the prose, and an evenly spaced outline covers a book that
+    genuinely has no headings, so *every* book ends up with somewhere to jump to.
+
+    Runs once per book and persists the result, so the scan is not repeated on every open. Returns
+    the chapters in the same shape as :func:`list_chapters`.
+    """
+    book_id = clean_id(book_id)
+    if not book_id:
+        return []
+
+    ensure_schema()
+    with db.get_engine().connect() as conn:
+        texts = [
+            record.text
+            for record in conn.execute(
+                select(blocks.c.text).where(blocks.c.book_id == book_id).order_by(blocks.c.idx)
+            ).all()
+        ]
+    if not texts:
+        return []
+
+    found = blocks_mod.recover_chapters(texts)
+    generated = not found
+    if generated:
+        found = blocks_mod.outline(texts)
+    marks = _valid_marks(found, len(texts))
+    if not marks:
+        return []
+
+    with db.get_engine().begin() as conn:
+        # Another worker may have backfilled the same book on a concurrent request; the first one
+        # to land wins and the loser simply reads what is there.
+        conn.execute(
+            pg_insert(chapters)
+            .values(
+                [
+                    {
+                        "book_id": book_id,
+                        "idx": index,
+                        "title": mark["title"],
+                        "start_block": mark["start_idx"],
+                        "generated": generated,
+                    }
+                    for index, mark in enumerate(marks)
+                ]
+            )
+            .on_conflict_do_nothing(index_elements=["book_id", "idx"])
+        )
+
+    return list_chapters(book_id)
 
 
 def list_books(limit: int = 200) -> list[dict]:

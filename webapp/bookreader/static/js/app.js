@@ -28,6 +28,9 @@ const TEXT_MARGIN = 4;
 // a chapter restarts it rather than skipping to the previous one — the same rule a CD player uses.
 const CHAPTER_RESTART_SLACK = 2;
 
+// Past this many chapters, scanning the list beats reading it, so the contents panel grows a filter.
+const TOC_FILTER_FROM = 12;
+
 const $ = (id) => document.getElementById(id);
 
 const el = {
@@ -65,7 +68,9 @@ const el = {
   toc: $("br-toc"),
   tocTitle: $("br-toc-title"),
   tocNote: $("br-toc-note"),
+  tocFilter: $("br-toc-filter"),
   tocList: $("br-toc-list"),
+  tocEmpty: $("br-toc-empty"),
   tocClose: $("br-toc-close"),
 
   discussion: $("br-discussion"),
@@ -339,6 +344,8 @@ function renderChapters() {
     ? "This book carries no chapters of its own, so these are evenly spaced marks labelled with the words they start on."
     : "";
   el.tocNote.hidden = !generated;
+  el.tocFilter.hidden = state.chapters.length < TOC_FILTER_FROM;
+  el.tocFilter.value = "";
 
   const total = state.book ? state.book.blockCount || 1 : 1;
   el.tocList.replaceChildren(
@@ -354,6 +361,7 @@ function renderChapters() {
       number.textContent = String(chapter.idx + 1);
 
       const label = document.createElement("span");
+      label.className = "br-toc-label";
       label.textContent = chapter.title || `Section ${chapter.idx + 1}`;
 
       const at = document.createElement("span");
@@ -361,6 +369,7 @@ function renderChapters() {
       at.textContent = `${Math.round((chapter.startBlock / total) * 100)}%`;
 
       button.append(number, label, at);
+      item.dataset.search = `${chapter.idx + 1} ${chapter.title || ""}`.toLowerCase();
       button.addEventListener("click", () => {
         narrator.seek(chapter.startBlock);
         closeContents();
@@ -369,7 +378,19 @@ function renderChapters() {
       return item;
     })
   );
+  filterChapters();
   highlightChapter();
+}
+
+function filterChapters() {
+  const term = el.tocFilter.hidden ? "" : el.tocFilter.value.trim().toLowerCase();
+  let shown = 0;
+  for (const item of el.tocList.children) {
+    const hit = !term || (item.dataset.search || "").includes(term);
+    item.hidden = !hit;
+    if (hit) shown += 1;
+  }
+  el.tocEmpty.hidden = shown > 0;
 }
 
 function highlightChapter() {
@@ -384,7 +405,13 @@ function openContents() {
   el.toc.hidden = false;
   el.contents.setAttribute("aria-expanded", "true");
   const current = el.tocList.querySelector(".br-toc-entry.is-current");
-  if (current) current.scrollIntoView({ block: "nearest" });
+  if (current) scrollWithin(el.tocList, current);
+  // Focus the filter on a mouse, never on a touch screen: `preventScroll` stops the scroll that
+  // `focus()` itself causes, but it cannot stop the browser scrolling the document to keep the
+  // field above the software keyboard it just raised. On a phone the panel is exactly where that
+  // keyboard lands, so auto-focusing there would move the page — the thing this must never do.
+  const pointerIsFine = window.matchMedia && window.matchMedia("(pointer: fine)").matches;
+  if (!el.tocFilter.hidden && pointerIsFine) el.tocFilter.focus({ preventScroll: true });
 }
 
 function closeContents() {
@@ -441,7 +468,21 @@ function highlightText() {
     node.classList.toggle("is-current", isCurrent);
     if (isCurrent) current = node;
   }
-  if (current) current.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  if (current) scrollWithin(el.text, current);
+}
+
+/** Bring `node` into view inside `box` without ever moving the window.
+ *
+ * `scrollIntoView` walks every scrollable ancestor, so following the narration or jumping to a
+ * chapter would drag the whole page around under the reader. Setting `scrollTop` directly touches
+ * one element and nothing else. */
+function scrollWithin(box, node) {
+  if (!box || !node) return;
+  const top = node.getBoundingClientRect().top - box.getBoundingClientRect().top;
+  const bottom = top + node.offsetHeight;
+  const margin = 8;
+  if (top < 0) box.scrollTop += top - margin;
+  else if (bottom > box.clientHeight) box.scrollTop += bottom - box.clientHeight + margin;
 }
 
 function saveProgressSoon() {
@@ -500,7 +541,9 @@ async function openBook(bookId) {
   el.status.classList.remove("is-error");
   renderPosition();
   ensureText(state.idx);
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  // The library is replaced by the reader, so start at the top of it. This is the only place the
+  // window is ever scrolled — while reading, only the passage pane and the contents list move.
+  if (window.scrollY > 0) window.scrollTo({ top: 0 });
 }
 
 function closeBook() {
@@ -871,6 +914,7 @@ function bind() {
 
   el.contents.addEventListener("click", toggleContents);
   el.tocClose.addEventListener("click", closeContents);
+  el.tocFilter.addEventListener("input", filterChapters);
 
   el.voice.addEventListener("change", () => {
     remember(VOICE_KEY, el.voice.value);

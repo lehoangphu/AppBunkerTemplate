@@ -220,9 +220,12 @@ def register_api(bp) -> None:
                 saved = None
 
         # Chapters ride along with the book rather than needing their own request: the reader always
-        # wants both, and a table of contents is a handful of rows.
+        # wants both, and a table of contents is a handful of rows. A book stored before the app
+        # extracted chapters has none, so one is derived from its blocks on first open and kept.
         try:
             toc = store.list_chapters(book_id)
+            if not toc:
+                toc = store.backfill_chapters(book_id)
         except STORE_ERRORS:
             toc = []
 
