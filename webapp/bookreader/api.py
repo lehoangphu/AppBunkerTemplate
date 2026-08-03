@@ -93,12 +93,73 @@ def _access() -> dict:
     return access.of()
 
 
+def _fraction_read(idx: int, total: int) -> float:
+    """How far through a book a saved position is, as 0..1.
+
+    ``(idx + 1) / total`` rather than ``idx / total``, so that stopping on the last passage counts
+    as finishing the book rather than as one passage short of it. Nothing records whether the last
+    passage was *played* to the end or merely reached, and the difference between the two readings
+    is a single passage, so the generous one is the useful one.
+    """
+    if total <= 0:
+        return 0.0
+    return max(0.0, min(1.0, (idx + 1) / total))
+
+
+def _percent_read(idx: int, total: int) -> int:
+    """The whole-number percentage a library card shows.
+
+    Never rounds *up* to 100: on a long book the last several passages all round to 100, and "100%"
+    on a card that carries no passage count beside it reads as "finished". Only a position that
+    genuinely is at the end reports 100.
+    """
+    fraction = _fraction_read(idx, total)
+    whole = round(fraction * 100)
+    if whole >= 100 and fraction < 1:
+        return 99
+    return max(0, min(100, whole))
+
+
 def _position_phrase(idx: int, total: int) -> str:
     """A human phrase for where the listener is, for the discussion prompt."""
     if total <= 1:
         return ""
-    percent = round(((idx + 1) / total) * 100)
+    percent = round(_fraction_read(idx, total) * 100)
     return f"about {max(1, min(99, percent))}%"
+
+
+def _stamp_progress(shelves: dict, listener_id: str) -> None:
+    """Add ``blockIdx`` and ``percent`` to every listed book this listener has started.
+
+    One query covers both shelves, so a library of any size still costs a single round trip.
+
+    A book with no saved position is left without either key rather than given a zero. The page
+    draws a bar only for books that carry them, so "never opened" shows nothing at all while
+    "opened, still at the beginning" shows an empty bar — a distinction a defaulted ``0`` would
+    destroy.
+
+    Failure is swallowed on purpose. A progress bar is an embellishment on top of the library, and
+    losing the embellishment must never cost somebody the library itself.
+    """
+    if not listener_id:
+        return
+    listed = [book for shelf in shelves.values() for book in shelf]
+    if not listed:
+        return
+
+    try:
+        saved = store.progress_for(
+            listener_id=listener_id, book_ids=[book["id"] for book in listed]
+        )
+    except STORE_ERRORS:
+        return
+
+    for book in listed:
+        idx = saved.get(book["id"])
+        if idx is None:
+            continue
+        book["blockIdx"] = idx
+        book["percent"] = _percent_read(idx, book.get("blockCount") or 0)
 
 
 def _trim_sections(sections: list[dict], budget: int) -> list[dict]:
@@ -152,11 +213,18 @@ def register_api(bp) -> None:
 
     @bp.route("/books")
     def books():
-        """The library, split into other people's public books and the viewer's own."""
+        """The library, split into other people's public books and the viewer's own.
+
+        Each book carries this listener's own position when they have one, so the page can draw a
+        progress bar per card without a request per card.
+        """
+        listener_id = store.clean_listener_id(request.args.get("listenerId", ""))
         try:
             shelves = store.list_library(**_access())
         except STORE_ERRORS:
             return jsonify(public=[], mine=[], persists=False)
+
+        _stamp_progress(shelves, listener_id)
         return jsonify(public=shelves["public"], mine=shelves["mine"])
 
     @bp.route("/books/<book_id>/visibility", methods=["POST"])

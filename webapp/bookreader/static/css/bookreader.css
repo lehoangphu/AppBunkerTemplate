@@ -135,6 +135,42 @@
   color: var(--muted);
 }
 
+/* How far through a book you are, on its card --------------------------------- */
+
+/* The card is a <button>, so everything in here is inline — a block-level element inside a button
+   is invalid and browsers reparent it out of the card entirely. */
+.br-book-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.br-book-bar {
+  flex: 1;
+  height: 0.3rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 25%, transparent);
+  overflow: hidden;
+}
+
+.br-book-bar-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.br-book-percent {
+  flex: none;
+  min-width: 2.5rem;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--muted);
+}
+
 /* Ownership and visibility -------------------------------------------------- */
 
 /* A card is a button plus, on your own books, the visibility row underneath — so the grid item has
@@ -243,6 +279,13 @@
   border-color: var(--muted);
 }
 
+.br-titles {
+  /* Grow so the visibility control is pushed to the far right; min-width:0 lets a long title wrap
+     inside the flex item rather than forcing the header wider than the page. */
+  flex: 1;
+  min-width: 0;
+}
+
 .br-titles h2 {
   margin: 0;
   font-size: 1.2rem;
@@ -253,6 +296,25 @@
   margin: 0.15rem 0 0;
   font-size: 0.85rem;
   color: var(--muted);
+}
+
+/* Who can see the open book, for its owner. Same control as the library card, so it inherits
+   .br-vis, .br-badge and .br-vis-toggle and only needs placing. */
+.br-reader-vis {
+  flex: none;
+  padding-top: 0.15rem;
+}
+
+.br-reader-vis .br-vis {
+  gap: 0.4rem;
+  padding: 0;
+}
+
+@media (max-width: 30rem) {
+  /* Too little room for three columns; let the control drop under the title rather than squeeze it. */
+  .br-reader-head {
+    flex-wrap: wrap;
+  }
 }
 
 .br-player {

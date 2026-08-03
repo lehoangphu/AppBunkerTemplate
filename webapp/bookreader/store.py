@@ -574,6 +574,32 @@ def get_progress(*, listener_id: str, book_id: str) -> int | None:
         ).scalar_one_or_none()
 
 
+def progress_for(*, listener_id: str, book_ids: list[str]) -> dict[str, int]:
+    """Every saved position this listener has among ``book_ids``, as ``{book_id: block_idx}``.
+
+    One query for the whole library rather than one per book: a shelf of twenty books would
+    otherwise cost twenty round trips to render a row of progress bars.
+
+    A book the listener has never opened is simply absent from the result. That absence is
+    meaningful and is not the same as a saved position of ``0`` — "never started" draws no bar at
+    all, where "started, at the very beginning" draws an empty one.
+    """
+    listener_id = clean_listener_id(listener_id)
+    wanted = [clean_id(book_id) for book_id in book_ids]
+    wanted = [book_id for book_id in wanted if book_id]
+    if not listener_id or not wanted:
+        return {}
+
+    ensure_schema()
+    with db.get_engine().connect() as conn:
+        rows = conn.execute(
+            select(progress.c.book_id, progress.c.block_idx).where(
+                progress.c.listener_id == listener_id, progress.c.book_id.in_(wanted)
+            )
+        ).all()
+    return {record.book_id: max(0, record.block_idx or 0) for record in rows}
+
+
 def save_progress(*, listener_id: str, book_id: str, block_idx: int) -> None:
     """Remember where a listener is. Upserted, because this is written constantly while playing."""
     listener_id = clean_listener_id(listener_id)

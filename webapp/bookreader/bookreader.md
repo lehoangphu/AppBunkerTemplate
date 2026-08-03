@@ -338,7 +338,48 @@ Two smaller consequences worth keeping:
   *before* the cache lookup, or a book made private after being public could still be read aloud
   out of a warmed cache entry.
 
+### How far through each book you are
+
+The library draws a bar on every book you have started, and the discussion prompt tells the model
+roughly where you are. Both come from one definition, in `api.py`:
+
+```python
+def _fraction_read(idx: int, total: int) -> float:
+    if total <= 0:
+        return 0.0
+    return min(1.0, (idx + 1) / total)
+```
+
+**`idx + 1`, not `idx`, and that is the whole subtlety.** The saved position is the passage you are
+*on*, and `player.js` clamps it to `blockCount - 1` — so a finished book saves `total - 1` and
+**`idx` never reaches `total`**. Divide by `total` without the `+ 1` and a book you have heard every
+word of reports 99%, forever, with no way to ever reach the end. Counting the passage you stopped on
+as read fixes that, and overstates by at most one passage.
+
+`_percent_read()` then rounds — but **never up to 100**:
+
+```python
+percent = int(round(fraction * 100))
+return min(percent, 99) if fraction < 1.0 else 100
+```
+
+On a 1000-passage book, positions 994 and 998 both round to 100. "100%" beside a title, with no
+passage count next to it, reads as *finished*, and being told a book is finished when forty pages
+remain is worse than being told nothing. Only a genuine `fraction >= 1.0` gets it.
+
+**A book with no saved position carries no progress at all** — the server omits both keys rather
+than sending `0`, and the client tests `typeof book.percent === "number"` rather than truthiness.
+"Never opened" and "opened, still on the first passage" are different facts, and a `0` default
+collapses them into one: every book in the library would sprout an empty bar claiming you had begun
+it.
+
+The reader's own bar is a *different* number and deliberately stays that way. It is a playback
+indicator — `(idx + within) / total`, moving continuously as the current passage plays, rounded
+normally, and it may well show 100% while audio is still going. Position and progress answer
+different questions.
+
 ### Where sign-in is not configured, the rule switches off
+
 
 `GOOGLE_CLIENT_ID` unset means there is no way to know who is asking. Ownership could then be
 neither established nor enforced, and a private book could be opened by nobody at all — including
@@ -435,7 +476,7 @@ the upload zone would be. `user` is the address or `null`, never a token.
 
 ### `GET /books`
 
-No parameters. `200` with two shelves:
+Query: `listenerId` (optional). `200` with two shelves:
 
 ```json
 { "public": [...], "mine": [...] }
@@ -455,6 +496,15 @@ would show the same book twice on one page, and `mine` is the copy that carries 
 
 With `signIn: false` there is nobody to own anything, so every book is returned under `public` and
 `mine` is empty.
+
+**With a `listenerId`, a book that listener has started also carries `blockIdx` and `percent`** —
+their saved position and how far through that puts them. Both keys are **absent** on a book they
+have never opened; see [How far through each book you are](#how-far-through-each-book-you-are) for
+why that is not a `0`.
+
+One query serves the whole page. `_stamp_progress()` calls `store.progress_for()` once with every id
+on both shelves rather than per book, so a 40-book library still costs a single round trip. It
+swallows `STORE_ERRORS`: progress is decoration, and losing it must never cost you the library.
 
 ### `POST /books/<id>/visibility`
 
@@ -721,6 +771,11 @@ total fits under the cap.
 `listener_id`, `book_id`, `block_idx`, `updated_at`. PK `(listener_id, book_id)`. Upserted in place,
 so the table stays small however long someone listens.
 
+Read two ways: `get_progress()` for one book when the reader opens it, and `progress_for(listener_id,
+book_ids)` for the whole library at once, which is what the cards' bars are drawn from. The bulk read
+returns `{}` **before touching the database** when the listener id or the id list is empty — a
+library with nothing on it must not pay for a connection, and neither must a first visit.
+
 ### `bookreader_chapters`
 
 | Column | Type | Notes |
@@ -792,6 +847,7 @@ Every capability disables only itself, and `/` and `/bookreader` always render.
 | The browser cannot open `/bookreader/stream` | The socket sends one `error` frame or fails to connect; the page reports it and leaves discussion mode. Narration is untouched. |
 | Database | `persists: false`. Upload is hidden, the library shows an explanatory empty state, the page stays `200`. |
 | Database, mid-session | Progress writes silently no-op; playback and discussion continue, and discussion transcripts are simply not stored. |
+| Progress lookup fails on a library load | Every book comes back with no `percent`, so the shelves render with no bars at all. The library itself is unaffected — the bulk lookup is wrapped in its own `STORE_ERRORS` catch precisely so decoration cannot cost you the page. |
 | Chapter rows unreadable | `chapters: []` — the Contents button hides itself and ⏮/⏭ fall back to stepping one passage. The book still plays. |
 | Speech fails on one block | `502` for that block only; the player reports it and other blocks still play. |
 
@@ -914,6 +970,48 @@ stacking the card and the visibility row, not the card alone.
 
 The sign-in link carries `?next=` back to `/bookreader`, so signing in returns to the library rather
 than the home page.
+
+### One visibility control, rendered in two places
+
+`visibilityRow(book, onChanged)` builds the badge and the button, and **both the card and the reader
+header call it**. The reader is the place you actually decide a book is worth sharing — having to
+close it, find the card and toggle from there was the gap. Writing the control twice would have been
+smaller today and wrong by the next change; the two copies would drift on wording, on which states
+show a badge, or on what happens after a failed request.
+
+The callback is what makes one function serve both:
+
+| Caller | `onChanged` |
+| ------ | ----------- |
+| card | `() => loadLibrary()` — the shelves may need to swap the book over |
+| reader | update `state.book`, then re-render itself |
+
+It is handed **the server's copy** of the book (`data.book`), not a locally flipped one. A client
+that assumes its own request took effect will happily display a state the database does not hold.
+
+`stopPropagation()` still matters on the card, where the tile underneath opens the book; in the
+reader it is harmless. Keeping it in the shared function is the point — the control cannot be
+dropped into a third place and misbehave.
+
+`renderReaderVisibility()` gates on `state.book.mine` and empties `#br-reader-vis` on close, so the
+last book's control can never linger over the next one.
+
+### A progress bar on each card
+
+`progressBar(book)` returns `null` unless the book carries a numeric `percent`, so an unopened book
+shows nothing — see [How far through each book you are](#how-far-through-each-book-you-are).
+
+It renders **only `<span>`s**. The card is a `<button>`, and a `<div>` inside one is invalid — the
+browser reparents it out of the button, and the bar silently ends up outside the thing it describes.
+That is also why the bar lives inside the card while the visibility row sits beside it: one is
+phrasing content, the other is not.
+
+The bar is `aria-label`led with the title and the percentage, because visually it is a coloured
+sliver with a number beside it and a screen reader would otherwise read the number with no idea what
+it counted.
+
+`loadLibrary()` sends `?listenerId=` — the same browser-local id the reader uses to restore your
+position, so the bars and the resume point can never disagree.
 
 ### The transport controls
 
@@ -1088,6 +1186,12 @@ These were established elsewhere in the repo and are not worth re-probing:
 
 ## Known gaps
 
+- **Progress bars are keyed on the browser, not the account.** `listenerId` lives in
+  `localStorage`, so signing in on a second device shows an empty-looking library until you read
+  there — even though it is the same account. This matches what the reader already does (it restores
+  your position per listener, not per person) and keeping them consistent was the point; fixing it
+  properly means keying `bookreader_progress` on the email as well, and deciding what happens when
+  the same person is at two different points in one book.
 - **No delete.** Removing a book still means deleting rows directly — from six tables,
   `bookreader_chapters` included. Now that books have owners, an owner-scoped delete endpoint is
   finally expressible; it just has not been written.

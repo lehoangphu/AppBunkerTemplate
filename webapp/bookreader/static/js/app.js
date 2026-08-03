@@ -1,10 +1,15 @@
 /* Book Reader front end: the library, the player and discussion mode.
  *
  * A book belongs to whoever uploaded it and is private until they publish it, so the library has two
- * shelves: your books, and everyone else's public ones. Progress and discussion are keyed on a
- * random listener id kept in localStorage rather than on the account, so a saved position survives
- * signing out — and where the site has no sign-in configured at all, there is one undivided library
- * and the page says so.
+ * shelves: your books, and everyone else's public ones. One visibility control serves both the
+ * library card and the reader header, so the two can never offer different choices. Progress and
+ * discussion are keyed on a random listener id kept in localStorage rather than on the account, so a
+ * saved position survives signing out — and where the site has no sign-in configured at all, there
+ * is one undivided library and the page says so.
+ *
+ * Every card carries the bar for how far through that book you are. It comes down with the library
+ * in one request rather than being fetched per book, and a book you have never opened carries no
+ * position at all, so it draws nothing rather than an honest-looking 0%.
  *
  * Discussion mode and narration are mutually exclusive by design — the microphone is open the whole
  * time you are discussing, so the book must not be playing into it. Turning discussion on pauses
@@ -58,6 +63,7 @@ const el = {
   back: $("br-back"),
   title: $("br-title"),
   author: $("br-author"),
+  readerVis: $("br-reader-vis"),
   barFill: $("br-bar-fill"),
   position: $("br-position"),
   status: $("br-status"),
@@ -220,18 +226,56 @@ function bookCard(book) {
   meta.textContent = `${book.format.toUpperCase()} · ${book.blockCount} passages · about ${minutes} min`;
   button.append(meta);
 
+  // Only for a book you have actually started. The server omits the key entirely for one you have
+  // never opened, which is why this tests for the key rather than for a truthy percent — a book you
+  // opened and left at the beginning is genuinely 0% and still deserves its bar.
+  const bar = progressBar(book);
+  if (bar) button.append(bar);
+
   button.addEventListener("click", () => openBook(book.id));
   item.append(button);
 
   // Only your own books carry the badge and the control — on someone else's public book the state
   // is not yours to see or change, and saying "Public" on a shelf titled "Public books" is noise.
-  if (book.mine) item.append(visibilityRow(book));
+  if (book.mine) item.append(visibilityRow(book, () => loadLibrary()));
 
   return item;
 }
 
-/** The "Private / Public" badge and the button that flips it, for a book you own. */
-function visibilityRow(book) {
+/** How far through this book you are, or null if you have never opened it.
+ *
+ * Everything inside a card is phrasing content because the card itself is a `<button>`, and a
+ * `<div>` there is invalid and gets reparented by the browser.
+ */
+function progressBar(book) {
+  if (typeof book.percent !== "number") return null;
+
+  const wrap = document.createElement("span");
+  wrap.className = "br-book-progress";
+
+  const track = document.createElement("span");
+  track.className = "br-book-bar";
+  const fill = document.createElement("span");
+  fill.className = "br-book-bar-fill";
+  fill.style.width = `${book.percent}%`;
+  track.append(fill);
+
+  const label = document.createElement("span");
+  label.className = "br-book-percent";
+  label.textContent = `${book.percent}%`;
+
+  wrap.append(track, label);
+  wrap.setAttribute("aria-label", `${book.percent}% read`);
+  return wrap;
+}
+
+/** The "Private / Public" badge and the button that flips it, for a book you own.
+ *
+ * Shared by the library card and the reader header so the two can never offer different controls or
+ * disagree about what the book's state is. ``onChanged`` receives the book as the server returns it
+ * after the write, which is the authority on what actually happened.
+ */
+function visibilityRow(book, onChanged) {
   const row = document.createElement("div");
   row.className = "br-vis";
 
@@ -251,14 +295,15 @@ function visibilityRow(book) {
     : "Let everyone see and listen to this book";
 
   toggle.addEventListener("click", async (event) => {
-    // The card is a button too, so without this the click would also open the book.
+    // On a card the control sits inside a clickable tile, so without this the click would also open
+    // the book. Harmless in the reader, where the book is already open.
     event.stopPropagation();
     toggle.disabled = true;
     try {
-      await postJson(`${BASE}/books/${book.id}/visibility`, {
+      const data = await postJson(`${BASE}/books/${book.id}/visibility`, {
         visibility: isPublic ? "private" : "public",
       });
-      await loadLibrary();
+      await onChanged(data.book || book);
     } catch (error) {
       toggle.disabled = false;
       uploadStatus(error.message, true);
@@ -272,7 +317,8 @@ function visibilityRow(book) {
 async function loadLibrary() {
   let shelves = { public: [], mine: [] };
   try {
-    const data = await getJson(`${BASE}/books`);
+    // The listener id is what the progress bars are keyed on, so it has to go up with the request.
+    const data = await getJson(`${BASE}/books?listenerId=${encodeURIComponent(LISTENER)}`);
     shelves = { public: data.public || [], mine: data.mine || [] };
   } catch {
     shelves = { public: [], mine: [] };
@@ -600,6 +646,7 @@ async function openBook(bookId) {
   el.title.textContent = data.book.title;
   el.author.textContent = data.book.author || "";
   el.author.hidden = !data.book.author;
+  renderReaderVisibility();
   el.library.hidden = true;
   el.reader.hidden = false;
 
@@ -632,8 +679,33 @@ function closeBook() {
   state.chapters = [];
   closeContents();
   el.reader.hidden = true;
+  el.readerVis.hidden = true;
+  el.readerVis.replaceChildren();
   el.library.hidden = false;
   loadLibrary();
+}
+
+/** Show who can see the open book, for its owner, using the same control as the library card.
+ *
+ * Without this the only way to publish a book is to go back to the library, which is exactly the
+ * moment you stop thinking about the book you were reading.
+ */
+function renderReaderVisibility() {
+  const book = state.book;
+  const mine = Boolean(book && book.mine);
+  el.readerVis.hidden = !mine;
+  if (!mine) {
+    el.readerVis.replaceChildren();
+    return;
+  }
+  el.readerVis.replaceChildren(
+    visibilityRow(book, (updated) => {
+      // Re-read from the server's copy rather than assuming the flip landed, then redraw so the
+      // badge and the button both describe the state that now exists.
+      state.book = { ...book, ...updated };
+      renderReaderVisibility();
+    })
+  );
 }
 
 /* Discussion mode ------------------------------------------------------------ */
