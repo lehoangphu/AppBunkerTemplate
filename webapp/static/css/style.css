@@ -419,6 +419,32 @@ a:focus-visible {
   gap: 1rem;
 }
 
+/* In app-view the launcher frames an app in the iframe, which carries its own sign-in pill. The
+   masthead's own auth control would then be a redundant second button, so hide it while framing. */
+body.is-app .masthead-right .auth {
+  display: none;
+}
+
+/* "Open in full view" breaks the framed app out of the iframe into a standalone top-level page.
+   Only meaningful while framing, so it is hidden until launcher.js adds body.is-app. */
+.masthead-open {
+  display: none;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  transition: color 140ms ease;
+}
+
+body.is-app .masthead-open {
+  display: inline-flex;
+}
+
+.masthead-open:hover {
+  color: var(--text);
+}
+
 /* On every standalone app, the control floats in the top-right corner. base.html renders this
    wrapper; the home launcher blanks it and puts the same control in its masthead instead. */
 .auth-fixed {

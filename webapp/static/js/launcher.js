@@ -19,6 +19,7 @@
   var frame = document.getElementById("app-frame");
   var iframe = document.getElementById("app-iframe");
   var back = document.getElementById("app-back");
+  var openFull = document.getElementById("app-open");
   var grid = document.getElementById("app-grid");
   var sort = document.getElementById("app-sort");
   var search = document.getElementById("app-search");
@@ -49,7 +50,9 @@
     }
     if (directory) directory.hidden = false;
     if (back) back.hidden = true;
+    if (openFull) openFull.hidden = true;
     if (colophon) colophon.hidden = false;
+    document.body.classList.remove("is-app");
     document.title = "Prototype";
   }
 
@@ -66,7 +69,12 @@
     if (directory) directory.hidden = true;
     if (frame) frame.hidden = false;
     if (back) back.hidden = false;
+    if (openFull) {
+      openFull.setAttribute("href", app.url);
+      openFull.hidden = false;
+    }
     if (colophon) colophon.hidden = true;
+    document.body.classList.add("is-app");
     document.title = app.name + " \u2014 Prototype";
   }
 

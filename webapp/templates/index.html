@@ -14,6 +14,9 @@
     <a class="masthead-nav" id="app-back" href="{{ url_for('index') }}" hidden>&larr; All applications</a>
   </div>
   <div class="masthead-right">
+    <a class="masthead-open" id="app-open" href="#" target="_top" hidden title="Open in full view" aria-label="Open app in full view">
+      <span aria-hidden="true">&#8599;</span> Full view
+    </a>
     {% include "_auth.html" %}
     <span class="status">
       <span class="dot" aria-hidden="true"></span>
