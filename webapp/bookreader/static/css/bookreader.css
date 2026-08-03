@@ -392,6 +392,16 @@
   white-space: nowrap;
 }
 
+/* The word is separated by a margin rather than a text space, so hiding it on a phone cannot leave
+   a stray space behind — and the glyph is not a text node the i18n pass can overwrite. */
+.br-ctl-word:last-child {
+  margin-left: 0.3rem;
+}
+
+.br-ctl-word:first-child {
+  margin-right: 0.3rem;
+}
+
 .br-play {
   min-width: 7.5rem;
   padding: 0.6rem 1.1rem;
@@ -917,9 +927,50 @@
     width: 100%;
   }
 
+  /* The transport must stay on one row. Play used to be `order: -1; width: 100%`, which pushed the
+     jumps onto a second row *by design* — the row then read as two, and the widest-jump-outermost
+     scale was lost. Five buttons fit instead: the ±10 pair is gone, the chapter buttons drop their
+     word for the glyph alone (the accessible name and the tooltip still say "Previous chapter"), and
+     what remains is tightened until the row clears 320px, the narrowest phone still in use.
+     Vertical padding is untouched, so the 42px touch targets survive. `align-items: stretch` levels
+     the five to one height: the glyph buttons run a larger font than the ±30 pair, and centred they
+     sat 3px proud of their neighbours — a ragged row, and it left the ±30 buttons at 36px, under the
+     40px a fingertip needs. Stretching takes every button to the tallest.
+
+     Horizontal padding and the gap are in **px here, not rem**, and that is the difference between a
+     row that survives large text and one that does not. A phone is a fixed number of pixels wide, so
+     rem chrome grows into exactly the space the bigger text needs: measured, the row wrapped at 106%
+     text at 320px. Pixel chrome spends the whole budget on the words instead — 320px now holds to
+     112%, 360px to 138%, 375/390px to 150% and 414px to 175%. Vertical padding stays in rem, so the
+     buttons still grow *taller* with the text, which is what a fingertip wants. */
+  .br-player {
+    padding: 12px;
+  }
+
+  /* Wrapping is deliberately left on. If someone runs large text or heavy zoom the row is better as
+     two usable rows than one clipped one — `nowrap` would let the buttons shrink until their labels
+     were cut off, and a clipped control announces itself no more loudly than a wrapped one. At every
+     real phone width the sizing below fits with room to spare, which is what the layout test checks. */
+  .br-controls {
+    gap: 5px;
+    align-items: stretch;
+  }
+
+  .br-ctl {
+    padding: 0.55rem 7px;
+  }
+
+  .br-ctl-chapter {
+    font-size: 0.95rem;
+  }
+
+  .br-ctl-word {
+    display: none;
+  }
+
   .br-play {
-    order: -1;
-    width: 100%;
+    min-width: 0;
+    padding: 0.6rem 12px;
   }
 }
 

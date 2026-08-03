@@ -76,8 +76,6 @@ const el = {
   status: $("br-status"),
   prev: $("br-prev"),
   next: $("br-next"),
-  back10: $("br-back10"),
-  fwd10: $("br-fwd10"),
   back30: $("br-back30"),
   fwd30: $("br-fwd30"),
   play: $("br-play"),
@@ -453,9 +451,7 @@ function renderPosition() {
 
   const atStart = state.idx <= 0;
   const atEnd = state.idx >= total - 1;
-  el.back10.disabled = atStart;
   el.back30.disabled = atStart;
-  el.fwd10.disabled = atEnd;
   el.fwd30.disabled = atEnd;
   el.prev.disabled = atStart;
   el.next.disabled = nextChapterStart() === null;
@@ -1211,8 +1207,6 @@ function bind() {
     const target = nextChapterStart();
     if (target !== null) narrator.seek(target);
   });
-  el.back10.addEventListener("click", () => narrator.nudge(-10));
-  el.fwd10.addEventListener("click", () => narrator.nudge(10));
   el.back30.addEventListener("click", () => narrator.nudge(-30));
   el.fwd30.addEventListener("click", () => narrator.nudge(30));
 

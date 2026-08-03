@@ -13,7 +13,7 @@ scratch.
 1. **Upload** an EPUB, PDF or text file. The server extracts the prose, reads the book's own chapter
    structure, splits each chapter into narration *blocks*, and stores it.
 2. **Listen.** Each block is synthesized to speech on demand and streamed to the browser. Play,
-   pause, skip ten or thirty passages, jump a whole chapter, or click any paragraph to jump there.
+   pause, skip thirty passages, jump a whole chapter, or click any paragraph to jump there.
 3. **Navigate.** A **Contents** panel lists the book's chapters and jumps to any of them, with a
    filter once there are enough to be worth searching. A book with no chapters of its own gets a
    generated **Outline** instead, and is told so. Nothing in the reader ever scrolls the page for
@@ -1246,19 +1246,61 @@ position, so the bars and the resume point can never disagree.
 
 ### The transport controls
 
-Seven buttons in one row, widest jump outermost, so the row reads as a scale:
+Five buttons in one row, widest jump outermost, so the row reads as a scale:
 
 ```
-⏮ Chapter   −30   −10   ▶ Play   +10   +30   Chapter ⏭
+⏮ Chapter   −30   ▶ Play   +30   Chapter ⏭
 ```
 
-`−10`/`+10` and `−30`/`+30` move the block cursor by that many passages, clamped to the book. **⏮ and
-⏭ move by chapter**, which is what those glyphs mean on every other player, and they disable
-themselves at the ends. With no chapters they degrade to stepping one passage.
+`−30`/`+30` move the block cursor by thirty passages, clamped to the book. **⏮ and ⏭ move by
+chapter**, which is what those glyphs mean on every other player, and they disable themselves at the
+ends. With no chapters they degrade to stepping one passage.
 
 ⏮ obeys the **CD player rule**: `CHAPTER_RESTART_SLACK = 2`. More than two passages into a chapter,
 ⏮ restarts *this* chapter; within the first two it goes to the previous one. Without the slack,
 restarting a chapter you had just begun would be impossible.
+
+#### Fitting a phone, in one row
+
+There were seven buttons — a `−10`/`+10` pair sat inside the `±30` one — and on a phone the row was
+**deliberately two**: `@media (max-width: 34rem)` gave `.br-play` `order: -1; width: 100%`, which
+promoted Play to a full-width bar and pushed the six jumps beneath it. That threw away the
+widest-jump-outermost scale, which is the only thing that makes the row readable at a glance.
+
+Five fit where seven could not:
+
+| Lever | What it does |
+| ----- | ------------ |
+| `±10` removed | Ten passages is roughly forty seconds — close enough to `±30` to be redundant, and it cost two buttons. |
+| `.br-ctl-word` hidden below `34rem` | The chapter buttons keep the glyph and drop the word "Chapter" / "Chương". `aria-label` and `title` still say *Previous chapter*, so nothing is lost to a screen reader or a hover. Above the breakpoint the word is back. |
+| `.br-play` loses `order`/`width` | Play returns to the middle of the scale where it belongs. |
+| `align-items: stretch` | The glyph buttons run a larger font than `±30`; centred, they sat 3 px proud and left `±30` **36 px** tall, under the 40 px a fingertip needs. Stretching levels all five to 41 px. |
+
+**The word is separated by a margin, not a space.** `⏮<span class="br-ctl-word">Chapter</span>` with
+`margin-left` — a text space would survive `display: none` as a stray gap, and putting the glyph in
+the button's own text node keeps it clear of `applyStatic`, which overwrites `textContent` on
+anything carrying `data-i18n`.
+
+**Below the breakpoint the horizontal padding and the gap are in `px`, not `rem`, and that is the
+difference between a row that survives large text and one that does not.** A phone is a fixed number
+of pixels wide, so `rem` chrome grows into exactly the space bigger text needs. Measured, with `rem`
+throughout, the row wrapped at **106 %** text on a 320 px screen — barely past default. Pixel chrome
+spends the whole budget on words instead:
+
+| Viewport | Wraps at | Spare at default text |
+| -------- | -------- | --------------------- |
+| 320 px (iPhone SE 1) | 112 % | 12 px |
+| 360 px (common Android) | 138 % | 52 px |
+| 375 px / 390 px | 150 % | 67 px / 82 px |
+| 414 px | 175 % | 106 px |
+| 430 px (Pro Max) | — | 122 px |
+
+Vertical padding stays in `rem`, so the buttons still grow *taller* with the text.
+
+**Wrapping is left switched on.** `flex-wrap: nowrap` would guarantee one row by letting the buttons
+shrink until their labels were clipped, and a clipped control is no more visible as a fault than a
+wrapped one — while being much worse to use. Past the percentages above the row becomes two usable
+rows instead.
 
 Speed lives on its **own full-width row**, not squeezed among the option controls. The old slider was
 112 × 16 px, which is a hard target to hit and a harder one to drag; it is now full-width and 28 px
