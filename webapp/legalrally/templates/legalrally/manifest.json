@@ -1,0 +1,20 @@
+{
+  "name": "LegalRally",
+  "short_name": "LegalRally",
+  "description": "Turn the commute into a time-trial against a clock that never moves.",
+  "start_url": "/legalrally/",
+  "scope": "/legalrally/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f0f0f",
+  "theme_color": "#0f0f0f",
+  "categories": ["navigation", "games", "travel"],
+  "icons": [
+    {
+      "src": "{{ icon }}",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

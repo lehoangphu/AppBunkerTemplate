@@ -1,0 +1,603 @@
+/* LegalRally — mobile-first.
+ *
+ * Built on the shared design tokens in static/css/style.css; everything here is prefixed `lr-` so
+ * nothing can leak into another app. Two constraints drive the layout:
+ *
+ * 1. It is read at a glance, in a windscreen mount, in daylight. The clock and the pace number are
+ *    enormous, the touch targets are thumb-sized, and colour carries meaning (green = ahead,
+ *    red = behind, amber = over the limit) with text saying the same thing for anyone who cannot
+ *    see the difference.
+ * 2. Nothing may reflow while moving. Numbers are tabular so the countdown does not jitter, and the
+ *    gauges keep a fixed height whatever they contain.
+ */
+
+.lr {
+  --lr-ahead: #17a05a;
+  --lr-behind: #e0301e;
+  --lr-warn: #b26a00;
+  width: 100%;
+  max-width: 34rem;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  flex: 1;
+}
+
+.lr-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+/* The consent gate is an overlay, not a section in the flow. It has to genuinely block the app —
+ * a card the driver can simply scroll past is not a gate. It doubles as "The rules", reachable
+ * from the footer at any time, which is why dismissing it is a plain button rather than a route. */
+.lr-consent {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  overflow-y: auto;
+  justify-content: center;
+  padding: 1.25rem;
+  background: var(--bg);
+}
+
+.lr-consent > .lr-card {
+  width: 100%;
+  max-width: 30rem;
+  margin: 0 auto;
+}
+
+.lr-head {
+  padding-top: 0.5rem;
+}
+
+.lr-title {
+  margin: 0;
+  font-size: 1.9rem;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.lr-lede {
+  margin: 0.35rem 0 0;
+  color: var(--muted);
+}
+
+.lr-h2 {
+  margin: 0;
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+}
+
+.lr-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.lr-card-tight {
+  gap: 0.75rem;
+}
+
+.lr-label {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.lr-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* 16px minimum, or iOS zooms the whole page the moment the field is focused. */
+.lr-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 16px;
+  padding: 0.7rem 0.75rem;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.lr-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.lr-btn {
+  font: inherit;
+  font-weight: 600;
+  min-height: 2.9rem;
+  padding: 0.6rem 1rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.lr-btn:active {
+  transform: translateY(1px);
+}
+
+.lr-btn-primary {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
+}
+
+.lr-btn-danger {
+  background: var(--lr-behind);
+  border-color: var(--lr-behind);
+  color: #fff;
+}
+
+.lr-btn-ghost {
+  min-width: 2.9rem;
+}
+
+.lr-btn-block {
+  width: 100%;
+}
+
+.lr-btn[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lr-linkbtn {
+  font: inherit;
+  font-size: 0.85rem;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--muted);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.lr-note {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  min-height: 1.2em;
+}
+
+.lr-rules {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  font-size: 0.92rem;
+}
+
+/* Destination suggestions ------------------------------------------------- */
+
+.lr-suggest {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.lr-suggest li button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  padding: 0.7rem 0.75rem;
+  min-height: 2.9rem;
+  background: var(--surface);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.lr-suggest li:last-child button {
+  border-bottom: 0;
+}
+
+.lr-suggest small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* Route options ----------------------------------------------------------- */
+
+.lr-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.lr-option {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.lr-option-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.lr-option-name {
+  margin: 0;
+  font-size: 1.1rem;
+  letter-spacing: -0.01em;
+}
+
+.lr-option-eta {
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lr-option-tag {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.lr-option-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lr-chip {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.1rem 0.55rem;
+}
+
+.lr-chip-delay {
+  color: var(--lr-behind);
+  border-color: currentColor;
+}
+
+/* Drive ------------------------------------------------------------------- */
+
+.lr-clockbar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 0.25rem;
+}
+
+.lr-clock {
+  font-size: clamp(3rem, 18vw, 4.75rem);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.lr-clock.is-out {
+  color: var(--lr-behind);
+}
+
+.lr-pace {
+  font-size: clamp(1.6rem, 9vw, 2.4rem);
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.lr-pace.is-ahead {
+  color: var(--lr-ahead);
+}
+
+.lr-pace.is-behind {
+  color: var(--lr-behind);
+}
+
+.lr-clocknote {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.lr-maneuver {
+  display: flex;
+  gap: 0.9rem;
+  align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1rem;
+  min-height: 6rem;
+}
+
+.lr-maneuver-icon {
+  font-size: 2.6rem;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+
+.lr-maneuver-text {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.lr-maneuver-dist {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lr-gauges {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+}
+
+.lr-gauge {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0.6rem 0.5rem;
+  text-align: center;
+  min-height: 4.2rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.lr-gauge-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.lr-gauge-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--muted);
+}
+
+.lr-gauge-limit.is-over {
+  border-color: var(--lr-behind);
+  color: var(--lr-behind);
+}
+
+.lr-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.lr-progress span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--text);
+  transition: width 0.4s linear;
+}
+
+.lr-warn {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--lr-warn);
+  border-radius: var(--radius);
+  color: var(--lr-warn);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.lr-warn.is-void {
+  border-color: var(--lr-behind);
+  color: var(--lr-behind);
+}
+
+.lr-driveactions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+/* While moving, everything that is not a huge target gets out of the way. */
+.lr.is-moving .lr-input,
+.lr.is-moving .lr-suggest,
+.lr.is-moving .lr-linkbtn {
+  pointer-events: none;
+  opacity: 0.4;
+}
+
+/* Result ------------------------------------------------------------------ */
+
+.lr-verdict {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.lr-scoreline {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+  text-align: center;
+}
+
+.lr-scoreline > div {
+  display: flex;
+  flex-direction: column;
+}
+
+.lr-big {
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.lr-big.is-ahead {
+  color: var(--lr-ahead);
+}
+
+.lr-big.is-behind {
+  color: var(--lr-behind);
+}
+
+.lr-small {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--muted);
+}
+
+.lr-points {
+  margin: 0;
+  font-weight: 600;
+}
+
+/* Leaderboard and profile ------------------------------------------------- */
+
+.lr-boardhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.lr-toggle {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.lr-toggle button {
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 0.3rem 0.75rem;
+  min-height: 2rem;
+  border: 0;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.lr-toggle button.is-on {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.lr-board {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.lr-board li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+
+.lr-board li:last-child {
+  border-bottom: 0;
+}
+
+.lr-board li.is-you {
+  font-weight: 700;
+}
+
+.lr-board .lr-rank {
+  width: 1.6rem;
+  color: var(--muted);
+}
+
+.lr-board .lr-who {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lr-board img {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+
+.lr-profile {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.6rem;
+  text-align: center;
+}
+
+.lr-profile div {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Footer ------------------------------------------------------------------ */
+
+.lr-foot {
+  margin-top: auto;
+  padding-top: 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+@media (min-width: 40rem) {
+  .lr-options {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .lr-options .lr-option:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lr-progress span {
+    transition: none;
+  }
+}

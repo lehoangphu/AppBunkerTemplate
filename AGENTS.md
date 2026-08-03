@@ -213,6 +213,14 @@ dynamic, DB-backed directory.
 - The fill-viewport chain is `.shell` (`min-height:100vh`, flex column) → `main.launcher` (`flex:1`)
   → `.app-frame` (`flex:1`) → `iframe` (`flex:1`, `min-height:32rem`). Keep it intact or the framed
   app collapses.
+- **Powerful browser features must be delegated to the frame or they are denied outright.**
+  `#app-iframe` carries `allow="geolocation; screen-wake-lock; microphone; autoplay"`. Permissions
+  Policy defaults to `self` for the top document only, so a framed app asking for geolocation gets a
+  silent denial with no prompt and no error worth reading. Add to that list when an app needs a new
+  capability; there is no per-app opt-in.
+- **Install prompts and OAuth navigations only work top-level.** That is what the "Full view" button
+  (`#app-open`) is for — a PWA cannot be installed from inside the frame, and Google's sign-in page
+  refuses to render in one (hence `target="_top"` on the auth control).
 
 ### DB-backed catalog — `webapp/catalog.py`
 
@@ -315,6 +323,13 @@ end up at the root of the deployment package. Azure's Oryx build system requires
   concurrency instead. For the same reason the App Service must stay on **one instance** — scaling
   out splits rooms exactly the same way. Moving rooms to a shared backplane (Redis pub/sub) is the
   only way to lift that.
+
+  **A second app now depends on that too.** LegalRally keeps live run state — decoded route geometry,
+  distance travelled, the speeding accumulator and the clock — in `webapp/legalrally/api.py`'s
+  in-process caches, because re-reading and re-decoding the route on every GPS fix would be absurd. A
+  second worker would put `POST /api/runs` and `POST /api/runs/<id>/samples` in different processes
+  and every drive would 410 mid-journey. Treat one worker, one instance as a **platform invariant**,
+  not a Translator detail.
 
   **WebSockets must stay enabled** on the web app (`az webapp config set --web-sockets-enabled true`)
   or the upgrade is rejected at Azure's front end and every live path silently falls back to the
@@ -747,6 +762,57 @@ WebSocket carrying their microphone up and everyone else's translated voice down
 - Anything reachable through the SDKs for the above (e.g. Communication Services calling/chat) is
   fair game; add the client library to `webapp/requirements.txt` and read its connection string
   from the environment — never inline it.
+
+### Mapping, routing and navigation — HERE, not Google
+
+| Service | Purpose | Env vars |
+| ------- | ------- | -------- |
+| **HERE Routing v8 + Autosuggest** | Traffic-aware car routes, per-segment legal speed limits, place search | `HERE_API_KEY` (**server-side only**) |
+| **HERE Maps API for JavaScript 3.2** | Map tiles in the browser | `HERE_MAPS_JS_KEY` (domain-restricted) |
+
+**Use HERE for anything map- or navigation-shaped, and do not reach for Google.** This is a
+licensing decision taken against primary sources, not a preference:
+
+- Google Maps Platform ToS **§3.2.3(d)** ("No Re-Creating Google Products or Features") forbids
+  apps "substantially similar to… another Google product" and names real-time navigation as the
+  example, and there is **no web Navigation SDK** — Navigation is Android/iOS only.
+- HERE Platform Terms (Sept 2023) **§6.3(a)** bans integrating into a vehicle system but states in
+  terms that "a mobile device that is connected to a vehicle for the purpose of projecting… **is not
+  an integration**" — which is exactly a phone in a windscreen mount.
+- **Never mix providers.** Google requires Directions results be shown on a Google map; HERE has its
+  own content rules. One provider end to end.
+- **Attribution is mandatory** (HERE §13.1): display `© HERE` wherever their data appears.
+
+**Two keys, because only one of them may reach the browser.** Map tiles are fetched by the browser
+and cannot be proxied cheaply, so the "never send a service key to the browser" rule is honoured by
+splitting the key rather than breaking it: `HERE_API_KEY` does routing and search and never leaves
+the process, and `HERE_MAPS_JS_KEY` can only fetch tiles and is restricted in the HERE console to
+`appbunker.org`, `www.appbunker.org` and `localhost`. Never use the routing key in a template.
+
+**Neither key is set on the App Service yet** — LegalRally ships demo-only in production until they
+are:
+
+```powershell
+az webapp config appsettings set --resource-group prototype --name PhuPrototype `
+  --settings HERE_API_KEY=<...> HERE_MAPS_JS_KEY=<...>
+```
+
+`webapp/legalrally/here.py` is the reference client, and its docstring records the parameter facts
+that are easy to get wrong. The important ones, verified against the live OpenAPI spec (v8.160.0) —
+**do not re-derive them**:
+
+- Auth is an **`apiKey=` query param**, not a header.
+- **Traffic is on by default and there is no `departureTime=now`** — *omitting* `departureTime` is
+  how you ask for now. `departureTime=any` disables time-aware routing entirely.
+- Speed limits come from **`spans=maxSpeed`** (`speedLimit` is deprecated) and are in **m/s**. Any
+  `spans` requires `return=polyline`.
+- Highway avoidance is **`avoid[features]=controlledAccessHighway`** — there is no `motorway` value.
+- `alternatives` is an integer capped at **6**.
+- Geometry is HERE **flexible polyline**, not Google's encoding — `webapp/legalrally/polyline.py`
+  decodes it with no new dependency.
+- **A routing outage must not fall back to synthesised geometry.** LegalRally returns 502/429 and
+  says so. Inventing roads for someone at a wheel is the one failure a navigation app must not have;
+  its demo route is gated to test drives for exactly this reason.
 
 ## Third-party service credentials
 

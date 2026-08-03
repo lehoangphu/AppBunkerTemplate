@@ -46,4 +46,13 @@ SUB_APPS: list[SubApp] = [
         url="/bookreader",
         tag="In development",
     ),
+    SubApp(
+        name="LegalRally",
+        description=(
+            "Turn the commute into a time-trial: lock in the ETA, then race a clock that never "
+            "moves — where speeding voids the run rather than winning it."
+        ),
+        url="/legalrally",
+        tag="In development",
+    ),
 ]

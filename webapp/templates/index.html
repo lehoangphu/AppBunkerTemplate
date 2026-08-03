@@ -87,7 +87,15 @@
   </div>
 
   <section class="app-frame" id="app-frame" hidden>
-    <iframe id="app-iframe" title="Application" src="about:blank"></iframe>
+    <!-- Permissions must be delegated explicitly: a framed page is denied geolocation and the wake
+         lock even on the same origin, which LegalRally needs. Install prompts are top-level only,
+         so drivers are still nudged to the "Full view" button. -->
+    <iframe
+      id="app-iframe"
+      title="Application"
+      src="about:blank"
+      allow="geolocation; screen-wake-lock; microphone; autoplay"
+    ></iframe>
   </section>
 </main>
 {% endblock %}
