@@ -8,8 +8,10 @@ Served at `/meetingapp`. Blueprint name `meetingapp`. Owns one table, `meetingap
 
 ## What it does, and what is real
 
-The Chat and Calendar screens are **faithful visual replicas** of the Teams mobile app, painted from
-**seeded sample data** (`fixtures.py`). They are not real messaging or real event storage.
+The Chat and Calendar screens keep the Teams-mobile **layout** (search, filters, day timeline, week
+strip) but start **empty** — there is no fabricated content: no fake conversations, no fake meetings,
+no fake people. They are honest empty shells awaiting real backends. The Calendar shows the **real
+current week and month**, client-side. `fixtures.py` holds the (currently empty) chat/event data.
 
 The **one real feature** is identity + directory:
 
@@ -31,7 +33,7 @@ user. The moment a second colleague signs in, each can find the other.
 | `api.py` | The JSON API: `/config`, `/api/me`, `/api/people`, `/api/chats`, `/api/calendar`. |
 | `directory.py` | The real feature: `remember()` (upsert on visit) and `search()` (tenant search over real users only; returns nothing when the DB is down). |
 | `schema.py` | The one table `meetingapp_people` + lazy `ensure_schema()`. |
-| `fixtures.py` | Seeded sample data for the Chat and Calendar *visual replicas* — chat threads and calendar events. It holds **no people**; the directory is real-only. |
+| `fixtures.py` | Chat/Calendar data for the API. Currently **empty** (`CHATS = {pinned:[], recent:[]}`, `CALENDAR_EVENTS = []`) — no fabricated content. Where real backends would surface later. |
 | `templates/meetingapp/index.html` | The whole shell: SVG sprite, sign-in gate, Chat view, Calendar view, placeholder views, bottom tab bar. Server decides gate-vs-app via `data-*` on `.ma-root`. |
 | `static/css/meetingapp.css` | `.ma-`-prefixed Teams-mobile styling. Uses `:has(.ma-root)` to make `.shell` full-bleed and hide shared chrome on this page only. |
 | `static/js/meetingapp.js` | Client: boot/gate logic, tab hash-routing, chat/people/calendar rendering. |
@@ -72,8 +74,8 @@ All routes are `GET` and live under `/meetingapp`. Data endpoints refuse a signe
 | `/meetingapp/config` | none | `{ "enabled": bool, "signedIn": bool, "persists": bool }` |
 | `/meetingapp/api/me` | required | `{ sub, name, given_name, email, picture }`, or `401 {"error":"not signed in"}` |
 | `/meetingapp/api/people?q=` | required | `{ query, people: [ {id, name, email, given_name, picture, is_sample} ] }`. Excludes the caller. `401` when signed out. |
-| `/meetingapp/api/chats` | required | `{ pinned: [...], recent: [...] }` (seeded). `401` when signed out. |
-| `/meetingapp/api/calendar?date=` | required | `{ label, events: [...] }` (seeded; `date` is accepted but ignored in v1). `401` when signed out. |
+| `/meetingapp/api/chats` | required | `{ pinned: [...], recent: [...] }` — currently both empty. `401` when signed out. |
+| `/meetingapp/api/calendar?date=` | required | `{ label, events: [...] }` — currently `events` empty and `label` blank (`date` accepted but ignored). `401` when signed out. |
 | `/meetingapp/static/<path>` | none | Static assets. |
 
 `/config` flags are independent and each capability disables only itself:
@@ -82,7 +84,9 @@ All routes are `GET` and live under `/meetingapp`. Data endpoints refuse a signe
 - `signedIn` — `identity.current_user() is not None`.
 - `persists` — `db.is_configured()`: false → real people are not remembered and search returns nothing (the directory has no content of its own).
 
-### Response shapes (seeded)
+### Response shapes (chat/calendar item schema, for when data returns)
+
+The lists are empty today, but the client renders these shapes when items exist:
 
 - **Chat item** (`pinned`/`recent`): `{ id, kind, title, preview, time, unread, color, presence, muted, meeting, mentioned }` (some items also carry an `attachment` flag). `kind` is `pinned` or `recent`; `presence` is a Teams presence string; `color` seeds the initials avatar.
 - **Calendar event**: `{ id, title, subtitle, category, start, end, tentative, column, columns }`. `start`/`end` are decimal hours; `column`/`columns` place side-by-side events; `tentative` draws the hatched fill; `subtitle` renders e.g. "Microsoft Teams Meeting".
@@ -112,15 +116,18 @@ whole (capped) directory so the People screen opens populated.
 - **`identity.py`** — `current_user() -> dict|None`, `is_enabled() -> bool`, `dev_preview_active() -> bool`. The preview stand-in is `{sub:"dev-preview", email:"preview@meetingapp.local", name:"Preview User"}`.
 - **`directory.py`** — `remember(user)` (idempotent upsert, best-effort), `search(query)` (tenant search over real users only; returns `[]` when the DB is unreachable). `DIRECTORY_ERRORS = (SQLAlchemyError, OSError, RuntimeError)` — `RuntimeError` matters because `db.get_engine()` raises it when no connection string is set.
 - **`schema.py`** — `people` table, `ensure_schema()` (lazy, lock-guarded, concurrent-creator tolerant), `TABLE_PREFIX = "meetingapp_"`.
-- **`fixtures.py`** — `CHATS` (2 pinned + 6 recent), `CALENDAR_DAY_LABEL` (`"August"`), `CALENDAR_EVENTS` (9). No people — the directory is real-only.
+- **`fixtures.py`** — `CHATS = {pinned:[], recent:[]}`, `CALENDAR_DAY_LABEL = ""`, `CALENDAR_EVENTS = []`. All empty — no fabricated content anywhere.
 
 ## Client modules
 
 `meetingapp.js` (ES module) reads server-decided state from `data-*` on `.ma-root`, reveals the gate
 or the app, hydrates the current-user avatars, wires the six bottom tabs (hash routing `#chat`,
-`#calendar`, …), renders the chat list (Pinned/Recent with All/Unread/@Mentions/Meetings filters),
-runs the debounced People search against `/api/people`, and lays out the calendar timeline lazily
-(only when the Calendar tab is first shown, because it needs a non-zero width) and on resize.
+`#calendar`, …), renders the chat list (Pinned/Recent with All/Unread/@Mentions/Meetings filters, or a
+"No chats yet." empty state), runs the debounced People search against `/api/people`, builds the
+**real current week** (Sunday–Saturday containing today, today marked) and current month label via
+`buildWeek()`, and lays out the calendar timeline lazily (only when the Calendar tab is first shown,
+because it needs a non-zero width) and on resize. The visible day window is `CAL_START_HOUR = 8` to
+`CAL_END_HOUR = 20`.
 
 CSS uses `:has(.ma-root)` to scope shared-shell overrides (full-bleed, hidden footer/auth chrome) to
 this page only. All classes are `.ma-`-prefixed so nothing leaks between apps.
@@ -148,7 +155,7 @@ to the local directory — expected, and visible as "Preview User".
 | ------- | ------ |
 | Google credentials | `enabled:false`; the gate shows "sign-in unavailable"; the rest of the site is unaffected. |
 | Signed out | `signedIn:false`; the gate shows the sign-in screen; data endpoints return `401`. |
-| Database | `persists:false`; real people are not remembered; `search()` and the People screen return nothing (the directory is real-only, with no seeded content to fall back to); Chat and Calendar still render from fixtures. `RuntimeError` from an unconfigured engine is caught, not surfaced. |
+| Database | `persists:false`; real people are not remembered; `search()` and the People screen return nothing (the directory is real-only, with no seeded content to fall back to); Chat and Calendar render their empty states. `RuntimeError` from an unconfigured engine is caught, not surfaced. |
 
 ## Deployment
 
@@ -161,7 +168,7 @@ is inert there regardless).
 ## Rebuild order
 
 1. `schema.py` — the table + `ensure_schema()`. Verify `import app` still resolves the WSGI callable.
-2. `fixtures.py` — the chats and events for the two replica screens (no people).
+2. `fixtures.py` — empty `CHATS`/`CALENDAR_EVENTS` (no fabricated content).
 3. `directory.py` — `remember()`/`search()`, real-only. Verify search returns `[]` with the DB unreachable, and finds a real user once one has signed in.
 4. `identity.py` — identity + preview. Verify `dev_preview_active()` is False when `WEBSITE_HOSTNAME` is set.
 5. `api.py` — the five endpoints; confirm `401` when signed out, `200` when signed in.
@@ -171,12 +178,12 @@ is inert there regardless).
 
 ## Known gaps
 
-- **Chat and Calendar are non-functional replicas.** No real messages, no real events, no writes for
-  either. `?date=` on `/api/calendar` is accepted but ignored — every day returns the same seeded
-  events.
-- **Visual fidelity to the screenshots is verified structurally, not pixel-compared.** Presence-dot
-  placement, tentative hatch, and week-strip today/selected markers were built to match but not diffed
-  against the originals.
+- **Chat and Calendar are empty, non-functional shells.** No real messages, no real events, no
+  writes, and no seeded content — the lists render their empty states. The Calendar shows the real
+  current week/month but no events; `?date=` on `/api/calendar` is accepted but ignored.
+- **Visual fidelity to the screenshots is verified structurally, not pixel-compared.** The Chat/Calendar
+  chrome (search, filters, day timeline, week strip) matches the reference but was not diffed against
+  the originals.
 - **The real Google sign-in flow has not been exercised end to end locally** (no OAuth client on the
   dev machine); it was verified via an injected test-client session and the local preview. The
   directory upsert + cross-user search *are* verified against local Postgres.

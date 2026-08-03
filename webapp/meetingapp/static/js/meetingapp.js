@@ -6,8 +6,9 @@
  * sign-in gate or the app) with no flash, then hydrates the two real screens.
  *
  * Chat and Calendar are painted from the JSON API rather than inlined, so both render the same way:
- * fetch, then draw. The one genuinely live piece is the search box, which queries the tenant
- * directory (`/meetingapp/api/people`) — everything else is seeded sample content.
+ * fetch, then draw. They start empty — no fabricated conversations or events — and the Calendar
+ * shows the real current week and month. The one genuinely live data source is the search box, which
+ * queries the tenant directory (`/meetingapp/api/people`) of real signed-in users.
  */
 
 const root = document.querySelector(".ma-root");
@@ -218,6 +219,9 @@ function renderChatList() {
     if (recent.length) {
       html += `<div class="ma-section-label">Recent</div>` + recent.map(rowHTML).join("");
     }
+    if (!html) {
+      html = `<div class="ma-coming">No chats yet.</div>`;
+    }
     list.innerHTML = html;
   } else {
     const all = [...(chatData.pinned || []), ...(chatData.recent || [])].filter(matchesFilter);
@@ -261,29 +265,42 @@ function personHTML(person) {
 }
 
 /* ---- Calendar ------------------------------------------------------------------------------- */
-const CAL_START_HOUR = 12;
+const CAL_START_HOUR = 8;
 const CAL_END_HOUR = 20;
 const CAL_HOUR_H = 60;
 const CAL_GUTTER = 52;
 const CAL_RIGHT_PAD = 12;
 
-// The sample week from the screenshot: Aug 2–8, day 5 selected, day 3 marked today.
-const WEEK = [
-  { dow: "S", num: 2 }, { dow: "M", num: 3 }, { dow: "T", num: 4 },
-  { dow: "W", num: 5 }, { dow: "T", num: 6 }, { dow: "F", num: 7 }, { dow: "S", num: 8 },
-];
-const WEEK_SELECTED = 3;
-const WEEK_TODAY = 1;
+// The real current week (Sunday–Saturday containing today), with today marked and selected. No
+// fabricated dates — the calendar reflects the actual date it is opened on.
+const DOW_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
 
-let calData = { label: "August", events: [] };
+function buildWeek() {
+  const today = new Date();
+  const sunday = new Date(today);
+  sunday.setDate(today.getDate() - today.getDay());
+  const week = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(sunday);
+    d.setDate(sunday.getDate() + i);
+    week.push({ dow: DOW_LETTERS[i], num: d.getDate() });
+  }
+  return { week, todayIdx: today.getDay(), month: today.toLocaleString(undefined, { month: "long" }) };
+}
+
+const { week: WEEK, todayIdx: WEEK_TODAY, month: CAL_MONTH } = buildWeek();
+const WEEK_SELECTED = WEEK_TODAY;
+
+let calData = { label: CAL_MONTH, events: [] };
 
 async function loadCalendar() {
   try {
     calData = await getJSON("/api/calendar");
   } catch {
-    calData = { label: "August", events: [] };
+    calData = { label: CAL_MONTH, events: [] };
   }
-  $("#ma-cal-title").textContent = calData.label || "August";
+  // Always show the real current month, regardless of any server fallback label.
+  $("#ma-cal-title").textContent = CAL_MONTH;
   renderWeek();
 }
 
