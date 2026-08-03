@@ -596,7 +596,8 @@ The database reuses `DATABASE_URL` — no new connection string.
 
 ## 15. Verification
 
-Four suites, in the session artifacts folder, 178 checks total. Re-run all four after any change.
+Four suites, in the session artifacts folder, **177 checks** total (48 + 34 + 46 + 49). Re-run all
+four after any change.
 
 | Suite | Covers |
 | ----- | ------ |
