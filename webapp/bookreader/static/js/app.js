@@ -16,11 +16,18 @@
  * narration and remembers whether it was playing; turning it off resumes exactly where it stopped.
  * That exclusivity is also what lets the server pin the book excerpt at session start: the position
  * cannot move while the socket is open.
+ *
+ * The interface is bilingual (English and Vietnamese). Every visible string comes from `i18n.js`,
+ * either filled into a `data-i18n` node or built through `t`/`tf` — so switching language is
+ * re-applying the static text and redrawing whatever was generated, with no reload and no round
+ * trip. A book's own title, author and text are never touched: they belong to the book.
  */
 
 import { PcmPlayer, decodePcm } from "./pcm-player.js";
 import { Narrator } from "./player.js";
 import { startStreamCapture } from "./stream-capture.js";
+import { ReaderMode } from "./reader-mode.js";
+import { applyStatic, countLabel, getLang, setLang, t, tf } from "./i18n.js";
 
 const BASE = "/bookreader";
 const LISTENER_KEY = "bookreader-listener";
@@ -81,6 +88,24 @@ const el = {
   discuss: $("br-discuss"),
   note: $("br-note"),
   text: $("br-text"),
+  expand: $("br-expand"),
+
+  uilang: $("br-uilang"),
+
+  rm: $("br-rm"),
+  rmTitle: $("br-rm-title"),
+  rmClose: $("br-rm-close"),
+  rmMore: $("br-rm-more"),
+  rmPanel: $("br-rm-panel"),
+  rmFont: $("br-rm-font"),
+  rmSmaller: $("br-rm-smaller"),
+  rmLarger: $("br-rm-larger"),
+  rmStage: $("br-rm-stage"),
+  rmFlow: $("br-rm-flow"),
+  rmPrev: $("br-rm-prev"),
+  rmNext: $("br-rm-next"),
+  rmBarFill: $("br-rm-bar-fill"),
+  rmPage: $("br-rm-page"),
 
   toc: $("br-toc"),
   tocTitle: $("br-toc-title"),
@@ -117,6 +142,8 @@ const state = {
   discussing: false,
   wasPlaying: false,
   saveTimer: null,
+  statusKind: "ready",
+  statusMessage: "",
 };
 
 /* The playback AudioContext is created and unlocked **synchronously inside the click handler**, and
@@ -184,7 +211,7 @@ function recall(key, fallback) {
 async function getJson(url) {
   const response = await fetch(url);
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
+  if (!response.ok) throw new Error(data.error || tf("request.failed", { status: response.status }));
   return data;
 }
 
@@ -196,7 +223,7 @@ async function postJson(url, body) {
   });
   if (response.status === 204) return {};
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
+  if (!response.ok) throw new Error(data.error || tf("request.failed", { status: response.status }));
   return data;
 }
 
@@ -223,7 +250,11 @@ function bookCard(book) {
   const meta = document.createElement("span");
   meta.className = "br-book-meta";
   const minutes = Math.max(1, Math.round((book.charCount || 0) / 900));
-  meta.textContent = `${book.format.toUpperCase()} · ${book.blockCount} passages · about ${minutes} min`;
+  meta.textContent = tf("book.meta", {
+    format: book.format.toUpperCase(),
+    passages: book.blockCount,
+    minutes,
+  });
   button.append(meta);
 
   // Only for a book you have actually started. The server omits the key entirely for one you have
@@ -265,7 +296,7 @@ function progressBar(book) {
   label.textContent = `${book.percent}%`;
 
   wrap.append(track, label);
-  wrap.setAttribute("aria-label", `${book.percent}% read`);
+  wrap.setAttribute("aria-label", tf("book.readAria", { percent: book.percent }));
   return wrap;
 }
 
@@ -283,16 +314,14 @@ function visibilityRow(book, onChanged) {
 
   const badge = document.createElement("span");
   badge.className = `br-badge ${isPublic ? "is-public" : "is-private"}`;
-  badge.textContent = isPublic ? "Public" : "Private";
+  badge.textContent = isPublic ? t("vis.public") : t("vis.private");
   row.append(badge);
 
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "br-vis-toggle";
-  toggle.textContent = isPublic ? "Make private" : "Make public";
-  toggle.title = isPublic
-    ? "Stop sharing this book with everyone"
-    : "Let everyone see and listen to this book";
+  toggle.textContent = isPublic ? t("vis.makePrivate") : t("vis.makePublic");
+  toggle.title = isPublic ? t("vis.makePrivateHint") : t("vis.makePublicHint");
 
   toggle.addEventListener("click", async (event) => {
     // On a card the control sits inside a clickable tile, so without this the click would also open
@@ -334,7 +363,7 @@ async function loadLibrary() {
   // With no accounts there is one undivided library, so the second shelf would always be empty and
   // "Public books" would be a distinction without a difference.
   el.mineGroup.hidden = !signedIn;
-  el.publicHeading.textContent = signInOffered ? "Public books" : "Library";
+  el.publicHeading.textContent = signInOffered ? t("shelf.public") : t("shelf.library");
   if (signedIn) {
     el.mine.replaceChildren(...shelves.mine.map(bookCard));
     el.mineEmpty.hidden = shelves.mine.length > 0;
@@ -348,10 +377,6 @@ async function loadLibrary() {
   if (!canUpload) el.signInLink.href = `/auth/login?next=${encodeURIComponent(location.pathname)}`;
 }
 
-function countLabel(total) {
-  return total ? `${total} book${total === 1 ? "" : "s"}` : "";
-}
-
 function uploadStatus(message, isError = false) {
   el.uploadStatus.textContent = message;
   el.uploadStatus.classList.toggle("is-error", isError);
@@ -361,7 +386,7 @@ function uploadStatus(message, isError = false) {
 async function upload(file) {
   if (!file) return;
   el.drop.classList.add("is-busy");
-  uploadStatus(`Reading “${file.name}” — this can take a moment for a long book…`);
+  uploadStatus(tf("upload.reading", { name: file.name }));
 
   const body = new FormData();
   body.append("file", file);
@@ -369,8 +394,8 @@ async function upload(file) {
   try {
     const response = await fetch(`${BASE}/upload`, { method: "POST", body });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `Upload failed (${response.status}).`);
-    uploadStatus(`Added “${data.book.title}”.`);
+    if (!response.ok) throw new Error(data.error || tf("upload.failed", { status: response.status }));
+    uploadStatus(tf("upload.added", { title: data.book.title }));
     await loadLibrary();
     openBook(data.book.id);
   } catch (error) {
@@ -393,14 +418,18 @@ const narrator = new Narrator({
   },
   onState: (kind, message) => {
     const labels = {
-      playing: "Playing",
-      paused: "Paused",
-      loading: "Loading…",
-      finished: "Finished",
+      playing: t("status.playing"),
+      paused: t("status.paused"),
+      loading: t("status.loading"),
+      finished: t("status.finished"),
     };
+    // Remembered so a language switch can re-render the label the player last set, which is
+    // otherwise stuck in the old language until the next state change.
+    state.statusKind = kind;
+    state.statusMessage = message || "";
     el.status.textContent = message || labels[kind] || "";
     el.status.classList.toggle("is-error", kind === "error");
-    el.play.textContent = kind === "playing" ? "❚❚ Pause" : "▶ Play";
+    el.play.textContent = kind === "playing" ? t("ctl.pause") : t("ctl.play");
   },
   onTick: () => renderPosition(),
 });
@@ -413,10 +442,14 @@ function renderPosition() {
   el.barFill.style.width = `${(done * 100).toFixed(1)}%`;
 
   const chapter = currentChapter();
-  const where = chapter ? ` · ${chapter.title || `Section ${chapter.idx + 1}`}` : "";
+  const where = chapter ? ` · ${chapterTitle(chapter)}` : "";
   el.position.textContent = state.book
-    ? `Passage ${state.idx + 1} of ${total} · ${Math.round(done * 100)}%${where}`
-    : "—";
+    ? tf("status.position", {
+        idx: state.idx + 1,
+        total,
+        percent: Math.round(done * 100),
+      }) + where
+    : t("status.none");
 
   const atStart = state.idx <= 0;
   const atEnd = state.idx >= total - 1;
@@ -428,7 +461,29 @@ function renderPosition() {
   el.next.disabled = nextChapterStart() === null;
 
   highlightChapter();
+  readerMode.follow(state.idx);
 }
+
+/** A chapter's own title, or a numbered stand-in for a generated outline mark that has none. */
+function chapterTitle(chapter) {
+  return chapter.title || tf("toc.section", { n: chapter.idx + 1 });
+}
+
+/* Reader mode ---------------------------------------------------------------
+ *
+ * Full screen, paginated, and driven by the *same* position as the player: `currentIdx` and `seek`
+ * are the narrator's, and the text is the same window the follow-along pane shows. Two positions
+ * would be two books — read three pages and pressing play would jump back to where the audio was.
+ */
+const readerMode = new ReaderMode({
+  el,
+  loadWindow: () => state.window,
+  currentIdx: () => state.idx,
+  seek: (idx) => narrator.seek(idx),
+  remember,
+  recall,
+  tf,
+});
 
 /* Chapters ------------------------------------------------------------------- */
 
@@ -464,10 +519,8 @@ function nextChapterStart() {
 
 function renderChapters() {
   const generated = state.generatedOutline;
-  el.tocTitle.textContent = generated ? "Outline" : "Contents";
-  el.tocNote.textContent = generated
-    ? "This book carries no chapters of its own, so these are evenly spaced marks labelled with the words they start on."
-    : "";
+  el.tocTitle.textContent = generated ? t("toc.outline") : t("toc.contents");
+  el.tocNote.textContent = generated ? t("toc.generated") : "";
   el.tocNote.hidden = !generated;
   el.tocFilter.hidden = state.chapters.length < TOC_FILTER_FROM;
   el.tocFilter.value = "";
@@ -487,7 +540,7 @@ function renderChapters() {
 
       const label = document.createElement("span");
       label.className = "br-toc-label";
-      label.textContent = chapter.title || `Section ${chapter.idx + 1}`;
+      label.textContent = chapterTitle(chapter);
 
       const at = document.createElement("span");
       at.className = "br-toc-at";
@@ -557,7 +610,7 @@ async function ensureText(idx) {
     idx < start + blocks.length - TEXT_MARGIN;
   if (inWindow) {
     highlightText();
-    return;
+    return state.window;
   }
 
   const nextStart = Math.max(0, idx - Math.floor(TEXT_WINDOW / 3));
@@ -570,6 +623,10 @@ async function ensureText(idx) {
     state.window = { start: 0, blocks: [] };
   }
   renderText();
+  // Reader mode reads the same window, so a refetch has to reach it — otherwise paging past the
+  // edge of the loaded text lands on a page that is still showing the text it just left.
+  await readerMode.render();
+  return state.window;
 }
 
 function renderText() {
@@ -578,7 +635,7 @@ function renderText() {
     paragraph.className = "br-block";
     paragraph.dataset.idx = String(block.idx);
     paragraph.textContent = block.text;
-    paragraph.title = "Jump here";
+    paragraph.title = t("block.jump");
     paragraph.addEventListener("click", () => narrator.seek(block.idx));
     return paragraph;
   });
@@ -652,8 +709,14 @@ async function openBook(bookId) {
 
   closeContents();
   el.contents.hidden = state.chapters.length === 0;
-  el.contents.textContent = state.generatedOutline ? "☰ Outline" : "☰ Contents";
+  el.contents.textContent = state.generatedOutline ? t("btn.outline") : t("btn.contents");
   renderChapters();
+
+  // The book's own voices, chosen for the language it is written in — and set *before* the narrator
+  // loads, so the first passage is fetched with the right voice rather than re-fetched with it. An
+  // English voice reading Vietnamese is slower and measurably less accurate, and a Vietnamese voice
+  // reading English is unusable.
+  applyBookVoices(data);
 
   narrator.load({
     bookId: data.book.id,
@@ -663,8 +726,12 @@ async function openBook(bookId) {
   });
   narrator.setSpeed(Number(el.speed.value));
 
-  el.status.textContent = data.resumed && state.idx > 0 ? "Resuming where you left off" : "Ready";
+  const resumed = data.resumed && state.idx > 0;
+  state.statusKind = resumed ? "resumed" : "ready";
+  state.statusMessage = "";
+  el.status.textContent = resumed ? t("status.resumed") : t("status.ready");
   el.status.classList.remove("is-error");
+  el.rmTitle.textContent = data.book.title;
   renderPosition();
   ensureText(state.idx);
   // The library is replaced by the reader, so start at the top of it. This is the only place the
@@ -674,9 +741,11 @@ async function openBook(bookId) {
 
 function closeBook() {
   stopDiscussion(false);
+  readerMode.close();
   narrator.stop();
   state.book = null;
   state.chapters = [];
+  state.window = { start: 0, blocks: [] };
   closeContents();
   el.reader.hidden = true;
   el.readerVis.hidden = true;
@@ -725,7 +794,7 @@ function addTurn(role, text, { pending = false, error = false } = {}) {
 
   const who = document.createElement("span");
   who.className = "br-turn-who";
-  who.textContent = role === "user" ? "You" : "Companion";
+  who.textContent = role === "user" ? t("turn.you") : t("turn.companion");
 
   const body = document.createElement("p");
   body.textContent = text;
@@ -777,18 +846,18 @@ function streamAssistant(text) {
 function handleEvent(event) {
   switch (event.t) {
     case "ready":
-      setDiscussionState("Listening…", "listen");
+      setDiscussionState(t("live.listening"), "listen");
       break;
 
     case "speech_started":
       // Barge-in: drop everything queued so the answer stops the moment they speak.
       if (state.pcm) state.pcm.flush();
       state.liveTurn = null;
-      setDiscussionState("Listening…", "listen");
+      setDiscussionState(t("live.listening"), "listen");
       break;
 
     case "speech_stopped":
-      setDiscussionState("Thinking…", "busy");
+      setDiscussionState(t("live.thinking"), "busy");
       break;
 
     case "user":
@@ -796,7 +865,7 @@ function handleEvent(event) {
       break;
 
     case "assistant_delta":
-      setDiscussionState("Speaking…", "speak");
+      setDiscussionState(t("live.speaking"), "speak");
       streamAssistant(event.text);
       break;
 
@@ -814,12 +883,12 @@ function handleEvent(event) {
       break;
 
     case "response_done":
-      if (!state.pcm || !state.pcm.speaking) setDiscussionState("Listening…", "listen");
+      if (!state.pcm || !state.pcm.speaking) setDiscussionState(t("live.listening"), "listen");
       break;
 
     case "error":
-      addTurn("assistant", event.error || "Something went wrong.", { error: true });
-      setDiscussionState("Error");
+      addTurn("assistant", event.error || t("live.wentWrong"), { error: true });
+      setDiscussionState(t("live.error"));
       break;
 
     default:
@@ -868,12 +937,12 @@ function openSocket(bookId, blockIdx) {
       // an edge case. Without a full teardown the microphone would keep recording after the
       // conversation is over.
       if (state.socket === socket) {
-        setDiscussionState("Disconnected");
+        setDiscussionState(t("live.disconnected"));
         stopDiscussion(true);
       }
     });
 
-    socket.addEventListener("error", () => reject(new Error("The discussion connection failed.")));
+    socket.addEventListener("error", () => reject(new Error(t("live.connFailed"))));
   });
 }
 
@@ -888,7 +957,7 @@ async function startDiscussion() {
   state.liveTurn = null;
   el.discussion.hidden = false;
   el.discuss.disabled = true;
-  setDiscussionState("Connecting…", "busy");
+  setDiscussionState(t("live.connecting"), "busy");
   await loadDiscussion();
 
   // Every await below is a window in which "Resume listening" or "← Library" can be pressed. Each
@@ -911,7 +980,7 @@ async function startDiscussion() {
     state.pcm = new PcmPlayer(unlockAudio());
     state.pcm.onSpeakingChange = (speaking) => {
       if (!state.discussing) return;
-      setDiscussionState(speaking ? "Speaking…" : "Listening…", speaking ? "speak" : "listen");
+      setDiscussionState(speaking ? t("live.speaking") : t("live.listening"), speaking ? "speak" : "listen");
     };
 
     const socket = await openSocket(bookId, state.idx);
@@ -919,18 +988,18 @@ async function startDiscussion() {
     if (!abandoned(bookId)) return;
     // It can close between resolving and being assigned, in which case its own close handler saw a
     // socket that was not yet `state.socket` and did nothing.
-    if (socket.readyState !== WebSocket.OPEN) throw new Error("The discussion connection closed.");
+    if (socket.readyState !== WebSocket.OPEN) throw new Error(t("live.connClosed"));
   } catch (error) {
     stopDiscussion(true);
     el.discussion.hidden = false;
     addTurn(
       "assistant",
       error && error.name === "NotAllowedError"
-        ? "I need permission to use the microphone before we can talk."
-        : error.message || "The discussion could not be started.",
+        ? t("live.needMic")
+        : error.message || t("live.failed"),
       { error: true }
     );
-    setDiscussionState("Unavailable");
+    setDiscussionState(t("live.unavailable"));
   }
 }
 
@@ -972,7 +1041,7 @@ function stopDiscussion(resume = true) {
 
   el.discussion.hidden = true;
   el.discuss.disabled = !(state.config && state.config.discussion);
-  setDiscussionState("Off");
+  setDiscussionState(t("live.off"));
 
   if (resume && state.wasPlaying) narrator.play();
   state.wasPlaying = false;
@@ -983,49 +1052,117 @@ function stopDiscussion(resume = true) {
 function applyConfig(config) {
   state.config = config;
 
-  const voices = config.voices || [];
-  const saved = recall(VOICE_KEY, config.defaultVoice);
-  el.voice.replaceChildren(
-    ...voices.map((voice) => {
-      const option = document.createElement("option");
-      option.value = voice.id;
-      option.textContent = voice.label;
-      option.selected = voice.id === saved;
-      return option;
-    })
-  );
-  if (!voices.some((voice) => voice.id === saved) && voices.length) {
-    el.voice.value = config.defaultVoice;
-  }
+  fillVoices(config.voices || [], config.defaultVoice);
 
   const speed = Number(recall(SPEED_KEY, "1")) || 1;
   el.speed.value = String(speed);
   el.speedValue.textContent = `${speed.toFixed(1)}×`;
   narrator.setSpeed(speed);
 
-  // Each capability disables only itself, and says why.
+  renderNotes();
+}
+
+/** Offer a voice list, preferring a remembered choice that is actually in it.
+ *
+ * A remembered voice that this list does not contain is not an error — it is what happens when the
+ * last book was English and this one is Vietnamese. Falling back to the list's own default is the
+ * whole point, and it is why the remembered voice is not overwritten: going back to an English book
+ * should restore the English voice you picked.
+ */
+function fillVoices(voices, defaultVoice) {
+  const saved = recall(VOICE_KEY, defaultVoice);
+  const known = voices.some((voice) => voice.id === saved);
+  const chosen = known ? saved : defaultVoice;
+
+  el.voice.replaceChildren(
+    ...voices.map((voice) => {
+      const option = document.createElement("option");
+      option.value = voice.id;
+      option.textContent = voice.label;
+      option.selected = voice.id === chosen;
+      return option;
+    })
+  );
+  if (voices.length) el.voice.value = chosen;
+}
+
+/** Switch to the voices that suit the open book's language, if the server named any. */
+function applyBookVoices(data) {
+  const voices = data.voices || [];
+  if (!voices.length) return;
+  fillVoices(voices, data.defaultVoice || (state.config && state.config.defaultVoice));
+  narrator.setVoice(el.voice.value);
+}
+
+/** The capability notes, in the current language. Each capability disables only itself, and says
+ *  why — so this is re-run on a language switch rather than being written once at startup. */
+function renderNotes() {
+  const config = state.config || {};
   const notes = [];
+
   if (!config.narration) {
-    notes.push(
-      "Narration is unavailable because Azure Speech is not configured on this server — you can still read along below."
-    );
+    notes.push(t("note.noNarration"));
     el.play.disabled = true;
     el.voice.disabled = true;
     el.speed.disabled = true;
   }
   if (!config.discussion) {
-    notes.push(
-      "Discussion mode is unavailable because the Azure OpenAI realtime model is not configured on this server."
-    );
+    notes.push(t("note.noDiscussion"));
     el.discuss.disabled = true;
-  }  el.note.textContent = notes.join(" ");
+  }
+  el.note.textContent = notes.join(" ");
   el.note.hidden = notes.length === 0;
 
   if (!config.persists) {
     el.upload.hidden = true;
-    el.disabledText.textContent =
-      "The library is unavailable because the database is not reachable, so books cannot be uploaded or listed right now. Everything else on the site still works.";
+    el.disabledText.textContent = t("note.noLibrary");
     el.disabled.hidden = false;
+  }
+}
+
+/* Interface language ---------------------------------------------------------
+ *
+ * Switching redraws rather than reloads: static text is re-filled from the dictionaries and every
+ * generated piece of DOM is rebuilt from state that was never English in the first place. A reload
+ * would lose the open book, the scroll position and the player's state to change a label.
+ */
+function renderUiLang() {
+  applyStatic();
+  for (const button of el.uilang.querySelectorAll("[data-uilang]")) {
+    const on = button.dataset.uilang === getLang();
+    button.classList.toggle("is-on", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+}
+
+function switchUiLang(lang) {
+  if (lang === getLang()) return;
+  setLang(lang);
+  renderUiLang();
+
+  // Everything built in JavaScript, redrawn from state.
+  renderNotes();
+  loadLibrary();
+  if (state.book) {
+    el.contents.textContent = state.generatedOutline ? t("btn.outline") : t("btn.contents");
+    renderChapters();
+    renderText();
+    renderPosition();
+    renderReaderVisibility();
+    // The player's own last words: a bare status like "Paused" is ours to translate, but a message
+    // it was handed (an error from the server) is not, so that one is left exactly as it arrived.
+    if (!state.statusMessage) {
+      const labels = {
+        playing: t("status.playing"),
+        paused: t("status.paused"),
+        loading: t("status.loading"),
+        finished: t("status.finished"),
+        resumed: t("status.resumed"),
+        ready: t("status.ready"),
+      };
+      el.status.textContent = labels[state.statusKind] || el.status.textContent;
+    }
+    el.play.textContent = narrator.playing ? t("ctl.pause") : t("ctl.play");
   }
 }
 
@@ -1067,6 +1204,19 @@ function bind() {
   el.tocClose.addEventListener("click", closeContents);
   el.tocFilter.addEventListener("input", filterChapters);
 
+  // Reader mode needs the text on screen before it can paginate it, so the window is guaranteed
+  // loaded first — opening onto an empty flow would report "Page 1 of 1" of nothing.
+  el.expand.addEventListener("click", async () => {
+    if (!state.book) return;
+    await ensureText(state.idx);
+    await readerMode.show();
+  });
+
+  el.uilang.hidden = false;
+  for (const button of el.uilang.querySelectorAll("[data-uilang]")) {
+    button.addEventListener("click", () => switchUiLang(button.dataset.uilang));
+  }
+
   el.voice.addEventListener("change", () => {
     remember(VOICE_KEY, el.voice.value);
     narrator.setVoice(el.voice.value);
@@ -1096,7 +1246,12 @@ function bind() {
   });
 
   // Space is the universal play/pause, but not while typing in a control. Escape closes contents.
+  // Reader mode owns both keys while it is open — it registers its own listener and returns early
+  // when it is not — so this one steps aside rather than fighting it. Asked of the module rather
+  // than of the overlay's `hidden` attribute: the flag is what reader mode actually acts on, and a
+  // template that forgot the attribute would otherwise silently break play/pause instead.
   document.addEventListener("keydown", (event) => {
+    if (readerMode.open) return;
     if (event.key === "Escape" && !el.toc.hidden) {
       closeContents();
       return;
@@ -1123,6 +1278,11 @@ function bind() {
 }
 
 async function init() {
+  // Language first: everything drawn below is drawn in it, so doing this second would paint the
+  // page in English and then repaint it.
+  setLang(getLang());
+  renderUiLang();
+
   bind();
   try {
     applyConfig(await getJson(`${BASE}/config`));

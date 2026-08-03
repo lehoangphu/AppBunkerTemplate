@@ -30,21 +30,75 @@ AUDIO_MIME = "audio/mpeg"
 _TIMEOUT_SECONDS = 60
 
 # A curated shortlist. Azure offers hundreds of voices, but a book is long-form listening, so the
-# choice is narrowed to multi-style narration voices that hold up over hours. The requested voice is
-# validated against this list server-side — an arbitrary string would otherwise reach the upstream
-# API, and an unknown voice fails the whole request rather than the one block.
+# choice is narrowed to voices that hold up over hours. The requested voice is validated against this
+# list server-side — an arbitrary string would otherwise reach the upstream API, and an unknown voice
+# fails the whole request rather than the one block.
+#
+# `lang` is the bare language a voice is *for*, and it is what makes a book in another language
+# listenable. Every English entry here is one of Azure's multilingual voices, which are intelligible
+# in 92 locales — but they are English voices, and it shows. Measured on a full 900-character
+# narration block of Vietnamese prose, round-tripped back through Vietnamese recognition:
+#
+#     en-US-AndrewMultilingualNeural   94%   0.290 s/syllable
+#     vi-VN-HoaiMyNeural               97%   0.269 s/syllable
+#
+# and on text mixing Vietnamese with English words, 87% against 92%. The English voice is understood
+# and paced like a foreigner reading aloud. `xml:lang` is *not* the lever — the multilingual voices
+# detect the language from the text and scored within one point either way — so the fix is having the
+# right voice available at all, which is what `lang` and :func:`voices_for` provide.
+#
+# The reverse is not symmetric and is the reason a book's language must be detected rather than
+# assumed: a native `vi-VN` voice reading English produces gibberish, scoring 19%.
 VOICES: tuple[dict[str, str], ...] = (
-    {"id": "en-US-AndrewMultilingualNeural", "label": "Andrew — warm, US", "locale": "en-US"},
-    {"id": "en-US-AvaMultilingualNeural", "label": "Ava — clear, US", "locale": "en-US"},
-    {"id": "en-US-BrianMultilingualNeural", "label": "Brian — relaxed, US", "locale": "en-US"},
-    {"id": "en-US-EmmaMultilingualNeural", "label": "Emma — bright, US", "locale": "en-US"},
-    {"id": "en-GB-RyanNeural", "label": "Ryan — British", "locale": "en-GB"},
-    {"id": "en-GB-SoniaNeural", "label": "Sonia — British", "locale": "en-GB"},
-    {"id": "en-AU-NatashaNeural", "label": "Natasha — Australian", "locale": "en-AU"},
+    {
+        "id": "en-US-AndrewMultilingualNeural",
+        "label": "Andrew — warm, US",
+        "locale": "en-US",
+        "lang": "en",
+    },
+    {
+        "id": "en-US-AvaMultilingualNeural",
+        "label": "Ava — clear, US",
+        "locale": "en-US",
+        "lang": "en",
+    },
+    {
+        "id": "en-US-BrianMultilingualNeural",
+        "label": "Brian — relaxed, US",
+        "locale": "en-US",
+        "lang": "en",
+    },
+    {
+        "id": "en-US-EmmaMultilingualNeural",
+        "label": "Emma — bright, US",
+        "locale": "en-US",
+        "lang": "en",
+    },
+    {"id": "en-GB-RyanNeural", "label": "Ryan — British", "locale": "en-GB", "lang": "en"},
+    {"id": "en-GB-SoniaNeural", "label": "Sonia — British", "locale": "en-GB", "lang": "en"},
+    {
+        "id": "en-AU-NatashaNeural",
+        "label": "Natasha — Australian",
+        "locale": "en-AU",
+        "lang": "en",
+    },
+    {
+        "id": "vi-VN-HoaiMyNeural",
+        "label": "Hoài My — nữ, Việt Nam",
+        "locale": "vi-VN",
+        "lang": "vi",
+    },
+    {
+        "id": "vi-VN-NamMinhNeural",
+        "label": "Nam Minh — nam, Việt Nam",
+        "locale": "vi-VN",
+        "lang": "vi",
+    },
 )
 
 DEFAULT_VOICE = VOICES[0]["id"]
 _VOICE_IDS = {voice["id"] for voice in VOICES}
+_BY_ID = {voice["id"]: voice for voice in VOICES}
 
 
 class TtsError(RuntimeError):
@@ -78,10 +132,52 @@ def clean_voice(value: str | None) -> str:
     return candidate if candidate in _VOICE_IDS else DEFAULT_VOICE
 
 
+def voices_for(lang: str | None) -> tuple[dict[str, str], ...]:
+    """The voices offered for a book in ``lang``, best first.
+
+    A book's own language leads, then English as the fallback tier — the English entries are
+    multilingual voices, so they can read anything, which is what makes an undetected or unsupported
+    language still narratable. The order is what the page turns into a ``<select>``, so "best first"
+    is the whole contract: the first entry is what the book is narrated with until someone chooses
+    otherwise.
+
+    Vietnamese voices are deliberately **not** offered for an English book. They are native voices
+    and read English as gibberish, so listing them would be offering a broken choice.
+    """
+    code = (lang or "").strip().lower()
+    if not code or code == "en":
+        return tuple(voice for voice in VOICES if voice["lang"] == "en")
+    matching = tuple(voice for voice in VOICES if voice["lang"] == code)
+    fallback = tuple(voice for voice in VOICES if voice["lang"] == "en")
+    return matching + fallback
+
+
+def default_voice_for(lang: str | None) -> str:
+    """The voice a book in ``lang`` is narrated with until its listener picks another."""
+    offered = voices_for(lang)
+    return offered[0]["id"] if offered else DEFAULT_VOICE
+
+
+def voice_lang(voice: str) -> str:
+    """The bare language a voice is for. Unknown voices report English, matching the fallback."""
+    entry = _BY_ID.get(voice)
+    return entry["lang"] if entry else "en"
+
+
 def locale_of(voice: str) -> str:
-    for entry in VOICES:
-        if entry["id"] == voice:
-            return entry["locale"]
+    """The locale to stamp into the SSML.
+
+    Falling back to ``en-US`` for an unrecognised voice would be wrong for a native voice — a
+    ``vi-VN`` voice told it is speaking ``en-US`` is being contradicted about the one thing it does —
+    so the locale is derived from the voice's own name when the entry is missing. Azure voice ids are
+    ``<language>-<REGION>-<Name>Neural``, which is exactly the locale plus a suffix.
+    """
+    entry = _BY_ID.get(voice)
+    if entry:
+        return entry["locale"]
+    parts = (voice or "").split("-")
+    if len(parts) >= 3 and 2 <= len(parts[0]) <= 3 and parts[1].isalpha():
+        return f"{parts[0]}-{parts[1]}"
     return "en-US"
 
 

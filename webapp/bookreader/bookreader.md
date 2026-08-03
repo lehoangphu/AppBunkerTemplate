@@ -27,6 +27,13 @@ scratch.
    microphone opens and stays open, and they hold a **full-duplex spoken conversation** about the
    book — the reply is spoken back as it is generated, and talking over it cuts it off. Switching
    back off resumes narration exactly where it stopped.
+7. **Read it, not just hear it.** A **Reader mode** button opens the book full screen, paginated like
+   an ebook: swipe or tap the edges of the screen to turn pages, adjust the text size, and press ✕ to
+   leave. It shares the narrator's position, so it opens on the passage being read, turning pages
+   moves the narration, and narration turns the page.
+8. **In English or Vietnamese.** A book is narrated in **its own** language — detected from its text,
+   with native voices — and the interface itself switches between English and Vietnamese from an
+   `EN|VI` control in the top-right corner.
 
 ---
 
@@ -40,7 +47,8 @@ webapp/bookreader/
   extract.py                      uploaded file -> plain text + chapter sections (EPUB, PDF, TXT)
   blocks.py                       text -> narration blocks on sentence boundaries, per chapter;
                                   also recovers a contents list from already-split text
-  tts.py                          Azure Speech REST synthesis + the voice allow-list
+  language.py                     what language a book is in, from its own text — no dependencies
+  tts.py                          Azure Speech REST synthesis + the voice list, per language
   realtime.py                     one-shot discussion over Azure OpenAI GPT-realtime (fallback)
   stream.py                       the full-duplex WebSocket bridge (the path in use)
   schema.py                       the six bookreader_ tables, created lazily, plus the migration
@@ -49,6 +57,8 @@ webapp/bookreader/
   templates/bookreader/index.html the page
   static/css/bookreader.css       styling, all classes prefixed .br-
   static/js/app.js                library, reader wiring, contents, discussion mode
+  static/js/i18n.js               the English and Vietnamese interface dictionaries
+  static/js/reader-mode.js        the full-screen paginated reader
   static/js/player.js             the narration player
   static/js/stream-capture.js     continuous microphone capture -> raw PCM frames
   static/js/pcm-player.js         gapless playback of streamed PCM, with instant flush
@@ -204,6 +214,160 @@ it.
 **Playback speed is the browser's `playbackRate`, not SSML prosody.** Baking the rate into the audio
 would fork the cache per speed and re-bill synthesis for the whole book; time-stretching in the
 browser is instant and lets one recording serve everyone.
+
+### A book is narrated in its own language
+
+`language.py` decides what language a book is in from its own text, and the answer picks the voice.
+Before this, `tts.VOICES` was an English-only list and `clean_voice()` silently rewrote anything
+outside it to the English default — so a Vietnamese book was read by an English voice, which is what
+"the playback was bad" meant.
+
+**The `xml:lang` attribute was not the problem.** The obvious hypothesis — that `build_ssml` stamps
+`en-US` onto Vietnamese text — was tested and disproved: Azure's *multilingual* English voices detect
+the language from the text and ignore the locale hint. Measured on the same Vietnamese passages,
+`en-US-AndrewMultilingualNeural` scored 94% recognised with the locale set to `en-US` and 95% with it
+set to `vi-VN`. The lever was the **voice**, not the markup.
+
+Measured properly, by synthesising each block and feeding the audio back through Azure speech-to-text
+(a round trip is an objective score where listening is not), on the user's own book
+*Con Đường Hạnh Phúc*:
+
+| Voice | Recognised | Seconds per syllable |
+| ----- | ---------- | -------------------- |
+| `en-US-AndrewMultilingualNeural` | 85.8% | 0.303 |
+| `vi-VN-HoaiMyNeural` | **89.8%** | **0.265** |
+
+Better on every block, and 13% tighter pacing — the English voice's drawl over Vietnamese is audible.
+The reverse is far more dramatic: a native `vi-VN` voice reading **English** scores **19%**, which is
+gibberish. That asymmetry is the whole design:
+
+- `tts.voices_for(lang)` returns the book's own language **first**, then the multilingual English
+  voices as a second tier. Those genuinely can read anything, so they stay on as a fallback for a
+  book whose language was not detected or is not one we have a native voice for.
+- For an English book it returns **English voices only**. Offering a Vietnamese voice there would be
+  offering a broken choice.
+- `tts.locale_of(voice)` derives the SSML locale from the voice id (`vi-VN-HoaiMyNeural` → `vi-VN`)
+  rather than defaulting to `en-US`. Telling a native voice it is speaking a language it is not is
+  contradicting it about the one thing it does.
+
+**Detection is `language.py`, and it has no dependencies.** Script first (kana before Han, so
+Japanese is not read as Chinese; Hangul, Cyrillic, Arabic, Devanagari, Thai, Greek), then a
+Vietnamese-exclusive diacritic signature, then a bare-syllable list for Vietnamese written without
+tone marks, then stopword tables. It returns `""` when unsure, and **`""` is a supported answer** — a
+wrong label is worse than none, because it picks a voice.
+
+Two traps found by testing it, both of which had to be designed around:
+
+- **The Vietnamese diacritic set must exclude `à á è é ì í ò ó ù ú ã õ`.** Those are ordinary Spanish
+  and Portuguese; including them made Spanish text detect as Vietnamese. Only the horn (`ơ ư`), hook
+  above, dot below, breve-a and circumflex *with a tone*, `ỳ ỹ` and `đ` are exclusive.
+- **Text is NFC-normalised first.** Decomposed Vietnamese contains none of those composed characters,
+  so an NFD file would detect as nothing at all.
+
+Only `en` and `vi` are detected — `language.SUPPORTED`. A French or Japanese book stays unlabelled and
+narrates with the multilingual voices, which is exactly the fallback tier above.
+
+**Where the language is decided:**
+
+| When | What happens |
+| ---- | ------------ |
+| Upload | `language.detect()` over a sample of the extracted text; stored on the book |
+| First open of a book uploaded before this existed | `store.backfill_language()` reads the first `language.BACKFILL_BLOCKS` (60) blocks and labels it |
+| Every narration request | `api._voice_for(book, requested)` |
+
+Existing books are labelled lazily on open rather than by a bulk migration: the work is one small
+read, it happens exactly for the books someone actually reads, and there is no migration to fail
+half-way.
+
+`_voice_for` checks the request against `voices_for(book language)` — **not** against the global voice
+list. Checking only that a voice exists is a different question, and every Vietnamese voice exists: a
+voice remembered from the previous book, a stale dropdown or a hand-written URL would otherwise have
+an English book read aloud in Vietnamese, the 19% case. Anything the book does not offer falls back to
+the **book's** default, not the app-wide English one.
+
+The sample skips the first `language.SAMPLE_SKIP` (1000) characters, because a Vietnamese book
+routinely opens with an English title page and copyright notice.
+
+### The interface is English or Vietnamese
+
+`static/js/i18n.js` holds two dictionaries and the whole page renders from them. It is the same shape
+as the Translator for Vietnamese app's, deliberately.
+
+- **Static text** carries `data-i18n`, `data-i18n-ph`, `data-i18n-title` or `data-i18n-aria` in the
+  template; `applyStatic()` walks them and is idempotent.
+- **Generated text** — card meta, status lines, the position line, error messages, every discussion
+  string — goes through `t(key)` or `tf(key, values)`.
+- `t()` falls back to the **English table** before it falls back to **then the key**, so a string
+  missing only from the Vietnamese dictionary shows English rather than `shelf.count`. That makes an
+  untranslated string invisible, which is why the test suite compares the English and Vietnamese
+  answers for all ~51 keys and requires them to differ.
+- `LANGS` is `["en", "vi"]`; anything else, from a cookie or from `navigator.languages`, is ignored.
+- `countLabel()` exists because English pluralises and Vietnamese does not: `1 book` / `2 books`
+  against `1 cuốn sách` / `2 cuốn sách`.
+
+The choice lives in the `br_uilang` cookie for a year. With no cookie the language comes from
+`navigator.languages`, so a Vietnamese browser gets Vietnamese on the first visit; otherwise English.
+
+**Switching redraws, it does not reload.** A reload would throw away the open book, the scroll
+position and the player state in order to change some labels. `switchUiLang()` re-runs `applyStatic`,
+`renderNotes`, `loadLibrary` and, if a book is open, the contents button, `renderChapters`,
+`renderText`, `renderPosition`, `renderReaderVisibility`, the status label and the play button.
+
+A status **message** the player was handed — a server error, say — is deliberately *not* re-translated,
+because it was never a key. Only a bare status kind is.
+
+The `EN|VI` control is rendered inside the shared `.auth-fixed` cluster via an `{% block auth_chrome %}`
+override, so it sits in the same flex row as the sign-in pill. Two independently positioned fixed
+elements in one corner is how they end up on top of each other at some width nobody tested.
+
+### Reader mode
+
+The text pane on the book page is deliberately short — `max-height: 13rem` with a fade — because it is
+a *reminder* of where the narration is, not the reading surface. "Reader mode" is the reading surface:
+a full-screen overlay, `static/js/reader-mode.js`.
+
+**The browser does the typesetting.** `.br-rm-flow` is a CSS multi-column box whose column width is one
+stage width, so a "page" *is* a column and turning one is `translateX(-n × 100%)`. Nothing measures a
+line or counts a word, and changing the text size re-paginates for free.
+
+**`column-width` only accepts a length.** Written as `100%` the declaration is invalid, CSS discards it
+silently, and the book lays out as one endless column reading "Page 1 of 1" — no error anywhere. So
+`paginate()` measures and sets it in pixels.
+
+**The width is the flow's `clientWidth`, never the stage's.** The stage is padded and `clientWidth`
+includes padding, so mixing the two puts every page boundary ~45 px out and drifts a page off by one.
+Everything that converts an x-position into a page number goes through `pageWidth()` for that reason.
+
+- Page count is `scrollWidth / pageWidth`, **rounded not ceiled** — a gap can push the last page a
+  fraction over a whole one.
+- `pageOf(idx)` divides `node.offsetLeft + width / 2` by the width, so a block is on the page holding
+  its middle.
+
+**It shares the narrator's position rather than keeping its own.** `currentIdx` and `seek` are the
+narrator's, so opening lands on the passage being read, turning pages moves the narrator, and
+narration turns the page. Without that, turning ten pages and pressing play would restart the book ten
+pages back.
+
+`follow(idx)` is debounced on `this.followed` because the player ticks several times a second and
+re-pagination measures layout. `turn()` sets `followed` *before* seeking, so the narrator's answering
+callback does not re-paginate the page just turned to.
+
+**A tap is not a swipe.** The edge zones and the swipe gesture cover the same pixels, so exactly one of
+them may act: `touchmove` sets `moved` only past 10 px, and `touchend` requires ≥ `SWIPE_MIN_PX` (40)
+of horizontal travel with `|dy| ≤ SWIPE_MAX_SLOPE × |dx|` (0.8). All touch listeners are
+`{ passive: true }` — nothing calls `preventDefault`, and saying so keeps scrolling on the compositor.
+
+The left and right tap zones **are** the prev/next buttons, absolutely positioned over the outer 22% of
+the stage. One control, so a tap and a click cannot disagree.
+
+Keys are registered on reader mode's **own** document listener, which returns early when the overlay is
+closed; `app.js`'s handler returns early when `readerMode.open` — it asks the module, not the overlay's
+`hidden` attribute, so a template that lost the attribute cannot silently break play/pause.
+
+`body.br-rm-on { overflow: hidden }` while it is open: on iOS a drag that starts on a full-screen
+overlay otherwise scrolls the document underneath it. Font steps are
+`[0.95, 1.05, 1.15, 1.3, 1.5, 1.75, 2.0]`, default index 2, remembered in `localStorage` under
+`bookreader-fontstep`. The overlay is `100dvh` so mobile browser chrome does not crop the last line.
 
 ### Discussion mode is spoiler-free by construction
 
@@ -456,13 +620,21 @@ No parameters. Always `200`.
   "signIn": true,
   "signedIn": true,
   "user": "reader@example.com",
-  "voices": [{ "id": "en-US-AndrewMultilingualNeural", "label": "Andrew — warm, US", "locale": "en-US" }],
+  "voices": [{ "id": "en-US-AndrewMultilingualNeural", "label": "Andrew — warm, US", "locale": "en-US", "lang": "en" }],
   "defaultVoice": "en-US-AndrewMultilingualNeural",
+  "languages": ["en", "vi"],
   "discussionVoice": "alloy",
   "formats": [".epub", ".markdown", ".md", ".pdf", ".text", ".txt"],
   "maxUploadMb": 32
 }
 ```
+
+`voices` here is the **whole** list, every language, because the page has to populate its dropdown
+before any book is open. Once a book *is* open the per-book list from `GET /books/<id>` replaces it.
+Each entry now carries `lang` — the bare language the voice is for — alongside the full `locale`.
+
+`languages` is what `language.py` can detect (`language.SUPPORTED`), not what can be narrated: an
+undetected book still narrates with the multilingual English voices.
 
 `duplex` is reported **separately** from `discussion` even though they currently share a condition.
 Full duplex needs the same credentials *plus* a WebSocket that survives whatever sits in front of the
@@ -595,13 +767,26 @@ Query: `listenerId` (optional). `404` unknown book; `503` database unreachable. 
   "blockIdx": 0,
   "resumed": false,
   "chapters": [{ "idx": 0, "title": "Chapter 1. The Turning", "startBlock": 0, "generated": false }],
-  "generatedOutline": false
+  "generatedOutline": false,
+  "voices": [{ "id": "vi-VN-HoaiMyNeural", "label": "Hoài My — warm, VN", "locale": "vi-VN", "lang": "vi" }],
+  "defaultVoice": "vi-VN-HoaiMyNeural"
 }
 ```
 
 `resumed` distinguishes "saved at block 0" from "never opened". `chapters` is `[]` for a book with
 no structure and fewer than `MIN_BLOCKS_FOR_OUTLINE` blocks. `generatedOutline` is true only when
 **every** entry is generated, which is what the page keys the "Outline" wording off.
+
+**`voices` and `defaultVoice` are this book's, not the app's** — `tts.voices_for(book.language)`, best
+first. The page replaces its dropdown with this list on open, so a Vietnamese book offers the two
+Vietnamese voices first and an English book is never offered one at all. It does not overwrite a
+remembered choice that this book's list happens to lack, so going back to an English book restores the
+English voice you had picked.
+
+`book.language` is `"en"`, `"vi"` or `""`. **Opening a book is also what labels it**: if the column is
+empty the route calls `store.backfill_language(book_id)` over the first `language.BACKFILL_BLOCKS`
+blocks, so books uploaded before detection existed are labelled the first time someone reads them and
+never again.
 
 **Empty chapters trigger a one-time recovery.** If `list_chapters()` comes back empty the route calls
 `store.backfill_chapters(book_id)`, which scans the stored block text for a chapter sequence and
@@ -622,7 +807,12 @@ Query: `start` (default `0`), `count` (default `20`, clamped to `1..200`). `200`
 
 ### `GET /books/<id>/audio/<idx>`
 
-Query: `voice` (optional; unknown values fall back to the default rather than erroring).
+Query: `voice` (optional). **The voice is resolved against the book, not against the global list.**
+`api._voice_for(book, requested)` honours the request only if it is one of `tts.voices_for(book
+language)`; anything else — absent, unknown, or a voice for a different language — falls back to that
+book's own default. So a client that forgets the parameter, or sends a voice remembered from the
+previous book, still gets the book read in its own language rather than a 400 or a Vietnamese voice
+reading English.
 
 Returns raw `audio/mpeg` bytes — not JSON — so the browser can hand the URL to an `<audio>` element
 and let it stream. Headers: `Cache-Control` (a block's text never changes, so its audio is
@@ -740,6 +930,7 @@ then runs `_migrate()`, which brings an older `bookreader_books` up to the curre
 | `uploaded_at` | `DateTime(tz)` | indexed; the library sorts on it |
 | `owner_email` | `String(320)` | indexed; the uploader's address, lowercased and trimmed. Blank only where sign-in is unconfigured |
 | `visibility` | `String(16)` | indexed; `private` (default) or `public` |
+| `language` | `String(16)` | `en`, `vi` or empty; `schema.MAX_LANGUAGE` = 16. Empty means "not decided yet", and is a valid, permanent answer for a book in a language we do not detect |
 
 `owner_email` is the ownership key rather than the Google `sub` because it is the identifier the
 deployment actually knows — it is what makes "assign the existing books to this address" expressible
@@ -850,6 +1041,9 @@ Every capability disables only itself, and `/` and `/bookreader` always render.
 | Progress lookup fails on a library load | Every book comes back with no `percent`, so the shelves render with no bars at all. The library itself is unaffected — the bulk lookup is wrapped in its own `STORE_ERRORS` catch precisely so decoration cannot cost you the page. |
 | Chapter rows unreadable | `chapters: []` — the Contents button hides itself and ⏮/⏭ fall back to stepping one passage. The book still plays. |
 | Speech fails on one block | `502` for that block only; the player reports it and other blocks still play. |
+| Language detection is unsure | `language` stays `""`. The book is offered the multilingual English voices, which read most languages acceptably, and narration works exactly as it did before detection existed. Nothing about the page changes. |
+| The language backfill fails on open | Caught in `store.backfill_language`; the book opens normally with `language: ""` and is retried the next time it is opened. |
+| JavaScript is off | The interface stays in the language the server rendered and the `EN|VI` control stays hidden — it reveals itself only once `i18n.js` runs. Reader mode's button is likewise inert; the short text pane still shows the passage being read. |
 
 `STORE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)`. **`RuntimeError` is load-bearing**:
 `db.get_engine()` raises it when no connection string is configured, so a narrower `except` would
@@ -1125,6 +1319,57 @@ a burst of "+10" taps ends in one write; `pagehide` sends a `sendBeacon` so leav
 not lose the position; the spacebar toggles play unless focus is in a control or discussion mode is
 on; clicking any paragraph in the follow-along text jumps there.
 
+### Reader mode on the client
+
+`static/js/reader-mode.js` is a self-contained module (`readerMode`) that owns the full-screen
+overlay and nothing else. `app.js` calls `readerMode.bind(el, hooks)` once and then only
+`readerMode.show(...)`, `readerMode.render(...)` and `readerMode.hide()`; the module never touches
+the library, the player or the network.
+
+**Pagination is CSS multi-column, driven by one measured number.** `.br-rm-flow` gets
+`column-gap: 0` and a `column-width` **set from JavaScript in pixels** — `column-width` only accepts
+a length, so the obvious `column-width: 100%` in the stylesheet is invalid, is dropped silently, and
+lays the whole book out as one endless column reporting "Page 1 of 1". Nothing errors. The width
+comes from `pageWidth()` (`rmFlow.clientWidth`), **never the stage's** — `clientWidth` includes
+padding, so `rmStage.clientWidth` is ~45 px wider than a real page and mixing the two made the first
+turn jump two pages at once.
+
+Turning a page is a `transform: translateX(-page × pageWidth())` on the flow; the page count is
+`Math.round(scrollWidth / pageWidth())`.
+
+| Gesture | Implementation |
+| ------- | -------------- |
+| Tap right / left | `#br-rm-next` / `#br-rm-prev` — invisible `<button>`s absolutely positioned over the outer 22% of the stage. They **are** the prev/next buttons, so keyboard and pointer share one code path, and the middle 56% is inert. |
+| Swipe | `pointerdown`/`pointerup` on the stage: a horizontal move of at least `SWIPE_MIN_PX` (40) whose vertical component is under `SWIPE_MAX_SLOPE` × \|dx\| (0.8), so a scroll gesture is never read as a page turn. |
+| Font size | The `…` panel at top-left steps through `FONT_STEPS` `[0.95, 1.05, 1.15, 1.3, 1.5, 1.75, 2.0]`, written to `--br-rm-scale` and persisted in `localStorage` under `bookreader-fontstep`. Each step re-paginates, and the current passage is kept on screen rather than the page index. |
+| Exit | The ✕ at top-right, `Escape`, or `hide()`. |
+
+**Arrow keys belong to whichever view is open.** The document-level keydown handler in `app.js`
+tests `readerMode.open` — the module's own flag, **not the overlay's** `hidden` attribute — because
+the attribute is a rendering detail the module is free to change and a handler that reads it is
+coupled to markup it does not own.
+
+`document.body.classList.toggle("br-rm-lock")` sets `overflow: hidden` while the overlay is up, and
+is removed on every exit path.
+
+### The interface language control
+
+The `EN | VI` toggle is rendered in the page's `{% block auth_chrome %}` override, so it sits in the
+same fixed top-right cluster as the sign-in pill rather than in a second floating box that would
+overlap it. Both live in one flex row.
+
+`switchUiLang(lang)` is a **redraw, not a reload**: it re-runs `applyStatic()` over the template's
+`data-i18n*` attributes and then re-renders everything that was generated in the old language — the
+library, the notes, and, if a book is open, the contents, the text, the position line, the
+visibility control, the status label and the play button. A reload would have been three lines
+shorter and would have thrown away the open book, the scroll position and the player state.
+
+### The text pane is short by design
+
+`.br-text` is capped at `max-height: 13rem` with a fade at the bottom and a **Reader mode** button
+beneath it. Before reader mode existed the pane was the only way to read, so it was long; now it is
+a preview of where the narration is, and the long-form reading happens full screen.
+
 ### Discussion mode on the client
 
 `startStreamCapture()` opens the microphone with `echoCancellation`, `noiseSuppression` and
@@ -1186,6 +1431,27 @@ These were established elsewhere in the repo and are not worth re-probing:
 
 ## Known gaps
 
+- **Only English and Vietnamese are detected.** `language.SUPPORTED` is `("en", "vi")`. A French,
+  Spanish or Japanese book stays unlabelled and narrates with the multilingual English voices — which
+  works, but is not a native voice. Adding a language is a stopword table plus a voice entry; the
+  detector is already script-aware.
+- **There is no manual language override for a book.** Detection over book-length text measured
+  reliable, and the voice picker still offers everything sensible for the book, so a wrong answer is
+  correctable one voice at a time rather than once and for all. A `language` field on the visibility
+  control would fix it properly.
+- **A bilingual book gets one label.** The whole book is narrated in whichever language dominates the
+  sample; there is no per-block detection, so a Vietnamese book quoting a page of English has that page
+  read by a Vietnamese voice.
+- **The interface is bilingual; the *books* are not translated.** `EN|VI` changes the chrome only.
+- **The two dictionaries in `i18n.js` have to be kept in step by hand.** `t()` falls back to English,
+  so a key added to only one table degrades silently. The test suite compares all keys across both
+  languages for exactly this reason — but it lives in the session's files, not in CI.
+- **Reader mode has no bookmark of its own.** It shares the narrator's block index, which is the
+  correct default, but page-level position within a long block is lost on close.
+- **Reader mode paginates the loaded window, not the book.** Paging past the end of the window steps
+  the narrator, which refetches and re-paginates; the page number therefore restarts within the new
+  window rather than counting through the whole book. "Page 3 of 11" means "of the passages currently
+  loaded".
 - **Progress bars are keyed on the browser, not the account.** `listenerId` lives in
   `localStorage`, so signing in on a second device shows an empty-looking library until you read
   there — even though it is the same account. This matches what the reader already does (it restores

@@ -6,11 +6,24 @@
 <link rel="stylesheet" href="{{ url_for('bookreader.static', filename='css/bookreader.css') }}" />
 {% endblock %}
 
+{# The interface-language switch sits in the same fixed top-right cluster as the shared sign-in
+   control, rather than in a corner of its own. Two separately-positioned fixed elements in the same
+   corner is how they end up on top of each other at some viewport width nobody tested. #}
+{% block auth_chrome %}
+<div class="auth-fixed br-chrome">
+  <div class="br-uilang" id="br-uilang" role="group" data-i18n-aria="uilang.aria" hidden>
+    <button type="button" class="br-uilang-btn" data-uilang="en" aria-pressed="true">EN</button>
+    <button type="button" class="br-uilang-btn" data-uilang="vi" aria-pressed="false">VI</button>
+  </div>
+  {% include "_auth.html" %}
+</div>
+{% endblock %}
+
 {% block content %}
 <main>
   <section class="hero hero-sub">
-    <h1>Book Reader</h1>
-    <p class="lede">
+    <h1 data-i18n="hero.title">Book Reader</h1>
+    <p class="lede" data-i18n="hero.lede">
       Upload a book and listen to it read aloud — then pause any time to talk about it with an AI
       that knows exactly how far you have got, and never spoils what comes next.
     </p>
@@ -26,8 +39,8 @@
           class="br-file"
           accept=".epub,.pdf,.txt,.md,application/epub+zip,application/pdf,text/plain,text/markdown"
         />
-        <span class="br-drop-title">Add a book</span>
-        <span class="br-drop-hint" id="br-drop-hint">
+        <span class="br-drop-title" data-i18n="drop.title">Add a book</span>
+        <span class="br-drop-hint" id="br-drop-hint" data-i18n="drop.hint">
           Drop an EPUB, PDF or text file here, or click to choose one. Up to 32&nbsp;MB.
         </span>
       </label>
@@ -35,18 +48,18 @@
     </div>
 
     <p class="br-signin" id="br-signin" hidden>
-      <a class="br-signin-link" id="br-signin-link" href="/auth/login">Sign in</a>
-      to add books of your own and choose who can see them.
+      <a class="br-signin-link" id="br-signin-link" href="/auth/login" data-i18n="signin.link">Sign in</a>
+      <span data-i18n="signin.rest">to add books of your own and choose who can see them.</span>
     </p>
 
     <!-- Your books: everything you uploaded, public or not -->
     <section class="br-shelf-group" id="br-mine-group" hidden>
       <header class="br-shelf-head">
-        <h2>Your books</h2>
+        <h2 data-i18n="shelf.mine">Your books</h2>
         <span class="br-count" id="br-mine-count"></span>
       </header>
       <ul class="br-shelf" id="br-mine"></ul>
-      <p class="br-shelf-empty" id="br-mine-empty" hidden>
+      <p class="br-shelf-empty" id="br-mine-empty" data-i18n="shelf.mineEmpty" hidden>
         You haven't added a book yet. Anything you add starts private — only you can see it until
         you make it public.
       </p>
@@ -55,11 +68,11 @@
     <!-- Public books: everyone else's, shared deliberately -->
     <section class="br-shelf-group" id="br-public-group">
       <header class="br-shelf-head">
-        <h2 id="br-public-heading">Public books</h2>
+        <h2 id="br-public-heading" data-i18n="shelf.public">Public books</h2>
         <span class="br-count" id="br-count"></span>
       </header>
       <ul class="br-shelf" id="br-shelf"></ul>
-      <p class="br-shelf-empty" id="br-shelf-empty" hidden>
+      <p class="br-shelf-empty" id="br-shelf-empty" data-i18n="shelf.publicEmpty" hidden>
         No public books yet.
       </p>
     </section>
@@ -68,7 +81,7 @@
   <!-- Reader -------------------------------------------------------------- -->
   <section class="br-reader" id="br-reader" hidden>
     <header class="br-reader-head">
-      <button class="br-back" id="br-back" type="button">← Library</button>
+      <button class="br-back" id="br-back" type="button" data-i18n="reader.back">← Library</button>
       <div class="br-titles">
         <h2 id="br-title">…</h2>
         <p class="br-author" id="br-author"></p>
@@ -83,54 +96,65 @@
         <div class="br-bar"><span class="br-bar-fill" id="br-bar-fill"></span></div>
         <div class="br-progress-meta">
           <span id="br-position">—</span>
-          <span id="br-status" class="br-status">Ready</span>
+          <span id="br-status" class="br-status" data-i18n="status.ready">Ready</span>
         </div>
       </div>
 
       <div class="br-controls">
-        <button class="br-ctl br-ctl-chapter" id="br-prev" type="button" title="Previous chapter">⏮ Chapter</button>
-        <button class="br-ctl br-ctl-back" id="br-back30" type="button" title="Back 30 passages">−30</button>
-        <button class="br-ctl br-ctl-back" id="br-back10" type="button" title="Back 10 passages">−10</button>
-        <button class="br-play" id="br-play" type="button">▶ Play</button>
-        <button class="br-ctl br-ctl-fwd" id="br-fwd10" type="button" title="Forward 10 passages">+10</button>
-        <button class="br-ctl br-ctl-fwd" id="br-fwd30" type="button" title="Forward 30 passages">+30</button>
-        <button class="br-ctl br-ctl-chapter" id="br-next" type="button" title="Next chapter">Chapter ⏭</button>
+        <button class="br-ctl br-ctl-chapter" id="br-prev" type="button"
+                data-i18n="ctl.prevChapter" data-i18n-title="ctl.prevChapterHint">⏮ Chapter</button>
+        <button class="br-ctl br-ctl-back" id="br-back30" type="button"
+                data-i18n-title="ctl.back30Hint">−30</button>
+        <button class="br-ctl br-ctl-back" id="br-back10" type="button"
+                data-i18n-title="ctl.back10Hint">−10</button>
+        <button class="br-play" id="br-play" type="button" data-i18n="ctl.play">▶ Play</button>
+        <button class="br-ctl br-ctl-fwd" id="br-fwd10" type="button"
+                data-i18n-title="ctl.fwd10Hint">+10</button>
+        <button class="br-ctl br-ctl-fwd" id="br-fwd30" type="button"
+                data-i18n-title="ctl.fwd30Hint">+30</button>
+        <button class="br-ctl br-ctl-chapter" id="br-next" type="button"
+                data-i18n="ctl.nextChapter" data-i18n-title="ctl.nextChapterHint">Chapter ⏭</button>
       </div>
 
       <div class="br-speed-row">
-        <label class="br-speed-label" for="br-speed">Speed <b id="br-speed-value">1.0×</b></label>
+        <label class="br-speed-label" for="br-speed">
+          <span data-i18n="speed.label">Speed</span> <b id="br-speed-value">1.0×</b>
+        </label>
         <input type="range" id="br-speed" min="0.5" max="2" step="0.1" value="1" />
       </div>
 
       <div class="br-options">
         <label class="br-option">
-          <span>Voice</span>
+          <span data-i18n="option.voice">Voice</span>
           <select id="br-voice"></select>
         </label>
-        <button class="br-contents" id="br-contents" type="button" aria-expanded="false" aria-controls="br-toc">
+        <button class="br-contents" id="br-contents" type="button" aria-expanded="false" aria-controls="br-toc"
+                data-i18n="btn.contents">
           ☰ Contents
         </button>
-        <button class="br-discuss" id="br-discuss" type="button">Discuss with AI</button>
+        <button class="br-discuss" id="br-discuss" type="button" data-i18n="btn.discuss">Discuss with AI</button>
       </div>
 
       <!-- Table of contents -->
       <div class="br-toc" id="br-toc" hidden>
         <header class="br-toc-head">
-          <h3 id="br-toc-title">Contents</h3>
-          <button class="br-toc-close" id="br-toc-close" type="button" aria-label="Close contents">×</button>
+          <h3 id="br-toc-title" data-i18n="toc.contents">Contents</h3>
+          <button class="br-toc-close" id="br-toc-close" type="button" data-i18n-aria="toc.close">×</button>
         </header>
         <p class="br-toc-note" id="br-toc-note" hidden></p>
         <input
           class="br-toc-filter"
           id="br-toc-filter"
           type="search"
+          data-i18n-ph="toc.filter"
+          data-i18n-aria="toc.filter"
           placeholder="Find a chapter"
           aria-label="Find a chapter"
           autocomplete="off"
           hidden
         />
         <ol class="br-toc-list" id="br-toc-list"></ol>
-        <p class="br-toc-empty" id="br-toc-empty" hidden>No chapter matches that.</p>
+        <p class="br-toc-empty" id="br-toc-empty" data-i18n="toc.empty" hidden>No chapter matches that.</p>
       </div>
 
       <p class="br-note" id="br-note" hidden></p>
@@ -141,31 +165,80 @@
       <header class="br-discussion-head">
         <span class="br-discussion-label">
           <span class="br-dot" id="br-dot" aria-hidden="true"></span>
-          Discussion mode
+          <span data-i18n="discussion.label">Discussion mode</span>
         </span>
         <span class="br-discussion-state" id="br-discussion-state">Listening…</span>
       </header>
       <div class="br-meter" id="br-meter" aria-hidden="true"><span class="br-meter-fill" id="br-meter-fill"></span></div>
       <div class="br-turns" id="br-turns" role="log" aria-live="polite">
-        <p class="br-turns-empty" id="br-turns-empty">
+        <p class="br-turns-empty" id="br-turns-empty" data-i18n="discussion.empty">
           Narration is paused. Just talk — ask anything about the book so far, and interrupt any time.
           It only knows what you have already heard.
         </p>
       </div>
       <div class="br-discussion-actions">
-        <button class="br-resume" id="br-resume" type="button">Resume listening</button>
-        <button class="br-forget" id="br-forget" type="button">Forget this discussion</button>
+        <button class="br-resume" id="br-resume" type="button" data-i18n="btn.resume">Resume listening</button>
+        <button class="br-forget" id="br-forget" type="button" data-i18n="btn.forget">Forget this discussion</button>
       </div>
     </div>
 
-    <!-- The text, so you can follow along -->
-    <div class="br-text" id="br-text"></div>
+    <!-- The text, so you can follow along. Kept short on purpose: this pane is for glancing at the
+         passage being narrated, and reading properly is what Reader mode is for. -->
+    <div class="br-text-wrap">
+      <div class="br-text" id="br-text"></div>
+      <button class="br-expand" id="br-expand" type="button"
+              data-i18n="reader.enter" data-i18n-title="reader.enterHint">Reader mode</button>
+    </div>
   </section>
 
   <section class="br-disabled" id="br-disabled" hidden>
     <p id="br-disabled-text"></p>
   </section>
 </main>
+
+<!-- Reader mode: the book, full screen, a page at a time ----------------------
+     Outside <main> because it covers the whole viewport rather than sitting in the page flow, and
+     so nothing in it inherits the reader's layout. -->
+<div class="br-rm" id="br-rm" hidden>
+  <div class="br-rm-top">
+    <div class="br-rm-menu">
+      <button class="br-rm-btn" id="br-rm-more" type="button"
+              aria-expanded="false" aria-controls="br-rm-panel" data-i18n-aria="rm.more">…</button>
+      <div class="br-rm-panel" id="br-rm-panel" hidden>
+        <span class="br-rm-panel-label" data-i18n="rm.fontSize">Text size</span>
+        <div class="br-rm-size">
+          <button class="br-rm-size-btn" id="br-rm-smaller" type="button"
+                  data-i18n-aria="rm.smaller">a</button>
+          <input type="range" id="br-rm-font" min="0" max="6" step="1" value="2"
+                 data-i18n-aria="rm.fontSize" />
+          <button class="br-rm-size-btn br-rm-size-big" id="br-rm-larger" type="button"
+                  data-i18n-aria="rm.larger">A</button>
+        </div>
+      </div>
+    </div>
+    <span class="br-rm-title" id="br-rm-title"></span>
+    <button class="br-rm-btn br-rm-close" id="br-rm-close" type="button"
+            data-i18n-aria="rm.exit">×</button>
+  </div>
+
+  <!-- The pages themselves. `br-rm-flow` is a multi-column box exactly one stage wide per column,
+       so a "page" is a column and turning one is a translate — the browser does the typesetting and
+       no text is ever measured in JavaScript. -->
+  <div class="br-rm-stage" id="br-rm-stage">
+    <div class="br-rm-flow" id="br-rm-flow"></div>
+    <button class="br-rm-zone br-rm-zone-prev" id="br-rm-prev" type="button"
+            data-i18n-aria="rm.prev"></button>
+    <button class="br-rm-zone br-rm-zone-next" id="br-rm-next" type="button"
+            data-i18n-aria="rm.next"></button>
+  </div>
+
+  <div class="br-rm-foot">
+    <div class="br-rm-bar"><span class="br-rm-bar-fill" id="br-rm-bar-fill"></span></div>
+    <span class="br-rm-page" id="br-rm-page"></span>
+  </div>
+
+  <p class="br-rm-hint" id="br-rm-hint" data-i18n="rm.hint">Tap the edges or swipe to turn the page.</p>
+</div>
 {% endblock %}
 
 {% block scripts %}

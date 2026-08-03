@@ -9,7 +9,8 @@ The shape follows how the app is used:
 
 * A book belongs to whoever uploaded it and is **private until its owner publishes it**, so
   ``books`` carries an ``owner_email`` and a ``visibility``. Everything downstream — the library
-  listing, the reader, narration audio and discussion — is gated on those two columns.
+  listing, the reader, narration audio and discussion — is gated on those two columns. It also
+  carries a ``language``, because the voice reading a book aloud has to match the words in it.
 * ``blocks`` is the unit of *everything* — narration, seeking, chapter starts and progress all
   address a block index, which is why the text is stored pre-split rather than re-split on each
   request.
@@ -55,6 +56,9 @@ VISIBILITIES = (PRIVATE, PUBLIC)
 # RFC 5321's maximum address length. Long enough that no real address is ever truncated.
 MAX_EMAIL = 320
 
+# Room for a bare code (`vi`) or a full locale (`zh-Hant-TW`) should the app ever store one.
+MAX_LANGUAGE = 16
+
 # Books uploaded before ownership existed are adopted by this account on first run after the
 # upgrade. Overridable so a different deployment can adopt its own legacy books.
 DEFAULT_LEGACY_OWNER = "lehoangphu@gmail.com"
@@ -81,7 +85,9 @@ def normalize_email(value) -> str:
 
 # One row per uploaded book. `owner_email` is the account that uploaded it and `visibility` decides
 # who else may see it — private by default, so nothing is exposed by accident. `block_count` and
-# `char_count` are denormalised so the library list never has to count rows in `blocks`.
+# `char_count` are denormalised so the library list never has to count rows in `blocks`. `language`
+# is the detected language of the text, and is what decides which voices are offered to narrate it;
+# blank means "not determined", which is a real state and falls back to the multilingual voices.
 books = Table(
     f"{TABLE_PREFIX}books",
     metadata,
@@ -95,6 +101,7 @@ books = Table(
     Column("uploaded_at", DateTime(timezone=True), nullable=False, index=True),
     Column("owner_email", String(MAX_EMAIL), nullable=False, default=""),
     Column("visibility", String(16), nullable=False, default=PRIVATE),
+    Column("language", String(MAX_LANGUAGE), nullable=False, default=""),
     Index(f"ix_{TABLE_PREFIX}books_owner", "owner_email"),
     Index(f"ix_{TABLE_PREFIX}books_visibility", "visibility"),
 )
@@ -191,13 +198,17 @@ def _migrate(engine) -> None:
     """Bring an existing books table up to the current shape and adopt its ownerless books.
 
     ``create_all`` only creates tables that are missing entirely, so a database that predates
-    ownership keeps a books table without the two new columns. They are added here instead.
+    ownership keeps a books table without the newer columns. They are added here instead.
 
     The adoption of legacy books has to happen **exactly once**, and the signal for "this is the
     first run against an old table" is precise: ``owner_email`` did not exist a moment ago. Keying
     off the column rather than off blank values matters, because a deployment with sign-in switched
     off writes blank owners as a matter of course — re-running the adoption would quietly hand those
     books to someone who never uploaded them.
+
+    ``language`` needs no adoption pass of its own. It is added blank and each book is labelled the
+    first time it is opened, from the text already stored — which costs nothing and, unlike a bulk
+    migration, cannot lock a large table on the first request after a deploy.
 
     Two workers can reach this together on the first request. Both would compute the same
     ``adopting`` flag and run the same idempotent UPDATE, so the race is harmless.
@@ -215,6 +226,12 @@ def _migrate(engine) -> None:
             sql_text(
                 f"alter table {books.name} "
                 f"add column if not exists visibility varchar(16) not null default '{PRIVATE}'"
+            )
+        )
+        conn.execute(
+            sql_text(
+                f"alter table {books.name} "
+                f"add column if not exists language varchar({MAX_LANGUAGE}) not null default ''"
             )
         )
 

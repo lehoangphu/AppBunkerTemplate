@@ -839,17 +839,58 @@
   border-color: var(--muted);
 }
 
-/* Follow-along text -------------------------------------------------------- */
+/* Follow-along text --------------------------------------------------------
+   Deliberately short. This pane exists to glance at the passage being read, not to read from —
+   reading is what reader mode is for, and a tall scrolling box here just buries the controls. */
+
+.br-text-wrap {
+  position: relative;
+  margin-top: 1rem;
+}
 
 .br-text {
-  margin-top: 1rem;
   padding: 1.25rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  max-height: 26rem;
+  max-height: 13rem;
   overflow-y: auto;
   line-height: 1.7;
+}
+
+/* Fades the last line out so a cut-off paragraph reads as "there is more", not as the end of the
+   book. `pointer-events: none` because it sits over the text, which is clickable. */
+.br-text-wrap::after {
+  content: "";
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 3.4rem;
+  height: 2.5rem;
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0), var(--surface));
+  pointer-events: none;
+}
+
+.br-expand {
+  display: block;
+  width: 100%;
+  margin-top: 0.6rem;
+  padding: 0.7rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.br-expand:hover {
+  border-color: var(--accent);
+  background: var(--bg);
 }
 
 .br-block {
@@ -889,5 +930,306 @@
   .br-toc-filter,
   .br-option select {
     font-size: 1rem;
+  }
+}
+
+/* Interface language switch ------------------------------------------------
+   Shares the fixed top-right cluster with the sign-in control rather than claiming a corner of its
+   own: two independently-positioned fixed elements in the same corner is how they end up on top of
+   each other at some viewport width nobody tested. */
+
+.br-chrome {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.br-uilang {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.br-uilang-btn {
+  padding: 0.3rem 0.6rem;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.br-uilang-btn:hover {
+  color: var(--text);
+}
+
+.br-uilang-btn.is-on {
+  background: var(--text);
+  color: var(--surface);
+}
+
+/* Reader mode --------------------------------------------------------------
+   A full-viewport overlay, paginated by CSS columns: `.br-rm-flow` is one column exactly as wide as
+   the stage, so a "page" is a column and turning one is a translate. The browser does the
+   typesetting, which is why changing the text size re-paginates for free. */
+
+.br-rm {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  /* `dvh` so the bar that appears and disappears on mobile browsers does not crop the last line. */
+  height: 100dvh;
+  --br-rm-scale: 1.15;
+}
+
+/* Nothing behind a full-screen overlay may scroll: on iOS a drag that starts on the overlay
+   otherwise moves the document underneath and the overlay drifts with it. */
+body.br-rm-on {
+  overflow: hidden;
+}
+
+.br-rm-top {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+
+.br-rm-title {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.br-rm-btn {
+  flex: 0 0 auto;
+  width: 2.2rem;
+  height: 2.2rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.br-rm-btn:hover {
+  border-color: var(--accent);
+}
+
+.br-rm-menu {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.br-rm-panel {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  left: 0;
+  z-index: 2;
+  min-width: 15rem;
+  padding: 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.12);
+}
+
+.br-rm-panel-label {
+  display: block;
+  margin-bottom: 0.55rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.br-rm-size {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.br-rm-size input[type="range"] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.br-rm-size-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.br-rm-size-big {
+  font-size: 1.4rem;
+}
+
+.br-rm-size-btn:disabled {
+  color: var(--line);
+  cursor: default;
+}
+
+.br-rm-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 1.2rem 1.4rem;
+}
+
+.br-rm-flow {
+  height: 100%;
+  /* One column per page, so a page turn is a translate and the browser does all the typesetting.
+     `column-width` is set in px by reader-mode.js from the flow's measured width — it only accepts a
+     length, so it cannot be written here as a percentage of the stage. Left `auto`, the text lays out
+     as a single tall column and nothing paginates. */
+  column-gap: 0;
+  column-fill: auto;
+  font-size: calc(1rem * var(--br-rm-scale));
+  line-height: 1.75;
+  transition: transform 0.25s ease;
+  will-change: transform;
+}
+
+.br-rm-block {
+  margin: 0 0 1em;
+  color: var(--text);
+  text-align: justify;
+  hyphens: auto;
+}
+
+/* The passage being narrated, so audio and page never disagree about where you are. */
+.br-rm-block.is-current {
+  box-shadow: -0.5rem 0 0 var(--accent);
+}
+
+/* The tap zones. Transparent and on top of the text, which is why they are `button`s: they are
+   real controls with real labels, not decorative overlays. */
+.br-rm-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 22%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.br-rm-zone-prev {
+  left: 0;
+}
+
+.br-rm-zone-next {
+  right: 0;
+}
+
+.br-rm-zone:disabled {
+  cursor: default;
+}
+
+.br-rm-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 1.4rem;
+  border-top: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+
+.br-rm-bar {
+  flex: 1;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.br-rm-bar-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+.br-rm-page {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Shown once and then faded out by the browser, not by a timer — a hint that needs JavaScript to
+   disappear is a hint that stays on screen when the animation is disabled. */
+.br-rm-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 4.2rem;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 0.4rem 0.9rem;
+  border-radius: 999px;
+  background: rgba(15, 15, 15, 0.82);
+  color: #fff;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: br-rm-hint-fade 4s ease forwards;
+}
+
+@keyframes br-rm-hint-fade {
+  0%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .br-rm-flow,
+  .br-rm-bar-fill {
+    transition: none;
+  }
+
+  .br-rm-hint {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+@media (max-width: 34rem) {
+  .br-rm-stage {
+    padding: 1rem;
+  }
+
+  .br-rm-flow {
+    text-align: left;
   }
 }

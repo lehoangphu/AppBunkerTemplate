@@ -205,9 +205,18 @@ RECOVER_MAX_CANDIDATES = 50_000
 
 # A number that begins a heading: at the very start, after a sentence ends, or after an all-caps run
 # (a part title — "PART I SILENT SPRING 1 The Madness Years" is one flattened line).
+#
+# The uppercase class is built from Unicode rather than written as ``A-Z``, and that is the whole
+# reason this scan works on a Vietnamese book. ``Đ Ư Ơ Á Ạ Ế`` are capital letters that no ASCII
+# range contains, so ``[A-Z]`` sees a chapter heading like "1 Đường Về Nhà" as ordinary prose and the
+# book silently ends up with an invented outline instead of its own contents. Deriving the class from
+# ``str.isupper`` costs one loop at import and is correct for every alphabet at once.
+_UPPERCASE = "".join(chr(point) for point in range(0x20, 0x2C00) if chr(point).isupper())
+_UPPER_CLASS = re.escape(_UPPERCASE)
+
 _RECOVER_HEADING = re.compile(
-    r"(?:^|(?<=[.!?\u2026])\s|(?<=[.!?\u2026][\"'\u201d\u2019)\]])\s|(?<=[A-Z]{2})\s)"
-    r"(\d{1,3})\s+([A-Z\u201c\"'][^\n]{0,120})"
+    r"(?:^|(?<=[.!?\u2026])\s|(?<=[.!?\u2026][\"'\u201d\u2019)\]])\s|(?<=[" + _UPPER_CLASS + r"]{2})\s)"
+    r"(\d{1,3})\s+([" + _UPPER_CLASS + r"\u201c\"'][^\n]{0,120})"
 )
 # Short words a title may contain without them ending it.
 _TITLE_JOINERS = frozenset(

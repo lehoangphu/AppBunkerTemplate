@@ -29,6 +29,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 import db
 
 from . import blocks as blocks_mod
+from . import language as language_detect
 from .schema import (
     PRIVATE,
     PUBLIC,
@@ -100,6 +101,16 @@ def clean_visibility(value) -> str:
     return PRIVATE
 
 
+def clean_language(value) -> str:
+    """A supported bare language code, or ``""``.
+
+    Blank is a real, stored state meaning "not determined", so an unrecognised value becomes blank
+    rather than being coerced to English — a book wrongly labelled English is narrated by an English
+    voice forever, where an unlabelled one is re-examined the next time it is opened.
+    """
+    return language_detect.clean_code(value)
+
+
 def _book_row(record, viewer_email: str = "") -> dict:
     """Serialise a book for the browser.
 
@@ -117,6 +128,7 @@ def _book_row(record, viewer_email: str = "") -> dict:
         "blockCount": record.block_count,
         "uploadedAt": record.uploaded_at.isoformat() if record.uploaded_at else None,
         "visibility": getattr(record, "visibility", PRIVATE) or PRIVATE,
+        "language": getattr(record, "language", "") or "",
         "mine": mine,
     }
     if mine:
@@ -134,6 +146,7 @@ def add_book(
     chapter_marks: list[dict] | None = None,
     generated_outline: bool = False,
     owner_email: str = "",
+    language: str = "",
 ) -> dict:
     """Store a parsed book, all of its blocks and its table of contents in one transaction.
 
@@ -150,6 +163,7 @@ def add_book(
     title = clean_text(title, MAX_TITLE) or "Untitled"
     author = clean_text(author, MAX_AUTHOR)
     owner_email = normalize_email(owner_email)
+    language = clean_language(language)
     if not block_texts:
         raise ValueError("A book needs at least one block of text.")
 
@@ -172,6 +186,7 @@ def add_book(
                 uploaded_at=now,
                 owner_email=owner_email,
                 visibility=PRIVATE,
+                language=language,
             )
         )
         conn.execute(
@@ -206,6 +221,7 @@ def add_book(
         "uploadedAt": now.isoformat(),
         "chapterCount": len(marks),
         "visibility": PRIVATE,
+        "language": language,
         "mine": True,
         "owner": owner_email,
     }
@@ -309,6 +325,49 @@ def backfill_chapters(book_id: str) -> list[dict]:
         )
 
     return list_chapters(book_id)
+
+
+def backfill_language(book_id: str) -> str:
+    """Label a book stored before ``language`` existed, from the text already in the database.
+
+    Runs on first open rather than as a migration pass. A bulk UPDATE over every book would have to
+    read every block of every book on the first request after a deploy, holding a transaction open on
+    the largest table in the app; doing it one book at a time costs the reader nothing measurable and
+    spreads the work over the books people actually open.
+
+    Returns the detected code, or ``""`` — which is stored *only* when a language was found. A book
+    the detector cannot place is left blank so a later, better detector gets another chance at it,
+    and it narrates with the multilingual voices in the meantime.
+    """
+    book_id = clean_id(book_id)
+    if not book_id:
+        return ""
+
+    ensure_schema()
+    with db.get_engine().connect() as conn:
+        texts = [
+            record.text
+            for record in conn.execute(
+                select(blocks.c.text)
+                .where(blocks.c.book_id == book_id)
+                .order_by(blocks.c.idx)
+                .limit(language_detect.BACKFILL_BLOCKS)
+            ).all()
+        ]
+
+    detected = language_detect.detect_blocks(texts)
+    if not detected:
+        return ""
+
+    with db.get_engine().begin() as conn:
+        # Only fills a blank. A concurrent worker detecting the same book writes the same value, and
+        # a language somebody has since set deliberately is never overwritten by a guess.
+        conn.execute(
+            update(books)
+            .where(books.c.id == book_id, books.c.language == "")
+            .values(language=detected)
+        )
+    return detected
 
 
 def list_library(*, viewer_email: str = "", everything: bool = False, limit: int = 200) -> dict:
