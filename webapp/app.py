@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template, request
 from flask_sock import Sock
 
+import auth
 import catalog
 import db
 from bookreader import bp as bookreader_bp
@@ -29,6 +30,11 @@ app = Flask(__name__)
 # Book Reader's upload must fit a real EPUB or PDF, which 4 MB does not. Over the limit Flask
 # returns 413 instead of the process growing until App Service kills the container.
 app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
+
+# Platform-wide Google sign-in. One signed session cookie set at "/" is sent to every app on this
+# origin, so a user logs in once and stays logged in across all apps. Disables itself cleanly when
+# GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are unset. See webapp/auth.py.
+auth.init_app(app)
 
 app.register_blueprint(translatordemo_bp)
 app.register_blueprint(vietnamese_bp)

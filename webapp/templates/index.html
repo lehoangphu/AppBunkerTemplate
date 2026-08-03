@@ -2,6 +2,8 @@
 
 {% block title %}Prototype{% endblock %}
 
+{% block auth_chrome %}{% endblock %}
+
 {% block content %}
 <header class="masthead">
   <div class="masthead-left">
@@ -11,10 +13,13 @@
     </a>
     <a class="masthead-nav" id="app-back" href="{{ url_for('index') }}" hidden>&larr; All applications</a>
   </div>
-  <span class="status">
-    <span class="dot" aria-hidden="true"></span>
-    Live
-  </span>
+  <div class="masthead-right">
+    {% include "_auth.html" %}
+    <span class="status">
+      <span class="dot" aria-hidden="true"></span>
+      Live
+    </span>
+  </div>
 </header>
 
 <main class="launcher">

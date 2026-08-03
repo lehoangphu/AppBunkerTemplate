@@ -246,6 +246,46 @@ a down/racing DB exactly like `translator/schema.py`:
   `html.js`, so no-JS still gets a usable Latest grid.
 - Uses `DATABASE_URL` (the same engine as every other app) — no new environment variable.
 
+## Platform sign-in — Google OAuth shared across every app
+
+`webapp/auth.py` adds one Google login for the whole site. Because every app is a blueprint on the
+**one Flask process and one origin**, a single signed session cookie set at `/` is sent to every app
+path automatically — so a user signs in once and stays signed in across all apps. There is no
+per-app login.
+
+- **The button lives in the shared shell, so it appears on every app.** `templates/_auth.html` is the
+  control (Google button when signed out; avatar + name + Sign out when signed in). `base.html`
+  renders it in a fixed top-right pill via `{% block auth_chrome %}`, so **every** app that extends
+  `base.html` shows it with zero per-app work. The home launcher blanks that block and instead
+  `{% include "_auth.html" %}` inside its masthead (`.masthead-right`), next to the Live status.
+- **Breaking out of the iframe.** The launcher frames apps in an iframe, and Google's sign-in page
+  refuses to render in a frame (`X-Frame-Options`). Both the login link and the logout form therefore
+  carry `target="_top"`, so the OAuth navigation happens in the top window. Harmless standalone.
+- **Routes** (blueprint `auth`, prefix `/auth`): `GET /auth/login` (stashes a sanitised `next`, then
+  `authorize_redirect`), `GET /auth/callback` (exchanges the code, stores `sub`/`email`/`name`/
+  `picture` in `session["user"]`, returns to `next`), `POST|GET /auth/logout` (drops the session),
+  `GET /auth/me` (JSON `{enabled, authenticated, user}` for client-side use). `_safe_next()` allows
+  only same-site relative paths, so `next` can never be an open redirect.
+- **Templates see the user everywhere.** `auth.init_app` registers a context processor exposing
+  `current_user` (the dict or `None`) and `auth_enabled` (bool), so any template can react to sign-in.
+- **Session cookie config.** `init_app` sets `app.secret_key` from `FLASK_SECRET_KEY` (random
+  per-process fallback for local dev), and `SESSION_COOKIE_HTTPONLY=True`, `SAMESITE="Lax"` (Lax so
+  the cookie survives the top-level redirect back from Google), and `SECURE=True` **only in
+  production** (keyed off App Service's `WEBSITE_HOSTNAME`; Secure would drop the cookie on local
+  http). It also wraps the app in `ProxyFix(x_proto=1, x_host=1)` so `url_for(_external=True)` builds
+  an `https://appbunker.org/auth/callback` redirect URI behind App Service's TLS-terminating proxy —
+  without it the callback URL comes back `http://` and no longer matches what Google has registered.
+- **Degradation.** With `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` unset, `is_configured()` is false:
+  the button is hidden (`auth_enabled` false), `/auth/login` and `/auth/callback` return `503`, and
+  every app loads exactly as before. Sign-in is purely additive — nothing else depends on it, and the
+  existing anonymous per-app `listenerId` identity is untouched.
+- **Configuration.** Uses `Authlib` (OIDC discovery) + `requests`. Env vars `GOOGLE_CLIENT_ID`,
+  `GOOGLE_CLIENT_SECRET`, `FLASK_SECRET_KEY` — set in the repo-root `.env`, `Q:\g\.env`, and on the
+  App Service. In Google Cloud Console the OAuth client must register a redirect URI **per host and
+  port** it runs on: `http://localhost:{8000,9002,9003}/auth/callback` for dev and
+  `https://appbunker.org/auth/callback`, `https://www.appbunker.org/auth/callback`,
+  `https://phuprototype.azurewebsites.net/auth/callback` for prod.
+
 ## Deployment constraints — read before restructuring
 
 The contents of `webapp/` are zipped **from inside the folder**, so `app.py` and `requirements.txt`

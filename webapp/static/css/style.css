@@ -410,3 +410,82 @@ a:focus-visible {
     transition: none !important;
   }
 }
+
+/* Auth -------------------------------------------------------------------- */
+
+.masthead-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+/* On every standalone app, the control floats in the top-right corner. base.html renders this
+   wrapper; the home launcher blanks it and puts the same control in its masthead instead. */
+.auth-fixed {
+  position: fixed;
+  top: 0.7rem;
+  right: 0.85rem;
+  z-index: 50;
+}
+
+.auth {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.auth-form {
+  display: inline-flex;
+  margin: 0;
+}
+
+.auth-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.7rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+
+.auth-btn:hover {
+  border-color: var(--text);
+}
+
+.auth-google {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.auth-g {
+  flex: none;
+}
+
+.auth-name {
+  max-width: 12rem;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-avatar {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+@media (max-width: 34rem) {
+  .auth-name {
+    display: none;
+  }
+}
