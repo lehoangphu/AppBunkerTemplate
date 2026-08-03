@@ -50,6 +50,10 @@ PERSONA_COPY = {
 # A route only counts as a distinct persona if it differs from the others by more than this.
 DISTINCT_METRES = 200.0
 
+# Above this share of motorway, a route is not a backroad and cannot honestly be cast as The Rally,
+# so the caller re-asks HERE with highways avoided.
+BACKROAD_MAX_MOTORWAY_SHARE = 0.25
+
 
 @dataclass
 class Maneuver:
@@ -353,8 +357,18 @@ def classify(options: list[RouteOption]) -> list[RouteOption]:
 
 
 def needs_backroad_fallback(cards: list[RouteOption]) -> bool:
-    """True when nothing on offer is meaningfully a backroad route, so Rally has to be requested."""
+    """True when nothing on offer is meaningfully a backroad route, so Rally has to be requested.
+
+    This asks about the *character* of the Rally candidate, never about how many cards came back.
+    An earlier version also required ``len(cards) < 3``, on the reasoning that three distinct routes
+    are already a full set — but that is the one case where the fallback matters most. HERE returned
+    three genuinely distinct Seattle→Redmond routes that were 81%, 77% and 82% motorway, and the
+    guard suppressed the second call, so the driver was offered "The Rally" — the backroads
+    persona — on a road that is three-quarters freeway. Worse, whether it fired depended on how many
+    alternatives HERE happened to return that minute, so the same trip was right at one time of day
+    and wrong at another.
+    """
     rally = next((c for c in cards if c.persona == "rally" or "rally" in c.also), None)
     if rally is None:
         return True
-    return rally.motorway_share > 0.25 and len(cards) < 3
+    return rally.motorway_share > BACKROAD_MAX_MOTORWAY_SHARE

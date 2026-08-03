@@ -133,6 +133,32 @@ Map tiles are fetched by the browser and cannot be proxied cheaply, so the repo'
 service key to the browser" rule is honoured by *splitting the key*: the routing key never leaves the
 process, and the one that does is domain-restricted and can only fetch tiles.
 
+### A restricted key needs a `Referer`, and a server-side call has none
+
+Both keys in use today are restricted in the HERE console to `appbunker.org` and
+`www.appbunker.org`. That interacts badly with server-side calling, and the failure is
+well-disguised:
+
+- HERE rejects a request carrying **no** `Referer` with `401 "The request is not from an authorized
+  source"`. That is indistinguishable from a bad key if you only read the status.
+- `requests` sends no `Referer`. So a correct key, correct parameters and correct endpoint still 401
+  — **in production as well as locally**, because the App Service's outbound call has no referrer
+  either.
+
+`here.py` sends `Referer: HERE_REFERER` (default `https://appbunker.org/`) on every call, and maps
+401/403 to an error that names the allowlist. Measured: identical requests differing only in that
+header returned `401` and `200`.
+
+Two consequences worth stating plainly:
+
+- **The check is on the header, not the source IP.** Local development therefore works against the
+  production allowlist with no `localhost` entry — verified from this machine.
+- **Which also means the restriction is worth very little on the routing key.** Anyone holding that
+  key can set the header. Its real protection is that it never leaves the server. The restriction
+  earns its keep on `HERE_MAPS_JS_KEY`, which is public by nature. **Removing it from the routing key
+  is safe and would remove the need for `HERE_REFERER` entirely**; the variable is kept because it
+  costs nothing and an unrestricted key ignores the header.
+
 ---
 
 ## 4. Architecture, and why it is shaped this way
@@ -195,6 +221,20 @@ progress backwards and hand back time already spent.
    with `avoid[features]=controlledAccessHighway` only when `route.needs_backroad_fallback()` says
    nothing on offer is meaningfully a backroad — Rally is the one persona that cannot be selected out
    of a motorway-biased set.
+
+   The trigger is *purely* `rally.motorway_share > BACKROAD_MAX_MOTORWAY_SHARE` (0.25), and
+   deliberately says nothing about how many cards came back. An earlier version also required
+   `len(cards) < 3`, on the reasoning that three distinct routes are already a full set — but that
+   suppressed the fallback in exactly the case that needs it. Seattle → Redmond returned three
+   genuinely distinct routes at 81%, 77% and 82% motorway, so the driver was offered "The Rally" on a
+   road that is three-quarters freeway. It was also *intermittent*, because it depended on how many
+   alternatives HERE happened to return that minute. With the guard gone the same trip yields a real
+   0%-motorway Rally, costing about 8 minutes more — which is the trade the game is about.
+
+   **The second call is an enhancement, so it fails like one.** It sits in its own `try`: if it
+   errors, the failure is logged and the routes from the first call are served anyway. Sharing a
+   `try` with the primary call meant an optional request could throw away a complete set of good
+   routes and show the driver an error instead. A failure of the *primary* call is still reported.
 3. **Classify** into three characters, by motorway share computed from
    `spans=functionalClass,streetAttributes,length`:
    - **The Gridlock** — `min(duration)`, the honest fastest-through-traffic route.
@@ -266,7 +306,7 @@ when signed in. A database failure is swallowed: consent is recorded in the sess
 | `len(q) < 2` | `200 {"items": [], "live": <enabled>}` |
 | no `HERE_API_KEY` | `200 {"items": [], "live": false}` |
 | ok | `200 {"items": [{title, label, lat, lng}], "live": true}` |
-| HERE error | `{"items": [], "live": true, "error": "…"}` with **the HERE status** — 429 rate-limited, 503 unconfigured, else 502 |
+| HERE error | `{"items": [], "live": true, "error": "…"}` with **the HERE status** — 429 rate-limited, 503 unconfigured, else 502 (a referrer-allowlist 401/403 arrives here as 502 with a message naming the allowlist) |
 
 `lat`/`lng` bias results to where the driver is. Without them the search is scoped to
 `countryCode:USA,CAN,GBR,AUS,DEU,FRA,VNM`, because HERE requires a focus of some kind.
@@ -508,6 +548,7 @@ narrow `except` would turn a missing database into a 500 HTML page.
 | ------- | ------ |
 | `HERE_API_KEY` | `/config` → `enabled:false`; the page says routing is unconfigured; the **demo route is still fully playable**, but only as a test drive (`409 demoOnly` on a real one) |
 | `HERE_MAPS_JS_KEY` | no map tiles; the maneuver card and pace indicator — the actual game — are unaffected |
+| Wrong/unset `HERE_REFERER` **with a referrer-restricted key** | every HERE call 502s with a message naming the allowlist; the app does **not** fall back to demo (see §9) |
 | Database | no leaderboards, history, saved routes or streaks; the drive still runs (`recorded:false`) and the page still loads |
 | Not signed in | drive freely; no leaderboard posting, no friends, no stats |
 | Geolocation denied | plan by typing both ends; the drive screen explains why it cannot start |
@@ -528,6 +569,7 @@ narrow `except` would turn a missing database into a 500 HTML page.
 | `OFFER_TTL_SECONDS` / `MAX_OFFERS` | `api.py` | 1800 / 400 | an ETA older than half an hour is not a fair target |
 | `RUN_TTL_SECONDS` / `MAX_RUNS` | `api.py` | 21600 / 200 | a commute is not six hours |
 | `DISTINCT_METRES` | `route.py` | 200.0 | below this (and 30 s) two routes are the same route |
+| `BACKROAD_MAX_MOTORWAY_SHARE` | `route.py` | 0.25 | above this a route is not a backroad, so The Rally must be re-requested with highways avoided rather than selected from what came back |
 | `MOTORWAY_FUNCTIONAL_CLASS` | `route.py` | 1 | HERE's motorway grade; the street attribute is more precise but is not always populated, so either counts |
 | `TIMEOUT_SECONDS` | `here.py` | 12.0 | live routing blocks a gunicorn thread, so it must fail fast |
 | `MAX_ALTERNATIVES` | `here.py` | 6 | HERE's own cap; asking for the maximum is what lets one call cover three personas |
@@ -556,13 +598,14 @@ narrow `except` would turn a missing database into a 500 HTML page.
 | -------- | -------- | ------- |
 | `HERE_API_KEY` | for live routing | routing, autosuggest, revgeocode. **Server-side only** |
 | `HERE_MAPS_JS_KEY` | for map tiles | Maps API for JS 3.2. Reaches the browser; restrict to trusted domains |
+| `HERE_REFERER` | no | the origin the server declares to HERE. Unset ⇒ `https://appbunker.org/`. Only matters when the routing key is referrer-restricted — see §3 |
 
-Both are listed in `.env.example`. Set them in the repo-root `.env`, `Q:\g\.env`, **and** on the App
-Service, or the app will work locally and be demo-only in production:
+All three are listed in `.env.example`. Set them in the repo-root `.env`, `Q:\g\.env`, **and** on the
+App Service, or the app will work locally and be demo-only in production:
 
 ```powershell
 az webapp config appsettings set --resource-group prototype --name PhuPrototype `
-  --settings HERE_API_KEY=<...> HERE_MAPS_JS_KEY=<...>
+  --settings HERE_API_KEY=<...> HERE_MAPS_JS_KEY=<...> HERE_REFERER=https://appbunker.org/
 ```
 
 Sign-in reuses the platform's Google OAuth (`webapp/auth.py`) — LegalRally adds no auth of its own.
@@ -578,11 +621,14 @@ The database reuses `DATABASE_URL` — no new connection string.
 - **Runs are process-local**, so the App Service must stay on one worker and one instance. Moving run
   state to Redis (or reconstituting geometry from `polyline` + `spans_json` per request) is the way
   out.
-- **The map is unexercised.** `HERE_MAPS_JS_KEY` has never been set, so the Maps JS 3.2 path has not
-  run against the real service. Everything else degrades cleanly without it.
-- **Live HERE has never been called.** No key exists yet; `check_lr_here.py` verifies every request
-  parameter against a stub, and the parameters are verified against HERE's published OpenAPI spec, but
-  no real transaction has been made.
+- **The map is unexercised.** The Maps JS 3.2 *rendering* path has not been run against the real
+  service, though `HERE_MAPS_JS_KEY` is now set and its tile endpoint has been verified to return
+  PNG data. Everything else degrades cleanly without it.
+- **Live HERE is exercised and working.** Verified end to end: traffic-aware ETAs (a 2.2 km Seattle
+  trip came back 594 s against a 428 s freeflow — a real +166 s of traffic), real turn-by-turn text,
+  real per-segment limits (11.11 m/s = 25 mph on city streets), persona classification on real
+  geometry, and a real non-simulated run recorded to the database. Both keys are referrer-restricted,
+  which is why `HERE_REFERER` exists — see §3.
 - **Voice depends on the browser's speech synthesis.** Quality and the presence of an English voice
   vary; there is no fallback to a synthesised audio file.
 - **Nothing prunes `legalrally_run_samples` on a retention window yet.** The per-run cap of 600 bounds
@@ -596,12 +642,17 @@ The database reuses `DATABASE_URL` — no new connection string.
 
 ## 15. Verification
 
-Four suites, in the session artifacts folder, **177 checks** total (48 + 34 + 46 + 49). Re-run all
-four after any change.
+Five suites, in the session artifacts folder, **225 checks** total (54 + 34 + 56 + 28 + 53). Re-run
+them after any change.
 
-| Suite | Covers |
-| ----- | ------ |
-| `check_legalrally.py` | polyline round-trip against HERE's reference vector, persona classification, scoring and void rules, the full API loop end to end, and that the target survives a re-route |
-| `check_lr_db.py` | every table against live PostgreSQL — profiles, routes, runs, samples, friends, leaderboards, streaks, stats — including that a demo run cannot extend a streak |
-| `check_lr_here.py` | every live HERE request parameter, with `requests.get` stubbed: no `departureTime`, `maxSpeed` not `speedLimit`, `controlledAccessHighway` not `motorway`, `alternatives` ≤ 6, `apiKey` as a query param, error statuses passed through, and the 409 `demoOnly` refusal |
-| `check_lr_browser2.py` | a real headless Chromium driving the whole game: consent overlay actually gates, three route cards, a simulated drive, the pace indicator flipping colour, the result screen, and zero console errors |
+| Suite | Covers | Needs a key? |
+| ----- | ------ | ------------ |
+| `check_legalrally.py` | polyline round-trip against HERE's reference vector, persona classification, the backroad-fallback trigger, scoring and void rules, the full API loop end to end, and that the target survives a re-route | no — it blanks `HERE_API_KEY` before importing `app`, so it always tests the demo path even on a machine that has live keys |
+| `check_lr_db.py` | every table against live PostgreSQL — profiles, routes, runs, samples, friends, leaderboards, streaks, stats — including that a demo run cannot extend a streak | no |
+| `check_lr_here.py` | every live HERE request parameter, with `requests.get` stubbed: no `departureTime`, `maxSpeed` not `speedLimit`, `controlledAccessHighway` not `motorway`, `alternatives` ≤ 6, `apiKey` as a query param, the `Referer` header, the 401→502 message, that a failed *fallback* still serves routes while a failed *primary* call does not, and the 409 `demoOnly` refusal | no |
+| `check_lr_live.py` | the real HERE service: that the keys work, that the `Referer` is what makes them work, real traffic-aware targets, a real backroad Rally, real `maxSpeed` limits, a real recorded run, and real search | **yes** — skips cleanly with none set |
+| `check_lr_browser2.py` | a real headless Chromium driving the whole game: consent overlay actually gates, autosuggest and destination picking, three route cards, a full simulated drive, the pace indicator flipping colour, the result screen, launcher framing, and zero console errors | no — but it adapts, exercising real autosuggest and a live drive when a key is present |
+
+`check_lr_live.py` is the only one that spends HERE transactions, and the only one that can catch a
+key being revoked, re-restricted in the console, or out of quota — none of which involve a code
+change, so nothing else would notice until a driver did. Run it after any credential change.

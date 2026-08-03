@@ -20,7 +20,7 @@ import threading
 import time
 import uuid
 
-from flask import jsonify, request, session
+from flask import current_app, jsonify, request, session
 from sqlalchemy.exc import SQLAlchemyError
 
 import auth
@@ -163,15 +163,23 @@ def register_api(bp) -> None:
         if live:
             try:
                 cards = route.classify(route.parse_response(here.fetch_routes(origin, destination)))
-                if route.needs_backroad_fallback(cards):
+            except here.HereError as exc:
+                return jsonify(error=str(exc)), exc.status
+            if route.needs_backroad_fallback(cards):
+                # Only an enhancement — it exists so The Rally is really a backroad. If it fails we
+                # still have a full set of routes from the call above, and losing those to a second
+                # request that was optional is a far worse outcome than a motorway-ish Rally.
+                try:
                     extra = route.parse_response(
                         here.fetch_routes(
                             origin, destination, alternatives=2, avoid_highways=True
                         )
                     )
-                    cards = route.classify(cards + extra)
-            except here.HereError as exc:
-                return jsonify(error=str(exc)), exc.status
+                except here.HereError as exc:
+                    current_app.logger.warning("legalrally: backroad fallback failed: %s", exc)
+                else:
+                    if extra:
+                        cards = route.classify(cards + extra)
         else:
             cards = demo.options(origin, destination)
 

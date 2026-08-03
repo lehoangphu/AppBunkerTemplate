@@ -21,6 +21,15 @@ Parameter notes that are easy to get wrong, verified against the live OpenAPI sp
   requires ``polyline``.
 * Speed limits come from ``maxSpeed`` (``speedLimit`` is deprecated) and are in **metres per second**.
 * The highway avoidance value is ``controlledAccessHighway`` — there is no ``motorway`` value.
+
+**A restricted key needs a ``Referer``, and a server-side call has none.** HERE keys can be locked to
+an allowlist of referrers in the console, and the check is purely on that header — a request without
+one is rejected with ``401 "The request is not from an authorized source"``, which is easy to
+misread as a bad key. ``requests`` sends no ``Referer``, so every call here declares
+:data:`REFERER` (``HERE_REFERER``, default ``https://appbunker.org/``): the backend of that site is
+genuinely what is calling. An unrestricted key ignores the header entirely, so this is safe either
+way, and it is what lets local development share one key with production without adding
+``localhost`` to the allowlist of a key that reaches the browser.
 """
 
 from __future__ import annotations
@@ -44,6 +53,11 @@ MAX_ALTERNATIVES = 6
 
 _RETURN = "polyline,actions,instructions,turnByTurnActions,summary,typicalDuration"
 _SPANS = "maxSpeed,functionalClass,streetAttributes,length,duration"
+
+
+def referer() -> str:
+    """The origin this server claims when calling HERE. See the module docstring."""
+    return os.environ.get("HERE_REFERER", "").strip() or "https://appbunker.org/"
 
 
 class HereError(RuntimeError):
@@ -74,13 +88,24 @@ def _get(url: str, params: dict) -> dict:
         raise HereError("Live routing is not configured.", status=503)
     try:
         response = requests.get(
-            url, params={**params, "apiKey": key}, timeout=TIMEOUT_SECONDS
+            url,
+            params={**params, "apiKey": key},
+            headers={"Referer": referer()},
+            timeout=TIMEOUT_SECONDS,
         )
     except requests.RequestException as exc:
         raise HereError("Could not reach the routing service.") from exc
 
     if response.status_code == 429:
         raise HereError("The routing service is rate limiting us. Try again shortly.", status=429)
+    if response.status_code in (401, 403):
+        # Almost always the key's referrer allowlist rather than a bad key, and the two are
+        # indistinguishable from the status alone — so say both, or this costs an hour.
+        raise HereError(
+            "The routing service rejected our credentials. Check HERE_API_KEY, and that "
+            f"{referer()} is on that key's allowed-referrer list.",
+            status=502,
+        )
     if response.status_code >= 400:
         raise HereError(f"The routing service returned {response.status_code}.")
     try:

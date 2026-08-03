@@ -769,6 +769,7 @@ WebSocket carrying their microphone up and everyone else's translated voice down
 | ------- | ------- | -------- |
 | **HERE Routing v8 + Autosuggest** | Traffic-aware car routes, per-segment legal speed limits, place search | `HERE_API_KEY` (**server-side only**) |
 | **HERE Maps API for JavaScript 3.2** | Map tiles in the browser | `HERE_MAPS_JS_KEY` (domain-restricted) |
+| — | The origin the server declares to HERE | `HERE_REFERER` (`https://appbunker.org/`) |
 
 **Use HERE for anything map- or navigation-shaped, and do not reach for Google.** This is a
 licensing decision taken against primary sources, not a preference:
@@ -789,12 +790,24 @@ splitting the key rather than breaking it: `HERE_API_KEY` does routing and searc
 the process, and `HERE_MAPS_JS_KEY` can only fetch tiles and is restricted in the HERE console to
 `appbunker.org`, `www.appbunker.org` and `localhost`. Never use the routing key in a template.
 
-**Neither key is set on the App Service yet** — LegalRally ships demo-only in production until they
-are:
+**Both keys are live** in the repo-root `.env`, `Q:\g\.env` and the App Service, so LegalRally does
+real routing in production. **Both are restricted in the HERE console to `appbunker.org` and
+`www.appbunker.org`** — and that has a consequence worth knowing before it costs you an hour:
+
+- **A restricted key rejects a request that carries no `Referer`**, with
+  `401 "The request is not from an authorized source"` — which reads exactly like a bad key. Every
+  server-side call has no `Referer`, so a naive `requests.get()` 401s with a perfectly good key.
+  `here.py` therefore sends `Referer: $HERE_REFERER` (default `https://appbunker.org/`) on every
+  call, and maps 401/403 to a message naming the allowlist rather than "invalid credentials".
+- **The check is on that header alone**, not the source IP, which is why local development works
+  against the production allowlist with no `localhost` entry — and equally why the restriction is
+  worth little on a key that never reaches the browser. It matters greatly on `HERE_MAPS_JS_KEY`,
+  which is public by nature. **Removing the restriction from the routing key is safe and would
+  simplify this**; keep it on the tile key.
 
 ```powershell
 az webapp config appsettings set --resource-group prototype --name PhuPrototype `
-  --settings HERE_API_KEY=<...> HERE_MAPS_JS_KEY=<...>
+  --settings HERE_API_KEY=<...> HERE_MAPS_JS_KEY=<...> HERE_REFERER=https://appbunker.org/
 ```
 
 `webapp/legalrally/here.py` is the reference client, and its docstring records the parameter facts
