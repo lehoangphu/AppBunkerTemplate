@@ -34,65 +34,95 @@ _TIMEOUT_SECONDS = 60
 # list server-side — an arbitrary string would otherwise reach the upstream API, and an unknown voice
 # fails the whole request rather than the one block.
 #
-# `lang` is the bare language a voice is *for*, and it is what makes a book in another language
-# listenable. Every English entry here is one of Azure's multilingual voices, which are intelligible
-# in 92 locales — but they are English voices, and it shows. Measured on a full 900-character
-# narration block of Vietnamese prose, round-tripped back through Vietnamese recognition:
+# `lang` is the bare language a voice is *for*. `multilingual` is a different question and the one
+# that matters for a book in another language: **only Azure's "Multilingual" voices can read text
+# outside their own locale.** The plain regional voices below are excellent English narrators and
+# produce nonsense on anything else. Measured on real passages of the Vietnamese book in the
+# library, round-tripped back through Vietnamese recognition:
 #
-#     en-US-AndrewMultilingualNeural   94%   0.290 s/syllable
-#     vi-VN-HoaiMyNeural               97%   0.269 s/syllable
+#     en-US-BrianMultilingualNeural     94.3%   0.276 s/syllable   multilingual
+#     vi-VN-NamMinhNeural               93.9%   0.266 s/syllable   native
+#     vi-VN-HoaiMyNeural                93.5%   0.267 s/syllable   native
+#     en-US-EmmaMultilingualNeural      93.0%   0.268 s/syllable   multilingual
+#     en-US-AvaMultilingualNeural       92.1%   0.267 s/syllable   multilingual
+#     en-US-AndrewMultilingualNeural    90.8%   0.300 s/syllable   multilingual
+#     en-AU-NatashaNeural               11.2%   0.356 s/syllable   ENGLISH ONLY
+#     en-GB-RyanNeural                   8.3%   0.337 s/syllable   ENGLISH ONLY
+#     en-GB-SoniaNeural                  5.2%   0.307 s/syllable   ENGLISH ONLY
 #
-# and on text mixing Vietnamese with English words, 87% against 92%. The English voice is understood
-# and paced like a foreigner reading aloud. `xml:lang` is *not* the lever — the multilingual voices
-# detect the language from the text and scored within one point either way — so the fix is having the
-# right voice available at all, which is what `lang` and :func:`voices_for` provide.
+# That is not a gradient, it is a cliff: the multilingual voices are within noise of the native ones
+# and the regional voices are unusable. So `multilingual` gates the fallback tier — see
+# :func:`voices_for` — and a book in a language we have no native voice for is still narratable,
+# while nobody is ever offered Sonia to read Vietnamese.
+#
+# `xml:lang` is *not* the lever. The multilingual voices detect the language from the text and
+# scored within one point either way, and stamping `vi-VN` on Sonia does not help her at all.
 #
 # The reverse is not symmetric and is the reason a book's language must be detected rather than
 # assumed: a native `vi-VN` voice reading English produces gibberish, scoring 19%.
-VOICES: tuple[dict[str, str], ...] = (
+VOICES: tuple[dict[str, object], ...] = (
     {
         "id": "en-US-AndrewMultilingualNeural",
         "label": "Andrew — warm, US",
         "locale": "en-US",
         "lang": "en",
+        "multilingual": True,
     },
     {
         "id": "en-US-AvaMultilingualNeural",
         "label": "Ava — clear, US",
         "locale": "en-US",
         "lang": "en",
+        "multilingual": True,
     },
     {
         "id": "en-US-BrianMultilingualNeural",
         "label": "Brian — relaxed, US",
         "locale": "en-US",
         "lang": "en",
+        "multilingual": True,
     },
     {
         "id": "en-US-EmmaMultilingualNeural",
         "label": "Emma — bright, US",
         "locale": "en-US",
         "lang": "en",
+        "multilingual": True,
     },
-    {"id": "en-GB-RyanNeural", "label": "Ryan — British", "locale": "en-GB", "lang": "en"},
-    {"id": "en-GB-SoniaNeural", "label": "Sonia — British", "locale": "en-GB", "lang": "en"},
+    {
+        "id": "en-GB-RyanNeural",
+        "label": "Ryan — British",
+        "locale": "en-GB",
+        "lang": "en",
+        "multilingual": False,
+    },
+    {
+        "id": "en-GB-SoniaNeural",
+        "label": "Sonia — British",
+        "locale": "en-GB",
+        "lang": "en",
+        "multilingual": False,
+    },
     {
         "id": "en-AU-NatashaNeural",
         "label": "Natasha — Australian",
         "locale": "en-AU",
         "lang": "en",
+        "multilingual": False,
     },
     {
         "id": "vi-VN-HoaiMyNeural",
         "label": "Hoài My — nữ, Việt Nam",
         "locale": "vi-VN",
         "lang": "vi",
+        "multilingual": False,
     },
     {
         "id": "vi-VN-NamMinhNeural",
         "label": "Nam Minh — nam, Việt Nam",
         "locale": "vi-VN",
         "lang": "vi",
+        "multilingual": False,
     },
 )
 
@@ -132,23 +162,27 @@ def clean_voice(value: str | None) -> str:
     return candidate if candidate in _VOICE_IDS else DEFAULT_VOICE
 
 
-def voices_for(lang: str | None) -> tuple[dict[str, str], ...]:
+def voices_for(lang: str | None) -> tuple[dict[str, object], ...]:
     """The voices offered for a book in ``lang``, best first.
 
-    A book's own language leads, then English as the fallback tier — the English entries are
-    multilingual voices, so they can read anything, which is what makes an undetected or unsupported
-    language still narratable. The order is what the page turns into a ``<select>``, so "best first"
-    is the whole contract: the first entry is what the book is narrated with until someone chooses
-    otherwise.
+    A book's own language leads, then **multilingual** English voices as the fallback tier. That
+    second tier is what makes a book in a language we have no native voice for narratable at all,
+    and it is why the filter is ``multilingual`` rather than ``lang == "en"``: Azure's plain
+    regional voices are English-only and score 5–11% on Vietnamese — unusable, not merely accented.
+    Offering Sonia to read a Vietnamese book is offering a broken choice, and the listener has no
+    way to know it is broken until they press play.
 
-    Vietnamese voices are deliberately **not** offered for an English book. They are native voices
-    and read English as gibberish, so listing them would be offering a broken choice.
+    Vietnamese voices are likewise **not** offered for an English book: they are native voices and
+    read English at 19%, which is the same mistake in the other direction.
+
+    The order is what the page turns into a ``<select>``, so "best first" is the whole contract: the
+    first entry is what the book is narrated with until someone chooses otherwise.
     """
     code = (lang or "").strip().lower()
     if not code or code == "en":
         return tuple(voice for voice in VOICES if voice["lang"] == "en")
     matching = tuple(voice for voice in VOICES if voice["lang"] == code)
-    fallback = tuple(voice for voice in VOICES if voice["lang"] == "en")
+    fallback = tuple(voice for voice in VOICES if voice["lang"] == "en" and voice["multilingual"])
     return matching + fallback
 
 

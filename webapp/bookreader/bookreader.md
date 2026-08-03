@@ -232,23 +232,48 @@ Measured properly, by synthesising each block and feeding the audio back through
 (a round trip is an objective score where listening is not), on the user's own book
 *Con Đường Hạnh Phúc*:
 
-| Voice | Recognised | Seconds per syllable |
-| ----- | ---------- | -------------------- |
-| `en-US-AndrewMultilingualNeural` | 85.8% | 0.303 |
-| `vi-VN-HoaiMyNeural` | **89.8%** | **0.265** |
+| Voice | Recognised | Seconds per syllable | Kind |
+| ----- | ---------- | -------------------- | ---- |
+| `en-US-BrianMultilingualNeural` | 94.3% | 0.276 | multilingual |
+| `vi-VN-NamMinhNeural` | 93.9% | 0.266 | native |
+| `vi-VN-HoaiMyNeural` | 93.5% | 0.267 | native |
+| `en-US-EmmaMultilingualNeural` | 93.0% | 0.268 | multilingual |
+| `en-US-AvaMultilingualNeural` | 92.1% | 0.267 | multilingual |
+| `en-US-AndrewMultilingualNeural` | 90.8% | 0.300 | multilingual |
+| `en-AU-NatashaNeural` | **11.2%** | 0.356 | **English-only** |
+| `en-GB-RyanNeural` | **8.3%** | 0.337 | **English-only** |
+| `en-GB-SoniaNeural` | **5.2%** | 0.307 | **English-only** |
 
-Better on every block, and 13% tighter pacing — the English voice's drawl over Vietnamese is audible.
+**That is a cliff, not a gradient**, and it is the single most important fact about voice selection.
+It splits Azure's English voices into two kinds that behave nothing alike:
+
+- The four `*MultilingualNeural` voices detect the language from the text and read Vietnamese within
+  noise of a native voice.
+- The plain regional voices — Ryan, Sonia, Natasha — are excellent English narrators and produce
+  **unusable noise** on anything else. There is no middle ground between 90.8% and 11.2%.
+
+So `tts.VOICES` carries an explicit **`multilingual`** flag per entry, `True` only for the four
+`*MultilingualNeural` voices, and `voices_for()` gates the fallback tier on that flag rather than on
+`lang == "en"`. **A prose comment asserting the same thing was already there and was wrong** — it
+claimed every English entry was multilingual, three of the seven were not, and a comment cannot fail
+a test. The flag makes the claim machine-checkable.
+
 The reverse is far more dramatic: a native `vi-VN` voice reading **English** scores **19%**, which is
 gibberish. That asymmetry is the whole design:
 
-- `tts.voices_for(lang)` returns the book's own language **first**, then the multilingual English
+- `tts.voices_for(lang)` returns the book's own language **first**, then the **multilingual** English
   voices as a second tier. Those genuinely can read anything, so they stay on as a fallback for a
   book whose language was not detected or is not one we have a native voice for.
-- For an English book it returns **English voices only**. Offering a Vietnamese voice there would be
-  offering a broken choice.
+- For an English book — and for an **unlabelled** one, which is treated as English — it returns all
+  seven English voices, monolingual ones included. Narrowing that would take four voices away from
+  the existing library for no benefit.
+- It never offers a Vietnamese voice for an English book. That would be offering a broken choice.
 - `tts.locale_of(voice)` derives the SSML locale from the voice id (`vi-VN-HoaiMyNeural` → `vi-VN`)
   rather than defaulting to `en-US`. Telling a native voice it is speaking a language it is not is
   contradicting it about the one thing it does.
+
+The invariant, stated once: **a voice offered for a book is either that book's own language or
+multilingual.** Everything above follows from it.
 
 **Detection is `language.py`, and it has no dependencies.** Script first (kana before Han, so
 Japanese is not read as Chinese; Hangul, Cyrillic, Arabic, Devanagari, Thai, Greek), then a
@@ -284,6 +309,16 @@ list. Checking only that a voice exists is a different question, and every Vietn
 voice remembered from the previous book, a stale dropdown or a hand-written URL would otherwise have
 an English book read aloud in Vietnamese, the 19% case. Anything the book does not offer falls back to
 the **book's** default, not the app-wide English one.
+
+**Why native voices lead when a multilingual voice scored marginally higher.** Brian's 94.3% beats
+NamMinh's 93.9% and HoaiMy's 93.5%, but those three are inside the noise of a three-passage sample
+and the ordering is a deliberate choice, not an oversight. A speech-to-text round trip is tolerant of
+a foreign accent in a way a human listener is not: it scores whether the words are recoverable, not
+whether an hour of it is pleasant. A native voice carries correct tone and prosody, which is most of
+what Vietnamese *is*. The multilingual voices remain one click away for anyone who prefers them.
+
+**The remembered voice is keyed per language**, `bookreader-voice:<lang>` in `localStorage` — see
+[the voice dropdown](#the-voice-dropdown-remembers-per-language).
 
 The sample skips the first `language.SAMPLE_SKIP` (1000) characters, because a Vietnamese book
 routinely opens with an English title page and copyright notice.
@@ -620,7 +655,7 @@ No parameters. Always `200`.
   "signIn": true,
   "signedIn": true,
   "user": "reader@example.com",
-  "voices": [{ "id": "en-US-AndrewMultilingualNeural", "label": "Andrew — warm, US", "locale": "en-US", "lang": "en" }],
+  "voices": [{ "id": "en-US-AndrewMultilingualNeural", "label": "Andrew — warm, US", "locale": "en-US", "lang": "en", "multilingual": true }],
   "defaultVoice": "en-US-AndrewMultilingualNeural",
   "languages": ["en", "vi"],
   "discussionVoice": "alloy",
@@ -631,7 +666,9 @@ No parameters. Always `200`.
 
 `voices` here is the **whole** list, every language, because the page has to populate its dropdown
 before any book is open. Once a book *is* open the per-book list from `GET /books/<id>` replaces it.
-Each entry now carries `lang` — the bare language the voice is for — alongside the full `locale`.
+Each entry carries `lang` — the bare language the voice is for — alongside the full `locale`, and
+`multilingual`, which is `true` only for Azure's `*MultilingualNeural` voices and is what decides
+whether a voice may be offered for a book in another language.
 
 `languages` is what `language.py` can detect (`language.SUPPORTED`), not what can be narrated: an
 undetected book still narrates with the multilingual English voices.
@@ -1314,10 +1351,37 @@ appear to work for the current block and then silently snap back to 1× forever 
 deliberately carries no SSML prosody rate, `playbackRate` is the only speed mechanism there is.
 `_loadCurrent()` therefore sets `defaultPlaybackRate` before `load()` and `playbackRate` after it.
 
-Other behaviours: voice and speed persist in `localStorage`; progress writes are debounced 800 ms so
+Other behaviours: speed persists in `localStorage`; progress writes are debounced 800 ms so
 a burst of "+10" taps ends in one write; `pagehide` sends a `sendBeacon` so leaving mid-passage does
 not lose the position; the spacebar toggles play unless focus is in a control or discussion mode is
 on; clicking any paragraph in the follow-along text jumps there.
+
+### The voice dropdown remembers per language
+
+`voiceKeyFor(lang)` returns `bookreader-voice:<lang>`, falling back to a bare `bookreader-voice` only
+before a book is open. `fillVoices(voices, defaultVoice, lang)` reads that key and prefers the
+remembered voice **only if the list actually contains it**; otherwise it takes the list's own
+default. `applyBookVoices` passes `data.book.language`, and the dropdown's `change` handler writes
+back under the same per-language key.
+
+**One global key was a real defect, reported twice by the user as "the audio still cannot read the
+Vietnamese book".** Forensics on the production audio cache — keyed `(book_id, idx, voice)`, so it is
+a log of every voice ever used on every book — showed *Con Đường Hạnh Phúc* narrated by
+`en-AU-NatashaNeural`, chosen earlier on an English book and carried across by the single key. Two
+independent things had to be true for that to happen, and both are now closed:
+
+1. `voices_for("vi")` offered monolingual English voices at all, so nothing rejected Natasha. Fixed
+   by the `multilingual` flag above.
+2. The remembered English choice was consulted for a Vietnamese book, and the multilingual voices
+   *are* in a Vietnamese book's list — so even after fix 1 a remembered Andrew would still have
+   beaten the book's own default.
+
+Both stale-browser-state paths self-heal with no migration: a saved Ryan/Sonia/Natasha is no longer
+in the list so it falls through to the book's default, and a saved multilingual voice sits under the
+old global key, which is never read once a book is open.
+
+Keying by language is also simply the better behaviour: "the voice I like for English" and "the voice
+I like for Vietnamese" are different opinions, and one key made them fight.
 
 ### Reader mode on the client
 

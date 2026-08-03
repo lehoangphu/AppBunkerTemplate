@@ -1052,7 +1052,7 @@ function stopDiscussion(resume = true) {
 function applyConfig(config) {
   state.config = config;
 
-  fillVoices(config.voices || [], config.defaultVoice);
+  fillVoices(config.voices || [], config.defaultVoice, "");
 
   const speed = Number(recall(SPEED_KEY, "1")) || 1;
   el.speed.value = String(speed);
@@ -1062,15 +1062,27 @@ function applyConfig(config) {
   renderNotes();
 }
 
-/** Offer a voice list, preferring a remembered choice that is actually in it.
+/** Where a voice choice is remembered, which is **per language, not per listener**.
  *
- * A remembered voice that this list does not contain is not an error — it is what happens when the
- * last book was English and this one is Vietnamese. Falling back to the list's own default is the
- * whole point, and it is why the remembered voice is not overwritten: going back to an English book
- * should restore the English voice you picked.
+ * One global key was the bug: the English voice you picked for the last book was still in a
+ * Vietnamese book's list — the multilingual voices are offered as its fallback tier — so it won
+ * over the book's own default and the Vietnamese book was narrated by an English voice for as long
+ * as that choice survived. Keying by language keeps both preferences instead of making them fight:
+ * "the voice I like for English" and "the voice I like for Vietnamese" are different opinions.
  */
-function fillVoices(voices, defaultVoice) {
-  const saved = recall(VOICE_KEY, defaultVoice);
+function voiceKeyFor(lang) {
+  const code = (lang || "").trim().toLowerCase();
+  return code ? `${VOICE_KEY}:${code}` : VOICE_KEY;
+}
+
+/** Offer a voice list, preferring a choice remembered *for this language* that is actually in it.
+ *
+ * A remembered voice the list does not contain is not an error — it is what happens when the list
+ * shrinks, as it does for a non-English book, where English-only voices are withheld because they
+ * cannot read it. Falling back to the list's own default is the whole point.
+ */
+function fillVoices(voices, defaultVoice, lang) {
+  const saved = recall(voiceKeyFor(lang), defaultVoice);
   const known = voices.some((voice) => voice.id === saved);
   const chosen = known ? saved : defaultVoice;
 
@@ -1090,7 +1102,11 @@ function fillVoices(voices, defaultVoice) {
 function applyBookVoices(data) {
   const voices = data.voices || [];
   if (!voices.length) return;
-  fillVoices(voices, data.defaultVoice || (state.config && state.config.defaultVoice));
+  fillVoices(
+    voices,
+    data.defaultVoice || (state.config && state.config.defaultVoice),
+    (data.book && data.book.language) || ""
+  );
   narrator.setVoice(el.voice.value);
 }
 
@@ -1218,7 +1234,9 @@ function bind() {
   }
 
   el.voice.addEventListener("change", () => {
-    remember(VOICE_KEY, el.voice.value);
+    // Remembered against the open book's language, so choosing a voice for a Vietnamese book does
+    // not change which voice an English one opens with.
+    remember(voiceKeyFor(state.book && state.book.language), el.voice.value);
     narrator.setVoice(el.voice.value);
   });
 
