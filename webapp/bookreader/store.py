@@ -11,6 +11,10 @@ Two things are worth knowing before changing anything:
 * **The audio table is a cache.** :func:`read_audio` touches ``last_used_at`` on every hit, and
   :func:`write_audio` evicts the least recently used rows once the cache exceeds its byte cap. Any
   row may vanish at any time; the only cost is re-synthesising it.
+
+Visibility is enforced *here*, not by each caller. :func:`get_book` returns ``None`` for a book the
+viewer may not read, exactly as it does for one that does not exist, so a forgotten check upstream
+fails closed and a private book cannot be told apart from a missing one.
 """
 
 from __future__ import annotations
@@ -19,13 +23,25 @@ import os
 import secrets
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 import db
 
 from . import blocks as blocks_mod
-from .schema import audio, blocks, books, chapters, discussion, ensure_schema, progress
+from .schema import (
+    PRIVATE,
+    PUBLIC,
+    VISIBILITIES,
+    audio,
+    blocks,
+    books,
+    chapters,
+    discussion,
+    ensure_schema,
+    normalize_email,
+    progress,
+)
 
 MAX_LISTENER_ID = 64
 MAX_TITLE = 300
@@ -77,8 +93,22 @@ def clean_text(value, limit: int = MAX_TEXT) -> str:
     return value.strip()[:limit]
 
 
-def _book_row(record) -> dict:
-    return {
+def clean_visibility(value) -> str:
+    """The requested visibility, or ``private`` for anything unrecognised — never fail open."""
+    if isinstance(value, str) and value.strip().lower() in VISIBILITIES:
+        return value.strip().lower()
+    return PRIVATE
+
+
+def _book_row(record, viewer_email: str = "") -> dict:
+    """Serialise a book for the browser.
+
+    The owner's address is only ever returned to the owner. A public book carries no clue about who
+    published it, so publishing a book never publishes an email address with it.
+    """
+    owner = normalize_email(getattr(record, "owner_email", ""))
+    mine = bool(owner) and owner == viewer_email
+    row = {
         "id": record.id,
         "title": record.title,
         "author": record.author,
@@ -86,7 +116,12 @@ def _book_row(record) -> dict:
         "charCount": record.char_count,
         "blockCount": record.block_count,
         "uploadedAt": record.uploaded_at.isoformat() if record.uploaded_at else None,
+        "visibility": getattr(record, "visibility", PRIVATE) or PRIVATE,
+        "mine": mine,
     }
+    if mine:
+        row["owner"] = owner
+    return row
 
 
 def add_book(
@@ -98,6 +133,7 @@ def add_book(
     block_texts: list[str],
     chapter_marks: list[dict] | None = None,
     generated_outline: bool = False,
+    owner_email: str = "",
 ) -> dict:
     """Store a parsed book, all of its blocks and its table of contents in one transaction.
 
@@ -107,9 +143,13 @@ def add_book(
 
     ``chapter_marks`` is ``[{"title", "start_idx"}]``. ``generated_outline`` records that those marks
     were invented for a book with no chapters of its own, so the reader can say so.
+
+    A new book is always **private**. Publishing is a separate, deliberate act by its owner, so an
+    upload can never expose a book by accident.
     """
     title = clean_text(title, MAX_TITLE) or "Untitled"
     author = clean_text(author, MAX_AUTHOR)
+    owner_email = normalize_email(owner_email)
     if not block_texts:
         raise ValueError("A book needs at least one block of text.")
 
@@ -130,6 +170,8 @@ def add_book(
                 char_count=char_count,
                 block_count=len(block_texts),
                 uploaded_at=now,
+                owner_email=owner_email,
+                visibility=PRIVATE,
             )
         )
         conn.execute(
@@ -163,6 +205,9 @@ def add_book(
         "blockCount": len(block_texts),
         "uploadedAt": now.isoformat(),
         "chapterCount": len(marks),
+        "visibility": PRIVATE,
+        "mine": True,
+        "owner": owner_email,
     }
 
 
@@ -266,24 +311,104 @@ def backfill_chapters(book_id: str) -> list[dict]:
     return list_chapters(book_id)
 
 
-def list_books(limit: int = 200) -> list[dict]:
-    """The public library, newest first."""
+def list_library(*, viewer_email: str = "", everything: bool = False, limit: int = 200) -> dict:
+    """The two shelves the page shows: other people's public books, and all of the viewer's own.
+
+    A viewer's own public book appears under ``mine`` only. Listing it in both shelves would show
+    the same book twice on one page, and ``mine`` is the copy that carries the controls.
+
+    ``everything`` is the no-sign-in fallback: with no accounts there is no owner to compare
+    against, so the library behaves as it did before visibility existed and lists every book.
+    """
+    viewer_email = normalize_email(viewer_email)
     ensure_schema()
+    limit = max(1, limit)
+
     with db.get_engine().connect() as conn:
-        rows = conn.execute(
-            select(books).order_by(books.c.uploaded_at.desc()).limit(max(1, limit))
+        if everything:
+            rows = conn.execute(
+                select(books).order_by(books.c.uploaded_at.desc()).limit(limit)
+            ).all()
+            return {"public": [_book_row(record, viewer_email) for record in rows], "mine": []}
+
+        public_rows = conn.execute(
+            select(books)
+            .where(
+                books.c.visibility == PUBLIC,
+                # Own books are excluded so they appear once, under ``mine``. With nobody signed in
+                # there is nothing to exclude, and comparing against "" would wrongly hide any book
+                # whose owner is blank.
+                *([books.c.owner_email != viewer_email] if viewer_email else []),
+            )
+            .order_by(books.c.uploaded_at.desc())
+            .limit(limit)
         ).all()
-    return [_book_row(record) for record in rows]
+
+        mine_rows = []
+        if viewer_email:
+            mine_rows = conn.execute(
+                select(books)
+                .where(books.c.owner_email == viewer_email)
+                .order_by(books.c.uploaded_at.desc())
+                .limit(limit)
+            ).all()
+
+    return {
+        "public": [_book_row(record, viewer_email) for record in public_rows],
+        "mine": [_book_row(record, viewer_email) for record in mine_rows],
+    }
 
 
-def get_book(book_id: str) -> dict | None:
+def get_book(book_id: str, *, viewer_email: str = "", everything: bool = False) -> dict | None:
+    """A book the viewer is allowed to read, else ``None``.
+
+    Returning ``None`` for "private and not yours" rather than raising is deliberate: callers turn
+    ``None`` into 404, so a private book is indistinguishable from one that never existed and its
+    id cannot be confirmed by probing.
+    """
     book_id = clean_id(book_id)
     if not book_id:
         return None
+    viewer_email = normalize_email(viewer_email)
+
     ensure_schema()
     with db.get_engine().connect() as conn:
+        query = select(books).where(books.c.id == book_id)
+        if not everything:
+            query = query.where(
+                or_(
+                    books.c.visibility == PUBLIC,
+                    *([books.c.owner_email == viewer_email] if viewer_email else []),
+                )
+            )
+        record = conn.execute(query).first()
+    return _book_row(record, viewer_email) if record else None
+
+
+def set_visibility(*, book_id: str, owner_email: str, visibility: str) -> dict | None:
+    """Publish or unpublish a book. Only its owner can, and only to a known visibility.
+
+    The owner is part of the WHERE clause rather than checked beforehand, so there is no window
+    between the check and the write and no way to change a book that is not yours.
+    """
+    book_id = clean_id(book_id)
+    owner_email = normalize_email(owner_email)
+    visibility = clean_visibility(visibility)
+    if not book_id or not owner_email:
+        return None
+
+    ensure_schema()
+    with db.get_engine().begin() as conn:
+        changed = conn.execute(
+            update(books)
+            .where(books.c.id == book_id, books.c.owner_email == owner_email)
+            .values(visibility=visibility)
+        ).rowcount
+        if not changed:
+            return None
         record = conn.execute(select(books).where(books.c.id == book_id)).first()
-    return _book_row(record) if record else None
+
+    return _book_row(record, owner_email) if record else None
 
 
 def list_blocks(*, book_id: str, start: int = 0, count: int = 20) -> list[dict]:

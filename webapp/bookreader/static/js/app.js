@@ -1,7 +1,10 @@
 /* Book Reader front end: the library, the player and discussion mode.
  *
- * There is no login, so a listener is a random id kept in localStorage. Books are public and shared;
- * progress and discussion are private to that id.
+ * A book belongs to whoever uploaded it and is private until they publish it, so the library has two
+ * shelves: your books, and everyone else's public ones. Progress and discussion are keyed on a
+ * random listener id kept in localStorage rather than on the account, so a saved position survives
+ * signing out — and where the site has no sign-in configured at all, there is one undivided library
+ * and the page says so.
  *
  * Discussion mode and narration are mutually exclusive by design — the microphone is open the whole
  * time you are discussing, so the book must not be playing into it. Turning discussion on pauses
@@ -42,6 +45,14 @@ const el = {
   shelf: $("br-shelf"),
   shelfEmpty: $("br-shelf-empty"),
   count: $("br-count"),
+  mine: $("br-mine"),
+  mineEmpty: $("br-mine-empty"),
+  mineCount: $("br-mine-count"),
+  mineGroup: $("br-mine-group"),
+  publicGroup: $("br-public-group"),
+  publicHeading: $("br-public-heading"),
+  signIn: $("br-signin"),
+  signInLink: $("br-signin-link"),
 
   reader: $("br-reader"),
   back: $("br-back"),
@@ -211,20 +222,88 @@ function bookCard(book) {
 
   button.addEventListener("click", () => openBook(book.id));
   item.append(button);
+
+  // Only your own books carry the badge and the control — on someone else's public book the state
+  // is not yours to see or change, and saying "Public" on a shelf titled "Public books" is noise.
+  if (book.mine) item.append(visibilityRow(book));
+
   return item;
 }
 
+/** The "Private / Public" badge and the button that flips it, for a book you own. */
+function visibilityRow(book) {
+  const row = document.createElement("div");
+  row.className = "br-vis";
+
+  const isPublic = book.visibility === "public";
+
+  const badge = document.createElement("span");
+  badge.className = `br-badge ${isPublic ? "is-public" : "is-private"}`;
+  badge.textContent = isPublic ? "Public" : "Private";
+  row.append(badge);
+
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "br-vis-toggle";
+  toggle.textContent = isPublic ? "Make private" : "Make public";
+  toggle.title = isPublic
+    ? "Stop sharing this book with everyone"
+    : "Let everyone see and listen to this book";
+
+  toggle.addEventListener("click", async (event) => {
+    // The card is a button too, so without this the click would also open the book.
+    event.stopPropagation();
+    toggle.disabled = true;
+    try {
+      await postJson(`${BASE}/books/${book.id}/visibility`, {
+        visibility: isPublic ? "private" : "public",
+      });
+      await loadLibrary();
+    } catch (error) {
+      toggle.disabled = false;
+      uploadStatus(error.message, true);
+    }
+  });
+
+  row.append(toggle);
+  return row;
+}
+
 async function loadLibrary() {
-  let books = [];
+  let shelves = { public: [], mine: [] };
   try {
-    books = (await getJson(`${BASE}/books`)).books || [];
+    const data = await getJson(`${BASE}/books`);
+    shelves = { public: data.public || [], mine: data.mine || [] };
   } catch {
-    books = [];
+    shelves = { public: [], mine: [] };
   }
 
-  el.shelf.replaceChildren(...books.map(bookCard));
-  el.shelfEmpty.hidden = books.length > 0;
-  el.count.textContent = books.length ? `${books.length} book${books.length === 1 ? "" : "s"}` : "";
+  const signedIn = Boolean(state.config && state.config.signedIn);
+  const signInOffered = Boolean(state.config && state.config.signIn);
+
+  el.shelf.replaceChildren(...shelves.public.map(bookCard));
+  el.shelfEmpty.hidden = shelves.public.length > 0;
+  el.count.textContent = countLabel(shelves.public.length);
+
+  // With no accounts there is one undivided library, so the second shelf would always be empty and
+  // "Public books" would be a distinction without a difference.
+  el.mineGroup.hidden = !signedIn;
+  el.publicHeading.textContent = signInOffered ? "Public books" : "Library";
+  if (signedIn) {
+    el.mine.replaceChildren(...shelves.mine.map(bookCard));
+    el.mineEmpty.hidden = shelves.mine.length > 0;
+    el.mineCount.textContent = countLabel(shelves.mine.length);
+  }
+
+  // Uploading needs an owner, so the drop zone is replaced by an invitation to sign in.
+  const canUpload = signedIn || !signInOffered;
+  el.upload.hidden = !canUpload;
+  el.signIn.hidden = canUpload;
+  if (!canUpload) el.signInLink.href = `/auth/login?next=${encodeURIComponent(location.pathname)}`;
+}
+
+function countLabel(total) {
+  return total ? `${total} book${total === 1 ? "" : "s"}` : "";
 }
 
 function uploadStatus(message, isError = false) {

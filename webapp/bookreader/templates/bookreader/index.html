@@ -34,15 +34,35 @@
       <p class="br-upload-status" id="br-upload-status" hidden></p>
     </div>
 
-    <header class="br-shelf-head">
-      <h2>Library</h2>
-      <span class="br-count" id="br-count"></span>
-    </header>
-
-    <ul class="br-shelf" id="br-shelf"></ul>
-    <p class="br-shelf-empty" id="br-shelf-empty" hidden>
-      No books yet. Add one above — everything uploaded here is shared with everyone.
+    <p class="br-signin" id="br-signin" hidden>
+      <a class="br-signin-link" id="br-signin-link" href="/auth/login">Sign in</a>
+      to add books of your own and choose who can see them.
     </p>
+
+    <!-- Your books: everything you uploaded, public or not -->
+    <section class="br-shelf-group" id="br-mine-group" hidden>
+      <header class="br-shelf-head">
+        <h2>Your books</h2>
+        <span class="br-count" id="br-mine-count"></span>
+      </header>
+      <ul class="br-shelf" id="br-mine"></ul>
+      <p class="br-shelf-empty" id="br-mine-empty" hidden>
+        You haven't added a book yet. Anything you add starts private — only you can see it until
+        you make it public.
+      </p>
+    </section>
+
+    <!-- Public books: everyone else's, shared deliberately -->
+    <section class="br-shelf-group" id="br-public-group">
+      <header class="br-shelf-head">
+        <h2 id="br-public-heading">Public books</h2>
+        <span class="br-count" id="br-count"></span>
+      </header>
+      <ul class="br-shelf" id="br-shelf"></ul>
+      <p class="br-shelf-empty" id="br-shelf-empty" hidden>
+        No public books yet.
+      </p>
+    </section>
   </section>
 
   <!-- Reader -------------------------------------------------------------- -->

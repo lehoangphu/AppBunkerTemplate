@@ -7,19 +7,21 @@ database is unreachable — only persistence is lost, never the app.
 
 The shape follows how the app is used:
 
-* A book is uploaded once and read by everyone, so ``books``, ``blocks`` and ``chapters`` are public
-  and shared.
+* A book belongs to whoever uploaded it and is **private until its owner publishes it**, so
+  ``books`` carries an ``owner_email`` and a ``visibility``. Everything downstream — the library
+  listing, the reader, narration audio and discussion — is gated on those two columns.
 * ``blocks`` is the unit of *everything* — narration, seeking, chapter starts and progress all
   address a block index, which is why the text is stored pre-split rather than re-split on each
   request.
 * ``audio`` is a cache, not a source of truth: any row can be deleted at any time and the only cost
   is re-synthesising it. That is what makes least-recently-used eviction safe.
-* ``progress`` and ``discussion`` are per listener. There is no login, so a listener is a random id
-  the browser keeps in ``localStorage``.
+* ``progress`` and ``discussion`` are per listener — a random id the browser keeps in
+  ``localStorage``, independent of who is signed in, so a position survives signing out.
 """
 
 from __future__ import annotations
 
+import os
 import threading
 
 from sqlalchemy import (
@@ -36,6 +38,7 @@ from sqlalchemy import (
     Table,
     Text,
     inspect,
+    text as sql_text,
 )
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -43,10 +46,42 @@ import db
 
 TABLE_PREFIX = "bookreader_"
 
+# The two states a book can be in. Stored as text rather than an enum type so adding a state later
+# is an ordinary migration instead of an ALTER TYPE.
+PRIVATE = "private"
+PUBLIC = "public"
+VISIBILITIES = (PRIVATE, PUBLIC)
+
+# RFC 5321's maximum address length. Long enough that no real address is ever truncated.
+MAX_EMAIL = 320
+
+# Books uploaded before ownership existed are adopted by this account on first run after the
+# upgrade. Overridable so a different deployment can adopt its own legacy books.
+DEFAULT_LEGACY_OWNER = "lehoangphu@gmail.com"
+
 metadata = MetaData()
 
-# One row per uploaded book. Public: every listener sees every book. `block_count` and `char_count`
-# are denormalised so the library list never has to count rows in `blocks`.
+
+def legacy_owner() -> str:
+    """The account that inherits books uploaded before ownership existed. Blank disables adoption."""
+    raw = os.environ.get("BOOKREADER_LEGACY_OWNER")
+    return normalize_email(DEFAULT_LEGACY_OWNER if raw is None else raw)
+
+
+def normalize_email(value) -> str:
+    """Fold an address to the one form used as the ownership key: trimmed and lowercased.
+
+    Ownership is compared as a string, so ``Reader@Gmail.com`` and ``reader@gmail.com`` have to
+    become the same value on the way in or the same person would not own their own book.
+    """
+    if not isinstance(value, str):
+        return ""
+    return value.strip().lower()[:MAX_EMAIL]
+
+
+# One row per uploaded book. `owner_email` is the account that uploaded it and `visibility` decides
+# who else may see it — private by default, so nothing is exposed by accident. `block_count` and
+# `char_count` are denormalised so the library list never has to count rows in `blocks`.
 books = Table(
     f"{TABLE_PREFIX}books",
     metadata,
@@ -58,6 +93,10 @@ books = Table(
     Column("char_count", Integer, nullable=False, default=0),
     Column("block_count", Integer, nullable=False, default=0),
     Column("uploaded_at", DateTime(timezone=True), nullable=False, index=True),
+    Column("owner_email", String(MAX_EMAIL), nullable=False, default=""),
+    Column("visibility", String(16), nullable=False, default=PRIVATE),
+    Index(f"ix_{TABLE_PREFIX}books_owner", "owner_email"),
+    Index(f"ix_{TABLE_PREFIX}books_visibility", "visibility"),
 )
 
 # The book split into narration units, ordered by `idx` from 0. Stored pre-split so a block index
@@ -138,8 +177,73 @@ def _tables_exist(engine) -> bool:
     return {table.name for table in metadata.tables.values()}.issubset(existing)
 
 
+def _book_columns(conn) -> set[str]:
+    rows = conn.execute(
+        sql_text(
+            "select column_name from information_schema.columns where table_name = :name"
+        ),
+        {"name": books.name},
+    ).scalars()
+    return set(rows)
+
+
+def _migrate(engine) -> None:
+    """Bring an existing books table up to the current shape and adopt its ownerless books.
+
+    ``create_all`` only creates tables that are missing entirely, so a database that predates
+    ownership keeps a books table without the two new columns. They are added here instead.
+
+    The adoption of legacy books has to happen **exactly once**, and the signal for "this is the
+    first run against an old table" is precise: ``owner_email`` did not exist a moment ago. Keying
+    off the column rather than off blank values matters, because a deployment with sign-in switched
+    off writes blank owners as a matter of course — re-running the adoption would quietly hand those
+    books to someone who never uploaded them.
+
+    Two workers can reach this together on the first request. Both would compute the same
+    ``adopting`` flag and run the same idempotent UPDATE, so the race is harmless.
+    """
+    with engine.begin() as conn:
+        adopting = "owner_email" not in _book_columns(conn)
+
+        conn.execute(
+            sql_text(
+                f"alter table {books.name} "
+                f"add column if not exists owner_email varchar({MAX_EMAIL}) not null default ''"
+            )
+        )
+        conn.execute(
+            sql_text(
+                f"alter table {books.name} "
+                f"add column if not exists visibility varchar(16) not null default '{PRIVATE}'"
+            )
+        )
+
+        # `create_all` skips a table that already exists, and skips its indexes with it, so an
+        # existing database would never get these however many times it restarted.
+        for column in ("owner_email", "visibility"):
+            conn.execute(
+                sql_text(
+                    f"create index if not exists ix_{TABLE_PREFIX}books_"
+                    f"{'owner' if column == 'owner_email' else column} "
+                    f"on {books.name} ({column})"
+                )
+            )
+
+        if not adopting:
+            return
+
+        owner = legacy_owner()
+        if owner:
+            conn.execute(
+                sql_text(
+                    f"update {books.name} set owner_email = :owner where owner_email = ''"
+                ),
+                {"owner": owner},
+            )
+
+
 def ensure_schema() -> None:
-    """Create the tables on first use.
+    """Create the tables on first use, then bring an older database up to the current shape.
 
     Deliberately lazy so the app still starts when the database is unreachable, and tolerant of a
     concurrent creator: several workers can race here on the first request, so "already exists" is
@@ -158,4 +262,5 @@ def ensure_schema() -> None:
         except SQLAlchemyError:
             if not _tables_exist(engine):
                 raise
+        _migrate(engine)
         _ready = True

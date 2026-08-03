@@ -19,7 +19,10 @@ scratch.
    generated **Outline** instead, and is told so. Nothing in the reader ever scrolls the page for
    you.
 4. **Resume.** The listener's block index is remembered and restored on their next visit.
-5. **Share.** Every upload appears in one public library that everyone can play.
+5. **Share, deliberately.** A book belongs to whoever uploaded it and starts **private** — only they
+   can see it, read it, hear it or discuss it. One click publishes it, and one click takes it back.
+   The library therefore has two shelves: **Your books**, and the **public books** other people have
+   chosen to share.
 6. **Discuss with AI.** At any point the listener can switch to discussion mode: narration pauses, the
    microphone opens and stays open, and they hold a **full-duplex spoken conversation** about the
    book — the reply is spoken back as it is generated, and talking over it cuts it off. Switching
@@ -33,14 +36,15 @@ scratch.
 webapp/bookreader/
   __init__.py                     blueprint + the page route; registers the API
   api.py                          every HTTP endpoint
+  access.py                       who is asking, and whether ownership means anything here
   extract.py                      uploaded file -> plain text + chapter sections (EPUB, PDF, TXT)
   blocks.py                       text -> narration blocks on sentence boundaries, per chapter;
                                   also recovers a contents list from already-split text
   tts.py                          Azure Speech REST synthesis + the voice allow-list
   realtime.py                     one-shot discussion over Azure OpenAI GPT-realtime (fallback)
   stream.py                       the full-duplex WebSocket bridge (the path in use)
-  schema.py                       the six bookreader_ tables, created lazily
-  store.py                        all reads and writes
+  schema.py                       the six bookreader_ tables, created lazily, plus the migration
+  store.py                        all reads and writes; where visibility is enforced
   bookreader.md                   this file
   templates/bookreader/index.html the page
   static/css/bookreader.css       styling, all classes prefixed .br-
@@ -52,6 +56,7 @@ webapp/bookreader/
 ```
 
 `webapp/app.py` registers the socket: `register_bookreader_stream(sock, "/bookreader/stream")`.
+Sign-in comes from the shared `webapp/auth.py` (Google OAuth), not from anything in this folder.
 
 ---
 
@@ -261,12 +266,112 @@ the reply comes out of the speakers, straight back into the microphone, and the 
 itself continuously. `getUserMedia` therefore asks for `echoCancellation`, `noiseSuppression` and
 `autoGainControl` together.
 
-### Identity
+### Identity: two of them, on purpose
 
-There is no login. A **listener id** is a random value the browser generates once and keeps in
-`localStorage` (the same approach `voiceassistant` uses for `conversationId`). Books are public;
-progress and discussion are per listener. If `localStorage` is unavailable (private browsing), a
-per-page-view id is used so the page still works, without persistence.
+The app has **two** notions of who you are, and they answer different questions.
+
+| | What it is | What it decides |
+| --- | --- | --- |
+| **Listener id** | a random value the browser generates once and keeps in `localStorage` | where you are in a book, and your discussion history |
+| **Account** | the Google address from `webapp/auth.py`, in the session cookie | which books are yours, and which you may open |
+
+Keeping them separate is what lets a saved position survive signing out, and lets someone read a
+public book without an account at all. If `localStorage` is unavailable (private browsing), a
+per-page-view listener id is used so the page still works, without persistence.
+
+### A book is private until its owner says otherwise
+
+Every book carries an `owner_email` and a `visibility` of `private` or `public`. Uploading sets the
+owner to the signed-in address and the visibility to **private** — there is no way to upload
+something already public, because the safe direction has to be the default one.
+
+**The rule is enforced in the store, not in the routes.** `store.get_book()` takes the caller's
+access and returns `None` for a book they may not read — *exactly* what it returns for a book that
+does not exist:
+
+```python
+query = select(books).where(books.c.id == book_id)
+if not everything:
+    query = query.where(
+        or_(
+            books.c.visibility == PUBLIC,
+            *([books.c.owner_email == viewer_email] if viewer_email else []),
+        )
+    )
+```
+
+Two properties follow, and both are the reason it is written this way:
+
+* **A forgotten check fails closed.** Every caller already turns `None` into `404`. A new route that
+  neglects to think about permissions gets the right behaviour anyway.
+* **A private book cannot be told apart from a missing one.** Same status, same body — so the
+  route cannot be used to confirm which book ids exist.
+
+`webapp/bookreader/access.py` is the single answer to "who is asking":
+
+```python
+def of() -> dict:
+    return {"viewer_email": viewer_email(), "everything": is_open()}
+```
+
+Both `api.py` and `stream.py` import it. An access rule written twice is an access rule that will
+eventually differ, and the WebSocket is the one path that streams a whole book.
+
+Changing visibility puts the owner **in the WHERE clause** rather than checking first:
+
+```python
+update(books)
+  .where(books.c.id == book_id, books.c.owner_email == owner_email)
+  .values(visibility=visibility)
+```
+
+There is no window between the check and the write, and no way to publish a book that is not yours.
+A row count of zero becomes `404`.
+
+Two smaller consequences worth keeping:
+
+* **The owner's address is only ever serialised to the owner.** A public book carries no clue about
+  who published it, so publishing a book never publishes an email address with it.
+* **Narration cache headers depend on the book.** A private book's audio is
+  `Cache-Control: private, max-age=604800`; a public book's stays `public`. Otherwise a shared proxy
+  could store private narration and hand it to the next person. The permission check also runs
+  *before* the cache lookup, or a book made private after being public could still be read aloud
+  out of a warmed cache entry.
+
+### Where sign-in is not configured, the rule switches off
+
+`GOOGLE_CLIENT_ID` unset means there is no way to know who is asking. Ownership could then be
+neither established nor enforced, and a private book could be opened by nobody at all — including
+whoever uploaded it. So `access.is_open()` is true and the app behaves exactly as it did before
+visibility existed: one undivided library, every book listed and readable, uploads allowed with a
+blank owner. The page says "Library" instead of "Public books" and hides the second shelf, because
+a distinction nothing can act on is worse than no distinction.
+
+This is degradation, not a hole: it is the app's own prior behaviour, and configuring sign-in is
+what turns the rule on.
+
+### Adopting books that predate ownership
+
+An existing database has a `bookreader_books` table with neither column, and rows nobody owns.
+`schema._migrate()` adds the columns, then hands the ownerless rows to `BOOKREADER_LEGACY_OWNER`
+(default `lehoangphu@gmail.com`).
+
+The subtlety is that this must happen **exactly once**, and the obvious signal is wrong. Adopting
+every row `where owner_email = ''` would re-run on any later restart — and a deployment with
+sign-in switched off writes blank owners as a matter of course, so it would quietly hand *those*
+books to the legacy owner too. The signal used instead is precise and true exactly once:
+
+```python
+adopting = "owner_email" not in _book_columns(conn)   # asked before the column is added
+```
+
+Two workers reaching this together both compute the same flag and run the same idempotent UPDATE,
+so the race is harmless. Adopted books become **private**, like every other book — they are restored
+to the public shelf by publishing them.
+
+`create_all` skips a table that already exists, and skips its indexes with it, so `_migrate` also
+issues `create index if not exists` for the two new columns; otherwise an existing database would
+never get them however often it restarted.
 
 ---
 
@@ -278,7 +383,8 @@ All under `/bookreader`.
 | ------ | ---- | ------- |
 | GET | `/` | the page (also `/bookreader`, no redirect) |
 | GET | `/config` | capability flags and non-secret settings |
-| GET | `/books` | the public library, newest first |
+| GET | `/books` | the two shelves: public books, and the caller's own |
+| POST | `/books/<id>/visibility` | publish a book or take it private again (owner only) |
 | POST | `/upload` | multipart file → extract, chapter, block, store |
 | GET | `/books/<id>` | metadata, chapters, and this listener's saved position |
 | GET | `/books/<id>/blocks` | a window of block text |
@@ -306,6 +412,9 @@ No parameters. Always `200`.
   "duplex": true,
   "streamPath": "/bookreader/stream",
   "persists": true,
+  "signIn": true,
+  "signedIn": true,
+  "user": "reader@example.com",
   "voices": [{ "id": "en-US-AndrewMultilingualNeural", "label": "Andrew — warm, US", "locale": "en-US" }],
   "defaultVoice": "en-US-AndrewMultilingualNeural",
   "discussionVoice": "alloy",
@@ -319,13 +428,51 @@ Full duplex needs the same credentials *plus* a WebSocket that survives whatever
 app; keeping the flag separate means a deployment where sockets are blocked can drop back to the
 one-shot path instead of presenting a microphone button that does nothing.
 
+`signIn` and `signedIn` are likewise separate. `signIn` is whether this deployment has accounts at
+all; `signedIn` is whether *this* caller has one. The page needs both: with `signIn: false` it hides
+the ownership UI entirely, and with `signIn: true, signedIn: false` it shows a sign-in prompt where
+the upload zone would be. `user` is the address or `null`, never a token.
+
 ### `GET /books`
 
-No parameters. `200` with `{"books": [...]}`, newest first. On a database failure, `200` with
-`{"books": [], "persists": false}` — never an error, because an empty shelf is a legitimate state.
+No parameters. `200` with two shelves:
 
-Each book: `id`, `title`, `author`, `format`, `charCount`, `blockCount`, `uploadedAt`. The upload
-response adds `chapterCount`.
+```json
+{ "public": [...], "mine": [...] }
+```
+
+On a database failure, `200` with both shelves empty and `"persists": false` — never an error,
+because an empty shelf is a legitimate state.
+
+Each book: `id`, `title`, `author`, `format`, `charCount`, `blockCount`, `uploadedAt`, `visibility`
+and `mine`. `owner` is present **only on your own books**. The upload response adds `chapterCount`.
+
+* `public` — books other people have published. Newest first.
+* `mine` — everything you uploaded, private or not. Empty when nobody is signed in.
+
+**A book is never in both.** Your own published book appears under `mine` only; listing it twice
+would show the same book twice on one page, and `mine` is the copy that carries the controls.
+
+With `signIn: false` there is nobody to own anything, so every book is returned under `public` and
+`mine` is empty.
+
+### `POST /books/<id>/visibility`
+
+`{"visibility": "public"}` or `{"visibility": "private"}`.
+
+| Status | When |
+| ------ | ---- |
+| `200` | changed; body is `{"book": {...}}` with the updated row |
+| `400` | `visibility` is neither `public` nor `private` |
+| `401` | nobody is signed in |
+| `404` | no such book, **or** it is not yours |
+| `503` | sign-in is not configured, so books have no owner; or the database is unreachable |
+
+`404` rather than `403` for someone else's book, for the same reason the read paths do it: the route
+must not confirm which ids exist.
+
+An unrecognised value is **rejected**, not coerced. A client that asks for something unknown and
+receives `200` has no way to learn its book is not in the state it just requested.
 
 ### `POST /upload`
 
@@ -341,10 +488,15 @@ response adds `chapterCount`.
 | ------ | ---- |
 | `201` | `{"book": {...}}` |
 | `400` | no file, or the file was empty |
+| `401` | sign-in is configured and nobody is signed in — a book needs an owner before it can be private |
 | `413` | over `MAX_CONTENT_LENGTH` (32 MB) — JSON, not HTML |
 | `415` | the extension **and** the bytes both fail to identify a supported format; the response repeats `formats` |
 | `422` | the file opened but held no readable prose (scanned PDF, blank text) |
 | `503` | the database is unreachable, so nothing could be saved |
+
+The new book is always `private`, owned by the signed-in address. Where sign-in is not configured
+there is nobody to attribute it to, so the upload is allowed with a blank owner and the old
+anonymous behaviour stands.
 
 Text is truncated at `MAX_BOOK_CHARS = 4_000_000`. Chapter sections are truncated to the *same*
 budget by `_trim_sections`, or the contents list would promise chapters whose text was never stored.
@@ -423,15 +575,23 @@ Query: `start` (default `0`), `count` (default `20`, clamped to `1..200`). `200`
 Query: `voice` (optional; unknown values fall back to the default rather than erroring).
 
 Returns raw `audio/mpeg` bytes — not JSON — so the browser can hand the URL to an `<audio>` element
-and let it stream. Headers: `Cache-Control: public, max-age=604800` (a block's text never changes,
-so its audio is immutable) and `X-Cache: hit|miss`.
+and let it stream. Headers: `Cache-Control` (a block's text never changes, so its audio is
+immutable) and `X-Cache: hit|miss`.
+
+**The cache directive depends on the book's visibility**: `public, max-age=604800` for a public
+book, `private, max-age=604800` for a private one. Without that split, a shared proxy could store
+private narration and serve it to the next person who asked.
 
 | Status | When |
 | ------ | ---- |
 | `200` | audio bytes |
-| `404` | unknown book or block index |
+| `404` | unknown book or block index, **or** the book is private and not the caller's |
 | `502` | Speech failed upstream |
 | `503` | Speech is not configured |
+
+The permission check runs **before** the cache lookup. Reversing them would let a book that was
+public when it was narrated still be read aloud out of the warmed cache entry after being made
+private.
 
 ### `GET|POST /books/<id>/progress`
 
@@ -512,7 +672,9 @@ so far, and `GET /books/<id>/discussion` returns it on the next visit.
 
 Six tables, all prefixed `bookreader_`, defined in `schema.py` on an app-owned `MetaData` and
 created lazily by `ensure_schema()` — behind a lock, with `create_all(checkfirst=True)`, tolerating
-a concurrent creator, so the app still starts when the database is unreachable.
+a concurrent creator, so the app still starts when the database is unreachable. `ensure_schema()`
+then runs `_migrate()`, which brings an older `bookreader_books` up to the current shape (see
+[Adopting books that predate ownership](#adopting-books-that-predate-ownership)).
 
 ### `bookreader_books`
 
@@ -526,6 +688,19 @@ a concurrent creator, so the app still starts when the database is unreachable.
 | `char_count` | `Integer` | denormalised, so the library list never counts rows |
 | `block_count` | `Integer` | denormalised |
 | `uploaded_at` | `DateTime(tz)` | indexed; the library sorts on it |
+| `owner_email` | `String(320)` | indexed; the uploader's address, lowercased and trimmed. Blank only where sign-in is unconfigured |
+| `visibility` | `String(16)` | indexed; `private` (default) or `public` |
+
+`owner_email` is the ownership key rather than the Google `sub` because it is the identifier the
+deployment actually knows — it is what makes "assign the existing books to this address" expressible
+at all, and it works before anyone has ever signed in. The tradeoff: if a Workspace address were
+ever reassigned to a different person, the books would go with it.
+
+It is stored **normalised** — `value.strip().lower()` — because ownership is compared as a string,
+and `Reader@Gmail.com` must not fail to match the row `reader@gmail.com` wrote.
+
+`visibility` is text, not a Postgres enum, so adding a third state later is an ordinary migration
+rather than an `ALTER TYPE`.
 
 ### `bookreader_blocks`
 
@@ -583,10 +758,13 @@ back out of its text; only `blocks.outline()`'s evenly spaced marks are `generat
 | `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` | discussion | fallback only |
 | `DATABASE_URL` | persistence | shared engine, via `db.get_engine()` |
 | `BOOKREADER_AUDIO_CACHE_MB` | — | audio cache cap, default `512`; `0` disables caching |
+| `BOOKREADER_LEGACY_OWNER` | — | who inherits pre-ownership books, default `lehoangphu@gmail.com`; blank disables adoption |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | ownership | read by `webapp/auth.py`, not by this app. Unset means no accounts, and the visibility rule switches off |
 
-`BOOKREADER_AUDIO_CACHE_MB` is the only variable this app introduces. No new secrets are needed —
-narration and discussion reuse credentials that already exist locally and on the App Service.
-Full duplex adds none: it is the same realtime resource, reached over the same server-side socket.
+`BOOKREADER_AUDIO_CACHE_MB` and `BOOKREADER_LEGACY_OWNER` are the only variables this app
+introduces. No new secrets are needed — narration and discussion reuse credentials that already
+exist locally and on the App Service. Full duplex adds none: it is the same realtime resource,
+reached over the same server-side socket.
 
 **Nothing has to be turned on for the WebSocket.** App Service `webSocketsEnabled` is already true
 (the voice assistant and translator relay need it), the gunicorn startup command already runs
@@ -606,6 +784,8 @@ Every capability disables only itself, and `/` and `/bookreader` always render.
 
 | Missing | Effect |
 | ------- | ------ |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | `signIn: false`. Ownership cannot be established *or* enforced, so the app reverts to its pre-visibility behaviour: one undivided library, every book listed and readable, uploads allowed with a blank owner. The page shows one shelf headed "Library" and hides the ownership controls. |
+| Signed out, with sign-in configured | The public shelf still renders and public books still play. "Your books" is hidden, the upload zone is replaced by a sign-in prompt, and private books are indistinguishable from missing ones. |
 | `AZURE_SPEECH_*` | `narration: false`. Books still upload, list and can be read on screen. Play, voice and speed are disabled and the page says why. |
 | `AZURE_OPENAI_*` | `discussion: false` and `duplex: false`. Narration is unaffected; the "Discuss with AI" button is disabled and the page says why. |
 | `websockets` not installed | `discussion: false`, same as above — checked in `is_enabled()` so it surfaces on the page rather than as a 500 when someone speaks. |
@@ -712,6 +892,28 @@ on, cut on a word boundary. Books under `MIN_BLOCKS_FOR_OUTLINE = 20` blocks get
 
 `app.js` owns the library, the reader, the contents panel and discussion mode; `player.js` owns
 narration; `stream-capture.js` and `pcm-player.js` own the two halves of full-duplex audio.
+
+### The library is two shelves, or one
+
+`loadLibrary()` renders from `{public, mine}` and lets `/config` decide how much of the ownership
+model to show at all:
+
+| `signIn` | `signedIn` | What the page shows |
+| -------- | ---------- | ------------------- |
+| `false` | — | one shelf headed **Library**, upload offered, no badges or controls |
+| `true` | `false` | **Public books** only, and a sign-in prompt where the upload zone was |
+| `true` | `true` | **Your books** above **Public books**, upload offered |
+
+A badge (`Private`/`Public`) and a **Make public** / **Make private** button are rendered **only on
+your own books**. On someone else's card the state is not yours to change, and saying "Public" on a
+shelf already headed "Public books" is noise.
+
+The card is itself a `<button>` that opens the book, so the toggle calls `stopPropagation()` — one
+click must not both publish a book and start reading it. Each grid item is therefore a `<li>`
+stacking the card and the visibility row, not the card alone.
+
+The sign-in link carries `?next=` back to `/bookreader`, so signing in returns to the library rather
+than the home page.
 
 ### The transport controls
 
@@ -886,9 +1088,22 @@ These were established elsewhere in the repo and are not worth re-probing:
 
 ## Known gaps
 
-- **No delete.** Books are public and there is no login, so a delete endpoint would let anyone remove
-  anyone's book. Removing one currently means deleting the rows directly — and now from six tables,
-  `bookreader_chapters` included.
+- **No delete.** Removing a book still means deleting rows directly — from six tables,
+  `bookreader_chapters` included. Now that books have owners, an owner-scoped delete endpoint is
+  finally expressible; it just has not been written.
+- **Ownership is keyed on an email address.** If a Workspace address were reassigned to a different
+  person, that person would inherit the books. Storing the Google `sub` alongside it would fix that,
+  at the cost of a column nothing reads today.
+- **Nothing transfers ownership.** A book uploaded to the wrong account, or one adopted by
+  `BOOKREADER_LEGACY_OWNER` that should have gone elsewhere, can only be moved with a direct
+  `UPDATE`.
+- **Books uploaded while sign-in was unconfigured are ownerless and therefore private forever.**
+  With sign-in later switched on, nobody can open or publish them — `set_visibility` requires an
+  owner. They are only reachable by a direct `UPDATE`, and the one-time adoption deliberately will
+  not sweep them up (that is exactly the case it is designed *not* to re-run against).
+- **A published book stays readable by anyone holding its id for as long as it is public.** Making
+  it private again closes that off immediately, including for warmed narration cache entries, but
+  there is no share-link revocation beyond visibility itself.
 - **Chapter marks are only as precise as the source.** EPUB is exact (one spine document per
   chapter); PDF resolves to a *page*, so a chapter starting mid-page begins slightly early; plain
   text depends on the author having written recognisable headings.

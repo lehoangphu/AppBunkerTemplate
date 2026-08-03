@@ -34,7 +34,7 @@ import base64
 import json
 import threading
 
-from . import realtime, store
+from . import access, realtime, store
 
 # Persistence and lookup are best-effort: a database problem must degrade to a memoryless discussion
 # about a book we cannot quote, never break the live conversation. get_engine() raises RuntimeError
@@ -77,14 +77,15 @@ def _session(voice: str, instructions: str) -> dict:
     return config
 
 
-def _book_context(book_id: str, block_idx: int) -> tuple[dict | None, str]:
+def _book_context(book_id: str, block_idx: int, access: dict) -> tuple[dict | None, str]:
     """The book row and the spoiler-free instructions for a listener at ``block_idx``.
 
-    Returns ``(None, "")`` when the book cannot be read at all, which the caller reports as an error
-    rather than quietly discussing a book it cannot see.
+    Returns ``(None, "")`` when the book cannot be read at all — missing, unreachable, or private
+    and not the caller's — which the caller reports as an error rather than quietly discussing a
+    book this listener is not allowed to see.
     """
     try:
-        book = store.get_book(book_id)
+        book = store.get_book(book_id, **access)
     except STORE_ERRORS:
         return None, ""
     if book is None:
@@ -261,7 +262,7 @@ def bridge(ws) -> None:
     except (TypeError, ValueError):
         block_idx = 0
 
-    book, instructions = _book_context(book_id, block_idx)
+    book, instructions = _book_context(book_id, block_idx, access.of())
     if book is None:
         _to_client(ws, {"t": "error", "error": "That book could not be opened for discussion."})
         return

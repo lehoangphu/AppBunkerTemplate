@@ -135,6 +135,76 @@
   color: var(--muted);
 }
 
+/* Ownership and visibility -------------------------------------------------- */
+
+/* A card is a button plus, on your own books, the visibility row underneath — so the grid item has
+   to stack rather than be the button itself. */
+.br-shelf > li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.br-vis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0 0.15rem;
+}
+
+.br-badge {
+  padding: 0.1rem 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.br-badge.is-public {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.br-vis-toggle {
+  padding: 0.15rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.br-vis-toggle:hover:not(:disabled) {
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.br-vis-toggle:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.br-signin {
+  margin: 0;
+  padding: 1rem 1.25rem;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.br-signin-link {
+  font-weight: 600;
+  color: var(--accent);
+}
+
 .br-shelf-empty,
 .br-disabled {
   margin-top: 1rem;

@@ -1,14 +1,21 @@
 """Endpoints for the Book Reader.
 
-Three capabilities, three failure modes, and each one disables only itself:
+Four capabilities, four failure modes, and each one disables only itself:
 
 * no database  -> ``persists: false``; the library and upload are unavailable, the page still loads
 * no Speech    -> ``narration: false``; books still upload and can be read on screen
 * no realtime  -> ``discussion: false``; narration is unaffected
+* no sign-in   -> ``signIn: false``; ownership cannot be established, so every book is everyone's
+  and the app behaves exactly as it did before visibility existed
 
 Narration audio is returned as ``audio/mpeg`` bytes rather than base64 JSON, so the browser can hand
 the URL straight to an ``<audio>`` element and let it stream and buffer. Discussion audio *is* base64
 inside JSON, because that response also carries the transcript and reply text.
+
+Every route that can expose a book's *content* — its metadata, its text, its narration audio and the
+discussion grounded in it — resolves the book through :func:`store.get_book` with the caller's
+access, which returns ``None`` for a private book that is not theirs. A missed check therefore fails
+closed, and a private book answers 404 exactly like one that does not exist.
 """
 
 from __future__ import annotations
@@ -19,10 +26,12 @@ from flask import Response, jsonify, request
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import RequestEntityTooLarge
 
+import auth
 import db
 
 from . import blocks as blocking
-from . import extract, realtime, store, tts
+from . import access, extract, realtime, store, tts
+from .schema import VISIBILITIES
 
 # get_engine() raises RuntimeError when no connection string is set, which is an ordinary state.
 STORE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
@@ -32,8 +41,19 @@ STORE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
 MAX_BOOK_CHARS = 4_000_000
 
 # Narration audio is immutable for a given (book, block, voice) — a block's text never changes once
-# written. A long cache lifetime therefore costs nothing and keeps replays off the network.
+# written. A long cache lifetime therefore costs nothing and keeps replays off the network. A private
+# book's audio is marked `private` so only the listener's own browser may store it: `public` would
+# let a shared proxy or CDN keep it and hand it to somebody else.
 AUDIO_CACHE_CONTROL = "public, max-age=604800"
+AUDIO_CACHE_CONTROL_PRIVATE = "private, max-age=604800"
+
+
+def _audio_cache_control(book: dict) -> str:
+    return (
+        AUDIO_CACHE_CONTROL
+        if (book or {}).get("visibility") == store.PUBLIC
+        else AUDIO_CACHE_CONTROL_PRIVATE
+    )
 
 
 def _decode_audio(value) -> bytes:
@@ -61,6 +81,16 @@ def _body() -> dict:
     """
     payload = request.get_json(silent=True)
     return payload if isinstance(payload, dict) else {}
+
+
+def _viewer() -> str:
+    """The signed-in address that owns and reads books, or ``""`` when nobody is signed in."""
+    return access.viewer_email()
+
+
+def _access() -> dict:
+    """The caller's access, as keyword arguments for the store's read helpers."""
+    return access.of()
 
 
 def _position_phrase(idx: int, total: int) -> str:
@@ -98,6 +128,7 @@ def register_api(bp) -> None:
     @bp.route("/config")
     def config():
         """Non-secret bootstrap. The page uses these flags to explain what is unavailable."""
+        viewer = _viewer()
         return jsonify(
             narration=tts.is_enabled(),
             discussion=realtime.is_enabled(),
@@ -107,6 +138,11 @@ def register_api(bp) -> None:
             duplex=realtime.is_enabled(),
             streamPath="/bookreader/stream",
             persists=db.is_configured(),
+            # Ownership is only meaningful when people can sign in. The page uses these to decide
+            # whether to show the two shelves and the publish controls at all.
+            signIn=auth.is_configured(),
+            signedIn=bool(viewer),
+            user=viewer or None,
             voices=list(tts.VOICES),
             defaultVoice=tts.DEFAULT_VOICE,
             discussionVoice=realtime.DEFAULT_VOICE,
@@ -116,15 +152,54 @@ def register_api(bp) -> None:
 
     @bp.route("/books")
     def books():
-        """The public library, newest first."""
+        """The library, split into other people's public books and the viewer's own."""
         try:
-            return jsonify(books=store.list_books())
+            shelves = store.list_library(**_access())
         except STORE_ERRORS:
-            return jsonify(books=[], persists=False)
+            return jsonify(public=[], mine=[], persists=False)
+        return jsonify(public=shelves["public"], mine=shelves["mine"])
+
+    @bp.route("/books/<book_id>/visibility", methods=["POST"])
+    def visibility(book_id: str):
+        """Publish a book or take it private again. Only its owner may.
+
+        Answers 404 rather than 403 for a book that is not the caller's, so this route cannot be
+        used to discover which ids exist.
+        """
+        if not auth.is_configured():
+            return jsonify(error="Sign-in is not configured, so books have no owner."), 503
+
+        viewer = _viewer()
+        if not viewer:
+            return jsonify(error="Sign in to change who can see your books."), 401
+
+        # Rejected rather than quietly coerced: a client that asks for something unrecognised and
+        # gets a 200 has no way to learn its book is not in the state it just requested.
+        wanted = str(_body().get("visibility", "")).strip().lower()
+        if wanted not in VISIBILITIES:
+            return jsonify(error="Visibility must be 'public' or 'private'."), 400
+
+        try:
+            updated = store.set_visibility(
+                book_id=book_id, owner_email=viewer, visibility=wanted
+            )
+        except STORE_ERRORS:
+            return jsonify(error="The library is unavailable."), 503
+
+        if updated is None:
+            return jsonify(error="That book was not found."), 404
+        return jsonify(book=updated)
 
     @bp.route("/upload", methods=["POST"])
     def upload():
         """Extract, split and store an uploaded book. Returns 201 with the new book."""
+        # A book needs an owner before it can be private, so uploading requires signing in wherever
+        # sign-in exists. Where it does not, there is nothing to attribute the book to and the old
+        # anonymous behaviour stands.
+        owner = _viewer()
+        if auth.is_configured() and not owner:
+            return jsonify(error="Sign in to add a book to your library."), 401
+
         uploaded = request.files.get("file")
         if uploaded is None or not uploaded.filename:
             return jsonify(error="No file was received."), 400
@@ -192,6 +267,7 @@ def register_api(bp) -> None:
                 block_texts=block_texts,
                 chapter_marks=marks,
                 generated_outline=generated,
+                owner_email=owner,
             )
         except STORE_ERRORS:
             return jsonify(error="The library is unavailable, so the upload was not saved."), 503
@@ -205,7 +281,7 @@ def register_api(bp) -> None:
         """Book metadata plus this listener's saved position."""
         listener_id = store.clean_listener_id(request.args.get("listenerId", ""))
         try:
-            book = store.get_book(book_id)
+            book = store.get_book(book_id, **_access())
         except STORE_ERRORS:
             return jsonify(error="The library is unavailable."), 503
 
@@ -243,7 +319,7 @@ def register_api(bp) -> None:
         start = _int_arg(request.args, "start", 0)
         count = _int_arg(request.args, "count", 20)
         try:
-            if store.get_book(book_id) is None:
+            if store.get_book(book_id, **_access()) is None:
                 return jsonify(error="That book was not found."), 404
             return jsonify(blocks=store.list_blocks(book_id=book_id, start=start, count=count))
         except STORE_ERRORS:
@@ -259,6 +335,17 @@ def register_api(bp) -> None:
         if not tts.is_enabled():
             return jsonify(error="Narration is not configured on the server."), 503
 
+        # Narration is the book's words out loud, so it needs the same permission as the text. The
+        # check comes before the cache lookup, or a private book could be read aloud straight from
+        # a cache entry warmed while it was public.
+        try:
+            book = store.get_book(book_id, **_access())
+            if book is None:
+                return jsonify(error="That book was not found."), 404
+        except STORE_ERRORS:
+            return jsonify(error="The library is unavailable."), 503
+
+        cache_control = _audio_cache_control(book)
         voice = tts.clean_voice(request.args.get("voice"))
 
         try:
@@ -270,7 +357,7 @@ def register_api(bp) -> None:
             return Response(
                 cached["audio"],
                 mimetype=cached["mime"],
-                headers={"Cache-Control": AUDIO_CACHE_CONTROL, "X-Cache": "hit"},
+                headers={"Cache-Control": cache_control, "X-Cache": "hit"},
             )
 
         try:
@@ -295,7 +382,7 @@ def register_api(bp) -> None:
         return Response(
             audio,
             mimetype=mime,
-            headers={"Cache-Control": AUDIO_CACHE_CONTROL, "X-Cache": "miss"},
+            headers={"Cache-Control": cache_control, "X-Cache": "miss"},
         )
 
     @bp.route("/books/<book_id>/progress", methods=["GET", "POST"])
@@ -360,19 +447,21 @@ def register_api(bp) -> None:
             return jsonify(error="Discussion is not configured on the server."), 503
 
         payload = _body()
-        pcm = _decode_audio(payload.get("audio"))
-        if not pcm:
-            return jsonify(error="No audio was received."), 400
-
         listener_id = store.clean_listener_id(payload.get("listenerId", ""))
         block_idx = max(0, _int_arg(payload, "blockIdx", 0))
 
+        # The book is resolved before the audio is decoded: there is no point spending the decode on
+        # a book the caller may not read, and it keeps the permission check first on every path.
         try:
-            book = store.get_book(book_id)
+            book = store.get_book(book_id, **_access())
         except STORE_ERRORS:
             return jsonify(error="The library is unavailable."), 503
         if book is None:
             return jsonify(error="That book was not found."), 404
+
+        pcm = _decode_audio(payload.get("audio"))
+        if not pcm:
+            return jsonify(error="No audio was received."), 400
 
         # Only text up to the current block — this is the whole of the spoiler protection.
         try:
