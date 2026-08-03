@@ -55,4 +55,13 @@ SUB_APPS: list[SubApp] = [
         url="/legalrally",
         tag="In development",
     ),
+    SubApp(
+        name="MeetingApp",
+        description=(
+            "A Teams-style Chat and Calendar behind Google sign-in — find anyone in your "
+            "organisation and see your day at a glance."
+        ),
+        url="/meetingapp",
+        tag="In development",
+    ),
 ]
