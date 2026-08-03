@@ -1147,18 +1147,26 @@ body.br-rm-on {
   position: relative;
   flex: 1;
   min-height: 0;
+  /* Clips at the *padding box*, so this padding is a window onto whatever is beside the page, not a
+     wall around it. What keeps the neighbouring column out of it is the stride in `reader-mode.js`
+     — see `geometry()`. This is here purely to give the text a margin to breathe in. */
   overflow: hidden;
-  padding: 1.2rem 1.4rem;
+  padding: 1.5rem 1.75rem;
 }
 
 .br-rm-flow {
   height: 100%;
   /* One column per page, so a page turn is a translate and the browser does all the typesetting.
-     `column-width` is set in px by reader-mode.js from the flow's measured width — it only accepts a
-     length, so it cannot be written here as a percentage of the stage. Left `auto`, the text lays out
-     as a single tall column and nothing paginates. */
-  column-gap: 0;
+     `column-width` and `column-gap` are set in px by reader-mode.js from the measured stage and
+     flow — `column-width` only accepts a length, so it cannot be written here as a percentage of
+     the stage. Left `auto`, the text lays out as a single tall column and nothing paginates. */
   column-fill: auto;
+  /* A readable line is a number of characters, not a number of pixels, so the cap is in `em` of the
+     flow's own scaled text: it holds the measure near 80 characters whether the reader is at the
+     smallest step or the largest. Without it a laptop gets a 1235px line — around 190 characters,
+     roughly three times what anyone can track back to the start of. */
+  max-width: 34em;
+  margin-inline: auto;
   font-size: calc(1rem * var(--br-rm-scale));
   line-height: 1.75;
   transition: transform 0.25s ease;
@@ -1277,7 +1285,9 @@ body.br-rm-on {
 
 @media (max-width: 34rem) {
   .br-rm-stage {
-    padding: 1rem;
+    /* Still a margin either side, just a narrower one — a phone has no width to spare, but text
+       running into the bezel is what makes a web page feel unlike a book. */
+    padding: 1.15rem 1.25rem;
   }
 
   .br-rm-flow {

@@ -200,7 +200,7 @@
      Outside <main> because it covers the whole viewport rather than sitting in the page flow, and
      so nothing in it inherits the reader's layout. -->
 <div class="br-rm" id="br-rm" hidden>
-  <div class="br-rm-top">
+  <div class="br-rm-top" id="br-rm-top">
     <div class="br-rm-menu">
       <button class="br-rm-btn" id="br-rm-more" type="button"
               aria-expanded="false" aria-controls="br-rm-panel" data-i18n-aria="rm.more">…</button>
@@ -217,6 +217,11 @@
       </div>
     </div>
     <span class="br-rm-title" id="br-rm-title"></span>
+    <!-- Narration, without leaving full screen. The same `narrator.toggle()` the transport's own
+         Play calls, so the two buttons are one control shown in two places and can never disagree
+         about whether the book is being read aloud. -->
+    <button class="br-rm-btn br-rm-play" id="br-rm-play" type="button"
+            data-i18n-aria="rm.play">▶</button>
     <button class="br-rm-btn br-rm-close" id="br-rm-close" type="button"
             data-i18n-aria="rm.exit">×</button>
   </div>

@@ -362,21 +362,57 @@ a *reminder* of where the narration is, not the reading surface. "Reader mode" i
 a full-screen overlay, `static/js/reader-mode.js`.
 
 **The browser does the typesetting.** `.br-rm-flow` is a CSS multi-column box whose column width is one
-stage width, so a "page" *is* a column and turning one is `translateX(-n × 100%)`. Nothing measures a
-line or counts a word, and changing the text size re-paginates for free.
+page, so a "page" *is* a column and turning one is a `translateX`. Nothing measures a line or counts a
+word, and changing the text size re-paginates for free.
 
 **`column-width` only accepts a length.** Written as `100%` the declaration is invalid, CSS discards it
 silently, and the book lays out as one endless column reading "Page 1 of 1" — no error anywhere. So
 `paginate()` measures and sets it in pixels.
 
-**The width is the flow's `clientWidth`, never the stage's.** The stage is padded and `clientWidth`
-includes padding, so mixing the two puts every page boundary ~45 px out and drifts a page off by one.
-Everything that converts an x-position into a page number goes through `pageWidth()` for that reason.
+#### A page turn strides by the clip width, not by the page
 
-- Page count is `scrollWidth / pageWidth`, **rounded not ceiled** — a gap can push the last page a
-  fraction over a whole one.
-- `pageOf(idx)` divides `node.offsetLeft + width / 2` by the width, so a block is on the page holding
-  its middle.
+`geometry()` returns **two** numbers and they are deliberately different:
+
+| | What it is | Measured from |
+| --- | --- | --- |
+| `width` | one page of text, and the column width | `rmFlow.clientWidth` |
+| `stride` | how far apart two pages are | `rmStage.clientWidth` |
+
+`overflow: hidden` clips at the **padding box**, so the stage's horizontal padding is a *window*, not a
+wall. Turning by exactly one column — which is what `translateX(-n × 100%)` does — lays the columns edge
+to edge and puts the neighbouring column inside that window: a strip of the previous page's last letters
+down the left margin and the next page's first letters down the right, each sliced mid-glyph and running
+straight into the line being read. At a 16 px margin it ate roughly three characters at each end of
+**every line on every page**, rendering as `theriver, and the people of the village had beenur`.
+
+Striding by the clip width instead, with `column-gap` set to `stride - width`, puts every neighbour
+exactly one clip-width away, so nothing but the current page can be inside the stage. The proof is two
+lines of algebra and it holds for *any* padding, including none: with side padding `p`, content width
+`c` and a flow of width `w ≤ c` centred in it, the next column's left edge sits `p + (c - w)/2 ≥ 0`
+beyond the clip's right edge and the previous column's right edge `p + (c - w)/2 ≥ 0` before its left.
+Both numbers are measured rather than assumed, which is what keeps it true when the flow is capped and
+centred on a wide screen.
+
+- Page count is `round((scrollWidth + gap) / stride)`. Adding one gutter back and rounding is correct
+  whether or not the browser counts a trailing gutter after the last column, because a gutter is far
+  less than half a page either way.
+- `pageOf(idx)` divides `node.offsetLeft + gap / 2` by the stride. Text only ever lands *inside* a
+  column, never in the gutter, so half a gutter of tolerance absorbs sub-pixel rounding with no chance
+  of naming the next page.
+- `firstVisibleIdx()` tests against `[page × stride, page × stride + width]` — the stride finds the
+  page, the width is how much of it holds text.
+
+#### Margins, and a measure that is a character count
+
+`.br-rm-stage` is padded `1.5rem 1.75rem`, tightening to `1.15rem 1.25rem` below 34 rem. That padding is
+now purely for looks — the stride above is what keeps the neighbouring page out, so the margin can be
+any size, including zero, without text bleeding.
+
+`.br-rm-flow` is capped at **`max-width: 34em`** and centred with `margin-inline: auto`. The unit is
+load-bearing: `em` is the flow's own scaled text, so the cap holds the measure near 80 characters at
+every one of the seven text steps, where `rem` would hold a fixed pixel width and let the measure
+collapse to a handful of words at the largest size. Uncapped, a laptop gets a 1235 px line — about 190
+characters, roughly three times what a reader can track back to the start of.
 
 **It shares the narrator's position rather than keeping its own.** `currentIdx` and `seek` are the
 narrator's, so opening lands on the passage being read, turning pages moves the narrator, and
@@ -398,6 +434,24 @@ the stage. One control, so a tap and a click cannot disagree.
 Keys are registered on reader mode's **own** document listener, which returns early when the overlay is
 closed; `app.js`'s handler returns early when `readerMode.open` — it asks the module, not the overlay's
 `hidden` attribute, so a template that lost the attribute cannot silently break play/pause.
+
+**A key pressed while a control in `#br-rm-top` has focus belongs to that control**, so the paging keys
+return early for it: Space on the focused play button must play rather than turn the page, and an arrow
+on the text-size slider must move the slider. Escape is checked *above* that guard — leaving is always
+allowed, whatever has focus.
+
+#### Narration, without leaving full screen
+
+`#br-rm-play` sits in the top bar between the title and the close button and calls the same
+`narrator.toggle()` the transport's Play does. They are one control shown in two places, so `app.js`
+writes both from a single `renderPlayState(playing)` — a state written to only one of them is a lie on
+the other, and entering reader mode mid-narration would otherwise show a stale ▶ inviting you to press
+play on something already playing. It is called from `onState` and again after a language switch, and
+`renderNotes()` disables it alongside the transport when narration is unavailable.
+
+Being a round icon button, it also owns its `aria-label`: `rm.play` / `rm.pause` are what a screen
+reader has instead of the ▶ / ❚❚ glyph, so the label is rewritten with the glyph rather than left on the
+static `data-i18n-aria` value.
 
 `body.br-rm-on { overflow: hidden }` while it is open: on iOS a drag that starts on a full-screen
 overlay otherwise scrolls the document underneath it. Font steps are
@@ -1432,28 +1486,40 @@ overlay and nothing else. `app.js` calls `readerMode.bind(el, hooks)` once and t
 `readerMode.show(...)`, `readerMode.render(...)` and `readerMode.hide()`; the module never touches
 the library, the player or the network.
 
-**Pagination is CSS multi-column, driven by one measured number.** `.br-rm-flow` gets
-`column-gap: 0` and a `column-width` **set from JavaScript in pixels** — `column-width` only accepts
-a length, so the obvious `column-width: 100%` in the stylesheet is invalid, is dropped silently, and
-lays the whole book out as one endless column reporting "Page 1 of 1". Nothing errors. The width
-comes from `pageWidth()` (`rmFlow.clientWidth`), **never the stage's** — `clientWidth` includes
-padding, so `rmStage.clientWidth` is ~45 px wider than a real page and mixing the two made the first
-turn jump two pages at once.
+**Pagination is CSS multi-column, driven by two measured numbers.** `.br-rm-flow` gets a
+`column-width` **and** a `column-gap` set from JavaScript in pixels — `column-width` only accepts a
+length, so the obvious `column-width: 100%` in the stylesheet is invalid, is dropped silently, and
+lays the whole book out as one endless column reporting "Page 1 of 1". Nothing errors.
 
-Turning a page is a `transform: translateX(-page × pageWidth())` on the flow; the page count is
-`Math.round(scrollWidth / pageWidth())`.
+`geometry()` returns `width` (`rmFlow.clientWidth`, one page of text and the column width) and
+`stride` (`rmStage.clientWidth`, how far apart two pages are). They are **not** the same number:
+`overflow: hidden` clips at the padding box, so the stage's side padding is a window onto whatever is
+beside the page. Turning by one column laid them edge to edge and showed a strip of the neighbouring
+column through it — sliced glyphs down both margins, running into the text being read. `column-gap` is
+therefore `stride - width`, which puts every neighbour exactly one clip-width away.
+
+Turning a page is `transform: translateX(-page × stride)` **in pixels**, not `-page × 100%`: a
+percentage translate moves by the *page*, which is a gutter short of where the next column starts. The
+page count is `Math.round((scrollWidth + gap) / stride)`.
+
+`.br-rm-flow` is also capped at `max-width: 34em` and centred, so a wide screen gets an ~80-character
+measure rather than a 1235 px line. The cap is in `em` of the flow's own scaled text, so it holds that
+measure at every text step.
 
 | Gesture | Implementation |
 | ------- | -------------- |
 | Tap right / left | `#br-rm-next` / `#br-rm-prev` — invisible `<button>`s absolutely positioned over the outer 22% of the stage. They **are** the prev/next buttons, so keyboard and pointer share one code path, and the middle 56% is inert. |
 | Swipe | `pointerdown`/`pointerup` on the stage: a horizontal move of at least `SWIPE_MIN_PX` (40) whose vertical component is under `SWIPE_MAX_SLOPE` × \|dx\| (0.8), so a scroll gesture is never read as a page turn. |
 | Font size | The `…` panel at top-left steps through `FONT_STEPS` `[0.95, 1.05, 1.15, 1.3, 1.5, 1.75, 2.0]`, written to `--br-rm-scale` and persisted in `localStorage` under `bookreader-fontstep`. Each step re-paginates, and the current passage is kept on screen rather than the page index. |
+| Play / pause | `#br-rm-play` in the top bar, calling the same `narrator.toggle()` as the transport's Play. Both buttons are written by one `renderPlayState(playing)`, and its `aria-label` (`rm.play` / `rm.pause`) is rewritten with its ▶ / ❚❚ glyph. |
 | Exit | The ✕ at top-right, `Escape`, or `hide()`. |
 
 **Arrow keys belong to whichever view is open.** The document-level keydown handler in `app.js`
 tests `readerMode.open` — the module's own flag, **not the overlay's** `hidden` attribute — because
 the attribute is a rendering detail the module is free to change and a handler that reads it is
-coupled to markup it does not own.
+coupled to markup it does not own. Within reader mode, the paging keys return early whenever
+`#br-rm-top` contains the focus, so Space on the play button plays and an arrow on the size slider
+resizes; `Escape` is tested before that guard and always leaves.
 
 `document.body.classList.toggle("br-rm-lock")` sets `overflow: hidden` while the overlay is up, and
 is removed on every exit path.
@@ -1467,7 +1533,7 @@ overlap it. Both live in one flex row.
 `switchUiLang(lang)` is a **redraw, not a reload**: it re-runs `applyStatic()` over the template's
 `data-i18n*` attributes and then re-renders everything that was generated in the old language — the
 library, the notes, and, if a book is open, the contents, the text, the position line, the
-visibility control, the status label and the play button. A reload would have been three lines
+visibility control, the status label and both play buttons. A reload would have been three lines
 shorter and would have thrown away the open book, the scroll position and the player state.
 
 ### The text pane is short by design

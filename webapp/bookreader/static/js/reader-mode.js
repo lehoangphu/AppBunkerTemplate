@@ -1,9 +1,9 @@
 /* Reader mode: the book, full screen, a page at a time.
  *
  * **The browser does the typesetting.** The text goes into one tall box styled as CSS multi-column
- * with a column exactly the width of the stage; the browser then flows the prose into columns, and a
- * "page" *is* a column. Turning a page is one `translateX`. Nothing measures a line, nothing counts
- * a character, and a font-size change re-paginates for free — which is the whole reason the size
+ * with a column exactly one page wide; the browser then flows the prose into columns, and a "page"
+ * *is* a column. Turning a page is one `translateX`. Nothing measures a line, nothing counts a
+ * character, and a font-size change re-paginates for free — which is the whole reason the size
  * control can be a slider rather than a rebuild.
  *
  * Three things this has to get right, all learned from how the rest of the app behaves:
@@ -102,6 +102,10 @@ export class ReaderMode {
         event.preventDefault();
         return;
       }
+      // A key pressed while a control in the top bar has focus belongs to that control: Space on the
+      // focused play button must play rather than turn the page, and an arrow on the text-size
+      // slider must move the slider. Escape is deliberately above this — leaving is always allowed.
+      if (el.rmTop && el.rmTop.contains(document.activeElement)) return;
       if (event.key === "ArrowRight" || event.key === "PageDown" || event.code === "Space") {
         this.turn(1);
         event.preventDefault();
@@ -210,53 +214,68 @@ export class ReaderMode {
     this.paginate(this.currentIdx());
   }
 
-  /** Recompute the column count and go to the page holding `idx`, marking it as the passage read. */
   /**
-   * The width of one page.
+   * The two lengths a page is made of: how wide one is, and how far apart two are.
    *
-   * The flow's own content box — which is also the column width and exactly what a page turn
-   * translates by. Not the stage's `clientWidth`: the stage is padded and `clientWidth` includes
-   * padding, so mixing the two puts every page boundary ~45px out. Everything that converts between
-   * an x-position and a page number goes through here so the three call sites cannot drift apart.
+   * `width` is the flow's own content box, which is also the column width — one page of text.
+   * `stride` is the *stage's* `clientWidth`, and it is deliberately not the same number.
+   *
+   * `overflow: hidden` clips at the padding box, so the stage's horizontal padding is a window, not
+   * a wall. Turn the page by exactly one column and the columns end up laid out edge to edge, which
+   * puts the neighbouring column inside that window: a strip of the previous page's last letters
+   * down the left margin and the next page's first letters down the right, each sliced mid-glyph
+   * and running straight into the line you are reading. It reads as "the text is cut off", and at
+   * a 16px margin it swallowed about three characters at each end of every line.
+   *
+   * Striding by the clip width instead, with `column-gap` making up the difference, puts every
+   * neighbour exactly one clip-width away — so nothing but the current page can be inside the stage,
+   * whatever the padding is, and it keeps holding when the flow is capped and centred on a wide
+   * screen because both numbers are measured rather than assumed.
    */
-  pageWidth() {
-    return this.el.rmFlow.clientWidth || 1;
+  geometry() {
+    const width = this.el.rmFlow.clientWidth || 1;
+    return { width, stride: Math.max(width, this.el.rmStage.clientWidth || width) };
   }
 
+  /** Recompute the column count and go to the page holding `idx`, marking it as the passage read. */
   paginate(idx) {
     if (!this.open) return;
     const { rmFlow } = this.el;
     // `column-width` only accepts a *length* — a percentage is invalid and the declaration is thrown
     // away, which leaves one very long column and a book that is permanently "Page 1 of 1".
-    const width = this.pageWidth();
+    const { width, stride } = this.geometry();
+    const gap = stride - width;
     rmFlow.style.columnWidth = `${width}px`;
+    rmFlow.style.columnGap = `${gap}px`;
 
     for (const node of rmFlow.children) {
       node.classList.toggle("is-current", Number(node.dataset.idx) === idx);
     }
 
-    // `scrollWidth` on a multi-column box is the full width of every column laid side by side, so
-    // the page count falls straight out of it. Rounding rather than ceiling: a column gap on the
-    // last page can push the measurement a fraction over a whole page.
-    this.pages = Math.max(1, Math.round(rmFlow.scrollWidth / width));
-    this.page = Math.min(this.pages - 1, Math.max(0, this.pageOf(idx, width)));
+    // `scrollWidth` on a multi-column box is every column laid side by side, so the page count falls
+    // straight out of it. Adding one gap back and rounding is right whether or not the browser
+    // counts a trailing gutter after the last column, because a gutter is far less than half a page.
+    this.pages = Math.max(1, Math.round((rmFlow.scrollWidth + gap) / stride));
+    this.page = Math.min(this.pages - 1, Math.max(0, this.pageOf(idx)));
     this.followed = idx;
     this.applyPage();
   }
 
   /** Which page a block sits on, from where the browser actually put it. */
-  pageOf(idx, width) {
+  pageOf(idx) {
     const node = this.el.rmFlow.querySelector(`[data-idx="${idx}"]`);
     if (!node) return this.page;
-    // offsetLeft is relative to the offset parent, and the flow's own left edge moves as pages turn,
-    // so the current translation has to be added back before dividing.
-    const left = node.offsetLeft;
-    return Math.floor((left + width / 2) / width);
+    const { width, stride } = this.geometry();
+    // Text only ever lands inside a column, never in the gutter between two, so half a gutter of
+    // tolerance absorbs sub-pixel layout rounding without any chance of naming the next page.
+    return Math.floor((node.offsetLeft + (stride - width) / 2) / stride);
   }
 
   applyPage() {
     const { rmFlow, rmPrev, rmNext, rmBarFill, rmPage } = this.el;
-    rmFlow.style.transform = `translateX(-${this.page * 100}%)`;
+    // In px off the stride, not `-100%` of the flow: a percentage translate moves by the *page*
+    // width, which is a gutter short of where the next column actually starts.
+    rmFlow.style.transform = `translateX(-${this.page * this.geometry().stride}px)`;
     rmPrev.disabled = this.page <= 0;
     rmNext.disabled = this.page >= this.pages - 1;
     rmBarFill.style.width = `${((this.page + 1) / this.pages) * 100}%`;
@@ -292,8 +311,8 @@ export class ReaderMode {
 
   /** The first block whose text begins on the current page. */
   firstVisibleIdx() {
-    const width = this.pageWidth();
-    const from = this.page * width;
+    const { width, stride } = this.geometry();
+    const from = this.page * stride;
     const to = from + width;
     for (const node of this.el.rmFlow.children) {
       const left = node.offsetLeft;

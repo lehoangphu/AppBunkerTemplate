@@ -91,8 +91,10 @@ const el = {
   uilang: $("br-uilang"),
 
   rm: $("br-rm"),
+  rmTop: $("br-rm-top"),
   rmTitle: $("br-rm-title"),
   rmClose: $("br-rm-close"),
+  rmPlay: $("br-rm-play"),
   rmMore: $("br-rm-more"),
   rmPanel: $("br-rm-panel"),
   rmFont: $("br-rm-font"),
@@ -427,10 +429,23 @@ const narrator = new Narrator({
     state.statusMessage = message || "";
     el.status.textContent = message || labels[kind] || "";
     el.status.classList.toggle("is-error", kind === "error");
-    el.play.textContent = kind === "playing" ? t("ctl.pause") : t("ctl.play");
+    renderPlayState(kind === "playing");
   },
   onTick: () => renderPosition(),
 });
+
+/* Both play buttons say the same thing, because they are one control.
+ *
+ * The transport's Play and reader mode's are the same `narrator.toggle()`, so a state written to
+ * only one of them is a lie on the other — enter reader mode while the book is being read and a
+ * stale ▶ invites you to press play on something already playing. Reader mode's is a round icon
+ * button rather than a labelled one, so it also owns its `aria-label`: that is what a screen reader
+ * has instead of the glyph, and it has to change with it. */
+function renderPlayState(playing) {
+  el.play.textContent = playing ? t("ctl.pause") : t("ctl.play");
+  el.rmPlay.textContent = playing ? "❚❚" : "▶";
+  el.rmPlay.setAttribute("aria-label", playing ? t("rm.pause") : t("rm.play"));
+}
 
 function renderPosition() {
   const total = state.book ? state.book.blockCount || 1 : 1;
@@ -1115,6 +1130,7 @@ function renderNotes() {
   if (!config.narration) {
     notes.push(t("note.noNarration"));
     el.play.disabled = true;
+    el.rmPlay.disabled = true;
     el.voice.disabled = true;
     el.speed.disabled = true;
   }
@@ -1174,7 +1190,7 @@ function switchUiLang(lang) {
       };
       el.status.textContent = labels[state.statusKind] || el.status.textContent;
     }
-    el.play.textContent = narrator.playing ? t("ctl.pause") : t("ctl.play");
+    renderPlayState(narrator.playing);
   }
 }
 
@@ -1202,6 +1218,7 @@ function bind() {
 
   el.back.addEventListener("click", closeBook);
   el.play.addEventListener("click", () => narrator.toggle());
+  el.rmPlay.addEventListener("click", () => narrator.toggle());
   el.prev.addEventListener("click", () => narrator.seek(prevChapterStart()));
   el.next.addEventListener("click", () => {
     const target = nextChapterStart();
