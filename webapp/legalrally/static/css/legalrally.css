@@ -234,6 +234,105 @@
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+  cursor: pointer;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+/* The selected card and its line on the map are the same statement, so the card gets the accent
+   the map uses. Without it, tapping a line highlights something the eye then has to hunt for. */
+.lr-option.is-selected {
+  border-color: var(--accent, #2ea043);
+  box-shadow: 0 0 0 1px var(--accent, #2ea043) inset;
+}
+
+/* ── Maps ─────────────────────────────────────────────────────────────────────────────────────
+   Both maps are plain blocks with an explicit height. A HERE map measures its container on
+   creation and renders nothing at all if that container is zero-high — which is exactly what a
+   flex child with no basis is — so the height here is load-bearing, not cosmetic. */
+.lr-preview {
+  margin-bottom: 0.75rem;
+}
+
+.lr-map {
+  width: 100%;
+  height: 15rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #e8e8e8;
+  position: relative;
+}
+
+/* HERE terms §13.1 — mandatory wherever their map data is shown. */
+.lr-credit {
+  position: absolute;
+  right: 0.25rem;
+  bottom: 0.15rem;
+  z-index: 2;
+  font-size: 0.65rem;
+  color: #333;
+  background: rgba(255, 255, 255, 0.72);
+  padding: 0 0.25rem;
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.lr-map-nav {
+  height: 17rem;
+}
+
+.lr-map-hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.lr-navmap {
+  position: relative;
+  margin: 0.75rem 0;
+}
+
+.lr-recenter {
+  position: absolute;
+  right: 0.6rem;
+  top: 0.6rem;
+  padding: 0.35rem 0.7rem;
+  font-size: 0.8rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+
+/* Markers are DOM icons so they can be styled here rather than as inline SVG in JS. HERE anchors
+   a DomIcon by its top-left corner, so each one is shifted by half its own size to sit on its
+   coordinate rather than beside it. */
+.lr-pin {
+  width: 1.4rem;
+  height: 1.4rem;
+  margin: -0.7rem 0 0 -0.7rem;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 600 0.7rem/1 var(--font, system-ui, sans-serif);
+  color: #fff;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+.lr-pin-start { background: #444; }
+.lr-pin-end { background: #d64545; }
+.lr-pin-turn { background: #e0a800; width: 1rem; height: 1rem; margin: -0.5rem 0 0 -0.5rem; }
+
+/* The driver. Larger, blue, and given a halo so it stays findable against a busy map. */
+.lr-pin-car {
+  background: #1a73e8;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: -0.55rem 0 0 -0.55rem;
+  box-shadow: 0 0 0 6px rgba(26, 115, 232, 0.22), 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
 .lr-option-top {

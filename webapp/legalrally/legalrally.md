@@ -11,8 +11,8 @@ a first-class mechanic that voids runs, not a disclaimer in the footer.
 - URL: `/legalrally`
 - Blueprint: `legalrally`
 - Tables: `legalrally_profiles`, `legalrally_routes`, `legalrally_runs`, `legalrally_run_samples`,
-  `legalrally_friends`
-- Env vars: `HERE_API_KEY`, `HERE_MAPS_JS_KEY`
+  `legalrally_friends`, `legalrally_telemetry`
+- Env vars: `HERE_API_KEY`, `HERE_MAPS_JS_KEY`, `HERE_REFERER`
 
 ---
 
@@ -48,26 +48,32 @@ Verified: `961 -> 961` target seconds across a re-route.
 
 ```
 webapp/legalrally/
-  __init__.py      blueprint; /legalrally, /manifest.webmanifest, /sw.js; calls register_api(bp)
-  api.py           every JSON endpoint, the offer cache and the run cache      (567 lines)
-  here.py          server-side HERE client — routing, autosuggest, revgeocode  (123)
-  polyline.py      HERE flexible-polyline decode + encode, no dependency       (117)
-  pace.py          haversine, RouteGeometry, map-matching, the pace delta      (161)
-  route.py         HERE response -> RouteOption; persona classification        (306)
-  scoring.py       points, the beat-cap, void rules                            (81)
-  schema.py        the five tables, lazy ensure_schema()                       (126)
-  store.py         every database read and write                              (471)
-  demo.py          synthesised HERE-shaped routes so the loop runs with no key (223)
+  __init__.py      blueprint; /legalrally, /manifest.webmanifest, /sw.js, /tiles/<z/x/y/f>
+  api.py           every JSON endpoint, the offer cache and the run cache
+  here.py          server-side HERE client — routing, autosuggest, revgeocode
+  polyline.py      HERE flexible-polyline decode + encode, no dependency
+  pace.py          haversine, RouteGeometry, map-matching, the pace delta
+  route.py         HERE response -> RouteOption; persona classification
+  scoring.py       points, the beat-cap, void rules
+  schema.py        the six tables, lazy ensure_schema()
+  store.py         every database read and write, including telemetry + diagnose()
+  demo.py          synthesised HERE-shaped routes so the loop runs with no key
   templates/legalrally/
-    index.html     four screens: consent, plan, drive, result                  (126)
+    index.html     four screens: consent, plan, drive, result; the two map containers
     manifest.json  rendered as /legalrally/manifest.webmanifest
     sw.js          rendered as /legalrally/sw.js
   static/
-    css/legalrally.css   mobile-first, every class prefixed lr-                (513)
-    js/legalrally.js     the entire client                                     (877)
+    css/legalrally.css   mobile-first, every class prefixed lr-
+    js/legalrally.js     the entire client — game, guidance, telemetry
+    js/lrmap.js          window.LRMap: the preview map and the following nav map
     icons/icon.svg
   legalrally.md    this file (mirrored to Q:\g\documentation\legalrally.md)
 ```
+
+`lrmap.js` is a **strictly optional layer**. `legalrally.js` calls it only through
+`window.LRMap && LRMap.available()`, so deleting the file, or losing `HERE_MAPS_JS_KEY`, or having
+`js.api.here.com` blocked, leaves a fully working game with no map. Nothing in the game loop reads
+map state.
 
 Platform touch-points, all three required:
 
@@ -159,6 +165,54 @@ Two consequences worth stating plainly:
   is safe and would remove the need for `HERE_REFERER` entirely**; the variable is kept because it
   costs nothing and an unrestricted key ignores the header.
 
+### The tile key needs a `Referer` too — and that decides where tiles are fetched from
+
+The same allowlist governs map tiles, but the requester is the *browser*, so the constraint lands
+somewhere else entirely. Measured against the live service with the real `HERE_MAPS_JS_KEY`:
+
+| Headers sent on a tile request | Result |
+| ------------------------------ | ------ |
+| `Referer: https://appbunker.org/` | **200** |
+| `Referer: http://localhost:9003/` | 401 |
+| *nothing at all* | **401** |
+| `Origin: https://appbunker.org` alone, no `Referer` | 401 |
+| `Origin` + allowlisted `Referer` | 200 |
+
+**`Referer` is the only header consulted, `Origin` is ignored, and its absence is rejected.** Two
+things follow, and the first is a trap that was actually fallen into and reverted:
+
+1. **Never set `Referrer-Policy: no-referrer` on this page.** It reads like a privacy improvement
+   and it would silently break the map *in production*, where the browser's own referrer is
+   precisely what makes tiles work.
+2. In development the browser's referrer is `http://localhost:<port>/`, which is not on the
+   allowlist, so tiles 401 and the map is a grey void — leaving the entire map feature unverifiable
+   anywhere but production.
+
+Hence `_tile_base()` in `__init__.py`, and the narrow `/legalrally/tiles/<z/x/y/format>` route:
+
+- `_tile_base()` compares `request.host` with `urlparse(here.referer()).netloc`, tolerating a
+  `www.` on either side. **Match ⇒ it returns `""`, the browser talks to HERE directly, and there is
+  no proxy in the path at all.** Production pays nothing.
+- No match (i.e. development) ⇒ it returns `/legalrally/tiles/`, and `lrmap.js` builds a custom
+  `H.map.provider.ImageTileProvider` pointing there instead of using `H.service.Platform`'s default
+  raster layers.
+- The condition is the *real* one — "will HERE accept a referrer from this host" — not a dev/prod
+  flag, so it explains itself and switches automatically with no configuration.
+
+The proxy is kept deliberately small, because a proxy in front of a tile service is a liability if
+it is any wider than it has to be. It **404s when `_tile_base()` says it isn't needed**, so
+production has no working tile proxy at all; it validates the path against `^\d+/\d+/\d+/[a-z0-9]+$`
+so it cannot be aimed at anything else on HERE's host; it rebuilds the query string from scratch
+rather than forwarding it; and it sets `Cache-Control: no-store` and keeps nothing, so HERE's terms
+about retaining map content are not engaged. The reason production must not use it is capacity: a
+following map pulls hundreds of tiles a minute and this App Service is **one gunicorn worker shared
+by every app in the repo**.
+
+One knock-on: `H.ui.UI.createDefault()` cannot be used with a custom tile provider, because it
+derives its copyright line from layer metadata the custom provider has none of. Attribution is
+mandatory (§13.1), so `© HERE` is rendered as an explicit `.lr-credit` element on **both** paths
+rather than being left to the UI helper on one of them.
+
 ---
 
 ## 4. Architecture, and why it is shaped this way
@@ -245,16 +299,86 @@ progress backwards and hand back time already spent.
    ("this is both the fastest and the least motorway"), rather than padded out with a fake third
    card. `_same_route()` treats routes as identical when the encoded polyline matches, or when they
    are within `DISTINCT_METRES` (200 m) and 30 s of each other.
+
+   **All three are drawn on one shared preview map above the cards**, not one map per card. Three
+   phone-sized maps side by side are three sets of tiles for the same neighbourhood, and the thing a
+   driver is actually comparing — *how differently these routes go* — is only visible when they are
+   on top of each other. The selected route is drawn thick and coloured, the others thin and grey;
+   the map auto-fits all three. Selection is bidirectional: tapping a card highlights its line and
+   tapping a line selects its card.
 4. **Lock.** `POST /api/runs` snapshots the route and writes `target_seconds` once.
 5. **Drive.** `watchPosition` at high accuracy; each fix repaints locally and is batched to
    `/api/runs/<id>/samples` every 10 fixes or 8 s. Maneuver cards advance by polyline offset and Web
    Speech speaks each once, early enough to act on. Screen Wake Lock holds the screen on and is
    re-acquired on `visibilitychange`.
+
+   A second, **following** map sits under the maneuver card: the locked route as a line, a heading
+   arrow for the driver, a pin on the next maneuver, and re-centring on every accepted fix. Dragging
+   it releases follow mode and reveals a **Recenter** button; tapping that resumes following. It is
+   north-up — raster tiles (`P2D`) were chosen over vector for phone reliability, and heading
+   rotation is a vector-only feature.
 6. **Off course.** Three consecutive fixes beyond `OFF_ROUTE_METRES` (60 m) trigger one re-route. The
    banner and the voice line both say the clock keeps running, because the honest thing to do is tell
    the driver rather than let them assume a reprieve.
 7. **Finish.** Within `ARRIVAL_METRES` (70 m) of the end, or manually. `POST /api/runs/<id>/finish`
    pops the run, scores it, writes it and returns the leaderboard.
+
+### The maneuver card was showing the wrong turn
+
+Reported as "the turn-by-turn info seems wrong in real life tracking", and it was — a genuine
+off-by-one, reproduced in a Node harness and fixed.
+
+The old code advanced an index `run.maneuver` when the driver came within 15 m of the *next*
+maneuver, and then displayed `list[run.maneuver + 1]`. So the instruction for the junction you were
+entering was replaced **14 m short of it** by one for a turn hundreds of metres further on:
+
+```
+alongM 484  ->  "Turn right onto Main St      in 16 m"
+alongM 486  ->  "Turn left onto Oak Ave       in 714 m"   <- the right turn is still ahead
+```
+
+At 50 km/h that is the last second before the junction, which is exactly the second the card matters.
+
+The fix tracks `run.upcoming` — the maneuver **not yet performed** — and advances only once the
+driver is genuinely *past* the junction, at `alongM >= at + MANEUVER_PASSED_M` (12 m). The countdown
+now runs `16 m → 14 m → 1 m → 0 m` through the turn and only then moves on.
+
+**Why no test caught it, and why the telemetry below exists.** A simulated drive follows the
+polyline regardless of what the card says, so every existing check passed while the bug was live. It
+was only ever observable to somebody driving a real car. The check that catches it now is a
+regression test in `check_maneuver.js` running old and new logic side by side, plus the
+`maneuverRegressions` counter in the telemetry diagnosis.
+
+A second bug was found *inside the fix* by that same harness: `cumDistance[list[0].offset]` is `0`
+for the depart instruction, and `0 || Infinity` is `Infinity`, which pinned the card to "depart"
+forever. Hence the explicit `maneuverAt()` helper with an `undefined` check rather than a `||`
+fallback. The **old** code had the same latent flaw (`cumDistance[target.offset] || run.totalM`).
+
+### Not every GPS fix deserves to be believed
+
+A phone indoors, in a tunnel, under a bridge or between tall buildings emits fixes that are
+confidently wrong. Feeding one to the matcher moves the driver onto the wrong road, and the visible
+symptom is the maneuver card jumping — the same complaint the off-by-one caused, from a completely
+different cause. So `onFix()` now gates:
+
+| Rule | Constant | Behaviour |
+| ---- | -------- | --------- |
+| accuracy worse than 50 m | `MAX_MATCH_ACCURACY_M` | not used for matching, logged `reason:"accuracy"` |
+| …but only after 15 s | `ACCURACY_GRACE_MS` | the first fixes after a cold start are always coarse; refusing them all would mean the drive never begins |
+| implied speed over 60 m/s | `MAX_JUMP_MPS` | a teleport, logged `reason:"jump"` |
+
+A rejected fix still updates the map and is still sent to the server for speed accounting; it just
+does not move the driver's position along the route. Every fix is recorded in telemetry with its
+`accepted` flag and `reason`, which is what makes a bad drive explicable afterwards.
+
+**The jump cap must be measured in the drive's own time frame.** Written naively it compared metres
+against *wall-clock* seconds, and a simulated drive covers `factor`× the ground per real second — so
+17 of 62 fixes on a perfectly clean test drive were thrown out as teleports, and the client quietly
+half-blinded itself. The cap is therefore `MAX_JUMP_MPS * run.factor`, which is unchanged for a real
+drive (`factor` is 1). It is worth recording how this was found: it was not visible in any assertion
+or console message, only in the telemetry summary reading `fixes=62 accepted=45` on a run that
+passed all 32 of its checks. The instrument built for the reported bug immediately found a
+different, self-inflicted one — which is the argument for having built it.
 
 ---
 
@@ -269,6 +393,7 @@ All paths below are relative to `/legalrally`. Everything except the three page 
 | `/` (and `/legalrally/`) | GET | 200 HTML. `strict_slashes=False`, so both spellings serve directly with no redirect |
 | `/manifest.webmanifest` | GET | 200 `application/manifest+json` |
 | `/sw.js` | GET | 200 `text/javascript`, with `Service-Worker-Allowed: /legalrally/` and `Cache-Control: no-cache` |
+| `/tiles/<z>/<x>/<y>/<format>` | GET | 200 `image/png` in development. **404 in production**, where `_tile_base()` says the browser can reach HERE directly. 400 if the path isn't `z/x/y/format`, 503 with no map key, 502 if HERE is unreachable, and HERE's own status otherwise. `Cache-Control: no-store` — see §3 |
 
 **The service worker is served by the blueprint, not from `static/`, on purpose.** A worker's default
 scope is the directory it is served from, so `/legalrally/static/sw.js` would only ever control
@@ -390,6 +515,54 @@ client can assert it). **400** without a position, **404** if no way back, **410
 
 Demo runs re-route against `demo.leg()`, so a test drive can be taken off-course too.
 
+### `POST /api/runs/<run_id>/telemetry`
+
+Diagnostic events from the drive.
+
+```json
+{"events": [{"t": 12400, "kind": "fix", "lat": 47.6, "lng": -122.3, "accuracy": 8.0,
+             "heading": 91.0, "speed": 13.4, "matchOffset": 6.2, "along": 812.0,
+             "accepted": true, "maneuverIndex": 3, "maneuverText": "Turn right…",
+             "detail": {"anything": "json"}}]}
+```
+
+→ **200 always**: `{"stored": n, "recorded": true}`, or `{"stored": 0, "recorded": false}` when the
+database is down, and `{"stored": 0}` for an empty or malformed body. **It has no failure mode a
+caller can see**, deliberately: telemetry exists to explain a bad drive, and a driver losing
+guidance because the telemetry table was unreachable would be the exact opposite of the point.
+
+At most `MAX_TELEMETRY_BATCH` (500) events per call; the client batches on a timer, so this only
+bites a client that has gone wrong. `store.add_telemetry()` caps a run at `MAX_TELEMETRY_PER_RUN`
+(4000) rows and **silently drops unknown `kind` values**, so a stale or buggy client cannot fill the
+table with typos. Valid kinds are `env`, `fix`, `maneuver`, `spoke`, `offroute`, `reroute`, `void`,
+`arrive`, `wake`, `visibility`, `note`.
+
+### `GET /api/runs/<run_id>/telemetry[?summary=1]`
+
+→ `{"runId", "summary", "events"}`, or just `{"runId", "summary"}` with `summary=1`. **503** when the
+database is down. `summary` comes from `store.diagnose()`:
+
+```json
+{"events": 214, "durationMs": 186400, "fixes": 62, "fixesAccepted": 62, "fixesRejected": 0,
+ "rejectionReasons": {}, "accuracyM": {"min", "median", "p95", "max"}, "matchOffsetM": {…},
+ "fixGapMs": {…}, "maneuverChanges": 10, "maneuverRegressions": 0, "offRoute": 0,
+ "reroutes": 0, "backgrounded": 0,
+ "concerns": ["Nothing anomalous. Positioning, timing and instruction order all look healthy."]}
+```
+
+`concerns` is the reason the endpoint exists. Reading a few thousand rows by eye is not debugging,
+so `_concerns()` reduces them to a short worst-first list in plain English, and every entry is
+something that has actually made guidance feel wrong:
+
+| Concern | Triggered at |
+| ------- | ------------ |
+| the instruction went backwards | any `maneuverRegressions` — a road never does this, so it is a bug or a bad match |
+| most fixes too poor to use | rejected > 30 % of fixes |
+| GPS too coarse to tell one road from the next | median accuracy > 25 m |
+| fixes too slow to warn of a turn | median gap > 4 s |
+| matches landing far off the line | p95 match offset > 30 m |
+| *(none of the above)* | "Nothing anomalous…" |
+
 ### `POST /api/runs/<run_id>/finish`
 
 `{"abandoned": true}` marks a run void with `abandoned`. 200 → `{runId, status, voidReason,
@@ -418,7 +591,7 @@ handle, **503** database down. Success returns the refreshed `friends` list.
 
 ## 7. Database
 
-Five tables, all prefixed `legalrally_`, defined in `schema.py` on a `MetaData` owned by this app.
+Six tables, all prefixed `legalrally_`, defined in `schema.py` on a `MetaData` owned by this app.
 `ensure_schema()` creates them **lazily on first use** and caches the result under a lock, tolerating
 a concurrent creator (`create_all(checkfirst=True)`, and on `SQLAlchemyError` it re-inspects and only
 re-raises if the tables genuinely are not there). The app therefore starts and serves pages with the
@@ -456,6 +629,23 @@ no effect on the clock. `status` is `running` | `finished` | `void`.
 
 `id` PK, `run_id` (idx), `t_offset_s`, `lat`, `lng`, `speed_mps`, `limit_mps`. Coarse breadcrumbs,
 kept only so a suspicious time can be checked, capped at 600 rows per run.
+
+### `legalrally_telemetry`
+
+`id` PK, `run_id` + `t_offset_ms` (indexed together), `user_sub`, `kind`, `lat`, `lng`,
+`accuracy_m`, `heading_deg`, `speed_mps`, `match_offset_m`, `along_m`, `accepted`, `reason`,
+`maneuver_index`, `maneuver_text`, `detail` (JSON), `created_at`.
+
+Diagnostic only — nothing in the game reads it. It exists because the turn-by-turn bug in §5 was
+invisible to every test and every simulated drive, and only ever observable to somebody in a real
+car. Capped at `MAX_TELEMETRY_PER_RUN` (4000) rows per run.
+
+`t_offset_ms` is milliseconds since the run started, **not** a wall-clock timestamp, so a trace can
+be read as a timeline without joining anything, and the `(run_id, t_offset_ms)` index makes
+"everything that happened on this drive, in order" a single ordered scan.
+
+`lat`/`lng` are the same class of data already stored in `legalrally_run_samples`, at higher
+resolution. Retention is bounded per run but there is no age-based prune yet — see §14.
 
 ### `legalrally_friends`
 
@@ -547,7 +737,9 @@ narrow `except` would turn a missing database into a 500 HTML page.
 | Missing | Effect |
 | ------- | ------ |
 | `HERE_API_KEY` | `/config` → `enabled:false`; the page says routing is unconfigured; the **demo route is still fully playable**, but only as a test drive (`409 demoOnly` on a real one) |
-| `HERE_MAPS_JS_KEY` | no map tiles; the maneuver card and pace indicator — the actual game — are unaffected |
+| `HERE_MAPS_JS_KEY` | no map on either screen (`LRMap.available()` is false and every call site is guarded); the maneuver card and pace indicator — the actual game — are unaffected |
+| `js.api.here.com` unreachable, or `lrmap.js` deleted | identical to the above: `window.LRMap` is simply absent |
+| Tile key present but the host is not on HERE's allowlist | in development tiles are proxied through `/legalrally/tiles/` and work; on an unrecognised *production* host they would 401 and the map would be a grey frame — see §3 |
 | Wrong/unset `HERE_REFERER` **with a referrer-restricted key** | every HERE call 502s with a message naming the allowlist; the app does **not** fall back to demo (see §9) |
 | Database | no leaderboards, history, saved routes or streaks; the drive still runs (`recorded:false`) and the page still loads |
 | Not signed in | drive freely; no leaderboard posting, no friends, no stats |
@@ -574,7 +766,18 @@ narrow `except` would turn a missing database into a 500 HTML page.
 | `TIMEOUT_SECONDS` | `here.py` | 12.0 | live routing blocks a gunicorn thread, so it must fail fast |
 | `MAX_ALTERNATIVES` | `here.py` | 6 | HERE's own cap; asking for the maximum is what lets one call cover three personas |
 | `MAX_SAMPLES_PER_RUN` | `store.py` | 600 | enough to verify a time, not enough to be a movement diary |
+| `MAX_TELEMETRY_PER_RUN` | `store.py` | 4000 | a device stuck in a loop cannot grow the table without bound |
+| `MAX_TELEMETRY_BATCH` | `api.py` | 500 | one POST's worth; only bites a client that has gone wrong |
+| `MAX_TELEMETRY_QUEUE` | `legalrally.js` | 400 | the client's own buffer; beyond it events are dropped rather than allowed to grow the page's memory on a long drive |
+| `MANEUVER_PASSED_M` | `legalrally.js` | 12 | how far *past* a junction the driver must be before the card moves on. Too small and GPS noise re-triggers the same turn; too large and the next instruction arrives late |
+| `MAX_MATCH_ACCURACY_M` | `legalrally.js` | 50 | beyond this a fix cannot distinguish one road from the one beside it, so it is not used for matching |
+| `ACCURACY_GRACE_MS` | `legalrally.js` | 15000 | the first fixes after a cold start are always coarse; without a grace period a drive could never begin |
+| `MAX_JUMP_MPS` | `legalrally.js` | 60 | above this the fix teleported. **Scaled by `run.factor`**, because a simulated drive legitimately covers more ground per real second |
 | `OFF_ROUTE_M` / `ARRIVAL_M` | `legalrally.js` | 60 / 70 | mirror the server so the client can react without waiting for a round trip |
+
+The four client constants above the last row are **reasoned, not empirically tuned**. The telemetry
+is the instrument for tuning them: `accuracyM`, `fixGapMs`, `matchOffsetM` and `rejectionReasons`
+across a few real drives are exactly the distributions needed to set them properly.
 
 ---
 
@@ -621,9 +824,22 @@ The database reuses `DATABASE_URL` — no new connection string.
 - **Runs are process-local**, so the App Service must stay on one worker and one instance. Moving run
   state to Redis (or reconstituting geometry from `polyline` + `spans_json` per request) is the way
   out.
-- **The map is unexercised.** The Maps JS 3.2 *rendering* path has not been run against the real
-  service, though `HERE_MAPS_JS_KEY` is now set and its tile endpoint has been verified to return
-  PNG data. Everything else degrades cleanly without it.
+- **The map is exercised, but only through the tile proxy.** Both maps have been driven in a real
+  headless Chromium — tiles 200, both maps painting, drag-to-release-follow, Recenter — but **only on
+  the development path**, where tiles come through `/legalrally/tiles/`. The production path
+  (`tile_base == ""`, browser straight to HERE) cannot be exercised locally *by construction*: it is
+  selected precisely when the host is one HERE accepts, which localhost is not. It has to be checked
+  after a deploy — `data-tile-base` empty on `appbunker.org`, and tiles 200 without the proxy.
+- **The nav map is north-up.** Raster tiles (`P2D`) were chosen over vector for reliability on
+  phones, and heading rotation is a vector-only feature. The driver's arrow rotates instead.
+- **Map tiles cost HERE transactions.** A following map pulls tiles continuously, so a map-heavy
+  drive consumes far more of the Base Plan's (undocumented) monthly quota than routing does.
+- **Telemetry is written but nothing reads it automatically.** `GET …/telemetry?summary=1` has to be
+  asked for by run id; there is no dashboard, no alerting, and no aggregation across runs. That is
+  deliberate for a first cut — the question was "why did this drive feel wrong", which is per-run —
+  but "are turns generally late on Android" needs a query nobody has written.
+- **Nothing prunes `legalrally_telemetry` on an age window.** The per-run cap of 4000 rows bounds a
+  single drive, not the table.
 - **Live HERE is exercised and working.** Verified end to end: traffic-aware ETAs (a 2.2 km Seattle
   trip came back 594 s against a 428 s freeflow — a real +166 s of traffic), real turn-by-turn text,
   real per-segment limits (11.11 m/s = 25 mph on city streets), persona classification on real
@@ -642,8 +858,8 @@ The database reuses `DATABASE_URL` — no new connection string.
 
 ## 15. Verification
 
-Five suites, in the session artifacts folder, **225 checks** total (54 + 34 + 56 + 28 + 53). Re-run
-them after any change.
+Eight suites, in the session artifacts folder, **342 checks** total (54 + 34 + 56 + 28 + 53 + 15 +
+68 + 34). Re-run them after any change.
 
 | Suite | Covers | Needs a key? |
 | ----- | ------ | ------------ |
@@ -652,7 +868,15 @@ them after any change.
 | `check_lr_here.py` | every live HERE request parameter, with `requests.get` stubbed: no `departureTime`, `maxSpeed` not `speedLimit`, `controlledAccessHighway` not `motorway`, `alternatives` ≤ 6, `apiKey` as a query param, the `Referer` header, the 401→502 message, that a failed *fallback* still serves routes while a failed *primary* call does not, and the 409 `demoOnly` refusal | no |
 | `check_lr_live.py` | the real HERE service: that the keys work, that the `Referer` is what makes them work, real traffic-aware targets, a real backroad Rally, real `maxSpeed` limits, a real recorded run, and real search | **yes** — skips cleanly with none set |
 | `check_lr_browser2.py` | a real headless Chromium driving the whole game: consent overlay actually gates, autosuggest and destination picking, three route cards, a full simulated drive, the pace indicator flipping colour, the result screen, launcher framing, and zero console errors | no — but it adapts, exercising real autosuggest and a live drive when a key is present |
+| `check_maneuver.js` (Node) | the maneuver card, old logic and new side by side over a synthetic route: that the **old** logic swaps the instruction 14 m before the junction, that the new one counts down through it, that `cumDistance == 0` on the depart instruction does not pin the card, and that it never overruns arrival | no |
+| `check_lr_telemetry.py` | the telemetry table, store and API against live PostgreSQL: every event kind, unknown kinds dropped, the per-run cap, batch truncation, the ordered read-back, and **every fault class `_concerns()` can report** — each one provoked with a synthetic trace and asserted, plus a clean trace diagnosed as clean | no |
+| `check_lr_map.py` | a real headless Chromium with the real `HERE_MAPS_JS_KEY`: that Maps JS loads, tiles return 200 (through the dev proxy), the preview map paints all three routes, tapping a line selects a card and vice versa, the nav map follows, dragging releases follow, Recenter resumes it, the instruction advances and **never goes backwards**, telemetry reaches the database, fewer than 5 % of fixes are rejected on a clean drive, and the run is diagnosed as clean | **yes** — needs `HERE_MAPS_JS_KEY` |
 
-`check_lr_live.py` is the only one that spends HERE transactions, and the only one that can catch a
-key being revoked, re-restricted in the console, or out of quota — none of which involve a code
-change, so nothing else would notice until a driver did. Run it after any credential change.
+`check_lr_live.py` is the only one that spends HERE routing transactions, and the only one that can
+catch a key being revoked, re-restricted in the console, or out of quota — none of which involve a
+code change, so nothing else would notice until a driver did. Run it after any credential change.
+
+`check_lr_map.py` is the only one that renders a map, and it is worth keeping honest about what it
+does **not** cover: it always exercises the tile *proxy*, because localhost is not on HERE's
+allowlist and `_tile_base()` therefore always chooses the proxy locally. The production path is
+untested until it is deployed — see §14.

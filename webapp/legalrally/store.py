@@ -21,7 +21,7 @@ from sqlalchemy import and_, func, or_, select
 
 import db
 
-from .schema import ensure_schema, friends, profiles, run_samples, routes, runs
+from .schema import ensure_schema, friends, profiles, run_samples, routes, runs, telemetry
 
 # How many breadcrumbs to keep per run. Enough to verify a time, not enough to be a movement diary.
 MAX_SAMPLES_PER_RUN = 600
@@ -285,6 +285,241 @@ def add_samples(run_id: str, samples: list[dict]) -> None:
                 for s in samples[:room]
             ],
         )
+
+
+MAX_TELEMETRY_PER_RUN = 4000
+
+# The event kinds the client may write. An unknown kind is dropped rather than stored, so a stale
+# client cannot fill the table with a typo.
+TELEMETRY_KINDS = {
+    "env",        # once per run: device, permissions, capabilities
+    "fix",        # a GPS fix and what route matching made of it
+    "maneuver",   # the on-screen instruction changed
+    "spoke",      # a voice line was issued
+    "offroute",   # a fix landed beyond the off-route threshold
+    "reroute",    # new guidance requested / received
+    "void",       # the server voided the run
+    "arrive",     # the drive ended by reaching the destination
+    "wake",       # screen wake lock acquired / lost
+    "visibility", # the page was backgrounded or restored
+    "note",       # anything else, with `detail`
+}
+
+
+def add_telemetry(run_id: str, events: list[dict], user_sub: str | None = None) -> int:
+    """Append diagnostic events for a run. Returns how many were stored.
+
+    Capped per run so a device stuck in a loop cannot grow the table without bound, and unknown
+    kinds are dropped. Callers treat a failure here as nothing at all — telemetry must never be
+    able to interrupt a drive.
+    """
+    if not events:
+        return 0
+    ensure_schema()
+    now = _now()
+    with db.get_engine().begin() as connection:
+        existing = connection.execute(
+            select(func.count()).select_from(telemetry).where(telemetry.c.run_id == run_id)
+        ).scalar()
+        room = MAX_TELEMETRY_PER_RUN - int(existing or 0)
+        if room <= 0:
+            return 0
+
+        rows = []
+        for event in events[:room]:
+            kind = str(event.get("kind") or "")
+            if kind not in TELEMETRY_KINDS:
+                continue
+            detail = event.get("detail")
+            rows.append(
+                {
+                    "run_id": run_id,
+                    "user_sub": user_sub,
+                    "t_offset_ms": int(_number(event.get("t"), 0)),
+                    "kind": kind,
+                    "lat": _optional_number(event.get("lat")),
+                    "lng": _optional_number(event.get("lng")),
+                    "accuracy_m": _optional_number(event.get("accuracy")),
+                    "heading_deg": _optional_number(event.get("heading")),
+                    "speed_mps": _optional_number(event.get("speed")),
+                    "match_offset_m": _optional_number(event.get("matchOffset")),
+                    "along_m": _optional_number(event.get("along")),
+                    "accepted": None if event.get("accepted") is None else bool(event.get("accepted")),
+                    "reason": str(event.get("reason") or "")[:32],
+                    "maneuver_index": (
+                        None
+                        if event.get("maneuverIndex") is None
+                        else int(_number(event.get("maneuverIndex"), 0))
+                    ),
+                    "maneuver_text": str(event.get("maneuverText") or "")[:400],
+                    "detail": (
+                        detail if isinstance(detail, str) else json.dumps(detail, default=str)
+                    )[:2000]
+                    if detail is not None
+                    else "",
+                    "created_at": now,
+                }
+            )
+        if not rows:
+            return 0
+        connection.execute(telemetry.insert(), rows)
+        return len(rows)
+
+
+def _number(value, fallback: float) -> float:
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return fallback
+    return fallback if result != result or result in (float("inf"), float("-inf")) else result
+
+
+def _optional_number(value):
+    if value is None or value == "":
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if result != result or result in (float("inf"), float("-inf")) else result
+
+
+def telemetry_for(run_id: str, limit: int = 4000) -> list[dict]:
+    """The raw trace for one run, oldest first."""
+    ensure_schema()
+    with db.get_engine().connect() as connection:
+        rows = connection.execute(
+            select(telemetry)
+            .where(telemetry.c.run_id == run_id)
+            .order_by(telemetry.c.t_offset_ms, telemetry.c.id)
+            .limit(limit)
+        ).mappings()
+        return [
+            {
+                "t": int(row["t_offset_ms"]),
+                "kind": row["kind"],
+                "lat": row["lat"],
+                "lng": row["lng"],
+                "accuracy": row["accuracy_m"],
+                "heading": row["heading_deg"],
+                "speed": row["speed_mps"],
+                "matchOffset": row["match_offset_m"],
+                "along": row["along_m"],
+                "accepted": row["accepted"],
+                "reason": row["reason"],
+                "maneuverIndex": row["maneuver_index"],
+                "maneuverText": row["maneuver_text"],
+                "detail": row["detail"],
+            }
+            for row in rows
+        ]
+
+
+def diagnose(events: list[dict]) -> dict:
+    """Turn a raw trace into the handful of numbers that explain a bad drive.
+
+    Reading a few thousand rows by eye is not debugging. Everything measured here is something that
+    has actually made guidance feel wrong: GPS too coarse to match a road, fixes arriving too slowly
+    to give warning of a turn, matches landing far off the line, and instructions that changed and
+    changed back — the signature of a driver being told about the wrong turn.
+    """
+    fixes = [e for e in events if e["kind"] == "fix"]
+    accepted = [e for e in fixes if e.get("accepted")]
+    rejected = [e for e in fixes if e.get("accepted") is False]
+    accuracies = [e["accuracy"] for e in fixes if e.get("accuracy") is not None]
+    offsets = [e["matchOffset"] for e in accepted if e.get("matchOffset") is not None]
+    maneuvers = [e for e in events if e["kind"] == "maneuver"]
+
+    gaps = []
+    times = [e["t"] for e in fixes]
+    for earlier, later in zip(times, times[1:]):
+        if later > earlier:
+            gaps.append(later - earlier)
+
+    # A maneuver index that goes down has taken the driver backwards through the instruction list.
+    # It is always a bug or a bad match, never something a road does.
+    regressions = 0
+    previous = None
+    for event in maneuvers:
+        index = event.get("maneuverIndex")
+        if index is not None and previous is not None and index < previous:
+            regressions += 1
+        if index is not None:
+            previous = index
+
+    reasons: dict[str, int] = {}
+    for event in rejected:
+        reasons[event.get("reason") or "unknown"] = reasons.get(event.get("reason") or "unknown", 0) + 1
+
+    duration_ms = max((e["t"] for e in events), default=0)
+    return {
+        "events": len(events),
+        "durationMs": duration_ms,
+        "fixes": len(fixes),
+        "fixesAccepted": len(accepted),
+        "fixesRejected": len(rejected),
+        "rejectionReasons": reasons,
+        "accuracyM": _spread(accuracies),
+        "matchOffsetM": _spread(offsets),
+        "fixGapMs": _spread(gaps),
+        "maneuverChanges": len(maneuvers),
+        "maneuverRegressions": regressions,
+        "offRoute": sum(1 for e in events if e["kind"] == "offroute"),
+        "reroutes": sum(1 for e in events if e["kind"] == "reroute"),
+        "backgrounded": sum(1 for e in events if e["kind"] == "visibility"),
+        "concerns": _concerns(accuracies, offsets, gaps, regressions, len(rejected), len(fixes)),
+    }
+
+
+def _spread(values: list[float]) -> dict | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    return {
+        "min": round(ordered[0], 1),
+        "median": round(ordered[len(ordered) // 2], 1),
+        "p95": round(ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))], 1),
+        "max": round(ordered[-1], 1),
+    }
+
+
+def _concerns(accuracies, offsets, gaps, regressions, rejected, fixes) -> list[str]:
+    """Plain-English candidates for what went wrong, worst first."""
+    out = []
+    if regressions:
+        out.append(
+            f"The on-screen instruction went backwards {regressions} time(s). Guidance jumped to an "
+            "earlier maneuver, which usually means a fix matched the wrong part of the route."
+        )
+    if fixes and rejected / max(1, fixes) > 0.3:
+        out.append(
+            f"{rejected} of {fixes} fixes were too poor to use for matching. The driver's position "
+            "on the route was mostly inferred, so turn distances would have been stale."
+        )
+    if accuracies:
+        median = sorted(accuracies)[len(accuracies) // 2]
+        if median > 25:
+            out.append(
+                f"Median GPS accuracy was {median:.0f} m. Below about 25 m it is hard to tell one "
+                "road from the one beside it, so the wrong street can be matched."
+            )
+    if gaps:
+        median = sorted(gaps)[len(gaps) // 2]
+        if median > 4000:
+            out.append(
+                f"Fixes arrived only every {median / 1000:.1f} s. At 50 km/h that is {median / 1000 * 14:.0f} m "
+                "between updates, which is enough to pass a turn before being told about it."
+            )
+    if offsets:
+        p95 = sorted(offsets)[min(len(offsets) - 1, int(len(offsets) * 0.95))]
+        if p95 > 30:
+            out.append(
+                f"Matched positions sat up to {p95:.0f} m from the route line. The driver may have "
+                "been on a parallel road, or the route geometry is coarse there."
+            )
+    if not out:
+        out.append("Nothing anomalous. Positioning, timing and instruction order all look healthy.")
+    return out
 
 
 def streak_for(user_sub: str) -> int:

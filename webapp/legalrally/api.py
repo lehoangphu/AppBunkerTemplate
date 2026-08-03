@@ -46,6 +46,11 @@ ARRIVAL_METRES = 70.0
 # Sample deltas are clamped before they can accumulate into an over-limit total.
 MAX_SAMPLE_GAP_SECONDS = 30.0
 
+# Telemetry events accepted in one POST. The client batches on a timer, so this only ever bites a
+# device that has been offline for a long stretch — and dropping the overflow is the right answer
+# there, since the run is capped in the database anyway.
+MAX_TELEMETRY_BATCH = 500
+
 _offers: dict[str, dict] = {}
 _runs: dict[str, dict] = {}
 _lock = threading.Lock()
@@ -451,6 +456,47 @@ def register_api(bp) -> None:
             state["banked_m"] + state["along_m"]
         ) >= state["distance_m"] - ARRIVAL_METRES
         return jsonify(**snapshot)
+
+    @bp.route("/api/runs/<run_id>/telemetry", methods=["POST"])
+    def telemetry_post(run_id: str):
+        """Diagnostic events from the drive. Best-effort by design.
+
+        Turn-by-turn either feels right on a real road or it doesn't, and there is no way to tell
+        from a simulator — this is the instrument that says which. It is deliberately the least
+        important request the app makes: it never blocks, never affects the run, and its failure is
+        reported as `stored: 0` rather than an error, because a driver losing guidance to a
+        telemetry outage would be the exact opposite of the point.
+        """
+        payload = request.get_json(silent=True) or {}
+        events = payload.get("events")
+        if not isinstance(events, list) or not events:
+            return jsonify(stored=0)
+
+        user = _user()
+        try:
+            stored = store.add_telemetry(
+                run_id, events[:MAX_TELEMETRY_BATCH], user["sub"] if user else None
+            )
+        except RELAY_ERRORS:
+            return jsonify(stored=0, recorded=False)
+        return jsonify(stored=stored, recorded=True)
+
+    @bp.route("/api/runs/<run_id>/telemetry", methods=["GET"])
+    def telemetry_get(run_id: str):
+        """The trace, and — more usefully — a diagnosis of it.
+
+        `summary.concerns` is the reason this endpoint exists: it turns a few thousand rows into a
+        short list of plain-English candidates for what went wrong, so "the directions were off"
+        can be answered without reading raw fixes.
+        """
+        try:
+            events = store.telemetry_for(run_id)
+        except RELAY_ERRORS:
+            return jsonify(error="Telemetry is unavailable."), 503
+        summary = store.diagnose(events)
+        if request.args.get("summary") == "1":
+            return jsonify(runId=run_id, summary=summary)
+        return jsonify(runId=run_id, summary=summary, events=events)
 
     @bp.route("/api/runs/<run_id>/reroute", methods=["POST"])
     def reroute(run_id: str):

@@ -118,6 +118,41 @@ friends = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
 
+# Why a drive felt wrong. `run_samples` above is evidence for scoring — coarse, one row every few
+# seconds, and deliberately says nothing about *quality*. This table is the opposite: it is a
+# diagnostic trace of what the guidance actually did, so a driver reporting "it told me to turn
+# too late" can be answered from data instead of guesswork.
+#
+# Every row is one event on the run's own timeline. The columns are the ones that decide whether
+# turn-by-turn is right — where the fix was, **how good it was** (`accuracy_m`, the field whose
+# absence caused the original bug), how far off the route it landed (`match_offset_m`), how far
+# along it matched, whether it was used at all (`accepted`), and which instruction was on screen at
+# that moment. `detail` carries anything shape-specific as JSON so new event kinds never need a
+# migration.
+telemetry = Table(
+    f"{TABLE_PREFIX}telemetry",
+    metadata,
+    Column("id", BigInteger, primary_key=True, autoincrement=True),
+    Column("run_id", String(36), nullable=False),
+    Column("user_sub", String(64), nullable=True),
+    Column("t_offset_ms", BigInteger, nullable=False, default=0),
+    Column("kind", String(24), nullable=False),
+    Column("lat", Float, nullable=True),
+    Column("lng", Float, nullable=True),
+    Column("accuracy_m", Float, nullable=True),
+    Column("heading_deg", Float, nullable=True),
+    Column("speed_mps", Float, nullable=True),
+    Column("match_offset_m", Float, nullable=True),
+    Column("along_m", Float, nullable=True),
+    Column("accepted", Boolean, nullable=True),
+    Column("reason", String(32), nullable=False, default=""),
+    Column("maneuver_index", Integer, nullable=True),
+    Column("maneuver_text", Text, nullable=False, default=""),
+    Column("detail", Text, nullable=False, default=""),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Index(f"ix_{TABLE_PREFIX}telemetry_run", "run_id", "t_offset_ms"),
+)
+
 _lock = threading.Lock()
 _ready = False
 

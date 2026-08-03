@@ -244,6 +244,7 @@
   var origin = null;
   var destination = null;
   var offers = [];
+  var selectedOffer = 0;
   var run = null;
   var timer = null;
   var watchId = null;
@@ -393,9 +394,27 @@
 
   function renderOptions(data) {
     el["lr-options"].innerHTML = "";
-    offers.forEach(function (option) {
+
+    // Decode each option's geometry once, here, so both the map and the card selection work from
+    // the same points. `offers` already holds everything else the card needs.
+    var mapped = offers.map(function (option) {
+      return { persona: option.persona, points: decodePolyline(option.polyline || "") };
+    });
+    selectedOffer = 0;
+    drawPreview(mapped);
+
+    offers.forEach(function (option, index) {
       var card = document.createElement("article");
       card.className = "lr-option";
+      card.setAttribute("data-index", String(index));
+      if (index === selectedOffer) card.classList.add("is-selected");
+
+      // Selecting a card highlights its line on the shared map, and tapping a line selects the
+      // card — the two directions are the same operation, so they share `selectOffer`.
+      card.addEventListener("click", function (event) {
+        if (event.target.closest("button")) return;
+        selectOffer(index, mapped);
+      });
 
       var top = document.createElement("div");
       top.className = "lr-option-top";
@@ -450,6 +469,31 @@
     });
   }
 
+  /* One shared map for all three options rather than three small ones. A route only reads as a
+     shape in relation to the alternatives, and a phone showing three separate maps is three times
+     the tiles for less information. */
+  function drawPreview(mapped) {
+    if (!window.LRMap) return;
+    if (!mapped.length || !mapped.some(function (m) { return m.points.length > 1; })) {
+      LRMap.hidePreview();
+      return;
+    }
+    LRMap.preview(mapped, selectedOffer, function (index) {
+      selectOffer(index, mapped);
+    });
+  }
+
+  function selectOffer(index, mapped) {
+    selectedOffer = index;
+    var cards = el["lr-options"].querySelectorAll(".lr-option");
+    for (var i = 0; i < cards.length; i++) {
+      cards[i].classList.toggle("is-selected", i === index);
+    }
+    if (window.LRMap) {
+      LRMap.preview(mapped, index, function (next) { selectOffer(next, mapped); });
+    }
+  }
+
   function addChip(parent, text, extra) {
     var chip = document.createElement("span");
     chip.className = "lr-chip" + (extra ? " " + extra : "");
@@ -479,6 +523,8 @@
           bankedM: 0,
           totalM: data.distanceM,
           maneuver: 0,
+          upcoming: 0,
+          painted: -1,
           spoken: -1,
           offRouteStreak: 0,
           rerouting: false,
@@ -488,7 +534,13 @@
           voidReason: "",
           lastSpeed: 0,
           limit: 0,
-          finished: false
+          finished: false,
+          telemetry: [],
+          telemetryPost: Date.now(),
+          telemetryOff: false,
+          lastAccepted: Date.now(),
+          lastFixAt: 0,
+          lastFix: null
         };
         el["lr-target"].textContent = clock(run.target);
         el["lr-warn"].hidden = true;
@@ -502,6 +554,8 @@
         show("drive");
         startClock();
         acquireWakeLock();
+        logEnvironment(simulated);
+        if (window.LRMap) LRMap.nav(run.route.points, run.route.maneuvers);
         if (simulated) startSimulation();
         else startWatching();
         speak("Target locked. " + clock(run.target) + ". Drive safely and stay within the limit.");
@@ -556,31 +610,69 @@
     paintManeuver();
   }
 
+  // How far past a maneuver's own point we must be before it counts as performed. Small, because
+  // the only thing it has to absorb is map-matching jitter at the junction itself.
+  var MANEUVER_PASSED_M = 12;
+
+  // Where a maneuver sits along the route, in metres. Explicitly `undefined`-checked rather than
+  // `|| fallback`, because the first maneuver's distance is legitimately **0** — and `0` is falsy,
+  // so the idiomatic short-circuit silently turns "at the start of the route" into "unreachable"
+  // and pins the card to the depart instruction for the whole drive.
+  function maneuverAt(list, index) {
+    if (index < 0 || index >= list.length) return Infinity;
+    var value = run.route.cumDistance[list[index].offset];
+    return value === undefined ? Infinity : value;
+  }
+
   function paintManeuver() {
     var list = run.route.maneuvers;
     if (!list.length) return;
+
+    // `run.upcoming` is the maneuver **not yet performed** — the thing the driver is about to do.
+    // It advances only once we are genuinely *past* the junction.
+    //
+    // This used to advance 15 m **before** the maneuver and then display the one after it, so the
+    // instruction for the turn you were entering was replaced, a car's length short of it, by the
+    // instruction for a turn several hundred metres further on. Reproduced with maneuvers at
+    // 0/500/1200 m: at 484 m the card read "Turn right onto Main St · in 16 m", and at 486 m it
+    // read "Turn left onto Oak Ave · in 714 m" — the right turn was never mentioned again. The
+    // simulator could not show it, because a simulated drive follows the line whatever the card
+    // says. Only a real driver, at a real junction, ever saw it.
     while (
-      run.maneuver < list.length - 1 &&
-      run.alongM >= (run.route.cumDistance[list[run.maneuver + 1].offset] || Infinity) - 15
+      run.upcoming < list.length - 1 &&
+      run.alongM >= maneuverAt(list, run.upcoming) + MANEUVER_PASSED_M
     ) {
-      run.maneuver += 1;
+      run.upcoming += 1;
     }
-    var current = list[Math.min(run.maneuver, list.length - 1)];
-    var next = list[Math.min(run.maneuver + 1, list.length - 1)];
-    var target = next === current ? current : next;
-    var at = run.route.cumDistance[target.offset] || run.totalM;
+
+    var target = list[run.upcoming];
+    var at = maneuverAt(list, run.upcoming);
+    if (at === Infinity) at = run.totalM;
     var away = Math.max(0, at - run.alongM);
+
+    if (run.painted !== run.upcoming) {
+      run.painted = run.upcoming;
+      logEvent("maneuver", {
+        maneuverIndex: run.upcoming,
+        maneuverText: target.text,
+        along: run.alongM,
+        detail: { atM: Math.round(at), awayM: Math.round(away), of: list.length },
+      });
+    }
 
     el["lr-maneuver-icon"].textContent = iconFor(target.action + " " + target.text);
     el["lr-maneuver-text"].textContent = target.text;
     el["lr-maneuver-dist"].textContent =
       (away < 20 ? "now" : "in " + distance(away)) + (target.road ? " · " + target.road : "");
 
+    if (window.LRMap) LRMap.maneuver(target, run.upcoming);
+
     // Speak once, early enough to act on: about 15 seconds out, or 250 m if we have no speed yet.
     var lead = run.lastSpeed > 3 ? run.lastSpeed * 15 : 250;
-    if (away <= lead && run.spoken !== run.maneuver + 1) {
-      run.spoken = run.maneuver + 1;
+    if (away <= lead && run.spoken !== run.upcoming) {
+      run.spoken = run.upcoming;
       speak(target.text);
+      logEvent("spoke", { maneuverIndex: run.upcoming, maneuverText: target.text, along: run.alongM });
     }
   }
 
@@ -591,35 +683,90 @@
   }
 
   // ── Position handling ───────────────────────────────────────────────────────────────────────
+
+  // A fix this coarse cannot tell one road from the one beside it, so it must not be allowed to
+  // move us along the route. Typical phone GPS outdoors is 5–20 m; 50 m is a wi-fi/cell fix.
+  var MAX_MATCH_ACCURACY_M = 50;
+  // …but a phone that only ever reports coarse fixes must still be able to drive. If nothing has
+  // been accepted for this long, take what we can get rather than freeze the guidance entirely.
+  var ACCURACY_GRACE_MS = 15000;
+  // No car covers ground this fast, so a fix implying it is a glitch rather than a driver.
+  //
+  // Scaled by `run.factor`, because a simulated drive deliberately covers 20× the ground per
+  // wall-clock second — comparing its distances against real-time seconds condemned a quarter of
+  // its own fixes as impossible (measured: 17 of 62 rejected as "jump" on a clean 20× test drive).
+  // The cap belongs in the drive's own time frame; for a real drive `factor` is 1 and nothing
+  // changes.
+  var MAX_JUMP_MPS = 60;
+
   function startWatching() {
     if (!navigator.geolocation) return;
     watchId = navigator.geolocation.watchPosition(
       function (position) {
-        onFix(
-          position.coords.latitude,
-          position.coords.longitude,
-          Math.max(0, position.coords.speed || 0)
-        );
+        var c = position.coords;
+        onFix(c.latitude, c.longitude, Math.max(0, c.speed || 0), c.accuracy, c.heading);
       },
-      function () {
+      function (err) {
         el["lr-drive-note"].textContent = "Lost the GPS signal. The clock keeps running.";
+        logEvent("note", { reason: "geo_error", detail: { code: err && err.code } });
       },
       { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 }
     );
   }
 
-  function onFix(lat, lng, mps) {
+  function onFix(lat, lng, mps, accuracy, heading) {
     if (!run || run.finished) return;
-    var hit = locate(run.route, lat, lng, run.hint);
-    if (hit.offset <= OFF_ROUTE_M) {
-      run.hint = hit.index;
-      run.alongM = Math.max(run.alongM, hit.along);
-      run.offRouteStreak = 0;
-      el["lr"].classList.toggle("is-moving", mps > 1.5);
-    } else {
-      run.offRouteStreak += 1;
-      if (run.offRouteStreak === 3) requestReroute(lat, lng);
+    var now = Date.now();
+
+    // Whether we *match* this fix onto the route is a judgement call. Whether the clock, the speed
+    // trace and the void rules see it is not — they always do. Only guidance is gated, because a
+    // bad fix that moves you down the line is worse than no fix at all: `alongM` only ever
+    // increases, so one wild reading permanently skips every instruction in between, with nothing
+    // that can bring it back.
+    var reject = "";
+    var stale = now - run.lastAccepted > ACCURACY_GRACE_MS;
+    if (accuracy != null && accuracy > MAX_MATCH_ACCURACY_M && !stale) {
+      reject = "accuracy";
+    } else if (run.lastFix && run.lastFixAt) {
+      var dt = (now - run.lastFixAt) / 1000;
+      var travelled = metresBetween([run.lastFix.lat, run.lastFix.lng], [lat, lng]);
+      if (dt > 0.5 && travelled / dt > MAX_JUMP_MPS * run.factor) {
+        reject = "jump";
+      }
     }
+
+    var hit = null;
+    if (!reject) {
+      hit = locate(run.route, lat, lng, run.hint);
+      if (hit.offset <= OFF_ROUTE_M) {
+        run.hint = hit.index;
+        run.alongM = Math.max(run.alongM, hit.along);
+        run.offRouteStreak = 0;
+        run.lastAccepted = now;
+        el["lr"].classList.toggle("is-moving", mps > 1.5);
+      } else {
+        run.offRouteStreak += 1;
+        logEvent("offroute", {
+          lat: lat, lng: lng, accuracy: accuracy, speed: mps,
+          matchOffset: hit.offset, along: run.alongM,
+          detail: { streak: run.offRouteStreak }
+        });
+        if (run.offRouteStreak === 3) requestReroute(lat, lng);
+      }
+    }
+
+    logEvent("fix", {
+      lat: lat, lng: lng, accuracy: accuracy, heading: heading, speed: mps,
+      matchOffset: hit ? hit.offset : null,
+      along: run.alongM,
+      accepted: !reject && hit != null && hit.offset <= OFF_ROUTE_M,
+      reason: reject,
+      maneuverIndex: run.upcoming,
+      detail: reject === "accuracy" ? { limitM: MAX_MATCH_ACCURACY_M } : undefined
+    });
+
+    run.lastFix = { lat: lat, lng: lng };
+    run.lastFixAt = now;
     run.lastSpeed = mps;
     run.limit = limitAt(run.route, run.alongM);
     run.pending.push({
@@ -629,6 +776,7 @@
       speed: mps,
       limit: run.limit
     });
+    if (window.LRMap) LRMap.follow(lat, lng, heading, run.alongM, run.route.cumDistance);
     paint();
 
     if (run.bankedM + run.alongM >= run.totalM - ARRIVAL_M) {
@@ -636,7 +784,94 @@
       return;
     }
     if (run.pending.length >= 10 || Date.now() - run.lastPost > 8000) flush();
+    if (run.telemetry.length >= 40 || Date.now() - run.telemetryPost > 20000) flushTelemetry();
   }
+
+  // ── Telemetry ───────────────────────────────────────────────────────────────────────────────
+  // Turn-by-turn either feels right on a real road or it doesn't, and a simulator cannot tell you
+  // which — it follows the polyline no matter what the card says. This is the instrument for the
+  // real world: every fix with the accuracy that came with it, every instruction change, every
+  // rejection and reroute. It is strictly best-effort. Nothing here may ever interrupt a drive, so
+  // a single failed POST turns it off for the rest of the run and says nothing.
+
+  var MAX_TELEMETRY_QUEUE = 400;
+
+  function logEvent(kind, fields) {
+    if (!run || run.telemetryOff || !run.recorded) return;
+    if (run.telemetry.length >= MAX_TELEMETRY_QUEUE) return;
+    var event = { kind: kind, t: Math.round(Date.now() - run.startedAt) };
+    for (var key in fields) {
+      if (Object.prototype.hasOwnProperty.call(fields, key) && fields[key] !== undefined) {
+        event[key] = fields[key];
+      }
+    }
+    run.telemetry.push(event);
+  }
+
+  function flushTelemetry(useBeacon) {
+    if (!run || run.telemetryOff || !run.telemetry.length) return;
+    var batch = run.telemetry;
+    run.telemetry = [];
+    run.telemetryPost = Date.now();
+    var url = API + "/runs/" + run.id + "/telemetry";
+    var body = JSON.stringify({ events: batch });
+
+    // On the way out of the page a normal fetch is cancelled, and the end of a drive is exactly
+    // when the trace matters most.
+    if (useBeacon && navigator.sendBeacon) {
+      try {
+        navigator.sendBeacon(url, new Blob([body], { type: "application/json" }));
+        return;
+      } catch (err) {
+        /* fall through to fetch */
+      }
+    }
+    fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body,
+      keepalive: true
+    }).catch(function () {
+      run && (run.telemetryOff = true);
+    });
+  }
+
+  /* One row per run describing the machine it ran on. Half of "the directions were wrong" turns out
+     to be the device: an iPhone in low-power mode, a browser without wake lock that slept mid-drive,
+     or a run inside the launcher iframe where geolocation is delegated. Recorded once, up front, so
+     the trace can be read without having to ask the driver what they were holding. */
+  function logEnvironment(simulated) {
+    logEvent("env", {
+      detail: {
+        ua: (navigator.userAgent || "").slice(0, 300),
+        lang: navigator.language,
+        simulated: !!simulated,
+        framed: window.top !== window.self,
+        screen: window.innerWidth + "x" + window.innerHeight,
+        dpr: window.devicePixelRatio || 1,
+        wakeLock: "wakeLock" in navigator,
+        speech: "speechSynthesis" in window,
+        map: !!(window.LRMap && LRMap.available()),
+        persona: run.route.persona || "",
+        targetSeconds: run.target,
+        distanceM: run.totalM,
+        maneuvers: run.route.maneuvers.length
+      }
+    });
+  }
+
+  // A backgrounded tab is throttled: `watchPosition` slows or stops, so the driver gets stale turn
+  // distances and blames the guidance. Recording it is what separates "the app is wrong" from
+  // "the phone locked".
+  document.addEventListener("visibilitychange", function () {
+    if (!run || run.finished) return;
+    logEvent("visibility", { detail: { state: document.visibilityState } });
+    if (document.visibilityState === "hidden") flushTelemetry(true);
+  });
+
+  window.addEventListener("pagehide", function () {
+    flushTelemetry(true);
+  });
 
   function flush() {
     if (!run || !run.pending.length || run.finished) return;
@@ -674,6 +909,7 @@
     run.rerouting = true;
     warn("Off route — finding a new way. The clock does not stop.", false);
     speak("Off route. Recalculating. The clock keeps running.");
+    logEvent("reroute", { lat: lat, lng: lng, along: run.alongM, detail: { phase: "request" } });
     post("/runs/" + run.id + "/reroute", { position: { lat: lat, lng: lng } })
       .then(function (data) {
         if (!run) return;
@@ -682,14 +918,23 @@
         run.alongM = 0;
         run.hint = 0;
         run.maneuver = 0;
+        run.upcoming = 0;
+        run.painted = -1;
         run.spoken = -1;
         run.totalM = run.bankedM + (data.route.distanceM || 0);
         run.offRouteStreak = 0;
+        run.lastAccepted = Date.now();
         el["lr-warn"].hidden = true;
+        if (window.LRMap) LRMap.setRoute(run.route.points);
+        logEvent("reroute", {
+          along: 0,
+          detail: { phase: "applied", newDistanceM: data.route.distanceM || 0, count: data.rerouteCount }
+        });
         paint();
       })
       .catch(function () {
         warn("Could not find a new route. Head for the destination — the clock is still running.", false);
+        logEvent("reroute", { detail: { phase: "failed" } });
       })
       .then(function () {
         if (run) run.rerouting = false;
@@ -768,13 +1013,27 @@
   // ── Finish ──────────────────────────────────────────────────────────────────────────────────
   function finish(abandoned) {
     if (!run || run.finished) return;
+    logEvent("arrive", {
+      along: run.alongM,
+      maneuverIndex: run.upcoming,
+      detail: {
+        abandoned: !!abandoned,
+        travelledM: Math.round(run.bankedM + run.alongM),
+        totalM: Math.round(run.totalM)
+      }
+    });
     run.finished = true;
     clearInterval(timer);
     clearInterval(simTimer);
     if (watchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(watchId);
     watchId = null;
     releaseWakeLock();
+    if (window.LRMap) LRMap.destroy();
     el["lr"].classList.remove("is-moving");
+
+    // The last batch is the most valuable one — it holds the arrival and whatever went wrong just
+    // before it. Sent while `run` still exists, since `showResult` clears it.
+    flushTelemetry(false);
 
     var pending = run.pending;
     run.pending = [];
