@@ -19,7 +19,6 @@
   height: var(--ma-vh, 100dvh);
   overflow: hidden;
 }
-.shell:has(.ma-root) .colophon,
 .shell:has(.ma-root) .auth-fixed {
   display: none !important;
 }

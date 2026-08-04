@@ -70,14 +70,6 @@ _APP_PATHS = {catalog.slug_for(item.url): item.url.rstrip("/") for item in SUB_A
 
 
 @app.context_processor
-def inject_runtime():
-    return {
-        "python_version": platform.python_version(),
-        "flask_version": flask.__version__,
-    }
-
-
-@app.context_processor
 def inject_pwa():
     """Give every rendered page the PWA identity for the app it belongs to.
 

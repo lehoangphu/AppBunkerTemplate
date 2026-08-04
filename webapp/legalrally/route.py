@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from . import pace, polyline
+from . import pace, polyline, scoring
 
 # HERE's functional class 1 is motorway-grade road. The street attribute is the more precise signal
 # but is not always populated, so either counts.
@@ -162,7 +162,8 @@ class RouteOption:
             "name": name,
             "tagline": tagline,
             "also": [PERSONA_COPY[p][0] for p in self.also if p in PERSONA_COPY],
-            "targetSeconds": round(self.duration),
+            "targetSeconds": scoring.target_for(self.duration),
+            "routedSeconds": round(self.duration),
             "typicalSeconds": round(self.typical_duration),
             "freeflowSeconds": round(self.base_duration),
             "trafficDelaySeconds": round(self.traffic_delay),

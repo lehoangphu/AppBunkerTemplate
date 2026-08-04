@@ -185,8 +185,11 @@ leave the contract intact do not need it. The user-scope `app-docs` skill covers
   per-app scripts, so an app never has to duplicate the shared shell.
 - Prefix app-specific CSS classes with the app name (`.tr-…` for Translator) so styles cannot leak
   between apps, and build on the shared design tokens rather than redefining colours.
-- `base.html` gets `python_version` and `flask_version` from a context processor in `app.py`, so
-  app pages never need to pass them.
+- `base.html` has **no footer**. The old `.colophon` strap ("Flask x · Python y · Azure App Service")
+  and the `inject_runtime` context processor that fed it were removed platform-wide: it cost vertical
+  space on a phone for information no user of an app wants. Version information still lives on
+  `/health`. Do not reintroduce a shared footer — an app that genuinely needs one (LegalRally's
+  mandatory `© HERE` attribution) owns it itself.
 - `base.html` has **no masthead** — it is a bare shell. Do not add site chrome to an app template;
   the masthead and back nav belong to the home launcher alone (see the next section).
 - The new app is **automatically an installable PWA** (see [Progressive Web App support](#progressive-web-app-support)).

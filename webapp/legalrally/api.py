@@ -122,8 +122,13 @@ def register_api(bp) -> None:
             ],
             limits={
                 "toleranceMps": scoring.SPEED_TOLERANCE_MPS,
-                "voidAfterSeconds": scoring.OVER_LIMIT_VOID_SECONDS,
+                # Renamed from `voidAfterSeconds` because it no longer voids anything — sustained
+                # speeding warns. `voidAfterSeconds` is reported as 0 so an older cached client
+                # cannot read a missing key as "voids immediately".
+                "warnAfterSeconds": scoring.OVER_LIMIT_WARN_SECONDS,
+                "voidAfterSeconds": 0,
                 "beatCapSeconds": scoring.BEAT_CAP_SECONDS,
+                "targetBuffer": scoring.TARGET_BUFFER,
             },
         )
 
@@ -375,7 +380,10 @@ def register_api(bp) -> None:
             (offer["origin"]["lat"], offer["origin"]["lng"]),
             (offer["destination"]["lat"], offer["destination"]["lng"]),
         )
-        target_seconds = int(round(option.duration))
+        # The buffered target, from the same function that produced the number on the card the
+        # driver tapped. `option.duration` is the router's raw estimate and must not be locked
+        # directly — see scoring.target_for.
+        target_seconds = scoring.target_for(option.duration)
         is_demo = bool(offer["demo"] or simulated)
 
         route_id = None
@@ -482,6 +490,9 @@ def register_api(bp) -> None:
             if state["distance_m"]
             else 0.0,
             "overLimitSeconds": round(state["over_limit_s"]),
+            # Sustained speeding is reported, not punished — see scoring.void_reason. The client
+            # raises a warning off this flag, and the run carries on.
+            "speedWarning": state["over_limit_s"] >= scoring.OVER_LIMIT_WARN_SECONDS,
             "rerouteCount": state["reroutes"],
         }
 

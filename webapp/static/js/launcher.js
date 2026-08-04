@@ -25,7 +25,6 @@
   var search = document.getElementById("app-search");
   var count = document.getElementById("app-count");
   var empty = document.getElementById("app-empty");
-  var colophon = document.querySelector(".colophon");
 
   // slug -> { url, name }, built from the rendered cards so the registry stays the one source.
   var apps = {};
@@ -51,7 +50,6 @@
     if (directory) directory.hidden = false;
     if (back) back.hidden = true;
     if (openFull) openFull.hidden = true;
-    if (colophon) colophon.hidden = false;
     document.body.classList.remove("is-app");
     document.title = "Prototype";
   }
@@ -73,7 +71,6 @@
       openFull.setAttribute("href", app.url);
       openFull.hidden = false;
     }
-    if (colophon) colophon.hidden = true;
     document.body.classList.add("is-app");
     document.title = app.name + " \u2014 Prototype";
   }

@@ -40,7 +40,18 @@ Stated plainly, because every design decision below follows from it:
 - **Finishing is arriving.** `actual_seconds = finished_at − started_at`;
   `delta_seconds = actual_seconds − target_seconds`.
 
-Verified: `961 -> 961` target seconds across a re-route.
+**The locked time is not the router's time — it is the router's time plus 10%.**
+`scoring.target_for(duration)` applies `TARGET_BUFFER = 0.10` and is **the only** place the buffer is
+applied, called from exactly two sites: `route.as_json()` (what the card offers) and `api.py`'s run
+creation (what the clock locks). Applying it in one and not the other would show `9:43` on the card
+and lock `10:41`, which reads as a bug and destroys the app's one promise. The router's own figure
+survives on the option as `routedSeconds`, so the pace engine — which totals the *routed* span
+durations — has something honest to compare against; comparing its profile to the *target* would
+double-count the buffer. The slack exists so the clock is beatable at the limit, which is the whole
+point of the name.
+
+Verified: `961 -> 961` target seconds across a re-route, and every offered option satisfying
+`target == round(routed * 1.1)` end to end from the card to the locked run.
 
 ---
 
@@ -83,6 +94,15 @@ Platform touch-points, all three required:
 | `webapp/app.py` | `from legalrally import bp as legalrally_bp` + `app.register_blueprint(legalrally_bp)` |
 | `webapp/registry.py` | the `LegalRally` `SubApp` |
 | `webapp/templates/index.html` | `allow="geolocation; screen-wake-lock; microphone; autoplay"` on `#app-iframe` — without it geolocation is denied inside the launcher frame and the app cannot start |
+
+**The shared colophon was removed from the platform in the same change as the drive-screen fill.**
+`base.html` no longer renders the "Flask x · Python y · Azure App Service" footer, `app.py` no
+longer registers the `inject_runtime` context processor that fed it, and `launcher.js`,
+`static/css/style.css` and `meetingapp.css` lost their references to `.colophon`. That was asked for
+site-wide, but it matters here specifically: on a phone the drive screen has no vertical budget to
+spend on a build-version strap, and one fewer element below the fold is one fewer thing that can
+break the fill chain. `check_footer.py` re-measures every app afterwards, because the risk was never
+a 500 — it was some app leaning on `.colophon`'s `margin-top: 4rem` for its bottom spacing.
 
 ---
 
@@ -320,6 +340,20 @@ progress backwards and hand back time already spent.
      to ±90/±180) is used directly, no lookup. This is not a power-user flourish: a successful fix
      writes exactly that string into the box, so anyone who edits it is typing coordinates whether
      they meant to or not.
+
+   **Picking a destination plans the drive — there is no second tap.** `wireSearch()` takes an
+   `afterPick` callback and the **destination** box is the only caller that passes one; it runs
+   `findRoutes()` on the next tick. Picking an *origin* deliberately does not, because naming where
+   you are is not a statement that the plan is complete. The pick handler calls `input.blur()` before
+   `afterPick`, or a phone keyboard sits on top of the route cards it just produced. `findRoutes()`
+   is the old Find-button body, extracted verbatim and early-returning when `#lr-find` is disabled,
+   so the button still works and a click on a disabled button is a harmless no-op.
+
+   **The last destination is remembered.** `rememberDestination()` writes `localStorage["lr-dest-last"]`
+   on a successful plan and a boot IIFE restores it into the box — **without searching**, so the app
+   opens on a plan screen that is ready rather than one that has already fired a request the driver
+   did not ask for. Both helpers are wrapped in `try/catch`: Safari private mode throws on
+   `localStorage`, and a storage quirk must not be able to stop the app loading.
 3. **Classify** into three characters. Motorway share comes from
    `spans=functionalClass,streetAttributes,length`; junction count comes from the maneuver list.
    - **The Short Way** (`shortest`) — `min(length_m)`, tie-broken on duration. Fewest miles on the
@@ -521,7 +555,8 @@ progress backwards and hand back time already spent.
    the short way actually the shortest" can be asked of data rather than of a display heading or a
    localised "12.4 mi" — see
    [Proving a route is drawn takes pixels](#proving-a-route-is-drawn-takes-pixels-not-the-dom).
-4. **Lock.** `POST /api/runs` snapshots the route and writes `target_seconds` once.
+4. **Lock.** `POST /api/runs` snapshots the route and writes `target_seconds` once — the card's
+   `targetSeconds`, buffer already applied.
 5. **Drive.** `watchPosition` at high accuracy; each fix repaints locally and is batched to
    `/api/runs/<id>/samples` every 10 fixes or 8 s. Maneuver cards advance by polyline offset and Web
    Speech speaks each once, early enough to act on. Screen Wake Lock holds the screen on and is
@@ -532,6 +567,66 @@ progress backwards and hand back time already spent.
    it releases follow mode and reveals a **Recenter** button; tapping that resumes following. It is
    north-up — raster tiles (`P2D`) were chosen over vector for phone reliability, and heading
    rotation is a vector-only feature.
+
+   **The drive screen fills the phone and does not scroll.** A driver glancing down must not have to
+   find the clock. `.lr[data-screen="drive"]` locks `html`/`body` and runs a flex chain to the map:
+
+   ```
+   html, body (overflow hidden)
+     └ .shell           100dvh, trimmed padding, overflow hidden
+        └ .lr           flex: 1; min-height: 0
+           └ .lr-drive  flex: 1; min-height: 0; overflow-y: auto (backstop)
+              └ .lr-navmap  flex: 1; min-height: 6rem
+   ```
+
+   Three things about it are load-bearing. **`min-height: 0` on every link** — without it a flex item
+   refuses to shrink below its content and the chain silently reverts to a scrolling document.
+   **`dvh`, not `vh`** — iOS Safari's `vh` includes the collapsing URL bar, so `100vh` is taller than
+   the screen and the bottom button hides under the chrome. And **all of it is scoped to
+   `[data-screen="drive"]`**, so the plan and result screens still scroll as ordinary documents;
+   `#lr`'s `data-screen` is unset until `show()` runs, so nothing is locked on first paint.
+
+   **`© HERE` stays.** HERE Platform Terms §13.1 makes attribution mandatory wherever routing data is
+   shown, so `.lr-foot` is **compacted** on the drive screen, never hidden. It is the last element on
+   the page, which is why "the screen is full" has to be measured from *its* bottom edge and not the
+   map's. `.auth-fixed` is hidden here instead — it sat on top of the clock.
+
+   **Two ways out, at opposite ends of the screen.** `#lr-back` (top, beside the destination name)
+   abandons the run and returns to the plan screen with the destination still in the box. `#lr-restart`
+   (bottom, with the actions) is **Reset timer**, for a driver who armed the run and then waited at a
+   gate. It does **not** move the clock — `target_seconds` and `started_at` are immutable, and that
+   invariant is the entire game. It abandons the run and mints a **brand new one on the same offer**,
+   so the target is identical and the countdown starts again. Offers live `OFFER_TTL_SECONDS`
+   (30 min), which covers a realistic wait; past that the 409 surfaces in `#lr-drive-note` and the
+   driver lands back on the plan screen.
+
+   > **Every async callback must capture the run it belongs to.** `abandonQuietly()` sets `run = null`
+   > while sample POSTs are still in flight, so `flush()` opens with `var mine = run` and drops the
+   > reply if `mine !== run || mine.finished`. Without it, a reply landing after Reset timer
+   > re-anchors the **new** run's clock to the **old** run's elapsed seconds — silently stealing
+   > minutes from a driver who pressed the button meant to give them back. Same defect class as the
+   > reroute guards in this section.
+
+   **`begin()` is the one callback that cannot use `var mine = run`, and it needed a guard most.**
+   Every other async path *reads* `run`; `begin()` *creates* it, so at the moment its POST goes out
+   there is nothing to capture. Reset timer calls `abandonQuietly()` — which nulls `run` — and then
+   `begin()`, and for the whole `POST /api/runs` round trip (0.5–2 s on mobile, since the server does
+   `ensure_profile` + `upsert_route` + `create_run`) the drive screen is up with `run === null`. Every
+   guard in the file reads that as *nothing is running*, and two of them are wrong about it: **← Plan**
+   took its `!run` branch and left, and then the reply called `show("drive")` and hauled the driver
+   back into a brand-new, server-side-live, **scored** run they had walked away from, re-applying the
+   scroll lock; **End run** took its `!run` early return and silently did nothing.
+
+   The fix is a module-scope generation counter, `beginGeneration`, precisely because there is no run
+   object to compare against yet. `begin()` opens with `var mine = ++beginGeneration`, and
+   `abandonQuietly()`, `backToPlan()` and `finish()` each bump it **before** their own early-return
+   guards — so any of them invalidates a reply that is still in flight. A bailing `begin()` also has
+   to **finish the orphan run server-side** (`POST /runs/<id>/finish {abandoned:true}`), since
+   `abandonQuietly()` ran before the run existed and had nothing to close; without that the row sits
+   `active` forever. Alongside it, `setDriveExits(busy)` disables `#lr-restart`, `#lr-back` and
+   `#lr-stop` together for the duration. **Both halves are kept deliberately**: the disabling stops the
+   UI offering a control that cannot mean what it says, and the counter covers the race that remains
+   for every other way out of the screen.
 6. **Off course.** Three consecutive fixes beyond `OFF_ROUTE_METRES` (60 m) trigger one re-route. The
    banner and the voice line both say the clock keeps running, because the honest thing to do is tell
    the driver rather than let them assume a reprieve.
@@ -765,9 +860,14 @@ Capability flags. Always 200 — this is how the page learns what works.
   "user": null,
   "attribution": "",         // "© HERE" when live; "" in demo mode, where no HERE data is shown
   "personas": [{"key": "shortest", "name": "The Short Way", "tagline": "…"}, …],
-  "limits": {"toleranceMps": 4.0, "voidAfterSeconds": 45, "beatCapSeconds": 300.0}
+  "limits": {"toleranceMps": 4.0, "warnAfterSeconds": 45, "voidAfterSeconds": 0,
+             "beatCapSeconds": 300.0, "targetBuffer": 0.1}
 }
 ```
+
+`voidAfterSeconds: 0` is deliberate and is the machine-readable statement that **speeding no longer
+voids**. It is not a leftover: a client that still reads it gets a falsy value rather than a missing
+key, and the field documents the change to anyone diffing two deployments.
 
 ### `POST /api/consent`
 
@@ -813,8 +913,13 @@ place names, partial names and full street addresses, and returns the same
 | 429 / 502 / 503 | passed straight through from `HereError.status` |
 
 Each option: `offerId`, `demo`, `persona` (`shortest` | `rally` | `expressway`), `name`, `tagline`,
-`also[]`, `targetSeconds`, `typicalSeconds`, `freeflowSeconds`, `trafficDelaySeconds`, `distanceM`,
-`motorwayShare`, `junctions`, `polyline`, `bounds`, `maneuvers[]`.
+`also[]`, `targetSeconds`, `routedSeconds`, `typicalSeconds`, `freeflowSeconds`,
+`trafficDelaySeconds`, `distanceM`, `motorwayShare`, `junctions`, `polyline`, `bounds`,
+`maneuvers[]`.
+
+`targetSeconds` is `scoring.target_for(duration)` — the router's figure **plus the 10% buffer** — and
+is exactly what `POST /api/runs` will lock. `routedSeconds` is the unbuffered `round(duration)`,
+kept so the pace engine and the tests can tell the two apart.
 
 Serving this costs **three** HERE routing calls, always, issued concurrently: `fast`
 (`alternatives=6`), `short` (`alternatives=3`) and `avoid[features]=controlledAccessHighway`
@@ -861,8 +966,11 @@ Snapshot shape (also returned by `reroute`):
 
 ```json
 {"runId", "status", "voidReason", "elapsedSeconds", "remainingSeconds", "etaRemainingSeconds",
- "deltaSeconds", "travelledM", "progress", "overLimitSeconds", "rerouteCount"}
+ "deltaSeconds", "travelledM", "progress", "overLimitSeconds", "rerouteCount", "speedWarning"}
 ```
+
+`speedWarning` is true once `over_limit_seconds` reaches `OVER_LIMIT_WARN_SECONDS`. It is advisory:
+the run keeps its `active` status and still finishes and ranks. See §8.
 
 Only every 4th fix is persisted to `legalrally_run_samples` (`stored[::4]`), and `store.add_samples()`
 caps a run at `MAX_SAMPLES_PER_RUN` = 600 rows. Enough to check a suspicious time; not enough to be a
@@ -1075,7 +1183,8 @@ Enforced in code, not stated in copy:
 | Mechanism | Constant | Effect |
 | --------- | -------- | ------ |
 | Over-limit detection | `SPEED_TOLERANCE_MPS` = 4.0 m/s (≈9 mph) | a fix counts as speeding only when meaningfully above the `maxSpeed` span for where it was taken; a limit of 0 (unknown) never counts |
-| Void on sustained speeding | `OVER_LIMIT_VOID_SECONDS` = 45 | total seconds over the limit. A short overtake or one bad fix will not reach it |
+| **Warn** on sustained speeding | `OVER_LIMIT_WARN_SECONDS` = 45 | total seconds over the limit. Raises `speedWarning` on the snapshot. A short overtake or one bad fix will not reach it. **The run is not voided** |
+| Slack in the clock | `TARGET_BUFFER` = 0.10 | every locked time is 10% over the router's, so the target is reachable at the limit. This is what makes warning-not-voiding safe |
 | Void on the impossible | `IMPOSSIBLE_SPEED_MPS` = 55.0 (≈123 mph) | catches spoofed location and riding a train |
 | Void on abandoning | `VOID_ABANDONED` | ending before the finish is not a time |
 | Capped upside | `BEAT_CAP_SECONDS` = 300, `MAX_BEAT_BONUS` = 60 | past five minutes under target, finishing faster earns **nothing more**. There is never a reason to push |
@@ -1083,7 +1192,55 @@ Enforced in code, not stated in copy:
 | Motion lock | `.is-moving` above 1.5 m/s | `setMoving()` greys out every text field **and sets `readOnly` on both address boxes, then blurs the focused one**. CSS alone is not a lock: `pointer-events: none` cannot stop a field that is already focused from taking keystrokes, and on a phone it leaves the keyboard up. This used to be free for the origin, which was permanently `readonly`; now that it is typeable the lock has to be real |
 | Wake Lock | — | the screen stays on, so nobody pokes the phone to wake it |
 
-**Void, don't flag.** A void run scores zero and never reaches a leaderboard.
+### Speeding warns; it does not void
+
+This reversed an original decision, on the owner's call, and the reasoning is worth keeping because
+the old rule is still readable in the code.
+
+`void_reason()` now returns **only** `VOID_IMPOSSIBLE`. Everything about detection is unchanged —
+`over_limit_s` is still accumulated per fix against the real `maxSpeed` span, still persisted to
+`legalrally_runs.over_limit_seconds`, still returned on every snapshot and still shown in the result.
+What changed is the consequence: at `OVER_LIMIT_WARN_SECONDS` the server raises `speedWarning` and
+the drive screen says which limit is being exceeded and for how long. The run stays `active`,
+finishes normally, scores normally and **reaches the leaderboard**.
+
+Two things make that defensible rather than a climbdown:
+
+- **The 10% buffer arrived in the same change.** Voiding was the mechanism that stopped a driver
+  being *forced* to speed to make an honest target. Slack in the clock removes the pressure at
+  source, which is a better answer than punishing the symptom.
+- **A void is a false accusation as often as a true one.** The signal is consumer GPS against
+  HERE's `maxSpeed` spans; both are wrong sometimes, and a wrongly voided run is unappealable and
+  looks like the app is broken. A warning that is occasionally wrong is a warning; a void that is
+  occasionally wrong is a bug.
+
+`VOID_OVER_LIMIT = "over_limit"` **stays as a constant even though nothing sets it.** Runs voided
+under the old rule are still in PostgreSQL; deleting the constant would render their verdict blank.
+`voidText()` labels them "(under the old rules)" so a historical row explains itself. Do not remove
+it as dead code — it is dead *write* path, live *read* path.
+
+**Void, don't flag** still holds for the two rules that survive: a void run scores zero and never
+reaches a leaderboard.
+
+#### `#lr-warn` is one banner and several claimants, so it has a precedence
+
+The speeding warning is **latched** — `run.speedWarned` is set once by the server and never clears
+for the life of the run — while `paint()` runs at 4 Hz. A latched message written unconditionally
+every 250 ms is not a message, it is a takeover: the new speeding branch overwrote the reroute
+banners within a single paint tick, and those banners are the **only on-screen sign that guidance has
+been lost**, since the spoken "Off route. Recalculating." fires once per episode via
+`run.announcedOff`. Measured in the negative control, the banner is eaten so fast that a 400 ms poll
+never observes it at all — which is exactly what a driver glancing down would experience.
+
+So `warn(text, isVoid, level)` carries a priority — `WARN_SPEED = 1`, `WARN_ROUTE = 2`,
+`WARN_VOID = 3`, tracked in `warnLevel` — and refuses anything below the message already showing.
+`clearWarn()` resets the level and hides the banner, and is what `begin()` and the reroute success
+path call instead of setting `hidden = true` behind the scheme's back. One non-obvious consequence:
+`onFix`'s back-on-route branch must call `clearWarn()` when `warnLevel === WARN_ROUTE`, because a
+**failed** reroute leaves a `WARN_ROUTE` banner that nothing lower may now replace, so without it
+that banner would outlive its own episode. The void banner was never at risk — `run.status ===
+"running"` gates both speeding branches — so the bug was confined to the reroute messages, which are
+the ones that matter while moving.
 
 Scoring: `FINISH_POINTS` 100, plus up to `MAX_BEAT_BONUS` 60 scaled linearly to the cap, minus
 `LATE_PENALTY_PER_MINUTE` 4/min capped at `MAX_LATE_PENALTY` 60, times
@@ -1158,11 +1315,13 @@ narrow `except` would turn a missing database into a 500 HTML page.
 
 | Constant | Where | Value | Why |
 | -------- | ----- | ----- | --- |
+| `TARGET_BUFFER` | `scoring.py` | 0.10 | how much slack the locked clock carries over the router's own figure. Applied by `target_for()`, which is the **only** place it is applied — see §1. Chosen as the smallest margin that reliably absorbs a couple of extra red lights without making the target trivial |
+| `OVER_LIMIT_WARN_SECONDS` | `scoring.py` | 45 | cumulative seconds over the limit before the drive screen warns. Advisory only — see §8 |
 | `OFF_ROUTE_METRES` | `pace.py` | 60.0 | beyond this a fix is off the line; three in a row triggers a re-route |
 | `SEARCH_WINDOW` | `pace.py` | 80 | vertices scanned forward from the hint before paying for a full scan |
 | `ARRIVAL_METRES` | `api.py` | 70.0 | close enough to the end to count as arrived |
 | `MAX_SAMPLE_GAP_SECONDS` | `api.py` | 30.0 | caps what one inter-fix gap can add to the speeding accumulator |
-| `OFFER_TTL_SECONDS` / `MAX_OFFERS` | `api.py` | 1800 / 400 | an ETA older than half an hour is not a fair target |
+| `OFFER_TTL_SECONDS` / `MAX_OFFERS` | `api.py` | 1800 / 400 | an ETA older than half an hour is not a fair target. It is also the budget for **Reset timer** (§5): a driver who waited longer than this gets a 409 and is put back on the plan screen |
 | `RUN_TTL_SECONDS` / `MAX_RUNS` | `api.py` | 21600 / 200 | a commute is not six hours |
 | `DISTINCT_METRES` | `route.py` | 200.0 | below this (and 30 s) two routes are the same route |
 | `BACKROAD_MAX_MOTORWAY_SHARE` | `route.py` | 0.25 | the single definition of "backroad", deliberately used in all three places that need one so they cannot drift apart: `_backroad_band()` picks The Rally from below it, `is_thin` flags a Rally above it, and `_claim_order()` reads a pool with nothing above it as having no expressway to offer |
@@ -1405,16 +1564,18 @@ The database reuses `DATABASE_URL` — no new connection string.
 
 ## 15. Verification
 
-Nine suites, in the session artifacts folder, **444 checks** total (88 + 34 + 65 + 34 + 68 + 47 + 34
-+ 59 + 15), plus **79 production checks** in three more that only mean anything against the deployed
-site. Seven further suites want a live HERE or Speech key, or a lot of seconds, so they are run on
+Nine suites, in the session artifacts folder, **461 checks** total (100 + 36 + 65 + 34 + 68 + 47 + 34
++ 62 + 15), plus **79 production checks** in three more that only mean anything against the deployed
+site. Nine further suites want a live HERE or Speech key, or a lot of seconds, so they are run on
 demand rather than every time: `check_three_options.py` (**49**, six real trips, and it takes a base
 URL so it runs against production too), `check_rally_drift.py` (**9**, the A/B behind §5),
 `check_drift_controls.py` (**11**, the negative controls below), `check_reroute.py` (**15**, the
 reroute endpoint end to end), `check_reroute_ui.py` (**10**, the reroute and voice reproduction
-in a real browser), `check_reroute_late.py` (**7**, the run-lifecycle guard) and
-`check_voice_retry.py` (**22**, the retry gating). `check_voice.py` (**17**) covers `/api/say`.
-Re-run them after any change. Everything above, run together, is **584**.
+in a real browser), `check_reroute_late.py` (**7**, the run-lifecycle guard),
+`check_voice_retry.py` (**22**, the retry gating), `check_six.py` (**35**, the six-change request
+below), `check_footer.py` (**35**, the platform-wide colophon removal) and `check_review2.py`
+(**24**, the two review findings on that change, each with a negative control). `check_voice.py`
+(**17**) covers `/api/say`. Re-run them after any change. Everything above, run together, is **695**.
 
 **Tally the passes and compare the total to the number above, every time.** A suite that never ran
 prints nothing and a harness that counts nothing reports no failures, so a broken *runner* is
@@ -1448,6 +1609,9 @@ pass.** The runner now prints the last few lines of any suite that scored nothin
 | `check_voice.py` | `/api/say`: real MP3 bytes with a valid frame header, `audio/mpeg`, a cacheable response, that a cache hit skips the synthesis (**measured against the round-trip floor**, not a fixed ratio — see below), that different text synthesises separately, clean 400s on empty and over-long input, that SSML-hostile punctuation (`Rue de l'Église & 5th <Ave>`) is escaped rather than fatal, and — in a subprocess with the key stripped — that the module reports itself disabled and refuses cleanly instead of crashing | **yes** — falls back to testing only the 503 path with none set |
 | `check_reroute_late.py` | that a reroute resolving **after** its run has finished cannot redraw a destroyed map or bank distance onto a dead run. Holds the finish POST so the run sits finished-but-not-cleared — the only window in which the bug exists — then releases the reroute inside it. Carries a negative control that patches the old `!run` guard back into the served bundle and asserts it **does** redraw, so the test is known to be able to fail | **yes** — HERE |
 | `check_voice_retry.py` | that only a refused *voice* is retried. A timeout tries one voice and costs one interval; a 400 retries the fallback and returns audio; 401, 429 and 503 each try once and propagate; a refused fallback cannot loop; and `_synthesise` surfaces the HTTP status that decides all of it. The negative control restores the ungated retry and measures it taking **two** intervals (0.80 s against 0.40 s) | no — `_synthesise` is stubbed |
+| `check_six.py` | the six-part change in a 390×844 phone viewport: no colophon on four apps; **picking a destination plans the drive with no further tap** (asserted as *exactly one* `/api/routes` call, so an auto-find that also leaves the button armed would fail); the 10% buffer proved **from the real planning response body** via `page.route` + `route.fetch`, not from a stub, and proved to be *slack* rather than a relabelled estimate by comparing `targetSeconds` to `routedSeconds`; the drive screen not scrolling the document and its **last** element being on screen; the Plan and Reset-timer buttons; Reset timer abandoning the old run and locking a new one **with the same target but a restarted countdown**; the scroll lock being released on the way out; the destination surviving a return *and a reload* while triggering no search; and a forced 45 m/s drive raising a **warning** that leaves the run active | **yes** — HERE |
+| `check_footer.py` | the colophon removal across **every** app on the launcher, not just LegalRally: each serves 200, carries no `.colophon`, logs no console error, loads every asset, and still leaves room under its last element. The last one is the real assertion — the failure mode was never a 500, it was an app that leaned on `.colophon`'s `margin-top: 4rem` for its bottom spacing and now ends flush against the viewport | no |
+| `check_review2.py` | the two bugs review found in the six-change work, each with a negative control that patches the fix back out of the served bundle and asserts the bug **does** happen. **A:** holds Reset timer's `POST /runs` open, walks out via ← Plan inside the window, and asserts the driver stays on the plan screen, the exits were disabled while it was in flight, and the orphaned run was finished server-side; the control asserts the unguarded reply *does* drag them back into the drive screen. **B:** forces sustained speeding until the warning latches, then drives off route, and asserts the route banner replaces it and survives every paint cycle; the control asserts an unprioritised `warn()` eats it — and that it is eaten so completely the banner is **never observable at all**, which is the finding, not a flaw in the test. Both halves assert the scenario really occurred (the round trip was held, the reroute really was attempted), so neither can pass vacuously | **yes** — HERE |
 
 `check_lr_live.py` is the only one that spends HERE routing transactions, and the only one that can
 catch a key being revoked, re-restricted in the console, or out of quota — none of which involve a
@@ -1647,3 +1811,87 @@ means revisiting it.
 The general form: **if production code intentionally outlives its response, a test harness built on
 a mutable global has to wait for it.** Reaching for a sleep here would have been a flake generator;
 the worker signals its own arrival instead, so there is no timing constant to tune.
+
+### Proving a number in the UI means reading the bytes the driver was actually served
+
+The 10% buffer's first assertion read `targetSeconds` back out of the rendered card and multiplied.
+That is circular: the card is rendered by the same code being tested, so it would pass just as
+happily if the server had applied no buffer and the client had invented one — which is exactly the
+bug that matters, because a client-side buffer would show `10:41` on the card and lock `9:43`.
+
+The fix is `page.route(...)` with `route.fetch()` + `route.fulfill(response=response)`: it reads the
+**real** `/api/routes` body on its way to the browser and lets it through untouched. Two details
+make it the right tool rather than a clever one. Fetching the same URL a second time from page
+context would be a *different* traffic snapshot minutes later, so it could prove nothing about what
+this driver was shown. And fulfilling with the response object — rather than re-serialising the
+JSON — means the assertion cannot accidentally become the thing under test.
+
+The assertion that came out of it is `targetSeconds == round(routedSeconds * 1.1)` on **every**
+option, plus `targetSeconds > routedSeconds`, which is what makes it a statement about slack rather
+than about arithmetic. `routedSeconds` exists on the option JSON for this reason as much as for the
+pace engine's.
+
+### A stale expectation is a fixed test, not a fixed product — but check which one you have
+
+Changing "speeding voids the run" to "speeding warns" broke one assertion in `check_lr_browser2.py`:
+`"voids the run" in consent_text`. The tempting move is to delete it. The right move is to look at
+the copy first — if the consent gate had quietly lost its safety rule altogether, that same
+assertion would fail in exactly the same way, and deleting it would ship a game about speed with no
+warning on the door.
+
+It had not; the copy leads with "Speeding is warned, not punished." So the assertion was replaced
+with three that state the *new* contract: the gate leads with the speeding rule, it no longer
+contains the word "void" anywhere, and it names the 10% slack. That last pair is the useful part —
+one asserts the old rule is gone, the other that the thing which replaced it is present. A single
+rewritten assertion would have proved neither.
+
+### A negative control that fails may mean the bug is worse than you modelled it
+
+Both of `check_review2.py`'s controls failed the first time they ran, and neither failure was a bug
+in the product code.
+
+The first was the harness. Part B needs the server to raise `speedWarning`, and the server only sees
+speed on sample POSTs — but `flush()` early-returns when nothing is pending, and a Playwright driver
+parked on one coordinate produces almost nothing to send. It looked like the warning never latched;
+in fact it was never asked for. **Any test that needs a server reply has to nudge the geolocation
+every poll.**
+
+The second was the assertion. The control asserted "the banner did appear, and *then* was eaten",
+and the second half passed while the first failed. The banner is overwritten inside a single 250 ms
+paint tick, so a 400 ms poll cannot observe it arriving at all — the correct control assertion is
+that it was **never observable**, which is a stronger statement of the defect than the one that was
+written. The reflex on a failing control is to assume the fix is wrong. Read what actually happened
+first: a control can fail because the scenario it describes is milder than reality.
+
+The other rule this suite is built on: **a negative control must also prove the scenario occurred.**
+Part A asserts the round trip really was held open before asserting what happened inside it, and
+Part B asserts the drive really did go off route and ask for a new route. Without those, a control
+that silently never reached the situation would report a clean pass and prove nothing.
+
+### A Playwright locator is a question, not an answer — and a changed product can re-ask it
+
+Adding auto-find broke `check_lr_browser2.py` one release after it was written, and the failure
+looked like a product bug: `the target matches what the card promised — 1:09:52 vs 1:09:53`. One
+second apart, on the number the whole game is built on.
+
+It was neither the product nor the buffer. The suite picks a destination and *then* taps **Find
+routes**, which was necessary before picking planned anything and is now a request for a **second**
+plan. `findRoutes()` correctly refuses a concurrent call, so whether the second plan happens at all
+depends on whether the first had finished — the intermittency. When it does happen, its re-render
+replaces the cards, and `cards.nth(i)` is a **live locator**: it re-resolves against the DOM every
+time it is called, so `rally_index` came from one set of cards and `rally.locator(".lr-option-eta")`
+answered from the next. Measured directly, the extra tap moved The Rally from `1:12:10` to `1:13:38`.
+
+Two fixes, both worth keeping:
+
+- The suite now **waits for the auto-find instead of racing it** in the live path, and asserts that
+  as the contract. Only the demo path — which never picks a suggestion — still taps Find.
+- The assertion **captures the card's promise before tapping it**. Re-reading a locator after the
+  drive screen is up asks what the DOM says *now*, not what the driver was shown when they
+  committed. Capturing first is what makes it a statement about the lock.
+
+The general rule: **when a change makes an interaction implicit, every test that used to do it
+explicitly is now doing it twice.** And the way to tell a real 1-second disagreement from a phantom
+one is to take the browser out entirely — a direct `POST /api/routes` followed by `POST /api/runs`
+on each offer showed card and lock identical on all three, because both call `scoring.target_for()`
+on the *same* cached `RouteOption`. They cannot disagree; only two different plans can.
