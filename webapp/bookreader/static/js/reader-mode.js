@@ -11,13 +11,17 @@
  * * **It shares the narrator's position.** The page you are on and the passage being read aloud are
  *   the same place in the same book, so opening reader mode lands on the current passage, turning
  *   pages moves the narrator, and narration turning a passage turns the page. Two positions would
- *   be two books.
+ *   be two books. The unit of that position is a **sentence**, not a passage: a passage is often
+ *   taller than a page, and a page that never turns until the next passage begins is a page that
+ *   stops following the voice halfway down it.
  * * **It never scrolls the document.** The rest of the reader is deliberate about this (see
  *   `scrollWithin`), and an overlay that moves the page underneath it is worse, because you cannot
  *   see it happen.
  * * **A tap is not a swipe.** The edge zones and the swipe gesture overlap by definition, so a
  *   gesture that moved is a swipe and one that did not is a tap, and only one of them may act.
  */
+
+import { fill, mark } from "./sentences.js";
 
 const FONT_STEPS = [0.95, 1.05, 1.15, 1.3, 1.5, 1.75, 2.0];
 const DEFAULT_STEP = 2;
@@ -38,15 +42,18 @@ export class ReaderMode {
    * @param {() => Promise<{blocks: {idx: number, text: string}[]}>} opts.loadWindow
    *        fetches the text around the current position and returns the shared window
    * @param {() => number} opts.currentIdx  the block being narrated
-   * @param {(idx: number) => void} opts.seek  move the narrator (and everything else) to a block
+   * @param {() => number} opts.currentSentence  the sentence within it being narrated
+   * @param {(idx: number, sentence: number) => void} opts.seek
+   *        move the narrator (and everything else) to a sentence of a block
    * @param {(key: string, value: string) => void} opts.remember
    * @param {(key: string, fallback: string) => string} opts.recall
    * @param {(key: string, params?: object) => string} opts.tf
    */
-  constructor({ el, loadWindow, currentIdx, seek, remember, recall, tf }) {
+  constructor({ el, loadWindow, currentIdx, currentSentence, seek, remember, recall, tf }) {
     this.el = el;
     this.loadWindow = loadWindow;
     this.currentIdx = currentIdx;
+    this.currentSentence = currentSentence || (() => 0);
     this.seek = seek;
     this.remember = remember;
     this.recall = recall;
@@ -56,6 +63,7 @@ export class ReaderMode {
     this.page = 0;
     this.pages = 1;
     this.followed = -1;
+    this.followedSentence = -1;
     this.step = this.readStep();
     this.resizeTimer = null;
     this.touch = null;
@@ -158,7 +166,10 @@ export class ReaderMode {
       clearTimeout(this.resizeTimer);
       // Re-derive the page from the block being read rather than keeping the page number: the
       // column count changes with the width, so page 7 of 12 is not page 7 of 20.
-      this.resizeTimer = setTimeout(() => this.paginate(this.currentIdx()), RESIZE_SETTLE_MS);
+      this.resizeTimer = setTimeout(
+        () => this.paginate(this.currentIdx(), this.currentSentence()),
+        RESIZE_SETTLE_MS,
+      );
     });
   }
 
@@ -167,6 +178,7 @@ export class ReaderMode {
   async show() {
     this.open = true;
     this.followed = -1;
+    this.followedSentence = -1;
     this.el.rm.hidden = false;
     // The document behind must not scroll while a full-screen overlay is up: on iOS a scroll that
     // starts on the overlay otherwise moves the page underneath and the overlay drifts with it.
@@ -207,11 +219,14 @@ export class ReaderMode {
       const paragraph = document.createElement("p");
       paragraph.className = "br-rm-block";
       paragraph.dataset.idx = String(block.idx);
-      paragraph.textContent = block.text;
+      // One span per sentence, for every paragraph, once. The spans change no metrics, so this
+      // typesets identically to bare text — and marking the sentence being read is then a class
+      // toggle, which cannot reflow and therefore cannot re-paginate under the reader.
+      fill(paragraph, block.text);
       return paragraph;
     });
     this.el.rmFlow.replaceChildren(...nodes);
-    this.paginate(this.currentIdx());
+    this.paginate(this.currentIdx(), this.currentSentence());
   }
 
   /**
@@ -237,8 +252,8 @@ export class ReaderMode {
     return { width, stride: Math.max(width, this.el.rmStage.clientWidth || width) };
   }
 
-  /** Recompute the column count and go to the page holding `idx`, marking it as the passage read. */
-  paginate(idx) {
+  /** Recompute the column count and go to the page holding the sentence being read. */
+  paginate(idx, sentence = 0) {
     if (!this.open) return;
     const { rmFlow } = this.el;
     // `column-width` only accepts a *length* — a percentage is invalid and the declaration is thrown
@@ -248,22 +263,35 @@ export class ReaderMode {
     rmFlow.style.columnWidth = `${width}px`;
     rmFlow.style.columnGap = `${gap}px`;
 
-    for (const node of rmFlow.children) {
-      node.classList.toggle("is-current", Number(node.dataset.idx) === idx);
-    }
+    this.highlight(idx, sentence);
 
     // `scrollWidth` on a multi-column box is every column laid side by side, so the page count falls
     // straight out of it. Adding one gap back and rounding is right whether or not the browser
     // counts a trailing gutter after the last column, because a gutter is far less than half a page.
     this.pages = Math.max(1, Math.round((rmFlow.scrollWidth + gap) / stride));
-    this.page = Math.min(this.pages - 1, Math.max(0, this.pageOf(idx)));
+    this.page = Math.min(this.pages - 1, Math.max(0, this.pageOf(idx, sentence)));
     this.followed = idx;
+    this.followedSentence = sentence;
     this.applyPage();
   }
 
-  /** Which page a block sits on, from where the browser actually put it. */
-  pageOf(idx) {
-    const node = this.el.rmFlow.querySelector(`[data-idx="${idx}"]`);
+  /** Mark the sentence being narrated, and nothing else in the book. */
+  highlight(idx, sentence) {
+    for (const node of this.el.rmFlow.children) {
+      mark(node, Number(node.dataset.idx) === idx ? sentence : -1);
+    }
+  }
+
+  /** The element a position points at: the sentence if it is there, else the whole passage. */
+  nodeAt(idx, sentence) {
+    const block = this.el.rmFlow.querySelector(`[data-idx="${idx}"]`);
+    if (!block) return null;
+    return block.querySelector(`[data-s="${sentence}"]`) || block;
+  }
+
+  /** Which page a position sits on, from where the browser actually put it. */
+  pageOf(idx, sentence = 0) {
+    const node = this.nodeAt(idx, sentence);
     if (!node) return this.page;
     const { width, stride } = this.geometry();
     // Text only ever lands inside a column, never in the gutter between two, so half a gutter of
@@ -291,14 +319,17 @@ export class ReaderMode {
     if (next >= 0 && next < this.pages) {
       this.page = next;
       this.applyPage();
-      // Reading is what decides where narration continues from, so the first passage now visible
+      // Reading is what decides where narration continues from, so the first sentence now visible
       // becomes the position. Without this, turning ten pages and pressing play would restart the
-      // book ten pages back. `followed` is set first so the narrator's answering callback does not
-      // re-paginate the page we have just turned to.
-      const idx = this.firstVisibleIdx();
-      if (idx !== null && idx !== this.currentIdx()) {
-        this.followed = idx;
-        this.seek(idx);
+      // book ten pages back — and inside a passage taller than a page, turning would move the eye
+      // and leave the voice behind. `followed` is set first so the narrator's answering callback
+      // does not re-derive the page we have just turned to.
+      const spot = this.firstVisible();
+      if (spot && (spot.idx !== this.followed || spot.sentence !== this.followedSentence)) {
+        this.followed = spot.idx;
+        this.followedSentence = spot.sentence;
+        this.highlight(spot.idx, spot.sentence);
+        this.seek(spot.idx, spot.sentence);
       }
       return;
     }
@@ -306,34 +337,49 @@ export class ReaderMode {
     // Off the end of the window: step the narrator, which refetches, and rebuild.
     const idx = this.currentIdx() + direction;
     if (idx < 0) return;
-    this.seek(idx);
+    this.seek(idx, 0);
   }
 
-  /** The first block whose text begins on the current page. */
-  firstVisibleIdx() {
+  /**
+   * The sentence the current page opens on.
+   *
+   * The first sentence that *starts* on the page, or — when a single sentence is long enough to
+   * cover the whole page on its own — the one already in progress. Returning nothing in that second
+   * case would leave the voice on the previous page with no way back to it.
+   *
+   * @returns {{idx: number, sentence: number}|null}
+   */
+  firstVisible() {
     const { width, stride } = this.geometry();
     const from = this.page * stride;
     const to = from + width;
-    for (const node of this.el.rmFlow.children) {
-      const left = node.offsetLeft;
-      if (left + node.offsetWidth > from && left < to) return Number(node.dataset.idx);
+    let carried = null;
+    for (const block of this.el.rmFlow.children) {
+      const idx = Number(block.dataset.idx);
+      for (const span of block.children) {
+        const left = span.offsetLeft;
+        if (left >= to) return carried;
+        const spot = { idx, sentence: Number(span.dataset.s) };
+        if (left >= from) return spot;
+        carried = spot;
+      }
     }
-    return null;
+    return carried;
   }
 
-  /** Follow the narrator: turn to whichever page now holds the block being read. */
-  follow(idx) {
+  /** Follow the narrator: turn to whichever page now holds the sentence being read. */
+  follow(idx, sentence = 0) {
     if (!this.open) return;
-    // The player ticks several times a second and re-pagination measures layout, so doing this on
-    // every tick would spend the whole frame budget confirming nothing had changed.
-    if (idx === this.followed) return;
+    // The player ticks several times a second and reading layout is not free, so doing this on every
+    // tick would spend the frame budget confirming nothing had changed.
+    if (idx === this.followed && sentence === this.followedSentence) return;
     this.followed = idx;
-    const node = this.el.rmFlow.querySelector(`[data-idx="${idx}"]`);
-    if (!node) {
+    this.followedSentence = sentence;
+    if (!this.el.rmFlow.querySelector(`[data-idx="${idx}"]`)) {
       this.render();
       return;
     }
-    this.paginate(idx);
+    this.paginate(idx, sentence);
   }
 
   /* Text size --------------------------------------------------------------- */
@@ -345,8 +391,8 @@ export class ReaderMode {
     this.remember("bookreader-fontstep", String(step));
     this.applyStep();
     // The font size changes how much fits on a page, so the page the reader was on no longer means
-    // anything — re-derive it from the passage, which does.
-    this.paginate(this.currentIdx());
+    // anything — re-derive it from the sentence, which does.
+    this.paginate(this.currentIdx(), this.currentSentence());
   }
 
   applyStep() {

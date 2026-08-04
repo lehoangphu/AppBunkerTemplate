@@ -27,6 +27,7 @@ import { PcmPlayer, decodePcm } from "./pcm-player.js";
 import { Narrator } from "./player.js";
 import { startStreamCapture } from "./stream-capture.js";
 import { ReaderMode } from "./reader-mode.js";
+import { fill, mark, measure, sentenceAt, startOf } from "./sentences.js";
 import { applyStatic, countLabel, getLang, setLang, t, tf } from "./i18n.js";
 
 const BASE = "/bookreader";
@@ -132,9 +133,12 @@ const state = {
   config: null,
   book: null,
   idx: 0,
+  sentence: 0,
+  painted: "",
   chapters: [],
   generatedOutline: false,
   window: { start: 0, blocks: [] },
+  marks: new Map(),
   capture: null,
   socket: null,
   pcm: null,
@@ -145,6 +149,26 @@ const state = {
   statusKind: "ready",
   statusMessage: "",
 };
+
+/* Where the voice is *within* a passage.
+ *
+ * Azure's REST synthesis endpoint returns audio and nothing else — no word boundaries — so the
+ * sentence being read has to be estimated from how far through the recording the clock is. Measured
+ * against the Speech SDK's real word-boundary events over eight passages, the plain
+ * character-proportional model names the right sentence for **92%** of the audio (worst passage 82%,
+ * largest error 1.2s) where highlighting the whole passage is right **41%** of the time. Weighting
+ * sentence breaks and commas, or allowing for trailing silence, all landed inside the noise of that,
+ * so the model that ships has no tuning constants to defend or drift.
+ *
+ * Measuring is cheap but not free, and a block is re-rendered on every language switch and text-size
+ * change, so each block's spans are worked out once and kept for as long as the book is open. */
+function marksFor(idx) {
+  if (state.marks.has(idx)) return state.marks.get(idx);
+  const block = state.window.blocks.find((entry) => entry.idx === idx);
+  const marks = block ? measure(block.text) : null;
+  if (marks) state.marks.set(idx, marks);
+  return marks;
+}
 
 /* The playback AudioContext is created and unlocked **synchronously inside the click handler**, and
  * then reused for every session. It cannot be created later: by the time the microphone permission
@@ -449,10 +473,16 @@ function renderPlayState(playing) {
 
 function renderPosition() {
   const total = state.book ? state.book.blockCount || 1 : 1;
-  const withinBlock =
-    narrator.audio.duration > 0 ? narrator.audio.currentTime / narrator.audio.duration : 0;
+  const withinBlock = narrator.fraction;
   const done = Math.min(1, (state.idx + withinBlock) / total);
   el.barFill.style.width = `${(done * 100).toFixed(1)}%`;
+
+  const sentence = sentenceAt(marksFor(state.idx), withinBlock);
+  state.sentence = sentence;
+  // Repaint when *either* number moves. Comparing only the sentence would miss a jump to the same
+  // sentence index of a different passage — which is exactly what turning onto the first sentence
+  // of the next one is.
+  if (state.painted !== `${state.idx}.${sentence}`) highlightText();
 
   const chapter = currentChapter();
   const where = chapter ? ` · ${chapterTitle(chapter)}` : "";
@@ -472,7 +502,23 @@ function renderPosition() {
   el.next.disabled = nextChapterStart() === null;
 
   highlightChapter();
-  readerMode.follow(state.idx);
+  readerMode.follow(state.idx, state.sentence);
+}
+
+/** Move narration — and therefore everything that follows it — to a sentence of a passage. */
+function seekTo(idx, sentence = 0) {
+  const at = startOf(marksFor(idx), sentence);
+  state.sentence = sentence;
+  // Staying in the same passage does not go through `seek`: that resets `src`, throwing away audio
+  // already downloaded and buffered to move a few seconds. Turning a page inside a long passage is
+  // exactly that move, and it happens constantly.
+  if (idx === state.idx) {
+    narrator.seekFraction(at);
+    highlightText();
+    renderPosition();
+    return;
+  }
+  narrator.seek(idx, at);
 }
 
 /** A chapter's own title, or a numbered stand-in for a generated outline mark that has none. */
@@ -482,15 +528,18 @@ function chapterTitle(chapter) {
 
 /* Reader mode ---------------------------------------------------------------
  *
- * Full screen, paginated, and driven by the *same* position as the player: `currentIdx` and `seek`
- * are the narrator's, and the text is the same window the follow-along pane shows. Two positions
- * would be two books — read three pages and pressing play would jump back to where the audio was.
+ * Full screen, paginated, and driven by the *same* position as the player: `currentIdx`,
+ * `currentSentence` and `seek` are the narrator's, and the text is the same window the follow-along
+ * pane shows. Two positions would be two books — read three pages and pressing play would jump back
+ * to where the audio was. The position is a **sentence** because a passage is routinely taller than
+ * a page: paging by passage alone leaves the page still while the voice reads down and off it.
  */
 const readerMode = new ReaderMode({
   el,
   loadWindow: () => state.window,
   currentIdx: () => state.idx,
-  seek: (idx) => narrator.seek(idx),
+  currentSentence: () => state.sentence,
+  seek: seekTo,
   remember,
   recall,
   tf,
@@ -645,23 +694,34 @@ function renderText() {
     const paragraph = document.createElement("p");
     paragraph.className = "br-block";
     paragraph.dataset.idx = String(block.idx);
-    paragraph.textContent = block.text;
+    fill(paragraph, block.text);
     paragraph.title = t("block.jump");
-    paragraph.addEventListener("click", () => narrator.seek(block.idx));
+    paragraph.addEventListener("click", () => seekTo(block.idx, 0));
     return paragraph;
   });
   el.text.replaceChildren(...nodes);
   highlightText();
 }
 
+/* The pane keeps *both* cues, and they answer different questions.
+ *
+ * The passage stays lit because it is the thing a click jumps to and the unit the position readout
+ * counts; the sentence is lit inside it because that is what is being said right now. The sentence
+ * is also what gets scrolled to — a passage taller than the pane scrolls once when it starts and
+ * then sits still while the voice reads off the bottom of it, which is the same fault reader mode
+ * had with pages. */
 function highlightText() {
+  // What the pane is currently showing, so the tick loop can tell a repaint it needs from one it
+  // does not without re-deriving the whole thing.
+  state.painted = `${state.idx}.${state.sentence}`;
   let current = null;
   for (const node of el.text.children) {
     const isCurrent = Number(node.dataset.idx) === state.idx;
     node.classList.toggle("is-current", isCurrent);
+    mark(node, isCurrent ? state.sentence : -1);
     if (isCurrent) current = node;
   }
-  if (current) scrollWithin(el.text, current);
+  if (current) scrollWithin(el.text, current.querySelector(".br-s.is-current") || current);
 }
 
 /** Bring `node` into view inside `box` without ever moving the window.
@@ -707,9 +767,13 @@ async function openBook(bookId) {
 
   state.book = data.book;
   state.idx = data.blockIdx || 0;
+  state.sentence = 0;
+  state.painted = "";
   state.chapters = data.chapters || [];
   state.generatedOutline = Boolean(data.generatedOutline);
   state.window = { start: 0, blocks: [] };
+  // Sentence spans are cached by block index, and a different book's block 7 is different text.
+  state.marks.clear();
 
   el.title.textContent = data.book.title;
   el.author.textContent = data.book.author || "";

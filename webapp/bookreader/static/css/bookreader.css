@@ -921,6 +921,24 @@
   box-shadow: -0.6rem 0 0 var(--accent);
 }
 
+/* The sentence being said, right now.
+ *
+ * A passage is a paragraph and a paragraph can be a screenful, so lighting the whole of it says
+ * little more than "somewhere in here". This is a wash rather than a bar because a sentence starts
+ * mid-line and the bar has nowhere to go, and `box-decoration-break: clone` is what carries the
+ * wash onto every line a wrapped sentence occupies instead of one long box behind all of them.
+ *
+ * Nothing here changes a metric — no padding, no border, no font — so wrapping and line breaking are
+ * identical with the span marked or not. That is load-bearing in reader mode, where a reflow is a
+ * silent re-pagination underneath the reader. */
+.br-s.is-current {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text);
+  border-radius: 0.15em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
 @media (max-width: 34rem) {
   .br-discuss {
     margin-left: 0;
@@ -1180,10 +1198,10 @@ body.br-rm-on {
   hyphens: auto;
 }
 
-/* The passage being narrated, so audio and page never disagree about where you are. */
-.br-rm-block.is-current {
-  box-shadow: -0.5rem 0 0 var(--accent);
-}
+/* Reader mode marks the *sentence* and nothing else. The passage accent bar that used to sit here
+   said "somewhere in these twenty lines", which on a page of one long paragraph is no information at
+   all — and it could not follow the voice across a page break, because the paragraph does not move.
+   `.br-s.is-current` above is the whole of the cue; the passage itself needs no styling. */
 
 /* The tap zones. Transparent and on top of the text, which is why they are `button`s: they are
    real controls with real labels, not decorative overlays. */
