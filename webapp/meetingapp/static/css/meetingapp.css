@@ -71,12 +71,26 @@ body:has(.ma-root) {
   --ma-cat-warning-bar: #d3661f;
   --ma-cat-warning-fg: #9c4a12;
 
-  min-height: 100dvh;
+  min-height: 0;
   display: flex;
   justify-content: center;
   background: #d7d8e4;
   color: var(--ma-text);
   font-size: 15px;
+
+  /* Pin the whole app to the *visual* viewport. iOS ignores `overflow:hidden` on body when a field
+     is focused: it scrolls the document to lift the input above the keyboard, dragging the app's top
+     out of view. Anchoring here (fixed) and translating by the visual viewport's offset — both kept
+     current by syncViewportHeight() in the JS — makes the app track the visible area exactly, so the
+     header never gets cut off. `--ma-vh`/`--ma-vtop` fall back to a static full-height layout without
+     JS. */
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--ma-vh, 100dvh);
+  transform: translateY(var(--ma-vtop, 0px));
+  overflow: hidden;
 }
 
 .ma-sprite {

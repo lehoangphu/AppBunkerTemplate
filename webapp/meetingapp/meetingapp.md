@@ -220,12 +220,17 @@ scrollable document, so two things are pinned:
   Combined with **16 px** `.ma-search-input` / `.ma-composer-input` font sizes, this stops mobile
   Safari zooming when a field is focused. Inputs below 16 px are what trigger the focus-zoom, so keep
   them ≥16 px.
-- `html`/`body` are `overflow:hidden` (scoped via `:has(.ma-root)`) and the phone column is sized to
-  the **visual viewport**, not `100dvh`: `syncViewportHeight()` writes `visualViewport.height` into a
-  `--ma-vh` custom property on every `visualViewport` resize/scroll (falling back to `100dvh`). When
-  the on-screen keyboard opens it shrinks the visual viewport rather than scrolling the document, so
-  the header and tab bar stay pinned (both `flex-shrink:0`) and only `.ma-msgs` scrolls — the top menu
-  never disappears while typing.
+- `html`/`body` are `overflow:hidden` (scoped via `:has(.ma-root)`) and the phone column (`.ma-root`)
+  is `position:fixed` and sized/anchored to the **visual viewport**, not `100dvh`.
+  `syncViewportHeight()` writes `visualViewport.height` into `--ma-vh` and `visualViewport.offsetTop`
+  into `--ma-vtop` (applied as `height: var(--ma-vh)` + `transform: translateY(var(--ma-vtop))`) on
+  every `visualViewport` resize/scroll, on `orientationchange`, and a few times after any input gains
+  focus (iOS settles `offsetTop` a beat late). Both fall back to a static full-height layout without
+  JS. When the on-screen keyboard opens it shrinks **and shifts** the visual viewport; iOS ignores
+  `overflow:hidden` and scrolls the document to lift the focused field above the keyboard, so tracking
+  `offsetTop` and translating the fixed app by it keeps the app aligned to the visible area — the
+  header and tab bar stay pinned (both `flex-shrink:0`) and only `.ma-msgs` scrolls, so the top never
+  gets cut off while typing.
 
 ## Configuration
 
