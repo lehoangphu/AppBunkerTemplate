@@ -824,16 +824,14 @@ The database reuses `DATABASE_URL` — no new connection string.
 - **Runs are process-local**, so the App Service must stay on one worker and one instance. Moving run
   state to Redis (or reconstituting geometry from `polyline` + `spans_json` per request) is the way
   out.
-- **The map is exercised, but only through the tile proxy.** Both maps have been driven in a real
-  headless Chromium — tiles 200, both maps painting, drag-to-release-follow, Recenter — but **only on
-  the development path**, where tiles come through `/legalrally/tiles/`. The production path
-  (`tile_base == ""`, browser straight to HERE) cannot be exercised locally *by construction*: it is
-  selected precisely when the host is one HERE accepts, which localhost is not. It has to be checked
-  after a deploy — `data-tile-base` empty on `appbunker.org`, and tiles 200 without the proxy.
 - **The nav map is north-up.** Raster tiles (`P2D`) were chosen over vector for reliability on
   phones, and heading rotation is a vector-only feature. The driver's arrow rotates instead.
 - **Map tiles cost HERE transactions.** A following map pulls tiles continuously, so a map-heavy
   drive consumes far more of the Base Plan's (undocumented) monthly quota than routing does.
+- **The two tile paths need two different suites, and always will.** `check_lr_map.py` can only ever
+  exercise the *proxy*, because `_tile_base()` picks the proxy precisely when the host is one HERE
+  will not accept — which localhost is. `verify_prod_maps.py` and `verify_prod_render2.py` are the
+  only things that exercise the direct path. Run them after a deploy; nothing local can stand in.
 - **Telemetry is written but nothing reads it automatically.** `GET …/telemetry?summary=1` has to be
   asked for by run id; there is no dashboard, no alerting, and no aggregation across runs. That is
   deliberate for a first cut — the question was "why did this drive feel wrong", which is per-run —
@@ -859,7 +857,8 @@ The database reuses `DATABASE_URL` — no new connection string.
 ## 15. Verification
 
 Eight suites, in the session artifacts folder, **342 checks** total (54 + 34 + 56 + 28 + 53 + 15 +
-68 + 34). Re-run them after any change.
+68 + 34), plus **63 production checks** in two more that only mean anything against the deployed
+site. Re-run them after any change.
 
 | Suite | Covers | Needs a key? |
 | ----- | ------ | ------------ |
@@ -876,7 +875,16 @@ Eight suites, in the session artifacts folder, **342 checks** total (54 + 34 + 5
 catch a key being revoked, re-restricted in the console, or out of quota — none of which involve a
 code change, so nothing else would notice until a driver did. Run it after any credential change.
 
-`check_lr_map.py` is the only one that renders a map, and it is worth keeping honest about what it
-does **not** cover: it always exercises the tile *proxy*, because localhost is not on HERE's
-allowlist and `_tile_base()` therefore always chooses the proxy locally. The production path is
-untested until it is deployed — see §14.
+`check_lr_map.py` is the only one that renders a map locally, and it is worth keeping honest about
+what it does **not** cover: it always exercises the tile *proxy*, because localhost is not on HERE's
+allowlist and `_tile_base()` therefore always chooses the proxy locally. The production path needs
+its own two suites, run against the deployed site:
+
+| Production suite | Checks | Covers |
+| ---------------- | -----: | ------ |
+| `verify_prod_maps.py` | 31 | the thing that cannot be tested locally at all — that `data-tile-base` is **empty** on `appbunker.org`, that a tile 200s straight from HERE with the browser's own referrer, and that the dev proxy **404s** there. Plus no forced `Referrer-Policy`, telemetry round-tripping through the production database, unknown kinds dropped, and a deliberately-backwards trace being reported as a regression in plain English |
+| `verify_prod_render2.py` | 32 | a real headless Chromium against production: both maps painting with **zero** tiles through the proxy, `© HERE` on the map, routes drawn as lines, the driver marker, follow/drag/Recenter, the maneuver card advancing over real HERE geometry, and a live drive's telemetry diagnosed clean |
+
+Between them they are the only evidence the production tile path works, since `_tile_base()` selects
+it precisely when the host is one HERE accepts — which a development machine never is. Run them
+after every deploy that touches the map.
