@@ -50,7 +50,7 @@ Verified: `961 -> 961` target seconds across a re-route.
 webapp/legalrally/
   __init__.py      blueprint; /legalrally, /manifest.webmanifest, /sw.js, /tiles/<z/x/y/f>
   api.py           every JSON endpoint, the offer cache and the run cache
-  here.py          server-side HERE client — routing, autosuggest, revgeocode
+  here.py          server-side HERE client — routing, search (autosuggest/geocode), revgeocode
   polyline.py      HERE flexible-polyline decode + encode, no dependency
   pace.py          haversine, RouteGeometry, map-matching, the pace delta
   route.py         HERE response -> RouteOption; persona classification
@@ -59,13 +59,13 @@ webapp/legalrally/
   store.py         every database read and write, including telemetry + diagnose()
   demo.py          synthesised HERE-shaped routes so the loop runs with no key
   templates/legalrally/
-    index.html     four screens: consent, plan, drive, result; the two map containers
+    index.html     four screens: consent, plan, drive, result; two suggestion lists, one nav map
     manifest.json  rendered as /legalrally/manifest.webmanifest
     sw.js          rendered as /legalrally/sw.js
   static/
     css/legalrally.css   mobile-first, every class prefixed lr-
     js/legalrally.js     the entire client — game, guidance, telemetry
-    js/lrmap.js          window.LRMap: the preview map and the following nav map
+    js/lrmap.js          window.LRMap: the per-card route maps and the following nav map
     icons/icon.svg
   legalrally.md    this file (mirrored to Q:\g\documentation\legalrally.md)
 ```
@@ -124,7 +124,8 @@ asserted by `check_lr_here.py`. Several plausible guesses are **wrong**:
 | Highway avoidance | `avoid[features]=controlledAccessHighway` — **there is no `motorway` value** |
 | Durations | seconds: `duration` (live traffic → the Target Time), `typicalDuration` (historical), `baseDuration` (freeflow). Traffic delay = `duration − baseDuration` |
 | Geometry | HERE **flexible polyline**, not Google's encoding — hence `polyline.py` |
-| Search | `https://autosuggest.search.hereapi.com/v1/autosuggest` |
+| Search (with a focus point) | `https://autosuggest.search.hereapi.com/v1/autosuggest` — **requires `at`, `in=bbox` or `in=circle`; `in=countryCode:…` alone and a bare `?q=` are both `400`** |
+| Search (no focus point) | `https://geocode.search.hereapi.com/v1/geocode` — answers bare, worldwide, same item shape |
 | Reverse geocode | `https://revgeocode.search.hereapi.com/v1/revgeocode` |
 | Maps JS | version **3.2** (not 3.1) |
 
@@ -270,11 +271,26 @@ progress backwards and hand back time already spent.
 1. **Consent.** A fixed full-viewport overlay on first use; `POST /api/consent` sets a session flag
    and, when signed in, stamps `profiles.consent_at`. It is `position: fixed; inset: 0` deliberately
    — as a plain in-flow section the plan screen sat right below it and could simply be scrolled to.
-2. **Plan.** `navigator.geolocation` for the origin (provider-neutral), `/api/suggest` for the
-   destination. `POST /api/routes` makes **one** HERE call with `alternatives=6`, and a second one
-   with `avoid[features]=controlledAccessHighway` only when `route.needs_backroad_fallback()` says
-   nothing on offer is meaningfully a backroad — Rally is the one persona that cannot be selected out
-   of a motorway-biased set.
+2. **Plan.** `navigator.geolocation` fills the origin (provider-neutral), and `/api/suggest` backs
+   **both** address boxes. `POST /api/routes` makes **one** HERE call with `alternatives=6`, and a
+   second one with `avoid[features]=controlledAccessHighway` only when
+   `route.needs_backroad_fallback()` says nothing on offer is meaningfully a backroad — Rally is the
+   one persona that cannot be selected out of a motorway-biased set.
+
+   **The origin is typed as well as located.** It was `readonly` at first, on the reasoning that the
+   phone already knows where it is. When geolocation fails — permission denied, a desktop with no
+   GPS, a bad fix indoors — that box showed "Could not find you" and the app was over: there was no
+   way to name a starting point, so no route could ever be planned. It now behaves exactly like the
+   destination, with its own suggestion list, and three ways in:
+
+   - **Pick from the list**, as with the destination.
+   - **Type and press Find.** `resolve()` takes the first search hit and writes its title back into
+     the box. Refusing to plan until something is picked would be an error message telling somebody
+     to do what they just did.
+   - **Type coordinates.** `"47.6205, -122.3493"` (optionally with an N/S/E/W suffix, range-checked
+     to ±90/±180) is used directly, no lookup. This is not a power-user flourish: a successful fix
+     writes exactly that string into the box, so anyone who edits it is typing coordinates whether
+     they meant to or not.
 
    The trigger is *purely* `rally.motorway_share > BACKROAD_MAX_MOTORWAY_SHARE` (0.25), and
    deliberately says nothing about how many cards came back. An earlier version also required
@@ -300,12 +316,26 @@ progress backwards and hand back time already spent.
    card. `_same_route()` treats routes as identical when the encoded polyline matches, or when they
    are within `DISTINCT_METRES` (200 m) and 30 s of each other.
 
-   **All three are drawn on one shared preview map above the cards**, not one map per card. Three
-   phone-sized maps side by side are three sets of tiles for the same neighbourhood, and the thing a
-   driver is actually comparing — *how differently these routes go* — is only visible when they are
-   on top of each other. The selected route is drawn thick and coloured, the others thin and grey;
-   the map auto-fits all three. Selection is bidirectional: tapping a card highlights its line and
-   tapping a line selects its card.
+   **Every card carries its own map.** The first version drew all three routes on one shared map
+   above the cards, reasoning that the thing being compared is *how differently these routes go*,
+   which is clearest when they overlap. In use that was worse: the map is far from the card you are
+   reading by the time you have scrolled to it, and a route you cannot see next to its own ETA is
+   not really being offered to you. So each card now owns a `.lr-map-card` built by `LRMap.card()`,
+   showing that route alone with A/B pins, auto-fitted.
+
+   Two things about them are load-bearing:
+
+   - **They are deliberately not interactive** — `interactive: false` skips `H.mapevents.Behavior`
+     and the UI controls entirely, and the CSS sets `touch-action: pan-y`. A map with a drag
+     behaviour inside a vertically scrolling list *swallows the scroll gesture*, so a thumb landing
+     on a map traps the page. Either half alone is not enough.
+   - **`LRMap.card()` must be called after the card is in the document**, and it fits twice
+     (immediately, then again after 60 ms). A HERE map that measures a zero-height container renders
+     nothing at all until told to look again.
+
+   `LRMap.clearCards()` runs before `innerHTML = ""` on every re-search, or each one leaks an
+   `H.Map` and its tile requests. Selecting a card is now pure highlighting — it changes no map and,
+   deliberately, does not scroll the page.
 4. **Lock.** `POST /api/runs` snapshots the route and writes `target_seconds` once.
 5. **Drive.** `watchPosition` at high accuracy; each fix repaints locally and is batched to
    `/api/runs/<id>/samples` every 10 fixes or 8 s. Maneuver cards advance by polyline offset and Web
@@ -433,8 +463,20 @@ when signed in. A database failure is swallowed: consent is recorded in the sess
 | ok | `200 {"items": [{title, label, lat, lng}], "live": true}` |
 | HERE error | `{"items": [], "live": true, "error": "…"}` with **the HERE status** — 429 rate-limited, 503 unconfigured, else 502 (a referrer-allowlist 401/403 arrives here as 502 with a message naming the allowlist) |
 
-`lat`/`lng` bias results to where the driver is. Without them the search is scoped to
-`countryCode:USA,CAN,GBR,AUS,DEU,FRA,VNM`, because HERE requires a focus of some kind.
+`lat`/`lng` bias results to where the driver is, and are **optional** — the origin box is typeable
+precisely so a driver geolocation could not place can still plan a drive, and such a driver has no
+bias point by definition.
+
+That optionality is not free, because **HERE's autosuggest requires a spatial focus and `400`s
+without one**. Measured against the live service: `at`, `in=bbox` and `in=circle` are accepted,
+while `in=countryCode:USA,CAN,…` on its own and a bare `?q=` are both `400`. An earlier version of
+`here.py` fell back to that `countryCode` scope and had therefore never worked — the fault was
+invisible only because until now every search had somewhere to search from.
+
+So `here.search()` dispatches: **autosuggest when there is a focus point, the geocoder when there is
+not.** `https://geocode.search.hereapi.com/v1/geocode` answers a bare `?q=` worldwide, resolves
+place names, partial names and full street addresses, and returns the same
+`title`/`address.label`/`position` shape, so the endpoint's response is identical either way.
 
 ### `POST /api/routes`
 
@@ -686,7 +728,7 @@ Enforced in code, not stated in copy:
 | Void on abandoning | `VOID_ABANDONED` | ending before the finish is not a time |
 | Capped upside | `BEAT_CAP_SECONDS` = 300, `MAX_BEAT_BONUS` = 60 | past five minutes under target, finishing faster earns **nothing more**. There is never a reason to push |
 | Consent gate | — | fixed full-viewport overlay on first use |
-| Motion lock | `.is-moving` above 1.5 m/s | the UI stops accepting text entry and exposes only large targets |
+| Motion lock | `.is-moving` above 1.5 m/s | `setMoving()` greys out every text field **and sets `readOnly` on both address boxes, then blurs the focused one**. CSS alone is not a lock: `pointer-events: none` cannot stop a field that is already focused from taking keystrokes, and on a phone it leaves the keyboard up. This used to be free for the origin, which was permanently `readonly`; now that it is typeable the lock has to be real |
 | Wake Lock | — | the screen stays on, so nobody pokes the phone to wake it |
 
 **Void, don't flag.** A void run scores zero and never reaches a leaderboard.
@@ -743,7 +785,7 @@ narrow `except` would turn a missing database into a 500 HTML page.
 | Wrong/unset `HERE_REFERER` **with a referrer-restricted key** | every HERE call 502s with a message naming the allowlist; the app does **not** fall back to demo (see §9) |
 | Database | no leaderboards, history, saved routes or streaks; the drive still runs (`recorded:false`) and the page still loads |
 | Not signed in | drive freely; no leaderboard posting, no friends, no stats |
-| Geolocation denied | plan by typing both ends; the drive screen explains why it cannot start |
+| Geolocation denied | **not a dead end** — type or paste an origin, or type coordinates, exactly as for the destination; search falls back to the geocoder since there is no point to bias towards. The drive screen still explains why it cannot start |
 | No Wake Lock API | a hint to set auto-lock to Never |
 | No Web Speech API | guidance is silent; the maneuver card carries it |
 | Service worker unsupported | no offline shell; everything else is unchanged |
@@ -826,8 +868,17 @@ The database reuses `DATABASE_URL` — no new connection string.
   out.
 - **The nav map is north-up.** Raster tiles (`P2D`) were chosen over vector for reliability on
   phones, and heading rotation is a vector-only feature. The driver's arrow rotates instead.
+- **The first search of a session has nothing to bias it, so it searches the world.** With no fix
+  and neither box filled, `/api/suggest` falls through to the geocoder with a bare `?q=`. Exact
+  input is fine — "Space Needle", "10 Downing Street, London", a full street address all resolve
+  correctly — but a generic name is not: typing "Redmond Town Center" as the very first thing
+  matched a *city centre in Fujairah, UAE*. Once either box holds a place the other is biased by it,
+  so this only bites the first field a driver touches when geolocation has failed. Biasing by
+  browser locale or timezone would narrow it; nothing does today.
 - **Map tiles cost HERE transactions.** A following map pulls tiles continuously, so a map-heavy
-  drive consumes far more of the Base Plan's (undocumented) monthly quota than routing does.
+  drive consumes far more of the Base Plan's (undocumented) monthly quota than routing does — and
+  the route cards now build **one map per card** rather than one shared preview, so planning costs
+  roughly three times the tiles it used to.
 - **The two tile paths need two different suites, and always will.** `check_lr_map.py` can only ever
   exercise the *proxy*, because `_tile_base()` picks the proxy precisely when the host is one HERE
   will not accept — which localhost is. `verify_prod_maps.py` and `verify_prod_render2.py` are the
@@ -856,20 +907,21 @@ The database reuses `DATABASE_URL` — no new connection string.
 
 ## 15. Verification
 
-Eight suites, in the session artifacts folder, **342 checks** total (54 + 34 + 56 + 28 + 53 + 15 +
-68 + 34), plus **63 production checks** in two more that only mean anything against the deployed
+Nine suites, in the session artifacts folder, **382 checks** total (54 + 34 + 59 + 34 + 68 + 37 + 25
++ 56 + 15), plus **63 production checks** in two more that only mean anything against the deployed
 site. Re-run them after any change.
 
 | Suite | Covers | Needs a key? |
 | ----- | ------ | ------------ |
 | `check_legalrally.py` | polyline round-trip against HERE's reference vector, persona classification, the backroad-fallback trigger, scoring and void rules, the full API loop end to end, and that the target survives a re-route | no — it blanks `HERE_API_KEY` before importing `app`, so it always tests the demo path even on a machine that has live keys |
 | `check_lr_db.py` | every table against live PostgreSQL — profiles, routes, runs, samples, friends, leaderboards, streaks, stats — including that a demo run cannot extend a streak | no |
-| `check_lr_here.py` | every live HERE request parameter, with `requests.get` stubbed: no `departureTime`, `maxSpeed` not `speedLimit`, `controlledAccessHighway` not `motorway`, `alternatives` ≤ 6, `apiKey` as a query param, the `Referer` header, the 401→502 message, that a failed *fallback* still serves routes while a failed *primary* call does not, and the 409 `demoOnly` refusal | no |
-| `check_lr_live.py` | the real HERE service: that the keys work, that the `Referer` is what makes them work, real traffic-aware targets, a real backroad Rally, real `maxSpeed` limits, a real recorded run, and real search | **yes** — skips cleanly with none set |
-| `check_lr_browser2.py` | a real headless Chromium driving the whole game: consent overlay actually gates, autosuggest and destination picking, three route cards, a full simulated drive, the pace indicator flipping colour, the result screen, launcher framing, and zero console errors | no — but it adapts, exercising real autosuggest and a live drive when a key is present |
+| `check_lr_here.py` | every live HERE request parameter, with `requests.get` stubbed: no `departureTime`, `maxSpeed` not `speedLimit`, `controlledAccessHighway` not `motorway`, `alternatives` ≤ 6, `apiKey` as a query param, the `Referer` header, the 401→502 message, that a failed *fallback* still serves routes while a failed *primary* call does not, that search is biased when there is a point and **falls through to the geocoder when there is not**, and the 409 `demoOnly` refusal | no |
+| `check_lr_live.py` | the real HERE service: that the keys work, that the `Referer` is what makes them work, real traffic-aware targets, a real backroad Rally, real `maxSpeed` limits, a real recorded run, real biased search, and **real unfocused search** — a place name and a plain street address with no `lat`/`lng` at all, the path that was silently 400ing | **yes** — skips cleanly with none set |
+| `check_lr_browser2.py` | a real headless Chromium driving the whole game: consent overlay actually gates, autosuggest and destination picking, three route cards, a full simulated drive, the pace indicator flipping colour, the result screen, launcher framing, the **motion lock genuinely making both address boxes `readOnly`**, and zero console errors | no — but it adapts, exercising real autosuggest and a live drive when a key is present |
 | `check_maneuver.js` (Node) | the maneuver card, old logic and new side by side over a synthetic route: that the **old** logic swaps the instruction 14 m before the junction, that the new one counts down through it, that `cumDistance == 0` on the depart instruction does not pin the card, and that it never overruns arrival | no |
 | `check_lr_telemetry.py` | the telemetry table, store and API against live PostgreSQL: every event kind, unknown kinds dropped, the per-run cap, batch truncation, the ordered read-back, and **every fault class `_concerns()` can report** — each one provoked with a synthetic trace and asserted, plus a clean trace diagnosed as clean | no |
-| `check_lr_map.py` | a real headless Chromium with the real `HERE_MAPS_JS_KEY`: that Maps JS loads, tiles return 200 (through the dev proxy), the preview map paints all three routes, tapping a line selects a card and vice versa, the nav map follows, dragging releases follow, Recenter resumes it, the instruction advances and **never goes backwards**, telemetry reaches the database, fewer than 5 % of fixes are rejected on a clean drive, and the run is diagnosed as clean | **yes** — needs `HERE_MAPS_JS_KEY` |
+| `check_lr_map.py` | a real headless Chromium with the real `HERE_MAPS_JS_KEY`: that Maps JS loads, tiles return 200 (through the dev proxy), **every route card paints its own map** with real height and `© HERE`, card maps let a vertical scroll through them, selecting a card does not scroll the page, the nav map follows, dragging releases follow, Recenter resumes it, the instruction advances and **never goes backwards**, telemetry reaches the database, fewer than 5 % of fixes are rejected on a clean drive, and the run is diagnosed as clean | **yes** — needs `HERE_MAPS_JS_KEY` |
+| `check_lr_origin.py` | the typeable origin, mostly with geolocation **denied** — that the dead-end placeholder is gone and the note says what to do, then four ways to start: pick from the list, type and press Find without picking, type coordinates, and override a perfectly good fix. Then the traps the search layer can fall into: tabbing into a suggestion list must not close it under the focus that just arrived, Enter must choose, pressing Find inside the debounce window must cancel the pending search, and re-searching must rebuild the same maps rather than stranding them | **yes** — needs `HERE_API_KEY` |
 
 `check_lr_live.py` is the only one that spends HERE routing transactions, and the only one that can
 catch a key being revoked, re-restricted in the console, or out of quota — none of which involve a

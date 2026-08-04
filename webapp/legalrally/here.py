@@ -21,6 +21,9 @@ Parameter notes that are easy to get wrong, verified against the live OpenAPI sp
   requires ``polyline``.
 * Speed limits come from ``maxSpeed`` (``speedLimit`` is deprecated) and are in **metres per second**.
 * The highway avoidance value is ``controlledAccessHighway`` — there is no ``motorway`` value.
+* **Autosuggest needs a spatial focus and ``400``s without one.** ``at``, ``in=bbox`` and
+  ``in=circle`` are accepted; ``in=countryCode:…`` on its own and a bare ``?q=`` are not. Use
+  :func:`search`, which falls back to the geocoder — that one does answer bare.
 
 **A restricted key needs a ``Referer``, and a server-side call has none.** HERE keys can be locked to
 an allowlist of referrers in the console, and the check is purely on that header — a request without
@@ -40,6 +43,7 @@ import requests
 
 ROUTER_URL = "https://router.hereapi.com/v8/routes"
 AUTOSUGGEST_URL = "https://autosuggest.search.hereapi.com/v1/autosuggest"
+GEOCODE_URL = "https://geocode.search.hereapi.com/v1/geocode"
 REVGEOCODE_URL = "https://revgeocode.search.hereapi.com/v1/revgeocode"
 
 # The attribution HERE's terms §13.1 require wherever their data is shown.
@@ -141,16 +145,8 @@ def fetch_routes(
     return _get(ROUTER_URL, params)
 
 
-def autosuggest(query: str, near: tuple[float, float] | None, limit: int = 6) -> list[dict]:
-    """Destination search. ``near`` biases results towards where the driver actually is."""
-    params: dict = {"q": query, "limit": max(1, min(int(limit), 20))}
-    if near:
-        params["at"] = f"{near[0]:.6f},{near[1]:.6f}"
-    else:
-        # HERE requires a focus point; the map's null island is useless, so ask for a global search.
-        params["in"] = "countryCode:USA,CAN,GBR,AUS,DEU,FRA,VNM"
-    payload = _get(AUTOSUGGEST_URL, params)
-
+def _places(payload: dict) -> list[dict]:
+    """The item shape both search endpoints return, reduced to what the page needs."""
     results = []
     for item in payload.get("items", []):
         position = item.get("position") or {}
@@ -167,6 +163,44 @@ def autosuggest(query: str, near: tuple[float, float] | None, limit: int = 6) ->
             }
         )
     return results
+
+
+def autosuggest(query: str, near: tuple[float, float], limit: int = 6) -> list[dict]:
+    """Type-ahead search biased towards ``near``, which is **required** — see :func:`search`."""
+    params = {
+        "q": query,
+        "limit": max(1, min(int(limit), 20)),
+        "at": f"{near[0]:.6f},{near[1]:.6f}",
+    }
+    return _places(_get(AUTOSUGGEST_URL, params))
+
+
+def geocode(query: str, limit: int = 6) -> list[dict]:
+    """Resolve free text to places with **no focus point**, which autosuggest cannot do.
+
+    Verified against the live service: this answers bare — plain ``?q=`` with no ``at``, ``bbox``
+    or ``circle`` — for place names, full street addresses and partial names, worldwide, and
+    returns the same ``title``/``address.label``/``position`` shape autosuggest does.
+    """
+    return _places(_get(GEOCODE_URL, {"q": query, "limit": max(1, min(int(limit), 20))}))
+
+
+def search(query: str, near: tuple[float, float] | None, limit: int = 6) -> list[dict]:
+    """Find places, with or without somewhere to search from.
+
+    **Autosuggest requires a spatial focus and 400s without one.** Measured against the live
+    service: ``at``, ``in=bbox`` and ``in=circle`` all work, while ``in=countryCode:…`` alone and a
+    bare ``?q=`` are both ``400``. That matters because the origin box is typeable precisely so a
+    driver whose geolocation was *denied* can still plan a drive — and such a driver has no focus
+    point by definition, so the case with no bias is not an edge case here, it is the one the
+    feature exists for.
+
+    So: bias with autosuggest when we know roughly where to look, and fall back to the geocoder,
+    which is built for exactly this and needs no focus at all.
+    """
+    if near:
+        return autosuggest(query, near, limit)
+    return geocode(query, limit)
 
 
 def reverse_geocode(point: tuple[float, float]) -> str:

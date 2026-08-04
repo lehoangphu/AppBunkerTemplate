@@ -49,9 +49,14 @@
     <div class="lr-card">
       <label class="lr-label" for="lr-origin">Starting from</label>
       <div class="lr-row">
-        <input class="lr-input" id="lr-origin" type="text" readonly placeholder="Finding you…" />
+        <input class="lr-input" id="lr-origin" type="text" autocomplete="off"
+               placeholder="Finding you…" />
         <button class="lr-btn lr-btn-ghost" id="lr-locate" type="button" title="Use my location">◎</button>
       </div>
+      {# The origin is typeable, not just located. Geolocation fails often enough — denied
+         permission, a desktop with no GPS, a bad fix indoors — that a read-only box makes the whole
+         app a dead end for those drivers. Same autosuggest as the destination below. #}
+      <ul class="lr-suggest" id="lr-origin-suggest" hidden></ul>
 
       <label class="lr-label" for="lr-dest">Going to</label>
       <div class="lr-row">
@@ -62,14 +67,6 @@
 
       <button class="lr-btn lr-btn-primary lr-btn-block" id="lr-find" type="button">Find routes</button>
       <p class="lr-note" id="lr-plan-note"></p>
-    </div>
-
-    {# The preview map sits above the option cards: the routes are drawn together so their
-       differences read at a glance, and tapping a line selects that option. Hidden until there is
-       something to draw, and never shown at all when no map key is configured. #}
-    <div class="lr-preview" id="lr-preview" hidden>
-      <div class="lr-map" id="lr-preview-map"></div>
-      <p class="lr-map-hint">Tap a line to compare a route.</p>
     </div>
 
     <div class="lr-options" id="lr-options"></div>

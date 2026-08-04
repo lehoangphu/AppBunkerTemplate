@@ -2,9 +2,15 @@
  *
  * Two jobs, deliberately in one small module that the rest of the app never depends on:
  *
- *   1. **Preview.** Before you commit to a route, see it. Three route characters described as
+ *   1. **Compare.** Before you commit to a route, see it. Three route characters described as
  *      "81% motorway" or "backroads" mean very little until they are lines on a map; one of them
- *      goes past the lake and one does not, and that is the choice being offered.
+ *      goes past the lake and one does not, and that is the choice being offered. Each route gets
+ *      its own map, inside its own card, so the picture sits next to the numbers describing it.
+ *
+ *      Card maps are built **non-interactive** (`interactive: false` — no `H.mapevents.Behavior`,
+ *      no UI controls) and the CSS gives them `touch-action: pan-y`. That is not a nicety: a map
+ *      with a drag behaviour inside a vertically scrolling list swallows the scroll gesture, so a
+ *      thumb landing on one traps the page. Both halves are needed.
  *   2. **Navigate.** During the drive, a following map with the driver on it, the road ahead
  *      highlighted and the road already travelled dimmed.
  *
@@ -83,13 +89,12 @@
     gridlock: "#e0a800",
     rally: "#2ea043",
     expressway: "#4c8dff",
-    dim: "rgba(120,120,120,0.55)",
     ahead: "#2ea043",
     done: "rgba(120,120,120,0.45)"
   };
 
-  // ── Preview ─────────────────────────────────────────────────────────────────────────────────
-  var preview = null;
+  // ── Per-route card maps ─────────────────────────────────────────────────────────────────────
+  var cards = [];
 
   function makeMap(element, options) {
     var map = new H.Map(element, baseLayer, {
@@ -98,12 +103,22 @@
       zoom: options && options.zoom ? options.zoom : 12,
       center: (options && options.center) || { lat: 47.62, lng: -122.35 }
     });
-    // A map inside a flex column starts at zero height and never recovers unless told.
-    window.addEventListener("resize", function () { map.getViewPort().resize(); });
-    var behavior = new H.mapevents.Behavior(new H.mapevents.MapEvents(map));
-    var ui = new H.ui.UI(map);
-    ui.addControl("zoom", new H.ui.ZoomControl({ alignment: "right-bottom" }));
-    ui.addControl("scalebar", new H.ui.ScaleBar({ alignment: "left-bottom" }));
+    // A map inside a flex column starts at zero height and never recovers unless told. Guarded
+    // like every other call into HERE here: a listener that outlives its map must not throw.
+    var onResize = function () {
+      try { map.getViewPort().resize(); } catch (err) {}
+    };
+    window.addEventListener("resize", onResize);
+
+    var instance = { map: map, element: element, onResize: onResize };
+
+    if (!options || options.interactive !== false) {
+      instance.behavior = new H.mapevents.Behavior(new H.mapevents.MapEvents(map));
+      var ui = new H.ui.UI(map);
+      ui.addControl("zoom", new H.ui.ZoomControl({ alignment: "right-bottom" }));
+      ui.addControl("scalebar", new H.ui.ScaleBar({ alignment: "left-bottom" }));
+      instance.ui = ui;
+    }
 
     // HERE terms §13.1. Rendered by us, not by a UI control, so it is present on both the direct
     // and proxied tile paths and cannot be lost to a layer that carries no copyright metadata.
@@ -112,7 +127,7 @@
     credit.textContent = "© HERE";
     element.appendChild(credit);
 
-    return { map: map, behavior: behavior, ui: ui };
+    return instance;
   }
 
   function lineOf(points) {
@@ -130,57 +145,50 @@
     return new H.map.DomMarker({ lat: lat, lng: lng }, { icon: icon });
   }
 
-  /* Draw every option at once, with the chosen one picked out. Seeing all three together is the
-     whole point — the differences between them only read as differences side by side. */
-  function showPreview(options, selected, onSelect) {
-    var element = document.getElementById("lr-preview-map");
-    if (!element) return;
+  /* One map per route, drawn inside that route's own card.
+   *
+   * Deliberately **not interactive**. Two reasons, and the first is the important one: a map that
+   * handles drag events inside a vertically scrolling list of cards swallows the scroll gesture on
+   * a touchscreen, so a thumb landing on a map traps the page. The second is cost — a pannable map
+   * fetches tiles for wherever it is panned to, times the number of cards, on a phone. Fixed to the
+   * route it belongs to, each map fetches one screenful and stops.
+   */
+  function addCard(element, points, persona) {
+    if (!element || !points || points.length < 2) return;
 
-    var wrap = document.getElementById("lr-preview");
-    if (wrap) wrap.hidden = false;
+    var instance = makeMap(element, { interactive: false });
+    var group = new H.map.Group();
+    instance.map.addObject(group);
 
-    if (!preview) {
-      preview = makeMap(element, {});
-      preview.group = new H.map.Group();
-      preview.map.addObject(preview.group);
-    }
-    preview.group.removeAll();
+    group.addObject(new H.map.Polyline(lineOf(points), {
+      style: {
+        lineWidth: 5,
+        strokeColor: COLOURS[persona] || COLOURS.gridlock,
+        lineJoin: "round",
+        lineCap: "round"
+      }
+    }));
 
-    if (!options.length) return;
+    var first = points[0];
+    var last = points[points.length - 1];
+    group.addObject(marker(first[0], first[1], "lr-pin-start", "A"));
+    group.addObject(marker(last[0], last[1], "lr-pin-end", "B"));
 
-    // Draw the unselected routes first so the selected one is never covered by a neighbour.
-    var order = [];
-    for (var i = 0; i < options.length; i++) if (i !== selected) order.push(i);
-    if (selected >= 0 && selected < options.length) order.push(selected);
+    instance.group = group;
+    cards.push(instance);
 
-    order.forEach(function (index) {
-      var option = options[index];
-      if (!option.points || option.points.length < 2) return;
-      var isChosen = index === selected;
-      var polyline = new H.map.Polyline(lineOf(option.points), {
-        style: {
-          lineWidth: isChosen ? 7 : 4,
-          strokeColor: isChosen ? COLOURS[option.persona] || COLOURS.gridlock : COLOURS.dim,
-          lineJoin: "round",
-          lineCap: "round"
-        },
-        data: index
-      });
-      polyline.addEventListener("tap", function () {
-        if (onSelect) onSelect(index);
-      });
-      preview.group.addObject(polyline);
+    fit(instance, group);
+    // The card is in the document but the browser may not have laid it out yet, and a map that
+    // measured a zero-height container renders nothing at all until it is told to look again.
+    setTimeout(function () { fit(instance, group); }, 60);
+  }
+
+  function clearCards() {
+    cards.forEach(function (instance) {
+      window.removeEventListener("resize", instance.onResize);
+      try { instance.map.dispose(); } catch (err) {}
     });
-
-    var chosen = options[selected] || options[0];
-    if (chosen && chosen.points && chosen.points.length) {
-      var first = chosen.points[0];
-      var last = chosen.points[chosen.points.length - 1];
-      preview.group.addObject(marker(first[0], first[1], "lr-pin-start", "A"));
-      preview.group.addObject(marker(last[0], last[1], "lr-pin-end", "B"));
-    }
-
-    fit(preview, preview.group);
+    cards = [];
   }
 
   function fit(instance, group) {
@@ -286,16 +294,9 @@
       return true;
     },
 
-    preview: showPreview,
+    card: addCard,
 
-    select: function (options, selected, onSelect) {
-      showPreview(options, selected, onSelect);
-    },
-
-    hidePreview: function () {
-      var wrap = document.getElementById("lr-preview");
-      if (wrap) wrap.hidden = true;
-    },
+    clearCards: clearCards,
 
     nav: function (points, maneuvers) {
       startNav(points, maneuvers);
@@ -329,13 +330,19 @@
 
     resize: function () {
       if (nav) try { nav.map.getViewPort().resize(); } catch (err) {}
-      if (preview) try { preview.map.getViewPort().resize(); } catch (err) {}
+      cards.forEach(function (instance) {
+        try { fit(instance, instance.group); } catch (err) {}
+      });
     },
 
     destroy: function () {
       var wrap = document.getElementById("lr-navmap");
       if (wrap) wrap.hidden = true;
       if (nav) {
+        // `startNav` rebuilds `nav` for the next drive, so dropping the reference without
+        // unregistering leaves one resize listener per finished drive, each holding a *disposed*
+        // map alive and calling into it forever.
+        window.removeEventListener("resize", nav.onResize);
         try { nav.map.dispose(); } catch (err) {}
         nav = null;
       }

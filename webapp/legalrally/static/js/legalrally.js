@@ -223,7 +223,8 @@
   // ── DOM ─────────────────────────────────────────────────────────────────────────────────────
   var el = {};
   ["lr", "lr-consent", "lr-consent-accept", "lr-plan", "lr-drive", "lr-result", "lr-origin",
-   "lr-locate", "lr-dest", "lr-suggest", "lr-find", "lr-plan-note", "lr-options", "lr-clock",
+   "lr-locate", "lr-dest", "lr-suggest", "lr-origin-suggest", "lr-find", "lr-plan-note",
+   "lr-options", "lr-clock",
    "lr-pace", "lr-target", "lr-maneuver-icon", "lr-maneuver-text", "lr-maneuver-dist", "lr-speed",
    "lr-limit", "lr-limit-gauge", "lr-left", "lr-progress-fill", "lr-warn", "lr-mute", "lr-stop",
    "lr-drive-note", "lr-verdict", "lr-actual", "lr-target-out", "lr-delta", "lr-points",
@@ -284,27 +285,29 @@
   // ── Location ────────────────────────────────────────────────────────────────────────────────
   function startLocating() {
     if (!navigator.geolocation) {
-      el["lr-origin"].value = "";
-      el["lr-origin"].placeholder = "This browser has no location support";
-      el["lr-plan-note"].textContent = "Without location the drive cannot be scored.";
+      el["lr-origin"].placeholder = "Type an address to start from";
+      el["lr-plan-note"].textContent =
+        "This browser has no location support, so type where you are starting from.";
       return;
     }
-    el["lr-origin"].placeholder = "Finding you…";
+    if (!el["lr-origin"].value) el["lr-origin"].placeholder = "Finding you…";
     navigator.geolocation.getCurrentPosition(
       function (position) {
         origin = { lat: position.coords.latitude, lng: position.coords.longitude, label: "" };
         el["lr-origin"].value =
           origin.lat.toFixed(4) + ", " + origin.lng.toFixed(4);
+        el["lr-origin-suggest"].hidden = true;
         el["lr-plan-note"].textContent = config.enabled
           ? ""
           : "Live routing is not configured, so these are demo roads — the game plays exactly the same.";
       },
       function (error) {
-        el["lr-origin"].value = "";
-        el["lr-origin"].placeholder =
-          error.code === 1 ? "Location permission denied" : "Could not find you";
+        // Never leave the driver with a dead end: the field is typeable, so say so rather than
+        // just reporting the failure. A denied permission used to end the app here.
+        el["lr-origin"].placeholder = "Type an address to start from";
         el["lr-plan-note"].textContent =
-          "LegalRally needs your location to time a drive. Allow it and tap ◎ to try again.";
+          (error.code === 1 ? "Location permission is denied. " : "I could not find you. ")
+          + "Type where you are starting from, or tap ◎ to try again.";
       },
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }
     );
@@ -312,34 +315,126 @@
 
   el["lr-locate"].addEventListener("click", startLocating);
 
-  // ── Destination search ──────────────────────────────────────────────────────────────────────
-  var suggestTimer = null;
-  el["lr-dest"].addEventListener("input", function () {
-    destination = null;
-    clearTimeout(suggestTimer);
-    var query = el["lr-dest"].value.trim();
-    if (query.length < 2) {
-      el["lr-suggest"].hidden = true;
-      return;
-    }
-    suggestTimer = setTimeout(function () {
-      var url = API + "/suggest?q=" + encodeURIComponent(query);
-      if (origin) url += "&lat=" + origin.lat + "&lng=" + origin.lng;
-      fetch(url)
-        .then(function (r) { return r.json(); })
-        .then(renderSuggestions)
-        .catch(function () { el["lr-suggest"].hidden = true; });
-    }, 260);
-  });
+  // ── Place search, shared by both fields ─────────────────────────────────────────────────────
+  /* "47.62, -122.35" is a legitimate way to name a place, and it is also exactly what this app
+     puts in the origin box after a successful fix — so a driver who edits that value and retypes
+     it must not be told it is not a place. Accepts an optional N/S/E/W suffix. */
+  var COORD = /^\s*(-?\d+(?:\.\d+)?)\s*°?\s*([NnSs])?\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*°?\s*([EeWw])?\s*$/;
 
-  function renderSuggestions(data) {
+  function parseCoords(text) {
+    var match = COORD.exec(text || "");
+    if (!match) return null;
+    var lat = parseFloat(match[1]);
+    var lng = parseFloat(match[3]);
+    if (match[2] && match[2].toLowerCase() === "s") lat = -Math.abs(lat);
+    if (match[4] && match[4].toLowerCase() === "w") lng = -Math.abs(lng);
+    if (!isFinite(lat) || !isFinite(lng)) return null;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+    return { lat: lat, lng: lng, label: lat.toFixed(4) + ", " + lng.toFixed(4) };
+  }
+
+  /* The motion lock. `.is-moving` greys out and un-taps every text field, but CSS alone is not a
+     lock: `pointer-events: none` cannot stop a field that is *already* focused from receiving
+     keystrokes, and on a phone the on-screen keyboard stays up. Both address boxes are typeable
+     now — the origin used to be permanently `readonly`, which locked it by accident — so make the
+     lock real by setting `readOnly` as well, and drop focus so the keyboard goes away. */
+  function setMoving(moving) {
+    el["lr"].classList.toggle("is-moving", moving);
+    ["lr-origin", "lr-dest"].forEach(function (id) {
+      var input = el[id];
+      if (!input) return;
+      input.readOnly = moving;
+      if (moving && document.activeElement === input) input.blur();
+    });
+    if (moving) {
+      // Cancel rather than merely hide: a search that was already in flight when the car started
+      // moving would otherwise land and re-open the list over the drive screen.
+      originSearch.cancel();
+      destSearch.cancel();
+    }
+  }
+
+  function searchPlaces(query, near) {
+    var url = API + "/suggest?q=" + encodeURIComponent(query);
+    if (near) url += "&lat=" + near.lat + "&lng=" + near.lng;
+    return fetch(url).then(function (r) { return r.json(); });
+  }
+
+  /* Wire one text field to one suggestion list. Both ends of the journey behave identically, so
+     they are the same code — the only difference is which variable the chosen place lands in.
+
+     Returns a `cancel()`, because a debounce timer that nobody can stop is a bug: pressing Find
+     within the debounce window would otherwise fire a search whose results pop open on top of the
+     freshly rendered route cards, with nothing left to close them. */
+  function wireSearch(inputId, listId, onPick, nearFn) {
+    var input = el[inputId];
+    var list = el[listId];
+    var timer = null;
+    // Every request carries the generation it was issued in. Anything that makes an in-flight
+    // reply irrelevant — a new keystroke, a pick, pressing Find — bumps this, and a reply from an
+    // older generation is dropped. Without it a slow response lands after the driver has already
+    // chosen a place and re-opens the list under a field that is no longer focused, so no `blur`
+    // will ever close it and its only entries are answers to a query that has moved on.
+    var generation = 0;
+
+    function cancel() {
+      clearTimeout(timer);
+      timer = null;
+      generation += 1;
+      list.hidden = true;
+    }
+
+    input.addEventListener("input", function () {
+      onPick(null);
+      clearTimeout(timer);
+      generation += 1;
+      var mine = generation;
+      var query = input.value.trim();
+      var coords = parseCoords(query);
+      if (coords) {
+        // Typed coordinates need no lookup, and offering a suggestion list for them is noise.
+        list.hidden = true;
+        onPick(coords);
+        return;
+      }
+      if (query.length < 2) {
+        list.hidden = true;
+        return;
+      }
+      timer = setTimeout(function () {
+        searchPlaces(query, nearFn())
+          .then(function (data) {
+            if (mine !== generation) return;
+            renderSuggestions(list, input, data, onPick, cancel);
+          })
+          .catch(function () {
+            if (mine === generation) list.hidden = true;
+          });
+      }, 260);
+    });
+
+    /* Clicking away should not leave a suggestion list floating over the page — but the list is
+       *made of buttons*, so focus moving into it is a blur too. Hiding unconditionally would set
+       `display: none` on the element that just took focus: tabbing to a suggestion and pressing
+       Enter becomes impossible, and a mouse click held longer than the delay dies before `click`
+       dispatches. So only hide once focus has genuinely left the whole widget. */
+    input.addEventListener("blur", function () {
+      setTimeout(function () {
+        if (!list.contains(document.activeElement)) list.hidden = true;
+      }, 180);
+    });
+
+    return { cancel: cancel };
+  }
+
+  function renderSuggestions(list, input, data, onPick, cancel) {
     var items = data.items || [];
-    el["lr-suggest"].innerHTML = "";
+    list.innerHTML = "";
     if (!items.length) {
-      el["lr-suggest"].hidden = true;
+      list.hidden = true;
       if (!data.live) {
         el["lr-plan-note"].textContent =
-          "Destination search needs a routing key. Tap Find routes for a demo commute from here.";
+          "Place search needs a routing key. Tap Find routes for a demo commute from here.";
       }
       return;
     }
@@ -347,7 +442,6 @@
       var li = document.createElement("li");
       var button = document.createElement("button");
       button.type = "button";
-      button.innerHTML = "";
       button.appendChild(document.createTextNode(item.title));
       if (item.label) {
         var small = document.createElement("small");
@@ -355,25 +449,70 @@
         button.appendChild(small);
       }
       button.addEventListener("click", function () {
-        destination = { lat: item.lat, lng: item.lng, label: item.title };
-        el["lr-dest"].value = item.title;
-        el["lr-suggest"].hidden = true;
+        onPick({ lat: item.lat, lng: item.lng, label: item.title });
+        input.value = item.title;
+        // Retires any request still in flight as well as closing the list: one that lands after
+        // this would re-open the list and offer to replace the place just chosen.
+        cancel();
       });
       li.appendChild(button);
-      el["lr-suggest"].appendChild(li);
+      list.appendChild(li);
     });
-    el["lr-suggest"].hidden = false;
+    list.hidden = false;
+  }
+
+  var originSearch = wireSearch("lr-origin", "lr-origin-suggest",
+    function (place) { origin = place; },
+    function () { return destination; });
+
+  var destSearch = wireSearch("lr-dest", "lr-suggest",
+    function (place) { destination = place; },
+    function () { return origin; });
+
+  /* What a field holds when the driver never picked from the list. Typing an address and pressing
+     Find is the obvious thing to do, so resolve it rather than refusing — the alternative is an
+     error message telling somebody to do what they just did. */
+  function resolve(inputId, current, near) {
+    if (current) return Promise.resolve(current);
+    var text = el[inputId].value.trim();
+    if (!text) return Promise.resolve(null);
+    var coords = parseCoords(text);
+    if (coords) return Promise.resolve(coords);
+    return searchPlaces(text, near)
+      .then(function (data) {
+        var first = (data.items || [])[0];
+        if (!first) return null;
+        el[inputId].value = first.title;
+        return { lat: first.lat, lng: first.lng, label: first.title };
+      })
+      .catch(function () { return null; });
   }
 
   // ── Planning ────────────────────────────────────────────────────────────────────────────────
   el["lr-find"].addEventListener("click", function () {
-    if (!origin) {
-      el["lr-plan-note"].textContent = "I need to know where you are first — tap ◎.";
-      return;
-    }
+    // Cancels the pending debounce as well as hiding the lists. Pressing Find within 260 ms of a
+    // keystroke would otherwise let a search fire, land on top of the route cards, and overwrite
+    // the plan note with a message about place search.
+    originSearch.cancel();
+    destSearch.cancel();
     el["lr-find"].disabled = true;
-    el["lr-plan-note"].textContent = "Asking for live traffic…";
-    post("/routes", { origin: origin, destination: destination })
+    el["lr-plan-note"].textContent = "Looking that up…";
+
+    resolve("lr-origin", origin, destination)
+      .then(function (from) {
+        origin = from;
+        if (!origin) {
+          throw new Error(
+            "I need to know where you are starting from — type an address, or tap ◎ to use your location."
+          );
+        }
+        return resolve("lr-dest", destination, origin);
+      })
+      .then(function (to) {
+        destination = to;
+        el["lr-plan-note"].textContent = "Asking for live traffic…";
+        return post("/routes", { origin: origin, destination: destination });
+      })
       .then(function (data) {
         offers = data.options || [];
         destination = data.destination || destination;
@@ -392,16 +531,19 @@
       });
   });
 
-  function renderOptions(data) {
+  /* Emptying the option list means disposing the maps inside it first, or each one leaks an
+     `H.Map`, its resize listener and its tile requests. There is more than one way to clear the
+     list — a new search and "Drive again" — so both go through here rather than trusting each
+     call site to remember. */
+  function clearOptions() {
+    if (window.LRMap) LRMap.clearCards();
     el["lr-options"].innerHTML = "";
+  }
 
-    // Decode each option's geometry once, here, so both the map and the card selection work from
-    // the same points. `offers` already holds everything else the card needs.
-    var mapped = offers.map(function (option) {
-      return { persona: option.persona, points: decodePolyline(option.polyline || "") };
-    });
+  function renderOptions(data) {
+    clearOptions();
+
     selectedOffer = 0;
-    drawPreview(mapped);
 
     offers.forEach(function (option, index) {
       var card = document.createElement("article");
@@ -409,11 +551,9 @@
       card.setAttribute("data-index", String(index));
       if (index === selectedOffer) card.classList.add("is-selected");
 
-      // Selecting a card highlights its line on the shared map, and tapping a line selects the
-      // card — the two directions are the same operation, so they share `selectOffer`.
       card.addEventListener("click", function (event) {
         if (event.target.closest("button")) return;
-        selectOffer(index, mapped);
+        selectOffer(index);
       });
 
       var top = document.createElement("div");
@@ -435,6 +575,16 @@
         tag.textContent += " Also the " + option.also.join(" and the ") + ".";
       }
       card.appendChild(tag);
+
+      // Every route gets its own map. "81% motorway" and "backroads" are abstractions; the line on
+      // the map is the actual choice being made, and it belongs next to the route it describes.
+      var points = decodePolyline(option.polyline || "");
+      var mapBox = null;
+      if (window.LRMap && points.length > 1) {
+        mapBox = document.createElement("div");
+        mapBox.className = "lr-map lr-map-card";
+        card.appendChild(mapBox);
+      }
 
       var facts = document.createElement("div");
       facts.className = "lr-option-facts";
@@ -466,31 +616,18 @@
       card.appendChild(sim);
 
       el["lr-options"].appendChild(card);
+
+      // Built only once the card is in the document: a HERE map measures its container when it is
+      // created and renders nothing at all if that container is not laid out yet.
+      if (mapBox) LRMap.card(mapBox, points, option.persona);
     });
   }
 
-  /* One shared map for all three options rather than three small ones. A route only reads as a
-     shape in relation to the alternatives, and a phone showing three separate maps is three times
-     the tiles for less information. */
-  function drawPreview(mapped) {
-    if (!window.LRMap) return;
-    if (!mapped.length || !mapped.some(function (m) { return m.points.length > 1; })) {
-      LRMap.hidePreview();
-      return;
-    }
-    LRMap.preview(mapped, selectedOffer, function (index) {
-      selectOffer(index, mapped);
-    });
-  }
-
-  function selectOffer(index, mapped) {
+  function selectOffer(index) {
     selectedOffer = index;
     var cards = el["lr-options"].querySelectorAll(".lr-option");
     for (var i = 0; i < cards.length; i++) {
       cards[i].classList.toggle("is-selected", i === index);
-    }
-    if (window.LRMap) {
-      LRMap.preview(mapped, index, function (next) { selectOffer(next, mapped); });
     }
   }
 
@@ -743,7 +880,7 @@
         run.alongM = Math.max(run.alongM, hit.along);
         run.offRouteStreak = 0;
         run.lastAccepted = now;
-        el["lr"].classList.toggle("is-moving", mps > 1.5);
+        setMoving(mps > 1.5);
       } else {
         run.offRouteStreak += 1;
         logEvent("offroute", {
@@ -1029,7 +1166,7 @@
     watchId = null;
     releaseWakeLock();
     if (window.LRMap) LRMap.destroy();
-    el["lr"].classList.remove("is-moving");
+    setMoving(false);
 
     // The last batch is the most valuable one — it holds the arrival and whatever went wrong just
     // before it. Sent while `run` still exists, since `showResult` clears it.
@@ -1087,7 +1224,7 @@
 
   el["lr-again"].addEventListener("click", function () {
     show("plan");
-    el["lr-options"].innerHTML = "";
+    clearOptions();
     startLocating();
   });
 

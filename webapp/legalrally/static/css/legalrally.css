@@ -246,13 +246,9 @@
 }
 
 /* ── Maps ─────────────────────────────────────────────────────────────────────────────────────
-   Both maps are plain blocks with an explicit height. A HERE map measures its container on
+   Every map is a plain block with an explicit height. A HERE map measures its container on
    creation and renders nothing at all if that container is zero-high — which is exactly what a
    flex child with no basis is — so the height here is load-bearing, not cosmetic. */
-.lr-preview {
-  margin-bottom: 0.75rem;
-}
-
 .lr-map {
   width: 100%;
   height: 15rem;
@@ -261,6 +257,15 @@
   overflow: hidden;
   background: #e8e8e8;
   position: relative;
+}
+
+/* The card maps are shorter than the nav map — three of them are stacked in a scrolling list, and
+   each only has to answer "which way does this one go". `touch-action` matters more than the
+   height: the maps are built non-interactive precisely so a thumb landing on one still scrolls the
+   card list, and this is the belt to that braces. */
+.lr-map-card {
+  height: 10rem;
+  touch-action: pan-y;
 }
 
 /* HERE terms §13.1 — mandatory wherever their map data is shown. */
@@ -279,13 +284,6 @@
 
 .lr-map-nav {
   height: 17rem;
-}
-
-.lr-map-hint {
-  margin: 0.35rem 0 0;
-  font-size: 0.78rem;
-  color: var(--muted);
-  text-align: center;
 }
 
 .lr-navmap {

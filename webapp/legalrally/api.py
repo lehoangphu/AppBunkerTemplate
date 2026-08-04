@@ -141,7 +141,7 @@ def register_api(bp) -> None:
             # No search without a key. The page falls back to "somewhere about 8 km away".
             return jsonify(items=[], live=False)
         try:
-            return jsonify(items=here.autosuggest(query, near), live=True)
+            return jsonify(items=here.search(query, near), live=True)
         except here.HereError as exc:
             return jsonify(items=[], live=True, error=str(exc)), exc.status
 
