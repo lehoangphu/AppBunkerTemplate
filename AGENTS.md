@@ -2,6 +2,13 @@
 
 Prototype repo containing a Flask web app deployed to Azure App Service.
 
+Two top-level code homes: **`webapp/`** holds the web app (below), and **`mobileapp/`** holds native
+mobile apps that wrap the deployed site. Each mobile app is a thin native shell (WebView + native
+glue such as Google Sign-In and device permissions), one folder per app at `mobileapp/<app_name>/`,
+each with its own `README.md`. Backend capabilities a mobile app needs live in `webapp/` and are
+documented there. See [`mobileapp/README.md`](mobileapp/README.md); the first app is
+`mobileapp/appbunker/` (Android).
+
 ## Where web app code goes
 
 **All web app code lives under `webapp/` at the repo root. Never place web app source files at the
@@ -274,6 +281,15 @@ per-app login.
   `picture` in `session["user"]`, returns to `next`), `POST|GET /auth/logout` (drops the session),
   `GET /auth/me` (JSON `{enabled, authenticated, user}` for client-side use). `_safe_next()` allows
   only same-site relative paths, so `next` can never be an open redirect.
+- **Native apps sign in through `POST /auth/native`.** Google refuses to run its OAuth inside an
+  embedded WebView (`disallowed_useragent`), so the AppBunker Android app (`mobileapp/appbunker/`)
+  cannot use `/auth/login`. It signs in natively, then posts the resulting Google **ID token** here.
+  `native()` verifies it via Google's tokeninfo endpoint — audience must equal `GOOGLE_CLIENT_ID`
+  (the native client requests the token with the web client id as its server client id, so there is
+  **no new secret and no new env var**), issuer must be Google, an unverified email is rejected —
+  then sets exactly the same `session["user"]` the web callback does. The app's WebView shares that
+  one cookie, so the whole site is signed in. Returns `503` when Google is unconfigured, like the
+  rest of `/auth/*`.
 - **Templates see the user everywhere.** `auth.init_app` registers a context processor exposing
   `current_user` (the dict or `None`) and `auth_enabled` (bool), so any template can react to sign-in.
 - **Session cookie config.** `init_app` sets `app.secret_key` from `FLASK_SECRET_KEY` (random

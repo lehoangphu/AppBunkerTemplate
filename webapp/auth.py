@@ -19,6 +19,7 @@ import os
 import secrets
 from urllib.parse import urlparse
 
+import requests
 from authlib.integrations.flask_client import OAuth
 from flask import (
     Blueprint,
@@ -34,6 +35,12 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 # Google's OpenID Connect discovery document — Authlib pulls the authorize/token/jwks URLs from it,
 # so we never hardcode endpoints that Google may move.
 _GOOGLE_METADATA_URL = "https://accounts.google.com/.well-known/openid-configuration"
+
+# Google's token verification endpoint. It validates an ID token's signature and expiry upstream and
+# returns its claims, so the native-app login (POST /auth/native) can trust a token without us
+# carrying Google's public keys. We still check audience and issuer ourselves below.
+_GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
+_GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
 
 # The key under which the signed-in user is kept in the Flask session.
 _SESSION_KEY = "user"
@@ -141,6 +148,69 @@ def callback():
             "picture": info.get("picture"),
         }
     return redirect(_safe_next(session.pop("next", "/")))
+
+
+def _verify_google_id_token(token: str) -> dict | None:
+    """Return the verified claims of a Google OIDC ID token, or ``None`` if it cannot be trusted.
+
+    Used by the native-app login. We ask Google's tokeninfo endpoint to validate the signature and
+    expiry (so we never ship Google's public keys), then enforce the two claims that make the token
+    *ours*: the audience must be this site's OAuth client, and the issuer must be Google. An
+    unverified email is rejected so a spoofed address can never seed a session.
+    """
+    client_id = os.environ.get("GOOGLE_CLIENT_ID")
+    try:
+        resp = requests.get(_GOOGLE_TOKENINFO_URL, params={"id_token": token}, timeout=10)
+    except requests.RequestException:
+        current_app.logger.warning("Google tokeninfo request failed", exc_info=True)
+        return None
+    if resp.status_code != 200:
+        return None
+    try:
+        info = resp.json()
+    except ValueError:
+        return None
+    if info.get("aud") != client_id:
+        return None
+    if info.get("iss") not in _GOOGLE_ISSUERS:
+        return None
+    if not info.get("sub"):
+        return None
+    if info.get("email") and info.get("email_verified") in ("false", False):
+        return None
+    return info
+
+
+@bp.route("/native", methods=["POST"])
+def native():
+    """Establish the shared session from a native app's Google ID token.
+
+    Android and iOS cannot run Google's web OAuth inside an embedded WebView — Google rejects it as a
+    disallowed user agent — so the ``/auth/login`` dance can never complete there. The native app
+    instead signs in with Google natively, obtains an OpenID Connect ID token, and posts it here. We
+    verify it and set exactly the same ``session["user"]`` the web callback sets, so the app's WebView
+    shares one signed-in session with the rest of the site. The audience it must match is the very
+    same ``GOOGLE_CLIENT_ID`` the web flow uses (the native client requests the token with this as its
+    server client id), so there is no new secret and no new env var.
+    """
+    if not is_configured():
+        return jsonify(error="Google sign-in is not configured"), 503
+
+    token = (request.get_json(silent=True) or {}).get("id_token")
+    if not token:
+        return jsonify(error="missing id_token"), 400
+
+    info = _verify_google_id_token(token)
+    if info is None:
+        return jsonify(error="invalid id_token"), 401
+
+    session[_SESSION_KEY] = {
+        "sub": info.get("sub"),
+        "email": info.get("email"),
+        "name": info.get("name") or info.get("email"),
+        "picture": info.get("picture"),
+    }
+    return jsonify(ok=True, user=session[_SESSION_KEY])
 
 
 @bp.route("/logout", methods=["POST", "GET"])

@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- A stylised bunker arch inside the safe zone (roughly 66x66 centred). -->
+    <group android:translateX="0" android:translateY="0">
+        <path
+            android:fillColor="#4285F4"
+            android:pathData="M54,30C41.85,30 32,39.85 32,52V78h10V52c0,-6.63 5.37,-12 12,-12s12,5.37 12,12v26h10V52C76,39.85 66.15,30 54,30z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M49,58h10v20h-10z" />
+    </group>
+</vector>
