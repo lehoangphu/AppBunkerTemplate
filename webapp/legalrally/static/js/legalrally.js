@@ -577,7 +577,10 @@
       tag.className = "lr-option-tag";
       tag.textContent = option.tagline;
       if (option.also && option.also.length) {
-        tag.textContent += " Also the " + option.also.join(" and the ") + ".";
+        // `also` holds display names, and every one of them already begins with "The" -- prefixing
+        // another article gave "Also the The Rally and the The Expressway" on the one screen a
+        // driver reads before committing.
+        tag.textContent += " Also " + option.also.join(" and ") + ".";
       }
       card.appendChild(tag);
 

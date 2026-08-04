@@ -273,20 +273,37 @@ progress backwards and hand back time already spent.
    and, when signed in, stamps `profiles.consent_at`. It is `position: fixed; inset: 0` deliberately
    — as a plain in-flow section the plan screen sat right below it and could simply be scrolled to.
 2. **Plan.** `navigator.geolocation` fills the origin (provider-neutral), and `/api/suggest` backs
-   **both** address boxes. `POST /api/routes` makes **two** HERE calls concurrently — `routingMode=fast`
-   with `alternatives=6`, and `routingMode=short` with `alternatives=0` — and a third with
-   `avoid[features]=controlledAccessHighway` only when `route.needs_backroad_fallback()` says nothing
-   on offer is meaningfully a backroad.
+   **both** address boxes. `POST /api/routes` makes **three** HERE calls concurrently —
+   `routingMode=fast` with `alternatives=6`, `routingMode=short` with `alternatives=3`, and
+   `avoid[features]=controlledAccessHighway` with `alternatives=3`.
 
-   **Why two calls and not one.** HERE will not hand back the shortest-distance route as one of the
-   `fast` alternatives; the least-long of those is almost always the fastest route again by another
-   name. `routingMode=short` is the only way to ask the question, and it is a whole separate request.
-   The two are issued together on a `ThreadPoolExecutor`, so the plan still costs one round trip of
-   wall clock (measured: 1.3 s for Space Needle → Redmond, against 1.2 s for the single call it
-   replaced) at the price of **doubling the routing transactions per plan** — see
-   [Known gaps](#14-known-gaps). The `short` call is an enhancement and fails like one: its error is
-   logged and swallowed, and the `fast` routes are served anyway. A failure of the *primary* call is
-   still reported.
+   **Why three calls and not one.** The screen exists to choose between three characters of drive,
+   and no single HERE request returns three. `fast` with the maximum alternatives is the everyday
+   set. HERE will not hand back the shortest-*distance* route as one of those alternatives — the
+   least-long of them is almost always the fastest route again by another name — so `routingMode=short`
+   is the only way to ask that question, and it is a whole separate request. Nor will it volunteer a
+   backroad when a freeway is quicker, so avoiding highways is the only way to be sure The Rally has
+   something to be.
+
+   **All three ask for alternatives, because alternatives cost no extra request** — they arrive
+   inside the same response. `routingMode=short` originally asked for exactly one route, which
+   saved nothing and starved the picker of the candidates it needs to cast three different personas
+   on a short town drive.
+
+   **The backroad call used to be conditional, and making it unconditional is what made the screen
+   work.** It fired only when nothing already on offer was meaningfully a backroad, which meant it
+   was a *fourth* step taken after the first two returned — a whole extra round trip on a driver
+   standing in a car park, measured at 2.8 s against 1.3 s. It also fired on every trip that was
+   actually measured, so the condition was buying latency and nothing else. Three concurrent calls
+   cost one round trip of wall clock: **0.6 s** for Space Needle → UW, against 1.3 s for the two-call
+   version it replaced. The price is a flat **three routing transactions per plan** — see
+   [Known gaps](#14-known-gaps).
+
+   **Two of the three are enhancements, so they fail like enhancements.** `short` and the backroad
+   call each sit in their own `try`: an error is logged and swallowed, and the `fast` routes are
+   served anyway. Sharing a `try` with the primary call meant an optional request could throw away a
+   complete set of good routes and show the driver an error instead. A failure of the *primary* call
+   is still reported.
 
    **The origin is typed as well as located.** It was `readonly` at first, on the reasoning that the
    phone already knows where it is. When geolocation fails — permission denied, a desktop with no
@@ -302,41 +319,121 @@ progress backwards and hand back time already spent.
      to ±90/±180) is used directly, no lookup. This is not a power-user flourish: a successful fix
      writes exactly that string into the box, so anyone who edits it is typing coordinates whether
      they meant to or not.
-
-   The trigger is *purely* `rally.motorway_share > BACKROAD_MAX_MOTORWAY_SHARE` (0.25), and
-   deliberately says nothing about how many cards came back. An earlier version also required
-   `len(cards) < 3`, on the reasoning that three distinct routes are already a full set — but that
-   suppressed the fallback in exactly the case that needs it. Seattle → Redmond returned three
-   genuinely distinct routes at 81%, 77% and 82% motorway, so the driver was offered "The Rally" on a
-   road that is three-quarters freeway. It was also *intermittent*, because it depended on how many
-   alternatives HERE happened to return that minute. With the guard gone the same trip yields a real
-   0%-motorway Rally, costing about 8 minutes more — which is the trade the game is about.
-
-   **The second call is an enhancement, so it fails like one.** It sits in its own `try`: if it
-   errors, the failure is logged and the routes from the first call are served anyway. Sharing a
-   `try` with the primary call meant an optional request could throw away a complete set of good
-   routes and show the driver an error instead. A failure of the *primary* call is still reported.
 3. **Classify** into three characters. Motorway share comes from
    `spans=functionalClass,streetAttributes,length`; junction count comes from the maneuver list.
    - **The Short Way** (`shortest`) — `min(length_m)`, tie-broken on duration. Fewest miles on the
      ground, not always the quickest.
    - **The Rally** (`rally`) — fewest **junctions per km**, chosen from within the backroad band.
-   - **The Expressway** (`expressway`) — `max(motorway_share)`. Longest straights, fewest decisions.
+   - **The Expressway** (`expressway`) — `max(motorway_share)`, tie-broken on duration. Longest
+     straights, fewest decisions.
+
+   **Personas claim distinct routes in turn — they do not each pick their favourite.** The first
+   version ran the three selectors independently over one list. On a short town drive the same road
+   is the shortest, the fastest *and* the least-motorway, so all three resolved to it, `_same_route()`
+   merged them, and a screen whose entire purpose is choosing between three offered **one card**.
+   `classify()` now dedupes the pool with `distinct()` and lets each persona claim from what is
+   left, in `_CLAIM_ORDER`:
+
+   | Order | Persona | Why here |
+   | ----- | ------- | -------- |
+   | 1 | `shortest` | An objective fact. Any other card claiming the shortest route would make The Short Way a lie |
+   | 2 | `expressway` | The fussiest — it wants one specific kind of road, and there may be only one |
+   | 3 | `rally` | Its measure, fewest junctions per km, finds something worth driving in almost any leftover |
+
+   **The order flips when there is no motorway left to claim**, to `_TOWN_CLAIM_ORDER`
+   (`shortest → rally → expressway`). `_claim_order()` chooses it when the *most*-motorway candidate
+   is still under `BACKROAD_MAX_MOTORWAY_SHARE` — that is, when there is no expressway to be had at
+   all. The reason is that The Expressway is only the fussy persona while motorway exists: its key
+   is `max(motorway_share, -duration)`, so on an all-zero pool the first term is constant, it
+   degenerates to "the quickest", and a persona with no preference left was outbidding one with a
+   real one. It took the single genuinely quiet backroad and handed The Rally the busiest road on
+   the screen — under a card that promises the fewest junctions per mile, and paying the game's top
+   **1.25× multiplier** for it. Measured on a real pool of A (4000 m, 600 s, 3.00 j/km),
+   B (4400 m, 560 s, **1.36**), C (4300 m, 620 s, 3.26): the fixed order cast The Rally onto C.
+
+   **The question is asked again at every turn, against the routes still unclaimed — never once
+   against the whole pool.** `classify()` keeps a `pending` list and calls `_next_claimant()` each
+   time round, so the order is a consequence of the current state rather than a decision taken up
+   front. Deciding it once looks equivalent and is not: it reads the pool *before* The Short Way has
+   taken anything, so a trip whose only motorway is on the shortest route — a freeway that is both
+   the direct way and the fast way, an ordinary suburban shape — looked like a motorway trip and
+   kept The Expressway claiming second, by which point there was no motorway left for it to want. It
+   went back to stealing the quiet backroad on a duration tie-break and inverted The Rally on
+   **2.4%** of such pools. The same A/B/C pool with the motorway moved onto A reproduces it exactly.
+
+   The threshold is `BACKROAD_MAX_MOTORWAY_SHARE` rather than exactly zero because a trace of ramp
+   does not make a trip a motorway trip.
+
+   This is deliberately **not** display order (`PERSONAS = shortest, rally, expressway`). Greedy
+   claiming is not provably optimal in general, but it was checked: hand-computing all 3! assignments
+   on a real Space Needle → UW pool, the best total-rank assignment *tied* with greedy, and the
+   tie-break favouring "the shortest card gets the genuinely shortest route" picks the greedy answer.
+   The thin **pool** was the problem, not the algorithm — which is why the fix was another HERE call,
+   not a smarter matcher.
+
+   Identity is compared with `any(o is taken for …)`, never `o not in claimed`: `RouteOption` is a
+   `@dataclass`, so `==` would walk the geometry and maneuver objects.
 
    **Why these three, and why two of them are *asked for* rather than picked.** An earlier set
    offered "The Gridlock" — `min(duration)` — as the first card. It was the honest fastest route, but
    it made a poor game: it is the route the driver's normal navigation app would have given them, so
    the card said nothing, and against a target time derived from that same estimate it is the least
-   interesting thing to attempt. Distance is a genuinely different question, and HERE only answers it
-   if you ask (`routingMode=short`), which is why planning now costs two calls.
+   interesting thing to attempt. Distance and backroads are genuinely different questions, and HERE
+   only answers them if you ask.
 
    **The Rally is where the real judgement is.** "Fewest junctions" alone picks a motorway every
    time — a freeway has almost no junctions per km, which is precisely what makes it dull. So the
-   candidates are filtered to the backroad band first: everything within `RALLY_MOTORWAY_BAND` (0.05)
-   of the least-motorway candidate is treated as *equally* a backroad, and the winner is the one with
-   the fewest junctions per km, tie-broken on duration. Widening the band would start letting
-   part-motorway routes win on junction count; narrowing it to zero would make it a pure
-   `min(motorway_share)` pick again with the junction measure doing nothing.
+   candidates are filtered to the backroads first — anything at or below `BACKROAD_MAX_MOTORWAY_SHARE`
+   (0.25) — and the winner is chosen by `_rally_key()`: least motorway to the nearest
+   `RALLY_MOTORWAY_STEP` (0.05), then fewest junctions per km, then duration. Where nothing on offer
+   is a backroad there is still a card to fill, so the whole list is used and `is_thin` condition 2
+   reports the screen.
+
+   **Both halves of that key are load-bearing, and the motorway one must come first.** Filtering to
+   the band and then ranking it on junctions alone reintroduces the very failure the filter exists
+   to prevent, one level down: motorway share and junction density are inversely correlated, so
+   inside a flat `<= 0.25` band the junction sort systematically selects the band's *most*
+   motorway-ish member. It put The Rally on a 24%-motorway road beside an Expressway showing 0%,
+   under copy promising "as much motorway as this trip allows", with a `% motorway` chip on both
+   cards spelling out the contradiction. Measured across 20,000 pools, ranking on junctions alone
+   doubled The Rally's mean motorway share (0.030 → 0.060), tripled its 90th percentile
+   (0.083 → 0.202), and made The Rally the more motorway-ish of the two cards on **13.9%** of
+   screens against 2.5% — by up to the full 25 points, because nothing capped the drift. `is_thin`
+   could not see it: condition 2 passed (0.24 ≤ 0.25) and condition 3 compared junctions, which the
+   drifted Rally wins by construction.
+
+   The **bucket**, rather than the raw share, is what stops the first term swamping the second: a
+   route that touches a slip road for thirty metres less than the next is not a difference anybody
+   can feel, and it must not outrank a road that genuinely flows better. One step is coarse enough
+   that only a *material* difference wins, and the chip rounds to whole percent, so a difference
+   this comparison ignores is one the screen cannot show either. An earlier version got the same
+   effect from a band that ran from the least-motorway *candidate*, which worked but made
+   membership depend on the set; bucketing is that idea expressed as a property of the route alone,
+   which is what lets the picker and the judge share it.
+
+   **The Rally can never show more motorway than The Expressway, and that is structural rather than
+   lucky.** Both claim orders start with The Short Way, so the second claimant decides it. In town
+   order (`_claim_order` saw nothing above 0.25 among what is left, so the band *is* everything left)
+   The Rally claims second and takes the minimum bucket over a set that still contains The
+   Expressway's eventual pick. In motorway order The Expressway claims second on
+   `max(motorway_share)`, so its share dominates every route left at The Rally's turn — and because
+   `_motorway_bucket()` is monotonic, that holds **whichever branch `_pick_rally` then takes**. The
+   empty-band fallback is therefore the safe case, not the risky one: the whole list it ranks is a
+   subset of what The Expressway already dominated. Measured over 30,000 pools with shares pinned
+   either side of the bucket boundaries, 3,449 of the 17,122 full houses took the fallback and none
+   violated it. (`int(x / 0.05)` puts 0.15 in bucket 2 rather than 3, since `0.15 / 0.05` is
+   `2.9999999999999996`; it moves one edge by ~1e-16 and disturbs no ordering.)
+
+   **That threshold is absolute, and it must be**, because `_backroad_band()` is called by two
+   different things over two different sets: `_pick_rally` passes the routes still unclaimed, and
+   `is_thin` passes the three finished cards. Anything computed *from* the argument makes the picker
+   and the judge mean different things. An earlier version banded within 0.05 of the least-motorway
+   member, so a 0%-motorway candidate that never became a card floored the picker's band low enough
+   to exclude a 0.086 route — which The Expressway then took — and the judge, floored at 0.048
+   because that candidate was not on screen, flagged the pick the picker had deliberately made.
+   Measured across 20,000 pools: **535** disagreements with a relative floor, **680** with an
+   absolute ceiling over a relative floor, **601** with an absolute threshold that fell back to the
+   whole list when empty, and **0** once membership became a property of the route alone.
 
    **Junctions are a proxy, and an honest one has to say what it misses.** HERE returns no
    intersection count and no traffic-signal data. `RouteOption.junctions` counts maneuvers whose
@@ -346,10 +443,17 @@ progress backwards and hand back time already spent.
    the same as an empty lane. It is a measure of *decisions*, which correlates with the feel of a
    rally route but is not the same thing.
 
-   Two personas that resolve to the same geometry are shown **once**, with the other named in `also`
-   ("this is both the shortest and the least motorway"), rather than padded out with a fake third
-   card. `_same_route()` treats routes as identical when the encoded polyline matches, or when they
-   are within `DISTINCT_METRES` (200 m) and 30 s of each other.
+   When there genuinely are fewer distinct routes than personas — a one-street village, a bridge
+   with no second crossing — a card speaks for the personas nobody else could cast, naming them in
+   `also` ("this is both the shortest and the least motorway") rather than padding the screen with a
+   fake third card. `_same_route()` treats routes as identical when the encoded polyline matches, or
+   when they are within `DISTINCT_METRES` (200 m) and 30 s of each other. The browser renders that as
+   `Also X and Y` — **not** `Also the X and the Y`, because the display names already begin with
+   "The" and the joiner was producing "Also the The Rally and the The Expressway".
+
+   `route.is_thin(cards)` then judges the finished screen and the caller logs a warning if it is
+   bad — see [Tuning constants](#11-tuning-constants) for its three conditions. It is not a trigger
+   for another call: by then every question HERE can be asked has been asked.
 
    `PERSONA_COPY` still carries a `gridlock` entry even though nothing can be classified as one any
    more, so a run driven before the change still renders the name it was driven under. `PERSONAS` is
@@ -576,8 +680,11 @@ Each option: `offerId`, `demo`, `persona` (`shortest` | `rally` | `expressway`),
 `also[]`, `targetSeconds`, `typicalSeconds`, `freeflowSeconds`, `trafficDelaySeconds`, `distanceM`,
 `motorwayShare`, `junctions`, `polyline`, `bounds`, `maneuvers[]`.
 
-Serving this costs **two** HERE routing calls in the ordinary case (`fast` + `short`, issued
-concurrently) and three when the backroad fallback fires.
+Serving this costs **three** HERE routing calls, always, issued concurrently: `fast`
+(`alternatives=6`), `short` (`alternatives=3`) and `avoid[features]=controlledAccessHighway`
+(`alternatives=3`). Three personas need three genuinely different roads and no single request
+returns them; alternatives ride back in the same response, so they add no further transactions.
+Wall clock is one round trip — 0.6 s measured.
 
 With no key, a missing destination is **invented** ~8.4 km away rather than rejected, so the whole
 game is playable on a fresh clone with no account anywhere.
@@ -893,12 +1000,14 @@ narrow `except` would turn a missing database into a 500 HTML page.
 | `OFFER_TTL_SECONDS` / `MAX_OFFERS` | `api.py` | 1800 / 400 | an ETA older than half an hour is not a fair target |
 | `RUN_TTL_SECONDS` / `MAX_RUNS` | `api.py` | 21600 / 200 | a commute is not six hours |
 | `DISTINCT_METRES` | `route.py` | 200.0 | below this (and 30 s) two routes are the same route |
-| `BACKROAD_MAX_MOTORWAY_SHARE` | `route.py` | 0.25 | above this a route is not a backroad, so The Rally must be re-requested with highways avoided rather than selected from what came back |
-| `RALLY_MOTORWAY_BAND` | `route.py` | 0.05 | how far above the least-motorway candidate still counts as *equally* a backroad. The Rally is picked on junctions per km from inside this band; without the band a motorway would win outright, since a freeway has almost no junctions per km |
+| `BACKROAD_MAX_MOTORWAY_SHARE` | `route.py` | 0.25 | the single definition of "backroad", deliberately used in all three places that need one so they cannot drift apart: `_backroad_band()` picks The Rally from below it, `is_thin` flags a Rally above it, and `_claim_order()` reads a pool with nothing above it as having no expressway to offer |
+| `JUNCTION_TIE_PER_KM` | `route.py` | 0.05 | how much busier than the quietest card The Rally may be before the screen counts as thin. Zero would fire on floating-point noise between two effectively identical roads |
+| `RALLY_MOTORWAY_STEP` | `route.py` | 0.05 | the resolution at which The Rally compares motorway share. Below one step, two routes are equally "off the motorway" and junction density decides; a step or more apart, the road with less motorway wins even though it stops more often. It is what stops the junction sort walking The Rally to the top of the backroad band. Absolute, like `BACKROAD_MAX_MOTORWAY_SHARE`, so a route's rank stays a property of the route. **The step is exactly the bound on how far The Rally's motorway share may exceed The Expressway's** — a route more than one bucket above The Rally's would have lost to it — so choosing 0.05 is choosing "the `% motorway` chips may be inverted by at most 5 points". Swept over 20,000 pools each, the measured max gap equals the step at 0.01, 0.025, 0.05, 0.10 and 0.25, and the junction cost paid for it moves smoothly (mean +0.25 j/km at 0.01 against +0.03 at 0.25). Nothing snaps at 0.05, so the constant is not load-bearing; 0.25 degenerates to the pre-fix junctions-only picker |
 | `NON_JUNCTION_ACTIONS` | `route.py` | `depart`, `arrive`, `continue` | every other maneuver action counts as a junction. A crossroads driven straight through produces no maneuver, so it is not counted — the measure is *decisions*, not intersections |
 | `MOTORWAY_FUNCTIONAL_CLASS` | `route.py` | 1 | HERE's motorway grade; the street attribute is more precise but is not always populated, so either counts |
 | `TIMEOUT_SECONDS` | `here.py` | 12.0 | live routing blocks a gunicorn thread, so it must fail fast |
 | `MAX_ALTERNATIVES` | `here.py` | 6 | HERE's own cap; asking for the maximum is what lets one call cover The Rally and The Expressway |
+| `SHORT_ALTERNATIVES` / `BACKROAD_ALTERNATIVES` | `api.py` | 3 / 3 | alternatives arrive in the same response and cost no extra request, so asking the `short` call for exactly one route saved nothing and starved the picker |
 | `FIT_PAD` / `FIT_MIN_SPAN_DEG` | `lrmap.js` | 0.12 / 0.002 | slack around a fitted route, folded into the bounding box because the zoom cannot be read back and adjusted afterwards. The floor stops a dead-straight route's zero-height box fitting at absurd zoom |
 | `MAX_SAMPLES_PER_RUN` | `store.py` | 600 | enough to verify a time, not enough to be a movement diary |
 | `MAX_TELEMETRY_PER_RUN` | `store.py` | 4000 | a device stuck in a loop cannot grow the table without bound |
@@ -913,6 +1022,96 @@ narrow `except` would turn a missing database into a 500 HTML page.
 The four client constants above the last row are **reasoned, not empirically tuned**. The telemetry
 is the instrument for tuning them: `accuracyM`, `fixGapMs`, `matchOffsetM` and `rejectionReasons`
 across a few real drives are exactly the distributions needed to set them properly.
+
+### `route.is_thin()` — what makes a screen bad
+
+Three independent conditions, an **or** and never an and. It runs *after* the cards are built and
+after every question HERE can be asked has been asked, so it triggers nothing — the caller logs a
+warning and the driver still gets the best screen available. All three must stay:
+
+| # | Condition | The failure it catches |
+| - | --------- | ---------------------- |
+| 1 | `len(cards) < len(PERSONAS)` | every persona claimed the same road because that is all HERE returned. A four-mile town trip was offered **one card** on a screen whose whole purpose is choosing between three |
+| 2 | `rally.motorway_share > BACKROAD_MAX_MOTORWAY_SHARE` | "The Rally" cast on a road that is three-quarters freeway. Seattle → Redmond really returned 81/77/82% motorway |
+| 3 | `_rally_key(best in _backroad_band(cards)) < _rally_key(rally)` | a Rally beaten on its own promise by a card beside it that is **also a backroad** — measured at 2.34/km against The Short Way's 1.34/km on a real half-mile hop |
+
+Condition 2 is about the *character* of the route and deliberately says nothing about how many cards
+came back. An earlier version made it an `and` with "fewer than three cards", which suppressed it in
+exactly the case that needs it most, and made it *intermittent* on top — whether it fired depended on
+how many alternatives HERE happened to return that minute.
+
+**Condition 3 compares The Rally only against cards that are themselves backroads, and that
+qualifier is load-bearing.** Judging a backroad against a freeway on junctions per kilometre is the
+same category error `_backroad_band()` exists to prevent: a motorway has almost no junctions per
+kilometre, which is exactly what makes it dull. Measured over six live trips before the filter, two
+of every three warnings were a genuine 0%-motorway Rally flagged purely because a 94%-motorway
+Expressway beside it scored 0.14/km against its 0.25/km. A warning that is a third noise is a
+warning nobody reads, so the false alarms would have cost the real ones too.
+
+**The picker and the judge must agree on who The Rally's peers are *and* on how to rank them, so
+both call `_backroad_band()` and both rank with `_rally_key()`.** Sharing the membership test alone
+is not enough: while the picker ranked the band on motorway-then-junctions and the judge compared
+junctions only, the judge flagged every deliberate trade the picker made — **2,783 false alarms per
+20,000 pools**, against 790 real misses. Judging on junctions where the picker ranks on
+motorway-then-junctions is the same category error as judging a backroad against a freeway, one
+level down. A warning that cries wolf on correct screens is how the real ones stop being read, so
+this would have cost more than it caught.
+
+And sharing the function is not enough either — the definition has to be set-independent.
+`_pick_rally` is handed the routes still unclaimed and `is_thin` the three finished cards, so any
+threshold derived from the argument gives the two different answers over their two different sets.
+Three versions were measured over 20,000 random pools before one held: a floor at the least-motorway
+member disagreed **535** times, an absolute ceiling above that floor **680**, an absolute threshold
+falling back to the whole list when empty **601**, and a plain `motorway_share <= 0.25` **zero**.
+Reaching condition 3 means condition 2 did not fire, so The Rally is a backroad and is therefore
+always inside the set it is judged against — which is what lets the `min()` drop its `default=`.
+Because the two now share a ranking as well, condition 3 can only fire when a persona claiming
+*earlier* took the road that would have made the better Rally, which is exactly the screen worth
+reporting: anything still unclaimed at The Rally's turn already lost to it under this comparison.
+That narrows it further than it first appears — the earlier claimant can only ever be **The Short
+Way**. In town order The Expressway claims *after* The Rally, from a subset The Rally has already
+minimised over `_rally_key()`; in motorway order its pick is above the 0.25 ceiling and so is not in
+`_backroad_band(cards)` at all. Measured over 30,000 pools, condition 3 fired 3,138 times and was
+attributable to The Short Way **3,138 times out of 3,138**. It is silent about The Expressway
+because the picker is correct rather than because it is blind: reverting the picker to junctions
+alone makes it fire on The Expressway 2,142 times, and restoring the decide-once claim order 672.
+Any future change to how The Rally is chosen has to move both helpers together, and has to keep
+membership and rank properties of the route rather than of the list it arrives in.
+
+Sharing one ranking does create the blind spot it looks like it should — two routes straddling a
+bucket boundary by a hair, where the picker prefers the lower bucket and the judge agrees it was
+right. It is real and negligible: of 19,355 full houses with a backroad Rally, 777 (4.0%) put The
+Rally more than 1 junction/km above a peer that `is_thin` stayed quiet about, but only **2 (0.01%)**
+involved a motorway difference small enough that both `% motorway` chips round to the same whole
+number. The other 775 are trades the driver can read straight off the two chips. The rate stays
+below 0.04% at every step from 0.01 to 0.25, so it is not a reason to retune.
+
+**It still fires on a trip where The Short Way is genuinely the quietest road, and that is correct.**
+On a half-mile hop there may be only three roads, and the shortest of them is also the one with the
+fewest junctions. No assignment makes both cards true — checked by hand over all 3! assignments —
+because The Short Way's claim is an objective fact and The Rally can only have that road by making
+its neighbour a lie. The screen really is not three honest choices, and saying so is the whole job of
+this predicate. It is not a defect to chase with more candidates.
+
+**A thin screen still pays `PERSONA_MULTIPLIER`, deliberately.** The obvious follow-up is to withhold
+The Rally's 1.25× when `is_thin` fires. It was considered and rejected, but only once the inversions
+were gone — and the order matters. Measured over 20,000 pools, the flagged screens broke down as
+**71%** "The Short Way is genuinely the quietest backroad", **11%** "The Expressway is holding a
+quieter backroad", and **18%** other. That 11% was the reviewer's real objection: there The Rally was
+not the harder road, it was simply the worse one, and the multiplier was unearned. All three faults
+above take that class to zero. What is left is a driver who took a genuinely longer, slower road on
+the screen they were shown, which is exactly what the multiplier is for; withholding it would punish
+them for a shortage of roads they had no part in. **The failure worth preventing was the inverted
+Rally, and it is prevented at the source — in `_claim_order()`, `_backroad_band()` and
+`_rally_key()` — rather than patched at the scoreboard.** Re-open this only if that 11% comes back.
+
+The 71% is also why "a rising rate of this log line" is a weaker signal than it looks: most of it is
+a structural constant that no claim order can fix, because The Short Way's claim is objective and
+must go first. It is the *change* in rate that means something, not the level.
+
+The warning exists because this class of failure is silent by construction: a bad screen still
+renders, still returns 200, and still lets you drive. Both faults above shipped and survived
+releases. A rising rate of that log line is the only signal that the pool needs another lever.
 
 ---
 
@@ -972,18 +1171,23 @@ The database reuses `DATABASE_URL` — no new connection string.
   drive consumes far more of the Base Plan's (undocumented) monthly quota than routing does — and
   the route cards now build **one map per card** rather than one shared preview, so planning costs
   roughly three times the tiles it used to.
-- **Planning costs two routing transactions, not one.** `routingMode=short` cannot be folded into
-  the `fast` call, so every plan makes both — and three when the backroad fallback fires. The wall
-  clock is unaffected (they run concurrently) but the quota is not. If the Base Plan turns out to be
-  tight, the honest lever is to drop The Short Way rather than to fake it from the `fast`
+- **Planning costs three routing transactions, not one.** Three personas need three genuinely
+  different roads, and neither `routingMode=short` nor `avoid[features]=controlledAccessHighway` can
+  be folded into the `fast` call, so every plan makes all three. The wall clock is unaffected (they
+  run concurrently, 0.6 s measured) but the quota is not — this is a **50% increase** over the
+  two-call version, taken deliberately because a screen offering one card is not the product. The
+  extra alternatives are free; only the extra *call* is billed. If the Base Plan turns out to be
+  tight, the honest lever is to drop a whole persona rather than to fake it from the `fast`
   alternatives, which is the thing that made "The Gridlock" a poor card in the first place.
-- **A failed plan still spends both transactions.** `pool.shutdown(wait=False)` returns the `fast`
-  error to the driver without joining the `short` worker, but it does not *cancel* it: the worker is
-  already running, so its request goes out and its reply is discarded. That is the trade — the
-  driver never waits for a call the error made pointless, and HERE is billed for it anyway. It also
-  means the stray call outlives the response, which is a real hazard for any test that asserts an
-  exact call count; `check_lr_here.py` has a `note_short`/`await_abandoned_short` pair for exactly
-  this, and spent a debugging session earning it.
+- **A failed plan still spends all three transactions.** `pool.shutdown(wait=False)` returns the
+  `fast` error to the driver without joining the `short` and backroad workers, but it does not
+  *cancel* them: they are already running, so their requests go out and their replies are discarded.
+  That is the trade — the driver never waits for calls the error made pointless, and HERE is billed
+  for them anyway. It also means **two** stray calls outlive the response, which is a real hazard for
+  any test that asserts an exact call count; `check_lr_here.py` has a `note_abandoned`/
+  `await_abandoned` pair for exactly this, and spent a debugging session earning it. It waits for
+  *both* siblings — an earlier version waited only for `short`, which was correct when `short` was
+  the only abandoned worker and became a race the moment the backroad call went unconditional.
 - **The Rally's "fewest junctions" is a proxy for decisions, not a count of intersections.** HERE
   returns no intersection or traffic-signal data, so `RouteOption.junctions` counts maneuvers, and a
   crossroads you drive straight through produces no maneuver. A twenty-signal high street therefore
@@ -1020,17 +1224,31 @@ The database reuses `DATABASE_URL` — no new connection string.
 
 ## 15. Verification
 
-Nine suites, in the session artifacts folder, **410 checks** total (55 + 34 + 66 + 34 + 68 + 47 + 34
-+ 57 + 15), plus **71 production checks** in two more that only mean anything against the deployed
-site. Re-run them after any change.
+Nine suites, in the session artifacts folder, **444 checks** total (88 + 34 + 65 + 34 + 68 + 47 + 34
++ 59 + 15), plus **71 production checks** in two more that only mean anything against the deployed
+site. Three further suites cover the picker specifically and want a live HERE key or a lot of
+seconds, so they are run on demand rather than every time: `check_three_options.py` (**49**, six real
+trips), `check_rally_drift.py` (**9**, the A/B behind §5) and `check_drift_controls.py` (**11**, the
+negative controls below). Re-run them after any change.
+
+**Tally the passes and compare the total to the number above, every time.** A suite that never ran
+prints nothing and a harness that counts nothing reports no failures, so a broken *runner* is
+indistinguishable from a clean run unless the count is checked. This has happened twice, both times
+in the shell rather than the tests: once from `"$dir\$n.py"` parsing as a property access on `$n`
+(write `${n}`), and once from a loop using `$f` for the fail count while `$dir` was called `$F` —
+PowerShell variable names are case-insensitive, so the first iteration overwrote the folder path
+with `0` and every later suite silently reported `pass=0 fail=0`. Two other things the runner has to
+get right: the suites are split across two virtualenvs (`webapp\.venv` has Flask but not Playwright,
+`%TEMP%\ptenv` the reverse — `check_lr_telemetry.py` imports `app`, so it needs the *app* venv), and
+they use two markers, `[PASS]` and `[ok]`, so counting only one undercounts by more than half.
 
 | Suite | Covers | Needs a key? |
 | ----- | ------ | ------------ |
-| `check_legalrally.py` | polyline round-trip against HERE's reference vector, persona classification (**that The Short Way really is the shortest and The Rally has the fewest junctions per km**), the backroad-fallback trigger, scoring and void rules, the full API loop end to end, and that the target survives a re-route | no — it blanks `HERE_API_KEY` before importing `app`, so it always tests the demo path even on a machine that has live keys |
+| `check_legalrally.py` | polyline round-trip against HERE's reference vector, persona classification (**that The Short Way really is the shortest, that The Rally has the fewest junctions per km, and that three distinct routes cast three distinct personas rather than collapsing onto one card**), all three `is_thin` conditions — including that a freeway with almost no junctions per km must not make a genuine backroad Rally look thin, and that a Rally *more motorway-ish than the card beside it* is thin however few junctions it has — **the claim order, on both pools where it went wrong: no motorway anywhere, and motorway present but only on the route The Short Way takes**, **that an uncast candidate cannot move the band The Rally is judged against**, **that The Rally never lands on the more motorway-ish road when a quieter-feeling one is free**, and **a 20,000-pool fuzz over twelve invariants `classify()` must hold on any input at all** — distinct personas, distinct routes, the right count, display order, no card both shown and borrowed, every persona accounted for, nothing raised, no *avoidable* inversion on any pool, picker and judge agreeing on the band, The Rally never in a higher motorway bucket than The Expressway, no meaningfully-beaten Rally left unreported, and no correct screen falsely flagged — scoring and void rules, the full API loop end to end, and that the target survives a re-route | no — it blanks `HERE_API_KEY` before importing `app`, so it always tests the demo path even on a machine that has live keys |
 | `check_lr_db.py` | every table against live PostgreSQL — profiles, routes, runs, samples, friends, leaderboards, streaks, stats — including that a demo run cannot extend a streak | no |
-| `check_lr_here.py` | every live HERE request parameter, with `requests.get` stubbed: no `departureTime`, `maxSpeed` not `speedLimit`, `controlledAccessHighway` not `motorway`, `alternatives` ≤ 6, `apiKey` as a query param, the `Referer` header, the 401→502 message, **that a plan asks for both a `fast` and a `short` route and only the fast one pays for alternatives**, **that a failed `fast` call answers the driver without waiting for its `short` sibling** (asserted against a deliberately slow stub, so the `with ThreadPoolExecutor(...)` form cannot come back), that a failed *fallback* still serves routes while a failed *primary* call does not, that search is biased when there is a point and **falls through to the geocoder when there is not**, and the 409 `demoOnly` refusal | no |
+| `check_lr_here.py` | every live HERE request parameter, with `requests.get` stubbed: no `departureTime`, `maxSpeed` not `speedLimit`, `controlledAccessHighway` not `motorway`, `alternatives` ≤ 6, `apiKey` as a query param, the `Referer` header, the 401→502 message, **that a plan always asks all three questions — `fast`, `short` and backroad — and that every one of them asks for alternatives, because alternatives cost no extra request**, **that a failed `fast` call answers the driver without waiting for its siblings** (asserted against a deliberately slow stub, so the `with ThreadPoolExecutor(...)` form cannot come back), that a failed *backroad* call still serves routes while a failed *primary* call does not, that search is biased when there is a point and **falls through to the geocoder when there is not**, and the 409 `demoOnly` refusal | no |
 | `check_lr_live.py` | the real HERE service: that the keys work, that the `Referer` is what makes them work, real traffic-aware targets, a real backroad Rally, real `maxSpeed` limits, a real recorded run, real biased search, and **real unfocused search** — a place name and a plain street address with no `lat`/`lng` at all, the path that was silently 400ing | **yes** — skips cleanly with none set |
-| `check_lr_browser2.py` | a real headless Chromium driving the whole game: consent overlay actually gates, autosuggest and destination picking, three route cards **named and ordered the way the picker promises, read from `data-distance`/`data-junctions` rather than from localised display text**, a full simulated drive, the pace indicator flipping colour, the result screen, launcher framing, the **motion lock genuinely making both address boxes `readOnly`**, and zero console errors | no — but it adapts, exercising real autosuggest and a live drive when a key is present |
+| `check_lr_browser2.py` | a real headless Chromium driving the whole game: consent overlay actually gates, autosuggest and destination picking, three route cards **named and ordered the way the picker promises, read from `data-distance`/`data-junctions` rather than from localised display text**, that **each card is a different persona** and that no tagline stutters its article (`Also the The Rally`), a full simulated drive, the pace indicator flipping colour, the result screen, launcher framing, the **motion lock genuinely making both address boxes `readOnly`**, and zero console errors | no — but it adapts, exercising real autosuggest and a live drive when a key is present |
 | `check_maneuver.js` (Node) | the maneuver card, old logic and new side by side over a synthetic route: that the **old** logic swaps the instruction 14 m before the junction, that the new one counts down through it, that `cumDistance == 0` on the depart instruction does not pin the card, and that it never overruns arrival | no |
 | `check_lr_telemetry.py` | the telemetry table, store and API against live PostgreSQL: every event kind, unknown kinds dropped, the per-run cap, batch truncation, the ordered read-back, and **every fault class `_concerns()` can report** — each one provoked with a synthetic trace and asserted, plus a clean trace diagnosed as clean | no |
 | `check_lr_map.py` | a real headless Chromium with the real `HERE_MAPS_JS_KEY`: that Maps JS loads, tiles return 200 (through the dev proxy), **every route card paints its own map** with real height and `© HERE`, **each card's own route is really drawn on it, proved in pixels**, **each card frames its route end to end, proved by both pins being in the DOM**, card maps let a vertical scroll through them, selecting a card does not scroll the page, the nav map follows, dragging releases follow, Recenter resumes it, the instruction advances and **never goes backwards**, telemetry reaches the database, fewer than 5 % of fixes are rejected on a clean drive, and the run is diagnosed as clean. It then plans a second drive **from Dallas**, deliberately nowhere near any constant in the code — see below | **yes** — needs `HERE_MAPS_JS_KEY` |
@@ -1053,6 +1271,41 @@ its own two suites, run against the deployed site:
 Between them they are the only evidence the production tile path works, since `_tile_base()` selects
 it precisely when the host is one HERE accepts — which a development machine never is. Run them
 after every deploy that touches the map.
+
+### A guard that has never failed has not been tested
+
+Three separate defects in the picker got through a green fuzz, and each time the reason was the
+same: the invariant was written in the shape of the fix rather than the shape of the promise.
+
+- `rally_inverted` was first scoped to pools with no motorway anywhere — *exactly* the set the claim
+  order fix handled — so it could not fail, and missed that a trip whose only motorway sits on the
+  shortest route still inverted 2.4% of the time.
+- It was then stated on junctions per kilometre, which was the objective the picker used *before*
+  `_rally_key()`. Against the current picker that counts 193 deliberate trades per 20,000 as
+  violations; against the previous one it could not see the motorway drift at all.
+
+So every guard here is paired with a **negative control** that reverts its own fix and re-runs the
+whole fuzz, asserting the guard fails and that a fault on one side of the picker/judge boundary does
+not land on the other side's guard. `check_drift_controls.py` runs three:
+
+| control | mutation | fails | leaves at zero |
+| --- | --- | ---: | --- |
+| A | `_pick_rally` ranks the band on junctions alone | `rally_drift` 679/20,000 | every judge-side guard |
+| B | `is_thin` condition 3 judges on junctions alone | `overreported` 2,783/20,000 | every picker-side guard |
+| C | the claim order is decided once, against the whole pool | `rally_inverted` 51/20,000 | `rally_drift`, and both judge-side guards |
+
+`check_rally_drift.py` is the A/B behind the numbers in §5.
+
+Control C is there because of control A. Under A the two picker-side guards fire on *identical*
+pools, which looks exactly like one of them being redundant — and "they state one defect from two
+directions, the driver's (*the `% motorway` chip contradicts the copy*) and the assignment's
+(*another card would have made a better Rally*)" is an explanation, not evidence. Coincidence under
+a single control is that control having one failure mode. **A second mutation is what settles it:**
+restoring the round-2 defect is completely invisible to `rally_drift` and is caught only by
+`rally_inverted`, so merging the two would lose a real class of fault. Prefer the separating
+experiment to the plausible story.
+
+**Write the invariant from the promise on the card, run the control, and only then believe it.**
 
 ### Proving a route is drawn takes pixels, not the DOM
 
@@ -1107,19 +1360,26 @@ Three habits come out of it, in order of usefulness:
 
 ### A test that swaps a global stub must account for work the code deliberately abandoned
 
-`plan()` answers a failed `fast` call without joining its `short` sibling, which is the correct
-behaviour and is [asserted](#15-verification). The consequence is that the abandoned worker is still
-running when the response is written, and it calls `requests.get` some time later — by which point a
-suite that stubs that global has moved on and installed the *next* stub. The stray call lands in the
-next test's log.
+`plan()` answers a failed `fast` call without joining its `short` and backroad siblings, which is the
+correct behaviour and is [asserted](#15-verification). The consequence is that the abandoned workers
+are still running when the response is written, and they call `requests.get` some time later — by
+which point a suite that stubs that global has moved on and installed the *next* stub. The stray
+calls land in the next test's log.
 
 It cost a real debugging session, because the symptom is a call count that is too high by one with
 nothing in the code under test to explain it, and it moves depending on thread scheduling. The fix
 is not to weaken the assertion to `>= 3`: an exact count is the only thing that catches a duplicated
-request, which is precisely the fault this app is prone to now that a plan makes two calls. Instead
-every stub that can serve a failing plan calls `note_short(params)`, and the test that provoked the
-failure calls `await_abandoned_short()` before the next stub goes in — which doubles as an assertion
-that the abandoned call really was made, and therefore really was billed.
+request, which is precisely the fault this app is prone to now that a plan makes three calls. Instead
+every stub that can serve a failing plan calls `note_abandoned(params)`, and the test that provoked
+the failure calls `await_abandoned()` before the next stub goes in — which doubles as an assertion
+that the abandoned calls really were made, and therefore really were billed.
+
+**It has to wait for every abandoned worker, not just one.** The first version tracked only the
+`short` call with a single `Event`, which was complete when `short` was the only sibling — and became
+a silent race the moment the backroad call stopped being conditional. It now waits on a `Condition`
+until every label in `_ABANDONED` has reported. The general lesson is that this primitive's
+membership is *derived from how many calls the code makes concurrently*, so adding a concurrent call
+means revisiting it.
 
 The general form: **if production code intentionally outlives its response, a test harness built on
 a mutable global has to wait for it.** Reaching for a sleep here would have been a flake generator;
