@@ -1579,7 +1579,7 @@ The database reuses `DATABASE_URL` — no new connection string.
 Nine suites, in the session artifacts folder, **461 checks** total (100 + 36 + 65 + 34 + 68 + 47 + 34
 + 62 + 15), plus **79 production checks** in three more that only mean anything against the deployed
 site. Nine further suites want a live HERE or Speech key, or a lot of seconds, so they are run on
-demand rather than every time: `check_three_options.py` (**49**, six real trips, and it takes a base
+demand rather than every time: `check_three_options.py` (**50**, six real trips, and it takes a base
 URL so it runs against production too), `check_rally_drift.py` (**9**, the A/B behind §5),
 `check_drift_controls.py` (**11**, the negative controls below), `check_reroute.py` (**15**, the
 reroute endpoint end to end), `check_reroute_ui.py` (**10**, the reroute and voice reproduction
@@ -1589,7 +1589,7 @@ below), `check_footer.py` (**35**, the platform-wide colophon removal) and `chec
 (**24**, the two review findings on that change, each with a negative control) and
 `check_drain.py` (**9**, the closing-batch ordering, with a control and a deadlock guard).
 `check_voice.py` (**17**) covers `/api/say`. Re-run them after any change. Everything above, run
-together, is **704**.
+together, is **705**.
 
 **Tally the passes and compare the total to the number above, every time.** A suite that never ran
 prints nothing and a harness that counts nothing reports no failures, so a broken *runner* is
@@ -1943,3 +1943,35 @@ The one trap in the fix: `flush()` publishes the **raw** POST promise as `run.in
 carrying its own `.then`. That handler calls `finish()` when the server reports arrival, so
 publishing the handled promise would leave `finish()` waiting on a promise whose resolution is
 waiting on `finish()`. Part 3 of the suite drives to arrival for precisely that reason.
+
+Verified where it matters: against `appbunker.org`, `check_six.py` went from **34/35** (the `410`) to
+**35/35**, and `check_drain.py` passes **9/9** — with its negative control still reproducing the
+`410` on the same production server. Fix on → `200`, fix patched out → `410`, same host, same
+latency, is the strongest form this proof takes.
+
+### Two constants in the suites were really measurements of a quiet loopback
+
+Running the suites against production a second time failed two checks that had nothing to do with
+the change under test. Both were numbers written while pointed at `127.0.0.1`, and both were worth
+fixing properly rather than nudging upward until green.
+
+- **`check_drain.py` waited a fixed 90 s for a test drive to arrive.** A test drive replays at 20×,
+  so the window has to cover `target ÷ 20` — and the target is a *live traffic-aware* ETA, a
+  different number every time it is asked for. Production offered a 2135 s route needing 107 s of
+  wall clock. A probe separated the two candidate explanations rather than guessing between them:
+  the countdown kept ticking the whole way and arrival came at 100 s with no `410`, so it was the
+  window and not the deadlock the fix could have introduced. The suite now reads the ETA off the
+  card and sizes its own window from it.
+- **`check_three_options.py` asserted every plan finished in under 2 s.** Measuring first showed
+  the budget was never really about our code: Seattle trips take 0.4–1.1 s on loopback and
+  0.7–1.6 s in production, but Dallas → Plano takes **1.5–1.85 s on loopback** and 1.8–2.3 s
+  remotely. The slow trip is slow at HERE, so the check passed locally by 0.15 s and was one bad
+  minute from failing anywhere. It is now two assertions, because one number cannot do both jobs:
+  the **median** carries the regression signal (an accidental extra HERE round trip costs ~0.5 s on
+  *every* trip, so it moves the median immediately) and the **worst case** gets a budget sized from
+  the measurement, with the network leg added back for a remote base.
+
+The general point: **a latency budget written against loopback is a measurement of your own machine,
+not a contract.** When one fails, measure the distribution before changing the number — otherwise
+you cannot tell a real slowdown from a constant that was always wrong, and the number you pick to
+make it green protects nothing.
