@@ -1225,11 +1225,12 @@ The database reuses `DATABASE_URL` — no new connection string.
 ## 15. Verification
 
 Nine suites, in the session artifacts folder, **444 checks** total (88 + 34 + 65 + 34 + 68 + 47 + 34
-+ 59 + 15), plus **71 production checks** in two more that only mean anything against the deployed
++ 59 + 15), plus **79 production checks** in three more that only mean anything against the deployed
 site. Three further suites cover the picker specifically and want a live HERE key or a lot of
 seconds, so they are run on demand rather than every time: `check_three_options.py` (**49**, six real
-trips), `check_rally_drift.py` (**9**, the A/B behind §5) and `check_drift_controls.py` (**11**, the
-negative controls below). Re-run them after any change.
+trips, and it takes a base URL so it runs against production too), `check_rally_drift.py` (**9**, the
+A/B behind §5) and `check_drift_controls.py` (**11**, the negative controls below). Re-run them after
+any change.
 
 **Tally the passes and compare the total to the number above, every time.** A suite that never ran
 prints nothing and a harness that counts nothing reports no failures, so a broken *runner* is
@@ -1267,6 +1268,7 @@ its own two suites, run against the deployed site:
 | ---------------- | -----: | ------ |
 | `verify_prod_maps.py` | 32 | the thing that cannot be tested locally at all — that `data-tile-base` is **empty** on `appbunker.org`, that a tile 200s straight from HERE with the browser's own referrer, and that the dev proxy **404s** there. Plus no forced `Referrer-Policy`, telemetry round-tripping through the production database, unknown kinds dropped, and a deliberately-backwards trace being reported as a regression in plain English |
 | `verify_prod_render2.py` | 39 | a real headless Chromium against production: every card map painting with **zero** tiles through the proxy, `© HERE` on each, **each route drawn on its own card, proved in pixels**, the geocoder answering with no bias point, the driver marker, follow/drag/Recenter, the maneuver card advancing over real HERE geometry, and a live drive's telemetry diagnosed clean |
+| `shot_prod_three.py` | 8 | the whole complaint, end to end and as a person sees it: plan the reported trip on production and assert **three** cards with three different names, no doubled article, nobody borrowing a name, The Expressway holding the most motorway, The Rally no more motorway-ish than it, a canvas per card and six A/B pins. Writes a screenshot of `#lr-options`, which is the only artefact that shows all three route lines drawn at once |
 
 Between them they are the only evidence the production tile path works, since `_tile_base()` selects
 it precisely when the host is one HERE accepts — which a development machine never is. Run them
