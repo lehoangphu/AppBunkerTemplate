@@ -1413,8 +1413,8 @@ URL so it runs against production too), `check_rally_drift.py` (**9**, the A/B b
 `check_drift_controls.py` (**11**, the negative controls below), `check_reroute.py` (**15**, the
 reroute endpoint end to end), `check_reroute_ui.py` (**10**, the reroute and voice reproduction
 in a real browser), `check_reroute_late.py` (**7**, the run-lifecycle guard) and
-`check_voice_retry.py` (**22**, the retry gating). `check_voice.py` (**15**) covers `/api/say`.
-Re-run them after any change. Everything above, run together, is **582**.
+`check_voice_retry.py` (**22**, the retry gating). `check_voice.py` (**17**) covers `/api/say`.
+Re-run them after any change. Everything above, run together, is **584**.
 
 **Tally the passes and compare the total to the number above, every time.** A suite that never ran
 prints nothing and a harness that counts nothing reports no failures, so a broken *runner* is
@@ -1445,7 +1445,7 @@ pass.** The runner now prints the last few lines of any suite that scored nothin
 | `check_lr_origin.py` | the typeable origin, mostly with geolocation **denied** — that the dead-end placeholder is gone and the note says what to do, then four ways to start: pick from the list, type and press Find without picking, type coordinates, and override a perfectly good fix. Then the traps the search layer can fall into: tabbing into a suggestion list must not close it under the focus that just arrived, Enter must choose, pressing Find inside the debounce window must cancel the pending search, and re-searching must rebuild the same maps rather than stranding them | **yes** — needs `HERE_API_KEY` |
 | `check_reroute.py` | `POST /runs/<id>/reroute` end to end against live HERE: that it answers with a *different* polyline, its own maneuver list and its own profile, that `rerouteCount` increments, that a **second** reroute from a different point also succeeds and differs again, and — the one that matters most — that `targetSeconds` does not move | **yes** — needs `HERE_API_KEY` |
 | `check_reroute_ui.py` | the reported drive-screen faults, in a real browser on a real non-simulated run with geolocation driven off route. Forces one reroute to 502, then asserts a **later one still fires** — the exact regression, which before the fix left 29 further off-route fixes producing nothing at all. Then that the map line is redrawn (`LRMap.setRoute` is wrapped and counted), that the turn card changes, that reroutes are rate-limited rather than fired every third fix, and that guidance is spoken by `/api/say` with **zero** `speechSynthesis` fallbacks. Takes `control` as a second argument to run the same drive with no forced failure, which is what proved the apply path was never at fault | **yes** — HERE and Speech |
-| `check_voice.py` | `/api/say`: real MP3 bytes with a valid frame header, `audio/mpeg`, a cacheable response, that the same text returns identical audio far faster the second time (0.86 s → 0.024 s), that different text synthesises separately, clean 400s on empty and over-long input, that SSML-hostile punctuation (`Rue de l'Église & 5th <Ave>`) is escaped rather than fatal, and — in a subprocess with the key stripped — that the module reports itself disabled and refuses cleanly instead of crashing | **yes** — falls back to testing only the 503 path with none set |
+| `check_voice.py` | `/api/say`: real MP3 bytes with a valid frame header, `audio/mpeg`, a cacheable response, that a cache hit skips the synthesis (**measured against the round-trip floor**, not a fixed ratio — see below), that different text synthesises separately, clean 400s on empty and over-long input, that SSML-hostile punctuation (`Rue de l'Église & 5th <Ave>`) is escaped rather than fatal, and — in a subprocess with the key stripped — that the module reports itself disabled and refuses cleanly instead of crashing | **yes** — falls back to testing only the 503 path with none set |
 | `check_reroute_late.py` | that a reroute resolving **after** its run has finished cannot redraw a destroyed map or bank distance onto a dead run. Holds the finish POST so the run sits finished-but-not-cleared — the only window in which the bug exists — then releases the reroute inside it. Carries a negative control that patches the old `!run` guard back into the served bundle and asserts it **does** redraw, so the test is known to be able to fail | **yes** — HERE |
 | `check_voice_retry.py` | that only a refused *voice* is retried. A timeout tries one voice and costs one interval; a 400 retries the fallback and returns audio; 401, 429 and 503 each try once and propagate; a refused fallback cannot loop; and `_synthesise` surfaces the HTTP status that decides all of it. The negative control restores the ungated retry and measures it taking **two** intervals (0.80 s against 0.40 s) | no — `_synthesise` is stubbed |
 
@@ -1502,6 +1502,33 @@ restoring the round-2 defect is completely invisible to `rally_drift` and is cau
 experiment to the plausible story.
 
 **Write the invariant from the promise, run the control, and only then believe it.**
+
+### A cache test measures the network unless you make it measure the cache
+
+`check_voice.py` asserted `warm < cold / 2`. On localhost that is 0.86 s against 0.024 s and passes
+enormously. Against production the same working cache measured **0.70 s cold, 0.38 s warm** and
+*failed* — because a warm hit there is almost entirely round trip, so the ratio was measuring the
+distance to Azure, not whether synthesis was skipped.
+
+Fixing the threshold would have been the wrong move. The test now times a trivially cheap request
+(`/legalrally/config`) on the same connection to get the **network floor**, and asserts the cache hit
+saves most of `cold - floor` — the part that actually was synthesis. Production: 0.89 s cold,
+0.235 s floor, so 0.65 s of synthesis, of which a hit saves **0.62 s**. Localhost: 1.00 s of
+synthesis, 1.00 s saved. One assertion, honest in both places.
+
+Then the corrected test passed for the wrong reason, which is the more dangerous half of this
+story. The server cache is process-wide and outlives a test run, so the fixed phrase
+"Turn left onto Main Street." was **already cached** from an earlier run: the "cold" request came
+back in 0.22 s against a 0.222 s floor — *negative* synthesis time — and both cache assertions
+passed with nothing whatsoever to prove. The give-away was in the detail string, not the verdict.
+
+Two rules came out of it, and they generalise past this suite:
+
+- **Make the cold input unique per run** (`uuid4` in the phrase). It costs one real synthesis per
+  run, which is precisely the thing being measured.
+- **Assert the precondition too.** `the cold request really did synthesise` (`cold - floor > 0.1 s`)
+  fails loudly instead of letting the two checks that depend on it pass vacuously. A test whose
+  setup silently no-ops is worse than no test, because it reports green.
 
 ### `time.sleep()` does not pump Playwright's sync dispatcher
 
