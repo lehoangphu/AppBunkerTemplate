@@ -682,4 +682,21 @@ $("#ma-call-hangup") && $("#ma-call-hangup").addEventListener("click", hangUp);
 $("#ma-call-mute") && $("#ma-call-mute").addEventListener("click", toggleMute);
 $("#ma-call-accept") && $("#ma-call-accept").addEventListener("click", acceptIncoming);
 
+/* Size the phone column to the *visual* viewport. On mobile the on-screen keyboard shrinks the
+   visual viewport without resizing the layout viewport, so without this the browser scrolls the
+   whole page to reveal the focused field — dragging the header off the top. Pinning `--ma-vh` to
+   visualViewport.height (and locking body scroll in CSS) keeps the header fixed while only the
+   message list scrolls. Falls back to 100dvh when the API is absent. */
+function syncViewportHeight() {
+  const vv = window.visualViewport;
+  const h = vv ? vv.height : window.innerHeight;
+  document.documentElement.style.setProperty("--ma-vh", h + "px");
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", syncViewportHeight);
+  window.visualViewport.addEventListener("scroll", syncViewportHeight);
+}
+window.addEventListener("orientationchange", () => setTimeout(syncViewportHeight, 200));
+syncViewportHeight();
+
 boot();

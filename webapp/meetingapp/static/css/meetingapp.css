@@ -16,10 +16,23 @@
   margin: 0;
   padding: 0;
   min-height: 100dvh;
+  height: var(--ma-vh, 100dvh);
+  overflow: hidden;
 }
 .shell:has(.ma-root) .colophon,
 .shell:has(.ma-root) .auth-fixed {
   display: none !important;
+}
+
+/* Phone-style app: the document itself must not scroll. When the on-screen keyboard opens, the
+   browser would otherwise scroll the whole page and push the header off the top — so we pin html/body
+   and let JS size `.ma-app` to the visual viewport (`--ma-vh`). The header stays put; only `.ma-msgs`
+   scrolls. */
+html:has(.ma-root),
+body:has(.ma-root) {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 .ma-root {
@@ -75,7 +88,7 @@
 .ma-app {
   width: 100%;
   max-width: 420px;
-  min-height: 100dvh;
+  min-height: var(--ma-vh, 100dvh);
   background: var(--ma-bg);
   position: relative;
   display: flex;
@@ -153,7 +166,7 @@
 
 /* ===== App shell ============================================================================ */
 .ma-app {
-  height: 100dvh;
+  height: var(--ma-vh, 100dvh);
 }
 .ma-views {
   flex: 1;
@@ -300,6 +313,7 @@
   border: 0;
   background: transparent;
   font: inherit;
+  font-size: 16px; /* keep >=16px so mobile Safari never zooms on focus */
   color: var(--ma-text);
   outline: none;
 }
@@ -781,7 +795,7 @@
   border-radius: 999px;
   padding: 0.6rem 0.9rem;
   font: inherit;
-  font-size: 0.92rem;
+  font-size: 16px; /* keep >=16px so mobile Safari never zooms on focus */
   outline: none;
 }
 .ma-composer-send {

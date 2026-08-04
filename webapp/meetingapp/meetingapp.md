@@ -212,6 +212,21 @@ CDN module URLs are pinned: `@azure/communication-common@2.3.1` and
 `@azure/communication-calling@1.34.1` from `esm.sh`. CSS uses `:has(.ma-root)` to scope shared-shell
 overrides to this page; all classes are `.ma-`-prefixed.
 
+**Mobile viewport lock (phone-style, non-zooming).** The app is a fixed phone column, not a
+scrollable document, so two things are pinned:
+
+- A page-specific `<meta name="viewport" … maximum-scale=1, user-scalable=no, viewport-fit=cover>`
+  in `{% block head %}` overrides the shared one in `base.html` (it comes after it, so it wins).
+  Combined with **16 px** `.ma-search-input` / `.ma-composer-input` font sizes, this stops mobile
+  Safari zooming when a field is focused. Inputs below 16 px are what trigger the focus-zoom, so keep
+  them ≥16 px.
+- `html`/`body` are `overflow:hidden` (scoped via `:has(.ma-root)`) and the phone column is sized to
+  the **visual viewport**, not `100dvh`: `syncViewportHeight()` writes `visualViewport.height` into a
+  `--ma-vh` custom property on every `visualViewport` resize/scroll (falling back to `100dvh`). When
+  the on-screen keyboard opens it shrinks the visual viewport rather than scrolling the document, so
+  the header and tab bar stay pinned (both `flex-shrink:0`) and only `.ma-msgs` scrolls — the top menu
+  never disappears while typing.
+
 ## Configuration
 
 MeetingApp reuses the platform's `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `FLASK_SECRET_KEY` and
