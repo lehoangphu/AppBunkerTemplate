@@ -1341,6 +1341,78 @@ on, cut on a word boundary. Books under `MIN_BLOCKS_FOR_OUTLINE = 20` blocks get
 `app.js` owns the library, the reader, the contents panel and discussion mode; `player.js` owns
 narration; `stream-capture.js` and `pcm-player.js` own the two halves of full-duplex audio.
 
+### The banner belongs to the library, the book gets the page
+
+`/bookreader` is two views in one document — the library and the open book — and `showReader(open)`
+is the **single** function that switches between them. Every element that differs between the two is
+listed there and nowhere else:
+
+| Element | Library | Book open |
+| ------- | ------- | --------- |
+| `#br-lede` — "Upload a book and listen to it read aloud…" | shown | **hidden** |
+| `#br-back` — **← Library** | **hidden** | shown, on the banner's own line |
+| `.br-hero-row` | plain | gains `is-reading`, which steps the banner down a size |
+| `#br-library` | shown | hidden |
+| `#br-reader` | hidden | shown |
+
+Before, `openBook()` and `closeBook()` each set `library.hidden` and `reader.hidden` inline. That was
+survivable with two elements and stops being so at five: the failure mode is a view assembled at one
+call site and half-assembled at the other, which shows up as the lede left stranded over an open book
+or a back button offered from the library. One function, called from both, cannot drift.
+
+Three consequences follow, and each is a deliberate answer to a question about *whose* page this is:
+
+- **The lede is addressed to someone who has not chosen a book yet.** Once a book is open it is
+  marketing copy sitting between the reader and what they are reading, so it goes.
+- **The back control lives in the hero, not in the reader header.** It is the reader's control, so it
+  is `hidden` until a book is open — but it is *positioned* beside the banner, because that is what
+  frees the row below for the book's own title (next section). `.br-hero-row` is a flex row with
+  `justify-content: space-between` and, crucially, `align-items: baseline` — centring would leave the
+  button visibly floating against a banner four times its size, where a shared baseline reads as one
+  line.
+- **`.br-hero` drops the shared `hero` width cap** (`max-width: none`). That cap exists to hold the
+  lede to a readable measure, and the lede keeps its own `34rem`; leaving it on the hero would stop
+  the back button 46 rem in while every other control in the reader sits on the 68 rem edge, which
+  reads as a misalignment rather than a decision.
+
+**The banner shrinks once a book is open** — `.br-hero-row.is-reading h1` takes it from the shared
+`clamp(2.5rem, 7vw, 4.5rem)` to `clamp(1.75rem, 5vw, 2.5rem)`. This is not decoration, it is what
+makes "beside the banner" true on a phone. At 320 px the content box is **272 px**; "Book Reader" at
+the original clamp's 2.5 rem floor is about **230 px** and the button about **85 px**, so with the
+16 px gap the row needs 331 px and `flex-wrap` drops the button onto a line of its own — exactly the
+layout being removed. The book-view clamp's own 1.75 rem floor makes the banner 28 px there and both
+fit with room to spare. Measured library → book: 40 → 28 px at 320 and 390, 54 → 38 at 768, 72 → 40
+at 1280 and above. The `flex-wrap` stays as a backstop for a text-size setting no measurement here
+anticipated.
+
+### The book's title has a row to itself
+
+`.br-reader-head` is a **grid**, `grid-template-columns: 1fr auto`, holding three children directly —
+no wrapper `<div>`:
+
+| Child | Placement |
+| ----- | --------- |
+| `#br-title` | `grid-column: 1 / -1` — spans the whole header, so nothing shares its row |
+| `#br-author` | `grid-column: 1` |
+| `#br-reader-vis` | `grid-column: 2; justify-self: end` |
+
+A grid rather than a flex column because **a `hidden` element generates no grid item at all**. A book
+with no author and no visibility control (someone else's book, or sign-in switched off) therefore has
+no second row — not an empty one. The flex equivalent needs a wrapper for the author, and a wrapper
+is a box whether or not it has anything in it, so it leaves a gap under the title that nothing
+explains.
+
+`#br-reader-vis` is **pinned** to column 2 rather than left to auto-placement. With auto-placement, a
+book with no author puts the control in the first free cell — row 2, *column 1*, hard left, under the
+title. The pin is invisible whenever an author exists, which is why a test has to hide the author to
+see it at all.
+
+Under `30rem` the header collapses to `grid-template-columns: 1fr` and the control moves to
+`grid-column: 1; justify-self: start`. A phone has no room for a title, an author and a control
+across two columns; stacking them is the honest answer and the two declarations are one decision —
+changing the columns without unpinning the control leaves it in a column that no longer exists as a
+right-hand edge.
+
 ### The library is two shelves, or one
 
 `loadLibrary()` renders from `{public, mine}` and lets `/config` decide how much of the ownership

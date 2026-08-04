@@ -50,6 +50,8 @@ const TOC_FILTER_FROM = 12;
 const $ = (id) => document.getElementById(id);
 
 const el = {
+  heroRow: $("br-hero-row"),
+  lede: $("br-lede"),
   library: $("br-library"),
   upload: $("br-upload"),
   drop: $("br-drop"),
@@ -779,8 +781,7 @@ async function openBook(bookId) {
   el.author.textContent = data.book.author || "";
   el.author.hidden = !data.book.author;
   renderReaderVisibility();
-  el.library.hidden = true;
-  el.reader.hidden = false;
+  showReader(true);
 
   closeContents();
   el.contents.hidden = state.chapters.length === 0;
@@ -822,11 +823,27 @@ function closeBook() {
   state.chapters = [];
   state.window = { start: 0, blocks: [] };
   closeContents();
-  el.reader.hidden = true;
+  showReader(false);
   el.readerVis.hidden = true;
   el.readerVis.replaceChildren();
-  el.library.hidden = false;
   loadLibrary();
+}
+
+/** Flip the page between the library and the open book.
+ *
+ * Five things change together and three of them live outside the reader section: the banner's lede,
+ * which explains the app to someone who has not chosen a book yet and is only noise once they have;
+ * the back control, which shares the banner's line so the book's title can have a row to itself;
+ * and the banner's own size, which drops once a book is open so both fit on that line on a narrow
+ * phone. They are switched here rather than at each call site because a view assembled in two
+ * places is a view that eventually disagrees with itself.
+ */
+function showReader(open) {
+  el.heroRow.classList.toggle("is-reading", open);
+  el.lede.hidden = open;
+  el.back.hidden = !open;
+  el.library.hidden = open;
+  el.reader.hidden = !open;
 }
 
 /** Show who can see the open book, for its owner, using the same control as the library card.
