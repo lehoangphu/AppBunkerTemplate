@@ -1,18 +1,23 @@
 """Turning a HERE response into three route characters.
 
-HERE hands back up to seven candidate routes with no notion of personality. This module normalises
-each one — geometry, cumulative distance/time profile, speed limits, maneuvers — and then casts
-three of them:
+HERE hands back candidate routes with no notion of personality. This module normalises each one —
+geometry, cumulative distance/time profile, speed limits, maneuvers — and then casts three of them:
 
-* **The Gridlock** — the honest fastest route through traffic as it is right now.
+* **The Short Way** — fewest metres on the ground, whatever that costs in time.
 * **The Expressway** — whichever candidate spends the most of its length on controlled-access road.
-* **The Rally** — whichever spends the least, i.e. the backroads.
+* **The Rally** — the backroad with the fewest junctions to negotiate.
 
-There is no "prefer motorway" parameter in the routing API, so Expressway is *selected*, not
-requested. Rally has a fallback: if every candidate is motorway-heavy, the caller re-asks with
-``avoid[features]=controlledAccessHighway``. Two personas can legitimately land on the same road —
-in a small town the fastest route *is* the backroad — and when they do, the card says so instead of
-inventing a third option.
+Only Expressway is purely a *selection*: there is no "prefer motorway" parameter, so it is picked
+out of whatever came back. The other two are **asked for**, because picking them out of a
+traffic-optimised set does not work:
+
+* Shortest is requested with ``routingMode=short``. Choosing the least-long of the fast
+  alternatives usually returns the fastest route again, so the card told the driver nothing.
+* Rally has a fallback that re-asks with ``avoid[features]=controlledAccessHighway`` when nothing
+  on offer is meaningfully a backroad.
+
+Two personas can legitimately land on the same road — in a small town the shortest way *is* the
+backroad — and when they do the card says so instead of inventing a third option.
 
 The profile built here is the whole basis of the game: ``cum_time`` at each vertex is what lets the
 pace indicator answer "how long does the rest of this take from where I am", and ``limits`` is what
@@ -30,20 +35,32 @@ from . import pace, polyline
 MOTORWAY_ATTRIBUTES = {"controlledaccesshighway", "motorway"}
 MOTORWAY_FUNCTIONAL_CLASS = 1
 
-PERSONAS = ("gridlock", "rally", "expressway")
+# Maneuver actions that are not a junction the driver has to negotiate. Everything else — turn,
+# keep, ramp, merge, exit, roundabout*, uTurn — is somewhere you slow down and make a decision.
+# `continue` is excluded deliberately: HERE emits it where a road changes name under your wheels,
+# which costs nothing to drive through.
+NON_JUNCTION_ACTIONS = {"depart", "arrive", "continue"}
+
+PERSONAS = ("shortest", "rally", "expressway")
 
 PERSONA_COPY = {
-    "gridlock": (
-        "The Gridlock",
-        "Straight through traffic, exactly as it is right now.",
+    "shortest": (
+        "The Short Way",
+        "Fewest miles on the ground. Not always the quickest.",
     ),
     "rally": (
         "The Rally",
-        "Backroads and side streets. Least motorway, most character.",
+        "Backroads and side streets, picked for the fewest junctions.",
     ),
     "expressway": (
         "The Expressway",
-        "Motorway dominant. Fewest junctions, longest straights.",
+        "Motorway dominant. Longest straights, fewest decisions.",
+    ),
+    # Retired, and kept only so a run recorded before the personas changed still shows the name it
+    # was driven under. Never offered: `PERSONAS` is what `classify` casts.
+    "gridlock": (
+        "The Gridlock",
+        "Straight through traffic, exactly as it is right now.",
     ),
 }
 
@@ -53,6 +70,10 @@ DISTINCT_METRES = 200.0
 # Above this share of motorway, a route is not a backroad and cannot honestly be cast as The Rally,
 # so the caller re-asks HERE with highways avoided.
 BACKROAD_MAX_MOTORWAY_SHARE = 0.25
+
+# How far above the least-motorway candidate still counts as "equally a backroad", so that junction
+# count rather than a fraction of a percent of motorway decides which one is the fun drive.
+RALLY_MOTORWAY_BAND = 0.05
 
 
 @dataclass
@@ -99,6 +120,23 @@ class RouteOption:
         """Seconds live traffic is costing over free flow — the "why" behind the target."""
         return max(0.0, self.duration - self.base_duration)
 
+    @property
+    def junctions(self) -> int:
+        """Junctions the driver has to negotiate — the closest thing the data has to "stops".
+
+        HERE reports no intersection count and no traffic signals, so this counts the maneuvers
+        that are not simply carrying on: every turn, fork, ramp, merge and roundabout. Junctions
+        you drive straight through do not appear in the data at all, which is the honest limit of
+        this measure — but it is what separates a clear run through the lanes from a route that
+        zig-zags across a grid.
+        """
+        return sum(1 for m in self.maneuvers if m.action not in NON_JUNCTION_ACTIONS)
+
+    @property
+    def junctions_per_km(self) -> float:
+        km = self.length_m / 1000.0
+        return (self.junctions / km) if km > 0 else 0.0
+
     def bounds(self) -> dict:
         lats = [p[0] for p in self.geometry.points]
         lngs = [p[1] for p in self.geometry.points]
@@ -119,6 +157,7 @@ class RouteOption:
             "trafficDelaySeconds": round(self.traffic_delay),
             "distanceM": round(self.length_m),
             "motorwayShare": round(self.motorway_share, 3),
+            "junctions": self.junctions,
             "polyline": self.encoded,
             "bounds": self.bounds(),
             "maneuvers": [m.as_json() for m in self.maneuvers],
@@ -328,18 +367,32 @@ def _same_route(a: RouteOption, b: RouteOption) -> bool:
     return abs(a.length_m - b.length_m) < DISTINCT_METRES and abs(a.duration - b.duration) < 30
 
 
+def _pick_rally(options: list[RouteOption]) -> RouteOption:
+    """The fun one: off the motorway, and with the fewest junctions to negotiate.
+
+    Sorting on motorway share alone picks whichever candidate happens to touch a slip road for
+    thirty metres less than the next, which is not a difference anybody can feel. So everything
+    within ``RALLY_MOTORWAY_BAND`` of the least-motorway candidate is treated as equally a
+    backroad, and junctions per kilometre — the thing that actually decides whether a drive flows
+    or stops — chooses between them.
+    """
+    floor = min(o.motorway_share for o in options)
+    band = [o for o in options if o.motorway_share <= floor + RALLY_MOTORWAY_BAND]
+    return min(band, key=lambda o: (o.junctions_per_km, o.duration))
+
+
 def classify(options: list[RouteOption]) -> list[RouteOption]:
-    """Cast the candidates as Gridlock / Rally / Expressway and return the distinct cards.
+    """Cast the candidates as Short Way / Rally / Expressway and return the distinct cards.
 
     A route that wins more than one persona keeps the first and lists the rest in ``also``, so the
-    driver is told "this is both the fastest and the least motorway" rather than shown a duplicate.
+    driver is told "this is both the shortest and the least motorway" rather than shown a duplicate.
     """
     if not options:
         return []
 
     picks = {
-        "gridlock": min(options, key=lambda o: (o.duration, o.length_m)),
-        "rally": min(options, key=lambda o: (o.motorway_share, o.duration)),
+        "shortest": min(options, key=lambda o: (o.length_m, o.duration)),
+        "rally": _pick_rally(options),
         "expressway": max(options, key=lambda o: (o.motorway_share, -o.duration)),
     }
 

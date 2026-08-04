@@ -124,18 +124,24 @@ def fetch_routes(
     *,
     alternatives: int = MAX_ALTERNATIVES,
     avoid_highways: bool = False,
+    mode: str = "fast",
     lang: str = "en-US",
 ) -> dict:
     """Ask HERE for traffic-aware car routes between two points.
 
     ``departureTime`` is deliberately absent: that is how you ask for "now, with live traffic".
+
+    ``mode`` is HERE's ``routingMode``: ``fast`` minimises time, ``short`` minimises distance.
+    ``short`` is the only way to actually get the shortest route — the least-long of the ``fast``
+    alternatives is usually the fastest route over again — and it still carries live traffic in its
+    duration, so the Target Time it produces is as honest as any other.
     """
     params = {
         "transportMode": "car",
         "origin": f"{origin[0]:.6f},{origin[1]:.6f}",
         "destination": f"{destination[0]:.6f},{destination[1]:.6f}",
         "alternatives": max(0, min(int(alternatives), MAX_ALTERNATIVES)),
-        "routingMode": "fast",
+        "routingMode": "short" if mode == "short" else "fast",
         "return": _RETURN,
         "spans": _SPANS,
         "lang": lang,

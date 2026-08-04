@@ -549,7 +549,11 @@
       var card = document.createElement("article");
       card.className = "lr-option";
       card.setAttribute("data-index", String(index));
+      // The three facts a check needs to prove the personas were picked correctly, exposed as data
+      // rather than left to be scraped back out of localised display text ("12.4 mi" / "20 km").
       card.setAttribute("data-persona", option.persona || "");
+      card.setAttribute("data-distance", String(option.distanceM || 0));
+      card.setAttribute("data-junctions", String(option.junctions || 0));
       if (index === selectedOffer) card.classList.add("is-selected");
 
       card.addEventListener("click", function (event) {

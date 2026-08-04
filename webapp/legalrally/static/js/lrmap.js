@@ -86,9 +86,10 @@
   }
 
   var COLOURS = {
-    gridlock: "#e0a800",
+    shortest: "#e0a800",
     rally: "#2ea043",
     expressway: "#4c8dff",
+    gridlock: "#e0a800", // retired persona, kept so an old saved run still draws in its own colour
     ahead: "#2ea043",
     done: "rgba(120,120,120,0.45)"
   };
@@ -156,14 +157,20 @@
   function addCard(element, points, persona) {
     if (!element || !points || points.length < 2) return;
 
-    var instance = makeMap(element, { interactive: false });
+    // Centred on the route's own start, not on the module default. `fit()` moves it immediately
+    // afterwards, so this only matters when the fit cannot be applied — and then the difference is
+    // between showing the top of this drive and showing an unrelated city.
+    var instance = makeMap(element, {
+      interactive: false,
+      center: { lat: points[0][0], lng: points[0][1] }
+    });
     var group = new H.map.Group();
     instance.map.addObject(group);
 
     group.addObject(new H.map.Polyline(lineOf(points), {
       style: {
         lineWidth: 5,
-        strokeColor: COLOURS[persona] || COLOURS.gridlock,
+        strokeColor: COLOURS[persona] || COLOURS.shortest,
         lineJoin: "round",
         lineCap: "round"
       }
@@ -191,16 +198,56 @@
     cards = [];
   }
 
+  // How much slack to leave around a fitted route, as a fraction of its own extent on each side.
+  // Padding is folded into the bounding box rather than applied afterwards as a zoom adjustment —
+  // see `fit()` for why reading the zoom back is not an option.
+  var FIT_PAD = 0.12;
+  // A route that runs dead straight east-west has zero height, and a box with a zero dimension
+  // fits at absurd zoom. Floor each span at roughly 200 m.
+  var FIT_MIN_SPAN_DEG = 0.002;
+
+  function padded(box) {
+    var top = box.getTop();
+    var bottom = box.getBottom();
+    var left = box.getLeft();
+    var right = box.getRight();
+
+    // A box that crosses the antimeridian has right < left, and widening it from those numbers
+    // produces nonsense. Such a route does not exist for a commute, so leave it exactly as HERE
+    // gave it rather than inventing a wrong answer.
+    if (right < left) return box;
+
+    var padY = Math.max((top - bottom) * FIT_PAD, FIT_MIN_SPAN_DEG);
+    var padX = Math.max((right - left) * FIT_PAD, FIT_MIN_SPAN_DEG);
+
+    return new H.geo.Rect(
+      Math.min(85, top + padY),
+      Math.max(-180, left - padX),
+      Math.max(-85, bottom - padY),
+      Math.min(180, right + padX)
+    );
+  }
+
   function fit(instance, group) {
     try {
       var box = group.getBoundingBox();
       if (!box) return;
       instance.map.getViewPort().resize();
-      instance.map.getViewModel().setLookAtData({ bounds: box }, true);
-      // `setLookAtData` fits the bounds exactly, so the line touches the frame edge. Back off one
-      // notch for breathing room and, more practically, so the A and B pins are not half cropped.
-      var zoom = instance.map.getZoom();
-      if (zoom > 1) instance.map.setZoom(zoom - 0.4, true);
+      // `setLookAtData` is the *only* call here, and that is the whole point.
+      //
+      // It does not take effect synchronously: the bounds are turned into a centre and a zoom on a
+      // later frame. So the obvious "fit, then back the zoom off a notch for padding" —
+      //
+      //     setLookAtData({ bounds: box });
+      //     map.setZoom(map.getZoom() - 0.4);   // WRONG
+      //
+      // reads the zoom from *before* the fit and then writes it back, discarding the fit entirely.
+      // The map keeps its old zoom and only the centre moves, so the middle of the route shows and
+      // both ends hang off the edge. Measured on a 508x158 card in Dallas: zoom stayed at the
+      // initial 12, minus 0.4 twice for the two fit passes, giving 11.2 — a value that has nothing
+      // to do with the route. Padding therefore goes *into the bounds*, so one call does everything
+      // and there is nothing to read back.
+      instance.map.getViewModel().setLookAtData({ bounds: padded(box) });
     } catch (err) {
       /* An un-laid-out container has no meaningful viewport yet; the next resize fixes it. */
     }

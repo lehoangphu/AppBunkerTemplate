@@ -27,8 +27,9 @@ BEAT_CAP_SECONDS = 300.0
 LATE_PENALTY_PER_MINUTE = 4
 MAX_LATE_PENALTY = 60
 
-# Taking the harder character is worth more than taking the motorway.
-PERSONA_MULTIPLIER = {"rally": 1.25, "gridlock": 1.0, "expressway": 1.05}
+# Taking the harder character is worth more than taking the motorway. `gridlock` is retired but
+# stays here so a run driven before the personas changed still scores the way it did on the day.
+PERSONA_MULTIPLIER = {"rally": 1.25, "shortest": 1.0, "gridlock": 1.0, "expressway": 1.05}
 
 STREAK_POINTS = 5
 MAX_STREAK_POINTS = 50

@@ -119,6 +119,7 @@ asserted by `check_lr_here.py`. Several plausible guesses are **wrong**:
 | Endpoint | `GET https://router.hereapi.com/v8/routes`, auth via **`apiKey=` query param** |
 | Traffic | **On by default. There is no `departureTime=now`** — *omitting* `departureTime` is how you ask for now. `departureTime=any` would disable time-dependent traffic |
 | `alternatives` | integer, **max 6**, default 0 |
+| `routingMode` | `fast` (default here) or `short`. **`short` is the only way to get a shortest-*distance* route** — the least-long of the `fast` alternatives is usually just the fastest route again. It is a separate request; the two cannot be combined. `short` still carries live traffic in its `duration` |
 | `return` | `polyline,actions,instructions,turnByTurnActions,summary,typicalDuration` — `instructions` requires `actions`; `turnByTurnActions` requires `polyline` |
 | `spans` | `maxSpeed,functionalClass,streetAttributes,length,duration` — **`maxSpeed`, not `speedLimit`** (deprecated). **Units are m/s.** Any `spans` requires `return=polyline` |
 | Highway avoidance | `avoid[features]=controlledAccessHighway` — **there is no `motorway` value** |
@@ -272,10 +273,20 @@ progress backwards and hand back time already spent.
    and, when signed in, stamps `profiles.consent_at`. It is `position: fixed; inset: 0` deliberately
    — as a plain in-flow section the plan screen sat right below it and could simply be scrolled to.
 2. **Plan.** `navigator.geolocation` fills the origin (provider-neutral), and `/api/suggest` backs
-   **both** address boxes. `POST /api/routes` makes **one** HERE call with `alternatives=6`, and a
-   second one with `avoid[features]=controlledAccessHighway` only when
-   `route.needs_backroad_fallback()` says nothing on offer is meaningfully a backroad — Rally is the
-   one persona that cannot be selected out of a motorway-biased set.
+   **both** address boxes. `POST /api/routes` makes **two** HERE calls concurrently — `routingMode=fast`
+   with `alternatives=6`, and `routingMode=short` with `alternatives=0` — and a third with
+   `avoid[features]=controlledAccessHighway` only when `route.needs_backroad_fallback()` says nothing
+   on offer is meaningfully a backroad.
+
+   **Why two calls and not one.** HERE will not hand back the shortest-distance route as one of the
+   `fast` alternatives; the least-long of those is almost always the fastest route again by another
+   name. `routingMode=short` is the only way to ask the question, and it is a whole separate request.
+   The two are issued together on a `ThreadPoolExecutor`, so the plan still costs one round trip of
+   wall clock (measured: 1.3 s for Space Needle → Redmond, against 1.2 s for the single call it
+   replaced) at the price of **doubling the routing transactions per plan** — see
+   [Known gaps](#14-known-gaps). The `short` call is an enhancement and fails like one: its error is
+   logged and swallowed, and the `fast` routes are served anyway. A failure of the *primary* call is
+   still reported.
 
    **The origin is typed as well as located.** It was `readonly` at first, on the reasoning that the
    phone already knows where it is. When geolocation fails — permission denied, a desktop with no
@@ -305,16 +316,45 @@ progress backwards and hand back time already spent.
    errors, the failure is logged and the routes from the first call are served anyway. Sharing a
    `try` with the primary call meant an optional request could throw away a complete set of good
    routes and show the driver an error instead. A failure of the *primary* call is still reported.
-3. **Classify** into three characters, by motorway share computed from
-   `spans=functionalClass,streetAttributes,length`:
-   - **The Gridlock** — `min(duration)`, the honest fastest-through-traffic route.
-   - **The Rally** — `min(motorway_share)`. Backroads, most character.
-   - **The Expressway** — `max(motorway_share)`. Fewest junctions.
+3. **Classify** into three characters. Motorway share comes from
+   `spans=functionalClass,streetAttributes,length`; junction count comes from the maneuver list.
+   - **The Short Way** (`shortest`) — `min(length_m)`, tie-broken on duration. Fewest miles on the
+     ground, not always the quickest.
+   - **The Rally** (`rally`) — fewest **junctions per km**, chosen from within the backroad band.
+   - **The Expressway** (`expressway`) — `max(motorway_share)`. Longest straights, fewest decisions.
+
+   **Why these three, and why two of them are *asked for* rather than picked.** An earlier set
+   offered "The Gridlock" — `min(duration)` — as the first card. It was the honest fastest route, but
+   it made a poor game: it is the route the driver's normal navigation app would have given them, so
+   the card said nothing, and against a target time derived from that same estimate it is the least
+   interesting thing to attempt. Distance is a genuinely different question, and HERE only answers it
+   if you ask (`routingMode=short`), which is why planning now costs two calls.
+
+   **The Rally is where the real judgement is.** "Fewest junctions" alone picks a motorway every
+   time — a freeway has almost no junctions per km, which is precisely what makes it dull. So the
+   candidates are filtered to the backroad band first: everything within `RALLY_MOTORWAY_BAND` (0.05)
+   of the least-motorway candidate is treated as *equally* a backroad, and the winner is the one with
+   the fewest junctions per km, tie-broken on duration. Widening the band would start letting
+   part-motorway routes win on junction count; narrowing it to zero would make it a pure
+   `min(motorway_share)` pick again with the junction measure doing nothing.
+
+   **Junctions are a proxy, and an honest one has to say what it misses.** HERE returns no
+   intersection count and no traffic-signal data. `RouteOption.junctions` counts maneuvers whose
+   `action` is not in `NON_JUNCTION_ACTIONS` (`depart`, `arrive`, `continue`) — so turn, keep, ramp,
+   merge, exit, roundabout* and uTurn all count. **A junction you drive straight through is
+   invisible to it**, which means a road with twenty signalled crossroads on the same street scores
+   the same as an empty lane. It is a measure of *decisions*, which correlates with the feel of a
+   rally route but is not the same thing.
 
    Two personas that resolve to the same geometry are shown **once**, with the other named in `also`
-   ("this is both the fastest and the least motorway"), rather than padded out with a fake third
+   ("this is both the shortest and the least motorway"), rather than padded out with a fake third
    card. `_same_route()` treats routes as identical when the encoded polyline matches, or when they
    are within `DISTINCT_METRES` (200 m) and 30 s of each other.
+
+   `PERSONA_COPY` still carries a `gridlock` entry even though nothing can be classified as one any
+   more, so a run driven before the change still renders the name it was driven under. `PERSONAS` is
+   the list of personas that can be *offered*, and `/config` is built from that — a retired persona
+   must never be advertised as something you can drive today.
 
    **Every card carries its own map.** The first version drew all three routes on one shared map
    above the cards, reasoning that the thing being compared is *how differently these routes go*,
@@ -333,13 +373,49 @@ progress backwards and hand back time already spent.
      (immediately, then again after 60 ms). A HERE map that measures a zero-height container renders
      nothing at all until told to look again.
 
+   **The fit is one call, and it has to be.** `fit()` calls `setLookAtData({ bounds })` and nothing
+   else. That looks like it is missing its padding step, and the missing step is the bug:
+
+   ```js
+   map.getViewModel().setLookAtData({ bounds: box });
+   map.setZoom(map.getZoom() - 0.4);   // WRONG — throws the fit away
+   ```
+
+   `setLookAtData` does not take effect synchronously. The bounds are turned into a centre and a
+   zoom on a later frame, so `getZoom()` reads the value from *before* the fit and writing it back
+   discards the fit entirely. The map keeps whatever zoom it started at and only the centre moves.
+   Padding therefore goes **into the bounds** — `padded()` widens the box by `FIT_PAD` (0.12) of its
+   own extent on each side, floored at `FIT_MIN_SPAN_DEG` so a dead-straight route with a zero-height
+   box does not fit at absurd zoom, and left alone entirely if it crosses the antimeridian.
+
+   This shipped broken and was invisible for two releases, for a reason worth keeping:
+
+   - **The failure looked like success.** The middle of a route stays in frame even when the fit has
+     failed completely, so a pixel check counting "is this route's colour on this card" passed. Only
+     the ends hung off the edge. Measured on a 508×158 card in Dallas: zoom stayed at the initial 12,
+     less 0.4 for each of the two fit passes, giving 11.2 — a number with no relationship to the
+     route at all. After the fix the same card fits at 10.01, and the 230px-wide cards beside it at
+     8.87, which is what a per-card fit is supposed to look like.
+   - **The test fixture was the code's fallback value.** `makeMap()` centred on Seattle when given
+     nothing, and every browser suite geolocated to Seattle. A total fit failure therefore still
+     produced a Seattle map with a Seattle route roughly in view. Reproducing it took nothing more
+     than planning a drive in Dallas. `addCard()` now passes the route's own start as the initial
+     centre, so a fit that cannot be applied degrades to "the top of this drive" rather than to an
+     unrelated city — and `check_lr_map.py` permanently plans one drive from Dallas.
+   - **The right assertion is the pins, not the pixels.** HERE does not put a `DomMarker` in the DOM
+     when it falls outside the viewport, so "both the A and B pins are present on every card" is a
+     direct statement that the *whole* route is framed. That is the check that fails when the fit
+     does; counting coloured pixels is not.
+
    `LRMap.clearCards()` runs before `innerHTML = ""` on every re-search, or each one leaks an
    `H.Map` and its tile requests. Selecting a card is now pure highlighting — it changes no map and,
    deliberately, does not scroll the page.
 
-   Each card carries `data-persona` alongside `data-index`. Nothing in the app reads it; it exists
-   so that "is the right route on the right card" can be asked of data rather than of the display
-   heading — see [Proving a route is drawn takes pixels](#proving-a-route-is-drawn-takes-pixels-not-the-dom).
+   Each card carries `data-persona`, `data-distance` and `data-junctions` alongside `data-index`.
+   Nothing in the app reads them; they exist so that "is the right route on the right card" and "is
+   the short way actually the shortest" can be asked of data rather than of a display heading or a
+   localised "12.4 mi" — see
+   [Proving a route is drawn takes pixels](#proving-a-route-is-drawn-takes-pixels-not-the-dom).
 4. **Lock.** `POST /api/runs` snapshots the route and writes `target_seconds` once.
 5. **Drive.** `watchPosition` at high accuracy; each fix repaints locally and is batched to
    `/api/runs/<id>/samples` every 10 fixes or 8 s. Maneuver cards advance by polyline offset and Web
@@ -448,7 +524,7 @@ Capability flags. Always 200 — this is how the page learns what works.
   "authEnabled": true,
   "user": null,
   "attribution": "",         // "© HERE" when live; "" in demo mode, where no HERE data is shown
-  "personas": [{"key": "gridlock", "name": "The Gridlock", "tagline": "…"}, …],
+  "personas": [{"key": "shortest", "name": "The Short Way", "tagline": "…"}, …],
   "limits": {"toleranceMps": 4.0, "voidAfterSeconds": 45, "beatCapSeconds": 300.0}
 }
 ```
@@ -496,9 +572,12 @@ place names, partial names and full street addresses, and returns the same
 | 404 | no drivable route between the two points |
 | 429 / 502 / 503 | passed straight through from `HereError.status` |
 
-Each option: `offerId`, `demo`, `persona`, `name`, `tagline`, `also[]`, `targetSeconds`,
-`typicalSeconds`, `freeflowSeconds`, `trafficDelaySeconds`, `distanceM`, `motorwayShare`, `polyline`,
-`bounds`, `maneuvers[]`.
+Each option: `offerId`, `demo`, `persona` (`shortest` | `rally` | `expressway`), `name`, `tagline`,
+`also[]`, `targetSeconds`, `typicalSeconds`, `freeflowSeconds`, `trafficDelaySeconds`, `distanceM`,
+`motorwayShare`, `junctions`, `polyline`, `bounds`, `maneuvers[]`.
+
+Serving this costs **two** HERE routing calls in the ordinary case (`fast` + `short`, issued
+concurrently) and three when the backroad fallback fires.
 
 With no key, a missing destination is **invented** ~8.4 km away rather than rejected, so the whole
 game is playable on a fresh clone with no account anywhere.
@@ -739,8 +818,10 @@ Enforced in code, not stated in copy:
 
 Scoring: `FINISH_POINTS` 100, plus up to `MAX_BEAT_BONUS` 60 scaled linearly to the cap, minus
 `LATE_PENALTY_PER_MINUTE` 4/min capped at `MAX_LATE_PENALTY` 60, times
-`PERSONA_MULTIPLIER {rally: 1.25, expressway: 1.05, gridlock: 1.0}`, plus `STREAK_POINTS` 5 per
-consecutive finish capped at `MAX_STREAK_POINTS` 50. Never below zero.
+`PERSONA_MULTIPLIER {rally: 1.25, expressway: 1.05, shortest: 1.0, gridlock: 1.0}`, plus
+`STREAK_POINTS` 5 per consecutive finish capped at `MAX_STREAK_POINTS` 50. Never below zero.
+`gridlock` is retired and unreachable from `classify()`, but stays in the table so a run driven
+before the personas changed still scores the way it did on the day.
 
 The persona multiplier and the streak are the upside, and **both are things you can earn at zero
 mph** — that is the whole design: the points are in the choosing and the showing up.
@@ -755,18 +836,23 @@ score — runs with no API key at all, on a fresh clone.
 Three profiles, each a `time_factor` multiple of a nominal straight-line time
 (`NOMINAL_SECONDS_PER_METRE` = 1/11 m/s) so duration is **independent of the random bends**:
 
-| Persona | `time_factor` | `motorway_fraction` | Character |
-| ------- | ------------- | ------------------- | --------- |
-| gridlock | 1.00 | 0.12 | the fastest |
-| expressway | 1.07 | 0.62 | most motorway |
-| rally | 1.26 | 0.00 | no motorway, slowest |
+| Profile | `time_factor` | `motorway_fraction` | `wiggle` | Character |
+| ------- | ------------- | ------------------- | -------- | --------- |
+| shortest | 1.00 | 0.12 | 200 m | straightest, so shortest |
+| expressway | 1.07 | 0.62 | 2300 m | most motorway |
+| rally | 1.26 | 0.00 | 1100 m | no motorway, slowest |
+
+The profile keys are persona names, but they are only *generators* — the synthesised responses go
+through the same `route.classify()` as a live reply, so the demo exercises the real picker rather
+than asserting its own labels. `wiggle` is what makes the shortest profile actually come out
+shortest.
 
 Motorway spans get a run through the middle sized by `motorway_fraction`, with duration distributed by
 length weighted `1/MOTORWAY_SPEED_RATIO` (1.7) on those spans and then normalised to the target.
 
 > Deriving duration from the *realized* geometry length was the original design and it was wrong: the
-> Rally's extra bends made it come out faster than the Gridlock, both personas resolved to the same
-> route, and the demo showed **two** cards instead of three.
+> Rally's extra bends made it come out faster than the fast profile, both personas resolved to the
+> same route, and the demo showed **two** cards instead of three.
 
 **A live HERE outage returns 502/429 — it does not fall back to demo.** Falling back would fabricate
 roads for someone at a wheel. Demo is used only when *no key at all* is configured, and even then only
@@ -808,9 +894,12 @@ narrow `except` would turn a missing database into a 500 HTML page.
 | `RUN_TTL_SECONDS` / `MAX_RUNS` | `api.py` | 21600 / 200 | a commute is not six hours |
 | `DISTINCT_METRES` | `route.py` | 200.0 | below this (and 30 s) two routes are the same route |
 | `BACKROAD_MAX_MOTORWAY_SHARE` | `route.py` | 0.25 | above this a route is not a backroad, so The Rally must be re-requested with highways avoided rather than selected from what came back |
+| `RALLY_MOTORWAY_BAND` | `route.py` | 0.05 | how far above the least-motorway candidate still counts as *equally* a backroad. The Rally is picked on junctions per km from inside this band; without the band a motorway would win outright, since a freeway has almost no junctions per km |
+| `NON_JUNCTION_ACTIONS` | `route.py` | `depart`, `arrive`, `continue` | every other maneuver action counts as a junction. A crossroads driven straight through produces no maneuver, so it is not counted — the measure is *decisions*, not intersections |
 | `MOTORWAY_FUNCTIONAL_CLASS` | `route.py` | 1 | HERE's motorway grade; the street attribute is more precise but is not always populated, so either counts |
 | `TIMEOUT_SECONDS` | `here.py` | 12.0 | live routing blocks a gunicorn thread, so it must fail fast |
-| `MAX_ALTERNATIVES` | `here.py` | 6 | HERE's own cap; asking for the maximum is what lets one call cover three personas |
+| `MAX_ALTERNATIVES` | `here.py` | 6 | HERE's own cap; asking for the maximum is what lets one call cover The Rally and The Expressway |
+| `FIT_PAD` / `FIT_MIN_SPAN_DEG` | `lrmap.js` | 0.12 / 0.002 | slack around a fitted route, folded into the bounding box because the zoom cannot be read back and adjusted afterwards. The floor stops a dead-straight route's zero-height box fitting at absurd zoom |
 | `MAX_SAMPLES_PER_RUN` | `store.py` | 600 | enough to verify a time, not enough to be a movement diary |
 | `MAX_TELEMETRY_PER_RUN` | `store.py` | 4000 | a device stuck in a loop cannot grow the table without bound |
 | `MAX_TELEMETRY_BATCH` | `api.py` | 500 | one POST's worth; only bites a client that has gone wrong |
@@ -883,6 +972,26 @@ The database reuses `DATABASE_URL` — no new connection string.
   drive consumes far more of the Base Plan's (undocumented) monthly quota than routing does — and
   the route cards now build **one map per card** rather than one shared preview, so planning costs
   roughly three times the tiles it used to.
+- **Planning costs two routing transactions, not one.** `routingMode=short` cannot be folded into
+  the `fast` call, so every plan makes both — and three when the backroad fallback fires. The wall
+  clock is unaffected (they run concurrently) but the quota is not. If the Base Plan turns out to be
+  tight, the honest lever is to drop The Short Way rather than to fake it from the `fast`
+  alternatives, which is the thing that made "The Gridlock" a poor card in the first place.
+- **A failed plan still spends both transactions.** `pool.shutdown(wait=False)` returns the `fast`
+  error to the driver without joining the `short` worker, but it does not *cancel* it: the worker is
+  already running, so its request goes out and its reply is discarded. That is the trade — the
+  driver never waits for a call the error made pointless, and HERE is billed for it anyway. It also
+  means the stray call outlives the response, which is a real hazard for any test that asserts an
+  exact call count; `check_lr_here.py` has a `note_short`/`await_abandoned_short` pair for exactly
+  this, and spent a debugging session earning it.
+- **The Rally's "fewest junctions" is a proxy for decisions, not a count of intersections.** HERE
+  returns no intersection or traffic-signal data, so `RouteOption.junctions` counts maneuvers, and a
+  crossroads you drive straight through produces no maneuver. A twenty-signal high street therefore
+  scores as well as an empty lane. Getting this right needs a road-network data source we do not
+  have; the band-then-junctions pick in `_pick_rally` is the best available approximation.
+- **`routingMode=short` is unmeasured outside the cities it was tried in.** Shortest-distance
+  routing can favour oddly small roads, and nothing checks that The Short Way is *pleasant* — only
+  that it is short. Verified sane in Seattle, Dallas, London and Sydney; that is the whole sample.
 - **The two tile paths need two different suites, and always will.** `check_lr_map.py` can only ever
   exercise the *proxy*, because `_tile_base()` picks the proxy precisely when the host is one HERE
   will not accept — which localhost is. `verify_prod_maps.py` and `verify_prod_render2.py` are the
@@ -911,20 +1020,20 @@ The database reuses `DATABASE_URL` — no new connection string.
 
 ## 15. Verification
 
-Nine suites, in the session artifacts folder, **394 checks** total (54 + 34 + 59 + 34 + 68 + 40 + 34
-+ 56 + 15), plus **71 production checks** in two more that only mean anything against the deployed
+Nine suites, in the session artifacts folder, **410 checks** total (55 + 34 + 66 + 34 + 68 + 47 + 34
++ 57 + 15), plus **71 production checks** in two more that only mean anything against the deployed
 site. Re-run them after any change.
 
 | Suite | Covers | Needs a key? |
 | ----- | ------ | ------------ |
-| `check_legalrally.py` | polyline round-trip against HERE's reference vector, persona classification, the backroad-fallback trigger, scoring and void rules, the full API loop end to end, and that the target survives a re-route | no — it blanks `HERE_API_KEY` before importing `app`, so it always tests the demo path even on a machine that has live keys |
+| `check_legalrally.py` | polyline round-trip against HERE's reference vector, persona classification (**that The Short Way really is the shortest and The Rally has the fewest junctions per km**), the backroad-fallback trigger, scoring and void rules, the full API loop end to end, and that the target survives a re-route | no — it blanks `HERE_API_KEY` before importing `app`, so it always tests the demo path even on a machine that has live keys |
 | `check_lr_db.py` | every table against live PostgreSQL — profiles, routes, runs, samples, friends, leaderboards, streaks, stats — including that a demo run cannot extend a streak | no |
-| `check_lr_here.py` | every live HERE request parameter, with `requests.get` stubbed: no `departureTime`, `maxSpeed` not `speedLimit`, `controlledAccessHighway` not `motorway`, `alternatives` ≤ 6, `apiKey` as a query param, the `Referer` header, the 401→502 message, that a failed *fallback* still serves routes while a failed *primary* call does not, that search is biased when there is a point and **falls through to the geocoder when there is not**, and the 409 `demoOnly` refusal | no |
+| `check_lr_here.py` | every live HERE request parameter, with `requests.get` stubbed: no `departureTime`, `maxSpeed` not `speedLimit`, `controlledAccessHighway` not `motorway`, `alternatives` ≤ 6, `apiKey` as a query param, the `Referer` header, the 401→502 message, **that a plan asks for both a `fast` and a `short` route and only the fast one pays for alternatives**, **that a failed `fast` call answers the driver without waiting for its `short` sibling** (asserted against a deliberately slow stub, so the `with ThreadPoolExecutor(...)` form cannot come back), that a failed *fallback* still serves routes while a failed *primary* call does not, that search is biased when there is a point and **falls through to the geocoder when there is not**, and the 409 `demoOnly` refusal | no |
 | `check_lr_live.py` | the real HERE service: that the keys work, that the `Referer` is what makes them work, real traffic-aware targets, a real backroad Rally, real `maxSpeed` limits, a real recorded run, real biased search, and **real unfocused search** — a place name and a plain street address with no `lat`/`lng` at all, the path that was silently 400ing | **yes** — skips cleanly with none set |
-| `check_lr_browser2.py` | a real headless Chromium driving the whole game: consent overlay actually gates, autosuggest and destination picking, three route cards, a full simulated drive, the pace indicator flipping colour, the result screen, launcher framing, the **motion lock genuinely making both address boxes `readOnly`**, and zero console errors | no — but it adapts, exercising real autosuggest and a live drive when a key is present |
+| `check_lr_browser2.py` | a real headless Chromium driving the whole game: consent overlay actually gates, autosuggest and destination picking, three route cards **named and ordered the way the picker promises, read from `data-distance`/`data-junctions` rather than from localised display text**, a full simulated drive, the pace indicator flipping colour, the result screen, launcher framing, the **motion lock genuinely making both address boxes `readOnly`**, and zero console errors | no — but it adapts, exercising real autosuggest and a live drive when a key is present |
 | `check_maneuver.js` (Node) | the maneuver card, old logic and new side by side over a synthetic route: that the **old** logic swaps the instruction 14 m before the junction, that the new one counts down through it, that `cumDistance == 0` on the depart instruction does not pin the card, and that it never overruns arrival | no |
 | `check_lr_telemetry.py` | the telemetry table, store and API against live PostgreSQL: every event kind, unknown kinds dropped, the per-run cap, batch truncation, the ordered read-back, and **every fault class `_concerns()` can report** — each one provoked with a synthetic trace and asserted, plus a clean trace diagnosed as clean | no |
-| `check_lr_map.py` | a real headless Chromium with the real `HERE_MAPS_JS_KEY`: that Maps JS loads, tiles return 200 (through the dev proxy), **every route card paints its own map** with real height and `© HERE`, **each card's own route is really drawn on it, proved in pixels**, card maps let a vertical scroll through them, selecting a card does not scroll the page, the nav map follows, dragging releases follow, Recenter resumes it, the instruction advances and **never goes backwards**, telemetry reaches the database, fewer than 5 % of fixes are rejected on a clean drive, and the run is diagnosed as clean | **yes** — needs `HERE_MAPS_JS_KEY` |
+| `check_lr_map.py` | a real headless Chromium with the real `HERE_MAPS_JS_KEY`: that Maps JS loads, tiles return 200 (through the dev proxy), **every route card paints its own map** with real height and `© HERE`, **each card's own route is really drawn on it, proved in pixels**, **each card frames its route end to end, proved by both pins being in the DOM**, card maps let a vertical scroll through them, selecting a card does not scroll the page, the nav map follows, dragging releases follow, Recenter resumes it, the instruction advances and **never goes backwards**, telemetry reaches the database, fewer than 5 % of fixes are rejected on a clean drive, and the run is diagnosed as clean. It then plans a second drive **from Dallas**, deliberately nowhere near any constant in the code — see below | **yes** — needs `HERE_MAPS_JS_KEY` |
 | `check_lr_origin.py` | the typeable origin, mostly with geolocation **denied** — that the dead-end placeholder is gone and the note says what to do, then four ways to start: pick from the list, type and press Find without picking, type coordinates, and override a perfectly good fix. Then the traps the search layer can fall into: tabbing into a suggestion list must not close it under the focus that just arrived, Enter must choose, pressing Find inside the debounce window must cancel the pending search, and re-searching must rebuild the same maps rather than stranding them | **yes** — needs `HERE_API_KEY` |
 
 `check_lr_live.py` is the only one that spends HERE routing transactions, and the only one that can
@@ -958,9 +1067,9 @@ place. `lrmap.js` pins `H.Map.EngineType.P2D`, and P2D paints map objects into a
 - **Screenshot the card instead.** Playwright's element screenshot is engine-agnostic, immune to
   tainting, and measures what a person actually sees. `lr_paint.py` holds the helper.
 - **Counting colours proves two things at once.** Each persona is stroked in its own colour
-  (`gridlock #e0a800`, `rally #2ea043`, `expressway #4c8dff`), so the count says both that the line
+  (`shortest #e0a800`, `rally #2ea043`, `expressway #4c8dff`), so the count says both that the line
   was drawn *and* that the card drew **its own** route rather than sharing one map. Measured on
-  production: the Gridlock card held 858 amber pixels against 27 of anything else, the Rally card
+  production: the Short Way card held 858 amber pixels against 27 of anything else, the Rally card
   322 green against 50.
 - **Test the ratio, not a bare threshold.** Every card carries a few dozen pixels of the
   destination marker's blue, so "any expressway-coloured pixel means the expressway route is here"
@@ -968,3 +1077,50 @@ place. `lrmap.js` pins `H.Map.EngineType.P2D`, and P2D paints map objects into a
   anything else.
 - This is why each card carries `data-persona`: the check has to know which colour to expect, and
   parsing the display heading would pin the test to copy rather than to data.
+- **Pixels cannot tell you the fit is right, though** — the middle of a route stays in frame even
+  when the fit has failed entirely. For that, count the pins. See the next section.
+
+### Never let a test fixture be the code's fallback value
+
+The card-map fit shipped broken and stayed broken through two releases with a suite of 394 checks
+passing over it. The bug is described in [§5](#5-the-game-loop); the *reason nothing caught it* is
+worth its own heading, because it is a mistake that can be repeated in any app in this repo.
+
+`makeMap()` centred on `47.62, -122.35` — Seattle — when it was given no centre. Every browser suite
+set `geolocation` to `47.6205, -122.3493` — Seattle. So when the fit failed completely and the map
+stayed on its fallback, the map still showed the right city with the route roughly in frame. Every
+assertion passed, and each one passed *for the wrong reason*. Reproducing the fault took no
+cleverness at all once the coincidence was noticed: plan a drive in Dallas and the route is nowhere
+to be seen.
+
+Three habits come out of it, in order of usefulness:
+
+1. **Pick fixtures that share nothing with the code's constants.** `check_lr_map.py` now plans a
+   second drive from Dallas to Fort Worth for exactly this reason, and it is the check that would
+   fail first if the fit regressed.
+2. **Make the fallback itself informative.** `addCard()` passes the route's own start as the initial
+   centre, so a failed fit now degrades to "the top of this drive" — visibly wrong in a useful
+   direction, rather than plausibly right.
+3. **Assert the property, not a symptom of it.** "Some of this route's colour is on this card" is a
+   symptom. "Both endpoint pins are in the DOM" is the property — HERE culls a `DomMarker` that
+   falls outside the viewport, so it is a direct statement that the whole route is framed.
+
+### A test that swaps a global stub must account for work the code deliberately abandoned
+
+`plan()` answers a failed `fast` call without joining its `short` sibling, which is the correct
+behaviour and is [asserted](#15-verification). The consequence is that the abandoned worker is still
+running when the response is written, and it calls `requests.get` some time later — by which point a
+suite that stubs that global has moved on and installed the *next* stub. The stray call lands in the
+next test's log.
+
+It cost a real debugging session, because the symptom is a call count that is too high by one with
+nothing in the code under test to explain it, and it moves depending on thread scheduling. The fix
+is not to weaken the assertion to `>= 3`: an exact count is the only thing that catches a duplicated
+request, which is precisely the fault this app is prone to now that a plan makes two calls. Instead
+every stub that can serve a failing plan calls `note_short(params)`, and the test that provoked the
+failure calls `await_abandoned_short()` before the next stub goes in — which doubles as an assertion
+that the abandoned call really was made, and therefore really was billed.
+
+The general form: **if production code intentionally outlives its response, a test harness built on
+a mutable global has to wait for it.** Reaching for a sleep here would have been a flake generator;
+the worker signals its own arrival instead, so there is no timing constant to tune.

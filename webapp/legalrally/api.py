@@ -19,6 +19,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from flask import current_app, jsonify, request, session
 from sqlalchemy.exc import SQLAlchemyError
@@ -102,9 +103,15 @@ def register_api(bp) -> None:
             authEnabled=auth.is_configured(),
             user=_user(),
             attribution=here.ATTRIBUTION if here.is_enabled() else "",
+            # Driven from PERSONAS, not from PERSONA_COPY, so a retired persona kept for the sake
+            # of old saved runs is never advertised as something you can drive today.
             personas=[
-                {"key": key, "name": name, "tagline": tagline}
-                for key, (name, tagline) in route.PERSONA_COPY.items()
+                {
+                    "key": key,
+                    "name": route.PERSONA_COPY[key][0],
+                    "tagline": route.PERSONA_COPY[key][1],
+                }
+                for key in route.PERSONAS
             ],
             limits={
                 "toleranceMps": scoring.SPEED_TOLERANCE_MPS,
@@ -149,9 +156,14 @@ def register_api(bp) -> None:
     def plan():
         """Offer three route characters between two points.
 
-        One call with ``alternatives=6`` normally covers all three personas. A second call is made
-        only when nothing on offer is meaningfully a backroad route, because Rally is the one persona
-        that cannot be selected out of a motorway-biased set.
+        Two calls go out together: ``routingMode=fast`` with the maximum alternatives, which covers
+        Expressway and Rally, and ``routingMode=short``, which is the only way to actually get the
+        shortest route. They are issued **concurrently** because each blocks for up to
+        ``here.TIMEOUT_SECONDS``, and running them in sequence would put that wait on the driver
+        twice while they stand in a car park.
+
+        A third call is made only when nothing on offer is meaningfully a backroad, because Rally is
+        the one persona that cannot be selected out of a motorway-biased set.
         """
         payload = request.get_json(silent=True) or {}
         origin = _coords(payload, "origin")
@@ -166,25 +178,55 @@ def register_api(bp) -> None:
             destination = demo.invent_destination(origin)
 
         if live:
+            # `shutdown(wait=False)` rather than a `with` block, deliberately. The context manager's
+            # __exit__ is shutdown(wait=True), so returning the `fast` failure from inside it would
+            # first join the `short` worker — turning a 100 ms 429 into a wait of up to
+            # here.TIMEOUT_SECONDS, on a gunicorn thread that serves every app in the process. The
+            # error belongs to the driver now, not after the call it no longer needs.
+            pool = ThreadPoolExecutor(max_workers=2)
             try:
-                cards = route.classify(route.parse_response(here.fetch_routes(origin, destination)))
-            except here.HereError as exc:
-                return jsonify(error=str(exc)), exc.status
+                fast = pool.submit(here.fetch_routes, origin, destination)
+                short = pool.submit(
+                    here.fetch_routes, origin, destination, alternatives=0, mode="short"
+                )
+                try:
+                    options = route.parse_response(fast.result())
+                except here.HereError as exc:
+                    return jsonify(error=str(exc)), exc.status
+                # The shortest route is an enhancement on top of a set that is already complete.
+                # Losing the whole plan because this one call failed would be a far worse outcome
+                # than offering a Short Way that is merely the least-long of the fast alternatives.
+                #
+                # Bare `Exception`, and not the usual `here.HereError`, precisely because this call
+                # is additive: `parse_response` can also raise on a malformed body (a bad flexible
+                # polyline, a non-numeric summary field), and there is no failure of an optional
+                # request that should be allowed to cost the driver a plan they can already have.
+                try:
+                    options += route.parse_response(short.result())
+                except Exception as exc:  # noqa: BLE001 - see above
+                    current_app.logger.warning("legalrally: short-route call failed: %s", exc)
+            finally:
+                pool.shutdown(wait=False)
+
+            cards = route.classify(options)
             if route.needs_backroad_fallback(cards):
                 # Only an enhancement — it exists so The Rally is really a backroad. If it fails we
-                # still have a full set of routes from the call above, and losing those to a second
+                # still have a full set of routes from the calls above, and losing those to a
                 # request that was optional is a far worse outcome than a motorway-ish Rally.
+                # Optional exactly like the short call above, and caught the same way and for the
+                # same reason — a malformed body from a request the plan does not need must not be
+                # able to take the plan with it.
                 try:
                     extra = route.parse_response(
                         here.fetch_routes(
                             origin, destination, alternatives=2, avoid_highways=True
                         )
                     )
-                except here.HereError as exc:
+                except Exception as exc:  # noqa: BLE001 - see above
                     current_app.logger.warning("legalrally: backroad fallback failed: %s", exc)
                 else:
                     if extra:
-                        cards = route.classify(cards + extra)
+                        cards = route.classify(options + extra)
         else:
             cards = demo.options(origin, destination)
 
