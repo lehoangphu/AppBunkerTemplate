@@ -334,6 +334,12 @@ python tools\generate_pwa_icons.py
   full-bleed PNG with no transparency.
 - `viewport-fit=cover` lets standalone apps use `env(safe-area-inset-*)`. No splash screen or push
   without extra work. MeetingApp already handles the on-screen-keyboard/visual-viewport case itself.
+- **Pinch-zoom is opt-out per app via `SubApp.lock_zoom`.** The shared viewport is zoomable by
+  default (good for text-heavy reading apps); an app that sets `lock_zoom=True` in `registry.py`
+  gets `maximum-scale=1, user-scalable=no` instead (via `pwa.viewport_for`, rendered by
+  `base.html`), locking pinch-zoom and the iOS tap-to-zoom for a phone-style full-screen feel.
+  iOS honours this **only for installed PWAs** — Safari tabs ignore `user-scalable=no` by design —
+  while Android honours it everywhere. MeetingApp, VoiceAssistant and LegalRally set it.
 
 ## Platform sign-in — Google OAuth shared across every app
 

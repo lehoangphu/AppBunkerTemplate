@@ -3,12 +3,8 @@
 {% block title %}MeetingApp{% endblock %}
 
 {% block head %}
-{# This is a phone-style app, not a document: lock it to a fixed, non-zooming viewport so tapping a
-   text field never triggers the iOS focus-zoom, and the layout stays full-screen. `viewport-fit=cover`
-   lets it fill under the notch/home-indicator. This meta follows the shared one in base.html, so it
-   wins. #}
-<meta name="viewport"
-      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+{# The zoom-locked, full-screen viewport now comes from base.html, driven by this app's
+   `lock_zoom=True` in registry.py — no per-page override needed. #}
 <link rel="stylesheet" href="{{ url_for('meetingapp.static', filename='css/meetingapp.css') }}" />
 {% endblock %}
 

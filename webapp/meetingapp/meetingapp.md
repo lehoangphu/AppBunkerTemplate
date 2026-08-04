@@ -215,8 +215,9 @@ overrides to this page; all classes are `.ma-`-prefixed.
 **Mobile viewport lock (phone-style, non-zooming).** The app is a fixed phone column, not a
 scrollable document, so two things are pinned:
 
-- A page-specific `<meta name="viewport" … maximum-scale=1, user-scalable=no, viewport-fit=cover>`
-  in `{% block head %}` overrides the shared one in `base.html` (it comes after it, so it wins).
+- The zoom-locked viewport (`maximum-scale=1, user-scalable=no, viewport-fit=cover`) is emitted by
+  `base.html`, driven by this app's `lock_zoom=True` in `registry.py` (resolved through
+  `pwa.viewport_for`) — there is no per-page `<meta name="viewport">` override any more.
   Combined with **16 px** `.ma-search-input` / `.ma-composer-input` font sizes, this stops mobile
   Safari zooming when a field is focused. Inputs below 16 px are what trigger the focus-zoom, so keep
   them ≥16 px.

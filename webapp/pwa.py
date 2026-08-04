@@ -29,6 +29,14 @@ DEFAULT_THEME = "#4b4ea3"
 DEFAULT_BACKGROUND = "#ffffff"
 STATUS_BAR_STYLE = "default"
 
+# The two viewport shapes. Zoomable is the accessible default; locked disables pinch-zoom and the
+# iOS focus-zoom for phone-style, app-like UIs (opt in per app via ``SubApp.lock_zoom``). iOS only
+# honours the locked form for installed PWAs; Android honours it everywhere.
+VIEWPORT_ZOOMABLE = "width=device-width, initial-scale=1, viewport-fit=cover"
+VIEWPORT_LOCKED = (
+    "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+)
+
 # Hand-picked home-screen initials read better than ones auto-derived from a camelCase name; the
 # icon generator uses the same map so the manifest and the PNG never disagree.
 INITIALS: dict[str, str] = {
@@ -73,6 +81,19 @@ def theme_for(slug: str) -> str:
     if app is None:
         return SITE_THEME if slug == SITE_SLUG else DEFAULT_THEME
     return app.theme_color or DEFAULT_THEME
+
+
+def viewport_for(slug: str | None) -> str:
+    """The viewport meta content for a slug: locked for app-like UIs, zoomable otherwise.
+
+    The launcher and any non-app path (``slug`` ``None`` or unknown) stay zoomable.
+    """
+    if slug is None:
+        return VIEWPORT_ZOOMABLE
+    app = _app_by_slug(slug)
+    if app is not None and app.lock_zoom:
+        return VIEWPORT_LOCKED
+    return VIEWPORT_ZOOMABLE
 
 
 def _icons(icon_slug: str) -> list[dict]:
@@ -162,6 +183,7 @@ def pwa_context(path: str | None) -> dict:
             "title": SITE_SHORT,
             "icon_slug": SITE_SLUG,
             "status_bar_style": STATUS_BAR_STYLE,
+            "viewport": VIEWPORT_ZOOMABLE,
         }
 
     app = _app_by_slug(slug)
@@ -171,4 +193,5 @@ def pwa_context(path: str | None) -> dict:
         "title": app.short_name or app.name,
         "icon_slug": slug,
         "status_bar_style": STATUS_BAR_STYLE,
+        "viewport": VIEWPORT_LOCKED if app.lock_zoom else VIEWPORT_ZOOMABLE,
     }
