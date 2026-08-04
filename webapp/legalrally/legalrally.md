@@ -336,6 +336,10 @@ progress backwards and hand back time already spent.
    `LRMap.clearCards()` runs before `innerHTML = ""` on every re-search, or each one leaks an
    `H.Map` and its tile requests. Selecting a card is now pure highlighting — it changes no map and,
    deliberately, does not scroll the page.
+
+   Each card carries `data-persona` alongside `data-index`. Nothing in the app reads it; it exists
+   so that "is the right route on the right card" can be asked of data rather than of the display
+   heading — see [Proving a route is drawn takes pixels](#proving-a-route-is-drawn-takes-pixels-not-the-dom).
 4. **Lock.** `POST /api/runs` snapshots the route and writes `target_seconds` once.
 5. **Drive.** `watchPosition` at high accuracy; each fix repaints locally and is batched to
    `/api/runs/<id>/samples` every 10 fixes or 8 s. Maneuver cards advance by polyline offset and Web
@@ -907,8 +911,8 @@ The database reuses `DATABASE_URL` — no new connection string.
 
 ## 15. Verification
 
-Nine suites, in the session artifacts folder, **382 checks** total (54 + 34 + 59 + 34 + 68 + 37 + 25
-+ 56 + 15), plus **63 production checks** in two more that only mean anything against the deployed
+Nine suites, in the session artifacts folder, **394 checks** total (54 + 34 + 59 + 34 + 68 + 40 + 34
++ 56 + 15), plus **71 production checks** in two more that only mean anything against the deployed
 site. Re-run them after any change.
 
 | Suite | Covers | Needs a key? |
@@ -920,7 +924,7 @@ site. Re-run them after any change.
 | `check_lr_browser2.py` | a real headless Chromium driving the whole game: consent overlay actually gates, autosuggest and destination picking, three route cards, a full simulated drive, the pace indicator flipping colour, the result screen, launcher framing, the **motion lock genuinely making both address boxes `readOnly`**, and zero console errors | no — but it adapts, exercising real autosuggest and a live drive when a key is present |
 | `check_maneuver.js` (Node) | the maneuver card, old logic and new side by side over a synthetic route: that the **old** logic swaps the instruction 14 m before the junction, that the new one counts down through it, that `cumDistance == 0` on the depart instruction does not pin the card, and that it never overruns arrival | no |
 | `check_lr_telemetry.py` | the telemetry table, store and API against live PostgreSQL: every event kind, unknown kinds dropped, the per-run cap, batch truncation, the ordered read-back, and **every fault class `_concerns()` can report** — each one provoked with a synthetic trace and asserted, plus a clean trace diagnosed as clean | no |
-| `check_lr_map.py` | a real headless Chromium with the real `HERE_MAPS_JS_KEY`: that Maps JS loads, tiles return 200 (through the dev proxy), **every route card paints its own map** with real height and `© HERE`, card maps let a vertical scroll through them, selecting a card does not scroll the page, the nav map follows, dragging releases follow, Recenter resumes it, the instruction advances and **never goes backwards**, telemetry reaches the database, fewer than 5 % of fixes are rejected on a clean drive, and the run is diagnosed as clean | **yes** — needs `HERE_MAPS_JS_KEY` |
+| `check_lr_map.py` | a real headless Chromium with the real `HERE_MAPS_JS_KEY`: that Maps JS loads, tiles return 200 (through the dev proxy), **every route card paints its own map** with real height and `© HERE`, **each card's own route is really drawn on it, proved in pixels**, card maps let a vertical scroll through them, selecting a card does not scroll the page, the nav map follows, dragging releases follow, Recenter resumes it, the instruction advances and **never goes backwards**, telemetry reaches the database, fewer than 5 % of fixes are rejected on a clean drive, and the run is diagnosed as clean | **yes** — needs `HERE_MAPS_JS_KEY` |
 | `check_lr_origin.py` | the typeable origin, mostly with geolocation **denied** — that the dead-end placeholder is gone and the note says what to do, then four ways to start: pick from the list, type and press Find without picking, type coordinates, and override a perfectly good fix. Then the traps the search layer can fall into: tabbing into a suggestion list must not close it under the focus that just arrived, Enter must choose, pressing Find inside the debounce window must cancel the pending search, and re-searching must rebuild the same maps rather than stranding them | **yes** — needs `HERE_API_KEY` |
 
 `check_lr_live.py` is the only one that spends HERE routing transactions, and the only one that can
@@ -934,9 +938,33 @@ its own two suites, run against the deployed site:
 
 | Production suite | Checks | Covers |
 | ---------------- | -----: | ------ |
-| `verify_prod_maps.py` | 31 | the thing that cannot be tested locally at all — that `data-tile-base` is **empty** on `appbunker.org`, that a tile 200s straight from HERE with the browser's own referrer, and that the dev proxy **404s** there. Plus no forced `Referrer-Policy`, telemetry round-tripping through the production database, unknown kinds dropped, and a deliberately-backwards trace being reported as a regression in plain English |
-| `verify_prod_render2.py` | 32 | a real headless Chromium against production: both maps painting with **zero** tiles through the proxy, `© HERE` on the map, routes drawn as lines, the driver marker, follow/drag/Recenter, the maneuver card advancing over real HERE geometry, and a live drive's telemetry diagnosed clean |
+| `verify_prod_maps.py` | 32 | the thing that cannot be tested locally at all — that `data-tile-base` is **empty** on `appbunker.org`, that a tile 200s straight from HERE with the browser's own referrer, and that the dev proxy **404s** there. Plus no forced `Referrer-Policy`, telemetry round-tripping through the production database, unknown kinds dropped, and a deliberately-backwards trace being reported as a regression in plain English |
+| `verify_prod_render2.py` | 39 | a real headless Chromium against production: every card map painting with **zero** tiles through the proxy, `© HERE` on each, **each route drawn on its own card, proved in pixels**, the geocoder answering with no bias point, the driver marker, follow/drag/Recenter, the maneuver card advancing over real HERE geometry, and a live drive's telemetry diagnosed clean |
 
 Between them they are the only evidence the production tile path works, since `_tile_base()` selects
 it precisely when the host is one HERE accepts — which a development machine never is. Run them
 after every deploy that touches the map.
+
+### Proving a route is drawn takes pixels, not the DOM
+
+Worth stating plainly, because the obvious check is wrong and wrong *silently* — it returns zero on
+a page that is working perfectly, which reads as a broken feature and sends you looking in the wrong
+place. `lrmap.js` pins `H.Map.EngineType.P2D`, and P2D paints map objects into a `<canvas>`:
+
+- **There is no route in the DOM.** `card.querySelector('svg polyline')` finds nothing. The only
+  `<svg>` inside a card map is HERE's own logo — two `<path>`s filled `#0f1621` and `#fff`.
+- **The canvas cannot be read either.** `getContext('2d')` on HERE's canvas returns `null`, so
+  `getImageData` throws a `TypeError` before cross-origin tainting is even a question.
+- **Screenshot the card instead.** Playwright's element screenshot is engine-agnostic, immune to
+  tainting, and measures what a person actually sees. `lr_paint.py` holds the helper.
+- **Counting colours proves two things at once.** Each persona is stroked in its own colour
+  (`gridlock #e0a800`, `rally #2ea043`, `expressway #4c8dff`), so the count says both that the line
+  was drawn *and* that the card drew **its own** route rather than sharing one map. Measured on
+  production: the Gridlock card held 858 amber pixels against 27 of anything else, the Rally card
+  322 green against 50.
+- **Test the ratio, not a bare threshold.** Every card carries a few dozen pixels of the
+  destination marker's blue, so "any expressway-coloured pixel means the expressway route is here"
+  is false. `lr_paint.py` requires the card's own colour to be at least 120 pixels and at least 3×
+  anything else.
+- This is why each card carries `data-persona`: the check has to know which colour to expect, and
+  parsing the display heading would pin the test to copy rather than to data.
