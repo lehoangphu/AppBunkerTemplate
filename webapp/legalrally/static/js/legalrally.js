@@ -549,6 +549,7 @@
       var card = document.createElement("article");
       card.className = "lr-option";
       card.setAttribute("data-index", String(index));
+      card.setAttribute("data-persona", option.persona || "");
       if (index === selectedOffer) card.classList.add("is-selected");
 
       card.addEventListener("click", function (event) {
