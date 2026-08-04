@@ -37,6 +37,10 @@
     <symbol id="ma-i-muted" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 9v6h3l5 4V5L7 9H4zM16 9l5 6M21 9l-5 6"/></symbol>
     <symbol id="ma-i-group" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="9" cy="9" r="3.2"/><path d="M3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5z"/><circle cx="17" cy="8" r="2.6"/><path d="M15.8 13.4c2.9.2 5.2 2.2 5.2 5.1h-4"/></g></symbol>
     <symbol id="ma-i-back" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M15 5l-7 7 7 7"/></symbol>
+    <symbol id="ma-i-send" viewBox="0 0 24 24"><path fill="currentColor" d="M3 20l18-8L3 4l4 8-4 8zM7 12h10"/></symbol>
+    <symbol id="ma-i-mic" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+    <symbol id="ma-i-mic-off" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 9v2a3 3 0 0 0 4.8 2.4M15 11V6a3 3 0 0 0-5.9-.8M5 11a7 7 0 0 0 10.5 6M12 18v3M4 4l16 16"/></symbol>
+    <symbol id="ma-i-hangup" viewBox="0 0 24 24"><path fill="currentColor" d="M12 9c-2.4 0-4.7.4-6.8 1.2-.7.3-1.2 1-1.2 1.8v2c0 .6.5 1 1 1 .2 0 .4 0 .5-.1l3-1.4c.4-.2.7-.6.7-1.1v-1.5c1-.3 2-.4 3-.4s2 .1 3 .4v1.5c0 .5.3.9.7 1.1l3 1.4c.1.1.3.1.5.1.5 0 1-.4 1-1v-2c0-.8-.5-1.5-1.2-1.8C16.7 9.4 14.4 9 12 9z" transform="rotate(135 12 12)"/></symbol>
   </svg>
 
   <!-- ===== Sign-in gate ================================================================== -->
@@ -134,7 +138,7 @@
       </section>
       <section class="ma-view ma-placeholder" id="ma-view-calls" hidden>
         <header class="ma-head"><div class="ma-head-row"><h1 class="ma-head-title">Calls</h1></div></header>
-        <div class="ma-scroll"><div class="ma-coming">Calls are coming soon.</div></div>
+        <div class="ma-scroll"><div class="ma-coming">Search for someone in <strong>Chat</strong> and tap the phone icon to call them.</div></div>
       </section>
       <section class="ma-view ma-placeholder" id="ma-view-files" hidden>
         <header class="ma-head"><div class="ma-head-row"><h1 class="ma-head-title">Files</h1></div></header>
@@ -152,14 +156,51 @@
       </section>
     </div>
 
-    <!-- ---- Bottom tab bar --------------------------------------------------------------- -->
+    <!-- ---- Conversation overlay (real ACS chat) ----------------------------------------- -->
+    <section class="ma-conv" id="ma-conv" hidden aria-hidden="true">
+      <header class="ma-conv-head">
+        <button class="ma-iconbtn" id="ma-conv-back" type="button" aria-label="Back"><svg viewBox="0 0 24 24"><use href="#ma-i-back"/></svg></button>
+        <span class="ma-avatar ma-conv-avatar" id="ma-conv-avatar"></span>
+        <div class="ma-conv-titles">
+          <div class="ma-conv-name" id="ma-conv-name"></div>
+          <div class="ma-conv-sub" id="ma-conv-sub"></div>
+        </div>
+        <button class="ma-iconbtn" id="ma-conv-call" type="button" aria-label="Call"><svg viewBox="0 0 24 24"><use href="#ma-i-phone"/></svg></button>
+      </header>
+      <div class="ma-msgs" id="ma-msgs"></div>
+      <form class="ma-composer" id="ma-composer">
+        <input class="ma-composer-input" id="ma-composer-input" type="text" placeholder="Type a message" autocomplete="off" />
+        <button class="ma-composer-send" id="ma-composer-send" type="submit" aria-label="Send"><svg viewBox="0 0 24 24"><use href="#ma-i-send"/></svg></button>
+      </form>
+    </section>
+
+    <!-- ---- Call overlay (1:1 voice via ACS calling) ------------------------------------- -->
+    <section class="ma-call" id="ma-call" hidden aria-hidden="true">
+      <div class="ma-call-body">
+        <span class="ma-avatar ma-call-avatar" id="ma-call-avatar"></span>
+        <div class="ma-call-name" id="ma-call-name"></div>
+        <div class="ma-call-status" id="ma-call-status">Calling…</div>
+      </div>
+      <div class="ma-call-actions" id="ma-call-actions">
+        <button class="ma-call-btn ma-call-mute" id="ma-call-mute" type="button" aria-label="Mute">
+          <svg viewBox="0 0 24 24"><use href="#ma-i-mic"/></svg>
+        </button>
+        <button class="ma-call-btn ma-call-accept" id="ma-call-accept" type="button" aria-label="Accept" hidden>
+          <svg viewBox="0 0 24 24"><use href="#ma-i-phone"/></svg>
+        </button>
+        <button class="ma-call-btn ma-call-hangup" id="ma-call-hangup" type="button" aria-label="Hang up">
+          <svg viewBox="0 0 24 24"><use href="#ma-i-hangup"/></svg>
+        </button>
+      </div>
+    </section>
+
     <nav class="ma-tabbar" id="ma-tabbar">
       <button class="ma-tab" data-tab="activity" type="button">
-        <span class="ma-tab-ico"><svg viewBox="0 0 24 24"><use href="#ma-i-bell"/></svg><span class="ma-tab-badge">6</span></span>
+        <span class="ma-tab-ico"><svg viewBox="0 0 24 24"><use href="#ma-i-bell"/></svg></span>
         <span class="ma-tab-label">Activity</span>
       </button>
       <button class="ma-tab is-active" data-tab="chat" type="button">
-        <span class="ma-tab-ico"><svg viewBox="0 0 24 24"><use href="#ma-i-chat"/></svg><span class="ma-tab-badge">155</span></span>
+        <span class="ma-tab-ico"><svg viewBox="0 0 24 24"><use href="#ma-i-chat"/></svg><span class="ma-tab-badge" id="ma-chat-badge" hidden></span></span>
         <span class="ma-tab-label">Chat</span>
       </button>
       <button class="ma-tab" data-tab="calendar" type="button">
@@ -175,7 +216,7 @@
         <span class="ma-tab-label">Files</span>
       </button>
       <button class="ma-tab" data-tab="more" type="button">
-        <span class="ma-tab-ico"><svg viewBox="0 0 24 24"><use href="#ma-i-more"/></svg><span class="ma-tab-badge">1</span></span>
+        <span class="ma-tab-ico"><svg viewBox="0 0 24 24"><use href="#ma-i-more"/></svg></span>
         <span class="ma-tab-label">More</span>
       </button>
     </nav>

@@ -25,7 +25,7 @@ from flask import jsonify, request
 
 import db
 
-from . import directory, fixtures, identity
+from . import acs, directory, fixtures, identity
 
 
 def _current_person() -> dict | None:
@@ -50,6 +50,8 @@ def register_api(bp) -> None:
             enabled=identity.is_enabled(),
             signedIn=identity.current_user() is not None,
             persists=db.is_configured(),
+            chat=acs.is_configured(),
+            calling=acs.is_configured(),
         )
 
     @bp.route("/api/me")
@@ -82,3 +84,108 @@ def register_api(bp) -> None:
         if identity.current_user() is None:
             return jsonify(error="not signed in"), 401
         return jsonify(label=fixtures.CALENDAR_DAY_LABEL, events=fixtures.CALENDAR_EVENTS)
+
+    # ---- Azure Communication Services: real chat + calling ----------------------------------
+    #
+    # The access key stays server-side; the browser only ever receives short-lived tokens (chat +
+    # voip) and ACS user ids. Every endpoint requires a signed-in caller, and every one degrades to
+    # 503 with an explanatory flag rather than 500 when ACS or the database is unavailable.
+
+    def _require_sub():
+        user = identity.current_user()
+        if user is None or not user.get("sub"):
+            return None
+        return user["sub"]
+
+    @bp.route("/api/acs/token")
+    def acs_token():
+        sub = _require_sub()
+        if sub is None:
+            return jsonify(error="not signed in"), 401
+        if not acs.is_configured():
+            return jsonify(error="chat unavailable"), 503
+        try:
+            return jsonify(acs.issue_token(sub))
+        except acs.ACS_ERRORS:
+            return jsonify(error="chat unavailable"), 503
+
+    @bp.route("/api/acs/identity", methods=["POST"])
+    def acs_identity():
+        """Resolve a directory person to their ACS user id — used to place a 1:1 call to them."""
+        sub = _require_sub()
+        if sub is None:
+            return jsonify(error="not signed in"), 401
+        if not acs.is_configured():
+            return jsonify(error="calling unavailable"), 503
+        directory_id = (request.get_json(silent=True) or {}).get("id", "")
+        target_sub = directory_id[2:] if directory_id.startswith("g-") else directory_id
+        if not target_sub or target_sub == sub:
+            return jsonify(error="invalid target"), 400
+        try:
+            return jsonify(acsUserId=acs.get_or_create_identity(target_sub))
+        except acs.ACS_ERRORS:
+            return jsonify(error="calling unavailable"), 503
+
+    @bp.route("/api/threads", methods=["GET"])
+    def threads_list():
+        sub = _require_sub()
+        if sub is None:
+            return jsonify(error="not signed in"), 401
+        if not acs.is_configured():
+            return jsonify(threads=[])
+        try:
+            return jsonify(threads=acs.list_threads(sub))
+        except acs.ACS_ERRORS:
+            return jsonify(threads=[])
+
+    @bp.route("/api/threads", methods=["POST"])
+    def threads_create():
+        sub = _require_sub()
+        if sub is None:
+            return jsonify(error="not signed in"), 401
+        if not acs.is_configured():
+            return jsonify(error="chat unavailable"), 503
+        directory_id = (request.get_json(silent=True) or {}).get("id", "")
+        if not directory_id:
+            return jsonify(error="missing target id"), 400
+        try:
+            return jsonify(acs.get_or_create_thread(sub, directory_id))
+        except ValueError:
+            return jsonify(error="invalid target"), 400
+        except acs.ACS_ERRORS:
+            return jsonify(error="chat unavailable"), 503
+
+    @bp.route("/api/threads/<path:thread_id>/messages", methods=["GET"])
+    def messages_list(thread_id):
+        sub = _require_sub()
+        if sub is None:
+            return jsonify(error="not signed in"), 401
+        if not acs.is_configured():
+            return jsonify(error="chat unavailable"), 503
+        try:
+            return jsonify(messages=acs.list_messages(sub, thread_id))
+        except PermissionError:
+            return jsonify(error="forbidden"), 403
+        except acs.ACS_ERRORS:
+            return jsonify(error="chat unavailable"), 503
+
+    @bp.route("/api/threads/<path:thread_id>/messages", methods=["POST"])
+    def messages_send(thread_id):
+        sub = _require_sub()
+        if sub is None:
+            return jsonify(error="not signed in"), 401
+        if not acs.is_configured():
+            return jsonify(error="chat unavailable"), 503
+        body = request.get_json(silent=True) or {}
+        person = _current_person() or {}
+        try:
+            result = acs.send_message(
+                sub, thread_id, body.get("content", ""), person.get("name", "")
+            )
+            return jsonify(result), 201
+        except PermissionError:
+            return jsonify(error="forbidden"), 403
+        except ValueError:
+            return jsonify(error="empty message"), 400
+        except acs.ACS_ERRORS:
+            return jsonify(error="chat unavailable"), 503

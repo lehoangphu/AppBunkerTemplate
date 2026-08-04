@@ -669,3 +669,177 @@
   border: 1.5px solid var(--ma-bg);
   box-sizing: border-box;
 }
+
+/* ===== People row actions (message / call) ================================================== */
+.ma-person-actions {
+  display: flex;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+.ma-person-act {
+  width: 38px;
+  height: 38px;
+  border: none;
+  border-radius: 50%;
+  background: var(--ma-field);
+  color: var(--ma-accent);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.ma-person-act:hover { background: #e6e6f7; }
+.ma-person-act svg { width: 20px; height: 20px; }
+
+/* ===== Conversation overlay ================================================================= */
+.ma-conv,
+.ma-call {
+  position: absolute;
+  inset: 0;
+  background: var(--ma-bg);
+  display: flex;
+  flex-direction: column;
+  z-index: 40;
+}
+.ma-conv[hidden],
+.ma-call[hidden] { display: none; }
+
+.ma-conv-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.7rem;
+  border-bottom: 1px solid var(--ma-line);
+  flex-shrink: 0;
+}
+.ma-conv-avatar {
+  width: 38px;
+  height: 38px;
+  font-size: 0.85rem;
+}
+.ma-conv-titles { flex: 1; min-width: 0; }
+.ma-conv-name {
+  font-weight: 700;
+  font-size: 0.98rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ma-conv-sub {
+  font-size: 0.76rem;
+  color: var(--ma-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ma-msgs {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  background: #fafafc;
+}
+.ma-msg {
+  max-width: 78%;
+  padding: 0.5rem 0.75rem;
+  border-radius: 14px;
+  font-size: 0.92rem;
+  line-height: 1.35;
+  word-wrap: break-word;
+  white-space: pre-wrap;
+}
+.ma-msg-mine {
+  align-self: flex-end;
+  background: var(--ma-accent);
+  color: #fff;
+  border-bottom-right-radius: 4px;
+}
+.ma-msg-theirs {
+  align-self: flex-start;
+  background: #fff;
+  color: var(--ma-text);
+  border: 1px solid var(--ma-line);
+  border-bottom-left-radius: 4px;
+}
+.ma-msg-empty,
+.ma-msg-time { text-align: center; color: var(--ma-muted); font-size: 0.8rem; padding: 0.5rem; }
+
+.ma-composer {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.7rem;
+  border-top: 1px solid var(--ma-line);
+  flex-shrink: 0;
+}
+.ma-composer-input {
+  flex: 1;
+  border: none;
+  background: var(--ma-field);
+  border-radius: 999px;
+  padding: 0.6rem 0.9rem;
+  font: inherit;
+  font-size: 0.92rem;
+  outline: none;
+}
+.ma-composer-send {
+  width: 42px;
+  height: 42px;
+  border: none;
+  border-radius: 50%;
+  background: var(--ma-accent);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ma-composer-send:disabled { opacity: 0.45; cursor: default; }
+.ma-composer-send svg { width: 22px; height: 22px; }
+
+/* ===== Call overlay ========================================================================= */
+.ma-call {
+  background: linear-gradient(160deg, #3a3d8f, #23244d);
+  color: #fff;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3.5rem 1.5rem 3rem;
+}
+.ma-call-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 2rem;
+}
+.ma-call-avatar {
+  width: 96px;
+  height: 96px;
+  font-size: 2rem;
+  box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.12);
+}
+.ma-call-name { font-size: 1.5rem; font-weight: 700; text-align: center; }
+.ma-call-status { font-size: 0.95rem; opacity: 0.85; }
+.ma-call-status.is-connected { color: #6ee7a0; opacity: 1; }
+.ma-call-actions {
+  display: flex;
+  gap: 1.5rem;
+  align-items: center;
+}
+.ma-call-btn {
+  width: 62px;
+  height: 62px;
+  border: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  color: #fff;
+}
+.ma-call-btn svg { width: 28px; height: 28px; }
+.ma-call-mute { background: rgba(255, 255, 255, 0.16); }
+.ma-call-mute.is-muted { background: #fff; color: #23244d; }
+.ma-call-accept { background: #37b26b; }
+.ma-call-hangup { background: #e0384f; }

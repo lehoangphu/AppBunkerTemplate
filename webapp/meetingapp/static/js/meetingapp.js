@@ -65,7 +65,9 @@ function boot() {
   hydrateMe();
   wireTabs();
   wireChat();
-  loadChats();
+  wireConversation();
+  loadConfigThenAcs();
+  loadThreads();
   // Calendar data is fetched now but laid out lazily (it needs a visible width to measure).
   loadCalendar();
   applyInitialTab();
@@ -134,8 +136,8 @@ function selectTab(name, silent) {
   if (name === "calendar") layoutCalendar();
 }
 
-/* ---- Chat ----------------------------------------------------------------------------------- */
-let chatData = { pinned: [], recent: [] };
+/* ---- Chat: real ACS threads ----------------------------------------------------------------- */
+let threadData = [];
 let activeFilter = "all";
 let searchTimer = null;
 
@@ -161,74 +163,50 @@ function wireChat() {
   $("#ma-chat-search-btn").addEventListener("click", () => search.focus());
 }
 
-async function loadChats() {
+async function loadThreads() {
   try {
-    chatData = await getJSON("/api/chats");
+    const d = await getJSON("/api/threads");
+    threadData = d.threads || [];
   } catch {
-    chatData = { pinned: [], recent: [] };
+    threadData = [];
   }
   renderChatList();
 }
 
-function rowHTML(chat) {
-  const bg = chat.color || colorFor(chat.title);
-  const presence = chat.presence
-    ? `<span class="ma-presence is-${chat.presence}"></span>`
-    : "";
-  const glyph = chat.kind === "group"
-    ? `<span class="ma-group-glyph">${useSvg("ma-i-group")}</span>`
-    : "";
-  const avatarInner = chat.kind === "group" ? initials(chat.title) : initials(chat.title);
-  const clip = chat.attachment ? useSvg("ma-i-clip", "ma-clip") : "";
-  let trailing;
-  if (chat.muted) trailing = useSvg("ma-i-muted", "ma-muted-ico");
-  else if (chat.unread > 0) trailing = `<span class="ma-badge">${chat.unread}</span>`;
-  else trailing = "";
-
+function threadRowHTML(t) {
+  const other = t.other || {};
+  const name = other.name || other.email || t.topic || "Chat";
+  const bg = colorFor(name || other.email);
+  const avatarInner = other.picture
+    ? `<img src="${other.picture}" alt="" referrerpolicy="no-referrer" />`
+    : initials(name);
   return (
-    `<div class="ma-row${chat.unread > 0 ? " is-unread" : ""}" data-id="${chat.id}">` +
-    `<span class="ma-avatar" style="background:${bg}">${avatarInner}${presence}${glyph}</span>` +
+    `<div class="ma-row" data-thread="${t.threadId}">` +
+    `<span class="ma-avatar" style="background:${bg}">${avatarInner}</span>` +
     `<span class="ma-row-main">` +
-    `<span class="ma-row-top"><span class="ma-name">${escapeHtml(chat.title)}</span>` +
-    `<span class="ma-time">${escapeHtml(chat.time)}</span></span>` +
-    `<span class="ma-row-bot"><span class="ma-preview">${escapeHtml(chat.preview)}</span>` +
-    `${clip}${trailing}</span>` +
+    `<span class="ma-row-top"><span class="ma-name">${escapeHtml(name)}</span></span>` +
+    `<span class="ma-row-bot"><span class="ma-preview">${escapeHtml(other.email || "")}</span></span>` +
     `</span></div>`
   );
-}
-
-function matchesFilter(chat) {
-  switch (activeFilter) {
-    case "unread": return chat.unread > 0;
-    case "mentions": return !!chat.mentioned;
-    case "meetings": return !!chat.meeting;
-    default: return true;
-  }
 }
 
 function renderChatList() {
   showPeople(false);
   const list = $("#ma-chat-list");
-  if (activeFilter === "all") {
-    const pinned = chatData.pinned || [];
-    const recent = chatData.recent || [];
-    let html = "";
-    if (pinned.length) {
-      html += `<div class="ma-section-label">Pinned</div>` + pinned.map(rowHTML).join("");
-    }
-    if (recent.length) {
-      html += `<div class="ma-section-label">Recent</div>` + recent.map(rowHTML).join("");
-    }
-    if (!html) {
-      html = `<div class="ma-coming">No chats yet.</div>`;
-    }
-    list.innerHTML = html;
-  } else {
-    const all = [...(chatData.pinned || []), ...(chatData.recent || [])].filter(matchesFilter);
-    list.innerHTML = all.length
-      ? all.map(rowHTML).join("")
-      : `<div class="ma-coming">Nothing here.</div>`;
+  if (activeFilter !== "all") {
+    // Unread / @Mentions / Meetings aren't tracked yet — show an honest empty state.
+    list.innerHTML = `<div class="ma-coming">Nothing here.</div>`;
+    return;
   }
+  if (!threadData.length) {
+    list.innerHTML = `<div class="ma-coming">No chats yet. Search for someone above to start a conversation.</div>`;
+    return;
+  }
+  list.innerHTML = threadData.map(threadRowHTML).join("");
+  $$("#ma-chat-list .ma-row").forEach((row) => {
+    const t = threadData.find((x) => x.threadId === row.dataset.thread);
+    if (t) row.addEventListener("click", () => openConversation(t));
+  });
 }
 
 function showPeople(on) {
@@ -242,6 +220,14 @@ async function runPeopleSearch(query) {
     const listEl = $("#ma-people-list");
     const people = data.people || [];
     listEl.innerHTML = people.map(personHTML).join("");
+    people.forEach((p) => {
+      const el = listEl.querySelector(`.ma-person[data-id="${cssEscape(p.id)}"]`);
+      if (!el) return;
+      const msgBtn = el.querySelector(".ma-act-message");
+      const callBtn = el.querySelector(".ma-act-call");
+      if (msgBtn) msgBtn.addEventListener("click", (e) => { e.stopPropagation(); startThreadWith(p); });
+      if (callBtn) callBtn.addEventListener("click", (e) => { e.stopPropagation(); startCall(p); });
+    });
     $("#ma-people-empty").hidden = people.length > 0;
     showPeople(true);
   } catch {
@@ -249,18 +235,31 @@ async function runPeopleSearch(query) {
   }
 }
 
+function cssEscape(s) {
+  return (s || "").replace(/["\\]/g, "\\$&");
+}
+
 function personHTML(person) {
   const bg = colorFor(person.name || person.email);
   const avatarInner = person.picture
     ? `<img src="${person.picture}" alt="" referrerpolicy="no-referrer" />`
     : initials(person.name);
+  const callBtn = acsCfg.calling
+    ? `<button class="ma-person-act ma-act-call" type="button" aria-label="Call ${escapeHtml(person.name)}">${useSvg("ma-i-phone")}</button>`
+    : "";
+  const msgBtn = acsCfg.chat
+    ? `<button class="ma-person-act ma-act-message" type="button" aria-label="Message ${escapeHtml(person.name)}">${useSvg("ma-i-chat")}</button>`
+    : "";
+  const actions = (msgBtn || callBtn)
+    ? `<span class="ma-person-actions">${msgBtn}${callBtn}</span>`
+    : "";
   return (
-    `<div class="ma-person" data-id="${person.id}">` +
+    `<div class="ma-person" data-id="${escapeHtml(person.id)}">` +
     `<span class="ma-avatar" style="background:${bg}">${avatarInner}</span>` +
     `<span class="ma-person-main">` +
     `<div class="ma-person-name">${escapeHtml(person.name)}</div>` +
     `<div class="ma-person-sub">${escapeHtml(person.email)}</div>` +
-    `</span></div>`
+    `</span>${actions}</div>`
   );
 }
 
@@ -372,5 +371,315 @@ window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(layoutCalendar, 120);
 });
+
+/* ============================================================================================= */
+/* ACS: real chat (server-proxied) + 1:1 voice calling (browser SDK).                            */
+/* ============================================================================================= */
+
+const ACS_COMMON_URL = "https://esm.sh/@azure/communication-common@2.3.1";
+const ACS_CALLING_URL = "https://esm.sh/@azure/communication-calling@1.34.1";
+
+let acsCfg = { chat: false, calling: false };
+let acsToken = null; // {userId, token, expiresOn, endpoint}
+let myAcsId = null;
+
+async function postJSON(path, body) {
+  const res = await fetch(BASE + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(body || {}),
+  });
+  if (!res.ok) throw new Error(`${path} -> ${res.status}`);
+  return res.json();
+}
+
+async function loadConfigThenAcs() {
+  try {
+    const cfg = await getJSON("/config");
+    acsCfg = { chat: !!cfg.chat, calling: !!cfg.calling };
+  } catch {
+    acsCfg = { chat: false, calling: false };
+  }
+  // Bring up the call agent shortly after paint so incoming calls are received, without blocking
+  // first render or prompting for the microphone until a call is actually placed or answered.
+  if (acsCfg.calling) setTimeout(() => ensureCallAgent().catch(() => {}), 1200);
+}
+
+async function fetchToken() {
+  const tok = await getJSON("/api/acs/token");
+  acsToken = tok;
+  myAcsId = tok.userId;
+  return tok;
+}
+
+async function ensureToken() {
+  if (acsToken && new Date(acsToken.expiresOn).getTime() - Date.now() > 60000) return acsToken;
+  return fetchToken();
+}
+
+/* ---- Conversation (chat) -------------------------------------------------------------------- */
+let activeThread = null;
+let pollTimer = null;
+let lastMsgIds = "";
+
+function wireConversation() {
+  $("#ma-conv-back").addEventListener("click", closeConversation);
+  $("#ma-conv-call").addEventListener("click", () => {
+    if (activeThread) startCall(activeThread.other);
+  });
+  $("#ma-composer").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("#ma-composer-input");
+    const text = input.value.trim();
+    if (!text || !activeThread) return;
+    input.value = "";
+    sendMessage(text);
+  });
+}
+
+async function startThreadWith(person) {
+  try {
+    const thread = await postJSON("/api/threads", { id: person.id });
+    thread.other = thread.other || person;
+    openConversation(thread);
+  } catch {
+    alert("Couldn't start the conversation. Chat may be unavailable.");
+  }
+}
+
+function openConversation(thread) {
+  activeThread = thread;
+  lastMsgIds = "";
+  const other = thread.other || {};
+  const name = other.name || other.email || thread.topic || "Chat";
+  const bg = colorFor(name || other.email);
+  const av = $("#ma-conv-avatar");
+  av.style.background = bg;
+  av.innerHTML = other.picture
+    ? `<img src="${other.picture}" alt="" referrerpolicy="no-referrer" />`
+    : initials(name);
+  $("#ma-conv-name").textContent = name;
+  $("#ma-conv-sub").textContent = other.email || "";
+  $("#ma-conv-call").hidden = !acsCfg.calling;
+  $("#ma-msgs").innerHTML = `<div class="ma-msg-empty">Loading…</div>`;
+  const conv = $("#ma-conv");
+  conv.hidden = false;
+  conv.setAttribute("aria-hidden", "false");
+  refreshMessages(true);
+  clearInterval(pollTimer);
+  pollTimer = setInterval(() => refreshMessages(false), 2500);
+  setTimeout(() => $("#ma-composer-input").focus(), 50);
+}
+
+function closeConversation() {
+  clearInterval(pollTimer);
+  pollTimer = null;
+  activeThread = null;
+  const conv = $("#ma-conv");
+  conv.hidden = true;
+  conv.setAttribute("aria-hidden", "true");
+  loadThreads();
+}
+
+async function refreshMessages(force) {
+  if (!activeThread) return;
+  try {
+    const d = await getJSON(
+      "/api/threads/" + encodeURIComponent(activeThread.threadId) + "/messages"
+    );
+    const msgs = d.messages || [];
+    const sig = msgs.map((m) => m.id).join(",");
+    if (!force && sig === lastMsgIds) return;
+    lastMsgIds = sig;
+    renderMessages(msgs);
+  } catch {
+    /* transient — keep the current view */
+  }
+}
+
+function renderMessages(msgs) {
+  const box = $("#ma-msgs");
+  if (!msgs.length) {
+    box.innerHTML = `<div class="ma-msg-empty">No messages yet. Say hello 👋</div>`;
+    return;
+  }
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  box.innerHTML = msgs
+    .map(
+      (m) =>
+        `<div class="ma-msg ${m.mine ? "ma-msg-mine" : "ma-msg-theirs"}">${escapeHtml(m.content)}</div>`
+    )
+    .join("");
+  if (nearBottom) box.scrollTop = box.scrollHeight;
+}
+
+async function sendMessage(text) {
+  if (!activeThread) return;
+  try {
+    await postJSON(
+      "/api/threads/" + encodeURIComponent(activeThread.threadId) + "/messages",
+      { content: text }
+    );
+    await refreshMessages(true);
+  } catch {
+    alert("Message failed to send.");
+  }
+}
+
+/* ---- Calling -------------------------------------------------------------------------------- */
+let callClient = null;
+let callAgent = null;
+let currentCall = null;
+let pendingIncoming = null;
+let isMuted = false;
+
+async function ensureCallAgent() {
+  if (callAgent) return callAgent;
+  const [{ CallClient }, { AzureCommunicationTokenCredential }] = await Promise.all([
+    import(ACS_CALLING_URL),
+    import(ACS_COMMON_URL),
+  ]);
+  await ensureToken();
+  const credential = new AzureCommunicationTokenCredential({
+    token: acsToken.token,
+    tokenRefresher: async () => (await fetchToken()).token,
+    refreshProactively: true,
+  });
+  callClient = new CallClient();
+  callAgent = await callClient.createCallAgent(credential, {
+    displayName: root.dataset.name || "MeetingApp user",
+  });
+  callAgent.on("incomingCall", onIncomingCall);
+  return callAgent;
+}
+
+async function startCall(person) {
+  if (!person || !acsCfg.calling) return;
+  try {
+    const { acsUserId } = await postJSON("/api/acs/identity", { id: person.id });
+    showCallUI(person.name || person.email || "", "Calling…", false);
+    await ensureCallAgent();
+    await ensureMicPermission();
+    currentCall = callAgent.startCall([{ communicationUserId: acsUserId }], {
+      audioOptions: { muted: false },
+    });
+    wireCall(currentCall);
+  } catch (e) {
+    setCallStatus("Call failed");
+    setTimeout(closeCallUI, 1500);
+  }
+}
+
+async function ensureMicPermission() {
+  try {
+    const dm = await callClient.getDeviceManager();
+    await dm.askDevicePermission({ audio: true, video: false });
+  } catch {
+    /* the call will surface a clearer error if the mic is truly unavailable */
+  }
+}
+
+function onIncomingCall(e) {
+  if (currentCall) {
+    e.incomingCall.reject().catch(() => {});
+    return;
+  }
+  pendingIncoming = e.incomingCall;
+  showCallUI("Incoming call", "wants to talk to you", true);
+  pendingIncoming.on("callEnded", () => {
+    pendingIncoming = null;
+    closeCallUI();
+  });
+}
+
+async function acceptIncoming() {
+  if (!pendingIncoming) return;
+  try {
+    await ensureMicPermission();
+    currentCall = await pendingIncoming.accept();
+    pendingIncoming = null;
+    $("#ma-call-accept").hidden = true;
+    wireCall(currentCall);
+  } catch {
+    closeCallUI();
+  }
+}
+
+function wireCall(call) {
+  isMuted = false;
+  updateMuteButton();
+  const sync = () => {
+    const state = call.state;
+    if (state === "Connected") setCallStatus("Connected", true);
+    else if (state === "Connecting" || state === "Ringing") setCallStatus("Ringing…");
+    else if (state === "Disconnected") {
+      currentCall = null;
+      closeCallUI();
+    }
+  };
+  call.on("stateChanged", sync);
+  sync();
+}
+
+function updateMuteButton() {
+  const btn = $("#ma-call-mute");
+  btn.classList.toggle("is-muted", isMuted);
+  btn.querySelector("use").setAttribute("href", isMuted ? "#ma-i-mic-off" : "#ma-i-mic");
+}
+
+/* ---- Call UI -------------------------------------------------------------------------------- */
+function showCallUI(name, status, incoming) {
+  const av = $("#ma-call-avatar");
+  av.style.background = colorFor(name || "call");
+  av.innerHTML = initials(name);
+  $("#ma-call-name").textContent = name;
+  setCallStatus(status);
+  $("#ma-call-accept").hidden = !incoming;
+  const overlay = $("#ma-call");
+  overlay.hidden = false;
+  overlay.setAttribute("aria-hidden", "false");
+}
+
+function setCallStatus(text, connected) {
+  const el = $("#ma-call-status");
+  el.textContent = text;
+  el.classList.toggle("is-connected", !!connected);
+}
+
+function closeCallUI() {
+  const overlay = $("#ma-call");
+  overlay.hidden = true;
+  overlay.setAttribute("aria-hidden", "true");
+  isMuted = false;
+}
+
+async function hangUp() {
+  try {
+    if (currentCall) await currentCall.hangUp();
+    else if (pendingIncoming) await pendingIncoming.reject();
+  } catch {
+    /* ignore */
+  }
+  currentCall = null;
+  pendingIncoming = null;
+  closeCallUI();
+}
+
+async function toggleMute() {
+  if (!currentCall) return;
+  try {
+    if (isMuted) await currentCall.unmute();
+    else await currentCall.mute();
+    isMuted = !isMuted;
+    updateMuteButton();
+  } catch {
+    /* ignore */
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {});
+$("#ma-call-hangup") && $("#ma-call-hangup").addEventListener("click", hangUp);
+$("#ma-call-mute") && $("#ma-call-mute").addEventListener("click", toggleMute);
+$("#ma-call-accept") && $("#ma-call-accept").addEventListener("click", acceptIncoming);
 
 boot();
