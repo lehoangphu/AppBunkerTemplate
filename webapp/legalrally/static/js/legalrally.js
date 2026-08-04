@@ -241,7 +241,7 @@
   }
 
   // ── State ───────────────────────────────────────────────────────────────────────────────────
-  var config = { enabled: false, relay: false, signedIn: false };
+  var config = { enabled: false, relay: false, voice: false, signedIn: false };
   var origin = null;
   var destination = null;
   var offers = [];
@@ -611,7 +611,7 @@
         start.className = "lr-btn lr-btn-primary lr-btn-block";
         start.type = "button";
         start.textContent = "Start — lock " + clock(option.targetSeconds);
-        start.addEventListener("click", function () { begin(option, false); });
+        start.addEventListener("click", function () { unlockAudio(); begin(option, false); });
         card.appendChild(start);
       }
 
@@ -620,7 +620,7 @@
       sim.type = "button";
       sim.textContent = "Test drive (simulated)";
       sim.title = "Replays this route at 20× so you can see the game without driving. Never scored.";
-      sim.addEventListener("click", function () { begin(option, true); });
+      sim.addEventListener("click", function () { unlockAudio(); begin(option, true); });
       card.appendChild(sim);
 
       el["lr-options"].appendChild(card);
@@ -672,7 +672,10 @@
           painted: -1,
           spoken: -1,
           offRouteStreak: 0,
+          announcedOff: false,
           rerouting: false,
+          lastRerouteAt: 0,
+          rerouteWait: REROUTE_MIN_MS,
           pending: [],
           lastPost: Date.now(),
           status: "running",
@@ -701,6 +704,7 @@
         acquireWakeLock();
         logEnvironment(simulated);
         if (window.LRMap) LRMap.nav(run.route.points, run.route.maneuvers);
+        primeVoice(run.route.maneuvers);
         if (simulated) startSimulation();
         else startWatching();
         speak("Target locked. " + clock(run.target) + ". Drive safely and stay within the limit.");
@@ -819,6 +823,13 @@
       speak(target.text);
       logEvent("spoke", { maneuverIndex: run.upcoming, maneuverText: target.text, along: run.alongM });
     }
+
+    // Warm the one after this, so the next junction never waits on the network. Free: it happens
+    // while the driver is still travelling towards the instruction we just gave them.
+    var next = list[run.upcoming + 1];
+    if (next && next.text && voiceEnabled && audioCtx && !muted && !voiceBuffers[next.text]) {
+      fetchVoice(next.text).catch(function () {});
+    }
   }
 
   function warn(text, isVoid) {
@@ -843,6 +854,13 @@
   // The cap belongs in the drive's own time frame; for a real drive `factor` is 1 and nothing
   // changes.
   var MAX_JUMP_MPS = 60;
+
+  // Consecutive off-route fixes before we accept that the driver has actually left the route
+  // rather than the GPS having wandered. Three at ~1 Hz is a couple of seconds of being wrong.
+  var OFF_ROUTE_FIXES = 3;
+  // The floor and ceiling on how often we may ask HERE for a new way. See `requestReroute`.
+  var REROUTE_MIN_MS = 6000;
+  var REROUTE_MAX_MS = 60000;
 
   function startWatching() {
     if (!navigator.geolocation) return;
@@ -887,6 +905,7 @@
         run.hint = hit.index;
         run.alongM = Math.max(run.alongM, hit.along);
         run.offRouteStreak = 0;
+        run.announcedOff = false;
         run.lastAccepted = now;
         setMoving(mps > 1.5);
       } else {
@@ -896,7 +915,15 @@
           matchOffset: hit.offset, along: run.alongM,
           detail: { streak: run.offRouteStreak }
         });
-        if (run.offRouteStreak === 3) requestReroute(lat, lng);
+        // `>=`, not `===`. Strict equality made this a **one-shot**: any reroute that did not
+        // reset the streak — a failed request, or one skipped because another was in flight —
+        // left it at 4 and it could never be 3 again, so guidance died silently for the rest of
+        // the drive. Measured before the fix: one provoked 502, then 29 further off-route fixes
+        // produced 0 reroute attempts, the map line was never redrawn and the turn card stayed
+        // frozen on the instruction it was showing when the driver left the route. That is
+        // exactly the reported fault, and it is one character wide. `requestReroute` owns how
+        // *often* we may ask; this only decides that we should.
+        if (run.offRouteStreak >= OFF_ROUTE_FIXES) requestReroute(lat, lng);
       }
     }
 
@@ -996,6 +1023,8 @@
         dpr: window.devicePixelRatio || 1,
         wakeLock: "wakeLock" in navigator,
         speech: "speechSynthesis" in window,
+        voice: voiceEnabled && audioCtx ? "azure" : "speechSynthesis",
+        audioState: audioCtx ? audioCtx.state : "none",
         map: !!(window.LRMap && LRMap.available()),
         persona: run.route.persona || "",
         targetSeconds: run.target,
@@ -1048,16 +1077,43 @@
     return "Run void.";
   }
 
-  /* Off course. New guidance, same clock — this is the promise the whole app is built on. */
+  /* Off course. New guidance, same clock — this is the promise the whole app is built on.
+
+     Two things have to be true at once, and they pull against each other. Guidance must survive a
+     failure, because a phone in a tunnel or a momentary HERE error is ordinary and must not end
+     turn-by-turn for the rest of the drive. But we must not hammer the router either: parked off
+     route, the trigger fires every third fix, which measured at **9 requests in 45 seconds** — one
+     every five seconds, forever, for a driver who has simply pulled over.
+
+     So the streak decides *that* we are lost, and the timer below decides *when* we may ask. On
+     failure the wait doubles, capped, so a transient blip costs one interval and a sustained
+     outage settles into a slow retry instead of a flood. Success returns it to the floor. */
   function requestReroute(lat, lng) {
     if (!run || run.rerouting) return;
+    if (Date.now() - run.lastRerouteAt < run.rerouteWait) return;
     run.rerouting = true;
+    run.lastRerouteAt = Date.now();
+    run.offRouteStreak = 0;
     warn("Off route — finding a new way. The clock does not stop.", false);
-    speak("Off route. Recalculating. The clock keeps running.");
+    // Once per off-route episode, not once per attempt. Now that a failure retries, announcing
+    // every attempt would talk over the driver every few seconds while they are already lost. The
+    // banner still updates each time, and the new route's first instruction is spoken on arrival.
+    if (!run.announcedOff) {
+      run.announcedOff = true;
+      speak("Off route. Recalculating. The clock keeps running.");
+    }
     logEvent("reroute", { lat: lat, lng: lng, along: run.alongM, detail: { phase: "request" } });
+    // Whose reroute this is. A POST in flight outlives the run that asked for it: `finish()` sets
+    // `run.finished` but leaves `run` non-null across two more POSTs, and the driver can be back on
+    // the plan screen and started again before this resolves. Without this the reply would bank
+    // distance onto a finished run, rebuild the map `LRMap.destroy()` just tore down (leaking the
+    // resize listener with it), and — worst — overwrite a *live* new run's route, turn card and
+    // progress with a stale one. `onFix` has always checked `run.finished`; these callbacks did not,
+    // and the fix above makes many more reroutes fly per drive, so it matters much more now.
+    var mine = run;
     post("/runs/" + run.id + "/reroute", { position: { lat: lat, lng: lng } })
       .then(function (data) {
-        if (!run) return;
+        if (mine !== run || mine.finished) return;
         run.bankedM += run.alongM;
         run.route = buildRoute(data.route);
         run.alongM = 0;
@@ -1068,9 +1124,11 @@
         run.spoken = -1;
         run.totalM = run.bankedM + (data.route.distanceM || 0);
         run.offRouteStreak = 0;
+        run.rerouteWait = REROUTE_MIN_MS;
         run.lastAccepted = Date.now();
         el["lr-warn"].hidden = true;
         if (window.LRMap) LRMap.setRoute(run.route.points);
+        primeVoice(run.route.maneuvers);
         logEvent("reroute", {
           along: 0,
           detail: { phase: "applied", newDistanceM: data.route.distanceM || 0, count: data.rerouteCount }
@@ -1078,11 +1136,17 @@
         paint();
       })
       .catch(function () {
-        warn("Could not find a new route. Head for the destination — the clock is still running.", false);
-        logEvent("reroute", { detail: { phase: "failed" } });
+        if (mine !== run || mine.finished) return;
+        // Back off, but stay armed. The old code left the streak where it was and never tried
+        // again; the whole point of this branch is that the next attempt still happens.
+        run.rerouteWait = Math.min(run.rerouteWait * 2, REROUTE_MAX_MS);
+        warn("Could not find a new route — trying again shortly. The clock is still running.", false);
+        logEvent("reroute", { detail: { phase: "failed", nextInMs: run.rerouteWait } });
       })
       .then(function () {
-        if (run) run.rerouting = false;
+        // Always the run that set it — clearing the flag on whatever `run` happens to be now would
+        // let a fresh run fire a second overlapping reroute.
+        mine.rerouting = false;
       });
   }
 
@@ -1133,23 +1197,161 @@
   }
 
   // ── Voice ───────────────────────────────────────────────────────────────────────────────────
-  function speak(text) {
+  /* Guidance is spoken by Azure AI Speech, not by the browser.
+     `speechSynthesis` was the original implementation and it has two faults that only show up in
+     a car. It **stops**: mobile engines suspend synthesis on backgrounding, screen lock, or after
+     a long idle stretch, and they do it without throwing, so the driver simply stops being told
+     things. And it **sounds** like whatever the phone shipped with, which over road noise is
+     often unintelligible.
+
+     Fetched audio has neither problem. A decoded buffer played through an AudioContext that a
+     user gesture unlocked keeps working for the whole drive, and every driver gets the same
+     neural voice. `speechSynthesis` stays as the fallback for a server with no Speech key — worse
+     is much better than silent. */
+
+  var audioCtx = null;
+  var VOICE_CACHE_MAX = 40;
+  var voiceBuffers = {};   // text -> decoded AudioBuffer
+  var voiceFetching = {};  // text -> in-flight promise, so a prefetch and a speak never race
+  var voiceSource = null;
+  var voiceEnabled = false;  // server-side Speech is configured
+
+  /* Must be called *synchronously* from a real user gesture or iOS will hand back a context that
+     is permanently suspended. The Start button is that gesture: by the time guidance has anything
+     to say, audio has been unlocked for minutes. */
+  function unlockAudio() {
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      // A single silent sample. Cheap, and it is what actually marks the context as unlocked.
+      var buffer = audioCtx.createBuffer(1, 1, 22050);
+      var source = audioCtx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(audioCtx.destination);
+      source.start(0);
+    } catch (error) {
+      audioCtx = null;
+    }
+  }
+
+  function fetchVoice(text) {
+    if (voiceBuffers[text]) return Promise.resolve(voiceBuffers[text]);
+    if (voiceFetching[text]) return voiceFetching[text];
+    var promise = fetch(API + "/say?text=" + encodeURIComponent(text))
+      .then(function (response) {
+        if (!response.ok) throw new Error("no audio");
+        return response.arrayBuffer();
+      })
+      .then(function (bytes) {
+        return new Promise(function (resolve, reject) {
+          // The callback form, not the promise form: Safari still only implements that one.
+          audioCtx.decodeAudioData(bytes, resolve, reject);
+        });
+      })
+      .then(function (buffer) {
+        // Decoded audio is far bigger than the MP3 it came from, and a long drive has a lot of
+        // instructions. Keep a working set, not a transcript of the whole journey.
+        var keys = Object.keys(voiceBuffers);
+        if (keys.length >= VOICE_CACHE_MAX) delete voiceBuffers[keys[0]];
+        voiceBuffers[text] = buffer;
+        delete voiceFetching[text];
+        return buffer;
+      })
+      .catch(function (error) {
+        delete voiceFetching[text];
+        throw error;
+      });
+    voiceFetching[text] = promise;
+    return promise;
+  }
+
+  /* Warm the cache for the instructions we know are coming. The whole list is known the moment a
+     route is chosen, so the driver should never wait on a network round trip at a junction. Only
+     a few ahead, because a reroute throws the rest away. */
+  function primeVoice(maneuvers) {
+    if (!voiceEnabled || !audioCtx || muted || !maneuvers) return;
+    maneuvers.slice(0, 3).forEach(function (item) {
+      if (item && item.text) fetchVoice(item.text).catch(function () {});
+    });
+  }
+
+  function play(buffer) {
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    // Nav is not a queue. The newest instruction is the only one worth hearing, so anything still
+    // playing is cut off rather than made to wait behind stale guidance.
+    if (voiceSource) {
+      try { voiceSource.stop(); } catch (error) {}
+      voiceSource = null;
+    }
+    var source = audioCtx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(audioCtx.destination);
+    source.onended = function () { if (voiceSource === source) voiceSource = null; };
+    source.start(0);
+    voiceSource = source;
+  }
+
+  function fallbackSpeak(text) {
     if (muted || !("speechSynthesis" in window) || !text) return;
     try {
       var utterance = new SpeechSynthesisUtterance(text);
       utterance.rate = 1.05;
       utterance.lang = navigator.language || "en-US";
+      // Some engines cancel an utterance that is queued behind a stalled one, so clear first.
+      window.speechSynthesis.cancel();
       window.speechSynthesis.speak(utterance);
     } catch (error) {
       /* Voice is a nicety; never let it break the drive. */
     }
   }
 
+  function speak(text) {
+    if (muted || !text) return;
+    if (!voiceEnabled || !audioCtx) {
+      fallbackSpeak(text);
+      return;
+    }
+    var buffered = voiceBuffers[text];
+    if (buffered) {
+      try { play(buffered); return; } catch (error) { /* fall through to a fetch */ }
+    }
+    var owner = run;
+    fetchVoice(text)
+      .then(function (buffer) {
+        // Muting during the fetch must not produce a late blurt — and neither must arriving or
+        // rerouting. Audio that lands after its run has ended would talk over the results screen,
+        // or over the first instruction of the *next* drive. Same lifecycle rule as the reroute
+        // callbacks; a null run at call time and still null now compares equal, so it still plays.
+        if (muted || owner !== run || (owner && owner.finished)) return;
+        play(buffer);
+      })
+      .catch(function () {
+        if (muted || owner !== run || (owner && owner.finished)) return;
+        fallbackSpeak(text);
+      });
+  }
+
+  /* A context can still be suspended by the OS when the phone locks. Resuming on the way back is
+     what stops the voice from going quiet for the rest of the drive. */
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible" && audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(function () {});
+    }
+  });
+
   function setMuted(value) {
     muted = value;
     localStorage.setItem("lr-muted", value ? "1" : "0");
     el["lr-mute"].textContent = value ? "Voice off" : "Voice on";
-    if (value && "speechSynthesis" in window) window.speechSynthesis.cancel();
+    if (value) {
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      if (voiceSource) {
+        try { voiceSource.stop(); } catch (error) {}
+        voiceSource = null;
+      }
+    }
   }
 
   el["lr-mute"].addEventListener("click", function () { setMuted(!muted); });
@@ -1338,6 +1540,7 @@
     .then(function (r) { return r.json(); })
     .then(function (data) {
       config = data;
+      voiceEnabled = !!data.voice;
       el["lr-attribution"].textContent = data.attribution || "";
       if (needsConsent()) el["lr-consent"].hidden = false;
       else startLocating();

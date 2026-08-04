@@ -27,7 +27,7 @@ from sqlalchemy.exc import SQLAlchemyError
 import auth
 import db
 
-from . import demo, here, pace, route, scoring, store
+from . import demo, here, pace, route, scoring, store, voice
 
 # get_engine() raises RuntimeError when nothing is configured, which is an ordinary state here:
 # leaderboards are a bonus, driving is the app.
@@ -105,6 +105,7 @@ def register_api(bp) -> None:
             maps=bool(here.maps_key()),
             mapsApiKey=here.maps_key(),
             relay=db.is_configured(),
+            voice=voice.is_enabled(),
             signedIn=_user() is not None,
             authEnabled=auth.is_configured(),
             user=_user(),
@@ -125,6 +126,36 @@ def register_api(bp) -> None:
                 "beatCapSeconds": scoring.BEAT_CAP_SECONDS,
             },
         )
+
+    # ---------------------------------------------------------------------------------- voice
+
+    @bp.route("/api/say")
+    def say():
+        """One spoken instruction, as MP3.
+
+        A GET rather than a POST on purpose: the text *is* the identity of the audio, so this is
+        the one endpoint in the app that is safely cacheable, by the browser and by us. Guidance
+        repeats constantly, and a cached instruction is one the driver hears instantly.
+        """
+        text = (request.args.get("text") or "").strip()
+        if not text:
+            return jsonify(error="Say what?"), 400
+        if len(text) > voice.MAX_CHARS:
+            return jsonify(error="That is longer than a driving instruction."), 400
+        if not voice.is_enabled():
+            return jsonify(error="Speech is not configured."), 503
+        try:
+            audio = voice.say(text)
+        except voice.VoiceError as exc:
+            return jsonify(error=str(exc)), 502
+        response = current_app.response_class(audio, mimetype="audio/mpeg")
+        # `private`, not `public`, and the distinction is not pedantry: the audio depends on
+        # LEGALRALLY_VOICE, which is *not* in the URL, so a shared cache keyed on this URL alone
+        # would keep serving the old voice for a week after an operator changes it. The driver's own
+        # browser is the cache that matters anyway — that is where the instant replay comes from —
+        # and `private` still gives it the full week.
+        response.headers["Cache-Control"] = "private, max-age=604800"
+        return response
 
     @bp.route("/api/consent", methods=["POST"])
     def consent():

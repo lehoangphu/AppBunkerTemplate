@@ -57,6 +57,7 @@ webapp/legalrally/
   scoring.py       points, the beat-cap, void rules
   schema.py        the six tables, lazy ensure_schema()
   store.py         every database read and write, including telemetry + diagnose()
+  voice.py         Azure AI Speech neural TTS for turn-by-turn, cached in-process
   demo.py          synthesised HERE-shaped routes so the loop runs with no key
   templates/legalrally/
     index.html     four screens: consent, plan, drive, result; two suggestion lists, one nav map
@@ -594,6 +595,140 @@ or console message, only in the telemetry summary reading `fixes=62 accepted=45`
 passed all 32 of its checks. The instrument built for the reported bug immediately found a
 different, self-inflicted one — which is the argument for having built it.
 
+### A reroute that could only ever happen once
+
+Reported as three separate faults: "it does not update the map line upon reroute", "the
+turn-by-turn is also not updated on the reroute", and "the voice of turn-by-turn is not working
+after the route is started for a while". The first two were **one defect, one character wide**:
+
+```js
+if (run.offRouteStreak === 3) requestReroute(lat, lng);   // WRONG
+```
+
+Strict equality makes the trigger a one-shot. The success path resets `offRouteStreak` to `0`, so
+in the happy case the streak climbs 1, 2, 3 again and the next reroute fires. But the old `.catch`
+reset **nothing**, so after a single failed request — a dropped connection, a HERE 5xx, a `404 Could
+not find a way back` — the streak went 4, 5, 6… and *could never equal 3 again*. Guidance was dead
+for the rest of the drive, silently, with the map line and the turn card frozen on whatever they
+showed at the moment the driver left the route.
+
+**Measured in a real browser** (`check_reroute_ui.py`: live HERE keys, a real non-simulated run,
+geolocation driven off route, one reroute forced to 502):
+
+| | Before | After |
+| --- | ---: | ---: |
+| Reroute attempts after the first one failed (29 further off-route fixes) | **0** | 3 |
+| Times the map line was redrawn | **0** | 3 |
+| Turn card | **frozen** | updates |
+| Reroute requests while parked off route | 9 in 45 s | 4 in 52 s |
+
+The **control matters as much as the reproduction**. Running the same drive with no forced failure
+passed everything — the map redrew nine times and the card changed — which proves the *apply* path
+(`buildRoute` → `LRMap.setRoute` → `startNav`, which does `group.removeAll()` and rebuilds both
+polylines) and the server endpoint were already correct. Without that control the obvious move is
+to go hunting in `lrmap.js`, and there is nothing there to find.
+
+That control also produced the second half of the fix. Nine HERE requests in forty-five seconds is
+what the *correct* trigger does for a car that has simply pulled over: fire every third fix,
+forever. So the two concerns are now separated —
+
+- **`onFix` decides that we are lost.** `>=`, not `===`, so it can never be latched off.
+- **`requestReroute` decides when we may ask.** `run.lastRerouteAt` + `run.rerouteWait`, floor
+  `REROUTE_MIN_MS`, doubling on each failure to `REROUTE_MAX_MS`, back to the floor on success.
+
+A transient blip therefore costs one interval, a sustained outage settles into a slow retry instead
+of a flood, and neither can end guidance. The `.catch` no longer tells the driver to give up
+("Head for the destination") because that is no longer true — it says it is trying again.
+
+**"Recalculating" is announced once per off-route episode, not once per attempt.** `run.announcedOff`
+is set when a request is issued and cleared in the on-route branch of `onFix`. Retrying made this
+necessary: without it, a lost driver would be talked over every six seconds. The banner still
+updates every time, and the new route's first instruction is spoken as soon as it is applied
+(`run.spoken = -1` plus `alongM = 0` means `paintManeuver` speaks it on the very next tick).
+
+**A reply outlives the run that asked for it, so every callback checks whose reply it is.** This was
+found in review, and the fix above is what made it matter: the old one-shot trigger put at most one
+reroute in the air per drive, while a repeating trigger puts many. `finish()` sets `run.finished`
+and calls `LRMap.destroy()`, but leaves `run` **non-null** across two further POSTs — `run = null`
+happens only in `showResult`. A reroute resolving inside that window used to run the whole success
+body against a dead run: banking distance onto it, and calling `LRMap.setRoute`, which *rebuilds and
+un-hides the map that was just destroyed* and registers a `resize` listener nothing will ever
+remove. Worse, if the driver had already started again, `run` was the **new** run, and the stale
+reply overwrote a live drive's route, turn card and progress bar.
+
+So `requestReroute` captures `var mine = run` before the POST, and every callback opens with
+`if (mine !== run || mine.finished) return;`. The final `.then` clears `mine.rerouting`, never
+`run.rerouting`, or a fresh run would inherit a flag it never set. `speak()` does the same with its
+own `owner`, so audio that lands late cannot talk over the results screen or the next drive's first
+instruction.
+
+Proving it needed the window **held open**, which is the whole lesson of `check_reroute_late.py`:
+releasing the reroute 1.5 s after ending the run measures nothing, because `showResult` has already
+nulled `run` and the *old* code passes too. The test holds the finish POST, so the run sits
+finished-but-not-cleared, and only then releases the reroute. With the guard: **0 redraws**. With
+the old `!run` guard patched back into the served bundle: **1 redraw of a destroyed map**.
+
+### The voice, and why it is not the browser's
+
+`speak()` was a bare `window.speechSynthesis` call, and it failed in the two ways that only matter
+in a car.
+
+**It stops.** Mobile engines suspend synthesis when the tab is backgrounded, when the screen locks,
+or simply after a long idle stretch — and they do it *without throwing*. Nothing errors; the driver
+just stops being told things, with no way to tell a dead voice from a straight road. That is the
+reported "not working after the route is started for a while".
+
+**It sounds bad.** The stock voice is whatever the phone shipped with, which on a lot of devices is
+still the old formant synthesiser — the one thing you cannot understand over road noise.
+
+Both are fixed by not synthesising in the browser at all. `voice.py` calls Azure AI Speech's REST
+endpoint (`https://{region}.tts.speech.microsoft.com/cognitiveservices/v1`) with SSML and
+`X-Microsoft-OutputFormat: audio-24khz-48kbitrate-mono-mp3`, and `GET /api/say` hands the MP3 to the
+client. The client decodes it to an `AudioBuffer` and plays it through an `AudioContext`. Ordinary
+audio playback is not suspended the way synthesis is, and every driver hears the same neural voice.
+
+**Only a refused voice is retried.** `_synthesise` raises the same `VoiceError` for "unknown voice"
+and for "timed out", so retrying the fallback on *any* failure — which is what the first cut did —
+gives an uncached request a worst case of `2 × TIMEOUT_SECONDS` **holding a gunicorn worker**, and
+those 32 threads serve every app in the process, not just this one. It also sends an already
+struggling Speech region a second request per call. `VoiceError` therefore carries the HTTP
+`status`, and the retry is gated on `RETRY_STATUS` (400, what Speech answers to an unknown voice, and
+answers at once). A bad key (401/403), throttling (429), a 5xx and a dead network (`status is None`)
+all propagate on the first attempt. Measured with a 0.4 s stub synthesis: **0.80 s before, 0.40 s
+after**, and `check_voice_retry.py` carries the old code as a negative control so the assertion is
+known to be able to fail.
+
+The things that make it work rather than merely exist:
+
+- **The context is unlocked on the Start button's own click handler**, synchronously, with a
+  one-sample silent buffer. iOS hands back a permanently suspended context otherwise, and the
+  failure is silent. By the time guidance has anything to say, audio has been unlocked for minutes.
+- **`audioCtx.resume()` runs before every play and on `visibilitychange`**, because the OS can still
+  suspend the context when the phone locks. This is the same class of bug as the one being fixed, so
+  it is guarded in both places rather than one.
+- **Nothing queues.** The newest instruction is the only one worth hearing, so `play()` stops
+  whatever is running. Guidance that arrives behind stale guidance is worse than none.
+- **Instructions are prefetched** — the first three at Start and after every reroute
+  (`primeVoice`), then the next one each time the card advances. The whole list is known the moment
+  a route is chosen, so a driver should never wait on a round trip at a junction.
+- **Both caches key on the text**, because guidance repeats relentlessly within one drive and
+  across every drive anyone takes. Measured: cold synthesis 0.86 s, warm 0.024 s — **36× faster**,
+  which is the difference between "in 200 feet, turn left" and hearing it after the turn.
+- **`speechSynthesis` is retained as the fallback**, reached whenever Speech is unconfigured or any
+  step fails. Worse is much better than silent.
+
+`decodeAudioData` is called in its **callback** form, not the promise form, because Safari still
+only implements that one.
+
+`/legalrally/config` gains a `voice` flag. With `AZURE_SPEECH_KEY` unset, `/api/say` is a clean 503,
+the client never calls it, and the browser voice speaks exactly as it did before — the capability
+disables only itself.
+
+Verified end to end in a real browser: **11 `/api/say` requests and 0 fallback utterances** on one
+drive, which is the assertion that matters. A fallback count of zero can only happen if fetching,
+decoding *and* playback all succeeded — stubbing `speechSynthesis.speak` and counting it is a far
+stronger check than asserting the request was made.
+
 ---
 
 ## 6. Routes
@@ -624,6 +759,7 @@ Capability flags. Always 200 — this is how the page learns what works.
   "maps": false,             // HERE_MAPS_JS_KEY is set
   "mapsApiKey": "",          // the domain-restricted tile key, or ""
   "relay": true,             // a database connection string is configured
+  "voice": true,             // AZURE_SPEECH_KEY + REGION are set, so /api/say can synthesise
   "signedIn": false,
   "authEnabled": true,
   "user": null,
@@ -746,6 +882,32 @@ client can assert it). **400** without a position, **404** if no way back, **410
 429/502/503 from HERE.
 
 Demo runs re-route against `demo.leg()`, so a test drive can be taken off-course too.
+
+**The endpoint was never the problem; the trigger was.** See §5, *A reroute that could only ever
+happen once*. Measured 15/15 against live HERE: a reroute returns a genuinely different polyline,
+its own maneuver list, its own profile, increments `rerouteCount`, and leaves `targetSeconds`
+byte-identical.
+
+### `GET /api/say?text=…`
+
+200 → `audio/mpeg`, one spoken driving instruction, `Cache-Control: private, max-age=604800`.
+
+`private`, not `public`, and the distinction is load-bearing: the audio depends on
+`LEGALRALLY_VOICE`, which is **not** in the URL, so a shared cache keyed on the URL alone would go
+on serving the old voice for a week after an operator changed it. The driver's own browser is the
+cache that matters — that is where the instant replay comes from — and it still gets the full week.
+**400** on empty text or over `voice.MAX_CHARS`, **503** with no `AZURE_SPEECH_KEY`, **502** if
+Speech is unreachable or refuses.
+
+A **GET**, uniquely in this app, because the text *is* the identity of the audio: the same
+instruction always synthesises to the same bytes, so it is safe for the browser, any proxy and our
+own in-process cache to keep. That is what makes a junction instant rather than a network round
+trip. `sw.js` deliberately does not cache `/legalrally/api/`, so the service worker never serves
+stale audio; the HTTP cache above is what does the work.
+
+The subscription key never leaves the server. Unlike the Translator — where the *browser* talks to
+Speech and therefore needs a minted token — here the browser only ever talks to us and receives
+MP3 bytes, so there is nothing to mint and nothing to leak.
 
 ### `POST /api/runs/<run_id>/telemetry`
 
@@ -984,6 +1146,9 @@ narrow `except` would turn a missing database into a 500 HTML page.
 | Not signed in | drive freely; no leaderboard posting, no friends, no stats |
 | Geolocation denied | **not a dead end** — type or paste an origin, or type coordinates, exactly as for the destination; search falls back to the geocoder since there is no point to bias towards. The drive screen still explains why it cannot start |
 | No Wake Lock API | a hint to set auto-lock to Never |
+| `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | `/config` → `voice:false`; `/api/say` is a clean **503**; the client never calls it and speaks with the browser's own `speechSynthesis`, exactly as it did before neural voice existed |
+| Speech reachable but refusing (bad key, quota, unknown voice) | `/api/say` 502; the client falls back per-instruction to `speechSynthesis`, so guidance degrades in quality without ever going silent |
+| No `AudioContext` (or it will not unlock) | same fallback — `speak()` routes to `speechSynthesis` whenever `audioCtx` is null |
 | No Web Speech API | guidance is silent; the maneuver card carries it |
 | Service worker unsupported | no offline shell; everything else is unchanged |
 
@@ -1018,6 +1183,14 @@ narrow `except` would turn a missing database into a 500 HTML page.
 | `ACCURACY_GRACE_MS` | `legalrally.js` | 15000 | the first fixes after a cold start are always coarse; without a grace period a drive could never begin |
 | `MAX_JUMP_MPS` | `legalrally.js` | 60 | above this the fix teleported. **Scaled by `run.factor`**, because a simulated drive legitimately covers more ground per real second |
 | `OFF_ROUTE_M` / `ARRIVAL_M` | `legalrally.js` | 60 / 70 | mirror the server so the client can react without waiting for a round trip |
+| `OFF_ROUTE_FIXES` | `legalrally.js` | 3 | consecutive off-route fixes before we believe the driver has actually left the route rather than the GPS having wandered. Tested with **`>=`**, never `===` — strict equality latched the trigger off permanently after one failed reroute (see §5) |
+| `REROUTE_MIN_MS` / `REROUTE_MAX_MS` | `legalrally.js` | 6000 / 60000 | the floor and ceiling on how often HERE may be asked for a new way. The wait doubles on failure and returns to the floor on success, so a blip costs one interval and an outage settles into a slow retry. Measured need: the correct trigger alone fired **9 times in 45 s** for a car parked off route |
+| `VOICE_CACHE_MAX` | `legalrally.js` | 40 | decoded `AudioBuffer`s held in the browser. Decoded audio is far larger than the MP3 it came from, so a long drive needs a working set, not the whole journey |
+| `MAX_CHARS` | `voice.py` | 300 | a driving instruction is a sentence. Also the abuse bound on an endpoint anyone can reach |
+| `CACHE_MAX_ENTRIES` | `voice.py` | 400 | synthesised clips held in-process. Guidance repeats relentlessly, so the hit rate is high: measured **0.86 s cold against 0.024 s warm** |
+| `RATE` | `voice.py` | `+8%` | slightly brisk. Guidance that arrives late is worse than guidance that arrives fast |
+| `DEFAULT_VOICE` / `FALLBACK_VOICE` | `voice.py` | `en-US-AvaMultilingualNeural` / `en-US-JennyNeural` | multilingual so a street name in another language is not mangled. If the configured voice is refused, the fallback is tried **once** — a retired voice name must never be the reason a driver hears nothing |
+| `RETRY_STATUS` | `voice.py` | 400 | **the only status worth a second attempt.** Speech answers 400 to an unknown voice name, and answers it immediately, so the retry costs milliseconds. Retrying anything else doubles `TIMEOUT_SECONDS` for nothing — see §5 |
 
 The four client constants above the last row are **reasoned, not empirically tuned**. The telemetry
 is the instrument for tuning them: `accuracyM`, `fixGapMs`, `matchOffsetM` and `rejectionReasons`
@@ -1136,9 +1309,12 @@ releases. A rising rate of that log line is the only signal that the pool needs 
 | `HERE_API_KEY` | for live routing | routing, autosuggest, revgeocode. **Server-side only** |
 | `HERE_MAPS_JS_KEY` | for map tiles | Maps API for JS 3.2. Reaches the browser; restrict to trusted domains |
 | `HERE_REFERER` | no | the origin the server declares to HERE. Unset ⇒ `https://appbunker.org/`. Only matters when the routing key is referrer-restricted — see §3 |
+| `AZURE_SPEECH_KEY` | for neural voice | Azure AI Speech. **Server-side only** — the browser receives MP3, never a key and never a token. Already set on the App Service for the Translator, so LegalRally inherits it |
+| `AZURE_SPEECH_REGION` | for neural voice | `centralus`. Both halves are required; either one missing ⇒ `voice:false` |
+| `LEGALRALLY_VOICE` | no | the neural voice name. Unset ⇒ `en-US-AvaMultilingualNeural`. Exists so a region that retires a voice cannot take guidance down with it |
 
-All three are listed in `.env.example`. Set them in the repo-root `.env`, `Q:\g\.env`, **and** on the
-App Service, or the app will work locally and be demo-only in production:
+All of these are listed in `.env.example`. Set them in the repo-root `.env`, `Q:\g\.env`, **and** on
+the App Service, or the app will work locally and be demo-only in production:
 
 ```powershell
 az webapp config appsettings set --resource-group prototype --name PhuPrototype `
@@ -1211,8 +1387,13 @@ The database reuses `DATABASE_URL` — no new connection string.
   real per-segment limits (11.11 m/s = 25 mph on city streets), persona classification on real
   geometry, and a real non-simulated run recorded to the database. Both keys are referrer-restricted,
   which is why `HERE_REFERER` exists — see §3.
-- **Voice depends on the browser's speech synthesis.** Quality and the presence of an English voice
-  vary; there is no fallback to a synthesised audio file.
+- **Voice is synthesised on demand, so it needs the network at exactly the wrong moment.** Guidance
+  is Azure AI Speech neural TTS fetched from `GET …/api/say` (§6), prefetched one instruction ahead
+  and cached in memory and in the browser's HTTP cache — but a *first* hearing of a phrase in a dead
+  spot falls back to the browser's `speechSynthesis`, which sounds markedly worse, and if that is
+  missing too the turn passes in silence. Nothing pre-warms the whole route's phrases into the
+  service worker at Start, which is the obvious fix and is not done. Cost is per synthesis on a cold
+  cache; there is no budget cap beyond `MAX_CHARS` and the cache.
 - **Nothing prunes `legalrally_run_samples` on a retention window yet.** The per-run cap of 600 bounds
   it, but there is no background job removing old breadcrumbs.
 - **No unit conversion setting is exposed.** `profiles.units` exists and defaults to `metric`; the UI
@@ -1226,11 +1407,14 @@ The database reuses `DATABASE_URL` — no new connection string.
 
 Nine suites, in the session artifacts folder, **444 checks** total (88 + 34 + 65 + 34 + 68 + 47 + 34
 + 59 + 15), plus **79 production checks** in three more that only mean anything against the deployed
-site. Three further suites cover the picker specifically and want a live HERE key or a lot of
-seconds, so they are run on demand rather than every time: `check_three_options.py` (**49**, six real
-trips, and it takes a base URL so it runs against production too), `check_rally_drift.py` (**9**, the
-A/B behind §5) and `check_drift_controls.py` (**11**, the negative controls below). Re-run them after
-any change.
+site. Seven further suites want a live HERE or Speech key, or a lot of seconds, so they are run on
+demand rather than every time: `check_three_options.py` (**49**, six real trips, and it takes a base
+URL so it runs against production too), `check_rally_drift.py` (**9**, the A/B behind §5),
+`check_drift_controls.py` (**11**, the negative controls below), `check_reroute.py` (**15**, the
+reroute endpoint end to end), `check_reroute_ui.py` (**10**, the reroute and voice reproduction
+in a real browser), `check_reroute_late.py` (**7**, the run-lifecycle guard) and
+`check_voice_retry.py` (**22**, the retry gating). `check_voice.py` (**15**) covers `/api/say`.
+Re-run them after any change. Everything above, run together, is **582**.
 
 **Tally the passes and compare the total to the number above, every time.** A suite that never ran
 prints nothing and a harness that counts nothing reports no failures, so a broken *runner* is
@@ -1243,6 +1427,11 @@ get right: the suites are split across two virtualenvs (`webapp\.venv` has Flask
 `%TEMP%\ptenv` the reverse — `check_lr_telemetry.py` imports `app`, so it needs the *app* venv), and
 they use two markers, `[PASS]` and `[ok]`, so counting only one undercounts by more than half.
 
+The venv split bit again while verifying the review fixes: `check_rally_drift.py` and
+`check_drift_controls.py` were run in the Playwright venv, where they import nothing they need, and
+both reported `pass=0 fail=0` — a line that scans as success in a table of passes. **Zero is not a
+pass.** The runner now prints the last few lines of any suite that scored nothing.
+
 | Suite | Covers | Needs a key? |
 | ----- | ------ | ------------ |
 | `check_legalrally.py` | polyline round-trip against HERE's reference vector, persona classification (**that The Short Way really is the shortest, that The Rally has the fewest junctions per km, and that three distinct routes cast three distinct personas rather than collapsing onto one card**), all three `is_thin` conditions — including that a freeway with almost no junctions per km must not make a genuine backroad Rally look thin, and that a Rally *more motorway-ish than the card beside it* is thin however few junctions it has — **the claim order, on both pools where it went wrong: no motorway anywhere, and motorway present but only on the route The Short Way takes**, **that an uncast candidate cannot move the band The Rally is judged against**, **that The Rally never lands on the more motorway-ish road when a quieter-feeling one is free**, and **a 20,000-pool fuzz over twelve invariants `classify()` must hold on any input at all** — distinct personas, distinct routes, the right count, display order, no card both shown and borrowed, every persona accounted for, nothing raised, no *avoidable* inversion on any pool, picker and judge agreeing on the band, The Rally never in a higher motorway bucket than The Expressway, no meaningfully-beaten Rally left unreported, and no correct screen falsely flagged — scoring and void rules, the full API loop end to end, and that the target survives a re-route | no — it blanks `HERE_API_KEY` before importing `app`, so it always tests the demo path even on a machine that has live keys |
@@ -1254,6 +1443,11 @@ they use two markers, `[PASS]` and `[ok]`, so counting only one undercounts by m
 | `check_lr_telemetry.py` | the telemetry table, store and API against live PostgreSQL: every event kind, unknown kinds dropped, the per-run cap, batch truncation, the ordered read-back, and **every fault class `_concerns()` can report** — each one provoked with a synthetic trace and asserted, plus a clean trace diagnosed as clean | no |
 | `check_lr_map.py` | a real headless Chromium with the real `HERE_MAPS_JS_KEY`: that Maps JS loads, tiles return 200 (through the dev proxy), **every route card paints its own map** with real height and `© HERE`, **each card's own route is really drawn on it, proved in pixels**, **each card frames its route end to end, proved by both pins being in the DOM**, card maps let a vertical scroll through them, selecting a card does not scroll the page, the nav map follows, dragging releases follow, Recenter resumes it, the instruction advances and **never goes backwards**, telemetry reaches the database, fewer than 5 % of fixes are rejected on a clean drive, and the run is diagnosed as clean. It then plans a second drive **from Dallas**, deliberately nowhere near any constant in the code — see below | **yes** — needs `HERE_MAPS_JS_KEY` |
 | `check_lr_origin.py` | the typeable origin, mostly with geolocation **denied** — that the dead-end placeholder is gone and the note says what to do, then four ways to start: pick from the list, type and press Find without picking, type coordinates, and override a perfectly good fix. Then the traps the search layer can fall into: tabbing into a suggestion list must not close it under the focus that just arrived, Enter must choose, pressing Find inside the debounce window must cancel the pending search, and re-searching must rebuild the same maps rather than stranding them | **yes** — needs `HERE_API_KEY` |
+| `check_reroute.py` | `POST /runs/<id>/reroute` end to end against live HERE: that it answers with a *different* polyline, its own maneuver list and its own profile, that `rerouteCount` increments, that a **second** reroute from a different point also succeeds and differs again, and — the one that matters most — that `targetSeconds` does not move | **yes** — needs `HERE_API_KEY` |
+| `check_reroute_ui.py` | the reported drive-screen faults, in a real browser on a real non-simulated run with geolocation driven off route. Forces one reroute to 502, then asserts a **later one still fires** — the exact regression, which before the fix left 29 further off-route fixes producing nothing at all. Then that the map line is redrawn (`LRMap.setRoute` is wrapped and counted), that the turn card changes, that reroutes are rate-limited rather than fired every third fix, and that guidance is spoken by `/api/say` with **zero** `speechSynthesis` fallbacks. Takes `control` as a second argument to run the same drive with no forced failure, which is what proved the apply path was never at fault | **yes** — HERE and Speech |
+| `check_voice.py` | `/api/say`: real MP3 bytes with a valid frame header, `audio/mpeg`, a cacheable response, that the same text returns identical audio far faster the second time (0.86 s → 0.024 s), that different text synthesises separately, clean 400s on empty and over-long input, that SSML-hostile punctuation (`Rue de l'Église & 5th <Ave>`) is escaped rather than fatal, and — in a subprocess with the key stripped — that the module reports itself disabled and refuses cleanly instead of crashing | **yes** — falls back to testing only the 503 path with none set |
+| `check_reroute_late.py` | that a reroute resolving **after** its run has finished cannot redraw a destroyed map or bank distance onto a dead run. Holds the finish POST so the run sits finished-but-not-cleared — the only window in which the bug exists — then releases the reroute inside it. Carries a negative control that patches the old `!run` guard back into the served bundle and asserts it **does** redraw, so the test is known to be able to fail | **yes** — HERE |
+| `check_voice_retry.py` | that only a refused *voice* is retried. A timeout tries one voice and costs one interval; a 400 retries the fallback and returns audio; 401, 429 and 503 each try once and propagate; a refused fallback cannot loop; and `_synthesise` surfaces the HTTP status that decides all of it. The negative control restores the ungated retry and measures it taking **two** intervals (0.80 s against 0.40 s) | no — `_synthesise` is stubbed |
 
 `check_lr_live.py` is the only one that spends HERE routing transactions, and the only one that can
 catch a key being revoked, re-restricted in the console, or out of quota — none of which involve a
@@ -1307,7 +1501,47 @@ restoring the round-2 defect is completely invisible to `rally_drift` and is cau
 `rally_inverted`, so merging the two would lose a real class of fault. Prefer the separating
 experiment to the plausible story.
 
-**Write the invariant from the promise on the card, run the control, and only then believe it.**
+**Write the invariant from the promise, run the control, and only then believe it.**
+
+### `time.sleep()` does not pump Playwright's sync dispatcher
+
+Worth its own note because it fails as a *false pass*. `check_reroute_late.py` holds a route open
+by stashing it in a handler and never answering, then waits for the handler to fire:
+
+```python
+while held.route is None and time.time() < deadline:
+    time.sleep(0.2)          # WRONG — the handler can never run
+```
+
+In the sync API, route handlers are dispatched on the calling thread while it is inside a Playwright
+call. A bare `time.sleep()` is not one, so the loop spins for its full deadline, the handler runs
+later during the next `evaluate`, and the test concludes the request "was never made". The symptom
+is a *diagnostic* check failing while the checks that depend on it pass, which reads like a broken
+assertion rather than a broken wait. Use `page.wait_for_timeout(ms)`, which pumps.
+
+### The control is what tells you which half is broken
+
+Three faults were reported together — the map line not updating on reroute, the turn card not
+updating, and the voice dying — and the tempting reading is three bugs in three places. The
+reproduction is only half of the evidence needed to reject that.
+
+`check_reroute_ui.py` therefore runs the *same drive* two ways. With a reroute forced to 502:
+**0 further reroutes, 0 map redraws, a frozen card.** With nothing forced: **9 map redraws and a
+card that changes.** The second run is what proves the entire apply path — `buildRoute`,
+`LRMap.setRoute`, `startNav`'s `group.removeAll()` and rebuild, and the server endpoint — was
+already correct, and that two of the three reports were one defect in the *trigger*, one character
+wide. Without it the obvious next move is to go reading `lrmap.js` for a redraw bug that does not
+exist.
+
+The control paid for itself a second time. It measured **9 HERE requests in 45 seconds** for a car
+merely parked off route — a real defect that the *fixed* trigger would have introduced, invisible
+in the failing run because the failing run never got that far. Hence `REROUTE_MIN_MS` and the
+backoff. **Run the control even when the reproduction already told you what you wanted to hear.**
+
+One more thing that run got right: it asserts guidance was spoken by counting `/api/say` requests
+**and** stubbing `speechSynthesis.speak` to prove the count of fallbacks is zero. Asserting only
+that the request was made would pass even if decoding or playback threw, which is precisely the
+"works but is silent" failure being fixed.
 
 ### Proving a route is drawn takes pixels, not the DOM
 
