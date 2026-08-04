@@ -29,11 +29,12 @@ DEFAULT_THEME = "#4b4ea3"
 DEFAULT_BACKGROUND = "#ffffff"
 STATUS_BAR_STYLE = "default"
 
-# The two viewport shapes. Zoomable is the accessible default; locked disables pinch-zoom and the
-# iOS focus-zoom for phone-style, app-like UIs (opt in per app via ``SubApp.lock_zoom``). iOS only
-# honours the locked form for installed PWAs; Android honours it everywhere.
-VIEWPORT_ZOOMABLE = "width=device-width, initial-scale=1, viewport-fit=cover"
-VIEWPORT_LOCKED = (
+# The platform viewport. Pinch-zoom and the iOS tap/focus-zoom are disabled for **every** app and
+# the launcher (a hard requirement — see AGENTS.md): these are phone-style, app-like UIs, not
+# scrollable documents. iOS honours the lock only for installed PWAs (Safari tabs ignore
+# `user-scalable=no` by design); Android honours it everywhere. Inputs must stay ≥16 px so the lock
+# is what suppresses focus-zoom rather than an oversized-input hack.
+VIEWPORT = (
     "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
 )
 
@@ -81,19 +82,6 @@ def theme_for(slug: str) -> str:
     if app is None:
         return SITE_THEME if slug == SITE_SLUG else DEFAULT_THEME
     return app.theme_color or DEFAULT_THEME
-
-
-def viewport_for(slug: str | None) -> str:
-    """The viewport meta content for a slug: locked for app-like UIs, zoomable otherwise.
-
-    The launcher and any non-app path (``slug`` ``None`` or unknown) stay zoomable.
-    """
-    if slug is None:
-        return VIEWPORT_ZOOMABLE
-    app = _app_by_slug(slug)
-    if app is not None and app.lock_zoom:
-        return VIEWPORT_LOCKED
-    return VIEWPORT_ZOOMABLE
 
 
 def _icons(icon_slug: str) -> list[dict]:
@@ -183,7 +171,7 @@ def pwa_context(path: str | None) -> dict:
             "title": SITE_SHORT,
             "icon_slug": SITE_SLUG,
             "status_bar_style": STATUS_BAR_STYLE,
-            "viewport": VIEWPORT_ZOOMABLE,
+            "viewport": VIEWPORT,
         }
 
     app = _app_by_slug(slug)
@@ -193,5 +181,5 @@ def pwa_context(path: str | None) -> dict:
         "title": app.short_name or app.name,
         "icon_slug": slug,
         "status_bar_style": STATUS_BAR_STYLE,
-        "viewport": VIEWPORT_LOCKED if app.lock_zoom else VIEWPORT_ZOOMABLE,
+        "viewport": VIEWPORT,
     }

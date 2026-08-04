@@ -9,12 +9,6 @@ class SubApp:
     ``pwa.py``): ``short_name`` is the home-screen label and ``theme_color`` tints the icon and the
     standalone status bar. Both are optional — an app that omits them gets its full ``name`` and the
     platform default colour.
-
-    ``lock_zoom`` disables pinch-zoom and the iOS tap-to-zoom for this app by tightening its
-    viewport (``maximum-scale=1, user-scalable=no``). Use it for phone-style, app-like UIs where a
-    fixed full-screen layout matters; leave it off for text-heavy reading apps where zoom aids
-    readability. iOS honours it only for installed PWAs (Safari tabs ignore it by design); Android
-    honours it everywhere.
     """
 
     name: str
@@ -23,7 +17,6 @@ class SubApp:
     tag: str = ""
     short_name: str = ""
     theme_color: str = ""
-    lock_zoom: bool = False
 
 
 SUB_APPS: list[SubApp] = [
@@ -57,7 +50,6 @@ SUB_APPS: list[SubApp] = [
         tag="In development",
         short_name="Voice",
         theme_color="#6b5bd6",
-        lock_zoom=True,
     ),
     SubApp(
         name="Book Reader",
@@ -80,7 +72,6 @@ SUB_APPS: list[SubApp] = [
         tag="In development",
         short_name="LegalRally",
         theme_color="#1f6feb",
-        lock_zoom=True,
     ),
     SubApp(
         name="MeetingApp",
@@ -92,6 +83,5 @@ SUB_APPS: list[SubApp] = [
         tag="In development",
         short_name="MeetingApp",
         theme_color="#5b5fc7",
-        lock_zoom=True,
     ),
 ]

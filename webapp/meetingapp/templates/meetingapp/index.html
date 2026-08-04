@@ -3,8 +3,8 @@
 {% block title %}MeetingApp{% endblock %}
 
 {% block head %}
-{# The zoom-locked, full-screen viewport now comes from base.html, driven by this app's
-   `lock_zoom=True` in registry.py — no per-page override needed. #}
+{# The zoom-locked, full-screen viewport comes from base.html (pwa.VIEWPORT, platform-wide) —
+   no per-page override needed. #}
 <link rel="stylesheet" href="{{ url_for('meetingapp.static', filename='css/meetingapp.css') }}" />
 {% endblock %}
 

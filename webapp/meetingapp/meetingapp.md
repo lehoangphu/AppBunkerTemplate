@@ -216,8 +216,8 @@ overrides to this page; all classes are `.ma-`-prefixed.
 scrollable document, so two things are pinned:
 
 - The zoom-locked viewport (`maximum-scale=1, user-scalable=no, viewport-fit=cover`) is emitted by
-  `base.html`, driven by this app's `lock_zoom=True` in `registry.py` (resolved through
-  `pwa.viewport_for`) — there is no per-page `<meta name="viewport">` override any more.
+  `base.html` for **every** app platform-wide (a hard requirement — see AGENTS.md; `pwa.VIEWPORT`),
+  so there is no per-page `<meta name="viewport">` override here.
   Combined with **16 px** `.ma-search-input` / `.ma-composer-input` font sizes, this stops mobile
   Safari zooming when a field is focused. Inputs below 16 px are what trigger the focus-zoom, so keep
   them ≥16 px.

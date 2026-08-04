@@ -334,12 +334,16 @@ python tools\generate_pwa_icons.py
   full-bleed PNG with no transparency.
 - `viewport-fit=cover` lets standalone apps use `env(safe-area-inset-*)`. No splash screen or push
   without extra work. MeetingApp already handles the on-screen-keyboard/visual-viewport case itself.
-- **Pinch-zoom is opt-out per app via `SubApp.lock_zoom`.** The shared viewport is zoomable by
-  default (good for text-heavy reading apps); an app that sets `lock_zoom=True` in `registry.py`
-  gets `maximum-scale=1, user-scalable=no` instead (via `pwa.viewport_for`, rendered by
-  `base.html`), locking pinch-zoom and the iOS tap-to-zoom for a phone-style full-screen feel.
-  iOS honours this **only for installed PWAs** — Safari tabs ignore `user-scalable=no` by design —
-  while Android honours it everywhere. MeetingApp, VoiceAssistant and LegalRally set it.
+- **Pinch-zoom is disabled platform-wide — this is a hard requirement.** Every app and the launcher
+  render the single locked viewport `width=device-width, initial-scale=1, maximum-scale=1,
+  user-scalable=no, viewport-fit=cover` (`pwa.VIEWPORT`, emitted by `base.html`). These are
+  phone-style, app-like PWAs, not scrollable documents, so pinch-zoom and the iOS tap/focus-zoom are
+  always off. iOS honours the lock **only for installed PWAs** — Safari tabs ignore
+  `user-scalable=no` by design — while Android honours it everywhere. **Do not add a per-page
+  `<meta name="viewport">` override, and do not re-enable zoom for an individual app.** For this to
+  actually suppress the iOS focus-zoom, **every text input must be ≥16 px** — a sub-16px input still
+  zooms on focus regardless of the viewport lock, so keep search boxes, composers and fields at
+  16 px or larger.
 
 ## Platform sign-in — Google OAuth shared across every app
 
