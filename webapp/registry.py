@@ -3,12 +3,20 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class SubApp:
-    """A sub-app surfaced on the home page."""
+    """A sub-app surfaced on the home page.
+
+    ``short_name`` and ``theme_color`` also feed the app's installable-PWA identity (see
+    ``pwa.py``): ``short_name`` is the home-screen label and ``theme_color`` tints the icon and the
+    standalone status bar. Both are optional — an app that omits them gets its full ``name`` and the
+    platform default colour.
+    """
 
     name: str
     description: str
     url: str
     tag: str = ""
+    short_name: str = ""
+    theme_color: str = ""
 
 
 SUB_APPS: list[SubApp] = [
@@ -19,6 +27,8 @@ SUB_APPS: list[SubApp] = [
             "device, or in an online meeting room."
         ),
         url="/translatordemo",
+        short_name="Translator",
+        theme_color="#2b7cd3",
     ),
     SubApp(
         name="Translator for Vietnamese",
@@ -27,6 +37,8 @@ SUB_APPS: list[SubApp] = [
             "Vietnamese ⇄ English interface toggle."
         ),
         url="/vietnamese",
+        short_name="Vietnamese",
+        theme_color="#da251d",
     ),
     SubApp(
         name="VoiceAssistant",
@@ -36,6 +48,8 @@ SUB_APPS: list[SubApp] = [
         ),
         url="/voiceassistant",
         tag="In development",
+        short_name="Voice",
+        theme_color="#6b5bd6",
     ),
     SubApp(
         name="Book Reader",
@@ -45,6 +59,8 @@ SUB_APPS: list[SubApp] = [
         ),
         url="/bookreader",
         tag="In development",
+        short_name="Book Reader",
+        theme_color="#3d8f4e",
     ),
     SubApp(
         name="LegalRally",
@@ -54,6 +70,8 @@ SUB_APPS: list[SubApp] = [
         ),
         url="/legalrally",
         tag="In development",
+        short_name="LegalRally",
+        theme_color="#1f6feb",
     ),
     SubApp(
         name="MeetingApp",
@@ -63,5 +81,7 @@ SUB_APPS: list[SubApp] = [
         ),
         url="/meetingapp",
         tag="In development",
+        short_name="MeetingApp",
+        theme_color="#5b5fc7",
     ),
 ]

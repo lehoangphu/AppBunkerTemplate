@@ -2,9 +2,25 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>{% block title %}Prototype{% endblock %}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+
+    {# Progressive Web App: each app (and this launcher) is installable with its own identity. The
+       `pwa` values come from a context processor that picks the right app from the request path.
+       The Apple meta are required because older iOS ignores the manifest — they make "Add to Home
+       Screen" launch standalone with the correct title, icon and status bar. An app that ships its
+       own manifest/icons (e.g. LegalRally) overrides the whole `pwa` block. #}
+    {% block pwa %}
+    <link rel="manifest" href="{{ pwa.manifest_url }}" />
+    <meta name="theme-color" content="{{ pwa.theme_color }}" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="{{ pwa.status_bar_style }}" />
+    <meta name="apple-mobile-web-app-title" content="{{ pwa.title }}" />
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/' ~ pwa.icon_slug ~ '/apple-touch-icon.png') }}" />
+    {% endblock %}
+
     {% block head %}{% endblock %}
     <link
       rel="icon"
@@ -25,5 +41,14 @@
       </footer>
     </div>
     {% block scripts %}{% endblock %}
+    <script>
+      // Register the one root-scoped service worker (offline shell + faster static loads). It is
+      // deliberately conservative: it never caches pages, APIs or realtime traffic — see static/sw.js.
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", function () {
+          navigator.serviceWorker.register("/sw.js").catch(function () {});
+        });
+      }
+    </script>
   </body>
 </html>

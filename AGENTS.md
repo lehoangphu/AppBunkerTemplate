@@ -189,6 +189,10 @@ leave the contract intact do not need it. The user-scope `app-docs` skill covers
   app pages never need to pass them.
 - `base.html` has **no masthead** — it is a bare shell. Do not add site chrome to an app template;
   the masthead and back nav belong to the home launcher alone (see the next section).
+- The new app is **automatically an installable PWA** (see [Progressive Web App support](#progressive-web-app-support)).
+  Optionally set `short_name`/`theme_color` on its `SubApp` and add its icon initials to
+  `pwa.INITIALS`, then regenerate icons with `python tools\generate_pwa_icons.py` and commit the new
+  `webapp/static/icons/<app_name>/` PNGs.
 - Always finish by confirming the app appears on the home page and its route returns 200.
 
 ## The home launcher and app catalog
@@ -253,6 +257,83 @@ a down/racing DB exactly like `translator/schema.py`:
   `hidden`, updating the count, and showing a "no matches" state. Both controls are gated behind
   `html.js`, so no-JS still gets a usable Latest grid.
 - Uses `DATABASE_URL` (the same engine as every other app) — no new environment variable.
+
+## Progressive Web App support
+
+Every app — and the launcher — is an installable **Progressive Web App**: an iPhone or Android user
+can open it in the browser and "Add to Home Screen" to get a home-screen icon that launches the app
+standalone (no browser chrome), with its own name, colour and icon. It is driven entirely from
+`registry.py`, so **a new app is PWA-ready with zero extra wiring** — it inherits sensible defaults
+and only optionally sets its own colour/short name/icon initials.
+
+### How it fits together
+
+```
+request "/<slug>/…"  -> inject_pwa() (context processor, keyed on request.path)
+                         |- <link rel=manifest href="/<slug>/manifest.webmanifest">  (scope /<slug>/)
+                         |- <meta theme-color = app accent>
+                         |- Apple standalone meta + apple-touch-icon
+                         \- registers /sw.js  (one root-scoped worker for the whole origin)
+request "/" (launcher) -> site "Prototype" manifest at /manifest.webmanifest  (scope /)
+```
+
+- **`webapp/pwa.py` is the single source of PWA truth.** `manifest_for(slug|None)` builds each web
+  manifest (None = the launcher; an unknown slug returns None so the route can 404); `pwa_context(path)`
+  returns the per-request `<head>` values (`manifest_url`, `theme_color`, `title`, `icon_slug`,
+  `status_bar_style`) that `base.html` renders. It reads `SUB_APPS` from `registry.py` and augments
+  each with a theme colour, short name and icon initials.
+- **`registry.py` carries the identity.** `SubApp` has optional `short_name` and `theme_color`
+  (empty falls back to the app name and `pwa.DEFAULT_THEME`). Icon initials live in `pwa.INITIALS`
+  (default: derived from the name).
+- **`app.py` wires three routes** — `GET /manifest.webmanifest` (site), `GET /<slug>/manifest.webmanifest`
+  (per app, validated against the registry → 404 for unknown), and `GET /sw.js`. The service worker
+  **must** be served from the root with `Service-Worker-Allowed: /` (a worker's default scope is the
+  directory it is served from), so `/sw.js` is its own route, not a `/static/` file. `inject_pwa` is
+  a context processor, so PWA tags reach every page that extends `base.html` — health/JSON routes
+  don't render it, so nothing leaks into them.
+- **`base.html`** renders the manifest link, `theme-color`, the Apple standalone meta
+  (`apple-mobile-web-app-capable`, `-status-bar-style`, `-title`), `apple-touch-icon` and
+  `mobile-web-app-capable`, plus `viewport-fit=cover` on the shared viewport and a tiny SW-registration
+  script. **These live in an overridable `{% block pwa %}`** — an app that ships its own manifest and
+  icons (LegalRally does) overrides that block so it isn't given two manifests or a wrong status bar.
+
+### The service worker is deliberately minimal (safe for realtime apps)
+
+`webapp/static/sw.js` exists to make apps installable and a little more resilient — **not** to cache
+dynamic data. Several apps stream realtime audio/chat, so the worker never touches that traffic:
+
+- non-GET, cross-origin, and anything that isn't a navigation or a `/static/` asset → **passed
+  through untouched** (APIs, POST, WebSocket, audio never hit the cache);
+- navigations (HTML) → network-first, falling back to the precached `static/offline.html` only when
+  offline (pages themselves are never cached, so app code stays fresh);
+- `/static/**` → stale-while-revalidate.
+
+Bump `CACHE_VERSION` in `sw.js` to invalidate everything on the next visit.
+
+### Icons are generated, not hand-drawn
+
+`webapp/tools/generate_pwa_icons.py` is a **dev-only** Pillow script (Pillow is **not** a runtime
+dependency — do not add it to `requirements.txt`). It renders each app's initials on its accent
+colour into `webapp/static/icons/<slug>/`: `icon-192.png` and `icon-512.png` (rounded tiles, purpose
+`any`), `icon-maskable-512.png` (full-bleed, initials inside the safe zone) and `apple-touch-icon.png`
+(180×180, full-bleed, no transparency — iOS rounds it itself). Run it and **commit the PNGs** whenever
+an app is added, renamed, recoloured, or its initials change:
+
+```powershell
+cd webapp
+pip install pillow                 # dev-only
+python tools\generate_pwa_icons.py
+```
+
+### iOS specifics (the reason this exists)
+
+- Install is **manual via the Share sheet** — iOS has no `beforeinstallprompt`, so there is no
+  in-page "Install" button to offer.
+- `apple-mobile-web-app-capable=yes` launches standalone; `apple-mobile-web-app-title` sets the
+  home-screen label (older iOS ignores the manifest's `short_name`); `apple-touch-icon` must be a
+  full-bleed PNG with no transparency.
+- `viewport-fit=cover` lets standalone apps use `env(safe-area-inset-*)`. No splash screen or push
+  without extra work. MeetingApp already handles the on-screen-keyboard/visual-viewport case itself.
 
 ## Platform sign-in — Google OAuth shared across every app
 

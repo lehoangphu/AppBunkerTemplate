@@ -2,8 +2,7 @@
 
 {% block title %}LegalRally — beat the clock, not the limit{% endblock %}
 
-{% block head %}
-<link rel="stylesheet" href="{{ url_for('legalrally.static', filename='css/legalrally.css') }}" />
+{% block pwa %}
 <link rel="manifest" href="{{ url_for('legalrally.manifest') }}" />
 <meta name="theme-color" content="#0f0f0f" />
 <meta name="mobile-web-app-capable" content="yes" />
@@ -11,6 +10,10 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="apple-mobile-web-app-title" content="LegalRally" />
 <link rel="apple-touch-icon" href="{{ url_for('legalrally.static', filename='icons/icon.svg') }}" />
+{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('legalrally.static', filename='css/legalrally.css') }}" />
 {% if maps_key %}
 {# HERE Maps JS is 2.4 MB, so it is only requested when there is a key that could draw a map.
    With no key these tags are absent entirely and `lrmap.js` defines no `window.LRMap`, which is
