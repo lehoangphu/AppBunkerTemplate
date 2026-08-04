@@ -750,6 +750,7 @@
           lastRerouteAt: 0,
           rerouteWait: REROUTE_MIN_MS,
           pending: [],
+          inflight: null,
           lastPost: Date.now(),
           status: "running",
           voidReason: "",
@@ -1172,7 +1173,12 @@
     var mine = run;
     run.pending = [];
     run.lastPost = Date.now();
-    post("/runs/" + run.id + "/samples", { samples: batch })
+    var sent = post("/runs/" + run.id + "/samples", { samples: batch });
+    /* Publish the *raw* POST, not the promise that includes the handler below. The handler can
+       call `finish()` on arrival, and `finish()` waits on `inflight` — so chaining the handled
+       promise here would make a run that arrives wait for itself, forever. */
+    mine.inflight = sent.catch(function () {});
+    sent
       .then(function (data) {
         /* The reply must belong to the run that is still on screen. Leaving, restarting or
            finishing all replace or clear `run` while this POST is in flight, and re-anchoring a
@@ -1196,6 +1202,23 @@
       .catch(function () {
         /* A dropped batch is not worth interrupting a drive for; the next one carries on. */
       });
+  }
+
+  /* Everything still owed to the server for a run that is ending, in the only order the server can
+     accept it. `POST /finish` **pops** the run, so any sample POST that lands after it gets a 410
+     and the batch is discarded — the breadcrumbs for the final seconds, which is precisely what
+     `legalrally_run_samples` exists to keep. `finish()` always chained them for that reason;
+     `abandonQuietly()` fired both at once and got away with it only on a 2 ms loopback. Against
+     appbunker.org it lost the race roughly half the time. Chaining behind `inflight` closes the
+     other half of the same window — a `flush()` already in the air when the driver walks out. */
+  function drainSamples(mine) {
+    var pending = mine.pending;
+    mine.pending = [];
+    var inflight = mine.inflight || Promise.resolve();
+    if (!pending.length) return inflight;
+    return inflight.then(function () {
+      return post("/runs/" + mine.id + "/samples", { samples: pending }).catch(function () {});
+    });
   }
 
   function voidText(reason) {
@@ -1534,15 +1557,15 @@
   function abandonQuietly() {
     beginGeneration += 1;
     if (!run || run.finished) return;
+    var mine = run;
     var id = run.id;
-    var pending = run.pending;
-    run.pending = [];
     run.finished = true;
     stopDriving();
-    if (pending.length) {
-      post("/runs/" + id + "/samples", { samples: pending }).catch(function () {});
-    }
-    post("/runs/" + id + "/finish", { abandoned: true }).catch(function () {});
+    drainSamples(mine)
+      .then(function () {
+        return post("/runs/" + id + "/finish", { abandoned: true });
+      })
+      .catch(function () {});
     run = null;
   }
 
@@ -1594,14 +1617,10 @@
     // before it. Sent while `run` still exists, since `showResult` clears it.
     flushTelemetry(false);
 
-    var pending = run.pending;
-    run.pending = [];
+    var mine = run;
     var id = run.id;
-    var send = pending.length
-      ? post("/runs/" + id + "/samples", { samples: pending }).catch(function () {})
-      : Promise.resolve();
 
-    send
+    drainSamples(mine)
       .then(function () { return post("/runs/" + id + "/finish", { abandoned: abandoned }); })
       .then(showResult)
       .catch(function (error) {

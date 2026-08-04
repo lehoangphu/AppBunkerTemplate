@@ -607,8 +607,7 @@ progress backwards and hand back time already spent.
    > minutes from a driver who pressed the button meant to give them back. Same defect class as the
    > reroute guards in this section.
 
-   **`begin()` is the one callback that cannot use `var mine = run`, and it needed a guard most.**
-   Every other async path *reads* `run`; `begin()` *creates* it, so at the moment its POST goes out
+   **`begin()` is the one callback that cannot use `var mine = run`, and it needed a guard most.**   Every other async path *reads* `run`; `begin()` *creates* it, so at the moment its POST goes out
    there is nothing to capture. Reset timer calls `abandonQuietly()` — which nulls `run` — and then
    `begin()`, and for the whole `POST /api/runs` round trip (0.5–2 s on mobile, since the server does
    `ensure_profile` + `upsert_route` + `create_run`) the drive screen is up with `run === null`. Every
@@ -627,6 +626,19 @@ progress backwards and hand back time already spent.
    `#lr-stop` together for the duration. **Both halves are kept deliberately**: the disabling stops the
    UI offering a control that cannot mean what it says, and the counter covers the race that remains
    for every other way out of the screen.
+
+   > **The closing sample batch must be accepted before the run is closed.** `POST /finish` **pops**
+   > the run from `_runs`, so a `POST /samples` that lands after it gets a **410** and the batch is
+   > discarded — the breadcrumbs for the final seconds of the drive, which is the whole reason
+   > `legalrally_run_samples` exists. `finish()` chained the two from the start; `abandonQuietly()`,
+   > added with Reset timer, fired them in parallel. On a 2 ms loopback the samples POST won every
+   > time and 35 local checks passed; against `appbunker.org` it lost about half the time, and the
+   > only symptom was a console `410 (GONE)` — no error, no missing screen, just silently thinner
+   > telemetry on every abandoned run. Both exits now go through `drainSamples(mine)`, which also
+   > waits on `run.inflight`, closing the other half of the same window: a `flush()` already in the
+   > air when the driver walks out. `flush()` publishes the **raw** POST promise as `inflight`, not
+   > the one carrying its own `.then` — that handler calls `finish()` on arrival, so publishing the
+   > handled promise would make a run that arrives wait for itself forever.
 6. **Off course.** Three consecutive fixes beyond `OFF_ROUTE_METRES` (60 m) trigger one re-route. The
    banner and the voice line both say the clock keeps running, because the honest thing to do is tell
    the driver rather than let them assume a reprieve.
@@ -1574,8 +1586,10 @@ reroute endpoint end to end), `check_reroute_ui.py` (**10**, the reroute and voi
 in a real browser), `check_reroute_late.py` (**7**, the run-lifecycle guard),
 `check_voice_retry.py` (**22**, the retry gating), `check_six.py` (**35**, the six-change request
 below), `check_footer.py` (**35**, the platform-wide colophon removal) and `check_review2.py`
-(**24**, the two review findings on that change, each with a negative control). `check_voice.py`
-(**17**) covers `/api/say`. Re-run them after any change. Everything above, run together, is **695**.
+(**24**, the two review findings on that change, each with a negative control) and
+`check_drain.py` (**9**, the closing-batch ordering, with a control and a deadlock guard).
+`check_voice.py` (**17**) covers `/api/say`. Re-run them after any change. Everything above, run
+together, is **704**.
 
 **Tally the passes and compare the total to the number above, every time.** A suite that never ran
 prints nothing and a harness that counts nothing reports no failures, so a broken *runner* is
@@ -1612,6 +1626,7 @@ pass.** The runner now prints the last few lines of any suite that scored nothin
 | `check_six.py` | the six-part change in a 390×844 phone viewport: no colophon on four apps; **picking a destination plans the drive with no further tap** (asserted as *exactly one* `/api/routes` call, so an auto-find that also leaves the button armed would fail); the 10% buffer proved **from the real planning response body** via `page.route` + `route.fetch`, not from a stub, and proved to be *slack* rather than a relabelled estimate by comparing `targetSeconds` to `routedSeconds`; the drive screen not scrolling the document and its **last** element being on screen; the Plan and Reset-timer buttons; Reset timer abandoning the old run and locking a new one **with the same target but a restarted countdown**; the scroll lock being released on the way out; the destination surviving a return *and a reload* while triggering no search; and a forced 45 m/s drive raising a **warning** that leaves the run active | **yes** — HERE |
 | `check_footer.py` | the colophon removal across **every** app on the launcher, not just LegalRally: each serves 200, carries no `.colophon`, logs no console error, loads every asset, and still leaves room under its last element. The last one is the real assertion — the failure mode was never a 500, it was an app that leaned on `.colophon`'s `margin-top: 4rem` for its bottom spacing and now ends flush against the viewport | no |
 | `check_review2.py` | the two bugs review found in the six-change work, each with a negative control that patches the fix back out of the served bundle and asserts the bug **does** happen. **A:** holds Reset timer's `POST /runs` open, walks out via ← Plan inside the window, and asserts the driver stays on the plan screen, the exits were disabled while it was in flight, and the orphaned run was finished server-side; the control asserts the unguarded reply *does* drag them back into the drive screen. **B:** forces sustained speeding until the warning latches, then drives off route, and asserts the route banner replaces it and survives every paint cycle; the control asserts an unprioritised `warn()` eats it — and that it is eaten so completely the banner is **never observable at all**, which is the finding, not a flaw in the test. Both halves assert the scenario really occurred (the round trip was held, the reroute really was attempted), so neither can pass vacuously | **yes** — HERE |
+| `check_drain.py` | that the closing sample batch reaches the server **before** the run is closed. Holds every `POST /samples` open for 2.5 s so the race is decided by ordering rather than by latency — the same latency that hid the bug on 127.0.0.1 and exposed it on appbunker.org — then presses Reset timer and asserts the finish started only after the batch came back `200`. The control patches the fire-and-forget form back in and asserts the finish overtakes it and the batch comes back **410**, so the failure is pinned to the ordering and not merely to a status code. A third part drives a simulated route to arrival, guarding the deadlock the fix could have introduced: `finish()` is called from *inside* a sample reply, so it must not wait on a promise that has not settled | **yes** — HERE |
 
 `check_lr_live.py` is the only one that spends HERE routing transactions, and the only one that can
 catch a key being revoked, re-restricted in the console, or out of quota — none of which involve a
@@ -1895,3 +1910,36 @@ explicitly is now doing it twice.** And the way to tell a real 1-second disagree
 one is to take the browser out entirely — a direct `POST /api/routes` followed by `POST /api/runs`
 on each offer showed card and lock identical on all three, because both call `scoring.target_for()`
 on the *same* cached `RouteOption`. They cannot disagree; only two different plans can.
+
+### A loopback round trip is not a network, and it hides ordering bugs completely
+
+`abandonQuietly()` shipped firing `POST /samples` and `POST /finish` in parallel. It passed 35 local
+checks, twice, and every one of the 695 in the sweep. Against `appbunker.org` it produced a console
+`410 (GONE)` on roughly half of all Reset-timer presses.
+
+The mechanism is ordinary and the lesson is not: on `127.0.0.1` a round trip is about 2 ms and the
+two POSTs are issued microseconds apart, so the samples call effectively always lands first. Across
+the public internet each leg is 100–400 ms and the ordering is a coin toss. Nothing about the code
+is timing-dependent in a way that reads as risky — it is just two calls with no `.then` between
+them.
+
+Three things worth carrying:
+
+- **The symptom was almost invisible, which is why it survived a review that found two other bugs in
+  the same file.** No error surfaced to the driver, no screen was missing, nothing looked wrong. The
+  only consequence was that every abandoned run silently lost its final GPS batch — the very
+  breadcrumbs `legalrally_run_samples` exists to keep. A console line was the entire signal, which
+  is the case for keeping `no console errors` as a real assertion rather than a formality.
+- **A suite that only ever runs against a loopback address cannot see this class of bug.** Running
+  `check_six.py` against production — it takes a base URL for exactly this reason — is what found
+  it. Do that before believing a change is done.
+- **The fix is to make the ordering explicit rather than to make the race less likely.**
+  `drainSamples()` returns a promise and both exits chain the finish behind it, so the sequence is
+  stated in the code instead of being an accident of latency. `check_drain.py` then makes the race
+  deterministic by *holding* `/samples` open for 2.5 s, so it is decided by ordering and not by
+  luck — a test that reproduces a race only sometimes is not a test.
+
+The one trap in the fix: `flush()` publishes the **raw** POST promise as `run.inflight`, not the one
+carrying its own `.then`. That handler calls `finish()` when the server reports arrival, so
+publishing the handled promise would leave `finish()` waiting on a promise whose resolution is
+waiting on `finish()`. Part 3 of the suite drives to arrival for precisely that reason.
