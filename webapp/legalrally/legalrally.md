@@ -591,6 +591,15 @@ progress backwards and hand back time already spent.
    the page, which is why "the screen is full" has to be measured from *its* bottom edge and not the
    map's. `.auth-fixed` is hidden here instead — it sat on top of the clock.
 
+   **The shell's padding shorthand replaces the shared one outright, so it has to restate the
+   safe-area insets:** `padding: calc(0.5rem + var(--safe-top)) 0.75rem calc(0.5rem + var(--safe-bottom))`.
+   The platform viewport sets `viewport-fit=cover` (see AGENTS.md), which draws the page under the
+   Dynamic Island — and `#lr-back`, the driver's way out, is the very top element on this screen. At a
+   bare `0.5rem` it was behind the camera on every iPhone since the X. The extra height comes out of
+   the map rather than the bottom of the page, because the `min-height: 0` chain above absorbs it;
+   `check_safearea.py` asserts both — that the button clears the island **and** that the screen still
+   does not scroll and `© HERE` is still visible.
+
    **Two ways out, at opposite ends of the screen.** `#lr-back` (top, beside the destination name)
    abandons the run and returns to the plan screen with the destination still in the box. `#lr-restart`
    (bottom, with the actions) is **Reset timer**, for a driver who armed the run and then waited at a
@@ -1588,8 +1597,9 @@ in a real browser), `check_reroute_late.py` (**7**, the run-lifecycle guard),
 below), `check_footer.py` (**35**, the platform-wide colophon removal) and `check_review2.py`
 (**24**, the two review findings on that change, each with a negative control) and
 `check_drain.py` (**9**, the closing-batch ordering, with a control and a deadlock guard).
-`check_voice.py` (**17**) covers `/api/say`. Re-run them after any change. Everything above, run
-together, is **705**.
+`check_voice.py` (**17**) covers `/api/say`. `check_safearea.py` (**44**) covers the Dynamic Island
+insets across every app. Re-run them after any change. Everything above, run
+together, is **749**.
 
 **Tally the passes and compare the total to the number above, every time.** A suite that never ran
 prints nothing and a harness that counts nothing reports no failures, so a broken *runner* is
@@ -1975,3 +1985,32 @@ The general point: **a latency budget written against loopback is a measurement 
 not a contract.** When one fails, measure the distribution before changing the number — otherwise
 you cannot tell a real slowdown from a constant that was always wrong, and the number you pick to
 make it green protects nothing.
+
+### `viewport-fit=cover` is a promise the CSS has to keep
+
+The platform viewport has always carried `viewport-fit=cover`, and AGENTS.md described it as
+"lets standalone apps use `env(safe-area-inset-*)`". No app ever did. What the flag actually does
+is stop iOS letterboxing the page and start drawing it at the **physical** top of the display, so
+every top-anchored surface moved *up*, underneath the Dynamic Island. The sign-in pill sat at
+`top: 0.7rem` — y=11 to 42 on an iPhone 15 Pro, inside the island's own 11–48 band, so it was not
+merely clipped, it was entirely behind the camera. So were `#lr-back` (the driver's way out of a
+live run), the consent gate, the MeetingApp header and the reader's close button.
+
+Two things make this class of bug worth a note of its own.
+
+- **Nothing we can run could see it.** Chromium reports `env(safe-area-inset-*)` as `0` because
+  there is no device to ask, so the whole safe-area system is a no-op in every headless check, on
+  every CI runner, and in every desktop browser window. `check_lr_browser2.py` had been measuring
+  this exact pill for weeks and was right every time. The bug existed only on hardware nobody was
+  testing on, which is precisely the hardware the app is for.
+- **The fix is testable only if it is indirected.** Writing `calc(0.7rem + env(safe-area-inset-top))`
+  at each site is correct and permanently unverifiable. Defining `--safe-top` once on `:root` and
+  writing `calc(0.7rem + var(--safe-top))` is the same CSS on a phone, but a test can override the
+  token and assert each surface moved by exactly that many pixels. That turned an untestable style
+  change into 44 measured checks, including a control that reproduces the original collision and a
+  CSSOM lint that fails if a future `position: fixed` rule sets its own `top` without the token.
+
+The generalisation: **when a platform flag changes the coordinate system, every existing offset
+becomes wrong at once — and if the flag's effect is invisible to your test tools, the size of the
+blast radius is not discoverable by running them.** Find the surfaces by asking what escapes the
+shared container, not by looking for what broke.

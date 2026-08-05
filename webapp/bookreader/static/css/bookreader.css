@@ -1102,11 +1102,13 @@ body.br-rm-on {
   overflow: hidden;
 }
 
+/* `.br-rm` is `inset: 0`, so this bar is the topmost thing on screen and carries the Close
+   button. It takes the safe-area inset itself — without it the button is behind the camera. */
 .br-rm-top {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.6rem 0.9rem;
+  padding: calc(0.6rem + var(--safe-top)) 0.9rem 0.6rem;
   border-bottom: 1px solid var(--line);
   flex: 0 0 auto;
 }

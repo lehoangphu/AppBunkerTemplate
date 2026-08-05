@@ -441,6 +441,14 @@ The text pane on the book page is deliberately short — `max-height: 13rem` wit
 a *reminder* of where the narration is, not the reading surface. "Reader mode" is the reading surface:
 a full-screen overlay, `static/js/reader-mode.js`.
 
+**`.br-rm` is `inset: 0`, so it escapes `.shell` and its safe-area padding.** The platform viewport
+sets `viewport-fit=cover` (see AGENTS.md), which draws the page under the Dynamic Island, so
+`.br-rm-top` — the bar carrying the Close button — takes the inset itself:
+`padding: calc(0.6rem + var(--safe-top)) 0.9rem 0.6rem`. Without it the only way out of the overlay
+is behind the camera on every iPhone since the X. Use the `--safe-top` token rather than a bare
+`env()`: Chromium reports the `env()` as `0`, so an inline one is invisible to every check we can
+run, while a test can override the token and measure the shift (`check_safearea.py`).
+
 **The browser does the typesetting.** `.br-rm-flow` is a CSS multi-column box whose column width is one
 page, so a "page" *is* a column and turning one is a `translateX`. Nothing measures a line or counts a
 word, and changing the text size re-paginates for free.

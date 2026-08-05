@@ -119,7 +119,7 @@ body:has(.ma-root) {
 .ma-gate {
   align-items: center;
   justify-content: center;
-  padding: 2rem;
+  padding: calc(2rem + var(--safe-top)) 2rem calc(2rem + var(--safe-bottom));
 }
 .ma-gate-card {
   text-align: center;
@@ -198,9 +198,13 @@ body:has(.ma-root) {
 }
 
 /* ---- Header --------------------------------------------------------------------------------- */
+/* `.ma-root` is `position:fixed; top:0`, so nothing here inherits `.shell`'s safe-area padding.
+   The header is the topmost thing on screen and carries the title and the icon buttons, so it
+   takes the inset itself rather than `.ma-root` — padding on the root would overflow the fixed
+   `--ma-vh` height its children are sized against. */
 .ma-head {
   flex: 0 0 auto;
-  padding: 0.55rem 1rem 0.5rem;
+  padding: calc(0.55rem + var(--safe-top)) 1rem 0.5rem;
   border-bottom: 1px solid var(--ma-line);
   background: var(--ma-bg);
 }

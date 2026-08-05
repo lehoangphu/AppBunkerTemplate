@@ -337,6 +337,26 @@ python tools\generate_pwa_icons.py
   full-bleed PNG with no transparency.
 - `viewport-fit=cover` lets standalone apps use `env(safe-area-inset-*)`. No splash screen or push
   without extra work. MeetingApp already handles the on-screen-keyboard/visual-viewport case itself.
+- **`viewport-fit=cover` also draws the page *under* the Dynamic Island, so anything anchored to
+  the top of the viewport must add the inset back — use the `--safe-top` / `--safe-bottom` tokens.**
+  They are defined once on `:root` in `static/css/style.css` as
+  `env(safe-area-inset-top|bottom, 0px)`, and `.shell` already applies `--safe-top` to its
+  `padding-top`, so ordinary in-flow app pages need nothing. Only a surface that **escapes
+  `.shell`** has to do it itself: a `position: fixed` element with its own `top`, an `inset: 0`
+  overlay, or a rule that replaces `.shell`'s `padding` shorthand outright. Today that is
+  `.auth-fixed`, `.lr-consent`, `.shell:has(.lr[data-screen="drive"])`, `.ma-head`, `.ma-gate` and
+  `.br-rm-top`.
+
+  Write `calc(<base> + var(--safe-top))`, never a bare `env()`. **Chromium reports
+  `env(safe-area-inset-*)` as `0` because there is no device to ask**, so an inline `env()` is
+  invisible to every check we can run, whereas a test can override the token and measure that the
+  surface really moved. `check_safearea.py` (**44**) does exactly that, and its last part is a lint
+  over the CSSOM that fails if any `position: fixed` rule sets its own non-zero `top` without the
+  token — so a new top-anchored surface cannot quietly reintroduce the bug.
+
+  This was not theoretical: the sign-in pill sat at `top: 0.7rem`, i.e. y=11–42 on an iPhone 15
+  Pro, entirely inside the island's own 11–48 band. The drive screen's exit button, the consent
+  gate, the MeetingApp header and the reader's close button were all behind the camera too.
 - **Pinch-zoom is disabled platform-wide — this is a hard requirement.** Every app and the launcher
   render the single locked viewport `width=device-width, initial-scale=1, maximum-scale=1,
   user-scalable=no, viewport-fit=cover` (`pwa.VIEWPORT`, emitted by `base.html`). These are

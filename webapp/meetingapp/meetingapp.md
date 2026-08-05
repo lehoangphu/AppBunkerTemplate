@@ -232,6 +232,16 @@ scrollable document, so two things are pinned:
   `offsetTop` and translating the fixed app by it keeps the app aligned to the visible area — the
   header and tab bar stay pinned (both `flex-shrink:0`) and only `.ma-msgs` scrolls, so the top never
   gets cut off while typing.
+- **The safe-area inset goes on the header and the gate, never on `.ma-root`.** The platform viewport
+  sets `viewport-fit=cover` (see AGENTS.md), so the page starts at the physical top of the display and
+  `.ma-root` — `position: fixed; top: 0` — puts the conversation header under the Dynamic Island.
+  Padding `.ma-root` itself would **overflow**: its children are sized against the fixed `--ma-vh`
+  above, so any padding is added to that height rather than absorbed by it, and the tab bar goes off
+  the bottom of the screen. So `.ma-head` takes `padding-top: calc(0.55rem + var(--safe-top))` and the
+  sign-in gate (`.ma-gate`, a full-bleed flex box that is not inside `.ma-root`) takes
+  `padding: calc(2rem + var(--safe-top)) 2rem calc(2rem + var(--safe-bottom))`. Use the `--safe-top`
+  token rather than a bare `env()` — Chromium resolves the `env()` to `0`, so an inline one cannot be
+  checked, whereas a test can override the token and measure the shift (`check_safearea.py`).
 
 ## Configuration
 
