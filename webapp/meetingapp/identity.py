@@ -17,11 +17,19 @@ In production Google *is* configured and ``WEBSITE_HOSTNAME`` *is* set, so the p
 there no matter what the opt-in says. Every route reads identity through here, never
 ``auth.current_user`` directly, so the preview is honoured consistently and there is exactly one
 place that decides who the caller is.
+
+The preview also accepts a **second identity** via ``?dev_as=<name>`` or an ``X-Dev-User`` header.
+Lobby admission, roles and the roster are all multi-person features, so with one fixed preview user
+they cannot be exercised on a local machine at all. The override lives behind the same three
+conditions, so it is unreachable in production.
 """
 
 from __future__ import annotations
 
 import os
+import re
+
+from flask import has_request_context, request
 
 import auth
 
@@ -49,7 +57,30 @@ def current_user() -> dict | None:
     user = auth.current_user()
     if user:
         return user
-    return dict(_PREVIEW_USER) if dev_preview_active() else None
+    return _preview_user() if dev_preview_active() else None
+
+
+def _preview_user() -> dict:
+    """The preview identity, optionally swapped for a named second person (local preview only)."""
+    return _named_preview(_requested_preview_name()) if _requested_preview_name() else dict(_PREVIEW_USER)
+
+
+def _requested_preview_name() -> str:
+    """A sanitised ``dev_as``/``X-Dev-User`` value, or empty when absent or not in a request."""
+    if not has_request_context():
+        return ""
+    raw = request.args.get("dev_as") or request.headers.get("X-Dev-User") or ""
+    return re.sub(r"[^a-z0-9]", "", raw.strip().lower())[:24]
+
+
+def _named_preview(name: str) -> dict:
+    """A stable synthetic identity for ``name`` — same name always means the same person."""
+    return {
+        "sub": f"dev-{name}",
+        "email": f"{name}@meetingapp.local",
+        "name": f"{name.capitalize()} (preview)",
+        "picture": "",
+    }
 
 
 def is_enabled() -> bool:

@@ -1,22 +1,15 @@
-"""Chat and Calendar content.
+"""The legacy ``/api/chats`` payload.
 
-MeetingApp's Chat and Calendar are real, empty shells — there is **no fabricated content** in them.
-The screens keep their Teams-mobile layout (search, filters, day timeline, week strip) but start
-empty, exactly as a brand-new account would: no fake conversations, no fake meetings, no fake people.
+This module used to hold MeetingApp's Chat *and* Calendar content, both deliberately empty — there
+has never been any fabricated content in this app. Both are now real: 1:1 chat comes from Azure
+Communication Services (:mod:`meetingapp.acs`) and the Calendar is projected from real meetings
+(:mod:`meetingapp.meetings`), so the calendar fixtures are gone.
 
-The one genuinely functional feature is the tenant directory (see :mod:`meetingapp.directory`), which
-holds only real signed-in users. When real Chat and Calendar backends are added later, this module is
-where their data would surface to the API.
+What remains is the empty payload for the legacy ``/api/chats`` endpoint, which nothing in the UI
+reads any more but which is kept so an older cached client does not break.
 """
 
 from __future__ import annotations
 
-# No seeded conversations. The Chat list renders its empty state until real chats exist.
+# No seeded conversations, and no source of them either: the Chat list is built from ACS threads.
 CHATS: dict[str, list[dict]] = {"pinned": [], "recent": []}
-
-# No seeded events. The client shows the real current week and month; the timeline is empty until
-# real calendar events exist. `CALENDAR_DAY_LABEL` is a harmless fallback the client overrides with
-# the actual current month.
-CALENDAR_DAY_LABEL = ""
-
-CALENDAR_EVENTS: list[dict] = []

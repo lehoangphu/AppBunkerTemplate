@@ -1,12 +1,19 @@
 """The MeetingApp's tables.
 
 Everything this app stores is prefixed with its name, so ownership is obvious from the table name
-alone. It owns the tenant directory (``meetingapp_people``) plus the Azure Communication Services
-mapping tables that back real chat and calling: ``meetingapp_acs_users`` (person -> ACS identity),
+alone. It owns the tenant directory (``meetingapp_people``), the Azure Communication Services
+mapping tables that back real chat and calling — ``meetingapp_acs_users`` (person -> ACS identity),
 ``meetingapp_threads`` (deduplicated 1:1 chat threads) and ``meetingapp_thread_members`` (who is in
-each thread). Tables are created on first use rather than at import time, so the app still starts and
+each thread) — and the meeting aggregate: ``meetingapp_meetings``, ``meetingapp_meeting_members``,
+``meetingapp_lobby_requests``, ``meetingapp_meeting_messages`` and ``meetingapp_meeting_events``.
+Tables are created on first use rather than at import time, so the app still starts and
 serves its page when the database is unreachable — only the *real* directory and chat are lost, and
 search falls back to an empty tenant (see :mod:`meetingapp.directory`).
+
+The meeting tables are the application's own record of who may be in a meeting. That authority
+deliberately does **not** live in ACS: the app runs a lobby *outside* the call, so a person waiting
+for admission has no token and no locator and therefore cannot be in the media session yet. See
+:mod:`meetingapp.meetings` for why the topology is a plain ACS group call rather than a Room.
 
 The row shape mirrors what Google's OpenID Connect userinfo gives us, plus a ``is_sample`` flag that
 distinguishes the seeded demo people from real signed-in users. Both kinds are searchable, because
@@ -23,13 +30,16 @@ from __future__ import annotations
 import threading
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     DateTime,
     Index,
+    Integer,
     MetaData,
     String,
     Table,
+    Text,
     inspect,
 )
 from sqlalchemy.exc import SQLAlchemyError
@@ -90,6 +100,121 @@ thread_members = Table(
     Column("thread_id", String(512), primary_key=True),
     Column("google_sub", String(255), primary_key=True),
     Index(f"ix_{TABLE_PREFIX}thread_members_sub", "google_sub"),
+)
+
+# ---- The meeting aggregate ---------------------------------------------------------------------
+#
+# A meeting is a state machine, not a page: `status` is the whole lifecycle and `version` makes an
+# edit safe against a second organizer editing at the same time. `code` is the human-enterable join
+# code, and `acs_group_id` is the media locator — a GUID the browser only ever receives *after* the
+# server has authorised the join, which is what makes the app-managed lobby meaningful.
+meetings = Table(
+    f"{TABLE_PREFIX}meetings",
+    metadata,
+    Column("id", String(40), primary_key=True),
+    Column("code", String(16), nullable=False, unique=True),
+    Column("organizer_sub", String(255), nullable=False),
+    Column("organizer_name", String(200), nullable=False, default=""),
+    Column("title", String(300), nullable=False, default=""),
+    Column("starts_at", DateTime(timezone=True), nullable=False),
+    Column("ends_at", DateTime(timezone=True), nullable=False),
+    # scheduled | open | in_progress | ended | cancelled
+    Column("status", String(20), nullable=False, default="scheduled"),
+    # everyone | invited | organizer — who may bypass the lobby.
+    Column("admission", String(20), nullable=False, default="invited"),
+    Column("acs_group_id", String(64), nullable=False, default=""),
+    Column("version", Integer, nullable=False, default=1),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("started_at", DateTime(timezone=True)),
+    Column("ended_at", DateTime(timezone=True)),
+    Index(f"ix_{TABLE_PREFIX}meetings_organizer", "organizer_sub"),
+    Index(f"ix_{TABLE_PREFIX}meetings_starts", "starts_at"),
+)
+
+# Who belongs to a meeting and with what authority. The server reads role from *here*, never from
+# request JSON — that is the whole authorization model. Name and picture are denormalised so the
+# roster renders without a join against the directory (and still renders for someone who has since
+# been removed from it).
+meeting_members = Table(
+    f"{TABLE_PREFIX}meeting_members",
+    metadata,
+    Column("meeting_id", String(40), primary_key=True),
+    Column("google_sub", String(255), primary_key=True),
+    # organizer | presenter | attendee
+    Column("role", String(20), nullable=False, default="attendee"),
+    # invited | joined | left | removed
+    Column("state", String(20), nullable=False, default="invited"),
+    Column("display_name", String(200), nullable=False, default=""),
+    Column("email", String(320), nullable=False, default=""),
+    Column("picture_url", String(1024), nullable=False, default=""),
+    Column("invited_at", DateTime(timezone=True), nullable=False),
+    Column("joined_at", DateTime(timezone=True)),
+    Column("left_at", DateTime(timezone=True)),
+    # Non-null means the hand is up; the timestamp orders the queue of raised hands.
+    Column("hand_raised_at", DateTime(timezone=True)),
+    # Heartbeat from the client's state poll. Drives "who is actually here" without trusting a
+    # leave request to always arrive — a closed laptop never sends one.
+    Column("seen_at", DateTime(timezone=True)),
+    Index(f"ix_{TABLE_PREFIX}meeting_members_sub", "google_sub"),
+)
+
+# One row per person per meeting, so admit/deny is idempotent by construction: a second decision
+# updates the same row and two organizers racing produce one terminal result rather than two.
+lobby_requests = Table(
+    f"{TABLE_PREFIX}lobby_requests",
+    metadata,
+    Column("meeting_id", String(40), primary_key=True),
+    Column("google_sub", String(255), primary_key=True),
+    Column("display_name", String(200), nullable=False, default=""),
+    Column("email", String(320), nullable=False, default=""),
+    Column("picture_url", String(1024), nullable=False, default=""),
+    # waiting | admitted | denied | cancelled
+    Column("state", String(20), nullable=False, default="waiting"),
+    Column("requested_at", DateTime(timezone=True), nullable=False),
+    Column("decided_at", DateTime(timezone=True)),
+    Column("decided_by", String(255), nullable=False, default=""),
+    Index(f"ix_{TABLE_PREFIX}lobby_state", "meeting_id", "state"),
+)
+
+# In-meeting chat. `seq` is a BIGSERIAL, so it is monotonic and a client can resume from the last
+# one it accepted. `client_key` makes a retried send idempotent instead of a duplicate message.
+meeting_messages = Table(
+    f"{TABLE_PREFIX}meeting_messages",
+    metadata,
+    Column("seq", BigInteger, primary_key=True, autoincrement=True),
+    Column("meeting_id", String(40), nullable=False),
+    Column("sender_sub", String(255), nullable=False),
+    Column("sender_name", String(200), nullable=False, default=""),
+    Column("body", Text, nullable=False, default=""),
+    Column("client_key", String(64), nullable=False, default=""),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Index(f"ix_{TABLE_PREFIX}meeting_messages_meeting", "meeting_id", "seq"),
+    Index(
+        f"ux_{TABLE_PREFIX}meeting_messages_key",
+        "meeting_id",
+        "client_key",
+        unique=True,
+    ),
+)
+
+# The meeting's event stream — lobby decisions, joins and leaves, hands, reactions, lifecycle. Also
+# a BIGSERIAL, for the same resume semantics. `payload` is a small JSON blob; meeting *content*
+# (chat bodies) deliberately lives in its own table with its own retention, never in here.
+meeting_events = Table(
+    f"{TABLE_PREFIX}meeting_events",
+    metadata,
+    Column("seq", BigInteger, primary_key=True, autoincrement=True),
+    Column("meeting_id", String(40), nullable=False),
+    Column("type", String(48), nullable=False),
+    Column("actor_sub", String(255), nullable=False, default=""),
+    Column("actor_name", String(200), nullable=False, default=""),
+    Column("payload", Text, nullable=False, default="{}"),
+    # Events that only privileged viewers may see (lobby identities) are marked, and filtered out of
+    # an attendee's projection before serialisation.
+    Column("privileged", Boolean, nullable=False, default=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Index(f"ix_{TABLE_PREFIX}meeting_events_meeting", "meeting_id", "seq"),
 )
 
 _lock = threading.Lock()
