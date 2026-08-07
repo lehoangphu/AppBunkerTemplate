@@ -654,7 +654,7 @@ body:has(.ma-root) {
   grid-template-columns: repeat(6, 1fr);
   border-top: 1px solid var(--ma-line);
   background: var(--ma-bg);
-  padding-bottom: env(safe-area-inset-bottom, 0);
+  padding-bottom: var(--safe-bottom);
 }
 .ma-tab {
   border: 0;
@@ -1010,10 +1010,13 @@ body:has(.ma-root) {
   inset: 0;
   background: rgba(20, 20, 32, 0.42);
 }
+/* Bottom-anchored, and it overlays the tab bar that would otherwise be holding the home indicator
+   clear — so the sheet has to hold it clear itself or its last control sits under the indicator. */
 .ma-sheet-card {
   position: relative;
   width: 100%;
   max-height: 92%;
+  padding-bottom: var(--safe-bottom);
   background: var(--ma-bg);
   border-radius: 16px 16px 0 0;
   display: flex;
@@ -1193,7 +1196,7 @@ body:has(.ma-root) {
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  padding: 0.7rem;
+  padding: calc(0.7rem + var(--safe-top)) 0.7rem 0.7rem;
   flex-shrink: 0;
 }
 .ma-prejoin-head .ma-iconbtn { color: #fff; }
@@ -1347,11 +1350,15 @@ body:has(.ma-root) {
   flex-direction: column;
 }
 .ma-stage[hidden] { display: none; }
+/* The stage and prejoin are `inset: 0` inside `.ma-root`, which is pinned to the physical top of the
+   display by `viewport-fit=cover`, so their heads land under the Dynamic Island exactly as `.ma-head`
+   did. Same fix, same reason to use the token rather than a bare `env()`: Chromium reports the inset
+   as 0, so only an overridable token can be checked. See AGENTS.md. */
 .ma-stage-head {
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  padding: 0.6rem 0.7rem;
+  padding: calc(0.6rem + var(--safe-top)) 0.7rem 0.6rem;
   flex-shrink: 0;
 }
 .ma-stage-chip {
@@ -1504,7 +1511,7 @@ body:has(.ma-root) {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 5.2rem);
+  bottom: calc(var(--safe-bottom) + 5.2rem);
   display: flex;
   gap: 0.3rem;
   background: rgba(30, 30, 46, 0.95);
@@ -1529,7 +1536,7 @@ body:has(.ma-root) {
   display: flex;
   justify-content: center;
   gap: 0.55rem;
-  padding: 0.7rem 0.5rem calc(env(safe-area-inset-bottom, 0px) + 0.7rem);
+  padding: 0.7rem 0.5rem calc(var(--safe-bottom) + 0.7rem);
   flex-shrink: 0;
 }
 .ma-stage-btn.is-active { background: var(--ma-accent); }
@@ -1547,6 +1554,7 @@ body:has(.ma-root) {
   right: 0;
   bottom: 0;
   max-height: 76%;
+  padding-bottom: var(--safe-bottom);
   background: var(--ma-bg);
   color: var(--ma-text);
   border-radius: 16px 16px 0 0;
@@ -1673,7 +1681,7 @@ body:has(.ma-root) {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 5rem);
+  bottom: calc(var(--safe-bottom) + 5rem);
   background: #2a2a3c;
   color: #fff;
   border-radius: 999px;
@@ -1718,6 +1726,7 @@ body:has(.ma-root) {
     width: 340px;
     max-height: none;
     border-radius: 0;
+    padding-top: var(--safe-top);
   }
 }
 /* A tile showing real video hides the avatar behind it. */

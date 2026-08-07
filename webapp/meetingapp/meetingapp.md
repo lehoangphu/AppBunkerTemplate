@@ -567,6 +567,14 @@ scrollable document, so two things are pinned:
   `padding: calc(2rem + var(--safe-top)) 2rem calc(2rem + var(--safe-bottom))`. Use the `--safe-top`
   token rather than a bare `env()` — Chromium resolves the `env()` to `0`, so an inline one cannot be
   checked, whereas a test can override the token and measure the shift (`check_safearea.py`).
+- **The meeting overlays need the same treatment, and the lint will not tell you so.** `.ma-stage`
+  and `.ma-prejoin` are `position: absolute; inset: 0` *inside* `.ma-root`, so they cover the header
+  that was holding the inset and their own heads land under the island — but `check_safearea.py`'s
+  CSSOM lint only walks `position: fixed` rules, so it sees nothing. `.ma-stage-head` therefore takes
+  `calc(0.6rem + var(--safe-top))` and `.ma-prejoin-head` `calc(0.7rem + var(--safe-top))`. The same
+  argument runs the other way at the bottom: `.ma-sheet-card` and `.ma-panel` slide over the tab bar
+  that carries `--safe-bottom`, so each takes `padding-bottom: var(--safe-bottom)` of its own (and
+  the ≥720px right-rail variant of `.ma-panel`, which sets its own `top: 0`, takes `--safe-top`).
 
 ## Configuration
 

@@ -344,8 +344,19 @@ python tools\generate_pwa_icons.py
   `padding-top`, so ordinary in-flow app pages need nothing. Only a surface that **escapes
   `.shell`** has to do it itself: a `position: fixed` element with its own `top`, an `inset: 0`
   overlay, or a rule that replaces `.shell`'s `padding` shorthand outright. Today that is
-  `.auth-fixed`, `.lr-consent`, `.shell:has(.lr[data-screen="drive"])`, `.ma-head`, `.ma-gate` and
-  `.br-rm-top`.
+  `.auth-fixed`, `.lr-consent`, `.shell:has(.lr[data-screen="drive"])`, `.ma-head`, `.ma-gate`,
+  `.ma-stage-head`, `.ma-prejoin-head` and `.br-rm-top`.
+
+  **An `inset: 0` overlay inside an already-fixed root counts, and the CSSOM lint cannot see it.**
+  The lint walks `position: fixed` rules, so a full-screen overlay declared `position: absolute`
+  inside a fixed, top-anchored parent — which is how MeetingApp's call stage and prejoin screens are
+  built — is top-anchored in every way that matters and passes the lint regardless. When you add a
+  surface that fills its parent, ask where that parent's top edge lands on glass, not what the
+  `position` keyword says.
+
+  The mirror image applies at the bottom: a bottom-anchored overlay covers the tab bar that was
+  holding the home indicator clear, so it inherits that job (`.ma-sheet-card`, `.ma-panel` and
+  `.ma-tabbar` all carry `--safe-bottom`).
 
   Write `calc(<base> + var(--safe-top))`, never a bare `env()`. **Chromium reports
   `env(safe-area-inset-*)` as `0` because there is no device to ask**, so an inline `env()` is
