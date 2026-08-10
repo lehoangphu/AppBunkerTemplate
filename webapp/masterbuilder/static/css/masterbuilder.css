@@ -4,11 +4,16 @@
 .mb {
   max-width: 44rem;
   margin: 0 auto;
+
+  /* One step off --surface, for the hover state of a bordered control. The shared palette has no
+     such token, so it is defined here and app-prefixed. It must be scheme-aware: the value this
+     replaces was a pinned #f4f3f1, which flashed near-white on a dark card. */
+  --mb-raised: #f4f3f1;
 }
 
 .mb-card {
-  background: var(--surface, #fff);
-  border: 1px solid var(--border, #e6e4e0);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 1.25rem 1.25rem 1.4rem;
   margin: 1rem 0;
@@ -33,7 +38,7 @@
 
 .mb-field > span {
   font-size: 0.85rem;
-  color: var(--muted, #6b6862);
+  color: var(--muted);
 }
 
 .mb-field-narrow {
@@ -45,10 +50,17 @@
   font-size: 16px;
   font-family: inherit;
   padding: 0.6rem 0.7rem;
-  border: 1px solid var(--border, #e6e4e0);
+  border: 1px solid var(--line);
   border-radius: 6px;
-  background: #fbfbfa;
-  color: inherit;
+  /* Fields sit inside a --surface card and take --bg so they read as sunken. In light mode that is
+     #fbfbfa — the exact value this rule used to hardcode — but hardcoding it put the inherited
+     --text (#f4f2ef in dark mode) on a near-white field at 1.08:1, and the edit boxes were
+     unreadable. Both halves of a colour pair have to come from the same scheme. */
+  background: var(--bg);
+  color: var(--text);
+  /* Native chrome the `color` property cannot reach: the caret, the <select> popup, the
+     autofill wash and the textarea's resize grip all follow `color-scheme`, not `color`. */
+  color-scheme: light dark;
   width: 100%;
   box-sizing: border-box;
 }
@@ -72,15 +84,15 @@
   font-size: 0.95rem;
   font-family: inherit;
   padding: 0.55rem 1rem;
-  border: 1px solid var(--border, #d9d7d2);
+  border: 1px solid var(--line);
   border-radius: 6px;
-  background: #fff;
-  color: inherit;
+  background: var(--surface);
+  color: var(--text);
   cursor: pointer;
 }
 
 .mb-btn:hover {
-  background: #f4f3f1;
+  background: var(--mb-raised);
 }
 
 .mb-btn-primary {
@@ -129,7 +141,7 @@
   display: flex;
   align-items: flex-start;
   gap: 0.7rem;
-  border: 1px solid var(--border, #e6e4e0);
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 0.6rem 0.7rem;
 }
@@ -146,15 +158,15 @@
 
 .mb-item-meta {
   font-size: 0.78rem;
-  color: var(--muted, #6b6862);
+  color: var(--muted);
   margin-top: 0.15rem;
 }
 
 .mb-item-payload {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.75rem;
-  color: #4a4f55;
-  background: #f6f6f4;
+  color: var(--muted);
+  background: var(--bg);
   border-radius: 5px;
   padding: 0.35rem 0.45rem;
   margin-top: 0.4rem;
@@ -179,7 +191,7 @@
 
 .mb-note {
   font-size: 0.85rem;
-  color: var(--muted, #6b6862);
+  color: var(--muted);
   margin: 0.5rem 0 0;
 }
 
@@ -192,7 +204,7 @@
   display: flex;
   gap: 0.4rem;
   margin: 1rem 0 0;
-  border-bottom: 1px solid var(--border, #e6e4e0);
+  border-bottom: 1px solid var(--line);
 }
 
 .mb-tab {
@@ -201,7 +213,7 @@
   padding: 0.6rem 0.9rem;
   border: none;
   background: none;
-  color: var(--muted, #6b6862);
+  color: var(--muted);
   cursor: pointer;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
@@ -244,7 +256,7 @@
 
 .mb-item-owner {
   font-size: 0.75rem;
-  color: var(--muted, #6b6862);
+  color: var(--muted);
   margin-top: 0.35rem;
 }
 
@@ -269,7 +281,7 @@
 
 .mb-table-scroll {
   overflow-x: auto;
-  border: 1px solid var(--border, #e6e4e0);
+  border: 1px solid var(--line);
   border-radius: 8px;
 }
 
@@ -283,7 +295,7 @@
 .mb-table td {
   text-align: left;
   padding: 0.5rem 0.6rem;
-  border-bottom: 1px solid var(--border, #eeece8);
+  border-bottom: 1px solid var(--line);
   vertical-align: top;
 }
 
@@ -291,8 +303,8 @@
   font-size: 0.72rem;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  color: var(--muted, #6b6862);
-  background: #faf9f7;
+  color: var(--muted);
+  background: var(--bg);
   font-weight: 600;
 }
 
@@ -302,7 +314,7 @@
 
 .mb-col-when {
   white-space: nowrap;
-  color: var(--muted, #6b6862);
+  color: var(--muted);
   font-size: 0.78rem;
 }
 
@@ -324,7 +336,7 @@
 }
 
 .mb-cell-instruction {
-  color: #4a4f55;
+  color: var(--muted);
   margin-top: 0.2rem;
   max-width: 22rem;
   word-break: break-word;
@@ -333,18 +345,18 @@
 .mb-cell-id {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.72rem;
-  color: var(--muted, #9a968e);
+  color: var(--muted);
   margin-top: 0.2rem;
 }
 
 .mb-cell-owner {
   font-size: 0.78rem;
-  color: var(--muted, #6b6862);
+  color: var(--muted);
   word-break: break-word;
 }
 
 .mb-empty-row {
-  color: var(--muted, #9a968e);
+  color: var(--muted);
   font-style: italic;
   text-align: center;
 }
@@ -366,15 +378,15 @@
   padding: 0.25rem 0.5rem;
   font-size: 0.8rem;
   font-family: inherit;
-  border: 1px solid var(--border, #d9d7d2);
+  border: 1px solid var(--line);
   border-radius: 6px;
-  background: #fff;
-  color: inherit;
+  background: var(--surface);
+  color: var(--text);
   cursor: pointer;
 }
 
 .mb-page:hover {
-  background: #f4f3f1;
+  background: var(--mb-raised);
 }
 
 .mb-page.is-current {
@@ -382,4 +394,42 @@
   border-color: #0f766e;
   color: #fff;
   cursor: default;
+}
+
+/* Dark mode --------------------------------------------------------------- */
+/* Everything above is expressed in the shared tokens (--bg / --surface / --text / --muted /
+   --line), which flip themselves. What is left here is the handful of *tinted* values a token
+   cannot express — the chips, the amber warning and the hover lift. Each was pinned to a light
+   value, which is the same defect as the unreadable input one layer down: a bright chip or a
+   near-white hover on a #141414 card. Keep this list in step with any new tinted colour. */
+@media (prefers-color-scheme: dark) {
+  .mb {
+    --mb-raised: #22221f;
+  }
+
+  .mb-count {
+    background: #23282e;
+    color: #d5dae1;
+  }
+
+  .mb-prio {
+    background: #33240d;
+    color: #e8b268;
+  }
+
+  .mb-newbadge {
+    background: #0d2f2b;
+    color: #5eead4;
+  }
+
+  /* #8a5a12 is 3.1:1 on --surface in dark mode — legible enough to look intentional and not
+     legible enough to read. The warning note is the one place the app reports a refusal. */
+  .mb-note-warn {
+    color: #e8b268;
+  }
+
+  /* The select's chevron is a data: URI, so its fill cannot inherit a token. */
+  .mb-select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%238f8d89' d='M1 1l5 5 5-5'/%3E%3C/svg%3E");
+  }
 }

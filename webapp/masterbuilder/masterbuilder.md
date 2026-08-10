@@ -133,6 +133,87 @@ Wiring (per AGENTS.md):
   after the table first shipped, `ensure_schema` also runs idempotent
   `ALTER TABLE … ADD COLUMN IF NOT EXISTS` migrations (create_all never alters an existing table).
 
+## Front end — every colour comes from the shared tokens
+
+`static/css/masterbuilder.css` styles the dashboard, and **the one rule it must obey is that both
+halves of a colour pair come from the same place**. The shared palette in
+`webapp/static/css/style.css` flips six custom properties under `@media (prefers-color-scheme: dark)`:
+
+| Token | Light | Dark | Used for |
+| --- | --- | --- | --- |
+| `--bg` | `#fbfbfa` | `#0d0d0d` | the page, and any *sunken* surface — input fields, table headers |
+| `--surface` | `#ffffff` | `#141414` | raised surfaces — cards, buttons, pager |
+| `--text` | `#0f0f0f` | `#f4f2ef` | primary text |
+| `--muted` | `#737373` | `#8f8d89` | secondary text — labels, timestamps, ids, row instructions |
+| `--line` | `#e6e4e0` | `#262624` | every border |
+| `--mb-raised` | `#f4f3f1` | `#22221f` | *app-local*, defined on `.mb`: the hover lift of a bordered control |
+
+**The bug this table exists to prevent.** `.mb-input` originally read `background: #fbfbfa` with
+`color: inherit`. Each half looks reasonable alone, and in light mode the pair is even correct —
+`#fbfbfa` *is* what `--bg` resolves to. But `inherit` reaches `body`, which is `var(--text)`, so in
+dark mode the fields painted `#f4f2ef` text on a pinned near-white box: a contrast ratio of
+**1.08:1**, and the edit boxes were unreadable. `.mb-btn` and `.mb-page` had the identical defect at
+**1.12:1** (`--text` on a pinned `#fff`), and `.mb-cell-instruction` had its mirror image — a pinned
+dark `#4a4f55` on the dark card, **2.23:1**.
+
+Two consequences worth keeping:
+
+- **`--border` was never a token, and a `var()` fallback is what hid that.** Eight rules said
+  `var(--border, …)`, and because nothing defines `--border` every one of them silently used its
+  fallback — three different ones (`#e6e4e0`, `#d9d7d2`, `#eeece8`), drawn as bright boxes on a dark
+  card. The real token is **`--line`**. Since a fallback makes a typo'd token name indistinguishable
+  from a working one, **the stylesheet now contains no `var()` fallbacks at all**: every reference is
+  a bare `var(--token)`, so a name that does not resolve fails loudly instead of quietly painting a
+  light-mode colour. The other ten fallbacks were dead anyway — `--surface` and `--muted` are always
+  defined by the shared stylesheet, which `base.html` always loads. Unifying the three border
+  fallbacks onto one token also makes the dashboard's borders consistent with the cards and tables
+  elsewhere on the site.
+- **`color-scheme: light dark` on `.mb-input` is load-bearing.** The caret, the `<select>` popup, the
+  autofill wash and the textarea resize grip are native chrome; they follow `color-scheme`, not
+  `color`, so without it a correctly-coloured dark field still drops a white popup list.
+
+Only genuinely *tinted* values — the count and new-app chips, the amber warning note, the hover lift
+and the `<select>` chevron (a `data:` URI, so its fill cannot inherit anything) — are left to an
+explicit `@media (prefers-color-scheme: dark)` block at the foot of the file. **Anything new that
+pins a colour belongs in that block or, better, in a token.**
+
+`files/test_mb_contrast.py` is the check: it drives a real Chromium in both schemes, stubs
+`/api/board` so every cell type and a multi-page pager render, resolves each element's *effective*
+background by walking ancestors past the transparent ones, and asserts WCAG contrast — 80 checks.
+It measures the rendered result rather than reading the stylesheet, which is the only way to catch
+"a token inherited onto a hardcoded background", because the CSS reads fine either way.
+
+### The API guide at `/masterbuilder/docs` follows the same rule
+
+`templates/masterbuilder/docs.html` styles rendered Markdown, which is a wider palette than a
+dashboard needs — a link colour, an inline-code chip, a callout — so it declares **five app-local
+tokens on `.mb-docs`** and flips them in one `@media (prefers-color-scheme: dark)` block at the foot
+of the same style element. Everything else (`color`, every border) comes straight from the shared
+tokens.
+
+| Token | Light | Dark | Used for |
+| --- | --- | --- | --- |
+| `--mb-doc-link` | `#b3261e` | `#f0917f` | links, in the body and the top bar |
+| `--mb-doc-code` | `#f3f1ee` | `#22221f` | the inline `<code>` chip, and `<th>` fill |
+| `--mb-doc-quote-bg` | `#fbf7ea` | `#241f11` | the callout panel |
+| `--mb-doc-quote-fg` | `#4a4636` | `#e6d8ab` | callout text |
+| `--mb-doc-quote-rule` | `#d8b24a` | `#d8b24a` | the callout's left rule — the one deliberately *shared* value |
+
+This page shipped with an **entire light palette hardcoded inline** — `color: #1c1b19` on a `--bg`
+that goes `#0d0d0d`, plus the four tints above — so in dark mode it was near-black text on near-black
+paper. It is the same defect as `.mb-input`, and it is worth noting that it reached `main` *while the
+dashboard fix was being written*: a page composed entirely of hardcoded colours looks completely
+correct to a reviewer in light mode.
+
+**`<pre>` is the one thing that stays pinned in both schemes** — `#f4f2ef` on `#1c1b19`, 15.4:1
+either way. A code block is a terminal, not prose; inverting it in light mode is the convention
+every code-hosting site follows, and following the page's own scheme would make it disappear into
+the callouts. It gains `border: 1px solid var(--line)` so it still separates from a dark page.
+
+`run_docs()` in `files/test_mb_contrast.py` measures this page the same way as the dashboard — 16
+further checks per scheme, plus a scan asserting the style block pins no light colour outside a
+media query (`<pre>` excepted by name). 112 checks in total across the two pages.
+
 ## HTTP contract
 
 Dashboard (human):
@@ -254,6 +335,12 @@ safe.
   `200` without a token; `/config.apiAuth` true when set.
 - DB-down path returns `503` on every `/api` route while `/health` stays `200` and the dashboard page
   still renders.
+- **Contrast in both colour schemes**: `python test_mb_contrast.py http://127.0.0.1:9013` renders the
+  dashboard in a real Chromium under `prefers-color-scheme: light` *and* `dark` and asserts 80
+  checks — WCAG AA (4.5:1) on every piece of text including placeholders, every border equal to the
+  computed `--line`, every painted surface on the right side of the scheme, `color-scheme` reaching
+  the form controls, and the hover states. Before the token fix this reported 27 failures, the
+  edit boxes at 1.08:1; after it, 80/80.
 
 ## Known gaps
 
@@ -265,3 +352,7 @@ safe.
   object"; the meaning is entirely between the task author and the worker prompt.
 - **Not deployed to production** unless explicitly shipped; the pull prompt targets localhost until
   then.
+- **`masterbuilder.css` still carries the pre-table card styles** — `.mb-list`, `.mb-item`,
+  `.mb-item-main`, `.mb-item-title`, `.mb-item-meta`, `.mb-item-payload`, `.mb-item-owner` and
+  `.mb-prio`. Neither the JS nor the template creates those elements, so the rules are dead; they
+  are kept token-correct so that deleting them stays a safe, separate change.
