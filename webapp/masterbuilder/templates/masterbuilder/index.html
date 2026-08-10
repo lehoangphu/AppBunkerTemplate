@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+
+{% block title %}MasterBuilder — Prototype{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('masterbuilder.static', filename='css/masterbuilder.css') }}" />
+{% endblock %}
+
+{% block content %}
+<main class="mb">
+  <section class="hero hero-sub">
+    <h1>MasterBuilder</h1>
+    <p class="lede">A task queue that agent sessions pull work from. Add tasks here; an agent claims
+      each one by removing it, so two agents never do the same work.</p>
+  </section>
+
+  <div class="mb-tabs" role="tablist" aria-label="MasterBuilder views">
+    <button class="mb-tab is-active" id="mb-tab-builder" type="button" role="tab"
+      aria-selected="true" aria-controls="mb-panel-builder">Task builder</button>
+    <button class="mb-tab" id="mb-tab-queue" type="button" role="tab"
+      aria-selected="false" aria-controls="mb-panel-queue">Queue
+      <span id="mb-count" class="mb-count">0</span></button>
+  </div>
+
+  <section class="mb-card mb-panel" id="mb-panel-builder" role="tabpanel"
+    aria-labelledby="mb-tab-builder">
+    <h2>Task builder</h2>
+    <form id="mb-add" class="mb-form" autocomplete="off">
+      <label class="mb-field">
+        <span>App name</span>
+        <select id="mb-app" class="mb-input mb-select" required>
+          {% for app in apps %}
+          <option value="{{ app }}">{{ app }}</option>
+          {% endfor %}
+          <option value="__new__">Create a new app…</option>
+        </select>
+      </label>
+      <label class="mb-field" id="mb-newapp-field" hidden>
+        <span>New app name</span>
+        <input id="mb-newapp" class="mb-input" type="text"
+          placeholder="Name of the new app to build" />
+      </label>
+      <label class="mb-field">
+        <span>Task instruction</span>
+        <textarea id="mb-instruction" class="mb-input mb-textarea" rows="4"
+          placeholder="Describe the work the agent should do" required></textarea>
+      </label>
+      <div class="mb-row">
+        <button class="mb-btn mb-btn-primary" type="submit">Add task</button>
+      </div>
+      {% if api_auth %}
+      <p class="mb-note mb-note-warn">The API requires a bearer token
+        (<code>MASTERBUILDER_API_TOKEN</code>). A worker session must send an
+        <code>Authorization</code> bearer header on each request.</p>
+      {% endif %}
+      <p id="mb-add-note" class="mb-note" hidden></p>
+    </form>
+  </section>
+
+  <section class="mb-card mb-panel" id="mb-panel-queue" role="tabpanel"
+    aria-labelledby="mb-tab-queue" hidden>
+    <div class="mb-queue-head">
+      <h2>Queue</h2>
+      <button id="mb-refresh" class="mb-btn" type="button">Refresh</button>
+    </div>
+    <p id="mb-empty" class="mb-note" hidden>The queue is empty. Add a task in the Task builder, or an
+      agent has claimed them all.</p>
+    <ul id="mb-list" class="mb-list"></ul>
+  </section>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('masterbuilder.static', filename='js/masterbuilder.js') }}"></script>
+{% endblock %}

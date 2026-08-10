@@ -1,0 +1,249 @@
+/* MasterBuilder dashboard. Builds on the shared design tokens in static/css/style.css; every class
+   is prefixed .mb- so styles cannot leak between apps. */
+
+.mb {
+  max-width: 44rem;
+  margin: 0 auto;
+}
+
+.mb-card {
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #e6e4e0);
+  border-radius: 10px;
+  padding: 1.25rem 1.25rem 1.4rem;
+  margin: 1rem 0;
+}
+
+.mb-card h2 {
+  margin: 0 0 0.8rem;
+  font-size: 1.05rem;
+}
+
+.mb-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.mb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.mb-field > span {
+  font-size: 0.85rem;
+  color: var(--muted, #6b6862);
+}
+
+.mb-field-narrow {
+  max-width: 8rem;
+}
+
+.mb-input {
+  /* 16px keeps iOS from zooming the page when a field is focused (see AGENTS.md). */
+  font-size: 16px;
+  font-family: inherit;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--border, #e6e4e0);
+  border-radius: 6px;
+  background: #fbfbfa;
+  color: inherit;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.mb-textarea {
+  resize: vertical;
+  min-height: 3rem;
+}
+
+.mb-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.8rem;
+}
+
+.mb-row .mb-btn {
+  margin-left: auto;
+}
+
+.mb-btn {
+  font-size: 0.95rem;
+  font-family: inherit;
+  padding: 0.55rem 1rem;
+  border: 1px solid var(--border, #d9d7d2);
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  cursor: pointer;
+}
+
+.mb-btn:hover {
+  background: #f4f3f1;
+}
+
+.mb-btn-primary {
+  background: #1f6feb;
+  border-color: #1f6feb;
+  color: #fff;
+}
+
+.mb-btn-primary:hover {
+  background: #195bc4;
+}
+
+.mb-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.6rem;
+}
+
+.mb-queue-head h2 {
+  margin: 0;
+}
+
+.mb-count {
+  display: inline-block;
+  min-width: 1.4rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: #eef1f5;
+  color: #3a3f45;
+  font-size: 0.8rem;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.mb-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.mb-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  border: 1px solid var(--border, #e6e4e0);
+  border-radius: 8px;
+  padding: 0.6rem 0.7rem;
+}
+
+.mb-item-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.mb-item-title {
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.mb-item-meta {
+  font-size: 0.78rem;
+  color: var(--muted, #6b6862);
+  margin-top: 0.15rem;
+}
+
+.mb-item-payload {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.75rem;
+  color: #4a4f55;
+  background: #f6f6f4;
+  border-radius: 5px;
+  padding: 0.35rem 0.45rem;
+  margin-top: 0.4rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mb-prio {
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+  background: #fff4e5;
+  color: #8a5a12;
+}
+
+.mb-claim {
+  flex-shrink: 0;
+  font-size: 0.85rem;
+  padding: 0.4rem 0.7rem;
+}
+
+.mb-note {
+  font-size: 0.85rem;
+  color: var(--muted, #6b6862);
+  margin: 0.5rem 0 0;
+}
+
+.mb-note-warn {
+  color: #8a5a12;
+}
+
+/* Tabs -------------------------------------------------------------------- */
+.mb-tabs {
+  display: flex;
+  gap: 0.4rem;
+  margin: 1rem 0 0;
+  border-bottom: 1px solid var(--border, #e6e4e0);
+}
+
+.mb-tab {
+  font-size: 0.95rem;
+  font-family: inherit;
+  padding: 0.6rem 0.9rem;
+  border: none;
+  background: none;
+  color: var(--muted, #6b6862);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.mb-tab:hover {
+  color: inherit;
+}
+
+.mb-tab.is-active {
+  color: inherit;
+  font-weight: 600;
+  border-bottom-color: #0f766e;
+}
+
+.mb-panel {
+  margin-top: 0;
+}
+
+/* A native select styled to match .mb-input. */
+.mb-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='%236b6862' d='M1 1l5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.7rem center;
+  padding-right: 2rem;
+}
+
+.mb-newbadge {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  background: #e6f4f1;
+  color: #0f766e;
+  vertical-align: middle;
+}
+
+.mb-item-owner {
+  font-size: 0.75rem;
+  color: var(--muted, #6b6862);
+  margin-top: 0.35rem;
+}

@@ -9,6 +9,10 @@ class SubApp:
     ``pwa.py``): ``short_name`` is the home-screen label and ``theme_color`` tints the icon and the
     standalone status bar. Both are optional — an app that omits them gets its full ``name`` and the
     platform default colour.
+
+    ``owner`` is the Google account (email) that owns the app. New apps built through MasterBuilder
+    inherit the email of whoever filed the task; every app that predates ownership is grandfathered
+    to :data:`GRANDFATHER_OWNER`.
     """
 
     name: str
@@ -17,6 +21,11 @@ class SubApp:
     tag: str = ""
     short_name: str = ""
     theme_color: str = ""
+    owner: str = ""
+
+
+# Apps that predate app-ownership are grandfathered to the platform's original owner.
+GRANDFATHER_OWNER = "lehoangphu@gmail.com"
 
 
 SUB_APPS: list[SubApp] = [
@@ -29,6 +38,7 @@ SUB_APPS: list[SubApp] = [
         url="/translatordemo",
         short_name="Translator",
         theme_color="#2b7cd3",
+        owner=GRANDFATHER_OWNER,
     ),
     SubApp(
         name="Translator for Vietnamese",
@@ -39,6 +49,7 @@ SUB_APPS: list[SubApp] = [
         url="/vietnamese",
         short_name="Vietnamese",
         theme_color="#da251d",
+        owner=GRANDFATHER_OWNER,
     ),
     SubApp(
         name="VoiceAssistant",
@@ -50,6 +61,7 @@ SUB_APPS: list[SubApp] = [
         tag="In development",
         short_name="Voice",
         theme_color="#6b5bd6",
+        owner=GRANDFATHER_OWNER,
     ),
     SubApp(
         name="Book Reader",
@@ -61,6 +73,7 @@ SUB_APPS: list[SubApp] = [
         tag="In development",
         short_name="Book Reader",
         theme_color="#3d8f4e",
+        owner=GRANDFATHER_OWNER,
     ),
     SubApp(
         name="LegalRally",
@@ -72,6 +85,7 @@ SUB_APPS: list[SubApp] = [
         tag="In development",
         short_name="LegalRally",
         theme_color="#1f6feb",
+        owner=GRANDFATHER_OWNER,
     ),
     SubApp(
         name="MeetingApp",
@@ -83,5 +97,18 @@ SUB_APPS: list[SubApp] = [
         tag="In development",
         short_name="MeetingApp",
         theme_color="#5b5fc7",
+        owner=GRANDFATHER_OWNER,
+    ),
+    SubApp(
+        name="MasterBuilder",
+        description=(
+            "A task queue that agent sessions pull work from — add a task and an agent claims it "
+            "by removing it, so two agents never do the same job."
+        ),
+        url="/masterbuilder",
+        tag="In development",
+        short_name="MasterBuilder",
+        theme_color="#0f766e",
+        owner=GRANDFATHER_OWNER,
     ),
 ]

@@ -141,9 +141,15 @@ SUB_APPS: list[SubApp] = [
         description="One short sentence on what it does.",
         url="/xyz",
         tag="In development",  # optional; drop it once the app is real
+        owner="creator@gmail.com",  # the Google account that owns the app
     ),
 ]
 ```
+
+Every app has an **owner** — the Google account (email) responsible for it, carried by
+`SubApp.owner`. An app built through **MasterBuilder** inherits the email of whoever filed the task
+(the task's `payload.owner`); set that as the new `SubApp`'s `owner`. Apps that predate ownership are
+grandfathered to `registry.GRANDFATHER_OWNER`.
 
 `registry.py` stays the canonical code list — adding an app is adding a `SubApp` plus its
 blueprint. The home launcher's DB catalog syncs itself from this list (see
