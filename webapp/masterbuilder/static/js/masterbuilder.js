@@ -104,9 +104,11 @@
     const wrap = document.createElement("div");
     wrap.className = "mb-cell-task";
 
+    // The auto-generated short task title represents the task at a glance; fall back to the app
+    // name (older tasks filed before titles existed carry none).
     const title = document.createElement("div");
     title.className = "mb-cell-title";
-    title.textContent = task.title || payload.app || "(untitled)";
+    title.textContent = payload.taskTitle || task.title || payload.app || "(untitled)";
     if (payload.createApp) {
       const badge = document.createElement("span");
       badge.className = "mb-newbadge";
@@ -115,6 +117,15 @@
       title.appendChild(badge);
     }
     wrap.appendChild(title);
+
+    // Keep the target app visible as a secondary label whenever the title is the generated one
+    // (so it isn't the same string shown twice).
+    if (payload.taskTitle && payload.app) {
+      const app = document.createElement("div");
+      app.className = "mb-cell-app";
+      app.textContent = payload.app;
+      wrap.appendChild(app);
+    }
 
     if (payload.instruction) {
       const inst = document.createElement("div");

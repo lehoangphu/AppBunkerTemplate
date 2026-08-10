@@ -25,18 +25,39 @@ ownership cannot be enforced, so the picker falls back to every app (the check d
 On submit it POSTs `title = <app name>`, `payload = {app, instruction, createApp?}` (`createApp:
 true` only for a new app). The server then stamps `payload.owner` with the **signed-in creator's
 email** (read from the shared auth session, never the request body), so the app the task builds is
-owned by whoever filed it. **Queue** shows **three tables — Pending, Running and Completed** — each
+owned by whoever filed it, and stamps `payload.taskTitle` with an **auto-generated short title**
+summarising the instruction (see [Auto-generated task titles](#auto-generated-task-titles)).
+**Queue** shows **three tables — Pending, Running and Completed** — each
 listing the latest 5 tasks with a numbered pager (1, 2, …) at the bottom right; the Chat-style **tab
 badge counts the pending tasks**. Pending rows have a **Claim** button (→ running); running rows have
 a **Mark done** button (→ completed). The dashboard's own fetches are same-origin, so they are
 authorised even when a token is set.
 
 The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
-**Completed** — Task, Owner, Completed, Running, Waiting. Timestamp columns (Added / Claimed /
+**Completed** — Task, Owner, Completed, Running, Waiting. In every table the **Task** cell leads with
+the auto-generated `payload.taskTitle` (falling back to `title`/`payload.app` for older tasks that
+have none), then the target app name as a secondary label, then the full instruction and the short
+task id. Timestamp columns (Added / Claimed /
 Completed) render in the **viewer's local time** (`new Date(iso).toLocaleString()`). The two
 duration columns are **computed client-side** from the stored timestamps: **Running** = `completed −
 claimed` (how long it ran), **Waiting** = `claimed − created` (how long it waited before running),
 formatted compactly (`8s`, `3m 12s`, `1h 5m`, `2d 3h`).
+
+## Auto-generated task titles
+
+Every task filed through `POST /api/tasks` gets a short **`payload.taskTitle`** stamped by the
+server so the Queue tab can represent each task at a glance rather than showing the app name three
+times. When an instruction is present, `create_task` calls `llm.generate_title(instruction)`, which
+asks **gpt-5.6-terra** for a single imperative line of **at most 9 words** and tidies the reply
+(strips quotes/trailing period, clamps an over-long answer to the word cap with an ellipsis). It
+lands in the payload — no schema change, since `payload` is already opaque JSON returned by every
+endpoint — and the front end's `taskLabel` renders it as the bold first line of the Task cell.
+
+Title generation **never blocks task creation**: `generate_title` catches `LLMError` and, when terra
+is unconfigured or unreachable, falls back to `llm.fallback_title` — the leading words of the
+instruction (capped, ellipsised). So a task filed with the model down still shows a readable title,
+and the capability disables only itself, following the platform rule. The `_respond` helper terra
+calls is shared with the Talk-to-edit formatter, so both features use the one v1 Responses API path.
 
 ## Talk to edit — dictate a task instruction
 
@@ -274,7 +295,9 @@ JSON API under `/masterbuilder/api` (all JSON):
   `invalid_request`, `unavailable`.
 - **Create validation:** `title` must be a non-empty string (trimmed, capped at 200 chars);
   `payload`, if present, must be a JSON object (defaults to `{}`); `priority`, if present, must be an
-  integer (bools rejected; defaults to `0`).
+  integer (bools rejected; defaults to `0`). When `payload.instruction` is a non-empty string the
+  server stamps `payload.taskTitle` with an auto-generated short title (see
+  [Auto-generated task titles](#auto-generated-task-titles)).
 - **Semantics:** claiming is **at-most-once per transition**. A crashed worker leaves its task stuck
   in `running` rather than re-queued (no lease/visibility-timeout in v1); the `status` column and the
   `claimed_at` timestamp are what a future reaper would use to time it out.

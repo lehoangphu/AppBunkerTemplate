@@ -37,6 +37,17 @@ _SYSTEM_PROMPT = (
     "no commentary."
 )
 
+# A title is one short line, so the model needs far less room than a full instruction.
+_TITLE_MAX_OUTPUT_TOKENS = 200
+_TITLE_MAX_WORDS = 9
+
+_TITLE_SYSTEM_PROMPT = (
+    "You write a very short title for a software task, given its full instruction. "
+    f"The title must be a single short sentence of at most {_TITLE_MAX_WORDS} words, in the "
+    "imperative mood, capturing the essence of the task. "
+    "Return ONLY the title text — no quotes, no trailing period, no preamble, no markdown."
+)
+
 
 class LLMError(RuntimeError):
     """Raised when the model cannot be reached or returns nothing usable."""
@@ -87,6 +98,72 @@ def format_instruction(transcript: str, existing: str = "") -> str:
     if not (transcript or "").strip():
         raise LLMError("Nothing was dictated.")
 
+    return _respond(
+        _SYSTEM_PROMPT,
+        _build_user_prompt(transcript, existing),
+        _MAX_OUTPUT_TOKENS,
+    )
+
+
+def fallback_title(instruction: str) -> str:
+    """Derive a short title from an instruction without the model.
+
+    A pure-Python fallback for when terra is unconfigured or unreachable: take the leading words of
+    the instruction, capped at :data:`_TITLE_MAX_WORDS`, so the queue still shows something readable
+    per the platform rule that a missing capability disables only itself.
+    """
+    words = (instruction or "").strip().split()
+    if not words:
+        return ""
+    title = " ".join(words[:_TITLE_MAX_WORDS])
+    if len(words) > _TITLE_MAX_WORDS:
+        title += "…"
+    return title
+
+
+def generate_title(instruction: str) -> str:
+    """Ask terra for a short (<10 word) title summarising a task instruction.
+
+    Falls back to :func:`fallback_title` when the model is unconfigured or fails, so title
+    generation never blocks task creation. Always returns a non-empty string for a non-empty
+    instruction.
+    """
+    instruction = (instruction or "").strip()
+    if not instruction:
+        return ""
+
+    if is_enabled():
+        try:
+            title = _respond(
+                _TITLE_SYSTEM_PROMPT,
+                f"Write the title for this task instruction:\n\n{instruction}",
+                _TITLE_MAX_OUTPUT_TOKENS,
+            )
+        except LLMError:
+            title = ""
+        title = _tidy_title(title)
+        if title:
+            return title
+
+    return fallback_title(instruction)
+
+
+def _tidy_title(title: str) -> str:
+    """Strip stray quoting/punctuation and clamp an over-long model title to the word cap."""
+    title = (title or "").strip().strip('"').strip("'").strip()
+    title = title.splitlines()[0].strip() if title else ""
+    title = title.rstrip(".")
+    words = title.split()
+    if len(words) > _TITLE_MAX_WORDS:
+        title = " ".join(words[:_TITLE_MAX_WORDS]) + "…"
+    return title.strip()
+
+
+def _respond(instructions: str, input_text: str, max_output_tokens: int) -> str:
+    """POST one prompt to terra's v1 Responses API and return the extracted text.
+
+    Raises :class:`LLMError` on any transport or content failure.
+    """
     url = endpoint()
     key = _key()
     model = deployment()
@@ -96,9 +173,9 @@ def format_instruction(transcript: str, existing: str = "") -> str:
     body = json.dumps(
         {
             "model": model,
-            "instructions": _SYSTEM_PROMPT,
-            "input": _build_user_prompt(transcript, existing),
-            "max_output_tokens": _MAX_OUTPUT_TOKENS,
+            "instructions": instructions,
+            "input": input_text,
+            "max_output_tokens": max_output_tokens,
         }
     ).encode("utf-8")
 

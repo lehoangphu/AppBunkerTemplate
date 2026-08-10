@@ -245,6 +245,14 @@ def register_api(bp) -> None:
         if not isinstance(priority, int) or isinstance(priority, bool):
             return _error("invalid_request", "'priority' must be an integer.", 400)
 
+        # Auto-generate a short task title from the instruction so every table in the Queue tab can
+        # represent a task at a glance. terra summarises it into a <10 word line; if it is
+        # unconfigured or fails, a plain-text fallback derives one from the instruction, so this
+        # never blocks task creation (the capability disables only itself).
+        instruction = payload.get("instruction")
+        if isinstance(instruction, str) and instruction.strip():
+            payload["taskTitle"] = llm.generate_title(instruction)
+
         try:
             task = store.add_task(title=title.strip(), payload=payload, priority=priority)
         except RUNTIME_ERRORS:
