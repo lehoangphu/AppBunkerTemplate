@@ -31,6 +31,13 @@ badge counts the pending tasks**. Pending rows have a **Claim** button (→ runn
 a **Mark done** button (→ completed). The dashboard's own fetches are same-origin, so they are
 authorised even when a token is set.
 
+The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
+**Completed** — Task, Owner, Completed, Running, Waiting. Timestamp columns (Added / Claimed /
+Completed) render in the **viewer's local time** (`new Date(iso).toLocaleString()`). The two
+duration columns are **computed client-side** from the stored timestamps: **Running** = `completed −
+claimed` (how long it ran), **Waiting** = `claimed − created` (how long it waited before running),
+formatted compactly (`8s`, `3m 12s`, `1h 5m`, `2d 3h`).
+
 ## App ownership
 
 Every app has an **owner**: the Google account (email) responsible for it. `SubApp.owner` in

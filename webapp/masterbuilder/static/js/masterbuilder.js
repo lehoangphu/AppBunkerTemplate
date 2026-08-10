@@ -153,18 +153,6 @@
     return d + "d " + (h % 24) + "h";
   }
 
-  // The lifecycle duration shown in each table: how long a task waited before being claimed
-  // (Running), and how long it ran before completing (Completed).
-  function durationFor(board, task) {
-    if (board === "running") {
-      return durationBetween(task.createdAt, task.claimedAt);
-    }
-    if (board === "completed") {
-      return durationBetween(task.claimedAt, task.completedAt);
-    }
-    return "";
-  }
-
   function actionFor(board, task) {
     if (board === "pending") {
       const btn = document.createElement("button");
@@ -207,12 +195,18 @@
     tdWhen.textContent = whenFor(board, task);
     tr.appendChild(tdWhen);
 
-    // Running and Completed carry a computed duration column (waiting time / running time).
-    if (board === "running" || board === "completed") {
-      const tdDur = document.createElement("td");
-      tdDur.className = "mb-col-dur";
-      tdDur.textContent = durationFor(board, task);
-      tr.appendChild(tdDur);
+    // Completed carries two computed duration columns: how long it ran (claimed → completed),
+    // then how long it waited before running (created → claimed). Running and Pending have none.
+    if (board === "completed") {
+      const tdRun = document.createElement("td");
+      tdRun.className = "mb-col-dur";
+      tdRun.textContent = durationBetween(task.claimedAt, task.completedAt);
+      tr.appendChild(tdRun);
+
+      const tdWait = document.createElement("td");
+      tdWait.className = "mb-col-dur";
+      tdWait.textContent = durationBetween(task.createdAt, task.claimedAt);
+      tr.appendChild(tdWait);
     }
 
     const tdAct = document.createElement("td");
@@ -252,7 +246,7 @@
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.className = "mb-empty-row";
-      td.colSpan = 4;
+      td.colSpan = board === "completed" ? 6 : 4;
       td.textContent = "Nothing here.";
       tr.appendChild(td);
       tbody.appendChild(tr);
