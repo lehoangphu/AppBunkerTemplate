@@ -11,12 +11,14 @@ workflow), which loops the claim call. The correctness guarantee — one task, o
 the database, so any number of pullers is safe.
 """
 
-from flask import Blueprint, render_template
+from flask import Blueprint, abort, render_template, send_from_directory
 
 from auth import current_user, is_configured
 from registry import SUB_APPS
 
 from .api import api_token
+
+import os
 
 bp = Blueprint(
     "masterbuilder",
@@ -25,6 +27,8 @@ bp = Blueprint(
     template_folder="templates",
     static_folder="static",
 )
+
+_DOCS_DIR = os.path.join(os.path.dirname(__file__), "docs")
 
 
 @bp.route("/", strict_slashes=False)
@@ -60,3 +64,45 @@ def index():
 from .api import register_api  # noqa: E402  (deferred so the blueprint exists first)
 
 register_api(bp)
+
+
+# --- Public API documentation --------------------------------------------------------------------
+# The agent API guide (docs/api.md) is published on the web so any agent or operator can read the
+# contract without cloning the repo. These routes are deliberately *outside* /api, so the bearer
+# token guard does not apply — the docs are public. The guide names no secrets, so this is safe.
+
+
+@bp.route("/docs", strict_slashes=False)
+def docs():
+    """Render the agent API guide as a styled HTML page."""
+    import markdown as md
+
+    source = _read_doc("api.md")
+    if source is None:
+        abort(404)
+    html = md.markdown(
+        source,
+        extensions=["fenced_code", "tables", "toc", "sane_lists"],
+        output_format="html5",
+    )
+    return render_template("masterbuilder/docs.html", doc_html=html)
+
+
+@bp.route("/docs/api.md")
+def docs_raw():
+    """Serve the raw Markdown source, so tools can fetch it verbatim."""
+    if _read_doc("api.md") is None:
+        abort(404)
+    return send_from_directory(_DOCS_DIR, "api.md", mimetype="text/markdown")
+
+
+def _read_doc(name: str) -> str | None:
+    path = os.path.join(_DOCS_DIR, name)
+    # Guard against path traversal: only files that live directly in the docs dir are served.
+    if os.path.dirname(os.path.abspath(path)) != os.path.abspath(_DOCS_DIR):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return handle.read()
+    except OSError:
+        return None

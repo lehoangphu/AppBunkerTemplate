@@ -61,15 +61,33 @@ configured, this check is skipped and creation stays open.
 
 ```
 webapp/masterbuilder/
-  __init__.py                        # blueprint (url_prefix=/masterbuilder), dashboard route, wires the API
+  __init__.py                        # blueprint (url_prefix=/masterbuilder), dashboard route, public docs routes, wires the API
   api.py                             # JSON contract: list / board / create / claim-by-id / atomic claim / complete / inspect / config; token auth; 503 degradation
   schema.py                          # masterbuilder_tasks table, lazy-created, race-tolerant, ADD COLUMN migrations
   store.py                           # DB helpers: list_tasks, counts, page_tasks, add_task, get_task, claim_by_id, claim_next, complete_task
   templates/masterbuilder/index.html # dashboard: Task builder + Queue (Pending/Running/Completed) tabs
+  templates/masterbuilder/docs.html  # public API guide, rendered from docs/api.md (extends base.html)
+  docs/api.md                        # agent-facing API guide, published at /masterbuilder/docs (see below)
   static/css/masterbuilder.css       # app-specific styles only (.mb- prefix)
   static/js/masterbuilder.js         # tab switching, task builder submit, board tables + pager + live refresh
   masterbuilder.md                   # this file, mirrored to Q:\g\documentation\masterbuilder.md
 ```
+
+## Public API documentation
+
+The agent-facing API guide lives at `docs/api.md` and is **published on the web** so any agent or
+operator can read the contract without cloning the repo:
+
+- `GET /masterbuilder/docs` — the guide rendered as a styled HTML page (server-side, via the
+  `Markdown` library with the `fenced_code`, `tables`, `toc`, `sane_lists` extensions; template
+  `templates/masterbuilder/docs.html`).
+- `GET /masterbuilder/docs/api.md` — the raw Markdown source (`text/markdown`), for tools that want
+  it verbatim.
+
+Both are **public on purpose** — they sit *outside* `/api`, so the bearer-token guard does not apply.
+The guide names no secrets, so publishing it is safe. `_read_doc()` reads the file at request time
+(so edits show without a redeploy) and refuses any path outside the `docs/` directory. Rendering
+requires the runtime dependency **`Markdown`** in `requirements.txt`.
 
 Wiring (per AGENTS.md):
 
@@ -128,6 +146,8 @@ JSON API under `/masterbuilder/api` (all JSON):
 | `POST /api/tasks/claim` | **Atomic "next task"** — server picks + transitions one | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
 | `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done` | `200 {taskId, task:{…}}` | **`404`** if it was not running; `401`, `503` |
 | `GET /api/tasks/{taskId}` | Inspect without claiming | `200 {taskId, task}` | `404 not_found`, `401`, `503` |
+| `GET /docs` | **Public** — the agent API guide rendered as HTML (no token) | `200 text/html` | `404` if the source is missing |
+| `GET /docs/api.md` | **Public** — the raw Markdown source (no token) | `200 text/markdown` | `404` if the source is missing |
 
 - **Error envelope:** `{error, message, taskId?}` with codes `not_found`, `unauthorized`,
   `invalid_request`, `unavailable`.

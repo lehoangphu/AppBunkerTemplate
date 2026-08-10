@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+
+{% block title %}MasterBuilder API — Prototype{% endblock %}
+
+{% block head %}
+<style>
+  .mb-doc {
+    max-width: 52rem;
+    margin: 0 auto;
+    padding: 1.5rem 1.25rem 4rem;
+    color: #1c1b19;
+    line-height: 1.6;
+    font-size: 16px;
+  }
+  .mb-doc h1 { font-size: 1.9rem; line-height: 1.2; margin: 1.5rem 0 0.75rem; }
+  .mb-doc h2 { font-size: 1.4rem; margin: 2rem 0 0.6rem; padding-bottom: 0.3rem;
+    border-bottom: 1px solid #e6e4e0; }
+  .mb-doc h3 { font-size: 1.1rem; margin: 1.4rem 0 0.5rem; }
+  .mb-doc p, .mb-doc ul, .mb-doc ol { margin: 0.6rem 0; }
+  .mb-doc ul, .mb-doc ol { padding-left: 1.4rem; }
+  .mb-doc li { margin: 0.25rem 0; }
+  .mb-doc a { color: #b3261e; text-decoration: none; }
+  .mb-doc a:hover { text-decoration: underline; }
+  .mb-doc code {
+    font-family: "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    font-size: 0.86em;
+    background: #f3f1ee;
+    border: 1px solid #e6e4e0;
+    border-radius: 4px;
+    padding: 0.1em 0.35em;
+  }
+  .mb-doc pre {
+    background: #1c1b19;
+    color: #f4f2ef;
+    border-radius: 8px;
+    padding: 0.9rem 1rem;
+    overflow-x: auto;
+    font-size: 0.85rem;
+    line-height: 1.5;
+  }
+  .mb-doc pre code { background: none; border: 0; padding: 0; color: inherit; font-size: inherit; }
+  .mb-doc blockquote {
+    margin: 0.9rem 0;
+    padding: 0.4rem 0 0.4rem 1rem;
+    border-left: 3px solid #d8b24a;
+    background: #fbf7ea;
+    color: #4a4636;
+  }
+  .mb-doc table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1rem 0;
+    font-size: 0.9rem;
+    display: block;
+    overflow-x: auto;
+  }
+  .mb-doc th, .mb-doc td { border: 1px solid #e6e4e0; padding: 0.45rem 0.6rem; text-align: left;
+    vertical-align: top; }
+  .mb-doc th { background: #f3f1ee; font-weight: 600; }
+  .mb-doc hr { border: 0; border-top: 1px solid #e6e4e0; margin: 2rem 0; }
+  .mb-doc-bar {
+    max-width: 52rem;
+    margin: 0 auto;
+    padding: 1rem 1.25rem 0;
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.85rem;
+  }
+  .mb-doc-bar a { color: #b3261e; text-decoration: none; }
+  .mb-doc-bar a:hover { text-decoration: underline; }
+</style>
+{% endblock %}
+
+{% block content %}
+<main class="mb-docs">
+  <div class="mb-doc-bar">
+    <a href="{{ url_for('masterbuilder.index') }}">← MasterBuilder</a>
+    <a href="{{ url_for('masterbuilder.docs_raw') }}">View raw Markdown</a>
+  </div>
+  <article class="mb-doc">
+    {{ doc_html | safe }}
+  </article>
+</main>
+{% endblock %}
