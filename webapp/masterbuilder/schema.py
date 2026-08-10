@@ -19,6 +19,7 @@ from sqlalchemy import (
     Table,
     Text,
     inspect,
+    text,
 )
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -38,9 +39,25 @@ tasks = Table(
     # any backend.
     Column("payload", Text, nullable=False, default="{}"),
     Column("priority", Integer, nullable=False, default=0, index=True),
-    # Reserved for a future lease/visibility state. v1 only ever writes 'ready'.
+    # The task's place in its lifecycle: 'ready' (pending, in the queue), 'running' (claimed by a
+    # worker) or 'done' (completed). A claim is an atomic conditional UPDATE ready->running, so the
+    # one-task-one-agent guarantee is preserved without deleting the row — which is what lets the
+    # dashboard show running and completed tasks, not just pending ones.
     Column("status", String(16), nullable=False, default="ready", index=True),
     Column("created_at", DateTime(timezone=True), nullable=False, index=True),
+    # Stamped when the task is claimed (ready->running) and completed (running->done). Nullable
+    # because a pending task has neither yet. Indexed so the running/completed tables can order by
+    # "most recently claimed/completed" cheaply.
+    Column("claimed_at", DateTime(timezone=True), nullable=True, index=True),
+    Column("completed_at", DateTime(timezone=True), nullable=True, index=True),
+)
+
+# The lifecycle columns were added after the table first shipped, so an existing database already
+# has masterbuilder_tasks without them. create_all() never alters an existing table, so migrate them
+# in explicitly; ADD COLUMN IF NOT EXISTS makes it idempotent and safe to race.
+_MIGRATIONS = (
+    f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ',
+    f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ',
 )
 
 _lock = threading.Lock()
@@ -72,4 +89,13 @@ def ensure_schema() -> None:
         except SQLAlchemyError:
             if not _tables_exist(engine):
                 raise
+        # Bring an already-existing table up to the current shape. Idempotent, and an error here
+        # (e.g. the table genuinely does not exist yet on a brand-new DB) is non-fatal because
+        # create_all above already made the current columns.
+        try:
+            with engine.begin() as conn:
+                for statement in _MIGRATIONS:
+                    conn.execute(text(statement))
+        except SQLAlchemyError:
+            pass
         _ready = True

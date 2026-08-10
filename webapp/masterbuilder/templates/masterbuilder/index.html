@@ -66,9 +66,59 @@
       <h2>Queue</h2>
       <button id="mb-refresh" class="mb-btn" type="button">Refresh</button>
     </div>
-    <p id="mb-empty" class="mb-note" hidden>The queue is empty. Add a task in the Task builder, or an
-      agent has claimed them all.</p>
-    <ul id="mb-list" class="mb-list"></ul>
+    <p id="mb-board-error" class="mb-note mb-note-warn" hidden></p>
+
+    <div class="mb-board">
+      <div class="mb-tablewrap" data-board="pending">
+        <div class="mb-table-head">
+          <h3>Pending <span class="mb-count" data-count="pending">0</span></h3>
+        </div>
+        <div class="mb-table-scroll">
+          <table class="mb-table">
+            <thead>
+              <tr><th>Task</th><th>Owner</th>
+                <th class="mb-col-when">Added</th><th class="mb-col-act"></th></tr>
+            </thead>
+            <tbody data-rows="pending"></tbody>
+          </table>
+        </div>
+        <div class="mb-pager" data-pager="pending"></div>
+      </div>
+
+      <div class="mb-tablewrap" data-board="running">
+        <div class="mb-table-head">
+          <h3>Running <span class="mb-count" data-count="running">0</span></h3>
+        </div>
+        <div class="mb-table-scroll">
+          <table class="mb-table">
+            <thead>
+              <tr><th>Task</th><th>Owner</th>
+                <th class="mb-col-when">Claimed</th><th class="mb-col-dur">Waiting</th>
+                <th class="mb-col-act"></th></tr>
+            </thead>
+            <tbody data-rows="running"></tbody>
+          </table>
+        </div>
+        <div class="mb-pager" data-pager="running"></div>
+      </div>
+
+      <div class="mb-tablewrap" data-board="completed">
+        <div class="mb-table-head">
+          <h3>Completed <span class="mb-count" data-count="completed">0</span></h3>
+        </div>
+        <div class="mb-table-scroll">
+          <table class="mb-table">
+            <thead>
+              <tr><th>Task</th><th>Owner</th>
+                <th class="mb-col-when">Completed</th><th class="mb-col-dur">Running</th>
+                <th class="mb-col-act"></th></tr>
+            </thead>
+            <tbody data-rows="completed"></tbody>
+          </table>
+        </div>
+        <div class="mb-pager" data-pager="completed"></div>
+      </div>
+    </div>
   </section>
 </main>
 {% endblock %}

@@ -120,11 +120,34 @@ def register_api(bp) -> None:
         if not _authorised():
             return _error("unauthorized", "A valid bearer token is required.", 401)
         limit = request.args.get("limit", default=50, type=int) or 50
+        status = request.args.get("status", default="ready", type=str) or "ready"
         try:
-            items = store.list_tasks(limit=limit)
+            items = store.list_tasks(limit=limit, status=status)
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
         return jsonify(tasks=items, count=len(items))
+
+    @bp.route("/api/board", methods=["GET"])
+    def board():
+        """Everything the dashboard's Queue view needs in one call: the count in each lifecycle
+        state, plus a page of the pending, running and completed tables (newest first)."""
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        per_page = request.args.get("perPage", default=5, type=int) or 5
+
+        def page_of(name: str) -> int:
+            return request.args.get(name, default=1, type=int) or 1
+
+        try:
+            data = {
+                "counts": store.counts(),
+                "pending": store.page_tasks(store.READY, page_of("pendingPage"), per_page),
+                "running": store.page_tasks(store.RUNNING, page_of("runningPage"), per_page),
+                "completed": store.page_tasks(store.DONE, page_of("completedPage"), per_page),
+            }
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        return jsonify(data)
 
     @bp.route("/api/tasks", methods=["POST"])
     def create_task():
@@ -206,7 +229,8 @@ def register_api(bp) -> None:
 
     @bp.route("/api/tasks/<task_id>", methods=["DELETE"])
     def claim_task(task_id):
-        """Claim by removing. Returns the task, or 404 if another agent already claimed it."""
+        """Claim by id — moves the task from ready to running. Returns it, or 404 if another agent
+        already claimed it (it is no longer ready)."""
         if not _authorised():
             return _error("unauthorized", "A valid bearer token is required.", 401)
         try:
@@ -215,6 +239,22 @@ def register_api(bp) -> None:
             return _error("unavailable", "The task queue is unavailable.", 503)
         if task is None:
             return _error("not_found", "That task is already claimed or gone.", 404, taskId=task_id)
+        return jsonify(taskId=task_id, task=task)
+
+    @bp.route("/api/tasks/<task_id>/complete", methods=["POST"])
+    def complete_task(task_id):
+        """Finish a running task — moves it from running to done."""
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        try:
+            task = store.complete_task(task_id)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        if task is None:
+            return _error(
+                "not_found", "That task is not running (already completed or gone).", 404,
+                taskId=task_id,
+            )
         return jsonify(taskId=task_id, task=task)
 
 

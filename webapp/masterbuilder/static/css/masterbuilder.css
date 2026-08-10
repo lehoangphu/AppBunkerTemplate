@@ -247,3 +247,139 @@
   color: var(--muted, #6b6862);
   margin-top: 0.35rem;
 }
+
+/* Queue board: three stacked tables (Pending / Running / Completed) ------- */
+.mb-board {
+  display: flex;
+  flex-direction: column;
+  gap: 1.4rem;
+}
+
+.mb-table-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+}
+
+.mb-table-head h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.mb-table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border, #e6e4e0);
+  border-radius: 8px;
+}
+
+.mb-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.mb-table th,
+.mb-table td {
+  text-align: left;
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid var(--border, #eeece8);
+  vertical-align: top;
+}
+
+.mb-table thead th {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted, #6b6862);
+  background: #faf9f7;
+  font-weight: 600;
+}
+
+.mb-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.mb-col-when {
+  white-space: nowrap;
+  color: var(--muted, #6b6862);
+  font-size: 0.78rem;
+}
+
+.mb-col-dur {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.82rem;
+}
+
+.mb-col-act {
+  text-align: right;
+  white-space: nowrap;
+  width: 1%;
+}
+
+.mb-cell-title {
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.mb-cell-instruction {
+  color: #4a4f55;
+  margin-top: 0.2rem;
+  max-width: 22rem;
+  word-break: break-word;
+}
+
+.mb-cell-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+  color: var(--muted, #9a968e);
+  margin-top: 0.2rem;
+}
+
+.mb-cell-owner {
+  font-size: 0.78rem;
+  color: var(--muted, #6b6862);
+  word-break: break-word;
+}
+
+.mb-empty-row {
+  color: var(--muted, #9a968e);
+  font-style: italic;
+  text-align: center;
+}
+
+.mb-done {
+  font-size: 0.85rem;
+  padding: 0.4rem 0.7rem;
+}
+
+.mb-pager {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.3rem;
+  margin-top: 0.5rem;
+}
+
+.mb-page {
+  min-width: 1.9rem;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.8rem;
+  font-family: inherit;
+  border: 1px solid var(--border, #d9d7d2);
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  cursor: pointer;
+}
+
+.mb-page:hover {
+  background: #f4f3f1;
+}
+
+.mb-page.is-current {
+  background: #0f766e;
+  border-color: #0f766e;
+  color: #fff;
+  cursor: default;
+}
