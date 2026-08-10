@@ -38,6 +38,35 @@ duration columns are **computed client-side** from the stored timestamps: **Runn
 claimed` (how long it ran), **Waiting** = `claimed − created` (how long it waited before running),
 formatted compactly (`8s`, `3m 12s`, `1h 5m`, `2d 3h`).
 
+## Talk to edit — dictate a task instruction
+
+The Task builder has an optional **"Talk to edit"** control beneath the instruction box that lets a
+user dictate instead of type. It has two moving parts, and both stay server-side for their secrets:
+
+1. **Speech-to-text in the browser.** Pressing "Talk to edit" mints a short-lived **Azure Speech**
+   token (`POST /masterbuilder/speech/token`), loads the Speech SDK from a CDN, and runs continuous
+   recognition (`en-US`). The subscription key never reaches the browser — only the ~10-minute token
+   does (the `webapp/vietnamese/speech.py` pattern). The button flips to **"Stop & format"** while
+   listening, with a pulsing red dot and a live status line.
+2. **LLM shaping on the server.** Pressing "Stop & format" stops recognition and POSTs the raw
+   transcript to `POST /masterbuilder/api/format`, which asks **gpt-5.6-terra** (Azure OpenAI, v1
+   Responses API) to turn it into a crisp task instruction, and drops the result back into the box.
+   The behaviour depends on what is already there:
+   - **Empty box** → the model **summarises** the dictation into a fresh task instruction.
+   - **Existing text** → the current instruction is passed as **context** and the model **builds on
+     top of it**, folding in the new dictation and returning the complete, updated instruction.
+
+terra is chosen because its credentials are among the few set on the App Service, so the feature
+works in production with no extra configuration. The whole control is gated behind a single
+capability flag: `/config` reports `talkToEdit: true` only when **both** Speech and the LLM are
+configured; otherwise the row stays hidden and everything else works unchanged.
+
+**Confirm overlay on "Add task".** The **Add task** button no longer files immediately. It opens a
+modal overlay — *"Please confirm that you want to add this task."* — showing the target **App** and
+the final **Task instruction**, with two choices: **Submit** (actually POSTs to `/api/tasks`) or
+**Back to edit** (closes the overlay, keeping the form intact). The backdrop and `Esc` also act as
+"Back to edit". This gives dictated instructions a final human check before they enter the queue.
+
 ## App ownership
 
 Every app has an **owner**: the Google account (email) responsible for it. `SubApp.owner` in
@@ -69,14 +98,16 @@ configured, this check is skipped and creation stays open.
 ```
 webapp/masterbuilder/
   __init__.py                        # blueprint (url_prefix=/masterbuilder), dashboard route, public docs routes, wires the API
-  api.py                             # JSON contract: list / board / create / claim-by-id / atomic claim / complete / inspect / config; token auth; 503 degradation
+  api.py                             # JSON contract: list / board / create / claim-by-id / atomic claim / complete / inspect / config; speech token + format; token auth; 503 degradation
+  speech.py                          # Azure Speech token minting for "Talk to edit" (key stays server-side)
+  llm.py                             # gpt-5.6-terra (v1 Responses API) — shapes a dictated transcript into a task instruction
   schema.py                          # masterbuilder_tasks table, lazy-created, race-tolerant, ADD COLUMN migrations
   store.py                           # DB helpers: list_tasks, counts, page_tasks, add_task, get_task, claim_by_id, claim_next, complete_task
-  templates/masterbuilder/index.html # dashboard: Task builder + Queue (Pending/Running/Completed) tabs
+  templates/masterbuilder/index.html # dashboard: Task builder (+ Talk to edit, confirm overlay) + Queue (Pending/Running/Completed) tabs
   templates/masterbuilder/docs.html  # public API guide, rendered from docs/api.md (extends base.html)
   docs/api.md                        # agent-facing API guide, published at /masterbuilder/docs (see below)
-  static/css/masterbuilder.css       # app-specific styles only (.mb- prefix)
-  static/js/masterbuilder.js         # tab switching, task builder submit, board tables + pager + live refresh
+  static/css/masterbuilder.css       # app-specific styles only (.mb- prefix), incl. talk button + confirm overlay
+  static/js/masterbuilder.js         # tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), board tables + pager + live refresh
   masterbuilder.md                   # this file, mirrored to Q:\g\documentation\masterbuilder.md
 ```
 
@@ -221,7 +252,8 @@ Dashboard (human):
 | Method & path | Purpose | Success |
 | --- | --- | --- |
 | `GET /masterbuilder/` | The dashboard page | `200` HTML |
-| `GET /masterbuilder/config` | Capability flags the dashboard reads | `200 {apiAuth, persists}` |
+| `GET /masterbuilder/config` | Capability flags the dashboard reads | `200 {apiAuth, persists, talkToEdit}` |
+| `POST /masterbuilder/speech/token` | Mint a short-lived Azure Speech token for in-browser dictation (same-origin/authorised) | `200 {token, region}`; `503`/`502` when Speech is unconfigured/unreachable |
 
 JSON API under `/masterbuilder/api` (all JSON):
 
@@ -230,6 +262,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 | `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt}], count}` | `401`, `503` |
 | `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE}` where `PAGE = {items:[…], total, page, pages, perPage}` | `401`, `503` |
 | `POST /api/tasks` | Create a task | `201 {taskId,title,payload,priority,status,createdAt,…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
+| `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?}`; with `existing` the model builds on top of it, else it summarises. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
 | `DELETE /api/tasks/{taskId}` | **Claim by id.** Atomic `ready → running`, returns the task | `200 {taskId, task:{…}}` | **`404 {error:"not_found", taskId}`** already claimed/gone; `401`, `503` |
 | `POST /api/tasks/claim` | **Atomic "next task"** — server picks + transitions one | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
 | `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done` | `200 {taskId, task:{…}}` | **`404`** if it was not running; `401`, `503` |
@@ -284,6 +317,8 @@ added to an existing table by idempotent `ADD COLUMN IF NOT EXISTS` migrations i
 | Missing | Result |
 | --- | --- |
 | Database unreachable / unconfigured | `/api` returns `503 unavailable`; the dashboard shows an explanatory empty state; the app still imports and `/`, `/health` stay green. `RUNTIME_ERRORS = (SQLAlchemyError, OSError, RuntimeError)`. |
+| Azure Speech unconfigured (`AZURE_SPEECH_KEY`/`_REGION` unset) | `talkToEdit: false` → the "Talk to edit" row is hidden; `POST /speech/token` returns `503`. Typing still works. |
+| LLM unconfigured (`AZURE_OPENAI_TERRA_*` unset) | `talkToEdit: false` → the control is hidden; `POST /api/format` returns `503`. Typing still works. |
 | `MASTERBUILDER_API_TOKEN` unset | API is open; `/config.apiAuth = false`. |
 
 ## PWA / platform

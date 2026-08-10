@@ -24,7 +24,7 @@ import os
 from flask import jsonify, request
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import store
+from . import llm, speech, store
 
 # get_engine() raises RuntimeError when no connection string is set, which is an ordinary state, not
 # a bug — so it is caught alongside the connectivity errors.
@@ -113,7 +113,56 @@ def register_api(bp) -> None:
         return jsonify(
             apiAuth=bool(api_token()),
             persists=_db_configured(),
+            talkToEdit=speech.is_enabled() and llm.is_enabled(),
         )
+
+    # ------------------------------------------------------------------ Talk to edit
+    # The Task builder can dictate an instruction: the browser recognises speech with a short-lived
+    # Azure Speech token, then posts the transcript here for terra to shape into a task instruction.
+    # Both halves are same-origin dashboard fetches, so ``_authorised`` lets them through without a
+    # bearer token; they still 401 for a tokenless cross-origin caller.
+
+    @bp.route("/speech/token", methods=["POST"])
+    def speech_token():
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        if not speech.is_enabled():
+            return _error("unavailable", "Speech is not configured on the server.", 503)
+        try:
+            token, region = speech.mint_token()
+        except speech.SpeechError as exc:
+            return _error("unavailable", str(exc), 502)
+        return jsonify(token=token, region=region)
+
+    @bp.route("/api/format", methods=["POST"])
+    def format_instruction():
+        """Turn a dictated transcript into a polished task instruction with the LLM.
+
+        Body: ``{ "transcript": "...", "existing": "..." }``. When ``existing`` is present the model
+        builds on top of it (the current instruction is context); otherwise it summarises the
+        transcript into a fresh instruction.
+        """
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        if not llm.is_enabled():
+            return _error("unavailable", "The instruction formatter is not configured.", 503)
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return _error("invalid_request", "A JSON object body is required.", 400)
+
+        transcript = data.get("transcript", "")
+        existing = data.get("existing", "")
+        if not isinstance(transcript, str) or not transcript.strip():
+            return _error("invalid_request", "A non-empty 'transcript' is required.", 400)
+        if existing is not None and not isinstance(existing, str):
+            return _error("invalid_request", "'existing' must be a string.", 400)
+
+        try:
+            instruction = llm.format_instruction(transcript, existing or "")
+        except llm.LLMError as exc:
+            return _error("unavailable", str(exc), 502)
+        return jsonify(instruction=instruction)
 
     @bp.route("/api/tasks", methods=["GET"])
     def list_tasks():

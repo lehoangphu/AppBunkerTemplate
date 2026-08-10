@@ -14,6 +14,18 @@
   const newAppInput = document.getElementById("mb-newapp");
   const instructionInput = document.getElementById("mb-instruction");
 
+  // Talk-to-edit controls (revealed only when the server reports the capability).
+  const talkRow = document.getElementById("mb-talk-row");
+  const talkBtn = document.getElementById("mb-talk");
+  const talkStatus = document.getElementById("mb-talk-status");
+
+  // Confirm overlay.
+  const confirmOverlay = document.getElementById("mb-confirm");
+  const confirmApp = document.getElementById("mb-confirm-app");
+  const confirmInstruction = document.getElementById("mb-confirm-instruction");
+  const confirmSubmit = document.getElementById("mb-confirm-submit");
+  const confirmBack = document.getElementById("mb-confirm-back");
+
   const PER_PAGE = 5;
   // Which page each table is showing (1-based). Reset to 1 on a full reload.
   const pageState = { pending: 1, running: 1, completed: 1 };
@@ -298,7 +310,11 @@
   }
 
   // --- Task builder submit --------------------------------------------------
-  addForm.addEventListener("submit", async function (event) {
+  // The "Add task" button does not file immediately: it opens a confirmation overlay showing the
+  // final app + instruction, and only "Submit" there actually posts to the queue.
+  let pendingTask = null;
+
+  addForm.addEventListener("submit", function (event) {
     event.preventDefault();
     const app = chosenApp();
     const instruction = instructionInput.value.trim();
@@ -318,12 +334,57 @@
     if (app.isNew) {
       payload.createApp = true;
     }
+    pendingTask = { title: app.name, payload: payload, priority: 0 };
 
+    openConfirm(app.name, instruction);
+  });
+
+  function openConfirm(appName, instruction) {
+    confirmApp.textContent = appName;
+    confirmInstruction.textContent = instruction;
+    confirmOverlay.hidden = false;
+    document.body.classList.add("mb-modal-open");
+    confirmSubmit.focus();
+  }
+
+  function closeConfirm() {
+    confirmOverlay.hidden = true;
+    document.body.classList.remove("mb-modal-open");
+  }
+
+  confirmBack.addEventListener("click", function () {
+    closeConfirm();
+    instructionInput.focus();
+  });
+
+  confirmOverlay.addEventListener("click", function (event) {
+    // A click on the backdrop (outside the card) behaves like "Back to edit".
+    if (event.target === confirmOverlay) {
+      closeConfirm();
+      instructionInput.focus();
+    }
+  });
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && !confirmOverlay.hidden) {
+      closeConfirm();
+      instructionInput.focus();
+    }
+  });
+
+  confirmSubmit.addEventListener("click", async function () {
+    if (!pendingTask) {
+      closeConfirm();
+      return;
+    }
+    confirmSubmit.disabled = true;
     const { ok, status, body } = await getJson(BASE + "/api/tasks", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
-      body: JSON.stringify({ title: app.name, payload: payload, priority: 0 }),
+      body: JSON.stringify(pendingTask),
     });
+    confirmSubmit.disabled = false;
+    closeConfirm();
 
     if (ok) {
       note(addNote, "Added to the queue.", false);
@@ -331,6 +392,7 @@
       appSelect.selectedIndex = 0;
       newAppInput.value = "";
       syncNewAppField();
+      pendingTask = null;
       refresh();
     } else {
       const message = (body && body.message) || "Could not add the task (" + status + ").";
@@ -339,6 +401,170 @@
   });
 
   document.getElementById("mb-refresh").addEventListener("click", refresh);
+
+  // --- Talk to edit ---------------------------------------------------------
+  // Dictate into the instruction box: recognise speech in the browser with a short-lived Azure
+  // Speech token, then hand the transcript to the server's LLM, which shapes it into a task
+  // instruction (summarising fresh, or building on top of whatever is already in the box).
+  const SDK_URL =
+    "https://cdn.jsdelivr.net/npm/microsoft-cognitiveservices-speech-sdk@1.51.0/+esm";
+
+  const talk = {
+    supported: false,
+    sdk: null,
+    recognizer: null,
+    listening: false,
+    busy: false,
+    chunks: [],
+  };
+
+  function talkNote(message, isError) {
+    talkStatus.textContent = message || "";
+    talkStatus.hidden = !message;
+    talkStatus.classList.toggle("mb-note-warn", !!isError);
+  }
+
+  function setTalkState(listening) {
+    talk.listening = listening;
+    talkBtn.classList.toggle("is-listening", listening);
+    talkBtn.setAttribute("aria-pressed", listening ? "true" : "false");
+    talkBtn.querySelector(".mb-talk-label").textContent = listening ? "Stop & format" : "Talk to edit";
+  }
+
+  async function loadSdk() {
+    if (!talk.sdk) {
+      talk.sdk = await import(/* @vite-ignore */ SDK_URL);
+    }
+    return talk.sdk;
+  }
+
+  async function startListening() {
+    if (talk.busy) {
+      return;
+    }
+    talk.busy = true;
+    talkNote("Preparing microphone…", false);
+    try {
+      const tokenRes = await getJson(BASE + "/speech/token", { method: "POST" });
+      if (!tokenRes.ok || !tokenRes.body || !tokenRes.body.token) {
+        const msg = (tokenRes.body && tokenRes.body.message) || "Speech is unavailable right now.";
+        talkNote(msg, true);
+        talk.busy = false;
+        return;
+      }
+      const sdk = await loadSdk();
+      const config = sdk.SpeechConfig.fromAuthorizationToken(
+        tokenRes.body.token,
+        tokenRes.body.region
+      );
+      config.speechRecognitionLanguage = "en-US";
+      const audio = sdk.AudioConfig.fromDefaultMicrophoneInput();
+      const recognizer = new sdk.SpeechRecognizer(config, audio);
+
+      talk.chunks = [];
+      recognizer.recognized = function (_s, e) {
+        if (e.result && e.result.reason === sdk.ResultReason.RecognizedSpeech && e.result.text) {
+          talk.chunks.push(e.result.text);
+          talkNote("Listening… “" + talk.chunks.join(" ").slice(-80) + "”", false);
+        }
+      };
+      recognizer.canceled = function (_s, e) {
+        talkNote("Recognition stopped" + (e && e.errorDetails ? ": " + e.errorDetails : "."), true);
+      };
+
+      recognizer.startContinuousRecognitionAsync(
+        function () {
+          talk.recognizer = recognizer;
+          setTalkState(true);
+          talkNote("Listening… speak now, then press “Stop & format”.", false);
+          talk.busy = false;
+        },
+        function (err) {
+          talkNote("Could not start listening: " + err, true);
+          talk.busy = false;
+        }
+      );
+    } catch (err) {
+      talkNote("Could not start listening: " + (err && err.message ? err.message : err), true);
+      talk.busy = false;
+    }
+  }
+
+  function stopListening() {
+    return new Promise(function (resolve) {
+      const recognizer = talk.recognizer;
+      if (!recognizer) {
+        resolve();
+        return;
+      }
+      recognizer.stopContinuousRecognitionAsync(
+        function () {
+          try {
+            recognizer.close();
+          } catch (_e) {
+            /* already closed */
+          }
+          talk.recognizer = null;
+          resolve();
+        },
+        function () {
+          talk.recognizer = null;
+          resolve();
+        }
+      );
+    });
+  }
+
+  async function stopAndFormat() {
+    if (talk.busy) {
+      return;
+    }
+    talk.busy = true;
+    setTalkState(false);
+    await stopListening();
+
+    const transcript = talk.chunks.join(" ").trim();
+    talk.chunks = [];
+    if (!transcript) {
+      talkNote("No speech was recognised. Try again.", true);
+      talk.busy = false;
+      return;
+    }
+
+    talkNote("Formatting your instruction…", false);
+    const existing = instructionInput.value.trim();
+    const res = await getJson(BASE + "/api/format", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify({ transcript: transcript, existing: existing }),
+    });
+
+    if (res.ok && res.body && res.body.instruction) {
+      instructionInput.value = res.body.instruction;
+      talkNote("Instruction updated from your dictation.", false);
+    } else {
+      const msg = (res.body && res.body.message) || "Could not format the instruction.";
+      talkNote(msg, true);
+    }
+    talk.busy = false;
+  }
+
+  talkBtn.addEventListener("click", function () {
+    if (talk.listening) {
+      stopAndFormat();
+    } else {
+      startListening();
+    }
+  });
+
+  async function initTalkToEdit() {
+    const { ok, body } = await getJson(BASE + "/config");
+    if (ok && body && body.talkToEdit) {
+      talk.supported = true;
+      talkRow.hidden = false;
+    }
+  }
+  initTalkToEdit();
 
   syncNewAppField();
   refresh();
