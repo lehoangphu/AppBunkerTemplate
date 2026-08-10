@@ -65,10 +65,18 @@ The Task builder has an optional **"Talk to edit"** control beneath the instruct
 user dictate instead of type. It has two moving parts, and both stay server-side for their secrets:
 
 1. **Speech-to-text in the browser.** Pressing "Talk to edit" mints a short-lived **Azure Speech**
-   token (`POST /masterbuilder/speech/token`), loads the Speech SDK from a CDN, and runs continuous
+   token (`POST /masterbuilder/speech/token`), loads the Speech SDK, and runs continuous
    recognition (`en-US`). The subscription key never reaches the browser — only the ~10-minute token
    does (the `webapp/vietnamese/speech.py` pattern). The button flips to **"Stop & format"** while
    listening, with a pulsing red dot and a live status line.
+
+   The Speech SDK is **vendored** at `static/vendor/speech.sdk.bundle-min.js` and loaded on demand as
+   a classic `<script>` that exposes `window.SpeechSDK` (the button's `data-sdk-url` points at it).
+   It is deliberately **not** pulled from a third-party CDN at runtime: jsdelivr's ESM (`+esm`)
+   transform of `microsoft-cognitiveservices-speech-sdk` was unreliable and failed with
+   *"Failed to fetch dynamically imported module"*, which killed the feature. Serving our own copy
+   removes that dependency. To update it, drop a newer browser bundle from the npm package
+   (`distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js`) into that folder.
 2. **LLM shaping on the server.** Pressing "Stop & format" stops recognition and POSTs the raw
    transcript to `POST /masterbuilder/api/format`, which asks **gpt-5.6-terra** (Azure OpenAI, v1
    Responses API) to turn it into a crisp task instruction, and drops the result back into the box.
@@ -129,6 +137,7 @@ webapp/masterbuilder/
   docs/api.md                        # agent-facing API guide, published at /masterbuilder/docs (see below)
   static/css/masterbuilder.css       # app-specific styles only (.mb- prefix), incl. talk button + confirm overlay
   static/js/masterbuilder.js         # tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), board tables + pager + live refresh
+  static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech browser SDK (window.SpeechSDK) for "Talk to edit" — avoids a flaky CDN import
   masterbuilder.md                   # this file, mirrored to Q:\g\documentation\masterbuilder.md
 ```
 

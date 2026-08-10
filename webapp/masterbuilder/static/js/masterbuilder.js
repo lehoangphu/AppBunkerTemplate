@@ -417,8 +417,12 @@
   // Dictate into the instruction box: recognise speech in the browser with a short-lived Azure
   // Speech token, then hand the transcript to the server's LLM, which shapes it into a task
   // instruction (summarising fresh, or building on top of whatever is already in the box).
-  const SDK_URL =
-    "https://cdn.jsdelivr.net/npm/microsoft-cognitiveservices-speech-sdk@1.51.0/+esm";
+  //
+  // The Speech SDK is served from our own static folder rather than pulled from a third-party CDN
+  // at runtime. jsdelivr's ESM (`+esm`) transform of this package is unreliable and was failing
+  // with "Failed to fetch dynamically imported module", which killed the feature. The vendored
+  // classic browser bundle is loaded on demand and exposes the SDK as `window.SpeechSDK`.
+  const SDK_URL = talkBtn ? talkBtn.getAttribute("data-sdk-url") : "";
 
   const talk = {
     supported: false,
@@ -443,9 +447,43 @@
   }
 
   async function loadSdk() {
-    if (!talk.sdk) {
-      talk.sdk = await import(/* @vite-ignore */ SDK_URL);
+    if (talk.sdk) {
+      return talk.sdk;
     }
+    // Already present (e.g. a second click)?
+    if (window.SpeechSDK) {
+      talk.sdk = window.SpeechSDK;
+      return talk.sdk;
+    }
+    if (!SDK_URL) {
+      throw new Error("Speech SDK URL is missing.");
+    }
+    talk.sdk = await new Promise(function (resolve, reject) {
+      const existing = document.querySelector('script[data-mb-speech-sdk="1"]');
+      if (existing) {
+        existing.addEventListener("load", function () {
+          window.SpeechSDK ? resolve(window.SpeechSDK) : reject(new Error("Speech SDK failed to initialise."));
+        });
+        existing.addEventListener("error", function () {
+          reject(new Error("Failed to load the Speech SDK."));
+        });
+        if (window.SpeechSDK) {
+          resolve(window.SpeechSDK);
+        }
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = SDK_URL;
+      script.async = true;
+      script.setAttribute("data-mb-speech-sdk", "1");
+      script.onload = function () {
+        window.SpeechSDK ? resolve(window.SpeechSDK) : reject(new Error("Speech SDK failed to initialise."));
+      };
+      script.onerror = function () {
+        reject(new Error("Failed to load the Speech SDK."));
+      };
+      document.head.appendChild(script);
+    });
     return talk.sdk;
   }
 
