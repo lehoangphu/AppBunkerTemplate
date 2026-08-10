@@ -13,6 +13,7 @@ the database, so any number of pullers is safe.
 
 from flask import Blueprint, render_template
 
+from auth import current_user, is_configured
 from registry import SUB_APPS
 
 from .api import api_token
@@ -32,14 +33,27 @@ def index():
     # api._authorised). It only needs to know *whether* a token is set, to explain the API to the
     # operator — never the token value itself.
     #
-    # The Task builder's "App name" picker lists every app on the platform (MasterBuilder included),
-    # sourced from the canonical registry so it stays in step as apps come and go, plus a "create a
-    # new app" choice the front end turns into a free-text field.
-    app_names = [sub.name for sub in SUB_APPS]
+    # The Task builder's "App name" picker is owner-scoped: it lists only the apps the signed-in user
+    # owns, plus a "create a new app" choice. Signed out (with auth enabled) it lists nothing and the
+    # create option is disabled. When Google sign-in is not configured at all, ownership cannot be
+    # enforced, so the picker falls back to every app — the capability disables only itself.
+    user = current_user()
+    owner_email = (user or {}).get("email") if user else None
+    auth_enabled = is_configured()
+
+    if not auth_enabled:
+        app_names = [sub.name for sub in SUB_APPS]
+    elif owner_email:
+        app_names = [sub.name for sub in SUB_APPS if sub.owner == owner_email]
+    else:
+        app_names = []
+
     return render_template(
         "masterbuilder/index.html",
         api_auth=bool(api_token()),
         apps=app_names,
+        auth_enabled=auth_enabled,
+        signed_in=bool(owner_email),
     )
 
 

@@ -10,15 +10,19 @@ own the same row.
 A human **dashboard** at `/masterbuilder/` fills and watches the queue; the JSON **API** under
 `/masterbuilder/api` is what agents talk to.
 
-The dashboard has two tabs. **Task builder** files one task: an **App name** picker listing every app
-on the platform (sourced from `registry.SUB_APPS`, MasterBuilder included) plus a "Create a new app…"
-choice that reveals a free-text field, and a **Task instruction** box. On submit it POSTs
-`title = <app name>`, `payload = {app, instruction, createApp?}` (`createApp: true` only for a new
-app). The server then stamps `payload.owner` with the **signed-in creator's email** (read from the
-shared auth session, never the request body), so the app the task builds is owned by whoever filed
-it. **Queue** lists the ready tasks (newest-priority first), showing the owner, and a Claim button
-that deletes by id. The dashboard's own fetches are same-origin, so they are authorised even when a
-token is set.
+The dashboard has two tabs. **Task builder** files one task: an **App name** picker and a **Task
+instruction** box. The picker is **owner-scoped** — it lists only the apps the signed-in user owns
+(from `registry.SUB_APPS`, filtered by `SubApp.owner == current_user().email`), plus a "Create a new
+app…" choice that reveals a free-text field. **Signed out** (with Google sign-in configured) the
+picker is empty, the "Create a new app…" option is `disabled`/greyed, the **Add task** button is
+disabled, and a note invites the user to sign in. When sign-in is **not configured at all**,
+ownership cannot be enforced, so the picker falls back to every app (the check disables only itself).
+On submit it POSTs `title = <app name>`, `payload = {app, instruction, createApp?}` (`createApp:
+true` only for a new app). The server then stamps `payload.owner` with the **signed-in creator's
+email** (read from the shared auth session, never the request body), so the app the task builds is
+owned by whoever filed it. **Queue** lists the ready tasks (newest-priority first), showing the
+owner, and a Claim button that deletes by id. The dashboard's own fetches are same-origin, so they
+are authorised even when a token is set.
 
 ## App ownership
 
@@ -27,6 +31,19 @@ Every app has an **owner**: the Google account (email) responsible for it. `SubA
 task (captured in `payload.owner` and set on the new app's `SubApp`); every app that predates
 ownership is grandfathered to `registry.GRANDFATHER_OWNER` (`lehoangphu@gmail.com`). When a worker
 builds a new app from a task, it must set `owner=<payload.owner>` on the app's `SubApp`.
+
+**`POST /api/tasks` enforces owner matching server-side** (in addition to the picker's client-side
+scoping, which is convenience only). With Google sign-in configured:
+
+- **not signed in** → `403 forbidden` ("Sign in to add a task.") — a task must have an owner;
+- **an existing registry app** → the signed-in email must equal that app's `SubApp.owner`, else
+  `403 forbidden` ("You can only add tasks for apps you own.", with `app` in the body). You cannot
+  file work against someone else's app;
+- **a new app** (`payload.createApp`) → always allowed; the signer becomes its owner.
+
+The owner is read from the session, never the body, so it cannot be spoofed. When sign-in is not
+configured, this check is skipped and creation stays open.
+
 
 > **"Polling when idle" is not automatic.** An interactive Copilot session does not wake itself up.
 > "Poll for work" is realised by *running the pull prompt in a session* (optionally wrapped in a
@@ -90,7 +107,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 | Method & path | Purpose | Success | Failure |
 | --- | --- | --- | --- |
 | `GET /api/tasks?limit=N` | List claimable tasks, highest priority first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt}], count}` | `401`, `503` |
-| `POST /api/tasks` | Create a task | `201 {taskId,title,payload,priority,status,createdAt}` | `400 invalid_request`, `401`, `503` |
+| `POST /api/tasks` | Create a task | `201 {taskId,title,payload,priority,status,createdAt}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
 | `DELETE /api/tasks/{taskId}` | **Claim by removing.** Atomic conditional delete, returns the task | `200 {taskId, task:{…}}` | **`404 {error:"not_found", taskId}`** already claimed/gone; `401`, `503` |
 | `POST /api/tasks/claim` | **Atomic "next task"** — server picks + removes one | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
 | `GET /api/tasks/{taskId}` | Inspect without claiming | `200 {taskId, task}` | `404 not_found`, `401`, `503` |

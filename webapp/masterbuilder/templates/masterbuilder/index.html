@@ -25,6 +25,9 @@
   <section class="mb-card mb-panel" id="mb-panel-builder" role="tabpanel"
     aria-labelledby="mb-tab-builder">
     <h2>Task builder</h2>
+    {% if auth_enabled and not signed_in %}
+    <p class="mb-note mb-note-warn">Sign in to see the apps you own and file tasks for them.</p>
+    {% endif %}
     <form id="mb-add" class="mb-form" autocomplete="off">
       <label class="mb-field">
         <span>App name</span>
@@ -32,7 +35,7 @@
           {% for app in apps %}
           <option value="{{ app }}">{{ app }}</option>
           {% endfor %}
-          <option value="__new__">Create a new app…</option>
+          <option value="__new__" {% if auth_enabled and not signed_in %}disabled{% endif %}>Create a new app…</option>
         </select>
       </label>
       <label class="mb-field" id="mb-newapp-field" hidden>
@@ -46,7 +49,7 @@
           placeholder="Describe the work the agent should do" required></textarea>
       </label>
       <div class="mb-row">
-        <button class="mb-btn mb-btn-primary" type="submit">Add task</button>
+        <button class="mb-btn mb-btn-primary" type="submit" {% if auth_enabled and not signed_in %}disabled{% endif %}>Add task</button>
       </div>
       {% if api_auth %}
       <p class="mb-note mb-note-warn">The API requires a bearer token

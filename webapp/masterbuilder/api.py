@@ -86,6 +86,26 @@ def _current_owner() -> str | None:
     return email or None
 
 
+def _auth_enabled() -> bool:
+    """True when Google sign-in is configured, so ownership can actually be enforced.
+
+    When it is not configured, nobody can ever be signed in, so requiring an owner would make the
+    app unusable — the ownership check disables only itself and creation stays open.
+    """
+    try:
+        from auth import is_configured
+
+        return bool(is_configured())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _apps_owned_by(email: str) -> set[str]:
+    from registry import SUB_APPS
+
+    return {sub.name for sub in SUB_APPS if sub.owner and sub.owner == email}
+
+
 def register_api(bp) -> None:
     @bp.route("/config")
     def config():
@@ -122,12 +142,32 @@ def register_api(bp) -> None:
         if payload is not None and not isinstance(payload, dict):
             return _error("invalid_request", "'payload' must be a JSON object.", 400)
 
-        # Stamp the signed-in creator as the owner of the app this task will build. Read from the
-        # session, not the body, so it cannot be spoofed. When nobody is signed in, the task simply
-        # carries no owner and whoever builds it decides.
+        payload = dict(payload or {})
+
+        # Owner enforcement. When Google sign-in is configured, a task must have a matching owner:
+        #   * nobody signed in            -> 403, there is no owner to attribute the task to;
+        #   * an existing registry app    -> the signed-in user must own it, else 403 (you cannot
+        #                                    file work against someone else's app);
+        #   * a brand-new app (createApp) -> allowed, and the signer becomes its owner.
+        # The owner is read from the session, never the body, so it cannot be spoofed. When sign-in
+        # is not configured at all, ownership cannot be enforced, so creation stays open.
         owner = _current_owner()
-        if owner:
-            payload = {**(payload or {}), "owner": owner}
+        if _auth_enabled():
+            if not owner:
+                return _error("forbidden", "Sign in to add a task.", 403)
+            target_app = payload.get("app")
+            is_new_app = bool(payload.get("createApp"))
+            if not is_new_app and target_app not in _apps_owned_by(owner):
+                return _error(
+                    "forbidden",
+                    "You can only add tasks for apps you own.",
+                    403,
+                    app=target_app,
+                )
+            payload["owner"] = owner
+        elif owner:
+            # Sign-in unconfigured but a session somehow exists — still record the owner if present.
+            payload["owner"] = owner
 
         priority = data.get("priority", 0)
         if not isinstance(priority, int) or isinstance(priority, bool):
