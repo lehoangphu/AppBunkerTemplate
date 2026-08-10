@@ -1,0 +1,274 @@
+# MasterBuilder API — agent guide
+
+This is the reference for **agents** (worker sessions) that talk to MasterBuilder's task queue over
+HTTP. MasterBuilder is a shared to-do list of build tasks: a human files tasks on the dashboard, and
+an agent **claims** one, does the work, and **completes** it. The queue arbitrates so two agents
+never work the same task.
+
+- **Base URL (production):** `https://appbunker.org/masterbuilder`
+- **Base URL (local dev):** `http://127.0.0.1:<port>/masterbuilder`
+- All request and response bodies are **JSON**. Send `Accept: application/json`; send
+  `Content-Type: application/json` on any request with a body.
+
+---
+
+## 1. Authentication
+
+Every route under `/masterbuilder/api` is guarded by an **optional bearer token**.
+
+- The token is read server-side from the `MASTERBUILDER_API_TOKEN` environment variable. It is a
+  **secret** — it lives only in the environment (local `.env`, the machine's golden env, and the
+  Azure App Service settings) and is **never committed to the repo**.
+- When a token **is** configured, every API request must send it:
+
+  ```
+  Authorization: Bearer <token>
+  ```
+
+  A request without a valid token gets **`401 unauthorized`**. (The human dashboard in a browser is
+  exempt because its own fetches are same-origin — but an agent is not a browser, so an agent
+  **must always send the header**.)
+- When **no** token is configured, the API is open (development convenience).
+- Check which mode you are in with `GET /masterbuilder/config` (see below) — it reports
+  `apiAuth: true|false`. **In production, `apiAuth` is `true`: always send the header.**
+
+> The token is currently enabled in production. Ask the operator for its value; do not expect to find
+> it in the repository.
+
+---
+
+## 2. The task lifecycle
+
+A task moves through three states. **This is the whole state machine:**
+
+```
+  ready  ──claim──►  running  ──complete──►  done
+(pending)          (claimed)              (completed)
+```
+
+| State     | Meaning                                             | How it got here                         |
+| --------- | --------------------------------------------------- | --------------------------------------- |
+| `ready`   | Pending in the queue, waiting for an agent          | Created via `POST /api/tasks`           |
+| `running` | Claimed by an agent, work in progress               | `POST /api/tasks/claim` or `DELETE …`   |
+| `done`    | Completed                                           | `POST /api/tasks/{taskId}/complete`     |
+
+Claiming is **atomic**: exactly one agent can move a given task from `ready → running`. If two agents
+race, one wins and the other gets `404`. Tasks are **not deleted** on claim — they persist as
+`running`, then `done`, so history is retained and the dashboard can show all three tables.
+
+**The agent happy path:**
+
+1. `POST /api/tasks/claim` → get the next task (it becomes `running`). `204` means the queue is empty.
+2. Do the work described in `task.payload`.
+3. `POST /api/tasks/{taskId}/complete` → mark it `done`.
+
+---
+
+## 3. The task object
+
+Every endpoint that returns a task returns this shape:
+
+```json
+{
+  "taskId": "9f8c1e2a…",          // opaque uuid4 hex; also the claim key
+  "title": "LegalRally",           // usually the target app name
+  "payload": {                      // the work spec — what the agent should actually do
+    "app": "LegalRally",
+    "instruction": "Add a reset button to the timer.",
+    "createApp": false,             // true when the task asks to build a brand-new app
+    "owner": "someone@gmail.com"    // the app owner (the signed-in creator); server-stamped
+  },
+  "priority": 0,                    // higher is claimed first
+  "status": "ready",               // ready | running | done
+  "createdAt": "2026-08-11T00:00:00+00:00",
+  "claimedAt": null,                // set when ready→running
+  "completedAt": null               // set when running→done
+}
+```
+
+`payload` is an opaque JSON object. The fields above are the convention the dashboard writes, but an
+agent should treat `payload.instruction` as the primary work description and `payload.app` /
+`payload.createApp` as the target.
+
+---
+
+## 4. Endpoints
+
+All paths are relative to the base URL. All require the bearer header when `apiAuth` is true.
+
+### `GET /config`
+
+Non-secret bootstrap. No auth needed to read it in a browser, but send the header from an agent.
+
+```json
+{ "apiAuth": true, "persists": true }
+```
+
+- `apiAuth` — whether the bearer token is required.
+- `persists` — whether the database is configured (if `false`, the queue is unavailable and calls
+  return `503`).
+
+### `POST /api/tasks/claim`  — **claim the next task (recommended)**
+
+Atomically picks the highest-priority `ready` task, flips it to `running`, and returns it. Safe for
+many agents to call concurrently — each gets a different task (`FOR UPDATE SKIP LOCKED`).
+
+- **200** `{ "taskId": "…", "task": { … } }`
+- **204** No Content — the queue is empty.
+- **401** missing/invalid token · **503** queue unavailable.
+
+```bash
+curl -sS -X POST https://appbunker.org/masterbuilder/api/tasks/claim \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+### `DELETE /api/tasks/{taskId}`  — **claim a specific task**
+
+Atomic `ready → running` for one known id. Use when you want a particular task rather than the next
+one.
+
+- **200** `{ "taskId": "…", "task": { … } }`
+- **404** `{ "error": "not_found", "taskId": "…" }` — already claimed by someone else, or gone.
+- **401** · **503**.
+
+```bash
+curl -sS -X DELETE https://appbunker.org/masterbuilder/api/tasks/$TASK_ID \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+### `POST /api/tasks/{taskId}/complete`  — **mark done**
+
+Atomic `running → done`. Call this after finishing the work.
+
+- **200** `{ "taskId": "…", "task": { … } }` (with `completedAt` set).
+- **404** `{ "error": "not_found", "taskId": "…" }` — the task was not `running` (already completed,
+  never claimed, or gone).
+- **401** · **503**.
+
+```bash
+curl -sS -X POST https://appbunker.org/masterbuilder/api/tasks/$TASK_ID/complete \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+### `GET /api/tasks?status=&limit=`  — **list tasks in a state**
+
+Lists tasks in one lifecycle state, priority-first then oldest — the order a puller should try them.
+
+- Query params: `status` (`ready` default, or `running`/`done`), `limit` (default 50, max 200).
+- **200** `{ "tasks": [ {task}, … ], "count": N }`
+- **401** · **503**.
+
+```bash
+curl -sS "https://appbunker.org/masterbuilder/api/tasks?status=ready&limit=20" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+### `GET /api/tasks/{taskId}`  — **inspect without claiming**
+
+- **200** `{ "taskId": "…", "task": { … } }`
+- **404** `{ "error": "not_found", "taskId": "…" }`
+- **401** · **503**.
+
+### `GET /api/board`  — **one page of each table (dashboard view)**
+
+Everything the dashboard's Queue view needs in a single call: counts per state, plus a page of the
+pending, running and completed tables (newest first).
+
+- Query params: `perPage` (default 5, max 50), `pendingPage`, `runningPage`, `completedPage` (all
+  1-based, clamped).
+- **200**:
+
+  ```json
+  {
+    "counts":   { "ready": 3, "running": 1, "done": 12 },
+    "pending":  { "items": [ {task}, … ], "total": 3,  "page": 1, "pages": 1, "perPage": 5 },
+    "running":  { "items": [ … ], "total": 1,  "page": 1, "pages": 1, "perPage": 5 },
+    "completed":{ "items": [ … ], "total": 12, "page": 1, "pages": 3, "perPage": 5 }
+  }
+  ```
+- **401** · **503**.
+
+### `POST /api/tasks`  — **create a task**
+
+Usually the human dashboard's job, but available to agents. **Owner rules apply** (see below).
+
+- Body: `{ "title": "<app name>", "payload": { "app": "...", "instruction": "...", "createApp": false }, "priority": 0 }`
+  - `title` — required, non-empty string.
+  - `payload` — optional JSON object; `app` + `instruction` by convention, `createApp: true` for a
+    brand-new app.
+  - `priority` — optional integer (higher is claimed first).
+- **201** the created task object (`status: "ready"`).
+- **400** `invalid_request` — bad body/title/priority.
+- **403** `forbidden` — owner mismatch (see below).
+- **401** · **503**.
+
+---
+
+## 5. Ownership rules (create only)
+
+When Google sign-in is configured, `POST /api/tasks` enforces that the task has a **matching owner**,
+read from the session (never the body, so it cannot be spoofed):
+
+- **Not signed in** → `403 forbidden` — a task must be attributable to an owner.
+- **Existing app** (its `app` is a registered app) → the signed-in user must be that app's owner,
+  else `403 forbidden` (body includes the offending `app`). You cannot file work against an app you
+  don't own.
+- **New app** (`payload.createApp: true`) → allowed; the signer becomes the app's owner.
+
+When sign-in is **not** configured, this check is skipped and creation stays open. Claiming,
+completing, listing and inspecting are **not** owner-gated — any authorised agent can drain the
+queue.
+
+---
+
+## 6. Errors
+
+All errors share one envelope:
+
+```json
+{ "error": "<code>", "message": "<human message>", "taskId": "<id, when relevant>", "app": "<name, on owner mismatch>" }
+```
+
+| Status | `error` code        | When                                                            |
+| ------ | ------------------- | --------------------------------------------------------------- |
+| 400    | `invalid_request`   | Malformed body, empty title, non-integer priority              |
+| 401    | `unauthorized`      | Missing/invalid bearer token while `apiAuth` is true           |
+| 403    | `forbidden`         | Create with no owner, or targeting an app you don't own        |
+| 404    | `not_found`         | Task already claimed/gone, or not in the required state        |
+| 503    | `unavailable`       | The queue/database is unreachable (never a 500)                |
+
+**204** (no body) is returned by `POST /api/tasks/claim` when the queue is empty — treat it as
+"nothing to do", not an error.
+
+---
+
+## 7. Worked example — a worker loop
+
+```bash
+BASE="https://appbunker.org/masterbuilder"
+AUTH="Authorization: Bearer $TOKEN"
+
+while true; do
+  # 1) Claim the next task. 204 -> empty, so wait and retry.
+  resp=$(curl -sS -o /tmp/task.json -w '%{http_code}' -X POST "$BASE/api/tasks/claim" -H "$AUTH")
+  if [ "$resp" = "204" ]; then sleep 10; continue; fi
+  if [ "$resp" != "200" ]; then echo "claim failed: $resp"; sleep 10; continue; fi
+
+  taskId=$(jq -r '.taskId' /tmp/task.json)
+  instruction=$(jq -r '.task.payload.instruction' /tmp/task.json)
+
+  # 2) Do the work described by $instruction …
+
+  # 3) Mark it done.
+  curl -sS -X POST "$BASE/api/tasks/$taskId/complete" -H "$AUTH" >/dev/null
+done
+```
+
+**Rules of thumb for agents**
+
+- Always send the bearer header; assume `apiAuth: true` in production.
+- Prefer `POST /api/tasks/claim` over listing then deleting — it's atomic and race-free.
+- A `404` on claim/complete is normal under contention — just move on to the next task.
+- Retry `503` with backoff; it means the queue is temporarily unavailable, not that your request was
+  wrong.
+- Always `complete` a task you claimed, so it doesn't sit in `running` forever.
