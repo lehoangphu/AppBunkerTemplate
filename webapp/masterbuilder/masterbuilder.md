@@ -67,9 +67,19 @@ user dictate instead of type. It has two moving parts, and both stay server-side
 
 1. **Speech-to-text in the browser.** Pressing "Talk to edit" mints a short-lived **Azure Speech**
    token (`POST /masterbuilder/speech/token`), loads the Speech SDK, and runs continuous
-   recognition (`en-US`). The subscription key never reaches the browser — only the ~10-minute token
-   does (the `webapp/vietnamese/speech.py` pattern). The button flips to **"Stop & format"** while
-   listening, with a pulsing red dot and a live status line.
+   recognition with **automatic English/Vietnamese language detection**. The subscription key never
+   reaches the browser — only the ~10-minute token does (the `webapp/vietnamese/speech.py` pattern).
+   The button flips to **"Stop & format"** while listening, with a pulsing red dot and a live status
+   line.
+
+   **Bilingual recognition.** Rather than a single fixed `speechRecognitionLanguage`, the recognizer
+   is built with an `AutoDetectSourceLanguageConfig.fromLanguages(["en-US", "vi-VN"])` and
+   `SpeechServiceConnection_LanguageIdMode = "Continuous"`, via
+   `SpeechRecognizer.FromConfig(config, autoDetect, audio)`. Continuous language identification lets
+   the speaker dictate in either English or Vietnamese — or switch between them mid-dictation — and
+   Azure recognises each utterance in the language actually spoken (up to four candidate languages are
+   allowed in this mode; two are used). The transcript is then handed to the server's LLM unchanged;
+   terra shapes speech in either language into a task instruction.
 
    The Speech SDK is **vendored** at `static/vendor/speech.sdk.bundle-min.js` and loaded on demand as
    a classic `<script>` that exposes `window.SpeechSDK` (the button's `data-sdk-url` points at it).

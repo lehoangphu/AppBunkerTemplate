@@ -661,9 +661,19 @@
         tokenRes.body.token,
         tokenRes.body.region
       );
-      config.speechRecognitionLanguage = "en-US";
+      // Recognise both English and Vietnamese automatically, rather than a single fixed language.
+      // Continuous language identification lets the speaker switch between the two mid-dictation;
+      // Azure allows up to four candidate languages in this mode and we use two.
+      config.setProperty(
+        sdk.PropertyId.SpeechServiceConnection_LanguageIdMode,
+        "Continuous"
+      );
+      const autoDetect = sdk.AutoDetectSourceLanguageConfig.fromLanguages([
+        "en-US",
+        "vi-VN",
+      ]);
       const audio = sdk.AudioConfig.fromDefaultMicrophoneInput();
-      const recognizer = new sdk.SpeechRecognizer(config, audio);
+      const recognizer = sdk.SpeechRecognizer.FromConfig(config, autoDetect, audio);
 
       talk.chunks = [];
       recognizer.recognized = function (_s, e) {
