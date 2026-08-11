@@ -511,6 +511,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 | **Phi-4-reasoning** | Foundry — text, reasoning (chat completions) | `Phi-4-reasoning` | `AZURE_PHI4_ENDPOINT`, `AZURE_PHI4_API_KEY`, `AZURE_PHI4_API_VERSION`, `AZURE_PHI4_DEPLOYMENT` |
 | **GPT realtime** | Azure OpenAI — realtime speech-to-speech (voice) | `gpt-realtime-2.1` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION` (`2025-04-01-preview`), `AZURE_OPENAI_REALTIME_DEPLOYMENT` |
 | **GPT realtime translate** | Azure OpenAI — realtime speech translation (voice), on its own `/openai/v1/realtime/translations` path | `gpt-realtime-translate` | shares `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` (takes **no** api-version); deployment name in `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` |
+| **FLUX.2-pro** | Foundry — text-to-image generation (Black Forest Labs) | `FLUX.2-pro` | `AZURE_FLUX_ENDPOINT`, `AZURE_FLUX_KEY`, `AZURE_FLUX_DEPLOYMENT` |
 
 - The two realtime deployments **share one Azure OpenAI resource**, so they reuse the same
   `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_API_VERSION` and differ only by
@@ -518,20 +519,24 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 - **`gpt-5.6-terra` is on that same resource**, not a separate one: `AZURE_OPENAI_TERRA_KEY` holds
   the identical value to `AZURE_OPENAI_API_KEY`, and `AZURE_OPENAI_TERRA_ENDPOINT` is just
   `AZURE_OPENAI_ENDPOINT` plus the `/openai/v1/responses` path. They are kept as separate variables
-  so an app can be pointed elsewhere later, but **rotating that one key takes out the Translator and
-  terra together**. gpt-5-mini and Phi-4 each live on their own resource, so those keys really are
-  distinct — don't cross them.
+  so an app can be pointed elsewhere later, but **rotating that one key takes out the Translator,
+  terra and FLUX.2-pro together**. gpt-5-mini and Phi-4 each live on their own resource, so those
+  keys really are distinct — don't cross them.
+- **`FLUX.2-pro` is on that same resource too** — a fourth deployment alongside the two realtime
+  ones and terra, so `AZURE_FLUX_KEY` is again the identical value. `AZURE_FLUX_ENDPOINT` is
+  `AZURE_OPENAI_ENDPOINT` plus `/providers/blackforestlabs/v1/flux-2-pro`; it is **not** an Azure
+  OpenAI path, so none of the `/openai/…` conventions apply to it.
 
   | Variable | Resource | Resource group | Subscription |
   | -------- | -------- | -------------- | ------------ |
   | `AZURE_SPEECH_KEY` | `PhuAzureSpeech` | `AI-Hub` | MSFT Employee 150 with limit |
-  | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_TERRA_KEY` | `phucredituscentral-resource` | `AI-Hub` | MSFT Employee 150 with limit |
+  | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_TERRA_KEY`, `AZURE_FLUX_KEY` | `phucredituscentral-resource` | `AI-Hub` | MSFT Employee 150 with limit |
   | `AZURE_OPENAI_GPT5_KEY` | `phuopenai-resource` | `AI_150NoLimit` | 150 credit with pay, no limit |
   | `AZURE_PHI4_API_KEY` | `FoundryNoLimit` | `AI_150NoLimit` | 150 credit with pay, no limit |
 
   They are spread across two subscriptions, so `az cognitiveservices account keys list` finds only
   some of them until you `az account set --subscription` to the right one.
-- **Only `AZURE_OPENAI_*` (realtime), `AZURE_OPENAI_TERRA_*`, `AZURE_SPEECH_*` and
+- **Only `AZURE_OPENAI_*` (realtime), `AZURE_OPENAI_TERRA_*`, `AZURE_FLUX_*`, `AZURE_SPEECH_*` and
   `COMMUNICATION_SERVICES_CONNECTION_STRING` are set on the App Service.** gpt-5-mini and Phi-4 are
   configured for local development only, so an app that ships using them must have its variables
   added to the web app first or it will work locally and fail in production:
@@ -764,6 +769,36 @@ WebSocket carrying their microphone up and everyone else's translated voice down
   `404 Resource not found`. Authenticate with an `api-key` header.
 - The two text reasoning models spend `max_output_tokens` on reasoning before they emit any text, so
   a small budget comes back `"status": "incomplete"` with nothing to show. Give them room.
+
+#### Calling FLUX.2-pro — image generation, findings, do not re-probe
+
+Verified end to end against the live deployment. It is a **Black Forest Labs** model on Foundry,
+**not** an Azure OpenAI one, so none of the `/openai/…` or `api-version` conventions apply.
+
+- **URL:** `AZURE_FLUX_ENDPOINT` exactly as configured —
+  `https://phucredituscentral-resource.services.ai.azure.com/providers/blackforestlabs/v1/flux-2-pro`.
+  Auth is an **`api-key` header** (`Authorization: Bearer <key>` also works). **No `api-version`.**
+- **`model` and `prompt` are both mandatory** in the body. Omitting `model` returns
+  `400 no_model_name`; omitting `prompt` returns `422 Invalid input`.
+- **The casing trap, and the single biggest time-waster here: the URL path is lowercase
+  `flux-2-pro`, but `model` must be the deployment name `FLUX.2-pro`** — capitalised, with a dot.
+  The lowercase form returns `404 DeploymentNotFound`, which reads like a broken deployment.
+- Minimal working body: `{"model": "FLUX.2-pro", "prompt": "..."}`.
+- **Size is `width` / `height`, as integers.** `size: "1344x768"` and `aspect_ratio: "16:9"` are
+  **accepted and then silently ignored** — you get 1024×1024 back and no error at all. Likewise `n`
+  is ignored: `data` always holds exactly **one** image. Assume **unknown parameters are silently
+  dropped rather than rejected**, so verify the output rather than trusting a 200.
+- **Response:** `{"created": <ts>, "data": [{"b64_json": "<base64>"}], "request_meta": {...}}`.
+  The bytes are **JPEG by default, not PNG** — pass `output_format: "png"` if you need PNG. Default
+  is 1024×1024 (~236 KB).
+- `request_meta` carries `cost` (a flat **3.0 per image**, regardless of size) plus `output_mp` /
+  `total_pixels`, which do track the real size — 512×512 reports `output_mp` 0.25.
+- **Budget ~9s** for a 1024×1024 image, so call it off the request thread or warn the user.
+- `seed` does not give byte-identical repeats. The output embeds C2PA provenance metadata with a
+  timestamp, so bytes differ regardless; whether `seed` steers the *pixels* is **untested** — don't
+  build on it without checking.
+- The key is shared with realtime and terra (see the resource table above), so an image feature
+  failing on auth means the Translator is about to fail too.
 
 ### Platform services
 
