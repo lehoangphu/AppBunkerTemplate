@@ -562,3 +562,72 @@
 .fr-export-status.fr-export-err {
   color: var(--accent);
 }
+
+/* Save-to-account & saved charts --------------------------------------- */
+.fr-saved {
+  margin-bottom: 1.25rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+.fr-saved-list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.fr-saved-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0.8rem;
+  background: var(--fr-accent-soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.fr-saved-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.fr-saved-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.fr-saved-date {
+  font-size: 0.8rem;
+  opacity: 0.7;
+}
+.fr-saved-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.fr-save-field {
+  display: block;
+}
+.fr-save-name-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.fr-save-name-row input {
+  flex: 1;
+  min-width: 0;
+}
+.fr-save-signin p {
+  margin: 0 0 0.75rem;
+  opacity: 0.85;
+}
+.fr-save-status {
+  margin: 0.6rem 0 0;
+  font-size: 0.9rem;
+  color: var(--fr-accent);
+}
+.fr-save-status.fr-save-err {
+  color: var(--accent);
+}

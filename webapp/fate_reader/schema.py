@@ -1,0 +1,78 @@
+"""The table behind Fate Reader's saved charts.
+
+Fate Reader is otherwise stateless — the chart is pure maths the client holds — but signed-in users
+can *save* a cast chart to their account, and that needs a home. Every table an app creates is
+prefixed with the app name so apps can share one database without their data mixing, hence
+``fate_reader_charts``: one row per saved chart, owned by the Google ``sub`` of the user who saved it.
+
+The whole payload (the birth metadata and the computed chart) is stored as a single JSON text column
+so it behaves identically on any backend and is returned to the client verbatim to re-render.
+"""
+
+from __future__ import annotations
+
+import threading
+
+from sqlalchemy import (
+    Column,
+    DateTime,
+    MetaData,
+    String,
+    Table,
+    Text,
+    inspect,
+)
+from sqlalchemy.exc import SQLAlchemyError
+
+import db
+
+TABLE_PREFIX = "fate_reader_"
+
+metadata = MetaData()
+
+charts = Table(
+    f"{TABLE_PREFIX}charts",
+    metadata,
+    # Opaque short id (uuid4 hex). The client addresses a saved chart by this.
+    Column("id", String(64), primary_key=True),
+    # The Google `sub` of the owner. Indexed so a user's list is cheap, and every read/delete is
+    # scoped by it so one user can never see or touch another's charts.
+    Column("user_sub", String(255), nullable=False, index=True),
+    # The user-given name for this saved chart (may be entered by voice).
+    Column("name", String(200), nullable=False, default=""),
+    # The saved chart: JSON `{birth, chart}`, serialised to text so it is backend-neutral and the
+    # client can re-render it exactly as first cast.
+    Column("data", Text, nullable=False, default="{}"),
+    Column("created_at", DateTime(timezone=True), nullable=False, index=True),
+)
+
+_lock = threading.Lock()
+_ready = False
+
+
+def _tables_exist(engine) -> bool:
+    existing = set(inspect(engine).get_table_names())
+    return {table.name for table in metadata.tables.values()}.issubset(existing)
+
+
+def ensure_schema() -> None:
+    """Create the table on first use.
+
+    Deliberately lazy so the app still starts and serves pages when the database is unreachable, and
+    tolerant of a concurrent creator: several workers can race here on the first request, so an
+    "already exists" error is treated as success.
+    """
+    global _ready
+    if _ready:
+        return
+
+    with _lock:
+        if _ready:
+            return
+        engine = db.get_engine()
+        try:
+            metadata.create_all(engine, checkfirst=True)
+        except SQLAlchemyError:
+            if not _tables_exist(engine):
+                raise
+        _ready = True

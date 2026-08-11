@@ -19,19 +19,24 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 ```
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
-  api.py                            # JSON API: /config, /api/chart, /api/interpret, /api/dai-van, /api/chat
+  api.py                            # JSON API: /config, /api/chart, /api/interpret, /api/dai-van, /api/chat, /api/saved
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect + đại vận readings, chat
+  schema.py                         # the fate_reader_charts table (lazy, concurrency-tolerant)
+  store.py                          # save/list/get/delete a user's charts, scoped by Google sub
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
   static/css/fate_reader.css        # all styling, prefixed .fr-
-  static/js/fate_reader.js          # client logic: voice, flow, chart render, AI calls, export
+  static/js/fate_reader.js          # client logic: voice, flow, chart render, AI calls, export, save
 ```
 
-The app has **no database of its own** — it is stateless. The client holds the chart and posts it
-back on every AI call, so any worker can serve any request. (The home launcher still records opens in
-its own `home_` tables, as for every app.)
+The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
+AI call, so any worker can serve any request. It gains **one optional stateful feature**: a signed-in
+user can **save** a cast chart to their account (see [Accounts & saved charts](#accounts--saved-charts)),
+which uses the shared PostgreSQL database via its own `fate_reader_charts` table. Everything else — and
+the whole app when signed out or when the database is down — is unaffected. (The home launcher still
+records opens in its own `home_` tables, as for every app.)
 
 ## Architecture
 
@@ -48,6 +53,13 @@ Two layers, deliberately separated:
 terra is chosen because its credentials (`AZURE_OPENAI_TERRA_*`) are among the few set on the App
 Service, so the reading works in production with no extra configuration. The key never leaves the
 server.
+
+3. **Saving is an optional account layer on top of both.** A user signed in with the platform Google
+   OAuth (`webapp/auth.py`) can save a cast chart under a name and load it back later. This is the only
+   part that touches a database (`store.py` / `schema.py`), scoped strictly by the owner's Google
+   `sub`. Per the platform degradation rule, when the database or auth is unconfigured the feature
+   disables itself — `/config` reports `save`/`auth` `false`, the client hides the save panel and
+   saved-charts list — and casting, reading and export all keep working.
 
 ### Why the chart maths is worth trusting
 
@@ -111,11 +123,15 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | Method | Path | Purpose | Success | Failure |
 | ------ | ---- | ------- | ------- | ------- |
 | GET  | `/fate_reader/` | The single-page app | 200 HTML | — |
-| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[]}` | — |
+| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], auth, save}` | — |
 | POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
 | POST | `/fate_reader/api/interpret` | Six-aspect reading | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
 | POST | `/fate_reader/api/dai-van` | Đại vận reading | 200 `{text}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
+| GET  | `/fate_reader/api/saved` | List the signed-in user's saved charts | 200 `{charts[]}` | 401 · 503 |
+| POST | `/fate_reader/api/saved` | Save the current chart under a name | 200 `{chart}` | 400 · 401 · 503 |
+| GET  | `/fate_reader/api/saved/<id>` | Load one saved chart in full | 200 `{chart}` | 401 · 404 · 503 |
+| DELETE | `/fate_reader/api/saved/<id>` | Delete one saved chart | 200 `{ok:true}` | 401 · 404 · 503 |
 
 ### `POST /api/chart`
 
@@ -220,21 +236,53 @@ The panel is fully bilingual (its labels re-render on a language switch, since `
 `renderExport()`), so a chart cast from Vietnamese or English voice input exports in the active
 language. The export needs no server call — the metadata already lives on the client.
 
+### Accounts & saved charts
+
+A user can **save a cast chart to their account** and load it back later. This is the app's only
+stateful feature and it is entirely optional — it appears only when both the platform Google OAuth and
+the database are configured (`/config` `auth` and `save`).
+
+- **Identity is the shared platform sign-in.** There is no Fate-Reader login. `auth.py`'s Google
+  button already shows on every app via `base.html`; a chart is scoped to the signed-in user's Google
+  `sub`, so accounts never see each other's charts. `store.py` enforces the scope on every read, list
+  and delete.
+- **Save panel (step 3).** Below the export panel, a signed-in user sees a name field, a **voice mic**
+  to speak the name (same `SpeechRecognition` as the birth input, following the UI language), and a
+  **Save** button. Saving posts `{name, birth, chart, lang}` to `POST /api/saved`; the name is
+  trimmed/clamped server-side (`normalise_name`, ≤120 chars). A signed-**out** user sees a short
+  prompt and a sign-in link instead of the form.
+- **Saved-charts list (step 1).** A signed-in user sees their saved charts newest-first, each with an
+  **Open** (loads it back to the chart step via `GET /api/saved/<id>`) and **Delete**
+  (`DELETE /api/saved/<id>`) action. The list is hidden entirely when signed out or when saving is off.
+- **Surviving the OAuth round-trip.** Signing in is a **top-level navigation** that reloads the page
+  and drops the in-memory chart. So when a signed-out user presses Save, the client stashes
+  `{birth, chart, name}` in `localStorage["fate_reader.pending"]` and navigates
+  `window.top.location` to `/auth/login?next=/fate_reader/` (the launcher frames apps in an iframe, so
+  the login link uses `target="_top"`). On the next load, once `/auth/me` confirms the user is signed
+  in, `restorePending()` re-renders that chart on step 3 and prefills the name, ready to save with one
+  click.
+- **Client caps.** The store keeps at most `MAX_CHARTS_PER_USER` (200) charts per user; the full
+  `{birth, chart}` object is stored verbatim as JSON so a load re-renders exactly what was cast.
+
 The 4×4 grid maps each branch to a fixed cell (Tỵ top-left … Hợi bottom-right), with a 2×2 centre
 holding the identity summary — the classic layout.
 
 ## Environment variables
 
-Only the shared terra credentials, read server-side; no new variables are introduced.
+The reading uses the shared terra credentials; saving reuses the platform database and Google OAuth —
+no variables are introduced by this app. All are read server-side.
 
 | Variable | Purpose | Set where |
 | -------- | ------- | --------- |
 | `AZURE_OPENAI_TERRA_ENDPOINT` | terra v1 Responses endpoint | `.env`, App Service |
 | `AZURE_OPENAI_TERRA_KEY` | terra api-key | `.env`, App Service |
 | `AZURE_OPENAI_TERRA_DEPLOYMENT` | terra deployment name | `.env`, App Service |
+| `DATABASE_URL` (or the Azure `*_CONNECTIONSTRING` shapes) | saved-charts storage | `.env`, App Service |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | platform Google sign-in for saving | `.env`, App Service |
 
-All three are already on the App Service, so the reading works in production out of the box. Voice
-needs **no** server configuration — it is a browser capability.
+The terra credentials are already on the App Service, so the reading works in production out of the
+box. Saving lights up wherever the database and Google OAuth are configured; when either is missing the
+feature simply hides itself. Voice needs **no** server configuration — it is a browser capability.
 
 ## Degradation matrix
 
@@ -244,7 +292,8 @@ needs **no** server configuration — it is a browser capability.
 | Browser without `SpeechRecognition` | Mic buttons hidden; a hint tells the user to type. Everything else works. |
 | Mic permission denied / no speech / network error | The voice status line shows a specific, localised message; the fields stay editable by hand. |
 | Invalid birth data | `/api/chart` → 400 with a message localised to `lang`; the input step shows it inline. |
-| Database down | Irrelevant to this app — it uses no database of its own. Only the launcher's open-count degrades, per platform. |
+| Signed out | Save panel shows a sign-in prompt; saved-charts list is hidden. Casting, reading and export all work. `/api/saved` → 401. |
+| Database down or unconfigured, or Google OAuth unconfigured | `/config` `save:false` (and `auth:false` if OAuth is off); the save panel and saved-charts list hide entirely. Saving routes return 401/503, never 500. Everything else — casting, reading, export — is unaffected. |
 
 ## Known gaps / non-goals
 

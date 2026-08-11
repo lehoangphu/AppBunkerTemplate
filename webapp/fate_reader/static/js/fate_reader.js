@@ -22,7 +22,12 @@
     chart: null,
     aiEnabled: false,
     chatHistory: [],
+    saveEnabled: false, // accounts + database both configured
+    authed: false,      // the visitor is signed in
+    savedCharts: [],    // this user's saved charts (summaries)
   };
+
+  var PENDING_KEY = "fate_reader.pending"; // a cast chart stashed across the sign-in round-trip
 
   // --- Language -----------------------------------------------------------
 
@@ -82,6 +87,23 @@
       "export.hour": "Giờ sinh",
       "export.lunar": "Âm lịch",
       "export.cuc": "Cục & Mệnh – Thân",
+      "panel.save.title": "Lưu vào tài khoản",
+      "save.signinHint": "Đăng nhập để lưu lá số này vào tài khoản của bạn.",
+      "save.signin": "Đăng nhập để lưu",
+      "save.nameLabel": "Tên bộ lá số",
+      "save.namePh": "Ví dụ: Lá số của tôi",
+      "save.voice.title": "Đặt tên bằng giọng nói",
+      "save.save": "Lưu lá số",
+      "save.saving": "Đang lưu…",
+      "save.saved": "Đã lưu vào tài khoản.",
+      "save.needName": "Vui lòng đặt tên cho bộ lá số.",
+      "save.fail": "Không lưu được. Vui lòng thử lại.",
+      "saved.title": "Lá số đã lưu",
+      "saved.load": "Mở",
+      "saved.delete": "Xoá",
+      "saved.deleteConfirm": "Xoá bộ lá số đã lưu này?",
+      "saved.empty": "Chưa có lá số nào được lưu.",
+      "saved.loadFail": "Không mở được lá số đã lưu.",
       "chat.intro": "Hỏi bất cứ điều gì về lá số — giải thích thuật ngữ, tên sao, hay ý nghĩa luận giải.",
       "chat.disabled": "Tính năng luận giải bằng AI hiện chưa được bật trên máy chủ. Lá số phía trên vẫn đầy đủ.",
       "chat.placeholder": "Ví dụ: Sao Thất Sát nghĩa là gì?",
@@ -171,6 +193,23 @@
       "export.hour": "Birth hour",
       "export.lunar": "Lunar date",
       "export.cuc": "Cục & Life – Body palace",
+      "panel.save.title": "Save to your account",
+      "save.signinHint": "Sign in to save this chart to your account.",
+      "save.signin": "Sign in to save",
+      "save.nameLabel": "Chart name",
+      "save.namePh": "e.g. My chart",
+      "save.voice.title": "Name it by voice",
+      "save.save": "Save chart",
+      "save.saving": "Saving…",
+      "save.saved": "Saved to your account.",
+      "save.needName": "Please give this chart a name.",
+      "save.fail": "Couldn't save. Please try again.",
+      "saved.title": "Saved charts",
+      "saved.load": "Open",
+      "saved.delete": "Delete",
+      "saved.deleteConfirm": "Delete this saved chart?",
+      "saved.empty": "No charts saved yet.",
+      "saved.loadFail": "Couldn't open the saved chart.",
       "chat.intro": "Ask anything about your chart — explain a term, a star's name, or what a reading means.",
       "chat.disabled": "AI readings are not enabled on the server right now. The chart above is still complete.",
       "chat.placeholder": "e.g. What does the star Thất Sát mean?",
@@ -259,6 +298,8 @@
     // Re-render whatever dynamic view is on screen so it matches the new language.
     if (state.birth && !$("fr-step-confirm").hidden) renderConfirm();
     if (state.chart && !$("fr-step-chart").hidden) renderChart();
+    renderSavedList(state.savedCharts);
+    updateSaveUI();
     toggleAiControls();
   }
 
@@ -290,6 +331,7 @@
       var el = $("fr-step-" + name);
       if (el) el.hidden = name !== step;
     });
+    updateSaveUI();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -666,6 +708,7 @@
     $("fr-load-aspects").disabled = false;
     $("fr-load-daivan").disabled = false;
     toggleAiControls();
+    updateSaveUI();
   }
 
   function renderSummary(c) {
@@ -870,8 +913,222 @@
   function loadConfig() {
     fetch(BASE + "/config").then(function (r) { return r.json(); }).then(function (cfg) {
       state.aiEnabled = !!cfg.ai;
+      state.saveEnabled = !!cfg.save;
       toggleAiControls();
+      refreshAuth();
     }).catch(function () {});
+  }
+
+  // --- Accounts & saved charts -------------------------------------------
+
+  function reqJSON(method, path, body) {
+    var opts = { method: method, credentials: "same-origin", headers: {} };
+    if (body !== undefined) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    return fetch(BASE + path, opts).then(function (r) {
+      return r.json().then(function (data) {
+        return { ok: r.ok, status: r.status, data: data };
+      }, function () { return { ok: r.ok, status: r.status, data: {} }; });
+    });
+  }
+
+  // Learn whether the visitor is signed in, then refresh the save UI and their saved-charts list.
+  function refreshAuth() {
+    if (!state.saveEnabled) { updateSaveUI(); return; }
+    fetch("/auth/me", { credentials: "same-origin" }).then(function (r) { return r.json(); })
+      .then(function (me) {
+        state.authed = !!(me && me.authenticated);
+        updateSaveUI();
+        loadSavedList();
+        restorePending();
+      })
+      .catch(function () { state.authed = false; updateSaveUI(); });
+  }
+
+  // Show the right half of the save panel: nothing when saving is off, a sign-in prompt when signed
+  // out, or the name+save form when signed in. Only visible on the chart step with a chart present.
+  function updateSaveUI() {
+    var panel = $("fr-save-panel");
+    if (!panel) return;
+    var onChart = state.chart && !$("fr-step-chart").hidden;
+    if (!state.saveEnabled || !onChart) { panel.hidden = true; return; }
+    panel.hidden = false;
+    $("fr-save-signin").hidden = state.authed;
+    $("fr-save-form").hidden = !state.authed;
+    if (state.authed) setSaveStatus("", false);
+  }
+
+  function setSaveStatus(msg, isErr) {
+    var el = $("fr-save-status");
+    if (!el) return;
+    if (!msg) { el.hidden = true; el.textContent = ""; return; }
+    el.textContent = msg;
+    el.hidden = false;
+    el.classList.toggle("fr-save-err", !!isErr);
+  }
+
+  function loadSavedList() {
+    if (!state.saveEnabled || !state.authed) { renderSavedList([]); return; }
+    reqJSON("GET", "/api/saved?lang=" + lang).then(function (res) {
+      state.savedCharts = (res.ok && res.data && res.data.charts) ? res.data.charts : [];
+      renderSavedList(state.savedCharts);
+    }).catch(function () { renderSavedList([]); });
+  }
+
+  function renderSavedList(items) {
+    var wrap = $("fr-saved-input");
+    var list = $("fr-saved-list");
+    if (!wrap || !list) return;
+    list.innerHTML = "";
+    if (!items || !items.length) { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    items.forEach(function (item) {
+      var li = document.createElement("li");
+      li.className = "fr-saved-item";
+      var meta = document.createElement("div");
+      meta.className = "fr-saved-meta";
+      var nameEl = document.createElement("span");
+      nameEl.className = "fr-saved-name";
+      nameEl.textContent = item.name || "—";
+      meta.appendChild(nameEl);
+      if (item.createdAt) {
+        var dateEl = document.createElement("span");
+        dateEl.className = "fr-saved-date";
+        dateEl.textContent = formatSavedDate(item.createdAt);
+        meta.appendChild(dateEl);
+      }
+      var actions = document.createElement("div");
+      actions.className = "fr-saved-actions";
+      var openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "fr-btn fr-btn-primary fr-btn-sm";
+      openBtn.textContent = t("saved.load");
+      openBtn.addEventListener("click", function () { loadSavedChart(item.id); });
+      var delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "fr-btn fr-btn-ghost fr-btn-sm";
+      delBtn.textContent = t("saved.delete");
+      delBtn.addEventListener("click", function () { deleteSavedChart(item.id); });
+      actions.appendChild(openBtn);
+      actions.appendChild(delBtn);
+      li.appendChild(meta);
+      li.appendChild(actions);
+      list.appendChild(li);
+    });
+  }
+
+  function formatSavedDate(iso) {
+    try {
+      var d = new Date(iso);
+      if (isNaN(d.getTime())) return "";
+      return d.toLocaleDateString(lang === "en" ? "en-US" : "vi-VN");
+    } catch (e) { return ""; }
+  }
+
+  function loadSavedChart(id) {
+    reqJSON("GET", "/api/saved/" + encodeURIComponent(id) + "?lang=" + lang).then(function (res) {
+      if (!res.ok || !res.data || !res.data.chart || !res.data.birth) {
+        alertSaved(t("saved.loadFail"));
+        return;
+      }
+      state.birth = res.data.birth;
+      state.chart = res.data.chart;
+      state.chatHistory = [];
+      renderChart();
+      show("chart");
+    }).catch(function () { alertSaved(t("saved.loadFail")); });
+  }
+
+  function deleteSavedChart(id) {
+    if (!window.confirm(t("saved.deleteConfirm"))) return;
+    reqJSON("DELETE", "/api/saved/" + encodeURIComponent(id) + "?lang=" + lang).then(function () {
+      loadSavedList();
+    }).catch(function () { loadSavedList(); });
+  }
+
+  function alertSaved(msg) {
+    // A saved-list load/delete happens on the input step, which has no dedicated status line, so a
+    // simple alert is the honest, unobtrusive feedback here.
+    try { window.alert(msg); } catch (e) { /* ignore */ }
+  }
+
+  // Stash the current chart so it survives the top-level sign-in navigation (which reloads the page
+  // and drops in-memory state), then break out of any launcher iframe to Google's sign-in.
+  function stashPendingAndSignIn() {
+    if (state.birth && state.chart) {
+      try {
+        window.localStorage.setItem(PENDING_KEY, JSON.stringify({
+          birth: state.birth,
+          chart: state.chart,
+          name: $("fr-save-name") ? $("fr-save-name").value : "",
+        }));
+      } catch (e) { /* ignore */ }
+    }
+    var url = "/auth/login?next=" + encodeURIComponent(BASE + "/");
+    try { window.top.location.href = url; } catch (e) { window.location.href = url; }
+  }
+
+  // On returning from sign-in, re-open the chart the user was about to save and prefill its name.
+  function restorePending() {
+    if (!state.authed) return;
+    var raw;
+    try { raw = window.localStorage.getItem(PENDING_KEY); } catch (e) { raw = null; }
+    if (!raw) return;
+    try { window.localStorage.removeItem(PENDING_KEY); } catch (e) { /* ignore */ }
+    var pending;
+    try { pending = JSON.parse(raw); } catch (e) { return; }
+    if (!pending || !pending.birth || !pending.chart) return;
+    state.birth = pending.birth;
+    state.chart = pending.chart;
+    state.chatHistory = [];
+    renderChart();
+    show("chart");
+    if (pending.name && $("fr-save-name")) $("fr-save-name").value = pending.name;
+  }
+
+  function saveCurrentChart() {
+    if (!state.chart || !state.birth) return;
+    var nameEl = $("fr-save-name");
+    var name = (nameEl.value || "").trim();
+    if (!name) { setSaveStatus(t("save.needName"), true); nameEl.focus(); return; }
+    var btn = $("fr-save-btn");
+    btn.disabled = true;
+    setSaveStatus(t("save.saving"), false);
+    reqJSON("POST", "/api/saved", {
+      name: name, birth: state.birth, chart: state.chart, lang: lang,
+    }).then(function (res) {
+      btn.disabled = false;
+      if (!res.ok) {
+        setSaveStatus((res.data && res.data.message) || t("save.fail"), true);
+        return;
+      }
+      setSaveStatus(t("save.saved"), false);
+      nameEl.value = "";
+      loadSavedList();
+    }).catch(function () {
+      btn.disabled = false;
+      setSaveStatus(t("save.fail"), true);
+    });
+  }
+
+  function initSave() {
+    var login = $("fr-save-login");
+    if (login) login.addEventListener("click", function (e) {
+      e.preventDefault();
+      stashPendingAndSignIn();
+    });
+    var btn = $("fr-save-btn");
+    if (btn) btn.addEventListener("click", saveCurrentChart);
+    var voice = $("fr-save-voice");
+    if (!SR && voice) voice.hidden = true;
+    if (voice) voice.addEventListener("click", function () {
+      startVoice(voice, null, function (text) {
+        var nm = (text || "").trim();
+        if (nm && $("fr-save-name")) $("fr-save-name").value = nm;
+      });
+    });
   }
 
   function toggleAiControls() {
@@ -1051,6 +1308,7 @@
     initConfirm();
     initReadings();
     initExport();
+    initSave();
     loadConfig();
     $("fr-restart").addEventListener("click", function () {
       show("input");

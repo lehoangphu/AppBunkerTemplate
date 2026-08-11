@@ -22,6 +22,11 @@
   <!-- Step 1: capture birth data -->
   <section class="fr-step" id="fr-step-input" data-step="input">
     <div class="fr-card">
+      <div class="fr-saved" id="fr-saved-input" hidden>
+        <h2 class="fr-h2" data-i18n="saved.title">Lá số đã lưu</h2>
+        <ul class="fr-saved-list" id="fr-saved-list"></ul>
+      </div>
+
       <div class="fr-voice-row">
         <button type="button" class="fr-btn fr-btn-voice" id="fr-voice-btn" aria-pressed="false">
           <span class="fr-mic" aria-hidden="true">🎙️</span>
@@ -143,6 +148,27 @@
         <p class="fr-export-intro" data-i18n="export.intro">Ngày sinh, giờ sinh và giới tính đã chuẩn hoá — dùng để lưu hoặc chia sẻ.</p>
         <pre class="fr-export-box" id="fr-export-box"></pre>
         <p class="fr-export-status" id="fr-export-status" role="status" aria-live="polite" hidden></p>
+      </div>
+
+      <div class="fr-panel fr-save-panel" id="fr-save-panel" hidden>
+        <div class="fr-panel-head">
+          <h2 class="fr-h2" data-i18n="panel.save.title">Lưu vào tài khoản</h2>
+        </div>
+        <div class="fr-save-signin" id="fr-save-signin" hidden>
+          <p data-i18n="save.signinHint">Đăng nhập để lưu lá số này vào tài khoản của bạn.</p>
+          <a class="fr-btn fr-btn-primary fr-btn-sm" id="fr-save-login" href="/auth/login" target="_top" data-i18n="save.signin">Đăng nhập để lưu</a>
+        </div>
+        <div class="fr-save-form" id="fr-save-form" hidden>
+          <label class="fr-field fr-save-field">
+            <span data-i18n="save.nameLabel">Tên bộ lá số</span>
+            <span class="fr-save-name-row">
+              <input type="text" id="fr-save-name" data-i18n-ph="save.namePh" placeholder="Ví dụ: Lá số của tôi" autocomplete="off" />
+              <button type="button" class="fr-btn fr-btn-voice-sm" id="fr-save-voice" data-i18n-title="save.voice.title" title="Đặt tên bằng giọng nói">🎙️</button>
+            </span>
+          </label>
+          <button type="button" class="fr-btn fr-btn-primary fr-btn-sm" id="fr-save-btn" data-i18n="save.save">Lưu lá số</button>
+          <p class="fr-save-status" id="fr-save-status" role="status" aria-live="polite" hidden></p>
+        </div>
       </div>
     </div>
 

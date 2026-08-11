@@ -13,7 +13,9 @@ from __future__ import annotations
 
 from flask import jsonify, request
 
-from . import llm, tuvi
+import auth
+
+from . import llm, store, tuvi
 
 _MIN_YEAR = 1900
 _MAX_YEAR = 2100
@@ -31,6 +33,10 @@ _MSG = {
         "day": "Ngày sinh phải từ 1 đến 31.",
         "year": f"Năm sinh phải từ {_MIN_YEAR} đến {_MAX_YEAR}.",
         "hour": "Giờ sinh phải từ 0 đến 23.",
+        "need_login": "Vui lòng đăng nhập để lưu lá số.",
+        "need_name": "Vui lòng đặt tên cho bộ lá số.",
+        "save_off": "Chức năng lưu chưa sẵn sàng.",
+        "not_found": "Không tìm thấy lá số đã lưu.",
     },
     "en": {
         "no_chart": "Chart data is missing.",
@@ -42,6 +48,10 @@ _MSG = {
         "day": "Birth day must be between 1 and 31.",
         "year": f"Birth year must be between {_MIN_YEAR} and {_MAX_YEAR}.",
         "hour": "Birth hour must be between 0 and 23.",
+        "need_login": "Please sign in to save your chart.",
+        "need_name": "Please give this chart a name.",
+        "save_off": "Saving is not available right now.",
+        "not_found": "Saved chart not found.",
     },
 }
 
@@ -58,6 +68,10 @@ def register_api(bp) -> None:
             {
                 "ai": llm.is_enabled(),
                 "aspects": llm.aspects(),
+                # Whether accounts + saving are available: sign-in must be configured (so a user can
+                # own charts) and a database must be configured (so there is somewhere to keep them).
+                "auth": auth.is_configured(),
+                "save": auth.is_configured() and store.is_configured(),
             }
         )
 
@@ -122,6 +136,76 @@ def register_api(bp) -> None:
         except llm.LLMError as exc:
             return jsonify({"error": "llm", "message": str(exc)}), 502
         return jsonify({"answer": answer})
+
+    # --- Saved charts (per signed-in account) ------------------------------
+
+    @bp.route("/api/saved", methods=["GET"])
+    def saved_list():
+        lang = _lang(request.args)
+        user = auth.current_user()
+        if not user or not user.get("sub"):
+            return jsonify({"error": "unauthorized", "message": _MSG[lang]["need_login"]}), 401
+        if not store.is_configured():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        try:
+            items = store.list_charts(user["sub"])
+        except store.SAVE_ERRORS:
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        return jsonify({"charts": items})
+
+    @bp.route("/api/saved", methods=["POST"])
+    def saved_create():
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        user = auth.current_user()
+        if not user or not user.get("sub"):
+            return jsonify({"error": "unauthorized", "message": _MSG[lang]["need_login"]}), 401
+        if not store.is_configured():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        name = store.normalise_name(data.get("name"))
+        if not name:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["need_name"]}), 400
+        chart = data.get("chart")
+        birth = data.get("birth")
+        if not isinstance(chart, dict) or not isinstance(birth, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        try:
+            saved = store.save_chart(user["sub"], name, {"birth": birth, "chart": chart})
+        except store.SAVE_ERRORS:
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        return jsonify(saved)
+
+    @bp.route("/api/saved/<chart_id>", methods=["GET"])
+    def saved_get(chart_id):
+        lang = _lang(request.args)
+        user = auth.current_user()
+        if not user or not user.get("sub"):
+            return jsonify({"error": "unauthorized", "message": _MSG[lang]["need_login"]}), 401
+        if not store.is_configured():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        try:
+            item = store.get_chart(user["sub"], chart_id)
+        except store.SAVE_ERRORS:
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        if item is None:
+            return jsonify({"error": "not_found", "message": _MSG[lang]["not_found"]}), 404
+        return jsonify(item)
+
+    @bp.route("/api/saved/<chart_id>", methods=["DELETE"])
+    def saved_delete(chart_id):
+        lang = _lang(request.args)
+        user = auth.current_user()
+        if not user or not user.get("sub"):
+            return jsonify({"error": "unauthorized", "message": _MSG[lang]["need_login"]}), 401
+        if not store.is_configured():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        try:
+            removed = store.delete_chart(user["sub"], chart_id)
+        except store.SAVE_ERRORS:
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        if not removed:
+            return jsonify({"error": "not_found", "message": _MSG[lang]["not_found"]}), 404
+        return jsonify({"ok": True})
 
 
 def _read_birth(data: dict, lang: str = "vi") -> tuple[dict, str]:
