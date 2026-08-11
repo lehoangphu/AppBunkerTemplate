@@ -27,6 +27,8 @@
     <button class="mb-tab" id="mb-tab-queue" type="button" role="tab"
       aria-selected="false" aria-controls="mb-panel-queue"><span data-i18n="tab.queue">Queue</span>
       <span id="mb-count" class="mb-count">0</span></button>
+    <button class="mb-tab" id="mb-tab-stat" type="button" role="tab"
+      aria-selected="false" aria-controls="mb-panel-stat" data-i18n="tab.stat">Stat</button>
   </div>
 
   <section class="mb-card mb-panel" id="mb-panel-builder" role="tabpanel"
@@ -153,7 +155,28 @@
     </div>
   </section>
 
-  <div class="mb-overlay" id="mb-confirm" hidden role="dialog" aria-modal="true"
+  <section class="mb-card mb-panel" id="mb-panel-stat" role="tabpanel"
+    aria-labelledby="mb-tab-stat" hidden>
+    <div class="mb-queue-head">
+      <h2 data-i18n="stat.heading">Statistics</h2>
+      <button id="mb-stat-refresh" class="mb-btn" type="button" data-i18n="btn.refresh">Refresh</button>
+    </div>
+    <p id="mb-stat-error" class="mb-note mb-note-warn" hidden></p>
+    <p class="mb-note mb-stat-note" data-i18n="stat.tzNote">Time buckets are in UTC.</p>
+
+    <div class="mb-stat-cards" id="mb-stat-cards"></div>
+
+    <h3 class="mb-stat-subhead" data-i18n="stat.perApp">Tasks per app</h3>
+    <div class="mb-stat-block" id="mb-stat-app"></div>
+
+    <div class="mb-stat-toolbar" role="tablist" aria-label="Breakdown">
+      <button class="mb-seg is-active" type="button" data-view="day" data-i18n="stat.byDay">By day</button>
+      <button class="mb-seg" type="button" data-view="week" data-i18n="stat.byWeek">By week</button>
+      <button class="mb-seg" type="button" data-view="user" data-i18n="stat.byUser">By user</button>
+    </div>
+    <div class="mb-stat-block" id="mb-stat-view"></div>
+  </section>
+
     aria-labelledby="mb-confirm-title">
     <div class="mb-overlay-card">
       <h2 id="mb-confirm-title" data-i18n="confirm.title">Confirm task</h2>

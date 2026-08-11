@@ -363,3 +363,141 @@ def complete_task(task_id: str) -> dict | None:
             .returning(*tasks.c)
         ).first()
     return _row_to_task(row) if row else None
+
+
+# --- Statistics (powers the Stat tab) ------------------------------------------------------------
+#
+# The queue is small (one row per task), so the honest, backend-neutral way to compute breakdowns is
+# to read every task once and aggregate in Python — no database-specific JSON operators, so it behaves
+# identically on any backend, exactly like everything else here. Buckets are keyed in **UTC** (the
+# stored timestamps are timezone-aware UTC); the UI labels them as such.
+
+_MAX_DAYS = 60      # cap the day series so the response stays small on a long-lived queue
+_MAX_WEEKS = 26     # ~6 months of weeks
+
+
+def _app_of(payload: dict, title: str) -> str:
+    app = payload.get("app") if isinstance(payload, dict) else None
+    return (app or title or "").strip() or "—"
+
+
+def _user_of(payload: dict) -> str:
+    owner = payload.get("owner") if isinstance(payload, dict) else None
+    return (owner or "").strip() or "—"
+
+
+def _day_key(value) -> str | None:
+    return value.date().isoformat() if value else None
+
+
+def _week_key(value) -> str | None:
+    if not value:
+        return None
+    iso = value.isocalendar()
+    # isocalendar() is a named tuple on 3.9+, but index access works everywhere.
+    return f"{iso[0]}-W{iso[1]:02d}"
+
+
+def stats() -> dict:
+    """Aggregate the whole queue into the breakdowns the Stat tab renders.
+
+    Returns overall totals plus per-app, per-user, per-day and per-week breakdowns. Each time bucket
+    reports how many tasks were *created* and how many were *completed* in it, so the same series
+    doubles as an activity chart. Everything is derived from a single pass over the tasks, keyed in
+    UTC.
+    """
+    schema.ensure_schema()
+    with db.get_engine().connect() as conn:
+        rows = conn.execute(
+            select(
+                tasks.c.title,
+                tasks.c.payload,
+                tasks.c.status,
+                tasks.c.created_at,
+                tasks.c.claimed_at,
+                tasks.c.completed_at,
+            )
+        ).all()
+
+    totals = {READY: 0, RUNNING: 0, DONE: 0}
+    by_app: dict[str, dict] = {}
+    by_user: dict[str, dict] = {}
+    by_day: dict[str, dict] = {}
+    by_week: dict[str, dict] = {}
+    complete_durations: list[float] = []
+
+    def _bucket(store_: dict, key: str) -> dict:
+        slot = store_.get(key)
+        if slot is None:
+            slot = {"created": 0, "completed": 0}
+            store_[key] = slot
+        return slot
+
+    for row in rows:
+        try:
+            payload = json.loads(row.payload) if row.payload else {}
+        except (ValueError, TypeError):
+            payload = {}
+        status = row.status if row.status in totals else READY
+        totals[status] += 1
+
+        app = _app_of(payload, row.title or "")
+        app_slot = by_app.setdefault(app, {"app": app, "total": 0, READY: 0, RUNNING: 0, DONE: 0})
+        app_slot["total"] += 1
+        app_slot[status] += 1
+
+        user = _user_of(payload)
+        user_slot = by_user.setdefault(user, {"user": user, "total": 0, DONE: 0})
+        user_slot["total"] += 1
+        if status == DONE:
+            user_slot[DONE] += 1
+
+        created_day = _day_key(row.created_at)
+        if created_day:
+            _bucket(by_day, created_day)["created"] += 1
+        created_week = _week_key(row.created_at)
+        if created_week:
+            _bucket(by_week, created_week)["created"] += 1
+
+        if status == DONE and row.completed_at:
+            done_day = _day_key(row.completed_at)
+            if done_day:
+                _bucket(by_day, done_day)["completed"] += 1
+            done_week = _week_key(row.completed_at)
+            if done_week:
+                _bucket(by_week, done_week)["completed"] += 1
+            if row.claimed_at:
+                delta = (row.completed_at - row.claimed_at).total_seconds()
+                if delta >= 0:
+                    complete_durations.append(delta)
+
+    def _series(store_: dict, key_name: str, cap: int) -> list[dict]:
+        # Newest buckets are the interesting ones; keep the last `cap`, returned oldest-first so the
+        # UI can draw a left-to-right timeline.
+        ordered = sorted(store_.keys())
+        kept = ordered[-cap:]
+        return [
+            {key_name: k, "created": store_[k]["created"], "completed": store_[k]["completed"]}
+            for k in kept
+        ]
+
+    by_app_list = sorted(by_app.values(), key=lambda a: (-a["total"], a["app"].lower()))
+    by_user_list = sorted(by_user.values(), key=lambda u: (-u["total"], u["user"].lower()))
+
+    avg_seconds = (sum(complete_durations) / len(complete_durations)) if complete_durations else None
+
+    return {
+        "totals": {
+            READY: totals[READY],
+            RUNNING: totals[RUNNING],
+            DONE: totals[DONE],
+            "total": totals[READY] + totals[RUNNING] + totals[DONE],
+            "apps": len(by_app),
+            "users": len(by_user),
+            "avgCompleteSeconds": avg_seconds,
+        },
+        "byApp": by_app_list,
+        "byUser": by_user_list,
+        "byDay": _series(by_day, "date", _MAX_DAYS),
+        "byWeek": _series(by_week, "week", _MAX_WEEKS),
+    }

@@ -203,6 +203,18 @@ def register_api(bp) -> None:
             return _error("unavailable", "The task queue is unavailable.", 503)
         return jsonify(data)
 
+    @bp.route("/api/stats", methods=["GET"])
+    def stats():
+        """Aggregated statistics for the Stat tab: overall usage plus breakdowns by app, user, day
+        and week. Read-only; degrades to 503 exactly like the board when the database is down."""
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        try:
+            data = store.stats()
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        return jsonify(data)
+
     @bp.route("/api/tasks", methods=["POST"])
     def create_task():
         if not _authorised():

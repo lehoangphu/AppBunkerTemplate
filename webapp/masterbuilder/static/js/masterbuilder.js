@@ -15,6 +15,7 @@
       "lede": "A task queue that agent sessions pull work from. Add tasks here; an agent claims each one by removing it, so two agents never do the same work.",
       "tab.builder": "Task builder",
       "tab.queue": "Queue",
+      "tab.stat": "Stat",
       "builder.heading": "Task builder",
       "builder.signinWarn": "Sign in to see the apps you own and file tasks for them.",
       "field.appName": "App name",
@@ -73,11 +74,30 @@
       "fs.open": "Maximize",
       "fs.close": "Minimize",
       "fs.title": "Task instruction",
+      "stat.heading": "Statistics",
+      "stat.tzNote": "Time buckets are in UTC.",
+      "stat.total": "Total tasks",
+      "stat.ready": "Pending",
+      "stat.running": "Running",
+      "stat.done": "Completed",
+      "stat.apps": "Apps",
+      "stat.users": "Users",
+      "stat.avgComplete": "Avg. run time",
+      "stat.perApp": "Tasks per app",
+      "stat.byDay": "By day",
+      "stat.byWeek": "By week",
+      "stat.byUser": "By user",
+      "stat.doneShort": "done",
+      "stat.createdN": "{n} created",
+      "stat.completedN": "{n} completed",
+      "stat.empty": "No data yet.",
+      "stat.unavailable": "Statistics are unavailable right now.",
     },
     vi: {
       "lede": "Hàng đợi công việc để các phiên tác nhân lấy việc. Thêm công việc tại đây; mỗi tác nhân nhận một việc bằng cách gỡ nó khỏi hàng đợi, nên hai tác nhân không bao giờ làm trùng việc.",
       "tab.builder": "Trình tạo công việc",
       "tab.queue": "Hàng đợi",
+      "tab.stat": "Thống kê",
       "builder.heading": "Trình tạo công việc",
       "builder.signinWarn": "Đăng nhập để xem các ứng dụng bạn sở hữu và tạo công việc cho chúng.",
       "field.appName": "Tên ứng dụng",
@@ -136,6 +156,24 @@
       "fs.open": "Phóng to",
       "fs.close": "Thu nhỏ",
       "fs.title": "Nội dung công việc",
+      "stat.heading": "Thống kê",
+      "stat.tzNote": "Các mốc thời gian theo giờ UTC.",
+      "stat.total": "Tổng công việc",
+      "stat.ready": "Đang chờ",
+      "stat.running": "Đang chạy",
+      "stat.done": "Hoàn thành",
+      "stat.apps": "Ứng dụng",
+      "stat.users": "Người dùng",
+      "stat.avgComplete": "TG chạy TB",
+      "stat.perApp": "Công việc theo ứng dụng",
+      "stat.byDay": "Theo ngày",
+      "stat.byWeek": "Theo tuần",
+      "stat.byUser": "Theo người dùng",
+      "stat.doneShort": "xong",
+      "stat.createdN": "{n} đã tạo",
+      "stat.completedN": "{n} hoàn thành",
+      "stat.empty": "Chưa có dữ liệu.",
+      "stat.unavailable": "Thống kê hiện không khả dụng.",
     },
   };
 
@@ -231,6 +269,10 @@
       tab: document.getElementById("mb-tab-queue"),
       panel: document.getElementById("mb-panel-queue"),
     },
+    stat: {
+      tab: document.getElementById("mb-tab-stat"),
+      panel: document.getElementById("mb-panel-stat"),
+    },
   };
 
   function selectTab(name) {
@@ -243,6 +285,9 @@
     if (name === "queue") {
       refresh();
     }
+    if (name === "stat") {
+      loadStats();
+    }
   }
 
   tabs.builder.tab.addEventListener("click", function () {
@@ -250,6 +295,9 @@
   });
   tabs.queue.tab.addEventListener("click", function () {
     selectTab("queue");
+  });
+  tabs.stat.tab.addEventListener("click", function () {
+    selectTab("stat");
   });
 
   // --- New-app field toggle -------------------------------------------------
@@ -466,6 +514,220 @@
     renderTable("pending", body.pending);
     renderTable("running", body.running);
     renderTable("completed", body.completed);
+  }
+
+  // --- Stat tab -------------------------------------------------------------
+  // A read-only dashboard over the whole queue: overall usage cards, a tasks-per-app table, and a
+  // segmented breakdown that switches between per-day, per-week and per-user views. All data comes
+  // from a single GET /api/stats; the segmented control only re-renders what is already loaded.
+  const statError = document.getElementById("mb-stat-error");
+  const statCards = document.getElementById("mb-stat-cards");
+  const statApp = document.getElementById("mb-stat-app");
+  const statViewEl = document.getElementById("mb-stat-view");
+  const statSegs = Array.prototype.slice.call(document.querySelectorAll("#mb-panel-stat .mb-seg"));
+  let statData = null;
+  let statView = "day";
+
+  function statCard(labelKey, value) {
+    const card = document.createElement("div");
+    card.className = "mb-stat-card";
+    const v = document.createElement("div");
+    v.className = "mb-stat-num";
+    v.textContent = String(value);
+    const l = document.createElement("div");
+    l.className = "mb-stat-label";
+    l.textContent = t(labelKey);
+    card.appendChild(v);
+    card.appendChild(l);
+    return card;
+  }
+
+  function fmtDuration(seconds) {
+    if (seconds === null || seconds === undefined) {
+      return "—";
+    }
+    const s = Math.round(seconds);
+    if (s < 60) {
+      return s + "s";
+    }
+    const m = Math.floor(s / 60);
+    if (m < 60) {
+      return m + "m " + (s % 60) + "s";
+    }
+    const h = Math.floor(m / 60);
+    return h + "h " + (m % 60) + "m";
+  }
+
+  // A labelled row with a proportional bar. `segments` is [{value, cls}], drawn stacked; the label
+  // to the right shows the raw numbers.
+  function barRow(label, segments, max, valueText) {
+    const row = document.createElement("div");
+    row.className = "mb-bar-row";
+
+    const name = document.createElement("div");
+    name.className = "mb-bar-label";
+    name.textContent = label;
+    name.title = label;
+    row.appendChild(name);
+
+    const track = document.createElement("div");
+    track.className = "mb-bar-track";
+    segments.forEach(function (seg) {
+      if (seg.value > 0) {
+        const fill = document.createElement("span");
+        fill.className = "mb-bar-fill " + seg.cls;
+        fill.style.width = (max > 0 ? (seg.value / max) * 100 : 0) + "%";
+        track.appendChild(fill);
+      }
+    });
+    row.appendChild(track);
+
+    const val = document.createElement("div");
+    val.className = "mb-bar-value";
+    val.textContent = valueText;
+    row.appendChild(val);
+    return row;
+  }
+
+  function renderStatCards() {
+    statCards.innerHTML = "";
+    const totals = (statData && statData.totals) || {};
+    statCards.appendChild(statCard("stat.total", totals.total || 0));
+    statCards.appendChild(statCard("stat.ready", totals.ready || 0));
+    statCards.appendChild(statCard("stat.running", totals.running || 0));
+    statCards.appendChild(statCard("stat.done", totals.done || 0));
+    statCards.appendChild(statCard("stat.apps", totals.apps || 0));
+    statCards.appendChild(statCard("stat.users", totals.users || 0));
+
+    const avg = document.createElement("div");
+    avg.className = "mb-stat-card";
+    const av = document.createElement("div");
+    av.className = "mb-stat-num";
+    av.textContent = fmtDuration(totals.avgCompleteSeconds);
+    const al = document.createElement("div");
+    al.className = "mb-stat-label";
+    al.textContent = t("stat.avgComplete");
+    avg.appendChild(av);
+    avg.appendChild(al);
+    statCards.appendChild(avg);
+  }
+
+  function emptyState(container) {
+    const p = document.createElement("p");
+    p.className = "mb-empty-row";
+    p.textContent = t("stat.empty");
+    container.appendChild(p);
+  }
+
+  function renderStatApps() {
+    statApp.innerHTML = "";
+    const apps = (statData && statData.byApp) || [];
+    if (apps.length === 0) {
+      emptyState(statApp);
+      return;
+    }
+    const max = apps.reduce(function (m, a) { return Math.max(m, a.total); }, 0);
+    apps.forEach(function (a) {
+      const segs = [
+        { value: a.done || 0, cls: "mb-seg-done" },
+        { value: a.running || 0, cls: "mb-seg-running" },
+        { value: a.ready || 0, cls: "mb-seg-ready" },
+      ];
+      const valueText = (a.total || 0) + " (" + (a.done || 0) + " " + t("stat.doneShort") + ")";
+      statApp.appendChild(barRow(a.app, segs, max, valueText));
+    });
+  }
+
+  function renderTimeSeries(series, keyName) {
+    statViewEl.innerHTML = "";
+    if (!series || series.length === 0) {
+      emptyState(statViewEl);
+      return;
+    }
+    const max = series.reduce(function (m, b) {
+      return Math.max(m, (b.created || 0), (b.completed || 0));
+    }, 0);
+    series.forEach(function (b) {
+      const segs = [
+        { value: b.created || 0, cls: "mb-seg-created" },
+      ];
+      const row = barRow(b[keyName], segs, max,
+        t("stat.createdN", { n: b.created || 0 }) + " · " + t("stat.completedN", { n: b.completed || 0 }));
+      // Add a second, thinner bar for completed underneath the created bar's track.
+      const track = row.querySelector(".mb-bar-track");
+      if (track && (b.completed || 0) > 0) {
+        const comp = document.createElement("span");
+        comp.className = "mb-bar-under mb-seg-done";
+        comp.style.width = (max > 0 ? (b.completed / max) * 100 : 0) + "%";
+        track.appendChild(comp);
+      }
+      statViewEl.appendChild(row);
+    });
+  }
+
+  function renderStatUsers() {
+    statViewEl.innerHTML = "";
+    const users = (statData && statData.byUser) || [];
+    if (users.length === 0) {
+      emptyState(statViewEl);
+      return;
+    }
+    const max = users.reduce(function (m, u) { return Math.max(m, u.total); }, 0);
+    users.forEach(function (u) {
+      const segs = [{ value: u.total || 0, cls: "mb-seg-ready" }];
+      const valueText = (u.total || 0) + " (" + (u.done || 0) + " " + t("stat.doneShort") + ")";
+      statViewEl.appendChild(barRow(u.user, segs, max, valueText));
+    });
+  }
+
+  function renderStatView() {
+    if (!statData) {
+      return;
+    }
+    if (statView === "day") {
+      renderTimeSeries(statData.byDay, "date");
+    } else if (statView === "week") {
+      renderTimeSeries(statData.byWeek, "week");
+    } else {
+      renderStatUsers();
+    }
+  }
+
+  function renderStats() {
+    if (!statData) {
+      return;
+    }
+    renderStatCards();
+    renderStatApps();
+    renderStatView();
+  }
+
+  async function loadStats() {
+    const { ok, body } = await getJson(BASE + "/api/stats");
+    if (!ok || !body) {
+      statError.textContent = t("stat.unavailable");
+      statError.hidden = false;
+      statData = null;
+      return;
+    }
+    statError.hidden = true;
+    statData = body;
+    renderStats();
+  }
+
+  statSegs.forEach(function (seg) {
+    seg.addEventListener("click", function () {
+      statView = seg.getAttribute("data-view");
+      statSegs.forEach(function (s) {
+        s.classList.toggle("is-active", s === seg);
+      });
+      renderStatView();
+    });
+  });
+
+  const statRefresh = document.getElementById("mb-stat-refresh");
+  if (statRefresh) {
+    statRefresh.addEventListener("click", loadStats);
   }
 
   // --- Attached pictures ----------------------------------------------------
@@ -1025,6 +1287,9 @@
     }
     if (!tabs.queue.panel.hidden) {
       refresh();
+    }
+    if (!tabs.stat.panel.hidden && statData) {
+      renderStats();
     }
     // Re-render the attached-pictures list so its remove labels and count pick up the new language.
     renderPictures();
