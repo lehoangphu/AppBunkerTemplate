@@ -47,6 +47,7 @@ INITIALS: dict[str, str] = {
     "bookreader": "BR",
     "legalrally": "LR",
     "meetingapp": "MA",
+    "anle": "AN",
     SITE_SLUG: "P",
 }
 

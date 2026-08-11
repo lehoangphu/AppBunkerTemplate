@@ -111,4 +111,16 @@ SUB_APPS: list[SubApp] = [
         theme_color="#0f766e",
         owner=GRANDFATHER_OWNER,
     ),
+    SubApp(
+        name="Anle",
+        description=(
+            "A personal media wall — anyone can browse the images, audio and video, while the "
+            "owner signs in to upload and rearrange it all."
+        ),
+        url="/anle",
+        tag="In development",
+        short_name="Anle",
+        theme_color="#7c3aed",
+        owner="lequocan2001@gmail.com",
+    ),
 ]
