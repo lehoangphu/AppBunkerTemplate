@@ -212,6 +212,73 @@ HOUR_LABELS = [
     "Thân (15–17h)", "Dậu (17–19h)", "Tuất (19–21h)", "Hợi (21–23h)",
 ]
 
+# --- Ruleset identity & disclosures --------------------------------------------------------------
+#
+# Tử Vi Đẩu Số has no single universal "an sao" — schools disagree over the Tứ Hóa table, the
+# leap-month method, the day boundary and the time basis, so a chart is only reproducible and
+# trustworthy if it records *which* rules produced it (see fate_reader.md → "Ruleset & disclosures").
+# This descriptor names, in one place, every versioned decision this engine actually makes today. It
+# is stamped onto every chart (``Chart.to_dict()["ruleset"]``) and surfaced by ``/config`` so a saved
+# chart stays reproducible and the UI can answer "vì sao an sao ở đây?". The values below describe the
+# engine's *real* behaviour — do not change a formula without bumping ``version`` here.
+RULESET_ID = "FR_VI_CORE_1.0"
+
+RULESET = {
+    "id": RULESET_ID,
+    "version": "1.0",
+    "school": "CORE / Tam Hợp (phổ thông Việt Nam)",
+    # No single printed edition is pinned line-by-line yet; the placements are cross-checked against
+    # tuvi.vn reference charts. Pinning a specific edition (e.g. Tử Vi Đẩu Số Tân Biên — Vân Đằng Thái
+    # Thứ Lang) with page-level provenance is a declared, outstanding piece of work.
+    "primaryEdition": None,
+    "editionStatus": "unpinned — đối chiếu tuvi.vn (chưa cố định theo một ấn bản in cụ thể)",
+    # Birth time is taken as the historical civil clock time; no true-solar-time correction is applied
+    # and birthplace/longitude is not collected, so the hour branch is the civil hour's branch.
+    "timeBasis": "civil",
+    # The calendar day rolls at civil midnight; a birth at 23:00–23:59 is giờ Tý but stays on the
+    # ending civil day (the "dạ/vãn Tý" convention), so its day/hour can-chi and day-based stars use
+    # that day. The 23:00 boundary (early-Tý → next day) is a known alternative that would change the
+    # day can-chi and every day-stem/branch star; it is not applied here.
+    "dayBoundary": "00:00",
+    # Input is a *solar* date, so the lunar month/leap flag is derived astronomically (Hồ Ngọc Đức),
+    # not chosen: there is no lunar-input leap-month ambiguity to resolve in this engine.
+    "leapMonthMethod": "astronomical (solar input; Hồ Ngọc Đức)",
+    # Canh → Thái Dương Lộc, Vũ Khúc Quyền, Thiên Phủ Khoa, Thiên Đồng Kỵ — the Trung Châu variant.
+    # Mậu/Nhâm follow the same transmitted table. Quan Thư / Quan Ký variants are NOT offered yet.
+    "tuHoaTable": "trung_chau",
+    "hoaLinhMethod": "tam_hop_tuvivn",
+    "trangSinhMethod": "cuc_fixed_life_direction",
+    "enabledModules": ["core"],
+    "timezone": {
+        "tzid": "Asia/Ho_Chi_Minh",
+        "offset": "+07:00",
+        "source": "fixed_assumption",
+        # UTC+7 is assumed for every birth. It is reliable for modern Vietnamese births but does not
+        # model historical civil-time changes (e.g. Vietnam's pre-1968 offsets or wartime zones), so
+        # a very old or non-Vietnamese birth may resolve to the wrong lunar day near a new-moon edge.
+        "confidence": "cao cho ngày hiện đại; KHÔNG mô hình hoá thay đổi múi giờ lịch sử / DST",
+    },
+    "disclaimer": "Mang tính văn hoá & tham khảo, không phải dự đoán được khoa học chứng minh.",
+    # Short bilingual notes the UI/export can show verbatim.
+    "notes": {
+        "vi": (
+            "Bộ quy tắc FR_VI_CORE_1.0: giờ dân sự (chưa hiệu chỉnh giờ mặt trời thật), ranh giới "
+            "ngày 00:00 (giờ Tý 23h vẫn thuộc ngày dương lịch đang xét), bảng Tứ Hóa Trung Châu, múi "
+            "giờ UTC+7 cố định. Chưa cố định theo một ấn bản in cụ thể."
+        ),
+        "en": (
+            "Ruleset FR_VI_CORE_1.0: civil clock time (no true-solar correction), 00:00 day boundary "
+            "(23:00 giờ Tý stays on the current civil day), Trung Châu Tứ Hóa table, fixed UTC+7. Not "
+            "yet pinned to a specific printed edition."
+        ),
+    },
+}
+
+
+def ruleset() -> dict:
+    """The versioned ruleset + disclosures this engine casts under (see :data:`RULESET`)."""
+    return RULESET
+
 
 @dataclass
 class Palace:
@@ -308,6 +375,7 @@ class Chart:
             "highlights": self.highlights,
             "pillars": self.pillars,
             "banMenh": self.ban_menh,
+            "ruleset": RULESET,
         }
 
 

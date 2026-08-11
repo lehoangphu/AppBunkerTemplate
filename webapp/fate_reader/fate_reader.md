@@ -123,7 +123,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | Method | Path | Purpose | Success | Failure |
 | ------ | ---- | ------- | ------- | ------- |
 | GET  | `/fate_reader/` | The single-page app | 200 HTML | — |
-| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], auth, save}` | — |
+| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], ruleset{}, auth, save}` | — |
 | POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
 | POST | `/fate_reader/api/interpret` | Six-aspect reading | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
 | POST | `/fate_reader/api/dai-van` | Đại vận reading | 200 `{text}` | 400 · 502 · 503 |
@@ -140,7 +140,39 @@ Body: `{ "day": int, "month": int, "year": int, "hour": 0–23, "gender": "nam"|
 `menh`, `than`, `palaces[]` (each with `name`, `branchName`, `can`, `stars[]` of `{name, kind}` where
 `kind` ∈ `chính`/`phụ`/`hóa`/`vòng`/`tuần`/`triệt`, and `isThan`), `daiVan[]`, `pillars[]` (the four
 Tứ Trụ, each `{label, can, chi, name, canIndex, chiIndex}`), `banMenh` (`{name, element}`),
-`elementBalance` and `highlights`.
+`elementBalance` and `highlights`. It also carries `ruleset` — the versioned casting configuration
+and disclosures the chart was produced under (see [Ruleset & disclosures](#ruleset--disclosures)).
+
+### Ruleset & disclosures
+
+Tử Vi Đẩu Số has **no single universal "an sao"**: schools disagree over the Tứ Hóa table, the
+day boundary, the time basis and the leap-month method, and the civil timezone of a historical birth
+is itself uncertain. So a chart is only reproducible and honest if it records *which* rules produced
+it. `tuvi.py` holds one `RULESET` descriptor (exposed by `tuvi.ruleset()`), stamps it onto every
+chart as `chart.ruleset`, and returns it from `/config` so a client can show it without casting. It
+is also fed to the model in `llm._chart_brief`, so the AI interprets *this* chart's rules rather than
+silently reconciling a conflicting tradition. The current values — describing the engine's **real**
+behaviour, so **do not change a formula without bumping `RULESET["version"]`** — are:
+
+| Field | Value | Meaning |
+| ----- | ----- | ------- |
+| `id` / `version` | `FR_VI_CORE_1.0` / `1.0` | The ruleset a saved chart was cast under |
+| `school` | CORE / Tam Hợp (phổ thông VN) | The scope implemented today |
+| `primaryEdition` / `editionStatus` | `null` / *unpinned* | No printed edition pinned line-by-line yet — cross-checked against tuvi.vn |
+| `timeBasis` | `civil` | Historical civil clock time; **no** true-solar correction, no birthplace/longitude collected |
+| `dayBoundary` | `00:00` | Day rolls at civil midnight; a 23:00–23:59 birth is giờ Tý but stays on the ending civil day (dạ/vãn Tý). The 23:00 alternative is **not** applied |
+| `leapMonthMethod` | astronomical (Hồ Ngọc Đức) | Input is solar, so the lunar month/leap flag is derived, not chosen |
+| `tuHoaTable` | `trung_chau` | Canh → Thái Dương Lộc / Vũ Khúc Quyền / Thiên Phủ Khoa / Thiên Đồng Kỵ. Quan Thư / Quan Ký variants are **not** offered |
+| `timezone` | UTC+7, `source: fixed_assumption` | Reliable for modern VN births; **does not** model historical civil-time changes or DST |
+| `disclaimer` | — | Cultural/reference, not scientifically proven |
+| `notes` | `{vi, en}` | Short human-readable strings the UI summary card and export text show verbatim |
+
+**Known gaps deliberately not closed here** (they change formulas or need new input, so they are
+future, versioned work — the source guidance itself calls the full rule registry a large artifact to
+build *after* this versioning): a birthplace + IANA-timezone input with true-solar-time; selectable
+Tứ Hóa / Miếu-Vượng / day-boundary tables; per-star provenance ("vì sao an sao ở đây?" at star
+granularity); and a pinned printed edition with page-level citations. The ruleset descriptor is the
+foundation those build on.
 
 ### `POST /api/interpret` · `/api/dai-van` · `/api/chat`
 

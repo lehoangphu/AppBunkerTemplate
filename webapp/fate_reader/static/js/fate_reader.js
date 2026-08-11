@@ -131,6 +131,7 @@
       "sum.tuTru": "Tứ trụ (bát tự)",
       "sum.tuTruNote": "Bảng ngũ hành trên được tính từ tứ trụ này.",
       "sum.personality": "Nét tính cách nổi bật",
+      "sum.method": "Cơ sở tính toán & phiên bản",
       "sum.verify": "Kiểm chứng giờ sinh",
       "sum.verifyBody1": "Cung Mệnh có ",
       "sum.verifyBody2": ". Nếu các nét trên không giống bạn, rất có thể giờ sinh chưa đúng — hãy quay lại chỉnh sửa giờ.",
@@ -237,6 +238,7 @@
       "sum.tuTru": "Four Pillars (bát tự)",
       "sum.tuTruNote": "The five-element balance above is tallied from these pillars.",
       "sum.personality": "Key personality traits",
+      "sum.method": "Method & version",
       "sum.verify": "Check the birth hour",
       "sum.verifyBody1": "The Life palace holds ",
       "sum.verifyBody2": ". If the traits above don't sound like you, the birth hour may be wrong — go back and adjust the hour.",
@@ -747,6 +749,17 @@
         '<span class="fr-el-note">' + t("sum.tuTruNote") + "</span>") +
       card(t("sum.personality"), h.personality || "");
 
+    // A versioned, disclosed basis for the chart — which ruleset (Tứ Hóa table, day boundary, time
+    // basis, timezone assumption) produced these placements, so the reading is reproducible and its
+    // limits are explicit rather than hidden.
+    if (c.ruleset) {
+      var rs = c.ruleset;
+      var note = (rs.notes && (rs.notes[lang] || rs.notes.vi)) || "";
+      var method = '<span>' + note + "</span>";
+      if (rs.disclaimer) method += '<span class="fr-el-note">' + rs.disclaimer + "</span>";
+      wrap.innerHTML += card(t("sum.method") + " · " + (rs.id || ""), method);
+    }
+
     // A verify hint to catch a wrong birth hour.
     var hint = document.createElement("div");
     hint.className = "fr-sum-card";
@@ -821,6 +834,7 @@
 
   function exportText() {
     var md = birthMetadata();
+    var c = state.chart;
     var lines = [
       t("export.heading"),
       "",
@@ -835,6 +849,10 @@
     if (md.cucName) {
       lines.push(t("export.cuc") + ": " + md.cucName +
         t("sum.cucBody1") + md.menh + t("sum.cucBody2") + md.than + ".");
+    }
+    if (c && c.ruleset) {
+      var rnote = (c.ruleset.notes && (c.ruleset.notes[lang] || c.ruleset.notes.vi)) || "";
+      lines.push(t("sum.method") + " (" + (c.ruleset.id || "") + "): " + rnote);
     }
     return lines.join("\n");
   }

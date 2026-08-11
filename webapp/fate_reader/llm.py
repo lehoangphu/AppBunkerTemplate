@@ -123,6 +123,13 @@ def _chart_brief(chart: dict) -> str:
         "Ngũ hành (từ bát tự): " + ", ".join(f"{k} {v}" for k, v in balance["counts"].items())
         + (". Đặc điểm: " + ", ".join(balance["notes"]) if balance["notes"] else "")
     )
+    rules = chart.get("ruleset")
+    if isinstance(rules, dict):
+        note = (rules.get("notes") or {}).get("vi") or ""
+        if note:
+            # Tell the model which ruleset produced the placements so it interprets *this* chart's
+            # rules and does not silently reconcile a conflicting tradition (per the source guidance).
+            lines.append(f"Bộ quy tắc an sao: {rules.get('id', '')} — {note}")
     return "\n".join(lines)
 
 

@@ -68,6 +68,9 @@ def register_api(bp) -> None:
             {
                 "ai": llm.is_enabled(),
                 "aspects": llm.aspects(),
+                # The versioned ruleset every chart is cast under, so a client can show which rules
+                # (Tứ Hóa table, day boundary, time basis, timezone assumption) produced a chart.
+                "ruleset": tuvi.ruleset(),
                 # Whether accounts + saving are available: sign-in must be configured (so a user can
                 # own charts) and a database must be configured (so there is somewhere to keep them).
                 "auth": auth.is_configured(),
