@@ -105,6 +105,9 @@
       "sum.cucBody1": ". Mệnh tại ",
       "sum.cucBody2": ", Thân tại ",
       "sum.nguhanh": "Ngũ hành",
+      "sum.banMenh": "Bản mệnh",
+      "sum.tuTru": "Tứ trụ (bát tự)",
+      "sum.tuTruNote": "Bảng ngũ hành trên được tính từ tứ trụ này.",
       "sum.personality": "Nét tính cách nổi bật",
       "sum.verify": "Kiểm chứng giờ sinh",
       "sum.verifyBody1": "Cung Mệnh có ",
@@ -191,6 +194,9 @@
       "sum.cucBody1": ". Life palace in ",
       "sum.cucBody2": ", Body palace in ",
       "sum.nguhanh": "Five elements",
+      "sum.banMenh": "Fated element",
+      "sum.tuTru": "Four Pillars (bát tự)",
+      "sum.tuTruNote": "The five-element balance above is tallied from these pillars.",
       "sum.personality": "Key personality traits",
       "sum.verify": "Check the birth hour",
       "sum.verifyBody1": "The Life palace holds ",
@@ -657,6 +663,15 @@
         k + " " + elCounts[k] + "</span>";
     }).join("");
 
+    var banMenh = c.banMenh
+      ? '<span>' + t("sum.banMenh") + ": <b>" + c.banMenh.name + " (" + c.banMenh.element + ")</b></span>"
+      : "";
+
+    var pillarLabels = { "Năm": t("edit.year"), "Tháng": t("edit.month"), "Ngày": t("edit.day"), "Giờ": t("edit.hour") };
+    var tuTru = (c.pillars || []).map(function (p) {
+      return '<span class="fr-el">' + (pillarLabels[p.label] || p.label) + " " + p.name + "</span>";
+    }).join("");
+
     wrap.innerHTML =
       card(t("sum.lunar"),
         lunar.day + "/" + lunar.month + "/" + lunar.year +
@@ -664,8 +679,13 @@
       card(t("sum.cuc"),
         "<b>" + c.cucName + "</b>" + t("sum.cucBody1") + "<b>" + c.menh.branchName +
         "</b>" + t("sum.cucBody2") + "<b>" + c.than.branchName + "</b>.") +
+      (tuTru
+        ? card(t("sum.tuTru"),
+            '<div class="fr-elements">' + tuTru + "</div>" + banMenh)
+        : "") +
       card(t("sum.nguhanh"),
-        '<span>' + (h.elementNote || "") + '</span><div class="fr-elements">' + els + "</div>") +
+        '<span>' + (h.elementNote || "") + '</span><div class="fr-elements">' + els + "</div>" +
+        '<span class="fr-el-note">' + t("sum.tuTruNote") + "</span>") +
       card(t("sum.personality"), h.personality || "");
 
     // A verify hint to catch a wrong birth hour.

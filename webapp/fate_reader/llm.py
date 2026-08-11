@@ -104,15 +104,23 @@ def _chart_brief(chart: dict) -> str:
         f"Giờ sinh: {chart['hourName']}.",
         f"Ngũ hành cục: {chart['cucName']}.",
         f"Cung Mệnh tại {chart['menh']['branchName']}, cung Thân tại {chart['than']['branchName']}.",
-        "Các cung và sao:",
     ]
+    ban_menh = chart.get("banMenh")
+    if ban_menh:
+        lines.append(f"Bản mệnh (nạp âm): {ban_menh['name']} — hành {ban_menh['element']}.")
+    pillars = chart.get("pillars")
+    if pillars:
+        lines.append(
+            "Tứ trụ (bát tự): " + ", ".join(f"{p['label']} {p['name']}" for p in pillars) + "."
+        )
+    lines.append("Các cung và sao:")
     for palace in chart["palaces"]:
         star_names = ", ".join(s["name"] for s in palace["stars"]) or "vô chính diệu"
         than = " [an Thân]" if palace.get("isThan") else ""
         lines.append(f"- {palace['name']} ({palace['branchName']}){than}: {star_names}")
     balance = chart["elementBalance"]
     lines.append(
-        "Ngũ hành: " + ", ".join(f"{k} {v}" for k, v in balance["counts"].items())
+        "Ngũ hành (từ bát tự): " + ", ".join(f"{k} {v}" for k, v in balance["counts"].items())
         + (". Đặc điểm: " + ", ".join(balance["notes"]) if balance["notes"] else "")
     )
     return "\n".join(lines)

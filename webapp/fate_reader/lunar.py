@@ -153,3 +153,37 @@ def year_can_chi(lunar_year: int) -> tuple[int, int]:
 def year_can_chi_name(lunar_year: int) -> str:
     can, chi = year_can_chi(lunar_year)
     return f"{CAN[can]} {CHI[chi]}"
+
+
+# --- Bát Tự (Four Pillars) helpers --------------------------------------------------------------
+#
+# The Tứ Trụ / Bát Tự is a *solar* construction, distinct from the lunar date the tử vi chart is cast
+# from. The day and hour pillars are exact and deterministic; the month pillar is governed by the
+# solar term (tiết khí), which is why it is read off the Sun's ecliptic longitude at the birth
+# instant rather than off the lunar month. These pillars drive the honest ngũ hành balance in
+# ``tuvi.py`` — the one a reader compares against their own bát tự.
+
+
+def jd_from_date(dd: int, mm: int, yy: int) -> int:
+    """Public wrapper: the integer Julian day number (noon UT) for a Gregorian date."""
+    return _jd_from_date(dd, mm, yy)
+
+
+def day_can_chi(dd: int, mm: int, yy: int) -> tuple[int, int]:
+    """Return ``(can_index, chi_index)`` of the day pillar for a Gregorian date.
+
+    The day pillar runs on the unbroken sexagenary cycle keyed to the Julian day number. Verified:
+    6/5/1987 → Ất Mão (1, 3).
+    """
+    jd = _jd_from_date(dd, mm, yy)
+    return (jd + 9) % 10, (jd + 1) % 12
+
+
+def sun_longitude_deg(dd: int, mm: int, yy: int, hour: float = 12.0, tz: float = VIETNAM_TZ) -> float:
+    """The Sun's ecliptic longitude in degrees (0–360) at the given local birth instant.
+
+    Used to pick the month pillar's branch, whose boundaries are the twelve sectional solar terms
+    (tiết): the birth *hour* matters because a birth can fall on either side of a term that turns
+    over mid-morning — as 6/5/1987 does, right at Lập Hạ (45°)."""
+    jd_ut = _jd_from_date(dd, mm, yy) + (hour - 12.0) / 24.0 - tz / 24.0
+    return math.degrees(_sun_longitude(jd_ut)) % 360.0

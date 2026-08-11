@@ -15,7 +15,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .lunar import CAN, CHI, LunarDate, solar_to_lunar, year_can_chi
+from .lunar import (
+    CAN,
+    CHI,
+    LunarDate,
+    day_can_chi,
+    solar_to_lunar,
+    sun_longitude_deg,
+    year_can_chi,
+)
 
 # --- Fixed vocabulary -----------------------------------------------------------------------------
 
@@ -52,6 +60,37 @@ _NAP_AM = [
 
 _CUC_BY_ELEMENT = {"Thủy": 2, "Mộc": 3, "Kim": 4, "Thổ": 5, "Hỏa": 6}
 _CUC_NAME = {2: "Thủy Nhị Cục", 3: "Mộc Tam Cục", 4: "Kim Tứ Cục", 5: "Thổ Ngũ Cục", 6: "Hỏa Lục Cục"}
+
+# --- Bát Tự (Four Pillars) element vocabulary ---------------------------------------------------
+#
+# The ngũ hành balance a reader actually recognises is the one from their **bát tự** (Tứ Trụ: the
+# can-chi of year, month, day and hour), not a tally of the fourteen chính tinh — those always sum to
+# the same five numbers on every chart (Thủy 5, Thổ 3, Kim/Mộc/Hỏa 2), so the old "star nature" table
+# reported "nhiều Thủy" for literally everyone. This is what that bug was.
+
+# Ngũ hành of each can (Thiên Can) and the principal khí of each chi (Địa Chi).
+_CAN_ELEMENT = ["Mộc", "Mộc", "Hỏa", "Hỏa", "Thổ", "Thổ", "Kim", "Kim", "Thủy", "Thủy"]
+_CHI_ELEMENT = ["Thủy", "Thổ", "Mộc", "Mộc", "Thổ", "Hỏa", "Hỏa", "Thổ", "Kim", "Kim", "Thổ", "Thủy"]
+
+# Tàng Can — the hidden stems inside each chi (principal first). The ngũ hành tally counts these so a
+# chi contributes all the elements it truly carries: e.g. Tỵ hides Bính (Hỏa), Mậu (Thổ), Canh (Kim).
+_TANG_CAN = {
+    0: [9], 1: [5, 9, 7], 2: [0, 2, 4], 3: [1], 4: [4, 1, 9], 5: [2, 4, 6],
+    6: [3, 5], 7: [5, 3, 1], 8: [6, 8, 4], 9: [7], 10: [4, 7, 3], 11: [8, 0],
+}
+
+# Nạp âm poetic name of each of the 60 can-chi (indexed by pair number 0..29) — the "bản mệnh".
+_NAP_AM_NAME = [
+    "Hải Trung Kim", "Lư Trung Hỏa", "Đại Lâm Mộc", "Lộ Bàng Thổ", "Kiếm Phong Kim",
+    "Sơn Đầu Hỏa", "Giản Hạ Thủy", "Thành Đầu Thổ", "Bạch Lạp Kim", "Dương Liễu Mộc",
+    "Tuyền Trung Thủy", "Ốc Thượng Thổ", "Tích Lịch Hỏa", "Tùng Bách Mộc", "Trường Lưu Thủy",
+    "Sa Trung Kim", "Sơn Hạ Hỏa", "Bình Địa Mộc", "Bích Thượng Thổ", "Kim Bạch Kim",
+    "Phú Đăng Hỏa", "Thiên Hà Thủy", "Đại Trạch Thổ", "Thoa Xuyến Kim", "Tang Đố Mộc",
+    "Đại Khê Thủy", "Sa Trung Thổ", "Thiên Thượng Hỏa", "Thạch Lựu Mộc", "Đại Hải Thủy",
+]
+
+# The twelve sectional solar terms (tiết) that begin the bát tự months, and the branch each starts.
+# Lập Xuân at 315° opens tháng Dần; every 30° of the Sun's longitude thereafter opens the next branch.
 
 # The fourteen major stars and their five-element nature (for the balance tally).
 _STAR_ELEMENT = {
@@ -156,8 +195,12 @@ _THAI_TUE = [
     "Tuế Phá", "Long Đức", "Bạch Hổ", "Phúc Đức (TT)", "Điếu Khách", "Trực Phù",
 ]
 
-# Vòng Bác Sĩ (Lộc Tồn) — twelve stars starting on Lộc Tồn, thuận for a dương year stem, nghịch for
-# an âm one.
+# Vòng Bác Sĩ (Lộc Tồn) — twelve stars starting on Lộc Tồn. Its direction follows the life direction
+# (Dương Nam / Âm Nữ thuận, Âm Nam / Dương Nữ nghịch) — the *same* rule as vòng Tràng Sinh and đại
+# vận, not the year stem alone. (It previously keyed off the year stem's âm/dương, which put it out of
+# step with Tràng Sinh: e.g. an âm-year female — Đinh Mão, nữ — got Bác Sĩ running nghịch while her
+# Tràng Sinh ran thuận, an internal contradiction. For Đinh Mão / giờ Tỵ, nữ it must run thuận:
+# Bác Sĩ Ngọ, Lực Sĩ Mùi, Thanh Long Thân, Tiểu Hao Dậu…)
 _BAC_SI = [
     "Bác Sĩ", "Lực Sĩ", "Thanh Long", "Tiểu Hao", "Tướng Quân", "Tấu Thư",
     "Phi Liêm", "Hỷ Thần", "Bệnh Phù", "Đại Hao", "Phục Binh", "Quan Phủ",
@@ -230,6 +273,8 @@ class Chart:
     dai_van: list[dict]
     element_balance: dict
     highlights: dict
+    pillars: list[dict]
+    ban_menh: dict
 
     def to_dict(self) -> dict:
         return {
@@ -261,6 +306,8 @@ class Chart:
             "daiVan": self.dai_van,
             "elementBalance": self.element_balance,
             "highlights": self.highlights,
+            "pillars": self.pillars,
+            "banMenh": self.ban_menh,
         }
 
 
@@ -287,8 +334,10 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str) -> Chart:
     _place_major_stars(ordered, cuc, lunar.day)
     _place_support_stars(ordered, year_can, year_chi, hour_branch, lunar.month, cuc, gender)
 
+    pillars = _four_pillars(dd, mm, yy, hour, year_can, year_chi)
+    ban_menh = _ban_menh(year_can, year_chi)
     dai_van = _build_dai_van(palaces, cuc, year_can, gender)
-    element_balance = _element_balance(ordered, cuc)
+    element_balance = _element_balance(pillars, cuc)
     highlights = _highlights(ordered, menh, than, cuc, element_balance)
 
     return Chart(
@@ -304,7 +353,51 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str) -> Chart:
         dai_van=dai_van,
         element_balance=element_balance,
         highlights=highlights,
+        pillars=pillars,
+        ban_menh=ban_menh,
     )
+
+
+def _four_pillars(dd: int, mm: int, yy: int, hour: int, year_can: int, year_chi: int) -> list[dict]:
+    """The Tứ Trụ / Bát Tự — the can-chi of year, month, day and hour.
+
+    A *solar* construction, separate from the lunar date the tử vi chart is cast from. Day and hour
+    are exact; the month is decided by the solar term at the birth instant (not the lunar month), so
+    a birth right on a term boundary — 6/5/1987 10:30 sits just past Lập Hạ — lands in the correct
+    month (Ất Tỵ, not Giáp Thìn). Verified: 6/5/1987 giờ Tỵ → Đinh Mão / Ất Tỵ / Ất Mão / Tân Tỵ.
+    """
+    day_can, day_chi = day_can_chi(dd, mm, yy)
+    hour_branch = hour_branch_from_time(hour)
+    hour_can = (day_can * 2 + hour_branch) % 10  # Ngũ Thử Độn off the day stem
+
+    longitude = sun_longitude_deg(dd, mm, yy, float(hour))
+    month_branch = (2 + int(((longitude - 315) % 360) // 30)) % 12  # 315° Lập Xuân opens tháng Dần
+    month_can = _palace_can(month_branch, year_can)  # Ngũ Hổ Độn off the year stem
+
+    labels = ["Năm", "Tháng", "Ngày", "Giờ"]
+    pairs = [
+        (year_can, year_chi),
+        (month_can, month_branch),
+        (day_can, day_chi),
+        (hour_can, hour_branch),
+    ]
+    return [
+        {
+            "label": labels[i],
+            "can": CAN[c],
+            "chi": CHI[ch],
+            "name": f"{CAN[c]} {CHI[ch]}",
+            "canIndex": c,
+            "chiIndex": ch,
+        }
+        for i, (c, ch) in enumerate(pairs)
+    ]
+
+
+def _ban_menh(year_can: int, year_chi: int) -> dict:
+    """Bản mệnh — the nạp âm of the birth year (e.g. Đinh Mão → Lư Trung Hỏa, element Hỏa)."""
+    idx = _sexagenary_index(year_can, year_chi) // 2
+    return {"name": _NAP_AM_NAME[idx], "element": _NAP_AM[idx]}
 
 
 def _sexagenary_index(can: int, chi: int) -> int:
@@ -402,7 +495,8 @@ def _place_vong_stars(
     for i, name in enumerate(_THAI_TUE):  # Thái Tuế always runs thuận from the year branch.
         _add_star(ordered, (year_chi + i) % 12, name, "vòng")
 
-    bs_step = 1 if year_can % 2 == 0 else -1  # dương year thuận, âm year nghịch
+    # Vòng Bác Sĩ runs in the life direction (Dương Nam / Âm Nữ thuận), the same as Tràng Sinh above.
+    bs_step = life_step
     for i, name in enumerate(_BAC_SI):
         _add_star(ordered, (loc_ton + bs_step * i) % 12, name, "vòng")
 
@@ -443,16 +537,17 @@ def _build_dai_van(palaces: list[Palace], cuc: int, year_can: int, gender: str) 
     return periods
 
 
-def _element_balance(ordered: list[Palace], cuc: int) -> dict:
+def _element_balance(pillars: list[dict], cuc: int) -> dict:
+    """Tally the five elements across the **bát tự** — the four pillars' stems plus every hidden stem
+    (tàng can) inside their branches. This is the person's real ngũ hành, unlike the old star-nature
+    count which was identical on every chart. The cục element is reported alongside for context but is
+    deliberately kept out of the tally, which is pure Tứ Trụ.
+    """
     counts = {e: 0 for e in ELEMENTS}
-    for palace in ordered:
-        for star in palace.stars:
-            element = _STAR_ELEMENT.get(star["name"])
-            if element:
-                counts[element] += 1
-    # The Ngũ Hành Cục itself weighs in.
-    cuc_element = {2: "Thủy", 3: "Mộc", 4: "Kim", 5: "Thổ", 6: "Hỏa"}[cuc]
-    counts[cuc_element] += 1
+    for pillar in pillars:
+        counts[_CAN_ELEMENT[pillar["canIndex"]]] += 1
+        for hidden in _TANG_CAN[pillar["chiIndex"]]:
+            counts[_CAN_ELEMENT[hidden]] += 1
 
     total = sum(counts.values()) or 1
     ranked = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)
@@ -461,16 +556,18 @@ def _element_balance(ordered: list[Palace], cuc: int) -> dict:
     notes = []
     for element, n in ranked:
         share = n / total
-        if share >= 0.28:
+        if n == 0:
+            notes.append(f"không có {element}")
+        elif share >= 0.30:
             notes.append(f"nhiều {element}")
-        elif n == 0 or share <= 0.08:
+        elif share <= 0.10:
             notes.append(f"thiếu {element}")
     return {
         "counts": counts,
         "strongest": strongest,
         "weakest": weakest,
         "notes": notes,
-        "cucElement": cuc_element,
+        "cucElement": {2: "Thủy", 3: "Mộc", 4: "Kim", 5: "Thổ", 6: "Hỏa"}[cuc],
     }
 
 

@@ -19,8 +19,8 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
   api.py                            # JSON API: /config, /api/chart, /api/interpret, /api/dai-van, /api/chat
-  lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year can-chi
-  tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, ngũ hành
+  lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
+  tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect + đại vận readings, chat
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
@@ -75,15 +75,33 @@ The engine implements the standard algorithm, verified against published "an sao
   against the reference chart Đinh Mão / giờ Tỵ (Kiếp Thìn, Không Ngọ, Hỏa Dần, Linh Tỵ, Mã Tỵ).
 - **Three twelve-star cycles** (`kind: "vòng"`) — vòng Tràng Sinh (12 life stages from a Cục-fixed
   branch, running in the life direction), vòng Thái Tuế (from the year branch, always thuận) and vòng
-  Bác Sĩ / Lộc Tồn (from Lộc Tồn, thuận for a dương year stem, nghịch for an âm one).
+  Bác Sĩ / Lộc Tồn (from Lộc Tồn, running in the **life direction** — Dương Nam / Âm Nữ thuận, Âm Nam
+  / Dương Nữ nghịch — the *same* rule as Tràng Sinh, **not** the year stem's âm/dương alone. Keying it
+  off the stem previously put it out of step with Tràng Sinh: an âm-year female, e.g. Đinh Mão nữ, got
+  Bác Sĩ running nghịch while her Tràng Sinh ran thuận — an internal contradiction. For Đinh Mão / giờ
+  Tỵ, nữ it runs thuận: Bác Sĩ Ngọ, Lực Sĩ Mùi, Thanh Long Thân, Tiểu Hao Dậu).
 - **Tuần & Triệt** (`kind: "tuần"` / `"triệt"`) — Tuần Không is the two-branch gap of the year's giáp
   decade (`start = (yearChi − yearCan + 10) mod 12`, that branch and the next); Triệt Lộ is the
   two-branch pair fixed by the year stem. Verified: Đinh Mão → Tuần Tuất–Hợi, Triệt Dần–Mão.
 - **Đại vận** — ten-year periods starting at the Mệnh palace at age = cục, moving forward for dương
   nam / âm nữ and backward for âm nam / dương nữ (yang = even year stem).
-- **Ngũ hành balance & highlights** — tallies the five elements across all star natures plus the cục,
-  names the strongest/weakest, and seeds a one-line personality note from the Mệnh stars. This is the
-  "does this chart feel like me?" check that most often exposes a **wrong birth hour**.
+- **Tứ Trụ / Bát Tự (four pillars)** — the can-chi of year, month, day and hour. A *solar*
+  construction, separate from the lunar date the chart is cast from: the day pillar runs on the
+  unbroken sexagenary cycle keyed to the Julian day number, the hour pillar comes from the day stem by
+  Ngũ Thử Độn, and the **month pillar is decided by the solar term (tiết khí) at the birth instant** —
+  read off the Sun's ecliptic longitude, so a birth right on a term boundary lands in the correct
+  month (6/5/1987 10:30 sits just past Lập Hạ at 45°, so tháng Ất Tỵ, not Giáp Thìn). Verified:
+  6/5/1987 giờ Tỵ → Đinh Mão / Ất Tỵ / Ất Mão / Tân Tỵ. `banMenh` is the year's nạp âm (Đinh Mão →
+  Lư Trung Hỏa, hành Hỏa).
+- **Ngũ hành balance & highlights** — tallies the five elements across the **bát tự**: each of the
+  four pillars' stems plus every hidden stem (tàng can) inside its branch. This is the person's real
+  ngũ hành — Đinh Mão / Ất Tỵ / Ất Mão / Tân Tỵ comes out Mộc 4, Kim 3, Hỏa 3, Thổ 2, **Thủy 0**,
+  matching a hand reading. It replaces the old tally of the fourteen chính tinh's fixed natures, which
+  was **the same on every chart** (Thủy 5, Thổ 3, Kim/Mộc/Hỏa 2 — the fourteen stars always appear
+  once each), so it wrongly reported "nhiều Thủy" for everyone. The engine names the strongest/weakest
+  element and seeds a one-line personality note from the Mệnh stars. This is the "does this chart feel
+  like me?" check that most often exposes a **wrong birth hour**. The Cục element is reported alongside
+  (`cucElement`) but deliberately kept out of the tally, which is pure Tứ Trụ.
 
 ## Routes
 
@@ -103,7 +121,9 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 Body: `{ "day": int, "month": int, "year": int, "hour": 0–23, "gender": "nam"|"nữ" }`. Validates ranges
 (year 1900–2100) and normalises gender. Returns the full chart object: `lunar`, `cuc`/`cucName`,
 `menh`, `than`, `palaces[]` (each with `name`, `branchName`, `can`, `stars[]` of `{name, kind}` where
-`kind` ∈ `chính`/`phụ`/`hóa`/`vòng`/`tuần`/`triệt`, and `isThan`), `daiVan[]`, `elementBalance`, `highlights`.
+`kind` ∈ `chính`/`phụ`/`hóa`/`vòng`/`tuần`/`triệt`, and `isThan`), `daiVan[]`, `pillars[]` (the four
+Tứ Trụ, each `{label, can, chi, name, canIndex, chiIndex}`), `banMenh` (`{name, element}`),
+`elementBalance` and `highlights`.
 
 ### `POST /api/interpret` · `/api/dai-van` · `/api/chat`
 
@@ -223,10 +243,19 @@ needs **no** server configuration — it is a browser capability.
 
 - The chart now casts the twelve palaces (correct nghịch direction), fourteen chính tinh, the phụ
   tinh (incl. Địa Không/Kiếp, Hỏa/Linh, Thiên Mã), Tứ Hóa, the three twelve-star cycles (vòng Tràng
-  Sinh, Thái Tuế, Bác Sĩ), Tuần & Triệt, cục, đại vận and ngũ hành. It does **not** yet place every
-  minor sao lẻ, nor compute tiểu vận within a đại vận or lưu niên for a specific year. The Canh-year
+  Sinh, Thái Tuế, Bác Sĩ — all three now in a consistent direction), Tuần & Triệt, cục, đại vận, the
+  Tứ Trụ / bát tự and a bát-tự-based ngũ hành. It does **not** yet place every minor sao lẻ (Đào Hoa,
+  Hồng Loan, Thiên Khốc, Thiên Hư, Thiên Hình, Thiên Riêu, Tam Thai/Bát Tọa, Long Trì/Phượng Các, Cô
+  Thần/Quả Tú…), nor compute tiểu vận within a đại vận, đại hạn/tiểu hạn or lưu niên for a specific
+  year — so it is closer to a compact Zi Wei chart than a fully populated Vietnamese one. The Canh-year
   Tứ Hóa follows one common school; other schools differ. The Hỏa/Linh direction (Hỏa thuận, Linh
-  nghịch) matches tuvi.vn and the reference chart but some schools key it off gender.
+  nghịch by the hour) matches tuvi.vn and the reference chart; some schools instead key Linh Tinh off
+  âm-dương/gender (which for an âm-year female would send it thuận) — a known school difference, left
+  as tuvi.vn has it so the chart stays verifiable against that reference.
+- The chart is **pure deterministic maths, not an LLM** — an-sao and bát-tự rules are exact and
+  reproducible, so casting the chart and tallying ngũ hành must never be delegated to a model (which
+  cannot be trusted to place stars or count elements reliably). terra is used **only** to *interpret*
+  the already-computed chart. This separation is the whole reason `/api/chart` never needs the network.
 - Voice parsing is best-effort on the browser transcript; the confirm step exists precisely so the
   user fixes anything misheard.
 - Interpretation quality depends on terra; the app never invents stars — it feeds the model only the

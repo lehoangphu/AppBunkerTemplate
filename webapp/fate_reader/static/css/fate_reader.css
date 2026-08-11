@@ -290,6 +290,12 @@
   background: var(--fr-accent);
   color: #fff;
 }
+.fr-el-note {
+  display: block;
+  margin-top: 0.5rem;
+  font-size: 0.78rem;
+  opacity: 0.7;
+}
 
 /* The 12-palace địa bàn ------------------------------------------------- */
 
