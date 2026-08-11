@@ -5,9 +5,10 @@ date, hour and gender — by typing or by voice — confirms or edits it, then g
 palace chart with a plain-language summary to verify it is theirs, an AI reading across six life
 aspects and every đại vận, and an "Đối thoại với AI" panel to ask questions about the chart.
 
-The whole interface is **bilingual — Vietnamese by default, English optional** — via a language
-toggle in the hero; the choice persists in `localStorage` and is sent to the server on every AI call
-so the readings come back in the chosen language. Voice input gives **immediate on-screen feedback**
+The whole interface is **bilingual — Vietnamese by default, English optional** — via a two-button
+language selector (Tiếng Việt / English) at the top-left of the hero; the choice persists in
+`localStorage` and is sent to the server on every AI call so the readings come back in the chosen
+language. Voice input gives **immediate on-screen feedback**
 (listening / the heard text / a clear error) so a mic press is never silent.
 
 This document describes the app in enough detail to rebuild it from scratch. It is mirrored to
@@ -139,8 +140,10 @@ the chart itself is language-neutral data the client renders.
 
 ## Language (bilingual UI)
 
-The reader ships in **Vietnamese (default) and English**, switched by a pill toggle in the hero
-(`#fr-lang`, showing the language you'd switch *to*). `fate_reader.js` owns a `STR` dictionary keyed
+The reader ships in **Vietnamese (default) and English**, switched by a two-button segmented
+selector modelled on MasterBuilder's (`#fr-lang`, holding a **Tiếng Việt** and an **English**
+`.fr-lang-btn`, the active one highlighted). It sits at the **top-left** of the hero so it never
+overlaps the account pill fixed at the top-right. `fate_reader.js` owns a `STR` dictionary keyed
 by string id with a `vi` and `en` table, and a `t(id)` lookup that falls back to Vietnamese for any
 missing key. Static markup carries the id in `data-i18n` (text), `data-i18n-ph` (placeholder) or
 `data-i18n-title` (title); `applyI18n()` walks those attributes on load and on every switch, and also
@@ -148,7 +151,11 @@ sets `document.title` and `<html lang>`. Dynamic views (the confirm line, the su
 board centre, aspect labels, the đại vận age markers) are rebuilt through `t()` too, so switching
 language re-renders whatever is on screen. The current chart's AI readings are cleared on switch so
 they can be re-fetched in the new language; the computed chart itself does not change. The choice is
-stored in `localStorage["fate_reader.lang"]`. The server side is already bilingual: `api.py` reads
+stored in `localStorage["fate_reader.lang"]`. The **hour `<select>`** carries language-specific
+labels (`HOURS_BY_LANG`): the twelve earthly branches in Vietnamese (`Tý (23–1h)` …) or the Vietnamese
+zodiac animals in English (`Rat (23:00–01:00)`, `Cat …`, `Pig …`), repopulated on a language switch
+while preserving the selected branch — so the birth hour no longer stays Vietnamese in English mode.
+The server side is already bilingual: `api.py` reads
 `lang` and passes it to `llm.py`, which carries a full English persona, role labels and instructions
 alongside the Vietnamese ones.
 

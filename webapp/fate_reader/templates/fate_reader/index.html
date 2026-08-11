@@ -9,7 +9,12 @@
 {% block content %}
 <main class="fr" id="fr-root">
   <section class="hero hero-sub fr-hero">
-    <button type="button" class="fr-lang" id="fr-lang" aria-label="Language">EN</button>
+    <div class="fr-langbar">
+      <div class="fr-lang" id="fr-lang" role="group" aria-label="Language / Ngôn ngữ">
+        <button type="button" class="fr-lang-btn" data-lang="vi" aria-pressed="true">Tiếng Việt</button>
+        <button type="button" class="fr-lang-btn" data-lang="en" aria-pressed="false">English</button>
+      </div>
+    </div>
     <h1 class="fr-title">Fate Reader</h1>
     <p class="lede fr-lede" data-i18n="hero.lede">Lập lá số tử vi từ ngày giờ sinh — nhập bằng giọng nói hoặc bàn phím.</p>
   </section>

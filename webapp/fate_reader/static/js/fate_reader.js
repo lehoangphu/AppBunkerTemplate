@@ -232,11 +232,14 @@
     els = document.querySelectorAll("[data-i18n-title]");
     for (i = 0; i < els.length; i++) els[i].setAttribute("title", t(els[i].getAttribute("data-i18n-title")));
 
-    var toggle = $("fr-lang");
-    if (toggle) {
-      // The toggle shows the language you'd switch TO.
-      toggle.textContent = lang === "vi" ? "EN" : "VI";
-      toggle.setAttribute("aria-label", lang === "vi" ? "Switch to English" : "Chuyển sang tiếng Việt");
+    var group = $("fr-lang");
+    if (group) {
+      var btns = group.querySelectorAll(".fr-lang-btn");
+      for (i = 0; i < btns.length; i++) {
+        var active = btns[i].getAttribute("data-lang") === lang;
+        btns[i].classList.toggle("is-active", active);
+        btns[i].setAttribute("aria-pressed", active ? "true" : "false");
+      }
     }
     if (!SR) {
       var hint = $("fr-voice-hint");
@@ -250,6 +253,9 @@
     lang = next;
     try { window.localStorage.setItem(LANG_KEY, lang); } catch (e) { /* ignore */ }
     applyI18n();
+    // The hour dropdowns hold language-specific labels — repopulate them, keeping the selection.
+    if ($("fr-hour")) populateHours($("fr-hour"));
+    if ($("fr-edit-hour")) populateHours($("fr-edit-hour"));
     // Re-render whatever dynamic view is on screen so it matches the new language.
     if (state.birth && !$("fr-step-confirm").hidden) renderConfirm();
     if (state.chart && !$("fr-step-chart").hidden) renderChart();
@@ -258,11 +264,19 @@
 
   // --- Small helpers -----------------------------------------------------
 
-  var HOURS = [
-    "Tý (23–1h)", "Sửu (1–3h)", "Dần (3–5h)", "Mão (5–7h)",
-    "Thìn (7–9h)", "Tỵ (9–11h)", "Ngọ (11–13h)", "Mùi (13–15h)",
-    "Thân (15–17h)", "Dậu (17–19h)", "Tuất (19–21h)", "Hợi (21–23h)",
-  ];
+  var HOURS_BY_LANG = {
+    vi: [
+      "Tý (23–1h)", "Sửu (1–3h)", "Dần (3–5h)", "Mão (5–7h)",
+      "Thìn (7–9h)", "Tỵ (9–11h)", "Ngọ (11–13h)", "Mùi (13–15h)",
+      "Thân (15–17h)", "Dậu (17–19h)", "Tuất (19–21h)", "Hợi (21–23h)",
+    ],
+    en: [
+      "Rat (23:00–01:00)", "Ox (01:00–03:00)", "Tiger (03:00–05:00)", "Cat (05:00–07:00)",
+      "Dragon (07:00–09:00)", "Snake (09:00–11:00)", "Horse (11:00–13:00)", "Goat (13:00–15:00)",
+      "Monkey (15:00–17:00)", "Rooster (17:00–19:00)", "Dog (19:00–21:00)", "Pig (21:00–23:00)",
+    ],
+  };
+  function hoursTable() { return HOURS_BY_LANG[lang] || HOURS_BY_LANG.vi; }
   // Grid placement of each branch on the traditional 4×4 địa bàn (col/row, 1-indexed).
   var GRID = {
     5: [1, 1], 6: [2, 1], 7: [3, 1], 8: [4, 1],
@@ -471,13 +485,15 @@
   // --- Step 1: input -----------------------------------------------------
 
   function populateHours(select) {
+    var prev = select.value;
     select.innerHTML = "";
-    HOURS.forEach(function (label, i) {
+    hoursTable().forEach(function (label, i) {
       var opt = document.createElement("option");
       opt.value = String(i);
       opt.textContent = label;
       select.appendChild(opt);
     });
+    if (prev !== "") select.value = prev;
   }
 
   function initInput() {
@@ -610,7 +626,7 @@
     var b = state.birth;
     var line =
       t("confirm.linePrefix") + "<b>" + b.day + "/" + b.month + "/" + b.year + "</b>" +
-      t("confirm.lineSolar") + "<b>" + HOURS[hourToBranch(b.hour)] + "</b>" +
+      t("confirm.lineSolar") + "<b>" + hoursTable()[hourToBranch(b.hour)] + "</b>" +
       t("confirm.lineGender") + "<b>" + genderLabel(b.gender) + "</b>.";
     $("fr-confirm-line").innerHTML = line;
   }
@@ -1024,10 +1040,13 @@
 
   function init() {
     applyI18n();
-    var toggle = $("fr-lang");
-    if (toggle) toggle.addEventListener("click", function () {
-      setLang(lang === "vi" ? "en" : "vi");
-    });
+    var group = $("fr-lang");
+    if (group) {
+      group.addEventListener("click", function (e) {
+        var btn = e.target.closest(".fr-lang-btn");
+        if (btn) setLang(btn.getAttribute("data-lang"));
+      });
+    }
     initInput();
     initConfirm();
     initReadings();
