@@ -240,7 +240,13 @@ them.
    (ngày, tháng, năm, giờ, giới tính) *and* a voice re-entry button, so a correction can be spoken or
    picked. "Đúng rồi, lập lá số" casts the chart. Confirming (or applying edits) is what normalises the
    captured input into the canonical `state.birth` metadata — `{day, month, year, hour, gender}` — the
-   single source of truth every later view derives from, never the raw transcript.
+   single source of truth every later view derives from, never the raw transcript. Casting is
+   **resilient**: `castChart()` disables the button and shows an "Đang lập lá số…" busy label while the
+   POST is in flight, and because a chart is pure idempotent maths server-side it **retries a transient
+   failure** (a network blip or a `5xx` from the single busy worker) up to twice with a short backoff
+   before showing an error. The shared `postJSON` helper aborts a hung request after 20s and tolerates a
+   non-JSON body (a proxy `502/504` HTML page), so a real HTTP status can never surface to the user as a
+   bare "Có lỗi kết nối".
 3. **Chart & readings** — a summary grid (âm lịch + năm can-chi, cục & Mệnh/Thân, ngũ hành chips with
    the strongest highlighted, a personality line, and an explicit *"kiểm chứng giờ sinh"* card), the
    traditional 4×4 địa bàn (each palace positioned by its branch, Mệnh outlined, Thân badged, Tứ Hóa
@@ -324,6 +330,7 @@ feature simply hides itself. Voice needs **no** server configuration — it is a
 | Browser without `SpeechRecognition` | Mic buttons hidden; a hint tells the user to type. Everything else works. |
 | Mic permission denied / no speech / network error | The voice status line shows a specific, localised message; the fields stay editable by hand. |
 | Invalid birth data | `/api/chart` → 400 with a message localised to `lang`; the input step shows it inline. |
+| Transient network blip / busy-worker 5xx while casting | `castChart()` retries the idempotent cast up to twice with a short backoff; `postJSON` aborts a hung request after 20s and never lets a non-JSON error body reject as a raw "connection error". Only a persistent failure shows `err.conn`. |
 | Signed out | Save panel shows a sign-in prompt; saved-charts list is hidden. Casting, reading and export all work. `/api/saved` → 401. |
 | Database down or unconfigured, or Google OAuth unconfigured | `/config` `save:false` (and `auth:false` if OAuth is off); the save panel and saved-charts list hide entirely. Saving routes return 401/503, never 500. Everything else — casting, reading, export — is unaffected. |
 

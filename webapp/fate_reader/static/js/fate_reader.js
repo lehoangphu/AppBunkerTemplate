@@ -112,6 +112,7 @@
       "restart": "Lập lá số khác",
       "err.needDate": "Vui lòng chọn ngày sinh.",
       "err.castFail": "Không lập được lá số.",
+      "err.casting": "Đang lập lá số…",
       "err.conn": "Có lỗi kết nối. Vui lòng thử lại.",
       "read.loading": "Đang luận giải…",
       "read.loadingDaiVan": "Đang luận giải đại vận…",
@@ -219,6 +220,7 @@
       "restart": "Cast another chart",
       "err.needDate": "Please choose a birth date.",
       "err.castFail": "Could not cast the chart.",
+      "err.casting": "Casting your chart…",
       "err.conn": "Connection error. Please try again.",
       "read.loading": "Interpreting…",
       "read.loadingDaiVan": "Interpreting the major life periods…",
@@ -337,16 +339,29 @@
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function postJSON(path, body) {
+  function postJSON(path, body, opts) {
+    opts = opts || {};
+    var timeoutMs = opts.timeoutMs || 20000;
+    // Fail a hung request fast instead of leaving the user staring at a spinner: the
+    // app runs on a single worker, so a chart POST can queue behind a slow AI call.
+    var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, timeoutMs) : null;
+    var clear = function () { if (timer) { clearTimeout(timer); timer = null; } };
     return fetch(BASE + path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: ctrl ? ctrl.signal : undefined,
     }).then(function (r) {
-      return r.json().then(function (data) {
+      // Tolerate a non-JSON body (e.g. a proxy 502/504 HTML page): a real HTTP status
+      // must never become an unhandled rejection that surfaces as "connection error".
+      return r.text().then(function (raw) {
+        var data = {};
+        if (raw) { try { data = JSON.parse(raw); } catch (e) { data = {}; } }
+        clear();
         return { ok: r.ok, status: r.status, data: data };
       });
-    });
+    }, function (e) { clear(); throw e; });
   }
 
   function pad(n) { return String(n).padStart(2, "0"); }
@@ -679,22 +694,49 @@
 
   function castChart() {
     var err = $("fr-confirm-error");
+    var okBtn = $("fr-confirm-ok");
     err.hidden = true;
     var body = Object.assign({ lang: lang }, state.birth);
-    postJSON("/api/chart", body).then(function (res) {
-      if (!res.ok) {
-        err.textContent = (res.data && res.data.message) || t("err.castFail");
+    var okLabel = okBtn.textContent;
+    okBtn.disabled = true;
+    okBtn.textContent = t("err.casting");
+
+    function done() {
+      okBtn.disabled = false;
+      okBtn.textContent = okLabel;
+    }
+
+    // Casting is pure, idempotent maths server-side, so a transient network blip or a
+    // busy-worker 5xx is safe to retry rather than dead-ending the user with an error.
+    function attempt(triesLeft) {
+      postJSON("/api/chart", body).then(function (res) {
+        if (!res.ok) {
+          if (res.status >= 500 && triesLeft > 0) {
+            setTimeout(function () { attempt(triesLeft - 1); }, 700);
+            return;
+          }
+          err.textContent = (res.data && res.data.message) || t("err.castFail");
+          err.hidden = false;
+          done();
+          return;
+        }
+        state.chart = res.data.chart;
+        state.chatHistory = [];
+        done();
+        renderChart();
+        show("chart");
+      }).catch(function () {
+        if (triesLeft > 0) {
+          setTimeout(function () { attempt(triesLeft - 1); }, 700);
+          return;
+        }
+        err.textContent = t("err.conn");
         err.hidden = false;
-        return;
-      }
-      state.chart = res.data.chart;
-      state.chatHistory = [];
-      renderChart();
-      show("chart");
-    }).catch(function () {
-      err.textContent = t("err.conn");
-      err.hidden = false;
-    });
+        done();
+      });
+    }
+
+    attempt(2);
   }
 
   function renderChart() {
