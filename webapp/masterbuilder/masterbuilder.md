@@ -245,7 +245,7 @@ halves of a colour pair come from the same place**. The shared palette in
 | `--bg` | `#fbfbfa` | `#0d0d0d` | the page, and any *sunken* surface — input fields, table headers |
 | `--surface` | `#ffffff` | `#141414` | raised surfaces — cards, buttons, pager |
 | `--text` | `#0f0f0f` | `#f4f2ef` | primary text |
-| `--muted` | `#737373` | `#8f8d89` | secondary text — labels, timestamps, ids, row instructions |
+| `--muted` | `#737373` | `#8f8d89` | secondary text — labels, timestamps, ids, idle indicators |
 | `--line` | `#e6e4e0` | `#262624` | every border |
 | `--mb-raised` | `#f4f3f1` | `#22221f` | *app-local*, defined on `.mb`: the hover lift of a bordered control |
 
@@ -254,8 +254,10 @@ halves of a colour pair come from the same place**. The shared palette in
 `#fbfbfa` *is* what `--bg` resolves to. But `inherit` reaches `body`, which is `var(--text)`, so in
 dark mode the fields painted `#f4f2ef` text on a pinned near-white box: a contrast ratio of
 **1.08:1**, and the edit boxes were unreadable. `.mb-btn` and `.mb-page` had the identical defect at
-**1.12:1** (`--text` on a pinned `#fff`), and `.mb-cell-instruction` had its mirror image — a pinned
-dark `#4a4f55` on the dark card, **2.23:1**.
+**1.12:1** (`--text` on a pinned `#fff`), and the row's instruction cell had its mirror image — a
+pinned dark `#4a4f55` on the dark card, **2.23:1**. That cell has since been renamed
+`.mb-cell-title` and promoted from secondary text to the row's title, so it now simply inherits
+`--text`; the point survives the rename, which is that it pinned one half of a pair.
 
 Two consequences worth keeping:
 
@@ -263,26 +265,44 @@ Two consequences worth keeping:
   `var(--border, …)`, and because nothing defines `--border` every one of them silently used its
   fallback — three different ones (`#e6e4e0`, `#d9d7d2`, `#eeece8`), drawn as bright boxes on a dark
   card. The real token is **`--line`**. Since a fallback makes a typo'd token name indistinguishable
-  from a working one, **the stylesheet now contains no `var()` fallbacks at all**: every reference is
-  a bare `var(--token)`, so a name that does not resolve fails loudly instead of quietly painting a
-  light-mode colour. The other ten fallbacks were dead anyway — `--surface` and `--muted` are always
-  defined by the shared stylesheet, which `base.html` always loads. Unifying the three border
-  fallbacks onto one token also makes the dashboard's borders consistent with the cards and tables
-  elsewhere on the site.
+  from a working one, **no `var()` reference to a colour token carries a fallback**: a name that does
+  not resolve fails loudly instead of quietly painting a light-mode colour. (A fallback on a
+  *non-colour* token is fine and is used — `var(--safe-top, 0px)` on the overlay is correct, because
+  the safe-area inset genuinely may not exist and `0px` is the right answer when it does not. The
+  rule is about colour, where the fallback is a second, invisible palette.) The other ten fallbacks
+  were dead anyway — `--surface` and `--muted` are always defined by the shared stylesheet, which
+  `base.html` always loads. Unifying the three border fallbacks onto one token also makes the
+  dashboard's borders consistent with the cards and tables elsewhere on the site.
 - **`color-scheme: light dark` on `.mb-input` is load-bearing.** The caret, the `<select>` popup, the
   autofill wash and the textarea resize grip are native chrome; they follow `color-scheme`, not
   `color`, so without it a correctly-coloured dark field still drops a white popup list.
 
-Only genuinely *tinted* values — the count and new-app chips, the amber warning note, the hover lift
-and the `<select>` chevron (a `data:` URI, so its fill cannot inherit anything) — are left to an
-explicit `@media (prefers-color-scheme: dark)` block at the foot of the file. **Anything new that
-pins a colour belongs in that block or, better, in a token.**
+Only genuinely *tinted* values — the count and new-app chips, the amber warning note, the hover lift,
+the `<select>` chevron (a `data:` URI, so its fill cannot inherit anything) and the dictation
+button's recording red — are left to an explicit `@media (prefers-color-scheme: dark)` block at the
+foot of the file. **Anything new that pins a colour belongs in that block or, better, in a token.**
+
+**That block has to stay the last thing in the file, and this is not cosmetic.** A media query adds
+no specificity, so between two rules with the same selector the *later* one wins. When the Talk-to-
+edit and confirm-overlay styles were appended below the block, a dark override for
+`.mb-btn-talk.is-listening` placed inside it would have been silently beaten by the pinned rule
+underneath — the override would appear to do nothing, with no error and nothing wrong-looking in the
+CSS. New component styles go **above** the block; the block stays at the foot.
+
+The recording state is what proved it. `.mb-btn-talk.is-listening` pinned `#d1242f` for its text,
+border and pulsing dot: **5.24:1 on white, 3.51:1 on `--surface` in dark mode** — below AA, and
+invisible to anyone reviewing in light mode. Dark mode lifts it to `#ff6b5e` (**6.59:1**) rather than
+tokenising it, because "recording" has to stay unmistakably red. The idle dot moved the other way,
+from a pinned `#b7b4ae` (**2.07:1** on white, under even the 3:1 floor for a non-text indicator) to
+`var(--muted)`.
 
 `files/test_mb_contrast.py` is the check: it drives a real Chromium in both schemes, stubs
 `/api/board` so every cell type and a multi-page pager render, resolves each element's *effective*
-background by walking ancestors past the transparent ones, and asserts WCAG contrast — 80 checks.
-It measures the rendered result rather than reading the stylesheet, which is the only way to catch
-"a token inherited onto a hardcoded background", because the CSS reads fine either way.
+background by walking ancestors past the transparent ones, and asserts WCAG contrast. It measures the
+rendered result rather than reading the stylesheet, which is the only way to catch "a token inherited
+onto a hardcoded background", because the CSS reads fine either way. It also forces the states a
+reviewer never sees — `.is-active` on the language toggle, `.is-listening` on the dictation button,
+and the confirm overlay unhidden — since those are exactly where pinned colours survive.
 
 ### The API guide at `/masterbuilder/docs` follows the same rule
 
@@ -313,7 +333,7 @@ the callouts. It gains `border: 1px solid var(--line)` so it still separates fro
 
 `run_docs()` in `files/test_mb_contrast.py` measures this page the same way as the dashboard — 16
 further checks per scheme, plus a scan asserting the style block pins no light colour outside a
-media query (`<pre>` excepted by name). 112 checks in total across the two pages.
+media query (`<pre>` excepted by name). 128 checks in total across the two pages.
 
 ## HTTP contract
 
