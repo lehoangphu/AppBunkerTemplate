@@ -569,6 +569,35 @@
   padding-bottom: 1.25rem;
   border-bottom: 1px solid var(--line);
 }
+.fr-saved-filter {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.6rem;
+}
+.fr-saved-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 16px; /* keep >=16px so iOS does not zoom on focus */
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+}
+.fr-saved-filter-input:focus {
+  outline: 2px solid var(--fr-accent);
+  outline-offset: 1px;
+}
+.fr-saved-filter-clear {
+  flex: 0 0 auto;
+}
+.fr-saved-nomatch {
+  margin: 0.6rem 0 0;
+  font-size: 0.9rem;
+  opacity: 0.7;
+}
 .fr-saved-list {
   list-style: none;
   margin: 0.5rem 0 0;

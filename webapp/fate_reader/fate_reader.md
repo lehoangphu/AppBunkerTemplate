@@ -292,6 +292,17 @@ the database are configured (`/config` `auth` and `save`).
 - **Saved-charts list (step 1).** A signed-in user sees their saved charts newest-first, each with an
   **Open** (loads it back to the chart step via `GET /api/saved/<id>`) and **Delete**
   (`DELETE /api/saved/<id>`) action. The list is hidden entirely when signed out or when saving is off.
+- **Filtering the saved list (step 1).** Above the list a **filter box** (`#fr-saved-filter`, "Lọc lá
+  số theo tên…") narrows the saved charts by name as the user types, with a **"Xoá bộ lọc" (Clear
+  filter)** button that appears only while a query is active. Matching is **case- and
+  diacritic-insensitive** (`foldText()` strips tone marks via `NFD` and maps `đ→d`), so a typed "hang"
+  finds "Hằng". The whole view is driven by one function, `renderSaved()`: it hides the entire section
+  when nothing is saved, otherwise shows the filter row, renders the matching rows, and shows a **"no
+  match" note** (`#fr-saved-nomatch`) when the query excludes everything — distinct from having no saved
+  charts at all. Filtering is **purely client-side** over the already-loaded `state.savedCharts`, so it
+  needs no server call and the filter query is held in `state.savedFilter`. It re-applies on a language
+  switch. `renderSavedList()` now only builds the `<ul>`; section/empty/no-match visibility lives in
+  `renderSaved()`.
 - **Surviving the OAuth round-trip.** Signing in is a **top-level navigation** that reloads the page
   and drops the in-memory chart. So when a signed-out user presses Save, the client stashes
   `{birth, chart, name}` in `localStorage["fate_reader.pending"]` and navigates

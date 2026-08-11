@@ -25,6 +25,7 @@
     saveEnabled: false, // accounts + database both configured
     authed: false,      // the visitor is signed in
     savedCharts: [],    // this user's saved charts (summaries)
+    savedFilter: "",    // the current saved-charts filter query (by name)
   };
 
   var PENDING_KEY = "fate_reader.pending"; // a cast chart stashed across the sign-in round-trip
@@ -104,6 +105,9 @@
       "saved.deleteConfirm": "Xoá bộ lá số đã lưu này?",
       "saved.empty": "Chưa có lá số nào được lưu.",
       "saved.loadFail": "Không mở được lá số đã lưu.",
+      "saved.filterPh": "Lọc lá số theo tên…",
+      "saved.filterClear": "Xoá bộ lọc",
+      "saved.noMatch": "Không có lá số nào khớp với bộ lọc.",
       "chat.intro": "Hỏi bất cứ điều gì về lá số — giải thích thuật ngữ, tên sao, hay ý nghĩa luận giải.",
       "chat.disabled": "Tính năng luận giải bằng AI hiện chưa được bật trên máy chủ. Lá số phía trên vẫn đầy đủ.",
       "chat.placeholder": "Ví dụ: Sao Thất Sát nghĩa là gì?",
@@ -212,6 +216,9 @@
       "saved.deleteConfirm": "Delete this saved chart?",
       "saved.empty": "No charts saved yet.",
       "saved.loadFail": "Couldn't open the saved chart.",
+      "saved.filterPh": "Filter charts by name…",
+      "saved.filterClear": "Clear filter",
+      "saved.noMatch": "No charts match your filter.",
       "chat.intro": "Ask anything about your chart — explain a term, a star's name, or what a reading means.",
       "chat.disabled": "AI readings are not enabled on the server right now. The chart above is still complete.",
       "chat.placeholder": "e.g. What does the star Thất Sát mean?",
@@ -302,7 +309,7 @@
     // Re-render whatever dynamic view is on screen so it matches the new language.
     if (state.birth && !$("fr-step-confirm").hidden) renderConfirm();
     if (state.chart && !$("fr-step-chart").hidden) renderChart();
-    renderSavedList(state.savedCharts);
+    renderSaved();
     updateSaveUI();
     toggleAiControls();
   }
@@ -1030,20 +1037,60 @@
   }
 
   function loadSavedList() {
-    if (!state.saveEnabled || !state.authed) { renderSavedList([]); return; }
+    if (!state.saveEnabled || !state.authed) { state.savedCharts = []; renderSaved(); return; }
     reqJSON("GET", "/api/saved?lang=" + lang).then(function (res) {
       state.savedCharts = (res.ok && res.data && res.data.charts) ? res.data.charts : [];
-      renderSavedList(state.savedCharts);
-    }).catch(function () { renderSavedList([]); });
+      renderSaved();
+    }).catch(function () { state.savedCharts = []; renderSaved(); });
+  }
+
+  // Diacritic-insensitive, case-insensitive key so "Hằng" matches a typed "hang" — Vietnamese names
+  // are routinely searched without tone marks.
+  function foldText(s) {
+    s = String(s == null ? "" : s).toLowerCase();
+    try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) { /* older engine */ }
+    return s.replace(/đ/g, "d");
+  }
+
+  function filteredSavedCharts() {
+    var q = foldText(state.savedFilter).trim();
+    if (!q) return state.savedCharts.slice();
+    return state.savedCharts.filter(function (item) {
+      return foldText(item && item.name).indexOf(q) !== -1;
+    });
+  }
+
+  // The single entry point that decides the whole saved-charts view: the section hides entirely when
+  // nothing is saved, otherwise it shows the filter box, the matching rows, and a "no match" note when
+  // the query excludes everything (distinct from having no saved charts at all).
+  function renderSaved() {
+    var wrap = $("fr-saved-input");
+    if (!wrap) return;
+    var filterRow = $("fr-saved-filter-row");
+    var clearBtn = $("fr-saved-filter-clear");
+    var noMatch = $("fr-saved-nomatch");
+    var total = state.savedCharts ? state.savedCharts.length : 0;
+    if (!total) {
+      wrap.hidden = true;
+      renderSavedList([]);
+      if (noMatch) noMatch.hidden = true;
+      if (filterRow) filterRow.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+    if (filterRow) filterRow.hidden = false;
+    var hasQuery = !!(state.savedFilter && state.savedFilter.trim());
+    if (clearBtn) clearBtn.hidden = !hasQuery;
+    var items = filteredSavedCharts();
+    renderSavedList(items);
+    if (noMatch) noMatch.hidden = items.length !== 0;
   }
 
   function renderSavedList(items) {
-    var wrap = $("fr-saved-input");
     var list = $("fr-saved-list");
-    if (!wrap || !list) return;
+    if (!list) return;
     list.innerHTML = "";
-    if (!items || !items.length) { wrap.hidden = true; return; }
-    wrap.hidden = false;
+    if (!items || !items.length) return;
     items.forEach(function (item) {
       var li = document.createElement("li");
       li.className = "fr-saved-item";
@@ -1355,6 +1402,24 @@
 
   // --- Boot --------------------------------------------------------------
 
+  function initSavedFilter() {
+    var input = $("fr-saved-filter");
+    var clearBtn = $("fr-saved-filter-clear");
+    if (input) {
+      input.addEventListener("input", function () {
+        state.savedFilter = input.value || "";
+        renderSaved();
+      });
+    }
+    if (clearBtn) {
+      clearBtn.addEventListener("click", function () {
+        state.savedFilter = "";
+        if (input) { input.value = ""; input.focus(); }
+        renderSaved();
+      });
+    }
+  }
+
   function init() {
     applyI18n();
     var group = $("fr-lang");
@@ -1369,6 +1434,7 @@
     initReadings();
     initExport();
     initSave();
+    initSavedFilter();
     loadConfig();
     $("fr-restart").addEventListener("click", function () {
       show("input");
