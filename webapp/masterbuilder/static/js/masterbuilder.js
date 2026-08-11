@@ -260,11 +260,31 @@
     const wrap = document.createElement("div");
     wrap.className = "mb-cell-task";
 
-    // The auto-generated short task title represents the task at a glance; fall back to the app
-    // name (older tasks filed before titles existed carry none).
+    // Show only the task title, prefixed with the target app name in bold. The app name comes from
+    // the payload (falling back to the task's title, which is conventionally the app name); the
+    // task title is the auto-generated short summary. Older tasks with no taskTitle show just the
+    // bold app name.
     const title = document.createElement("div");
     title.className = "mb-cell-title";
-    title.textContent = payload.taskTitle || task.title || payload.app || t("task.untitled");
+
+    const appName = payload.app || task.title;
+    if (appName) {
+      const app = document.createElement("strong");
+      app.className = "mb-cell-appname";
+      app.textContent = appName;
+      title.appendChild(app);
+    }
+
+    const taskTitle = payload.taskTitle;
+    if (taskTitle) {
+      if (appName) {
+        title.appendChild(document.createTextNode(" "));
+      }
+      title.appendChild(document.createTextNode(taskTitle));
+    } else if (!appName) {
+      title.appendChild(document.createTextNode(t("task.untitled")));
+    }
+
     if (payload.createApp) {
       const badge = document.createElement("span");
       badge.className = "mb-newbadge";
@@ -273,27 +293,6 @@
       title.appendChild(badge);
     }
     wrap.appendChild(title);
-
-    // Keep the target app visible as a secondary label whenever the title is the generated one
-    // (so it isn't the same string shown twice).
-    if (payload.taskTitle && payload.app) {
-      const app = document.createElement("div");
-      app.className = "mb-cell-app";
-      app.textContent = payload.app;
-      wrap.appendChild(app);
-    }
-
-    if (payload.instruction) {
-      const inst = document.createElement("div");
-      inst.className = "mb-cell-instruction";
-      inst.textContent = payload.instruction;
-      wrap.appendChild(inst);
-    }
-
-    const id = document.createElement("div");
-    id.className = "mb-cell-id";
-    id.textContent = task.taskId.slice(0, 8);
-    wrap.appendChild(id);
     return wrap;
   }
 

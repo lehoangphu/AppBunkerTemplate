@@ -372,29 +372,12 @@
 }
 
 .mb-cell-title {
-  font-weight: 600;
+  font-weight: 400;
   word-break: break-word;
 }
 
-.mb-cell-instruction {
-  color: var(--muted);
-  margin-top: 0.2rem;
-  max-width: 22rem;
-  word-break: break-word;
-}
-
-.mb-cell-app {
-  margin-top: 0.15rem;
-  font-size: 0.78rem;
-  font-weight: 500;
-  color: var(--muted);
-}
-
-.mb-cell-id {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.72rem;
-  color: var(--muted);
-  margin-top: 0.2rem;
+.mb-cell-appname {
+  font-weight: 700;
 }
 
 .mb-cell-owner {

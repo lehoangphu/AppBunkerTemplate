@@ -34,10 +34,11 @@ a **Mark done** button (→ completed). The dashboard's own fetches are same-ori
 authorised even when a token is set.
 
 The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
-**Completed** — Task, Owner, Completed, Running, Waiting. In every table the **Task** cell leads with
-the auto-generated `payload.taskTitle` (falling back to `title`/`payload.app` for older tasks that
-have none), then the target app name as a secondary label, then the full instruction and the short
-task id. Timestamp columns (Added / Claimed /
+**Completed** — Task, Owner, Completed, Running, Waiting. In every table the **Task** cell shows a
+single line: the **target app name in bold** (from `payload.app`, falling back to `title`), prefixed
+in front of the auto-generated `payload.taskTitle`. Older tasks with no `taskTitle` show just the
+bold app name. A **new app** task also carries a small "new app" badge. The instruction and short
+task id are **not** shown in the cell. Timestamp columns (Added / Claimed /
 Completed) render in the **viewer's local time** (`new Date(iso).toLocaleString()`). The two
 duration columns are **computed client-side** from the stored timestamps: **Running** = `completed −
 claimed` (how long it ran), **Waiting** = `claimed − created` (how long it waited before running),
@@ -51,7 +52,7 @@ times. When an instruction is present, `create_task` calls `llm.generate_title(i
 asks **gpt-5.6-terra** for a single imperative line of **at most 9 words** and tidies the reply
 (strips quotes/trailing period, clamps an over-long answer to the word cap with an ellipsis). It
 lands in the payload — no schema change, since `payload` is already opaque JSON returned by every
-endpoint — and the front end's `taskLabel` renders it as the bold first line of the Task cell.
+endpoint — and the front end's `taskLabel` renders it after the bold app-name prefix in the Task cell.
 
 Title generation **never blocks task creation**: `generate_title` catches `LLMError` and, when terra
 is unconfigured or unreachable, falls back to `llm.fallback_title` — the leading words of the
