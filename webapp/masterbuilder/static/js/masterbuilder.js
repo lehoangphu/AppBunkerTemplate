@@ -589,6 +589,14 @@
   // classic browser bundle is loaded on demand and exposes the SDK as `window.SpeechSDK`.
   const SDK_URL = talkBtn ? talkBtn.getAttribute("data-sdk-url") : "";
 
+  // The Azure Speech authorization token lives ~10 minutes and is minted once, when listening
+  // starts. Continuous recognition that outlives it — a long dictation, or even a short one begun a
+  // while after the token was minted (the mic-permission prompt, thinking pauses) — is dropped with
+  // an authentication error on the SDK's next internal reconnect, which is what broke "Talk to edit"
+  // on long (multi-minute) input. Re-mint well before expiry and hand the recognizer the fresh
+  // token, so a recording of any length — five minutes and beyond — keeps going.
+  const TOKEN_REFRESH_MS = 4 * 60 * 1000; // 4 min, comfortably inside the 10-min token lifetime.
+
   const talk = {
     supported: false,
     sdk: null,
@@ -597,7 +605,36 @@
     busy: false,
     chunks: [],
     langCounts: {},
+    refreshTimer: null,
   };
+
+  function stopTokenRefresh() {
+    if (talk.refreshTimer) {
+      clearInterval(talk.refreshTimer);
+      talk.refreshTimer = null;
+    }
+  }
+
+  // Periodically mint a fresh Speech token and hand it to the live recognizer so its connection
+  // never lapses mid-recording. A failed tick is non-fatal — the current token is still valid and
+  // the next tick retries before it expires.
+  function startTokenRefresh(recognizer) {
+    stopTokenRefresh();
+    talk.refreshTimer = setInterval(async function () {
+      if (talk.recognizer !== recognizer) {
+        stopTokenRefresh();
+        return;
+      }
+      try {
+        const res = await getJson(BASE + "/speech/token", { method: "POST" });
+        if (res.ok && res.body && res.body.token && talk.recognizer === recognizer) {
+          recognizer.authorizationToken = res.body.token;
+        }
+      } catch (_e) {
+        /* transient; the still-valid token carries us to the next attempt */
+      }
+    }, TOKEN_REFRESH_MS);
+  }
 
   function talkNote(message, isError) {
     talkStatus.textContent = message || "";
@@ -708,12 +745,14 @@
         }
       };
       recognizer.canceled = function (_s, e) {
+        stopTokenRefresh();
         talkNote(t("talk.recognitionStopped") + (e && e.errorDetails ? ": " + e.errorDetails : "."), true);
       };
 
       recognizer.startContinuousRecognitionAsync(
         function () {
           talk.recognizer = recognizer;
+          startTokenRefresh(recognizer);
           setTalkState(true);
           talkNote(t("talk.listeningStart"), false);
           talk.busy = false;
@@ -730,6 +769,7 @@
   }
 
   function stopListening() {
+    stopTokenRefresh();
     return new Promise(function (resolve) {
       const recognizer = talk.recognizer;
       if (!recognizer) {

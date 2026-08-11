@@ -72,6 +72,16 @@ user dictate instead of type. It has two moving parts, and both stay server-side
    The button flips to **"Stop & format"** while listening, with a pulsing red dot and a live status
    line.
 
+   **The token is refreshed for the whole recording, so long dictations work.** The Speech
+   authorization token lives only ~10 minutes and is minted once, when listening starts. A recording
+   that outlives it — a multi-minute dictation, or even a short one begun a while after the token was
+   minted (the mic-permission prompt, thinking pauses) — was dropped with an authentication error on
+   the SDK's next internal reconnect, so "Talk to edit" failed on long input. While listening, the
+   client now re-mints a fresh token every 4 minutes (`TOKEN_REFRESH_MS`, comfortably inside the
+   10-minute lifetime) and assigns it to `recognizer.authorizationToken`, so recordings of **five
+   minutes and beyond** keep going. The timer is cleared on stop and on a `canceled` event; a failed
+   refresh is non-fatal because the still-valid token carries the session to the next attempt.
+
    **Bilingual recognition.** Rather than a single fixed `speechRecognitionLanguage`, the recognizer
    is built with an `AutoDetectSourceLanguageConfig.fromLanguages(["en-US", "vi-VN"])` and
    `SpeechServiceConnection_LanguageIdMode = "Continuous"`, via
