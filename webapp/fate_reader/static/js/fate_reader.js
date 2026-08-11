@@ -375,6 +375,27 @@
     return null;
   }
 
+  // The hour can be spoken keyword-first ("giờ 10", "at 10") — which grabNumber handles — but
+  // Vietnamese far more naturally puts the number first ("10 giờ sáng"), and English says
+  // "10 o'clock". grabNumber only sees keyword-first, so fall back to number-first here.
+  function grabHour(text) {
+    var kw = SPEECH_KW[lang] || SPEECH_KW.vi;
+    var after = grabNumber(text, kw.hour);
+    if (after != null) return after;
+    // Digits before an hour word: "10 giờ", "10h", "10 o'clock", "10 hours".
+    var dm = text.match(/([0-9]{1,2})\s*(?:giờ|gio|giơ|h\b|hours?\b|o'?clock)/i);
+    if (dm) return parseInt(dm[1], 10);
+    // Spelled-out number before an hour word: "mười giờ", "ten o'clock".
+    var wm = text.match(/([a-zà-ỹ]+)\s+(?:giờ|hours?|o'?clock)/i);
+    if (wm) {
+      var w = wm[1].trim().toLowerCase();
+      for (var k in WORD_NUM) {
+        if (w.indexOf(k) === 0) return WORD_NUM[k];
+      }
+    }
+    return null;
+  }
+
   function parseSpeech(raw) {
     // Normalise: lower-case, drop commas, strip ordinal suffixes ("11th" -> "11").
     var text = " " + raw.toLowerCase().replace(/,/g, " ").replace(/(\d+)(st|nd|rd|th)\b/g, "$1") + " ";
@@ -383,7 +404,7 @@
     var day = grabNumber(text, kw.day);
     var month = grabNumber(text, kw.month);
     var year = grabNumber(text, kw.year);
-    var hour = grabNumber(text, kw.hour);
+    var hour = grabHour(text);
 
     // English month names ("august").
     if (month == null && lang === "en") {
@@ -400,8 +421,10 @@
       if (/\bam\b|morning|sáng/.test(text) && hour === 12) hour = 0;
       out.hour = hour % 24;
     }
-    if (/\bnữ\b|\bgái\b|con gái|\bfemale\b|\bwoman\b|\bgirl\b/.test(text)) out.gender = "nữ";
-    else if (/\bnam\b|\btrai\b|con trai|\bmale\b|\bman\b|\bboy\b/.test(text)) out.gender = "nam";
+    // \b relies on ASCII word chars, so a trailing diacritic (the "ữ" in "nữ") breaks a naive
+    // \bnữ\b and female was never detected — match the Vietnamese words on whitespace instead.
+    if (/(?:^|\s)(?:nữ|gái|con gái)(?:\s|$)/.test(text) || /\bfemale\b|\bwoman\b|\bgirl\b/.test(text)) out.gender = "nữ";
+    else if (/(?:^|\s)(?:nam|trai|con trai)(?:\s|$)/.test(text) || /\bmale\b|\bman\b|\bboy\b/.test(text)) out.gender = "nam";
     return out;
   }
 
