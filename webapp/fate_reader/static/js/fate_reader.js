@@ -384,6 +384,11 @@
   // hour of 90.
   function grabHour(text) {
     var kw = SPEECH_KW[lang] || SPEECH_KW.vi;
+    // Clock time written with a separator and explicit minutes: "10.30", "10:30", "10h30" — the
+    // hour is the part before the separator (minutes don't change the 2-hour branch). The minute
+    // group is constrained to 00–59 so a date like "10.1987" can't be read as a time.
+    var cm = text.match(/(?:^|\s)([0-9]{1,2})\s*[:.h]\s*[0-5][0-9]\b/i);
+    if (cm) return parseInt(cm[1], 10);
     // Digits before an hour word: "10 giờ", "10 giờ30", "10h", "10 o'clock", "10 hours".
     var dm = text.match(/(?:^|\s)([0-9]{1,2})\s*(?:giờ|gio|giơ|h\b|hours?\b|o'?clock)/i);
     if (dm) return parseInt(dm[1], 10);

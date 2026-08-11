@@ -135,14 +135,15 @@ alongside the Vietnamese ones.
 Voice recognition follows the language too — `SpeechRecognition.lang` is `vi-VN` or `en-US`, and the
 transcript parser (`parseSpeech`) understands both Vietnamese keywords (ngày/tháng/năm/giờ, nam/nữ)
 and English ones (day/month/year/hour, month names, am/pm, male/female), including ordinal suffixes
-like "11th". The **hour** is matched number-first (`10 giờ`, `10 giờ30`, `10 o'clock`) *and*
-keyword-first (`giờ 10`, `at 10`). Number-first is tried first because in Vietnamese `10 giờ 30`
-means 10:30 — the hour is the number *before* `giờ` and the number after it is minutes, so a
-keyword-first read would wrongly take the minutes as the hour. The number is anchored to a whole 1–2
-digit token so a 4-digit year (`1990 giờ`) is never read as an hour. Spelled-out hours (`mười giờ`)
-work too. Gender words carrying a trailing diacritic — notably `nữ` — are matched on whitespace
-boundaries rather than `\b`, because JavaScript's `\b` keys off ASCII word characters and silently
-failed to detect `nữ` (female).
+like "11th". The **hour** is matched from clock notation (`10.30`, `10:30`, `10h30`), number-first
+(`10 giờ`, `10 giờ30`, `10 o'clock`) *and* keyword-first (`giờ 10`, `at 10`). Clock and number-first
+are tried before keyword-first because in Vietnamese `10 giờ 30` / `10.30` means 10:30 — the hour is
+the number *before* the separator/`giờ` and the number after it is minutes, so reading keyword-first
+would wrongly take the minutes as the hour. The 1–2 digit number is anchored to a whole token (and
+the minute field constrained to 00–59) so a 4-digit year (`1990 giờ`, `10.1987`) is never read as an
+hour. Spelled-out hours (`mười giờ`) work too. Gender words carrying a trailing diacritic — notably
+`nữ` — are matched on whitespace boundaries rather than `\b`, because JavaScript's `\b` keys off
+ASCII word characters and silently failed to detect `nữ` (female).
 
 ## The UI (three steps)
 
