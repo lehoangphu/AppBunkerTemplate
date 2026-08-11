@@ -76,11 +76,6 @@
       <div class="mb-row">
         <button class="mb-btn mb-btn-primary" type="submit" data-i18n="btn.addTask" {% if auth_enabled and not signed_in %}disabled{% endif %}>Add task</button>
       </div>
-      {% if api_auth %}
-      <p class="mb-note mb-note-warn" data-i18n-html="apiWarn">The API requires a bearer token
-        (<code>MASTERBUILDER_API_TOKEN</code>). A worker session must send an
-        <code>Authorization</code> bearer header on each request.</p>
-      {% endif %}
       <p id="mb-add-note" class="mb-note" hidden></p>
     </form>
   </section>
