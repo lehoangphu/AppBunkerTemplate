@@ -141,6 +141,21 @@ modal overlay — *"Please confirm that you want to add this task."* — showing
 the final **Task instruction**, with two choices: **Submit** (actually POSTs to `/api/tasks`) or
 **Back to edit** (closes the overlay, keeping the form intact). The backdrop and `Esc` also act as
 "Back to edit". This gives dictated instructions a final human check before they enter the queue.
+The backdrop both dims *and* **blurs** the page behind it (`backdrop-filter: blur(8px)`, with the
+`-webkit-` prefix for iOS Safari, since every app here is installable as a PWA) so the dialog reads
+as a layer above the page rather than part of it.
+
+> **Two deletions in `index.html` are load-bearing, and both have already happened once.**
+> The overlay's wrapper element carries three separate jobs: `class="mb-overlay"` makes it
+> `position: fixed`, `hidden` keeps it closed at rest, and `id="mb-confirm"` is what the script binds
+> to. A commit editing the section above it dropped that one opening `<div …>` line while leaving its
+> continuation line behind. The result looked like two unrelated bugs: the confirm card rendered
+> inline at the bottom of the page **all the time**, and — because
+> `confirmOverlay.addEventListener(…)` then threw on `null` at module scope — the script aborted
+> *before* the Talk-to-edit button was wired, so dictation went dead too. Nothing logs a warning for
+> this. If an unrelated control stops responding, check the browser console for a single
+> `Cannot read properties of null` first: one missing element takes out every feature initialised
+> after it.
 
 **Full-screen instruction editor.** The instruction field carries a **maximize** button (⤢) in its
 header. Pressing it opens a full-screen overlay (`#mb-fs`) for reviewing or editing a long
@@ -181,6 +196,14 @@ The toggle is styled `.mb-lang` / `.mb-lang-btn` in `masterbuilder.css` and sits
 never collides with the shared auth pill fixed to the shell's top-right. Adding a new visible string
 means adding its key to **both** `en` and `vi` in the dictionary (the two key sets are kept
 identical) and, for static text, tagging the element with the matching `data-i18n*` attribute.
+
+**A missing key fails loudly in the UI and silently everywhere else.** `t()` falls back to English
+and then to **the key itself**, so a string that is tagged `data-i18n` but absent from the dictionary
+renders as the literal `talk.label` on the button. `applyStaticI18n()` overwrites the template's
+own default text, so the sensible-looking fallback in the HTML does not save you. `talk.label` and
+`talk.stop` were dropped from both languages by an unrelated commit and showed up exactly this way.
+The check is mechanical — every `data-i18n*` value in the template plus every `t("…")` in the script
+must exist in **both** `en` and `vi` — so run it after touching either file.
 
 ## App ownership
 

@@ -494,6 +494,10 @@
 }
 
 /* --- Confirm overlay ------------------------------------------------------ */
+/* The dim alone let the page read through and the card looked pinned to it. The
+   backdrop blur pushes everything behind out of focus so the dialog reads as a
+   layer above the page. -webkit- prefix included: iOS Safari still needs it, and
+   every app here is installable as a PWA. */
 .mb-overlay {
   position: fixed;
   inset: 0;
@@ -504,7 +508,9 @@
   padding: 1.25rem;
   padding-top: calc(1.25rem + var(--safe-top, 0px));
   padding-bottom: calc(1.25rem + var(--safe-bottom, 0px));
-  background: rgba(20, 18, 15, 0.5);
+  background: rgba(20, 18, 15, 0.55);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 
 .mb-overlay[hidden] {
@@ -520,7 +526,7 @@
   max-width: 34rem;
   max-height: 85vh;
   overflow: auto;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.38);
 }
 
 .mb-overlay-card h2 {
