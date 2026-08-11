@@ -375,15 +375,17 @@
     return null;
   }
 
-  // The hour can be spoken keyword-first ("giờ 10", "at 10") — which grabNumber handles — but
-  // Vietnamese far more naturally puts the number first ("10 giờ sáng"), and English says
-  // "10 o'clock". grabNumber only sees keyword-first, so fall back to number-first here.
+  // Extract the birth hour from a transcript. The number-first form is the natural spoken order
+  // and, crucially, in Vietnamese it is unambiguous: in "10 giờ 30" the hour is the number
+  // *before* giờ — the number *after* it is minutes ("10 giờ30 sáng" = 10:30 am). So try
+  // number-first before falling back to grabNumber's keyword-first form ("giờ 10", "at 10"),
+  // otherwise the minutes get mistaken for the hour. The 1–2 digit number is anchored to a
+  // whole token (preceded by start/space) so a 4-digit year like "1990 giờ" is never read as an
+  // hour of 90.
   function grabHour(text) {
     var kw = SPEECH_KW[lang] || SPEECH_KW.vi;
-    var after = grabNumber(text, kw.hour);
-    if (after != null) return after;
-    // Digits before an hour word: "10 giờ", "10h", "10 o'clock", "10 hours".
-    var dm = text.match(/([0-9]{1,2})\s*(?:giờ|gio|giơ|h\b|hours?\b|o'?clock)/i);
+    // Digits before an hour word: "10 giờ", "10 giờ30", "10h", "10 o'clock", "10 hours".
+    var dm = text.match(/(?:^|\s)([0-9]{1,2})\s*(?:giờ|gio|giơ|h\b|hours?\b|o'?clock)/i);
     if (dm) return parseInt(dm[1], 10);
     // Spelled-out number before an hour word: "mười giờ", "ten o'clock".
     var wm = text.match(/([a-zà-ỹ]+)\s+(?:giờ|hours?|o'?clock)/i);
@@ -393,7 +395,8 @@
         if (w.indexOf(k) === 0) return WORD_NUM[k];
       }
     }
-    return null;
+    // Keyword-first ("giờ 10", "at 10", "hour 10") when no number preceded the keyword.
+    return grabNumber(text, kw.hour);
   }
 
   function parseSpeech(raw) {
