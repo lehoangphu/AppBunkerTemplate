@@ -8,59 +8,68 @@
 
 {% block content %}
 <main class="mb">
+  <div class="mb-langbar">
+    <div class="mb-lang" role="group" aria-label="Language / Ngôn ngữ">
+      <button type="button" class="mb-lang-btn" data-lang="en" aria-pressed="true">English</button>
+      <button type="button" class="mb-lang-btn" data-lang="vi" aria-pressed="false">Tiếng Việt</button>
+    </div>
+  </div>
+
   <section class="hero hero-sub">
     <h1>MasterBuilder</h1>
-    <p class="lede">A task queue that agent sessions pull work from. Add tasks here; an agent claims
+    <p class="lede" data-i18n="lede">A task queue that agent sessions pull work from. Add tasks here; an agent claims
       each one by removing it, so two agents never do the same work.</p>
   </section>
 
   <div class="mb-tabs" role="tablist" aria-label="MasterBuilder views">
     <button class="mb-tab is-active" id="mb-tab-builder" type="button" role="tab"
-      aria-selected="true" aria-controls="mb-panel-builder">Task builder</button>
+      aria-selected="true" aria-controls="mb-panel-builder" data-i18n="tab.builder">Task builder</button>
     <button class="mb-tab" id="mb-tab-queue" type="button" role="tab"
-      aria-selected="false" aria-controls="mb-panel-queue">Queue
+      aria-selected="false" aria-controls="mb-panel-queue"><span data-i18n="tab.queue">Queue</span>
       <span id="mb-count" class="mb-count">0</span></button>
   </div>
 
   <section class="mb-card mb-panel" id="mb-panel-builder" role="tabpanel"
     aria-labelledby="mb-tab-builder">
-    <h2>Task builder</h2>
+    <h2 data-i18n="builder.heading">Task builder</h2>
     {% if auth_enabled and not signed_in %}
-    <p class="mb-note mb-note-warn">Sign in to see the apps you own and file tasks for them.</p>
+    <p class="mb-note mb-note-warn" data-i18n="builder.signinWarn">Sign in to see the apps you own and file tasks for them.</p>
     {% endif %}
     <form id="mb-add" class="mb-form" autocomplete="off">
       <label class="mb-field">
-        <span>App name</span>
+        <span data-i18n="field.appName">App name</span>
         <select id="mb-app" class="mb-input mb-select" required>
           {% for app in apps %}
           <option value="{{ app }}">{{ app }}</option>
           {% endfor %}
-          <option value="__new__" {% if auth_enabled and not signed_in %}disabled{% endif %}>Create a new app…</option>
+          <option value="__new__" data-i18n="option.newApp" {% if auth_enabled and not signed_in %}disabled{% endif %}>Create a new app…</option>
         </select>
       </label>
       <label class="mb-field" id="mb-newapp-field" hidden>
-        <span>New app name</span>
+        <span data-i18n="field.newAppName">New app name</span>
         <input id="mb-newapp" class="mb-input" type="text"
+          data-i18n-placeholder="placeholder.newApp"
           placeholder="Name of the new app to build" />
       </label>
       <label class="mb-field">
-        <span>Task instruction</span>
+        <span data-i18n="field.instruction">Task instruction</span>
         <textarea id="mb-instruction" class="mb-input mb-textarea" rows="4"
+          data-i18n-placeholder="placeholder.instruction"
           placeholder="Describe the work the agent should do" required></textarea>
       </label>
       <div class="mb-row mb-row-talk" id="mb-talk-row" hidden>
         <button class="mb-btn mb-btn-talk" id="mb-talk" type="button" aria-pressed="false"
                 data-sdk-url="{{ url_for('masterbuilder.static', filename='vendor/speech.sdk.bundle-min.js') }}">
           <span class="mb-talk-dot" aria-hidden="true"></span>
-          <span class="mb-talk-label">Talk to edit</span>
+          <span class="mb-talk-label" data-i18n="talk.label">Talk to edit</span>
         </button>
         <span id="mb-talk-status" class="mb-note mb-talk-status" role="status" aria-live="polite"></span>
       </div>
       <div class="mb-row">
-        <button class="mb-btn mb-btn-primary" type="submit" {% if auth_enabled and not signed_in %}disabled{% endif %}>Add task</button>
+        <button class="mb-btn mb-btn-primary" type="submit" data-i18n="btn.addTask" {% if auth_enabled and not signed_in %}disabled{% endif %}>Add task</button>
       </div>
       {% if api_auth %}
-      <p class="mb-note mb-note-warn">The API requires a bearer token
+      <p class="mb-note mb-note-warn" data-i18n-html="apiWarn">The API requires a bearer token
         (<code>MASTERBUILDER_API_TOKEN</code>). A worker session must send an
         <code>Authorization</code> bearer header on each request.</p>
       {% endif %}
@@ -71,21 +80,21 @@
   <section class="mb-card mb-panel" id="mb-panel-queue" role="tabpanel"
     aria-labelledby="mb-tab-queue" hidden>
     <div class="mb-queue-head">
-      <h2>Queue</h2>
-      <button id="mb-refresh" class="mb-btn" type="button">Refresh</button>
+      <h2 data-i18n="queue.heading">Queue</h2>
+      <button id="mb-refresh" class="mb-btn" type="button" data-i18n="btn.refresh">Refresh</button>
     </div>
     <p id="mb-board-error" class="mb-note mb-note-warn" hidden></p>
 
     <div class="mb-board">
       <div class="mb-tablewrap" data-board="pending">
         <div class="mb-table-head">
-          <h3>Pending <span class="mb-count" data-count="pending">0</span></h3>
+          <h3><span data-i18n="board.pending">Pending</span> <span class="mb-count" data-count="pending">0</span></h3>
         </div>
         <div class="mb-table-scroll">
           <table class="mb-table">
             <thead>
-              <tr><th>Task</th><th>Owner</th>
-                <th class="mb-col-when">Added</th><th class="mb-col-act"></th></tr>
+              <tr><th data-i18n="col.task">Task</th><th data-i18n="col.owner">Owner</th>
+                <th class="mb-col-when" data-i18n="col.added">Added</th><th class="mb-col-act"></th></tr>
             </thead>
             <tbody data-rows="pending"></tbody>
           </table>
@@ -95,13 +104,13 @@
 
       <div class="mb-tablewrap" data-board="running">
         <div class="mb-table-head">
-          <h3>Running <span class="mb-count" data-count="running">0</span></h3>
+          <h3><span data-i18n="board.running">Running</span> <span class="mb-count" data-count="running">0</span></h3>
         </div>
         <div class="mb-table-scroll">
           <table class="mb-table">
             <thead>
-              <tr><th>Task</th><th>Owner</th>
-                <th class="mb-col-when">Claimed</th>
+              <tr><th data-i18n="col.task">Task</th><th data-i18n="col.owner">Owner</th>
+                <th class="mb-col-when" data-i18n="col.claimed">Claimed</th>
                 <th class="mb-col-act"></th></tr>
             </thead>
             <tbody data-rows="running"></tbody>
@@ -112,14 +121,14 @@
 
       <div class="mb-tablewrap" data-board="completed">
         <div class="mb-table-head">
-          <h3>Completed <span class="mb-count" data-count="completed">0</span></h3>
+          <h3><span data-i18n="board.completed">Completed</span> <span class="mb-count" data-count="completed">0</span></h3>
         </div>
         <div class="mb-table-scroll">
           <table class="mb-table">
             <thead>
-              <tr><th>Task</th><th>Owner</th>
-                <th class="mb-col-when">Completed</th>
-                <th class="mb-col-dur">Running</th><th class="mb-col-dur">Waiting</th>
+              <tr><th data-i18n="col.task">Task</th><th data-i18n="col.owner">Owner</th>
+                <th class="mb-col-when" data-i18n="col.completed">Completed</th>
+                <th class="mb-col-dur" data-i18n="col.runDur">Running</th><th class="mb-col-dur" data-i18n="col.waitDur">Waiting</th>
                 <th class="mb-col-act"></th></tr>
             </thead>
             <tbody data-rows="completed"></tbody>
@@ -133,17 +142,17 @@
   <div class="mb-overlay" id="mb-confirm" hidden role="dialog" aria-modal="true"
     aria-labelledby="mb-confirm-title">
     <div class="mb-overlay-card">
-      <h2 id="mb-confirm-title">Confirm task</h2>
-      <p class="mb-confirm-lede" id="mb-confirm-lede">Please confirm that you want to add this task.</p>
+      <h2 id="mb-confirm-title" data-i18n="confirm.title">Confirm task</h2>
+      <p class="mb-confirm-lede" id="mb-confirm-lede" data-i18n="confirm.lede">Please confirm that you want to add this task.</p>
       <dl class="mb-confirm-meta">
-        <dt>App</dt>
+        <dt data-i18n="confirm.app">App</dt>
         <dd id="mb-confirm-app"></dd>
       </dl>
-      <p class="mb-confirm-inst-label">Task instruction</p>
+      <p class="mb-confirm-inst-label" data-i18n="confirm.instruction">Task instruction</p>
       <div class="mb-confirm-inst" id="mb-confirm-instruction"></div>
       <div class="mb-overlay-actions">
-        <button class="mb-btn" id="mb-confirm-back" type="button">Back to edit</button>
-        <button class="mb-btn mb-btn-primary" id="mb-confirm-submit" type="button">Submit</button>
+        <button class="mb-btn" id="mb-confirm-back" type="button" data-i18n="btn.back">Back to edit</button>
+        <button class="mb-btn mb-btn-primary" id="mb-confirm-submit" type="button" data-i18n="btn.submit">Submit</button>
       </div>
     </div>
   </div>

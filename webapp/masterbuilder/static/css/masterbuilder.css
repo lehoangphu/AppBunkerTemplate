@@ -45,6 +45,47 @@
   max-width: 8rem;
 }
 
+/* Language toggle — a small segmented control at the top of the app. Kept left-aligned so it never
+   collides with the shared auth pill fixed to the top-right of the shell. */
+.mb-langbar {
+  display: flex;
+  justify-content: flex-start;
+  margin: 0.25rem 0 0.5rem;
+}
+
+.mb-lang {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.mb-lang-btn {
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1;
+  padding: 0.4rem 0.7rem;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.mb-lang-btn + .mb-lang-btn {
+  border-left: 1px solid var(--line);
+}
+
+.mb-lang-btn:hover {
+  background: var(--mb-raised);
+  color: var(--text);
+}
+
+.mb-lang-btn.is-active {
+  background: var(--accent, #2563eb);
+  color: #fff;
+}
+
 .mb-input {
   /* 16px keeps iOS from zooming the page when a field is focused (see AGENTS.md). */
   font-size: 16px;

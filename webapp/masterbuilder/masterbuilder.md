@@ -96,6 +96,35 @@ the final **Task instruction**, with two choices: **Submit** (actually POSTs to 
 **Back to edit** (closes the overlay, keeping the form intact). The backdrop and `Esc` also act as
 "Back to edit". This gives dictated instructions a final human check before they enter the queue.
 
+## Language toggle — English / Vietnamese
+
+A small **segmented toggle at the top of the dashboard** (`English` | `Tiếng Việt`) switches the
+entire UI between English and Vietnamese. It is **purely client-side** — there is no server round
+trip and no new route — and the choice is remembered in `localStorage["mb-lang"]`, so it survives a
+reload and applies the moment the page loads (before first paint of the translated strings).
+
+How it works, all in `static/js/masterbuilder.js`:
+
+- A single **`I18N = { en, vi }`** dictionary holds every user-facing string keyed by a short id
+  (`btn.addTask`, `board.pending`, `talk.label`, …). `t(key, vars)` looks up the active language,
+  falls back to English for any missing key, and interpolates `{name}` placeholders (used by
+  `add.failure`, which carries the HTTP status).
+- **Static text** in `templates/masterbuilder/index.html` carries `data-i18n="key"` (textContent),
+  `data-i18n-placeholder="key"` (input/textarea placeholders) or `data-i18n-html="key"` (the API
+  bearer-token note, whose translation keeps its `<code>` tags). `applyStaticI18n()` walks those
+  attributes and also sets `<html lang>` to `en`/`vi`.
+- **Dynamically built strings** — the Queue tables' *Claim* / *Mark done* buttons, the *"Nothing
+  here."* empty row, the "new app" badge, the board-unavailable and add-task notes, and every "Talk
+  to edit" status line — are produced through `t()`, so switching language and re-rendering the board
+  (`refresh()` is called on toggle when the Queue tab is open) relabels them too.
+- The talk button's label tracks both language **and** listening state (`Talk to edit` ↔ `Nói để
+  chỉnh sửa`, `Stop & format` ↔ `Dừng & định dạng`).
+
+The toggle is styled `.mb-lang` / `.mb-lang-btn` in `masterbuilder.css` and sits left-aligned so it
+never collides with the shared auth pill fixed to the shell's top-right. Adding a new visible string
+means adding its key to **both** `en` and `vi` in the dictionary (the two key sets are kept
+identical) and, for static text, tagging the element with the matching `data-i18n*` attribute.
+
 ## App ownership
 
 Every app has an **owner**: the Google account (email) responsible for it. `SubApp.owner` in
@@ -132,11 +161,11 @@ webapp/masterbuilder/
   llm.py                             # gpt-5.6-terra (v1 Responses API) — shapes a dictated transcript into a task instruction
   schema.py                          # masterbuilder_tasks table, lazy-created, race-tolerant, ADD COLUMN migrations
   store.py                           # DB helpers: list_tasks, counts, page_tasks, add_task, get_task, claim_by_id, claim_next, complete_task
-  templates/masterbuilder/index.html # dashboard: Task builder (+ Talk to edit, confirm overlay) + Queue (Pending/Running/Completed) tabs
+  templates/masterbuilder/index.html # dashboard: language toggle + Task builder (+ Talk to edit, confirm overlay) + Queue (Pending/Running/Completed) tabs; static text tagged data-i18n*
   templates/masterbuilder/docs.html  # public API guide, rendered from docs/api.md (extends base.html)
   docs/api.md                        # agent-facing API guide, published at /masterbuilder/docs (see below)
-  static/css/masterbuilder.css       # app-specific styles only (.mb- prefix), incl. talk button + confirm overlay
-  static/js/masterbuilder.js         # tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), board tables + pager + live refresh
+  static/css/masterbuilder.css       # app-specific styles only (.mb- prefix), incl. talk button + confirm overlay + language toggle (.mb-lang)
+  static/js/masterbuilder.js         # EN/VI i18n dictionary + toggle, tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), board tables + pager + live refresh
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech browser SDK (window.SpeechSDK) for "Talk to edit" — avoids a flaky CDN import
   masterbuilder.md                   # this file, mirrored to Q:\g\documentation\masterbuilder.md
 ```

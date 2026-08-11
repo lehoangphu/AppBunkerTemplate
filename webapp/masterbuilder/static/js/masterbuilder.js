@@ -5,6 +5,162 @@
   "use strict";
 
   const BASE = "/masterbuilder";
+
+  // --- Internationalisation (English / Vietnamese) --------------------------
+  // A language toggle at the top of the page switches all UI text. Static text carries
+  // data-i18n / data-i18n-placeholder / data-i18n-html attributes; dynamic strings built in JS go
+  // through t(). The choice is remembered in localStorage so it survives a reload.
+  const I18N = {
+    en: {
+      "lede": "A task queue that agent sessions pull work from. Add tasks here; an agent claims each one by removing it, so two agents never do the same work.",
+      "tab.builder": "Task builder",
+      "tab.queue": "Queue",
+      "builder.heading": "Task builder",
+      "builder.signinWarn": "Sign in to see the apps you own and file tasks for them.",
+      "field.appName": "App name",
+      "option.newApp": "Create a new app…",
+      "field.newAppName": "New app name",
+      "placeholder.newApp": "Name of the new app to build",
+      "field.instruction": "Task instruction",
+      "placeholder.instruction": "Describe the work the agent should do",
+      "talk.label": "Talk to edit",
+      "talk.stop": "Stop & format",
+      "btn.addTask": "Add task",
+      "apiWarn": "The API requires a bearer token (<code>MASTERBUILDER_API_TOKEN</code>). A worker session must send an <code>Authorization</code> bearer header on each request.",
+      "queue.heading": "Queue",
+      "btn.refresh": "Refresh",
+      "col.task": "Task",
+      "col.owner": "Owner",
+      "col.added": "Added",
+      "col.claimed": "Claimed",
+      "col.completed": "Completed",
+      "col.runDur": "Running",
+      "col.waitDur": "Waiting",
+      "board.pending": "Pending",
+      "board.running": "Running",
+      "board.completed": "Completed",
+      "confirm.title": "Confirm task",
+      "confirm.lede": "Please confirm that you want to add this task.",
+      "confirm.app": "App",
+      "confirm.instruction": "Task instruction",
+      "btn.back": "Back to edit",
+      "btn.submit": "Submit",
+      "badge.newApp": "new app",
+      "task.untitled": "(untitled)",
+      "btn.claim": "Claim",
+      "btn.markDone": "Mark done",
+      "table.empty": "Nothing here.",
+      "board.unavailable": "The queue is unavailable right now.",
+      "err.chooseApp": "Choose an app, or name the new app to create.",
+      "err.instructionRequired": "A task instruction is required.",
+      "add.success": "Added to the queue.",
+      "add.failure": "Could not add the task ({status}).",
+      "talk.prep": "Preparing microphone…",
+      "talk.listeningStart": "Listening… speak now, then press “Stop & format”.",
+      "talk.listeningPrefix": "Listening… ",
+      "talk.recognitionStopped": "Recognition stopped",
+      "talk.couldNotStart": "Could not start listening: ",
+      "talk.noSpeech": "No speech was recognised. Try again.",
+      "talk.formatting": "Formatting your instruction…",
+      "talk.updated": "Instruction updated from your dictation.",
+      "talk.unavailable": "Speech is unavailable right now.",
+      "talk.couldNotFormat": "Could not format the instruction.",
+    },
+    vi: {
+      "lede": "Hàng đợi công việc để các phiên tác nhân lấy việc. Thêm công việc tại đây; mỗi tác nhân nhận một việc bằng cách gỡ nó khỏi hàng đợi, nên hai tác nhân không bao giờ làm trùng việc.",
+      "tab.builder": "Trình tạo công việc",
+      "tab.queue": "Hàng đợi",
+      "builder.heading": "Trình tạo công việc",
+      "builder.signinWarn": "Đăng nhập để xem các ứng dụng bạn sở hữu và tạo công việc cho chúng.",
+      "field.appName": "Tên ứng dụng",
+      "option.newApp": "Tạo ứng dụng mới…",
+      "field.newAppName": "Tên ứng dụng mới",
+      "placeholder.newApp": "Tên của ứng dụng mới cần xây dựng",
+      "field.instruction": "Nội dung công việc",
+      "placeholder.instruction": "Mô tả công việc mà tác nhân cần thực hiện",
+      "talk.label": "Nói để chỉnh sửa",
+      "talk.stop": "Dừng & định dạng",
+      "btn.addTask": "Thêm công việc",
+      "apiWarn": "API yêu cầu mã thông báo bearer (<code>MASTERBUILDER_API_TOKEN</code>). Mỗi phiên tác nhân phải gửi tiêu đề bearer <code>Authorization</code> trong mỗi yêu cầu.",
+      "queue.heading": "Hàng đợi",
+      "btn.refresh": "Làm mới",
+      "col.task": "Công việc",
+      "col.owner": "Chủ sở hữu",
+      "col.added": "Đã thêm",
+      "col.claimed": "Đã nhận",
+      "col.completed": "Hoàn thành",
+      "col.runDur": "Chạy",
+      "col.waitDur": "Chờ",
+      "board.pending": "Đang chờ",
+      "board.running": "Đang chạy",
+      "board.completed": "Đã hoàn thành",
+      "confirm.title": "Xác nhận công việc",
+      "confirm.lede": "Vui lòng xác nhận rằng bạn muốn thêm công việc này.",
+      "confirm.app": "Ứng dụng",
+      "confirm.instruction": "Nội dung công việc",
+      "btn.back": "Quay lại chỉnh sửa",
+      "btn.submit": "Gửi",
+      "badge.newApp": "ứng dụng mới",
+      "task.untitled": "(chưa có tiêu đề)",
+      "btn.claim": "Nhận",
+      "btn.markDone": "Đánh dấu xong",
+      "table.empty": "Không có gì ở đây.",
+      "board.unavailable": "Hàng đợi hiện không khả dụng.",
+      "err.chooseApp": "Hãy chọn một ứng dụng, hoặc đặt tên cho ứng dụng mới cần tạo.",
+      "err.instructionRequired": "Cần có nội dung công việc.",
+      "add.success": "Đã thêm vào hàng đợi.",
+      "add.failure": "Không thể thêm công việc ({status}).",
+      "talk.prep": "Đang chuẩn bị micro…",
+      "talk.listeningStart": "Đang nghe… hãy nói, rồi nhấn “Dừng & định dạng”.",
+      "talk.listeningPrefix": "Đang nghe… ",
+      "talk.recognitionStopped": "Nhận dạng đã dừng",
+      "talk.couldNotStart": "Không thể bắt đầu nghe: ",
+      "talk.noSpeech": "Không nhận được giọng nói. Hãy thử lại.",
+      "talk.formatting": "Đang định dạng nội dung của bạn…",
+      "talk.updated": "Đã cập nhật nội dung từ giọng nói của bạn.",
+      "talk.unavailable": "Dịch vụ giọng nói hiện không khả dụng.",
+      "talk.couldNotFormat": "Không thể định dạng nội dung.",
+    },
+  };
+
+  const LANG_KEY = "mb-lang";
+  let lang = "en";
+  try {
+    const saved = window.localStorage.getItem(LANG_KEY);
+    if (saved === "en" || saved === "vi") {
+      lang = saved;
+    }
+  } catch (_e) {
+    /* localStorage may be unavailable */
+  }
+
+  function t(key, vars) {
+    const table = I18N[lang] || I18N.en;
+    let s = table[key];
+    if (s === undefined) {
+      s = (I18N.en[key] !== undefined) ? I18N.en[key] : key;
+    }
+    if (vars) {
+      Object.keys(vars).forEach(function (name) {
+        s = s.replace("{" + name + "}", vars[name]);
+      });
+    }
+    return s;
+  }
+
+  function applyStaticI18n() {
+    document.documentElement.setAttribute("lang", lang);
+    document.querySelectorAll("[data-i18n]").forEach(function (el) {
+      el.textContent = t(el.getAttribute("data-i18n"));
+    });
+    document.querySelectorAll("[data-i18n-html]").forEach(function (el) {
+      el.innerHTML = t(el.getAttribute("data-i18n-html"));
+    });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach(function (el) {
+      el.setAttribute("placeholder", t(el.getAttribute("data-i18n-placeholder")));
+    });
+  }
+
   const count = document.getElementById("mb-count");
   const boardError = document.getElementById("mb-board-error");
   const addForm = document.getElementById("mb-add");
@@ -108,11 +264,11 @@
     // name (older tasks filed before titles existed carry none).
     const title = document.createElement("div");
     title.className = "mb-cell-title";
-    title.textContent = payload.taskTitle || task.title || payload.app || "(untitled)";
+    title.textContent = payload.taskTitle || task.title || payload.app || t("task.untitled");
     if (payload.createApp) {
       const badge = document.createElement("span");
       badge.className = "mb-newbadge";
-      badge.textContent = "new app";
+      badge.textContent = t("badge.newApp");
       title.appendChild(document.createTextNode(" "));
       title.appendChild(badge);
     }
@@ -181,7 +337,7 @@
       const btn = document.createElement("button");
       btn.className = "mb-btn mb-claim";
       btn.type = "button";
-      btn.textContent = "Claim";
+      btn.textContent = t("btn.claim");
       btn.addEventListener("click", function () {
         claimTask(task.taskId);
       });
@@ -191,7 +347,7 @@
       const btn = document.createElement("button");
       btn.className = "mb-btn mb-done";
       btn.type = "button";
-      btn.textContent = "Mark done";
+      btn.textContent = t("btn.markDone");
       btn.addEventListener("click", function () {
         completeTask(task.taskId);
       });
@@ -270,7 +426,7 @@
       const td = document.createElement("td");
       td.className = "mb-empty-row";
       td.colSpan = board === "completed" ? 6 : 4;
-      td.textContent = "Nothing here.";
+      td.textContent = t("table.empty");
       tr.appendChild(td);
       tbody.appendChild(tr);
     } else {
@@ -294,7 +450,7 @@
 
     const { ok, body } = await getJson(BASE + "/api/board?" + params.toString());
     if (!ok || !body) {
-      boardError.textContent = "The queue is unavailable right now.";
+      boardError.textContent = t("board.unavailable");
       boardError.hidden = false;
       return;
     }
@@ -331,11 +487,11 @@
     const instruction = instructionInput.value.trim();
 
     if (!app.name) {
-      note(addNote, "Choose an app, or name the new app to create.", true);
+      note(addNote, t("err.chooseApp"), true);
       return;
     }
     if (!instruction) {
-      note(addNote, "A task instruction is required.", true);
+      note(addNote, t("err.instructionRequired"), true);
       return;
     }
 
@@ -398,7 +554,7 @@
     closeConfirm();
 
     if (ok) {
-      note(addNote, "Added to the queue.", false);
+      note(addNote, t("add.success"), false);
       instructionInput.value = "";
       appSelect.selectedIndex = 0;
       newAppInput.value = "";
@@ -406,7 +562,7 @@
       pendingTask = null;
       refresh();
     } else {
-      const message = (body && body.message) || "Could not add the task (" + status + ").";
+      const message = (body && body.message) || t("add.failure", { status: status });
       note(addNote, message, true);
     }
   });
@@ -443,7 +599,7 @@
     talk.listening = listening;
     talkBtn.classList.toggle("is-listening", listening);
     talkBtn.setAttribute("aria-pressed", listening ? "true" : "false");
-    talkBtn.querySelector(".mb-talk-label").textContent = listening ? "Stop & format" : "Talk to edit";
+    talkBtn.querySelector(".mb-talk-label").textContent = listening ? t("talk.stop") : t("talk.label");
   }
 
   async function loadSdk() {
@@ -492,11 +648,11 @@
       return;
     }
     talk.busy = true;
-    talkNote("Preparing microphone…", false);
+    talkNote(t("talk.prep"), false);
     try {
       const tokenRes = await getJson(BASE + "/speech/token", { method: "POST" });
       if (!tokenRes.ok || !tokenRes.body || !tokenRes.body.token) {
-        const msg = (tokenRes.body && tokenRes.body.message) || "Speech is unavailable right now.";
+        const msg = (tokenRes.body && tokenRes.body.message) || t("talk.unavailable");
         talkNote(msg, true);
         talk.busy = false;
         return;
@@ -514,27 +670,27 @@
       recognizer.recognized = function (_s, e) {
         if (e.result && e.result.reason === sdk.ResultReason.RecognizedSpeech && e.result.text) {
           talk.chunks.push(e.result.text);
-          talkNote("Listening… “" + talk.chunks.join(" ").slice(-80) + "”", false);
+          talkNote(t("talk.listeningPrefix") + "“" + talk.chunks.join(" ").slice(-80) + "”", false);
         }
       };
       recognizer.canceled = function (_s, e) {
-        talkNote("Recognition stopped" + (e && e.errorDetails ? ": " + e.errorDetails : "."), true);
+        talkNote(t("talk.recognitionStopped") + (e && e.errorDetails ? ": " + e.errorDetails : "."), true);
       };
 
       recognizer.startContinuousRecognitionAsync(
         function () {
           talk.recognizer = recognizer;
           setTalkState(true);
-          talkNote("Listening… speak now, then press “Stop & format”.", false);
+          talkNote(t("talk.listeningStart"), false);
           talk.busy = false;
         },
         function (err) {
-          talkNote("Could not start listening: " + err, true);
+          talkNote(t("talk.couldNotStart") + err, true);
           talk.busy = false;
         }
       );
     } catch (err) {
-      talkNote("Could not start listening: " + (err && err.message ? err.message : err), true);
+      talkNote(t("talk.couldNotStart") + (err && err.message ? err.message : err), true);
       talk.busy = false;
     }
   }
@@ -575,12 +731,12 @@
     const transcript = talk.chunks.join(" ").trim();
     talk.chunks = [];
     if (!transcript) {
-      talkNote("No speech was recognised. Try again.", true);
+      talkNote(t("talk.noSpeech"), true);
       talk.busy = false;
       return;
     }
 
-    talkNote("Formatting your instruction…", false);
+    talkNote(t("talk.formatting"), false);
     const existing = instructionInput.value.trim();
     const res = await getJson(BASE + "/api/format", {
       method: "POST",
@@ -590,9 +746,9 @@
 
     if (res.ok && res.body && res.body.instruction) {
       instructionInput.value = res.body.instruction;
-      talkNote("Instruction updated from your dictation.", false);
+      talkNote(t("talk.updated"), false);
     } else {
-      const msg = (res.body && res.body.message) || "Could not format the instruction.";
+      const msg = (res.body && res.body.message) || t("talk.couldNotFormat");
       talkNote(msg, true);
     }
     talk.busy = false;
@@ -613,6 +769,48 @@
       talkRow.hidden = false;
     }
   }
+  // --- Language toggle ------------------------------------------------------
+  const langButtons = Array.prototype.slice.call(document.querySelectorAll(".mb-lang-btn"));
+
+  function reflectLangButtons() {
+    langButtons.forEach(function (btn) {
+      const active = btn.getAttribute("data-lang") === lang;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+  }
+
+  function setLang(next) {
+    if (next !== "en" && next !== "vi") {
+      return;
+    }
+    lang = next;
+    try {
+      window.localStorage.setItem(LANG_KEY, lang);
+    } catch (_e) {
+      /* ignore */
+    }
+    applyStaticI18n();
+    reflectLangButtons();
+    // Keep the talk button label in sync with its listening state, and re-render the board so the
+    // dynamically built cells (Claim / Mark done / empty-state) pick up the new language.
+    if (talk.listening !== undefined) {
+      setTalkState(talk.listening);
+    }
+    if (!tabs.queue.panel.hidden) {
+      refresh();
+    }
+  }
+
+  langButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      setLang(btn.getAttribute("data-lang"));
+    });
+  });
+
+  applyStaticI18n();
+  reflectLangButtons();
+
   initTalkToEdit();
 
   syncNewAppField();
