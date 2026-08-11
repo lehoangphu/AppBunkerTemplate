@@ -90,16 +90,34 @@ def _build_user_prompt(transcript: str, existing: str) -> str:
     )
 
 
-def format_instruction(transcript: str, existing: str = "") -> str:
+def _is_vietnamese(language: str) -> bool:
+    """A tolerant check for a Vietnamese language hint (``vi``, ``vi-VN``, …)."""
+    return (language or "").strip().lower().startswith("vi")
+
+
+def _system_prompt(language: str) -> str:
+    """The base instruction-shaping prompt, with a directive to write in the speaker's language.
+
+    A Vietnamese dictation must yield a Vietnamese instruction; every other (or unknown) language
+    defaults to English, preserving the previous behaviour.
+    """
+    if _is_vietnamese(language):
+        return _SYSTEM_PROMPT + " Write the task instruction in Vietnamese (tiếng Việt)."
+    return _SYSTEM_PROMPT + " Write the task instruction in English."
+
+
+def format_instruction(transcript: str, existing: str = "", language: str = "") -> str:
     """Ask terra to shape ``transcript`` into a task instruction, using ``existing`` as context.
 
-    Raises :class:`LLMError` on any failure so the route can return a clean 502/503.
+    ``language`` is the dominant language detected in the dictation; when it is Vietnamese the
+    instruction is written in Vietnamese, otherwise English. Raises :class:`LLMError` on any failure
+    so the route can return a clean 502/503.
     """
     if not (transcript or "").strip():
         raise LLMError("Nothing was dictated.")
 
     return _respond(
-        _SYSTEM_PROMPT,
+        _system_prompt(language),
         _build_user_prompt(transcript, existing),
         _MAX_OUTPUT_TOKENS,
     )

@@ -138,9 +138,11 @@ def register_api(bp) -> None:
     def format_instruction():
         """Turn a dictated transcript into a polished task instruction with the LLM.
 
-        Body: ``{ "transcript": "...", "existing": "..." }``. When ``existing`` is present the model
-        builds on top of it (the current instruction is context); otherwise it summarises the
-        transcript into a fresh instruction.
+        Body: ``{ "transcript": "...", "existing": "...", "language": "vi"|"en" }``. When ``existing``
+        is present the model builds on top of it (the current instruction is context); otherwise it
+        summarises the transcript into a fresh instruction. ``language`` (optional) is the dominant
+        language the browser detected in the dictation, so a Vietnamese dictation yields a Vietnamese
+        instruction; anything else defaults to English.
         """
         if not _authorised():
             return _error("unauthorized", "A valid bearer token is required.", 401)
@@ -153,13 +155,16 @@ def register_api(bp) -> None:
 
         transcript = data.get("transcript", "")
         existing = data.get("existing", "")
+        language = data.get("language", "")
         if not isinstance(transcript, str) or not transcript.strip():
             return _error("invalid_request", "A non-empty 'transcript' is required.", 400)
         if existing is not None and not isinstance(existing, str):
             return _error("invalid_request", "'existing' must be a string.", 400)
+        if language is not None and not isinstance(language, str):
+            return _error("invalid_request", "'language' must be a string.", 400)
 
         try:
-            instruction = llm.format_instruction(transcript, existing or "")
+            instruction = llm.format_instruction(transcript, existing or "", language or "")
         except llm.LLMError as exc:
             return _error("unavailable", str(exc), 502)
         return jsonify(instruction=instruction)

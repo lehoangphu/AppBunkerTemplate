@@ -108,7 +108,36 @@
 
 .mb-textarea {
   resize: vertical;
-  min-height: 3rem;
+  min-height: 9rem;
+  max-height: 60vh;
+  overflow-y: auto;
+  line-height: 1.5;
+}
+
+/* Instruction field header: the label on the left, the maximize control on the right. */
+.mb-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.mb-field-label {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+/* A compact square icon button (maximize / minimize the instruction editor). */
+.mb-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.3rem 0.5rem;
+  line-height: 1;
+}
+
+.mb-fs-icon {
+  font-size: 1rem;
 }
 
 .mb-row {
@@ -567,6 +596,70 @@
 
 body.mb-modal-open {
   overflow: hidden;
+}
+
+/* --- Full-screen instruction editor --------------------------------------- */
+.mb-fs {
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 1rem;
+  padding-top: calc(1rem + var(--safe-top, 0px));
+  padding-bottom: calc(1rem + var(--safe-bottom, 0px));
+}
+
+.mb-fs-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 1rem 1.1rem 1.1rem;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+}
+
+.mb-fs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.7rem;
+}
+
+.mb-fs-head h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.mb-fs-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0.6rem;
+}
+
+/* When maximized, the instruction group and its textarea grow to fill the available height. */
+.mb-fs-body #mb-instruction-group {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0.6rem;
+}
+
+.mb-fs-body .mb-field-instruction {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.mb-fs-body .mb-textarea {
+  flex: 1 1 auto;
+  height: 100%;
+  max-height: none;
+  resize: none;
 }
 
 @media (prefers-color-scheme: dark) {

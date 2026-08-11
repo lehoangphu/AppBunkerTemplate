@@ -51,19 +51,27 @@
           data-i18n-placeholder="placeholder.newApp"
           placeholder="Name of the new app to build" />
       </label>
-      <label class="mb-field">
-        <span data-i18n="field.instruction">Task instruction</span>
-        <textarea id="mb-instruction" class="mb-input mb-textarea" rows="4"
-          data-i18n-placeholder="placeholder.instruction"
-          placeholder="Describe the work the agent should do" required></textarea>
-      </label>
-      <div class="mb-row mb-row-talk" id="mb-talk-row" hidden>
-        <button class="mb-btn mb-btn-talk" id="mb-talk" type="button" aria-pressed="false"
-                data-sdk-url="{{ url_for('masterbuilder.static', filename='vendor/speech.sdk.bundle-min.js') }}">
-          <span class="mb-talk-dot" aria-hidden="true"></span>
-          <span class="mb-talk-label" data-i18n="talk.label">Talk to edit</span>
-        </button>
-        <span id="mb-talk-status" class="mb-note mb-talk-status" role="status" aria-live="polite"></span>
+      <div id="mb-instruction-group">
+        <div class="mb-field mb-field-instruction">
+          <div class="mb-field-head">
+            <label class="mb-field-label" for="mb-instruction" data-i18n="field.instruction">Task instruction</label>
+            <button type="button" class="mb-btn mb-btn-icon" id="mb-fs-open"
+              aria-label="Maximize" data-i18n-aria="fs.open" title="Maximize" data-i18n-title="fs.open">
+              <span class="mb-fs-icon" aria-hidden="true">⤢</span>
+            </button>
+          </div>
+          <textarea id="mb-instruction" class="mb-input mb-textarea" rows="8"
+            data-i18n-placeholder="placeholder.instruction"
+            placeholder="Describe the work the agent should do" required></textarea>
+        </div>
+        <div class="mb-row mb-row-talk" id="mb-talk-row" hidden>
+          <button class="mb-btn mb-btn-talk" id="mb-talk" type="button" aria-pressed="false"
+                  data-sdk-url="{{ url_for('masterbuilder.static', filename='vendor/speech.sdk.bundle-min.js') }}">
+            <span class="mb-talk-dot" aria-hidden="true"></span>
+            <span class="mb-talk-label" data-i18n="talk.label">Talk to edit</span>
+          </button>
+          <span id="mb-talk-status" class="mb-note mb-talk-status" role="status" aria-live="polite"></span>
+        </div>
       </div>
       <div class="mb-row">
         <button class="mb-btn mb-btn-primary" type="submit" data-i18n="btn.addTask" {% if auth_enabled and not signed_in %}disabled{% endif %}>Add task</button>
@@ -154,6 +162,20 @@
         <button class="mb-btn" id="mb-confirm-back" type="button" data-i18n="btn.back">Back to edit</button>
         <button class="mb-btn mb-btn-primary" id="mb-confirm-submit" type="button" data-i18n="btn.submit">Submit</button>
       </div>
+    </div>
+  </div>
+
+  <div class="mb-overlay mb-fs" id="mb-fs" hidden role="dialog" aria-modal="true"
+    aria-labelledby="mb-fs-title">
+    <div class="mb-fs-card">
+      <div class="mb-fs-head">
+        <h2 id="mb-fs-title" data-i18n="fs.title">Task instruction</h2>
+        <button type="button" class="mb-btn mb-btn-icon" id="mb-fs-close"
+          aria-label="Minimize" data-i18n-aria="fs.close" title="Minimize" data-i18n-title="fs.close">
+          <span class="mb-fs-icon" aria-hidden="true">⤡</span>
+        </button>
+      </div>
+      <div class="mb-fs-body" id="mb-fs-body"></div>
     </div>
   </div>
 </main>

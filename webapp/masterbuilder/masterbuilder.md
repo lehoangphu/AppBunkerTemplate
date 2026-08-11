@@ -96,6 +96,15 @@ user dictate instead of type. It has two moving parts, and both stay server-side
    - **Existing text** → the current instruction is passed as **context** and the model **builds on
      top of it**, folding in the new dictation and returning the complete, updated instruction.
 
+   **The instruction is written in the language that was spoken.** The browser weights each
+   recognised chunk by the language Azure detected for it (via
+   `AutoDetectSourceLanguageResult.fromResult`) and sends the dominant one as `language` (`"vi"` or
+   `"en"`) alongside the transcript. `llm.format_instruction(transcript, existing, language)` appends
+   a directive to the system prompt — *"Write the task instruction in Vietnamese (tiếng Việt)."* for a
+   Vietnamese dictation, *"…in English."* for anything else (including an absent/unknown hint, which
+   preserves the previous English default). So dictating in Vietnamese now yields a Vietnamese
+   instruction, independent of the UI language toggle.
+
 terra is chosen because its credentials are among the few set on the App Service, so the feature
 works in production with no extra configuration. The whole control is gated behind a single
 capability flag: `/config` reports `talkToEdit: true` only when **both** Speech and the LLM are
@@ -106,6 +115,16 @@ modal overlay — *"Please confirm that you want to add this task."* — showing
 the final **Task instruction**, with two choices: **Submit** (actually POSTs to `/api/tasks`) or
 **Back to edit** (closes the overlay, keeping the form intact). The backdrop and `Esc` also act as
 "Back to edit". This gives dictated instructions a final human check before they enter the queue.
+
+**Full-screen instruction editor.** The instruction field carries a **maximize** button (⤢) in its
+header. Pressing it opens a full-screen overlay (`#mb-fs`) for reviewing or editing a long
+instruction; a **minimize** button (⤡), the backdrop and `Esc` all close it. Rather than duplicate
+the textarea and re-wire dictation, the script **moves the whole instruction group** — the textarea
+*and* the "Talk to edit" row — into the overlay while maximized and moves it back to its home in the
+form when minimized, so the one textarea (and all its wiring) is reused and the **"Talk to edit"
+button is available in full-screen mode** as required. In the normal (non-maximized) form the
+textarea is taller (`rows="8"`, `min-height: 9rem`) and scrolls (`max-height: 60vh; overflow-y:
+auto`); maximized, it grows to fill the overlay.
 
 ## Language toggle — English / Vietnamese
 
@@ -121,9 +140,10 @@ How it works, all in `static/js/masterbuilder.js`:
   falls back to English for any missing key, and interpolates `{name}` placeholders (used by
   `add.failure`, which carries the HTTP status).
 - **Static text** in `templates/masterbuilder/index.html` carries `data-i18n="key"` (textContent),
-  `data-i18n-placeholder="key"` (input/textarea placeholders) or `data-i18n-html="key"` (the API
-  bearer-token note, whose translation keeps its `<code>` tags). `applyStaticI18n()` walks those
-  attributes and also sets `<html lang>` to `en`/`vi`.
+  `data-i18n-placeholder="key"` (input/textarea placeholders), `data-i18n-title="key"` /
+  `data-i18n-aria="key"` (the maximize/minimize buttons' `title` and `aria-label`) or
+  `data-i18n-html="key"` (the API bearer-token note, whose translation keeps its `<code>` tags).
+  `applyStaticI18n()` walks those attributes and also sets `<html lang>` to `en`/`vi`.
 - **Dynamically built strings** — the Queue tables' *Claim* / *Mark done* buttons, the *"Nothing
   here."* empty row, the "new app" badge, the board-unavailable and add-task notes, and every "Talk
   to edit" status line — are produced through `t()`, so switching language and re-rendering the board
@@ -352,7 +372,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 | `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt}], count}` | `401`, `503` |
 | `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE}` where `PAGE = {items:[…], total, page, pages, perPage}` | `401`, `503` |
 | `POST /api/tasks` | Create a task | `201 {taskId,title,payload,priority,status,createdAt,…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
-| `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?}`; with `existing` the model builds on top of it, else it summarises. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
+| `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
 | `DELETE /api/tasks/{taskId}` | **Claim by id.** Atomic `ready → running`, returns the task | `200 {taskId, task:{…}}` | **`404 {error:"not_found", taskId}`** already claimed/gone; `401`, `503` |
 | `POST /api/tasks/claim` | **Atomic "next task"** — server picks + transitions one | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
 | `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done` | `200 {taskId, task:{…}}` | **`404`** if it was not running; `401`, `503` |

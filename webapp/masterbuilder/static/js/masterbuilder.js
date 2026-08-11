@@ -65,6 +65,9 @@
       "talk.updated": "Instruction updated from your dictation.",
       "talk.unavailable": "Speech is unavailable right now.",
       "talk.couldNotFormat": "Could not format the instruction.",
+      "fs.open": "Maximize",
+      "fs.close": "Minimize",
+      "fs.title": "Task instruction",
     },
     vi: {
       "lede": "Hàng đợi công việc để các phiên tác nhân lấy việc. Thêm công việc tại đây; mỗi tác nhân nhận một việc bằng cách gỡ nó khỏi hàng đợi, nên hai tác nhân không bao giờ làm trùng việc.",
@@ -120,6 +123,9 @@
       "talk.updated": "Đã cập nhật nội dung từ giọng nói của bạn.",
       "talk.unavailable": "Dịch vụ giọng nói hiện không khả dụng.",
       "talk.couldNotFormat": "Không thể định dạng nội dung.",
+      "fs.open": "Phóng to",
+      "fs.close": "Thu nhỏ",
+      "fs.title": "Nội dung công việc",
     },
   };
 
@@ -158,6 +164,12 @@
     });
     document.querySelectorAll("[data-i18n-placeholder]").forEach(function (el) {
       el.setAttribute("placeholder", t(el.getAttribute("data-i18n-placeholder")));
+    });
+    document.querySelectorAll("[data-i18n-title]").forEach(function (el) {
+      el.setAttribute("title", t(el.getAttribute("data-i18n-title")));
+    });
+    document.querySelectorAll("[data-i18n-aria]").forEach(function (el) {
+      el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria")));
     });
   }
 
@@ -586,6 +598,7 @@
     listening: false,
     busy: false,
     chunks: [],
+    langCounts: {},
   };
 
   function talkNote(message, isError) {
@@ -676,9 +689,23 @@
       const recognizer = sdk.SpeechRecognizer.FromConfig(config, autoDetect, audio);
 
       talk.chunks = [];
+      talk.langCounts = {};
       recognizer.recognized = function (_s, e) {
         if (e.result && e.result.reason === sdk.ResultReason.RecognizedSpeech && e.result.text) {
           talk.chunks.push(e.result.text);
+          // Remember which language each chunk was recognised in, weighted by its length, so we can
+          // tell the server the dominant language and have the formatted instruction match it
+          // (Vietnamese speech -> a Vietnamese instruction).
+          try {
+            const detected = sdk.AutoDetectSourceLanguageResult.fromResult(e.result);
+            const detectedLang = detected && detected.language ? detected.language : "";
+            if (detectedLang) {
+              const weight = e.result.text.length || 1;
+              talk.langCounts[detectedLang] = (talk.langCounts[detectedLang] || 0) + weight;
+            }
+          } catch (_e) {
+            /* language identification is best-effort */
+          }
           talkNote(t("talk.listeningPrefix") + "“" + talk.chunks.join(" ").slice(-80) + "”", false);
         }
       };
@@ -739,6 +766,18 @@
 
     const transcript = talk.chunks.join(" ").trim();
     talk.chunks = [];
+    // Resolve the dominant recognised language (weighted by how much was said in each) so the
+    // formatter writes the instruction in the same language the speaker used.
+    let detectedLang = "";
+    let bestWeight = -1;
+    Object.keys(talk.langCounts).forEach(function (code) {
+      if (talk.langCounts[code] > bestWeight) {
+        bestWeight = talk.langCounts[code];
+        detectedLang = code;
+      }
+    });
+    talk.langCounts = {};
+    const language = /^vi/i.test(detectedLang) ? "vi" : (detectedLang ? "en" : "");
     if (!transcript) {
       talkNote(t("talk.noSpeech"), true);
       talk.busy = false;
@@ -750,7 +789,7 @@
     const res = await getJson(BASE + "/api/format", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
-      body: JSON.stringify({ transcript: transcript, existing: existing }),
+      body: JSON.stringify({ transcript: transcript, existing: existing, language: language }),
     });
 
     if (res.ok && res.body && res.body.instruction) {
@@ -778,6 +817,54 @@
       talkRow.hidden = false;
     }
   }
+  // --- Full-screen instruction editor --------------------------------------
+  // A maximize button grows the instruction editor to fill the screen for easier review of a long
+  // instruction. To avoid duplicating the textarea (and re-wiring Talk-to-edit), we physically move
+  // the whole instruction group — the textarea and the Talk-to-edit row — into the overlay while
+  // maximized, then move it back to its home in the form when minimized.
+  const fsOverlay = document.getElementById("mb-fs");
+  const fsBody = document.getElementById("mb-fs-body");
+  const fsOpenBtn = document.getElementById("mb-fs-open");
+  const fsCloseBtn = document.getElementById("mb-fs-close");
+  const instructionGroup = document.getElementById("mb-instruction-group");
+  const groupHome = instructionGroup.parentNode;
+  const groupAnchor = instructionGroup.nextSibling;
+
+  function openFullscreen() {
+    if (!fsOverlay.hidden) {
+      return;
+    }
+    fsBody.appendChild(instructionGroup);
+    fsOverlay.hidden = false;
+    document.body.classList.add("mb-modal-open");
+    instructionInput.focus();
+  }
+
+  function closeFullscreen() {
+    if (fsOverlay.hidden) {
+      return;
+    }
+    groupHome.insertBefore(instructionGroup, groupAnchor);
+    fsOverlay.hidden = true;
+    if (confirmOverlay.hidden) {
+      document.body.classList.remove("mb-modal-open");
+    }
+    instructionInput.focus();
+  }
+
+  fsOpenBtn.addEventListener("click", openFullscreen);
+  fsCloseBtn.addEventListener("click", closeFullscreen);
+  fsOverlay.addEventListener("click", function (event) {
+    if (event.target === fsOverlay) {
+      closeFullscreen();
+    }
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && !fsOverlay.hidden) {
+      closeFullscreen();
+    }
+  });
+
   // --- Language toggle ------------------------------------------------------
   const langButtons = Array.prototype.slice.call(document.querySelectorAll(".mb-lang-btn"));
 
