@@ -1,0 +1,391 @@
+"""Tử Vi Đẩu Số chart engine — casting a basic chart from a lunar birth date.
+
+Given a lunar birth date, an hour branch and a gender, this builds the twelve palaces (cung), places
+the fourteen major stars (chính tinh) and the most important auxiliary stars, works out the Ngũ Hành
+Cục and the sequence of ten-year major periods (đại vận), and tallies the five-element balance and a
+few headline traits. It is a faithful implementation of the classical "an sao" rules, kept
+dependency-free and deterministic so the same birth data always yields the same chart.
+
+The numbers are what a reader wants to *verify a chart is theirs* — especially to catch a wrong birth
+hour — and what ``llm.py`` feeds to the model to write the interpretations. Nothing here calls out to
+a network; interpretation is a separate, optional layer.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .lunar import CAN, CHI, LunarDate, solar_to_lunar, year_can_chi
+
+# --- Fixed vocabulary -----------------------------------------------------------------------------
+
+# The twelve palaces, named going counter-clockwise (decreasing branch) from Mệnh. Thiên Di always
+# faces Mệnh; Tài Bạch and Quan Lộc form its wealth/career trine.
+PALACE_NAMES = [
+    "Mệnh",
+    "Phụ Mẫu",
+    "Phúc Đức",
+    "Điền Trạch",
+    "Quan Lộc",
+    "Nô Bộc",
+    "Thiên Di",
+    "Tật Ách",
+    "Tài Bạch",
+    "Tử Tức",
+    "Phu Thê",
+    "Huynh Đệ",
+]
+
+ELEMENTS = ["Kim", "Mộc", "Thủy", "Hỏa", "Thổ"]
+
+# Element of each of the 60 can-chi pairs (nạp âm), indexed by pair number (0..29). Used to read the
+# Ngũ Hành Cục off the Mệnh palace's can-chi.
+_NAP_AM = [
+    "Kim", "Hỏa", "Mộc", "Thổ", "Kim", "Hỏa", "Thủy", "Thổ", "Kim", "Mộc",
+    "Thủy", "Thổ", "Hỏa", "Mộc", "Thủy", "Kim", "Hỏa", "Mộc", "Thổ", "Kim",
+    "Hỏa", "Thủy", "Thổ", "Kim", "Mộc", "Thủy", "Thổ", "Mộc", "Thủy", "Thủy",
+]
+
+_CUC_BY_ELEMENT = {"Thủy": 2, "Mộc": 3, "Kim": 4, "Thổ": 5, "Hỏa": 6}
+_CUC_NAME = {2: "Thủy Nhị Cục", 3: "Mộc Tam Cục", 4: "Kim Tứ Cục", 5: "Thổ Ngũ Cục", 6: "Hỏa Lục Cục"}
+
+# The fourteen major stars and their five-element nature (for the balance tally).
+_STAR_ELEMENT = {
+    "Tử Vi": "Thổ",
+    "Thiên Cơ": "Mộc",
+    "Thái Dương": "Hỏa",
+    "Vũ Khúc": "Kim",
+    "Thiên Đồng": "Thủy",
+    "Liêm Trinh": "Hỏa",
+    "Thiên Phủ": "Thổ",
+    "Thái Âm": "Thủy",
+    "Tham Lang": "Mộc",
+    "Cự Môn": "Thủy",
+    "Thiên Tướng": "Thủy",
+    "Thiên Lương": "Thổ",
+    "Thất Sát": "Kim",
+    "Phá Quân": "Thủy",
+}
+
+# One-line personality seed per major star, shown next to the Mệnh stars so a reader recognises the
+# chart at a glance. Deliberately terse; the model expands on these.
+_STAR_TRAIT = {
+    "Tử Vi": "uy nghi, lãnh đạo, muốn được tôn trọng",
+    "Thiên Cơ": "mưu trí, linh hoạt, hay suy tính",
+    "Thái Dương": "hào phóng, quang minh, thích giúp người",
+    "Vũ Khúc": "quyết đoán, giỏi tiền tài, cương trực",
+    "Thiên Đồng": "ôn hòa, lạc quan, hưởng thụ",
+    "Liêm Trinh": "nguyên tắc, đào hoa, nhiều đam mê",
+    "Thiên Phủ": "ổn định, bao dung, biết quản lý",
+    "Thái Âm": "dịu dàng, tình cảm, giàu trực giác",
+    "Tham Lang": "đa tài, ham muốn, giao thiệp rộng",
+    "Cự Môn": "khẩu tài, hoài nghi, giỏi phân tích",
+    "Thiên Tướng": "trung hậu, chỉn chu, trọng lễ nghĩa",
+    "Thiên Lương": "che chở, chính trực, có phúc ấm",
+    "Thất Sát": "mạnh mẽ, độc lập, dám xông pha",
+    "Phá Quân": "phá cách, đổi mới, thích tự do",
+}
+
+# Tứ Hóa: which star each year-stem turns into Lộc / Quyền / Khoa / Kỵ.
+_TU_HOA = {
+    0: ("Liêm Trinh", "Phá Quân", "Vũ Khúc", "Thái Dương"),
+    1: ("Thiên Cơ", "Thiên Lương", "Tử Vi", "Thái Âm"),
+    2: ("Thiên Đồng", "Thiên Cơ", "Văn Xương", "Liêm Trinh"),
+    3: ("Thái Âm", "Thiên Đồng", "Thiên Cơ", "Cự Môn"),
+    4: ("Tham Lang", "Thái Âm", "Thái Dương", "Thiên Cơ"),
+    5: ("Vũ Khúc", "Tham Lang", "Thiên Lương", "Văn Khúc"),
+    6: ("Thái Dương", "Vũ Khúc", "Thiên Phủ", "Thiên Đồng"),
+    7: ("Cự Môn", "Thái Dương", "Văn Khúc", "Văn Xương"),
+    8: ("Thiên Lương", "Tử Vi", "Tả Phụ", "Vũ Khúc"),
+    9: ("Phá Quân", "Cự Môn", "Thái Âm", "Tham Lang"),
+}
+_HOA_LABEL = ("Hóa Lộc", "Hóa Quyền", "Hóa Khoa", "Hóa Kỵ")
+
+# Lộc Tồn position by year stem; Kình Dương = +1, Đà La = -1.
+_LOC_TON = {0: 2, 1: 3, 2: 5, 3: 6, 4: 5, 5: 6, 6: 8, 7: 9, 8: 11, 9: 0}
+
+# Thiên Khôi / Thiên Việt by year stem.
+_KHOI_VIET = {
+    0: (1, 7), 4: (1, 7), 6: (1, 7),
+    1: (0, 8), 5: (0, 8),
+    2: (11, 9), 3: (11, 9),
+    7: (6, 2),
+    8: (3, 5), 9: (3, 5),
+}
+
+HOUR_LABELS = [
+    "Tý (23–1h)", "Sửu (1–3h)", "Dần (3–5h)", "Mão (5–7h)",
+    "Thìn (7–9h)", "Tỵ (9–11h)", "Ngọ (11–13h)", "Mùi (13–15h)",
+    "Thân (15–17h)", "Dậu (17–19h)", "Tuất (19–21h)", "Hợi (21–23h)",
+]
+
+
+@dataclass
+class Palace:
+    name: str
+    branch: int
+    can: int
+    stars: list[dict] = field(default_factory=list)
+
+    @property
+    def branch_name(self) -> str:
+        return CHI[self.branch]
+
+    @property
+    def can_name(self) -> str:
+        return CAN[self.can]
+
+
+def hour_branch_from_time(hour: int) -> int:
+    """Map a 24h clock hour to its earthly branch. 23:00–00:59 is giờ Tý (0)."""
+    return ((hour + 1) // 2) % 12
+
+
+def _palace_can(branch: int, year_can: int) -> int:
+    """Stem of a palace's branch, via Ngũ Hổ Độn from the birth-year stem."""
+    dan_stem = {0: 2, 5: 2, 1: 4, 6: 4, 2: 6, 7: 6, 3: 8, 8: 8, 4: 0, 9: 0}[year_can]
+    return (dan_stem + ((branch - 2) % 12)) % 10
+
+
+def _place_tu_vi(cuc: int, day: int) -> int:
+    """Position of Tử Vi from the Ngũ Hành Cục and the lunar day (the classic deficit method)."""
+    n = day
+    while n % cuc != 0:
+        n += 1
+    quotient = n // cuc
+    deficit = n - day
+    pos = (quotient - 1) + 2  # count forward from Dần
+    if deficit % 2 == 0:
+        pos += deficit
+    else:
+        pos -= deficit
+    return pos % 12
+
+
+def _add_star(palaces: list[Palace], branch: int, name: str, kind: str = "phụ") -> None:
+    palaces[branch].stars.append({"name": name, "kind": kind})
+
+
+@dataclass
+class Chart:
+    lunar: LunarDate
+    gender: str
+    hour_branch: int
+    year_can: int
+    year_chi: int
+    cuc: int
+    menh_branch: int
+    than_branch: int
+    palaces: list[Palace]
+    dai_van: list[dict]
+    element_balance: dict
+    highlights: dict
+
+    def to_dict(self) -> dict:
+        return {
+            "lunar": {
+                "day": self.lunar.day,
+                "month": self.lunar.month,
+                "year": self.lunar.year,
+                "leap": self.lunar.leap,
+                "yearName": f"{CAN[self.year_can]} {CHI[self.year_chi]}",
+            },
+            "gender": self.gender,
+            "hourBranch": self.hour_branch,
+            "hourName": HOUR_LABELS[self.hour_branch],
+            "cuc": self.cuc,
+            "cucName": _CUC_NAME[self.cuc],
+            "menh": {"branch": self.menh_branch, "branchName": CHI[self.menh_branch]},
+            "than": {"branch": self.than_branch, "branchName": CHI[self.than_branch]},
+            "palaces": [
+                {
+                    "name": p.name,
+                    "branch": p.branch,
+                    "branchName": p.branch_name,
+                    "can": p.can_name,
+                    "stars": p.stars,
+                    "isThan": p.branch == self.than_branch,
+                }
+                for p in self.palaces
+            ],
+            "daiVan": self.dai_van,
+            "elementBalance": self.element_balance,
+            "highlights": self.highlights,
+        }
+
+
+def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str) -> Chart:
+    """Cast a full basic chart from a Gregorian birth date/time and gender ('nam'/'nữ')."""
+    lunar = solar_to_lunar(dd, mm, yy)
+    year_can, year_chi = year_can_chi(lunar.year)
+    hour_branch = hour_branch_from_time(hour)
+
+    menh = (lunar.month + 1 - hour_branch) % 12
+    than = (lunar.month + 1 + hour_branch) % 12
+
+    menh_can = _palace_can(menh, year_can)
+    pair_index = _sexagenary_index(menh_can, menh) // 2
+    cuc = _CUC_BY_ELEMENT[_NAP_AM[pair_index]]
+
+    palaces = [
+        Palace(name=PALACE_NAMES[i], branch=(menh - i) % 12, can=_palace_can((menh - i) % 12, year_can))
+        for i in range(12)
+    ]
+    by_branch = {p.branch: p for p in palaces}
+    ordered = [by_branch[b] for b in range(12)]  # indexable by branch for star placement
+
+    _place_major_stars(ordered, cuc, lunar.day)
+    _place_support_stars(ordered, year_can, hour_branch, lunar.month)
+
+    dai_van = _build_dai_van(palaces, cuc, year_can, gender)
+    element_balance = _element_balance(ordered, cuc)
+    highlights = _highlights(ordered, menh, than, cuc, element_balance)
+
+    return Chart(
+        lunar=lunar,
+        gender=gender,
+        hour_branch=hour_branch,
+        year_can=year_can,
+        year_chi=year_chi,
+        cuc=cuc,
+        menh_branch=menh,
+        than_branch=than,
+        palaces=palaces,
+        dai_van=dai_van,
+        element_balance=element_balance,
+        highlights=highlights,
+    )
+
+
+def _sexagenary_index(can: int, chi: int) -> int:
+    """The 0..59 position in the can-chi cycle for a stem/branch pair."""
+    for n in range(60):
+        if n % 10 == can and n % 12 == chi:
+            return n
+    return 0
+
+
+def _place_major_stars(ordered: list[Palace], cuc: int, day: int) -> None:
+    tu_vi = _place_tu_vi(cuc, day)
+    thien_phu = (4 - tu_vi) % 12
+
+    # Tử Vi series, counter-clockwise from Tử Vi.
+    for name, offset in [
+        ("Tử Vi", 0), ("Thiên Cơ", -1), ("Thái Dương", -3), ("Vũ Khúc", -4),
+        ("Thiên Đồng", -5), ("Liêm Trinh", -8),
+    ]:
+        _add_star(ordered, (tu_vi + offset) % 12, name, "chính")
+
+    # Thiên Phủ series, clockwise from Thiên Phủ.
+    for name, offset in [
+        ("Thiên Phủ", 0), ("Thái Âm", 1), ("Tham Lang", 2), ("Cự Môn", 3),
+        ("Thiên Tướng", 4), ("Thiên Lương", 5), ("Thất Sát", 6), ("Phá Quân", 10),
+    ]:
+        _add_star(ordered, (thien_phu + offset) % 12, name, "chính")
+
+
+def _place_support_stars(ordered: list[Palace], year_can: int, hour_branch: int, month: int) -> None:
+    loc_ton = _LOC_TON[year_can]
+    _add_star(ordered, loc_ton, "Lộc Tồn")
+    _add_star(ordered, (loc_ton + 1) % 12, "Kình Dương")
+    _add_star(ordered, (loc_ton - 1) % 12, "Đà La")
+
+    _add_star(ordered, (10 - hour_branch) % 12, "Văn Xương")
+    _add_star(ordered, (4 + hour_branch) % 12, "Văn Khúc")
+
+    _add_star(ordered, (3 + month) % 12, "Tả Phụ")
+    _add_star(ordered, (11 - month) % 12, "Hữu Bật")
+
+    khoi, viet = _KHOI_VIET[year_can]
+    _add_star(ordered, khoi, "Thiên Khôi")
+    _add_star(ordered, viet, "Thiên Việt")
+
+    # Tứ Hóa attach to whichever palace holds their target star.
+    targets = _TU_HOA[year_can]
+    for label, star_name in zip(_HOA_LABEL, targets):
+        for palace in ordered:
+            if any(s["name"] == star_name for s in palace.stars):
+                _add_star(ordered, palace.branch, f"{label} ({star_name})", "hóa")
+                break
+
+
+def _build_dai_van(palaces: list[Palace], cuc: int, year_can: int, gender: str) -> list[dict]:
+    """Ten-year major periods, starting at Mệnh at age = cục, in the yin/yang + gender direction."""
+    yang_year = year_can % 2 == 0
+    male = gender.strip().lower() in ("nam", "male", "m")
+    forward = (yang_year and male) or (not yang_year and not male)
+    step = 1 if forward else -1
+
+    menh_branch = palaces[0].branch
+    periods = []
+    for i in range(12):
+        branch = (menh_branch + step * i) % 12
+        palace = next(p for p in palaces if p.branch == branch)
+        start = cuc + i * 10
+        periods.append(
+            {
+                "index": i + 1,
+                "branch": branch,
+                "branchName": CHI[branch],
+                "palace": palace.name,
+                "startAge": start,
+                "endAge": start + 9,
+                "stars": [s["name"] for s in palace.stars if s["kind"] == "chính"],
+            }
+        )
+    return periods
+
+
+def _element_balance(ordered: list[Palace], cuc: int) -> dict:
+    counts = {e: 0 for e in ELEMENTS}
+    for palace in ordered:
+        for star in palace.stars:
+            element = _STAR_ELEMENT.get(star["name"])
+            if element:
+                counts[element] += 1
+    # The Ngũ Hành Cục itself weighs in.
+    cuc_element = {2: "Thủy", 3: "Mộc", 4: "Kim", 5: "Thổ", 6: "Hỏa"}[cuc]
+    counts[cuc_element] += 1
+
+    total = sum(counts.values()) or 1
+    ranked = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)
+    strongest = ranked[0][0]
+    weakest = ranked[-1][0]
+    notes = []
+    for element, n in ranked:
+        share = n / total
+        if share >= 0.28:
+            notes.append(f"nhiều {element}")
+        elif n == 0 or share <= 0.08:
+            notes.append(f"thiếu {element}")
+    return {
+        "counts": counts,
+        "strongest": strongest,
+        "weakest": weakest,
+        "notes": notes,
+        "cucElement": cuc_element,
+    }
+
+
+def _highlights(ordered: list[Palace], menh: int, than: int, cuc: int, balance: dict) -> dict:
+    menh_palace = next(p for p in ordered if p.branch == menh)
+    menh_stars = [s["name"] for s in menh_palace.stars if s["kind"] == "chính"]
+    than_palace = next(p for p in ordered if p.branch == than)
+    than_stars = [s["name"] for s in than_palace.stars if s["kind"] == "chính"]
+
+    if menh_stars:
+        traits = [f"{s}: {_STAR_TRAIT[s]}" for s in menh_stars if s in _STAR_TRAIT]
+        summary = "; ".join(traits)
+    else:
+        # A palace with no major star ("vô chính diệu") borrows from the facing palace.
+        summary = "Mệnh vô chính diệu — mượn sao ở cung xung chiếu, tính cách uyển chuyển, đa diện."
+
+    return {
+        "menhStars": menh_stars,
+        "menhBranch": CHI[menh],
+        "thanStars": than_stars,
+        "thanBranch": CHI[than],
+        "cucName": _CUC_NAME[cuc],
+        "elementNote": ", ".join(balance["notes"]) if balance["notes"] else "ngũ hành khá cân bằng",
+        "personality": summary,
+    }

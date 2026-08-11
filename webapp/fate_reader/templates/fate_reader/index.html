@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+
+{% block title %}Fate Reader — Tử Vi{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('fate_reader.static', filename='css/fate_reader.css') }}" />
+{% endblock %}
+
+{% block content %}
+<main class="fr" id="fr-root">
+  <section class="hero hero-sub fr-hero">
+    <h1 class="fr-title">Fate Reader</h1>
+    <p class="lede fr-lede">Lập lá số tử vi từ ngày giờ sinh — nhập bằng giọng nói hoặc bàn phím.</p>
+  </section>
+
+  <!-- Step 1: capture birth data -->
+  <section class="fr-step" id="fr-step-input" data-step="input">
+    <div class="fr-card">
+      <div class="fr-voice-row">
+        <button type="button" class="fr-btn fr-btn-voice" id="fr-voice-btn" aria-pressed="false">
+          <span class="fr-mic" aria-hidden="true">🎙️</span>
+          <span id="fr-voice-label">Nói thông tin</span>
+        </button>
+        <p class="fr-voice-hint" id="fr-voice-hint">
+          Ví dụ: “ngày 11 tháng 8 năm 1990, giờ 10 sáng, nam”.
+        </p>
+      </div>
+      <p class="fr-voice-transcript" id="fr-voice-transcript" hidden></p>
+
+      <div class="fr-fields">
+        <label class="fr-field">
+          <span>Ngày sinh (dương lịch)</span>
+          <input type="date" id="fr-date" />
+        </label>
+        <label class="fr-field">
+          <span>Giờ sinh</span>
+          <select id="fr-hour"></select>
+        </label>
+        <label class="fr-field">
+          <span>Giới tính</span>
+          <select id="fr-gender">
+            <option value="nam">Nam</option>
+            <option value="nữ">Nữ</option>
+          </select>
+        </label>
+      </div>
+
+      <p class="fr-error" id="fr-input-error" hidden></p>
+      <button type="button" class="fr-btn fr-btn-primary" id="fr-submit">Ghi nhận thông tin</button>
+    </div>
+  </section>
+
+  <!-- Step 2: confirm / edit -->
+  <section class="fr-step" id="fr-step-confirm" data-step="confirm" hidden>
+    <div class="fr-card">
+      <h2 class="fr-h2">Xác nhận thông tin</h2>
+      <p class="fr-confirm-line" id="fr-confirm-line"></p>
+
+      <div class="fr-fields fr-edit" id="fr-edit-fields" hidden>
+        <label class="fr-field">
+          <span>Ngày</span><select id="fr-edit-day"></select>
+        </label>
+        <label class="fr-field">
+          <span>Tháng</span><select id="fr-edit-month"></select>
+        </label>
+        <label class="fr-field">
+          <span>Năm</span><input type="number" id="fr-edit-year" min="1900" max="2100" />
+        </label>
+        <label class="fr-field">
+          <span>Giờ</span><select id="fr-edit-hour"></select>
+        </label>
+        <label class="fr-field">
+          <span>Giới tính</span>
+          <select id="fr-edit-gender">
+            <option value="nam">Nam</option>
+            <option value="nữ">Nữ</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="fr-actions">
+        <button type="button" class="fr-btn fr-btn-primary" id="fr-confirm-ok">Đúng rồi, lập lá số</button>
+        <button type="button" class="fr-btn fr-btn-ghost" id="fr-confirm-edit">Chỉnh sửa</button>
+        <button type="button" class="fr-btn fr-btn-voice-sm" id="fr-confirm-voice" hidden>🎙️ Sửa bằng giọng nói</button>
+      </div>
+      <p class="fr-error" id="fr-confirm-error" hidden></p>
+    </div>
+  </section>
+
+  <!-- Step 3: the chart & readings -->
+  <section class="fr-step" id="fr-step-chart" data-step="chart" hidden>
+    <div class="fr-summary" id="fr-summary"></div>
+
+    <div class="fr-chart-wrap">
+      <div class="fr-chart" id="fr-chart"></div>
+    </div>
+
+    <div class="fr-readings">
+      <div class="fr-panel">
+        <div class="fr-panel-head">
+          <h2 class="fr-h2">Luận giải theo khía cạnh</h2>
+          <button type="button" class="fr-btn fr-btn-primary fr-btn-sm" id="fr-load-aspects">Xem luận giải</button>
+        </div>
+        <div class="fr-aspects" id="fr-aspects"></div>
+      </div>
+
+      <div class="fr-panel">
+        <div class="fr-panel-head">
+          <h2 class="fr-h2">Tử vi theo đại vận</h2>
+          <button type="button" class="fr-btn fr-btn-primary fr-btn-sm" id="fr-load-daivan">Xem đại vận</button>
+        </div>
+        <div class="fr-daivan" id="fr-daivan"></div>
+      </div>
+
+      <div class="fr-panel fr-chat-panel">
+        <div class="fr-panel-head">
+          <h2 class="fr-h2">Đối thoại với AI</h2>
+        </div>
+        <p class="fr-chat-intro">Hỏi bất cứ điều gì về lá số — giải thích thuật ngữ, tên sao, hay ý nghĩa luận giải.</p>
+        <div class="fr-chat-log" id="fr-chat-log" aria-live="polite"></div>
+        <form class="fr-chat-form" id="fr-chat-form">
+          <input type="text" id="fr-chat-input" placeholder="Ví dụ: Sao Thất Sát nghĩa là gì?" autocomplete="off" />
+          <button type="button" class="fr-btn fr-btn-voice-sm" id="fr-chat-voice" title="Hỏi bằng giọng nói">🎙️</button>
+          <button type="submit" class="fr-btn fr-btn-primary">Gửi</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="fr-restart">
+      <button type="button" class="fr-btn fr-btn-ghost" id="fr-restart">Lập lá số khác</button>
+    </div>
+  </section>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('fate_reader.static', filename='js/fate_reader.js') }}"></script>
+{% endblock %}

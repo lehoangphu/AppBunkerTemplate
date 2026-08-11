@@ -14,6 +14,7 @@ import pwa
 from anle import bp as anle_bp
 from bookreader import bp as bookreader_bp
 from bookreader.stream import register_stream as register_bookreader_stream
+from fate_reader import bp as fate_reader_bp
 from legalrally import bp as legalrally_bp
 from masterbuilder import bp as masterbuilder_bp
 from meetingapp import bp as meetingapp_bp
@@ -50,6 +51,7 @@ app.register_blueprint(legalrally_bp)
 app.register_blueprint(meetingapp_bp)
 app.register_blueprint(masterbuilder_bp)
 app.register_blueprint(anle_bp)
+app.register_blueprint(fate_reader_bp)
 
 # WebSocket support: the VoiceAssistant's full-duplex voice bridge, the translators' simultaneous
 # face-to-face mode and their live meeting rooms, and the Book Reader's discussion mode. flask-sock

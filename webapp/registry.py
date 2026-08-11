@@ -123,4 +123,16 @@ SUB_APPS: list[SubApp] = [
         theme_color="#7c3aed",
         owner="lequocan2001@gmail.com",
     ),
+    SubApp(
+        name="Fate Reader",
+        description=(
+            "Nhập ngày, giờ và giới tính bằng giọng nói hay bàn phím để lập lá số tử vi, xem "
+            "luận giải theo từng khía cạnh và đại vận, rồi trò chuyện với AI về lá số."
+        ),
+        url="/fate_reader",
+        tag="In development",
+        short_name="Fate Reader",
+        theme_color="#b8860b",
+        owner="vy@doventures.vc",
+    ),
 ]

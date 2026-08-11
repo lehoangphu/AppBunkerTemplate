@@ -1,0 +1,435 @@
+/* Fate Reader — a tử vi reader. Builds on the shared design tokens in static/css/style.css.
+   All classes are prefixed .fr- so nothing leaks between apps. */
+
+.fr {
+  --fr-accent: #b8860b;
+  --fr-accent-soft: rgba(184, 134, 11, 0.12);
+  --fr-ink: var(--text);
+  width: 100%;
+  max-width: var(--measure);
+  margin: 0 auto;
+}
+
+.fr-hero {
+  text-align: center;
+}
+.fr-title {
+  margin: 0;
+  font-size: clamp(2rem, 6vw, 3rem);
+  letter-spacing: -0.02em;
+}
+.fr-lede {
+  margin: 0.5rem auto 0;
+  max-width: 34rem;
+}
+
+/* Cards & steps ---------------------------------------------------------- */
+
+.fr-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 1.5rem;
+  margin: 0 auto;
+  max-width: 40rem;
+}
+
+.fr-h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.fr-fields {
+  display: grid;
+  gap: 1rem;
+  margin: 1.25rem 0;
+}
+@media (min-width: 34rem) {
+  .fr-fields {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .fr-edit {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.fr-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.fr-field input,
+.fr-field select {
+  font-size: 16px; /* keep >=16px so iOS does not zoom on focus */
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+}
+.fr-field input:focus,
+.fr-field select:focus {
+  outline: 2px solid var(--fr-accent);
+  outline-offset: 1px;
+}
+
+/* Buttons ---------------------------------------------------------------- */
+
+.fr-btn {
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.65rem 1.2rem;
+  background: var(--surface);
+  color: var(--text);
+  transition: transform 0.05s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.fr-btn:active {
+  transform: translateY(1px);
+}
+.fr-btn-primary {
+  background: var(--fr-accent);
+  border-color: var(--fr-accent);
+  color: #fff;
+  font-weight: 600;
+}
+.fr-btn-primary:hover {
+  filter: brightness(1.05);
+}
+.fr-btn-ghost {
+  background: transparent;
+}
+.fr-btn-sm {
+  padding: 0.45rem 0.9rem;
+  font-size: 0.9rem;
+}
+.fr-btn[disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.fr-btn-voice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--fr-accent-soft);
+  border-color: transparent;
+  color: var(--fr-accent);
+  font-weight: 600;
+}
+.fr-btn-voice[aria-pressed="true"] {
+  background: var(--fr-accent);
+  color: #fff;
+  animation: fr-pulse 1.2s ease-in-out infinite;
+}
+.fr-btn-voice-sm {
+  background: var(--fr-accent-soft);
+  border-color: transparent;
+  color: var(--fr-accent);
+}
+.fr-btn-voice-sm[aria-pressed="true"] {
+  background: var(--fr-accent);
+  color: #fff;
+}
+@keyframes fr-pulse {
+  50% {
+    box-shadow: 0 0 0 6px var(--fr-accent-soft);
+  }
+}
+
+.fr-voice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+.fr-voice-hint {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  flex: 1 1 12rem;
+}
+.fr-voice-transcript {
+  margin: 0.75rem 0 0;
+  padding: 0.6rem 0.8rem;
+  background: var(--fr-accent-soft);
+  border-radius: 8px;
+  font-style: italic;
+}
+
+.fr-error {
+  color: var(--accent);
+  font-size: 0.9rem;
+  margin: 0.5rem 0 0;
+}
+
+.fr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 1rem;
+}
+.fr-confirm-line {
+  font-size: 1.05rem;
+  line-height: 1.7;
+}
+
+/* Chart summary ---------------------------------------------------------- */
+
+.fr-summary {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+@media (min-width: 40rem) {
+  .fr-summary {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+.fr-sum-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--fr-accent);
+  border-radius: 10px;
+  padding: 0.9rem 1.1rem;
+}
+.fr-sum-card h3 {
+  margin: 0 0 0.35rem;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.fr-sum-card p {
+  margin: 0;
+  line-height: 1.6;
+}
+.fr-elements {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+}
+.fr-el {
+  font-size: 0.85rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: var(--fr-accent-soft);
+  color: var(--fr-accent);
+  font-weight: 600;
+}
+.fr-el[data-strong="1"] {
+  background: var(--fr-accent);
+  color: #fff;
+}
+
+/* The 12-palace địa bàn ------------------------------------------------- */
+
+.fr-chart-wrap {
+  overflow-x: auto;
+  margin-bottom: 1.5rem;
+}
+.fr-chart {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: repeat(4, minmax(6.5rem, auto));
+  gap: 4px;
+  min-width: 30rem;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.fr-cell {
+  background: var(--surface);
+  padding: 0.5rem 0.55rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+  position: relative;
+}
+.fr-cell-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.3rem;
+}
+.fr-cell-name {
+  font-weight: 700;
+  color: var(--fr-accent);
+}
+.fr-cell-branch {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.fr-cell[data-menh="1"] {
+  outline: 2px solid var(--fr-accent);
+  outline-offset: -2px;
+}
+.fr-cell-than {
+  font-size: 0.68rem;
+  color: #fff;
+  background: var(--fr-accent);
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  align-self: flex-start;
+}
+.fr-stars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.4rem;
+  line-height: 1.35;
+}
+.fr-star {
+  font-size: 0.78rem;
+}
+.fr-star[data-kind="chính"] {
+  font-weight: 700;
+  color: var(--text);
+}
+.fr-star[data-kind="hóa"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.fr-star[data-kind="phụ"] {
+  color: var(--muted);
+}
+.fr-center {
+  grid-column: 2 / 4;
+  grid-row: 2 / 4;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 1rem;
+  text-align: center;
+}
+.fr-center h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.fr-center p {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+/* Readings --------------------------------------------------------------- */
+
+.fr-readings {
+  display: grid;
+  gap: 1.25rem;
+}
+.fr-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 1.25rem;
+}
+.fr-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.fr-aspect {
+  border-top: 1px solid var(--line);
+  padding-top: 0.85rem;
+  margin-top: 0.85rem;
+}
+.fr-aspect h4 {
+  margin: 0 0 0.3rem;
+  color: var(--fr-accent);
+  font-size: 0.95rem;
+}
+.fr-aspect p {
+  margin: 0;
+  line-height: 1.7;
+}
+.fr-daivan-item {
+  border-top: 1px solid var(--line);
+  padding: 0.7rem 0;
+  line-height: 1.7;
+}
+.fr-daivan-item:first-child {
+  border-top: none;
+}
+.fr-daivan-age {
+  font-weight: 700;
+  color: var(--fr-accent);
+}
+.fr-note {
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin: 0.75rem 0 0;
+}
+.fr-spinner {
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin-top: 0.75rem;
+}
+
+/* Chat ------------------------------------------------------------------- */
+
+.fr-chat-intro {
+  margin: 0.5rem 0 0.75rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.fr-chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  max-height: 22rem;
+  overflow-y: auto;
+  margin-bottom: 0.75rem;
+}
+.fr-msg {
+  padding: 0.6rem 0.85rem;
+  border-radius: 12px;
+  max-width: 85%;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.fr-msg-user {
+  align-self: flex-end;
+  background: var(--fr-accent);
+  color: #fff;
+  border-bottom-right-radius: 3px;
+}
+.fr-msg-ai {
+  align-self: flex-start;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-bottom-left-radius: 3px;
+}
+.fr-chat-form {
+  display: flex;
+  gap: 0.5rem;
+}
+.fr-chat-form input {
+  flex: 1;
+  font-size: 16px;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+}
+.fr-chat-form input:focus {
+  outline: 2px solid var(--fr-accent);
+}
+
+.fr-restart {
+  text-align: center;
+  margin: 1.75rem 0 0.5rem;
+}
