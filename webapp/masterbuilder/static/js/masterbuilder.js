@@ -54,8 +54,6 @@
       "btn.submit": "Submit",
       "badge.newApp": "new app",
       "task.untitled": "(untitled)",
-      "btn.claim": "Claim",
-      "btn.markDone": "Mark done",
       "table.empty": "Nothing here.",
       "board.unavailable": "The queue is unavailable right now.",
       "err.chooseApp": "Choose an app, or name the new app to create.",
@@ -119,8 +117,6 @@
       "btn.submit": "Gửi",
       "badge.newApp": "ứng dụng mới",
       "task.untitled": "(chưa có tiêu đề)",
-      "btn.claim": "Nhận",
-      "btn.markDone": "Đánh dấu xong",
       "table.empty": "Không có gì ở đây.",
       "board.unavailable": "Hàng đợi hiện không khả dụng.",
       "err.chooseApp": "Hãy chọn một ứng dụng, hoặc đặt tên cho ứng dụng mới cần tạo.",
@@ -369,30 +365,6 @@
     return d + "d " + (h % 24) + "h";
   }
 
-  function actionFor(board, task) {
-    if (board === "pending") {
-      const btn = document.createElement("button");
-      btn.className = "mb-btn mb-claim";
-      btn.type = "button";
-      btn.textContent = t("btn.claim");
-      btn.addEventListener("click", function () {
-        claimTask(task.taskId);
-      });
-      return btn;
-    }
-    if (board === "running") {
-      const btn = document.createElement("button");
-      btn.className = "mb-btn mb-done";
-      btn.type = "button";
-      btn.textContent = t("btn.markDone");
-      btn.addEventListener("click", function () {
-        completeTask(task.taskId);
-      });
-      return btn;
-    }
-    return document.createTextNode("");
-  }
-
   function rowFor(board, task) {
     const tr = document.createElement("tr");
     tr.dataset.taskId = task.taskId;
@@ -425,10 +397,6 @@
       tr.appendChild(tdWait);
     }
 
-    const tdAct = document.createElement("td");
-    tdAct.className = "mb-col-act";
-    tdAct.appendChild(actionFor(board, task));
-    tr.appendChild(tdAct);
     return tr;
   }
 
@@ -462,7 +430,7 @@
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.className = "mb-empty-row";
-      td.colSpan = board === "completed" ? 6 : 4;
+      td.colSpan = board === "completed" ? 5 : 3;
       td.textContent = t("table.empty");
       tr.appendChild(td);
       tbody.appendChild(tr);
@@ -498,19 +466,6 @@
     renderTable("pending", body.pending);
     renderTable("running", body.running);
     renderTable("completed", body.completed);
-  }
-
-  async function claimTask(taskId) {
-    await getJson(BASE + "/api/tasks/" + encodeURIComponent(taskId), { method: "DELETE" });
-    // Whether we won it (200) or another agent did (404), it is no longer pending — reload.
-    refresh();
-  }
-
-  async function completeTask(taskId) {
-    await getJson(BASE + "/api/tasks/" + encodeURIComponent(taskId) + "/complete", {
-      method: "POST",
-    });
-    refresh();
   }
 
   // --- Attached pictures ----------------------------------------------------
@@ -1064,7 +1019,7 @@
     applyStaticI18n();
     reflectLangButtons();
     // Keep the talk button label in sync with its listening state, and re-render the board so the
-    // dynamically built cells (Claim / Mark done / empty-state) pick up the new language.
+    // dynamically built cells (empty-state) pick up the new language.
     if (talk.listening !== undefined) {
       setTalkState(talk.listening);
     }

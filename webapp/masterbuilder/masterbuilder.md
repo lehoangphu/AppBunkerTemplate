@@ -29,9 +29,11 @@ owned by whoever filed it, and stamps `payload.taskTitle` with an **auto-generat
 summarising the instruction (see [Auto-generated task titles](#auto-generated-task-titles)).
 **Queue** shows **three tables — Pending, Running and Completed** — each
 listing the latest 5 tasks with a numbered pager (1, 2, …) at the bottom right; the Chat-style **tab
-badge counts the pending tasks**. Pending rows have a **Claim** button (→ running); running rows have
-a **Mark done** button (→ completed). The dashboard's own fetches are same-origin, so they are
-authorised even when a token is set.
+badge counts the pending tasks**. The tables are **read-only in the UI** — there are no per-row
+action buttons. Claiming a pending task (→ running) and marking a running task done (→ completed) are
+done by **agents calling the API programmatically** (`POST /api/tasks/claim`, `DELETE
+/api/tasks/{taskId}`, `POST /api/tasks/{taskId}/complete`); the dashboard only files and displays
+tasks. The dashboard's own fetches are same-origin, so they are authorised even when a token is set.
 
 The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
 **Completed** — Task, Owner, Completed, Running, Waiting. In every table the **Task** cell shows a
@@ -154,7 +156,7 @@ How it works, all in `static/js/masterbuilder.js`:
   `data-i18n-aria="key"` (the maximize/minimize buttons' `title` and `aria-label`) or
   `data-i18n-html="key"` (the API bearer-token note, whose translation keeps its `<code>` tags).
   `applyStaticI18n()` walks those attributes and also sets `<html lang>` to `en`/`vi`.
-- **Dynamically built strings** — the Queue tables' *Claim* / *Mark done* buttons, the *"Nothing
+- **Dynamically built strings** — the Queue tables' *"Nothing
   here."* empty row, the "new app" badge, the board-unavailable and add-task notes, and every "Talk
   to edit" status line — are produced through `t()`, so switching language and re-rendering the board
   (`refresh()` is called on toggle when the Queue tab is open) relabels them too.
