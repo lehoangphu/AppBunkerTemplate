@@ -1,0 +1,368 @@
+# Fate Reader — rebuild spec
+
+An interactive Vietnamese **tử vi** (Tử Vi Đẩu Số / Zi Wei Dou Shu) reader. A user enters their birth
+date, hour and gender — by typing or by voice — confirms or edits it, then gets a computed twelve-
+palace chart with a plain-language summary to verify it is theirs, an AI reading across six life
+aspects and every đại vận, and an "Đối thoại với AI" panel to ask questions about the chart.
+
+The whole interface is **bilingual — Vietnamese by default, English optional** — via a two-button
+language selector (Tiếng Việt / English) at the top-left of the hero; the choice persists in
+`localStorage` and is sent to the server on every AI call so the readings come back in the chosen
+language. Voice input gives **immediate on-screen feedback**
+(listening / the heard text / a clear error) so a mic press is never silent.
+
+This document describes the app in enough detail to rebuild it from scratch. It is mirrored to
+`Q:\g\documentation\fate_reader.md`; keep both identical when behaviour changes.
+
+## File map
+
+```
+webapp/fate_reader/
+  __init__.py                       # blueprint (/fate_reader), index route, registers the API
+  api.py                            # JSON API: /config, /api/chart, /api/interpret, /api/dai-van, /api/chat, /api/saved
+  lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
+  tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
+  llm.py                            # Azure OpenAI gpt-5.6-terra: aspect + đại vận readings, chat
+  schema.py                         # the fate_reader_charts table (lazy, concurrency-tolerant)
+  store.py                          # save/list/get/delete a user's charts, scoped by Google sub
+  fate_reader.md                    # this file
+  templates/fate_reader/index.html  # the single-page UI (three steps)
+  static/css/fate_reader.css        # all styling, prefixed .fr-
+  static/js/fate_reader.js          # client logic: voice, flow, chart render, AI calls, export, save
+```
+
+The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
+AI call, so any worker can serve any request. It gains **one optional stateful feature**: a signed-in
+user can **save** a cast chart to their account (see [Accounts & saved charts](#accounts--saved-charts)),
+which uses the shared PostgreSQL database via its own `fate_reader_charts` table. Everything else — and
+the whole app when signed out or when the database is down — is unaffected. (The home launcher still
+records opens in its own `home_` tables, as for every app.)
+
+## Architecture
+
+Two layers, deliberately separated:
+
+1. **The chart is pure maths and always available.** `lunar.py` turns the Gregorian birth date into a
+   lunar date; `tuvi.py` casts the whole chart from it with the classical "an sao" rules. Neither
+   touches the network, so `/api/chart` never fails for want of a service.
+2. **The reading is an optional AI layer on top.** `llm.py` asks gpt-5.6-terra to interpret the
+   *computed* chart in Vietnamese. Per the platform degradation rule, when terra is unconfigured the
+   whole reading capability disables itself: `/config` reports `ai: false`, the client hides the
+   reading buttons and the chat box, and the raw chart still renders in full.
+
+terra is chosen because its credentials (`AZURE_OPENAI_TERRA_*`) are among the few set on the App
+Service, so the reading works in production with no extra configuration. The key never leaves the
+server.
+
+3. **Saving is an optional account layer on top of both.** A user signed in with the platform Google
+   OAuth (`webapp/auth.py`) can save a cast chart under a name and load it back later. This is the only
+   part that touches a database (`store.py` / `schema.py`), scoped strictly by the owner's Google
+   `sub`. Per the platform degradation rule, when the database or auth is unconfigured the feature
+   disables itself — `/config` reports `save`/`auth` `false`, the client hides the save panel and
+   saved-charts list — and casting, reading and export all keep working.
+
+### Why the chart maths is worth trusting
+
+The engine implements the standard algorithm, verified against published "an sao" tables:
+
+- **Lunar conversion** — the well-known Hồ Ngọc Đức astronomical algorithm (new-moon + sun-longitude),
+  timezone UTC+7. Pure Python, no dependency.
+- **Palaces (cung)** — Mệnh = `(month + 1 − hourBranch) mod 12`, Thân = `(month + 1 + hourBranch) mod
+  12`. The twelve palaces are named going **nghịch** (counter-clockwise, *decreasing* branch) from
+  Mệnh: `Mệnh, Huynh Đệ, Phu Thê, Tử Tức, Tài Bạch, Tật Ách, Thiên Di, Nô Bộc, Quan Lộc, Điền Trạch,
+  Phúc Đức, Phụ Mẫu`. This direction is fixed — it does **not** depend on gender or âm/dương. (A
+  reversed list here previously mislabeled 10 of the 12 palaces, sparing only Mệnh and its opposite
+  Thiên Di; e.g. a chart with Mệnh at Tý put Quan Lộc at Thìn, Tài Bạch at Thân and Phu Thê thủ Thân
+  at Tuất — matching tuvi.vn.) Each palace's can comes from Ngũ Hổ Độn off the birth-year stem.
+- **Ngũ Hành Cục** — the nạp âm element of the Mệnh palace's can-chi (Thủy→2, Mộc→3, Kim→4, Thổ→5,
+  Hỏa→6).
+- **Fourteen major stars** — Tử Vi is placed from the cục and lunar day by the classic deficit method
+  (verified against the Thủy Nhị Cục table); Thiên Phủ mirrors it across the Dần–Thân axis
+  (`(4 − TửVi) mod 12`); the two series then fan out at their fixed offsets.
+- **Auxiliary stars** — Lộc Tồn / Kình Dương / Đà La and Thiên Khôi / Thiên Việt from the year stem,
+  Văn Xương / Văn Khúc from the hour, Tả Phụ / Hữu Bật from the month, and the Tứ Hóa (Lộc/Quyền/Khoa/
+  Kỵ) attached to whichever palace holds their target star.
+- **Lục sát & Thiên Mã** (`kind: "phụ"`) — Địa Kiếp = `(Hợi + hour)` thuận, Địa Không = `(Hợi − hour)`
+  nghịch; Hỏa Tinh / Linh Tinh from the year-branch tam hợp (Hỏa thuận, Linh nghịch by the hour, the
+  pairing tuvi.vn uses); Thiên Mã fixed on a tứ-Sinh branch by the year-branch tam hợp. All verified
+  against the reference chart Đinh Mão / giờ Tỵ (Kiếp Thìn, Không Ngọ, Hỏa Dần, Linh Tỵ, Mã Tỵ).
+- **Three twelve-star cycles** (`kind: "vòng"`) — vòng Tràng Sinh (12 life stages from a Cục-fixed
+  branch, running in the life direction), vòng Thái Tuế (from the year branch, always thuận) and vòng
+  Bác Sĩ / Lộc Tồn (from Lộc Tồn, running in the **life direction** — Dương Nam / Âm Nữ thuận, Âm Nam
+  / Dương Nữ nghịch — the *same* rule as Tràng Sinh, **not** the year stem's âm/dương alone. Keying it
+  off the stem previously put it out of step with Tràng Sinh: an âm-year female, e.g. Đinh Mão nữ, got
+  Bác Sĩ running nghịch while her Tràng Sinh ran thuận — an internal contradiction. For Đinh Mão / giờ
+  Tỵ, nữ it runs thuận: Bác Sĩ Ngọ, Lực Sĩ Mùi, Thanh Long Thân, Tiểu Hao Dậu).
+- **Tuần & Triệt** (`kind: "tuần"` / `"triệt"`) — Tuần Không is the two-branch gap of the year's giáp
+  decade (`start = (yearChi − yearCan + 10) mod 12`, that branch and the next); Triệt Lộ is the
+  two-branch pair fixed by the year stem. Verified: Đinh Mão → Tuần Tuất–Hợi, Triệt Dần–Mão.
+- **Đại vận** — ten-year periods starting at the Mệnh palace at age = cục, moving forward for dương
+  nam / âm nữ and backward for âm nam / dương nữ (yang = even year stem).
+- **Tứ Trụ / Bát Tự (four pillars)** — the can-chi of year, month, day and hour. A *solar*
+  construction, separate from the lunar date the chart is cast from: the day pillar runs on the
+  unbroken sexagenary cycle keyed to the Julian day number, the hour pillar comes from the day stem by
+  Ngũ Thử Độn, and the **month pillar is decided by the solar term (tiết khí) at the birth instant** —
+  read off the Sun's ecliptic longitude, so a birth right on a term boundary lands in the correct
+  month (6/5/1987 10:30 sits just past Lập Hạ at 45°, so tháng Ất Tỵ, not Giáp Thìn). Verified:
+  6/5/1987 giờ Tỵ → Đinh Mão / Ất Tỵ / Ất Mão / Tân Tỵ. `banMenh` is the year's nạp âm (Đinh Mão →
+  Lư Trung Hỏa, hành Hỏa).
+- **Ngũ hành balance & highlights** — tallies the five elements across the **bát tự**: each of the
+  four pillars' stems plus every hidden stem (tàng can) inside its branch. This is the person's real
+  ngũ hành — Đinh Mão / Ất Tỵ / Ất Mão / Tân Tỵ comes out Mộc 4, Kim 3, Hỏa 3, Thổ 2, **Thủy 0**,
+  matching a hand reading. It replaces the old tally of the fourteen chính tinh's fixed natures, which
+  was **the same on every chart** (Thủy 5, Thổ 3, Kim/Mộc/Hỏa 2 — the fourteen stars always appear
+  once each), so it wrongly reported "nhiều Thủy" for everyone. The engine names the strongest/weakest
+  element and seeds a one-line personality note from the Mệnh stars. This is the "does this chart feel
+  like me?" check that most often exposes a **wrong birth hour**. The Cục element is reported alongside
+  (`cucElement`) but deliberately kept out of the tally, which is pure Tứ Trụ.
+
+## Routes
+
+All under the `fate_reader` blueprint, prefix `/fate_reader`.
+
+| Method | Path | Purpose | Success | Failure |
+| ------ | ---- | ------- | ------- | ------- |
+| GET  | `/fate_reader/` | The single-page app | 200 HTML | — |
+| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], ruleset{}, auth, save}` | — |
+| POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
+| POST | `/fate_reader/api/interpret` | Six-aspect reading | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
+| POST | `/fate_reader/api/dai-van` | Đại vận reading | 200 `{text}` | 400 · 502 · 503 |
+| POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
+| GET  | `/fate_reader/api/saved` | List the signed-in user's saved charts | 200 `{charts[]}` | 401 · 503 |
+| POST | `/fate_reader/api/saved` | Save the current chart under a name | 200 `{chart}` | 400 · 401 · 503 |
+| GET  | `/fate_reader/api/saved/<id>` | Load one saved chart in full | 200 `{chart}` | 401 · 404 · 503 |
+| DELETE | `/fate_reader/api/saved/<id>` | Delete one saved chart | 200 `{ok:true}` | 401 · 404 · 503 |
+
+### `POST /api/chart`
+
+Body: `{ "day": int, "month": int, "year": int, "hour": 0–23, "gender": "nam"|"nữ" }`. Validates ranges
+(year 1900–2100) and normalises gender. Returns the full chart object: `lunar`, `cuc`/`cucName`,
+`menh`, `than`, `palaces[]` (each with `name`, `branchName`, `can`, `stars[]` of `{name, kind}` where
+`kind` ∈ `chính`/`phụ`/`hóa`/`vòng`/`tuần`/`triệt`, and `isThan`), `daiVan[]`, `pillars[]` (the four
+Tứ Trụ, each `{label, can, chi, name, canIndex, chiIndex}`), `banMenh` (`{name, element}`),
+`elementBalance` and `highlights`. It also carries `ruleset` — the versioned casting configuration
+and disclosures the chart was produced under (see [Ruleset & disclosures](#ruleset--disclosures)).
+
+### Ruleset & disclosures
+
+Tử Vi Đẩu Số has **no single universal "an sao"**: schools disagree over the Tứ Hóa table, the
+day boundary, the time basis and the leap-month method, and the civil timezone of a historical birth
+is itself uncertain. So a chart is only reproducible and honest if it records *which* rules produced
+it. `tuvi.py` holds one `RULESET` descriptor (exposed by `tuvi.ruleset()`), stamps it onto every
+chart as `chart.ruleset`, and returns it from `/config` so a client can show it without casting. It
+is also fed to the model in `llm._chart_brief`, so the AI interprets *this* chart's rules rather than
+silently reconciling a conflicting tradition. The current values — describing the engine's **real**
+behaviour, so **do not change a formula without bumping `RULESET["version"]`** — are:
+
+| Field | Value | Meaning |
+| ----- | ----- | ------- |
+| `id` / `version` | `FR_VI_CORE_1.0` / `1.0` | The ruleset a saved chart was cast under |
+| `school` | CORE / Tam Hợp (phổ thông VN) | The scope implemented today |
+| `primaryEdition` / `editionStatus` | `null` / *unpinned* | No printed edition pinned line-by-line yet — cross-checked against tuvi.vn |
+| `timeBasis` | `civil` | Historical civil clock time; **no** true-solar correction, no birthplace/longitude collected |
+| `dayBoundary` | `00:00` | Day rolls at civil midnight; a 23:00–23:59 birth is giờ Tý but stays on the ending civil day (dạ/vãn Tý). The 23:00 alternative is **not** applied |
+| `leapMonthMethod` | astronomical (Hồ Ngọc Đức) | Input is solar, so the lunar month/leap flag is derived, not chosen |
+| `tuHoaTable` | `trung_chau` | Canh → Thái Dương Lộc / Vũ Khúc Quyền / Thiên Phủ Khoa / Thiên Đồng Kỵ. Quan Thư / Quan Ký variants are **not** offered |
+| `timezone` | UTC+7, `source: fixed_assumption` | Reliable for modern VN births; **does not** model historical civil-time changes or DST |
+| `disclaimer` | — | Cultural/reference, not scientifically proven |
+| `notes` | `{vi, en}` | Short human-readable strings the UI summary card and export text show verbatim |
+
+**Known gaps deliberately not closed here** (they change formulas or need new input, so they are
+future, versioned work — the source guidance itself calls the full rule registry a large artifact to
+build *after* this versioning): a birthplace + IANA-timezone input with true-solar-time; selectable
+Tứ Hóa / Miếu-Vượng / day-boundary tables; per-star provenance ("vì sao an sao ở đây?" at star
+granularity); and a pinned printed edition with page-level citations. The ruleset descriptor is the
+foundation those build on.
+
+### `POST /api/interpret` · `/api/dai-van` · `/api/chat`
+
+Each takes `{ "chart": <the chart object from /api/chart>, "lang": "vi"|"en" }`; `/api/chat` also
+takes `question` and an optional `history[]` of `{role, content}`. `lang` (default `vi`) selects the
+language the model writes in — the aspect labels, đại vận periods and chat answers all come back in
+Vietnamese or English to match the UI. When terra is unconfigured they return **503** `unavailable`;
+on a model/transport failure, **502** `llm`. Error messages are localised to `lang`. The client
+renders the message and leaves the raw chart intact.
+
+`POST /api/chart` also accepts `lang` — it only affects the language of a validation error message;
+the chart itself is language-neutral data the client renders.
+
+## Language (bilingual UI)
+
+The reader ships in **Vietnamese (default) and English**, switched by a two-button segmented
+selector modelled on MasterBuilder's (`#fr-lang`, holding a **Tiếng Việt** and an **English**
+`.fr-lang-btn`, the active one highlighted). It sits at the **top-left** of the hero so it never
+overlaps the account pill fixed at the top-right. `fate_reader.js` owns a `STR` dictionary keyed
+by string id with a `vi` and `en` table, and a `t(id)` lookup that falls back to Vietnamese for any
+missing key. Static markup carries the id in `data-i18n` (text), `data-i18n-ph` (placeholder) or
+`data-i18n-title` (title); `applyI18n()` walks those attributes on load and on every switch, and also
+sets `document.title` and `<html lang>`. Dynamic views (the confirm line, the summary cards, the 4×4
+board centre, aspect labels, the đại vận age markers) are rebuilt through `t()` too, so switching
+language re-renders whatever is on screen. The current chart's AI readings are cleared on switch so
+they can be re-fetched in the new language; the computed chart itself does not change. The choice is
+stored in `localStorage["fate_reader.lang"]`. The **hour `<select>`** carries language-specific
+labels (`HOURS_BY_LANG`): the twelve earthly branches in Vietnamese (`Tý (23–1h)` …) or the Vietnamese
+zodiac animals in English (`Rat (23:00–01:00)`, `Cat …`, `Pig …`), repopulated on a language switch
+while preserving the selected branch — so the birth hour no longer stays Vietnamese in English mode.
+The server side is already bilingual: `api.py` reads
+`lang` and passes it to `llm.py`, which carries a full English persona, role labels and instructions
+alongside the Vietnamese ones.
+
+Voice recognition follows the language too — `SpeechRecognition.lang` is `vi-VN` or `en-US`, and the
+transcript parser (`parseSpeech`) understands both Vietnamese keywords (ngày/tháng/năm/giờ, nam/nữ)
+and English ones (day/month/year/hour, month names, am/pm, male/female), including ordinal suffixes
+like "11th". The **hour** is matched from clock notation (`10.30`, `10:30`, `10h30`), number-first
+(`10 giờ`, `10 giờ30`, `10 o'clock`) *and* keyword-first (`giờ 10`, `at 10`). Clock and number-first
+are tried before keyword-first because in Vietnamese `10 giờ 30` / `10.30` means 10:30 — the hour is
+the number *before* the separator/`giờ` and the number after it is minutes, so reading keyword-first
+would wrongly take the minutes as the hour. The 1–2 digit number is anchored to a whole token (and
+the minute field constrained to 00–59) so a 4-digit year (`1990 giờ`, `10.1987`) is never read as an
+hour. Spelled-out hours (`mười giờ`) work too. Gender words carrying a trailing diacritic — notably
+`nữ` — are matched on whitespace boundaries rather than `\b`, because JavaScript's `\b` keys off
+ASCII word characters and silently failed to detect `nữ` (female).
+
+## The UI (three steps)
+
+`index.html` is one page with three `.fr-step` sections toggled by `hidden`; `fate_reader.js` drives
+them.
+
+1. **Input** — a date picker, an hour `<select>` (twelve giờ với khung thời gian), a gender select, and
+   a **"Nói thông tin"** voice button. Voice uses the browser `SpeechRecognition` (`vi-VN` or `en-US`
+   to match the UI language); the spoken transcript is parsed for date/hour + gender and dropped into
+   the fields. **Every mic press gives immediate feedback** in a status line (`#fr-voice-status`):
+   "listening…", then the heard text, or a specific error (mic permission denied, no speech heard,
+   network failure, no microphone). **While the mic is actively recording** the status line shows a
+   blinking red dot (`.fr-recording`) and the pressed mic glyph blinks/pulses, so it is unmistakable
+   that capture is live; the indicator clears on result, error or stop (respects
+   `prefers-reduced-motion`). Pressing the button again while listening stops it, and a double
+   start is guarded. Voice is **progressive** — when `SpeechRecognition` is missing, the mic buttons
+   hide and typing still works.
+2. **Confirm/Edit** — echoes the captured data for the user to confirm. "Chỉnh sửa" reveals dropdowns
+   (ngày, tháng, năm, giờ, giới tính) *and* a voice re-entry button, so a correction can be spoken or
+   picked. "Đúng rồi, lập lá số" casts the chart. Confirming (or applying edits) is what normalises the
+   captured input into the canonical `state.birth` metadata — `{day, month, year, hour, gender}` — the
+   single source of truth every later view derives from, never the raw transcript. Casting is
+   **resilient**: `castChart()` disables the button and shows an "Đang lập lá số…" busy label while the
+   POST is in flight, and because a chart is pure idempotent maths server-side it **retries a transient
+   failure** (a network blip or a `5xx` from the single busy worker) up to twice with a short backoff
+   before showing an error. The shared `postJSON` helper aborts a hung request after 20s and tolerates a
+   non-JSON body (a proxy `502/504` HTML page), so a real HTTP status can never surface to the user as a
+   bare "Có lỗi kết nối".
+3. **Chart & readings** — a summary grid (âm lịch + năm can-chi, cục & Mệnh/Thân, ngũ hành chips with
+   the strongest highlighted, a personality line, and an explicit *"kiểm chứng giờ sinh"* card), the
+   traditional 4×4 địa bàn (each palace positioned by its branch, Mệnh outlined, Thân badged, Tứ Hóa
+   in the accent colour), three reading panels: **Luận giải theo khía cạnh** (six aspects on
+   demand), **Tử vi theo đại vận** (every period, oldest→last), and **Đối thoại với AI** (a chat box,
+   optionally spoken), and an **"Xuất thông tin" (Export details)** panel. "Lập lá số khác" returns to
+   step 1.
+
+### Export — normalised birth metadata
+
+The export panel (`.fr-export-panel`) turns the confirmed birth metadata into a plain-text block the
+user can save or share. It is built entirely from the normalised `state.birth` metadata plus the
+computed chart's lunar/cục fields (`birthMetadata()` → `exportText()`), **never** from the raw voice
+transcript, so what is exported always matches what is displayed and only accurate date/hour/gender
+values are used. The block lists gender, solar birth date, birth hour (with its two-hour giờ branch),
+lunar date + năm can-chi and cục / Mệnh–Thân. Two buttons act on it:
+
+- **Sao chép / Copy** — copies the block via `navigator.clipboard`, falling back to a hidden
+  `<textarea>` + `execCommand("copy")` for older/insecure contexts, and reports success or a
+  select-and-copy-manually hint in `#fr-export-status`.
+- **Tải xuống / Download** — offers the block as `fate-reader-YYYY-MM-DD.txt` (the solar birth date)
+  via a `Blob` object URL.
+
+The panel is fully bilingual (its labels re-render on a language switch, since `renderChart()` calls
+`renderExport()`), so a chart cast from Vietnamese or English voice input exports in the active
+language. The export needs no server call — the metadata already lives on the client.
+
+### Accounts & saved charts
+
+A user can **save a cast chart to their account** and load it back later. This is the app's only
+stateful feature and it is entirely optional — it appears only when both the platform Google OAuth and
+the database are configured (`/config` `auth` and `save`).
+
+- **Identity is the shared platform sign-in.** There is no Fate-Reader login. `auth.py`'s Google
+  button already shows on every app via `base.html`; a chart is scoped to the signed-in user's Google
+  `sub`, so accounts never see each other's charts. `store.py` enforces the scope on every read, list
+  and delete.
+- **Save panel (step 3).** Below the export panel, a signed-in user sees a name field, a **voice mic**
+  to speak the name (same `SpeechRecognition` as the birth input, following the UI language), and a
+  **Save** button. Saving posts `{name, birth, chart, lang}` to `POST /api/saved`; the name is
+  trimmed/clamped server-side (`normalise_name`, ≤120 chars). A signed-**out** user sees a short
+  prompt and a sign-in link instead of the form.
+- **Saved-charts list (step 1).** A signed-in user sees their saved charts newest-first, each with an
+  **Open** (loads it back to the chart step via `GET /api/saved/<id>`) and **Delete**
+  (`DELETE /api/saved/<id>`) action. The list is hidden entirely when signed out or when saving is off.
+- **Filtering the saved list (step 1).** Above the list a **filter box** (`#fr-saved-filter`, "Lọc lá
+  số theo tên…") narrows the saved charts by name as the user types, with a **"Xoá bộ lọc" (Clear
+  filter)** button that appears only while a query is active. Matching is **case- and
+  diacritic-insensitive** (`foldText()` strips tone marks via `NFD` and maps `đ→d`), so a typed "hang"
+  finds "Hằng". The whole view is driven by one function, `renderSaved()`: it hides the entire section
+  when nothing is saved, otherwise shows the filter row, renders the matching rows, and shows a **"no
+  match" note** (`#fr-saved-nomatch`) when the query excludes everything — distinct from having no saved
+  charts at all. Filtering is **purely client-side** over the already-loaded `state.savedCharts`, so it
+  needs no server call and the filter query is held in `state.savedFilter`. It re-applies on a language
+  switch. `renderSavedList()` now only builds the `<ul>`; section/empty/no-match visibility lives in
+  `renderSaved()`.
+- **Surviving the OAuth round-trip.** Signing in is a **top-level navigation** that reloads the page
+  and drops the in-memory chart. So when a signed-out user presses Save, the client stashes
+  `{birth, chart, name}` in `localStorage["fate_reader.pending"]` and navigates
+  `window.top.location` to `/auth/login?next=/fate_reader/` (the launcher frames apps in an iframe, so
+  the login link uses `target="_top"`). On the next load, once `/auth/me` confirms the user is signed
+  in, `restorePending()` re-renders that chart on step 3 and prefills the name, ready to save with one
+  click.
+- **Client caps.** The store keeps at most `MAX_CHARTS_PER_USER` (200) charts per user; the full
+  `{birth, chart}` object is stored verbatim as JSON so a load re-renders exactly what was cast.
+
+The 4×4 grid maps each branch to a fixed cell (Tỵ top-left … Hợi bottom-right), with a 2×2 centre
+holding the identity summary — the classic layout.
+
+## Environment variables
+
+The reading uses the shared terra credentials; saving reuses the platform database and Google OAuth —
+no variables are introduced by this app. All are read server-side.
+
+| Variable | Purpose | Set where |
+| -------- | ------- | --------- |
+| `AZURE_OPENAI_TERRA_ENDPOINT` | terra v1 Responses endpoint | `.env`, App Service |
+| `AZURE_OPENAI_TERRA_KEY` | terra api-key | `.env`, App Service |
+| `AZURE_OPENAI_TERRA_DEPLOYMENT` | terra deployment name | `.env`, App Service |
+| `DATABASE_URL` (or the Azure `*_CONNECTIONSTRING` shapes) | saved-charts storage | `.env`, App Service |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | platform Google sign-in for saving | `.env`, App Service |
+
+The terra credentials are already on the App Service, so the reading works in production out of the
+box. Saving lights up wherever the database and Google OAuth are configured; when either is missing the
+feature simply hides itself. Voice needs **no** server configuration — it is a browser capability.
+
+## Degradation matrix
+
+| Condition | Effect |
+| --------- | ------ |
+| terra unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes return 503/502, never 500. |
+| Browser without `SpeechRecognition` | Mic buttons hidden; a hint tells the user to type. Everything else works. |
+| Mic permission denied / no speech / network error | The voice status line shows a specific, localised message; the fields stay editable by hand. |
+| Invalid birth data | `/api/chart` → 400 with a message localised to `lang`; the input step shows it inline. |
+| Transient network blip / busy-worker 5xx while casting | `castChart()` retries the idempotent cast up to twice with a short backoff; `postJSON` aborts a hung request after 20s and never lets a non-JSON error body reject as a raw "connection error". Only a persistent failure shows `err.conn`. |
+| Signed out | Save panel shows a sign-in prompt; saved-charts list is hidden. Casting, reading and export all work. `/api/saved` → 401. |
+| Database down or unconfigured, or Google OAuth unconfigured | `/config` `save:false` (and `auth:false` if OAuth is off); the save panel and saved-charts list hide entirely. Saving routes return 401/503, never 500. Everything else — casting, reading, export — is unaffected. |
+
+## Known gaps / non-goals
+
+- The chart now casts the twelve palaces (correct nghịch direction), fourteen chính tinh, the phụ
+  tinh (incl. Địa Không/Kiếp, Hỏa/Linh, Thiên Mã), Tứ Hóa, the three twelve-star cycles (vòng Tràng
+  Sinh, Thái Tuế, Bác Sĩ — all three now in a consistent direction), Tuần & Triệt, cục, đại vận, the
+  Tứ Trụ / bát tự and a bát-tự-based ngũ hành. It does **not** yet place every minor sao lẻ (Đào Hoa,
+  Hồng Loan, Thiên Khốc, Thiên Hư, Thiên Hình, Thiên Riêu, Tam Thai/Bát Tọa, Long Trì/Phượng Các, Cô
+  Thần/Quả Tú…), nor compute tiểu vận within a đại vận, đại hạn/tiểu hạn or lưu niên for a specific
+  year — so it is closer to a compact Zi Wei chart than a fully populated Vietnamese one. The Canh-year
+  Tứ Hóa follows one common school; other schools differ. The Hỏa/Linh direction (Hỏa thuận, Linh
+  nghịch by the hour) matches tuvi.vn and the reference chart; some schools instead key Linh Tinh off
+  âm-dương/gender (which for an âm-year female would send it thuận) — a known school difference, left
+  as tuvi.vn has it so the chart stays verifiable against that reference.
+- The chart is **pure deterministic maths, not an LLM** — an-sao and bát-tự rules are exact and
+  reproducible, so casting the chart and tallying ngũ hành must never be delegated to a model (which
+  cannot be trusted to place stars or count elements reliably). terra is used **only** to *interpret*
+  the already-computed chart. This separation is the whole reason `/api/chart` never needs the network.
+- Voice parsing is best-effort on the browser transcript; the confirm step exists precisely so the
+  user fixes anything misheard.
+- Interpretation quality depends on terra; the app never invents stars — it feeds the model only the
+  computed chart.

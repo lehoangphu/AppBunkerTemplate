@@ -227,6 +227,7 @@
    "lr-options", "lr-clock",
    "lr-pace", "lr-target", "lr-maneuver-icon", "lr-maneuver-text", "lr-maneuver-dist", "lr-speed",
    "lr-limit", "lr-limit-gauge", "lr-left", "lr-progress-fill", "lr-warn", "lr-mute", "lr-stop",
+   "lr-back", "lr-restart", "lr-drive-dest",
    "lr-drive-note", "lr-verdict", "lr-actual", "lr-target-out", "lr-delta", "lr-points",
    "lr-result-note", "lr-again", "lr-board", "lr-board-note", "lr-scope", "lr-attribution",
    "lr-showrules", "lr-profile", "lr-profile-card"].forEach(function (id) {
@@ -241,17 +242,60 @@
   }
 
   // ── State ───────────────────────────────────────────────────────────────────────────────────
-  var config = { enabled: false, relay: false, signedIn: false };
+  var config = { enabled: false, relay: false, voice: false, signedIn: false };
   var origin = null;
   var destination = null;
   var offers = [];
   var selectedOffer = 0;
   var run = null;
+  /* Which `begin()` the drive screen belongs to. `run` alone cannot answer that: between
+     `abandonQuietly()` nulling it and `POST /runs` resolving, `run` is null and every other guard in
+     this file reads as "no drive in progress" — so ← Plan takes its no-run branch and leaves, and
+     the reply then hauls the driver back into a brand new, server-side-live, scored run they walked
+     away from. Every departure bumps this, so a reply can tell whether it is still wanted. Same
+     defect class as the `var mine = run` guards in `flush()` and `requestReroute()`, in the one
+     callback that creates `run` rather than reading it. */
+  var beginGeneration = 0;
   var timer = null;
   var watchId = null;
   var simTimer = null;
   var wakeLock = null;
   var muted = localStorage.getItem("lr-muted") === "1";
+
+  /* The last destination, remembered across visits. Rallying is a commute app: the same three or
+     four places account for nearly every run, and re-typing one of them on a phone in a car park is
+     the worst moment to ask anybody to type. Stored rather than merely held in a variable so it also
+     survives the tab being closed — and restored into the *field* only, never auto-driven, so the
+     driver still chooses. */
+  var DEST_KEY = "lr-dest-last";
+
+  function rememberDestination() {
+    if (!destination || !destination.label) return;
+    try {
+      localStorage.setItem(DEST_KEY, JSON.stringify(destination));
+    } catch (error) {
+      /* Private mode, or a full quota. Losing the memory is not worth an error. */
+    }
+  }
+
+  function recallDestination() {
+    var raw = null;
+    try {
+      raw = localStorage.getItem(DEST_KEY);
+    } catch (error) {
+      return null;
+    }
+    if (!raw) return null;
+    try {
+      var place = JSON.parse(raw);
+      if (place && typeof place.lat === "number" && typeof place.lng === "number" && place.label) {
+        return place;
+      }
+    } catch (error) {
+      /* Corrupt or from an older shape — ignore it. */
+    }
+    return null;
+  }
 
   function post(path, body) {
     return fetch(API + path, {
@@ -366,7 +410,7 @@
      Returns a `cancel()`, because a debounce timer that nobody can stop is a bug: pressing Find
      within the debounce window would otherwise fire a search whose results pop open on top of the
      freshly rendered route cards, with nothing left to close them. */
-  function wireSearch(inputId, listId, onPick, nearFn) {
+  function wireSearch(inputId, listId, onPick, nearFn, afterPick) {
     var input = el[inputId];
     var list = el[listId];
     var timer = null;
@@ -405,7 +449,7 @@
         searchPlaces(query, nearFn())
           .then(function (data) {
             if (mine !== generation) return;
-            renderSuggestions(list, input, data, onPick, cancel);
+            renderSuggestions(list, input, data, onPick, cancel, afterPick);
           })
           .catch(function () {
             if (mine === generation) list.hidden = true;
@@ -427,7 +471,7 @@
     return { cancel: cancel };
   }
 
-  function renderSuggestions(list, input, data, onPick, cancel) {
+  function renderSuggestions(list, input, data, onPick, cancel, afterPick) {
     var items = data.items || [];
     list.innerHTML = "";
     if (!items.length) {
@@ -454,6 +498,11 @@
         // Retires any request still in flight as well as closing the list: one that lands after
         // this would re-open the list and offer to replace the place just chosen.
         cancel();
+        // Blur first, or a phone keeps its keyboard up over the route cards that are about to
+        // render. `afterPick` is only supplied for the destination — picking an *origin* is not a
+        // statement that the plan is complete.
+        input.blur();
+        if (afterPick) afterPick();
       });
       li.appendChild(button);
       list.appendChild(li);
@@ -467,7 +516,10 @@
 
   var destSearch = wireSearch("lr-dest", "lr-suggest",
     function (place) { destination = place; },
-    function () { return origin; });
+    function () { return origin; },
+    // Picking a destination is the whole of the plan, so ask for routes there and then. Deferred a
+    // tick so the click that chose it has finished and `destination` is definitely set.
+    function () { setTimeout(findRoutes, 0); });
 
   /* What a field holds when the driver never picked from the list. Typing an address and pressing
      Find is the obvious thing to do, so resolve it rather than refusing — the alternative is an
@@ -489,7 +541,13 @@
   }
 
   // ── Planning ────────────────────────────────────────────────────────────────────────────────
-  el["lr-find"].addEventListener("click", function () {
+
+  /* The body of Find routes, as a function, because two things ask for routes: the button, and
+     picking a destination from the suggestion list. Picking a place *is* saying where you are
+     going, so making the driver then hunt for a second button was a step that carried no
+     information. */
+  function findRoutes() {
+    if (el["lr-find"].disabled) return;
     // Cancels the pending debounce as well as hiding the lists. Pressing Find within 260 ms of a
     // keystroke would otherwise let a search fire, land on top of the route cards, and overwrite
     // the plan note with a message about place search.
@@ -498,7 +556,7 @@
     el["lr-find"].disabled = true;
     el["lr-plan-note"].textContent = "Looking that up…";
 
-    resolve("lr-origin", origin, destination)
+    return resolve("lr-origin", origin, destination)
       .then(function (from) {
         origin = from;
         if (!origin) {
@@ -516,6 +574,7 @@
       .then(function (data) {
         offers = data.options || [];
         destination = data.destination || destination;
+        rememberDestination();
         renderOptions(data);
         el["lr-plan-note"].textContent = data.live
           ? "Times are live. They stop being live the second you hit Start — that is the game."
@@ -529,7 +588,9 @@
       .then(function () {
         el["lr-find"].disabled = false;
       });
-  });
+  }
+
+  el["lr-find"].addEventListener("click", findRoutes);
 
   /* Emptying the option list means disposing the maps inside it first, or each one leaks an
      `H.Map`, its resize listener and its tile requests. There is more than one way to clear the
@@ -549,7 +610,11 @@
       var card = document.createElement("article");
       card.className = "lr-option";
       card.setAttribute("data-index", String(index));
+      // The three facts a check needs to prove the personas were picked correctly, exposed as data
+      // rather than left to be scraped back out of localised display text ("12.4 mi" / "20 km").
       card.setAttribute("data-persona", option.persona || "");
+      card.setAttribute("data-distance", String(option.distanceM || 0));
+      card.setAttribute("data-junctions", String(option.junctions || 0));
       if (index === selectedOffer) card.classList.add("is-selected");
 
       card.addEventListener("click", function (event) {
@@ -573,7 +638,10 @@
       tag.className = "lr-option-tag";
       tag.textContent = option.tagline;
       if (option.also && option.also.length) {
-        tag.textContent += " Also the " + option.also.join(" and the ") + ".";
+        // `also` holds display names, and every one of them already begins with "The" -- prefixing
+        // another article gave "Also the The Rally and the The Expressway" on the one screen a
+        // driver reads before committing.
+        tag.textContent += " Also " + option.also.join(" and ") + ".";
       }
       card.appendChild(tag);
 
@@ -604,7 +672,7 @@
         start.className = "lr-btn lr-btn-primary lr-btn-block";
         start.type = "button";
         start.textContent = "Start — lock " + clock(option.targetSeconds);
-        start.addEventListener("click", function () { begin(option, false); });
+        start.addEventListener("click", function () { unlockAudio(); begin(option, false); });
         card.appendChild(start);
       }
 
@@ -613,7 +681,7 @@
       sim.type = "button";
       sim.textContent = "Test drive (simulated)";
       sim.title = "Replays this route at 20× so you can see the game without driving. Never scored.";
-      sim.addEventListener("click", function () { begin(option, true); });
+      sim.addEventListener("click", function () { unlockAudio(); begin(option, true); });
       card.appendChild(sim);
 
       el["lr-options"].appendChild(card);
@@ -640,19 +708,31 @@
   }
 
   // ── The challenge ───────────────────────────────────────────────────────────────────────────
-  function begin(option, simulated) {
+  function begin(option, simulated, done) {
+    var mine = ++beginGeneration;
     post("/runs", {
       offerId: option.offerId,
       simulated: simulated,
       speedFactor: simulated ? 20 : 1
     })
       .then(function (data) {
+        // The driver left while this was in flight. Do not show them a drive screen they did not
+        // ask for — and do not leave the server holding a live clock for it either, because
+        // `abandonQuietly()` could not have finished a run that did not exist yet.
+        if (mine !== beginGeneration) {
+          post("/runs/" + data.runId + "/finish", { abandoned: true }).catch(function () {});
+          if (done) done();
+          return;
+        }
         run = {
           id: data.runId,
           target: data.targetSeconds,
           factor: data.speedFactor || 1,
           simulated: !!simulated,
           recorded: !!data.recorded,
+          // Kept so Reset timer can lock a fresh clock on the same route without going back to the
+          // plan screen and asking for it all over again.
+          option: option,
           signature: null,
           startedAt: Date.now(),
           route: buildRoute(data.route),
@@ -665,11 +745,16 @@
           painted: -1,
           spoken: -1,
           offRouteStreak: 0,
+          announcedOff: false,
           rerouting: false,
+          lastRerouteAt: 0,
+          rerouteWait: REROUTE_MIN_MS,
           pending: [],
+          inflight: null,
           lastPost: Date.now(),
           status: "running",
           voidReason: "",
+          speedWarned: false,
           lastSpeed: 0,
           limit: 0,
           finished: false,
@@ -681,8 +766,8 @@
           lastFix: null
         };
         el["lr-target"].textContent = clock(run.target);
-        el["lr-warn"].hidden = true;
-        el["lr-warn"].classList.remove("is-void");
+        el["lr-drive-dest"].textContent = (destination && destination.label) || "";
+        clearWarn();
         el["lr-drive-note"].textContent = run.simulated
           ? "Simulated drive at " + run.factor + "×. Never scored, never on a leaderboard."
           : run.recorded
@@ -694,12 +779,20 @@
         acquireWakeLock();
         logEnvironment(simulated);
         if (window.LRMap) LRMap.nav(run.route.points, run.route.maneuvers);
+        primeVoice(run.route.maneuvers);
         if (simulated) startSimulation();
         else startWatching();
         speak("Target locked. " + clock(run.target) + ". Drive safely and stay within the limit.");
+        if (done) done();
       })
       .catch(function (error) {
+        // A restart lands here too — most likely the 30-minute offer expired while the driver sat
+        // there. Say so on the screen they are actually looking at, and put them back on the plan.
+        if (done) done();
+        if (mine !== beginGeneration) return;
         el["lr-plan-note"].textContent = error.message;
+        el["lr-drive-note"].textContent = error.message;
+        if (!run) show("plan");
       });
   }
 
@@ -742,8 +835,15 @@
     el["lr-speed"].textContent = speed(run.lastSpeed);
     var over = limit > 0 && run.lastSpeed > limit + 4;
     el["lr-limit-gauge"].classList.toggle("is-over", over);
+    /* Warn, do not void. Speeding is between the driver and the law; a run that silently
+       disappears teaches nothing and just makes people stop looking at the gauge. The seconds are
+       counted and reported either way — the server raises `speedWarning` once they add up, and this
+       is the immediate, at-a-glance version. */
     if (over && run.status === "running") {
-      warn("Over the limit — sustained, this voids the run.", false);
+      warn("Over the limit — " + speed(limit) + " here. The clock will not thank you for it.", false);
+    } else if (run.speedWarned && run.status === "running") {
+      warn("You have been over the limit for a while. The run still counts — the law still applies.",
+           false);
     }
     paintManeuver();
   }
@@ -812,12 +912,44 @@
       speak(target.text);
       logEvent("spoke", { maneuverIndex: run.upcoming, maneuverText: target.text, along: run.alongM });
     }
+
+    // Warm the one after this, so the next junction never waits on the network. Free: it happens
+    // while the driver is still travelling towards the instruction we just gave them.
+    var next = list[run.upcoming + 1];
+    if (next && next.text && voiceEnabled && audioCtx && !muted && !voiceBuffers[next.text]) {
+      fetchVoice(next.text).catch(function () {});
+    }
   }
 
-  function warn(text, isVoid) {
+  /* `#lr-warn` is one line of screen shared by three kinds of message, and they are not equal:
+
+       void   — the run is over; nothing else matters
+       route  — off route, or a reroute that failed. The *only* sign that guidance has been lost
+                and something is being done about it
+       speed  — advisory, and since `speedWarned` latches for the rest of the run, permanent
+
+     Without a precedence the speeding line wins by sheer repetition: `paint()` runs every 250 ms,
+     so from the first sustained-speeding warning onwards it overwrites every reroute banner within
+     a quarter of a second and the driver never learns they are off route. So the banner remembers
+     what put it there and refuses anything lower until that clears. */
+  var WARN_SPEED = 1;
+  var WARN_ROUTE = 2;
+  var WARN_VOID = 3;
+  var warnLevel = 0;
+
+  function warn(text, isVoid, level) {
+    var priority = level || (isVoid ? WARN_VOID : WARN_SPEED);
+    if (priority < warnLevel) return;
+    warnLevel = priority;
     el["lr-warn"].textContent = text;
     el["lr-warn"].hidden = false;
     el["lr-warn"].classList.toggle("is-void", !!isVoid);
+  }
+
+  function clearWarn() {
+    warnLevel = 0;
+    el["lr-warn"].hidden = true;
+    el["lr-warn"].classList.remove("is-void");
   }
 
   // ── Position handling ───────────────────────────────────────────────────────────────────────
@@ -836,6 +968,13 @@
   // The cap belongs in the drive's own time frame; for a real drive `factor` is 1 and nothing
   // changes.
   var MAX_JUMP_MPS = 60;
+
+  // Consecutive off-route fixes before we accept that the driver has actually left the route
+  // rather than the GPS having wandered. Three at ~1 Hz is a couple of seconds of being wrong.
+  var OFF_ROUTE_FIXES = 3;
+  // The floor and ceiling on how often we may ask HERE for a new way. See `requestReroute`.
+  var REROUTE_MIN_MS = 6000;
+  var REROUTE_MAX_MS = 60000;
 
   function startWatching() {
     if (!navigator.geolocation) return;
@@ -880,6 +1019,13 @@
         run.hint = hit.index;
         run.alongM = Math.max(run.alongM, hit.along);
         run.offRouteStreak = 0;
+        run.announcedOff = false;
+        /* Back on the line, so retire the off-route banner. This has to be explicit now that the
+           banner has a precedence: a *failed* reroute leaves "trying again shortly" up at
+           `WARN_ROUTE`, and nothing lower may replace it — so without this it would outlive the
+           episode it describes and sit there for the rest of the drive. Scoped to `WARN_ROUTE` so
+           it cannot wipe a void. */
+        if (warnLevel === WARN_ROUTE) clearWarn();
         run.lastAccepted = now;
         setMoving(mps > 1.5);
       } else {
@@ -889,7 +1035,15 @@
           matchOffset: hit.offset, along: run.alongM,
           detail: { streak: run.offRouteStreak }
         });
-        if (run.offRouteStreak === 3) requestReroute(lat, lng);
+        // `>=`, not `===`. Strict equality made this a **one-shot**: any reroute that did not
+        // reset the streak — a failed request, or one skipped because another was in flight —
+        // left it at 4 and it could never be 3 again, so guidance died silently for the rest of
+        // the drive. Measured before the fix: one provoked 502, then 29 further off-route fixes
+        // produced 0 reroute attempts, the map line was never redrawn and the turn card stayed
+        // frozen on the instruction it was showing when the driver left the route. That is
+        // exactly the reported fault, and it is one character wide. `requestReroute` owns how
+        // *often* we may ask; this only decides that we should.
+        if (run.offRouteStreak >= OFF_ROUTE_FIXES) requestReroute(lat, lng);
       }
     }
 
@@ -989,6 +1143,8 @@
         dpr: window.devicePixelRatio || 1,
         wakeLock: "wakeLock" in navigator,
         speech: "speechSynthesis" in window,
+        voice: voiceEnabled && audioCtx ? "azure" : "speechSynthesis",
+        audioState: audioCtx ? audioCtx.state : "none",
         map: !!(window.LRMap && LRMap.available()),
         persona: run.route.persona || "",
         targetSeconds: run.target,
@@ -1014,13 +1170,27 @@
   function flush() {
     if (!run || !run.pending.length || run.finished) return;
     var batch = run.pending;
+    var mine = run;
     run.pending = [];
     run.lastPost = Date.now();
-    post("/runs/" + run.id + "/samples", { samples: batch })
+    var sent = post("/runs/" + run.id + "/samples", { samples: batch });
+    /* Publish the *raw* POST, not the promise that includes the handler below. The handler can
+       call `finish()` on arrival, and `finish()` waits on `inflight` — so chaining the handled
+       promise here would make a run that arrives wait for itself, forever. */
+    mine.inflight = sent.catch(function () {});
+    sent
       .then(function (data) {
-        if (!run) return;
+        /* The reply must belong to the run that is still on screen. Leaving, restarting or
+           finishing all replace or clear `run` while this POST is in flight, and re-anchoring a
+           *new* run's clock to the old run's elapsed seconds would silently steal minutes from
+           it — the one thing the app must never do. */
+        if (mine !== run || mine.finished) return;
         // Re-anchor the local clock to the server's, which is the authority.
         run.startedAt = Date.now() - (data.elapsedSeconds * 1000) / run.factor;
+        if (data.speedWarning && !run.speedWarned) {
+          run.speedWarned = true;
+          speak("You have been over the limit. The run still counts, but please slow down.");
+        }
         if (data.status === "void" && run.status !== "void") {
           run.status = "void";
           run.voidReason = data.voidReason;
@@ -1034,23 +1204,69 @@
       });
   }
 
+  /* Everything still owed to the server for a run that is ending, in the only order the server can
+     accept it. `POST /finish` **pops** the run, so any sample POST that lands after it gets a 410
+     and the batch is discarded — the breadcrumbs for the final seconds, which is precisely what
+     `legalrally_run_samples` exists to keep. `finish()` always chained them for that reason;
+     `abandonQuietly()` fired both at once and got away with it only on a 2 ms loopback. Against
+     appbunker.org it lost the race roughly half the time. Chaining behind `inflight` closes the
+     other half of the same window — a `flush()` already in the air when the driver walks out. */
+  function drainSamples(mine) {
+    var pending = mine.pending;
+    mine.pending = [];
+    var inflight = mine.inflight || Promise.resolve();
+    if (!pending.length) return inflight;
+    return inflight.then(function () {
+      return post("/runs/" + mine.id + "/samples", { samples: pending }).catch(function () {});
+    });
+  }
+
   function voidText(reason) {
-    if (reason === "over_limit") return "Run void: sustained speeding. It will not be scored.";
+    // `over_limit` is retired — speeding warns now, it does not void — but runs voided under the
+    // old rule are still in the database, and a blank verdict on one would be worse than the truth.
+    if (reason === "over_limit") return "Run void: sustained speeding (under the old rules).";
     if (reason === "impossible_speed") return "Run void: that speed is not possible legally.";
     if (reason === "abandoned") return "Run void: ended before the finish.";
     return "Run void.";
   }
 
-  /* Off course. New guidance, same clock — this is the promise the whole app is built on. */
+  /* Off course. New guidance, same clock — this is the promise the whole app is built on.
+
+     Two things have to be true at once, and they pull against each other. Guidance must survive a
+     failure, because a phone in a tunnel or a momentary HERE error is ordinary and must not end
+     turn-by-turn for the rest of the drive. But we must not hammer the router either: parked off
+     route, the trigger fires every third fix, which measured at **9 requests in 45 seconds** — one
+     every five seconds, forever, for a driver who has simply pulled over.
+
+     So the streak decides *that* we are lost, and the timer below decides *when* we may ask. On
+     failure the wait doubles, capped, so a transient blip costs one interval and a sustained
+     outage settles into a slow retry instead of a flood. Success returns it to the floor. */
   function requestReroute(lat, lng) {
     if (!run || run.rerouting) return;
+    if (Date.now() - run.lastRerouteAt < run.rerouteWait) return;
     run.rerouting = true;
-    warn("Off route — finding a new way. The clock does not stop.", false);
-    speak("Off route. Recalculating. The clock keeps running.");
+    run.lastRerouteAt = Date.now();
+    run.offRouteStreak = 0;
+    warn("Off route — finding a new way. The clock does not stop.", false, WARN_ROUTE);
+    // Once per off-route episode, not once per attempt. Now that a failure retries, announcing
+    // every attempt would talk over the driver every few seconds while they are already lost. The
+    // banner still updates each time, and the new route's first instruction is spoken on arrival.
+    if (!run.announcedOff) {
+      run.announcedOff = true;
+      speak("Off route. Recalculating. The clock keeps running.");
+    }
     logEvent("reroute", { lat: lat, lng: lng, along: run.alongM, detail: { phase: "request" } });
+    // Whose reroute this is. A POST in flight outlives the run that asked for it: `finish()` sets
+    // `run.finished` but leaves `run` non-null across two more POSTs, and the driver can be back on
+    // the plan screen and started again before this resolves. Without this the reply would bank
+    // distance onto a finished run, rebuild the map `LRMap.destroy()` just tore down (leaking the
+    // resize listener with it), and — worst — overwrite a *live* new run's route, turn card and
+    // progress with a stale one. `onFix` has always checked `run.finished`; these callbacks did not,
+    // and the fix above makes many more reroutes fly per drive, so it matters much more now.
+    var mine = run;
     post("/runs/" + run.id + "/reroute", { position: { lat: lat, lng: lng } })
       .then(function (data) {
-        if (!run) return;
+        if (mine !== run || mine.finished) return;
         run.bankedM += run.alongM;
         run.route = buildRoute(data.route);
         run.alongM = 0;
@@ -1061,9 +1277,11 @@
         run.spoken = -1;
         run.totalM = run.bankedM + (data.route.distanceM || 0);
         run.offRouteStreak = 0;
+        run.rerouteWait = REROUTE_MIN_MS;
         run.lastAccepted = Date.now();
-        el["lr-warn"].hidden = true;
+        clearWarn();
         if (window.LRMap) LRMap.setRoute(run.route.points);
+        primeVoice(run.route.maneuvers);
         logEvent("reroute", {
           along: 0,
           detail: { phase: "applied", newDistanceM: data.route.distanceM || 0, count: data.rerouteCount }
@@ -1071,11 +1289,18 @@
         paint();
       })
       .catch(function () {
-        warn("Could not find a new route. Head for the destination — the clock is still running.", false);
-        logEvent("reroute", { detail: { phase: "failed" } });
+        if (mine !== run || mine.finished) return;
+        // Back off, but stay armed. The old code left the streak where it was and never tried
+        // again; the whole point of this branch is that the next attempt still happens.
+        run.rerouteWait = Math.min(run.rerouteWait * 2, REROUTE_MAX_MS);
+        warn("Could not find a new route — trying again shortly. The clock is still running.",
+             false, WARN_ROUTE);
+        logEvent("reroute", { detail: { phase: "failed", nextInMs: run.rerouteWait } });
       })
       .then(function () {
-        if (run) run.rerouting = false;
+        // Always the run that set it — clearing the flag on whatever `run` happens to be now would
+        // let a fresh run fire a second overlapping reroute.
+        mine.rerouting = false;
       });
   }
 
@@ -1126,30 +1351,255 @@
   }
 
   // ── Voice ───────────────────────────────────────────────────────────────────────────────────
-  function speak(text) {
+  /* Guidance is spoken by Azure AI Speech, not by the browser.
+     `speechSynthesis` was the original implementation and it has two faults that only show up in
+     a car. It **stops**: mobile engines suspend synthesis on backgrounding, screen lock, or after
+     a long idle stretch, and they do it without throwing, so the driver simply stops being told
+     things. And it **sounds** like whatever the phone shipped with, which over road noise is
+     often unintelligible.
+
+     Fetched audio has neither problem. A decoded buffer played through an AudioContext that a
+     user gesture unlocked keeps working for the whole drive, and every driver gets the same
+     neural voice. `speechSynthesis` stays as the fallback for a server with no Speech key — worse
+     is much better than silent. */
+
+  var audioCtx = null;
+  var VOICE_CACHE_MAX = 40;
+  var voiceBuffers = {};   // text -> decoded AudioBuffer
+  var voiceFetching = {};  // text -> in-flight promise, so a prefetch and a speak never race
+  var voiceSource = null;
+  var voiceEnabled = false;  // server-side Speech is configured
+
+  /* Must be called *synchronously* from a real user gesture or iOS will hand back a context that
+     is permanently suspended. The Start button is that gesture: by the time guidance has anything
+     to say, audio has been unlocked for minutes. */
+  function unlockAudio() {
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      // A single silent sample. Cheap, and it is what actually marks the context as unlocked.
+      var buffer = audioCtx.createBuffer(1, 1, 22050);
+      var source = audioCtx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(audioCtx.destination);
+      source.start(0);
+    } catch (error) {
+      audioCtx = null;
+    }
+  }
+
+  function fetchVoice(text) {
+    if (voiceBuffers[text]) return Promise.resolve(voiceBuffers[text]);
+    if (voiceFetching[text]) return voiceFetching[text];
+    var promise = fetch(API + "/say?text=" + encodeURIComponent(text))
+      .then(function (response) {
+        if (!response.ok) throw new Error("no audio");
+        return response.arrayBuffer();
+      })
+      .then(function (bytes) {
+        return new Promise(function (resolve, reject) {
+          // The callback form, not the promise form: Safari still only implements that one.
+          audioCtx.decodeAudioData(bytes, resolve, reject);
+        });
+      })
+      .then(function (buffer) {
+        // Decoded audio is far bigger than the MP3 it came from, and a long drive has a lot of
+        // instructions. Keep a working set, not a transcript of the whole journey.
+        var keys = Object.keys(voiceBuffers);
+        if (keys.length >= VOICE_CACHE_MAX) delete voiceBuffers[keys[0]];
+        voiceBuffers[text] = buffer;
+        delete voiceFetching[text];
+        return buffer;
+      })
+      .catch(function (error) {
+        delete voiceFetching[text];
+        throw error;
+      });
+    voiceFetching[text] = promise;
+    return promise;
+  }
+
+  /* Warm the cache for the instructions we know are coming. The whole list is known the moment a
+     route is chosen, so the driver should never wait on a network round trip at a junction. Only
+     a few ahead, because a reroute throws the rest away. */
+  function primeVoice(maneuvers) {
+    if (!voiceEnabled || !audioCtx || muted || !maneuvers) return;
+    maneuvers.slice(0, 3).forEach(function (item) {
+      if (item && item.text) fetchVoice(item.text).catch(function () {});
+    });
+  }
+
+  function play(buffer) {
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    // Nav is not a queue. The newest instruction is the only one worth hearing, so anything still
+    // playing is cut off rather than made to wait behind stale guidance.
+    if (voiceSource) {
+      try { voiceSource.stop(); } catch (error) {}
+      voiceSource = null;
+    }
+    var source = audioCtx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(audioCtx.destination);
+    source.onended = function () { if (voiceSource === source) voiceSource = null; };
+    source.start(0);
+    voiceSource = source;
+  }
+
+  function fallbackSpeak(text) {
     if (muted || !("speechSynthesis" in window) || !text) return;
     try {
       var utterance = new SpeechSynthesisUtterance(text);
       utterance.rate = 1.05;
       utterance.lang = navigator.language || "en-US";
+      // Some engines cancel an utterance that is queued behind a stalled one, so clear first.
+      window.speechSynthesis.cancel();
       window.speechSynthesis.speak(utterance);
     } catch (error) {
       /* Voice is a nicety; never let it break the drive. */
     }
   }
 
+  function speak(text) {
+    if (muted || !text) return;
+    if (!voiceEnabled || !audioCtx) {
+      fallbackSpeak(text);
+      return;
+    }
+    var buffered = voiceBuffers[text];
+    if (buffered) {
+      try { play(buffered); return; } catch (error) { /* fall through to a fetch */ }
+    }
+    var owner = run;
+    fetchVoice(text)
+      .then(function (buffer) {
+        // Muting during the fetch must not produce a late blurt — and neither must arriving or
+        // rerouting. Audio that lands after its run has ended would talk over the results screen,
+        // or over the first instruction of the *next* drive. Same lifecycle rule as the reroute
+        // callbacks; a null run at call time and still null now compares equal, so it still plays.
+        if (muted || owner !== run || (owner && owner.finished)) return;
+        play(buffer);
+      })
+      .catch(function () {
+        if (muted || owner !== run || (owner && owner.finished)) return;
+        fallbackSpeak(text);
+      });
+  }
+
+  /* A context can still be suspended by the OS when the phone locks. Resuming on the way back is
+     what stops the voice from going quiet for the rest of the drive. */
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible" && audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(function () {});
+    }
+  });
+
   function setMuted(value) {
     muted = value;
     localStorage.setItem("lr-muted", value ? "1" : "0");
     el["lr-mute"].textContent = value ? "Voice off" : "Voice on";
-    if (value && "speechSynthesis" in window) window.speechSynthesis.cancel();
+    if (value) {
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      if (voiceSource) {
+        try { voiceSource.stop(); } catch (error) {}
+        voiceSource = null;
+      }
+    }
   }
 
   el["lr-mute"].addEventListener("click", function () { setMuted(!muted); });
   el["lr-stop"].addEventListener("click", function () { finish(true); });
 
+  /* Leave the drive without scoring it. The run is abandoned server-side exactly as End run does —
+     a run that simply vanishes would leave the server holding a live clock nobody is watching — but
+     the driver lands back on the plan screen with their destination still in the box, not on a
+     result card they did not ask for. */
+  el["lr-back"].addEventListener("click", function () {
+    if (!run || run.finished) {
+      backToPlan();
+      return;
+    }
+    abandonQuietly();
+    backToPlan();
+  });
+
+  /* Reset the timer. **This does not move a clock** — see the top of this file: `target_seconds` is
+     written once and never updated, and bending that here would make every leaderboard entry a
+     guess. It abandons the current run and locks a brand new one on the same route, which is the
+     honest version of what the driver is asking for: they sat in the car park, they want to start
+     again. The new run gets a fresh ETA from the offer, so it is a real start, not a rewind. */
+  el["lr-restart"].addEventListener("click", function () {
+    if (!run || run.finished) return;
+    var option = run.option;
+    var simulated = run.simulated;
+    if (!option) return;
+    /* All three of the drive screen's exits are disabled for the round trip, not just this one.
+       `abandonQuietly()` below nulls `run`, and both of the others read `!run` as "nothing is
+       running": ← Plan would leave (and be dragged back by the reply), End run would silently do
+       nothing at all. The generation guard in `begin()` makes either safe; this stops the driver
+       being offered a control that cannot mean what it says. */
+    setDriveExits(true);
+    abandonQuietly();
+    el["lr-drive-note"].textContent = "Locking a fresh clock…";
+    begin(option, simulated, function () { setDriveExits(false); });
+  });
+
+  function setDriveExits(busy) {
+    el["lr-restart"].disabled = busy;
+    el["lr-back"].disabled = busy;
+    el["lr-stop"].disabled = busy;
+  }
+
+  /* Tear the drive down locally and tell the server, without waiting for it and without showing a
+     result. Failures are swallowed on purpose: the driver has already left, and an error about a
+     run they abandoned is noise. */
+  function abandonQuietly() {
+    beginGeneration += 1;
+    if (!run || run.finished) return;
+    var mine = run;
+    var id = run.id;
+    run.finished = true;
+    stopDriving();
+    drainSamples(mine)
+      .then(function () {
+        return post("/runs/" + id + "/finish", { abandoned: true });
+      })
+      .catch(function () {});
+    run = null;
+  }
+
+  /* Everything `finish` does to stop the drive, minus the reporting. Extracted so leaving and
+     restarting cannot drift from ending — a forgotten `clearWatch` here would leave the GPS on for
+     the rest of the session. */
+  function stopDriving() {
+    clearInterval(timer);
+    clearInterval(simTimer);
+    if (watchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+    releaseWakeLock();
+    if (window.LRMap) LRMap.destroy();
+    setMoving(false);
+  }
+
+  /* Back to planning with the destination intact. The field is filled but nothing is searched: the
+     driver may well be going somewhere else, and tapping the box is how they say so. */
+  function backToPlan() {
+    beginGeneration += 1;
+    var last = destination || recallDestination();
+    if (last) {
+      destination = last;
+      el["lr-dest"].value = last.label || "";
+    }
+    show("plan");
+    el["lr-plan-note"].textContent = last
+      ? "Still going to " + (last.label || "your last destination") + ". Tap it to change."
+      : "";
+  }
+
   // ── Finish ──────────────────────────────────────────────────────────────────────────────────
   function finish(abandoned) {
+    beginGeneration += 1;
     if (!run || run.finished) return;
     logEvent("arrive", {
       along: run.alongM,
@@ -1161,26 +1611,16 @@
       }
     });
     run.finished = true;
-    clearInterval(timer);
-    clearInterval(simTimer);
-    if (watchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(watchId);
-    watchId = null;
-    releaseWakeLock();
-    if (window.LRMap) LRMap.destroy();
-    setMoving(false);
+    stopDriving();
 
     // The last batch is the most valuable one — it holds the arrival and whatever went wrong just
     // before it. Sent while `run` still exists, since `showResult` clears it.
     flushTelemetry(false);
 
-    var pending = run.pending;
-    run.pending = [];
+    var mine = run;
     var id = run.id;
-    var send = pending.length
-      ? post("/runs/" + id + "/samples", { samples: pending }).catch(function () {})
-      : Promise.resolve();
 
-    send
+    drainSamples(mine)
       .then(function () { return post("/runs/" + id + "/finish", { abandoned: abandoned }); })
       .then(showResult)
       .catch(function (error) {
@@ -1214,7 +1654,10 @@
       );
     }
     if (data.overLimitSeconds > 5 && data.status !== "void") {
-      notes.push(Math.round(data.overLimitSeconds) + "s over the limit. Sustained, that voids a run.");
+      notes.push(
+        Math.round(data.overLimitSeconds) +
+          "s over the limit. It did not cost you the run — but none of it was needed."
+      );
     }
     el["lr-result-note"].textContent = notes.join(" ");
 
@@ -1327,10 +1770,21 @@
   });
 
   // ── Boot ────────────────────────────────────────────────────────────────────────────────────
+
+  /* Restore the last destination into the field, but never into a search. Filling the box saves the
+     typing; running the routes for it would be the app deciding where somebody is going. */
+  (function restoreDestination() {
+    var last = recallDestination();
+    if (!last) return;
+    destination = last;
+    el["lr-dest"].value = last.label;
+  })();
+
   fetch("/legalrally/config")
     .then(function (r) { return r.json(); })
     .then(function (data) {
       config = data;
+      voiceEnabled = !!data.voice;
       el["lr-attribution"].textContent = data.attribution || "";
       if (needsConsent()) el["lr-consent"].hidden = false;
       else startLocating();

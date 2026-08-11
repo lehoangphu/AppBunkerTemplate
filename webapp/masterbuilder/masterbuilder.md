@@ -1,0 +1,570 @@
+# MasterBuilder — a task queue agent sessions pull work from
+
+MasterBuilder stores a queue of tasks and exposes an HTTP contract so an **agent session in another
+window can pull a task, claim it, and work it**. The load-bearing property is that **claiming is
+atomic**: a claim is a conditional `UPDATE` that moves a task from `ready` to `running`, so when two
+agents race for the same task exactly one wins and the other is told `404 not_found`. The database,
+not the application, arbitrates — there is no read-then-write window in which two callers both
+believe they own the same row.
+
+Tasks are **not** deleted when claimed. A task moves through a lifecycle — **pending → running →
+completed** (`ready → running → done`) — so the dashboard can show all three states, not just the
+pending queue. Claiming only ever transitions a `ready` row, which is what keeps the one-task-one-
+agent guarantee.
+
+A human **dashboard** at `/masterbuilder/` fills and watches the queue; the JSON **API** under
+`/masterbuilder/api` is what agents talk to.
+
+The dashboard has three tabs. **Task builder** files one task: an **App name** picker and a **Task
+instruction** box. The picker is **owner-scoped** — it lists only the apps the signed-in user owns
+(from `registry.SUB_APPS`, filtered by `SubApp.owner == current_user().email`), plus a "Create a new
+app…" choice that reveals a free-text field. **Signed out** (with Google sign-in configured) the
+picker is empty, the "Create a new app…" option is `disabled`/greyed, the **Add task** button is
+disabled, and a note invites the user to sign in. When sign-in is **not configured at all**,
+ownership cannot be enforced, so the picker falls back to every app (the check disables only itself).
+On submit it POSTs `title = <app name>`, `payload = {app, instruction, createApp?}` (`createApp:
+true` only for a new app). The server then stamps `payload.owner` with the **signed-in creator's
+email** (read from the shared auth session, never the request body), so the app the task builds is
+owned by whoever filed it, and stamps `payload.taskTitle` with an **auto-generated short title**
+summarising the instruction (see [Auto-generated task titles](#auto-generated-task-titles)).
+**Queue** shows **three tables — Pending, Running and Completed** — each
+listing the latest 5 tasks with a numbered pager (1, 2, …) at the bottom right; the Chat-style **tab
+badge counts the pending tasks**. The tables are **read-only in the UI** — there are no per-row
+action buttons. Claiming a pending task (→ running) and marking a running task done (→ completed) are
+done by **agents calling the API programmatically** (`POST /api/tasks/claim`, `DELETE
+/api/tasks/{taskId}`, `POST /api/tasks/{taskId}/complete`); the dashboard only files and displays
+tasks. The dashboard's own fetches are same-origin, so they are authorised even when a token is set.
+
+The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
+**Completed** — Task, Owner, Completed, Running, Waiting. In every table the **Task** cell shows a
+single line: the **target app name in bold** (from `payload.app`, falling back to `title`), prefixed
+in front of the auto-generated `payload.taskTitle`. Older tasks with no `taskTitle` show just the
+bold app name. A **new app** task also carries a small "new app" badge. The instruction and short
+task id are **not** shown in the cell. Timestamp columns (Added / Claimed /
+Completed) render in the **viewer's local time** (`new Date(iso).toLocaleString()`). The two
+duration columns are **computed client-side** from the stored timestamps: **Running** = `completed −
+claimed` (how long it ran), **Waiting** = `claimed − created` (how long it waited before running),
+formatted compactly (`8s`, `3m 12s`, `1h 5m`, `2d 3h`).
+
+**Stat** (to the right of Queue) is a read-only dashboard over the whole queue, served by one
+`GET /api/stats` call. At the top, seven **summary cards**: total tasks, pending, running, completed,
+distinct apps, distinct users, and the average run time of completed tasks (`completed − claimed`).
+Below them, a **Tasks per app** section draws one proportional bar per app — stacked done / running /
+pending segments — labelled with the total and how many are done, sorted by total descending. A
+**segmented control** then switches a fourth view between **By day**, **By week** and **By user**:
+the two time views draw one bar per bucket (created tasks as the main bar, completed as a thin
+underline) so the same series reads as an activity timeline; the user view is one bar per owner
+(total, with the done count). **Time buckets are keyed in UTC** and a note says so. Everything is
+computed by a single pass over the tasks server-side (`store.stats()`), so no backend-specific JSON
+operators are used and it behaves identically on any database. The Stat tab loads when first opened
+and on its **Refresh** button; like the Queue, its fetch is same-origin so it is authorised even when
+a token is set, and it degrades to an explanatory error line when the database is down.
+
+## Auto-generated task titles
+
+Every task filed through `POST /api/tasks` gets a short **`payload.taskTitle`** stamped by the
+server so the Queue tab can represent each task at a glance rather than showing the app name three
+times. When an instruction is present, `create_task` calls `llm.generate_title(instruction)`, which
+asks **gpt-5.6-terra** for a single imperative line of **at most 9 words** and tidies the reply
+(strips quotes/trailing period, clamps an over-long answer to the word cap with an ellipsis). It
+lands in the payload — no schema change, since `payload` is already opaque JSON returned by every
+endpoint — and the front end's `taskLabel` renders it after the bold app-name prefix in the Task cell.
+
+Title generation **never blocks task creation**: `generate_title` catches `LLMError` and, when terra
+is unconfigured or unreachable, falls back to `llm.fallback_title` — the leading words of the
+instruction (capped, ellipsised). So a task filed with the model down still shows a readable title,
+and the capability disables only itself, following the platform rule. The `_respond` helper terra
+calls is shared with the Talk-to-edit formatter, so both features use the one v1 Responses API path.
+
+## Talk to edit — dictate a task instruction
+
+The Task builder has an optional **"Talk to edit"** control beneath the instruction box that lets a
+user dictate instead of type. It has two moving parts, and both stay server-side for their secrets:
+
+1. **Speech-to-text in the browser.** Pressing "Talk to edit" mints a short-lived **Azure Speech**
+   token (`POST /masterbuilder/speech/token`), loads the Speech SDK, and runs continuous
+   recognition with **automatic English/Vietnamese language detection**. The subscription key never
+   reaches the browser — only the ~10-minute token does (the `webapp/vietnamese/speech.py` pattern).
+   The button flips to **"Stop & format"** while listening, with a pulsing red dot and a live status
+   line.
+
+   **The token is refreshed for the whole recording, so long dictations work.** The Speech
+   authorization token lives only ~10 minutes and is minted once, when listening starts. A recording
+   that outlives it — a multi-minute dictation, or even a short one begun a while after the token was
+   minted (the mic-permission prompt, thinking pauses) — was dropped with an authentication error on
+   the SDK's next internal reconnect, so "Talk to edit" failed on long input. While listening, the
+   client now re-mints a fresh token every 4 minutes (`TOKEN_REFRESH_MS`, comfortably inside the
+   10-minute lifetime) and assigns it to `recognizer.authorizationToken`, so recordings of **five
+   minutes and beyond** keep going. The timer is cleared on stop and on a `canceled` event; a failed
+   refresh is non-fatal because the still-valid token carries the session to the next attempt.
+
+   **Bilingual recognition.** Rather than a single fixed `speechRecognitionLanguage`, the recognizer
+   is built with an `AutoDetectSourceLanguageConfig.fromLanguages(["en-US", "vi-VN"])` and
+   `SpeechServiceConnection_LanguageIdMode = "Continuous"`, via
+   `SpeechRecognizer.FromConfig(config, autoDetect, audio)`. Continuous language identification lets
+   the speaker dictate in either English or Vietnamese — or switch between them mid-dictation — and
+   Azure recognises each utterance in the language actually spoken (up to four candidate languages are
+   allowed in this mode; two are used). The transcript is then handed to the server's LLM unchanged;
+   terra shapes speech in either language into a task instruction.
+
+   The Speech SDK is **vendored** at `static/vendor/speech.sdk.bundle-min.js` and loaded on demand as
+   a classic `<script>` that exposes `window.SpeechSDK` (the button's `data-sdk-url` points at it).
+   It is deliberately **not** pulled from a third-party CDN at runtime: jsdelivr's ESM (`+esm`)
+   transform of `microsoft-cognitiveservices-speech-sdk` was unreliable and failed with
+   *"Failed to fetch dynamically imported module"*, which killed the feature. Serving our own copy
+   removes that dependency. To update it, drop a newer browser bundle from the npm package
+   (`distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js`) into that folder.
+2. **LLM shaping on the server.** Pressing "Stop & format" stops recognition and POSTs the raw
+   transcript to `POST /masterbuilder/api/format`, which asks **gpt-5.6-terra** (Azure OpenAI, v1
+   Responses API) to turn it into a crisp task instruction, and drops the result back into the box.
+   The behaviour depends on what is already there:
+   - **Empty box** → the model **summarises** the dictation into a fresh task instruction.
+   - **Existing text** → the current instruction is passed as **context** and the model **builds on
+     top of it**, folding in the new dictation and returning the complete, updated instruction.
+
+   **The instruction is written in the language that was spoken.** The browser weights each
+   recognised chunk by the language Azure detected for it (via
+   `AutoDetectSourceLanguageResult.fromResult`) and sends the dominant one as `language` (`"vi"` or
+   `"en"`) alongside the transcript. `llm.format_instruction(transcript, existing, language)` appends
+   a directive to the system prompt — *"Write the task instruction in Vietnamese (tiếng Việt)."* for a
+   Vietnamese dictation, *"…in English."* for anything else (including an absent/unknown hint, which
+   preserves the previous English default). So dictating in Vietnamese now yields a Vietnamese
+   instruction, independent of the UI language toggle.
+
+terra is chosen because its credentials are among the few set on the App Service, so the feature
+works in production with no extra configuration. The whole control is gated behind a single
+capability flag: `/config` reports `talkToEdit: true` only when **both** Speech and the LLM are
+configured; otherwise the row stays hidden and everything else works unchanged.
+
+**Confirm overlay on "Add task".** The **Add task** button no longer files immediately. It opens a
+modal overlay — *"Please confirm that you want to add this task."* — showing the target **App** and
+the final **Task instruction**, with two choices: **Submit** (actually POSTs to `/api/tasks`) or
+**Back to edit** (closes the overlay, keeping the form intact). The backdrop and `Esc` also act as
+"Back to edit". This gives dictated instructions a final human check before they enter the queue.
+
+**Full-screen instruction editor.** The instruction field carries a **maximize** button (⤢) in its
+header. Pressing it opens a full-screen overlay (`#mb-fs`) for reviewing or editing a long
+instruction; a **minimize** button (⤡), the backdrop and `Esc` all close it. Rather than duplicate
+the textarea and re-wire dictation, the script **moves the whole instruction group** — the textarea
+*and* the "Talk to edit" row — into the overlay while maximized and moves it back to its home in the
+form when minimized, so the one textarea (and all its wiring) is reused and the **"Talk to edit"
+button is available in full-screen mode** as required. In the normal (non-maximized) form the
+textarea is taller (`rows="8"`, `min-height: 9rem`) and scrolls (`max-height: 60vh; overflow-y:
+auto`); maximized, it grows to fill the overlay.
+
+## Language toggle — English / Vietnamese
+
+A small **segmented toggle at the top of the dashboard** (`English` | `Tiếng Việt`) switches the
+entire UI between English and Vietnamese. It is **purely client-side** — there is no server round
+trip and no new route — and the choice is remembered in `localStorage["mb-lang"]`, so it survives a
+reload and applies the moment the page loads (before first paint of the translated strings).
+
+How it works, all in `static/js/masterbuilder.js`:
+
+- A single **`I18N = { en, vi }`** dictionary holds every user-facing string keyed by a short id
+  (`btn.addTask`, `board.pending`, `talk.label`, …). `t(key, vars)` looks up the active language,
+  falls back to English for any missing key, and interpolates `{name}` placeholders (used by
+  `add.failure`, which carries the HTTP status).
+- **Static text** in `templates/masterbuilder/index.html` carries `data-i18n="key"` (textContent),
+  `data-i18n-placeholder="key"` (input/textarea placeholders), `data-i18n-title="key"` /
+  `data-i18n-aria="key"` (the maximize/minimize buttons' `title` and `aria-label`) or
+  `data-i18n-html="key"` (the API bearer-token note, whose translation keeps its `<code>` tags).
+  `applyStaticI18n()` walks those attributes and also sets `<html lang>` to `en`/`vi`.
+- **Dynamically built strings** — the Queue tables' *"Nothing
+  here."* empty row, the "new app" badge, the board-unavailable and add-task notes, and every "Talk
+  to edit" status line — are produced through `t()`, so switching language and re-rendering the board
+  (`refresh()` is called on toggle when the Queue tab is open) relabels them too.
+- The talk button's label tracks both language **and** listening state (`Talk to edit` ↔ `Nói để
+  chỉnh sửa`, `Stop & format` ↔ `Dừng & định dạng`).
+
+The toggle is styled `.mb-lang` / `.mb-lang-btn` in `masterbuilder.css` and sits left-aligned so it
+never collides with the shared auth pill fixed to the shell's top-right. Adding a new visible string
+means adding its key to **both** `en` and `vi` in the dictionary (the two key sets are kept
+identical) and, for static text, tagging the element with the matching `data-i18n*` attribute.
+
+## App ownership
+
+Every app has an **owner**: the Google account (email) responsible for it. `SubApp.owner` in
+`registry.py` carries it. Apps built through MasterBuilder inherit the email of whoever filed the
+task (captured in `payload.owner` and set on the new app's `SubApp`); every app that predates
+ownership is grandfathered to `registry.GRANDFATHER_OWNER` (`lehoangphu@gmail.com`). When a worker
+builds a new app from a task, it must set `owner=<payload.owner>` on the app's `SubApp`.
+
+**`POST /api/tasks` enforces owner matching server-side** (in addition to the picker's client-side
+scoping, which is convenience only). With Google sign-in configured:
+
+- **not signed in** → `403 forbidden` ("Sign in to add a task.") — a task must have an owner;
+- **an existing registry app** → the signed-in email must equal that app's `SubApp.owner`, else
+  `403 forbidden` ("You can only add tasks for apps you own.", with `app` in the body). You cannot
+  file work against someone else's app;
+- **a new app** (`payload.createApp`) → always allowed; the signer becomes its owner.
+
+The owner is read from the session, never the body, so it cannot be spoofed. When sign-in is not
+configured, this check is skipped and creation stays open.
+
+
+> **"Polling when idle" is not automatic.** An interactive Copilot session does not wake itself up.
+> "Poll for work" is realised by *running the pull prompt in a session* (optionally wrapped in a
+> scheduled workflow), which loops the claim call. The one-task-one-agent guarantee lives in the
+> database, so any number of pullers is safe.
+
+## File map
+
+```
+webapp/masterbuilder/
+  __init__.py                        # blueprint (url_prefix=/masterbuilder), dashboard route, public docs routes, wires the API
+  api.py                             # JSON contract: list / board / stats / create / claim-by-id / atomic claim / complete / inspect / config; speech token + format; token auth; 503 degradation
+  speech.py                          # Azure Speech token minting for "Talk to edit" (key stays server-side)
+  llm.py                             # gpt-5.6-terra (v1 Responses API) — shapes a dictated transcript into a task instruction
+  schema.py                          # masterbuilder_tasks + masterbuilder_task_pictures tables, lazy-created, race-tolerant, ADD COLUMN migrations
+  store.py                           # DB helpers: list_tasks, counts, page_tasks, stats (per app/user/day/week), add_task, get_task (hydrates pictures), claim_by_id, claim_next, complete_task, normalise_pictures
+  templates/masterbuilder/index.html # dashboard: language toggle + Task builder (+ Talk to edit, confirm overlay) + Queue (Pending/Running/Completed) + Stat tabs; static text tagged data-i18n*
+  templates/masterbuilder/docs.html  # public API guide, rendered from docs/api.md (extends base.html)
+  docs/api.md                        # agent-facing API guide, published at /masterbuilder/docs (see below)
+  static/css/masterbuilder.css       # app-specific styles only (.mb- prefix), incl. talk button + confirm overlay + language toggle (.mb-lang) + Stat cards/bars/segmented control
+  static/js/masterbuilder.js         # EN/VI i18n dictionary + toggle, tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), board tables + pager + live refresh, Stat tab fetch + render
+  static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech browser SDK (window.SpeechSDK) for "Talk to edit" — avoids a flaky CDN import
+  masterbuilder.md                   # this file, mirrored to Q:\g\documentation\masterbuilder.md
+```
+
+## Public API documentation
+
+The agent-facing API guide lives at `docs/api.md` and is **published on the web** so any agent or
+operator can read the contract without cloning the repo:
+
+- `GET /masterbuilder/docs` — the guide rendered as a styled HTML page (server-side, via the
+  `Markdown` library with the `fenced_code`, `tables`, `toc`, `sane_lists` extensions; template
+  `templates/masterbuilder/docs.html`).
+- `GET /masterbuilder/docs/api.md` — the raw Markdown source (`text/markdown`), for tools that want
+  it verbatim.
+
+Both are **public on purpose** — they sit *outside* `/api`, so the bearer-token guard does not apply.
+The guide names no secrets, so publishing it is safe. `_read_doc()` reads the file at request time
+(so edits show without a redeploy) and refuses any path outside the `docs/` directory. Rendering
+requires the runtime dependency **`Markdown`** in `requirements.txt`.
+
+Wiring (per AGENTS.md):
+
+- `webapp/app.py` — `from masterbuilder import bp as masterbuilder_bp` and
+  `app.register_blueprint(masterbuilder_bp)`.
+- `webapp/registry.py` — a `SubApp` (name `MasterBuilder`, url `/masterbuilder`, theme `#0f766e`,
+  short_name `MasterBuilder`), so it auto-appears on the home launcher and is PWA-ready.
+- `.env.example` — `MASTERBUILDER_API_TOKEN=` (blank) with an explanatory comment.
+
+## Architecture and why it is shaped this way
+
+- **A claim is a status transition, not a delete.** Claiming moves a row from `ready` to `running`
+  with an atomic conditional `UPDATE … WHERE status = 'ready' … RETURNING`: the caller whose update
+  moves the row owns the task; everyone else's update matches nothing and returns nothing. The row
+  survives as `running` (and later `done`), which is what lets the dashboard show running and
+  completed work — while the concurrency guarantee is unchanged, because only one caller can ever
+  transition a given `ready` row.
+- **Lifecycle: `ready → running → done`.** `add_task` inserts `ready`; a claim sets `running` and
+  stamps `claimed_at`; `complete_task` sets `done` and stamps `completed_at`. Each dashboard table
+  orders by the relevant moment, newest first (pending by `created_at`, running by `claimed_at`,
+  completed by `completed_at`).
+- **Two claim paths, same guarantee.**
+  - `DELETE /api/tasks/{taskId}` matches the human "list, pick, claim" model — an agent lists ids,
+    then claims each in turn, skipping the `404`s. (It is a `DELETE` verb by REST convention for
+    "remove from the pending queue"; it transitions the row to `running` rather than deleting it.)
+  - `POST /api/tasks/claim` is the recommended atomic path: one statement picks *and* transitions
+    the highest-priority ready row with `FOR UPDATE SKIP LOCKED`, so N agents draining the queue each
+    get a different row and never contend.
+- **Degrade, never 500.** Every store call can fail three ways — no connection string
+  (`RuntimeError` from `db.get_engine()`), a dropped connection (`OSError`), or a query error
+  (`SQLAlchemyError`). All three mean "the queue is unavailable right now", which the API turns into
+  a `503`. `/`, `/health` and the dashboard page stay green regardless.
+- **Lazy, race-tolerant schema, with a migration.** `masterbuilder_tasks` is created on first use,
+  not at import, so the app still starts when the database is down; a concurrent creator racing on
+  the first request is treated as success. Because the `claimed_at`/`completed_at` columns were added
+  after the table first shipped, `ensure_schema` also runs idempotent
+  `ALTER TABLE … ADD COLUMN IF NOT EXISTS` migrations (create_all never alters an existing table).
+
+## Front end — every colour comes from the shared tokens
+
+`static/css/masterbuilder.css` styles the dashboard, and **the one rule it must obey is that both
+halves of a colour pair come from the same place**. The shared palette in
+`webapp/static/css/style.css` flips six custom properties under `@media (prefers-color-scheme: dark)`:
+
+| Token | Light | Dark | Used for |
+| --- | --- | --- | --- |
+| `--bg` | `#fbfbfa` | `#0d0d0d` | the page, and any *sunken* surface — input fields, table headers |
+| `--surface` | `#ffffff` | `#141414` | raised surfaces — cards, buttons, pager |
+| `--text` | `#0f0f0f` | `#f4f2ef` | primary text |
+| `--muted` | `#737373` | `#8f8d89` | secondary text — labels, timestamps, ids, idle indicators |
+| `--line` | `#e6e4e0` | `#262624` | every border |
+| `--mb-raised` | `#f4f3f1` | `#22221f` | *app-local*, defined on `.mb`: the hover lift of a bordered control |
+
+**The bug this table exists to prevent.** `.mb-input` originally read `background: #fbfbfa` with
+`color: inherit`. Each half looks reasonable alone, and in light mode the pair is even correct —
+`#fbfbfa` *is* what `--bg` resolves to. But `inherit` reaches `body`, which is `var(--text)`, so in
+dark mode the fields painted `#f4f2ef` text on a pinned near-white box: a contrast ratio of
+**1.08:1**, and the edit boxes were unreadable. `.mb-btn` and `.mb-page` had the identical defect at
+**1.12:1** (`--text` on a pinned `#fff`), and the row's instruction cell had its mirror image — a
+pinned dark `#4a4f55` on the dark card, **2.23:1**. That cell has since been renamed
+`.mb-cell-title` and promoted from secondary text to the row's title, so it now simply inherits
+`--text`; the point survives the rename, which is that it pinned one half of a pair.
+
+Two consequences worth keeping:
+
+- **`--border` was never a token, and a `var()` fallback is what hid that.** Eight rules said
+  `var(--border, …)`, and because nothing defines `--border` every one of them silently used its
+  fallback — three different ones (`#e6e4e0`, `#d9d7d2`, `#eeece8`), drawn as bright boxes on a dark
+  card. The real token is **`--line`**. Since a fallback makes a typo'd token name indistinguishable
+  from a working one, **no `var()` reference to a colour token carries a fallback**: a name that does
+  not resolve fails loudly instead of quietly painting a light-mode colour. (A fallback on a
+  *non-colour* token is fine and is used — `var(--safe-top, 0px)` on the overlay is correct, because
+  the safe-area inset genuinely may not exist and `0px` is the right answer when it does not. The
+  rule is about colour, where the fallback is a second, invisible palette.) The other ten fallbacks
+  were dead anyway — `--surface` and `--muted` are always defined by the shared stylesheet, which
+  `base.html` always loads. Unifying the three border fallbacks onto one token also makes the
+  dashboard's borders consistent with the cards and tables elsewhere on the site.
+- **`color-scheme: light dark` on `.mb-input` is load-bearing.** The caret, the `<select>` popup, the
+  autofill wash and the textarea resize grip are native chrome; they follow `color-scheme`, not
+  `color`, so without it a correctly-coloured dark field still drops a white popup list.
+
+Only genuinely *tinted* values — the count and new-app chips, the amber warning note, the hover lift,
+the `<select>` chevron (a `data:` URI, so its fill cannot inherit anything) and the dictation
+button's recording red — are left to an explicit `@media (prefers-color-scheme: dark)` block at the
+foot of the file. **Anything new that pins a colour belongs in that block or, better, in a token.**
+
+**That block has to stay the last thing in the file, and this is not cosmetic.** A media query adds
+no specificity, so between two rules with the same selector the *later* one wins. When the Talk-to-
+edit and confirm-overlay styles were appended below the block, a dark override for
+`.mb-btn-talk.is-listening` placed inside it would have been silently beaten by the pinned rule
+underneath — the override would appear to do nothing, with no error and nothing wrong-looking in the
+CSS. New component styles go **above** the block; the block stays at the foot.
+
+The recording state is what proved it. `.mb-btn-talk.is-listening` pinned `#d1242f` for its text,
+border and pulsing dot: **5.24:1 on white, 3.51:1 on `--surface` in dark mode** — below AA, and
+invisible to anyone reviewing in light mode. Dark mode lifts it to `#ff6b5e` (**6.59:1**) rather than
+tokenising it, because "recording" has to stay unmistakably red. The idle dot moved the other way,
+from a pinned `#b7b4ae` (**2.07:1** on white, under even the 3:1 floor for a non-text indicator) to
+`var(--muted)`.
+
+`files/test_mb_contrast.py` is the check: it drives a real Chromium in both schemes, stubs
+`/api/board` so every cell type and a multi-page pager render, resolves each element's *effective*
+background by walking ancestors past the transparent ones, and asserts WCAG contrast. It measures the
+rendered result rather than reading the stylesheet, which is the only way to catch "a token inherited
+onto a hardcoded background", because the CSS reads fine either way. It also forces the states a
+reviewer never sees — `.is-active` on the language toggle, `.is-listening` on the dictation button,
+and the confirm overlay unhidden — since those are exactly where pinned colours survive.
+
+### The API guide at `/masterbuilder/docs` follows the same rule
+
+`templates/masterbuilder/docs.html` styles rendered Markdown, which is a wider palette than a
+dashboard needs — a link colour, an inline-code chip, a callout — so it declares **five app-local
+tokens on `.mb-docs`** and flips them in one `@media (prefers-color-scheme: dark)` block at the foot
+of the same style element. Everything else (`color`, every border) comes straight from the shared
+tokens.
+
+| Token | Light | Dark | Used for |
+| --- | --- | --- | --- |
+| `--mb-doc-link` | `#b3261e` | `#f0917f` | links, in the body and the top bar |
+| `--mb-doc-code` | `#f3f1ee` | `#22221f` | the inline `<code>` chip, and `<th>` fill |
+| `--mb-doc-quote-bg` | `#fbf7ea` | `#241f11` | the callout panel |
+| `--mb-doc-quote-fg` | `#4a4636` | `#e6d8ab` | callout text |
+| `--mb-doc-quote-rule` | `#d8b24a` | `#d8b24a` | the callout's left rule — the one deliberately *shared* value |
+
+This page shipped with an **entire light palette hardcoded inline** — `color: #1c1b19` on a `--bg`
+that goes `#0d0d0d`, plus the four tints above — so in dark mode it was near-black text on near-black
+paper. It is the same defect as `.mb-input`, and it is worth noting that it reached `main` *while the
+dashboard fix was being written*: a page composed entirely of hardcoded colours looks completely
+correct to a reviewer in light mode.
+
+**`<pre>` is the one thing that stays pinned in both schemes** — `#f4f2ef` on `#1c1b19`, 15.4:1
+either way. A code block is a terminal, not prose; inverting it in light mode is the convention
+every code-hosting site follows, and following the page's own scheme would make it disappear into
+the callouts. It gains `border: 1px solid var(--line)` so it still separates from a dark page.
+
+`run_docs()` in `files/test_mb_contrast.py` measures this page the same way as the dashboard — 16
+further checks per scheme, plus a scan asserting the style block pins no light colour outside a
+media query (`<pre>` excepted by name). 128 checks in total across the two pages.
+
+## HTTP contract
+
+Dashboard (human):
+
+| Method & path | Purpose | Success |
+| --- | --- | --- |
+| `GET /masterbuilder/` | The dashboard page | `200` HTML |
+| `GET /masterbuilder/config` | Capability flags the dashboard reads | `200 {apiAuth, persists, talkToEdit}` |
+| `POST /masterbuilder/speech/token` | Mint a short-lived Azure Speech token for in-browser dictation (same-origin/authorised) | `200 {token, region}`; `503`/`502` when Speech is unconfigured/unreachable |
+
+JSON API under `/masterbuilder/api` (all JSON):
+
+| Method & path | Purpose | Success | Failure |
+| --- | --- | --- | --- |
+| `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt}], count}` | `401`, `503` |
+| `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE}` where `PAGE = {items:[…], total, page, pages, perPage}` | `401`, `503` |
+| `GET /api/stats` | Aggregated statistics over the whole queue — powers the Stat tab | `200 {totals:{ready,running,done,total,apps,users,avgCompleteSeconds}, byApp:[{app,total,ready,running,done}], byUser:[{user,total,done}], byDay:[{date,created,completed}], byWeek:[{week,created,completed}]}`; time buckets are UTC (day series capped to the last 60, week series to the last 26) | `401`, `503` |
+| `POST /api/tasks` | Create a task (optionally with attached pictures) | `201 {taskId,title,payload,priority,status,createdAt,pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
+| `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
+| `DELETE /api/tasks/{taskId}` | **Claim by id.** Atomic `ready → running`, returns the task | `200 {taskId, task:{…}}` | **`404 {error:"not_found", taskId}`** already claimed/gone; `401`, `503` |
+| `POST /api/tasks/claim` | **Atomic "next task"** — server picks + transitions one | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
+| `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done` | `200 {taskId, task:{…}}` | **`404`** if it was not running; `401`, `503` |
+| `GET /api/tasks/{taskId}` | Inspect without claiming — returns the task **with its description and all attached pictures** | `200 {taskId, task:{…, pictures:[{mimeType,filename,dataUrl}]}}` | `404 not_found`, `401`, `503` |
+| `GET /docs` | **Public** — the agent API guide rendered as HTML (no token) | `200 text/html` | `404` if the source is missing |
+| `GET /docs/api.md` | **Public** — the raw Markdown source (no token) | `200 text/markdown` | `404` if the source is missing |
+
+- **Error envelope:** `{error, message, taskId?}` with codes `not_found`, `unauthorized`,
+  `invalid_request`, `unavailable`.
+- **Create validation:** `title` must be a non-empty string (trimmed, capped at 200 chars);
+  `payload`, if present, must be a JSON object (defaults to `{}`); `priority`, if present, must be an
+  integer (bools rejected; defaults to `0`). When `payload.instruction` is a non-empty string the
+  server stamps `payload.taskTitle` with an auto-generated short title (see
+  [Auto-generated task titles](#auto-generated-task-titles)). `pictures`, if present, must be a list
+  (≤ 12) of image base64 data URLs — each a `data:image/…;base64,…` string or a `{dataUrl, filename}`
+  object, each under 8 MB decoded — normalised by `store.normalise_pictures` (a bad picture is a
+  `400`, never a 500) and stored in the child pictures table.
+- **Semantics:** claiming is **at-most-once per transition**. A crashed worker leaves its task stuck
+  in `running` rather than re-queued (no lease/visibility-timeout in v1); the `status` column and the
+  `claimed_at` timestamp are what a future reaper would use to time it out.
+
+## Auth
+
+One optional env var, **`MASTERBUILDER_API_TOKEN`**:
+
+- **Unset (default):** the `/api` endpoints are open (dev convenience) and `/config` reports
+  `apiAuth: false`.
+- **Set:** every `/api` route requires `Authorization: Bearer <token>` and answers `401` without it.
+  `/config` reports `apiAuth: true`.
+- **The dashboard is never locked out.** A same-origin browser fetch (the human board) is authorised
+  even when a token is set, via the browser-set `Sec-Fetch-Site: same-origin` header, which page
+  script cannot forge cross-site. So setting a token protects the API from outside callers without
+  the operator having to paste the token into their own browser.
+
+The token is only pushed to the App Service if the app is shipped and production protection is
+wanted; locally and in `.env.example` it is blank (open).
+
+## Database — `masterbuilder_tasks`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `task_id` | `String(64)` PK | opaque short id (uuid4 hex); doubles as the claim key |
+| `title` | `String(200)` NOT NULL | short label (the app name) |
+| `payload` | `Text` NOT NULL | the opaque work spec the agent acts on, JSON serialised to text (default `"{}"`) |
+| `priority` | `Integer` NOT NULL, indexed | higher first (default `0`) |
+| `status` | `String(16)` NOT NULL, indexed | lifecycle state: `'ready'` (pending), `'running'`, `'done'` |
+| `created_at` | `DateTime(timezone=True)` NOT NULL, indexed | server time (UTC) when filed |
+| `claimed_at` | `DateTime(timezone=True)` NULL, indexed | set when `ready → running`; orders the Running table |
+| `completed_at` | `DateTime(timezone=True)` NULL, indexed | set when `running → done`; orders the Completed table |
+
+Prefixed `masterbuilder_` so it never collides with other apps' tables. Created lazily and
+race-tolerantly (`translator/schema.py` is the reference pattern). `claimed_at`/`completed_at` are
+added to an existing table by idempotent `ADD COLUMN IF NOT EXISTS` migrations in `ensure_schema`.
+
+### Attached pictures — `masterbuilder_task_pictures`
+
+A task can carry any number of pictures (screenshots, mockups, photos) alongside its text
+description. They live in a **child table**, one row per picture, rather than in the JSON payload —
+that keeps the payload, and the list/board/claim responses that echo it, small, while a picture blob
+is fetched only by the retrieval endpoint that asks for it.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `Integer` PK (autoincrement) | surrogate key |
+| `task_id` | `String(64)` NOT NULL, indexed | FK → `masterbuilder_tasks.task_id` `ON DELETE CASCADE` |
+| `position` | `Integer` NOT NULL | preserves the order pictures were attached (default `0`) |
+| `mime_type` | `String(128)` NOT NULL | the image MIME type (default `image/png`) |
+| `filename` | `String(255)` NULL | original filename, or `NULL` |
+| `data` | `Text` NOT NULL | image bytes, base64-encoded (no `data:` prefix), backend-neutral like `payload` |
+| `created_at` | `DateTime(timezone=True)` NOT NULL | server time (UTC) when attached |
+
+- **Ingestion.** `POST /api/tasks` accepts an optional `pictures` array — each item a
+  `data:image/…;base64,…` string or a `{dataUrl, filename}` object. `store.normalise_pictures`
+  validates them (image-only, ≤ 12, each < 8 MB decoded; a `PictureError` → `400`) and strips each
+  to `{mimeType, filename, data(base64)}`. `store.add_task` writes the task and all of its pictures
+  in **one transaction**, so a task never lands with a partial set.
+- **Retrieval.** `store.get_task` (behind `GET /api/tasks/{taskId}`) hydrates the task with a
+  `pictures` list of `{mimeType, filename, dataUrl}`, ordered by `position`, each `dataUrl` a
+  browser-ready `data:<mime>;base64,<bytes>` URL rebuilt from the stored bytes. A task with no
+  pictures returns `"pictures": []`. The list/board/claim responses deliberately omit the blobs.
+- **Dashboard.** The Task builder has an "Add pictures" control (`<input type="file" accept="image/*"
+  multiple>`); chosen images are read to base64 data URLs in the browser, shown as a removable
+  thumbnail strip, previewed in the confirm overlay, and posted as the `pictures` array. All static
+  text is i18n-tagged (EN/VI).
+
+## Degradation matrix (a missing capability disables only itself)
+
+| Missing | Result |
+| --- | --- |
+| Database unreachable / unconfigured | `/api` returns `503 unavailable`; the dashboard shows an explanatory empty state; the app still imports and `/`, `/health` stay green. `RUNTIME_ERRORS = (SQLAlchemyError, OSError, RuntimeError)`. |
+| Azure Speech unconfigured (`AZURE_SPEECH_KEY`/`_REGION` unset) | `talkToEdit: false` → the "Talk to edit" row is hidden; `POST /speech/token` returns `503`. Typing still works. |
+| LLM unconfigured (`AZURE_OPENAI_TERRA_*` unset) | `talkToEdit: false` → the control is hidden; `POST /api/format` returns `503`. Typing still works. |
+| `MASTERBUILDER_API_TOKEN` unset | API is open; `/config.apiAuth = false`. |
+
+## PWA / platform
+
+Inherits the platform PWA automatically (manifest, service worker, theme colour from the registry
+entry). Optional polish: add icon initials `MB` to `pwa.INITIALS` and regenerate icons with the
+dev-only Pillow script (`python tools\generate_pwa_icons.py`), then commit the PNGs. Not required for
+function.
+
+## The pull prompt (hand this to a new session)
+
+Point it at the base URL — `http://127.0.0.1:9003/masterbuilder` locally, or
+`https://appbunker.org/masterbuilder` once shipped. If a token is set, add
+`Authorization: Bearer <token>` to every request.
+
+```
+You are a MasterBuilder worker. BASE = http://127.0.0.1:9001/masterbuilder
+
+Loop until the queue is empty, then stop:
+  1. POST {BASE}/api/tasks/claim
+     - 200 -> you now own task.payload; do exactly the work it describes, then
+       POST {BASE}/api/tasks/{taskId}/complete to move it to Completed, and continue the loop.
+     - 204 -> the queue is empty; stop.
+  (Alternatively: GET {BASE}/api/tasks?limit=20, then for each taskId
+   DELETE {BASE}/api/tasks/{taskId} — 200 means you claimed it (it is now Running),
+   404 means another agent already took it so skip to the next id. Call
+   .../complete when the work is done.)
+
+N sessions can run this at once safely: the claim is an atomic status transition, so
+no two workers ever get the same task.
+```
+
+For hands-off polling, wrap the prompt in a **scheduled workflow** (`save_workflow`, an interval or
+cron schedule). Because the claim is atomic, running the workflow in several sessions concurrently is
+safe.
+
+## Verification
+
+- `import app` resolves the WSGI callable; all MasterBuilder routes register; `/health` reports the
+  app.
+- `/masterbuilder/` and `/masterbuilder/config` return `200` at `http://127.0.0.1:9001` (IPv4).
+- Create → claim-by-id (`200`, status `running`) → second delete of the same id returns `404` (the
+  race, proven) → complete (`200`, status `done`).
+- `GET /api/board` reports `counts.{ready,running,done}` and pages each table 5 at a time
+  (`total`, `page`, `pages`); the tab badge tracks `counts.ready`.
+- `GET /api/stats` returns `totals`, `byApp`, `byUser`, `byDay`, `byWeek`; per-app rows carry
+  `ready/running/done`, time buckets carry `created/completed`, and totals are internally consistent
+  (`ready + running + done == total`). The Stat tab renders cards, the per-app bars and the
+  day/week/user views, and re-renders on a language toggle.
+- `POST /api/tasks/claim` drains in priority order and returns `204` when empty; concurrent claimers
+  get unique ids (no double-work) via `FOR UPDATE SKIP LOCKED`.
+- Token auth: no token / wrong token → `401`; correct bearer → `200`; same-origin dashboard fetch →
+  `200` without a token; `/config.apiAuth` true when set.
+- DB-down path returns `503` on every `/api` route while `/health` stays `200` and the dashboard page
+  still renders.
+- **Contrast in both colour schemes**: `python test_mb_contrast.py http://127.0.0.1:9013` renders the
+  dashboard in a real Chromium under `prefers-color-scheme: light` *and* `dark` and asserts 80
+  checks — WCAG AA (4.5:1) on every piece of text including placeholders, every border equal to the
+  computed `--line`, every painted surface on the right side of the scheme, `color-scheme` reaching
+  the form controls, and the hover states. Before the token fix this reported 27 failures, the
+  edit boxes at 1.08:1; after it, 80/80.
+
+## Known gaps
+
+- **No visibility timeout.** A worker that claims a task and then crashes leaves it stuck in
+  `running`; nothing re-queues it. `status` + `claimed_at` are what a future reaper would use.
+- **No task editing, deletion or bulk import** from the dashboard — create one at a time, or POST
+  from a script. Completed tasks accumulate (there is no purge).
+- **`payload` is opaque.** MasterBuilder does not validate or interpret it beyond "must be a JSON
+  object"; the meaning is entirely between the task author and the worker prompt.
+- **Not deployed to production** unless explicitly shipped; the pull prompt targets localhost until
+  then.
+- **`masterbuilder.css` still carries the pre-table card styles** — `.mb-list`, `.mb-item`,
+  `.mb-item-main`, `.mb-item-title`, `.mb-item-meta`, `.mb-item-payload`, `.mb-item-owner` and
+  `.mb-prio`. Neither the JS nor the template creates those elements, so the rules are dead; they
+  are kept token-correct so that deleting them stays a safe, separate change.

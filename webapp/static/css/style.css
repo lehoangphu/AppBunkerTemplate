@@ -7,6 +7,20 @@
   --accent: #e0301e;
   --radius: 4px;
   --measure: 68rem;
+
+  /* The platform viewport (webapp/pwa.py) sets `viewport-fit=cover`, which is what lets a
+     full-screen app paint into the rounded corners instead of being letterboxed in white. The
+     cost is that the page now starts at the *physical* top of the display, underneath the
+     Dynamic Island / notch, so anything anchored to the top has to add the inset back itself.
+     Nothing did, which put the sign-in pill (and the drive screen's exit button, and the consent
+     gate, and the reader's close button) behind the camera on every iPhone since the X.
+
+     Routed through named tokens rather than writing `env()` at each site for two reasons: it is
+     one place to change, and a test can override `--safe-top` to assert each surface actually
+     moves by that much. Chromium reports `env(safe-area-inset-*)` as 0 with no device to ask, so
+     an `env()` written inline is invisible to every check we can run. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -58,7 +72,7 @@ a {
 .shell {
   max-width: var(--measure);
   margin: 0 auto;
-  padding: 2rem 1.5rem 4rem;
+  padding: calc(2rem + var(--safe-top)) 1.5rem 4rem;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -383,21 +397,6 @@ html.js .dir-tools {
   color: var(--muted);
 }
 
-/* Colophon ---------------------------------------------------------------- */
-
-.colophon {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1.5rem;
-  margin-top: 4rem;
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--line);
-  font-size: 0.6875rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
 /* Focus ------------------------------------------------------------------- */
 
 a:focus-visible {
@@ -446,10 +445,12 @@ body.is-app .masthead-open {
 }
 
 /* On every standalone app, the control floats in the top-right corner. base.html renders this
-   wrapper; the home launcher blanks it and puts the same control in its masthead instead. */
+   wrapper; the home launcher blanks it and puts the same control in its masthead instead.
+   `--safe-top` keeps it clear of the Dynamic Island — at a bare `0.7rem` it was entirely behind
+   the camera on an iPhone, because `viewport-fit=cover` measures from the physical top. */
 .auth-fixed {
   position: fixed;
-  top: 0.7rem;
+  top: calc(0.7rem + var(--safe-top));
   right: 0.85rem;
   z-index: 50;
 }

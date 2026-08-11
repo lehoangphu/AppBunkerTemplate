@@ -25,8 +25,10 @@ DEFAULT_TRIP_METRES = 8_400.0
 _PROFILES = {
     # Durations are set relative to a nominal straight-line time rather than derived from the
     # realized geometry, so the three characters always come out in a believable order however the
-    # random bends land: Gridlock quickest, Expressway close behind it, Rally the scenic slowest.
-    "gridlock": {
+    # random bends land: the short way quickest, Expressway close behind it, Rally the scenic
+    # slowest. The demo profile keys are persona names, so `classify` casts them the same way a
+    # live response is cast.
+    "shortest": {
         "time_factor": 1.00,
         "freeflow_factor": 1.38,  # how much of the duration is traffic rather than distance
         "wiggle": 200.0,
@@ -240,7 +242,7 @@ def build_response(
 def options(
     origin: tuple[float, float], destination: tuple[float, float]
 ) -> list[route.RouteOption]:
-    """Three demo routes, already cast as Gridlock / Rally / Expressway."""
+    """Three demo routes, already cast as Short Way / Rally / Expressway."""
     return route.classify(route.parse_response(build_response(origin, destination)))
 
 

@@ -76,7 +76,7 @@ runs = Table(
     Column("signature", String(40), nullable=False, index=True),
     Column("route_id", BigInteger, nullable=True),
     Column("user_sub", String(64), nullable=True, index=True),
-    Column("persona", String(16), nullable=False, default="gridlock"),
+    Column("persona", String(16), nullable=False, default="shortest"),
     Column("target_seconds", Integer, nullable=False),
     Column("actual_seconds", Integer, nullable=True),
     Column("delta_seconds", Integer, nullable=True),

@@ -19,6 +19,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from flask import current_app, jsonify, request, session
 from sqlalchemy.exc import SQLAlchemyError
@@ -26,7 +27,7 @@ from sqlalchemy.exc import SQLAlchemyError
 import auth
 import db
 
-from . import demo, here, pace, route, scoring, store
+from . import demo, here, pace, route, scoring, store, voice
 
 # get_engine() raises RuntimeError when nothing is configured, which is an ordinary state here:
 # leaderboards are a bonus, driving is the app.
@@ -45,6 +46,12 @@ ARRIVAL_METRES = 70.0
 
 # Sample deltas are clamped before they can accumulate into an over-limit total.
 MAX_SAMPLE_GAP_SECONDS = 30.0
+
+# Alternatives asked for on the two optional routing calls. Alternatives ride back inside the same
+# response, so raising these costs no extra request — only parsing — and a picker that has to cast
+# three different personas is only ever as good as the pool it chooses from.
+SHORT_ALTERNATIVES = 3
+BACKROAD_ALTERNATIVES = 3
 
 # Telemetry events accepted in one POST. The client batches on a timer, so this only ever bites a
 # device that has been offline for a long stretch — and dropping the overflow is the right answer
@@ -98,20 +105,62 @@ def register_api(bp) -> None:
             maps=bool(here.maps_key()),
             mapsApiKey=here.maps_key(),
             relay=db.is_configured(),
+            voice=voice.is_enabled(),
             signedIn=_user() is not None,
             authEnabled=auth.is_configured(),
             user=_user(),
             attribution=here.ATTRIBUTION if here.is_enabled() else "",
+            # Driven from PERSONAS, not from PERSONA_COPY, so a retired persona kept for the sake
+            # of old saved runs is never advertised as something you can drive today.
             personas=[
-                {"key": key, "name": name, "tagline": tagline}
-                for key, (name, tagline) in route.PERSONA_COPY.items()
+                {
+                    "key": key,
+                    "name": route.PERSONA_COPY[key][0],
+                    "tagline": route.PERSONA_COPY[key][1],
+                }
+                for key in route.PERSONAS
             ],
             limits={
                 "toleranceMps": scoring.SPEED_TOLERANCE_MPS,
-                "voidAfterSeconds": scoring.OVER_LIMIT_VOID_SECONDS,
+                # Renamed from `voidAfterSeconds` because it no longer voids anything — sustained
+                # speeding warns. `voidAfterSeconds` is reported as 0 so an older cached client
+                # cannot read a missing key as "voids immediately".
+                "warnAfterSeconds": scoring.OVER_LIMIT_WARN_SECONDS,
+                "voidAfterSeconds": 0,
                 "beatCapSeconds": scoring.BEAT_CAP_SECONDS,
+                "targetBuffer": scoring.TARGET_BUFFER,
             },
         )
+
+    # ---------------------------------------------------------------------------------- voice
+
+    @bp.route("/api/say")
+    def say():
+        """One spoken instruction, as MP3.
+
+        A GET rather than a POST on purpose: the text *is* the identity of the audio, so this is
+        the one endpoint in the app that is safely cacheable, by the browser and by us. Guidance
+        repeats constantly, and a cached instruction is one the driver hears instantly.
+        """
+        text = (request.args.get("text") or "").strip()
+        if not text:
+            return jsonify(error="Say what?"), 400
+        if len(text) > voice.MAX_CHARS:
+            return jsonify(error="That is longer than a driving instruction."), 400
+        if not voice.is_enabled():
+            return jsonify(error="Speech is not configured."), 503
+        try:
+            audio = voice.say(text)
+        except voice.VoiceError as exc:
+            return jsonify(error=str(exc)), 502
+        response = current_app.response_class(audio, mimetype="audio/mpeg")
+        # `private`, not `public`, and the distinction is not pedantry: the audio depends on
+        # LEGALRALLY_VOICE, which is *not* in the URL, so a shared cache keyed on this URL alone
+        # would keep serving the old voice for a week after an operator changes it. The driver's own
+        # browser is the cache that matters anyway — that is where the instant replay comes from —
+        # and `private` still gives it the full week.
+        response.headers["Cache-Control"] = "private, max-age=604800"
+        return response
 
     @bp.route("/api/consent", methods=["POST"])
     def consent():
@@ -149,9 +198,25 @@ def register_api(bp) -> None:
     def plan():
         """Offer three route characters between two points.
 
-        One call with ``alternatives=6`` normally covers all three personas. A second call is made
-        only when nothing on offer is meaningfully a backroad route, because Rally is the one persona
-        that cannot be selected out of a motorway-biased set.
+        **Three** calls go out together, because three personas need three genuinely different
+        roads to choose between and no single HERE request returns them:
+
+        * ``routingMode=fast`` with the maximum alternatives — the everyday set, and the only one
+          whose failure is fatal.
+        * ``routingMode=short`` — the only way to actually get the shortest route; the least-long
+          of the fast alternatives is usually the fastest route over again.
+        * ``avoid[features]=controlledAccessHighway`` — the only way to be sure a backroad exists
+          to cast as The Rally.
+
+        They are issued **concurrently** because each blocks for up to ``here.TIMEOUT_SECONDS``.
+        The backroad call used to be a conditional fourth step taken after the first two returned,
+        which put a whole extra round trip on a driver standing in a car park — 2.8 s against 1.3 s
+        measured — and it fired on every trip that was checked, so the condition was buying nothing.
+
+        All three ask for alternatives, because alternatives arrive inside the same response and so
+        cost no extra request. Asking ``routingMode=short`` for exactly one route was a false
+        economy: it saved nothing and starved the picker of the candidates it needs to cast three
+        different personas on a short town drive.
         """
         payload = request.get_json(silent=True) or {}
         origin = _coords(payload, "origin")
@@ -166,25 +231,76 @@ def register_api(bp) -> None:
             destination = demo.invent_destination(origin)
 
         if live:
+            # `shutdown(wait=False)` rather than a `with` block, deliberately. The context manager's
+            # __exit__ is shutdown(wait=True), so returning the `fast` failure from inside it would
+            # first join the other workers — turning a 100 ms 429 into a wait of up to
+            # here.TIMEOUT_SECONDS, on a gunicorn thread that serves every app in the process. The
+            # error belongs to the driver now, not after the calls it no longer needs.
+            pool = ThreadPoolExecutor(max_workers=3)
             try:
-                cards = route.classify(route.parse_response(here.fetch_routes(origin, destination)))
-            except here.HereError as exc:
-                return jsonify(error=str(exc)), exc.status
-            if route.needs_backroad_fallback(cards):
-                # Only an enhancement — it exists so The Rally is really a backroad. If it fails we
-                # still have a full set of routes from the call above, and losing those to a second
-                # request that was optional is a far worse outcome than a motorway-ish Rally.
+                calls = (
+                    ("fast", pool.submit(here.fetch_routes, origin, destination)),
+                    (
+                        "short",
+                        pool.submit(
+                            here.fetch_routes,
+                            origin,
+                            destination,
+                            alternatives=SHORT_ALTERNATIVES,
+                            mode="short",
+                        ),
+                    ),
+                    (
+                        "backroad",
+                        pool.submit(
+                            here.fetch_routes,
+                            origin,
+                            destination,
+                            alternatives=BACKROAD_ALTERNATIVES,
+                            avoid_highways=True,
+                        ),
+                    ),
+                )
                 try:
-                    extra = route.parse_response(
-                        here.fetch_routes(
-                            origin, destination, alternatives=2, avoid_highways=True
-                        )
-                    )
+                    options = route.parse_response(calls[0][1].result())
                 except here.HereError as exc:
-                    current_app.logger.warning("legalrally: backroad fallback failed: %s", exc)
-                else:
-                    if extra:
-                        cards = route.classify(cards + extra)
+                    return jsonify(error=str(exc)), exc.status
+                # The other two are enhancements on top of a set that is already complete. Losing
+                # the whole plan because one of them failed would be a far worse outcome than a
+                # Short Way that is merely the least-long of the fast alternatives, or a Rally that
+                # is quiet only relative to what came back.
+                #
+                # Bare `Exception`, and not the usual `here.HereError`, precisely because these
+                # calls are additive: `parse_response` can also raise on a malformed body (a bad
+                # flexible polyline, a non-numeric summary field), and there is no failure of an
+                # optional request that should be allowed to cost the driver a plan they can
+                # already have.
+                for label, future in calls[1:]:
+                    try:
+                        options += route.parse_response(future.result())
+                    except Exception as exc:  # noqa: BLE001 - see above
+                        current_app.logger.warning(
+                            "legalrally: %s route call failed: %s", label, exc
+                        )
+            finally:
+                pool.shutdown(wait=False)
+
+            cards = route.classify(options)
+            if route.is_thin(cards):
+                # Not an error, and nothing to retry — every question HERE can be asked has been
+                # asked. Logged because a screen that offers one card, or a Rally busier than the
+                # card beside it, is exactly the kind of quiet degradation that survived two
+                # releases here already. A rising rate of this line is the signal that the pool
+                # needs another lever, and without it there is no signal at all.
+                current_app.logger.warning(
+                    "legalrally: thin route set - %s",
+                    ", ".join(
+                        f"{c.persona} {c.length_m:.0f}m mw={c.motorway_share:.2f} "
+                        f"j/km={c.junctions_per_km:.2f}"
+                        for c in cards
+                    )
+                    or "no cards",
+                )
         else:
             cards = demo.options(origin, destination)
 
@@ -264,7 +380,10 @@ def register_api(bp) -> None:
             (offer["origin"]["lat"], offer["origin"]["lng"]),
             (offer["destination"]["lat"], offer["destination"]["lng"]),
         )
-        target_seconds = int(round(option.duration))
+        # The buffered target, from the same function that produced the number on the card the
+        # driver tapped. `option.duration` is the router's raw estimate and must not be locked
+        # directly — see scoring.target_for.
+        target_seconds = scoring.target_for(option.duration)
         is_demo = bool(offer["demo"] or simulated)
 
         route_id = None
@@ -371,6 +490,9 @@ def register_api(bp) -> None:
             if state["distance_m"]
             else 0.0,
             "overLimitSeconds": round(state["over_limit_s"]),
+            # Sustained speeding is reported, not punished — see scoring.void_reason. The client
+            # raises a warning off this flag, and the run carries on.
+            "speedWarning": state["over_limit_s"] >= scoring.OVER_LIMIT_WARN_SECONDS,
             "rerouteCount": state["reroutes"],
         }
 

@@ -21,9 +21,16 @@
 
 {% block content %}
 <main>
-  <section class="hero hero-sub">
-    <h1 data-i18n="hero.title">Book Reader</h1>
-    <p class="lede" data-i18n="hero.lede">
+  <section class="hero hero-sub br-hero">
+    <!-- The back control shares the banner's line rather than sitting above the book's title, which
+         is what lets the title have a row of its own. It belongs to the reader, so it is hidden
+         until a book is open. -->
+    <div class="br-hero-row" id="br-hero-row">
+      <h1 data-i18n="hero.title">Book Reader</h1>
+      <button class="br-back" id="br-back" type="button"
+              data-i18n="reader.back" hidden>← Library</button>
+    </div>
+    <p class="lede" id="br-lede" data-i18n="hero.lede">
       Upload a book and listen to it read aloud — then pause any time to talk about it with an AI
       that knows exactly how far you have got, and never spoils what comes next.
     </p>
@@ -81,11 +88,8 @@
   <!-- Reader -------------------------------------------------------------- -->
   <section class="br-reader" id="br-reader" hidden>
     <header class="br-reader-head">
-      <button class="br-back" id="br-back" type="button" data-i18n="reader.back">← Library</button>
-      <div class="br-titles">
-        <h2 id="br-title">…</h2>
-        <p class="br-author" id="br-author"></p>
-      </div>
+      <h2 id="br-title">…</h2>
+      <p class="br-author" id="br-author"></p>
       <!-- Who can see this book, for its owner. Filled in by the same control the library card
            uses, so the two can never drift apart. -->
       <div class="br-reader-vis" id="br-reader-vis" hidden></div>

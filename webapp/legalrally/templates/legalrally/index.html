@@ -2,8 +2,7 @@
 
 {% block title %}LegalRally — beat the clock, not the limit{% endblock %}
 
-{% block head %}
-<link rel="stylesheet" href="{{ url_for('legalrally.static', filename='css/legalrally.css') }}" />
+{% block pwa %}
 <link rel="manifest" href="{{ url_for('legalrally.manifest') }}" />
 <meta name="theme-color" content="#0f0f0f" />
 <meta name="mobile-web-app-capable" content="yes" />
@@ -11,6 +10,10 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="apple-mobile-web-app-title" content="LegalRally" />
 <link rel="apple-touch-icon" href="{{ url_for('legalrally.static', filename='icons/icon.svg') }}" />
+{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('legalrally.static', filename='css/legalrally.css') }}" />
 {% if maps_key %}
 {# HERE Maps JS is 2.4 MB, so it is only requested when there is a key that could draw a map.
    With no key these tags are absent entirely and `lrmap.js` defines no `window.LRMap`, which is
@@ -30,8 +33,12 @@
         LegalRally is a game about <strong>route choice and timing</strong>, never about speed.
       </p>
       <ul class="lr-rules">
-        <li><strong>Going over the limit voids the run.</strong> It scores nothing and never reaches a leaderboard.</li>
+        <li><strong>Speeding is warned, not punished.</strong> You'll be told the limit and how long
+          you've been over it. The run still counts — the law still applies, and that part is not
+          ours to enforce.</li>
         <li><strong>Beating the target is capped.</strong> Past a few minutes under, going faster earns you nothing.</li>
+        <li><strong>The target has slack built in.</strong> Every locked time is 10% over what the
+          router thinks, so the clock is beatable at the limit — that's the whole design.</li>
         <li><strong>Set it up before you move.</strong> The controls lock themselves once you are driving.</li>
         <li>Obey all signs and signals. Directions are for planning; the road in front of you is the authority.</li>
       </ul>
@@ -77,7 +84,17 @@
   </section>
 
   <!-- ── Drive ───────────────────────────────────────────────────────────────────────────── -->
+  {# The drive screen is a fixed-height flex column, not a document: on a phone the whole game has
+     to be visible at a glance with nothing below the fold, because scrolling while driving is not a
+     thing anybody should be doing. Only `.lr-navmap` grows. See `.lr-drive` in legalrally.css. #}
   <section class="lr-screen lr-drive" id="lr-drive" hidden>
+    {# Leaving is a real thing drivers need — the wrong destination, or a plan that changed before
+       they moved — so it is one tap at the top rather than buried behind End run. #}
+    <div class="lr-drivetop">
+      <button class="lr-btn lr-btn-ghost lr-btn-small" id="lr-back" type="button">← Plan</button>
+      <span class="lr-drivetop-dest" id="lr-drive-dest"></span>
+    </div>
+
     <div class="lr-clockbar">
       <div class="lr-clock" id="lr-clock">00:00</div>
       <div class="lr-pace" id="lr-pace">+00:00</div>
@@ -121,6 +138,11 @@
 
     <div class="lr-driveactions">
       <button class="lr-btn lr-btn-ghost" id="lr-mute" type="button">Voice on</button>
+      {# The clock starts the instant you lock it, so sitting in the car park for four minutes
+         spends four minutes. Rather than bend the clock — which is the one thing that must never
+         bend — this abandons the run and locks a brand new one on the same route. #}
+      <button class="lr-btn lr-btn-ghost" id="lr-restart" type="button"
+              title="Abandons this run and locks a fresh clock on the same route.">Reset timer</button>
       <button class="lr-btn lr-btn-danger" id="lr-stop" type="button">End run</button>
     </div>
     <p class="lr-note" id="lr-drive-note"></p>

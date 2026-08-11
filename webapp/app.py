@@ -1,17 +1,22 @@
+import json
 import os
 import platform
 
 import flask
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, abort, jsonify, render_template, request
 from flask_sock import Sock
 
 import auth
 import catalog
 import db
+import pwa
+from anle import bp as anle_bp
 from bookreader import bp as bookreader_bp
 from bookreader.stream import register_stream as register_bookreader_stream
+from fate_reader import bp as fate_reader_bp
 from legalrally import bp as legalrally_bp
+from masterbuilder import bp as masterbuilder_bp
 from meetingapp import bp as meetingapp_bp
 from registry import SUB_APPS
 from translatordemo import bp as translatordemo_bp
@@ -44,6 +49,9 @@ app.register_blueprint(voiceassistant_bp)
 app.register_blueprint(bookreader_bp)
 app.register_blueprint(legalrally_bp)
 app.register_blueprint(meetingapp_bp)
+app.register_blueprint(masterbuilder_bp)
+app.register_blueprint(anle_bp)
+app.register_blueprint(fate_reader_bp)
 
 # WebSocket support: the VoiceAssistant's full-duplex voice bridge, the translators' simultaneous
 # face-to-face mode and their live meeting rooms, and the Book Reader's discussion mode. flask-sock
@@ -68,11 +76,50 @@ _APP_PATHS = {catalog.slug_for(item.url): item.url.rstrip("/") for item in SUB_A
 
 
 @app.context_processor
-def inject_runtime():
-    return {
-        "python_version": platform.python_version(),
-        "flask_version": flask.__version__,
-    }
+def inject_pwa():
+    """Give every rendered page the PWA identity for the app it belongs to.
+
+    The current app is inferred from the request path, so an app page gets its own manifest, icon
+    and theme colour while the launcher (and anything else) gets the site-wide "Prototype" identity.
+    """
+    return {"pwa": pwa.pwa_context(request.path)}
+
+
+def _manifest_response(data):
+    return app.response_class(
+        json.dumps(data, ensure_ascii=False),
+        mimetype="application/manifest+json",
+    )
+
+
+@app.route("/manifest.webmanifest")
+def site_manifest():
+    """The launcher's site-wide installable manifest (scope ``/``)."""
+    return _manifest_response(pwa.manifest_for(None))
+
+
+@app.route("/<slug>/manifest.webmanifest")
+def app_manifest(slug):
+    """A single app's installable manifest (scope ``/<slug>/``). 404 for an unknown slug."""
+    data = pwa.manifest_for(slug)
+    if data is None:
+        abort(404)
+    return _manifest_response(data)
+
+
+@app.route("/sw.js")
+def service_worker():
+    """Serve the one root-scoped service worker.
+
+    Static files default to a ``/static/`` scope, so the worker is served from the root path with
+    ``Service-Worker-Allowed: /`` to let it control every app and the launcher. ``no-cache`` keeps
+    the browser checking for a new worker on each load.
+    """
+    response = app.send_static_file("sw.js")
+    response.headers["Service-Worker-Allowed"] = "/"
+    response.headers["Cache-Control"] = "no-cache"
+    response.headers["Content-Type"] = "application/javascript"
+    return response
 
 
 @app.after_request

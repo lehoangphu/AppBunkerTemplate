@@ -1,0 +1,348 @@
+"""The MasterBuilder HTTP contract.
+
+A dashboard (human) and a small JSON API (agents). The API is the point of the app: an agent session
+in another window lists ready tasks, **claims one by deleting it**, and works it — and a claim of a
+task another agent already took fails with ``404 not_found`` rather than handing the same work out
+twice.
+
+Auth is a single optional token. When ``MASTERBUILDER_API_TOKEN`` is set, every ``/api`` route
+requires ``Authorization: Bearer <token>`` and answers ``401`` without it; when it is unset the API
+is open (dev convenience) and ``/config`` reports ``apiAuth: false``. The dashboard is same-origin
+and always allowed to reach the queue, so a set token never locks the human out of their own board —
+see :func:`_authorised`.
+
+Every store call can fail three ways — no connection string (``RuntimeError``), a dropped connection
+(``OSError``) or a query error (``SQLAlchemyError``) — and all three mean "the queue is simply
+unavailable right now", which is a ``503`` and never a 500. ``/`` and ``/health`` stay green
+regardless.
+"""
+
+from __future__ import annotations
+
+import os
+
+from flask import jsonify, request
+from sqlalchemy.exc import SQLAlchemyError
+
+from . import llm, speech, store
+
+# get_engine() raises RuntimeError when no connection string is set, which is an ordinary state, not
+# a bug — so it is caught alongside the connectivity errors.
+RUNTIME_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
+
+TOKEN_ENV = "MASTERBUILDER_API_TOKEN"
+
+
+def api_token() -> str:
+    return os.environ.get(TOKEN_ENV, "").strip()
+
+
+def _error(code: str, message: str, status: int, **extra):
+    body = {"error": code, "message": message}
+    body.update(extra)
+    return jsonify(body), status
+
+
+def _authorised() -> bool:
+    """True when this request may use the API.
+
+    Open when no token is configured. When a token *is* set, a request is authorised if it presents
+    the matching bearer token, **or** if it comes from the app's own same-origin dashboard (so the
+    human UI keeps working without the operator pasting a token into the browser). The same-origin
+    check trusts ``Sec-Fetch-Site: same-origin``, a header the browser sets and page script cannot
+    forge cross-site.
+    """
+    token = api_token()
+    if not token:
+        return True
+
+    header = request.headers.get("Authorization", "")
+    if header.startswith("Bearer ") and header[len("Bearer ") :].strip() == token:
+        return True
+
+    # Same-origin dashboard fetches (the human board) are allowed through without the token.
+    if request.headers.get("Sec-Fetch-Site") == "same-origin":
+        return True
+
+    return False
+
+
+def _current_owner() -> str | None:
+    """The email of the signed-in creator, or ``None`` when nobody is signed in.
+
+    This is read server-side from the shared auth session (never the request body), so a task's
+    owner is authoritative: it is whoever is actually signed in when they file the task, and it
+    becomes the ``owner`` of the app the task builds.
+    """
+    try:
+        from auth import current_user
+
+        user = current_user()
+    except Exception:  # noqa: BLE001 — auth is optional; a missing/failed session just means no owner.
+        return None
+    if not user:
+        return None
+    email = user.get("email")
+    return email or None
+
+
+def _auth_enabled() -> bool:
+    """True when Google sign-in is configured, so ownership can actually be enforced.
+
+    When it is not configured, nobody can ever be signed in, so requiring an owner would make the
+    app unusable — the ownership check disables only itself and creation stays open.
+    """
+    try:
+        from auth import is_configured
+
+        return bool(is_configured())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _apps_owned_by(email: str) -> set[str]:
+    from registry import SUB_APPS
+
+    return {sub.name for sub in SUB_APPS if sub.owner and sub.owner == email}
+
+
+def register_api(bp) -> None:
+    @bp.route("/config")
+    def config():
+        """Non-secret bootstrap the dashboard reads to explain what is available."""
+        return jsonify(
+            apiAuth=bool(api_token()),
+            persists=_db_configured(),
+            talkToEdit=speech.is_enabled() and llm.is_enabled(),
+        )
+
+    # ------------------------------------------------------------------ Talk to edit
+    # The Task builder can dictate an instruction: the browser recognises speech with a short-lived
+    # Azure Speech token, then posts the transcript here for terra to shape into a task instruction.
+    # Both halves are same-origin dashboard fetches, so ``_authorised`` lets them through without a
+    # bearer token; they still 401 for a tokenless cross-origin caller.
+
+    @bp.route("/speech/token", methods=["POST"])
+    def speech_token():
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        if not speech.is_enabled():
+            return _error("unavailable", "Speech is not configured on the server.", 503)
+        try:
+            token, region = speech.mint_token()
+        except speech.SpeechError as exc:
+            return _error("unavailable", str(exc), 502)
+        return jsonify(token=token, region=region)
+
+    @bp.route("/api/format", methods=["POST"])
+    def format_instruction():
+        """Turn a dictated transcript into a polished task instruction with the LLM.
+
+        Body: ``{ "transcript": "...", "existing": "...", "language": "vi"|"en" }``. When ``existing``
+        is present the model builds on top of it (the current instruction is context); otherwise it
+        summarises the transcript into a fresh instruction. ``language`` (optional) is the dominant
+        language the browser detected in the dictation, so a Vietnamese dictation yields a Vietnamese
+        instruction; anything else defaults to English.
+        """
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        if not llm.is_enabled():
+            return _error("unavailable", "The instruction formatter is not configured.", 503)
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return _error("invalid_request", "A JSON object body is required.", 400)
+
+        transcript = data.get("transcript", "")
+        existing = data.get("existing", "")
+        language = data.get("language", "")
+        if not isinstance(transcript, str) or not transcript.strip():
+            return _error("invalid_request", "A non-empty 'transcript' is required.", 400)
+        if existing is not None and not isinstance(existing, str):
+            return _error("invalid_request", "'existing' must be a string.", 400)
+        if language is not None and not isinstance(language, str):
+            return _error("invalid_request", "'language' must be a string.", 400)
+
+        try:
+            instruction = llm.format_instruction(transcript, existing or "", language or "")
+        except llm.LLMError as exc:
+            return _error("unavailable", str(exc), 502)
+        return jsonify(instruction=instruction)
+
+    @bp.route("/api/tasks", methods=["GET"])
+    def list_tasks():
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        limit = request.args.get("limit", default=50, type=int) or 50
+        status = request.args.get("status", default="ready", type=str) or "ready"
+        try:
+            items = store.list_tasks(limit=limit, status=status)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        return jsonify(tasks=items, count=len(items))
+
+    @bp.route("/api/board", methods=["GET"])
+    def board():
+        """Everything the dashboard's Queue view needs in one call: the count in each lifecycle
+        state, plus a page of the pending, running and completed tables (newest first)."""
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        per_page = request.args.get("perPage", default=5, type=int) or 5
+
+        def page_of(name: str) -> int:
+            return request.args.get(name, default=1, type=int) or 1
+
+        try:
+            data = {
+                "counts": store.counts(),
+                "pending": store.page_tasks(store.READY, page_of("pendingPage"), per_page),
+                "running": store.page_tasks(store.RUNNING, page_of("runningPage"), per_page),
+                "completed": store.page_tasks(store.DONE, page_of("completedPage"), per_page),
+            }
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        return jsonify(data)
+
+    @bp.route("/api/stats", methods=["GET"])
+    def stats():
+        """Aggregated statistics for the Stat tab: overall usage plus breakdowns by app, user, day
+        and week. Read-only; degrades to 503 exactly like the board when the database is down."""
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        try:
+            data = store.stats()
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        return jsonify(data)
+
+    @bp.route("/api/tasks", methods=["POST"])
+    def create_task():
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return _error("invalid_request", "A JSON object body is required.", 400)
+
+        title = data.get("title", "")
+        if not isinstance(title, str) or not title.strip():
+            return _error("invalid_request", "A non-empty 'title' is required.", 400)
+
+        payload = data.get("payload", {})
+        if payload is not None and not isinstance(payload, dict):
+            return _error("invalid_request", "'payload' must be a JSON object.", 400)
+
+        payload = dict(payload or {})
+
+        # Owner enforcement. When Google sign-in is configured, a task must have a matching owner:
+        #   * nobody signed in            -> 403, there is no owner to attribute the task to;
+        #   * an existing registry app    -> the signed-in user must own it, else 403 (you cannot
+        #                                    file work against someone else's app);
+        #   * a brand-new app (createApp) -> allowed, and the signer becomes its owner.
+        # The owner is read from the session, never the body, so it cannot be spoofed. When sign-in
+        # is not configured at all, ownership cannot be enforced, so creation stays open.
+        owner = _current_owner()
+        if _auth_enabled():
+            if not owner:
+                return _error("forbidden", "Sign in to add a task.", 403)
+            target_app = payload.get("app")
+            is_new_app = bool(payload.get("createApp"))
+            if not is_new_app and target_app not in _apps_owned_by(owner):
+                return _error(
+                    "forbidden",
+                    "You can only add tasks for apps you own.",
+                    403,
+                    app=target_app,
+                )
+            payload["owner"] = owner
+        elif owner:
+            # Sign-in unconfigured but a session somehow exists — still record the owner if present.
+            payload["owner"] = owner
+
+        priority = data.get("priority", 0)
+        if not isinstance(priority, int) or isinstance(priority, bool):
+            return _error("invalid_request", "'priority' must be an integer.", 400)
+
+        # Auto-generate a short task title from the instruction so every table in the Queue tab can
+        # represent a task at a glance. terra summarises it into a <10 word line; if it is
+        # unconfigured or fails, a plain-text fallback derives one from the instruction, so this
+        # never blocks task creation (the capability disables only itself).
+        instruction = payload.get("instruction")
+        if isinstance(instruction, str) and instruction.strip():
+            payload["taskTitle"] = llm.generate_title(instruction)
+
+        # Optional pictures attached alongside the description. Validated and normalised here (bad
+        # input is a 400, never a 500); stored in the child table, not the payload, so the queue's
+        # list/board/claim responses stay small and only the retrieval endpoint returns the blobs.
+        try:
+            pictures = store.normalise_pictures(data.get("pictures"))
+        except store.PictureError as exc:
+            return _error("invalid_request", str(exc), 400)
+
+        try:
+            task = store.add_task(
+                title=title.strip(), payload=payload, priority=priority, pictures=pictures
+            )
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        return jsonify(task), 201
+
+    @bp.route("/api/tasks/claim", methods=["POST"])
+    def claim_next():
+        """Atomic 'give me the next task' — the server picks and removes one in a single statement."""
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        try:
+            task = store.claim_next()
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        if task is None:
+            return ("", 204)
+        return jsonify(taskId=task["taskId"], task=task)
+
+    @bp.route("/api/tasks/<task_id>", methods=["GET"])
+    def inspect_task(task_id):
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        try:
+            task = store.get_task(task_id)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        if task is None:
+            return _error("not_found", "No such task.", 404, taskId=task_id)
+        return jsonify(taskId=task_id, task=task)
+
+    @bp.route("/api/tasks/<task_id>", methods=["DELETE"])
+    def claim_task(task_id):
+        """Claim by id — moves the task from ready to running. Returns it, or 404 if another agent
+        already claimed it (it is no longer ready)."""
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        try:
+            task = store.claim_by_id(task_id)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        if task is None:
+            return _error("not_found", "That task is already claimed or gone.", 404, taskId=task_id)
+        return jsonify(taskId=task_id, task=task)
+
+    @bp.route("/api/tasks/<task_id>/complete", methods=["POST"])
+    def complete_task(task_id):
+        """Finish a running task — moves it from running to done."""
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        try:
+            task = store.complete_task(task_id)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        if task is None:
+            return _error(
+                "not_found", "That task is not running (already completed or gone).", 404,
+                taskId=task_id,
+            )
+        return jsonify(taskId=task_id, task=task)
+
+
+def _db_configured() -> bool:
+    import db
+
+    return db.is_configured()

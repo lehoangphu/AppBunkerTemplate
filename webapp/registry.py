@@ -3,12 +3,29 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class SubApp:
-    """A sub-app surfaced on the home page."""
+    """A sub-app surfaced on the home page.
+
+    ``short_name`` and ``theme_color`` also feed the app's installable-PWA identity (see
+    ``pwa.py``): ``short_name`` is the home-screen label and ``theme_color`` tints the icon and the
+    standalone status bar. Both are optional — an app that omits them gets its full ``name`` and the
+    platform default colour.
+
+    ``owner`` is the Google account (email) that owns the app. New apps built through MasterBuilder
+    inherit the email of whoever filed the task; every app that predates ownership is grandfathered
+    to :data:`GRANDFATHER_OWNER`.
+    """
 
     name: str
     description: str
     url: str
     tag: str = ""
+    short_name: str = ""
+    theme_color: str = ""
+    owner: str = ""
+
+
+# Apps that predate app-ownership are grandfathered to the platform's original owner.
+GRANDFATHER_OWNER = "lehoangphu@gmail.com"
 
 
 SUB_APPS: list[SubApp] = [
@@ -19,6 +36,9 @@ SUB_APPS: list[SubApp] = [
             "device, or in an online meeting room."
         ),
         url="/translatordemo",
+        short_name="Translator",
+        theme_color="#2b7cd3",
+        owner=GRANDFATHER_OWNER,
     ),
     SubApp(
         name="Translator for Vietnamese",
@@ -27,6 +47,9 @@ SUB_APPS: list[SubApp] = [
             "Vietnamese ⇄ English interface toggle."
         ),
         url="/vietnamese",
+        short_name="Vietnamese",
+        theme_color="#da251d",
+        owner=GRANDFATHER_OWNER,
     ),
     SubApp(
         name="VoiceAssistant",
@@ -36,6 +59,9 @@ SUB_APPS: list[SubApp] = [
         ),
         url="/voiceassistant",
         tag="In development",
+        short_name="Voice",
+        theme_color="#6b5bd6",
+        owner=GRANDFATHER_OWNER,
     ),
     SubApp(
         name="Book Reader",
@@ -45,6 +71,9 @@ SUB_APPS: list[SubApp] = [
         ),
         url="/bookreader",
         tag="In development",
+        short_name="Book Reader",
+        theme_color="#3d8f4e",
+        owner=GRANDFATHER_OWNER,
     ),
     SubApp(
         name="LegalRally",
@@ -54,6 +83,9 @@ SUB_APPS: list[SubApp] = [
         ),
         url="/legalrally",
         tag="In development",
+        short_name="LegalRally",
+        theme_color="#1f6feb",
+        owner=GRANDFATHER_OWNER,
     ),
     SubApp(
         name="MeetingApp",
@@ -63,5 +95,44 @@ SUB_APPS: list[SubApp] = [
         ),
         url="/meetingapp",
         tag="In development",
+        short_name="MeetingApp",
+        theme_color="#5b5fc7",
+        owner=GRANDFATHER_OWNER,
+    ),
+    SubApp(
+        name="MasterBuilder",
+        description=(
+            "A task queue that agent sessions pull work from — add a task and an agent claims it "
+            "by removing it, so two agents never do the same job."
+        ),
+        url="/masterbuilder",
+        tag="In development",
+        short_name="MasterBuilder",
+        theme_color="#0f766e",
+        owner=GRANDFATHER_OWNER,
+    ),
+    SubApp(
+        name="Anle",
+        description=(
+            "A personal media wall — anyone can browse the images, audio and video, while the "
+            "owner signs in to upload and rearrange it all."
+        ),
+        url="/anle",
+        tag="In development",
+        short_name="Anle",
+        theme_color="#7c3aed",
+        owner="lequocan2001@gmail.com",
+    ),
+    SubApp(
+        name="Fate Reader",
+        description=(
+            "Nhập ngày, giờ và giới tính bằng giọng nói hay bàn phím để lập lá số tử vi, xem "
+            "luận giải theo từng khía cạnh và đại vận, rồi trò chuyện với AI về lá số."
+        ),
+        url="/fate_reader",
+        tag="In development",
+        short_name="Fate Reader",
+        theme_color="#b8860b",
+        owner="vy@doventures.vc",
     ),
 ]

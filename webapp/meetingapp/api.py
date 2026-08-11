@@ -1,31 +1,38 @@
 """MeetingApp's JSON API.
 
 The app is gated on the platform's Google sign-in, so every data endpoint here refuses a signed-out
-caller with ``401`` rather than leaking sample content — the sign-in screen is the app's front door.
-Only two things are dynamic:
+caller with ``401`` rather than leaking content — the sign-in screen is the app's front door.
 
-* ``/api/people`` is the real feature — a live search over the tenant directory.
-* ``/api/me`` reports who is signed in, so the client can greet them and draw their avatar.
+Three feature areas hang off this module:
 
-``/api/chats`` and ``/api/calendar`` return the seeded sample content unchanged; they are endpoints
-rather than inlined data only so the client renders both screens the same way (fetch, then paint).
+* **Directory** — ``/api/people``, a live search over the one shared tenant.
+* **1:1 chat and calling** — the ``/api/acs/*`` and ``/api/threads*`` endpoints.
+* **Meetings** — the ``/api/meetings*`` endpoints, which are the meeting lifecycle, the lobby, the
+  media join grant and in-meeting collaboration. These raise :class:`~meetingapp.errors.AppError`
+  and let the blueprint's error handler render the typed body, so the browser branches on a stable
+  ``code`` and never on a humanised string.
 
-Degradation follows the house rule. ``/config`` reports three independent flags and each capability
-disables only itself:
+Degradation follows the house rule: ``/config`` reports independent flags and each capability
+disables only itself.
 
 * no Google credentials -> ``enabled:false``; the page shows a "sign-in unavailable" state.
 * signed out            -> ``signedIn:false``; the page shows the sign-in screen.
-* no database           -> ``persists:false``; real people are not remembered, but search still
-  returns the seeded sample directory and both screens still render.
+* no database           -> ``persists:false``; people are not remembered, and meetings report
+  ``DEPENDENCY_UNAVAILABLE`` rather than 500 — the rest of the app still renders.
+* no ACS                -> ``chat``/``calling``/``meetings.media`` false; a meeting can still be
+  scheduled and its lobby run, but the join grant reports ``ACS_TOKEN_FAILED``.
 """
 
 from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
 
 from flask import jsonify, request
 
 import db
 
-from . import acs, directory, fixtures, identity
+from . import acs, directory, fixtures, identity, meetings
+from .errors import AppError, register_error_handler
 
 
 def _current_person() -> dict | None:
@@ -43,7 +50,28 @@ def _current_person() -> dict | None:
     }
 
 
+def _require_user() -> dict:
+    """The signed-in caller, or a typed ``AUTH_REQUIRED`` — never a bare 401 string."""
+    user = identity.current_user()
+    if user is None or not user.get("sub"):
+        raise AppError("AUTH_REQUIRED")
+    return user
+
+
+def _body() -> dict:
+    return request.get_json(silent=True) or {}
+
+
+def _int_arg(name: str, default: int = 0) -> int:
+    try:
+        return int(request.args.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
 def register_api(bp) -> None:
+    register_error_handler(bp)
+
     @bp.route("/config")
     def config():
         return jsonify(
@@ -52,6 +80,16 @@ def register_api(bp) -> None:
             persists=db.is_configured(),
             chat=acs.is_configured(),
             calling=acs.is_configured(),
+            # Meetings need the database to exist at all; they additionally need ACS before anyone
+            # can be put into media. Reported separately so the UI can explain precisely what is
+            # missing instead of failing at the join button.
+            meetings=db.is_configured(),
+            meetingMedia=db.is_configured() and acs.is_configured(),
+            # Declared false rather than omitted: the client renders an explicit "not available"
+            # state for these, and a stale client must not infer that silence means yes.
+            captions=False,
+            recording=False,
+            assistant=False,
         )
 
     @bp.route("/api/me")
@@ -81,9 +119,197 @@ def register_api(bp) -> None:
 
     @bp.route("/api/calendar")
     def calendar():
-        if identity.current_user() is None:
-            return jsonify(error="not signed in"), 401
-        return jsonify(label=fixtures.CALENDAR_DAY_LABEL, events=fixtures.CALENDAR_EVENTS)
+        """The caller's real meetings for one local day, in the timeline's event shape."""
+        user = _require_user()
+        try:
+            return jsonify(
+                meetings.calendar_day(
+                    user,
+                    request.args.get("date", ""),
+                    _int_arg("offset", 0),
+                )
+            )
+        except meetings.MEETING_ERRORS:
+            # No database is a supported state: an empty day is the honest answer, and the shell
+            # still renders. `/config.persists` is what tells the UI why it is empty.
+            return jsonify(date=request.args.get("date", ""), label="", events=[])
+
+    # ---- Meetings ---------------------------------------------------------------------------
+    #
+    # Every route below is thin on purpose: authorization, the state machine and the viewer
+    # projection all live in `meetings.py`, so there is exactly one place that decides who may do
+    # what. The only job here is to translate HTTP into that call and let AppError render itself.
+
+    def _guard(call, *args, **kwargs):
+        """Run a domain call, turning an unreachable dependency into a typed 503."""
+        try:
+            return call(*args, **kwargs)
+        except AppError:
+            raise
+        except meetings.MEETING_ERRORS as exc:
+            raise AppError(
+                "DEPENDENCY_UNAVAILABLE",
+                "Meetings are unavailable right now.",
+                detail=str(exc),
+            ) from exc
+
+    @bp.route("/api/meetings", methods=["GET"])
+    def meetings_list():
+        """Meetings overlapping a window, defaulting to yesterday through the next seven days."""
+        user = _require_user()
+        now = datetime.now(timezone.utc)
+        days = max(1, min(60, _int_arg("days", 7)))
+        try:
+            found = meetings.list_range(user, now - timedelta(days=1), now + timedelta(days=days))
+        except meetings.MEETING_ERRORS:
+            # An unreachable database means "no meetings to show", not a broken screen.
+            return jsonify(meetings=[])
+        return jsonify(meetings=found)
+
+    @bp.route("/api/meetings", methods=["POST"])
+    def meetings_create():
+        user = _require_user()
+        body = _body()
+        created = _guard(
+            meetings.create,
+            user,
+            title=body.get("title", ""),
+            starts_at=body.get("startsAt"),
+            ends_at=body.get("endsAt"),
+            admission=body.get("admission", "invited"),
+            invitees=[
+                (person[2:] if str(person).startswith("g-") else str(person))
+                for person in (body.get("invitees") or [])
+            ],
+            instant=bool(body.get("instant")),
+        )
+        return jsonify(created), 201
+
+    @bp.route("/api/meetings/resolve", methods=["POST"])
+    def meetings_resolve():
+        """Turn a human-entered join code into a meeting, without joining it."""
+        _require_user()
+        return jsonify(_guard(meetings.resolve_code, _body().get("code", "")))
+
+    @bp.route("/api/meetings/<meeting_id>", methods=["GET"])
+    def meetings_get(meeting_id):
+        return jsonify(_guard(meetings.get, _require_user(), meeting_id))
+
+    @bp.route("/api/meetings/<meeting_id>", methods=["PATCH"])
+    def meetings_patch(meeting_id):
+        body = _body()
+        return jsonify(
+            _guard(
+                meetings.update_meeting,
+                _require_user(),
+                meeting_id,
+                version=body.get("version"),
+                **{
+                    key: body[alias]
+                    for key, alias in (
+                        ("title", "title"),
+                        ("admission", "admission"),
+                        ("starts_at", "startsAt"),
+                        ("ends_at", "endsAt"),
+                    )
+                    if alias in body
+                },
+            )
+        )
+
+    @bp.route("/api/meetings/<meeting_id>/cancel", methods=["POST"])
+    def meetings_cancel(meeting_id):
+        return jsonify(_guard(meetings.cancel, _require_user(), meeting_id))
+
+    @bp.route("/api/meetings/<meeting_id>/end", methods=["POST"])
+    def meetings_end(meeting_id):
+        return jsonify(_guard(meetings.end, _require_user(), meeting_id))
+
+    @bp.route("/api/meetings/<meeting_id>/state", methods=["GET"])
+    def meetings_state(meeting_id):
+        """One poll for the whole screen: lifecycle, roster, lobby, events and chat."""
+        return jsonify(
+            _guard(
+                meetings.state,
+                _require_user(),
+                meeting_id,
+                since=_int_arg("since", 0),
+                message_since=_int_arg("msgSince", 0),
+            )
+        )
+
+    @bp.route("/api/meetings/<meeting_id>/join-requests", methods=["POST"])
+    def meetings_join_request(meeting_id):
+        """Ask to join. Answers ``admitted``, ``waiting`` or ``denied`` — never a token."""
+        return jsonify(_guard(meetings.request_join, _require_user(), meeting_id))
+
+    @bp.route("/api/meetings/<meeting_id>/join-grants", methods=["POST"])
+    def meetings_join_grant(meeting_id):
+        """The only route that releases the ACS group id, and only to an admitted member."""
+        return jsonify(_guard(meetings.join_grant, _require_user(), meeting_id))
+
+    @bp.route("/api/meetings/<meeting_id>/lobby/<target_sub>", methods=["POST"])
+    def meetings_lobby_decide(meeting_id, target_sub):
+        decision = _body().get("decision", "")
+        if decision not in ("admit", "deny"):
+            raise AppError("VALIDATION_FAILED", "decision must be admit or deny.")
+        return jsonify(
+            _guard(
+                meetings.decide,
+                _require_user(),
+                meeting_id,
+                target_sub,
+                admit=decision == "admit",
+            )
+        )
+
+    @bp.route("/api/meetings/<meeting_id>/leave", methods=["POST"])
+    def meetings_leave(meeting_id):
+        return jsonify(_guard(meetings.leave, _require_user(), meeting_id))
+
+    @bp.route("/api/meetings/<meeting_id>/hand", methods=["PUT"])
+    def meetings_hand(meeting_id):
+        return jsonify(
+            _guard(meetings.set_hand, _require_user(), meeting_id, bool(_body().get("raised")))
+        )
+
+    @bp.route("/api/meetings/<meeting_id>/reactions", methods=["POST"])
+    def meetings_react(meeting_id):
+        return jsonify(
+            _guard(meetings.react, _require_user(), meeting_id, _body().get("reaction", ""))
+        )
+
+    @bp.route("/api/meetings/<meeting_id>/messages", methods=["POST"])
+    def meetings_message(meeting_id):
+        body = _body()
+        return (
+            jsonify(
+                _guard(
+                    meetings.post_message,
+                    _require_user(),
+                    meeting_id,
+                    body.get("body", ""),
+                    body.get("clientKey", ""),
+                )
+            ),
+            201,
+        )
+
+    @bp.route("/api/meetings/<meeting_id>/members/<target_sub>", methods=["PATCH"])
+    def meetings_member_role(meeting_id, target_sub):
+        return jsonify(
+            _guard(
+                meetings.set_role,
+                _require_user(),
+                meeting_id,
+                target_sub,
+                _body().get("role", ""),
+            )
+        )
+
+    @bp.route("/api/meetings/<meeting_id>/members/<target_sub>", methods=["DELETE"])
+    def meetings_member_remove(meeting_id, target_sub):
+        return jsonify(_guard(meetings.remove_member, _require_user(), meeting_id, target_sub))
 
     # ---- Azure Communication Services: real chat + calling ----------------------------------
     #

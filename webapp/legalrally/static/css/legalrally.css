@@ -32,14 +32,15 @@
 
 /* The consent gate is an overlay, not a section in the flow. It has to genuinely block the app —
  * a card the driver can simply scroll past is not a gate. It doubles as "The rules", reachable
- * from the footer at any time, which is why dismissing it is a plain button rather than a route. */
+ * from the footer at any time, which is why dismissing it is a plain button rather than a route.
+ * `inset: 0` means it bypasses `.shell`'s padding, so it needs the safe-area insets of its own. */
 .lr-consent {
   position: fixed;
   inset: 0;
   z-index: 40;
   overflow-y: auto;
   justify-content: center;
-  padding: 1.25rem;
+  padding: calc(1.25rem + var(--safe-top)) 1.25rem calc(1.25rem + var(--safe-bottom));
   background: var(--bg);
 }
 
@@ -282,13 +283,19 @@
   pointer-events: none;
 }
 
+/* On the drive screen the map is the only thing that grows — everything else is a fixed-size
+   readout, so giving the leftovers to the map is what makes the layout work at any height. The
+   fixed `height` stays as the floor for the (scrolling) plan screen's card maps. */
 .lr-map-nav {
-  height: 17rem;
+  height: 100%;
+  min-height: 6rem;
 }
 
 .lr-navmap {
   position: relative;
-  margin: 0.75rem 0;
+  flex: 1;
+  min-height: 6rem;
+  margin: 0;
 }
 
 .lr-recenter {
@@ -381,6 +388,99 @@
 
 /* Drive ------------------------------------------------------------------- */
 
+/* The drive screen fills the viewport exactly, and the document must not scroll.
+ *
+ * The whole game is one glance: clock, next turn, map, gauges. On a phone the default document flow
+ * puts the gauges and End run below the fold, so the driver has to scroll — at the wheel — to see
+ * whether they are speeding. That is the opposite of the point.
+ *
+ * The fill chain is `html/body` (locked) -> `.shell` (`100dvh`, no padding) -> `.lr` (`flex:1`,
+ * `min-height:0`) -> `.lr-drive` (`flex:1`, `min-height:0`) -> `.lr-navmap` (`flex:1`,
+ * `min-height:0`). **Every link needs `min-height:0`** or a flex item refuses to shrink below its
+ * content and the overflow reappears at the bottom — the same class of bug as the launcher's
+ * iframe chain. `dvh` rather than `vh` because iOS Safari's `vh` includes the collapsing URL bar,
+ * so `100vh` is taller than what you can actually see.
+ *
+ * Scoped to `[data-screen="drive"]`: the plan and result screens are documents and should scroll
+ * normally. */
+.lr[data-screen="drive"] {
+  min-height: 0;
+  gap: 0.6rem;
+}
+
+.shell:has(.lr[data-screen="drive"]) {
+  height: 100dvh;
+  min-height: 0;
+  /* This shorthand replaces `.shell`'s padding outright, so the top inset has to be restated
+     here — without it `#lr-back`, the driver's way out, sits under the Dynamic Island. The
+     `min-height:0` chain below absorbs the extra height by giving it back from the map. */
+  padding: calc(0.5rem + var(--safe-top)) 0.75rem calc(0.5rem + var(--safe-bottom));
+  overflow: hidden;
+}
+
+/* The auth pill is fixed to the top-right corner, which on the drive screen sits on top of the
+   clock. It is not a driving control. */
+.shell:has(.lr[data-screen="drive"]) .auth-fixed {
+  display: none;
+}
+
+html:has(.lr[data-screen="drive"]),
+body:has(.lr[data-screen="drive"]) {
+  height: 100%;
+  overflow: hidden;
+}
+
+.lr-drive {
+  flex: 1;
+  min-height: 0;
+  gap: 0.6rem;
+  /* Everything above is sized so it fits. This is the backstop for a viewport shorter than any
+     phone in portrait (a small laptop window, landscape): the *panel* scrolls rather than the
+     document, so the layout degrades instead of spilling controls off the bottom of the screen. */
+  overflow-y: auto;
+}
+
+/* A short viewport — landscape, or a small desktop window. Give back what the fixed-height
+   readouts are hoarding rather than letting the map collapse to nothing. */
+@media (max-height: 680px) {
+  .lr-drive .lr-maneuver {
+    min-height: 4.4rem;
+    padding: 0.6rem 0.8rem;
+  }
+
+  .lr-drive .lr-gauge {
+    min-height: 3.2rem;
+    padding: 0.35rem;
+  }
+
+  .lr-drive .lr-clocknote {
+    display: none;
+  }
+}
+
+.lr-drivetop {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 0;
+}
+
+.lr-drivetop-dest {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.lr-btn-small {
+  padding: 0.3rem 0.65rem;
+  font-size: 0.8rem;
+}
+
 .lr-clockbar {
   display: flex;
   align-items: baseline;
@@ -390,7 +490,7 @@
 }
 
 .lr-clock {
-  font-size: clamp(3rem, 18vw, 4.75rem);
+  font-size: clamp(2.6rem, 15vw, 4.75rem);
   font-weight: 800;
   line-height: 1;
   letter-spacing: -0.04em;
@@ -520,10 +620,17 @@
   color: var(--lr-behind);
 }
 
+/* Three controls, and on a narrow phone three words do not fit across one row — so wrap to two
+   columns and let End run take the full width of the second row, which is also the right visual
+   weight for the destructive one. */
 .lr-driveactions {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0.5rem;
+}
+
+.lr-driveactions #lr-stop {
+  grid-column: 1 / -1;
 }
 
 /* While moving, everything that is not a huge target gets out of the way. */
@@ -680,6 +787,15 @@
   gap: 0.75rem;
   font-size: 0.78rem;
   color: var(--muted);
+}
+
+/* The attribution footer stays on the drive screen — HERE's terms (§13.1) make `© HERE` mandatory
+   anywhere routing data is shown, and the drive screen is nothing but routing data. It just gets
+   out of the way: no top padding, small type, and the height it gives back goes to the map. */
+.lr[data-screen="drive"] .lr-foot {
+  margin-top: 0;
+  padding-top: 0;
+  font-size: 0.68rem;
 }
 
 @media (min-width: 40rem) {

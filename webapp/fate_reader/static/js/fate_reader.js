@@ -1,0 +1,1449 @@
+/* Fate Reader — client logic.
+ *
+ * Four things: capture birth data (typed or spoken), confirm/edit it, render the computed chart the
+ * server casts, and drive the AI readings + chat. The chart is held in `state` and posted back on
+ * every AI call so the server stays stateless.
+ *
+ * Bilingual (Vietnamese default, English optional) via the STR dictionary + t(); the current
+ * language is persisted in localStorage and sent to the server on every AI call so the readings come
+ * back in the chosen language. Voice uses the browser's Web Speech API (vi-VN / en-US to match the
+ * language); it is progressive — when unsupported the mic buttons hide and typing still works. Every
+ * mic press now surfaces immediate status ("listening", the heard text, or a clear error), which is
+ * what the button was missing before.
+ */
+(function () {
+  "use strict";
+
+  var BASE = "/fate_reader";
+  var $ = function (id) { return document.getElementById(id); };
+
+  var state = {
+    birth: null, // { day, month, year, hour, gender }
+    chart: null,
+    aiEnabled: false,
+    chatHistory: [],
+    saveEnabled: false, // accounts + database both configured
+    authed: false,      // the visitor is signed in
+    savedCharts: [],    // this user's saved charts (summaries)
+    savedFilter: "",    // the current saved-charts filter query (by name)
+  };
+
+  var PENDING_KEY = "fate_reader.pending"; // a cast chart stashed across the sign-in round-trip
+
+  // --- Language -----------------------------------------------------------
+
+  var LANG_KEY = "fate_reader.lang";
+  var lang = "vi";
+  try {
+    var saved = window.localStorage.getItem(LANG_KEY);
+    if (saved === "vi" || saved === "en") lang = saved;
+  } catch (e) { /* localStorage may be unavailable */ }
+
+  var STR = {
+    vi: {
+      "doc.title": "Fate Reader — Tử Vi",
+      "hero.lede": "Lập lá số tử vi từ ngày giờ sinh — nhập bằng giọng nói hoặc bàn phím.",
+      "voice.label": "Nói thông tin",
+      "voice.hint": "Ví dụ: “ngày 11 tháng 8 năm 1990, giờ 10 sáng, nam”.",
+      "voice.unsupported": "Trình duyệt này không hỗ trợ nhập bằng giọng nói — hãy gõ thông tin bên dưới.",
+      "voice.listening": "Đang nghe… hãy nói, rồi mình sẽ điền giúp bạn.",
+      "voice.heard": "Đã nghe:",
+      "voice.couldNotStart": "Không bắt đầu ghi âm được. Vui lòng thử lại.",
+      "voice.err.notAllowed": "Trình duyệt chưa được cấp quyền micro. Hãy cho phép micro rồi thử lại.",
+      "voice.err.noSpeech": "Chưa nghe thấy giọng nói. Hãy nhấn nút và nói lại.",
+      "voice.err.network": "Lỗi mạng khi nhận dạng giọng nói. Kiểm tra kết nối rồi thử lại.",
+      "voice.err.noMic": "Không tìm thấy micro. Hãy kiểm tra thiết bị.",
+      "voice.err.generic": "Ghi âm bị gián đoạn. Vui lòng thử lại.",
+      "field.date": "Ngày sinh (dương lịch)",
+      "field.hour": "Giờ sinh",
+      "field.gender": "Giới tính",
+      "gender.male": "Nam",
+      "gender.female": "Nữ",
+      "submit.record": "Ghi nhận thông tin",
+      "confirm.title": "Xác nhận thông tin",
+      "edit.day": "Ngày",
+      "edit.month": "Tháng",
+      "edit.year": "Năm",
+      "edit.hour": "Giờ",
+      "edit.gender": "Giới tính",
+      "confirm.ok": "Đúng rồi, lập lá số",
+      "confirm.edit": "Chỉnh sửa",
+      "confirm.editApply": "Xong",
+      "confirm.voice": "🎙️ Sửa bằng giọng nói",
+      "panel.aspects.title": "Luận giải theo khía cạnh",
+      "panel.aspects.btn": "Xem luận giải",
+      "panel.daivan.title": "Tử vi theo đại vận",
+      "panel.daivan.btn": "Xem đại vận",
+      "panel.chat.title": "Đối thoại với AI",
+      "panel.export.title": "Xuất thông tin",
+      "export.intro": "Ngày sinh, giờ sinh và giới tính đã chuẩn hoá — dùng để lưu hoặc chia sẻ.",
+      "export.copy": "Sao chép",
+      "export.download": "Tải xuống",
+      "export.copied": "Đã sao chép vào bộ nhớ tạm.",
+      "export.copyFail": "Không sao chép được — hãy chọn và sao chép thủ công.",
+      "export.saved": "Đã tải tệp thông tin.",
+      "export.heading": "Fate Reader — Thông tin lá số",
+      "export.gender": "Giới tính",
+      "export.date": "Ngày sinh (dương lịch)",
+      "export.hour": "Giờ sinh",
+      "export.lunar": "Âm lịch",
+      "export.cuc": "Cục & Mệnh – Thân",
+      "panel.save.title": "Lưu vào tài khoản",
+      "save.signinHint": "Đăng nhập để lưu lá số này vào tài khoản của bạn.",
+      "save.signin": "Đăng nhập để lưu",
+      "save.nameLabel": "Tên bộ lá số",
+      "save.namePh": "Ví dụ: Lá số của tôi",
+      "save.voice.title": "Đặt tên bằng giọng nói",
+      "save.save": "Lưu lá số",
+      "save.saving": "Đang lưu…",
+      "save.saved": "Đã lưu vào tài khoản.",
+      "save.needName": "Vui lòng đặt tên cho bộ lá số.",
+      "save.fail": "Không lưu được. Vui lòng thử lại.",
+      "saved.title": "Lá số đã lưu",
+      "saved.load": "Mở",
+      "saved.delete": "Xoá",
+      "saved.deleteConfirm": "Xoá bộ lá số đã lưu này?",
+      "saved.empty": "Chưa có lá số nào được lưu.",
+      "saved.loadFail": "Không mở được lá số đã lưu.",
+      "saved.filterPh": "Lọc lá số theo tên…",
+      "saved.filterClear": "Xoá bộ lọc",
+      "saved.noMatch": "Không có lá số nào khớp với bộ lọc.",
+      "chat.intro": "Hỏi bất cứ điều gì về lá số — giải thích thuật ngữ, tên sao, hay ý nghĩa luận giải.",
+      "chat.disabled": "Tính năng luận giải bằng AI hiện chưa được bật trên máy chủ. Lá số phía trên vẫn đầy đủ.",
+      "chat.placeholder": "Ví dụ: Sao Thất Sát nghĩa là gì?",
+      "chat.voice.title": "Hỏi bằng giọng nói",
+      "chat.send": "Gửi",
+      "restart": "Lập lá số khác",
+      "err.needDate": "Vui lòng chọn ngày sinh.",
+      "err.castFail": "Không lập được lá số.",
+      "err.casting": "Đang lập lá số…",
+      "err.conn": "Có lỗi kết nối. Vui lòng thử lại.",
+      "read.loading": "Đang luận giải…",
+      "read.loadingDaiVan": "Đang luận giải đại vận…",
+      "read.fail": "Không luận giải được.",
+      "read.conn": "Lỗi kết nối.",
+      "read.empty": "Chưa có nội dung luận giải.",
+      "chat.thinking": "…",
+      "chat.fail": "Xin lỗi, chưa trả lời được.",
+      "sum.lunar": "Âm lịch",
+      "sum.leap": " (nhuận)",
+      "sum.yearWord": " — năm ",
+      "sum.cuc": "Cục & Mệnh – Thân",
+      "sum.cucBody1": ". Mệnh tại ",
+      "sum.cucBody2": ", Thân tại ",
+      "sum.nguhanh": "Ngũ hành",
+      "sum.banMenh": "Bản mệnh",
+      "sum.tuTru": "Tứ trụ (bát tự)",
+      "sum.tuTruNote": "Bảng ngũ hành trên được tính từ tứ trụ này.",
+      "sum.personality": "Nét tính cách nổi bật",
+      "sum.method": "Cơ sở tính toán & phiên bản",
+      "sum.verify": "Kiểm chứng giờ sinh",
+      "sum.verifyBody1": "Cung Mệnh có ",
+      "sum.verifyBody2": ". Nếu các nét trên không giống bạn, rất có thể giờ sinh chưa đúng — hãy quay lại chỉnh sửa giờ.",
+      "sum.voChinhDien": "vô chính diệu",
+      "confirm.linePrefix": "Ngày ",
+      "confirm.lineSolar": " (dương lịch), giờ ",
+      "confirm.lineGender": ", giới tính ",
+      "center.male": "Nam mệnh",
+      "center.female": "Nữ mệnh",
+      "center.al": " ÂL · ",
+      "center.menh": " · Mệnh ",
+      "center.hour": "Giờ ",
+      "cell.than": "Thân",
+    },
+    en: {
+      "doc.title": "Fate Reader — Vietnamese Astrology",
+      "hero.lede": "Cast a Tử Vi (Vietnamese astrology) chart from your birth date and time — by voice or keyboard.",
+      "voice.label": "Speak your details",
+      "voice.hint": "For example: “the 11th of August 1990, 10 in the morning, male”.",
+      "voice.unsupported": "This browser does not support voice input — please type your details below.",
+      "voice.listening": "Listening… speak now and I'll fill it in for you.",
+      "voice.heard": "Heard:",
+      "voice.couldNotStart": "Could not start recording. Please try again.",
+      "voice.err.notAllowed": "The browser has no microphone permission. Please allow the mic and try again.",
+      "voice.err.noSpeech": "I didn't hear any speech. Press the button and speak again.",
+      "voice.err.network": "Network error during speech recognition. Check your connection and try again.",
+      "voice.err.noMic": "No microphone found. Please check your device.",
+      "voice.err.generic": "Recording was interrupted. Please try again.",
+      "field.date": "Birth date (solar / Gregorian)",
+      "field.hour": "Birth hour",
+      "field.gender": "Gender",
+      "gender.male": "Male",
+      "gender.female": "Female",
+      "submit.record": "Save details",
+      "confirm.title": "Confirm your details",
+      "edit.day": "Day",
+      "edit.month": "Month",
+      "edit.year": "Year",
+      "edit.hour": "Hour",
+      "edit.gender": "Gender",
+      "confirm.ok": "That's right — cast the chart",
+      "confirm.edit": "Edit",
+      "confirm.editApply": "Done",
+      "confirm.voice": "🎙️ Edit by voice",
+      "panel.aspects.title": "Reading by life aspect",
+      "panel.aspects.btn": "Show reading",
+      "panel.daivan.title": "Major life periods (đại vận)",
+      "panel.daivan.btn": "Show life periods",
+      "panel.chat.title": "Chat with the AI",
+      "panel.export.title": "Export details",
+      "export.intro": "Your normalised birth date, hour and gender — for saving or sharing.",
+      "export.copy": "Copy",
+      "export.download": "Download",
+      "export.copied": "Copied to the clipboard.",
+      "export.copyFail": "Couldn't copy — please select and copy manually.",
+      "export.saved": "Details file downloaded.",
+      "export.heading": "Fate Reader — Birth details",
+      "export.gender": "Gender",
+      "export.date": "Birth date (solar)",
+      "export.hour": "Birth hour",
+      "export.lunar": "Lunar date",
+      "export.cuc": "Cục & Life – Body palace",
+      "panel.save.title": "Save to your account",
+      "save.signinHint": "Sign in to save this chart to your account.",
+      "save.signin": "Sign in to save",
+      "save.nameLabel": "Chart name",
+      "save.namePh": "e.g. My chart",
+      "save.voice.title": "Name it by voice",
+      "save.save": "Save chart",
+      "save.saving": "Saving…",
+      "save.saved": "Saved to your account.",
+      "save.needName": "Please give this chart a name.",
+      "save.fail": "Couldn't save. Please try again.",
+      "saved.title": "Saved charts",
+      "saved.load": "Open",
+      "saved.delete": "Delete",
+      "saved.deleteConfirm": "Delete this saved chart?",
+      "saved.empty": "No charts saved yet.",
+      "saved.loadFail": "Couldn't open the saved chart.",
+      "saved.filterPh": "Filter charts by name…",
+      "saved.filterClear": "Clear filter",
+      "saved.noMatch": "No charts match your filter.",
+      "chat.intro": "Ask anything about your chart — explain a term, a star's name, or what a reading means.",
+      "chat.disabled": "AI readings are not enabled on the server right now. The chart above is still complete.",
+      "chat.placeholder": "e.g. What does the star Thất Sát mean?",
+      "chat.voice.title": "Ask by voice",
+      "chat.send": "Send",
+      "restart": "Cast another chart",
+      "err.needDate": "Please choose a birth date.",
+      "err.castFail": "Could not cast the chart.",
+      "err.casting": "Casting your chart…",
+      "err.conn": "Connection error. Please try again.",
+      "read.loading": "Interpreting…",
+      "read.loadingDaiVan": "Interpreting the major life periods…",
+      "read.fail": "Could not produce a reading.",
+      "read.conn": "Connection error.",
+      "read.empty": "No reading available yet.",
+      "chat.thinking": "…",
+      "chat.fail": "Sorry, I couldn't answer that.",
+      "sum.lunar": "Lunar date",
+      "sum.leap": " (leap)",
+      "sum.yearWord": " — year ",
+      "sum.cuc": "Cục & Life – Body palace",
+      "sum.cucBody1": ". Life palace in ",
+      "sum.cucBody2": ", Body palace in ",
+      "sum.nguhanh": "Five elements",
+      "sum.banMenh": "Fated element",
+      "sum.tuTru": "Four Pillars (bát tự)",
+      "sum.tuTruNote": "The five-element balance above is tallied from these pillars.",
+      "sum.personality": "Key personality traits",
+      "sum.method": "Method & version",
+      "sum.verify": "Check the birth hour",
+      "sum.verifyBody1": "The Life palace holds ",
+      "sum.verifyBody2": ". If the traits above don't sound like you, the birth hour may be wrong — go back and adjust the hour.",
+      "sum.voChinhDien": "no major star",
+      "confirm.linePrefix": "Date ",
+      "confirm.lineSolar": " (solar), hour ",
+      "confirm.lineGender": ", gender ",
+      "center.male": "Male chart",
+      "center.female": "Female chart",
+      "center.al": " lunar · ",
+      "center.menh": " · Life ",
+      "center.hour": "Hour ",
+      "cell.than": "Body",
+    },
+  };
+
+  function t(key) {
+    var table = STR[lang] || STR.vi;
+    if (key in table) return table[key];
+    return (STR.vi[key] !== undefined) ? STR.vi[key] : key;
+  }
+
+  function applyI18n() {
+    document.title = t("doc.title");
+    var root = document.documentElement;
+    if (root) root.setAttribute("lang", lang);
+    var i, els;
+    els = document.querySelectorAll("[data-i18n]");
+    for (i = 0; i < els.length; i++) els[i].textContent = t(els[i].getAttribute("data-i18n"));
+    els = document.querySelectorAll("[data-i18n-ph]");
+    for (i = 0; i < els.length; i++) els[i].setAttribute("placeholder", t(els[i].getAttribute("data-i18n-ph")));
+    els = document.querySelectorAll("[data-i18n-title]");
+    for (i = 0; i < els.length; i++) els[i].setAttribute("title", t(els[i].getAttribute("data-i18n-title")));
+
+    var group = $("fr-lang");
+    if (group) {
+      var btns = group.querySelectorAll(".fr-lang-btn");
+      for (i = 0; i < btns.length; i++) {
+        var active = btns[i].getAttribute("data-lang") === lang;
+        btns[i].classList.toggle("is-active", active);
+        btns[i].setAttribute("aria-pressed", active ? "true" : "false");
+      }
+    }
+    if (!SR) {
+      var hint = $("fr-voice-hint");
+      if (hint) hint.textContent = t("voice.unsupported");
+    }
+  }
+
+  function setLang(next) {
+    if (next !== "vi" && next !== "en") return;
+    if (next === lang) return;
+    lang = next;
+    try { window.localStorage.setItem(LANG_KEY, lang); } catch (e) { /* ignore */ }
+    applyI18n();
+    // The hour dropdowns hold language-specific labels — repopulate them, keeping the selection.
+    if ($("fr-hour")) populateHours($("fr-hour"));
+    if ($("fr-edit-hour")) populateHours($("fr-edit-hour"));
+    // Re-render whatever dynamic view is on screen so it matches the new language.
+    if (state.birth && !$("fr-step-confirm").hidden) renderConfirm();
+    if (state.chart && !$("fr-step-chart").hidden) renderChart();
+    renderSaved();
+    updateSaveUI();
+    toggleAiControls();
+  }
+
+  // --- Small helpers -----------------------------------------------------
+
+  var HOURS_BY_LANG = {
+    vi: [
+      "Tý (23–1h)", "Sửu (1–3h)", "Dần (3–5h)", "Mão (5–7h)",
+      "Thìn (7–9h)", "Tỵ (9–11h)", "Ngọ (11–13h)", "Mùi (13–15h)",
+      "Thân (15–17h)", "Dậu (17–19h)", "Tuất (19–21h)", "Hợi (21–23h)",
+    ],
+    en: [
+      "Rat (23:00–01:00)", "Ox (01:00–03:00)", "Tiger (03:00–05:00)", "Cat (05:00–07:00)",
+      "Dragon (07:00–09:00)", "Snake (09:00–11:00)", "Horse (11:00–13:00)", "Goat (13:00–15:00)",
+      "Monkey (15:00–17:00)", "Rooster (17:00–19:00)", "Dog (19:00–21:00)", "Pig (21:00–23:00)",
+    ],
+  };
+  function hoursTable() { return HOURS_BY_LANG[lang] || HOURS_BY_LANG.vi; }
+  // Grid placement of each branch on the traditional 4×4 địa bàn (col/row, 1-indexed).
+  var GRID = {
+    5: [1, 1], 6: [2, 1], 7: [3, 1], 8: [4, 1],
+    9: [4, 2], 10: [4, 3], 11: [4, 4],
+    0: [3, 4], 1: [2, 4], 2: [1, 4],
+    3: [1, 3], 4: [1, 2],
+  };
+
+  function show(step) {
+    ["input", "confirm", "chart"].forEach(function (name) {
+      var el = $("fr-step-" + name);
+      if (el) el.hidden = name !== step;
+    });
+    updateSaveUI();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function postJSON(path, body, opts) {
+    opts = opts || {};
+    var timeoutMs = opts.timeoutMs || 20000;
+    // Fail a hung request fast instead of leaving the user staring at a spinner: the
+    // app runs on a single worker, so a chart POST can queue behind a slow AI call.
+    var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, timeoutMs) : null;
+    var clear = function () { if (timer) { clearTimeout(timer); timer = null; } };
+    return fetch(BASE + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: ctrl ? ctrl.signal : undefined,
+    }).then(function (r) {
+      // Tolerate a non-JSON body (e.g. a proxy 502/504 HTML page): a real HTTP status
+      // must never become an unhandled rejection that surfaces as "connection error".
+      return r.text().then(function (raw) {
+        var data = {};
+        if (raw) { try { data = JSON.parse(raw); } catch (e) { data = {}; } }
+        clear();
+        return { ok: r.ok, status: r.status, data: data };
+      });
+    }, function (e) { clear(); throw e; });
+  }
+
+  function pad(n) { return String(n).padStart(2, "0"); }
+
+  function genderLabel(g) {
+    return g === "nam" ? t("gender.male") : t("gender.female");
+  }
+
+  // --- Voice recognition -------------------------------------------------
+
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var activeRec = null; // only one recognition at a time
+
+  function setStatus(el, msg, isError) {
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = false;
+    el.classList.toggle("fr-voice-status-error", !!isError);
+  }
+
+  function clearStatus(el) {
+    if (!el) return;
+    el.hidden = true;
+    el.textContent = "";
+    el.classList.remove("fr-voice-status-error");
+    el.classList.remove("fr-recording");
+  }
+
+  function voiceErrorMsg(code) {
+    switch (code) {
+      case "not-allowed":
+      case "service-not-allowed":
+        return t("voice.err.notAllowed");
+      case "no-speech":
+        return t("voice.err.noSpeech");
+      case "network":
+        return t("voice.err.network");
+      case "audio-capture":
+        return t("voice.err.noMic");
+      default:
+        return t("voice.err.generic");
+    }
+  }
+
+  // Start recognition, giving immediate feedback. Toggles off if already listening.
+  // btn: the pressed button (gets aria-pressed); statusEl: where to show status; onResult(text).
+  function startVoice(btn, statusEl, onResult) {
+    if (!SR) { setStatus(statusEl, t("voice.unsupported"), true); return; }
+    if (activeRec) { // pressing again stops the current session
+      try { activeRec.stop(); } catch (e) { /* ignore */ }
+      return;
+    }
+    var rec;
+    try { rec = new SR(); } catch (e) { setStatus(statusEl, t("voice.couldNotStart"), true); return; }
+    rec.lang = lang === "en" ? "en-US" : "vi-VN";
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    activeRec = rec;
+    if (btn) btn.setAttribute("aria-pressed", "true");
+    setStatus(statusEl, t("voice.listening"), false);
+    if (statusEl) statusEl.classList.add("fr-recording"); // blinking "recording" indicator
+
+    rec.onresult = function (e) {
+      var text = (e.results[0] && e.results[0][0] && e.results[0][0].transcript) || "";
+      setStatus(statusEl, t("voice.heard") + " “" + text + "”", false);
+      try { onResult(text); } catch (err) { /* ignore handler errors */ }
+    };
+    rec.onerror = function (e) {
+      setStatus(statusEl, voiceErrorMsg(e && e.error), true);
+    };
+    rec.onend = function () {
+      if (btn) btn.setAttribute("aria-pressed", "false");
+      if (statusEl) statusEl.classList.remove("fr-recording");
+      if (activeRec === rec) activeRec = null;
+    };
+    try {
+      rec.start();
+    } catch (err) {
+      activeRec = null;
+      if (btn) btn.setAttribute("aria-pressed", "false");
+      if (statusEl) statusEl.classList.remove("fr-recording");
+      setStatus(statusEl, t("voice.couldNotStart"), true);
+    }
+  }
+
+  // Word-numbers commonly spoken; the recogniser usually returns digits, but cover words too.
+  var WORD_NUM = {
+    "một": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "sáu": 6, "bảy": 7,
+    "bẩy": 7, "tám": 8, "chín": 9, "mười": 10, "mười một": 11, "mười hai": 12,
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+    "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+  };
+
+  // Keywords per field, per language. Ordinals like "11th" are handled by stripping the suffix.
+  var SPEECH_KW = {
+    vi: { day: "ngày", month: "tháng", year: "năm", hour: "giờ" },
+    en: { day: "(?:day|date)", month: "month", year: "year", hour: "(?:hour|at)" },
+  };
+  var EN_MONTHS = {
+    january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
+    july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
+  };
+
+  function grabNumber(text, keyword) {
+    var re = new RegExp(keyword + "\\s*(?:là|:|is|=)?\\s*([0-9]{1,4})", "i");
+    var m = text.match(re);
+    if (m) return parseInt(m[1], 10);
+    var wre = new RegExp(keyword + "\\s+([a-zàáâãèéêìíòóôõùúýăđĩũơưạảấầẩẫậắằẳẵặẹẻẽếềể ễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]+)", "i");
+    var wm = text.match(wre);
+    if (wm) {
+      var word = wm[1].trim().toLowerCase();
+      for (var key in WORD_NUM) {
+        if (word.indexOf(key) === 0) return WORD_NUM[key];
+      }
+    }
+    return null;
+  }
+
+  // Extract the birth hour from a transcript. The number-first form is the natural spoken order
+  // and, crucially, in Vietnamese it is unambiguous: in "10 giờ 30" the hour is the number
+  // *before* giờ — the number *after* it is minutes ("10 giờ30 sáng" = 10:30 am). So try
+  // number-first before falling back to grabNumber's keyword-first form ("giờ 10", "at 10"),
+  // otherwise the minutes get mistaken for the hour. The 1–2 digit number is anchored to a
+  // whole token (preceded by start/space) so a 4-digit year like "1990 giờ" is never read as an
+  // hour of 90.
+  function grabHour(text) {
+    var kw = SPEECH_KW[lang] || SPEECH_KW.vi;
+    // Clock time written with a separator and explicit minutes: "10.30", "10:30", "10h30" — the
+    // hour is the part before the separator (minutes don't change the 2-hour branch). The minute
+    // group is constrained to 00–59 so a date like "10.1987" can't be read as a time.
+    var cm = text.match(/(?:^|\s)([0-9]{1,2})\s*[:.h]\s*[0-5][0-9]\b/i);
+    if (cm) return parseInt(cm[1], 10);
+    // Digits before an hour word: "10 giờ", "10 giờ30", "10h", "10 o'clock", "10 hours".
+    var dm = text.match(/(?:^|\s)([0-9]{1,2})\s*(?:giờ|gio|giơ|h\b|hours?\b|o'?clock)/i);
+    if (dm) return parseInt(dm[1], 10);
+    // Spelled-out number before an hour word: "mười giờ", "ten o'clock".
+    var wm = text.match(/([a-zà-ỹ]+)\s+(?:giờ|hours?|o'?clock)/i);
+    if (wm) {
+      var w = wm[1].trim().toLowerCase();
+      for (var k in WORD_NUM) {
+        if (w.indexOf(k) === 0) return WORD_NUM[k];
+      }
+    }
+    // Keyword-first ("giờ 10", "at 10", "hour 10") when no number preceded the keyword.
+    return grabNumber(text, kw.hour);
+  }
+
+  function parseSpeech(raw) {
+    // Normalise: lower-case, drop commas, strip ordinal suffixes ("11th" -> "11").
+    var text = " " + raw.toLowerCase().replace(/,/g, " ").replace(/(\d+)(st|nd|rd|th)\b/g, "$1") + " ";
+    var kw = SPEECH_KW[lang] || SPEECH_KW.vi;
+    var out = {};
+    var day = grabNumber(text, kw.day);
+    var month = grabNumber(text, kw.month);
+    var year = grabNumber(text, kw.year);
+    var hour = grabHour(text);
+
+    // English month names ("august").
+    if (month == null && lang === "en") {
+      for (var name in EN_MONTHS) {
+        if (text.indexOf(name) !== -1) { month = EN_MONTHS[name]; break; }
+      }
+    }
+    if (day) out.day = day;
+    if (month) out.month = month;
+    if (year && year > 100) out.year = year;
+    if (hour != null) {
+      var pm = /chiều|tối|đêm|khuya|\bpm\b|afternoon|evening|night/.test(text);
+      if (pm && hour < 12) hour += 12;
+      if (/\bam\b|morning|sáng/.test(text) && hour === 12) hour = 0;
+      out.hour = hour % 24;
+    }
+    // \b relies on ASCII word chars, so a trailing diacritic (the "ữ" in "nữ") breaks a naive
+    // \bnữ\b and female was never detected — match the Vietnamese words on whitespace instead.
+    if (/(?:^|\s)(?:nữ|gái|con gái)(?:\s|$)/.test(text) || /\bfemale\b|\bwoman\b|\bgirl\b/.test(text)) out.gender = "nữ";
+    else if (/(?:^|\s)(?:nam|trai|con trai)(?:\s|$)/.test(text) || /\bmale\b|\bman\b|\bboy\b/.test(text)) out.gender = "nam";
+    return out;
+  }
+
+  // --- Step 1: input -----------------------------------------------------
+
+  function populateHours(select) {
+    var prev = select.value;
+    select.innerHTML = "";
+    hoursTable().forEach(function (label, i) {
+      var opt = document.createElement("option");
+      opt.value = String(i);
+      opt.textContent = label;
+      select.appendChild(opt);
+    });
+    if (prev !== "") select.value = prev;
+  }
+
+  function initInput() {
+    populateHours($("fr-hour"));
+
+    var voiceBtn = $("fr-voice-btn");
+    var statusEl = $("fr-voice-status");
+    if (!SR) {
+      voiceBtn.hidden = true;
+      $("fr-voice-hint").textContent = t("voice.unsupported");
+    }
+    voiceBtn.addEventListener("click", function () {
+      var tr = $("fr-voice-transcript");
+      startVoice(voiceBtn, statusEl, function (text) {
+        tr.hidden = false;
+        tr.textContent = "“" + text + "”";
+        applyParsedToInput(parseSpeech(text));
+      });
+    });
+
+    $("fr-submit").addEventListener("click", submitInput);
+  }
+
+  function applyParsedToInput(p) {
+    var dateEl = $("fr-date");
+    var cur = dateEl.value ? dateEl.value.split("-") : ["", "", ""];
+    var y = p.year || parseInt(cur[0], 10) || null;
+    var m = p.month || parseInt(cur[1], 10) || null;
+    var d = p.day || parseInt(cur[2], 10) || null;
+    if (y && m && d) {
+      dateEl.value = y + "-" + pad(m) + "-" + pad(d);
+    }
+    if (p.hour != null) $("fr-hour").value = String(hourToBranch(p.hour));
+    if (p.gender) $("fr-gender").value = p.gender;
+  }
+
+  function hourToBranch(h) {
+    return Math.floor((h + 1) / 2) % 12;
+  }
+
+  function submitInput() {
+    var err = $("fr-input-error");
+    err.hidden = true;
+    var dateVal = $("fr-date").value;
+    if (!dateVal) {
+      err.textContent = t("err.needDate");
+      err.hidden = false;
+      return;
+    }
+    var parts = dateVal.split("-");
+    var birth = {
+      year: parseInt(parts[0], 10),
+      month: parseInt(parts[1], 10),
+      day: parseInt(parts[2], 10),
+      // The hour select stores a branch index; send a representative clock hour for that branch.
+      hour: branchToHour(parseInt($("fr-hour").value, 10)),
+      gender: $("fr-gender").value,
+    };
+    state.birth = birth;
+    renderConfirm();
+    show("confirm");
+  }
+
+  function branchToHour(branch) {
+    if (branch === 0) return 0;
+    return branch * 2 - 1;
+  }
+
+  // --- Step 2: confirm/edit ---------------------------------------------
+
+  function initConfirm() {
+    var daySel = $("fr-edit-day");
+    for (var d = 1; d <= 31; d++) daySel.add(new Option(String(d), String(d)));
+    var monthSel = $("fr-edit-month");
+    for (var m = 1; m <= 12; m++) monthSel.add(new Option(String(m), String(m)));
+    populateHours($("fr-edit-hour"));
+
+    $("fr-confirm-edit").addEventListener("click", function () {
+      var fields = $("fr-edit-fields");
+      var showing = !fields.hidden;
+      if (showing) {
+        applyEdits();
+        fields.hidden = true;
+        renderConfirm();
+      } else {
+        loadEditFields();
+        fields.hidden = false;
+        $("fr-confirm-voice").hidden = !SR;
+      }
+    });
+
+    $("fr-confirm-voice").addEventListener("click", function () {
+      startVoice($("fr-confirm-voice"), $("fr-confirm-error"), function (text) {
+        var parsed = parseSpeech(text);
+        var b = state.birth;
+        if (parsed.day) b.day = parsed.day;
+        if (parsed.month) b.month = parsed.month;
+        if (parsed.year) b.year = parsed.year;
+        if (parsed.hour != null) b.hour = parsed.hour;
+        if (parsed.gender) b.gender = parsed.gender;
+        loadEditFields();
+      });
+    });
+
+    $("fr-confirm-ok").addEventListener("click", function () {
+      if (!$("fr-edit-fields").hidden) applyEdits();
+      castChart();
+    });
+  }
+
+  function loadEditFields() {
+    var b = state.birth;
+    $("fr-edit-day").value = String(b.day);
+    $("fr-edit-month").value = String(b.month);
+    $("fr-edit-year").value = String(b.year);
+    $("fr-edit-hour").value = String(hourToBranch(b.hour));
+    $("fr-edit-gender").value = b.gender;
+  }
+
+  function applyEdits() {
+    var b = state.birth;
+    b.day = parseInt($("fr-edit-day").value, 10);
+    b.month = parseInt($("fr-edit-month").value, 10);
+    b.year = parseInt($("fr-edit-year").value, 10) || b.year;
+    b.hour = branchToHour(parseInt($("fr-edit-hour").value, 10));
+    b.gender = $("fr-edit-gender").value;
+  }
+
+  function renderConfirm() {
+    var b = state.birth;
+    var line =
+      t("confirm.linePrefix") + "<b>" + b.day + "/" + b.month + "/" + b.year + "</b>" +
+      t("confirm.lineSolar") + "<b>" + hoursTable()[hourToBranch(b.hour)] + "</b>" +
+      t("confirm.lineGender") + "<b>" + genderLabel(b.gender) + "</b>.";
+    $("fr-confirm-line").innerHTML = line;
+  }
+
+  // --- Step 3: cast & render chart --------------------------------------
+
+  function castChart() {
+    var err = $("fr-confirm-error");
+    var okBtn = $("fr-confirm-ok");
+    err.hidden = true;
+    var body = Object.assign({ lang: lang }, state.birth);
+    var okLabel = okBtn.textContent;
+    okBtn.disabled = true;
+    okBtn.textContent = t("err.casting");
+
+    function done() {
+      okBtn.disabled = false;
+      okBtn.textContent = okLabel;
+    }
+
+    // Casting is pure, idempotent maths server-side, so a transient network blip or a
+    // busy-worker 5xx is safe to retry rather than dead-ending the user with an error.
+    function attempt(triesLeft) {
+      postJSON("/api/chart", body).then(function (res) {
+        if (!res.ok) {
+          if (res.status >= 500 && triesLeft > 0) {
+            setTimeout(function () { attempt(triesLeft - 1); }, 700);
+            return;
+          }
+          err.textContent = (res.data && res.data.message) || t("err.castFail");
+          err.hidden = false;
+          done();
+          return;
+        }
+        state.chart = res.data.chart;
+        state.chatHistory = [];
+        done();
+        renderChart();
+        show("chart");
+      }).catch(function () {
+        if (triesLeft > 0) {
+          setTimeout(function () { attempt(triesLeft - 1); }, 700);
+          return;
+        }
+        err.textContent = t("err.conn");
+        err.hidden = false;
+        done();
+      });
+    }
+
+    attempt(2);
+  }
+
+  function renderChart() {
+    var c = state.chart;
+    renderSummary(c);
+    renderBoard(c);
+    renderExport();
+    // Reset readings each time a new chart is cast (or the language changes).
+    $("fr-aspects").innerHTML = "";
+    $("fr-daivan").innerHTML = "";
+    $("fr-chat-log").innerHTML = "";
+    state.chatHistory = [];
+    $("fr-load-aspects").disabled = false;
+    $("fr-load-daivan").disabled = false;
+    toggleAiControls();
+    updateSaveUI();
+  }
+
+  function renderSummary(c) {
+    var h = c.highlights;
+    var lunar = c.lunar;
+    var wrap = $("fr-summary");
+    var elCounts = c.elementBalance.counts;
+    var strong = c.elementBalance.strongest;
+    var els = Object.keys(elCounts).map(function (k) {
+      return '<span class="fr-el" data-strong="' + (k === strong ? 1 : 0) + '">' +
+        k + " " + elCounts[k] + "</span>";
+    }).join("");
+
+    var banMenh = c.banMenh
+      ? '<span>' + t("sum.banMenh") + ": <b>" + c.banMenh.name + " (" + c.banMenh.element + ")</b></span>"
+      : "";
+
+    var pillarLabels = { "Năm": t("edit.year"), "Tháng": t("edit.month"), "Ngày": t("edit.day"), "Giờ": t("edit.hour") };
+    var tuTru = (c.pillars || []).map(function (p) {
+      return '<span class="fr-el">' + (pillarLabels[p.label] || p.label) + " " + p.name + "</span>";
+    }).join("");
+
+    wrap.innerHTML =
+      card(t("sum.lunar"),
+        lunar.day + "/" + lunar.month + "/" + lunar.year +
+        (lunar.leap ? t("sum.leap") : "") + t("sum.yearWord") + "<b>" + lunar.yearName + "</b>") +
+      card(t("sum.cuc"),
+        "<b>" + c.cucName + "</b>" + t("sum.cucBody1") + "<b>" + c.menh.branchName +
+        "</b>" + t("sum.cucBody2") + "<b>" + c.than.branchName + "</b>.") +
+      (tuTru
+        ? card(t("sum.tuTru"),
+            '<div class="fr-elements">' + tuTru + "</div>" + banMenh)
+        : "") +
+      card(t("sum.nguhanh"),
+        '<span>' + (h.elementNote || "") + '</span><div class="fr-elements">' + els + "</div>" +
+        '<span class="fr-el-note">' + t("sum.tuTruNote") + "</span>") +
+      card(t("sum.personality"), h.personality || "");
+
+    // A versioned, disclosed basis for the chart — which ruleset (Tứ Hóa table, day boundary, time
+    // basis, timezone assumption) produced these placements, so the reading is reproducible and its
+    // limits are explicit rather than hidden.
+    if (c.ruleset) {
+      var rs = c.ruleset;
+      var note = (rs.notes && (rs.notes[lang] || rs.notes.vi)) || "";
+      var method = '<span>' + note + "</span>";
+      if (rs.disclaimer) method += '<span class="fr-el-note">' + rs.disclaimer + "</span>";
+      wrap.innerHTML += card(t("sum.method") + " · " + (rs.id || ""), method);
+    }
+
+    // A verify hint to catch a wrong birth hour.
+    var hint = document.createElement("div");
+    hint.className = "fr-sum-card";
+    hint.style.gridColumn = "1 / -1";
+    hint.innerHTML = "<h3>" + t("sum.verify") + "</h3><p>" + t("sum.verifyBody1") + "<b>" +
+      (h.menhStars.length ? h.menhStars.join(", ") : t("sum.voChinhDien")) +
+      "</b>" + t("sum.verifyBody2") + "</p>";
+    wrap.appendChild(hint);
+  }
+
+  function card(title, body) {
+    return '<div class="fr-sum-card"><h3>' + title + "</h3><p>" + body + "</p></div>";
+  }
+
+  function renderBoard(c) {
+    var board = $("fr-chart");
+    board.innerHTML = "";
+    c.palaces.forEach(function (p) {
+      var cell = document.createElement("div");
+      cell.className = "fr-cell";
+      var pos = GRID[p.branch];
+      cell.style.gridColumn = String(pos[0]);
+      cell.style.gridRow = String(pos[1]);
+      if (p.branch === c.menh.branch) cell.setAttribute("data-menh", "1");
+
+      var stars = p.stars.map(function (s) {
+        return '<span class="fr-star" data-kind="' + s.kind + '">' + s.name + "</span>";
+      }).join("");
+
+      cell.innerHTML =
+        '<div class="fr-cell-head"><span class="fr-cell-name">' + p.name +
+        '</span><span class="fr-cell-branch">' + p.branchName + " · " + p.can + "</span></div>" +
+        (p.isThan ? '<span class="fr-cell-than">' + t("cell.than") + '</span>' : "") +
+        '<div class="fr-stars">' + (stars || '<span class="fr-star" data-kind="phụ">—</span>') + "</div>";
+      board.appendChild(cell);
+    });
+
+    var center = document.createElement("div");
+    center.className = "fr-center";
+    center.innerHTML =
+      "<h3>" + (state.birth.gender === "nam" ? t("center.male") : t("center.female")) + "</h3>" +
+      "<p>" + c.lunar.day + "/" + c.lunar.month + "/" + c.lunar.year +
+      t("center.al") + c.lunar.yearName + "</p>" +
+      "<p>" + c.cucName + t("center.menh") + c.menh.branchName + "</p>" +
+      "<p>" + t("center.hour") + c.hourName + "</p>";
+    board.appendChild(center);
+  }
+
+  // --- Step 3: export the normalised birth metadata ---------------------
+
+  // The single source of truth for the confirmed, normalised birth data. Everything the user
+  // sees or exports is derived from here — never from the raw voice transcript — so the export
+  // and the on-screen chart always agree and only accurate date/hour/gender values are used.
+  function birthMetadata() {
+    var b = state.birth || {};
+    var c = state.chart;
+    var branch = hourToBranch(b.hour);
+    return {
+      gender: b.gender,
+      genderLabel: genderLabel(b.gender),
+      day: b.day,
+      month: b.month,
+      year: b.year,
+      hourBranch: branch,
+      hourLabel: HOURS[branch],
+      lunar: c ? c.lunar : null,
+      cucName: c ? c.cucName : null,
+      menh: c ? c.menh.branchName : null,
+      than: c ? c.than.branchName : null,
+    };
+  }
+
+  function exportText() {
+    var md = birthMetadata();
+    var c = state.chart;
+    var lines = [
+      t("export.heading"),
+      "",
+      t("export.gender") + ": " + md.genderLabel,
+      t("export.date") + ": " + md.day + "/" + md.month + "/" + md.year,
+      t("export.hour") + ": " + md.hourLabel,
+    ];
+    if (md.lunar) {
+      lines.push(t("export.lunar") + ": " + md.lunar.day + "/" + md.lunar.month + "/" +
+        md.lunar.year + (md.lunar.leap ? t("sum.leap") : "") + t("sum.yearWord") + md.lunar.yearName);
+    }
+    if (md.cucName) {
+      lines.push(t("export.cuc") + ": " + md.cucName +
+        t("sum.cucBody1") + md.menh + t("sum.cucBody2") + md.than + ".");
+    }
+    if (c && c.ruleset) {
+      var rnote = (c.ruleset.notes && (c.ruleset.notes[lang] || c.ruleset.notes.vi)) || "";
+      lines.push(t("sum.method") + " (" + (c.ruleset.id || "") + "): " + rnote);
+    }
+    return lines.join("\n");
+  }
+
+  function renderExport() {
+    var box = $("fr-export-box");
+    if (box) box.textContent = exportText();
+    var status = $("fr-export-status");
+    if (status) { status.hidden = true; status.classList.remove("fr-export-err"); }
+  }
+
+  function setExportStatus(msg, isErr) {
+    var el = $("fr-export-status");
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = false;
+    el.classList.toggle("fr-export-err", !!isErr);
+  }
+
+  function fallbackCopy(text, done) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "absolute";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      done(ok);
+    } catch (e) {
+      done(false);
+    }
+  }
+
+  function copyExport() {
+    var text = $("fr-export-box").textContent;
+    var done = function (ok) { setExportStatus(ok ? t("export.copied") : t("export.copyFail"), !ok); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, function () { fallbackCopy(text, done); });
+    } else {
+      fallbackCopy(text, done);
+    }
+  }
+
+  function downloadExport() {
+    var md = birthMetadata();
+    var text = $("fr-export-box").textContent;
+    var name = "fate-reader-" + md.year + "-" + pad(md.month) + "-" + pad(md.day) + ".txt";
+    try {
+      var blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      setExportStatus(t("export.saved"), false);
+    } catch (e) {
+      setExportStatus(t("export.copyFail"), true);
+    }
+  }
+
+  function initExport() {
+    var copyBtn = $("fr-export-copy");
+    var dlBtn = $("fr-export-download");
+    if (copyBtn) copyBtn.addEventListener("click", copyExport);
+    if (dlBtn) dlBtn.addEventListener("click", downloadExport);
+  }
+
+  // --- AI readings & chat ------------------------------------------------
+
+  function loadConfig() {
+    fetch(BASE + "/config").then(function (r) { return r.json(); }).then(function (cfg) {
+      state.aiEnabled = !!cfg.ai;
+      state.saveEnabled = !!cfg.save;
+      toggleAiControls();
+      refreshAuth();
+    }).catch(function () {});
+  }
+
+  // --- Accounts & saved charts -------------------------------------------
+
+  function reqJSON(method, path, body) {
+    var opts = { method: method, credentials: "same-origin", headers: {} };
+    if (body !== undefined) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    return fetch(BASE + path, opts).then(function (r) {
+      return r.json().then(function (data) {
+        return { ok: r.ok, status: r.status, data: data };
+      }, function () { return { ok: r.ok, status: r.status, data: {} }; });
+    });
+  }
+
+  // Learn whether the visitor is signed in, then refresh the save UI and their saved-charts list.
+  function refreshAuth() {
+    if (!state.saveEnabled) { updateSaveUI(); return; }
+    fetch("/auth/me", { credentials: "same-origin" }).then(function (r) { return r.json(); })
+      .then(function (me) {
+        state.authed = !!(me && me.authenticated);
+        updateSaveUI();
+        loadSavedList();
+        restorePending();
+      })
+      .catch(function () { state.authed = false; updateSaveUI(); });
+  }
+
+  // Show the right half of the save panel: nothing when saving is off, a sign-in prompt when signed
+  // out, or the name+save form when signed in. Only visible on the chart step with a chart present.
+  function updateSaveUI() {
+    var panel = $("fr-save-panel");
+    if (!panel) return;
+    var onChart = state.chart && !$("fr-step-chart").hidden;
+    if (!state.saveEnabled || !onChart) { panel.hidden = true; return; }
+    panel.hidden = false;
+    $("fr-save-signin").hidden = state.authed;
+    $("fr-save-form").hidden = !state.authed;
+    if (state.authed) setSaveStatus("", false);
+  }
+
+  function setSaveStatus(msg, isErr) {
+    var el = $("fr-save-status");
+    if (!el) return;
+    if (!msg) { el.hidden = true; el.textContent = ""; return; }
+    el.textContent = msg;
+    el.hidden = false;
+    el.classList.toggle("fr-save-err", !!isErr);
+  }
+
+  function loadSavedList() {
+    if (!state.saveEnabled || !state.authed) { state.savedCharts = []; renderSaved(); return; }
+    reqJSON("GET", "/api/saved?lang=" + lang).then(function (res) {
+      state.savedCharts = (res.ok && res.data && res.data.charts) ? res.data.charts : [];
+      renderSaved();
+    }).catch(function () { state.savedCharts = []; renderSaved(); });
+  }
+
+  // Diacritic-insensitive, case-insensitive key so "Hằng" matches a typed "hang" — Vietnamese names
+  // are routinely searched without tone marks.
+  function foldText(s) {
+    s = String(s == null ? "" : s).toLowerCase();
+    try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (e) { /* older engine */ }
+    return s.replace(/đ/g, "d");
+  }
+
+  function filteredSavedCharts() {
+    var q = foldText(state.savedFilter).trim();
+    if (!q) return state.savedCharts.slice();
+    return state.savedCharts.filter(function (item) {
+      return foldText(item && item.name).indexOf(q) !== -1;
+    });
+  }
+
+  // The single entry point that decides the whole saved-charts view: the section hides entirely when
+  // nothing is saved, otherwise it shows the filter box, the matching rows, and a "no match" note when
+  // the query excludes everything (distinct from having no saved charts at all).
+  function renderSaved() {
+    var wrap = $("fr-saved-input");
+    if (!wrap) return;
+    var filterRow = $("fr-saved-filter-row");
+    var clearBtn = $("fr-saved-filter-clear");
+    var noMatch = $("fr-saved-nomatch");
+    var total = state.savedCharts ? state.savedCharts.length : 0;
+    if (!total) {
+      wrap.hidden = true;
+      renderSavedList([]);
+      if (noMatch) noMatch.hidden = true;
+      if (filterRow) filterRow.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+    if (filterRow) filterRow.hidden = false;
+    var hasQuery = !!(state.savedFilter && state.savedFilter.trim());
+    if (clearBtn) clearBtn.hidden = !hasQuery;
+    var items = filteredSavedCharts();
+    renderSavedList(items);
+    if (noMatch) noMatch.hidden = items.length !== 0;
+  }
+
+  function renderSavedList(items) {
+    var list = $("fr-saved-list");
+    if (!list) return;
+    list.innerHTML = "";
+    if (!items || !items.length) return;
+    items.forEach(function (item) {
+      var li = document.createElement("li");
+      li.className = "fr-saved-item";
+      var meta = document.createElement("div");
+      meta.className = "fr-saved-meta";
+      var nameEl = document.createElement("span");
+      nameEl.className = "fr-saved-name";
+      nameEl.textContent = item.name || "—";
+      meta.appendChild(nameEl);
+      if (item.createdAt) {
+        var dateEl = document.createElement("span");
+        dateEl.className = "fr-saved-date";
+        dateEl.textContent = formatSavedDate(item.createdAt);
+        meta.appendChild(dateEl);
+      }
+      var actions = document.createElement("div");
+      actions.className = "fr-saved-actions";
+      var openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "fr-btn fr-btn-primary fr-btn-sm";
+      openBtn.textContent = t("saved.load");
+      openBtn.addEventListener("click", function () { loadSavedChart(item.id); });
+      var delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "fr-btn fr-btn-ghost fr-btn-sm";
+      delBtn.textContent = t("saved.delete");
+      delBtn.addEventListener("click", function () { deleteSavedChart(item.id); });
+      actions.appendChild(openBtn);
+      actions.appendChild(delBtn);
+      li.appendChild(meta);
+      li.appendChild(actions);
+      list.appendChild(li);
+    });
+  }
+
+  function formatSavedDate(iso) {
+    try {
+      var d = new Date(iso);
+      if (isNaN(d.getTime())) return "";
+      return d.toLocaleDateString(lang === "en" ? "en-US" : "vi-VN");
+    } catch (e) { return ""; }
+  }
+
+  function loadSavedChart(id) {
+    reqJSON("GET", "/api/saved/" + encodeURIComponent(id) + "?lang=" + lang).then(function (res) {
+      if (!res.ok || !res.data || !res.data.chart || !res.data.birth) {
+        alertSaved(t("saved.loadFail"));
+        return;
+      }
+      state.birth = res.data.birth;
+      state.chart = res.data.chart;
+      state.chatHistory = [];
+      renderChart();
+      show("chart");
+    }).catch(function () { alertSaved(t("saved.loadFail")); });
+  }
+
+  function deleteSavedChart(id) {
+    if (!window.confirm(t("saved.deleteConfirm"))) return;
+    reqJSON("DELETE", "/api/saved/" + encodeURIComponent(id) + "?lang=" + lang).then(function () {
+      loadSavedList();
+    }).catch(function () { loadSavedList(); });
+  }
+
+  function alertSaved(msg) {
+    // A saved-list load/delete happens on the input step, which has no dedicated status line, so a
+    // simple alert is the honest, unobtrusive feedback here.
+    try { window.alert(msg); } catch (e) { /* ignore */ }
+  }
+
+  // Stash the current chart so it survives the top-level sign-in navigation (which reloads the page
+  // and drops in-memory state), then break out of any launcher iframe to Google's sign-in.
+  function stashPendingAndSignIn() {
+    if (state.birth && state.chart) {
+      try {
+        window.localStorage.setItem(PENDING_KEY, JSON.stringify({
+          birth: state.birth,
+          chart: state.chart,
+          name: $("fr-save-name") ? $("fr-save-name").value : "",
+        }));
+      } catch (e) { /* ignore */ }
+    }
+    var url = "/auth/login?next=" + encodeURIComponent(BASE + "/");
+    try { window.top.location.href = url; } catch (e) { window.location.href = url; }
+  }
+
+  // On returning from sign-in, re-open the chart the user was about to save and prefill its name.
+  function restorePending() {
+    if (!state.authed) return;
+    var raw;
+    try { raw = window.localStorage.getItem(PENDING_KEY); } catch (e) { raw = null; }
+    if (!raw) return;
+    try { window.localStorage.removeItem(PENDING_KEY); } catch (e) { /* ignore */ }
+    var pending;
+    try { pending = JSON.parse(raw); } catch (e) { return; }
+    if (!pending || !pending.birth || !pending.chart) return;
+    state.birth = pending.birth;
+    state.chart = pending.chart;
+    state.chatHistory = [];
+    renderChart();
+    show("chart");
+    if (pending.name && $("fr-save-name")) $("fr-save-name").value = pending.name;
+  }
+
+  function saveCurrentChart() {
+    if (!state.chart || !state.birth) return;
+    var nameEl = $("fr-save-name");
+    var name = (nameEl.value || "").trim();
+    if (!name) { setSaveStatus(t("save.needName"), true); nameEl.focus(); return; }
+    var btn = $("fr-save-btn");
+    btn.disabled = true;
+    setSaveStatus(t("save.saving"), false);
+    reqJSON("POST", "/api/saved", {
+      name: name, birth: state.birth, chart: state.chart, lang: lang,
+    }).then(function (res) {
+      btn.disabled = false;
+      if (!res.ok) {
+        setSaveStatus((res.data && res.data.message) || t("save.fail"), true);
+        return;
+      }
+      setSaveStatus(t("save.saved"), false);
+      nameEl.value = "";
+      loadSavedList();
+    }).catch(function () {
+      btn.disabled = false;
+      setSaveStatus(t("save.fail"), true);
+    });
+  }
+
+  function initSave() {
+    var login = $("fr-save-login");
+    if (login) login.addEventListener("click", function (e) {
+      e.preventDefault();
+      stashPendingAndSignIn();
+    });
+    var btn = $("fr-save-btn");
+    if (btn) btn.addEventListener("click", saveCurrentChart);
+    var voice = $("fr-save-voice");
+    if (!SR && voice) voice.hidden = true;
+    if (voice) voice.addEventListener("click", function () {
+      startVoice(voice, null, function (text) {
+        var nm = (text || "").trim();
+        if (nm && $("fr-save-name")) $("fr-save-name").value = nm;
+      });
+    });
+  }
+
+  function toggleAiControls() {
+    var on = state.aiEnabled;
+    ["fr-load-aspects", "fr-load-daivan"].forEach(function (id) {
+      var el = $(id);
+      if (el) el.style.display = on ? "" : "none";
+    });
+    var chat = $("fr-chat-form");
+    if (chat) chat.style.display = on ? "flex" : "none";
+    var intro = document.querySelector(".fr-chat-intro");
+    if (intro) intro.textContent = on ? t("chat.intro") : t("chat.disabled");
+  }
+
+  function initReadings() {
+    $("fr-load-aspects").addEventListener("click", function () {
+      var btn = this;
+      btn.disabled = true;
+      var target = $("fr-aspects");
+      target.innerHTML = '<p class="fr-spinner">' + t("read.loading") + "</p>";
+      postJSON("/api/interpret", { chart: state.chart, lang: lang }).then(function (res) {
+        if (!res.ok) {
+          target.innerHTML = '<p class="fr-note"></p>';
+          target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
+          btn.disabled = false;
+          return;
+        }
+        renderAspects(res.data.aspects);
+      }).catch(function () {
+        target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
+        btn.disabled = false;
+      });
+    });
+
+    $("fr-load-daivan").addEventListener("click", function () {
+      var btn = this;
+      btn.disabled = true;
+      var target = $("fr-daivan");
+      target.innerHTML = '<p class="fr-spinner">' + t("read.loadingDaiVan") + "</p>";
+      postJSON("/api/dai-van", { chart: state.chart, lang: lang }).then(function (res) {
+        if (!res.ok) {
+          target.innerHTML = '<p class="fr-note"></p>';
+          target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
+          btn.disabled = false;
+          return;
+        }
+        renderDaiVan(res.data.text);
+      }).catch(function () {
+        target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
+        btn.disabled = false;
+      });
+    });
+
+    var form = $("fr-chat-form");
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      sendChat();
+    });
+    var cv = $("fr-chat-voice");
+    if (!SR) cv.hidden = true;
+    cv.addEventListener("click", function () {
+      startVoice(cv, null, function (text) {
+        $("fr-chat-input").value = text;
+      });
+    });
+  }
+
+  var ASPECT_LABELS = {
+    vi: {
+      tong_quan: "Tính cách tổng quan",
+      cong_viec: "Công việc & sự nghiệp",
+      suc_khoe: "Sức khỏe",
+      hon_nhan: "Hôn nhân & tình duyên",
+      ban_be: "Bạn bè & giao tiếp",
+      gia_dinh: "Gia đình",
+    },
+    en: {
+      tong_quan: "Overall character",
+      cong_viec: "Work & career",
+      suc_khoe: "Health",
+      hon_nhan: "Marriage & romance",
+      ban_be: "Friends & social life",
+      gia_dinh: "Family",
+    },
+  };
+
+  function aspectLabel(key) {
+    var table = ASPECT_LABELS[lang] || ASPECT_LABELS.vi;
+    return table[key] || ASPECT_LABELS.vi[key] || key;
+  }
+
+  function renderAspects(aspects) {
+    var target = $("fr-aspects");
+    target.innerHTML = "";
+    var order = ["tong_quan", "cong_viec", "suc_khoe", "hon_nhan", "ban_be", "gia_dinh"];
+    var any = false;
+    order.forEach(function (key) {
+      var text = aspects[key];
+      if (!text) return;
+      any = true;
+      var el = document.createElement("div");
+      el.className = "fr-aspect";
+      el.innerHTML = "<h4></h4><p></p>";
+      el.querySelector("h4").textContent = aspectLabel(key);
+      el.querySelector("p").textContent = text;
+      target.appendChild(el);
+    });
+    if (!any) target.innerHTML = '<p class="fr-note">' + t("read.empty") + "</p>";
+  }
+
+  function renderDaiVan(text) {
+    var target = $("fr-daivan");
+    target.innerHTML = "";
+    var lines = text.split(/\n+/).filter(function (l) { return l.trim(); });
+    lines.forEach(function (line) {
+      var item = document.createElement("div");
+      item.className = "fr-daivan-item";
+      // Bold a leading age marker when present ("x-y tuổi:" in VN, "x-y:" / "x-y years" in EN).
+      var m = line.match(/^\s*[-•*]?\s*([0-9]{1,3}\s*[-–]\s*[0-9]{1,3}(?:\s*(?:tuổi|years?(?:\s*old)?))?)\s*[:：]\s*(.*)$/i);
+      if (m) {
+        item.innerHTML = '<span class="fr-daivan-age"></span>: ';
+        item.querySelector(".fr-daivan-age").textContent = m[1];
+        item.appendChild(document.createTextNode(m[2]));
+      } else {
+        item.textContent = line.replace(/^\s*[-•*]\s*/, "");
+      }
+      target.appendChild(item);
+    });
+    if (!lines.length) target.textContent = text;
+  }
+
+  function sendChat() {
+    var input = $("fr-chat-input");
+    var q = input.value.trim();
+    if (!q) return;
+    input.value = "";
+    appendMsg("user", q);
+    state.chatHistory.push({ role: "user", content: q });
+
+    var thinking = appendMsg("ai", t("chat.thinking"));
+    postJSON("/api/chat", {
+      chart: state.chart,
+      question: q,
+      history: state.chatHistory.slice(0, -1),
+      lang: lang,
+    }).then(function (res) {
+      var answer = res.ok ? res.data.answer : ((res.data && res.data.message) || t("chat.fail"));
+      thinking.textContent = answer;
+      if (res.ok) state.chatHistory.push({ role: "assistant", content: answer });
+    }).catch(function () {
+      thinking.textContent = t("err.conn");
+    });
+  }
+
+  function appendMsg(role, text) {
+    var log = $("fr-chat-log");
+    var msg = document.createElement("div");
+    msg.className = "fr-msg " + (role === "user" ? "fr-msg-user" : "fr-msg-ai");
+    msg.textContent = text;
+    log.appendChild(msg);
+    log.scrollTop = log.scrollHeight;
+    return msg;
+  }
+
+  // --- Boot --------------------------------------------------------------
+
+  function initSavedFilter() {
+    var input = $("fr-saved-filter");
+    var clearBtn = $("fr-saved-filter-clear");
+    if (input) {
+      input.addEventListener("input", function () {
+        state.savedFilter = input.value || "";
+        renderSaved();
+      });
+    }
+    if (clearBtn) {
+      clearBtn.addEventListener("click", function () {
+        state.savedFilter = "";
+        if (input) { input.value = ""; input.focus(); }
+        renderSaved();
+      });
+    }
+  }
+
+  function init() {
+    applyI18n();
+    var group = $("fr-lang");
+    if (group) {
+      group.addEventListener("click", function (e) {
+        var btn = e.target.closest(".fr-lang-btn");
+        if (btn) setLang(btn.getAttribute("data-lang"));
+      });
+    }
+    initInput();
+    initConfirm();
+    initReadings();
+    initExport();
+    initSave();
+    initSavedFilter();
+    loadConfig();
+    $("fr-restart").addEventListener("click", function () {
+      show("input");
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

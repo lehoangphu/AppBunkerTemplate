@@ -13,7 +13,8 @@ scratch.
 1. **Upload** an EPUB, PDF or text file. The server extracts the prose, reads the book's own chapter
    structure, splits each chapter into narration *blocks*, and stores it.
 2. **Listen.** Each block is synthesized to speech on demand and streamed to the browser. Play,
-   pause, skip thirty passages, jump a whole chapter, or click any paragraph to jump there.
+   pause, skip thirty passages, jump a whole chapter, or click any paragraph to jump there. The
+   **sentence being read** is highlighted as the voice moves through the passage.
 3. **Navigate.** A **Contents** panel lists the book's chapters and jumps to any of them, with a
    filter once there are enough to be worth searching. A book with no chapters of its own gets a
    generated **Outline** instead, and is told so. Nothing in the reader ever scrolls the page for
@@ -29,8 +30,9 @@ scratch.
    back off resumes narration exactly where it stopped.
 7. **Read it, not just hear it.** A **Reader mode** button opens the book full screen, paginated like
    an ebook: swipe or tap the edges of the screen to turn pages, adjust the text size, and press ✕ to
-   leave. It shares the narrator's position, so it opens on the passage being read, turning pages
-   moves the narration, and narration turns the page.
+   leave. It shares the narrator's position **to the sentence**, so it opens on the sentence being
+   read, turning pages moves the narration, and narration turns the page — including partway through
+   a passage that spans two of them.
 8. **In English or Vietnamese.** A book is narrated in **its own** language — detected from its text,
    with native voices — and the interface itself switches between English and Vietnamese from an
    `EN|VI` control in the top-right corner.
@@ -59,6 +61,8 @@ webapp/bookreader/
   static/js/app.js                library, reader wiring, contents, discussion mode
   static/js/i18n.js               the English and Vietnamese interface dictionaries
   static/js/reader-mode.js        the full-screen paginated reader
+  static/js/sentences.js          splitting a passage into sentences, and estimating which one
+                                  the voice is on
   static/js/player.js             the narration player
   static/js/stream-capture.js     continuous microphone capture -> raw PCM frames
   static/js/pcm-player.js         gapless playback of streamed PCM, with instant flush
@@ -199,6 +203,82 @@ Two workers can race on the same first request, so the insert is
 `on_conflict_do_nothing(index_elements=["book_id", "idx"])` followed by a re-read through
 `list_chapters()`. A scan is linear in the number of blocks — 0.05 s for the 982-block reference
 book, 0.23 s for a synthetic 4000-block one — and runs once per book ever.
+
+### The block is narrated, the sentence is followed
+
+A block is the unit of *synthesis*; the **sentence** is the unit of *position*. Highlighting the
+whole paragraph being read is right for 41% of the audio — a long passage lights up, sits there for
+half a minute, and tells you nothing about where in it the voice is. Reader mode had the same fault
+one level up: a paragraph spanning two pages left the page on the one it started on, because the
+position it followed could not name anywhere inside a passage.
+
+`static/js/sentences.js` is the whole model, and it is deliberately tiny:
+
+| Export | What it answers |
+| ------ | --------------- |
+| `split(text)` | `{start, end}` character spans, in order, never overlapping, always at least one |
+| `measure(text)` | `{spans, starts}` — `starts[i]` is the fraction of the passage's characters before sentence `i` |
+| `sentenceAt(measured, fraction)` | which sentence the voice is on, `0..n-1` |
+| `startOf(measured, i)` | the fraction to seek to, to start at sentence `i` |
+| `fill(node, text)` | render the passage as one `<span class="br-s" data-s="i">` per sentence |
+| `mark(node, i)` | put `is-current` on exactly that span and no other |
+
+The spans are trimmed of the whitespace *between* sentences, and `fill` puts that whitespace back as
+bare text nodes — which is what lets a highlight be a background on a span rather than a
+reconstruction of the paragraph.
+
+**The position is estimated, not measured, because Azure gives us nothing better.** `tts.py` uses
+the Speech **REST** endpoint, which returns audio and nothing else — no word boundaries. Measured
+against the Speech SDK's real `WordBoundary` events over eight passages and 500 samples each:
+
+| Model | Fraction of the audio the highlight is right for | Worst passage |
+| ----- | ----- | ----- |
+| the whole paragraph (what this replaced) | 0.41 | 0.054 |
+| **plain character proportion (what ships)** | **0.920** | 0.820 |
+| + a 5-character pause at each sentence break, 2 at each comma | 0.918 | 0.818 |
+| + 0.2 s of trailing silence | 0.916 | 0.834 |
+
+So the model that ships is **`characters before this sentence ÷ characters in the passage`**, with
+no tuning constants at all. Every weighted variant is inside the noise of n=8, and sweeping the
+pause weight upwards hurts monotonically — a constant nobody can defend is a constant that drifts.
+
+Exact timings were considered and rejected: Azure fast transcription is not offered in `centralus`
+(confirmed, 400), and the Speech SDK would mean a binary dependency on a Python 3.14 App Service, a
+schema change to carry the boundaries, an API change to serve them, and re-synthesising every cached
+block. The two renderings are not even reproducible — SDK and REST differed by up to 1.08 s on a 30 s
+block (~3%) — so the timings would have to come from the *same* render that is served.
+
+**Splitting, and why it is not `blocks.py`'s splitter.** The server splits blocks after any `.`
+before whitespace, which is harmless when the result is a 900-character block boundary and very
+visible when it is a highlight: it turns "My dear Mr. Bennet" into two sentences and one Austen
+paragraph into ten instead of six. So `sentences.js` has its own, stricter rule. A sentence ends at
+`[.!?…]+`, plus any closing quotes or brackets, followed by whitespace — **unless** the `.` follows a
+known abbreviation (`Mr`, `Dr`, `etc`, the months and weekdays, and the Vietnamese
+`tp, gs, pgs, ts, ths, bs, ks, kts, cn, nxb`, case-insensitively), or follows a single capital letter
+(an initial, so `J. R. R. Tolkien` is one sentence), or the next character is lowercase. That last
+rule is the safety net: it catches every abbreviation the list has never heard of.
+
+Four details are load-bearing and each was a bug first:
+
+* `WORD_BEFORE` **must include `'` and `’`**, or `DON'T.` reduces to the token `T`, looks like an
+  initial, and never splits.
+* The initial test reads `isUpper` on the **original-case** token, and excludes digits with
+  `toUpperCase() === token && toLowerCase() !== token` — without it `page 4.` never splits either.
+* `abbreviated()` looks back only 24 characters, so the regex cannot walk the whole passage on every
+  candidate stop.
+* A passage with no terminator at all is one sentence, never zero. `sentenceAt` likewise answers `0`
+  for a block it has no measurement of — a position the reader is entitled to hold while the text
+  window catches up, and throwing there would take the page down.
+
+**Measuring is cached per passage.** `app.js` keeps `state.marks` (a `Map` keyed by block index) for
+as long as the book is open, because a block is re-rendered on every language switch and every text
+step, and re-splitting on each would be work with no new answer. `openBook()` clears it — measured
+against the previous book's paragraph, a position asks for a sentence that does not exist.
+
+**Sentences are wrapped once, at render time, and never re-wrapped.** The spans carry no
+metric-changing style, so the passage typesets identically to bare text and moving the highlight is a
+pure class toggle. In reader mode that is the difference between a highlight and a re-pagination:
+anything that reflows the flow changes what is on the page you are reading.
 
 ### Narration is cached and prefetched
 
@@ -361,6 +441,14 @@ The text pane on the book page is deliberately short — `max-height: 13rem` wit
 a *reminder* of where the narration is, not the reading surface. "Reader mode" is the reading surface:
 a full-screen overlay, `static/js/reader-mode.js`.
 
+**`.br-rm` is `inset: 0`, so it escapes `.shell` and its safe-area padding.** The platform viewport
+sets `viewport-fit=cover` (see AGENTS.md), which draws the page under the Dynamic Island, so
+`.br-rm-top` — the bar carrying the Close button — takes the inset itself:
+`padding: calc(0.6rem + var(--safe-top)) 0.9rem 0.6rem`. Without it the only way out of the overlay
+is behind the camera on every iPhone since the X. Use the `--safe-top` token rather than a bare
+`env()`: Chromium reports the `env()` as `0`, so an inline one is invisible to every check we can
+run, while a test can override the token and measure the shift (`check_safearea.py`).
+
 **The browser does the typesetting.** `.br-rm-flow` is a CSS multi-column box whose column width is one
 page, so a "page" *is* a column and turning one is a `translateX`. Nothing measures a line or counts a
 word, and changing the text size re-paginates for free.
@@ -396,11 +484,41 @@ centred on a wide screen.
 - Page count is `round((scrollWidth + gap) / stride)`. Adding one gutter back and rounding is correct
   whether or not the browser counts a trailing gutter after the last column, because a gutter is far
   less than half a page either way.
-- `pageOf(idx)` divides `node.offsetLeft + gap / 2` by the stride. Text only ever lands *inside* a
-  column, never in the gutter, so half a gutter of tolerance absorbs sub-pixel rounding with no chance
-  of naming the next page.
-- `firstVisibleIdx()` tests against `[page × stride, page × stride + width]` — the stride finds the
+- `pageOf(idx, sentence)` divides `node.offsetLeft + gap / 2` by the stride, where `node` is the
+  sentence's own span when it has one and the block otherwise. Text only ever lands *inside* a
+  column, never in the gutter, so half a gutter of tolerance absorbs sub-pixel rounding with no
+  chance of naming the next page.
+- `firstVisible()` tests against `[page × stride, page × stride + width]` — the stride finds the
   page, the width is how much of it holds text.
+
+#### A page is a sentence, not a paragraph
+
+Everything above finds a *node*'s page. Which node it asks about is what decides whether a passage
+spanning two pages turns with the narration, and the answer is the **sentence** — see
+[The block is narrated, the sentence is followed](#the-block-is-narrated-the-sentence-is-followed).
+Asking about the block instead pins the page to wherever the paragraph *starts*, so a paragraph
+covering pages 4 and 5 keeps you on page 4 for the whole of it and then jumps two.
+
+- `paginate(idx, sentence)` re-measures and lands on `pageOf(idx, sentence)`.
+- `highlight(idx, sentence)` puts `is-current` on the block *and* `sentences.mark()` on the span
+  inside it. Both cues stay: the paragraph says which passage the narrator is in, the sentence says
+  where. Only the sentence gets a background wash; the block's accent bar was removed, because a bar
+  down a paragraph and a wash inside it are two answers to the same question. `.br-s.is-current`
+  carries `box-decoration-break: clone`, so a sentence that wraps across lines — or across the break
+  between two columns — is washed on every line rather than getting one box stretched around the lot.
+- `firstVisible()` returns `{ idx, sentence }` — the first sentence that *starts* on the page, or
+  `carried` when nothing starts on it at all. A page in the middle of one very long sentence has no
+  start on it; returning nothing there would make a page turn seek to the top of the book.
+- `follow(idx, sentence)` re-paginates only when the pair changes, because the player ticks several
+  times a second and re-pagination measures layout.
+- `turn()` moves the narrator to the **first sentence on the page it lands on**, and sets `followed`
+  to that pair *before* seeking, so the narrator's answering callback does not re-paginate the page
+  just turned to.
+
+`followed` is a **cache of what the page is showing**, not an authority. It is only ever correct
+because the position it compares against does not lie — see
+[Assigning `currentTime` only starts a seek](#assigning-currenttime-only-starts-a-seek), which is
+exactly the bug that made every page turn undo itself.
 
 #### Margins, and a measure that is a character count
 
@@ -414,14 +532,11 @@ every one of the seven text steps, where `rem` would hold a fixed pixel width an
 collapse to a handful of words at the largest size. Uncapped, a laptop gets a 1235 px line — about 190
 characters, roughly three times what a reader can track back to the start of.
 
-**It shares the narrator's position rather than keeping its own.** `currentIdx` and `seek` are the
-narrator's, so opening lands on the passage being read, turning pages moves the narrator, and
-narration turns the page. Without that, turning ten pages and pressing play would restart the book ten
-pages back.
-
-`follow(idx)` is debounced on `this.followed` because the player ticks several times a second and
-re-pagination measures layout. `turn()` sets `followed` *before* seeking, so the narrator's answering
-callback does not re-paginate the page just turned to.
+**It shares the narrator's position rather than keeping its own.** `currentIdx`, `currentSentence`
+and `seek` are the narrator's, so opening lands on the sentence being read, turning pages moves the
+narrator, and narration turns the page. Without that, turning ten pages and pressing play would
+restart the book ten pages back. The sentence half of that is
+[A page is a sentence, not a paragraph](#a-page-is-a-sentence-not-a-paragraph) above.
 
 **A tap is not a swipe.** The edge zones and the swipe gesture cover the same pixels, so exactly one of
 them may act: `touchmove` sets `moved` only past 10 px, and `touchend` requires ≥ `SWIPE_MIN_PX` (40)
@@ -1234,6 +1349,78 @@ on, cut on a word boundary. Books under `MIN_BLOCKS_FOR_OUTLINE = 20` blocks get
 `app.js` owns the library, the reader, the contents panel and discussion mode; `player.js` owns
 narration; `stream-capture.js` and `pcm-player.js` own the two halves of full-duplex audio.
 
+### The banner belongs to the library, the book gets the page
+
+`/bookreader` is two views in one document — the library and the open book — and `showReader(open)`
+is the **single** function that switches between them. Every element that differs between the two is
+listed there and nowhere else:
+
+| Element | Library | Book open |
+| ------- | ------- | --------- |
+| `#br-lede` — "Upload a book and listen to it read aloud…" | shown | **hidden** |
+| `#br-back` — **← Library** | **hidden** | shown, on the banner's own line |
+| `.br-hero-row` | plain | gains `is-reading`, which steps the banner down a size |
+| `#br-library` | shown | hidden |
+| `#br-reader` | hidden | shown |
+
+Before, `openBook()` and `closeBook()` each set `library.hidden` and `reader.hidden` inline. That was
+survivable with two elements and stops being so at five: the failure mode is a view assembled at one
+call site and half-assembled at the other, which shows up as the lede left stranded over an open book
+or a back button offered from the library. One function, called from both, cannot drift.
+
+Three consequences follow, and each is a deliberate answer to a question about *whose* page this is:
+
+- **The lede is addressed to someone who has not chosen a book yet.** Once a book is open it is
+  marketing copy sitting between the reader and what they are reading, so it goes.
+- **The back control lives in the hero, not in the reader header.** It is the reader's control, so it
+  is `hidden` until a book is open — but it is *positioned* beside the banner, because that is what
+  frees the row below for the book's own title (next section). `.br-hero-row` is a flex row with
+  `justify-content: space-between` and, crucially, `align-items: baseline` — centring would leave the
+  button visibly floating against a banner four times its size, where a shared baseline reads as one
+  line.
+- **`.br-hero` drops the shared `hero` width cap** (`max-width: none`). That cap exists to hold the
+  lede to a readable measure, and the lede keeps its own `34rem`; leaving it on the hero would stop
+  the back button 46 rem in while every other control in the reader sits on the 68 rem edge, which
+  reads as a misalignment rather than a decision.
+
+**The banner shrinks once a book is open** — `.br-hero-row.is-reading h1` takes it from the shared
+`clamp(2.5rem, 7vw, 4.5rem)` to `clamp(1.75rem, 5vw, 2.5rem)`. This is not decoration, it is what
+makes "beside the banner" true on a phone. At 320 px the content box is **272 px**; "Book Reader" at
+the original clamp's 2.5 rem floor is about **230 px** and the button about **85 px**, so with the
+16 px gap the row needs 331 px and `flex-wrap` drops the button onto a line of its own — exactly the
+layout being removed. The book-view clamp's own 1.75 rem floor makes the banner 28 px there and both
+fit with room to spare. Measured library → book: 40 → 28 px at 320 and 390, 54 → 38 at 768, 72 → 40
+at 1280 and above. The `flex-wrap` stays as a backstop for a text-size setting no measurement here
+anticipated.
+
+### The book's title has a row to itself
+
+`.br-reader-head` is a **grid**, `grid-template-columns: 1fr auto`, holding three children directly —
+no wrapper `<div>`:
+
+| Child | Placement |
+| ----- | --------- |
+| `#br-title` | `grid-column: 1 / -1` — spans the whole header, so nothing shares its row |
+| `#br-author` | `grid-column: 1` |
+| `#br-reader-vis` | `grid-column: 2; justify-self: end` |
+
+A grid rather than a flex column because **a `hidden` element generates no grid item at all**. A book
+with no author and no visibility control (someone else's book, or sign-in switched off) therefore has
+no second row — not an empty one. The flex equivalent needs a wrapper for the author, and a wrapper
+is a box whether or not it has anything in it, so it leaves a gap under the title that nothing
+explains.
+
+`#br-reader-vis` is **pinned** to column 2 rather than left to auto-placement. With auto-placement, a
+book with no author puts the control in the first free cell — row 2, *column 1*, hard left, under the
+title. The pin is invisible whenever an author exists, which is why a test has to hide the author to
+see it at all.
+
+Under `30rem` the header collapses to `grid-template-columns: 1fr` and the control moves to
+`grid-column: 1; justify-self: start`. A phone has no room for a title, an author and a control
+across two columns; stacking them is the honest answer and the two declarations are one decision —
+changing the columns without unpinning the control leaves it in a column that no longer exists as a
+right-hand edge.
+
 ### The library is two shelves, or one
 
 `loadLibrary()` renders from `{public, mine}` and lets `/config` decide how much of the ownership
@@ -1450,7 +1637,48 @@ deliberately carries no SSML prosody rate, `playbackRate` is the only speed mech
 Other behaviours: speed persists in `localStorage`; progress writes are debounced 800 ms so
 a burst of "+10" taps ends in one write; `pagehide` sends a `sendBeacon` so leaving mid-passage does
 not lose the position; the spacebar toggles play unless focus is in a control or discussion mode is
-on; clicking any paragraph in the follow-along text jumps there.
+on; clicking any sentence in the follow-along text jumps to that sentence.
+
+### Assigning `currentTime` only starts a seek
+
+`player.js` publishes the narration position as `fraction` — how far through the current block the
+voice is — and everything that follows the narration is derived from it: the highlighted sentence,
+and in reader mode the page. That makes it the one number in the app that must never be wrong, and
+the media element will happily make it wrong:
+
+**Assigning `audio.currentTime` does not move the clock, it *requests* that the clock move.** Until
+the element has the bytes for the new offset, the getter keeps reporting where it was. Measured here:
+a whole `timeupdate` later, `currentTime` was still `0` of a 42.4 s block, and while paused it never
+arrived at all. Naively, `seekFraction()` cleared its pending value the moment it made the
+assignment, so for that window `fraction` answered with the *old* position — and reader mode, which
+believes it, re-derived the page from it and undid the page turn that caused the seek. Every turn
+snapped straight back to the page it came from.
+
+So the pending fraction is a **promise, not a hint**:
+
+| | |
+| --- | --- |
+| `seekFraction(at)` | records `pendingFraction = at` and calls `_applyPending()` |
+| `_applyPending()` | assigns `currentTime` when the duration is known — and **does not** clear the pending value |
+| `_confirmPending()` | clears it, but only once `currentTime / duration >= pendingFraction` |
+| `fraction` | returns the pending value while there is one, the element's clock otherwise |
+
+`_confirmPending()` is wired to **both `seeked` and `timeupdate`**, because either can be the event
+that carries the clock past the target and neither is guaranteed to fire. It deliberately tests *the
+clock reaching the position*, not the seek merely having ended: a stale `seeked` left over from the
+previous block, or a seek the browser clamped, would otherwise clear a promise that was never kept.
+The failure mode of testing it this way is benign — a position that never arrives simply leaves the
+reader on the sentence they asked for, and narration catching up clears it in passing.
+
+Two smaller rules hold the same contract up:
+
+- **`SEEK_NUDGE_SECONDS = 0.05`.** `currentTime` is quantised by the media engine, so a seek to
+  exactly a sentence's start can read back a hair *before* it — which names the previous sentence,
+  and in reader mode turns the page straight back where it came from. `_applyPending()` therefore
+  lands 50 ms past the boundary, clamped to the block's end. Inaudible, and unambiguously inside.
+- **`seekFraction()` must not reload `src`.** Turning a page inside a long passage goes through it,
+  and going through `seek()` instead would reset `src` — dropping the buffered audio and restarting
+  the download for a move of a few seconds.
 
 ### The voice dropdown remembers per language
 
@@ -1502,6 +1730,21 @@ Turning a page is `transform: translateX(-page × stride)` **in pixels**, not `-
 percentage translate moves by the *page*, which is a gutter short of where the next column starts. The
 page count is `Math.round((scrollWidth + gap) / stride)`.
 
+**Every position in this module is a `(idx, sentence)` pair.** `render()` lays out one
+`<p class="br-rm-block" data-idx>` per passage and fills it with `sentences.fill()`, so each sentence
+is its own `<span class="br-s" data-s>` and the browser reports where it landed. `nodeAt(idx,
+sentence)` resolves a pair to the span, falling back to the block when the passage has not been split
+— which is what makes `pageOf`, `paginate`, `highlight` and `follow` sentence-accurate without any of
+them knowing how a sentence is found. `firstVisible()` goes the other way, reading the pair back off
+the page, and returns the sentence already in progress when a single sentence covers the whole page
+on its own.
+
+`turn()` is the one that reads oddly and must not be changed: turning a page **moves the narrator**
+to the first sentence now visible. Reading is what decides where narration continues from, so without
+it, turning ten pages and pressing play would restart the book ten pages back — and inside a passage
+taller than a page, turning would move the eye and leave the voice behind. It sets `followed` before
+seeking, so the narrator's answering callback does not re-derive the page just turned to.
+
 `.br-rm-flow` is also capped at `max-width: 34em` and centred, so a wide screen gets an ~80-character
 measure rather than a 1235 px line. The cap is in `em` of the flow's own scaled text, so it holds that
 measure at every text step.
@@ -1510,7 +1753,7 @@ measure at every text step.
 | ------- | -------------- |
 | Tap right / left | `#br-rm-next` / `#br-rm-prev` — invisible `<button>`s absolutely positioned over the outer 22% of the stage. They **are** the prev/next buttons, so keyboard and pointer share one code path, and the middle 56% is inert. |
 | Swipe | `pointerdown`/`pointerup` on the stage: a horizontal move of at least `SWIPE_MIN_PX` (40) whose vertical component is under `SWIPE_MAX_SLOPE` × \|dx\| (0.8), so a scroll gesture is never read as a page turn. |
-| Font size | The `…` panel at top-left steps through `FONT_STEPS` `[0.95, 1.05, 1.15, 1.3, 1.5, 1.75, 2.0]`, written to `--br-rm-scale` and persisted in `localStorage` under `bookreader-fontstep`. Each step re-paginates, and the current passage is kept on screen rather than the page index. |
+| Font size | The `…` panel at top-left steps through `FONT_STEPS` `[0.95, 1.05, 1.15, 1.3, 1.5, 1.75, 2.0]`, written to `--br-rm-scale` and persisted in `localStorage` under `bookreader-fontstep`. Each step re-paginates from the **sentence** being narrated, because a change of size makes the page index meaningless while the sentence still means something. |
 | Play / pause | `#br-rm-play` in the top bar, calling the same `narrator.toggle()` as the transport's Play. Both buttons are written by one `renderPlayState(playing)`, and its `aria-label` (`rm.play` / `rm.pause`) is rewritten with its ▶ / ❚❚ glyph. |
 | Exit | The ✕ at top-right, `Escape`, or `hide()`. |
 
@@ -1541,6 +1784,19 @@ shorter and would have thrown away the open book, the scroll position and the pl
 `.br-text` is capped at `max-height: 13rem` with a fade at the bottom and a **Reader mode** button
 beneath it. Before reader mode existed the pane was the only way to read, so it was long; now it is
 a preview of where the narration is, and the long-form reading happens full screen.
+
+It keeps **both** cues and they answer different questions. `.br-block.is-current` stays on the
+passage, because the passage is what a click jumps to and what the position readout counts;
+`.br-s.is-current` lights the sentence inside it, because that is what is being said right now. The
+**sentence** is what `scrollWithin` targets — a passage taller than the pane scrolls once when it
+starts and then sits still while the voice reads off the bottom of it, which is the same fault reader
+mode had with pages.
+
+`renderText()` fills each paragraph with `sentences.fill()`, so a click anywhere in it seeks to the
+start of the passage while the tick loop moves the wash sentence by sentence. Repainting is gated on
+`state.painted` (`"idx.sentence"`) rather than on the sentence alone: the player ticks several times a
+second, and comparing only the sentence number would miss a jump to the same sentence index of a
+different passage.
 
 ### Discussion mode on the client
 
@@ -1618,6 +1874,17 @@ These were established elsewhere in the repo and are not worth re-probing:
 - **The two dictionaries in `i18n.js` have to be kept in step by hand.** `t()` falls back to English,
   so a key added to only one table degrades silently. The test suite compares all keys across both
   languages for exactly this reason — but it lives in the session's files, not in CI.
+- **The sentence highlight is an estimate, not a measurement.** It is right for **92%** of the audio
+  (worst passage 82%), against 41% for lighting the whole paragraph — but a sentence whose words are
+  slow, or one that follows a long pause, drifts. Fixing it properly means real word boundaries, which
+  means the Speech **SDK** rather than the REST endpoint: a binary dependency on a Python 3.14 App
+  Service, a column to carry the boundaries, an API change to serve them, and re-synthesising every
+  cached block. The two renderings are not even reproducible (SDK vs REST differed by 1.08 s on 30 s),
+  so the timings would have to come from the same render that is served.
+- **Sentence splitting is rules and an abbreviation list, not a parser.** `ABBREVIATIONS` covers the
+  common English titles and the Vietnamese `tp/gs/pgs/ts/…`; anything else ending in `.` before a
+  capital splits early. The damage is bounded — a highlight one clause short — and the alternative is
+  a sentence tokeniser in the browser.
 - **Reader mode has no bookmark of its own.** It shares the narrator's block index, which is the
   correct default, but page-level position within a long block is lost on close.
 - **Reader mode paginates the loaded window, not the book.** Paging past the end of the window steps

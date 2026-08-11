@@ -257,10 +257,41 @@
 
 /* Reader ------------------------------------------------------------------- */
 
-.br-reader-head {
+/* The banner spans the page rather than the shared 46rem reading measure, so the back control lands
+   on the same right edge as everything else in the reader instead of stopping short in the middle
+   of the page. The lede keeps its own measure, which is the only thing that wanted the cap. */
+.br-hero {
+  max-width: none;
+}
+
+/* The back control sits on the banner's line, level with the page title. Baseline alignment rather
+   than centring, so the two read as one line however large the banner's clamped font ends up.
+   Wrapping is deliberate: on a narrow phone the title and the button genuinely do not fit, and
+   dropping the button below the banner is better than letting it push the title off the page. */
+.br-hero-row {
   display: flex;
-  align-items: flex-start;
-  gap: 1rem;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+/* Once a book is open the banner has said its piece — it is the app introducing itself, and the
+   reader is past that. Shrinking it is what keeps the back control on the banner's line at 320 px,
+   where the full clamp leaves 230 px of "Book Reader" and 85 px of button in 272 px of page and the
+   button is forced onto a row of its own. It also gives the top of the page back to the book. */
+.br-hero-row.is-reading h1 {
+  font-size: clamp(1.75rem, 5vw, 2.5rem);
+}
+
+/* Two rows, and the first is the book's title alone. A grid rather than a flex column because a
+   hidden author or visibility control then leaves no empty second row behind: `hidden` elements
+   generate no grid items, so the row simply does not exist. */
+.br-reader-head {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 0.15rem 1rem;
   margin-bottom: 1rem;
 }
 
@@ -279,30 +310,30 @@
   border-color: var(--muted);
 }
 
-.br-titles {
-  /* Grow so the visibility control is pushed to the far right; min-width:0 lets a long title wrap
-     inside the flex item rather than forcing the header wider than the page. */
-  flex: 1;
+/* A row to itself, whatever else the header is showing. `min-width: 0` lets a long title wrap inside
+   its track rather than forcing the header wider than the page. */
+.br-reader-head h2 {
+  grid-column: 1 / -1;
   min-width: 0;
-}
-
-.br-titles h2 {
   margin: 0;
-  font-size: 1.2rem;
+  font-size: 1.35rem;
   line-height: 1.3;
 }
 
 .br-author {
-  margin: 0.15rem 0 0;
+  grid-column: 1;
+  min-width: 0;
+  margin: 0;
   font-size: 0.85rem;
   color: var(--muted);
 }
 
 /* Who can see the open book, for its owner. Same control as the library card, so it inherits
-   .br-vis, .br-badge and .br-vis-toggle and only needs placing. */
+   .br-vis, .br-badge and .br-vis-toggle and only needs placing. Pinned to the second column so it
+   stays on the right even when there is no author to sit beside. */
 .br-reader-vis {
-  flex: none;
-  padding-top: 0.15rem;
+  grid-column: 2;
+  justify-self: end;
 }
 
 .br-reader-vis .br-vis {
@@ -311,9 +342,14 @@
 }
 
 @media (max-width: 30rem) {
-  /* Too little room for three columns; let the control drop under the title rather than squeeze it. */
+  /* Too little room for two columns; let the control drop under the author rather than squeeze it. */
   .br-reader-head {
-    flex-wrap: wrap;
+    grid-template-columns: 1fr;
+  }
+
+  .br-reader-vis {
+    grid-column: 1;
+    justify-self: start;
   }
 }
 
@@ -921,6 +957,24 @@
   box-shadow: -0.6rem 0 0 var(--accent);
 }
 
+/* The sentence being said, right now.
+ *
+ * A passage is a paragraph and a paragraph can be a screenful, so lighting the whole of it says
+ * little more than "somewhere in here". This is a wash rather than a bar because a sentence starts
+ * mid-line and the bar has nowhere to go, and `box-decoration-break: clone` is what carries the
+ * wash onto every line a wrapped sentence occupies instead of one long box behind all of them.
+ *
+ * Nothing here changes a metric — no padding, no border, no font — so wrapping and line breaking are
+ * identical with the span marked or not. That is load-bearing in reader mode, where a reflow is a
+ * silent re-pagination underneath the reader. */
+.br-s.is-current {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text);
+  border-radius: 0.15em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
 @media (max-width: 34rem) {
   .br-discuss {
     margin-left: 0;
@@ -1048,11 +1102,13 @@ body.br-rm-on {
   overflow: hidden;
 }
 
+/* `.br-rm` is `inset: 0`, so this bar is the topmost thing on screen and carries the Close
+   button. It takes the safe-area inset itself — without it the button is behind the camera. */
 .br-rm-top {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.6rem 0.9rem;
+  padding: calc(0.6rem + var(--safe-top)) 0.9rem 0.6rem;
   border-bottom: 1px solid var(--line);
   flex: 0 0 auto;
 }
@@ -1180,10 +1236,10 @@ body.br-rm-on {
   hyphens: auto;
 }
 
-/* The passage being narrated, so audio and page never disagree about where you are. */
-.br-rm-block.is-current {
-  box-shadow: -0.5rem 0 0 var(--accent);
-}
+/* Reader mode marks the *sentence* and nothing else. The passage accent bar that used to sit here
+   said "somewhere in these twenty lines", which on a page of one long paragraph is no information at
+   all — and it could not follow the voice across a page break, because the paragraph does not move.
+   `.br-s.is-current` above is the whole of the cue; the passage itself needs no styling. */
 
 /* The tap zones. Transparent and on top of the text, which is why they are `button`s: they are
    real controls with real labels, not decorative overlays. */
