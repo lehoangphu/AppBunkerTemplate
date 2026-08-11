@@ -23,8 +23,16 @@
       "placeholder.newApp": "Name of the new app to build",
       "field.instruction": "Task instruction",
       "placeholder.instruction": "Describe the work the agent should do",
-      "talk.label": "Talk to edit",
-      "talk.stop": "Stop & format",
+      "field.pictures": "Pictures",
+      "pictures.add": "Add pictures",
+      "pictures.hint": "Attach one or more images (optional).",
+      "pictures.remove": "Remove",
+      "pictures.count": "{count} picture(s) attached",
+      "confirm.pictures": "Pictures",
+      "err.pictureType": "Only image files can be attached.",
+      "err.pictureTooBig": "Each picture must be under 8 MB.",
+      "err.pictureCount": "At most 12 pictures may be attached.",
+      "err.pictureRead": "A picture could not be read.",
       "btn.addTask": "Add task",
       "queue.heading": "Queue",
       "btn.refresh": "Refresh",
@@ -80,8 +88,16 @@
       "placeholder.newApp": "Tên của ứng dụng mới cần xây dựng",
       "field.instruction": "Nội dung công việc",
       "placeholder.instruction": "Mô tả công việc mà tác nhân cần thực hiện",
-      "talk.label": "Nói để chỉnh sửa",
-      "talk.stop": "Dừng & định dạng",
+      "field.pictures": "Hình ảnh",
+      "pictures.add": "Thêm hình ảnh",
+      "pictures.hint": "Đính kèm một hoặc nhiều hình ảnh (không bắt buộc).",
+      "pictures.remove": "Gỡ bỏ",
+      "pictures.count": "Đã đính kèm {count} hình ảnh",
+      "confirm.pictures": "Hình ảnh",
+      "err.pictureType": "Chỉ có thể đính kèm tệp hình ảnh.",
+      "err.pictureTooBig": "Mỗi hình ảnh phải nhỏ hơn 8 MB.",
+      "err.pictureCount": "Chỉ có thể đính kèm tối đa 12 hình ảnh.",
+      "err.pictureRead": "Không thể đọc một hình ảnh.",
       "btn.addTask": "Thêm công việc",
       "queue.heading": "Hàng đợi",
       "btn.refresh": "Làm mới",
@@ -179,6 +195,18 @@
   const newAppField = document.getElementById("mb-newapp-field");
   const newAppInput = document.getElementById("mb-newapp");
   const instructionInput = document.getElementById("mb-instruction");
+
+  // Attached pictures. Each entry: { name, mimeType, dataUrl }. Kept in DOM-independent state so
+  // the same list survives re-renders (language toggle) and is what gets posted with the task.
+  const pictureInput = document.getElementById("mb-pictures");
+  const pictureList = document.getElementById("mb-pictures-list");
+  const pictureCount = document.getElementById("mb-pictures-count");
+  const pictureError = document.getElementById("mb-pictures-error");
+  const confirmPicsWrap = document.getElementById("mb-confirm-pics-wrap");
+  const confirmPics = document.getElementById("mb-confirm-pics");
+  const MAX_PICTURES = 12;
+  const MAX_PICTURE_BYTES = 8 * 1024 * 1024;
+  let attachedPictures = [];
 
   // Talk-to-edit controls (revealed only when the server reports the capability).
   const talkRow = document.getElementById("mb-talk-row");
@@ -485,6 +513,93 @@
     refresh();
   }
 
+  // --- Attached pictures ----------------------------------------------------
+  // Pictures are read in the browser to base64 data URLs and posted alongside the instruction, so
+  // a task carries both a description and any number of images. They are kept in `attachedPictures`
+  // and re-rendered as a thumbnail list with per-item remove buttons.
+  function readFileAsDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      const reader = new FileReader();
+      reader.onload = function () { resolve(reader.result); };
+      reader.onerror = function () { reject(reader.error); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function renderPictures() {
+    pictureList.innerHTML = "";
+    attachedPictures.forEach(function (pic, index) {
+      const li = document.createElement("li");
+      li.className = "mb-pic";
+
+      const img = document.createElement("img");
+      img.className = "mb-pic-thumb";
+      img.src = pic.dataUrl;
+      img.alt = pic.name || "";
+      li.appendChild(img);
+
+      const name = document.createElement("span");
+      name.className = "mb-pic-name";
+      name.textContent = pic.name || "";
+      li.appendChild(name);
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "mb-btn mb-btn-icon mb-pic-remove";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", t("pictures.remove"));
+      remove.title = t("pictures.remove");
+      remove.addEventListener("click", function () {
+        attachedPictures.splice(index, 1);
+        renderPictures();
+      });
+      li.appendChild(remove);
+
+      pictureList.appendChild(li);
+    });
+
+    if (attachedPictures.length) {
+      note(pictureCount, t("pictures.count", { count: attachedPictures.length }), false);
+    } else {
+      note(pictureCount, "", false);
+    }
+  }
+
+  async function onPicturesChosen(files) {
+    note(pictureError, "", true);
+    const chosen = Array.from(files || []);
+    for (let i = 0; i < chosen.length; i += 1) {
+      const file = chosen[i];
+      if (!file.type || file.type.indexOf("image/") !== 0) {
+        note(pictureError, t("err.pictureType"), true);
+        continue;
+      }
+      if (file.size > MAX_PICTURE_BYTES) {
+        note(pictureError, t("err.pictureTooBig"), true);
+        continue;
+      }
+      if (attachedPictures.length >= MAX_PICTURES) {
+        note(pictureError, t("err.pictureCount"), true);
+        break;
+      }
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        attachedPictures.push({ name: file.name, mimeType: file.type, dataUrl: dataUrl });
+      } catch (_e) {
+        note(pictureError, t("err.pictureRead"), true);
+      }
+    }
+    renderPictures();
+    // Reset the input so choosing the same file again still fires a change event.
+    pictureInput.value = "";
+  }
+
+  if (pictureInput) {
+    pictureInput.addEventListener("change", function (event) {
+      onPicturesChosen(event.target.files);
+    });
+  }
+
   // --- Task builder submit --------------------------------------------------
   // The "Add task" button does not file immediately: it opens a confirmation overlay showing the
   // final app + instruction, and only "Submit" there actually posts to the queue.
@@ -505,12 +620,18 @@
     }
 
     // The app name is the task title (so the queue reads at a glance); the instruction and the
-    // new-app flag ride along in the payload the worker acts on.
+    // new-app flag ride along in the payload the worker acts on. Attached pictures are posted as a
+    // top-level `pictures` array of data URLs, stored separately from the payload.
     const payload = { app: app.name, instruction: instruction };
     if (app.isNew) {
       payload.createApp = true;
     }
     pendingTask = { title: app.name, payload: payload, priority: 0 };
+    if (attachedPictures.length) {
+      pendingTask.pictures = attachedPictures.map(function (pic) {
+        return { dataUrl: pic.dataUrl, filename: pic.name };
+      });
+    }
 
     openConfirm(app.name, instruction);
   });
@@ -518,6 +639,19 @@
   function openConfirm(appName, instruction) {
     confirmApp.textContent = appName;
     confirmInstruction.textContent = instruction;
+    confirmPics.innerHTML = "";
+    if (attachedPictures.length) {
+      attachedPictures.forEach(function (pic) {
+        const img = document.createElement("img");
+        img.className = "mb-confirm-pic";
+        img.src = pic.dataUrl;
+        img.alt = pic.name || "";
+        confirmPics.appendChild(img);
+      });
+      confirmPicsWrap.hidden = false;
+    } else {
+      confirmPicsWrap.hidden = true;
+    }
     confirmOverlay.hidden = false;
     document.body.classList.add("mb-modal-open");
     confirmSubmit.focus();
@@ -567,6 +701,9 @@
       instructionInput.value = "";
       appSelect.selectedIndex = 0;
       newAppInput.value = "";
+      attachedPictures = [];
+      renderPictures();
+      note(pictureError, "", true);
       syncNewAppField();
       pendingTask = null;
       refresh();
@@ -934,6 +1071,8 @@
     if (!tabs.queue.panel.hidden) {
       refresh();
     }
+    // Re-render the attached-pictures list so its remove labels and count pick up the new language.
+    renderPictures();
   }
 
   langButtons.forEach(function (btn) {

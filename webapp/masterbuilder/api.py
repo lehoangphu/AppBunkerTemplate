@@ -258,8 +258,18 @@ def register_api(bp) -> None:
         if isinstance(instruction, str) and instruction.strip():
             payload["taskTitle"] = llm.generate_title(instruction)
 
+        # Optional pictures attached alongside the description. Validated and normalised here (bad
+        # input is a 400, never a 500); stored in the child table, not the payload, so the queue's
+        # list/board/claim responses stay small and only the retrieval endpoint returns the blobs.
         try:
-            task = store.add_task(title=title.strip(), payload=payload, priority=priority)
+            pictures = store.normalise_pictures(data.get("pictures"))
+        except store.PictureError as exc:
+            return _error("invalid_request", str(exc), 400)
+
+        try:
+            task = store.add_task(
+                title=title.strip(), payload=payload, priority=priority, pictures=pictures
+            )
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
         return jsonify(task), 201

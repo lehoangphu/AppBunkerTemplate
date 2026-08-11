@@ -13,7 +13,9 @@ those into a ``503`` rather than a 500, so a missing database never turns into a
 
 from __future__ import annotations
 
+import base64
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -22,11 +24,79 @@ from sqlalchemy import func, insert, select, text, update
 import db
 
 from . import schema
-from .schema import tasks
+from .schema import task_pictures, tasks
 
 READY = "ready"
 RUNNING = "running"
 DONE = "done"
+
+# A data URL is what the browser produces from a file: "data:image/png;base64,AAAA…". We accept
+# exactly that shape for an attached picture and split it into its MIME type and raw base64 bytes.
+_DATA_URL_RE = re.compile(r"^data:(?P<mime>[\w.+/-]+);base64,(?P<data>[A-Za-z0-9+/=\s]+)$")
+
+# Guard rails so a client cannot wedge the queue with unbounded uploads. These are generous — a
+# dozen phone photos — while keeping any single task's storage bounded.
+MAX_PICTURES = 12
+MAX_PICTURE_BYTES = 8 * 1024 * 1024  # 8 MB decoded, per picture.
+
+
+class PictureError(ValueError):
+    """A supplied picture was not a valid, in-limits base64 image data URL."""
+
+
+def normalise_pictures(raw) -> list[dict]:
+    """Validate and normalise the client's ``pictures`` into rows ready to store.
+
+    Accepts a list whose items are either a ``data:<mime>;base64,<data>`` **string**, or an
+    **object** ``{"dataUrl"|"data": <data url>, "filename"?: str}``. Returns a list of
+    ``{"mimeType", "filename", "data"}`` where ``data`` is the raw base64 payload (no ``data:``
+    prefix). Raises :class:`PictureError` (→ ``400``) on anything malformed or over the limits.
+    ``None``/empty yields ``[]``.
+    """
+    if raw is None or raw == []:
+        return []
+    if not isinstance(raw, list):
+        raise PictureError("'pictures' must be a list.")
+    if len(raw) > MAX_PICTURES:
+        raise PictureError(f"At most {MAX_PICTURES} pictures may be attached to a task.")
+
+    out: list[dict] = []
+    for index, item in enumerate(raw):
+        filename = None
+        if isinstance(item, str):
+            data_url = item
+        elif isinstance(item, dict):
+            data_url = item.get("dataUrl") or item.get("data") or ""
+            fn = item.get("filename")
+            filename = fn if isinstance(fn, str) and fn.strip() else None
+        else:
+            raise PictureError("Each picture must be a data URL string or an object.")
+
+        if not isinstance(data_url, str):
+            raise PictureError("Each picture must be a base64 data URL.")
+        match = _DATA_URL_RE.match(data_url.strip())
+        if not match:
+            raise PictureError("Each picture must be an image base64 data URL.")
+
+        mime = match.group("mime").lower()
+        if not mime.startswith("image/"):
+            raise PictureError("Only image pictures are allowed.")
+
+        b64 = re.sub(r"\s+", "", match.group("data"))
+        try:
+            decoded = base64.b64decode(b64, validate=True)
+        except (ValueError, TypeError) as exc:
+            raise PictureError("A picture was not valid base64.") from exc
+        if not decoded:
+            raise PictureError("A picture was empty.")
+        if len(decoded) > MAX_PICTURE_BYTES:
+            raise PictureError(
+                f"Each picture must be under {MAX_PICTURE_BYTES // (1024 * 1024)} MB."
+            )
+
+        out.append({"mimeType": mime, "filename": filename, "data": b64})
+    return out
+
 
 # How each table on the dashboard is ordered — always "most recent first" for the relevant moment
 # in the task's life: when it was filed, claimed, or completed.
@@ -43,6 +113,34 @@ def _now() -> datetime:
 
 def _iso(value) -> str | None:
     return value.isoformat() if value else None
+
+
+def _picture_rows_to_list(rows) -> list[dict]:
+    """Shape stored picture rows as the JSON objects the API returns.
+
+    Each becomes ``{"mimeType", "filename", "dataUrl"}``, reconstructing the browser-ready
+    ``data:<mime>;base64,<data>`` URL from the stored MIME type and base64 bytes.
+    """
+    pictures = []
+    for row in rows:
+        mime = row.mime_type or "image/png"
+        pictures.append(
+            {
+                "mimeType": mime,
+                "filename": row.filename,
+                "dataUrl": f"data:{mime};base64,{row.data}",
+            }
+        )
+    return pictures
+
+
+def _pictures_for(conn, task_id: str) -> list[dict]:
+    rows = conn.execute(
+        select(task_pictures)
+        .where(task_pictures.c.task_id == task_id)
+        .order_by(task_pictures.c.position.asc(), task_pictures.c.id.asc())
+    ).all()
+    return _picture_rows_to_list(rows)
 
 
 def _row_to_task(row) -> dict:
@@ -125,12 +223,25 @@ def page_tasks(status: str, page: int = 1, per_page: int = 5) -> dict:
     }
 
 
-def add_task(title: str, payload: dict | None, priority: int = 0) -> dict:
-    """Create one task and return it."""
+def add_task(
+    title: str,
+    payload: dict | None,
+    priority: int = 0,
+    pictures: list[dict] | None = None,
+) -> dict:
+    """Create one task and return it.
+
+    ``pictures`` is an optional list of normalised picture rows
+    (``{"mimeType", "filename", "data"}``, see :func:`normalise_pictures`); each is stored in the
+    child ``masterbuilder_task_pictures`` table in the order given. The task and all of its pictures
+    are written in one transaction, so a task never lands with a partial set of images. The returned
+    task echoes its ``pictures`` as browser-ready ``{"mimeType", "filename", "dataUrl"}`` objects.
+    """
     schema.ensure_schema()
     task_id = uuid.uuid4().hex
     body = json.dumps(payload if payload is not None else {}, ensure_ascii=False)
     now = _now()
+    pictures = pictures or []
     with db.get_engine().begin() as conn:
         conn.execute(
             insert(tasks).values(
@@ -142,6 +253,21 @@ def add_task(title: str, payload: dict | None, priority: int = 0) -> dict:
                 created_at=now,
             )
         )
+        if pictures:
+            conn.execute(
+                insert(task_pictures),
+                [
+                    {
+                        "task_id": task_id,
+                        "position": index,
+                        "mime_type": pic.get("mimeType") or "image/png",
+                        "filename": pic.get("filename"),
+                        "data": pic["data"],
+                        "created_at": now,
+                    }
+                    for index, pic in enumerate(pictures)
+                ],
+            )
     return {
         "taskId": task_id,
         "title": (title or "")[:200],
@@ -149,15 +275,33 @@ def add_task(title: str, payload: dict | None, priority: int = 0) -> dict:
         "priority": int(priority),
         "status": "ready",
         "createdAt": now.isoformat(),
+        "pictures": [
+            {
+                "mimeType": pic.get("mimeType") or "image/png",
+                "filename": pic.get("filename"),
+                "dataUrl": f"data:{pic.get('mimeType') or 'image/png'};base64,{pic['data']}",
+            }
+            for pic in pictures
+        ],
     }
 
 
 def get_task(task_id: str) -> dict | None:
-    """Inspect a task without claiming it. ``None`` if it is gone."""
+    """Inspect a task without claiming it, **including all of its attached pictures**. ``None`` if
+    it is gone.
+
+    This is the retrieval method a client uses to fetch a task with both its description (in the
+    payload) and every picture attached to it: the returned task carries a ``pictures`` list of
+    browser-ready ``{"mimeType", "filename", "dataUrl"}`` objects, in the order they were attached.
+    """
     schema.ensure_schema()
     with db.get_engine().connect() as conn:
         row = conn.execute(select(tasks).where(tasks.c.task_id == task_id)).first()
-    return _row_to_task(row) if row else None
+        if row is None:
+            return None
+        task = _row_to_task(row)
+        task["pictures"] = _pictures_for(conn, task_id)
+    return task
 
 
 def claim_by_id(task_id: str) -> dict | None:

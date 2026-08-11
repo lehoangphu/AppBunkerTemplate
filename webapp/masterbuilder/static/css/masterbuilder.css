@@ -704,3 +704,131 @@ body.mb-modal-open {
     background: #ff6b5e;
   }
 }
+
+/* --- Attached pictures ---------------------------------------------------- */
+.mb-field-pictures {
+  gap: 0.4rem;
+}
+
+.mb-pictures-hint {
+  margin: 0;
+}
+
+.mb-pictures-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+
+/* The real file input is hidden; the styled <label> is the visible control. */
+.mb-pictures-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.mb-btn-attach {
+  display: inline-block;
+  font-size: 0.95rem;
+  padding: 0.55rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.mb-btn-attach:hover {
+  background: var(--mb-raised);
+}
+
+.mb-pictures-input:focus-visible + .mb-btn-attach,
+.mb-btn-attach:focus-within {
+  outline: 2px solid #1f6feb;
+  outline-offset: 2px;
+}
+
+.mb-pictures-count {
+  margin: 0;
+}
+
+.mb-pictures-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.mb-pic {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  width: 6rem;
+}
+
+.mb-pic-thumb {
+  width: 6rem;
+  height: 6rem;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--mb-raised);
+}
+
+.mb-pic-name {
+  font-size: 0.72rem;
+  color: var(--muted);
+  max-width: 6rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mb-pic-remove {
+  position: absolute;
+  top: -0.4rem;
+  right: -0.4rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  min-width: 0;
+  padding: 0;
+  line-height: 1;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 1rem;
+}
+
+.mb-pic-remove:hover {
+  background: var(--mb-raised);
+}
+
+.mb-confirm-pics-wrap {
+  margin-top: 0.9rem;
+}
+
+.mb-confirm-pics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.mb-confirm-pic {
+  width: 5rem;
+  height: 5rem;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--mb-raised);
+}

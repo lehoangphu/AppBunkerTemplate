@@ -90,6 +90,33 @@ Every endpoint that returns a task returns this shape:
 agent should treat `payload.instruction` as the primary work description and `payload.app` /
 `payload.createApp` as the target.
 
+### Attached pictures
+
+A task may carry any number of **pictures** alongside its text description — screenshots, mockups,
+photos. They are **not** in the payload; they are stored separately so the queue's list/board/claim
+responses stay small, and are returned only by the endpoints that retrieve a single task in full
+(`GET /api/tasks/{taskId}`, and the create response). A task with pictures gains a top-level
+`pictures` array:
+
+```json
+{
+  "taskId": "9f8c1e2a…",
+  "payload": { "app": "LegalRally", "instruction": "Match this mockup." },
+  "pictures": [
+    {
+      "mimeType": "image/png",              // the image's MIME type
+      "filename": "mockup.png",             // original filename, or null
+      "dataUrl": "data:image/png;base64,iVBOR…"  // browser-ready base64 data URL
+    }
+  ]
+}
+```
+
+Each picture's `dataUrl` is a complete `data:<mime>;base64,<bytes>` URL, so a client can render or
+save it directly. A task with no pictures returns `"pictures": []` (or omits it on endpoints that
+don't hydrate pictures — see below). To fetch a task **with** its description and all of its
+pictures, use `GET /api/tasks/{taskId}`.
+
 ---
 
 ## 4. Endpoints
@@ -163,9 +190,15 @@ curl -sS "https://appbunker.org/masterbuilder/api/tasks?status=ready&limit=20" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-### `GET /api/tasks/{taskId}`  — **inspect without claiming**
+### `GET /api/tasks/{taskId}`  — **inspect without claiming (returns pictures)**
 
-- **200** `{ "taskId": "…", "task": { … } }`
+The full retrieval method: returns the task **with its description and all attached pictures**. The
+returned task carries a `pictures` array (see [Attached pictures](#attached-pictures)) — every image
+attached to the task, in the order it was added, each as a browser-ready `dataUrl`. A task with no
+pictures returns `"pictures": []`. This is the only endpoint that hydrates the picture blobs; the
+list, board and claim responses omit them to stay small.
+
+- **200** `{ "taskId": "…", "task": { …, "pictures": [ {mimeType, filename, dataUrl}, … ] } }`
 - **404** `{ "error": "not_found", "taskId": "…" }`
 - **401** · **503**.
 
@@ -192,13 +225,19 @@ pending, running and completed tables (newest first).
 
 Usually the human dashboard's job, but available to agents. **Owner rules apply** (see below).
 
-- Body: `{ "title": "<app name>", "payload": { "app": "...", "instruction": "...", "createApp": false }, "priority": 0 }`
+- Body: `{ "title": "<app name>", "payload": { "app": "...", "instruction": "...", "createApp": false }, "priority": 0, "pictures": [ … ] }`
   - `title` — required, non-empty string.
   - `payload` — optional JSON object; `app` + `instruction` by convention, `createApp: true` for a
     brand-new app.
   - `priority` — optional integer (higher is claimed first).
-- **201** the created task object (`status: "ready"`).
-- **400** `invalid_request` — bad body/title/priority.
+  - `pictures` — optional array of images to attach alongside the description. Each item is either a
+    `data:<image/…>;base64,<bytes>` **string**, or an object `{ "dataUrl": "<data url>", "filename":
+    "photo.png" }`. Only `image/*` types are accepted; **at most 12** pictures, each under **8 MB**
+    decoded. The pictures are stored separately from the payload and come back via `GET
+    /api/tasks/{taskId}`.
+- **201** the created task object (`status: "ready"`), including its `pictures` array.
+- **400** `invalid_request` — bad body/title/priority, or a picture that isn't a valid in-limits
+  image data URL.
 - **403** `forbidden` — owner mismatch (see below).
 - **401** · **503**.
 

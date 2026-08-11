@@ -73,6 +73,19 @@
           <span id="mb-talk-status" class="mb-note mb-talk-status" role="status" aria-live="polite"></span>
         </div>
       </div>
+      <div class="mb-field mb-field-pictures">
+        <span class="mb-field-label" data-i18n="field.pictures">Pictures</span>
+        <p class="mb-note mb-pictures-hint" data-i18n="pictures.hint">Attach one or more images (optional).</p>
+        <div class="mb-pictures-controls">
+          <label class="mb-btn mb-btn-attach" for="mb-pictures">
+            <span data-i18n="pictures.add">Add pictures</span>
+          </label>
+          <input id="mb-pictures" class="mb-pictures-input" type="file" accept="image/*" multiple />
+          <span id="mb-pictures-count" class="mb-note mb-pictures-count" hidden></span>
+        </div>
+        <ul id="mb-pictures-list" class="mb-pictures-list"></ul>
+        <p id="mb-pictures-error" class="mb-note mb-note-warn" hidden></p>
+      </div>
       <div class="mb-row">
         <button class="mb-btn mb-btn-primary" type="submit" data-i18n="btn.addTask" {% if auth_enabled and not signed_in %}disabled{% endif %}>Add task</button>
       </div>
@@ -153,6 +166,10 @@
       </dl>
       <p class="mb-confirm-inst-label" data-i18n="confirm.instruction">Task instruction</p>
       <div class="mb-confirm-inst" id="mb-confirm-instruction"></div>
+      <div class="mb-confirm-pics-wrap" id="mb-confirm-pics-wrap" hidden>
+        <p class="mb-confirm-inst-label" data-i18n="confirm.pictures">Pictures</p>
+        <div class="mb-confirm-pics" id="mb-confirm-pics"></div>
+      </div>
       <div class="mb-overlay-actions">
         <button class="mb-btn" id="mb-confirm-back" type="button" data-i18n="btn.back">Back to edit</button>
         <button class="mb-btn mb-btn-primary" id="mb-confirm-submit" type="button" data-i18n="btn.submit">Submit</button>

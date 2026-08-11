@@ -200,8 +200,8 @@ webapp/masterbuilder/
   api.py                             # JSON contract: list / board / create / claim-by-id / atomic claim / complete / inspect / config; speech token + format; token auth; 503 degradation
   speech.py                          # Azure Speech token minting for "Talk to edit" (key stays server-side)
   llm.py                             # gpt-5.6-terra (v1 Responses API) — shapes a dictated transcript into a task instruction
-  schema.py                          # masterbuilder_tasks table, lazy-created, race-tolerant, ADD COLUMN migrations
-  store.py                           # DB helpers: list_tasks, counts, page_tasks, add_task, get_task, claim_by_id, claim_next, complete_task
+  schema.py                          # masterbuilder_tasks + masterbuilder_task_pictures tables, lazy-created, race-tolerant, ADD COLUMN migrations
+  store.py                           # DB helpers: list_tasks, counts, page_tasks, add_task, get_task (hydrates pictures), claim_by_id, claim_next, complete_task, normalise_pictures
   templates/masterbuilder/index.html # dashboard: language toggle + Task builder (+ Talk to edit, confirm overlay) + Queue (Pending/Running/Completed) tabs; static text tagged data-i18n*
   templates/masterbuilder/docs.html  # public API guide, rendered from docs/api.md (extends base.html)
   docs/api.md                        # agent-facing API guide, published at /masterbuilder/docs (see below)
@@ -381,12 +381,12 @@ JSON API under `/masterbuilder/api` (all JSON):
 | --- | --- | --- | --- |
 | `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt}], count}` | `401`, `503` |
 | `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE}` where `PAGE = {items:[…], total, page, pages, perPage}` | `401`, `503` |
-| `POST /api/tasks` | Create a task | `201 {taskId,title,payload,priority,status,createdAt,…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
+| `POST /api/tasks` | Create a task (optionally with attached pictures) | `201 {taskId,title,payload,priority,status,createdAt,pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
 | `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
 | `DELETE /api/tasks/{taskId}` | **Claim by id.** Atomic `ready → running`, returns the task | `200 {taskId, task:{…}}` | **`404 {error:"not_found", taskId}`** already claimed/gone; `401`, `503` |
 | `POST /api/tasks/claim` | **Atomic "next task"** — server picks + transitions one | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
 | `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done` | `200 {taskId, task:{…}}` | **`404`** if it was not running; `401`, `503` |
-| `GET /api/tasks/{taskId}` | Inspect without claiming | `200 {taskId, task}` | `404 not_found`, `401`, `503` |
+| `GET /api/tasks/{taskId}` | Inspect without claiming — returns the task **with its description and all attached pictures** | `200 {taskId, task:{…, pictures:[{mimeType,filename,dataUrl}]}}` | `404 not_found`, `401`, `503` |
 | `GET /docs` | **Public** — the agent API guide rendered as HTML (no token) | `200 text/html` | `404` if the source is missing |
 | `GET /docs/api.md` | **Public** — the raw Markdown source (no token) | `200 text/markdown` | `404` if the source is missing |
 
@@ -396,7 +396,10 @@ JSON API under `/masterbuilder/api` (all JSON):
   `payload`, if present, must be a JSON object (defaults to `{}`); `priority`, if present, must be an
   integer (bools rejected; defaults to `0`). When `payload.instruction` is a non-empty string the
   server stamps `payload.taskTitle` with an auto-generated short title (see
-  [Auto-generated task titles](#auto-generated-task-titles)).
+  [Auto-generated task titles](#auto-generated-task-titles)). `pictures`, if present, must be a list
+  (≤ 12) of image base64 data URLs — each a `data:image/…;base64,…` string or a `{dataUrl, filename}`
+  object, each under 8 MB decoded — normalised by `store.normalise_pictures` (a bad picture is a
+  `400`, never a 500) and stored in the child pictures table.
 - **Semantics:** claiming is **at-most-once per transition**. A crashed worker leaves its task stuck
   in `running` rather than re-queued (no lease/visibility-timeout in v1); the `status` column and the
   `claimed_at` timestamp are what a future reaper would use to time it out.
@@ -433,6 +436,37 @@ wanted; locally and in `.env.example` it is blank (open).
 Prefixed `masterbuilder_` so it never collides with other apps' tables. Created lazily and
 race-tolerantly (`translator/schema.py` is the reference pattern). `claimed_at`/`completed_at` are
 added to an existing table by idempotent `ADD COLUMN IF NOT EXISTS` migrations in `ensure_schema`.
+
+### Attached pictures — `masterbuilder_task_pictures`
+
+A task can carry any number of pictures (screenshots, mockups, photos) alongside its text
+description. They live in a **child table**, one row per picture, rather than in the JSON payload —
+that keeps the payload, and the list/board/claim responses that echo it, small, while a picture blob
+is fetched only by the retrieval endpoint that asks for it.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `Integer` PK (autoincrement) | surrogate key |
+| `task_id` | `String(64)` NOT NULL, indexed | FK → `masterbuilder_tasks.task_id` `ON DELETE CASCADE` |
+| `position` | `Integer` NOT NULL | preserves the order pictures were attached (default `0`) |
+| `mime_type` | `String(128)` NOT NULL | the image MIME type (default `image/png`) |
+| `filename` | `String(255)` NULL | original filename, or `NULL` |
+| `data` | `Text` NOT NULL | image bytes, base64-encoded (no `data:` prefix), backend-neutral like `payload` |
+| `created_at` | `DateTime(timezone=True)` NOT NULL | server time (UTC) when attached |
+
+- **Ingestion.** `POST /api/tasks` accepts an optional `pictures` array — each item a
+  `data:image/…;base64,…` string or a `{dataUrl, filename}` object. `store.normalise_pictures`
+  validates them (image-only, ≤ 12, each < 8 MB decoded; a `PictureError` → `400`) and strips each
+  to `{mimeType, filename, data(base64)}`. `store.add_task` writes the task and all of its pictures
+  in **one transaction**, so a task never lands with a partial set.
+- **Retrieval.** `store.get_task` (behind `GET /api/tasks/{taskId}`) hydrates the task with a
+  `pictures` list of `{mimeType, filename, dataUrl}`, ordered by `position`, each `dataUrl` a
+  browser-ready `data:<mime>;base64,<bytes>` URL rebuilt from the stored bytes. A task with no
+  pictures returns `"pictures": []`. The list/board/claim responses deliberately omit the blobs.
+- **Dashboard.** The Task builder has an "Add pictures" control (`<input type="file" accept="image/*"
+  multiple>`); chosen images are read to base64 data URLs in the browser, shown as a removable
+  thumbnail strip, previewed in the confirm overlay, and posted as the `pictures` array. All static
+  text is i18n-tagged (EN/VI).
 
 ## Degradation matrix (a missing capability disables only itself)
 

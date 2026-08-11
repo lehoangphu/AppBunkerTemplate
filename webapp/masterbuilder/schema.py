@@ -13,6 +13,7 @@ import threading
 from sqlalchemy import (
     Column,
     DateTime,
+    ForeignKey,
     Integer,
     MetaData,
     String,
@@ -50,6 +51,37 @@ tasks = Table(
     # "most recently claimed/completed" cheaply.
     Column("claimed_at", DateTime(timezone=True), nullable=True, index=True),
     Column("completed_at", DateTime(timezone=True), nullable=True, index=True),
+)
+
+# Pictures attached to a task. A task can carry any number of images alongside its text
+# instruction, so they live in their own child table (one row per picture) rather than being
+# stuffed into the JSON payload — that keeps the payload, and the list/board/claim responses that
+# echo it, small, while a picture blob is fetched only by the retrieval endpoint that asks for it.
+# The image bytes are stored base64-encoded as Text so the column behaves identically on any
+# backend, exactly like `payload`.
+task_pictures = Table(
+    f"{TABLE_PREFIX}task_pictures",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    # The owning task. Indexed so all of a task's pictures are fetched cheaply; ON DELETE CASCADE
+    # so pictures never outlive their task (tasks are never deleted today, but this keeps the
+    # relationship honest if that ever changes).
+    Column(
+        "task_id",
+        String(64),
+        ForeignKey(f"{TABLE_PREFIX}tasks.task_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    ),
+    # Preserves the order the user attached them in, so a retrieved task lists its pictures the way
+    # they were added.
+    Column("position", Integer, nullable=False, default=0),
+    Column("mime_type", String(128), nullable=False, default="image/png"),
+    Column("filename", String(255), nullable=True),
+    # The image bytes, base64-encoded (no `data:` prefix). Text, like payload, so it is
+    # backend-neutral.
+    Column("data", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
 )
 
 # The lifecycle columns were added after the table first shipped, so an existing database already
