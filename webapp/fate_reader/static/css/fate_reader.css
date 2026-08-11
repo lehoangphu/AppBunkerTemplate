@@ -331,6 +331,18 @@
 .fr-star[data-kind="phụ"] {
   color: var(--muted);
 }
+.fr-star[data-kind="vòng"] {
+  color: var(--muted);
+  font-size: 0.72rem;
+  opacity: 0.85;
+}
+.fr-star[data-kind="tuần"],
+.fr-star[data-kind="triệt"] {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #b91c1c;
+}
 .fr-center {
   grid-column: 2 / 4;
   grid-row: 2 / 4;

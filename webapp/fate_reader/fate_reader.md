@@ -55,9 +55,12 @@ The engine implements the standard algorithm, verified against published "an sao
 - **Lunar conversion** — the well-known Hồ Ngọc Đức astronomical algorithm (new-moon + sun-longitude),
   timezone UTC+7. Pure Python, no dependency.
 - **Palaces (cung)** — Mệnh = `(month + 1 − hourBranch) mod 12`, Thân = `(month + 1 + hourBranch) mod
-  12`. The twelve palaces are named counter-clockwise from Mệnh (`Mệnh, Phụ Mẫu, Phúc Đức, Điền Trạch,
-  Quan Lộc, Nô Bộc, Thiên Di, Tật Ách, Tài Bạch, Tử Tức, Phu Thê, Huynh Đệ`). Each palace's can comes
-  from Ngũ Hổ Độn off the birth-year stem.
+  12`. The twelve palaces are named going **nghịch** (counter-clockwise, *decreasing* branch) from
+  Mệnh: `Mệnh, Huynh Đệ, Phu Thê, Tử Tức, Tài Bạch, Tật Ách, Thiên Di, Nô Bộc, Quan Lộc, Điền Trạch,
+  Phúc Đức, Phụ Mẫu`. This direction is fixed — it does **not** depend on gender or âm/dương. (A
+  reversed list here previously mislabeled 10 of the 12 palaces, sparing only Mệnh and its opposite
+  Thiên Di; e.g. a chart with Mệnh at Tý put Quan Lộc at Thìn, Tài Bạch at Thân and Phu Thê thủ Thân
+  at Tuất — matching tuvi.vn.) Each palace's can comes from Ngũ Hổ Độn off the birth-year stem.
 - **Ngũ Hành Cục** — the nạp âm element of the Mệnh palace's can-chi (Thủy→2, Mộc→3, Kim→4, Thổ→5,
   Hỏa→6).
 - **Fourteen major stars** — Tử Vi is placed from the cục and lunar day by the classic deficit method
@@ -66,6 +69,16 @@ The engine implements the standard algorithm, verified against published "an sao
 - **Auxiliary stars** — Lộc Tồn / Kình Dương / Đà La and Thiên Khôi / Thiên Việt from the year stem,
   Văn Xương / Văn Khúc from the hour, Tả Phụ / Hữu Bật from the month, and the Tứ Hóa (Lộc/Quyền/Khoa/
   Kỵ) attached to whichever palace holds their target star.
+- **Lục sát & Thiên Mã** (`kind: "phụ"`) — Địa Kiếp = `(Hợi + hour)` thuận, Địa Không = `(Hợi − hour)`
+  nghịch; Hỏa Tinh / Linh Tinh from the year-branch tam hợp (Hỏa thuận, Linh nghịch by the hour, the
+  pairing tuvi.vn uses); Thiên Mã fixed on a tứ-Sinh branch by the year-branch tam hợp. All verified
+  against the reference chart Đinh Mão / giờ Tỵ (Kiếp Thìn, Không Ngọ, Hỏa Dần, Linh Tỵ, Mã Tỵ).
+- **Three twelve-star cycles** (`kind: "vòng"`) — vòng Tràng Sinh (12 life stages from a Cục-fixed
+  branch, running in the life direction), vòng Thái Tuế (from the year branch, always thuận) and vòng
+  Bác Sĩ / Lộc Tồn (from Lộc Tồn, thuận for a dương year stem, nghịch for an âm one).
+- **Tuần & Triệt** (`kind: "tuần"` / `"triệt"`) — Tuần Không is the two-branch gap of the year's giáp
+  decade (`start = (yearChi − yearCan + 10) mod 12`, that branch and the next); Triệt Lộ is the
+  two-branch pair fixed by the year stem. Verified: Đinh Mão → Tuần Tuất–Hợi, Triệt Dần–Mão.
 - **Đại vận** — ten-year periods starting at the Mệnh palace at age = cục, moving forward for dương
   nam / âm nữ and backward for âm nam / dương nữ (yang = even year stem).
 - **Ngũ hành balance & highlights** — tallies the five elements across all star natures plus the cục,
@@ -90,7 +103,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 Body: `{ "day": int, "month": int, "year": int, "hour": 0–23, "gender": "nam"|"nữ" }`. Validates ranges
 (year 1900–2100) and normalises gender. Returns the full chart object: `lunar`, `cuc`/`cucName`,
 `menh`, `than`, `palaces[]` (each with `name`, `branchName`, `can`, `stars[]` of `{name, kind}` where
-`kind` ∈ `chính`/`phụ`/`hóa`, and `isThan`), `daiVan[]`, `elementBalance`, `highlights`.
+`kind` ∈ `chính`/`phụ`/`hóa`/`vòng`/`tuần`/`triệt`, and `isThan`), `daiVan[]`, `elementBalance`, `highlights`.
 
 ### `POST /api/interpret` · `/api/dai-van` · `/api/chat`
 
@@ -175,10 +188,12 @@ needs **no** server configuration — it is a browser capability.
 
 ## Known gaps / non-goals
 
-- The chart is a **basic** one: fourteen chính tinh, the most important phụ tinh and Tứ Hóa, cục, đại
-  vận and ngũ hành. It does not place the full set of vòng Trường Sinh / tiểu hạn / lưu niên stars, nor
-  compute tiểu vận within a đại vận. The Canh-year Tứ Hóa and the exact Tài/Quan naming order follow
-  one common school; other schools differ.
+- The chart now casts the twelve palaces (correct nghịch direction), fourteen chính tinh, the phụ
+  tinh (incl. Địa Không/Kiếp, Hỏa/Linh, Thiên Mã), Tứ Hóa, the three twelve-star cycles (vòng Tràng
+  Sinh, Thái Tuế, Bác Sĩ), Tuần & Triệt, cục, đại vận and ngũ hành. It does **not** yet place every
+  minor sao lẻ, nor compute tiểu vận within a đại vận or lưu niên for a specific year. The Canh-year
+  Tứ Hóa follows one common school; other schools differ. The Hỏa/Linh direction (Hỏa thuận, Linh
+  nghịch) matches tuvi.vn and the reference chart but some schools key it off gender.
 - Voice parsing is best-effort on the browser transcript; the confirm step exists precisely so the
   user fixes anything misheard.
 - Interpretation quality depends on terra; the app never invents stars — it feeds the model only the

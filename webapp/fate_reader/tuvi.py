@@ -19,21 +19,25 @@ from .lunar import CAN, CHI, LunarDate, solar_to_lunar, year_can_chi
 
 # --- Fixed vocabulary -----------------------------------------------------------------------------
 
-# The twelve palaces, named going counter-clockwise (decreasing branch) from Mệnh. Thiên Di always
-# faces Mệnh; Tài Bạch and Quan Lộc form its wealth/career trine.
+# The twelve palaces, laid out going *nghịch* (counter-clockwise, decreasing branch) from Mệnh — the
+# only correct direction, independent of gender or âm/dương. From Mệnh you step backwards through the
+# branches naming Huynh Đệ, Phu Thê, Tử Tức, Tài Bạch, Tật Ách, Thiên Di, Nô Bộc, Quan Lộc, Điền
+# Trạch, Phúc Đức, Phụ Mẫu. Thiên Di always faces Mệnh; Tài Bạch and Quan Lộc form its wealth/career
+# trine. (This list previously ran the other way round, which mislabeled 10 of the 12 palaces —
+# every palace except Mệnh and its opposite Thiên Di.)
 PALACE_NAMES = [
     "Mệnh",
-    "Phụ Mẫu",
-    "Phúc Đức",
-    "Điền Trạch",
-    "Quan Lộc",
-    "Nô Bộc",
-    "Thiên Di",
-    "Tật Ách",
-    "Tài Bạch",
-    "Tử Tức",
-    "Phu Thê",
     "Huynh Đệ",
+    "Phu Thê",
+    "Tử Tức",
+    "Tài Bạch",
+    "Tật Ách",
+    "Thiên Di",
+    "Nô Bộc",
+    "Quan Lộc",
+    "Điền Trạch",
+    "Phúc Đức",
+    "Phụ Mẫu",
 ]
 
 ELEMENTS = ["Kim", "Mộc", "Thủy", "Hỏa", "Thổ"]
@@ -112,6 +116,52 @@ _KHOI_VIET = {
     7: (6, 2),
     8: (3, 5), 9: (3, 5),
 }
+
+# Hỏa Tinh / Linh Tinh khởi points by the year branch's tam hợp. Hỏa counts thuận (forward) and Linh
+# counts nghịch (backward) from these by the birth-hour branch — the pairing tuvi.vn uses. Keyed by
+# year branch.
+_HOA_LINH_START = {}
+for _chi in (8, 0, 4):   # Thân · Tý · Thìn
+    _HOA_LINH_START[_chi] = (2, 10)   # Hỏa Dần, Linh Tuất
+for _chi in (2, 6, 10):  # Dần · Ngọ · Tuất
+    _HOA_LINH_START[_chi] = (1, 3)    # Hỏa Sửu, Linh Mão
+for _chi in (5, 9, 1):   # Tỵ · Dậu · Sửu
+    _HOA_LINH_START[_chi] = (3, 10)   # Hỏa Mão, Linh Tuất
+for _chi in (11, 3, 7):  # Hợi · Mão · Mùi
+    _HOA_LINH_START[_chi] = (9, 10)   # Hỏa Dậu, Linh Tuất
+
+# Thiên Mã always sits on a tứ-Sinh branch (Dần/Thân/Tỵ/Hợi), fixed by the year branch's tam hợp.
+_THIEN_MA = {0: 2, 2: 8, 1: 11, 3: 5}  # keyed by (year branch % 4)
+
+# Triệt Lộ Không Vong covers two branches, fixed by the year stem (paired stems share a value).
+_TRIET = {
+    0: (8, 9), 5: (8, 9),   # Giáp · Kỷ  → Thân · Dậu
+    1: (6, 7), 6: (6, 7),   # Ất · Canh  → Ngọ · Mùi
+    2: (4, 5), 7: (4, 5),   # Bính · Tân → Thìn · Tỵ
+    3: (2, 3), 8: (2, 3),   # Đinh · Nhâm→ Dần · Mão
+    4: (0, 1), 9: (0, 1),   # Mậu · Quý  → Tý · Sửu
+}
+
+# Vòng Tràng Sinh — twelve life-stage stars, starting from a branch fixed by the Cục and running in
+# the life direction (thuận for dương nam / âm nữ, nghịch otherwise).
+_TRANG_SINH = [
+    "Trường Sinh", "Mộc Dục", "Quan Đới", "Lâm Quan", "Đế Vượng", "Suy",
+    "Bệnh", "Tử", "Mộ", "Tuyệt", "Thai", "Dưỡng",
+]
+_TRANG_SINH_START = {2: 8, 5: 8, 3: 11, 4: 5, 6: 2}  # Thủy/Thổ→Thân, Mộc→Hợi, Kim→Tỵ, Hỏa→Dần
+
+# Vòng Thái Tuế — twelve stars starting on the year branch, always thuận.
+_THAI_TUE = [
+    "Thái Tuế", "Thiếu Dương", "Tang Môn", "Thiếu Âm", "Quan Phù", "Tử Phù",
+    "Tuế Phá", "Long Đức", "Bạch Hổ", "Phúc Đức (TT)", "Điếu Khách", "Trực Phù",
+]
+
+# Vòng Bác Sĩ (Lộc Tồn) — twelve stars starting on Lộc Tồn, thuận for a dương year stem, nghịch for
+# an âm one.
+_BAC_SI = [
+    "Bác Sĩ", "Lực Sĩ", "Thanh Long", "Tiểu Hao", "Tướng Quân", "Tấu Thư",
+    "Phi Liêm", "Hỷ Thần", "Bệnh Phù", "Đại Hao", "Phục Binh", "Quan Phủ",
+]
 
 HOUR_LABELS = [
     "Tý (23–1h)", "Sửu (1–3h)", "Dần (3–5h)", "Mão (5–7h)",
@@ -235,7 +285,7 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str) -> Chart:
     ordered = [by_branch[b] for b in range(12)]  # indexable by branch for star placement
 
     _place_major_stars(ordered, cuc, lunar.day)
-    _place_support_stars(ordered, year_can, hour_branch, lunar.month)
+    _place_support_stars(ordered, year_can, year_chi, hour_branch, lunar.month, cuc, gender)
 
     dai_van = _build_dai_van(palaces, cuc, year_can, gender)
     element_balance = _element_balance(ordered, cuc)
@@ -284,7 +334,22 @@ def _place_major_stars(ordered: list[Palace], cuc: int, day: int) -> None:
         _add_star(ordered, (thien_phu + offset) % 12, name, "chính")
 
 
-def _place_support_stars(ordered: list[Palace], year_can: int, hour_branch: int, month: int) -> None:
+def _life_forward(year_can: int, gender: str) -> bool:
+    """The life direction: thuận (forward) for dương-year males and âm-year females, else nghịch."""
+    yang_year = year_can % 2 == 0
+    male = gender.strip().lower() in ("nam", "male", "m")
+    return (yang_year and male) or (not yang_year and not male)
+
+
+def _place_support_stars(
+    ordered: list[Palace],
+    year_can: int,
+    year_chi: int,
+    hour_branch: int,
+    month: int,
+    cuc: int,
+    gender: str,
+) -> None:
     loc_ton = _LOC_TON[year_can]
     _add_star(ordered, loc_ton, "Lộc Tồn")
     _add_star(ordered, (loc_ton + 1) % 12, "Kình Dương")
@@ -300,6 +365,21 @@ def _place_support_stars(ordered: list[Palace], year_can: int, hour_branch: int,
     _add_star(ordered, khoi, "Thiên Khôi")
     _add_star(ordered, viet, "Thiên Việt")
 
+    # Địa Không / Địa Kiếp: from Hợi, Kiếp thuận and Không nghịch by the birth hour.
+    _add_star(ordered, (11 + hour_branch) % 12, "Địa Kiếp")
+    _add_star(ordered, (11 - hour_branch) % 12, "Địa Không")
+
+    # Hỏa Tinh / Linh Tinh: from tam-hợp khởi points, Hỏa thuận and Linh nghịch by the birth hour.
+    hoa_start, linh_start = _HOA_LINH_START[year_chi]
+    _add_star(ordered, (hoa_start + hour_branch) % 12, "Hỏa Tinh")
+    _add_star(ordered, (linh_start - hour_branch) % 12, "Linh Tinh")
+
+    # Thiên Mã: fixed on a tứ-Sinh branch by the year branch's tam hợp.
+    _add_star(ordered, _THIEN_MA[year_chi % 4], "Thiên Mã")
+
+    _place_vong_stars(ordered, year_can, year_chi, cuc, loc_ton, gender)
+    _place_tuan_triet(ordered, year_can, year_chi)
+
     # Tứ Hóa attach to whichever palace holds their target star.
     targets = _TU_HOA[year_can]
     for label, star_name in zip(_HOA_LABEL, targets):
@@ -307,6 +387,33 @@ def _place_support_stars(ordered: list[Palace], year_can: int, hour_branch: int,
             if any(s["name"] == star_name for s in palace.stars):
                 _add_star(ordered, palace.branch, f"{label} ({star_name})", "hóa")
                 break
+
+
+def _place_vong_stars(
+    ordered: list[Palace], year_can: int, year_chi: int, cuc: int, loc_ton: int, gender: str
+) -> None:
+    """Place the three twelve-star cycles: Tràng Sinh, Thái Tuế and Bác Sĩ (Lộc Tồn)."""
+    life_step = 1 if _life_forward(year_can, gender) else -1
+
+    ts_start = _TRANG_SINH_START[cuc]
+    for i, name in enumerate(_TRANG_SINH):
+        _add_star(ordered, (ts_start + life_step * i) % 12, name, "vòng")
+
+    for i, name in enumerate(_THAI_TUE):  # Thái Tuế always runs thuận from the year branch.
+        _add_star(ordered, (year_chi + i) % 12, name, "vòng")
+
+    bs_step = 1 if year_can % 2 == 0 else -1  # dương year thuận, âm year nghịch
+    for i, name in enumerate(_BAC_SI):
+        _add_star(ordered, (loc_ton + bs_step * i) % 12, name, "vòng")
+
+
+def _place_tuan_triet(ordered: list[Palace], year_can: int, year_chi: int) -> None:
+    """Tuần Không (from the year's giáp decade) and Triệt Lộ (from the year stem), two branches each."""
+    tuan_start = (year_chi - year_can + 10) % 12
+    for b in (tuan_start, (tuan_start + 1) % 12):
+        _add_star(ordered, b, "Tuần", "tuần")
+    for b in _TRIET[year_can]:
+        _add_star(ordered, b, "Triệt", "triệt")
 
 
 def _build_dai_van(palaces: list[Palace], cuc: int, year_can: int, gender: str) -> list[dict]:
