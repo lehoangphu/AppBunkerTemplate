@@ -2,8 +2,14 @@
  *
  * Four things: capture birth data (typed or spoken), confirm/edit it, render the computed chart the
  * server casts, and drive the AI readings + chat. The chart is held in `state` and posted back on
- * every AI call so the server stays stateless. Voice uses the browser's Web Speech API (vi-VN); it
- * is progressive — when unsupported the mic buttons hide and typing still works.
+ * every AI call so the server stays stateless.
+ *
+ * Bilingual (Vietnamese default, English optional) via the STR dictionary + t(); the current
+ * language is persisted in localStorage and sent to the server on every AI call so the readings come
+ * back in the chosen language. Voice uses the browser's Web Speech API (vi-VN / en-US to match the
+ * language); it is progressive — when unsupported the mic buttons hide and typing still works. Every
+ * mic press now surfaces immediate status ("listening", the heard text, or a clear error), which is
+ * what the button was missing before.
  */
 (function () {
   "use strict";
@@ -18,7 +24,208 @@
     chatHistory: [],
   };
 
-  var BRANCHES = ["Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi", "Thân", "Dậu", "Tuất", "Hợi"];
+  // --- Language -----------------------------------------------------------
+
+  var LANG_KEY = "fate_reader.lang";
+  var lang = "vi";
+  try {
+    var saved = window.localStorage.getItem(LANG_KEY);
+    if (saved === "vi" || saved === "en") lang = saved;
+  } catch (e) { /* localStorage may be unavailable */ }
+
+  var STR = {
+    vi: {
+      "doc.title": "Fate Reader — Tử Vi",
+      "hero.lede": "Lập lá số tử vi từ ngày giờ sinh — nhập bằng giọng nói hoặc bàn phím.",
+      "voice.label": "Nói thông tin",
+      "voice.hint": "Ví dụ: “ngày 11 tháng 8 năm 1990, giờ 10 sáng, nam”.",
+      "voice.unsupported": "Trình duyệt này không hỗ trợ nhập bằng giọng nói — hãy gõ thông tin bên dưới.",
+      "voice.listening": "Đang nghe… hãy nói, rồi mình sẽ điền giúp bạn.",
+      "voice.heard": "Đã nghe:",
+      "voice.couldNotStart": "Không bắt đầu ghi âm được. Vui lòng thử lại.",
+      "voice.err.notAllowed": "Trình duyệt chưa được cấp quyền micro. Hãy cho phép micro rồi thử lại.",
+      "voice.err.noSpeech": "Chưa nghe thấy giọng nói. Hãy nhấn nút và nói lại.",
+      "voice.err.network": "Lỗi mạng khi nhận dạng giọng nói. Kiểm tra kết nối rồi thử lại.",
+      "voice.err.noMic": "Không tìm thấy micro. Hãy kiểm tra thiết bị.",
+      "voice.err.generic": "Ghi âm bị gián đoạn. Vui lòng thử lại.",
+      "field.date": "Ngày sinh (dương lịch)",
+      "field.hour": "Giờ sinh",
+      "field.gender": "Giới tính",
+      "gender.male": "Nam",
+      "gender.female": "Nữ",
+      "submit.record": "Ghi nhận thông tin",
+      "confirm.title": "Xác nhận thông tin",
+      "edit.day": "Ngày",
+      "edit.month": "Tháng",
+      "edit.year": "Năm",
+      "edit.hour": "Giờ",
+      "edit.gender": "Giới tính",
+      "confirm.ok": "Đúng rồi, lập lá số",
+      "confirm.edit": "Chỉnh sửa",
+      "confirm.editApply": "Xong",
+      "confirm.voice": "🎙️ Sửa bằng giọng nói",
+      "panel.aspects.title": "Luận giải theo khía cạnh",
+      "panel.aspects.btn": "Xem luận giải",
+      "panel.daivan.title": "Tử vi theo đại vận",
+      "panel.daivan.btn": "Xem đại vận",
+      "panel.chat.title": "Đối thoại với AI",
+      "chat.intro": "Hỏi bất cứ điều gì về lá số — giải thích thuật ngữ, tên sao, hay ý nghĩa luận giải.",
+      "chat.disabled": "Tính năng luận giải bằng AI hiện chưa được bật trên máy chủ. Lá số phía trên vẫn đầy đủ.",
+      "chat.placeholder": "Ví dụ: Sao Thất Sát nghĩa là gì?",
+      "chat.voice.title": "Hỏi bằng giọng nói",
+      "chat.send": "Gửi",
+      "restart": "Lập lá số khác",
+      "err.needDate": "Vui lòng chọn ngày sinh.",
+      "err.castFail": "Không lập được lá số.",
+      "err.conn": "Có lỗi kết nối. Vui lòng thử lại.",
+      "read.loading": "Đang luận giải…",
+      "read.loadingDaiVan": "Đang luận giải đại vận…",
+      "read.fail": "Không luận giải được.",
+      "read.conn": "Lỗi kết nối.",
+      "read.empty": "Chưa có nội dung luận giải.",
+      "chat.thinking": "…",
+      "chat.fail": "Xin lỗi, chưa trả lời được.",
+      "sum.lunar": "Âm lịch",
+      "sum.leap": " (nhuận)",
+      "sum.yearWord": " — năm ",
+      "sum.cuc": "Cục & Mệnh – Thân",
+      "sum.cucBody1": ". Mệnh tại ",
+      "sum.cucBody2": ", Thân tại ",
+      "sum.nguhanh": "Ngũ hành",
+      "sum.personality": "Nét tính cách nổi bật",
+      "sum.verify": "Kiểm chứng giờ sinh",
+      "sum.verifyBody1": "Cung Mệnh có ",
+      "sum.verifyBody2": ". Nếu các nét trên không giống bạn, rất có thể giờ sinh chưa đúng — hãy quay lại chỉnh sửa giờ.",
+      "sum.voChinhDien": "vô chính diệu",
+      "confirm.linePrefix": "Ngày ",
+      "confirm.lineSolar": " (dương lịch), giờ ",
+      "confirm.lineGender": ", giới tính ",
+      "center.male": "Nam mệnh",
+      "center.female": "Nữ mệnh",
+      "center.al": " ÂL · ",
+      "center.menh": " · Mệnh ",
+      "center.hour": "Giờ ",
+      "cell.than": "Thân",
+    },
+    en: {
+      "doc.title": "Fate Reader — Vietnamese Astrology",
+      "hero.lede": "Cast a Tử Vi (Vietnamese astrology) chart from your birth date and time — by voice or keyboard.",
+      "voice.label": "Speak your details",
+      "voice.hint": "For example: “the 11th of August 1990, 10 in the morning, male”.",
+      "voice.unsupported": "This browser does not support voice input — please type your details below.",
+      "voice.listening": "Listening… speak now and I'll fill it in for you.",
+      "voice.heard": "Heard:",
+      "voice.couldNotStart": "Could not start recording. Please try again.",
+      "voice.err.notAllowed": "The browser has no microphone permission. Please allow the mic and try again.",
+      "voice.err.noSpeech": "I didn't hear any speech. Press the button and speak again.",
+      "voice.err.network": "Network error during speech recognition. Check your connection and try again.",
+      "voice.err.noMic": "No microphone found. Please check your device.",
+      "voice.err.generic": "Recording was interrupted. Please try again.",
+      "field.date": "Birth date (solar / Gregorian)",
+      "field.hour": "Birth hour",
+      "field.gender": "Gender",
+      "gender.male": "Male",
+      "gender.female": "Female",
+      "submit.record": "Save details",
+      "confirm.title": "Confirm your details",
+      "edit.day": "Day",
+      "edit.month": "Month",
+      "edit.year": "Year",
+      "edit.hour": "Hour",
+      "edit.gender": "Gender",
+      "confirm.ok": "That's right — cast the chart",
+      "confirm.edit": "Edit",
+      "confirm.editApply": "Done",
+      "confirm.voice": "🎙️ Edit by voice",
+      "panel.aspects.title": "Reading by life aspect",
+      "panel.aspects.btn": "Show reading",
+      "panel.daivan.title": "Major life periods (đại vận)",
+      "panel.daivan.btn": "Show life periods",
+      "panel.chat.title": "Chat with the AI",
+      "chat.intro": "Ask anything about your chart — explain a term, a star's name, or what a reading means.",
+      "chat.disabled": "AI readings are not enabled on the server right now. The chart above is still complete.",
+      "chat.placeholder": "e.g. What does the star Thất Sát mean?",
+      "chat.voice.title": "Ask by voice",
+      "chat.send": "Send",
+      "restart": "Cast another chart",
+      "err.needDate": "Please choose a birth date.",
+      "err.castFail": "Could not cast the chart.",
+      "err.conn": "Connection error. Please try again.",
+      "read.loading": "Interpreting…",
+      "read.loadingDaiVan": "Interpreting the major life periods…",
+      "read.fail": "Could not produce a reading.",
+      "read.conn": "Connection error.",
+      "read.empty": "No reading available yet.",
+      "chat.thinking": "…",
+      "chat.fail": "Sorry, I couldn't answer that.",
+      "sum.lunar": "Lunar date",
+      "sum.leap": " (leap)",
+      "sum.yearWord": " — year ",
+      "sum.cuc": "Cục & Life – Body palace",
+      "sum.cucBody1": ". Life palace in ",
+      "sum.cucBody2": ", Body palace in ",
+      "sum.nguhanh": "Five elements",
+      "sum.personality": "Key personality traits",
+      "sum.verify": "Check the birth hour",
+      "sum.verifyBody1": "The Life palace holds ",
+      "sum.verifyBody2": ". If the traits above don't sound like you, the birth hour may be wrong — go back and adjust the hour.",
+      "sum.voChinhDien": "no major star",
+      "confirm.linePrefix": "Date ",
+      "confirm.lineSolar": " (solar), hour ",
+      "confirm.lineGender": ", gender ",
+      "center.male": "Male chart",
+      "center.female": "Female chart",
+      "center.al": " lunar · ",
+      "center.menh": " · Life ",
+      "center.hour": "Hour ",
+      "cell.than": "Body",
+    },
+  };
+
+  function t(key) {
+    var table = STR[lang] || STR.vi;
+    if (key in table) return table[key];
+    return (STR.vi[key] !== undefined) ? STR.vi[key] : key;
+  }
+
+  function applyI18n() {
+    document.title = t("doc.title");
+    var root = document.documentElement;
+    if (root) root.setAttribute("lang", lang);
+    var i, els;
+    els = document.querySelectorAll("[data-i18n]");
+    for (i = 0; i < els.length; i++) els[i].textContent = t(els[i].getAttribute("data-i18n"));
+    els = document.querySelectorAll("[data-i18n-ph]");
+    for (i = 0; i < els.length; i++) els[i].setAttribute("placeholder", t(els[i].getAttribute("data-i18n-ph")));
+    els = document.querySelectorAll("[data-i18n-title]");
+    for (i = 0; i < els.length; i++) els[i].setAttribute("title", t(els[i].getAttribute("data-i18n-title")));
+
+    var toggle = $("fr-lang");
+    if (toggle) {
+      // The toggle shows the language you'd switch TO.
+      toggle.textContent = lang === "vi" ? "EN" : "VI";
+      toggle.setAttribute("aria-label", lang === "vi" ? "Switch to English" : "Chuyển sang tiếng Việt");
+    }
+    if (!SR) {
+      var hint = $("fr-voice-hint");
+      if (hint) hint.textContent = t("voice.unsupported");
+    }
+  }
+
+  function setLang(next) {
+    if (next !== "vi" && next !== "en") return;
+    if (next === lang) return;
+    lang = next;
+    try { window.localStorage.setItem(LANG_KEY, lang); } catch (e) { /* ignore */ }
+    applyI18n();
+    // Re-render whatever dynamic view is on screen so it matches the new language.
+    if (state.birth && !$("fr-step-confirm").hidden) renderConfirm();
+    if (state.chart && !$("fr-step-chart").hidden) renderChart();
+    toggleAiControls();
+  }
+
+  // --- Small helpers -----------------------------------------------------
+
   var HOURS = [
     "Tý (23–1h)", "Sửu (1–3h)", "Dần (3–5h)", "Mão (5–7h)",
     "Thìn (7–9h)", "Tỵ (9–11h)", "Ngọ (11–13h)", "Mùi (13–15h)",
@@ -31,8 +238,6 @@
     0: [3, 4], 1: [2, 4], 2: [1, 4],
     3: [1, 3], 4: [1, 2],
   };
-
-  // --- Small helpers -----------------------------------------------------
 
   function show(step) {
     ["input", "confirm", "chart"].forEach(function (name) {
@@ -56,36 +261,103 @@
 
   function pad(n) { return String(n).padStart(2, "0"); }
 
+  function genderLabel(g) {
+    return g === "nam" ? t("gender.male") : t("gender.female");
+  }
+
   // --- Voice recognition -------------------------------------------------
 
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var activeRec = null; // only one recognition at a time
 
-  function listen(onResult, btn) {
-    if (!SR) return null;
-    var rec = new SR();
-    rec.lang = "vi-VN";
+  function setStatus(el, msg, isError) {
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = false;
+    el.classList.toggle("fr-voice-status-error", !!isError);
+  }
+
+  function clearStatus(el) {
+    if (!el) return;
+    el.hidden = true;
+    el.textContent = "";
+    el.classList.remove("fr-voice-status-error");
+  }
+
+  function voiceErrorMsg(code) {
+    switch (code) {
+      case "not-allowed":
+      case "service-not-allowed":
+        return t("voice.err.notAllowed");
+      case "no-speech":
+        return t("voice.err.noSpeech");
+      case "network":
+        return t("voice.err.network");
+      case "audio-capture":
+        return t("voice.err.noMic");
+      default:
+        return t("voice.err.generic");
+    }
+  }
+
+  // Start recognition, giving immediate feedback. Toggles off if already listening.
+  // btn: the pressed button (gets aria-pressed); statusEl: where to show status; onResult(text).
+  function startVoice(btn, statusEl, onResult) {
+    if (!SR) { setStatus(statusEl, t("voice.unsupported"), true); return; }
+    if (activeRec) { // pressing again stops the current session
+      try { activeRec.stop(); } catch (e) { /* ignore */ }
+      return;
+    }
+    var rec;
+    try { rec = new SR(); } catch (e) { setStatus(statusEl, t("voice.couldNotStart"), true); return; }
+    rec.lang = lang === "en" ? "en-US" : "vi-VN";
     rec.interimResults = false;
     rec.maxAlternatives = 1;
+    activeRec = rec;
     if (btn) btn.setAttribute("aria-pressed", "true");
+    setStatus(statusEl, t("voice.listening"), false);
+
     rec.onresult = function (e) {
-      var text = e.results[0][0].transcript || "";
-      onResult(text);
+      var text = (e.results[0] && e.results[0][0] && e.results[0][0].transcript) || "";
+      setStatus(statusEl, t("voice.heard") + " “" + text + "”", false);
+      try { onResult(text); } catch (err) { /* ignore handler errors */ }
     };
-    rec.onend = function () { if (btn) btn.setAttribute("aria-pressed", "false"); };
-    rec.onerror = function () { if (btn) btn.setAttribute("aria-pressed", "false"); };
-    try { rec.start(); } catch (err) { return null; }
-    return rec;
+    rec.onerror = function (e) {
+      setStatus(statusEl, voiceErrorMsg(e && e.error), true);
+    };
+    rec.onend = function () {
+      if (btn) btn.setAttribute("aria-pressed", "false");
+      if (activeRec === rec) activeRec = null;
+    };
+    try {
+      rec.start();
+    } catch (err) {
+      activeRec = null;
+      if (btn) btn.setAttribute("aria-pressed", "false");
+      setStatus(statusEl, t("voice.couldNotStart"), true);
+    }
   }
 
   // Word-numbers commonly spoken; the recogniser usually returns digits, but cover words too.
   var WORD_NUM = {
     "một": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "sáu": 6, "bảy": 7,
     "bẩy": 7, "tám": 8, "chín": 9, "mười": 10, "mười một": 11, "mười hai": 12,
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+    "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+  };
+
+  // Keywords per field, per language. Ordinals like "11th" are handled by stripping the suffix.
+  var SPEECH_KW = {
+    vi: { day: "ngày", month: "tháng", year: "năm", hour: "giờ" },
+    en: { day: "(?:day|date)", month: "month", year: "year", hour: "(?:hour|at)" },
+  };
+  var EN_MONTHS = {
+    january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
+    july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
   };
 
   function grabNumber(text, keyword) {
-    // Find a number (digits or a simple word) following the keyword.
-    var re = new RegExp(keyword + "\\s*(?:là|:)?\\s*([0-9]{1,4})", "i");
+    var re = new RegExp(keyword + "\\s*(?:là|:|is|=)?\\s*([0-9]{1,4})", "i");
     var m = text.match(re);
     if (m) return parseInt(m[1], 10);
     var wre = new RegExp(keyword + "\\s+([a-zàáâãèéêìíòóôõùúýăđĩũơưạảấầẩẫậắằẳẵặẹẻẽếềể ễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]+)", "i");
@@ -100,53 +372,63 @@
   }
 
   function parseSpeech(raw) {
-    var text = " " + raw.toLowerCase().replace(/,/g, " ") + " ";
+    // Normalise: lower-case, drop commas, strip ordinal suffixes ("11th" -> "11").
+    var text = " " + raw.toLowerCase().replace(/,/g, " ").replace(/(\d+)(st|nd|rd|th)\b/g, "$1") + " ";
+    var kw = SPEECH_KW[lang] || SPEECH_KW.vi;
     var out = {};
-    var day = grabNumber(text, "ngày");
-    var month = grabNumber(text, "tháng");
-    var year = grabNumber(text, "năm");
-    var hour = grabNumber(text, "giờ");
+    var day = grabNumber(text, kw.day);
+    var month = grabNumber(text, kw.month);
+    var year = grabNumber(text, kw.year);
+    var hour = grabNumber(text, kw.hour);
+
+    // English month names ("august").
+    if (month == null && lang === "en") {
+      for (var name in EN_MONTHS) {
+        if (text.indexOf(name) !== -1) { month = EN_MONTHS[name]; break; }
+      }
+    }
     if (day) out.day = day;
     if (month) out.month = month;
     if (year && year > 100) out.year = year;
     if (hour != null) {
-      if (/chiều|tối/.test(text) && hour < 12) hour += 12;
-      if (/đêm|khuya/.test(text) && hour < 12) hour += 12;
+      var pm = /chiều|tối|đêm|khuya|\bpm\b|afternoon|evening|night/.test(text);
+      if (pm && hour < 12) hour += 12;
+      if (/\bam\b|morning|sáng/.test(text) && hour === 12) hour = 0;
       out.hour = hour % 24;
     }
-    if (/\bnữ\b|\bgái\b|con gái/.test(text)) out.gender = "nữ";
-    else if (/\bnam\b|\btrai\b|con trai/.test(text)) out.gender = "nam";
+    if (/\bnữ\b|\bgái\b|con gái|\bfemale\b|\bwoman\b|\bgirl\b/.test(text)) out.gender = "nữ";
+    else if (/\bnam\b|\btrai\b|con trai|\bmale\b|\bman\b|\bboy\b/.test(text)) out.gender = "nam";
     return out;
   }
 
   // --- Step 1: input -----------------------------------------------------
 
-  function populateHours(select, includeLabel) {
+  function populateHours(select) {
     select.innerHTML = "";
     HOURS.forEach(function (label, i) {
       var opt = document.createElement("option");
       opt.value = String(i);
-      opt.textContent = includeLabel ? label : label;
+      opt.textContent = label;
       select.appendChild(opt);
     });
   }
 
   function initInput() {
-    populateHours($("fr-hour"), true);
+    populateHours($("fr-hour"));
 
     var voiceBtn = $("fr-voice-btn");
+    var statusEl = $("fr-voice-status");
     if (!SR) {
       voiceBtn.hidden = true;
-      $("fr-voice-hint").textContent = "Trình duyệt này không hỗ trợ nhập bằng giọng nói — hãy gõ thông tin bên dưới.";
+      $("fr-voice-hint").textContent = t("voice.unsupported");
     }
     voiceBtn.addEventListener("click", function () {
-      var t = $("fr-voice-transcript");
-      listen(function (text) {
-        t.hidden = false;
-        t.textContent = "“" + text + "”";
-        var parsed = parseSpeech(text);
-        applyParsedToInput(parsed);
-      }, voiceBtn);
+      var tr = $("fr-voice-transcript");
+      startVoice(voiceBtn, statusEl, function (text) {
+        tr.hidden = false;
+        tr.textContent = "“" + text + "”";
+        applyParsedToInput(parseSpeech(text));
+      });
     });
 
     $("fr-submit").addEventListener("click", submitInput);
@@ -174,7 +456,7 @@
     err.hidden = true;
     var dateVal = $("fr-date").value;
     if (!dateVal) {
-      err.textContent = "Vui lòng chọn ngày sinh.";
+      err.textContent = t("err.needDate");
       err.hidden = false;
       return;
     }
@@ -193,8 +475,6 @@
   }
 
   function branchToHour(branch) {
-    // Inverse of hourToBranch: a representative hour inside the 2-hour branch window.
-    // Tý(0) -> 0 (covers 23–1); others -> branch*2 - 1.
     if (branch === 0) return 0;
     return branch * 2 - 1;
   }
@@ -206,13 +486,12 @@
     for (var d = 1; d <= 31; d++) daySel.add(new Option(String(d), String(d)));
     var monthSel = $("fr-edit-month");
     for (var m = 1; m <= 12; m++) monthSel.add(new Option(String(m), String(m)));
-    populateHours($("fr-edit-hour"), true);
+    populateHours($("fr-edit-hour"));
 
     $("fr-confirm-edit").addEventListener("click", function () {
       var fields = $("fr-edit-fields");
       var showing = !fields.hidden;
       if (showing) {
-        // "Chỉnh sửa" pressed while editing -> apply the edits.
         applyEdits();
         fields.hidden = true;
         renderConfirm();
@@ -224,7 +503,7 @@
     });
 
     $("fr-confirm-voice").addEventListener("click", function () {
-      listen(function (text) {
+      startVoice($("fr-confirm-voice"), $("fr-confirm-error"), function (text) {
         var parsed = parseSpeech(text);
         var b = state.birth;
         if (parsed.day) b.day = parsed.day;
@@ -233,7 +512,7 @@
         if (parsed.hour != null) b.hour = parsed.hour;
         if (parsed.gender) b.gender = parsed.gender;
         loadEditFields();
-      }, $("fr-confirm-voice"));
+      });
     });
 
     $("fr-confirm-ok").addEventListener("click", function () {
@@ -263,9 +542,9 @@
   function renderConfirm() {
     var b = state.birth;
     var line =
-      "Ngày <b>" + b.day + "/" + b.month + "/" + b.year + "</b> (dương lịch), " +
-      "giờ <b>" + HOURS[hourToBranch(b.hour)] + "</b>, giới tính <b>" +
-      (b.gender === "nam" ? "Nam" : "Nữ") + "</b>.";
+      t("confirm.linePrefix") + "<b>" + b.day + "/" + b.month + "/" + b.year + "</b>" +
+      t("confirm.lineSolar") + "<b>" + HOURS[hourToBranch(b.hour)] + "</b>" +
+      t("confirm.lineGender") + "<b>" + genderLabel(b.gender) + "</b>.";
     $("fr-confirm-line").innerHTML = line;
   }
 
@@ -274,9 +553,10 @@
   function castChart() {
     var err = $("fr-confirm-error");
     err.hidden = true;
-    postJSON("/api/chart", state.birth).then(function (res) {
+    var body = Object.assign({ lang: lang }, state.birth);
+    postJSON("/api/chart", body).then(function (res) {
       if (!res.ok) {
-        err.textContent = (res.data && res.data.message) || "Không lập được lá số.";
+        err.textContent = (res.data && res.data.message) || t("err.castFail");
         err.hidden = false;
         return;
       }
@@ -285,7 +565,7 @@
       renderChart();
       show("chart");
     }).catch(function () {
-      err.textContent = "Có lỗi kết nối. Vui lòng thử lại.";
+      err.textContent = t("err.conn");
       err.hidden = false;
     });
   }
@@ -294,10 +574,11 @@
     var c = state.chart;
     renderSummary(c);
     renderBoard(c);
-    // Reset readings each time a new chart is cast.
+    // Reset readings each time a new chart is cast (or the language changes).
     $("fr-aspects").innerHTML = "";
     $("fr-daivan").innerHTML = "";
     $("fr-chat-log").innerHTML = "";
+    state.chatHistory = [];
     $("fr-load-aspects").disabled = false;
     $("fr-load-daivan").disabled = false;
     toggleAiControls();
@@ -315,23 +596,23 @@
     }).join("");
 
     wrap.innerHTML =
-      card("Âm lịch",
+      card(t("sum.lunar"),
         lunar.day + "/" + lunar.month + "/" + lunar.year +
-        (lunar.leap ? " (nhuận)" : "") + " — năm <b>" + lunar.yearName + "</b>") +
-      card("Cục & Mệnh – Thân",
-        "<b>" + c.cucName + "</b>. Mệnh tại <b>" + c.menh.branchName +
-        "</b>, Thân tại <b>" + c.than.branchName + "</b>.") +
-      card("Ngũ hành",
+        (lunar.leap ? t("sum.leap") : "") + t("sum.yearWord") + "<b>" + lunar.yearName + "</b>") +
+      card(t("sum.cuc"),
+        "<b>" + c.cucName + "</b>" + t("sum.cucBody1") + "<b>" + c.menh.branchName +
+        "</b>" + t("sum.cucBody2") + "<b>" + c.than.branchName + "</b>.") +
+      card(t("sum.nguhanh"),
         '<span>' + (h.elementNote || "") + '</span><div class="fr-elements">' + els + "</div>") +
-      card("Nét tính cách nổi bật", h.personality || "");
+      card(t("sum.personality"), h.personality || "");
 
     // A verify hint to catch a wrong birth hour.
     var hint = document.createElement("div");
     hint.className = "fr-sum-card";
     hint.style.gridColumn = "1 / -1";
-    hint.innerHTML = "<h3>Kiểm chứng giờ sinh</h3><p>Cung Mệnh có <b>" +
-      (h.menhStars.length ? h.menhStars.join(", ") : "vô chính diệu") +
-      "</b>. Nếu các nét trên không giống bạn, rất có thể giờ sinh chưa đúng — hãy quay lại chỉnh sửa giờ.</p>";
+    hint.innerHTML = "<h3>" + t("sum.verify") + "</h3><p>" + t("sum.verifyBody1") + "<b>" +
+      (h.menhStars.length ? h.menhStars.join(", ") : t("sum.voChinhDien")) +
+      "</b>" + t("sum.verifyBody2") + "</p>";
     wrap.appendChild(hint);
   }
 
@@ -357,7 +638,7 @@
       cell.innerHTML =
         '<div class="fr-cell-head"><span class="fr-cell-name">' + p.name +
         '</span><span class="fr-cell-branch">' + p.branchName + " · " + p.can + "</span></div>" +
-        (p.isThan ? '<span class="fr-cell-than">Thân</span>' : "") +
+        (p.isThan ? '<span class="fr-cell-than">' + t("cell.than") + '</span>' : "") +
         '<div class="fr-stars">' + (stars || '<span class="fr-star" data-kind="phụ">—</span>') + "</div>";
       board.appendChild(cell);
     });
@@ -365,11 +646,11 @@
     var center = document.createElement("div");
     center.className = "fr-center";
     center.innerHTML =
-      "<h3>" + (state.birth.gender === "nam" ? "Nam mệnh" : "Nữ mệnh") + "</h3>" +
+      "<h3>" + (state.birth.gender === "nam" ? t("center.male") : t("center.female")) + "</h3>" +
       "<p>" + c.lunar.day + "/" + c.lunar.month + "/" + c.lunar.year +
-      " ÂL · " + c.lunar.yearName + "</p>" +
-      "<p>" + c.cucName + " · Mệnh " + c.menh.branchName + "</p>" +
-      "<p>Giờ " + c.hourName + "</p>";
+      t("center.al") + c.lunar.yearName + "</p>" +
+      "<p>" + c.cucName + t("center.menh") + c.menh.branchName + "</p>" +
+      "<p>" + t("center.hour") + c.hourName + "</p>";
     board.appendChild(center);
   }
 
@@ -390,10 +671,8 @@
     });
     var chat = $("fr-chat-form");
     if (chat) chat.style.display = on ? "flex" : "none";
-    if (!on) {
-      var intro = document.querySelector(".fr-chat-intro");
-      if (intro) intro.textContent = "Tính năng luận giải bằng AI hiện chưa được bật trên máy chủ. Lá số phía trên vẫn đầy đủ.";
-    }
+    var intro = document.querySelector(".fr-chat-intro");
+    if (intro) intro.textContent = on ? t("chat.intro") : t("chat.disabled");
   }
 
   function initReadings() {
@@ -401,16 +680,17 @@
       var btn = this;
       btn.disabled = true;
       var target = $("fr-aspects");
-      target.innerHTML = '<p class="fr-spinner">Đang luận giải…</p>';
-      postJSON("/api/interpret", { chart: state.chart }).then(function (res) {
+      target.innerHTML = '<p class="fr-spinner">' + t("read.loading") + "</p>";
+      postJSON("/api/interpret", { chart: state.chart, lang: lang }).then(function (res) {
         if (!res.ok) {
-          target.innerHTML = '<p class="fr-note">' + ((res.data && res.data.message) || "Không luận giải được.") + "</p>";
+          target.innerHTML = '<p class="fr-note"></p>';
+          target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
           btn.disabled = false;
           return;
         }
         renderAspects(res.data.aspects);
       }).catch(function () {
-        target.innerHTML = '<p class="fr-note">Lỗi kết nối.</p>';
+        target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
         btn.disabled = false;
       });
     });
@@ -419,16 +699,17 @@
       var btn = this;
       btn.disabled = true;
       var target = $("fr-daivan");
-      target.innerHTML = '<p class="fr-spinner">Đang luận giải đại vận…</p>';
-      postJSON("/api/dai-van", { chart: state.chart }).then(function (res) {
+      target.innerHTML = '<p class="fr-spinner">' + t("read.loadingDaiVan") + "</p>";
+      postJSON("/api/dai-van", { chart: state.chart, lang: lang }).then(function (res) {
         if (!res.ok) {
-          target.innerHTML = '<p class="fr-note">' + ((res.data && res.data.message) || "Không luận giải được.") + "</p>";
+          target.innerHTML = '<p class="fr-note"></p>';
+          target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
           btn.disabled = false;
           return;
         }
         renderDaiVan(res.data.text);
       }).catch(function () {
-        target.innerHTML = '<p class="fr-note">Lỗi kết nối.</p>';
+        target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
         btn.disabled = false;
       });
     });
@@ -441,20 +722,35 @@
     var cv = $("fr-chat-voice");
     if (!SR) cv.hidden = true;
     cv.addEventListener("click", function () {
-      listen(function (text) {
+      startVoice(cv, null, function (text) {
         $("fr-chat-input").value = text;
-      }, cv);
+      });
     });
   }
 
   var ASPECT_LABELS = {
-    tong_quan: "Tính cách tổng quan",
-    cong_viec: "Công việc & sự nghiệp",
-    suc_khoe: "Sức khỏe",
-    hon_nhan: "Hôn nhân & tình duyên",
-    ban_be: "Bạn bè & giao tiếp",
-    gia_dinh: "Gia đình",
+    vi: {
+      tong_quan: "Tính cách tổng quan",
+      cong_viec: "Công việc & sự nghiệp",
+      suc_khoe: "Sức khỏe",
+      hon_nhan: "Hôn nhân & tình duyên",
+      ban_be: "Bạn bè & giao tiếp",
+      gia_dinh: "Gia đình",
+    },
+    en: {
+      tong_quan: "Overall character",
+      cong_viec: "Work & career",
+      suc_khoe: "Health",
+      hon_nhan: "Marriage & romance",
+      ban_be: "Friends & social life",
+      gia_dinh: "Family",
+    },
   };
+
+  function aspectLabel(key) {
+    var table = ASPECT_LABELS[lang] || ASPECT_LABELS.vi;
+    return table[key] || ASPECT_LABELS.vi[key] || key;
+  }
 
   function renderAspects(aspects) {
     var target = $("fr-aspects");
@@ -467,11 +763,12 @@
       any = true;
       var el = document.createElement("div");
       el.className = "fr-aspect";
-      el.innerHTML = "<h4>" + (ASPECT_LABELS[key] || key) + "</h4><p></p>";
+      el.innerHTML = "<h4></h4><p></p>";
+      el.querySelector("h4").textContent = aspectLabel(key);
       el.querySelector("p").textContent = text;
       target.appendChild(el);
     });
-    if (!any) target.innerHTML = '<p class="fr-note">Chưa có nội dung luận giải.</p>';
+    if (!any) target.innerHTML = '<p class="fr-note">' + t("read.empty") + "</p>";
   }
 
   function renderDaiVan(text) {
@@ -481,10 +778,11 @@
     lines.forEach(function (line) {
       var item = document.createElement("div");
       item.className = "fr-daivan-item";
-      // Bold a leading "x-y tuổi:" age marker when present.
-      var m = line.match(/^\s*[-•*]?\s*([0-9]{1,3}\s*[-–]\s*[0-9]{1,3}\s*tuổi)\s*[:：]?\s*(.*)$/i);
+      // Bold a leading age marker when present ("x-y tuổi:" in VN, "x-y:" / "x-y years" in EN).
+      var m = line.match(/^\s*[-•*]?\s*([0-9]{1,3}\s*[-–]\s*[0-9]{1,3}(?:\s*(?:tuổi|years?(?:\s*old)?))?)\s*[:：]\s*(.*)$/i);
       if (m) {
-        item.innerHTML = '<span class="fr-daivan-age">' + m[1] + "</span>: ";
+        item.innerHTML = '<span class="fr-daivan-age"></span>: ';
+        item.querySelector(".fr-daivan-age").textContent = m[1];
         item.appendChild(document.createTextNode(m[2]));
       } else {
         item.textContent = line.replace(/^\s*[-•*]\s*/, "");
@@ -502,17 +800,18 @@
     appendMsg("user", q);
     state.chatHistory.push({ role: "user", content: q });
 
-    var thinking = appendMsg("ai", "…");
+    var thinking = appendMsg("ai", t("chat.thinking"));
     postJSON("/api/chat", {
       chart: state.chart,
       question: q,
       history: state.chatHistory.slice(0, -1),
+      lang: lang,
     }).then(function (res) {
-      var answer = res.ok ? res.data.answer : ((res.data && res.data.message) || "Xin lỗi, chưa trả lời được.");
+      var answer = res.ok ? res.data.answer : ((res.data && res.data.message) || t("chat.fail"));
       thinking.textContent = answer;
       if (res.ok) state.chatHistory.push({ role: "assistant", content: answer });
     }).catch(function () {
-      thinking.textContent = "Lỗi kết nối. Vui lòng thử lại.";
+      thinking.textContent = t("err.conn");
     });
   }
 
@@ -529,6 +828,11 @@
   // --- Boot --------------------------------------------------------------
 
   function init() {
+    applyI18n();
+    var toggle = $("fr-lang");
+    if (toggle) toggle.addEventListener("click", function () {
+      setLang(lang === "vi" ? "en" : "vi");
+    });
     initInput();
     initConfirm();
     initReadings();

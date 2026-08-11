@@ -43,6 +43,32 @@ _BASE_PERSONA = (
     "người xem tự chiêm nghiệm. Không bịa thêm sao không có trong lá số."
 )
 
+# The English persona mirrors the Vietnamese one so an English reader gets the same grounded,
+# non-alarming reading. The chart brief handed to the model stays in Vietnamese (the star names are
+# Vietnamese proper nouns); the persona is what makes the model answer in the reader's language.
+_BASE_PERSONA_EN = (
+    "You are a learned but friendly researcher of Tử Vi Đẩu Số (Zi Wei Dou Shu), the Vietnamese "
+    "form of Purple Star astrology. You interpret STRICTLY from the chart data provided (palace "
+    "positions, major and minor stars, the four transformations/tứ hóa, the element phase/ngũ hành "
+    "cục, and the major periods/đại vận). Always write in clear, natural English, avoiding extreme "
+    "superstition or alarming language; present it as a reference perspective for the reader to "
+    "reflect on. Do not invent stars that are not in the chart."
+)
+
+_ASPECT_LABELS_EN = {
+    "tong_quan": "Overall personality",
+    "cong_viec": "Career & work",
+    "suc_khoe": "Health",
+    "hon_nhan": "Marriage & romance",
+    "ban_be": "Friends & communication",
+    "gia_dinh": "Family",
+}
+
+
+def _norm_lang(lang: str) -> str:
+    """Normalise any language hint to the two the app supports: English or (default) Vietnamese."""
+    return "en" if str(lang or "").strip().lower().startswith("en") else "vi"
+
 
 class LLMError(RuntimeError):
     """Raised when the model cannot be reached or returns nothing usable."""
@@ -92,18 +118,29 @@ def _chart_brief(chart: dict) -> str:
     return "\n".join(lines)
 
 
-def interpret_aspects(chart: dict) -> dict:
+def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
     """Interpret the chart across the six life aspects; returns ``{key: text}``."""
+    lang = _norm_lang(lang)
     brief = _chart_brief(chart)
     keys = ", ".join(f'"{k}"' for k, _ in _ASPECTS)
-    labels = "; ".join(f"{k} = {label}" for k, label in _ASPECTS)
-    instructions = (
-        _BASE_PERSONA
-        + " Hãy luận giải lá số theo sáu khía cạnh. Trả về DUY NHẤT một đối tượng JSON hợp lệ, "
-        + f"với đúng các khóa: {keys}. Ý nghĩa các khóa: {labels}. "
-        + "Mỗi giá trị là một đoạn văn 3-5 câu tiếng Việt luận giải khía cạnh đó. "
-        + "Không thêm chữ nào ngoài đối tượng JSON."
-    )
+    if lang == "en":
+        labels = "; ".join(f"{k} = {_ASPECT_LABELS_EN[k]}" for k, _ in _ASPECTS)
+        instructions = (
+            _BASE_PERSONA_EN
+            + " Interpret the chart across six life aspects. Return ONLY a single valid JSON "
+            + f"object with exactly these keys: {keys}. Meaning of the keys: {labels}. "
+            + "Each value is a 3-5 sentence paragraph in English interpreting that aspect. "
+            + "Add nothing outside the JSON object."
+        )
+    else:
+        labels = "; ".join(f"{k} = {label}" for k, label in _ASPECTS)
+        instructions = (
+            _BASE_PERSONA
+            + " Hãy luận giải lá số theo sáu khía cạnh. Trả về DUY NHẤT một đối tượng JSON hợp lệ, "
+            + f"với đúng các khóa: {keys}. Ý nghĩa các khóa: {labels}. "
+            + "Mỗi giá trị là một đoạn văn 3-5 câu tiếng Việt luận giải khía cạnh đó. "
+            + "Không thêm chữ nào ngoài đối tượng JSON."
+        )
     raw = _respond(instructions, brief, _MAX_OUTPUT_TOKENS)
     data = _parse_json_object(raw)
     result = {}
@@ -115,46 +152,72 @@ def interpret_aspects(chart: dict) -> dict:
     return result
 
 
-def interpret_dai_van(chart: dict) -> str:
+def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
     """A running interpretation of every đại vận from first to last."""
+    lang = _norm_lang(lang)
     brief = _chart_brief(chart)
     periods = "\n".join(
         f"- Đại vận {p['index']} ({p['startAge']}-{p['endAge']} tuổi), cung {p['palace']} "
         f"tại {p['branchName']}: {', '.join(p['stars']) or 'vô chính diệu'}"
         for p in chart["daiVan"]
     )
-    instructions = (
-        _BASE_PERSONA
-        + " Hãy luận giải TỪNG đại vận theo thứ tự từ đại vận đầu tiên đến cuối cùng. "
-        + "Với mỗi đại vận, viết 2-3 câu về xu hướng chính của giai đoạn đó. "
-        + "Trình bày dạng danh sách, mỗi mục bắt đầu bằng khoảng tuổi, ví dụ '5-14 tuổi:'. "
-        + "Viết bằng tiếng Việt, không dùng JSON, không thêm tiêu đề thừa."
-    )
+    if lang == "en":
+        instructions = (
+            _BASE_PERSONA_EN
+            + " Interpret EACH major period (đại vận) in order, from the first to the last. "
+            + "For each one, write 2-3 sentences on the main trend of that period. "
+            + "Present it as a list, each item starting with the age range, e.g. '5-14 years old:'. "
+            + "Write in English, do not use JSON, and add no extra headings."
+        )
+    else:
+        instructions = (
+            _BASE_PERSONA
+            + " Hãy luận giải TỪNG đại vận theo thứ tự từ đại vận đầu tiên đến cuối cùng. "
+            + "Với mỗi đại vận, viết 2-3 câu về xu hướng chính của giai đoạn đó. "
+            + "Trình bày dạng danh sách, mỗi mục bắt đầu bằng khoảng tuổi, ví dụ '5-14 tuổi:'. "
+            + "Viết bằng tiếng Việt, không dùng JSON, không thêm tiêu đề thừa."
+        )
     return _respond(instructions, brief + "\n\nCác đại vận:\n" + periods, _MAX_OUTPUT_TOKENS)
 
 
-def answer_question(chart: dict, question: str, history: list[dict]) -> str:
+def answer_question(chart: dict, question: str, history: list[dict], lang: str = "vi") -> str:
     """Answer a free-form question about the chart, grounded in its data."""
+    lang = _norm_lang(lang)
     question = (question or "").strip()
     if not question:
-        raise LLMError("Chưa có câu hỏi nào.")
+        raise LLMError("Chưa có câu hỏi nào." if lang != "en" else "No question was asked.")
     brief = _chart_brief(chart)
     convo = ""
     for turn in (history or [])[-8:]:
-        role = "Người xem" if turn.get("role") == "user" else "Bạn"
+        if lang == "en":
+            role = "Reader" if turn.get("role") == "user" else "You"
+        else:
+            role = "Người xem" if turn.get("role") == "user" else "Bạn"
         text = (turn.get("content") or "").strip()
         if text:
             convo += f"{role}: {text}\n"
-    instructions = (
-        _BASE_PERSONA
-        + " Người xem đang trò chuyện với bạn về lá số của họ. Trả lời trực tiếp, dễ hiểu; nếu họ "
-        + "hỏi về một thuật ngữ hay tên sao, hãy giải thích rõ ràng và liên hệ với lá số của họ. "
-        + "Trả lời bằng tiếng Việt, 2-6 câu, không dùng JSON."
-    )
-    user = f"LÁ SỐ:\n{brief}\n\n"
-    if convo:
-        user += f"HỘI THOẠI TRƯỚC ĐÓ:\n{convo}\n"
-    user += f"CÂU HỎI: {question}"
+    if lang == "en":
+        instructions = (
+            _BASE_PERSONA_EN
+            + " The reader is chatting with you about their chart. Answer directly and clearly; if "
+            + "they ask about a term or a star name, explain it plainly and relate it to their "
+            + "chart. Answer in English, 2-6 sentences, no JSON."
+        )
+        user = f"CHART:\n{brief}\n\n"
+        if convo:
+            user += f"EARLIER CONVERSATION:\n{convo}\n"
+        user += f"QUESTION: {question}"
+    else:
+        instructions = (
+            _BASE_PERSONA
+            + " Người xem đang trò chuyện với bạn về lá số của họ. Trả lời trực tiếp, dễ hiểu; nếu họ "
+            + "hỏi về một thuật ngữ hay tên sao, hãy giải thích rõ ràng và liên hệ với lá số của họ. "
+            + "Trả lời bằng tiếng Việt, 2-6 câu, không dùng JSON."
+        )
+        user = f"LÁ SỐ:\n{brief}\n\n"
+        if convo:
+            user += f"HỘI THOẠI TRƯỚC ĐÓ:\n{convo}\n"
+        user += f"CÂU HỎI: {question}"
     return _respond(instructions, user, 1500)
 
 

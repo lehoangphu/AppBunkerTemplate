@@ -5,6 +5,11 @@ date, hour and gender — by typing or by voice — confirms or edits it, then g
 palace chart with a plain-language summary to verify it is theirs, an AI reading across six life
 aspects and every đại vận, and an "Đối thoại với AI" panel to ask questions about the chart.
 
+The whole interface is **bilingual — Vietnamese by default, English optional** — via a language
+toggle in the hero; the choice persists in `localStorage` and is sent to the server on every AI call
+so the readings come back in the chosen language. Voice input gives **immediate on-screen feedback**
+(listening / the heard text / a clear error) so a mic press is never silent.
+
 This document describes the app in enough detail to rebuild it from scratch. It is mirrored to
 `Q:\g\documentation\fate_reader.md`; keep both identical when behaviour changes.
 
@@ -89,10 +94,35 @@ Body: `{ "day": int, "month": int, "year": int, "hour": 0–23, "gender": "nam"|
 
 ### `POST /api/interpret` · `/api/dai-van` · `/api/chat`
 
-Each takes `{ "chart": <the chart object from /api/chart> }`; `/api/chat` also takes `question` and an
-optional `history[]` of `{role, content}`. When terra is unconfigured they return **503**
-`unavailable`; on a model/transport failure, **502** `llm`. The client renders the message and leaves
-the raw chart intact.
+Each takes `{ "chart": <the chart object from /api/chart>, "lang": "vi"|"en" }`; `/api/chat` also
+takes `question` and an optional `history[]` of `{role, content}`. `lang` (default `vi`) selects the
+language the model writes in — the aspect labels, đại vận periods and chat answers all come back in
+Vietnamese or English to match the UI. When terra is unconfigured they return **503** `unavailable`;
+on a model/transport failure, **502** `llm`. Error messages are localised to `lang`. The client
+renders the message and leaves the raw chart intact.
+
+`POST /api/chart` also accepts `lang` — it only affects the language of a validation error message;
+the chart itself is language-neutral data the client renders.
+
+## Language (bilingual UI)
+
+The reader ships in **Vietnamese (default) and English**, switched by a pill toggle in the hero
+(`#fr-lang`, showing the language you'd switch *to*). `fate_reader.js` owns a `STR` dictionary keyed
+by string id with a `vi` and `en` table, and a `t(id)` lookup that falls back to Vietnamese for any
+missing key. Static markup carries the id in `data-i18n` (text), `data-i18n-ph` (placeholder) or
+`data-i18n-title` (title); `applyI18n()` walks those attributes on load and on every switch, and also
+sets `document.title` and `<html lang>`. Dynamic views (the confirm line, the summary cards, the 4×4
+board centre, aspect labels, the đại vận age markers) are rebuilt through `t()` too, so switching
+language re-renders whatever is on screen. The current chart's AI readings are cleared on switch so
+they can be re-fetched in the new language; the computed chart itself does not change. The choice is
+stored in `localStorage["fate_reader.lang"]`. The server side is already bilingual: `api.py` reads
+`lang` and passes it to `llm.py`, which carries a full English persona, role labels and instructions
+alongside the Vietnamese ones.
+
+Voice recognition follows the language too — `SpeechRecognition.lang` is `vi-VN` or `en-US`, and the
+transcript parser (`parseSpeech`) understands both Vietnamese keywords (ngày/tháng/năm/giờ, nam/nữ)
+and English ones (day/month/year/hour, month names, am/pm, male/female), including ordinal suffixes
+like "11th".
 
 ## The UI (three steps)
 
@@ -100,9 +130,13 @@ the raw chart intact.
 them.
 
 1. **Input** — a date picker, an hour `<select>` (twelve giờ với khung thời gian), a gender select, and
-   a **"Nói thông tin"** voice button. Voice uses the browser `SpeechRecognition` (`vi-VN`); the
-   spoken transcript is parsed for ngày/tháng/năm/giờ + nam/nữ and dropped into the fields. Voice is
-   **progressive** — when the API is missing, the mic buttons hide and typing still works.
+   a **"Nói thông tin"** voice button. Voice uses the browser `SpeechRecognition` (`vi-VN` or `en-US`
+   to match the UI language); the spoken transcript is parsed for date/hour + gender and dropped into
+   the fields. **Every mic press gives immediate feedback** in a status line (`#fr-voice-status`):
+   "listening…", then the heard text, or a specific error (mic permission denied, no speech heard,
+   network failure, no microphone). Pressing the button again while listening stops it, and a double
+   start is guarded. Voice is **progressive** — when `SpeechRecognition` is missing, the mic buttons
+   hide and typing still works.
 2. **Confirm/Edit** — echoes the captured data for the user to confirm. "Chỉnh sửa" reveals dropdowns
    (ngày, tháng, năm, giờ, giới tính) *and* a voice re-entry button, so a correction can be spoken or
    picked. "Đúng rồi, lập lá số" casts the chart.
@@ -135,7 +169,8 @@ needs **no** server configuration — it is a browser capability.
 | --------- | ------ |
 | terra unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes return 503/502, never 500. |
 | Browser without `SpeechRecognition` | Mic buttons hidden; a hint tells the user to type. Everything else works. |
-| Invalid birth data | `/api/chart` → 400 with a Vietnamese message; the input step shows it inline. |
+| Mic permission denied / no speech / network error | The voice status line shows a specific, localised message; the fields stay editable by hand. |
+| Invalid birth data | `/api/chart` → 400 with a message localised to `lang`; the input step shows it inline. |
 | Database down | Irrelevant to this app — it uses no database of its own. Only the launcher's open-count degrades, per platform. |
 
 ## Known gaps / non-goals

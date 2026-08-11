@@ -12,6 +12,25 @@
 
 .fr-hero {
   text-align: center;
+  position: relative;
+}
+.fr-lang {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 2.6rem;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--fr-accent);
+  background: var(--fr-accent-soft);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.fr-lang:hover {
+  border-color: var(--fr-accent);
 }
 .fr-title {
   margin: 0;
@@ -160,6 +179,18 @@
   background: var(--fr-accent-soft);
   border-radius: 8px;
   font-style: italic;
+}
+.fr-voice-status {
+  margin: 0.6rem 0 0;
+  padding: 0.45rem 0.7rem;
+  font-size: 0.88rem;
+  border-radius: 8px;
+  background: var(--fr-accent-soft);
+  color: var(--fr-accent);
+}
+.fr-voice-status-error {
+  background: rgba(200, 40, 40, 0.1);
+  color: #c22;
 }
 
 .fr-error {
