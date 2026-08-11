@@ -126,6 +126,19 @@
           <button type="submit" class="fr-btn fr-btn-primary" data-i18n="chat.send">Gửi</button>
         </form>
       </div>
+
+      <div class="fr-panel fr-export-panel">
+        <div class="fr-panel-head">
+          <h2 class="fr-h2" data-i18n="panel.export.title">Xuất thông tin</h2>
+          <div class="fr-export-actions">
+            <button type="button" class="fr-btn fr-btn-primary fr-btn-sm" id="fr-export-copy" data-i18n="export.copy">Sao chép</button>
+            <button type="button" class="fr-btn fr-btn-ghost fr-btn-sm" id="fr-export-download" data-i18n="export.download">Tải xuống</button>
+          </div>
+        </div>
+        <p class="fr-export-intro" data-i18n="export.intro">Ngày sinh, giờ sinh và giới tính đã chuẩn hoá — dùng để lưu hoặc chia sẻ.</p>
+        <pre class="fr-export-box" id="fr-export-box"></pre>
+        <p class="fr-export-status" id="fr-export-status" role="status" aria-live="polite" hidden></p>
+      </div>
     </div>
 
     <div class="fr-restart">

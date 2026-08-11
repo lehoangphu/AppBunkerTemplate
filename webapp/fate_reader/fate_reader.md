@@ -25,7 +25,7 @@ webapp/fate_reader/
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
   static/css/fate_reader.css        # all styling, prefixed .fr-
-  static/js/fate_reader.js          # client logic: voice, flow, chart render, AI calls
+  static/js/fate_reader.js          # client logic: voice, flow, chart render, AI calls, export
 ```
 
 The app has **no database of its own** — it is stateless. The client holds the chart and posts it
@@ -163,13 +163,35 @@ them.
    hide and typing still works.
 2. **Confirm/Edit** — echoes the captured data for the user to confirm. "Chỉnh sửa" reveals dropdowns
    (ngày, tháng, năm, giờ, giới tính) *and* a voice re-entry button, so a correction can be spoken or
-   picked. "Đúng rồi, lập lá số" casts the chart.
+   picked. "Đúng rồi, lập lá số" casts the chart. Confirming (or applying edits) is what normalises the
+   captured input into the canonical `state.birth` metadata — `{day, month, year, hour, gender}` — the
+   single source of truth every later view derives from, never the raw transcript.
 3. **Chart & readings** — a summary grid (âm lịch + năm can-chi, cục & Mệnh/Thân, ngũ hành chips with
    the strongest highlighted, a personality line, and an explicit *"kiểm chứng giờ sinh"* card), the
    traditional 4×4 địa bàn (each palace positioned by its branch, Mệnh outlined, Thân badged, Tứ Hóa
-   in the accent colour), and three reading panels: **Luận giải theo khía cạnh** (six aspects on
+   in the accent colour), three reading panels: **Luận giải theo khía cạnh** (six aspects on
    demand), **Tử vi theo đại vận** (every period, oldest→last), and **Đối thoại với AI** (a chat box,
-   optionally spoken). "Lập lá số khác" returns to step 1.
+   optionally spoken), and an **"Xuất thông tin" (Export details)** panel. "Lập lá số khác" returns to
+   step 1.
+
+### Export — normalised birth metadata
+
+The export panel (`.fr-export-panel`) turns the confirmed birth metadata into a plain-text block the
+user can save or share. It is built entirely from the normalised `state.birth` metadata plus the
+computed chart's lunar/cục fields (`birthMetadata()` → `exportText()`), **never** from the raw voice
+transcript, so what is exported always matches what is displayed and only accurate date/hour/gender
+values are used. The block lists gender, solar birth date, birth hour (with its two-hour giờ branch),
+lunar date + năm can-chi and cục / Mệnh–Thân. Two buttons act on it:
+
+- **Sao chép / Copy** — copies the block via `navigator.clipboard`, falling back to a hidden
+  `<textarea>` + `execCommand("copy")` for older/insecure contexts, and reports success or a
+  select-and-copy-manually hint in `#fr-export-status`.
+- **Tải xuống / Download** — offers the block as `fate-reader-YYYY-MM-DD.txt` (the solar birth date)
+  via a `Blob` object URL.
+
+The panel is fully bilingual (its labels re-render on a language switch, since `renderChart()` calls
+`renderExport()`), so a chart cast from Vietnamese or English voice input exports in the active
+language. The export needs no server call — the metadata already lives on the client.
 
 The 4×4 grid maps each branch to a fixed cell (Tỵ top-left … Hợi bottom-right), with a 2×2 centre
 holding the identity summary — the classic layout.

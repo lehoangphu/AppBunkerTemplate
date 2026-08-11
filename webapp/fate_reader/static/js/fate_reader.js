@@ -69,6 +69,19 @@
       "panel.daivan.title": "Tử vi theo đại vận",
       "panel.daivan.btn": "Xem đại vận",
       "panel.chat.title": "Đối thoại với AI",
+      "panel.export.title": "Xuất thông tin",
+      "export.intro": "Ngày sinh, giờ sinh và giới tính đã chuẩn hoá — dùng để lưu hoặc chia sẻ.",
+      "export.copy": "Sao chép",
+      "export.download": "Tải xuống",
+      "export.copied": "Đã sao chép vào bộ nhớ tạm.",
+      "export.copyFail": "Không sao chép được — hãy chọn và sao chép thủ công.",
+      "export.saved": "Đã tải tệp thông tin.",
+      "export.heading": "Fate Reader — Thông tin lá số",
+      "export.gender": "Giới tính",
+      "export.date": "Ngày sinh (dương lịch)",
+      "export.hour": "Giờ sinh",
+      "export.lunar": "Âm lịch",
+      "export.cuc": "Cục & Mệnh – Thân",
       "chat.intro": "Hỏi bất cứ điều gì về lá số — giải thích thuật ngữ, tên sao, hay ý nghĩa luận giải.",
       "chat.disabled": "Tính năng luận giải bằng AI hiện chưa được bật trên máy chủ. Lá số phía trên vẫn đầy đủ.",
       "chat.placeholder": "Ví dụ: Sao Thất Sát nghĩa là gì?",
@@ -142,6 +155,19 @@
       "panel.daivan.title": "Major life periods (đại vận)",
       "panel.daivan.btn": "Show life periods",
       "panel.chat.title": "Chat with the AI",
+      "panel.export.title": "Export details",
+      "export.intro": "Your normalised birth date, hour and gender — for saving or sharing.",
+      "export.copy": "Copy",
+      "export.download": "Download",
+      "export.copied": "Copied to the clipboard.",
+      "export.copyFail": "Couldn't copy — please select and copy manually.",
+      "export.saved": "Details file downloaded.",
+      "export.heading": "Fate Reader — Birth details",
+      "export.gender": "Gender",
+      "export.date": "Birth date (solar)",
+      "export.hour": "Birth hour",
+      "export.lunar": "Lunar date",
+      "export.cuc": "Cục & Life – Body palace",
       "chat.intro": "Ask anything about your chart — explain a term, a star's name, or what a reading means.",
       "chat.disabled": "AI readings are not enabled on the server right now. The chart above is still complete.",
       "chat.placeholder": "e.g. What does the star Thất Sát mean?",
@@ -609,6 +635,7 @@
     var c = state.chart;
     renderSummary(c);
     renderBoard(c);
+    renderExport();
     // Reset readings each time a new chart is cast (or the language changes).
     $("fr-aspects").innerHTML = "";
     $("fr-daivan").innerHTML = "";
@@ -687,6 +714,119 @@
       "<p>" + c.cucName + t("center.menh") + c.menh.branchName + "</p>" +
       "<p>" + t("center.hour") + c.hourName + "</p>";
     board.appendChild(center);
+  }
+
+  // --- Step 3: export the normalised birth metadata ---------------------
+
+  // The single source of truth for the confirmed, normalised birth data. Everything the user
+  // sees or exports is derived from here — never from the raw voice transcript — so the export
+  // and the on-screen chart always agree and only accurate date/hour/gender values are used.
+  function birthMetadata() {
+    var b = state.birth || {};
+    var c = state.chart;
+    var branch = hourToBranch(b.hour);
+    return {
+      gender: b.gender,
+      genderLabel: genderLabel(b.gender),
+      day: b.day,
+      month: b.month,
+      year: b.year,
+      hourBranch: branch,
+      hourLabel: HOURS[branch],
+      lunar: c ? c.lunar : null,
+      cucName: c ? c.cucName : null,
+      menh: c ? c.menh.branchName : null,
+      than: c ? c.than.branchName : null,
+    };
+  }
+
+  function exportText() {
+    var md = birthMetadata();
+    var lines = [
+      t("export.heading"),
+      "",
+      t("export.gender") + ": " + md.genderLabel,
+      t("export.date") + ": " + md.day + "/" + md.month + "/" + md.year,
+      t("export.hour") + ": " + md.hourLabel,
+    ];
+    if (md.lunar) {
+      lines.push(t("export.lunar") + ": " + md.lunar.day + "/" + md.lunar.month + "/" +
+        md.lunar.year + (md.lunar.leap ? t("sum.leap") : "") + t("sum.yearWord") + md.lunar.yearName);
+    }
+    if (md.cucName) {
+      lines.push(t("export.cuc") + ": " + md.cucName +
+        t("sum.cucBody1") + md.menh + t("sum.cucBody2") + md.than + ".");
+    }
+    return lines.join("\n");
+  }
+
+  function renderExport() {
+    var box = $("fr-export-box");
+    if (box) box.textContent = exportText();
+    var status = $("fr-export-status");
+    if (status) { status.hidden = true; status.classList.remove("fr-export-err"); }
+  }
+
+  function setExportStatus(msg, isErr) {
+    var el = $("fr-export-status");
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = false;
+    el.classList.toggle("fr-export-err", !!isErr);
+  }
+
+  function fallbackCopy(text, done) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "absolute";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      done(ok);
+    } catch (e) {
+      done(false);
+    }
+  }
+
+  function copyExport() {
+    var text = $("fr-export-box").textContent;
+    var done = function (ok) { setExportStatus(ok ? t("export.copied") : t("export.copyFail"), !ok); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, function () { fallbackCopy(text, done); });
+    } else {
+      fallbackCopy(text, done);
+    }
+  }
+
+  function downloadExport() {
+    var md = birthMetadata();
+    var text = $("fr-export-box").textContent;
+    var name = "fate-reader-" + md.year + "-" + pad(md.month) + "-" + pad(md.day) + ".txt";
+    try {
+      var blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      setExportStatus(t("export.saved"), false);
+    } catch (e) {
+      setExportStatus(t("export.copyFail"), true);
+    }
+  }
+
+  function initExport() {
+    var copyBtn = $("fr-export-copy");
+    var dlBtn = $("fr-export-download");
+    if (copyBtn) copyBtn.addEventListener("click", copyExport);
+    if (dlBtn) dlBtn.addEventListener("click", downloadExport);
   }
 
   // --- AI readings & chat ------------------------------------------------
@@ -871,6 +1011,7 @@
     initInput();
     initConfirm();
     initReadings();
+    initExport();
     loadConfig();
     $("fr-restart").addEventListener("click", function () {
       show("input");

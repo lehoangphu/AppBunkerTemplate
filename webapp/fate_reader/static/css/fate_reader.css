@@ -508,3 +508,35 @@
   text-align: center;
   margin: 1.75rem 0 0.5rem;
 }
+
+/* Export panel ---------------------------------------------------------- */
+.fr-export-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.fr-export-intro {
+  margin: 0.25rem 0 0.75rem;
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
+.fr-export-box {
+  margin: 0;
+  padding: 0.9rem 1rem;
+  background: var(--fr-accent-soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.fr-export-status {
+  margin: 0.6rem 0 0;
+  font-size: 0.9rem;
+  color: var(--fr-accent);
+}
+.fr-export-status.fr-export-err {
+  color: var(--accent);
+}
