@@ -154,10 +154,21 @@
 .fr-btn-voice-sm[aria-pressed="true"] {
   background: var(--fr-accent);
   color: #fff;
+  animation: fr-pulse 1.2s ease-in-out infinite;
+}
+/* While recording, the pressed mic glyph blinks so it is obvious capture is live. */
+.fr-btn-voice[aria-pressed="true"] .fr-mic,
+.fr-btn-voice-sm[aria-pressed="true"] .fr-mic {
+  animation: fr-blink 1s step-start infinite;
 }
 @keyframes fr-pulse {
   50% {
     box-shadow: 0 0 0 6px var(--fr-accent-soft);
+  }
+}
+@keyframes fr-blink {
+  50% {
+    opacity: 0.25;
   }
 }
 
@@ -188,9 +199,30 @@
   background: var(--fr-accent-soft);
   color: var(--fr-accent);
 }
+/* A blinking red dot marks the status line while the mic is actively recording. */
+.fr-voice-status.fr-recording::before {
+  content: "";
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-right: 0.45rem;
+  border-radius: 50%;
+  background: #e11d48;
+  vertical-align: baseline;
+  animation: fr-blink 1s step-start infinite;
+}
 .fr-voice-status-error {
   background: rgba(200, 40, 40, 0.1);
   color: #c22;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fr-btn-voice[aria-pressed="true"],
+  .fr-btn-voice-sm[aria-pressed="true"],
+  .fr-btn-voice[aria-pressed="true"] .fr-mic,
+  .fr-btn-voice-sm[aria-pressed="true"] .fr-mic,
+  .fr-voice-status.fr-recording::before {
+    animation: none;
+  }
 }
 
 .fr-error {

@@ -282,6 +282,7 @@
     el.hidden = true;
     el.textContent = "";
     el.classList.remove("fr-voice-status-error");
+    el.classList.remove("fr-recording");
   }
 
   function voiceErrorMsg(code) {
@@ -316,6 +317,7 @@
     activeRec = rec;
     if (btn) btn.setAttribute("aria-pressed", "true");
     setStatus(statusEl, t("voice.listening"), false);
+    if (statusEl) statusEl.classList.add("fr-recording"); // blinking "recording" indicator
 
     rec.onresult = function (e) {
       var text = (e.results[0] && e.results[0][0] && e.results[0][0].transcript) || "";
@@ -327,6 +329,7 @@
     };
     rec.onend = function () {
       if (btn) btn.setAttribute("aria-pressed", "false");
+      if (statusEl) statusEl.classList.remove("fr-recording");
       if (activeRec === rec) activeRec = null;
     };
     try {
@@ -334,6 +337,7 @@
     } catch (err) {
       activeRec = null;
       if (btn) btn.setAttribute("aria-pressed", "false");
+      if (statusEl) statusEl.classList.remove("fr-recording");
       setStatus(statusEl, t("voice.couldNotStart"), true);
     }
   }

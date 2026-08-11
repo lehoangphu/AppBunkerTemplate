@@ -147,7 +147,10 @@ them.
    to match the UI language); the spoken transcript is parsed for date/hour + gender and dropped into
    the fields. **Every mic press gives immediate feedback** in a status line (`#fr-voice-status`):
    "listening…", then the heard text, or a specific error (mic permission denied, no speech heard,
-   network failure, no microphone). Pressing the button again while listening stops it, and a double
+   network failure, no microphone). **While the mic is actively recording** the status line shows a
+   blinking red dot (`.fr-recording`) and the pressed mic glyph blinks/pulses, so it is unmistakable
+   that capture is live; the indicator clears on result, error or stop (respects
+   `prefers-reduced-motion`). Pressing the button again while listening stops it, and a double
    start is guarded. Voice is **progressive** — when `SpeechRecognition` is missing, the mic buttons
    hide and typing still works.
 2. **Confirm/Edit** — echoes the captured data for the user to confirm. "Chỉnh sửa" reveals dropdowns
