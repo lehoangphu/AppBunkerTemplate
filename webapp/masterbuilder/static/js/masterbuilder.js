@@ -85,6 +85,7 @@
       "stat.apps": "Apps",
       "stat.users": "Users",
       "stat.avgComplete": "Avg. run time",
+      "stat.cost": "Total cost",
       "stat.perApp": "Tasks per app",
       "stat.byDay": "By day",
       "stat.byWeek": "By week",
@@ -169,6 +170,7 @@
       "stat.apps": "Ứng dụng",
       "stat.users": "Người dùng",
       "stat.avgComplete": "TG chạy TB",
+      "stat.cost": "Tổng chi phí",
       "stat.perApp": "Công việc theo ứng dụng",
       "stat.byDay": "Theo ngày",
       "stat.byWeek": "Theo tuần",
@@ -313,7 +315,54 @@
       newAppInput.focus();
     }
   }
-  appSelect.addEventListener("change", syncNewAppField);
+
+  // Remember which app was last selected/filed so the picker defaults back to it — across a page
+  // reload and a browser restart — instead of snapping to the first app every time. Persisted in
+  // localStorage under APP_KEY; "__new__" is never persisted (a reload should not reopen the
+  // create-a-new-app field), and a stored name is only restored when it is still a real option.
+  const APP_KEY = "mb-app-selected";
+
+  function persistApp(name) {
+    if (!name || name === "__new__") {
+      return;
+    }
+    try {
+      window.localStorage.setItem(APP_KEY, name);
+    } catch (_e) {
+      /* localStorage may be unavailable */
+    }
+  }
+
+  function selectApp(name) {
+    if (!name) {
+      return false;
+    }
+    const match = Array.prototype.slice.call(appSelect.options).some(function (opt) {
+      return opt.value === name && opt.value !== "__new__";
+    });
+    if (match) {
+      appSelect.value = name;
+      return true;
+    }
+    return false;
+  }
+
+  function restoreApp() {
+    let saved = null;
+    try {
+      saved = window.localStorage.getItem(APP_KEY);
+    } catch (_e) {
+      saved = null;
+    }
+    if (saved) {
+      selectApp(saved);
+    }
+  }
+
+  appSelect.addEventListener("change", function () {
+    syncNewAppField();
+    persistApp(appSelect.value);
+  });
 
   function chosenApp() {
     if (appSelect.value === "__new__") {
@@ -593,6 +642,11 @@
     return row;
   }
 
+  function fmtUsd(amount) {
+    const n = (typeof amount === "number" && isFinite(amount)) ? amount : 0;
+    return "$" + n.toFixed(2);
+  }
+
   function renderStatCards() {
     statCards.innerHTML = "";
     const totals = (statData && statData.totals) || {};
@@ -602,6 +656,7 @@
     statCards.appendChild(statCard("stat.done", totals.done || 0));
     statCards.appendChild(statCard("stat.apps", totals.apps || 0));
     statCards.appendChild(statCard("stat.users", totals.users || 0));
+    statCards.appendChild(statCard("stat.cost", fmtUsd(totals.costUsd)));
 
     const avg = document.createElement("div");
     avg.className = "mb-stat-card";
@@ -637,7 +692,7 @@
         { value: a.running || 0, cls: "mb-seg-running" },
         { value: a.ready || 0, cls: "mb-seg-ready" },
       ];
-      const valueText = (a.total || 0) + " (" + (a.done || 0) + " " + t("stat.doneShort") + ")";
+      const valueText = (a.total || 0) + " (" + (a.done || 0) + " " + t("stat.doneShort") + ") · " + fmtUsd(a.cost);
       statApp.appendChild(barRow(a.app, segs, max, valueText));
     });
   }
@@ -679,7 +734,7 @@
     const max = users.reduce(function (m, u) { return Math.max(m, u.total); }, 0);
     users.forEach(function (u) {
       const segs = [{ value: u.total || 0, cls: "mb-seg-ready" }];
-      const valueText = (u.total || 0) + " (" + (u.done || 0) + " " + t("stat.doneShort") + ")";
+      const valueText = (u.total || 0) + " (" + (u.done || 0) + " " + t("stat.doneShort") + ") · " + fmtUsd(u.cost);
       statViewEl.appendChild(barRow(u.user, segs, max, valueText));
     });
   }
@@ -919,9 +974,17 @@
 
     if (ok) {
       note(addNote, t("add.success"), false);
+      const filedApp = (pendingTask && pendingTask.payload && pendingTask.payload.app) || "";
       instructionInput.value = "";
-      appSelect.selectedIndex = 0;
       newAppInput.value = "";
+      // Keep the picker on the app just filed (persisted so it also survives a browser restart)
+      // rather than snapping back to the first app, since tasks are usually filed in batches for the
+      // same app. A brand-new app is not yet an option in the list, so the picker falls back to the
+      // first real app; the name is still remembered and re-selected once that app exists.
+      if (!selectApp(filedApp)) {
+        appSelect.selectedIndex = 0;
+      }
+      persistApp(appSelect.value);
       attachedPictures = [];
       renderPictures();
       note(pictureError, "", true);
@@ -1310,6 +1373,7 @@
 
   initTalkToEdit();
 
+  restoreApp();
   syncNewAppField();
   refresh();
   // Keep the board fresh as other agents drain it, but only while the Queue tab is showing.

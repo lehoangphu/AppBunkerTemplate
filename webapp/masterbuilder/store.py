@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import uuid
 from datetime import datetime, timezone
@@ -109,6 +110,13 @@ _ORDER = {
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Treat a naive datetime as UTC so tz-aware and tz-naive rows can be subtracted safely."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
 
 
 def _iso(value) -> str | None:
@@ -375,6 +383,48 @@ def complete_task(task_id: str) -> dict | None:
 _MAX_DAYS = 60      # cap the day series so the response stays small on a long-lived queue
 _MAX_WEEKS = 26     # ~6 months of weeks
 
+# What a task "costs" in USD. There is no per-token billing wired into the queue, so the honest,
+# tunable proxy for cost is **agent runtime**: an agent holds a session for as long as a task runs,
+# and that compute is what money is spent on. Cost is therefore `running_hours * rate`, where the
+# rate is a flat USD/hour that the operator can override with MASTERBUILDER_COST_USD_PER_HOUR without
+# a code change (e.g. to match a real machine/model bill). A ready task has not run yet, so it costs
+# nothing; a running task accrues cost from when it was claimed up to now; a completed task's cost is
+# fixed at its claimed→completed span.
+_DEFAULT_COST_USD_PER_HOUR = 6.0
+
+
+def cost_rate_usd_per_hour() -> float:
+    """The USD/hour rate used to price a task's runtime. Env-overridable, never negative."""
+    raw = os.environ.get("MASTERBUILDER_COST_USD_PER_HOUR", "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if value >= 0:
+                return value
+        except ValueError:
+            pass
+    return _DEFAULT_COST_USD_PER_HOUR
+
+
+def _task_cost_usd(status: str, claimed_at, completed_at, now: datetime, rate: float) -> float:
+    """Price one task from its runtime. ready → 0; running → now − claimed; done → completed − claimed."""
+    if not claimed_at:
+        return 0.0
+    if status == DONE and completed_at:
+        end = completed_at
+    elif status == RUNNING:
+        end = now
+    else:
+        return 0.0
+    # Postgres stores TIMESTAMPTZ (tz-aware); some backends (e.g. SQLite) return naive datetimes, so
+    # coerce both sides to UTC before subtracting rather than raising on a naive/aware mismatch.
+    claimed_at = _as_utc(claimed_at)
+    end = _as_utc(end)
+    seconds = (end - claimed_at).total_seconds()
+    if seconds <= 0:
+        return 0.0
+    return (seconds / 3600.0) * rate
+
 
 def _app_of(payload: dict, title: str) -> str:
     app = payload.get("app") if isinstance(payload, dict) else None
@@ -425,6 +475,9 @@ def stats() -> dict:
     by_day: dict[str, dict] = {}
     by_week: dict[str, dict] = {}
     complete_durations: list[float] = []
+    rate = cost_rate_usd_per_hour()
+    now = _now()
+    total_cost = 0.0
 
     def _bucket(store_: dict, key: str) -> dict:
         slot = store_.get(key)
@@ -441,14 +494,21 @@ def stats() -> dict:
         status = row.status if row.status in totals else READY
         totals[status] += 1
 
+        cost = _task_cost_usd(status, row.claimed_at, row.completed_at, now, rate)
+        total_cost += cost
+
         app = _app_of(payload, row.title or "")
-        app_slot = by_app.setdefault(app, {"app": app, "total": 0, READY: 0, RUNNING: 0, DONE: 0})
+        app_slot = by_app.setdefault(
+            app, {"app": app, "total": 0, READY: 0, RUNNING: 0, DONE: 0, "cost": 0.0}
+        )
         app_slot["total"] += 1
         app_slot[status] += 1
+        app_slot["cost"] += cost
 
         user = _user_of(payload)
-        user_slot = by_user.setdefault(user, {"user": user, "total": 0, DONE: 0})
+        user_slot = by_user.setdefault(user, {"user": user, "total": 0, DONE: 0, "cost": 0.0})
         user_slot["total"] += 1
+        user_slot["cost"] += cost
         if status == DONE:
             user_slot[DONE] += 1
 
@@ -483,6 +543,11 @@ def stats() -> dict:
 
     by_app_list = sorted(by_app.values(), key=lambda a: (-a["total"], a["app"].lower()))
     by_user_list = sorted(by_user.values(), key=lambda u: (-u["total"], u["user"].lower()))
+    # Round each aggregate to cents so the client renders exact currency, not a long float.
+    for slot in by_app_list:
+        slot["cost"] = round(slot["cost"], 2)
+    for slot in by_user_list:
+        slot["cost"] = round(slot["cost"], 2)
 
     avg_seconds = (sum(complete_durations) / len(complete_durations)) if complete_durations else None
 
@@ -495,6 +560,8 @@ def stats() -> dict:
             "apps": len(by_app),
             "users": len(by_user),
             "avgCompleteSeconds": avg_seconds,
+            "costUsd": round(total_cost, 2),
+            "costRateUsdPerHour": rate,
         },
         "byApp": by_app_list,
         "byUser": by_user_list,
