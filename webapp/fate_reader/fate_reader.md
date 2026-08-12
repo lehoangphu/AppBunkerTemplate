@@ -24,6 +24,7 @@ webapp/fate_reader/
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries + per-aspect deep detail + đại vận readings, chat, chart comparison, voice-dictation cleanup
+  cache.py                          # server-side cache (fate_reader_readings) + background pre-generation of the AI readings
   translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
   speech.py                         # Azure AI Speech token minting for the chat's server-token voice dictation (key stays server-side)
   compare.py                        # deterministic tương hợp / xung khắc between two charts (pure maths)
@@ -262,6 +263,45 @@ comparable reader interprets. Instead:
   server-side, matched by a 180s client `timeoutMs` — so it no longer trips the default 45s/20s
   timeouts and surfaces a spurious "Có lỗi kết nối"; the `/api/aspect-detail` deep reading uses the
   same 180s budget, and the đại vận overview uses 90s.
+
+**Every AI reading is cached and pre-generated, so "view more" is instant.** The four reading
+endpoints (`/api/interpret`, `/api/aspect-detail`, `/api/dai-van`, `/api/dai-van/detail`) all go
+through `cache.py` before touching terra:
+
+- **Cache key.** A SHA-256 of `(kind, lang, index, chart-brief)`, where the *chart brief* is the exact
+  text `llm._chart_brief` hands the model. Two casts that present the model with identical facts (same
+  chart, same `viewYear`) therefore share a cached reading, and the key is per-language and per period/
+  aspect. The reading is stored as JSON `{"v": <reading>}` so a dict (the aspect summaries) and a string
+  (the details/overview) share one code path.
+- **Two tiers.** An in-process LRU (`cache._MEM_MAX`, ~1024 entries) for instant hits, backed by the
+  `fate_reader_readings` table so a reading survives a restart and is shared across the process's
+  threads. A DB miss just costs the original terra call — the cache is never load-bearing.
+- **In-flight de-duplication.** A per-key lock means a background warm task and a user tap on the same
+  period never both call terra: the second waits on the first and gets the cached result. terra is
+  called **at most once** per `(chart, kind, index, lang)`.
+- **Pre-generation (warming).** Loading the đại vận overview kicks off background generation of *every*
+  eligible period's detail (`cache.warm_dai_van_details`); loading the aspect summaries warms *every*
+  aspect's deep reading (`cache.warm_aspect_details`). By the time the reader taps, it is usually
+  already cached, so the panel opens instantly instead of on a fresh 6000-token call. Saving a chart
+  warms the overview, all period details and all aspect details (`cache.warm_saved_chart`), so
+  re-opening a saved chart is immediate. Warming runs on a small **bounded** pool
+  (`cache._WARM_WORKERS`, 3) — terra shares one Azure key with realtime/FLUX and has real rate limits,
+  so concurrency is capped rather than one-thread-per-period-per-user; a warm task that finds its key
+  already cached returns at once.
+- **Language strategy.** The cache is keyed by language, and warming only warms the language the reader
+  is currently viewing — switching language and re-opening generates that reading once, then caches it,
+  so a switch never *re-*generates a reading it has produced before. This bounds terra cost (no eager
+  double-language generation) while still making every subsequent view instant.
+- **Failure handling.** An `LLMError` is propagated to the caller and **never cached**, so a transient
+  terra 502/timeout is retried on the next request rather than remembered. Warm tasks swallow and log
+  every failure (`fate_reader warm miss …`), so one period failing to pre-generate never affects the
+  panel — the reader simply generates that one on tap.
+- **Degradation.** `cache.CACHE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)` — `RuntimeError`
+  because `db.get_engine()` raises it when no database is configured. With the database down or
+  unconfigured the cache silently falls back to the in-memory tier (still instant within a process),
+  and failing that to generating on demand — exactly today's behaviour. The `fate_reader_readings`
+  table is created lazily and is concurrency-tolerant, like `fate_reader_charts`.
+
 
 `POST /api/chart` also accepts `lang` — it only affects the language of a validation error message;
 the chart itself is language-neutral data the client renders.
@@ -579,7 +619,7 @@ introduced by this app. All are read server-side.
 | `AZURE_OPENAI_TERRA_KEY` | terra api-key | `.env`, App Service |
 | `AZURE_OPENAI_TERRA_DEPLOYMENT` | terra deployment name | `.env`, App Service |
 | `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | Azure Speech, for the chat's server-token voice dictation | `.env`, App Service |
-| `DATABASE_URL` (or the Azure `*_CONNECTIONSTRING` shapes) | saved-charts storage | `.env`, App Service |
+| `DATABASE_URL` (or the Azure `*_CONNECTIONSTRING` shapes) | saved-charts storage **and the reading cache** (`fate_reader_readings`) | `.env`, App Service |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | platform Google sign-in for saving | `.env`, App Service |
 
 The terra and Azure Speech credentials are already on the App Service, so the reading and the chat's
@@ -594,7 +634,8 @@ back to the browser recogniser when those are off.
 | Condition | Effect |
 | --------- | ------ |
 | terra unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes (`/api/interpret`, `/api/aspect-detail`, `/api/dai-van`, `/api/chat`) return 503/502, never 500. `/api/translate` returns the glossary-only map, so the English board keeps its structural terms in English and any remaining proper noun falls back to Vietnamese. |
-| Aspect summary loaded, detail failing | Each aspect card shows its summary regardless; if expanding one fails to fetch its deep reading the card shows a localised note in place and stays usable, and other aspects are unaffected. Details are fetched only on expand and cached per aspect for the session. |
+| Reading cache DB down / unconfigured | The `fate_reader_readings` cache falls back to the in-process LRU tier (still instant within a process), and failing that to generating on demand — i.e. exactly the pre-cache behaviour. Warming is best-effort and no-ops when the reading is already cached or terra is off. A cache failure never surfaces to the reader and never 500s. |
+| Aspect summary loaded, detail failing | Each aspect card shows its summary regardless; if expanding one fails to fetch its deep reading the card shows a localised note in place and stays usable, and other aspects are unaffected. Details are fetched only on expand, warmed in the background on summary load, and cached server-side (per chart+aspect+lang) plus per aspect in `state.aspectDetails` for the session. A failed reading is not cached, so a retry can succeed. |
 | English UI, chart just cast | The board renders immediately in Vietnamese, then `/api/translate` fills in English proper nouns/prose in place (a few seconds cold, ~1–2s once the process's star vocabulary is cached). A translate failure leaves the Vietnamese board untouched — never an error to the user. |
 | Browser without `SpeechRecognition` | The **birth-input and save-name** mics hide (a hint tells the user to type). The **chat** mic still works whenever `/config` `voice` is true (the Azure server-token path doesn't need `SpeechRecognition`); it hides only when Azure voice is also off. Everything else works. |
 | Chat voice: Azure Speech or terra unconfigured | `/config` `voice:false`; the chat mic falls back to the browser `SpeechRecognition` where available, else hides. `POST /speech/token` → 502/503 and `POST /api/voice` → 503/502, never 500. |

@@ -1,0 +1,321 @@
+"""Server-side cache and background pre-generation for Fate Reader's AI readings.
+
+The chart maths is instant, but every *reading* (aspect summaries, đại vận overview, and the two
+on-demand "detail" panels) is a terra call that takes 2–6s each — and the đại vận detail, at up to
+6000 tokens, is the heaviest. Tapping "view more" therefore felt slow. This module removes that wait
+two ways:
+
+1. **Cache.** Every reading is stored keyed by ``(kind, index, lang, chart signature)`` — in a small
+   in-process LRU for speed, and in the ``fate_reader_readings`` table so it survives a restart and is
+   shared across the workers/threads of the one process. A reading is generated once and thereafter
+   returned instantly, in either language.
+
+2. **Warm ahead.** When the reader loads the đại vận overview (or the aspect summaries), we kick off
+   background generation of every eligible period's detail (or every aspect's deep reading)
+   concurrently through a small bounded pool, so by the time they tap a period it is already cached.
+   Saving a chart warms it too, so re-opening a saved chart is immediate.
+
+Everything degrades exactly like the rest of the app: :func:`db.get_engine` raises ``RuntimeError``
+when no database is configured, connectivity failures surface as ``SQLAlchemyError``/``OSError``, and
+:data:`CACHE_ERRORS` gathers all three so a missing or unreachable database silently falls back to the
+in-memory cache (and, failing that, to generating on demand). The cache is never load-bearing: a miss
+just costs the original terra call.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import threading
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+
+from sqlalchemy import (
+    Column,
+    DateTime,
+    MetaData,
+    String,
+    Table,
+    Text,
+    insert,
+    inspect,
+    select,
+)
+from sqlalchemy.exc import SQLAlchemyError
+
+import db
+
+from . import llm
+
+_log = logging.getLogger(__name__)
+
+# The same "database is unavailable" tuple the rest of the app uses. RuntimeError matters because
+# db.get_engine() raises it when no connection string is configured, so a narrow except would turn a
+# missing database into a crash in a background warm thread instead of a clean no-op.
+CACHE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
+
+TABLE_PREFIX = "fate_reader_"
+
+metadata = MetaData()
+
+# One row per generated reading. The payload is JSON ``{"v": <reading>}`` so a reading that is a dict
+# (the aspect summaries) and one that is a string (the details/overview) share one column and one code
+# path. Keyed by a content hash of everything the model saw, so an identical chart in the same
+# language reuses the same reading.
+readings = Table(
+    f"{TABLE_PREFIX}readings",
+    metadata,
+    Column("cache_key", String(64), primary_key=True),
+    Column("content", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False, index=True),
+)
+
+# In-process LRU. Bounds memory (each reading is a few KB) while keeping the hot set instant even when
+# the database is down or slow. Guarded by its own lock; independent of the DB layer.
+_MEM_MAX = 1024
+_mem: "OrderedDict[str, str]" = OrderedDict()
+_mem_lock = threading.Lock()
+
+# Per-key generation locks. When a warm task and a user tap race on the same key, the second waits on
+# the first and gets the cached result — so terra is called at most once per (chart, kind, index,
+# lang), never twice.
+_inflight_lock = threading.Lock()
+_inflight: "dict[str, threading.Lock]" = {}
+
+# A small, shared, bounded pool for background warming. Deliberately tiny: terra shares one Azure key
+# with realtime/FLUX and has real rate limits, so we cap concurrency rather than fan out one thread
+# per period per user. Warm tasks that hit an already-cached key return almost immediately, so the
+# queue drains fast.
+_WARM_WORKERS = 3
+_executor = ThreadPoolExecutor(max_workers=_WARM_WORKERS, thread_name_prefix="fr-warm")
+
+_schema_lock = threading.Lock()
+_schema_ready = False
+
+
+# --- schema (lazy, degrading) ------------------------------------------------
+
+
+def _ensure_schema() -> bool:
+    """Create the readings table on first use; return False if the database is unavailable.
+
+    Lazy and tolerant of a concurrent creator exactly like ``schema.ensure_schema`` — but it never
+    raises, because a warm task runs off the request thread and a caching failure must only cost the
+    cache, never the app.
+    """
+    global _schema_ready
+    if _schema_ready:
+        return True
+    with _schema_lock:
+        if _schema_ready:
+            return True
+        try:
+            engine = db.get_engine()
+            try:
+                metadata.create_all(engine, checkfirst=True)
+            except SQLAlchemyError:
+                if readings.name not in set(inspect(engine).get_table_names()):
+                    raise
+            _schema_ready = True
+            return True
+        except CACHE_ERRORS:
+            return False
+
+
+# --- key + memory layer ------------------------------------------------------
+
+
+def _key(kind: str, lang: str, index, chart: dict) -> str:
+    """A stable content hash of everything that determines the reading.
+
+    The signature is the chart *brief* the model actually reads — so any two charts that present the
+    model with the same facts (and the same kind/index/language) correctly share a cached reading —
+    plus the kind, the period/aspect index and the language.
+    """
+    brief = llm._chart_brief(chart)  # noqa: SLF001 — the brief is the model's exact input.
+    raw = f"{kind}\x1f{llm._norm_lang(lang)}\x1f{index}\x1f{brief}"  # noqa: SLF001
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _mem_get(key: str) -> str | None:
+    with _mem_lock:
+        val = _mem.get(key)
+        if val is not None:
+            _mem.move_to_end(key)
+        return val
+
+
+def _mem_put(key: str, payload: str) -> None:
+    with _mem_lock:
+        _mem[key] = payload
+        _mem.move_to_end(key)
+        while len(_mem) > _MEM_MAX:
+            _mem.popitem(last=False)
+
+
+def _key_lock(key: str) -> threading.Lock:
+    with _inflight_lock:
+        lock = _inflight.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _inflight[key] = lock
+        return lock
+
+
+# --- database layer (all silently degrading) ---------------------------------
+
+
+def _db_get(key: str) -> str | None:
+    if not db.is_configured() or not _ensure_schema():
+        return None
+    try:
+        with db.get_engine().connect() as conn:
+            row = conn.execute(
+                select(readings.c.content).where(readings.c.cache_key == key)
+            ).first()
+        return row[0] if row else None
+    except CACHE_ERRORS:
+        return None
+
+
+def _db_put(key: str, payload: str) -> None:
+    if not db.is_configured() or not _ensure_schema():
+        return
+    try:
+        with db.get_engine().begin() as conn:
+            exists = conn.execute(
+                select(readings.c.cache_key).where(readings.c.cache_key == key)
+            ).first()
+            if exists:
+                return
+            conn.execute(
+                insert(readings).values(
+                    cache_key=key,
+                    content=payload,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+    except CACHE_ERRORS:
+        # Includes the IntegrityError of a concurrent writer inserting the same key — a harmless race,
+        # since both wrote the same content.
+        return
+
+
+# --- public API --------------------------------------------------------------
+
+
+def reading(kind: str, lang: str, index, chart: dict, produce):
+    """Return a cached reading, or generate it with ``produce`` and cache it.
+
+    ``produce`` is a zero-arg callable returning the reading (a str or a dict). It is called at most
+    once per key even under concurrent access, and any :class:`llm.LLMError` it raises propagates
+    unchanged (and is *not* cached), so a transient terra failure is retried next time rather than
+    remembered.
+    """
+    try:
+        key = _key(kind, lang, index, chart)
+    except (KeyError, TypeError, ValueError):
+        # A malformed chart can't be keyed; let produce() run (and raise the real validation error).
+        return produce()
+
+    payload = _mem_get(key)
+    if payload is None:
+        payload = _db_get(key)
+        if payload is not None:
+            _mem_put(key, payload)
+    if payload is not None:
+        try:
+            return json.loads(payload)["v"]
+        except (ValueError, KeyError, TypeError):
+            pass  # Corrupt cache entry — regenerate below.
+
+    lock = _key_lock(key)
+    with lock:
+        # Re-check inside the lock: a racing caller may have produced it while we waited.
+        payload = _mem_get(key)
+        if payload is None:
+            payload = _db_get(key)
+        if payload is not None:
+            _mem_put(key, payload)
+            try:
+                return json.loads(payload)["v"]
+            except (ValueError, KeyError, TypeError):
+                pass
+
+        value = produce()
+        payload = json.dumps({"v": value}, ensure_ascii=False)
+        _mem_put(key, payload)
+        _db_put(key, payload)
+        return value
+
+
+def _warm_one(kind: str, lang: str, index, chart: dict, produce) -> None:
+    """Generate and cache one reading in the background, swallowing every failure.
+
+    A warm is best-effort: terra can 502 or time out for one period without the panel caring, and the
+    reader will simply generate that one on tap. We log so a rising failure rate is visible.
+    """
+    try:
+        reading(kind, lang, index, chart, produce)
+    except llm.LLMError:
+        _log.warning("fate_reader warm miss kind=%s index=%s lang=%s", kind, index, lang)
+    except Exception:  # noqa: BLE001 — a warm thread must never take the process down.
+        _log.exception("fate_reader warm crashed kind=%s index=%s", kind, index)
+
+
+def warm_dai_van_details(chart: dict, lang: str) -> None:
+    """Kick off background generation of every eligible đại vận detail for this chart+language."""
+    if not llm.is_enabled():
+        return
+    try:
+        periods = llm.dai_van_periods(chart)
+    except (KeyError, TypeError, ValueError):
+        return
+    for period in periods:
+        idx = period.get("index")
+        if idx is None:
+            continue
+        _executor.submit(
+            _warm_one,
+            "dai_van_detail",
+            lang,
+            idx,
+            chart,
+            lambda c=chart, i=idx, l=lang: llm.interpret_dai_van_detail(c, i, l),
+        )
+
+
+def warm_aspect_details(chart: dict, lang: str) -> None:
+    """Kick off background generation of every aspect's deep reading for this chart+language."""
+    if not llm.is_enabled():
+        return
+    for entry in llm.aspects():
+        key = entry.get("key")
+        if not key:
+            continue
+        _executor.submit(
+            _warm_one,
+            "aspect_detail",
+            lang,
+            key,
+            chart,
+            lambda c=chart, k=key, l=lang: llm.interpret_aspect_detail(c, k, l),
+        )
+
+
+def warm_saved_chart(chart: dict, lang: str) -> None:
+    """Warm everything worth pre-computing for a chart the reader just saved.
+
+    Precomputes the đại vận overview and every period detail (the heaviest, most-complained path) plus
+    each aspect's deep reading, so opening the saved chart later is instant. Bounded by the shared warm
+    pool, and every task no-ops if the reading is already cached.
+    """
+    if not llm.is_enabled():
+        return
+    _executor.submit(
+        _warm_one, "dai_van", lang, "", chart, lambda c=chart, l=lang: llm.interpret_dai_van(c, l)
+    )
+    warm_dai_van_details(chart, lang)
+    warm_aspect_details(chart, lang)

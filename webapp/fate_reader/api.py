@@ -16,7 +16,7 @@ from flask import jsonify, request
 
 import auth
 
-from . import compare, llm, speech, store, translate, tuvi
+from . import cache, compare, llm, speech, store, translate, tuvi
 
 _MIN_YEAR = 1900
 _MAX_YEAR = 2100
@@ -190,9 +190,14 @@ def register_api(bp) -> None:
         if not llm.is_enabled():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
         try:
-            aspects = llm.interpret_aspects(chart, lang)
+            aspects = cache.reading(
+                "aspects", lang, "", chart, lambda: llm.interpret_aspects(chart, lang)
+            )
         except llm.LLMError as exc:
             return jsonify({"error": "llm", "message": str(exc)}), 502
+        # The reader is now looking at the summaries; warm each aspect's deep reading in the
+        # background so expanding a card is instant.
+        cache.warm_aspect_details(chart, lang)
         return jsonify({"aspects": aspects})
 
     @bp.route("/api/aspect-detail", methods=["POST"])
@@ -212,7 +217,10 @@ def register_api(bp) -> None:
         if not llm.is_enabled():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
         try:
-            text = llm.interpret_aspect_detail(chart, key, lang)
+            text = cache.reading(
+                "aspect_detail", lang, key, chart,
+                lambda: llm.interpret_aspect_detail(chart, key, lang),
+            )
         except llm.LLMError as exc:
             return jsonify({"error": "llm", "message": str(exc)}), 502
         return jsonify({"aspect": key, "detail": text})
@@ -227,9 +235,14 @@ def register_api(bp) -> None:
         if not llm.is_enabled():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
         try:
-            summary = llm.interpret_dai_van(chart, lang)
+            summary = cache.reading(
+                "dai_van", lang, "", chart, lambda: llm.interpret_dai_van(chart, lang)
+            )
         except llm.LLMError as exc:
             return jsonify({"error": "llm", "message": str(exc)}), 502
+        # Pre-generate every period's year-by-year detail in the background so tapping a period is
+        # instant instead of a fresh 6000-token call.
+        cache.warm_dai_van_details(chart, lang)
         return jsonify({"summary": summary, "periods": llm.dai_van_periods(chart)})
 
     @bp.route("/api/dai-van/detail", methods=["POST"])
@@ -246,7 +259,10 @@ def register_api(bp) -> None:
         if not llm.is_enabled():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
         try:
-            text = llm.interpret_dai_van_detail(chart, index, lang)
+            text = cache.reading(
+                "dai_van_detail", lang, index, chart,
+                lambda: llm.interpret_dai_van_detail(chart, index, lang),
+            )
         except llm.LLMError as exc:
             return jsonify({"error": "llm", "message": str(exc)}), 502
         return jsonify({"text": text})
@@ -307,6 +323,9 @@ def register_api(bp) -> None:
             )
         except store.SAVE_ERRORS:
             return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        # Precompute the đại vận overview, every period detail and each aspect's deep reading in the
+        # background, so opening this saved chart later is instant.
+        cache.warm_saved_chart(chart, lang)
         return jsonify(saved)
 
     @bp.route("/api/saved/<chart_id>", methods=["GET"])
