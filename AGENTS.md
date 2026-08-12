@@ -643,6 +643,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 | **GPT realtime** | Azure OpenAI — realtime speech-to-speech (voice) | `gpt-realtime-2.1` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION` (`2025-04-01-preview`), `AZURE_OPENAI_REALTIME_DEPLOYMENT` |
 | **GPT realtime translate** | Azure OpenAI — realtime speech translation (voice), on its own `/openai/v1/realtime/translations` path | `gpt-realtime-translate` | shares `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` (takes **no** api-version); deployment name in `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` |
 | **FLUX.2-pro** | Foundry — text-to-image generation (Black Forest Labs) | `FLUX.2-pro` | `AZURE_FLUX_ENDPOINT`, `AZURE_FLUX_KEY`, `AZURE_FLUX_DEPLOYMENT` |
+| **MAI-Image-2.5-Flash** | Foundry — text-to-image generation (Microsoft), on its own `/mai/v1/images/generations` path | `MAI-Image-2.5-Flash` | `AZURE_MAI_IMAGE_ENDPOINT`, `AZURE_MAI_IMAGE_KEY`, `AZURE_MAI_IMAGE_DEPLOYMENT` |
 
 - The two realtime deployments **share one Azure OpenAI resource**, so they reuse the same
   `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_API_VERSION` and differ only by
@@ -657,17 +658,25 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   ones and terra, so `AZURE_FLUX_KEY` is again the identical value. `AZURE_FLUX_ENDPOINT` is
   `AZURE_OPENAI_ENDPOINT` plus `/providers/blackforestlabs/v1/flux-2-pro`; it is **not** an Azure
   OpenAI path, so none of the `/openai/…` conventions apply to it.
+- **`MAI-Image-2.5-Flash` is the exception: it lives on a resource of its own**,
+  `phucredituswest-resource` in `westus`, so `AZURE_MAI_IMAGE_KEY` is a genuinely distinct value and
+  rotating it takes out nothing else. Its path is `/mai/v1/images/generations` — a third shape again,
+  neither `/openai/…` nor the Black Forest Labs one. **Two image models now exist**: reach for
+  FLUX.2-pro when you want its look or a JPEG, and MAI-Image-2.5-Flash when you want PNG or a
+  non-square aspect ratio (FLUX ignores size; this one honours `width`/`height`).
 
   | Variable | Resource | Resource group | Subscription |
   | -------- | -------- | -------------- | ------------ |
   | `AZURE_SPEECH_KEY` | `PhuAzureSpeech` | `AI-Hub` | MSFT Employee 150 with limit |
   | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_TERRA_KEY`, `AZURE_FLUX_KEY` | `phucredituscentral-resource` | `AI-Hub` | MSFT Employee 150 with limit |
+  | `AZURE_MAI_IMAGE_KEY` | `phucredituswest-resource` | `AI-Hub` | MSFT Employee 150 with limit |
   | `AZURE_OPENAI_GPT5_KEY` | `phuopenai-resource` | `AI_150NoLimit` | 150 credit with pay, no limit |
   | `AZURE_PHI4_API_KEY` | `FoundryNoLimit` | `AI_150NoLimit` | 150 credit with pay, no limit |
 
   They are spread across two subscriptions, so `az cognitiveservices account keys list` finds only
   some of them until you `az account set --subscription` to the right one.
-- **Only `AZURE_OPENAI_*` (realtime), `AZURE_OPENAI_TERRA_*`, `AZURE_FLUX_*`, `AZURE_SPEECH_*` and
+- **Only `AZURE_OPENAI_*` (realtime), `AZURE_OPENAI_TERRA_*`, `AZURE_FLUX_*`, `AZURE_MAI_IMAGE_*`,
+  `AZURE_SPEECH_*` and
   `COMMUNICATION_SERVICES_CONNECTION_STRING` are set on the App Service.** gpt-5-mini and Phi-4 are
   configured for local development only, so an app that ships using them must have its variables
   added to the web app first or it will work locally and fail in production:
@@ -930,6 +939,38 @@ Verified end to end against the live deployment. It is a **Black Forest Labs** m
   build on it without checking.
 - The key is shared with realtime and terra (see the resource table above), so an image feature
   failing on auth means the Translator is about to fail too.
+
+#### Calling MAI-Image-2.5-Flash — image generation, findings, do not re-probe
+
+Verified end to end against the live deployment. A **Microsoft** image model on Foundry, on a third
+URL shape again — neither `/openai/…` nor the Black Forest Labs path — so no `api-version` applies.
+
+- **URL:** `AZURE_MAI_IMAGE_ENDPOINT` exactly as configured —
+  `https://phucredituswest-resource.services.ai.azure.com/mai/v1/images/generations`. Auth is an
+  **`api-key` header**. **No `api-version`.**
+- **`model` and `prompt` are both mandatory.** Omitting `model` returns `no_model_name`; omitting
+  `prompt` returns `invalid_request` ("Prompt must be provided, and must be a non empty string").
+- Minimal working body: `{"model": "MAI-Image-2.5-Flash", "prompt": "..."}`.
+- **The model name is case-insensitive here** — `mai-image-2.5-flash` works. This is the *opposite*
+  of FLUX.2-pro, whose lowercase form 404s, so don't carry that habit across.
+- **Size is `width` / `height` as integers, and unlike FLUX they are genuinely honoured.** The
+  `size: "1792x1024"` string and `n` are **accepted and silently ignored** (you always get exactly
+  one 1024×1024 image and no error), so verify the bytes rather than trusting a 200.
+- **Total pixels may not exceed 1056768**, and oversize is a real `unsupported_request_value` error
+  rather than a silent downgrade. The error helpfully names the ceilings: 1024×1024, or 1366×768
+  for 16:9.
+- **Dimensions snap to a multiple of 16** — asking for 1366×768 returns **1360×768**. Round the
+  request yourself if the exact size matters downstream.
+- **Response:** `{"created": <ts>, "data": [{"b64_json": "<base64>"}], "model", "size", "usage"}`,
+  where `usage` is `{num_output_tokens, num_input_text_tokens, num_input_image_tokens}`. That last
+  field implies image *input* is supported; it is **untested** — don't build on it without checking.
+- **The bytes are PNG by default** (FLUX returns JPEG), roughly 1.1–2.0 MB at 1024×1024.
+- **Budget ~12s** (11–16s measured), so call it off the request thread or warn the user.
+- **Deployed capacity is only 2**, which is very easy to exhaust: firing probes back to back
+  returned `RateLimitReached` for four calls in a row. **Serialise calls** and space them, or raise
+  the deployment capacity first. This is the failure you will hit before any other.
+- The key is **not** shared with anything else (own resource, `westus`), so unlike FLUX an auth
+  failure here says nothing about the Translator.
 
 ### Platform services
 
