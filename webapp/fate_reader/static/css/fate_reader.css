@@ -649,6 +649,9 @@
 .fr-chat-form input:focus {
   outline: 2px solid var(--fr-accent);
 }
+.fr-chat-voice-status {
+  margin: 0.5rem 0 0;
+}
 
 .fr-restart {
   text-align: center;

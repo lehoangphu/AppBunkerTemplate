@@ -16,7 +16,7 @@ from flask import jsonify, request
 
 import auth
 
-from . import compare, llm, store, translate, tuvi
+from . import compare, llm, speech, store, translate, tuvi
 
 _MIN_YEAR = 1900
 _MAX_YEAR = 2100
@@ -28,6 +28,8 @@ _MSG = {
         "no_chart": "Thiếu dữ liệu lá số.",
         "ai_off_read": "Luận giải AI chưa được cấu hình.",
         "ai_off_chat": "Đối thoại AI chưa được cấu hình.",
+    "voice_off": "Ghi âm bằng giọng nói chưa được cấu hình.",
+    "no_transcript": "Chưa nghe thấy nội dung nào. Hãy thử lại.",
         "bad_period": "Thiếu hoặc sai chỉ số đại vận.",
         "birth_nan": "Ngày, tháng, năm và giờ sinh phải là số.",
         "gender": "Giới tính phải là 'nam' hoặc 'nữ'.",
@@ -46,6 +48,8 @@ _MSG = {
         "no_chart": "Chart data is missing.",
         "ai_off_read": "AI interpretation is not configured.",
         "ai_off_chat": "AI dialogue is not configured.",
+    "voice_off": "Voice recording is not configured.",
+    "no_transcript": "Nothing was heard. Please try again.",
         "bad_period": "The major-period index is missing or invalid.",
         "birth_nan": "Day, month, year and birth hour must be numbers.",
         "gender": "Gender must be 'male' or 'female'.",
@@ -68,6 +72,13 @@ def _lang(data: dict) -> str:
     return "en" if str((data or {}).get("lang", "")).strip().lower().startswith("en") else "vi"
 
 
+def _speech_sdk_url() -> str:
+    """URL of the vendored Speech SDK bundle the client loads on demand for Azure recognition."""
+    from flask import url_for
+
+    return url_for("fate_reader.static", filename="vendor/speech.sdk.bundle-min.js")
+
+
 def register_api(bp) -> None:
     @bp.route("/config", strict_slashes=False)
     def config():
@@ -75,6 +86,14 @@ def register_api(bp) -> None:
             {
                 "ai": llm.is_enabled(),
                 "aspects": llm.aspects(),
+                # Server-token voice dictation for the chat: needs Azure Speech (to recognise) and
+                # terra (to tidy the transcript). When off the client falls back to the browser's own
+                # recogniser where available, per the platform degradation rule.
+                "voice": speech.is_enabled() and llm.is_enabled(),
+                # The Speech SDK bundle the client loads on demand for Azure recognition.
+                "speechSdk": (
+                    _speech_sdk_url() if speech.is_enabled() and llm.is_enabled() else ""
+                ),
                 # The versioned ruleset every chart is cast under, so a client can show which rules
                 # (Tứ Hóa table, day boundary, time basis, timezone assumption) produced a chart.
                 "ruleset": tuvi.ruleset(),
@@ -84,6 +103,42 @@ def register_api(bp) -> None:
                 "save": auth.is_configured() and store.is_configured(),
             }
         )
+
+    @bp.route("/speech/token", methods=["POST"])
+    def speech_token():
+        """Mint a short-lived Azure Speech authorization token for in-browser recognition.
+
+        The subscription key never leaves the server; the browser gets only a ~10-minute token, the
+        same pattern MasterBuilder and the Translator use.
+        """
+        if not speech.is_enabled():
+            return jsonify({"error": "unavailable", "message": "Speech is not configured."}), 503
+        try:
+            token, region = speech.mint_token()
+        except speech.SpeechError as exc:
+            return jsonify({"error": "unavailable", "message": str(exc)}), 502
+        return jsonify({"token": token, "region": region})
+
+    @bp.route("/api/voice", methods=["POST"])
+    def voice():
+        """Tidy a dictated voice transcript into one clear chat question with the LLM.
+
+        Body: ``{ "transcript": "...", "lang": "vi"|"en" }``. Returns ``{ "text": "..." }`` — the
+        cleaned-up question the client drops into the chat box. Reports a clean 503/502 when terra is
+        unconfigured or unreachable, never a 500.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        if not llm.is_enabled():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["voice_off"]}), 503
+        transcript = data.get("transcript")
+        if not isinstance(transcript, str) or not transcript.strip():
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_transcript"]}), 400
+        try:
+            text = llm.format_dictation(transcript, lang)
+        except llm.LLMError as exc:
+            return jsonify({"error": "llm", "message": str(exc)}), 502
+        return jsonify({"text": text})
 
     @bp.route("/api/chart", methods=["POST"])
     def chart():

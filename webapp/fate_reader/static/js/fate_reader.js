@@ -31,6 +31,8 @@
     loadedSavedId: null, // id of the saved chart currently loaded, if any (excluded from compare)
     tr: {},             // {vi: en} translation map for the English chart board (empty in Vietnamese)
     aspectDetails: {},  // {aspectKey: detailText} deep readings fetched lazily when a card is expanded
+    voiceAzure: false,  // Azure Speech server-token dictation available for the chat (config.voice)
+    speechSdkUrl: "",   // URL of the vendored Speech SDK bundle, loaded on demand
   };
 
   var PENDING_KEY = "fate_reader.pending"; // a cast chart stashed across the sign-in round-trip
@@ -121,6 +123,14 @@
       "chat.disabled": "Tính năng luận giải bằng AI hiện chưa được bật trên máy chủ. Lá số phía trên vẫn đầy đủ.",
       "chat.placeholder": "Ví dụ: Sao Thất Sát nghĩa là gì?",
       "chat.voice.title": "Hỏi bằng giọng nói",
+      "chat.rec.prep": "Đang chuẩn bị micro…",
+      "chat.rec.listening": "Đang ghi âm… nhấn lại để dừng.",
+      "chat.rec.heard": "Đã nghe:",
+      "chat.rec.summarizing": "Đang xử lý câu nói…",
+      "chat.rec.updated": "Đã điền câu hỏi từ giọng nói của bạn.",
+      "chat.rec.empty": "Chưa nghe thấy giọng nói. Hãy thử lại.",
+      "chat.rec.error": "Không xử lý được câu nói. Vui lòng thử lại.",
+      "chat.rec.stopped": "Ghi âm đã dừng",
       "chat.send": "Gửi",
       "panel.compare.title": "So sánh lá số",
       "compare.intro": "Chọn một lá số đã lưu — của bạn hoặc của người khác — để xem hai lá số tương hợp hay xung khắc ở đâu.",
@@ -277,6 +287,14 @@
       "chat.disabled": "AI readings are not enabled on the server right now. The chart above is still complete.",
       "chat.placeholder": "e.g. What does the star Thất Sát mean?",
       "chat.voice.title": "Ask by voice",
+      "chat.rec.prep": "Preparing the microphone…",
+      "chat.rec.listening": "Recording… press again to stop.",
+      "chat.rec.heard": "Heard:",
+      "chat.rec.summarizing": "Processing what you said…",
+      "chat.rec.updated": "Filled the question in from your voice.",
+      "chat.rec.empty": "I didn't hear any speech. Please try again.",
+      "chat.rec.error": "Could not process the recording. Please try again.",
+      "chat.rec.stopped": "Recording stopped",
       "chat.send": "Send",
       "panel.compare.title": "Compare charts",
       "compare.intro": "Pick a saved chart — your own or someone else's — to see where the two charts are in harmony or in conflict.",
@@ -586,7 +604,202 @@
     }
   }
 
-  // Word-numbers commonly spoken; the recogniser usually returns digits, but cover words too.
+  // --- Azure Speech dictation for the chat ("Đối thoại với AI") -----------
+  // MasterBuilder's reliable recording pattern, ported here to fix the chat's unreliable
+  // browser-only recognition: continuous recognition in the browser with a short-lived Azure Speech
+  // token (auto-detecting Vietnamese and English), then the raw transcript is handed to the server's
+  // LLM, which tidies it into one clear question that is dropped into the chat box.
+  //
+  // The Azure Speech token lives ~10 minutes and is minted when listening starts; a long or slow
+  // dictation would outlive it, so we re-mint well inside that window and hand the live recognizer
+  // the fresh token. The classic SDK bundle is vendored and loaded on demand as window.SpeechSDK.
+  var TOKEN_REFRESH_MS = 4 * 60 * 1000; // comfortably inside the 10-min token lifetime
+
+  var azTalk = {
+    sdk: null,
+    recognizer: null,
+    listening: false,
+    busy: false,
+    chunks: [],
+    langCounts: {},
+    refreshTimer: null,
+  };
+
+  function azStopTokenRefresh() {
+    if (azTalk.refreshTimer) { clearInterval(azTalk.refreshTimer); azTalk.refreshTimer = null; }
+  }
+
+  function azStartTokenRefresh(recognizer) {
+    azStopTokenRefresh();
+    azTalk.refreshTimer = setInterval(function () {
+      if (azTalk.recognizer !== recognizer) { azStopTokenRefresh(); return; }
+      fetch(BASE + "/speech/token", { method: "POST", credentials: "same-origin" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (body) {
+          if (body && body.token && azTalk.recognizer === recognizer) {
+            recognizer.authorizationToken = body.token;
+          }
+        })
+        .catch(function () { /* transient; the still-valid token carries us to the next tick */ });
+    }, TOKEN_REFRESH_MS);
+  }
+
+  function azLoadSdk() {
+    if (azTalk.sdk) return Promise.resolve(azTalk.sdk);
+    if (window.SpeechSDK) { azTalk.sdk = window.SpeechSDK; return Promise.resolve(azTalk.sdk); }
+    var url = state.speechSdkUrl;
+    if (!url) return Promise.reject(new Error("Speech SDK URL is missing."));
+    return new Promise(function (resolve, reject) {
+      var existing = document.querySelector('script[data-fr-speech-sdk="1"]');
+      if (existing) {
+        existing.addEventListener("load", function () {
+          window.SpeechSDK ? resolve(window.SpeechSDK) : reject(new Error("Speech SDK failed to initialise."));
+        });
+        existing.addEventListener("error", function () { reject(new Error("Failed to load the Speech SDK.")); });
+        if (window.SpeechSDK) resolve(window.SpeechSDK);
+        return;
+      }
+      var script = document.createElement("script");
+      script.src = url;
+      script.async = true;
+      script.setAttribute("data-fr-speech-sdk", "1");
+      script.onload = function () {
+        window.SpeechSDK ? resolve(window.SpeechSDK) : reject(new Error("Speech SDK failed to initialise."));
+      };
+      script.onerror = function () { reject(new Error("Failed to load the Speech SDK.")); };
+      document.head.appendChild(script);
+    }).then(function (sdk) { azTalk.sdk = sdk; return sdk; });
+  }
+
+  function azSetListening(btn, listening) {
+    azTalk.listening = listening;
+    if (btn) btn.setAttribute("aria-pressed", listening ? "true" : "false");
+  }
+
+  function azStartListening(btn, statusEl) {
+    if (azTalk.busy) return;
+    azTalk.busy = true;
+    setStatus(statusEl, t("chat.rec.prep"), false);
+    fetch(BASE + "/speech/token", { method: "POST", credentials: "same-origin" })
+      .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+      .then(function (res) {
+        if (!res.ok || !res.body || !res.body.token) {
+          throw new Error((res.body && res.body.message) || t("chat.rec.error"));
+        }
+        return azLoadSdk().then(function (sdk) { return { sdk: sdk, tok: res.body }; });
+      })
+      .then(function (ctx) {
+        var sdk = ctx.sdk;
+        var config = sdk.SpeechConfig.fromAuthorizationToken(ctx.tok.token, ctx.tok.region);
+        // Recognise Vietnamese and English automatically, and let the speaker switch mid-dictation.
+        config.setProperty(sdk.PropertyId.SpeechServiceConnection_LanguageIdMode, "Continuous");
+        var autoDetect = sdk.AutoDetectSourceLanguageConfig.fromLanguages(["vi-VN", "en-US"]);
+        var audio = sdk.AudioConfig.fromDefaultMicrophoneInput();
+        var recognizer = sdk.SpeechRecognizer.FromConfig(config, autoDetect, audio);
+
+        azTalk.chunks = [];
+        azTalk.langCounts = {};
+        recognizer.recognized = function (_s, e) {
+          if (e.result && e.result.reason === sdk.ResultReason.RecognizedSpeech && e.result.text) {
+            azTalk.chunks.push(e.result.text);
+            try {
+              var detected = sdk.AutoDetectSourceLanguageResult.fromResult(e.result);
+              var code = detected && detected.language ? detected.language : "";
+              if (code) {
+                var weight = e.result.text.length || 1;
+                azTalk.langCounts[code] = (azTalk.langCounts[code] || 0) + weight;
+              }
+            } catch (_e) { /* language identification is best-effort */ }
+            setStatus(statusEl, t("chat.rec.heard") + " “" + azTalk.chunks.join(" ").slice(-80) + "”", false);
+          }
+        };
+        recognizer.canceled = function (_s, e) {
+          azStopTokenRefresh();
+          setStatus(statusEl, t("chat.rec.stopped") + (e && e.errorDetails ? ": " + e.errorDetails : "."), true);
+          if (statusEl) statusEl.classList.remove("fr-recording");
+        };
+
+        recognizer.startContinuousRecognitionAsync(function () {
+          azTalk.recognizer = recognizer;
+          azStartTokenRefresh(recognizer);
+          azSetListening(btn, true);
+          setStatus(statusEl, t("chat.rec.listening"), false);
+          if (statusEl) statusEl.classList.add("fr-recording");
+          azTalk.busy = false;
+        }, function (err) {
+          setStatus(statusEl, t("voice.couldNotStart") + " " + err, true);
+          azTalk.busy = false;
+        });
+      })
+      .catch(function (err) {
+        setStatus(statusEl, (err && err.message) ? err.message : t("chat.rec.error"), true);
+        azTalk.busy = false;
+      });
+  }
+
+  function azStopRecognition() {
+    azStopTokenRefresh();
+    return new Promise(function (resolve) {
+      var recognizer = azTalk.recognizer;
+      if (!recognizer) { resolve(); return; }
+      recognizer.stopContinuousRecognitionAsync(function () {
+        try { recognizer.close(); } catch (_e) { /* already closed */ }
+        azTalk.recognizer = null;
+        resolve();
+      }, function () { azTalk.recognizer = null; resolve(); });
+    });
+  }
+
+  // Stop listening, then hand the transcript to the LLM to tidy into one clear question, which is
+  // dropped into the chat box (targetInput).
+  function azStopAndSummarize(btn, statusEl, targetInput) {
+    if (azTalk.busy) return;
+    azTalk.busy = true;
+    azSetListening(btn, false);
+    if (statusEl) statusEl.classList.remove("fr-recording");
+    azStopRecognition().then(function () {
+      var transcript = azTalk.chunks.join(" ").trim();
+      azTalk.chunks = [];
+      var detectedLang = "";
+      var bestWeight = -1;
+      Object.keys(azTalk.langCounts).forEach(function (code) {
+        if (azTalk.langCounts[code] > bestWeight) { bestWeight = azTalk.langCounts[code]; detectedLang = code; }
+      });
+      azTalk.langCounts = {};
+      var voiceLang = /^vi/i.test(detectedLang) ? "vi" : (detectedLang ? "en" : lang);
+      if (!transcript) {
+        setStatus(statusEl, t("chat.rec.empty"), true);
+        azTalk.busy = false;
+        return;
+      }
+      setStatus(statusEl, t("chat.rec.summarizing"), false);
+      postJSON("/api/voice", { transcript: transcript, lang: voiceLang }).then(function (res) {
+        if (res.ok && res.data && res.data.text) {
+          if (targetInput) { targetInput.value = res.data.text; targetInput.focus(); }
+          setStatus(statusEl, t("chat.rec.updated"), false);
+        } else {
+          // Fall back to the raw transcript so the dictation is never lost when the LLM is down.
+          if (targetInput) { targetInput.value = transcript; targetInput.focus(); }
+          var msg = (res.data && res.data.message) || t("chat.rec.error");
+          setStatus(statusEl, msg, true);
+        }
+        azTalk.busy = false;
+      }).catch(function () {
+        if (targetInput) { targetInput.value = transcript; targetInput.focus(); }
+        setStatus(statusEl, t("chat.rec.error"), true);
+        azTalk.busy = false;
+      });
+    });
+  }
+
+  // The chat mic's click handler: Azure recording when available (config.voice), else the browser's
+  // one-shot recogniser as a progressive fallback.
+  function toggleChatVoice(btn, statusEl, targetInput) {
+    if (azTalk.listening) { azStopAndSummarize(btn, statusEl, targetInput); }
+    else { azStartListening(btn, statusEl); }
+  }
+
+
   var WORD_NUM = {
     "một": 1, "hai": 2, "ba": 3, "bốn": 4, "tư": 4, "năm": 5, "sáu": 6, "bảy": 7,
     "bẩy": 7, "tám": 8, "chín": 9, "mười": 10, "mười một": 11, "mười hai": 12,
@@ -1182,6 +1395,12 @@
     fetch(BASE + "/config").then(function (r) { return r.json(); }).then(function (cfg) {
       state.aiEnabled = !!cfg.ai;
       state.saveEnabled = !!cfg.save;
+      state.voiceAzure = !!cfg.voice;
+      state.speechSdkUrl = cfg.speechSdk || "";
+      // The chat mic is usable if either the Azure path (config.voice) or the browser recogniser is
+      // available; hide it only when neither exists.
+      var cv = $("fr-chat-voice");
+      if (cv) cv.hidden = !(state.voiceAzure || SR);
       toggleAiControls();
       refreshAuth();
     }).catch(function () {});
@@ -1751,12 +1970,19 @@
       sendChat();
     });
     var cv = $("fr-chat-voice");
-    if (!SR) cv.hidden = true;
+    var cvStatus = $("fr-chat-voice-status");
+    // The Azure server-token flag arrives asynchronously from /config, so decide the path at click
+    // time: Azure recording (config.voice) is the improved path; the browser's own one-shot
+    // recogniser is the progressive fallback. Visibility is finalised in loadConfig once we know
+    // whether either path exists.
     cv.addEventListener("click", function () {
-      startVoice(cv, null, function (text) {
-        $("fr-chat-input").value = text;
-      });
+      if (state.voiceAzure) {
+        toggleChatVoice(cv, cvStatus, $("fr-chat-input"));
+      } else if (SR) {
+        startVoice(cv, cvStatus, function (text) { $("fr-chat-input").value = text; });
+      }
     });
+    if (!SR) cv.hidden = true; // no browser recogniser; loadConfig re-shows it if Azure is available
   }
 
   var ASPECT_LABELS = {

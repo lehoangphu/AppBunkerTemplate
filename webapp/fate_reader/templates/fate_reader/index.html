@@ -142,9 +142,10 @@
         <div class="fr-chat-log" id="fr-chat-log" aria-live="polite"></div>
         <form class="fr-chat-form" id="fr-chat-form">
           <input type="text" id="fr-chat-input" data-i18n-ph="chat.placeholder" placeholder="Ví dụ: Sao Thất Sát nghĩa là gì?" autocomplete="off" />
-          <button type="button" class="fr-btn fr-btn-voice-sm" id="fr-chat-voice" data-i18n-title="chat.voice.title" title="Hỏi bằng giọng nói">🎙️</button>
+          <button type="button" class="fr-btn fr-btn-voice-sm" id="fr-chat-voice" data-i18n-title="chat.voice.title" title="Hỏi bằng giọng nói" aria-pressed="false" data-sdk-url="{{ url_for('fate_reader.static', filename='vendor/speech.sdk.bundle-min.js') }}">🎙️</button>
           <button type="submit" class="fr-btn fr-btn-primary" data-i18n="chat.send">Gửi</button>
         </form>
+        <p class="fr-voice-status fr-chat-voice-status" id="fr-chat-voice-status" role="status" aria-live="polite" hidden></p>
       </div>
 
       <div class="fr-panel fr-export-panel">

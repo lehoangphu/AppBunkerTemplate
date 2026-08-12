@@ -20,11 +20,12 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 ```
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
-  api.py                            # JSON API: /config, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/saved, /api/compare-targets, /api/compare
+  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/voice, /api/saved, /api/compare-targets, /api/compare
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
-  llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries + per-aspect deep detail + đại vận readings, chat, chart comparison
+  llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries + per-aspect deep detail + đại vận readings, chat, chart comparison, voice-dictation cleanup
   translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
+  speech.py                         # Azure AI Speech token minting for the chat's server-token voice dictation (key stays server-side)
   compare.py                        # deterministic tương hợp / xung khắc between two charts (pure maths)
   schema.py                         # the fate_reader_charts table (lazy, concurrency-tolerant)
   store.py                          # save/list/get/delete a user's charts, scoped by Google sub; list/read own+others' for comparison
@@ -32,6 +33,7 @@ webapp/fate_reader/
   templates/fate_reader/index.html  # the single-page UI (three steps)
   static/css/fate_reader.css        # all styling, prefixed .fr-
   static/js/fate_reader.js          # client logic: voice, flow, chart render, AI calls, export, save
+  static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech SDK (classic browser bundle), loaded on demand for chat dictation
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -150,7 +152,8 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | Method | Path | Purpose | Success | Failure |
 | ------ | ---- | ------- | ------- | ------- |
 | GET  | `/fate_reader/` | The single-page app | 200 HTML | — |
-| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], ruleset{}, auth, save}` | — |
+| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], voice, speechSdk, ruleset{}, auth, save}` | — |
+| POST | `/fate_reader/speech/token` | Mint a short-lived Azure Speech token for in-browser chat dictation | 200 `{token, region}` | 502 · 503 `unavailable` |
 | POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
 | POST | `/fate_reader/api/translate` | English translation of a chart's Vietnamese strings | 200 `{translations{}}` (empty for `lang:vi`) | 400 · 502 `llm` |
 | POST | `/fate_reader/api/interpret` | Six-aspect **summaries** (summary-first reading) | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
@@ -158,6 +161,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | POST | `/fate_reader/api/dai-van` | Đại vận **overview** + readable periods (to age 80) | 200 `{summary, periods[]}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/dai-van/detail` | One đại vận's year-by-year detail | 200 `{text}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
+| POST | `/fate_reader/api/voice` | Tidy a dictated chat transcript into one clear question with terra | 200 `{text}` | 400 · 502 `llm` · 503 `unavailable` |
 | GET  | `/fate_reader/api/saved` | List the signed-in user's saved charts | 200 `{charts[]}` | 401 · 503 |
 | POST | `/fate_reader/api/saved` | Save the current chart under a name | 200 `{chart}` | 400 · 401 · 503 |
 | GET  | `/fate_reader/api/saved/<id>` | Load one saved chart in full | 200 `{chart}` | 401 · 404 · 503 |
@@ -407,6 +411,31 @@ them.
    optionally spoken), and an **"Xuất thông tin" (Export details)** panel. "Lập lá số khác" returns to
    step 1.
 
+### Chat voice dictation — Azure server-token recording (the reliable path)
+
+The **"Đối thoại với AI"** chat mic (`#fr-chat-voice`) uses the same server-token recording pattern
+as MasterBuilder's "Talk to edit" and the Translator, which is markedly more reliable than the
+browser's own `SpeechRecognition` (Chrome-only, and it drops Vietnamese on many devices). It is the
+fix for the chat's previously poor voice input.
+
+- **Recognition.** On first press the client mints a short-lived **Azure Speech** authorization token
+  from `POST /fate_reader/speech/token` (the subscription key never leaves the server), lazily loads
+  the vendored Speech SDK bundle (`static/vendor/speech.sdk.bundle-min.js`, exposed as
+  `window.SpeechSDK`), and starts **continuous** recognition with automatic Vietnamese/English
+  language identification (`vi-VN`, `en-US`). The token is **re-minted every ~4 minutes** and handed
+  to the live recognizer so a long dictation never lapses on the 10-minute token lifetime. While
+  recording, the status line (`#fr-chat-voice-status`) shows a live transcript and the blinking
+  `.fr-recording` indicator; pressing the mic again stops it.
+- **LM cleanup.** On stop the raw transcript (plus the dominant detected language) is posted to
+  `POST /fate_reader/api/voice`, where **terra** (`llm.format_dictation`) tidies the rambling speech
+  into one clear, grammatical question in the speaker's language and returns `{text}`. The client
+  drops that text into the chat box for the user to review and send. If terra is down the client
+  falls back to the **raw transcript** so a dictation is never lost.
+- **Degradation & fallback.** `/config` reports `voice` (true only when **both** Azure Speech and
+  terra are configured) and `speechSdk` (the bundle URL). When `voice` is true the mic uses the Azure
+  path; when it is false the client falls back to the browser `SpeechRecognition` where present, and
+  hides the mic only when neither exists. This is progressive — typing always works.
+
 ### Export — normalised birth metadata
 
 The export panel (`.fr-export-panel`) turns the confirmed birth metadata into a plain-text block the
@@ -530,20 +559,25 @@ degrades the same way — it appears only when `save` is on and the visitor is s
 
 ## Environment variables
 
-The reading uses the shared terra credentials; saving reuses the platform database and Google OAuth —
-no variables are introduced by this app. All are read server-side.
+The reading uses the shared terra credentials; the chat's voice dictation reuses those **and** the
+platform's Azure Speech; saving reuses the platform database and Google OAuth — no variables are
+introduced by this app. All are read server-side.
 
 | Variable | Purpose | Set where |
 | -------- | ------- | --------- |
 | `AZURE_OPENAI_TERRA_ENDPOINT` | terra v1 Responses endpoint | `.env`, App Service |
 | `AZURE_OPENAI_TERRA_KEY` | terra api-key | `.env`, App Service |
 | `AZURE_OPENAI_TERRA_DEPLOYMENT` | terra deployment name | `.env`, App Service |
+| `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | Azure Speech, for the chat's server-token voice dictation | `.env`, App Service |
 | `DATABASE_URL` (or the Azure `*_CONNECTIONSTRING` shapes) | saved-charts storage | `.env`, App Service |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | platform Google sign-in for saving | `.env`, App Service |
 
-The terra credentials are already on the App Service, so the reading works in production out of the
-box. Saving lights up wherever the database and Google OAuth are configured; when either is missing the
-feature simply hides itself. Voice needs **no** server configuration — it is a browser capability.
+The terra and Azure Speech credentials are already on the App Service, so the reading and the chat's
+server-token voice dictation work in production out of the box. Saving lights up wherever the database
+and Google OAuth are configured; when either is missing the feature simply hides itself. The
+**birth-input and save-name** mics still need **no** server configuration — they are a pure browser
+capability; only the improved **chat** dictation uses the server (Azure Speech + terra), and it falls
+back to the browser recogniser when those are off.
 
 ## Degradation matrix
 
@@ -552,7 +586,9 @@ feature simply hides itself. Voice needs **no** server configuration — it is a
 | terra unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes (`/api/interpret`, `/api/aspect-detail`, `/api/dai-van`, `/api/chat`) return 503/502, never 500. `/api/translate` returns the glossary-only map, so the English board keeps its structural terms in English and any remaining proper noun falls back to Vietnamese. |
 | Aspect summary loaded, detail failing | Each aspect card shows its summary regardless; if expanding one fails to fetch its deep reading the card shows a localised note in place and stays usable, and other aspects are unaffected. Details are fetched only on expand and cached per aspect for the session. |
 | English UI, chart just cast | The board renders immediately in Vietnamese, then `/api/translate` fills in English proper nouns/prose in place (a few seconds cold, ~1–2s once the process's star vocabulary is cached). A translate failure leaves the Vietnamese board untouched — never an error to the user. |
-| Browser without `SpeechRecognition` | Mic buttons hidden; a hint tells the user to type. Everything else works. |
+| Browser without `SpeechRecognition` | The **birth-input and save-name** mics hide (a hint tells the user to type). The **chat** mic still works whenever `/config` `voice` is true (the Azure server-token path doesn't need `SpeechRecognition`); it hides only when Azure voice is also off. Everything else works. |
+| Chat voice: Azure Speech or terra unconfigured | `/config` `voice:false`; the chat mic falls back to the browser `SpeechRecognition` where available, else hides. `POST /speech/token` → 502/503 and `POST /api/voice` → 503/502, never 500. |
+| Chat voice: terra unreachable after recording | `/api/voice` fails, so the client drops the **raw transcript** into the chat box (never losing the dictation) and shows a localised error note. |
 | Mic permission denied / no speech / network error | The voice status line shows a specific, localised message; the fields stay editable by hand. |
 | Invalid birth data | `/api/chart` → 400 with a message localised to `lang`; the input step shows it inline. |
 | `viewYear` omitted | The lưu tinh (and `viewYear` block) default to the current civil year. |

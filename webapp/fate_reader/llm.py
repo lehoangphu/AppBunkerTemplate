@@ -489,6 +489,47 @@ def answer_question(chart: dict, question: str, history: list[dict], lang: str =
     return _respond(instructions, user, 1500)
 
 
+# The voice dictation cleaner needs very little room — it returns one tidy question, not a reading.
+_DICTATION_MAX_OUTPUT_TOKENS = 600
+
+_DICTATION_SYSTEM_VI = (
+    "Bạn giúp biến lời nói đọc chính tả (có thể rời rạc, lặp từ, thiếu dấu câu) của người dùng "
+    "thành MỘT câu hỏi hoặc câu nói rõ ràng, ngắn gọn, đúng ngữ pháp tiếng Việt để gửi cho trợ lý "
+    "AI về lá số tử vi. Giữ nguyên toàn bộ ý và chi tiết cụ thể người nói đưa ra (tên sao, cung, "
+    "con số); không thêm thông tin không được nói tới; không trả lời câu hỏi. "
+    "Chỉ trả về đúng nội dung câu hỏi đã được làm gọn — không thêm lời dẫn, dấu ngoặc kép hay chú thích."
+)
+
+_DICTATION_SYSTEM_EN = (
+    "You turn a user's dictated speech (which may be rambling, repetitive or unpunctuated) into a "
+    "SINGLE clear, concise, grammatical question or message to send to an AI assistant about a "
+    "Vietnamese astrology (tử vi) chart. Preserve every concrete detail the speaker gave (star "
+    "names, palaces, numbers); do not add anything that was not spoken; do not answer the question. "
+    "Return ONLY the cleaned-up question text — no preamble, no quotes, no commentary."
+)
+
+
+def format_dictation(transcript: str, lang: str = "vi") -> str:
+    """Shape a raw voice transcript into one clear chat question, in the reader's language.
+
+    This is the LM half of the chat's voice input: the browser recognises continuous speech with a
+    short-lived Azure Speech token, then posts the raw transcript here for terra to tidy into a
+    well-formed question, which the page drops into the chat box. Raises :class:`LLMError` on any
+    failure so the route can return a clean 502/503.
+    """
+    lang = _norm_lang(lang)
+    transcript = (transcript or "").strip()
+    if not transcript:
+        raise LLMError("Chưa nghe thấy nội dung nào." if lang != "en" else "Nothing was dictated.")
+    instructions = _DICTATION_SYSTEM_EN if lang == "en" else _DICTATION_SYSTEM_VI
+    user = (
+        f"DICTATED SPEECH:\n{transcript}"
+        if lang == "en"
+        else f"LỜI NÓI ĐỌC CHÍNH TẢ:\n{transcript}"
+    )
+    return _respond(instructions, user, _DICTATION_MAX_OUTPUT_TOKENS)
+
+
 def compare_charts(chart_a: dict, chart_b: dict, deterministic: dict, lang: str = "vi") -> str:
     """A narrative reading of how two charts get along, grounded in both charts' data.
 
