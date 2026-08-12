@@ -363,6 +363,9 @@
     // The hour dropdowns hold language-specific labels — repopulate them, keeping the selection.
     if ($("fr-hour")) populateHours($("fr-hour"));
     if ($("fr-edit-hour")) populateHours($("fr-edit-hour"));
+    // The edit month dropdown likewise carries localized labels (English month names / Vietnamese
+    // numbers) over numeric values — repopulate it too so a switch relabels without losing the pick.
+    if ($("fr-edit-month")) populateMonths($("fr-edit-month"));
     // Re-render whatever dynamic view is on screen so it matches the new language.
     if (state.birth && !$("fr-step-confirm").hidden) renderConfirm();
     if (state.chart && !$("fr-step-chart").hidden) renderChart();
@@ -386,6 +389,16 @@
     ],
   };
   function hoursTable() { return HOURS_BY_LANG[lang] || HOURS_BY_LANG.vi; }
+  // Month labels per language. Vietnamese keeps the bare number (as the rest of the UI does);
+  // English shows the month name so a reader edits by name — but the option *value* is always the
+  // numeric month, so whatever the user picks is normalised into the same `month` metadata field
+  // the Vietnamese version uses.
+  var MONTHS_BY_LANG = {
+    vi: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
+    en: ["January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December"],
+  };
+  function monthsTable() { return MONTHS_BY_LANG[lang] || MONTHS_BY_LANG.vi; }
   // Grid placement of each branch on the traditional 4×4 địa bàn (col/row, 1-indexed).
   var GRID = {
     5: [1, 1], 6: [2, 1], 7: [3, 1], 8: [4, 1],
@@ -619,6 +632,22 @@
     if (prev !== "") select.value = prev;
   }
 
+  // The month select carries language-specific labels (English month names, Vietnamese numbers)
+  // while its option values stay the numeric month, so an edit made through the English interface
+  // is translated/normalised straight into the numeric `month` metadata field. Mirrors
+  // populateHours: repopulate on a language switch while preserving the current selection.
+  function populateMonths(select) {
+    var prev = select.value;
+    select.innerHTML = "";
+    monthsTable().forEach(function (label, i) {
+      var opt = document.createElement("option");
+      opt.value = String(i + 1);
+      opt.textContent = label;
+      select.appendChild(opt);
+    });
+    if (prev !== "") select.value = prev;
+  }
+
   function initInput() {
     populateHours($("fr-hour"));
 
@@ -691,7 +720,7 @@
     var daySel = $("fr-edit-day");
     for (var d = 1; d <= 31; d++) daySel.add(new Option(String(d), String(d)));
     var monthSel = $("fr-edit-month");
-    for (var m = 1; m <= 12; m++) monthSel.add(new Option(String(m), String(m)));
+    populateMonths(monthSel);
     populateHours($("fr-edit-hour"));
 
     $("fr-confirm-edit").addEventListener("click", function () {

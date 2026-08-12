@@ -253,6 +253,13 @@ stored in `localStorage["fate_reader.lang"]`. The **hour `<select>`** carries la
 labels (`HOURS_BY_LANG`): the twelve earthly branches in Vietnamese (`Tý (23–1h)` …) or the Vietnamese
 zodiac animals in English (`Rat (23:00–01:00)`, `Cat …`, `Pig …`), repopulated on a language switch
 while preserving the selected branch — so the birth hour no longer stays Vietnamese in English mode.
+The **edit-step month `<select>`** (`#fr-edit-month`) works the same way (`MONTHS_BY_LANG`,
+`populateMonths()`): Vietnamese shows the bare number `1`…`12`, English shows the month name
+`January`…`December`, but **every option's value is always the numeric month**. So when a reader
+enters or edits their birth month through the English interface, the chosen name is translated and
+normalised straight into the numeric `state.birth.month` metadata field — the same field, in the same
+shape, that the Vietnamese version writes — rather than leaving an English label anywhere in the data.
+Like the hour dropdowns it is repopulated on a language switch, preserving the selection.
 The server side is already bilingual: `api.py` reads
 `lang` and passes it to `llm.py`, which carries a full English persona, role labels and instructions
 alongside the Vietnamese ones.
