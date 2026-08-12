@@ -713,37 +713,50 @@
       okBtn.textContent = okLabel;
     }
 
-    // Casting is pure, idempotent maths server-side, so a transient network blip or a
-    // busy-worker 5xx is safe to retry rather than dead-ending the user with an error.
-    function attempt(triesLeft) {
-      postJSON("/api/chart", body).then(function (res) {
-        if (!res.ok) {
-          if (res.status >= 500 && triesLeft > 0) {
-            setTimeout(function () { attempt(triesLeft - 1); }, 700);
-            return;
-          }
-          err.textContent = (res.data && res.data.message) || t("err.castFail");
-          err.hidden = false;
+    function fail(message) {
+      err.textContent = message;
+      err.hidden = false;
+      done();
+    }
+
+    // Casting is pure, idempotent maths server-side and normally answers in well under a second, so
+    // any failure is transient: a mobile-network stall, or a brief server restart/blip. Ride it out
+    // rather than dead-ending the user with a connection error. Each try uses a short timeout (so a
+    // stalled request is abandoned and retried quickly instead of hanging for the full 20s default),
+    // and tries are spaced by exponential backoff so a few seconds of server unavailability is
+    // survived. Only a real client error (4xx, e.g. bad birth data) stops early — it cannot fix
+    // itself. The button keeps showing "casting…" throughout, so a retry is invisible to the user.
+    var MAX_ATTEMPTS = 5;
+
+    function retry(n, lastMessage) {
+      if (n >= MAX_ATTEMPTS) {
+        fail(lastMessage);
+        return;
+      }
+      setTimeout(function () { attempt(n + 1); }, Math.min(600 * Math.pow(2, n - 1), 4000));
+    }
+
+    function attempt(n) {
+      postJSON("/api/chart", body, { timeoutMs: 8000 }).then(function (res) {
+        if (res.ok) {
+          state.chart = res.data.chart;
+          state.chatHistory = [];
           done();
+          renderChart();
+          show("chart");
           return;
         }
-        state.chart = res.data.chart;
-        state.chatHistory = [];
-        done();
-        renderChart();
-        show("chart");
+        if (res.status < 500) {
+          fail((res.data && res.data.message) || t("err.castFail"));
+          return;
+        }
+        retry(n, (res.data && res.data.message) || t("err.castFail"));
       }).catch(function () {
-        if (triesLeft > 0) {
-          setTimeout(function () { attempt(triesLeft - 1); }, 700);
-          return;
-        }
-        err.textContent = t("err.conn");
-        err.hidden = false;
-        done();
+        retry(n, t("err.conn"));
       });
     }
 
-    attempt(2);
+    attempt(1);
   }
 
   function renderChart() {
