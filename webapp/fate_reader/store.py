@@ -70,13 +70,14 @@ def _birth_of(row) -> dict | None:
     return birth if isinstance(birth, dict) else None
 
 
-def _other_summary(row) -> dict:
-    """A summary of *another* user's saved chart for the compare picker.
+def _target_summary(row, is_self: bool) -> dict:
+    """A summary of a saved chart offered in the compare picker.
 
     Deliberately narrow: the chart's given name, whose it is, when it was saved, and just enough of
     the birth data (year + gender) to tell two similarly named charts apart. The full chart is never
     listed — it is only ever read server-side, inside a comparison, via
-    :func:`get_chart_for_compare`.
+    :func:`get_compare_target`. ``self`` flags the caller's own charts so the picker can group and
+    label them separately from other accounts'.
     """
     birth = _birth_of(row) or {}
     year = birth.get("year")
@@ -88,6 +89,7 @@ def _other_summary(row) -> dict:
         "createdAt": _iso(row.created_at),
         "birthYear": int(year) if isinstance(year, (int, float)) else None,
         "gender": gender if gender in ("nam", "nữ") else None,
+        "self": is_self,
     }
 
 
@@ -171,38 +173,45 @@ def delete_chart(user_sub: str, chart_id: str) -> bool:
     return bool(result.rowcount)
 
 
-def list_other_charts(user_sub: str) -> list[dict]:
-    """Charts saved by *other* users, newest first, as narrow summaries for the compare picker.
+def list_compare_targets(user_sub: str) -> list[dict]:
+    """Charts the user can compare their current cast against, as narrow picker summaries.
 
-    Excludes the caller's own charts (``user_sub``) so the picker only ever offers someone else's
-    chart to compare against. Returns just ``{id, name, owner, createdAt, birthYear, gender}`` — the
-    full chart is never listed, only read inside a comparison.
+    Offers both the caller's **own** saved charts (``self: true``, newest first) and *other*
+    accounts' charts (``self: false``, newest first), own charts first. Including the user's own is
+    what makes the picker usable for someone who is the only person to have saved anything — the
+    common case. Each item is ``{id, name, owner, createdAt, birthYear, gender, self}``; the full
+    chart is never listed, only read inside a comparison via :func:`get_compare_target`.
     """
     schema.ensure_schema()
     with db.get_engine().connect() as conn:
-        rows = conn.execute(
+        own_rows = conn.execute(
+            select(charts)
+            .where(charts.c.user_sub == user_sub)
+            .order_by(charts.c.created_at.desc())
+            .limit(MAX_CHARTS_PER_USER)
+        ).all()
+        other_rows = conn.execute(
             select(charts)
             .where(charts.c.user_sub != user_sub)
             .order_by(charts.c.created_at.desc())
             .limit(MAX_OTHER_CHARTS)
         ).all()
-    return [_other_summary(row) for row in rows]
+    targets = [_target_summary(row, True) for row in own_rows]
+    targets += [_target_summary(row, False) for row in other_rows]
+    return targets
 
 
-def get_chart_for_compare(user_sub: str, chart_id: str) -> dict | None:
-    """Load another user's chart in full for a comparison, or ``None`` if it isn't someone else's.
+def get_compare_target(user_sub: str, chart_id: str) -> dict | None:
+    """Load a saved chart to compare against — the caller's own or another account's.
 
-    Scoped to charts **not** owned by ``user_sub``: a user can only compare against another account's
-    chart through this path, never re-read one of their own here (that is :func:`get_chart`). Returns
-    ``{id, name, owner, createdAt, birth, chart}``.
+    Unlike a plain per-user read this is not scoped to the caller, so a user can compare their
+    current chart against one they saved earlier *or* one another account saved. Every stored chart
+    is owned by some account, so this exposes nothing a comparison could not already reach. Returns
+    ``{id, name, owner, createdAt, birth, chart, self}`` or ``None`` when no such chart exists.
     """
     schema.ensure_schema()
     with db.get_engine().connect() as conn:
-        row = conn.execute(
-            select(charts).where(
-                charts.c.id == chart_id, charts.c.user_sub != user_sub
-            )
-        ).first()
+        row = conn.execute(select(charts).where(charts.c.id == chart_id)).first()
     if row is None:
         return None
     try:
@@ -216,4 +225,5 @@ def get_chart_for_compare(user_sub: str, chart_id: str) -> dict | None:
         "createdAt": _iso(row.created_at),
         "birth": data.get("birth"),
         "chart": data.get("chart"),
+        "self": row.user_sub == user_sub,
     }
