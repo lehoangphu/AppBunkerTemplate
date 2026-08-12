@@ -19,10 +19,11 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 ```
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
-  api.py                            # JSON API: /config, /api/chart, /api/interpret, /api/dai-van, /api/chat, /api/saved, /api/others, /api/compare
+  api.py                            # JSON API: /config, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/chat, /api/saved, /api/others, /api/compare
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect + đại vận readings, chat, chart comparison
+  translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
   compare.py                        # deterministic tương hợp / xung khắc between two charts (pure maths)
   schema.py                         # the fate_reader_charts table (lazy, concurrency-tolerant)
   store.py                          # save/list/get/delete a user's charts, scoped by Google sub; list/read others' for comparison
@@ -150,6 +151,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | GET  | `/fate_reader/` | The single-page app | 200 HTML | — |
 | GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], ruleset{}, auth, save}` | — |
 | POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
+| POST | `/fate_reader/api/translate` | English translation of a chart's Vietnamese strings | 200 `{translations{}}` (empty for `lang:vi`) | 400 · 502 `llm` |
 | POST | `/fate_reader/api/interpret` | Six-aspect reading | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
 | POST | `/fate_reader/api/dai-van` | Đại vận reading | 200 `{text}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
@@ -263,6 +265,49 @@ Like the hour dropdowns it is repopulated on a language switch, preserving the s
 The server side is already bilingual: `api.py` reads
 `lang` and passes it to `llm.py`, which carries a full English persona, role labels and instructions
 alongside the Vietnamese ones.
+
+### English translation of the computed chart (`translate.py` · `POST /api/translate`)
+
+`t()` and `HOURS_BY_LANG` only localise the *chrome* and the *AI readings*. The **computed chart
+itself** — every star, palace, earthly branch, heavenly stem, element, brightness grade, cục, the
+nạp âm bản mệnh, the bone-weight text and the plain-language highlights — comes out of `tuvi.py` as
+Vietnamese proper nouns and prose, so the English board historically still read Vietnamese. This is
+the specific complaint the translation layer fixes: on the English UI the whole result is now
+English.
+
+`translate.py` translates a cast chart's Vietnamese display strings to English in two layers, in
+keeping with the platform degradation rule:
+
+1. **A curated anchor glossary** (`_GLOSSARY`) covers the fixed, finite vocabulary — the twelve
+   palaces, ten stems, twelve branches, five elements, five brightness grades, six cục and twelve
+   birth-hours — using the *same* English terms the rest of the app already uses (`compare.py`'s
+   `_CHI_EN`/`_ELEMENT_EN`, the JS hour table; note Mão is the **Cat**). Deterministic, instant and
+   always available. A compound of known tokens (a year/pillar name like `Canh Ngọ`) is translated
+   token-by-token. Module-level `assert`s tie the glossary to `tuvi.py`'s constants so an engine
+   vocabulary change is caught at import rather than silently leaving Vietnamese on the page.
+2. **terra (gpt-5.6-terra)** translates the rest — the ~100 star names (rendered with their canonical
+   Purple Star Astrology / Zi Wei Dou Shu names, e.g. `Tử Vi → Emperor (Tử Vi)`, `Thất Sát → Seven
+   Killings (Thất Sát)`) and the free-text highlights. It is **grounded** by handing it the glossary
+   as reference so its terminology stays consistent, and asked for a plain JSON array in input order.
+
+Results are cached per Vietnamese term for the life of the process, and the pending terms of one
+chart are translated in **parallel batches** (`_MAX_TERMS_PER_CALL` 40, up to `_MAX_PARALLEL_BATCHES`
+4). Because the star vocabulary is finite and shared across charts, the first English chart of a fresh
+process costs a few seconds (~8s measured, 195 terms) and every chart after it is near-instant
+(~1–2s, only its unique prose reaches the model). When terra is unconfigured, `translate_chart`
+returns the glossary-only map: the English page still shows all its structural terms in English and
+any remaining proper noun falls back to the Vietnamese original — it never 500s.
+
+`POST /api/translate` takes `{ "chart": <chart>, "lang": "vi"|"en" }` and returns
+`{ "translations": { "<vi>": "<en>" } }` (an **empty** map for `lang: "vi"`, since the chart is
+already Vietnamese). Client-side, `fate_reader.js` holds the map in `state.tr` and a `tx(text)` helper
+returns the English for a chart string when the UI is English and a translation exists, else the
+Vietnamese original. `renderChart()` first renders the board in Vietnamese, then `fetchTranslations()`
+calls `/api/translate` and re-renders **only** the summary/board/export in place (the AI readings are
+untouched), so the board shows immediately and fills in with English when the map arrives. Every
+dynamic chart string in `renderSummary`/`renderBoard`/the board centre/`exportText` is wrapped in
+`tx()`; the English brightness legend spells out the grades (`M Exalted · V Prosperous · Đ Favorable ·
+B Neutral · H Fallen`).
 
 Voice recognition follows the language too — `SpeechRecognition.lang` is `vi-VN` or `en-US`, and the
 transcript parser (`parseSpeech`) understands both Vietnamese keywords (ngày/tháng/năm/giờ, nam/nữ)
@@ -444,7 +489,8 @@ feature simply hides itself. Voice needs **no** server configuration — it is a
 
 | Condition | Effect |
 | --------- | ------ |
-| terra unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes return 503/502, never 500. |
+| terra unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes return 503/502, never 500. `/api/translate` returns the glossary-only map, so the English board keeps its structural terms in English and any remaining proper noun falls back to Vietnamese. |
+| English UI, chart just cast | The board renders immediately in Vietnamese, then `/api/translate` fills in English proper nouns/prose in place (a few seconds cold, ~1–2s once the process's star vocabulary is cached). A translate failure leaves the Vietnamese board untouched — never an error to the user. |
 | Browser without `SpeechRecognition` | Mic buttons hidden; a hint tells the user to type. Everything else works. |
 | Mic permission denied / no speech / network error | The voice status line shows a specific, localised message; the fields stay editable by hand. |
 | Invalid birth data | `/api/chart` → 400 with a message localised to `lang`; the input step shows it inline. |

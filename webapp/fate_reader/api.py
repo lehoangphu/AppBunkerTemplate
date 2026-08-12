@@ -15,7 +15,7 @@ from flask import jsonify, request
 
 import auth
 
-from . import compare, llm, store, tuvi
+from . import compare, llm, store, translate, tuvi
 
 _MIN_YEAR = 1900
 _MAX_YEAR = 2100
@@ -99,6 +99,28 @@ def register_api(bp) -> None:
         except (ValueError, KeyError) as exc:
             return jsonify({"error": "invalid_request", "message": str(exc)}), 400
         return jsonify({"birth": birth, "chart": result.to_dict()})
+
+    @bp.route("/api/translate", methods=["POST"])
+    def translate_chart():
+        """Translate a cast chart's Vietnamese display strings to English for the English UI.
+
+        Returns ``{"translations": {<vi>: <en>}}``. Only meaningful for English readers; a Vietnamese
+        request gets an empty map (the chart is already Vietnamese). Per the platform degradation
+        rule, when terra is unconfigured the map still carries the deterministic glossary terms (the
+        client falls back to the Vietnamese original for anything absent), so the page never breaks.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        if lang != "en":
+            return jsonify({"translations": {}})
+        try:
+            translations = translate.translate_chart(chart)
+        except translate.TranslateError as exc:
+            return jsonify({"error": "llm", "message": str(exc)}), 502
+        return jsonify({"translations": translations})
 
     @bp.route("/api/interpret", methods=["POST"])
     def interpret():

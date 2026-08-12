@@ -27,6 +27,7 @@
     savedCharts: [],    // this user's saved charts (summaries)
     savedFilter: "",    // the current saved-charts filter query (by name)
     otherCharts: [],    // other users' saved charts (summaries) offered for comparison
+    tr: {},             // {vi: en} translation map for the English chart board (empty in Vietnamese)
   };
 
   var PENDING_KEY = "fate_reader.pending"; // a cast chart stashed across the sign-in round-trip
@@ -316,7 +317,7 @@
       "center.hour": "Hour ",
       "cell.than": "Body",
       "cell.daiHan": "MP",
-      "legend.bright": "Brightness: M Miếu · V Vượng · Đ Đắc · B Bình · H Hãm",
+      "legend.bright": "Brightness: M Exalted · V Prosperous · Đ Favorable · B Neutral · H Fallen",
       "legend.luu": "L. = annual star (for the viewing year)",
     },
   };
@@ -325,6 +326,29 @@
     var table = STR[lang] || STR.vi;
     if (key in table) return table[key];
     return (STR.vi[key] !== undefined) ? STR.vi[key] : key;
+  }
+
+  // Translate a *chart data* string (a star / palace / branch name, or a highlight sentence) to
+  // English using the map fetched from /api/translate. In Vietnamese, or when a term has no
+  // translation yet, the original Vietnamese is returned unchanged.
+  function tx(text) {
+    if (lang !== "en" || !text) return text;
+    var mapped = state.tr[text];
+    return (typeof mapped === "string" && mapped) ? mapped : text;
+  }
+
+  // Fetch the English translation of the current chart's Vietnamese strings, then run `cb`. A no-op
+  // (empty map) in Vietnamese or without a chart. Failures degrade silently to the Vietnamese chart.
+  function fetchTranslations(cb) {
+    if (lang !== "en" || !state.chart) {
+      state.tr = {};
+      if (cb) cb();
+      return;
+    }
+    postJSON("/api/translate", { chart: state.chart, lang: lang }).then(function (res) {
+      state.tr = (res.ok && res.data && res.data.translations) ? res.data.translations : {};
+      if (cb) cb();
+    }).catch(function () { state.tr = {}; if (cb) cb(); });
   }
 
   function applyI18n() {
@@ -865,6 +889,15 @@
     $("fr-load-daivan").disabled = false;
     toggleAiControls();
     updateSaveUI();
+    // The board above renders with the engine's Vietnamese proper nouns. On the English UI, fetch a
+    // professional English translation of every chart string (star names, palaces, branches, the
+    // highlights) and re-render just the board/summary/export in place — the readings are untouched.
+    fetchTranslations(function () {
+      if (!state.chart) return;
+      renderSummary(state.chart);
+      renderBoard(state.chart);
+      renderExport();
+    });
   }
 
   function renderSummary(c) {
@@ -875,40 +908,40 @@
     var strong = c.elementBalance.strongest;
     var els = Object.keys(elCounts).map(function (k) {
       return '<span class="fr-el" data-strong="' + (k === strong ? 1 : 0) + '">' +
-        k + " " + elCounts[k] + "</span>";
+        tx(k) + " " + elCounts[k] + "</span>";
     }).join("");
 
     var banMenh = c.banMenh
-      ? '<span>' + t("sum.banMenh") + ": <b>" + c.banMenh.name + " (" + c.banMenh.element + ")</b></span>"
+      ? '<span>' + t("sum.banMenh") + ": <b>" + tx(c.banMenh.name) + " (" + tx(c.banMenh.element) + ")</b></span>"
       : "";
 
     var pillarLabels = { "Năm": t("edit.year"), "Tháng": t("edit.month"), "Ngày": t("edit.day"), "Giờ": t("edit.hour") };
     var tuTru = (c.pillars || []).map(function (p) {
-      return '<span class="fr-el">' + (pillarLabels[p.label] || p.label) + " " + p.name + "</span>";
+      return '<span class="fr-el">' + (pillarLabels[p.label] || p.label) + " " + tx(p.name) + "</span>";
     }).join("");
 
     wrap.innerHTML =
       card(t("sum.lunar"),
         lunar.day + "/" + lunar.month + "/" + lunar.year +
-        (lunar.leap ? t("sum.leap") : "") + t("sum.yearWord") + "<b>" + lunar.yearName + "</b>") +
+        (lunar.leap ? t("sum.leap") : "") + t("sum.yearWord") + "<b>" + tx(lunar.yearName) + "</b>") +
       card(t("sum.cuc"),
-        "<b>" + c.cucName + "</b>" + t("sum.cucBody1") + "<b>" + c.menh.branchName +
-        "</b>" + t("sum.cucBody2") + "<b>" + c.than.branchName + "</b>.") +
+        "<b>" + tx(c.cucName) + "</b>" + t("sum.cucBody1") + "<b>" + tx(c.menh.branchName) +
+        "</b>" + t("sum.cucBody2") + "<b>" + tx(c.than.branchName) + "</b>.") +
       (tuTru
         ? card(t("sum.tuTru"),
             '<div class="fr-elements">' + tuTru + "</div>" + banMenh)
         : "") +
       card(t("sum.nguhanh"),
-        '<span>' + (h.elementNote || "") + '</span><div class="fr-elements">' + els + "</div>" +
+        '<span>' + tx(h.elementNote || "") + '</span><div class="fr-elements">' + els + "</div>" +
         '<span class="fr-el-note">' + t("sum.tuTruNote") + "</span>") +
-      card(t("sum.personality"), h.personality || "") +
+      card(t("sum.personality"), tx(h.personality || "")) +
       card(t("sum.chuSao"),
-        "<span>" + t("sum.canLuong") + ": <b>" + (c.canLuong ? c.canLuong.text : "") + "</b></span>" +
-        "<span>" + t("sum.menhChu") + ": <b>" + (c.menhChu || "") + "</b> · " +
-        t("sum.thanChu") + ": <b>" + (c.thanChu || "") + "</b></span>" +
-        "<span>" + t("sum.laiNhan") + ": <b>" + (c.laiNhanCung || "") + "</b></span>" +
+        "<span>" + t("sum.canLuong") + ": <b>" + (c.canLuong ? tx(c.canLuong.text) : "") + "</b></span>" +
+        "<span>" + t("sum.menhChu") + ": <b>" + tx(c.menhChu || "") + "</b> · " +
+        t("sum.thanChu") + ": <b>" + tx(c.thanChu || "") + "</b></span>" +
+        "<span>" + t("sum.laiNhan") + ": <b>" + tx(c.laiNhanCung || "") + "</b></span>" +
         (c.viewYear
-          ? "<span>" + t("sum.namXem") + ": <b>" + c.viewYear.yearName + " (" +
+          ? "<span>" + t("sum.namXem") + ": <b>" + tx(c.viewYear.yearName) + " (" +
             c.viewYear.year + ")</b> · " + c.viewYear.age + t("sum.tuoi") + "</span>"
           : ""));
 
@@ -919,7 +952,7 @@
       var rs = c.ruleset;
       var note = (rs.notes && (rs.notes[lang] || rs.notes.vi)) || "";
       var method = '<span>' + note + "</span>";
-      if (rs.disclaimer) method += '<span class="fr-el-note">' + rs.disclaimer + "</span>";
+      if (rs.disclaimer) method += '<span class="fr-el-note">' + tx(rs.disclaimer) + "</span>";
       wrap.innerHTML += card(t("sum.method") + " · " + (rs.id || ""), method);
     }
 
@@ -928,7 +961,7 @@
     hint.className = "fr-sum-card";
     hint.style.gridColumn = "1 / -1";
     hint.innerHTML = "<h3>" + t("sum.verify") + "</h3><p>" + t("sum.verifyBody1") + "<b>" +
-      (h.menhStars.length ? h.menhStars.join(", ") : t("sum.voChinhDien")) +
+      (h.menhStars.length ? h.menhStars.map(tx).join(", ") : t("sum.voChinhDien")) +
       "</b>" + t("sum.verifyBody2") + "</p>";
     wrap.appendChild(hint);
   }
@@ -950,9 +983,9 @@
 
       var stars = p.stars.map(function (s) {
         var b = s.bright
-          ? ' <b class="fr-star-bright" title="' + s.bright + '">' + s.bright.charAt(0) + "</b>"
+          ? ' <b class="fr-star-bright" title="' + tx(s.bright) + '">' + s.bright.charAt(0) + "</b>"
           : "";
-        return '<span class="fr-star" data-kind="' + s.kind + '">' + s.name + b + "</span>";
+        return '<span class="fr-star" data-kind="' + s.kind + '">' + tx(s.name) + b + "</span>";
       }).join("");
 
       var dh = "";
@@ -963,8 +996,8 @@
       }
 
       cell.innerHTML =
-        '<div class="fr-cell-head"><span class="fr-cell-name">' + p.name +
-        '</span><span class="fr-cell-branch">' + p.branchName + " · " + p.can + "</span></div>" +
+        '<div class="fr-cell-head"><span class="fr-cell-name">' + tx(p.name) +
+        '</span><span class="fr-cell-branch">' + tx(p.branchName) + " · " + tx(p.can) + "</span></div>" +
         (p.isThan ? '<span class="fr-cell-than">' + t("cell.than") + '</span>' : "") + dh +
         '<div class="fr-stars">' + (stars || '<span class="fr-star" data-kind="phụ">—</span>') + "</div>";
       board.appendChild(cell);
@@ -975,10 +1008,10 @@
     center.innerHTML =
       "<h3>" + (state.birth.gender === "nam" ? t("center.male") : t("center.female")) + "</h3>" +
       "<p>" + c.lunar.day + "/" + c.lunar.month + "/" + c.lunar.year +
-      t("center.al") + c.lunar.yearName + "</p>" +
-      "<p>" + c.cucName + t("center.menh") + c.menh.branchName + "</p>" +
-      "<p>" + t("center.hour") + c.hourName + "</p>" +
-      (c.viewYear ? "<p>" + t("sum.namXem") + ": " + c.viewYear.yearName + " (" +
+      t("center.al") + tx(c.lunar.yearName) + "</p>" +
+      "<p>" + tx(c.cucName) + t("center.menh") + tx(c.menh.branchName) + "</p>" +
+      "<p>" + t("center.hour") + tx(c.hourName) + "</p>" +
+      (c.viewYear ? "<p>" + t("sum.namXem") + ": " + tx(c.viewYear.yearName) + " (" +
         c.viewYear.year + ") · " + c.viewYear.age + t("sum.tuoi") + "</p>" : "") +
       '<p class="fr-legend">' + t("legend.bright") + "</p>" +
       '<p class="fr-legend">' + t("legend.luu") + "</p>";
@@ -1021,11 +1054,11 @@
     ];
     if (md.lunar) {
       lines.push(t("export.lunar") + ": " + md.lunar.day + "/" + md.lunar.month + "/" +
-        md.lunar.year + (md.lunar.leap ? t("sum.leap") : "") + t("sum.yearWord") + md.lunar.yearName);
+        md.lunar.year + (md.lunar.leap ? t("sum.leap") : "") + t("sum.yearWord") + tx(md.lunar.yearName));
     }
     if (md.cucName) {
-      lines.push(t("export.cuc") + ": " + md.cucName +
-        t("sum.cucBody1") + md.menh + t("sum.cucBody2") + md.than + ".");
+      lines.push(t("export.cuc") + ": " + tx(md.cucName) +
+        t("sum.cucBody1") + tx(md.menh) + t("sum.cucBody2") + tx(md.than) + ".");
     }
     if (c && c.ruleset) {
       var rnote = (c.ruleset.notes && (c.ruleset.notes[lang] || c.ruleset.notes.vi)) || "";
