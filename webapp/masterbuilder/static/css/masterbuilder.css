@@ -175,6 +175,32 @@
   background: #195bc4;
 }
 
+/* Signed-out (or otherwise unavailable): grayed out and not clickable. Applies to the App name
+   picker and the Add task button when auth is enabled and nobody is signed in. */
+.mb-btn:disabled,
+.mb-btn[disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mb-btn:disabled:hover,
+.mb-btn[disabled]:hover {
+  background: var(--surface);
+}
+
+.mb-btn-primary:disabled,
+.mb-btn-primary[disabled],
+.mb-btn-primary:disabled:hover,
+.mb-btn-primary[disabled]:hover {
+  background: #1f6feb;
+}
+
+.mb-input:disabled,
+.mb-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .mb-queue-head {
   display: flex;
   align-items: center;

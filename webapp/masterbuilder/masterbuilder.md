@@ -19,8 +19,10 @@ The dashboard has three tabs. **Task builder** files one task: an **App name** p
 instruction** box. The picker is **owner-scoped** — it lists only the apps the signed-in user owns
 (from `registry.SUB_APPS`, filtered by `SubApp.owner == current_user().email`), plus a "Create a new
 app…" choice that reveals a free-text field. **Signed out** (with Google sign-in configured) the
-picker is empty, the "Create a new app…" option is `disabled`/greyed, the **Add task** button is
-disabled, and a note invites the user to sign in. When sign-in is **not configured at all**,
+picker is empty and **the whole App name `<select>` is `disabled`/greyed**, the "Create a new app…"
+option is `disabled`/greyed, the **Add task** button is disabled/greyed, and a note invites the user
+to sign in. Disabled controls carry a `:disabled` style (reduced opacity, `not-allowed` cursor) so
+they read as unclickable. When sign-in is **not configured at all**,
 ownership cannot be enforced, so the picker falls back to every app (the check disables only itself).
 On submit it POSTs `title = <app name>`, `payload = {app, instruction, createApp?}` (`createApp:
 true` only for a new app). The **App name picker is sticky**: the last-selected app is remembered in
