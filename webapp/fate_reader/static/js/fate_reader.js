@@ -26,7 +26,8 @@
     authed: false,      // the visitor is signed in
     savedCharts: [],    // this user's saved charts (summaries)
     savedFilter: "",    // the current saved-charts filter query (by name)
-    otherCharts: [],    // other users' saved charts (summaries) offered for comparison
+    compareTargets: [], // saved charts (own + others') offered for comparison
+    loadedSavedId: null, // id of the saved chart currently loaded, if any (excluded from compare)
     tr: {},             // {vi: en} translation map for the English chart board (empty in Vietnamese)
     aspectDetails: {},  // {aspectKey: detailText} deep readings fetched lazily when a card is expanded
   };
@@ -116,14 +117,17 @@
       "chat.placeholder": "Ví dụ: Sao Thất Sát nghĩa là gì?",
       "chat.voice.title": "Hỏi bằng giọng nói",
       "chat.send": "Gửi",
-      "panel.compare.title": "So sánh với người khác",
-      "compare.intro": "Chọn một lá số do người khác đã lưu để xem hai lá số tương hợp hay xung khắc ở đâu.",
-      "compare.signinHint": "Đăng nhập để so sánh lá số của bạn với lá số người khác.",
+      "panel.compare.title": "So sánh lá số",
+      "compare.intro": "Chọn một lá số đã lưu — của bạn hoặc của người khác — để xem hai lá số tương hợp hay xung khắc ở đâu.",
+      "compare.signinHint": "Đăng nhập để so sánh lá số hiện tại với các lá số đã lưu.",
       "compare.signin": "Đăng nhập",
-      "compare.pick": "Lá số của người khác",
+      "compare.pick": "Lá số để so sánh",
+      "compare.groupOwn": "Lá số của bạn",
+      "compare.groupOthers": "Lá số của người khác",
+      "compare.selfTag": "của bạn",
       "compare.go": "So sánh",
       "compare.comparing": "Đang so sánh…",
-      "compare.empty": "Chưa có lá số nào của người khác để so sánh.",
+      "compare.empty": "Chưa có lá số nào đã lưu để so sánh. Hãy lưu một lá số trước.",
       "compare.fail": "Không so sánh được. Vui lòng thử lại.",
       "compare.needPick": "Vui lòng chọn một lá số để so sánh.",
       "compare.score": "Mức độ hợp",
@@ -266,14 +270,17 @@
       "chat.placeholder": "e.g. What does the star Thất Sát mean?",
       "chat.voice.title": "Ask by voice",
       "chat.send": "Send",
-      "panel.compare.title": "Compare with others",
-      "compare.intro": "Pick a chart another person has saved to see where the two charts are in harmony or in conflict.",
-      "compare.signinHint": "Sign in to compare your chart with other people's charts.",
+      "panel.compare.title": "Compare charts",
+      "compare.intro": "Pick a saved chart — your own or someone else's — to see where the two charts are in harmony or in conflict.",
+      "compare.signinHint": "Sign in to compare the current chart with your saved charts.",
       "compare.signin": "Sign in",
-      "compare.pick": "Another person's chart",
+      "compare.pick": "Chart to compare",
+      "compare.groupOwn": "Your charts",
+      "compare.groupOthers": "Other people's charts",
+      "compare.selfTag": "yours",
       "compare.go": "Compare",
       "compare.comparing": "Comparing…",
-      "compare.empty": "No one else has saved a chart to compare with yet.",
+      "compare.empty": "No saved chart to compare with yet. Save a chart first.",
       "compare.fail": "Couldn't compare. Please try again.",
       "compare.needPick": "Please choose a chart to compare with.",
       "compare.score": "Compatibility",
@@ -873,6 +880,7 @@
       postJSON("/api/chart", body, { timeoutMs: 8000 }).then(function (res) {
         if (res.ok) {
           state.chart = res.data.chart;
+          state.loadedSavedId = null;
           state.chatHistory = [];
           done();
           try {
@@ -1194,7 +1202,7 @@
         state.authed = !!(me && me.authenticated);
         updateSaveUI();
         loadSavedList();
-        loadOtherCharts();
+        loadCompareTargets();
         restorePending();
       })
       .catch(function () { state.authed = false; updateSaveUI(); });
@@ -1329,6 +1337,7 @@
       }
       state.birth = res.data.birth;
       state.chart = res.data.chart;
+      state.loadedSavedId = id;
       state.chatHistory = [];
       renderChart();
       show("chart");
@@ -1339,7 +1348,8 @@
     if (!window.confirm(t("saved.deleteConfirm"))) return;
     reqJSON("DELETE", "/api/saved/" + encodeURIComponent(id) + "?lang=" + lang).then(function () {
       loadSavedList();
-    }).catch(function () { loadSavedList(); });
+      loadCompareTargets();
+    }).catch(function () { loadSavedList(); loadCompareTargets(); });
   }
 
   function alertSaved(msg) {
@@ -1401,6 +1411,7 @@
       setSaveStatus(t("save.saved"), false);
       nameEl.value = "";
       loadSavedList();
+      loadCompareTargets();
     }).catch(function () {
       btn.disabled = false;
       setSaveStatus(t("save.fail"), true);
@@ -1438,7 +1449,7 @@
     $("fr-compare-signin").hidden = state.authed;
     $("fr-compare-form").hidden = !state.authed;
     if (state.authed) {
-      renderOtherOptions();
+      renderCompareOptions();
       setCompareStatus("", false);
     }
   }
@@ -1452,48 +1463,81 @@
     el.classList.toggle("fr-compare-err", !!isErr);
   }
 
-  function loadOtherCharts() {
-    if (!state.saveEnabled || !state.authed) { state.otherCharts = []; renderOtherOptions(); return; }
-    reqJSON("GET", "/api/others?lang=" + lang).then(function (res) {
-      state.otherCharts = (res.ok && res.data && res.data.charts) ? res.data.charts : [];
-      renderOtherOptions();
-    }).catch(function () { state.otherCharts = []; renderOtherOptions(); });
+  function loadCompareTargets() {
+    if (!state.saveEnabled || !state.authed) { state.compareTargets = []; renderCompareOptions(); return; }
+    reqJSON("GET", "/api/compare-targets?lang=" + lang).then(function (res) {
+      state.compareTargets = (res.ok && res.data && res.data.charts) ? res.data.charts : [];
+      renderCompareOptions();
+    }).catch(function () { state.compareTargets = []; renderCompareOptions(); });
   }
 
-  // A readable label for one of another user's charts: their name for it, whose it is, and the
-  // birth year/gender so two similar entries can be told apart.
-  function otherOptionLabel(item) {
+  // A readable label for a compare target: its name, and the birth year/gender so two similar
+  // entries can be told apart. Another account's chart also carries whose it is; the caller's own
+  // charts are grouped under a "yours" heading instead, so the owner is omitted there.
+  function compareOptionLabel(item) {
     var name = (item && item.name) ? item.name : t("compare.optNoName");
-    var owner = (item && item.owner) ? item.owner : t("compare.anon");
     var bits = [];
     if (item && item.birthYear) bits.push(String(item.birthYear));
     if (item && item.gender) bits.push(genderLabel(item.gender));
     var tail = bits.length ? " (" + bits.join(", ") + ")" : "";
+    if (item && item.self) return name + tail;
+    var owner = (item && item.owner) ? item.owner : t("compare.anon");
     return name + " — " + owner + tail;
   }
 
-  function renderOtherOptions() {
+  // Build the compare picker from every saved chart the user may compare against: their own first
+  // (minus the one currently loaded, which would only ever score 100% against itself), then other
+  // accounts', each set under its own optgroup so the two are easy to tell apart.
+  function renderCompareOptions() {
     var select = $("fr-compare-select");
     var empty = $("fr-compare-empty");
     var goBtn = $("fr-compare-btn");
     if (!select) return;
     var prev = select.value;
     select.innerHTML = "";
-    var items = state.otherCharts || [];
-    items.forEach(function (item) {
-      var opt = document.createElement("option");
-      opt.value = item.id;
-      opt.textContent = otherOptionLabel(item);
-      select.appendChild(opt);
+    var all = state.compareTargets || [];
+    var own = [];
+    var others = [];
+    all.forEach(function (item) {
+      if (!item || !item.id) return;
+      if (item.self) {
+        if (item.id === state.loadedSavedId) return;  // don't offer the chart against itself
+        own.push(item);
+      } else {
+        others.push(item);
+      }
     });
-    var has = items.length > 0;
+
+    function fill(group, items) {
+      items.forEach(function (item) {
+        var opt = document.createElement("option");
+        opt.value = item.id;
+        opt.textContent = compareOptionLabel(item);
+        group.appendChild(opt);
+      });
+    }
+    if (own.length) {
+      var gOwn = document.createElement("optgroup");
+      gOwn.label = t("compare.groupOwn");
+      fill(gOwn, own);
+      select.appendChild(gOwn);
+    }
+    if (others.length) {
+      var gOther = document.createElement("optgroup");
+      gOther.label = t("compare.groupOthers");
+      fill(gOther, others);
+      select.appendChild(gOther);
+    }
+
+    var has = (own.length + others.length) > 0;
     select.hidden = !has;
     if (goBtn) goBtn.disabled = !has;
     if (empty) empty.hidden = has;
     if (has && prev) {
       // Preserve the selection across a language-driven re-render when it still exists.
-      for (var i = 0; i < items.length; i++) {
-        if (items[i].id === prev) { select.value = prev; break; }
+      var opts = select.options;
+      for (var i = 0; i < opts.length; i++) {
+        if (opts[i].value === prev) { select.value = prev; break; }
       }
     }
   }
@@ -1531,7 +1575,9 @@
     host.hidden = false;
     var cmp = data.comparison || {};
 
-    var withWho = data.other ? (data.other.owner || t("compare.anon")) : "";
+    var withWho = data.other
+      ? (data.other.self ? t("compare.selfTag") : (data.other.owner || t("compare.anon")))
+      : "";
     if (data.other) {
       var whoEl = document.createElement("p");
       whoEl.className = "fr-compare-who";

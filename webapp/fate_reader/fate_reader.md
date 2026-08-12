@@ -20,14 +20,14 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 ```
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
-  api.py                            # JSON API: /config, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/saved, /api/others, /api/compare
+  api.py                            # JSON API: /config, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/saved, /api/compare-targets, /api/compare
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries + per-aspect deep detail + đại vận readings, chat, chart comparison
   translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
   compare.py                        # deterministic tương hợp / xung khắc between two charts (pure maths)
   schema.py                         # the fate_reader_charts table (lazy, concurrency-tolerant)
-  store.py                          # save/list/get/delete a user's charts, scoped by Google sub; list/read others' for comparison
+  store.py                          # save/list/get/delete a user's charts, scoped by Google sub; list/read own+others' for comparison
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
   static/css/fate_reader.css        # all styling, prefixed .fr-
@@ -162,8 +162,8 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | POST | `/fate_reader/api/saved` | Save the current chart under a name | 200 `{chart}` | 400 · 401 · 503 |
 | GET  | `/fate_reader/api/saved/<id>` | Load one saved chart in full | 200 `{chart}` | 401 · 404 · 503 |
 | DELETE | `/fate_reader/api/saved/<id>` | Delete one saved chart | 200 `{ok:true}` | 401 · 404 · 503 |
-| GET  | `/fate_reader/api/others` | List *other* users' saved charts to compare against | 200 `{charts[]}` | 401 · 503 |
-| POST | `/fate_reader/api/compare` | Compare the current chart with another user's saved chart | 200 `{comparison, analysis, other}` | 400 · 401 · 404 · 503 |
+| GET  | `/fate_reader/api/compare-targets` | List saved charts to compare against (own + other users') | 200 `{charts[]}` | 401 · 503 |
+| POST | `/fate_reader/api/compare` | Compare the current chart with a saved chart (own or another user's) | 200 `{comparison, analysis, other}` | 400 · 401 · 404 · 503 |
 
 ### `POST /api/chart`
 
@@ -258,23 +258,26 @@ comparable reader interprets. Instead:
 `POST /api/chart` also accepts `lang` — it only affects the language of a validation error message;
 the chart itself is language-neutral data the client renders.
 
-### `GET /api/others` · `POST /api/compare`
+### `GET /api/compare-targets` · `POST /api/compare`
 
 Both require a signed-in user (else **401**) and the database (else **503**), like `/api/saved`.
 
-`GET /api/others` returns `{charts: [{id, name, owner, createdAt, birthYear, gender}]}` — the narrow
-summaries of **other** accounts' saved charts (never the caller's own, never the full chart),
-newest-first and capped at `MAX_OTHER_CHARTS` (200). `owner` is the saver's display name, or the
-localised “anonymous reader” string for rows saved before `owner_name` existed.
+`GET /api/compare-targets` returns `{charts: [{id, name, owner, createdAt, birthYear, gender, self}]}`
+— the narrow summaries of every saved chart the caller may compare against: their **own** charts
+(`self: true`, newest-first, capped at `MAX_CHARTS_PER_USER`) listed first, then **other** accounts'
+charts (`self: false`, newest-first, capped at `MAX_OTHER_CHARTS` = 200). The full chart is never
+listed, only ever read inside a comparison. `owner` is the saver's display name, or the localised
+“anonymous reader” string for rows saved before `owner_name` existed. Including the caller's own
+charts is what makes the picker usable for the common case where nobody else has saved anything yet.
 
 `POST /api/compare` takes `{ "chart": <current chart>, "otherId": <id>, "lang": "vi"|"en" }` (a
-missing `otherId` is **400** `no_other`). It reads
-the other user's full chart server-side (scoped to `user_sub != caller`; **404** `other_not_found` if
-it isn't theirs to compare against), runs `compare.compare()` for the deterministic result, then asks
-terra for a grounded narrative. It returns `{comparison: {score, verdict, harmonies[], conflicts[],
-neutral[], summary}, analysis: "<AI prose or ''>", other: {id, name, owner}}`. The deterministic
-`comparison` is always present; `analysis` is `""` when terra is off or a model call fails, so the
-route degrades to 200 with the scored breakdown rather than erroring.
+missing `otherId` is **400** `no_other`). It reads the target chart's full data server-side via
+`store.get_compare_target` — the caller's **own** saved chart or **another** account's (**404**
+`other_not_found` if no such chart exists) — runs `compare.compare()` for the deterministic result,
+then asks terra for a grounded narrative. It returns `{comparison: {score, verdict, harmonies[],
+conflicts[], neutral[], summary}, analysis: "<AI prose or ''>", other: {id, name, owner, self}}`. The
+deterministic `comparison` is always present; `analysis` is `""` when terra is off or a model call
+fails, so the route degrades to 200 with the scored breakdown rather than erroring.
 
 ## Language (bilingual UI)
 
@@ -461,12 +464,12 @@ the database are configured (`/config` `auth` and `save`).
 The 4×4 grid maps each branch to a fixed cell (Tỵ top-left … Hợi bottom-right), with a 2×2 centre
 holding the identity summary — the classic layout.
 
-### Comparing charts across accounts
+### Comparing charts
 
-A signed-in user can compare the chart they are looking at against a chart **another account** has
-saved, and see where the two are in harmony (**tương hợp**) and where they clash (**xung khắc**).
-It rides on top of the same accounts layer and degrades the same way — it appears only when `save`
-is on and the visitor is signed in.
+A signed-in user can compare the chart they are looking at against any chart they have **saved
+earlier** — their own **or** another account's — and see where the two are in harmony (**tương
+hợp**) and where they clash (**xung khắc**). It rides on top of the same accounts layer and
+degrades the same way — it appears only when `save` is on and the visitor is signed in.
 
 - **Two layers, like the reading.** `compare.py` is the deterministic heart: pure maths over the
   classical relationships, always available and never touching the network. `llm.compare_charts` is
@@ -486,23 +489,27 @@ is on and the visitor is signed in.
   ≥35, else Nhiều thử thách). The result is **already localised** to `lang` (vi/en), like every
   other user-facing string, so the client just renders `{score, verdict, harmonies[], conflicts[],
   neutral[], summary}`.
-- **Whose charts, and privacy.** `store.list_other_charts(sub)` returns charts owned by **any other
-  account** (`user_sub != me`), newest-first, as *narrow* summaries — `{id, name, owner, createdAt,
-  birthYear, gender}`. The full chart is **never** listed; it is only ever read server-side, inside
-  a comparison, via `store.get_chart_for_compare(sub, id)`, which is scoped to charts **not** owned
-  by the caller (a user compares against someone else's chart, never re-reads their own through this
-  path). The picker shows the chart's name, the owner's display name and the birth year/gender to
-  tell entries apart — enough to choose one, without exposing the other person's palaces or reading.
-  This is the one deliberate widening of the otherwise strict per-`sub` scoping, and it is read-only
-  and comparison-only.
+- **Which charts, and privacy.** `store.list_compare_targets(sub)` returns the picker's options:
+  the caller's **own** saved charts first (`self: true`), then charts owned by **any other account**
+  (`self: false`), newest-first within each group, as *narrow* summaries — `{id, name, owner,
+  createdAt, birthYear, gender, self}`. The full chart is **never** listed; it is only ever read
+  server-side, inside a comparison, via `store.get_compare_target(sub, id)`, which loads the target
+  chart whether it is the caller's own or another account's (every stored chart is owned by some
+  account, so this reaches nothing a comparison could not already). The picker shows the chart's
+  name and the birth year/gender to tell entries apart — plus the owner's display name for other
+  people's charts — enough to choose one, without exposing another person's palaces or reading. The
+  client hides the currently-loaded saved chart from its own group so a chart is never offered to be
+  compared against itself.
 - **Owner display name.** So a comparison can say *whose* chart it is, `save_chart` now records the
   saver's Google account **name** (falling back to their email) in a new `owner_name` column
   (`VARCHAR(200)`, nullable). `schema.py` adds the column to `fate_reader_charts` and `_migrate()`
   brings existing databases forward with an idempotent `ALTER TABLE … ADD COLUMN IF NOT EXISTS`,
   run lazily from `ensure_schema()`. Rows saved before the column existed keep `owner_name` NULL and
-  show as “một người dùng ẩn danh / an anonymous reader”.
-- **UI (step 3).** Below the save panel a **“So sánh với người khác”** panel offers a `<select>` of
-  other users' charts and a **So sánh** button; the result renders a score bar tinted by band, a
+  show as “một người dùng ẩn danh / an anonymous reader”. A comparison against one of the caller's
+  own charts is labelled “của bạn / yours” instead of an owner name.
+- **UI (step 3).** Below the save panel a **“So sánh lá số”** panel offers a `<select>` of saved
+  charts — grouped into **“Lá số của bạn”** (own) and **“Lá số của người khác”** (others) via
+  `<optgroup>` — and a **So sánh** button; the result renders a score bar tinted by band, a
   **Điểm tương hợp** list (green) and a **Điểm xung khắc** list (accent), plus the AI **Luận giải**
   when terra is on. Signed out, it shows a sign-in prompt (same top-level `/auth/login` break-out as
   saving); with nothing else saved yet, it shows an empty note. The picker re-labels on a language
@@ -537,7 +544,7 @@ feature simply hides itself. Voice needs **no** server configuration — it is a
 | Invalid birth data | `/api/chart` → 400 with a message localised to `lang`; the input step shows it inline. |
 | `viewYear` omitted | The lưu tinh (and `viewYear` block) default to the current civil year. |
 | Transient network blip / server restart while casting | `castChart()` retries the idempotent cast up to five times with an 8s per-attempt timeout and exponential backoff, so a stalled request is abandoned and retried quickly and a few seconds of server unavailability is survived; `postJSON` never lets a non-JSON error body reject as a raw "connection error". Only a persistent failure shows `err.conn`. |
-| Signed out | Save panel shows a sign-in prompt; saved-charts list is hidden. Casting, reading and export all work. `/api/saved` → 401. The compare panel likewise shows a sign-in prompt; `/api/others` and `/api/compare` → 401. |
+| Signed out | Save panel shows a sign-in prompt; saved-charts list is hidden. Casting, reading and export all work. `/api/saved` → 401. The compare panel likewise shows a sign-in prompt; `/api/compare-targets` and `/api/compare` → 401. |
 | terra off but comparing | The comparison still returns its deterministic scored breakdown; only the AI `analysis` narrative is omitted (empty string), so the compare panel drops just its “Luận giải” block. |
 | Database down or unconfigured, or Google OAuth unconfigured | `/config` `save:false` (and `auth:false` if OAuth is off); the save panel, saved-charts list **and the compare panel** hide entirely. Saving and comparison routes return 401/503, never 500. Everything else — casting, reading, export — is unaffected. |
 

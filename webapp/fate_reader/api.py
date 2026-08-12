@@ -286,11 +286,11 @@ def register_api(bp) -> None:
             return jsonify({"error": "not_found", "message": _MSG[lang]["not_found"]}), 404
         return jsonify({"ok": True})
 
-    # --- Compare against another account's saved chart ----------------------
+    # --- Compare against a saved chart (your own or another account's) ------
 
-    @bp.route("/api/others", methods=["GET"])
-    def others_list():
-        """The charts *other* users have saved, offered as targets to compare against."""
+    @bp.route("/api/compare-targets", methods=["GET"])
+    def compare_targets():
+        """The saved charts offered as compare targets — the caller's own plus other accounts'."""
         lang = _lang(request.args)
         user = auth.current_user()
         if not user or not user.get("sub"):
@@ -298,14 +298,15 @@ def register_api(bp) -> None:
         if not store.is_configured():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
         try:
-            items = store.list_other_charts(user["sub"])
+            items = store.list_compare_targets(user["sub"])
         except store.SAVE_ERRORS:
             return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
         return jsonify({"charts": items})
 
     @bp.route("/api/compare", methods=["POST"])
     def compare_charts():
-        """Compare the posted (current) chart against another account's saved chart.
+        """Compare the posted (current) chart against a saved chart — the caller's own or another
+        account's.
 
         Returns the deterministic tương hợp / xung khắc breakdown always, and an optional AI
         narrative (``analysis``) when terra is configured — mirroring the app's degradation rule so
@@ -325,7 +326,7 @@ def register_api(bp) -> None:
         if not other_id:
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_other"]}), 400
         try:
-            other = store.get_chart_for_compare(user["sub"], other_id)
+            other = store.get_compare_target(user["sub"], other_id)
         except store.SAVE_ERRORS:
             return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
         if other is None or not isinstance(other.get("chart"), dict):
@@ -344,7 +345,12 @@ def register_api(bp) -> None:
             {
                 "comparison": result,
                 "analysis": analysis,
-                "other": {"id": other["id"], "name": other["name"], "owner": other.get("owner", "")},
+                "other": {
+                    "id": other["id"],
+                    "name": other["name"],
+                    "owner": other.get("owner", ""),
+                    "self": bool(other.get("self")),
+                },
             }
         )
 
