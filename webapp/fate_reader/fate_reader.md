@@ -253,7 +253,11 @@ comparable reader interprets. Instead:
   (`llm._MAX_DETAIL_TOKENS`) than the other readings because ten detailed years plus the note would
   otherwise be truncated. An unknown/`>80` `index` returns **502** `llm`; a missing/non-integer
   `index` returns **400** `invalid_request`. The client only ever posts an `index` drawn from the
-  `periods[]` it was given.
+  `periods[]` it was given. Because this is the heaviest model call in the app (measured ~20–30s), it
+  runs on a far larger wire timeout than the summary calls — `llm._DETAIL_TIMEOUT_SECONDS` (180s)
+  server-side, matched by a 180s client `timeoutMs` — so it no longer trips the default 45s/20s
+  timeouts and surfaces a spurious "Có lỗi kết nối"; the `/api/aspect-detail` deep reading uses the
+  same 180s budget, and the đại vận overview uses 90s.
 
 `POST /api/chart` also accepts `lang` — it only affects the language of a validation error message;
 the chart itself is language-neutral data the client renders.

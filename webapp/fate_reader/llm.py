@@ -26,6 +26,13 @@ _KEY_VAR = "AZURE_OPENAI_TERRA_KEY"
 _DEPLOYMENT_VAR = "AZURE_OPENAI_TERRA_DEPLOYMENT"
 
 _TIMEOUT_SECONDS = 45
+# The on-demand "detail" readings (one aspect in depth, or one đại vận year-by-year) are the heaviest
+# calls in the app: they ask a reasoning model for up to 6000 tokens and were measured at ~30s, with
+# real variance under load. The default 45s wire timeout tripped on them and surfaced to the reader as
+# a bare "connection error", so detail calls get a far larger budget — still well under gunicorn's
+# 600s request timeout. They are always spinner-covered, so the extra headroom costs nothing on the
+# happy path and only turns a spurious timeout into a real answer.
+_DETAIL_TIMEOUT_SECONDS = 180
 _MAX_OUTPUT_TOKENS = 3000
 # A single đại vận detail covers up to ten years plus an opening theme and a closing note, so it needs
 # a larger budget than the aspect/overview readings or the final "Lưu ý" section is truncated.
@@ -334,7 +341,7 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
             + "văn thường cách nhau bằng dòng trống. Không bịa thêm sao không có trong lá số."
         )
         user = f"LÁ SỐ:\n{brief}\n\nKHÍA CẠNH CẦN LUẬN GIẢI SÂU: {label}"
-    text = _respond(instructions, user, _MAX_OUTPUT_TOKENS)
+    text = _respond(instructions, user, _MAX_OUTPUT_TOKENS, timeout=_DETAIL_TIMEOUT_SECONDS)
     if not text.strip():
         raise LLMError(
             "Mô hình không trả về nội dung luận giải hợp lệ."
@@ -438,7 +445,7 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
             + "Markdown."
         )
     body = brief + "\n\n" + header + "\n\nCác năm trong đại vận này:\n" + years_text
-    return _respond(instructions, body, _MAX_DETAIL_TOKENS)
+    return _respond(instructions, body, _MAX_DETAIL_TOKENS, timeout=_DETAIL_TIMEOUT_SECONDS)
 
 
 def answer_question(chart: dict, question: str, history: list[dict], lang: str = "vi") -> str:
@@ -524,7 +531,7 @@ def compare_charts(chart_a: dict, chart_b: dict, deterministic: dict, lang: str 
     return _respond(instructions, user, _MAX_OUTPUT_TOKENS)
 
 
-def _respond(instructions: str, input_text: str, max_output_tokens: int) -> str:
+def _respond(instructions: str, input_text: str, max_output_tokens: int, timeout: int = _TIMEOUT_SECONDS) -> str:
     url = endpoint()
     key = _key()
     model = deployment()
@@ -548,7 +555,7 @@ def _respond(instructions: str, input_text: str, max_output_tokens: int) -> str:
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         detail = ""

@@ -1693,7 +1693,7 @@
       btn.disabled = true;
       var target = $("fr-daivan");
       target.innerHTML = '<p class="fr-spinner">' + t("read.loadingDaiVan") + "</p>";
-      postJSON("/api/dai-van", { chart: state.chart, lang: lang }).then(function (res) {
+      postJSON("/api/dai-van", { chart: state.chart, lang: lang }, { timeoutMs: 90000 }).then(function (res) {
         if (!res.ok) {
           target.innerHTML = '<p class="fr-note"></p>';
           target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
@@ -1813,7 +1813,7 @@
       return;
     }
     detail.innerHTML = '<p class="fr-spinner">' + t("read.detailLoading") + "</p>";
-    postJSON("/api/aspect-detail", { chart: state.chart, aspect: key, lang: lang }).then(function (res) {
+    postJSON("/api/aspect-detail", { chart: state.chart, aspect: key, lang: lang }, { timeoutMs: 180000 }).then(function (res) {
       if (!res.ok || !res.data || !res.data.detail) {
         detail.innerHTML = '<p class="fr-note"></p>';
         detail.querySelector("p").textContent =
@@ -1862,7 +1862,7 @@
     if (toggle.dataset.loaded === "1") return;
     toggle.dataset.loaded = "1";
     body.innerHTML = '<p class="fr-spinner">' + t("read.loadingDaiVanDetail") + "</p>";
-    postJSON("/api/dai-van/detail", { chart: state.chart, index: period.index, lang: lang })
+    postJSON("/api/dai-van/detail", { chart: state.chart, index: period.index, lang: lang }, { timeoutMs: 180000 })
       .then(function (res) {
         if (!res.ok) {
           toggle.dataset.loaded = "";
