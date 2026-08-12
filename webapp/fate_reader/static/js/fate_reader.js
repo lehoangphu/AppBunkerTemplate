@@ -742,8 +742,14 @@
           state.chart = res.data.chart;
           state.chatHistory = [];
           done();
-          renderChart();
-          show("chart");
+          try {
+            renderChart();
+            show("chart");
+          } catch (e) {
+            // A rendering bug must never masquerade as a connection error or trigger pointless
+            // network retries: the request succeeded, so surface a distinct failure instead.
+            fail(t("err.castFail"));
+          }
           return;
         }
         if (res.status < 500) {
@@ -886,7 +892,7 @@
       month: b.month,
       year: b.year,
       hourBranch: branch,
-      hourLabel: HOURS[branch],
+      hourLabel: hoursTable()[branch],
       lunar: c ? c.lunar : null,
       cucName: c ? c.cucName : null,
       menh: c ? c.menh.branchName : null,
