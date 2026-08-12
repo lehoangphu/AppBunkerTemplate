@@ -26,6 +26,7 @@
     authed: false,      // the visitor is signed in
     savedCharts: [],    // this user's saved charts (summaries)
     savedFilter: "",    // the current saved-charts filter query (by name)
+    savedPage: 1,       // current page of the saved-charts list (5 per page)
     compareTargets: [], // saved charts (own + others') offered for comparison
     loadedSavedId: null, // id of the saved chart currently loaded, if any (excluded from compare)
     tr: {},             // {vi: en} translation map for the English chart board (empty in Vietnamese)
@@ -33,6 +34,7 @@
   };
 
   var PENDING_KEY = "fate_reader.pending"; // a cast chart stashed across the sign-in round-trip
+  var SAVED_PAGE_SIZE = 5; // saved charts shown per page before paginating
 
   // --- Language -----------------------------------------------------------
 
@@ -112,6 +114,9 @@
       "saved.filterPh": "Lọc lá số theo tên…",
       "saved.filterClear": "Xoá bộ lọc",
       "saved.noMatch": "Không có lá số nào khớp với bộ lọc.",
+      "saved.pagePrev": "Trước",
+      "saved.pageNext": "Sau",
+      "saved.pageInfo": "Trang {page}/{pages}",
       "chat.intro": "Hỏi bất cứ điều gì về lá số — giải thích thuật ngữ, tên sao, hay ý nghĩa luận giải.",
       "chat.disabled": "Tính năng luận giải bằng AI hiện chưa được bật trên máy chủ. Lá số phía trên vẫn đầy đủ.",
       "chat.placeholder": "Ví dụ: Sao Thất Sát nghĩa là gì?",
@@ -265,6 +270,9 @@
       "saved.filterPh": "Filter charts by name…",
       "saved.filterClear": "Clear filter",
       "saved.noMatch": "No charts match your filter.",
+      "saved.pagePrev": "Prev",
+      "saved.pageNext": "Next",
+      "saved.pageInfo": "Page {page} of {pages}",
       "chat.intro": "Ask anything about your chart — explain a term, a star's name, or what a reading means.",
       "chat.disabled": "AI readings are not enabled on the server right now. The chart above is still complete.",
       "chat.placeholder": "e.g. What does the star Thất Sát mean?",
@@ -1264,12 +1272,14 @@
     var filterRow = $("fr-saved-filter-row");
     var clearBtn = $("fr-saved-filter-clear");
     var noMatch = $("fr-saved-nomatch");
+    var pager = $("fr-saved-pager");
     var total = state.savedCharts ? state.savedCharts.length : 0;
     if (!total) {
       wrap.hidden = true;
       renderSavedList([]);
       if (noMatch) noMatch.hidden = true;
       if (filterRow) filterRow.hidden = true;
+      if (pager) pager.hidden = true;
       return;
     }
     wrap.hidden = false;
@@ -1277,8 +1287,35 @@
     var hasQuery = !!(state.savedFilter && state.savedFilter.trim());
     if (clearBtn) clearBtn.hidden = !hasQuery;
     var items = filteredSavedCharts();
-    renderSavedList(items);
+    var pages = Math.max(1, Math.ceil(items.length / SAVED_PAGE_SIZE));
+    if (state.savedPage > pages) state.savedPage = pages;
+    if (state.savedPage < 1) state.savedPage = 1;
+    var startIdx = (state.savedPage - 1) * SAVED_PAGE_SIZE;
+    renderSavedList(items.slice(startIdx, startIdx + SAVED_PAGE_SIZE));
     if (noMatch) noMatch.hidden = items.length !== 0;
+    renderSavedPager(items.length, pages);
+  }
+
+  // The pager only appears when the filtered set spills past a single page. It reports the current
+  // page and disables the edge buttons so a user can't step off either end.
+  function renderSavedPager(count, pages) {
+    var pager = $("fr-saved-pager");
+    if (!pager) return;
+    if (count <= SAVED_PAGE_SIZE) {
+      pager.hidden = true;
+      return;
+    }
+    pager.hidden = false;
+    var info = $("fr-saved-pageinfo");
+    if (info) {
+      info.textContent = t("saved.pageInfo")
+        .replace("{page}", String(state.savedPage))
+        .replace("{pages}", String(pages));
+    }
+    var prev = $("fr-saved-prev");
+    var next = $("fr-saved-next");
+    if (prev) prev.disabled = state.savedPage <= 1;
+    if (next) next.disabled = state.savedPage >= pages;
   }
 
   function renderSavedList(items) {
@@ -1978,16 +2015,31 @@
   function initSavedFilter() {
     var input = $("fr-saved-filter");
     var clearBtn = $("fr-saved-filter-clear");
+    var prev = $("fr-saved-prev");
+    var next = $("fr-saved-next");
     if (input) {
       input.addEventListener("input", function () {
         state.savedFilter = input.value || "";
+        state.savedPage = 1;
         renderSaved();
       });
     }
     if (clearBtn) {
       clearBtn.addEventListener("click", function () {
         state.savedFilter = "";
+        state.savedPage = 1;
         if (input) { input.value = ""; input.focus(); }
+        renderSaved();
+      });
+    }
+    if (prev) {
+      prev.addEventListener("click", function () {
+        if (state.savedPage > 1) { state.savedPage--; renderSaved(); }
+      });
+    }
+    if (next) {
+      next.addEventListener("click", function () {
+        state.savedPage++;
         renderSaved();
       });
     }

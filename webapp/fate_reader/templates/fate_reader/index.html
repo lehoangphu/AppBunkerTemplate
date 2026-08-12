@@ -22,16 +22,6 @@
   <!-- Step 1: capture birth data -->
   <section class="fr-step" id="fr-step-input" data-step="input">
     <div class="fr-card">
-      <div class="fr-saved" id="fr-saved-input" hidden>
-        <h2 class="fr-h2" data-i18n="saved.title">Lá số đã lưu</h2>
-        <div class="fr-saved-filter" id="fr-saved-filter-row" hidden>
-          <input type="text" class="fr-saved-filter-input" id="fr-saved-filter" data-i18n-ph="saved.filterPh" placeholder="Lọc lá số theo tên…" autocomplete="off" aria-controls="fr-saved-list" />
-          <button type="button" class="fr-btn fr-btn-ghost fr-btn-sm fr-saved-filter-clear" id="fr-saved-filter-clear" data-i18n="saved.filterClear" hidden>Xoá bộ lọc</button>
-        </div>
-        <ul class="fr-saved-list" id="fr-saved-list"></ul>
-        <p class="fr-saved-nomatch" id="fr-saved-nomatch" data-i18n="saved.noMatch" hidden>Không có lá số nào khớp với bộ lọc.</p>
-      </div>
-
       <div class="fr-voice-row">
         <button type="button" class="fr-btn fr-btn-voice" id="fr-voice-btn" aria-pressed="false">
           <span class="fr-mic" aria-hidden="true">🎙️</span>
@@ -64,6 +54,21 @@
 
       <p class="fr-error" id="fr-input-error" hidden></p>
       <button type="button" class="fr-btn fr-btn-primary" id="fr-submit" data-i18n="submit.record">Ghi nhận thông tin</button>
+    </div>
+
+    <div class="fr-card fr-saved" id="fr-saved-input" hidden>
+      <h2 class="fr-h2" data-i18n="saved.title">Lá số đã lưu</h2>
+      <div class="fr-saved-filter" id="fr-saved-filter-row" hidden>
+        <input type="text" class="fr-saved-filter-input" id="fr-saved-filter" data-i18n-ph="saved.filterPh" placeholder="Lọc lá số theo tên…" autocomplete="off" aria-controls="fr-saved-list" />
+        <button type="button" class="fr-btn fr-btn-ghost fr-btn-sm fr-saved-filter-clear" id="fr-saved-filter-clear" data-i18n="saved.filterClear" hidden>Xoá bộ lọc</button>
+      </div>
+      <ul class="fr-saved-list" id="fr-saved-list"></ul>
+      <p class="fr-saved-nomatch" id="fr-saved-nomatch" data-i18n="saved.noMatch" hidden>Không có lá số nào khớp với bộ lọc.</p>
+      <div class="fr-saved-pager" id="fr-saved-pager" hidden>
+        <button type="button" class="fr-btn fr-btn-ghost fr-btn-sm" id="fr-saved-prev" data-i18n="saved.pagePrev">Trước</button>
+        <span class="fr-saved-pageinfo" id="fr-saved-pageinfo" aria-live="polite"></span>
+        <button type="button" class="fr-btn fr-btn-ghost fr-btn-sm" id="fr-saved-next" data-i18n="saved.pageNext">Sau</button>
+      </div>
     </div>
   </section>
 
