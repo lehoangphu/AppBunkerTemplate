@@ -287,6 +287,14 @@ conflicts[], neutral[], summary}, analysis: "<AI prose or ''>", other: {id, name
 deterministic `comparison` is always present; `analysis` is `""` when terra is off or a model call
 fails, so the route degrades to 200 with the scored breakdown rather than erroring.
 
+The whole comparison — the deterministic `comparison` strings **and** the AI `analysis` — is
+backend-generated in the requested `lang`, so it cannot be relabelled on the client. When the reader
+switches language while a comparison is on screen, `fate_reader.js` **recomputes** it in the new
+language (`refreshCompareLanguage()` re-runs `runCompare()` against the remembered `state.lastCompareId`),
+which returns the deterministic points in native English and a fresh natural-English AI reading from
+terra. Casting a new chart or loading a saved one first `clearCompareResult()`s the shown comparison
+so a stale result can never be recomputed against a different chart.
+
 ## Language (bilingual UI)
 
 The reader ships in **Vietnamese (default) and English**, switched by a two-button segmented
@@ -299,7 +307,9 @@ missing key. Static markup carries the id in `data-i18n` (text), `data-i18n-ph` 
 sets `document.title` and `<html lang>`. Dynamic views (the confirm line, the summary cards, the 4×4
 board centre, aspect labels, the đại vận age markers) are rebuilt through `t()` too, so switching
 language re-renders whatever is on screen. The current chart's AI readings are cleared on switch so
-they can be re-fetched in the new language; the computed chart itself does not change. The choice is
+they can be re-fetched in the new language; the computed chart itself does not change. A **chart
+comparison** on screen is likewise recomputed in the new language (its points and AI reading are
+backend text, so they are re-fetched rather than relabelled — see the compare section). The choice is
 stored in `localStorage["fate_reader.lang"]`. The **hour `<select>`** carries language-specific
 labels (`HOURS_BY_LANG`): the twelve earthly branches in Vietnamese (`Tý (23–1h)` …) or the Vietnamese
 zodiac animals in English (`Rat (23:00–01:00)`, `Cat …`, `Pig …`), repopulated on a language switch

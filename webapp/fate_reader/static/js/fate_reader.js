@@ -29,6 +29,7 @@
     savedPage: 1,       // current page of the saved-charts list (5 per page)
     compareTargets: [], // saved charts (own + others') offered for comparison
     loadedSavedId: null, // id of the saved chart currently loaded, if any (excluded from compare)
+    lastCompareId: null, // otherId of the comparison currently shown, so a language switch can redo it
     tr: {},             // {vi: en} translation map for the English chart board (empty in Vietnamese)
     aspectDetails: {},  // {aspectKey: detailText} deep readings fetched lazily when a card is expanded
     voiceAzure: false,  // Azure Speech server-token dictation available for the chat (config.voice)
@@ -452,6 +453,10 @@
     renderSaved();
     updateSaveUI();
     toggleAiControls();
+    // A comparison already on screen is backend-generated text (deterministic points, verdict and
+    // the AI reading), so relabelling static chrome can't switch it — recompute it in the new
+    // language instead, keeping the whole comparison consistent with the toggle.
+    refreshCompareLanguage();
   }
 
   // --- Small helpers -----------------------------------------------------
@@ -1103,6 +1108,7 @@
           state.chart = res.data.chart;
           state.loadedSavedId = null;
           state.chatHistory = [];
+          clearCompareResult();
           done();
           try {
             renderChart();
@@ -1595,6 +1601,7 @@
       state.chart = res.data.chart;
       state.loadedSavedId = id;
       state.chatHistory = [];
+      clearCompareResult();
       renderChart();
       show("chart");
     }).catch(function () { alertSaved(t("saved.loadFail")); });
@@ -1817,11 +1824,39 @@
         return;
       }
       setCompareStatus("", false);
+      state.lastCompareId = otherId;
       renderCompareResult(res.data);
     }).catch(function () {
       if (btn) btn.disabled = false;
       setCompareStatus(t("compare.fail"), true);
     });
+  }
+
+  // Reset the on-screen comparison when the current chart changes, so a stale result (and its
+  // remembered target) can't be recomputed against a different chart on a later language switch.
+  function clearCompareResult() {
+    state.lastCompareId = null;
+    var host = $("fr-compare-result");
+    if (host) { host.hidden = true; host.innerHTML = ""; }
+    setCompareStatus("", false);
+  }
+
+  // Re-run the on-screen comparison after a language switch. The comparison's text — the
+  // deterministic tương hợp / xung khắc points, the verdict and the AI reading — is produced by the
+  // backend in the requested language, so it cannot be relabelled client-side; the only faithful way
+  // to switch it to English (or back) is to recompute it. No-op when no comparison is displayed.
+  function refreshCompareLanguage() {
+    var host = $("fr-compare-result");
+    if (!host || host.hidden || !state.lastCompareId) return;
+    if (!state.chart || !state.birth) return;
+    var select = $("fr-compare-select");
+    if (select) {
+      var opts = select.options;
+      for (var i = 0; i < opts.length; i++) {
+        if (opts[i].value === state.lastCompareId) { select.value = state.lastCompareId; break; }
+      }
+    }
+    runCompare();
   }
 
   function renderCompareResult(data) {
