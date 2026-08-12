@@ -397,6 +397,29 @@
   letter-spacing: 0.02em;
   color: #b91c1c;
 }
+.fr-star[data-kind="lưu"] {
+  font-size: 0.72rem;
+  color: #0e7490;
+  opacity: 0.9;
+}
+.fr-star-bright {
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: var(--fr-accent);
+  vertical-align: super;
+}
+.fr-cell-daihan {
+  font-size: 0.64rem;
+  color: var(--muted);
+  align-self: flex-start;
+  border: 1px solid var(--border, #d4d4d8);
+  border-radius: 999px;
+  padding: 0 0.35rem;
+}
+.fr-legend {
+  font-size: 0.66rem !important;
+  opacity: 0.75;
+}
 .fr-center {
   grid-column: 2 / 4;
   grid-row: 2 / 4;

@@ -108,6 +108,21 @@ def _chart_brief(chart: dict) -> str:
     ban_menh = chart.get("banMenh")
     if ban_menh:
         lines.append(f"Bản mệnh (nạp âm): {ban_menh['name']} — hành {ban_menh['element']}.")
+    can_luong = chart.get("canLuong")
+    if can_luong:
+        lines.append(f"Cân lượng (cân xương): {can_luong.get('text', '')}.")
+    if chart.get("menhChu") or chart.get("thanChu"):
+        lines.append(
+            f"Sao chủ Mệnh: {chart.get('menhChu', '')}; sao chủ Thân: {chart.get('thanChu', '')}."
+        )
+    if chart.get("laiNhanCung"):
+        lines.append(f"Lai nhân cung: {chart['laiNhanCung']}.")
+    view = chart.get("viewYear")
+    if view:
+        lines.append(
+            f"Năm xem: {view['yearName']} ({view['year']}), {view['age']} tuổi — sao có tiền tố "
+            "'L.' là lưu tinh của năm này."
+        )
     pillars = chart.get("pillars")
     if pillars:
         lines.append(
@@ -115,9 +130,13 @@ def _chart_brief(chart: dict) -> str:
         )
     lines.append("Các cung và sao:")
     for palace in chart["palaces"]:
-        star_names = ", ".join(s["name"] for s in palace["stars"]) or "vô chính diệu"
+        star_names = ", ".join(
+            s["name"] + (f" ({s['bright']})" if s.get("bright") else "") for s in palace["stars"]
+        ) or "vô chính diệu"
         than = " [an Thân]" if palace.get("isThan") else ""
-        lines.append(f"- {palace['name']} ({palace['branchName']}){than}: {star_names}")
+        dh = palace.get("daiHan")
+        dh_note = f" [đại hạn {dh['startAge']}-{dh['endAge']}]" if dh else ""
+        lines.append(f"- {palace['name']} ({palace['branchName']}){than}{dh_note}: {star_names}")
     balance = chart["elementBalance"]
     lines.append(
         "Ngũ hành (từ bát tự): " + ", ".join(f"{k} {v}" for k, v in balance["counts"].items())

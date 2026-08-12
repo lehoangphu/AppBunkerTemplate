@@ -155,6 +155,13 @@
       "sum.tuTru": "Tứ trụ (bát tự)",
       "sum.tuTruNote": "Bảng ngũ hành trên được tính từ tứ trụ này.",
       "sum.personality": "Nét tính cách nổi bật",
+      "sum.chuSao": "Cân lượng & sao chủ",
+      "sum.canLuong": "Cân lượng",
+      "sum.menhChu": "Chủ mệnh",
+      "sum.thanChu": "Chủ thân",
+      "sum.laiNhan": "Lai nhân cung",
+      "sum.namXem": "Năm xem",
+      "sum.tuoi": " tuổi",
       "sum.method": "Cơ sở tính toán & phiên bản",
       "sum.verify": "Kiểm chứng giờ sinh",
       "sum.verifyBody1": "Cung Mệnh có ",
@@ -169,6 +176,9 @@
       "center.menh": " · Mệnh ",
       "center.hour": "Giờ ",
       "cell.than": "Thân",
+      "cell.daiHan": "ĐH",
+      "legend.bright": "Độ sáng: M Miếu · V Vượng · Đ Đắc · B Bình hòa · H Hãm",
+      "legend.luu": "L. = lưu tinh (sao theo năm xem)",
     },
     en: {
       "doc.title": "Fate Reader — Vietnamese Astrology",
@@ -284,6 +294,13 @@
       "sum.tuTru": "Four Pillars (bát tự)",
       "sum.tuTruNote": "The five-element balance above is tallied from these pillars.",
       "sum.personality": "Key personality traits",
+      "sum.chuSao": "Bone weight & master stars",
+      "sum.canLuong": "Bone weight",
+      "sum.menhChu": "Life master",
+      "sum.thanChu": "Body master",
+      "sum.laiNhan": "Origin palace",
+      "sum.namXem": "Viewing year",
+      "sum.tuoi": " yrs",
       "sum.method": "Method & version",
       "sum.verify": "Check the birth hour",
       "sum.verifyBody1": "The Life palace holds ",
@@ -298,6 +315,9 @@
       "center.menh": " · Life ",
       "center.hour": "Hour ",
       "cell.than": "Body",
+      "cell.daiHan": "MP",
+      "legend.bright": "Brightness: M Miếu · V Vượng · Đ Đắc · B Bình · H Hãm",
+      "legend.luu": "L. = annual star (for the viewing year)",
     },
   };
 
@@ -852,7 +872,16 @@
       card(t("sum.nguhanh"),
         '<span>' + (h.elementNote || "") + '</span><div class="fr-elements">' + els + "</div>" +
         '<span class="fr-el-note">' + t("sum.tuTruNote") + "</span>") +
-      card(t("sum.personality"), h.personality || "");
+      card(t("sum.personality"), h.personality || "") +
+      card(t("sum.chuSao"),
+        "<span>" + t("sum.canLuong") + ": <b>" + (c.canLuong ? c.canLuong.text : "") + "</b></span>" +
+        "<span>" + t("sum.menhChu") + ": <b>" + (c.menhChu || "") + "</b> · " +
+        t("sum.thanChu") + ": <b>" + (c.thanChu || "") + "</b></span>" +
+        "<span>" + t("sum.laiNhan") + ": <b>" + (c.laiNhanCung || "") + "</b></span>" +
+        (c.viewYear
+          ? "<span>" + t("sum.namXem") + ": <b>" + c.viewYear.yearName + " (" +
+            c.viewYear.year + ")</b> · " + c.viewYear.age + t("sum.tuoi") + "</span>"
+          : ""));
 
     // A versioned, disclosed basis for the chart — which ruleset (Tứ Hóa table, day boundary, time
     // basis, timezone assumption) produced these placements, so the reading is reproducible and its
@@ -891,13 +920,23 @@
       if (p.branch === c.menh.branch) cell.setAttribute("data-menh", "1");
 
       var stars = p.stars.map(function (s) {
-        return '<span class="fr-star" data-kind="' + s.kind + '">' + s.name + "</span>";
+        var b = s.bright
+          ? ' <b class="fr-star-bright" title="' + s.bright + '">' + s.bright.charAt(0) + "</b>"
+          : "";
+        return '<span class="fr-star" data-kind="' + s.kind + '">' + s.name + b + "</span>";
       }).join("");
+
+      var dh = "";
+      if (p.daiHan) {
+        dh = '<span class="fr-cell-daihan" title="' + t("cell.daiHan") + " " + p.daiHan.index +
+          '">' + t("cell.daiHan") + " " + p.daiHan.index + " · " + p.daiHan.startAge + "–" +
+          p.daiHan.endAge + "</span>";
+      }
 
       cell.innerHTML =
         '<div class="fr-cell-head"><span class="fr-cell-name">' + p.name +
         '</span><span class="fr-cell-branch">' + p.branchName + " · " + p.can + "</span></div>" +
-        (p.isThan ? '<span class="fr-cell-than">' + t("cell.than") + '</span>' : "") +
+        (p.isThan ? '<span class="fr-cell-than">' + t("cell.than") + '</span>' : "") + dh +
         '<div class="fr-stars">' + (stars || '<span class="fr-star" data-kind="phụ">—</span>') + "</div>";
       board.appendChild(cell);
     });
@@ -909,7 +948,11 @@
       "<p>" + c.lunar.day + "/" + c.lunar.month + "/" + c.lunar.year +
       t("center.al") + c.lunar.yearName + "</p>" +
       "<p>" + c.cucName + t("center.menh") + c.menh.branchName + "</p>" +
-      "<p>" + t("center.hour") + c.hourName + "</p>";
+      "<p>" + t("center.hour") + c.hourName + "</p>" +
+      (c.viewYear ? "<p>" + t("sum.namXem") + ": " + c.viewYear.yearName + " (" +
+        c.viewYear.year + ") · " + c.viewYear.age + t("sum.tuoi") + "</p>" : "") +
+      '<p class="fr-legend">' + t("legend.bright") + "</p>" +
+      '<p class="fr-legend">' + t("legend.luu") + "</p>";
     board.appendChild(center);
   }
 

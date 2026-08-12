@@ -90,8 +90,11 @@ def register_api(bp) -> None:
         if error:
             return jsonify({"error": "invalid_request", "message": error}), 400
         try:
+            view_year = data.get("viewYear")
+            view_year = int(view_year) if view_year not in (None, "") else None
             result = tuvi.build_chart(
-                birth["day"], birth["month"], birth["year"], birth["hour"], birth["gender"]
+                birth["day"], birth["month"], birth["year"], birth["hour"], birth["gender"],
+                view_year=view_year,
             )
         except (ValueError, KeyError) as exc:
             return jsonify({"error": "invalid_request", "message": str(exc)}), 400

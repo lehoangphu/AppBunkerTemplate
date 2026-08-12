@@ -79,7 +79,10 @@ The engine implements the standard algorithm, verified against published "an sao
   Hỏa→6).
 - **Fourteen major stars** — Tử Vi is placed from the cục and lunar day by the classic deficit method
   (verified against the Thủy Nhị Cục table); Thiên Phủ mirrors it across the Dần–Thân axis
-  (`(4 − TửVi) mod 12`); the two series then fan out at their fixed offsets.
+  (`(4 − TửVi) mod 12`); the two series then fan out at their fixed offsets. Each chính tinh carries a
+  **độ sáng (brightness)** — `bright` on the star: one of Miếu / Vượng / Đắc / Bình / Hãm (`_BRIGHTNESS`
+  is a 14-star × 12-branch table, rendered as a superscript in the board). No other star kind has a
+  brightness.
 - **Auxiliary stars** — Lộc Tồn / Kình Dương / Đà La and Thiên Khôi / Thiên Việt from the year stem,
   Văn Xương / Văn Khúc from the hour, Tả Phụ / Hữu Bật from the month, and the Tứ Hóa (Lộc/Quyền/Khoa/
   Kỵ) attached to whichever palace holds their target star.
@@ -98,7 +101,28 @@ The engine implements the standard algorithm, verified against published "an sao
   decade (`start = (yearChi − yearCan + 10) mod 12`, that branch and the next); Triệt Lộ is the
   two-branch pair fixed by the year stem. Verified: Đinh Mão → Tuần Tuất–Hợi, Triệt Dần–Mão.
 - **Đại vận** — ten-year periods starting at the Mệnh palace at age = cục, moving forward for dương
-  nam / âm nữ and backward for âm nam / dương nữ (yang = even year stem).
+  nam / âm nữ and backward for âm nam / dương nữ (yang = even year stem). The same periods are also
+  surfaced **per palace** as `daiHan` (`{index, startAge, endAge}`) so the board can badge each cung
+  with the ages it governs.
+- **~40 minor stars** (`kind: "phụ"`) — the classical phụ tinh / sao lẻ that bring the chart to parity
+  with tuvi.vn, each from its own an-sao rule and all verified against the Đinh Mão / giờ Tỵ reference:
+  Đào Hoa, Hồng Loan, Thiên Hỷ, Thiên Khốc, Thiên Hư, Long Trì, Phượng Các, Hoa Cái, Kiếp Sát,
+  Cô Thần, Quả Tú, Thiên Hình, Thiên Diêu (Thiên Y), Tam Thai, Bát Tọa, Ân Quang, Thiên Quý,
+  Thiên Tài, Thiên Thọ, Thiên La, Địa Võng, Thiên Không, Đẩu Quân, Thai Phụ, Phong Cáo, Thiên Thương,
+  Thiên Sứ, Quốc Ấn, Đường Phù, Thiên Đức, Nguyệt Đức, Thiên Giải, Địa Giải, Giải Thần, Phá Toái,
+  Thiên Trù, Thiên Quan, Thiên Phúc, Lưu Hà, Cô Thần/Quả Tú by season. The formulas live in
+  `_place_minor_stars`.
+- **Lưu tinh — annual stars for a viewing year** (`kind: "lưu"`, names prefixed `L.`) — placed with the
+  *viewing year's* can/chi through the same rules as the natal auxiliaries (Lộc Tồn / Kình / Đà, Khôi /
+  Việt, Xương / Khúc, Thiên Mã, Hồng Loan, Thiên Hỷ, Khốc / Hư, Kiếp Sát, the Tứ Hóa of the view stem,
+  and the full Lưu Thái Tuế 12-star cycle from the view branch). The viewing year defaults to the
+  current civil year and is overridable per request (`viewYear`). `_place_luu_stars` owns these.
+- **Cân lượng (bone weight)** — `canLuong` `{grams, text}`: the sum of year/month/day/hour weights
+  (`_WEIGHT_*` tables) in *lượng/chỉ*, e.g. Đinh Mão / tháng 4 / ngày 9 / giờ Tỵ → 4 lượng.
+- **Sao chủ Mệnh / Thân** — `menhChu` / `thanChu`, keyed off the **birth-year branch** (not the Mệnh
+  palace branch): Mão → Văn Khúc (Mệnh) / Thiên Đồng (Thân).
+- **Lai nhân cung** — `laiNhanCung`: the palace whose Ngũ Hổ Độn stem equals the birth-year stem
+  (preferring a non-Mệnh match). Đinh year → Tật Ách.
 - **Tứ Trụ / Bát Tự (four pillars)** — the can-chi of year, month, day and hour. A *solar*
   construction, separate from the lunar date the chart is cast from: the day pillar runs on the
   unbroken sexagenary cycle keyed to the Julian day number, the hour pillar comes from the day stem by
@@ -138,13 +162,18 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 
 ### `POST /api/chart`
 
-Body: `{ "day": int, "month": int, "year": int, "hour": 0–23, "gender": "nam"|"nữ" }`. Validates ranges
-(year 1900–2100) and normalises gender. Returns the full chart object: `lunar`, `cuc`/`cucName`,
-`menh`, `than`, `palaces[]` (each with `name`, `branchName`, `can`, `stars[]` of `{name, kind}` where
-`kind` ∈ `chính`/`phụ`/`hóa`/`vòng`/`tuần`/`triệt`, and `isThan`), `daiVan[]`, `pillars[]` (the four
+Body: `{ "day": int, "month": int, "year": int, "hour": 0–23, "gender": "nam"|"nữ", "viewYear"?: int }`.
+Validates ranges (year 1900–2100) and normalises gender. `viewYear` (optional) selects the year whose
+lưu tinh are placed and defaults to the current civil year. Returns the full chart object: `lunar`,
+`cuc`/`cucName`, `menh`, `than`, `palaces[]` (each with `name`, `branchName`, `can`, `daiHan`
+`{index, startAge, endAge}`, `stars[]` of `{name, kind, bright?}` where `kind` ∈
+`chính`/`phụ`/`hóa`/`vòng`/`tuần`/`triệt`/`lưu` and `bright` is present only on chính tinh, and
+`isThan`), `daiVan[]`, `pillars[]` (the four
 Tứ Trụ, each `{label, can, chi, name, canIndex, chiIndex}`), `banMenh` (`{name, element}`),
-`elementBalance` and `highlights`. It also carries `ruleset` — the versioned casting configuration
-and disclosures the chart was produced under (see [Ruleset & disclosures](#ruleset--disclosures)).
+`canLuong` (`{grams, text}`), `menhChu`, `thanChu`, `laiNhanCung`, `viewYear`
+(`{year, yearName, age}`), `elementBalance` and `highlights`. It also carries `ruleset` — the versioned
+casting configuration and disclosures the chart was produced under (see
+[Ruleset & disclosures](#ruleset--disclosures)).
 
 ### Ruleset & disclosures
 
@@ -412,6 +441,7 @@ feature simply hides itself. Voice needs **no** server configuration — it is a
 | Browser without `SpeechRecognition` | Mic buttons hidden; a hint tells the user to type. Everything else works. |
 | Mic permission denied / no speech / network error | The voice status line shows a specific, localised message; the fields stay editable by hand. |
 | Invalid birth data | `/api/chart` → 400 with a message localised to `lang`; the input step shows it inline. |
+| `viewYear` omitted | The lưu tinh (and `viewYear` block) default to the current civil year. |
 | Transient network blip / server restart while casting | `castChart()` retries the idempotent cast up to five times with an 8s per-attempt timeout and exponential backoff, so a stalled request is abandoned and retried quickly and a few seconds of server unavailability is survived; `postJSON` never lets a non-JSON error body reject as a raw "connection error". Only a persistent failure shows `err.conn`. |
 | Signed out | Save panel shows a sign-in prompt; saved-charts list is hidden. Casting, reading and export all work. `/api/saved` → 401. The compare panel likewise shows a sign-in prompt; `/api/others` and `/api/compare` → 401. |
 | terra off but comparing | The comparison still returns its deterministic scored breakdown; only the AI `analysis` narrative is omitted (empty string), so the compare panel drops just its “Luận giải” block. |
@@ -419,17 +449,21 @@ feature simply hides itself. Voice needs **no** server configuration — it is a
 
 ## Known gaps / non-goals
 
-- The chart now casts the twelve palaces (correct nghịch direction), fourteen chính tinh, the phụ
-  tinh (incl. Địa Không/Kiếp, Hỏa/Linh, Thiên Mã), Tứ Hóa, the three twelve-star cycles (vòng Tràng
-  Sinh, Thái Tuế, Bác Sĩ — all three now in a consistent direction), Tuần & Triệt, cục, đại vận, the
-  Tứ Trụ / bát tự and a bát-tự-based ngũ hành. It does **not** yet place every minor sao lẻ (Đào Hoa,
-  Hồng Loan, Thiên Khốc, Thiên Hư, Thiên Hình, Thiên Riêu, Tam Thai/Bát Tọa, Long Trì/Phượng Các, Cô
-  Thần/Quả Tú…), nor compute tiểu vận within a đại vận, đại hạn/tiểu hạn or lưu niên for a specific
-  year — so it is closer to a compact Zi Wei chart than a fully populated Vietnamese one. The Canh-year
-  Tứ Hóa follows one common school; other schools differ. The Hỏa/Linh direction (Hỏa thuận, Linh
-  nghịch by the hour) matches tuvi.vn and the reference chart; some schools instead key Linh Tinh off
-  âm-dương/gender (which for an âm-year female would send it thuận) — a known school difference, left
-  as tuvi.vn has it so the chart stays verifiable against that reference.
+- The chart now casts the twelve palaces (correct nghịch direction), fourteen chính tinh **with độ
+  sáng (brightness)**, the phụ tinh (incl. Địa Không/Kiếp, Hỏa/Linh, Thiên Mã), Tứ Hóa, the three
+  twelve-star cycles (vòng Tràng Sinh, Thái Tuế, Bác Sĩ — all three now in a consistent direction),
+  Tuần & Triệt, cục, đại vận (also surfaced per palace as `daiHan`), the Tứ Trụ / bát tự and a
+  bát-tự-based ngũ hành. It also now places **~40 minor sao lẻ** (Đào Hoa, Hồng Loan, Thiên Hỷ,
+  Thiên Khốc, Thiên Hư, Long Trì/Phượng Các, Cô Thần/Quả Tú, Thiên Hình, Thiên Diêu, Tam Thai/Bát Tọa,
+  Ân Quang/Thiên Quý, and the rest — see the star list above), the **lưu tinh of a viewing year**
+  (`viewYear`, `kind:"lưu"`, `L.`-prefixed), **cân lượng** (bone weight), **sao chủ Mệnh/Thân** and the
+  **lai nhân cung**, all verified zero-mismatch against the Đinh Mão / giờ Tỵ reference chart from
+  tuvi.vn. It does **not** yet compute tiểu vận within a đại vận or tiểu hạn for a specific year — so
+  the lưu layer covers annual (lưu niên) stars but not the finer tiểu-hạn month/day breakdown. The
+  Canh-year Tứ Hóa follows one common school; other schools differ. The Hỏa/Linh direction (Hỏa thuận,
+  Linh nghịch by the hour) matches tuvi.vn and the reference chart; some schools instead key Linh Tinh
+  off âm-dương/gender (which for an âm-year female would send it thuận) — a known school difference,
+  left as tuvi.vn has it so the chart stays verifiable against that reference.
 - The chart is **pure deterministic maths, not an LLM** — an-sao and bát-tự rules are exact and
   reproducible, so casting the chart and tallying ngũ hành must never be delegated to a model (which
   cannot be trusted to place stars or count elements reliably). terra is used **only** to *interpret*
