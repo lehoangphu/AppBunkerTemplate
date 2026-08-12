@@ -18,7 +18,10 @@ A human **dashboard** at `/masterbuilder/` fills and watches the queue; the JSON
 The dashboard has three tabs. **Task builder** files one task: an **App name** picker and a **Task
 instruction** box. The picker is **owner-scoped** — it lists only the apps the signed-in user owns
 (from `registry.SUB_APPS`, filtered by `SubApp.owner == current_user().email`), plus a "Create a new
-app…" choice that reveals a free-text field. **Signed out** (with Google sign-in configured) the
+app…" choice that reveals a free-text field. **Admin accounts** (listed in
+`masterbuilder.api.ADMIN_EMAILS`, currently `lehoangphu@gmail.com`, matched case-insensitively) are
+the exception: they see **every** app in the picker and may file a task against any of them. **Signed
+out** (with Google sign-in configured) the
 picker is empty and **the whole App name `<select>` is `disabled`/greyed**, the "Create a new app…"
 option is `disabled`/greyed, the **Add task** button is disabled/greyed, and a note invites the user
 to sign in. Disabled controls carry a `:disabled` style (reduced opacity, `not-allowed` cursor) so
@@ -244,6 +247,13 @@ scoping, which is convenience only). With Google sign-in configured:
   `403 forbidden` ("You can only add tasks for apps you own.", with `app` in the body). You cannot
   file work against someone else's app;
 - **a new app** (`payload.createApp`) → always allowed; the signer becomes its owner.
+
+**Admins bypass the app-match check.** An account in `masterbuilder.api.ADMIN_EMAILS`
+(currently `lehoangphu@gmail.com`, matched case-insensitively via `api.is_admin`) may file a task
+against **any** app. When an admin files against an existing app, `payload.owner` is stamped with
+that **app's** registered owner (so the app owner is the one credited/notified), not the admin's
+email; for a new or unknown app the admin becomes the owner. A signed-in admin also sees every app
+in the Task builder picker (`__init__.index`). Admins are still required to be signed in.
 
 The owner is read from the session, never the body, so it cannot be spoofed. When sign-in is not
 configured, this check is skipped and creation stays open.

@@ -32,9 +32,29 @@ RUNTIME_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
 
 TOKEN_ENV = "MASTERBUILDER_API_TOKEN"
 
+# Admin accounts transcend app ownership: they see every app in the Task builder and may file a task
+# against any app, not just the ones they own. Everyone else stays owner-scoped. Matched
+# case-insensitively so "Lehoangphu@gmail.com" is the same account.
+ADMIN_EMAILS = frozenset({"lehoangphu@gmail.com"})
+
 
 def api_token() -> str:
     return os.environ.get(TOKEN_ENV, "").strip()
+
+
+def is_admin(email: str | None) -> bool:
+    """True when ``email`` is a platform admin (sees all apps, files tasks for any app)."""
+    return bool(email) and email.strip().lower() in ADMIN_EMAILS
+
+
+def _owner_of_app(name: str) -> str | None:
+    """The registered owner email of the app called ``name``, or ``None`` if unknown."""
+    from registry import SUB_APPS
+
+    for sub in SUB_APPS:
+        if sub.name == name:
+            return sub.owner or None
+    return None
 
 
 def _error(code: str, message: str, status: int, **extra):
@@ -246,14 +266,23 @@ def register_api(bp) -> None:
                 return _error("forbidden", "Sign in to add a task.", 403)
             target_app = payload.get("app")
             is_new_app = bool(payload.get("createApp"))
-            if not is_new_app and target_app not in _apps_owned_by(owner):
-                return _error(
-                    "forbidden",
-                    "You can only add tasks for apps you own.",
-                    403,
-                    app=target_app,
-                )
-            payload["owner"] = owner
+            if is_admin(owner):
+                # Admins may file work against any app. For an existing app, attribute the task to
+                # that app's real owner (so the owner is notified/credited); for a brand-new app or
+                # an unknown one, the admin becomes the owner.
+                if not is_new_app:
+                    payload["owner"] = _owner_of_app(target_app) or owner
+                else:
+                    payload["owner"] = owner
+            else:
+                if not is_new_app and target_app not in _apps_owned_by(owner):
+                    return _error(
+                        "forbidden",
+                        "You can only add tasks for apps you own.",
+                        403,
+                        app=target_app,
+                    )
+                payload["owner"] = owner
         elif owner:
             # Sign-in unconfigured but a session somehow exists — still record the owner if present.
             payload["owner"] = owner
