@@ -30,6 +30,8 @@ SAVE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
 
 MAX_NAME_LEN = 120
 MAX_CHARTS_PER_USER = 200
+# How many of *other* users' charts to offer in the compare picker (newest first).
+MAX_OTHER_CHARTS = 200
 
 
 def is_configured() -> bool:
@@ -50,17 +52,57 @@ def _summary(row) -> dict:
     return {"id": row.id, "name": row.name or "", "createdAt": _iso(row.created_at)}
 
 
+def _owner_label(row) -> str:
+    """A short, human display name for whoever saved a chart, for the compare picker.
+
+    Falls back to an empty string when the owner name is unknown (older rows saved before the
+    ``owner_name`` column existed); the API layer localises that into "an anonymous reader".
+    """
+    return (getattr(row, "owner_name", "") or "").strip()
+
+
+def _birth_of(row) -> dict | None:
+    try:
+        data = json.loads(row.data) if row.data else {}
+    except (ValueError, TypeError):
+        return None
+    birth = data.get("birth")
+    return birth if isinstance(birth, dict) else None
+
+
+def _other_summary(row) -> dict:
+    """A summary of *another* user's saved chart for the compare picker.
+
+    Deliberately narrow: the chart's given name, whose it is, when it was saved, and just enough of
+    the birth data (year + gender) to tell two similarly named charts apart. The full chart is never
+    listed — it is only ever read server-side, inside a comparison, via
+    :func:`get_chart_for_compare`.
+    """
+    birth = _birth_of(row) or {}
+    year = birth.get("year")
+    gender = birth.get("gender")
+    return {
+        "id": row.id,
+        "name": row.name or "",
+        "owner": _owner_label(row),
+        "createdAt": _iso(row.created_at),
+        "birthYear": int(year) if isinstance(year, (int, float)) else None,
+        "gender": gender if gender in ("nam", "nữ") else None,
+    }
+
+
 def normalise_name(raw) -> str:
     """Trim a user-given name to a single sensible line, clamped to :data:`MAX_NAME_LEN`."""
     name = " ".join(str(raw or "").split())
     return name[:MAX_NAME_LEN]
 
 
-def save_chart(user_sub: str, name: str, payload: dict) -> dict:
+def save_chart(user_sub: str, name: str, payload: dict, owner_name: str = "") -> dict:
     """Store one chart for a user and return its summary ``{id, name, createdAt}``.
 
     ``payload`` is the ``{birth, chart}`` object the client already holds; it is stored verbatim as
-    JSON so a later load re-renders exactly what was cast.
+    JSON so a later load re-renders exactly what was cast. ``owner_name`` is the saver's display
+    name, kept so a comparison against this chart can show whose it is.
     """
     schema.ensure_schema()
     chart_id = uuid.uuid4().hex
@@ -71,6 +113,7 @@ def save_chart(user_sub: str, name: str, payload: dict) -> dict:
                 id=chart_id,
                 user_sub=user_sub,
                 name=name,
+                owner_name=normalise_name(owner_name),
                 data=json.dumps(payload, ensure_ascii=False),
                 created_at=created,
             )
@@ -126,3 +169,51 @@ def delete_chart(user_sub: str, chart_id: str) -> bool:
             )
         )
     return bool(result.rowcount)
+
+
+def list_other_charts(user_sub: str) -> list[dict]:
+    """Charts saved by *other* users, newest first, as narrow summaries for the compare picker.
+
+    Excludes the caller's own charts (``user_sub``) so the picker only ever offers someone else's
+    chart to compare against. Returns just ``{id, name, owner, createdAt, birthYear, gender}`` — the
+    full chart is never listed, only read inside a comparison.
+    """
+    schema.ensure_schema()
+    with db.get_engine().connect() as conn:
+        rows = conn.execute(
+            select(charts)
+            .where(charts.c.user_sub != user_sub)
+            .order_by(charts.c.created_at.desc())
+            .limit(MAX_OTHER_CHARTS)
+        ).all()
+    return [_other_summary(row) for row in rows]
+
+
+def get_chart_for_compare(user_sub: str, chart_id: str) -> dict | None:
+    """Load another user's chart in full for a comparison, or ``None`` if it isn't someone else's.
+
+    Scoped to charts **not** owned by ``user_sub``: a user can only compare against another account's
+    chart through this path, never re-read one of their own here (that is :func:`get_chart`). Returns
+    ``{id, name, owner, createdAt, birth, chart}``.
+    """
+    schema.ensure_schema()
+    with db.get_engine().connect() as conn:
+        row = conn.execute(
+            select(charts).where(
+                charts.c.id == chart_id, charts.c.user_sub != user_sub
+            )
+        ).first()
+    if row is None:
+        return None
+    try:
+        data = json.loads(row.data) if row.data else {}
+    except (ValueError, TypeError):
+        data = {}
+    return {
+        "id": row.id,
+        "name": row.name or "",
+        "owner": _owner_label(row),
+        "createdAt": _iso(row.created_at),
+        "birth": data.get("birth"),
+        "chart": data.get("chart"),
+    }

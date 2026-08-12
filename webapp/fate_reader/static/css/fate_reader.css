@@ -660,3 +660,113 @@
 .fr-save-status.fr-save-err {
   color: var(--accent);
 }
+
+/* --- Compare with other users' charts --- */
+.fr-compare-intro {
+  margin: 0 0 0.85rem;
+  opacity: 0.85;
+}
+.fr-compare-signin p {
+  margin: 0 0 0.75rem;
+  opacity: 0.85;
+}
+.fr-compare-controls {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.fr-compare-field {
+  flex: 1;
+  min-width: 12rem;
+}
+.fr-compare-field select {
+  width: 100%;
+}
+.fr-compare-empty {
+  margin: 0.6rem 0 0;
+  opacity: 0.8;
+}
+.fr-compare-status {
+  margin: 0.6rem 0 0;
+  font-size: 0.9rem;
+  color: var(--fr-accent);
+}
+.fr-compare-status.fr-compare-err {
+  color: var(--accent);
+}
+.fr-compare-result {
+  margin-top: 1rem;
+}
+.fr-compare-who {
+  margin: 0 0 0.75rem;
+  font-size: 0.92rem;
+  opacity: 0.85;
+}
+.fr-compare-score {
+  margin-bottom: 1rem;
+}
+.fr-compare-score-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-bottom: 0.4rem;
+}
+.fr-compare-score-label span {
+  opacity: 0.8;
+}
+.fr-compare-score-label b {
+  color: var(--fr-accent);
+  font-size: 1.05rem;
+}
+.fr-compare-bar {
+  height: 0.6rem;
+  border-radius: 999px;
+  background: var(--fr-accent-soft);
+  overflow: hidden;
+}
+.fr-compare-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.5s ease;
+  background: var(--fr-accent);
+}
+.fr-compare-bar-fill.is-high { background: #2e7d32; }
+.fr-compare-bar-fill.is-mid  { background: var(--fr-accent); }
+.fr-compare-bar-fill.is-low  { background: var(--accent); }
+.fr-compare-group {
+  margin-top: 0.9rem;
+}
+.fr-compare-group h4 {
+  margin: 0 0 0.4rem;
+  font-size: 0.98rem;
+}
+.fr-compare-group ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+.fr-compare-group li {
+  margin: 0.3rem 0;
+  line-height: 1.5;
+}
+.fr-compare-hop h4 { color: #2e7d32; }
+.fr-compare-hop li { border-left: 3px solid #2e7d32; padding-left: 0.55rem; list-style: none; margin-left: -0.55rem; }
+.fr-compare-xung h4 { color: var(--accent); }
+.fr-compare-xung li { border-left: 3px solid var(--accent); padding-left: 0.55rem; list-style: none; margin-left: -0.55rem; }
+.fr-compare-trung li { opacity: 0.85; }
+.fr-compare-analysis {
+  margin-top: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.6rem;
+  background: var(--fr-accent-soft);
+}
+.fr-compare-analysis h4 {
+  margin: 0 0 0.4rem;
+  color: var(--fr-accent);
+}
+.fr-compare-analysis p {
+  margin: 0;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}

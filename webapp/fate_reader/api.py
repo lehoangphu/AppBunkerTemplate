@@ -15,7 +15,7 @@ from flask import jsonify, request
 
 import auth
 
-from . import llm, store, tuvi
+from . import compare, llm, store, tuvi
 
 _MIN_YEAR = 1900
 _MAX_YEAR = 2100
@@ -37,6 +37,8 @@ _MSG = {
         "need_name": "Vui lòng đặt tên cho bộ lá số.",
         "save_off": "Chức năng lưu chưa sẵn sàng.",
         "not_found": "Không tìm thấy lá số đã lưu.",
+        "no_other": "Vui lòng chọn một lá số của người khác để so sánh.",
+        "other_not_found": "Không tìm thấy lá số của người khác để so sánh.",
     },
     "en": {
         "no_chart": "Chart data is missing.",
@@ -52,6 +54,8 @@ _MSG = {
         "need_name": "Please give this chart a name.",
         "save_off": "Saving is not available right now.",
         "not_found": "Saved chart not found.",
+        "no_other": "Please choose another person's chart to compare with.",
+        "other_not_found": "That other person's chart could not be found.",
     },
 }
 
@@ -173,7 +177,10 @@ def register_api(bp) -> None:
         if not isinstance(chart, dict) or not isinstance(birth, dict):
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         try:
-            saved = store.save_chart(user["sub"], name, {"birth": birth, "chart": chart})
+            saved = store.save_chart(
+                user["sub"], name, {"birth": birth, "chart": chart},
+                owner_name=user.get("name") or user.get("email") or "",
+            )
         except store.SAVE_ERRORS:
             return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
         return jsonify(saved)
@@ -209,6 +216,68 @@ def register_api(bp) -> None:
         if not removed:
             return jsonify({"error": "not_found", "message": _MSG[lang]["not_found"]}), 404
         return jsonify({"ok": True})
+
+    # --- Compare against another account's saved chart ----------------------
+
+    @bp.route("/api/others", methods=["GET"])
+    def others_list():
+        """The charts *other* users have saved, offered as targets to compare against."""
+        lang = _lang(request.args)
+        user = auth.current_user()
+        if not user or not user.get("sub"):
+            return jsonify({"error": "unauthorized", "message": _MSG[lang]["need_login"]}), 401
+        if not store.is_configured():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        try:
+            items = store.list_other_charts(user["sub"])
+        except store.SAVE_ERRORS:
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        return jsonify({"charts": items})
+
+    @bp.route("/api/compare", methods=["POST"])
+    def compare_charts():
+        """Compare the posted (current) chart against another account's saved chart.
+
+        Returns the deterministic tương hợp / xung khắc breakdown always, and an optional AI
+        narrative (``analysis``) when terra is configured — mirroring the app's degradation rule so
+        the comparison still works with the reading layer off.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        user = auth.current_user()
+        if not user or not user.get("sub"):
+            return jsonify({"error": "unauthorized", "message": _MSG[lang]["need_login"]}), 401
+        if not store.is_configured():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        chart = data.get("chart")
+        other_id = str(data.get("otherId") or "").strip()
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        if not other_id:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_other"]}), 400
+        try:
+            other = store.get_chart_for_compare(user["sub"], other_id)
+        except store.SAVE_ERRORS:
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        if other is None or not isinstance(other.get("chart"), dict):
+            return jsonify({"error": "not_found", "message": _MSG[lang]["other_not_found"]}), 404
+
+        result = compare.compare(chart, other["chart"], lang)
+        # The AI narrative is a bonus on top of the always-available deterministic result. A model
+        # failure must not sink the comparison, so it is best-effort.
+        analysis = ""
+        if llm.is_enabled():
+            try:
+                analysis = llm.compare_charts(chart, other["chart"], result, lang)
+            except llm.LLMError:
+                analysis = ""
+        return jsonify(
+            {
+                "comparison": result,
+                "analysis": analysis,
+                "other": {"id": other["id"], "name": other["name"], "owner": other.get("owner", "")},
+            }
+        )
 
 
 def _read_birth(data: dict, lang: str = "vi") -> tuple[dict, str]:

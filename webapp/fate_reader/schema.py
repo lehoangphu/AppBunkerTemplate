@@ -21,6 +21,7 @@ from sqlalchemy import (
     Table,
     Text,
     inspect,
+    text,
 )
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -40,6 +41,10 @@ charts = Table(
     Column("user_sub", String(255), nullable=False, index=True),
     # The user-given name for this saved chart (may be entered by voice).
     Column("name", String(200), nullable=False, default=""),
+    # A human display name for the owner (their Google account name), stored so a *comparison*
+    # against another account's chart can show whose chart it is without exposing the Google `sub`.
+    # Nullable + defaulted so older rows (saved before this column existed) migrate cleanly.
+    Column("owner_name", String(200), nullable=True, default=""),
     # The saved chart: JSON `{birth, chart}`, serialised to text so it is backend-neutral and the
     # client can re-render it exactly as first cast.
     Column("data", Text, nullable=False, default="{}"),
@@ -75,4 +80,30 @@ def ensure_schema() -> None:
         except SQLAlchemyError:
             if not _tables_exist(engine):
                 raise
+        _migrate(engine)
         _ready = True
+
+
+def _migrate(engine) -> None:
+    """Add columns introduced after the table first shipped.
+
+    ``create_all`` only creates missing *tables*, never new columns on an existing one, so a table
+    saved before ``owner_name`` existed needs an explicit ``ALTER``. Kept idempotent and tolerant of
+    a concurrent migrator (``ADD COLUMN IF NOT EXISTS``), and of a backend that lacks the column
+    already for another reason — a failure here must not stop the app from serving.
+    """
+    table = charts.name
+    try:
+        columns = {col["name"] for col in inspect(engine).get_columns(table)}
+    except SQLAlchemyError:
+        return
+    if "owner_name" in columns:
+        return
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS owner_name VARCHAR(200)")
+            )
+    except SQLAlchemyError:
+        # Best effort: the feature that reads owner_name tolerates a missing/NULL value.
+        pass

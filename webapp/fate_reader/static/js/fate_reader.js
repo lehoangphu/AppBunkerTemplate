@@ -26,6 +26,7 @@
     authed: false,      // the visitor is signed in
     savedCharts: [],    // this user's saved charts (summaries)
     savedFilter: "",    // the current saved-charts filter query (by name)
+    otherCharts: [],    // other users' saved charts (summaries) offered for comparison
   };
 
   var PENDING_KEY = "fate_reader.pending"; // a cast chart stashed across the sign-in round-trip
@@ -113,6 +114,24 @@
       "chat.placeholder": "Ví dụ: Sao Thất Sát nghĩa là gì?",
       "chat.voice.title": "Hỏi bằng giọng nói",
       "chat.send": "Gửi",
+      "panel.compare.title": "So sánh với người khác",
+      "compare.intro": "Chọn một lá số do người khác đã lưu để xem hai lá số tương hợp hay xung khắc ở đâu.",
+      "compare.signinHint": "Đăng nhập để so sánh lá số của bạn với lá số người khác.",
+      "compare.signin": "Đăng nhập",
+      "compare.pick": "Lá số của người khác",
+      "compare.go": "So sánh",
+      "compare.comparing": "Đang so sánh…",
+      "compare.empty": "Chưa có lá số nào của người khác để so sánh.",
+      "compare.fail": "Không so sánh được. Vui lòng thử lại.",
+      "compare.needPick": "Vui lòng chọn một lá số để so sánh.",
+      "compare.score": "Mức độ hợp",
+      "compare.harmonies": "Điểm tương hợp",
+      "compare.conflicts": "Điểm xung khắc",
+      "compare.neutral": "Ghi chú",
+      "compare.analysis": "Luận giải của AI",
+      "compare.anon": "một người dùng ẩn danh",
+      "compare.withWho": "So với: ",
+      "compare.optNoName": "Lá số không tên",
       "restart": "Lập lá số khác",
       "err.needDate": "Vui lòng chọn ngày sinh.",
       "err.castFail": "Không lập được lá số.",
@@ -224,6 +243,24 @@
       "chat.placeholder": "e.g. What does the star Thất Sát mean?",
       "chat.voice.title": "Ask by voice",
       "chat.send": "Send",
+      "panel.compare.title": "Compare with others",
+      "compare.intro": "Pick a chart another person has saved to see where the two charts are in harmony or in conflict.",
+      "compare.signinHint": "Sign in to compare your chart with other people's charts.",
+      "compare.signin": "Sign in",
+      "compare.pick": "Another person's chart",
+      "compare.go": "Compare",
+      "compare.comparing": "Comparing…",
+      "compare.empty": "No one else has saved a chart to compare with yet.",
+      "compare.fail": "Couldn't compare. Please try again.",
+      "compare.needPick": "Please choose a chart to compare with.",
+      "compare.score": "Compatibility",
+      "compare.harmonies": "Points of harmony",
+      "compare.conflicts": "Points of conflict",
+      "compare.neutral": "Notes",
+      "compare.analysis": "AI reading",
+      "compare.anon": "an anonymous reader",
+      "compare.withWho": "Compared with: ",
+      "compare.optNoName": "Untitled chart",
       "restart": "Cast another chart",
       "err.needDate": "Please choose a birth date.",
       "err.castFail": "Could not cast the chart.",
@@ -1028,6 +1065,7 @@
         state.authed = !!(me && me.authenticated);
         updateSaveUI();
         loadSavedList();
+        loadOtherCharts();
         restorePending();
       })
       .catch(function () { state.authed = false; updateSaveUI(); });
@@ -1037,13 +1075,14 @@
   // out, or the name+save form when signed in. Only visible on the chart step with a chart present.
   function updateSaveUI() {
     var panel = $("fr-save-panel");
-    if (!panel) return;
+    if (!panel) { updateCompareUI(); return; }
     var onChart = state.chart && !$("fr-step-chart").hidden;
-    if (!state.saveEnabled || !onChart) { panel.hidden = true; return; }
+    if (!state.saveEnabled || !onChart) { panel.hidden = true; updateCompareUI(); return; }
     panel.hidden = false;
     $("fr-save-signin").hidden = state.authed;
     $("fr-save-form").hidden = !state.authed;
     if (state.authed) setSaveStatus("", false);
+    updateCompareUI();
   }
 
   function setSaveStatus(msg, isErr) {
@@ -1257,6 +1296,191 @@
     });
   }
 
+  // --- Compare with other users' charts ----------------------------------
+
+  // The compare panel mirrors the save panel's gating: only on the chart step, only when accounts +
+  // database are configured. Signed out shows a sign-in prompt; signed in shows the picker + result.
+  function updateCompareUI() {
+    var panel = $("fr-compare-panel");
+    if (!panel) return;
+    var onChart = state.chart && !$("fr-step-chart").hidden;
+    if (!state.saveEnabled || !onChart) { panel.hidden = true; return; }
+    panel.hidden = false;
+    $("fr-compare-signin").hidden = state.authed;
+    $("fr-compare-form").hidden = !state.authed;
+    if (state.authed) {
+      renderOtherOptions();
+      setCompareStatus("", false);
+    }
+  }
+
+  function setCompareStatus(msg, isErr) {
+    var el = $("fr-compare-status");
+    if (!el) return;
+    if (!msg) { el.hidden = true; el.textContent = ""; return; }
+    el.textContent = msg;
+    el.hidden = false;
+    el.classList.toggle("fr-compare-err", !!isErr);
+  }
+
+  function loadOtherCharts() {
+    if (!state.saveEnabled || !state.authed) { state.otherCharts = []; renderOtherOptions(); return; }
+    reqJSON("GET", "/api/others?lang=" + lang).then(function (res) {
+      state.otherCharts = (res.ok && res.data && res.data.charts) ? res.data.charts : [];
+      renderOtherOptions();
+    }).catch(function () { state.otherCharts = []; renderOtherOptions(); });
+  }
+
+  // A readable label for one of another user's charts: their name for it, whose it is, and the
+  // birth year/gender so two similar entries can be told apart.
+  function otherOptionLabel(item) {
+    var name = (item && item.name) ? item.name : t("compare.optNoName");
+    var owner = (item && item.owner) ? item.owner : t("compare.anon");
+    var bits = [];
+    if (item && item.birthYear) bits.push(String(item.birthYear));
+    if (item && item.gender) bits.push(genderLabel(item.gender));
+    var tail = bits.length ? " (" + bits.join(", ") + ")" : "";
+    return name + " — " + owner + tail;
+  }
+
+  function renderOtherOptions() {
+    var select = $("fr-compare-select");
+    var empty = $("fr-compare-empty");
+    var goBtn = $("fr-compare-btn");
+    if (!select) return;
+    var prev = select.value;
+    select.innerHTML = "";
+    var items = state.otherCharts || [];
+    items.forEach(function (item) {
+      var opt = document.createElement("option");
+      opt.value = item.id;
+      opt.textContent = otherOptionLabel(item);
+      select.appendChild(opt);
+    });
+    var has = items.length > 0;
+    select.hidden = !has;
+    if (goBtn) goBtn.disabled = !has;
+    if (empty) empty.hidden = has;
+    if (has && prev) {
+      // Preserve the selection across a language-driven re-render when it still exists.
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].id === prev) { select.value = prev; break; }
+      }
+    }
+  }
+
+  function runCompare() {
+    if (!state.chart || !state.birth) return;
+    var select = $("fr-compare-select");
+    var otherId = select ? select.value : "";
+    if (!otherId) { setCompareStatus(t("compare.needPick"), true); return; }
+    var btn = $("fr-compare-btn");
+    var result = $("fr-compare-result");
+    if (btn) btn.disabled = true;
+    if (result) { result.hidden = true; result.innerHTML = ""; }
+    setCompareStatus(t("compare.comparing"), false);
+    postJSON("/api/compare", {
+      chart: state.chart, otherId: otherId, lang: lang,
+    }, { timeoutMs: 60000 }).then(function (res) {
+      if (btn) btn.disabled = false;
+      if (!res.ok || !res.data || !res.data.comparison) {
+        setCompareStatus((res.data && res.data.message) || t("compare.fail"), true);
+        return;
+      }
+      setCompareStatus("", false);
+      renderCompareResult(res.data);
+    }).catch(function () {
+      if (btn) btn.disabled = false;
+      setCompareStatus(t("compare.fail"), true);
+    });
+  }
+
+  function renderCompareResult(data) {
+    var host = $("fr-compare-result");
+    if (!host) return;
+    host.innerHTML = "";
+    host.hidden = false;
+    var cmp = data.comparison || {};
+
+    var withWho = data.other ? (data.other.owner || t("compare.anon")) : "";
+    if (data.other) {
+      var whoEl = document.createElement("p");
+      whoEl.className = "fr-compare-who";
+      whoEl.textContent = t("compare.withWho") +
+        ((data.other.name ? data.other.name + " — " : "") + withWho);
+      host.appendChild(whoEl);
+    }
+
+    // Score + verdict headline with a proportional bar.
+    var head = document.createElement("div");
+    head.className = "fr-compare-score";
+    var score = typeof cmp.score === "number" ? cmp.score : 0;
+    var label = document.createElement("div");
+    label.className = "fr-compare-score-label";
+    var labelName = document.createElement("span");
+    labelName.textContent = t("compare.score");
+    var labelVal = document.createElement("b");
+    labelVal.textContent = score + "% · " + (cmp.verdict || "");
+    label.appendChild(labelName);
+    label.appendChild(labelVal);
+    var bar = document.createElement("div");
+    bar.className = "fr-compare-bar";
+    var fill = document.createElement("div");
+    fill.className = "fr-compare-bar-fill";
+    fill.style.width = Math.max(0, Math.min(100, score)) + "%";
+    // Tint the bar by band so the verdict reads at a glance.
+    fill.classList.add(score >= 65 ? "is-high" : (score >= 45 ? "is-mid" : "is-low"));
+    bar.appendChild(fill);
+    head.appendChild(label);
+    head.appendChild(bar);
+    host.appendChild(head);
+
+    host.appendChild(compareList(t("compare.harmonies"), cmp.harmonies, "fr-compare-hop"));
+    host.appendChild(compareList(t("compare.conflicts"), cmp.conflicts, "fr-compare-xung"));
+    if (cmp.neutral && cmp.neutral.length) {
+      host.appendChild(compareList(t("compare.neutral"), cmp.neutral, "fr-compare-trung"));
+    }
+
+    if (data.analysis) {
+      var box = document.createElement("div");
+      box.className = "fr-compare-analysis";
+      var h = document.createElement("h4");
+      h.textContent = t("compare.analysis");
+      var p = document.createElement("p");
+      p.textContent = data.analysis;
+      box.appendChild(h);
+      box.appendChild(p);
+      host.appendChild(box);
+    }
+  }
+
+  function compareList(title, items, cls) {
+    var wrap = document.createElement("div");
+    wrap.className = "fr-compare-group " + cls;
+    if (!items || !items.length) { wrap.hidden = true; return wrap; }
+    var h = document.createElement("h4");
+    h.textContent = title;
+    wrap.appendChild(h);
+    var ul = document.createElement("ul");
+    items.forEach(function (line) {
+      var li = document.createElement("li");
+      li.textContent = line;
+      ul.appendChild(li);
+    });
+    wrap.appendChild(ul);
+    return wrap;
+  }
+
+  function initCompare() {
+    var login = $("fr-compare-login");
+    if (login) login.addEventListener("click", function (e) {
+      e.preventDefault();
+      stashPendingAndSignIn();
+    });
+    var btn = $("fr-compare-btn");
+    if (btn) btn.addEventListener("click", runCompare);
+  }
+
   function toggleAiControls() {
     var on = state.aiEnabled;
     ["fr-load-aspects", "fr-load-daivan"].forEach(function (id) {
@@ -1454,6 +1678,7 @@
     initExport();
     initSave();
     initSavedFilter();
+    initCompare();
     loadConfig();
     $("fr-restart").addEventListener("click", function () {
       show("input");

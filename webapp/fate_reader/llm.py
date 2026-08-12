@@ -236,6 +236,48 @@ def answer_question(chart: dict, question: str, history: list[dict], lang: str =
     return _respond(instructions, user, 1500)
 
 
+def compare_charts(chart_a: dict, chart_b: dict, deterministic: dict, lang: str = "vi") -> str:
+    """A narrative reading of how two charts get along, grounded in both charts' data.
+
+    ``deterministic`` is the structured result from :mod:`compare` (score, harmonies, conflicts) —
+    handed to the model so its prose agrees with the computed tương hợp / xung khắc rather than
+    inventing its own. Returns free text in the reader's language.
+    """
+    lang = _norm_lang(lang)
+    brief_a = _chart_brief(chart_a)
+    brief_b = _chart_brief(chart_b)
+    harmonies = "; ".join(deterministic.get("harmonies") or []) or "—"
+    conflicts = "; ".join(deterministic.get("conflicts") or []) or "—"
+    score = deterministic.get("score")
+    if lang == "en":
+        instructions = (
+            _BASE_PERSONA_EN
+            + " You are comparing TWO people's charts for compatibility (tương hợp) and conflict "
+            + "(xung khắc). A rule engine has already computed the objective relationships; interpret "
+            + "them warmly and concretely. Write 4-7 sentences in English: open with the overall fit, "
+            + "then the main strengths, then where to be careful, and one practical suggestion. Do not "
+            + "contradict the computed points, do not use JSON, and do not invent stars."
+        )
+        user = (
+            f"CHART A (the viewer):\n{brief_a}\n\nCHART B (the other person):\n{brief_b}\n\n"
+            f"COMPUTED COMPATIBILITY: {score}%.\nHARMONIES: {harmonies}\nCONFLICTS: {conflicts}"
+        )
+    else:
+        instructions = (
+            _BASE_PERSONA
+            + " Bạn đang so sánh HAI lá số để xét mức độ tương hợp và xung khắc giữa hai người. "
+            + "Một bộ quy tắc đã tính sẵn các mối quan hệ khách quan; hãy luận giải ấm áp và cụ thể. "
+            + "Viết 4-7 câu tiếng Việt: mở đầu bằng mức độ hợp tổng quan, rồi các điểm mạnh, rồi điều "
+            + "cần lưu ý, và một lời khuyên thiết thực. Không mâu thuẫn với các điểm đã tính, không "
+            + "dùng JSON, không bịa thêm sao."
+        )
+        user = (
+            f"LÁ SỐ A (người xem):\n{brief_a}\n\nLÁ SỐ B (người kia):\n{brief_b}\n\n"
+            f"MỨC ĐỘ HỢP ĐÃ TÍNH: {score}%.\nĐIỂM TƯƠNG HỢP: {harmonies}\nĐIỂM XUNG KHẮC: {conflicts}"
+        )
+    return _respond(instructions, user, _MAX_OUTPUT_TOKENS)
+
+
 def _respond(instructions: str, input_text: str, max_output_tokens: int) -> str:
     url = endpoint()
     key = _key()

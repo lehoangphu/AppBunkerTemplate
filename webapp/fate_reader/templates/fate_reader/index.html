@@ -175,6 +175,29 @@
           <p class="fr-save-status" id="fr-save-status" role="status" aria-live="polite" hidden></p>
         </div>
       </div>
+
+      <div class="fr-panel fr-compare-panel" id="fr-compare-panel" hidden>
+        <div class="fr-panel-head">
+          <h2 class="fr-h2" data-i18n="panel.compare.title">So sánh với người khác</h2>
+        </div>
+        <p class="fr-compare-intro" data-i18n="compare.intro">Chọn một lá số do người khác đã lưu để xem hai lá số tương hợp hay xung khắc ở đâu.</p>
+        <div class="fr-compare-signin" id="fr-compare-signin" hidden>
+          <p data-i18n="compare.signinHint">Đăng nhập để so sánh lá số của bạn với lá số người khác.</p>
+          <a class="fr-btn fr-btn-primary fr-btn-sm" id="fr-compare-login" href="/auth/login" target="_top" data-i18n="compare.signin">Đăng nhập</a>
+        </div>
+        <div class="fr-compare-form" id="fr-compare-form" hidden>
+          <div class="fr-compare-controls">
+            <label class="fr-field fr-compare-field">
+              <span data-i18n="compare.pick">Lá số của người khác</span>
+              <select id="fr-compare-select"></select>
+            </label>
+            <button type="button" class="fr-btn fr-btn-primary fr-btn-sm" id="fr-compare-btn" data-i18n="compare.go">So sánh</button>
+          </div>
+          <p class="fr-compare-empty" id="fr-compare-empty" data-i18n="compare.empty" hidden>Chưa có lá số nào của người khác để so sánh.</p>
+          <p class="fr-compare-status" id="fr-compare-status" role="status" aria-live="polite" hidden></p>
+          <div class="fr-compare-result" id="fr-compare-result" hidden></div>
+        </div>
+      </div>
     </div>
 
     <div class="fr-restart">
