@@ -428,6 +428,44 @@ def register_api(bp) -> None:
             }
         )
 
+    @bp.route("/api/compare/detail", methods=["POST"])
+    def compare_detail():
+        """A longer, reasoned deep-dive into the two charts' compatibility, fetched on demand when
+        the reader expands "detailed interpretation".
+
+        Recomputes the deterministic breakdown for the same pair (so the narrative stays grounded in
+        the classical relationships) and hands it to :func:`llm.compare_charts_detail`. Requires the
+        reading layer; degrades with a clear message when terra is unconfigured, like the rest.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        user = auth.current_user()
+        if not user or not user.get("sub"):
+            return jsonify({"error": "unauthorized", "message": _MSG[lang]["need_login"]}), 401
+        if not store.is_configured():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        chart = data.get("chart")
+        other_id = str(data.get("otherId") or "").strip()
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        if not other_id:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_other"]}), 400
+        if not llm.is_enabled():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
+        try:
+            other = store.get_compare_target(user["sub"], other_id)
+        except store.SAVE_ERRORS:
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        if other is None or not isinstance(other.get("chart"), dict):
+            return jsonify({"error": "not_found", "message": _MSG[lang]["other_not_found"]}), 404
+
+        result = compare.compare(chart, other["chart"], lang)
+        try:
+            detail = llm.compare_charts_detail(chart, other["chart"], result, lang)
+        except llm.LLMError as exc:
+            return jsonify({"error": "unavailable", "message": str(exc)}), 503
+        return jsonify({"detail": detail})
+
 
 def _read_birth(data: dict, lang: str = "vi") -> tuple[dict, str]:
     """Validate and normalise the posted birth data into ints + a gender string."""

@@ -20,10 +20,10 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 ```
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
-  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/voice, /api/saved, /api/compare-targets, /api/compare
+  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/voice, /api/saved, /api/compare-targets, /api/compare, /api/compare/detail
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
-  llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries + per-aspect deep detail + đại vận readings, chat, chart comparison, voice-dictation cleanup
+  llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries + per-aspect deep detail + đại vận readings, chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup
   cache.py                          # server-side cache (fate_reader_readings) + background pre-generation of the AI readings
   translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
   speech.py                         # Azure AI Speech token minting for the chat's server-token voice dictation (key stays server-side)
@@ -169,6 +169,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | DELETE | `/fate_reader/api/saved/<id>` | Delete one saved chart | 200 `{ok:true}` | 401 · 404 · 503 |
 | GET  | `/fate_reader/api/compare-targets` | List saved charts to compare against (own + other users') | 200 `{charts[]}` | 401 · 503 |
 | POST | `/fate_reader/api/compare` | Compare the current chart with a saved chart (own or another user's) | 200 `{comparison, analysis, other}` | 400 · 401 · 404 · 503 |
+| POST | `/fate_reader/api/compare/detail` | Deep đại-vận-based interpretation of a comparison (click-to-expand) | 200 `{detail}` | 400 · 401 · 404 · 503 |
 
 ### `POST /api/chart`
 
@@ -322,10 +323,20 @@ charts is what makes the picker usable for the common case where nobody else has
 missing `otherId` is **400** `no_other`). It reads the target chart's full data server-side via
 `store.get_compare_target` — the caller's **own** saved chart or **another** account's (**404**
 `other_not_found` if no such chart exists) — runs `compare.compare()` for the deterministic result,
-then asks terra for a grounded narrative. It returns `{comparison: {score, verdict, harmonies[],
+then asks terra for a grounded narrative. It returns `{comparison: {verdict, harmonies[],
 conflicts[], neutral[], summary}, analysis: "<AI prose or ''>", other: {id, name, owner, self}}`. The
-deterministic `comparison` is always present; `analysis` is `""` when terra is off or a model call
-fails, so the route degrades to 200 with the scored breakdown rather than erroring.
+deterministic `comparison` is always present; **there is deliberately no numeric compatibility
+percentage** (see the Compare feature below); `analysis` is `""` when terra is off or a model call
+fails, so the route degrades to 200 with the qualitative breakdown rather than erroring.
+
+`POST /api/compare/detail` takes the same `{ "chart", "otherId", "lang" }` and returns
+`{detail: "<long AI reading>"}` — the on-demand **detailed interpretation** the reader expands under
+the comparison. It recomputes the deterministic breakdown for the pair (so the prose stays grounded)
+and calls `llm.compare_charts_detail`, which reads the two charts **through the đại vận each person
+is in now**, separates the compatible from the incompatible, and closes with a “Tóm lại / In short”.
+Requires the reading layer: **503** `ai_off_read` when terra is unconfigured, **401**/**503** for the
+same auth/database reasons as `/api/compare`, **400** for a missing chart/`otherId`, **404** when the
+other chart is gone.
 
 The whole comparison — the deterministic `comparison` strings **and** the AI `analysis` — is
 backend-generated in the requested `lang`, so it cannot be relabelled on the client. When the reader
@@ -566,10 +577,18 @@ degrades the same way — it appears only when `save` is on and the visitor is s
 - **Two layers, like the reading.** `compare.py` is the deterministic heart: pure maths over the
   classical relationships, always available and never touching the network. `llm.compare_charts` is
   an optional AI narrative on top, disabled cleanly (its section simply omitted) when terra is off,
-  exactly as the readings are. So a comparison always renders its scored breakdown; the prose is a
-  bonus.
-- **What it measures (`compare.compare`).** A compatibility score seeded at a neutral **50** and
-  moved by each relationship, clamped to **5–98**, plus the concrete reasons behind it:
+  exactly as the readings are. So a comparison always renders its reasoned breakdown; the prose is a
+  bonus. A deeper, đại-vận-based **detailed interpretation** (`llm.compare_charts_detail`, served by
+  `POST /api/compare/detail`) sits behind a click-to-expand toggle under the AI narrative.
+- **No compatibility percentage — by design.** Earlier versions headlined a 5–98 “Mức độ hợp %”.
+  That number was an *ungrounded* weighting of the relationships (there is no defensible reason a tam
+  hợp is worth exactly `+20` and a lục hại `−12`), so it read as false precision. The owner asked
+  what the % was based on and to drop it if it had no solid basis — so the numeric percentage is
+  **gone** from the API and the UI. `compare.compare` still keeps the internal tally, but uses it
+  **only** to pick a qualitative verdict band; the reasons themselves are the answer.
+- **What it measures (`compare.compare`).** An internal tally seeded at a neutral **50** and moved by
+  each relationship, clamped to **5–98**, used solely to choose the verdict band — never surfaced —
+  plus the concrete reasons behind it:
   - **Ngũ hành of the two bản mệnh** (year nạp âm element): tương sinh `+18`, cùng hành `+8`,
     tương khắc `−18`.
   - **Year branch (con giáp) relationship** off the bát tự year pillar: tam hợp `+20`, lục hợp
@@ -577,10 +596,16 @@ degrades the same way — it appears only when `save` is on and the visitor is s
   - **Ngũ hành complementarity (bổ khuyết)**: each person supplying the element the other most
     lacks scores `+8` (capped `+12`), read from each chart's `elementBalance.counts`.
   - **The two Mệnh palaces' branches**: hợp/đồng vị `+6`, xung vị `−8`.
-  The score maps to a verdict band (Rất hợp ≥80, Khá hợp ≥65, Tương đối hài hoà ≥50, Cần dung hoà
+  The tally maps to a verdict band (Rất hợp ≥80, Khá hợp ≥65, Tương đối hài hoà ≥50, Cần dung hoà
   ≥35, else Nhiều thử thách). The result is **already localised** to `lang` (vi/en), like every
-  other user-facing string, so the client just renders `{score, verdict, harmonies[], conflicts[],
-  neutral[], summary}`.
+  other user-facing string, so the client just renders `{verdict, harmonies[], conflicts[],
+  neutral[], summary}` — no `score`.
+- **Đại-vận-grounded narrative.** Both `llm.compare_charts` (the short overview) and
+  `llm.compare_charts_detail` (the deep reading) are handed each person's **current đại vận**
+  (`llm._current_dai_van` finds the period covering today's âm-age) so the AI anchors the fit in the
+  ten-year run each person is living now, rather than in the abstract. The detail reading is asked to
+  work through the coming years — naming calendar years and can-chi where the charts support it — and
+  to lay out the compatible and incompatible parts separately before a frank “Tóm lại”.
 - **Which charts, and privacy.** `store.list_compare_targets(sub)` returns the picker's options:
   the caller's **own** saved charts first (`self: true`), then charts owned by **any other account**
   (`self: false`), newest-first within each group, as *narrow* summaries — `{id, name, owner,
@@ -601,11 +626,12 @@ degrades the same way — it appears only when `save` is on and the visitor is s
   own charts is labelled “của bạn / yours” instead of an owner name.
 - **UI (step 3).** Below the save panel a **“So sánh lá số”** panel offers a `<select>` of saved
   charts — grouped into **“Lá số của bạn”** (own) and **“Lá số của người khác”** (others) via
-  `<optgroup>` — and a **So sánh** button; the result renders a score bar tinted by band, a
-  **Điểm tương hợp** list (green) and a **Điểm xung khắc** list (accent), plus the AI **Luận giải**
-  when terra is on. Signed out, it shows a sign-in prompt (same top-level `/auth/login` break-out as
-  saving); with nothing else saved yet, it shows an empty note. The picker re-labels on a language
-  switch and preserves the selection.
+  `<optgroup>` — and a **So sánh** button; the result renders a plain-language **verdict headline**
+  (no percentage), a **Điểm tương hợp** list (green) and a **Điểm xung khắc** list (accent), plus the
+  AI **Luận giải** and an expandable **Luận giải chi tiết** (đại-vận-based deep reading, fetched from
+  `/api/compare/detail` on first expand and cached) when terra is on. Signed out, it shows a sign-in
+  prompt (same top-level `/auth/login` break-out as saving); with nothing else saved yet, it shows an
+  empty note. The picker re-labels on a language switch and preserves the selection.
 
 ## Environment variables
 
@@ -645,7 +671,7 @@ back to the browser recogniser when those are off.
 | `viewYear` omitted | The lưu tinh (and `viewYear` block) default to the current civil year. |
 | Transient network blip / server restart while casting | `castChart()` retries the idempotent cast up to five times with an 8s per-attempt timeout and exponential backoff, so a stalled request is abandoned and retried quickly and a few seconds of server unavailability is survived; `postJSON` never lets a non-JSON error body reject as a raw "connection error". Only a persistent failure shows `err.conn`. |
 | Signed out | Save panel shows a sign-in prompt; saved-charts list is hidden. Casting, reading and export all work. `/api/saved` → 401. The compare panel likewise shows a sign-in prompt; `/api/compare-targets` and `/api/compare` → 401. |
-| terra off but comparing | The comparison still returns its deterministic scored breakdown; only the AI `analysis` narrative is omitted (empty string), so the compare panel drops just its “Luận giải” block. |
+| terra off but comparing | The comparison still returns its deterministic qualitative breakdown (verdict + harmonies/conflicts); only the AI `analysis` narrative and the expandable **Luận giải chi tiết** are omitted (empty / `/api/compare/detail` → 503), so the compare panel drops just those AI blocks. |
 | Database down or unconfigured, or Google OAuth unconfigured | `/config` `save:false` (and `auth:false` if OAuth is off); the save panel, saved-charts list **and the compare panel** hide entirely. Saving and comparison routes return 401/503, never 500. Everything else — casting, reading, export — is unaffected. |
 
 ## Known gaps / non-goals

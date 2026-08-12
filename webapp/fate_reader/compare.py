@@ -233,18 +233,25 @@ def _verdict(score: int, lang: str) -> str:
 
 
 def compare(chart_a: dict, chart_b: dict, lang: str = "vi") -> dict:
-    """Compare two charts and return a localised ``{score, verdict, harmonies, conflicts, neutral,
+    """Compare two charts and return a localised ``{verdict, harmonies, conflicts, neutral,
     summary}`` describing their tương hợp / xung khắc.
 
-    ``chart_a`` is the current (viewer's) chart, ``chart_b`` the other account's saved chart. The
-    score is a 5–98 compatibility percentage seeded at a neutral 50 and moved by each classical
-    relationship; ``harmonies`` and ``conflicts`` are the concrete reasons behind it.
+    ``chart_a`` is the current (viewer's) chart, ``chart_b`` the other account's saved chart.
+    ``harmonies``, ``conflicts`` and ``neutral`` are the concrete classical relationships behind the
+    pairing — the grounded reasons a reader can check. ``verdict`` is a qualitative headline ("Khá
+    hợp"/"Quite compatible") summarising the balance of those reasons.
+
+    There is deliberately **no numeric compatibility percentage**: the old 5–98 score was an
+    ungrounded weighting of the relationships (why is a tam hợp worth +20 and a lục hại −12?), so it
+    read as false precision. We keep the internal tally only to pick the qualitative band, and never
+    expose the number — the reasons are the answer, not a percent.
     """
     lang = _norm_lang(lang)
     harmonies: list[str] = []
     conflicts: list[str] = []
     neutral: list[str] = []
 
+    # An internal tally, used only to choose the qualitative verdict band — never surfaced as a %.
     score = 50
     score += _element_points(_element(chart_a), _element(chart_b), lang, harmonies, conflicts)
     score += _branch_points(_year_branch(chart_a), _year_branch(chart_b), lang,
@@ -261,14 +268,13 @@ def compare(chart_a: dict, chart_b: dict, lang: str = "vi") -> dict:
             lang))
 
     summary = _t(
-        f"Mức độ hợp: {score}% ({verdict}). "
+        f"Tổng quan: {verdict}. "
         f"{len(harmonies)} điểm tương hợp, {len(conflicts)} điểm xung khắc.",
-        f"Compatibility: {score}% ({verdict}). "
+        f"Overall: {verdict}. "
         f"{len(harmonies)} point(s) of harmony, {len(conflicts)} point(s) of conflict.",
         lang)
 
     return {
-        "score": score,
         "verdict": verdict,
         "harmonies": harmonies,
         "conflicts": conflicts,

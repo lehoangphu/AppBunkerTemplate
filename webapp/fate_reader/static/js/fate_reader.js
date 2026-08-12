@@ -30,6 +30,7 @@
     compareTargets: [], // saved charts (own + others') offered for comparison
     loadedSavedId: null, // id of the saved chart currently loaded, if any (excluded from compare)
     lastCompareId: null, // otherId of the comparison currently shown, so a language switch can redo it
+    compareDetail: null, // cached đại-vận-based deep comparison reading, cleared when the pair changes
     tr: {},             // {vi: en} translation map for the English chart board (empty in Vietnamese)
     aspectDetails: {},  // {aspectKey: detailText} deep readings fetched lazily when a card is expanded
     voiceAzure: false,  // Azure Speech server-token dictation available for the chat (config.voice)
@@ -147,6 +148,8 @@
       "compare.fail": "Không so sánh được. Vui lòng thử lại.",
       "compare.needPick": "Vui lòng chọn một lá số để so sánh.",
       "compare.score": "Mức độ hợp",
+      "compare.overall": "Tổng quan",
+      "compare.detailTitle": "Luận giải chi tiết",
       "compare.harmonies": "Điểm tương hợp",
       "compare.conflicts": "Điểm xung khắc",
       "compare.neutral": "Ghi chú",
@@ -311,6 +314,8 @@
       "compare.fail": "Couldn't compare. Please try again.",
       "compare.needPick": "Please choose a chart to compare with.",
       "compare.score": "Compatibility",
+      "compare.overall": "Overall",
+      "compare.detailTitle": "Detailed interpretation",
       "compare.harmonies": "Points of harmony",
       "compare.conflicts": "Points of conflict",
       "compare.neutral": "Notes",
@@ -1836,6 +1841,7 @@
   // remembered target) can't be recomputed against a different chart on a later language switch.
   function clearCompareResult() {
     state.lastCompareId = null;
+    state.compareDetail = null; // drop the cached deep reading so a new pair can't show stale detail
     var host = $("fr-compare-result");
     if (host) { host.hidden = true; host.innerHTML = ""; }
     setCompareStatus("", false);
@@ -1877,28 +1883,18 @@
       host.appendChild(whoEl);
     }
 
-    // Score + verdict headline with a proportional bar.
+    // Qualitative headline — no percentage. The verdict is a plain-language band ("Khá hợp"),
+    // grounded in the harmony/conflict reasons listed below it, not a false-precision score.
     var head = document.createElement("div");
-    head.className = "fr-compare-score";
-    var score = typeof cmp.score === "number" ? cmp.score : 0;
-    var label = document.createElement("div");
-    label.className = "fr-compare-score-label";
-    var labelName = document.createElement("span");
-    labelName.textContent = t("compare.score");
-    var labelVal = document.createElement("b");
-    labelVal.textContent = score + "% · " + (cmp.verdict || "");
-    label.appendChild(labelName);
-    label.appendChild(labelVal);
-    var bar = document.createElement("div");
-    bar.className = "fr-compare-bar";
-    var fill = document.createElement("div");
-    fill.className = "fr-compare-bar-fill";
-    fill.style.width = Math.max(0, Math.min(100, score)) + "%";
-    // Tint the bar by band so the verdict reads at a glance.
-    fill.classList.add(score >= 65 ? "is-high" : (score >= 45 ? "is-mid" : "is-low"));
-    bar.appendChild(fill);
-    head.appendChild(label);
-    head.appendChild(bar);
+    head.className = "fr-compare-verdict";
+    var vLabel = document.createElement("span");
+    vLabel.className = "fr-compare-verdict-label";
+    vLabel.textContent = t("compare.overall");
+    var vVal = document.createElement("b");
+    vVal.className = "fr-compare-verdict-val";
+    vVal.textContent = cmp.verdict || "";
+    head.appendChild(vLabel);
+    head.appendChild(vVal);
     host.appendChild(head);
 
     host.appendChild(compareList(t("compare.harmonies"), cmp.harmonies, "fr-compare-hop"));
@@ -1917,7 +1913,77 @@
       box.appendChild(h);
       box.appendChild(p);
       host.appendChild(box);
+      // Deeper, đại-vận-based interpretation, loaded on demand when the reader expands it.
+      host.appendChild(buildCompareDetail());
     }
+  }
+
+  // The expandable "detailed interpretation" of a comparison: a toggle that fetches the long,
+  // đại-vận-based deep reading from /api/compare/detail on first open, then caches it. Mirrors the
+  // per-aspect card pattern so it feels the same as the rest of the reader.
+  function buildCompareDetail() {
+    var wrap = document.createElement("div");
+    wrap.className = "fr-compare-detail";
+    var head = document.createElement("div");
+    head.className = "fr-aspect-head";
+    var h4 = document.createElement("h4");
+    h4.textContent = t("compare.detailTitle");
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "fr-aspect-toggle";
+    btn.setAttribute("aria-expanded", "false");
+    btn.textContent = t("read.detailShow");
+    head.appendChild(h4);
+    head.appendChild(btn);
+    var detail = document.createElement("div");
+    detail.className = "fr-aspect-detail";
+    detail.hidden = true;
+    wrap.appendChild(head);
+    wrap.appendChild(detail);
+    btn.addEventListener("click", function () {
+      var open = detail.hidden === false;
+      if (open) {
+        detail.hidden = true;
+        btn.setAttribute("aria-expanded", "false");
+        btn.textContent = t("read.detailShow");
+        return;
+      }
+      detail.hidden = false;
+      btn.setAttribute("aria-expanded", "true");
+      btn.textContent = t("read.detailHide");
+      if (detail.getAttribute("data-loaded") === "1") return;
+      loadCompareDetail(detail);
+    });
+    return wrap;
+  }
+
+  function loadCompareDetail(detail) {
+    if (state.compareDetail) {
+      renderReadingLines(detail, state.compareDetail);
+      detail.setAttribute("data-loaded", "1");
+      return;
+    }
+    if (!state.chart || !state.lastCompareId) {
+      detail.innerHTML = '<p class="fr-note"></p>';
+      detail.querySelector("p").textContent = t("read.detailFail");
+      return;
+    }
+    detail.innerHTML = '<p class="fr-spinner">' + t("read.detailLoading") + "</p>";
+    postJSON("/api/compare/detail", {
+      chart: state.chart, otherId: state.lastCompareId, lang: lang,
+    }, { timeoutMs: 180000 }).then(function (res) {
+      if (!res.ok || !res.data || !res.data.detail) {
+        detail.innerHTML = '<p class="fr-note"></p>';
+        detail.querySelector("p").textContent =
+          (res.data && res.data.message) || t("read.detailFail");
+        return;
+      }
+      state.compareDetail = res.data.detail;
+      renderReadingLines(detail, res.data.detail);
+      detail.setAttribute("data-loaded", "1");
+    }).catch(function () {
+      detail.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
+    });
   }
 
   function compareList(title, items, cls) {

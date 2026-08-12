@@ -14,6 +14,7 @@ chart still renders.
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import urllib.error
@@ -530,46 +531,160 @@ def format_dictation(transcript: str, lang: str = "vi") -> str:
     return _respond(instructions, user, _DICTATION_MAX_OUTPUT_TOKENS)
 
 
+def _current_dai_van(chart: dict) -> dict | None:
+    """The major period (đại vận) covering the person's current âm-age, or ``None``.
+
+    Grounds a comparison in *when* the two people meet: the owner asked to use "the most recent đại
+    vận currently under way" to read the pair, so we find the period whose age span contains today's
+    âm-age (civil year − birth year + 1).
+    """
+    periods = chart.get("daiVan") or []
+    if not periods:
+        return None
+    birth_year = _birth_year(chart)
+    age_now = datetime.date.today().year - birth_year + 1
+    for p in periods:
+        try:
+            start, end = int(p.get("startAge")), int(p.get("endAge"))
+        except (TypeError, ValueError):
+            continue
+        if start <= age_now <= end:
+            return p
+    # Before the first period begins, fall back to the earliest one so a young chart still anchors.
+    return min(periods, key=lambda q: int(q.get("startAge", 999)), default=None)
+
+
+def _dai_van_brief(chart: dict, lang: str) -> str:
+    """One line describing the current đại vận of ``chart`` — palace, branch, its stars and years."""
+    p = _current_dai_van(chart)
+    if not p:
+        return "—"
+    birth_year = _birth_year(chart)
+    try:
+        start, end = int(p.get("startAge")), int(p.get("endAge"))
+    except (TypeError, ValueError):
+        return "—"
+    y0, y1 = birth_year + start - 1, birth_year + end - 1
+    stars = ", ".join(p.get("stars") or []) or ("vô chính diệu" if lang != "en" else "no major star")
+    palace = p.get("palace", "")
+    branch = p.get("branchName", "")
+    if lang == "en":
+        return (f"major period {p.get('index', '?')}, ages {start}-{end} (~{y0}-{y1}), "
+                f"palace {palace} ({branch}), stars: {stars}")
+    return (f"đại vận {p.get('index', '?')}, {start}-{end} tuổi (~{y0}-{y1}), "
+            f"cung {palace} ({branch}), sao: {stars}")
+
+
 def compare_charts(chart_a: dict, chart_b: dict, deterministic: dict, lang: str = "vi") -> str:
     """A narrative reading of how two charts get along, grounded in both charts' data.
 
-    ``deterministic`` is the structured result from :mod:`compare` (score, harmonies, conflicts) —
+    ``deterministic`` is the structured result from :mod:`compare` (verdict, harmonies, conflicts) —
     handed to the model so its prose agrees with the computed tương hợp / xung khắc rather than
-    inventing its own. Returns free text in the reader's language.
+    inventing its own. There is **no compatibility percentage**: the reasons carry the judgement, so
+    the model is told to talk about concrete harmonies and clashes, not a number. Each person's
+    *current* đại vận is included so the reading is anchored in the period they are living now.
+    Returns free text in the reader's language.
     """
     lang = _norm_lang(lang)
     brief_a = _chart_brief(chart_a)
     brief_b = _chart_brief(chart_b)
+    dv_a = _dai_van_brief(chart_a, lang)
+    dv_b = _dai_van_brief(chart_b, lang)
     harmonies = "; ".join(deterministic.get("harmonies") or []) or "—"
     conflicts = "; ".join(deterministic.get("conflicts") or []) or "—"
-    score = deterministic.get("score")
+    verdict = deterministic.get("verdict") or ""
     if lang == "en":
         instructions = (
             _BASE_PERSONA_EN
             + " You are comparing TWO people's charts for compatibility (tương hợp) and conflict "
             + "(xung khắc). A rule engine has already computed the objective relationships; interpret "
             + "them warmly and concretely. Write 4-7 sentences in English: open with the overall fit, "
-            + "then the main strengths, then where to be careful, and one practical suggestion. Do not "
-            + "contradict the computed points, do not use JSON, and do not invent stars."
+            + "then where the two genuinely complement each other, then where they are likely to "
+            + "clash, and one practical suggestion. Where it helps, note how the đại vận each person "
+            + "is in now shapes the fit right now. NEVER state a compatibility percentage or score — "
+            + "talk about the concrete reasons instead. Do not contradict the computed points, do not "
+            + "use JSON, and do not invent stars."
         )
         user = (
-            f"CHART A (the viewer):\n{brief_a}\n\nCHART B (the other person):\n{brief_b}\n\n"
-            f"COMPUTED COMPATIBILITY: {score}%.\nHARMONIES: {harmonies}\nCONFLICTS: {conflicts}"
+            f"CHART A (the viewer):\n{brief_a}\nCurrent đại vận of A: {dv_a}\n\n"
+            f"CHART B (the other person):\n{brief_b}\nCurrent đại vận of B: {dv_b}\n\n"
+            f"OVERALL VERDICT: {verdict}.\nHARMONIES: {harmonies}\nCONFLICTS: {conflicts}"
         )
     else:
         instructions = (
             _BASE_PERSONA
             + " Bạn đang so sánh HAI lá số để xét mức độ tương hợp và xung khắc giữa hai người. "
             + "Một bộ quy tắc đã tính sẵn các mối quan hệ khách quan; hãy luận giải ấm áp và cụ thể. "
-            + "Viết 4-7 câu tiếng Việt: mở đầu bằng mức độ hợp tổng quan, rồi các điểm mạnh, rồi điều "
-            + "cần lưu ý, và một lời khuyên thiết thực. Không mâu thuẫn với các điểm đã tính, không "
-            + "dùng JSON, không bịa thêm sao."
+            + "Viết 4-7 câu tiếng Việt: mở đầu bằng mức độ hợp tổng quan, rồi phần hai người thực sự "
+            + "bổ khuyết cho nhau, rồi phần dễ xung khắc, và một lời khuyên thiết thực. Khi phù hợp, "
+            + "hãy nói đại vận mỗi người đang đi hiện tại ảnh hưởng thế nào tới sự hợp/khắc lúc này. "
+            + "TUYỆT ĐỐI không nêu phần trăm hay điểm số mức độ hợp — chỉ nói bằng các lý do cụ thể. "
+            + "Không mâu thuẫn với các điểm đã tính, không dùng JSON, không bịa thêm sao."
         )
         user = (
-            f"LÁ SỐ A (người xem):\n{brief_a}\n\nLÁ SỐ B (người kia):\n{brief_b}\n\n"
-            f"MỨC ĐỘ HỢP ĐÃ TÍNH: {score}%.\nĐIỂM TƯƠNG HỢP: {harmonies}\nĐIỂM XUNG KHẮC: {conflicts}"
+            f"LÁ SỐ A (người xem):\n{brief_a}\nĐại vận hiện tại của A: {dv_a}\n\n"
+            f"LÁ SỐ B (người kia):\n{brief_b}\nĐại vận hiện tại của B: {dv_b}\n\n"
+            f"NHẬN ĐỊNH TỔNG QUAN: {verdict}.\nĐIỂM TƯƠNG HỢP: {harmonies}\nĐIỂM XUNG KHẮC: {conflicts}"
         )
     return _respond(instructions, user, _MAX_OUTPUT_TOKENS)
+
+
+def compare_charts_detail(chart_a: dict, chart_b: dict, deterministic: dict, lang: str = "vi") -> str:
+    """A long, structured deep-dive into the two charts' compatibility, fetched on demand when the
+    reader expands "detailed interpretation".
+
+    Where :func:`compare_charts` is the 4-7 sentence overview, this is the full reading the owner
+    asked for: it works through the pairing over the đại vận each person is in now (and the next
+    one), separates clearly what is compatible from what is not, and closes with a "Tóm lại"/"In
+    short" summary — no percentage anywhere, only reasoned classical analysis. Returns multi-paragraph
+    free text with light section markers the client renders as headings.
+    """
+    lang = _norm_lang(lang)
+    brief_a = _chart_brief(chart_a)
+    brief_b = _chart_brief(chart_b)
+    dv_a = _dai_van_brief(chart_a, lang)
+    dv_b = _dai_van_brief(chart_b, lang)
+    harmonies = "; ".join(deterministic.get("harmonies") or []) or "—"
+    conflicts = "; ".join(deterministic.get("conflicts") or []) or "—"
+    verdict = deterministic.get("verdict") or ""
+    if lang == "en":
+        instructions = (
+            _BASE_PERSONA_EN
+            + " You are writing a DETAILED compatibility reading of two people's charts. A rule "
+            + "engine has computed the objective relationships; expand them into a grounded, concrete "
+            + "reading. Structure it as plain text with these sections, each on its own line as a "
+            + "short heading followed by its paragraphs: 'Compatible aspects:', 'Points of friction:', "
+            + "'Reading through the current đại vận:' (use the đại vận each person is in now, and the "
+            + "one just ahead, to show how the fit plays out over the coming years — name calendar "
+            + "years and can-chi where the charts support it), and 'In short:' (a frank 2-4 sentence "
+            + "summary of where the real risk and the real strength lie). Ground every claim in the "
+            + "elements, branches, palaces and stars given. NEVER state a compatibility percentage or "
+            + "score. Do not use JSON and do not invent stars."
+        )
+        user = (
+            f"CHART A (the viewer):\n{brief_a}\nCurrent đại vận of A: {dv_a}\n\n"
+            f"CHART B (the other person):\n{brief_b}\nCurrent đại vận of B: {dv_b}\n\n"
+            f"OVERALL VERDICT: {verdict}.\nHARMONIES: {harmonies}\nCONFLICTS: {conflicts}"
+        )
+    else:
+        instructions = (
+            _BASE_PERSONA
+            + " Bạn đang viết phần LUẬN GIẢI CHI TIẾT về mức độ hợp của hai lá số. Một bộ quy tắc đã "
+            + "tính sẵn các quan hệ khách quan; hãy khai triển thành bài luận cụ thể, có căn cứ. Trình "
+            + "bày bằng văn bản thuần, gồm các mục sau, mỗi tiêu đề ngắn nằm trên một dòng riêng rồi "
+            + "tới các đoạn của nó: 'Phần hợp:', 'Phần không hợp:', 'Luận theo đại vận đang diễn ra:' "
+            + "(dùng đại vận mỗi người đang đi hiện tại và đại vận kế tiếp để cho thấy sự hợp/khắc diễn "
+            + "ra thế nào trong những năm tới — nêu năm dương lịch và can chi khi lá số cho phép), và "
+            + "'Tóm lại:' (2-4 câu thẳng thắn nêu rủi ro thật và điểm mạnh thật nằm ở đâu). Mọi nhận "
+            + "định phải bám vào ngũ hành, địa chi, cung và sao đã cho. TUYỆT ĐỐI không nêu phần trăm "
+            + "hay điểm số. Không dùng JSON, không bịa thêm sao."
+        )
+        user = (
+            f"LÁ SỐ A (người xem):\n{brief_a}\nĐại vận hiện tại của A: {dv_a}\n\n"
+            f"LÁ SỐ B (người kia):\n{brief_b}\nĐại vận hiện tại của B: {dv_b}\n\n"
+            f"NHẬN ĐỊNH TỔNG QUAN: {verdict}.\nĐIỂM TƯƠNG HỢP: {harmonies}\nĐIỂM XUNG KHẮC: {conflicts}"
+        )
+    return _respond(instructions, user, _MAX_DETAIL_TOKENS, timeout=_DETAIL_TIMEOUT_SECONDS)
 
 
 def _respond(instructions: str, input_text: str, max_output_tokens: int, timeout: int = _TIMEOUT_SECONDS) -> str:
