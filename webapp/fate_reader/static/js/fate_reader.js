@@ -28,6 +28,7 @@
     savedFilter: "",    // the current saved-charts filter query (by name)
     otherCharts: [],    // other users' saved charts (summaries) offered for comparison
     tr: {},             // {vi: en} translation map for the English chart board (empty in Vietnamese)
+    aspectDetails: {},  // {aspectKey: detailText} deep readings fetched lazily when a card is expanded
   };
 
   var PENDING_KEY = "fate_reader.pending"; // a cast chart stashed across the sign-in round-trip
@@ -73,7 +74,7 @@
       "confirm.editApply": "Xong",
       "confirm.voice": "🎙️ Sửa bằng giọng nói",
       "panel.aspects.title": "Luận giải theo khía cạnh",
-      "panel.aspects.btn": "Xem luận giải",
+      "panel.aspects.btn": "Xem tóm tắt",
       "panel.daivan.title": "Tử vi theo đại vận",
       "panel.daivan.btn": "Xem đại vận",
       "panel.chat.title": "Đối thoại với AI",
@@ -149,6 +150,11 @@
       "read.fail": "Không luận giải được.",
       "read.conn": "Lỗi kết nối.",
       "read.empty": "Chưa có nội dung luận giải.",
+      "read.summaryHint": "Tóm tắt sáu khía cạnh — bấm một khía cạnh để xem luận giải chi tiết.",
+      "read.detailShow": "Xem chi tiết",
+      "read.detailHide": "Thu gọn",
+      "read.detailLoading": "Đang luận giải chi tiết…",
+      "read.detailFail": "Không luận giải chi tiết được.",
       "chat.thinking": "…",
       "chat.fail": "Xin lỗi, chưa trả lời được.",
       "sum.lunar": "Âm lịch",
@@ -218,7 +224,7 @@
       "confirm.editApply": "Done",
       "confirm.voice": "🎙️ Edit by voice",
       "panel.aspects.title": "Reading by life aspect",
-      "panel.aspects.btn": "Show reading",
+      "panel.aspects.btn": "Show summary",
       "panel.daivan.title": "Major life periods (đại vận)",
       "panel.daivan.btn": "Show life periods",
       "panel.chat.title": "Chat with the AI",
@@ -294,6 +300,11 @@
       "read.fail": "Could not produce a reading.",
       "read.conn": "Connection error.",
       "read.empty": "No reading available yet.",
+      "read.summaryHint": "A summary of all six aspects — tap one to read the detailed interpretation.",
+      "read.detailShow": "Show details",
+      "read.detailHide": "Hide details",
+      "read.detailLoading": "Interpreting in depth…",
+      "read.detailFail": "Could not produce a detailed reading.",
       "chat.thinking": "…",
       "chat.fail": "Sorry, I couldn't answer that.",
       "sum.lunar": "Lunar date",
@@ -897,6 +908,7 @@
     $("fr-daivan").innerHTML = "";
     $("fr-chat-log").innerHTML = "";
     state.chatHistory = [];
+    state.aspectDetails = {};
     $("fr-load-aspects").disabled = false;
     $("fr-load-daivan").disabled = false;
     toggleAiControls();
@@ -1693,18 +1705,81 @@
     target.innerHTML = "";
     var order = ["tong_quan", "cong_viec", "suc_khoe", "hon_nhan", "ban_be", "gia_dinh"];
     var any = false;
+    var hint = document.createElement("p");
+    hint.className = "fr-note fr-aspects-hint";
+    hint.textContent = t("read.summaryHint");
+    target.appendChild(hint);
     order.forEach(function (key) {
       var text = aspects[key];
       if (!text) return;
       any = true;
-      var el = document.createElement("div");
-      el.className = "fr-aspect";
-      el.innerHTML = "<h4></h4><p></p>";
-      el.querySelector("h4").textContent = aspectLabel(key);
-      el.querySelector("p").textContent = text;
-      target.appendChild(el);
+      target.appendChild(buildAspectCard(key, text));
     });
     if (!any) target.innerHTML = '<p class="fr-note">' + t("read.empty") + "</p>";
+  }
+
+  // One expandable aspect card: the summary is always shown; a toggle reveals the deep reading,
+  // which is fetched on first expand from /api/aspect-detail and then cached for the session.
+  function buildAspectCard(key, summary) {
+    var el = document.createElement("div");
+    el.className = "fr-aspect";
+    var head = document.createElement("div");
+    head.className = "fr-aspect-head";
+    var h4 = document.createElement("h4");
+    h4.textContent = aspectLabel(key);
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "fr-aspect-toggle";
+    btn.setAttribute("aria-expanded", "false");
+    btn.textContent = t("read.detailShow");
+    head.appendChild(h4);
+    head.appendChild(btn);
+    var sum = document.createElement("p");
+    sum.className = "fr-aspect-summary";
+    sum.textContent = summary;
+    var detail = document.createElement("div");
+    detail.className = "fr-aspect-detail";
+    detail.hidden = true;
+    el.appendChild(head);
+    el.appendChild(sum);
+    el.appendChild(detail);
+    btn.addEventListener("click", function () {
+      var open = detail.hidden === false;
+      if (open) {
+        detail.hidden = true;
+        btn.setAttribute("aria-expanded", "false");
+        btn.textContent = t("read.detailShow");
+        return;
+      }
+      detail.hidden = false;
+      btn.setAttribute("aria-expanded", "true");
+      btn.textContent = t("read.detailHide");
+      if (detail.getAttribute("data-loaded") === "1") return;
+      loadAspectDetail(key, detail, btn);
+    });
+    return el;
+  }
+
+  function loadAspectDetail(key, detail, btn) {
+    if (state.aspectDetails[key]) {
+      renderReadingLines(detail, state.aspectDetails[key]);
+      detail.setAttribute("data-loaded", "1");
+      return;
+    }
+    detail.innerHTML = '<p class="fr-spinner">' + t("read.detailLoading") + "</p>";
+    postJSON("/api/aspect-detail", { chart: state.chart, aspect: key, lang: lang }).then(function (res) {
+      if (!res.ok || !res.data || !res.data.detail) {
+        detail.innerHTML = '<p class="fr-note"></p>';
+        detail.querySelector("p").textContent =
+          (res.data && res.data.message) || t("read.detailFail");
+        return;
+      }
+      state.aspectDetails[key] = res.data.detail;
+      renderReadingLines(detail, res.data.detail);
+      detail.setAttribute("data-loaded", "1");
+    }).catch(function () {
+      detail.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
+    });
   }
 
   // Split an AI reading into structured lines: a leading marker (an age range, a civil year +

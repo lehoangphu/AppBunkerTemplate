@@ -474,6 +474,50 @@
   margin: 0;
   line-height: 1.7;
 }
+.fr-aspects-hint {
+  margin: 0 0 0.25rem;
+}
+.fr-aspect-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.fr-aspect-head h4 {
+  margin: 0 0 0.3rem;
+}
+.fr-aspect-toggle {
+  flex: none;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--fr-accent);
+  font: inherit;
+  font-size: 0.82rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.fr-aspect-toggle:hover {
+  border-color: var(--fr-accent);
+}
+.fr-aspect-summary {
+  color: var(--muted);
+}
+.fr-aspect-detail {
+  margin-top: 0.7rem;
+  padding-top: 0.7rem;
+  border-top: 1px dashed var(--line);
+}
+.fr-aspect-detail p {
+  margin: 0 0 0.6rem;
+  line-height: 1.75;
+}
+.fr-aspect-detail p:last-child {
+  margin-bottom: 0;
+}
+.fr-aspect-detail strong {
+  color: var(--fr-accent);
+}
 .fr-daivan-item {
   border-top: 1px solid var(--line);
   padding: 0.7rem 0;

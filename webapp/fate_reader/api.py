@@ -140,6 +140,28 @@ def register_api(bp) -> None:
             return jsonify({"error": "llm", "message": str(exc)}), 502
         return jsonify({"aspects": aspects})
 
+    @bp.route("/api/aspect-detail", methods=["POST"])
+    def aspect_detail():
+        """A deep, structured reading of ONE life aspect, fetched when the reader expands its card.
+
+        The summary-first UX: ``/api/interpret`` returns short per-aspect summaries; this returns the
+        in-depth reading for a single ``aspect`` key on demand, so each call stays within the model's
+        token budget and only the aspects the reader opens cost a call.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        key = str(data.get("aspect") or "").strip()
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        if not llm.is_enabled():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
+        try:
+            text = llm.interpret_aspect_detail(chart, key, lang)
+        except llm.LLMError as exc:
+            return jsonify({"error": "llm", "message": str(exc)}), 502
+        return jsonify({"aspect": key, "detail": text})
+
     @bp.route("/api/dai-van", methods=["POST"])
     def dai_van():
         data = request.get_json(silent=True) or {}

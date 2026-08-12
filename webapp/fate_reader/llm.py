@@ -163,7 +163,12 @@ def _chart_brief(chart: dict) -> str:
 
 
 def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
-    """Interpret the chart across the six life aspects; returns ``{key: text}``."""
+    """Concise summary of every life aspect; returns ``{key: summary}``.
+
+    This is the *summary-first* layer: each value is a short 2-3 sentence overview so the reader sees
+    all six aspects at a glance, then clicks one to fetch the deep reading via
+    :func:`interpret_aspect_detail`.
+    """
     lang = _norm_lang(lang)
     brief = _chart_brief(chart)
     keys = ", ".join(f'"{k}"' for k, _ in _ASPECTS)
@@ -171,19 +176,21 @@ def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
         labels = "; ".join(f"{k} = {_ASPECT_LABELS_EN[k]}" for k, _ in _ASPECTS)
         instructions = (
             _BASE_PERSONA_EN
-            + " Interpret the chart across six life aspects. Return ONLY a single valid JSON "
+            + " Summarise the chart across six life aspects. Return ONLY a single valid JSON "
             + f"object with exactly these keys: {keys}. Meaning of the keys: {labels}. "
-            + "Each value is a 3-5 sentence paragraph in English interpreting that aspect. "
-            + "Add nothing outside the JSON object."
+            + "Each value is a CONCISE 2-3 sentence summary in English capturing the core of that "
+            + "aspect and its single most important point; the reader will open a detailed reading "
+            + "separately, so do not try to be exhaustive here. Add nothing outside the JSON object."
         )
     else:
         labels = "; ".join(f"{k} = {label}" for k, label in _ASPECTS)
         instructions = (
             _BASE_PERSONA
-            + " Hãy luận giải lá số theo sáu khía cạnh. Trả về DUY NHẤT một đối tượng JSON hợp lệ, "
+            + " Hãy TÓM TẮT lá số theo sáu khía cạnh. Trả về DUY NHẤT một đối tượng JSON hợp lệ, "
             + f"với đúng các khóa: {keys}. Ý nghĩa các khóa: {labels}. "
-            + "Mỗi giá trị là một đoạn văn 3-5 câu tiếng Việt luận giải khía cạnh đó. "
-            + "Không thêm chữ nào ngoài đối tượng JSON."
+            + "Mỗi giá trị là một đoạn TÓM TẮT ngắn gọn 2-3 câu tiếng Việt nêu cốt lõi của khía cạnh "
+            + "đó và điểm quan trọng nhất; người xem sẽ mở phần luận giải chi tiết riêng, nên không "
+            + "cần liệt kê đầy đủ ở đây. Không thêm chữ nào ngoài đối tượng JSON."
         )
     raw = _respond(instructions, brief, _MAX_OUTPUT_TOKENS)
     data = _parse_json_object(raw)
@@ -244,6 +251,97 @@ def dai_van_periods(chart: dict) -> list[dict]:
             }
         )
     return out
+
+
+def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
+    """A deep, structured reading of ONE life aspect, fetched on demand when the reader expands it.
+
+    Where :func:`interpret_aspects` gives a glance, this goes deep in the style the app owner asked
+    for: it grounds every claim in the chart's own data (the stars in the relevant palace and its
+    trine/opposition, the ngũ hành balance and any excess/deficiency, the branch relationships
+    — xung/hình/phá/hại — and the đại vận timeline), names concrete favourable and cautious periods
+    (age ranges, đại vận, and calendar years where the chart supports it), and, for health, breaks the
+    body down by the Five Elements. Returns structured free text (short paragraphs, each opening with
+    a bold-able lead-in), not JSON.
+    """
+    lang = _norm_lang(lang)
+    if key not in dict(_ASPECTS):
+        raise LLMError(
+            "Khía cạnh không hợp lệ." if lang != "en" else "That aspect is not recognised."
+        )
+    brief = _chart_brief(chart)
+    if lang == "en":
+        label = _ASPECT_LABELS_EN[key]
+        if key == "suc_khoe":
+            aspect_note = (
+                " For health specifically, analyse the body through the Five Elements: take each "
+                "element that is in EXCESS or DEFICIENCY in this chart and map it to the organs and "
+                "tendencies it governs (Metal -> lungs, respiratory tract, skin; Water -> kidneys, "
+                "circulation, cold extremities, low blood pressure and a tendency to low mood; Wood "
+                "-> liver, tendons; Fire -> heart, blood, warmth; Earth -> spleen/stomach, digestion, "
+                "joints and bones), and explain WHY from the chart (e.g. an element that is too strong "
+                "over-controls another; a branch clash such as Sửu-Mùi or Thìn phá Sửu unsettles Earth). "
+                "Then say which upcoming đại vận or run of years eases or aggravates it."
+            )
+        else:
+            aspect_note = (
+                " Identify the most favourable structural window for this aspect — the đại vận and the "
+                "specific years within it when the governing stars are strongest — and the periods to "
+                "be careful, always tied to the chart's stars and element balance."
+            )
+        instructions = (
+            _BASE_PERSONA_EN
+            + f" Give a DETAILED, in-depth reading of a SINGLE life aspect: {label}. "
+            + "Structure it as several short paragraphs, each opening with a short lead-in phrase "
+            + "(for example a timing window, an organ group, or a theme), so it is easy to scan. "
+            + "Ground every statement in THIS chart's data: name the actual stars in the relevant "
+            + "palace and its influences, the ngũ hành balance, the branch relationships, and the "
+            + "đại vận timeline; give concrete age ranges, đại vận and calendar years where the chart "
+            + "supports it."
+            + aspect_note
+            + " Write 6-12 sentences in natural English. Do not use JSON or Markdown headers; plain "
+            + "paragraphs separated by blank lines. Do not invent stars that are not in the chart."
+        )
+        user = f"CHART:\n{brief}\n\nASPECT TO INTERPRET IN DEPTH: {label}"
+    else:
+        label = dict(_ASPECTS)[key]
+        if key == "suc_khoe":
+            aspect_note = (
+                " Riêng về sức khỏe, hãy phân tích cơ thể theo Ngũ Hành: với mỗi hành đang THỪA hoặc "
+                "THIẾU trong lá số này, ứng vào các tạng phủ và xu hướng mà hành đó chủ quản (Kim -> "
+                "phổi, đường hô hấp, da; Thủy -> thận, tuần hoàn, tay chân lạnh, huyết áp thấp và dễ "
+                "trầm; Mộc -> gan, gân; Hỏa -> tim, huyết, sự ấm; Thổ -> tỳ vị, tiêu hóa, khớp và "
+                "xương), và giải thích LÝ DO từ lá số (ví dụ một hành quá vượng thì khắc hành khác; "
+                "một thế xung như Sửu-Mùi hay Thìn phá Sửu làm Thổ bất an). Sau đó nêu đại vận hoặc "
+                "giai đoạn năm sắp tới giúp cải thiện hay làm nặng thêm."
+            )
+        else:
+            aspect_note = (
+                " Hãy chỉ ra giai đoạn thuận lợi nhất theo cấu trúc cho khía cạnh này — đại vận và các "
+                "năm cụ thể trong đó khi các sao chủ về khía cạnh này hiển lộ mạnh nhất — và các giai "
+                "đoạn cần thận trọng, luôn gắn với sao và ngũ hành của lá số."
+            )
+        instructions = (
+            _BASE_PERSONA
+            + f" Hãy luận giải CHI TIẾT, chuyên sâu MỘT khía cạnh duy nhất: {label}. "
+            + "Trình bày thành vài đoạn ngắn, mỗi đoạn mở đầu bằng một cụm dẫn ngắn (ví dụ một mốc "
+            + "thời gian, một nhóm tạng phủ, hay một chủ đề) để dễ đọc lướt. Mọi nhận định phải bám "
+            + "vào dữ liệu CỦA lá số này: nêu đích danh các sao trong cung liên quan và cung ảnh "
+            + "hưởng, thế ngũ hành, các quan hệ địa chi, và dòng đại vận; đưa ra khoảng tuổi, đại vận "
+            + "và năm dương lịch cụ thể khi lá số cho phép."
+            + aspect_note
+            + " Viết 6-12 câu tiếng Việt tự nhiên. Không dùng JSON hay tiêu đề Markdown; chỉ các đoạn "
+            + "văn thường cách nhau bằng dòng trống. Không bịa thêm sao không có trong lá số."
+        )
+        user = f"LÁ SỐ:\n{brief}\n\nKHÍA CẠNH CẦN LUẬN GIẢI SÂU: {label}"
+    text = _respond(instructions, user, _MAX_OUTPUT_TOKENS)
+    if not text.strip():
+        raise LLMError(
+            "Mô hình không trả về nội dung luận giải hợp lệ."
+            if lang != "en"
+            else "The model did not return a usable reading."
+        )
+    return text.strip()
 
 
 def interpret_dai_van(chart: dict, lang: str = "vi") -> str:

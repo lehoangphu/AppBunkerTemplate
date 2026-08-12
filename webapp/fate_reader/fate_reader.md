@@ -2,8 +2,9 @@
 
 An interactive Vietnamese **tử vi** (Tử Vi Đẩu Số / Zi Wei Dou Shu) reader. A user enters their birth
 date, hour and gender — by typing or by voice — confirms or edits it, then gets a computed twelve-
-palace chart with a plain-language summary to verify it is theirs, an AI reading across six life
-aspects and every đại vận, and an "Đối thoại với AI" panel to ask questions about the chart.
+palace chart with a plain-language summary to verify it is theirs, an AI reading that summarises six
+life aspects and expands each to a deep detailed interpretation, a reading of every đại vận, and an
+"Đối thoại với AI" panel to ask questions about the chart.
 
 The whole interface is **bilingual — Vietnamese by default, English optional** — via a two-button
 language selector (Tiếng Việt / English) at the top-left of the hero; the choice persists in
@@ -22,7 +23,7 @@ webapp/fate_reader/
   api.py                            # JSON API: /config, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/saved, /api/others, /api/compare
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
-  llm.py                            # Azure OpenAI gpt-5.6-terra: aspect + đại vận readings, chat, chart comparison
+  llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries + per-aspect deep detail + đại vận readings, chat, chart comparison
   translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
   compare.py                        # deterministic tương hợp / xung khắc between two charts (pure maths)
   schema.py                         # the fate_reader_charts table (lazy, concurrency-tolerant)
@@ -152,7 +153,8 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], ruleset{}, auth, save}` | — |
 | POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
 | POST | `/fate_reader/api/translate` | English translation of a chart's Vietnamese strings | 200 `{translations{}}` (empty for `lang:vi`) | 400 · 502 `llm` |
-| POST | `/fate_reader/api/interpret` | Six-aspect reading | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
+| POST | `/fate_reader/api/interpret` | Six-aspect **summaries** (summary-first reading) | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
+| POST | `/fate_reader/api/aspect-detail` | Deep, structured reading of **one** aspect (fetched on expand) | 200 `{aspect, detail}` | 400 · 502 `llm` · 503 `unavailable` |
 | POST | `/fate_reader/api/dai-van` | Đại vận **overview** + readable periods (to age 80) | 200 `{summary, periods[]}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/dai-van/detail` | One đại vận's year-by-year detail | 200 `{text}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
@@ -209,15 +211,29 @@ Tứ Hóa / Miếu-Vượng / day-boundary tables; per-star provenance ("vì sao
 granularity); and a pinned printed edition with page-level citations. The ruleset descriptor is the
 foundation those build on.
 
-### `POST /api/interpret` · `/api/dai-van` · `/api/dai-van/detail` · `/api/chat`
+### `POST /api/interpret` · `/api/aspect-detail` · `/api/dai-van` · `/api/dai-van/detail` · `/api/chat`
 
-Each takes `{ "chart": <the chart object from /api/chart>, "lang": "vi"|"en" }`; `/api/chat` also
-takes `question` and an optional `history[]` of `{role, content}`; `/api/dai-van/detail` also takes
-`index` (the đại vận number to read). `lang` (default `vi`) selects the
-language the model writes in — the aspect labels, đại vận readings and chat answers all come back in
-Vietnamese or English to match the UI. When terra is unconfigured they return **503** `unavailable`;
-on a model/transport failure, **502** `llm`. Error messages are localised to `lang`. The client
-renders the message and leaves the raw chart intact.
+Each takes `{ "chart": <the chart object from /api/chart>, "lang": "vi"|"en" }`; `/api/aspect-detail`
+also takes `aspect` (one of the six keys); `/api/dai-van/detail` also takes `index` (the đại vận
+number to read); and `/api/chat` also takes `question` and an optional `history[]` of
+`{role, content}`. `lang` (default `vi`) selects the language the model writes in — the aspect labels,
+đại vận readings and chat answers all come back in Vietnamese or English to match the UI. When terra is
+unconfigured they return **503** `unavailable`; on a model/transport failure, **502** `llm`. Error
+messages are localised to `lang`. The client renders the message and leaves the raw chart intact.
+
+**The aspect reading is summary-first.** `/api/interpret` returns a *concise 2-3 sentence summary*
+per aspect (`{aspects: {key: summary}}`) in one call, so the reader sees all six at a glance. Expanding
+a card fetches `/api/aspect-detail` for that single aspect on demand, which returns a **deep, structured
+reading** (`{aspect, detail}`) grounded in that chart's own data: the stars in the relevant palace and
+its trine/opposition, the ngũ hành balance and any excess/deficiency, the branch relationships
+(xung/hình/phá/hại), and the đại vận timeline — with concrete age ranges, đại vận and calendar years.
+For **health** (`suc_khoe`) the detail breaks the body down by the Five Elements (Metal→lungs/skin,
+Water→kidneys/circulation/mood, Wood→liver/tendons, Fire→heart/blood, Earth→spleen-stomach/joints),
+explaining each from the chart's imbalances and branch clashes. Splitting summary from detail keeps each
+model call within its token budget and means only the aspects a reader opens cost a call; details are
+cached per aspect in `state.aspectDetails` for the session and cleared when a new chart is cast or the
+language switches. The detail is plain text (blank-line-separated paragraphs the client renders as
+structured lines, reusing `renderReadingLines`); `/api/interpret` still returns strict JSON.
 
 **The đại vận reading is split into an overview and per-period detail so it stays readable.** A
 single running list of all twelve periods was long and shallow, and covered decades past 80 that no
@@ -377,10 +393,10 @@ them.
 3. **Chart & readings** — a summary grid (âm lịch + năm can-chi, cục & Mệnh/Thân, ngũ hành chips with
    the strongest highlighted, a personality line, and an explicit *"kiểm chứng giờ sinh"* card), the
    traditional 4×4 địa bàn (each palace positioned by its branch, Mệnh outlined, Thân badged, Tứ Hóa
-   in the accent colour), three reading panels: **Luận giải theo khía cạnh** (six aspects on
-   demand), **Tử vi theo đại vận** (a whole-life overview followed by one expandable button per period
-   — each opens a detailed year-by-year reading of that decade on demand, capped at age 80), and
-   **Đối thoại với AI** (a chat box,
+   in the accent colour), three reading panels: **Luận giải theo khía cạnh** (a summary of all six
+   aspects on demand, each expandable to a deep detailed reading), **Tử vi theo đại vận** (a whole-life
+   overview followed by one expandable button per period — each opens a detailed year-by-year reading
+   of that decade on demand, capped at age 80), and **Đối thoại với AI** (a chat box,
    optionally spoken), and an **"Xuất thông tin" (Export details)** panel. "Lập lá số khác" returns to
    step 1.
 
@@ -513,7 +529,8 @@ feature simply hides itself. Voice needs **no** server configuration — it is a
 
 | Condition | Effect |
 | --------- | ------ |
-| terra unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes return 503/502, never 500. `/api/translate` returns the glossary-only map, so the English board keeps its structural terms in English and any remaining proper noun falls back to Vietnamese. |
+| terra unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes (`/api/interpret`, `/api/aspect-detail`, `/api/dai-van`, `/api/chat`) return 503/502, never 500. `/api/translate` returns the glossary-only map, so the English board keeps its structural terms in English and any remaining proper noun falls back to Vietnamese. |
+| Aspect summary loaded, detail failing | Each aspect card shows its summary regardless; if expanding one fails to fetch its deep reading the card shows a localised note in place and stays usable, and other aspects are unaffected. Details are fetched only on expand and cached per aspect for the session. |
 | English UI, chart just cast | The board renders immediately in Vietnamese, then `/api/translate` fills in English proper nouns/prose in place (a few seconds cold, ~1–2s once the process's star vocabulary is cached). A translate failure leaves the Vietnamese board untouched — never an error to the user. |
 | Browser without `SpeechRecognition` | Mic buttons hidden; a hint tells the user to type. Everything else works. |
 | Mic permission denied / no speech / network error | The voice status line shows a specific, localised message; the fields stay editable by hand. |
