@@ -140,6 +140,12 @@
       "err.conn": "Có lỗi kết nối. Vui lòng thử lại.",
       "read.loading": "Đang luận giải…",
       "read.loadingDaiVan": "Đang luận giải đại vận…",
+      "read.loadingDaiVanDetail": "Đang luận giải đại vận này…",
+      "daivan.summaryTitle": "Tổng quan đại vận (đến 80 tuổi)",
+      "daivan.detailHint": "Chạm vào một đại vận để xem luận giải chi tiết từng năm.",
+      "daivan.periodWord": "Đại vận",
+      "daivan.ageUnit": "tuổi",
+      "daivan.palaceWord": "cung",
       "read.fail": "Không luận giải được.",
       "read.conn": "Lỗi kết nối.",
       "read.empty": "Chưa có nội dung luận giải.",
@@ -279,6 +285,12 @@
       "err.conn": "Connection error. Please try again.",
       "read.loading": "Interpreting…",
       "read.loadingDaiVan": "Interpreting the major life periods…",
+      "read.loadingDaiVanDetail": "Interpreting this period…",
+      "daivan.summaryTitle": "Major periods overview (to age 80)",
+      "daivan.detailHint": "Tap a period to see its detailed year-by-year reading.",
+      "daivan.periodWord": "Period",
+      "daivan.ageUnit": "yrs",
+      "daivan.palaceWord": "palace",
       "read.fail": "Could not produce a reading.",
       "read.conn": "Connection error.",
       "read.empty": "No reading available yet.",
@@ -1630,7 +1642,8 @@
           btn.disabled = false;
           return;
         }
-        renderDaiVan(res.data.text);
+        renderDaiVan(res.data.summary, res.data.periods);
+        btn.disabled = false;
       }).catch(function () {
         target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
         btn.disabled = false;
@@ -1694,25 +1707,116 @@
     if (!any) target.innerHTML = '<p class="fr-note">' + t("read.empty") + "</p>";
   }
 
-  function renderDaiVan(text) {
-    var target = $("fr-daivan");
+  // Split an AI reading into structured lines: a leading marker (an age range, a civil year +
+  // can-chi, or a "Lưu ý:" / "Notes:" label) is bolded, the rest is body text. Used by both the
+  // per-decade detail and any list-style reading.
+  function renderReadingLines(target, text) {
     target.innerHTML = "";
     var lines = text.split(/\n+/).filter(function (l) { return l.trim(); });
     lines.forEach(function (line) {
       var item = document.createElement("div");
       item.className = "fr-daivan-item";
-      // Bold a leading age marker when present ("x-y tuổi:" in VN, "x-y:" / "x-y years" in EN).
-      var m = line.match(/^\s*[-•*]?\s*([0-9]{1,3}\s*[-–]\s*[0-9]{1,3}(?:\s*(?:tuổi|years?(?:\s*old)?))?)\s*[:：]\s*(.*)$/i);
+      // A civil year + can-chi marker ("2026 Bính Ngọ:"), an age range ("5-14 tuổi:"),
+      // or a section label ("Lưu ý:" / "Notes:").
+      var m = line.match(/^\s*[-•*]?\s*((?:[0-9]{3,4}\s+[^:：]+)|(?:[0-9]{1,3}\s*[-–]\s*[0-9]{1,3}(?:\s*(?:tuổi|years?(?:\s*old)?))?)|(?:Lưu ý|Ghi chú|Notes?))\s*[:：]\s*(.*)$/i);
       if (m) {
         item.innerHTML = '<span class="fr-daivan-age"></span>: ';
-        item.querySelector(".fr-daivan-age").textContent = m[1];
-        item.appendChild(document.createTextNode(m[2]));
+        item.querySelector(".fr-daivan-age").textContent = m[1].trim();
+        if (m[2]) item.appendChild(document.createTextNode(m[2]));
       } else {
         item.textContent = line.replace(/^\s*[-•*]\s*/, "");
       }
       target.appendChild(item);
     });
     if (!lines.length) target.textContent = text;
+  }
+
+  function periodLabel(p) {
+    var years = p.startYear && p.endYear ? " (" + p.startYear + "–" + p.endYear + ")" : "";
+    return t("daivan.periodWord") + " " + p.index + " · " + p.startAge + "–" + p.endAge + " " +
+      t("daivan.ageUnit") + years + " · " + t("daivan.palaceWord") + " " + p.palace;
+  }
+
+  function loadDaiVanDetail(period, body, toggle) {
+    if (toggle.dataset.loaded === "1") return;
+    toggle.dataset.loaded = "1";
+    body.innerHTML = '<p class="fr-spinner">' + t("read.loadingDaiVanDetail") + "</p>";
+    postJSON("/api/dai-van/detail", { chart: state.chart, index: period.index, lang: lang })
+      .then(function (res) {
+        if (!res.ok) {
+          toggle.dataset.loaded = "";
+          body.innerHTML = '<p class="fr-note"></p>';
+          body.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
+          return;
+        }
+        renderReadingLines(body, res.data.text);
+      }).catch(function () {
+        toggle.dataset.loaded = "";
+        body.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
+      });
+  }
+
+  function renderDaiVan(summary, periods) {
+    var target = $("fr-daivan");
+    target.innerHTML = "";
+
+    // 1) The overview.
+    if (summary && summary.trim()) {
+      var sum = document.createElement("div");
+      sum.className = "fr-dv-summary";
+      var h = document.createElement("h4");
+      h.textContent = t("daivan.summaryTitle");
+      sum.appendChild(h);
+      summary.split(/\n+/).forEach(function (para) {
+        if (!para.trim()) return;
+        var p = document.createElement("p");
+        p.textContent = para.trim();
+        sum.appendChild(p);
+      });
+      target.appendChild(sum);
+    }
+
+    // 2) One expandable button per period (already capped at age 80 server-side).
+    if (!periods || !periods.length) return;
+    var hint = document.createElement("p");
+    hint.className = "fr-note";
+    hint.textContent = t("daivan.detailHint");
+    target.appendChild(hint);
+
+    periods.forEach(function (period) {
+      var wrap = document.createElement("div");
+      wrap.className = "fr-dv-period";
+
+      var toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "fr-dv-toggle";
+      toggle.setAttribute("aria-expanded", "false");
+      var lbl = document.createElement("span");
+      lbl.className = "fr-dv-label";
+      lbl.textContent = periodLabel(period);
+      var caret = document.createElement("span");
+      caret.className = "fr-dv-caret";
+      caret.setAttribute("aria-hidden", "true");
+      caret.textContent = "▾";
+      toggle.appendChild(lbl);
+      toggle.appendChild(caret);
+
+      var body = document.createElement("div");
+      body.className = "fr-dv-body";
+      body.hidden = true;
+
+      toggle.addEventListener("click", function () {
+        var open = body.hidden;
+        body.hidden = !open;
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        wrap.classList.toggle("is-open", open);
+        if (open) loadDaiVanDetail(period, body, toggle);
+      });
+
+      wrap.appendChild(toggle);
+      wrap.appendChild(body);
+      target.appendChild(wrap);
+    });
   }
 
   function sendChat() {

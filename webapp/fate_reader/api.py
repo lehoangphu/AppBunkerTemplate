@@ -1,7 +1,8 @@
 """JSON API for Fate Reader.
 
 Three concerns, all stateless: cast a chart from birth data (``/chart``), read the chart with the AI
-(``/interpret`` for the six aspects, ``/dai-van`` for the periods), and answer questions about it
+(``/interpret`` for the six aspects, ``/dai-van`` for the đại vận overview and ``/dai-van/detail``
+for one period's year-by-year reading), and answer questions about it
 (``/chat``). The chart maths never needs the network, so ``/chart`` always works; the AI routes report
 ``enabled: false`` and a clean 503 when terra is unconfigured, per the platform degradation rule.
 
@@ -27,6 +28,7 @@ _MSG = {
         "no_chart": "Thiếu dữ liệu lá số.",
         "ai_off_read": "Luận giải AI chưa được cấu hình.",
         "ai_off_chat": "Đối thoại AI chưa được cấu hình.",
+        "bad_period": "Thiếu hoặc sai chỉ số đại vận.",
         "birth_nan": "Ngày, tháng, năm và giờ sinh phải là số.",
         "gender": "Giới tính phải là 'nam' hoặc 'nữ'.",
         "month": "Tháng sinh phải từ 1 đến 12.",
@@ -44,6 +46,7 @@ _MSG = {
         "no_chart": "Chart data is missing.",
         "ai_off_read": "AI interpretation is not configured.",
         "ai_off_chat": "AI dialogue is not configured.",
+        "bad_period": "The major-period index is missing or invalid.",
         "birth_nan": "Day, month, year and birth hour must be numbers.",
         "gender": "Gender must be 'male' or 'female'.",
         "month": "Birth month must be between 1 and 12.",
@@ -147,7 +150,26 @@ def register_api(bp) -> None:
         if not llm.is_enabled():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
         try:
-            text = llm.interpret_dai_van(chart, lang)
+            summary = llm.interpret_dai_van(chart, lang)
+        except llm.LLMError as exc:
+            return jsonify({"error": "llm", "message": str(exc)}), 502
+        return jsonify({"summary": summary, "periods": llm.dai_van_periods(chart)})
+
+    @bp.route("/api/dai-van/detail", methods=["POST"])
+    def dai_van_detail():
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        try:
+            index = int(data.get("index"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["bad_period"]}), 400
+        if not llm.is_enabled():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
+        try:
+            text = llm.interpret_dai_van_detail(chart, index, lang)
         except llm.LLMError as exc:
             return jsonify({"error": "llm", "message": str(exc)}), 502
         return jsonify({"text": text})

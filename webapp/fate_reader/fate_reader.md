@@ -19,7 +19,7 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 ```
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
-  api.py                            # JSON API: /config, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/chat, /api/saved, /api/others, /api/compare
+  api.py                            # JSON API: /config, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/saved, /api/others, /api/compare
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect + đại vận readings, chat, chart comparison
@@ -153,7 +153,8 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
 | POST | `/fate_reader/api/translate` | English translation of a chart's Vietnamese strings | 200 `{translations{}}` (empty for `lang:vi`) | 400 · 502 `llm` |
 | POST | `/fate_reader/api/interpret` | Six-aspect reading | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
-| POST | `/fate_reader/api/dai-van` | Đại vận reading | 200 `{text}` | 400 · 502 · 503 |
+| POST | `/fate_reader/api/dai-van` | Đại vận **overview** + readable periods (to age 80) | 200 `{summary, periods[]}` | 400 · 502 · 503 |
+| POST | `/fate_reader/api/dai-van/detail` | One đại vận's year-by-year detail | 200 `{text}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
 | GET  | `/fate_reader/api/saved` | List the signed-in user's saved charts | 200 `{charts[]}` | 401 · 503 |
 | POST | `/fate_reader/api/saved` | Save the current chart under a name | 200 `{chart}` | 400 · 401 · 503 |
@@ -208,14 +209,35 @@ Tứ Hóa / Miếu-Vượng / day-boundary tables; per-star provenance ("vì sao
 granularity); and a pinned printed edition with page-level citations. The ruleset descriptor is the
 foundation those build on.
 
-### `POST /api/interpret` · `/api/dai-van` · `/api/chat`
+### `POST /api/interpret` · `/api/dai-van` · `/api/dai-van/detail` · `/api/chat`
 
 Each takes `{ "chart": <the chart object from /api/chart>, "lang": "vi"|"en" }`; `/api/chat` also
-takes `question` and an optional `history[]` of `{role, content}`. `lang` (default `vi`) selects the
-language the model writes in — the aspect labels, đại vận periods and chat answers all come back in
+takes `question` and an optional `history[]` of `{role, content}`; `/api/dai-van/detail` also takes
+`index` (the đại vận number to read). `lang` (default `vi`) selects the
+language the model writes in — the aspect labels, đại vận readings and chat answers all come back in
 Vietnamese or English to match the UI. When terra is unconfigured they return **503** `unavailable`;
 on a model/transport failure, **502** `llm`. Error messages are localised to `lang`. The client
 renders the message and leaves the raw chart intact.
+
+**The đại vận reading is split into an overview and per-period detail so it stays readable.** A
+single running list of all twelve periods was long and shallow, and covered decades past 80 that no
+comparable reader interprets. Instead:
+
+- `POST /api/dai-van` returns `{summary, periods[]}`. `summary` is a concise 2–4 paragraph overview
+  of the whole major-period arc **up to age 80** — the trajectory, which decades look strongest and
+  hardest and why — with no year-by-year detail. `periods[]` is pure maths (no model call):
+  `{index, startAge, endAge, startYear, endYear, palace, branchName, stars[]}` for each readable
+  period. **Only periods beginning at or before age 80 are returned** (`llm._DAI_VAN_AGE_LIMIT`), and
+  the boundary period's `endAge`/`endYear` are capped at 80 so its age span and civil-year span agree
+  (`llm.dai_van_periods`). Age→civil-year uses âm-age 1 = the lunar birth year.
+- `POST /api/dai-van/detail` returns `{text}` — a detailed reading of the single period named by
+  `index`: an opening theme paragraph, then one line per civil year (`"2026 Bính Ngọ: …"`, the
+  can-chi computed with `lunar.year_can_chi_name`), then a closing `Lưu ý:` with 2–3 things to keep
+  across the period. Years past age 80 are omitted. It uses a larger token budget
+  (`llm._MAX_DETAIL_TOKENS`) than the other readings because ten detailed years plus the note would
+  otherwise be truncated. An unknown/`>80` `index` returns **502** `llm`; a missing/non-integer
+  `index` returns **400** `invalid_request`. The client only ever posts an `index` drawn from the
+  `periods[]` it was given.
 
 `POST /api/chart` also accepts `lang` — it only affects the language of a validation error message;
 the chart itself is language-neutral data the client renders.
@@ -356,7 +378,9 @@ them.
    the strongest highlighted, a personality line, and an explicit *"kiểm chứng giờ sinh"* card), the
    traditional 4×4 địa bàn (each palace positioned by its branch, Mệnh outlined, Thân badged, Tứ Hóa
    in the accent colour), three reading panels: **Luận giải theo khía cạnh** (six aspects on
-   demand), **Tử vi theo đại vận** (every period, oldest→last), and **Đối thoại với AI** (a chat box,
+   demand), **Tử vi theo đại vận** (a whole-life overview followed by one expandable button per period
+   — each opens a detailed year-by-year reading of that decade on demand, capped at age 80), and
+   **Đối thoại với AI** (a chat box,
    optionally spoken), and an **"Xuất thông tin" (Export details)** panel. "Lập lá số khác" returns to
    step 1.
 

@@ -486,6 +486,63 @@
   font-weight: 700;
   color: var(--fr-accent);
 }
+.fr-dv-summary {
+  border-top: 1px solid var(--line);
+  padding-top: 0.85rem;
+  margin-top: 0.25rem;
+}
+.fr-dv-summary h4 {
+  margin: 0 0 0.4rem;
+  color: var(--fr-accent);
+  font-size: 0.95rem;
+}
+.fr-dv-summary p {
+  margin: 0 0 0.6rem;
+  line-height: 1.7;
+}
+.fr-dv-summary p:last-child {
+  margin-bottom: 0;
+}
+.fr-dv-period {
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  margin-top: 0.6rem;
+  overflow: hidden;
+}
+.fr-dv-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0.85rem;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  line-height: 1.4;
+}
+.fr-dv-toggle:hover,
+.fr-dv-toggle:focus-visible {
+  background: color-mix(in srgb, var(--fr-accent) 8%, transparent);
+}
+.fr-dv-label {
+  font-weight: 600;
+}
+.fr-dv-caret {
+  color: var(--fr-accent);
+  transition: transform 0.15s ease;
+  flex: none;
+}
+.fr-dv-period.is-open .fr-dv-caret {
+  transform: rotate(180deg);
+}
+.fr-dv-body {
+  padding: 0.2rem 0.85rem 0.6rem;
+  border-top: 1px solid var(--line);
+}
 .fr-note {
   color: var(--muted);
   font-size: 0.9rem;
