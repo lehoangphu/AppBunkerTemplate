@@ -2,8 +2,9 @@
 
 An interactive Vietnamese **tử vi** (Tử Vi Đẩu Số / Zi Wei Dou Shu) reader. A user enters their birth
 date, hour and gender — by typing or by voice — confirms or edits it, then gets a computed twelve-
-palace chart with a plain-language summary to verify it is theirs, an AI reading across six life
-aspects and every đại vận, and an "Đối thoại với AI" panel to ask questions about the chart.
+palace chart with a plain-language summary to verify it is theirs, an AI reading that summarises six
+life aspects and expands each to a deep detailed interpretation, a reading of every đại vận, and an
+"Đối thoại với AI" panel to ask questions about the chart.
 
 The whole interface is **bilingual — Vietnamese by default, English optional** — via a two-button
 language selector (Tiếng Việt / English) at the top-left of the hero; the choice persists in
@@ -19,12 +20,14 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 ```
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
-  api.py                            # JSON API: /config, /api/chart, /api/interpret, /api/dai-van, /api/chat, /api/saved
+  api.py                            # JSON API: /config, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/saved, /api/others, /api/compare
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
-  llm.py                            # Azure OpenAI gpt-5.6-terra: aspect + đại vận readings, chat
+  llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries + per-aspect deep detail + đại vận readings, chat, chart comparison
+  translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
+  compare.py                        # deterministic tương hợp / xung khắc between two charts (pure maths)
   schema.py                         # the fate_reader_charts table (lazy, concurrency-tolerant)
-  store.py                          # save/list/get/delete a user's charts, scoped by Google sub
+  store.py                          # save/list/get/delete a user's charts, scoped by Google sub; list/read others' for comparison
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
   static/css/fate_reader.css        # all styling, prefixed .fr-
@@ -78,7 +81,10 @@ The engine implements the standard algorithm, verified against published "an sao
   Hỏa→6).
 - **Fourteen major stars** — Tử Vi is placed from the cục and lunar day by the classic deficit method
   (verified against the Thủy Nhị Cục table); Thiên Phủ mirrors it across the Dần–Thân axis
-  (`(4 − TửVi) mod 12`); the two series then fan out at their fixed offsets.
+  (`(4 − TửVi) mod 12`); the two series then fan out at their fixed offsets. Each chính tinh carries a
+  **độ sáng (brightness)** — `bright` on the star: one of Miếu / Vượng / Đắc / Bình / Hãm (`_BRIGHTNESS`
+  is a 14-star × 12-branch table, rendered as a superscript in the board). No other star kind has a
+  brightness.
 - **Auxiliary stars** — Lộc Tồn / Kình Dương / Đà La and Thiên Khôi / Thiên Việt from the year stem,
   Văn Xương / Văn Khúc from the hour, Tả Phụ / Hữu Bật from the month, and the Tứ Hóa (Lộc/Quyền/Khoa/
   Kỵ) attached to whichever palace holds their target star.
@@ -97,7 +103,28 @@ The engine implements the standard algorithm, verified against published "an sao
   decade (`start = (yearChi − yearCan + 10) mod 12`, that branch and the next); Triệt Lộ is the
   two-branch pair fixed by the year stem. Verified: Đinh Mão → Tuần Tuất–Hợi, Triệt Dần–Mão.
 - **Đại vận** — ten-year periods starting at the Mệnh palace at age = cục, moving forward for dương
-  nam / âm nữ and backward for âm nam / dương nữ (yang = even year stem).
+  nam / âm nữ and backward for âm nam / dương nữ (yang = even year stem). The same periods are also
+  surfaced **per palace** as `daiHan` (`{index, startAge, endAge}`) so the board can badge each cung
+  with the ages it governs.
+- **~40 minor stars** (`kind: "phụ"`) — the classical phụ tinh / sao lẻ that bring the chart to parity
+  with tuvi.vn, each from its own an-sao rule and all verified against the Đinh Mão / giờ Tỵ reference:
+  Đào Hoa, Hồng Loan, Thiên Hỷ, Thiên Khốc, Thiên Hư, Long Trì, Phượng Các, Hoa Cái, Kiếp Sát,
+  Cô Thần, Quả Tú, Thiên Hình, Thiên Diêu (Thiên Y), Tam Thai, Bát Tọa, Ân Quang, Thiên Quý,
+  Thiên Tài, Thiên Thọ, Thiên La, Địa Võng, Thiên Không, Đẩu Quân, Thai Phụ, Phong Cáo, Thiên Thương,
+  Thiên Sứ, Quốc Ấn, Đường Phù, Thiên Đức, Nguyệt Đức, Thiên Giải, Địa Giải, Giải Thần, Phá Toái,
+  Thiên Trù, Thiên Quan, Thiên Phúc, Lưu Hà, Cô Thần/Quả Tú by season. The formulas live in
+  `_place_minor_stars`.
+- **Lưu tinh — annual stars for a viewing year** (`kind: "lưu"`, names prefixed `L.`) — placed with the
+  *viewing year's* can/chi through the same rules as the natal auxiliaries (Lộc Tồn / Kình / Đà, Khôi /
+  Việt, Xương / Khúc, Thiên Mã, Hồng Loan, Thiên Hỷ, Khốc / Hư, Kiếp Sát, the Tứ Hóa of the view stem,
+  and the full Lưu Thái Tuế 12-star cycle from the view branch). The viewing year defaults to the
+  current civil year and is overridable per request (`viewYear`). `_place_luu_stars` owns these.
+- **Cân lượng (bone weight)** — `canLuong` `{grams, text}`: the sum of year/month/day/hour weights
+  (`_WEIGHT_*` tables) in *lượng/chỉ*, e.g. Đinh Mão / tháng 4 / ngày 9 / giờ Tỵ → 4 lượng.
+- **Sao chủ Mệnh / Thân** — `menhChu` / `thanChu`, keyed off the **birth-year branch** (not the Mệnh
+  palace branch): Mão → Văn Khúc (Mệnh) / Thiên Đồng (Thân).
+- **Lai nhân cung** — `laiNhanCung`: the palace whose Ngũ Hổ Độn stem equals the birth-year stem
+  (preferring a non-Mệnh match). Đinh year → Tật Ách.
 - **Tứ Trụ / Bát Tự (four pillars)** — the can-chi of year, month, day and hour. A *solar*
   construction, separate from the lunar date the chart is cast from: the day pillar runs on the
   unbroken sexagenary cycle keyed to the Julian day number, the hour pillar comes from the day stem by
@@ -125,23 +152,33 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | GET  | `/fate_reader/` | The single-page app | 200 HTML | — |
 | GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], ruleset{}, auth, save}` | — |
 | POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
-| POST | `/fate_reader/api/interpret` | Six-aspect reading | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
-| POST | `/fate_reader/api/dai-van` | Đại vận reading | 200 `{text}` | 400 · 502 · 503 |
+| POST | `/fate_reader/api/translate` | English translation of a chart's Vietnamese strings | 200 `{translations{}}` (empty for `lang:vi`) | 400 · 502 `llm` |
+| POST | `/fate_reader/api/interpret` | Six-aspect **summaries** (summary-first reading) | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
+| POST | `/fate_reader/api/aspect-detail` | Deep, structured reading of **one** aspect (fetched on expand) | 200 `{aspect, detail}` | 400 · 502 `llm` · 503 `unavailable` |
+| POST | `/fate_reader/api/dai-van` | Đại vận **overview** + readable periods (to age 80) | 200 `{summary, periods[]}` | 400 · 502 · 503 |
+| POST | `/fate_reader/api/dai-van/detail` | One đại vận's year-by-year detail | 200 `{text}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
 | GET  | `/fate_reader/api/saved` | List the signed-in user's saved charts | 200 `{charts[]}` | 401 · 503 |
 | POST | `/fate_reader/api/saved` | Save the current chart under a name | 200 `{chart}` | 400 · 401 · 503 |
 | GET  | `/fate_reader/api/saved/<id>` | Load one saved chart in full | 200 `{chart}` | 401 · 404 · 503 |
 | DELETE | `/fate_reader/api/saved/<id>` | Delete one saved chart | 200 `{ok:true}` | 401 · 404 · 503 |
+| GET  | `/fate_reader/api/others` | List *other* users' saved charts to compare against | 200 `{charts[]}` | 401 · 503 |
+| POST | `/fate_reader/api/compare` | Compare the current chart with another user's saved chart | 200 `{comparison, analysis, other}` | 400 · 401 · 404 · 503 |
 
 ### `POST /api/chart`
 
-Body: `{ "day": int, "month": int, "year": int, "hour": 0–23, "gender": "nam"|"nữ" }`. Validates ranges
-(year 1900–2100) and normalises gender. Returns the full chart object: `lunar`, `cuc`/`cucName`,
-`menh`, `than`, `palaces[]` (each with `name`, `branchName`, `can`, `stars[]` of `{name, kind}` where
-`kind` ∈ `chính`/`phụ`/`hóa`/`vòng`/`tuần`/`triệt`, and `isThan`), `daiVan[]`, `pillars[]` (the four
+Body: `{ "day": int, "month": int, "year": int, "hour": 0–23, "gender": "nam"|"nữ", "viewYear"?: int }`.
+Validates ranges (year 1900–2100) and normalises gender. `viewYear` (optional) selects the year whose
+lưu tinh are placed and defaults to the current civil year. Returns the full chart object: `lunar`,
+`cuc`/`cucName`, `menh`, `than`, `palaces[]` (each with `name`, `branchName`, `can`, `daiHan`
+`{index, startAge, endAge}`, `stars[]` of `{name, kind, bright?}` where `kind` ∈
+`chính`/`phụ`/`hóa`/`vòng`/`tuần`/`triệt`/`lưu` and `bright` is present only on chính tinh, and
+`isThan`), `daiVan[]`, `pillars[]` (the four
 Tứ Trụ, each `{label, can, chi, name, canIndex, chiIndex}`), `banMenh` (`{name, element}`),
-`elementBalance` and `highlights`. It also carries `ruleset` — the versioned casting configuration
-and disclosures the chart was produced under (see [Ruleset & disclosures](#ruleset--disclosures)).
+`canLuong` (`{grams, text}`), `menhChu`, `thanChu`, `laiNhanCung`, `viewYear`
+(`{year, yearName, age}`), `elementBalance` and `highlights`. It also carries `ruleset` — the versioned
+casting configuration and disclosures the chart was produced under (see
+[Ruleset & disclosures](#ruleset--disclosures)).
 
 ### Ruleset & disclosures
 
@@ -174,17 +211,70 @@ Tứ Hóa / Miếu-Vượng / day-boundary tables; per-star provenance ("vì sao
 granularity); and a pinned printed edition with page-level citations. The ruleset descriptor is the
 foundation those build on.
 
-### `POST /api/interpret` · `/api/dai-van` · `/api/chat`
+### `POST /api/interpret` · `/api/aspect-detail` · `/api/dai-van` · `/api/dai-van/detail` · `/api/chat`
 
-Each takes `{ "chart": <the chart object from /api/chart>, "lang": "vi"|"en" }`; `/api/chat` also
-takes `question` and an optional `history[]` of `{role, content}`. `lang` (default `vi`) selects the
-language the model writes in — the aspect labels, đại vận periods and chat answers all come back in
-Vietnamese or English to match the UI. When terra is unconfigured they return **503** `unavailable`;
-on a model/transport failure, **502** `llm`. Error messages are localised to `lang`. The client
-renders the message and leaves the raw chart intact.
+Each takes `{ "chart": <the chart object from /api/chart>, "lang": "vi"|"en" }`; `/api/aspect-detail`
+also takes `aspect` (one of the six keys); `/api/dai-van/detail` also takes `index` (the đại vận
+number to read); and `/api/chat` also takes `question` and an optional `history[]` of
+`{role, content}`. `lang` (default `vi`) selects the language the model writes in — the aspect labels,
+đại vận readings and chat answers all come back in Vietnamese or English to match the UI. When terra is
+unconfigured they return **503** `unavailable`; on a model/transport failure, **502** `llm`. Error
+messages are localised to `lang`. The client renders the message and leaves the raw chart intact.
+
+**The aspect reading is summary-first.** `/api/interpret` returns a *concise 2-3 sentence summary*
+per aspect (`{aspects: {key: summary}}`) in one call, so the reader sees all six at a glance. Expanding
+a card fetches `/api/aspect-detail` for that single aspect on demand, which returns a **deep, structured
+reading** (`{aspect, detail}`) grounded in that chart's own data: the stars in the relevant palace and
+its trine/opposition, the ngũ hành balance and any excess/deficiency, the branch relationships
+(xung/hình/phá/hại), and the đại vận timeline — with concrete age ranges, đại vận and calendar years.
+For **health** (`suc_khoe`) the detail breaks the body down by the Five Elements (Metal→lungs/skin,
+Water→kidneys/circulation/mood, Wood→liver/tendons, Fire→heart/blood, Earth→spleen-stomach/joints),
+explaining each from the chart's imbalances and branch clashes. Splitting summary from detail keeps each
+model call within its token budget and means only the aspects a reader opens cost a call; details are
+cached per aspect in `state.aspectDetails` for the session and cleared when a new chart is cast or the
+language switches. The detail is plain text (blank-line-separated paragraphs the client renders as
+structured lines, reusing `renderReadingLines`); `/api/interpret` still returns strict JSON.
+
+**The đại vận reading is split into an overview and per-period detail so it stays readable.** A
+single running list of all twelve periods was long and shallow, and covered decades past 80 that no
+comparable reader interprets. Instead:
+
+- `POST /api/dai-van` returns `{summary, periods[]}`. `summary` is a concise 2–4 paragraph overview
+  of the whole major-period arc **up to age 80** — the trajectory, which decades look strongest and
+  hardest and why — with no year-by-year detail. `periods[]` is pure maths (no model call):
+  `{index, startAge, endAge, startYear, endYear, palace, branchName, stars[]}` for each readable
+  period. **Only periods beginning at or before age 80 are returned** (`llm._DAI_VAN_AGE_LIMIT`), and
+  the boundary period's `endAge`/`endYear` are capped at 80 so its age span and civil-year span agree
+  (`llm.dai_van_periods`). Age→civil-year uses âm-age 1 = the lunar birth year.
+- `POST /api/dai-van/detail` returns `{text}` — a detailed reading of the single period named by
+  `index`: an opening theme paragraph, then one line per civil year (`"2026 Bính Ngọ: …"`, the
+  can-chi computed with `lunar.year_can_chi_name`), then a closing `Lưu ý:` with 2–3 things to keep
+  across the period. Years past age 80 are omitted. It uses a larger token budget
+  (`llm._MAX_DETAIL_TOKENS`) than the other readings because ten detailed years plus the note would
+  otherwise be truncated. An unknown/`>80` `index` returns **502** `llm`; a missing/non-integer
+  `index` returns **400** `invalid_request`. The client only ever posts an `index` drawn from the
+  `periods[]` it was given.
 
 `POST /api/chart` also accepts `lang` — it only affects the language of a validation error message;
 the chart itself is language-neutral data the client renders.
+
+### `GET /api/others` · `POST /api/compare`
+
+Both require a signed-in user (else **401**) and the database (else **503**), like `/api/saved`.
+
+`GET /api/others` returns `{charts: [{id, name, owner, createdAt, birthYear, gender}]}` — the narrow
+summaries of **other** accounts' saved charts (never the caller's own, never the full chart),
+newest-first and capped at `MAX_OTHER_CHARTS` (200). `owner` is the saver's display name, or the
+localised “anonymous reader” string for rows saved before `owner_name` existed.
+
+`POST /api/compare` takes `{ "chart": <current chart>, "otherId": <id>, "lang": "vi"|"en" }` (a
+missing `otherId` is **400** `no_other`). It reads
+the other user's full chart server-side (scoped to `user_sub != caller`; **404** `other_not_found` if
+it isn't theirs to compare against), runs `compare.compare()` for the deterministic result, then asks
+terra for a grounded narrative. It returns `{comparison: {score, verdict, harmonies[], conflicts[],
+neutral[], summary}, analysis: "<AI prose or ''>", other: {id, name, owner}}`. The deterministic
+`comparison` is always present; `analysis` is `""` when terra is off or a model call fails, so the
+route degrades to 200 with the scored breakdown rather than erroring.
 
 ## Language (bilingual UI)
 
@@ -203,9 +293,59 @@ stored in `localStorage["fate_reader.lang"]`. The **hour `<select>`** carries la
 labels (`HOURS_BY_LANG`): the twelve earthly branches in Vietnamese (`Tý (23–1h)` …) or the Vietnamese
 zodiac animals in English (`Rat (23:00–01:00)`, `Cat …`, `Pig …`), repopulated on a language switch
 while preserving the selected branch — so the birth hour no longer stays Vietnamese in English mode.
+The **edit-step month `<select>`** (`#fr-edit-month`) works the same way (`MONTHS_BY_LANG`,
+`populateMonths()`): Vietnamese shows the bare number `1`…`12`, English shows the month name
+`January`…`December`, but **every option's value is always the numeric month**. So when a reader
+enters or edits their birth month through the English interface, the chosen name is translated and
+normalised straight into the numeric `state.birth.month` metadata field — the same field, in the same
+shape, that the Vietnamese version writes — rather than leaving an English label anywhere in the data.
+Like the hour dropdowns it is repopulated on a language switch, preserving the selection.
 The server side is already bilingual: `api.py` reads
 `lang` and passes it to `llm.py`, which carries a full English persona, role labels and instructions
 alongside the Vietnamese ones.
+
+### English translation of the computed chart (`translate.py` · `POST /api/translate`)
+
+`t()` and `HOURS_BY_LANG` only localise the *chrome* and the *AI readings*. The **computed chart
+itself** — every star, palace, earthly branch, heavenly stem, element, brightness grade, cục, the
+nạp âm bản mệnh, the bone-weight text and the plain-language highlights — comes out of `tuvi.py` as
+Vietnamese proper nouns and prose, so the English board historically still read Vietnamese. This is
+the specific complaint the translation layer fixes: on the English UI the whole result is now
+English.
+
+`translate.py` translates a cast chart's Vietnamese display strings to English in two layers, in
+keeping with the platform degradation rule:
+
+1. **A curated anchor glossary** (`_GLOSSARY`) covers the fixed, finite vocabulary — the twelve
+   palaces, ten stems, twelve branches, five elements, five brightness grades, six cục and twelve
+   birth-hours — using the *same* English terms the rest of the app already uses (`compare.py`'s
+   `_CHI_EN`/`_ELEMENT_EN`, the JS hour table; note Mão is the **Cat**). Deterministic, instant and
+   always available. A compound of known tokens (a year/pillar name like `Canh Ngọ`) is translated
+   token-by-token. Module-level `assert`s tie the glossary to `tuvi.py`'s constants so an engine
+   vocabulary change is caught at import rather than silently leaving Vietnamese on the page.
+2. **terra (gpt-5.6-terra)** translates the rest — the ~100 star names (rendered with their canonical
+   Purple Star Astrology / Zi Wei Dou Shu names, e.g. `Tử Vi → Emperor (Tử Vi)`, `Thất Sát → Seven
+   Killings (Thất Sát)`) and the free-text highlights. It is **grounded** by handing it the glossary
+   as reference so its terminology stays consistent, and asked for a plain JSON array in input order.
+
+Results are cached per Vietnamese term for the life of the process, and the pending terms of one
+chart are translated in **parallel batches** (`_MAX_TERMS_PER_CALL` 40, up to `_MAX_PARALLEL_BATCHES`
+4). Because the star vocabulary is finite and shared across charts, the first English chart of a fresh
+process costs a few seconds (~8s measured, 195 terms) and every chart after it is near-instant
+(~1–2s, only its unique prose reaches the model). When terra is unconfigured, `translate_chart`
+returns the glossary-only map: the English page still shows all its structural terms in English and
+any remaining proper noun falls back to the Vietnamese original — it never 500s.
+
+`POST /api/translate` takes `{ "chart": <chart>, "lang": "vi"|"en" }` and returns
+`{ "translations": { "<vi>": "<en>" } }` (an **empty** map for `lang: "vi"`, since the chart is
+already Vietnamese). Client-side, `fate_reader.js` holds the map in `state.tr` and a `tx(text)` helper
+returns the English for a chart string when the UI is English and a translation exists, else the
+Vietnamese original. `renderChart()` first renders the board in Vietnamese, then `fetchTranslations()`
+calls `/api/translate` and re-renders **only** the summary/board/export in place (the AI readings are
+untouched), so the board shows immediately and fills in with English when the map arrives. Every
+dynamic chart string in `renderSummary`/`renderBoard`/the board centre/`exportText` is wrapped in
+`tx()`; the English brightness legend spells out the grades (`M Exalted · V Prosperous · Đ Favorable ·
+B Neutral · H Fallen`).
 
 Voice recognition follows the language too — `SpeechRecognition.lang` is `vi-VN` or `en-US`, and the
 transcript parser (`parseSpeech`) understands both Vietnamese keywords (ngày/tháng/năm/giờ, nam/nữ)
@@ -242,16 +382,21 @@ them.
    captured input into the canonical `state.birth` metadata — `{day, month, year, hour, gender}` — the
    single source of truth every later view derives from, never the raw transcript. Casting is
    **resilient**: `castChart()` disables the button and shows an "Đang lập lá số…" busy label while the
-   POST is in flight, and because a chart is pure idempotent maths server-side it **retries a transient
-   failure** (a network blip or a `5xx` from the single busy worker) up to twice with a short backoff
-   before showing an error. The shared `postJSON` helper aborts a hung request after 20s and tolerates a
-   non-JSON body (a proxy `502/504` HTML page), so a real HTTP status can never surface to the user as a
+   POST is in flight, and because a chart is pure idempotent maths server-side it **rides out a transient
+   failure** (a mobile-network stall, or a brief server restart/blip) — up to five attempts with a short
+   8s per-try timeout and exponential backoff (0.6s→4s, capped) so a stalled request is abandoned and
+   retried quickly instead of hanging for the full default, and a few seconds of server unavailability is
+   survived. Only a real client error (`4xx`, e.g. bad birth data) stops early. The shared `postJSON`
+   helper tolerates a non-JSON body (a proxy `502/504` HTML page), so a real HTTP status can never surface
+   to the user as a
    bare "Có lỗi kết nối".
 3. **Chart & readings** — a summary grid (âm lịch + năm can-chi, cục & Mệnh/Thân, ngũ hành chips with
    the strongest highlighted, a personality line, and an explicit *"kiểm chứng giờ sinh"* card), the
    traditional 4×4 địa bàn (each palace positioned by its branch, Mệnh outlined, Thân badged, Tứ Hóa
-   in the accent colour), three reading panels: **Luận giải theo khía cạnh** (six aspects on
-   demand), **Tử vi theo đại vận** (every period, oldest→last), and **Đối thoại với AI** (a chat box,
+   in the accent colour), three reading panels: **Luận giải theo khía cạnh** (a summary of all six
+   aspects on demand, each expandable to a deep detailed reading), **Tử vi theo đại vận** (a whole-life
+   overview followed by one expandable button per period — each opens a detailed year-by-year reading
+   of that decade on demand, capped at age 80), and **Đối thoại với AI** (a chat box,
    optionally spoken), and an **"Xuất thông tin" (Export details)** panel. "Lập lá số khác" returns to
    step 1.
 
@@ -316,6 +461,53 @@ the database are configured (`/config` `auth` and `save`).
 The 4×4 grid maps each branch to a fixed cell (Tỵ top-left … Hợi bottom-right), with a 2×2 centre
 holding the identity summary — the classic layout.
 
+### Comparing charts across accounts
+
+A signed-in user can compare the chart they are looking at against a chart **another account** has
+saved, and see where the two are in harmony (**tương hợp**) and where they clash (**xung khắc**).
+It rides on top of the same accounts layer and degrades the same way — it appears only when `save`
+is on and the visitor is signed in.
+
+- **Two layers, like the reading.** `compare.py` is the deterministic heart: pure maths over the
+  classical relationships, always available and never touching the network. `llm.compare_charts` is
+  an optional AI narrative on top, disabled cleanly (its section simply omitted) when terra is off,
+  exactly as the readings are. So a comparison always renders its scored breakdown; the prose is a
+  bonus.
+- **What it measures (`compare.compare`).** A compatibility score seeded at a neutral **50** and
+  moved by each relationship, clamped to **5–98**, plus the concrete reasons behind it:
+  - **Ngũ hành of the two bản mệnh** (year nạp âm element): tương sinh `+18`, cùng hành `+8`,
+    tương khắc `−18`.
+  - **Year branch (con giáp) relationship** off the bát tự year pillar: tam hợp `+20`, lục hợp
+    `+16`, cùng tuổi `+4`, lục hại `−12`, lục xung `−20`.
+  - **Ngũ hành complementarity (bổ khuyết)**: each person supplying the element the other most
+    lacks scores `+8` (capped `+12`), read from each chart's `elementBalance.counts`.
+  - **The two Mệnh palaces' branches**: hợp/đồng vị `+6`, xung vị `−8`.
+  The score maps to a verdict band (Rất hợp ≥80, Khá hợp ≥65, Tương đối hài hoà ≥50, Cần dung hoà
+  ≥35, else Nhiều thử thách). The result is **already localised** to `lang` (vi/en), like every
+  other user-facing string, so the client just renders `{score, verdict, harmonies[], conflicts[],
+  neutral[], summary}`.
+- **Whose charts, and privacy.** `store.list_other_charts(sub)` returns charts owned by **any other
+  account** (`user_sub != me`), newest-first, as *narrow* summaries — `{id, name, owner, createdAt,
+  birthYear, gender}`. The full chart is **never** listed; it is only ever read server-side, inside
+  a comparison, via `store.get_chart_for_compare(sub, id)`, which is scoped to charts **not** owned
+  by the caller (a user compares against someone else's chart, never re-reads their own through this
+  path). The picker shows the chart's name, the owner's display name and the birth year/gender to
+  tell entries apart — enough to choose one, without exposing the other person's palaces or reading.
+  This is the one deliberate widening of the otherwise strict per-`sub` scoping, and it is read-only
+  and comparison-only.
+- **Owner display name.** So a comparison can say *whose* chart it is, `save_chart` now records the
+  saver's Google account **name** (falling back to their email) in a new `owner_name` column
+  (`VARCHAR(200)`, nullable). `schema.py` adds the column to `fate_reader_charts` and `_migrate()`
+  brings existing databases forward with an idempotent `ALTER TABLE … ADD COLUMN IF NOT EXISTS`,
+  run lazily from `ensure_schema()`. Rows saved before the column existed keep `owner_name` NULL and
+  show as “một người dùng ẩn danh / an anonymous reader”.
+- **UI (step 3).** Below the save panel a **“So sánh với người khác”** panel offers a `<select>` of
+  other users' charts and a **So sánh** button; the result renders a score bar tinted by band, a
+  **Điểm tương hợp** list (green) and a **Điểm xung khắc** list (accent), plus the AI **Luận giải**
+  when terra is on. Signed out, it shows a sign-in prompt (same top-level `/auth/login` break-out as
+  saving); with nothing else saved yet, it shows an empty note. The picker re-labels on a language
+  switch and preserves the selection.
+
 ## Environment variables
 
 The reading uses the shared terra credentials; saving reuses the platform database and Google OAuth —
@@ -337,27 +529,35 @@ feature simply hides itself. Voice needs **no** server configuration — it is a
 
 | Condition | Effect |
 | --------- | ------ |
-| terra unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes return 503/502, never 500. |
+| terra unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes (`/api/interpret`, `/api/aspect-detail`, `/api/dai-van`, `/api/chat`) return 503/502, never 500. `/api/translate` returns the glossary-only map, so the English board keeps its structural terms in English and any remaining proper noun falls back to Vietnamese. |
+| Aspect summary loaded, detail failing | Each aspect card shows its summary regardless; if expanding one fails to fetch its deep reading the card shows a localised note in place and stays usable, and other aspects are unaffected. Details are fetched only on expand and cached per aspect for the session. |
+| English UI, chart just cast | The board renders immediately in Vietnamese, then `/api/translate` fills in English proper nouns/prose in place (a few seconds cold, ~1–2s once the process's star vocabulary is cached). A translate failure leaves the Vietnamese board untouched — never an error to the user. |
 | Browser without `SpeechRecognition` | Mic buttons hidden; a hint tells the user to type. Everything else works. |
 | Mic permission denied / no speech / network error | The voice status line shows a specific, localised message; the fields stay editable by hand. |
 | Invalid birth data | `/api/chart` → 400 with a message localised to `lang`; the input step shows it inline. |
-| Transient network blip / busy-worker 5xx while casting | `castChart()` retries the idempotent cast up to twice with a short backoff; `postJSON` aborts a hung request after 20s and never lets a non-JSON error body reject as a raw "connection error". Only a persistent failure shows `err.conn`. |
-| Signed out | Save panel shows a sign-in prompt; saved-charts list is hidden. Casting, reading and export all work. `/api/saved` → 401. |
-| Database down or unconfigured, or Google OAuth unconfigured | `/config` `save:false` (and `auth:false` if OAuth is off); the save panel and saved-charts list hide entirely. Saving routes return 401/503, never 500. Everything else — casting, reading, export — is unaffected. |
+| `viewYear` omitted | The lưu tinh (and `viewYear` block) default to the current civil year. |
+| Transient network blip / server restart while casting | `castChart()` retries the idempotent cast up to five times with an 8s per-attempt timeout and exponential backoff, so a stalled request is abandoned and retried quickly and a few seconds of server unavailability is survived; `postJSON` never lets a non-JSON error body reject as a raw "connection error". Only a persistent failure shows `err.conn`. |
+| Signed out | Save panel shows a sign-in prompt; saved-charts list is hidden. Casting, reading and export all work. `/api/saved` → 401. The compare panel likewise shows a sign-in prompt; `/api/others` and `/api/compare` → 401. |
+| terra off but comparing | The comparison still returns its deterministic scored breakdown; only the AI `analysis` narrative is omitted (empty string), so the compare panel drops just its “Luận giải” block. |
+| Database down or unconfigured, or Google OAuth unconfigured | `/config` `save:false` (and `auth:false` if OAuth is off); the save panel, saved-charts list **and the compare panel** hide entirely. Saving and comparison routes return 401/503, never 500. Everything else — casting, reading, export — is unaffected. |
 
 ## Known gaps / non-goals
 
-- The chart now casts the twelve palaces (correct nghịch direction), fourteen chính tinh, the phụ
-  tinh (incl. Địa Không/Kiếp, Hỏa/Linh, Thiên Mã), Tứ Hóa, the three twelve-star cycles (vòng Tràng
-  Sinh, Thái Tuế, Bác Sĩ — all three now in a consistent direction), Tuần & Triệt, cục, đại vận, the
-  Tứ Trụ / bát tự and a bát-tự-based ngũ hành. It does **not** yet place every minor sao lẻ (Đào Hoa,
-  Hồng Loan, Thiên Khốc, Thiên Hư, Thiên Hình, Thiên Riêu, Tam Thai/Bát Tọa, Long Trì/Phượng Các, Cô
-  Thần/Quả Tú…), nor compute tiểu vận within a đại vận, đại hạn/tiểu hạn or lưu niên for a specific
-  year — so it is closer to a compact Zi Wei chart than a fully populated Vietnamese one. The Canh-year
-  Tứ Hóa follows one common school; other schools differ. The Hỏa/Linh direction (Hỏa thuận, Linh
-  nghịch by the hour) matches tuvi.vn and the reference chart; some schools instead key Linh Tinh off
-  âm-dương/gender (which for an âm-year female would send it thuận) — a known school difference, left
-  as tuvi.vn has it so the chart stays verifiable against that reference.
+- The chart now casts the twelve palaces (correct nghịch direction), fourteen chính tinh **with độ
+  sáng (brightness)**, the phụ tinh (incl. Địa Không/Kiếp, Hỏa/Linh, Thiên Mã), Tứ Hóa, the three
+  twelve-star cycles (vòng Tràng Sinh, Thái Tuế, Bác Sĩ — all three now in a consistent direction),
+  Tuần & Triệt, cục, đại vận (also surfaced per palace as `daiHan`), the Tứ Trụ / bát tự and a
+  bát-tự-based ngũ hành. It also now places **~40 minor sao lẻ** (Đào Hoa, Hồng Loan, Thiên Hỷ,
+  Thiên Khốc, Thiên Hư, Long Trì/Phượng Các, Cô Thần/Quả Tú, Thiên Hình, Thiên Diêu, Tam Thai/Bát Tọa,
+  Ân Quang/Thiên Quý, and the rest — see the star list above), the **lưu tinh of a viewing year**
+  (`viewYear`, `kind:"lưu"`, `L.`-prefixed), **cân lượng** (bone weight), **sao chủ Mệnh/Thân** and the
+  **lai nhân cung**, all verified zero-mismatch against the Đinh Mão / giờ Tỵ reference chart from
+  tuvi.vn. It does **not** yet compute tiểu vận within a đại vận or tiểu hạn for a specific year — so
+  the lưu layer covers annual (lưu niên) stars but not the finer tiểu-hạn month/day breakdown. The
+  Canh-year Tứ Hóa follows one common school; other schools differ. The Hỏa/Linh direction (Hỏa thuận,
+  Linh nghịch by the hour) matches tuvi.vn and the reference chart; some schools instead key Linh Tinh
+  off âm-dương/gender (which for an âm-year female would send it thuận) — a known school difference,
+  left as tuvi.vn has it so the chart stays verifiable against that reference.
 - The chart is **pure deterministic maths, not an LLM** — an-sao and bát-tự rules are exact and
   reproducible, so casting the chart and tallying ngũ hành must never be delegated to a model (which
   cannot be trusted to place stars or count elements reliably). terra is used **only** to *interpret*

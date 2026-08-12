@@ -19,12 +19,22 @@ import os
 import urllib.error
 import urllib.request
 
+from .lunar import year_can_chi_name
+
 _ENDPOINT_VAR = "AZURE_OPENAI_TERRA_ENDPOINT"
 _KEY_VAR = "AZURE_OPENAI_TERRA_KEY"
 _DEPLOYMENT_VAR = "AZURE_OPENAI_TERRA_DEPLOYMENT"
 
 _TIMEOUT_SECONDS = 45
 _MAX_OUTPUT_TOKENS = 3000
+# A single đại vận detail covers up to ten years plus an opening theme and a closing note, so it needs
+# a larger budget than the aspect/overview readings or the final "Lưu ý" section is truncated.
+_MAX_DETAIL_TOKENS = 6000
+
+# The đại vận reading only covers major periods up to this age. Beyond ~80 the interpretation adds
+# little the reader wants (and no comparable app goes further), so periods whose first year is past
+# this age are dropped from both the overview and the per-decade detail.
+_DAI_VAN_AGE_LIMIT = 80
 
 _ASPECTS = [
     ("tong_quan", "Tính cách tổng quan"),
@@ -108,6 +118,21 @@ def _chart_brief(chart: dict) -> str:
     ban_menh = chart.get("banMenh")
     if ban_menh:
         lines.append(f"Bản mệnh (nạp âm): {ban_menh['name']} — hành {ban_menh['element']}.")
+    can_luong = chart.get("canLuong")
+    if can_luong:
+        lines.append(f"Cân lượng (cân xương): {can_luong.get('text', '')}.")
+    if chart.get("menhChu") or chart.get("thanChu"):
+        lines.append(
+            f"Sao chủ Mệnh: {chart.get('menhChu', '')}; sao chủ Thân: {chart.get('thanChu', '')}."
+        )
+    if chart.get("laiNhanCung"):
+        lines.append(f"Lai nhân cung: {chart['laiNhanCung']}.")
+    view = chart.get("viewYear")
+    if view:
+        lines.append(
+            f"Năm xem: {view['yearName']} ({view['year']}), {view['age']} tuổi — sao có tiền tố "
+            "'L.' là lưu tinh của năm này."
+        )
     pillars = chart.get("pillars")
     if pillars:
         lines.append(
@@ -115,9 +140,13 @@ def _chart_brief(chart: dict) -> str:
         )
     lines.append("Các cung và sao:")
     for palace in chart["palaces"]:
-        star_names = ", ".join(s["name"] for s in palace["stars"]) or "vô chính diệu"
+        star_names = ", ".join(
+            s["name"] + (f" ({s['bright']})" if s.get("bright") else "") for s in palace["stars"]
+        ) or "vô chính diệu"
         than = " [an Thân]" if palace.get("isThan") else ""
-        lines.append(f"- {palace['name']} ({palace['branchName']}){than}: {star_names}")
+        dh = palace.get("daiHan")
+        dh_note = f" [đại hạn {dh['startAge']}-{dh['endAge']}]" if dh else ""
+        lines.append(f"- {palace['name']} ({palace['branchName']}){than}{dh_note}: {star_names}")
     balance = chart["elementBalance"]
     lines.append(
         "Ngũ hành (từ bát tự): " + ", ".join(f"{k} {v}" for k, v in balance["counts"].items())
@@ -134,7 +163,12 @@ def _chart_brief(chart: dict) -> str:
 
 
 def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
-    """Interpret the chart across the six life aspects; returns ``{key: text}``."""
+    """Concise summary of every life aspect; returns ``{key: summary}``.
+
+    This is the *summary-first* layer: each value is a short 2-3 sentence overview so the reader sees
+    all six aspects at a glance, then clicks one to fetch the deep reading via
+    :func:`interpret_aspect_detail`.
+    """
     lang = _norm_lang(lang)
     brief = _chart_brief(chart)
     keys = ", ".join(f'"{k}"' for k, _ in _ASPECTS)
@@ -142,19 +176,21 @@ def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
         labels = "; ".join(f"{k} = {_ASPECT_LABELS_EN[k]}" for k, _ in _ASPECTS)
         instructions = (
             _BASE_PERSONA_EN
-            + " Interpret the chart across six life aspects. Return ONLY a single valid JSON "
+            + " Summarise the chart across six life aspects. Return ONLY a single valid JSON "
             + f"object with exactly these keys: {keys}. Meaning of the keys: {labels}. "
-            + "Each value is a 3-5 sentence paragraph in English interpreting that aspect. "
-            + "Add nothing outside the JSON object."
+            + "Each value is a CONCISE 2-3 sentence summary in English capturing the core of that "
+            + "aspect and its single most important point; the reader will open a detailed reading "
+            + "separately, so do not try to be exhaustive here. Add nothing outside the JSON object."
         )
     else:
         labels = "; ".join(f"{k} = {label}" for k, label in _ASPECTS)
         instructions = (
             _BASE_PERSONA
-            + " Hãy luận giải lá số theo sáu khía cạnh. Trả về DUY NHẤT một đối tượng JSON hợp lệ, "
+            + " Hãy TÓM TẮT lá số theo sáu khía cạnh. Trả về DUY NHẤT một đối tượng JSON hợp lệ, "
             + f"với đúng các khóa: {keys}. Ý nghĩa các khóa: {labels}. "
-            + "Mỗi giá trị là một đoạn văn 3-5 câu tiếng Việt luận giải khía cạnh đó. "
-            + "Không thêm chữ nào ngoài đối tượng JSON."
+            + "Mỗi giá trị là một đoạn TÓM TẮT ngắn gọn 2-3 câu tiếng Việt nêu cốt lõi của khía cạnh "
+            + "đó và điểm quan trọng nhất; người xem sẽ mở phần luận giải chi tiết riêng, nên không "
+            + "cần liệt kê đầy đủ ở đây. Không thêm chữ nào ngoài đối tượng JSON."
         )
     raw = _respond(instructions, brief, _MAX_OUTPUT_TOKENS)
     data = _parse_json_object(raw)
@@ -167,32 +203,242 @@ def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
     return result
 
 
+def _birth_year(chart: dict) -> int:
+    """The lunar birth year — âm-age 1 falls on this civil year (viewYear.age confirms the +1)."""
+    return int(chart["lunar"]["year"])
+
+
+def _eligible_dai_van(chart: dict) -> list[dict]:
+    """The major periods worth reading — those beginning at or before :data:`_DAI_VAN_AGE_LIMIT`."""
+    periods = chart.get("daiVan") or []
+    return [p for p in periods if int(p.get("startAge", 999)) <= _DAI_VAN_AGE_LIMIT]
+
+
+def _period_years(chart: dict, period: dict) -> list[tuple[int, str, int]]:
+    """``(civilYear, canChiName, age)`` for each year of a period, capped at the age limit."""
+    birth_year = _birth_year(chart)
+    out = []
+    for age in range(int(period["startAge"]), int(period["endAge"]) + 1):
+        if age > _DAI_VAN_AGE_LIMIT:
+            break
+        year = birth_year + age - 1
+        out.append((year, year_can_chi_name(year), age))
+    return out
+
+
+def dai_van_periods(chart: dict) -> list[dict]:
+    """Metadata for the readable periods (pure maths, no model call) so the client can list them.
+
+    Each item carries the civil-year span alongside the age span, so a button can read e.g.
+    "Đại vận 3 · 22–31 tuổi (2003–2012)".
+    """
+    birth_year = _birth_year(chart)
+    out = []
+    for p in _eligible_dai_van(chart):
+        # Cap the shown span at the age limit so the age range and the civil-year range agree, and
+        # neither promises detail past 80 that the per-period reading deliberately omits.
+        end_age = min(int(p["endAge"]), _DAI_VAN_AGE_LIMIT)
+        out.append(
+            {
+                "index": p["index"],
+                "startAge": p["startAge"],
+                "endAge": end_age,
+                "startYear": birth_year + int(p["startAge"]) - 1,
+                "endYear": birth_year + end_age - 1,
+                "palace": p["palace"],
+                "branchName": p["branchName"],
+                "stars": list(p.get("stars") or []),
+            }
+        )
+    return out
+
+
+def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
+    """A deep, structured reading of ONE life aspect, fetched on demand when the reader expands it.
+
+    Where :func:`interpret_aspects` gives a glance, this goes deep in the style the app owner asked
+    for: it grounds every claim in the chart's own data (the stars in the relevant palace and its
+    trine/opposition, the ngũ hành balance and any excess/deficiency, the branch relationships
+    — xung/hình/phá/hại — and the đại vận timeline), names concrete favourable and cautious periods
+    (age ranges, đại vận, and calendar years where the chart supports it), and, for health, breaks the
+    body down by the Five Elements. Returns structured free text (short paragraphs, each opening with
+    a bold-able lead-in), not JSON.
+    """
+    lang = _norm_lang(lang)
+    if key not in dict(_ASPECTS):
+        raise LLMError(
+            "Khía cạnh không hợp lệ." if lang != "en" else "That aspect is not recognised."
+        )
+    brief = _chart_brief(chart)
+    if lang == "en":
+        label = _ASPECT_LABELS_EN[key]
+        if key == "suc_khoe":
+            aspect_note = (
+                " For health specifically, analyse the body through the Five Elements: take each "
+                "element that is in EXCESS or DEFICIENCY in this chart and map it to the organs and "
+                "tendencies it governs (Metal -> lungs, respiratory tract, skin; Water -> kidneys, "
+                "circulation, cold extremities, low blood pressure and a tendency to low mood; Wood "
+                "-> liver, tendons; Fire -> heart, blood, warmth; Earth -> spleen/stomach, digestion, "
+                "joints and bones), and explain WHY from the chart (e.g. an element that is too strong "
+                "over-controls another; a branch clash such as Sửu-Mùi or Thìn phá Sửu unsettles Earth). "
+                "Then say which upcoming đại vận or run of years eases or aggravates it."
+            )
+        else:
+            aspect_note = (
+                " Identify the most favourable structural window for this aspect — the đại vận and the "
+                "specific years within it when the governing stars are strongest — and the periods to "
+                "be careful, always tied to the chart's stars and element balance."
+            )
+        instructions = (
+            _BASE_PERSONA_EN
+            + f" Give a DETAILED, in-depth reading of a SINGLE life aspect: {label}. "
+            + "Structure it as several short paragraphs, each opening with a short lead-in phrase "
+            + "(for example a timing window, an organ group, or a theme), so it is easy to scan. "
+            + "Ground every statement in THIS chart's data: name the actual stars in the relevant "
+            + "palace and its influences, the ngũ hành balance, the branch relationships, and the "
+            + "đại vận timeline; give concrete age ranges, đại vận and calendar years where the chart "
+            + "supports it."
+            + aspect_note
+            + " Write 6-12 sentences in natural English. Do not use JSON or Markdown headers; plain "
+            + "paragraphs separated by blank lines. Do not invent stars that are not in the chart."
+        )
+        user = f"CHART:\n{brief}\n\nASPECT TO INTERPRET IN DEPTH: {label}"
+    else:
+        label = dict(_ASPECTS)[key]
+        if key == "suc_khoe":
+            aspect_note = (
+                " Riêng về sức khỏe, hãy phân tích cơ thể theo Ngũ Hành: với mỗi hành đang THỪA hoặc "
+                "THIẾU trong lá số này, ứng vào các tạng phủ và xu hướng mà hành đó chủ quản (Kim -> "
+                "phổi, đường hô hấp, da; Thủy -> thận, tuần hoàn, tay chân lạnh, huyết áp thấp và dễ "
+                "trầm; Mộc -> gan, gân; Hỏa -> tim, huyết, sự ấm; Thổ -> tỳ vị, tiêu hóa, khớp và "
+                "xương), và giải thích LÝ DO từ lá số (ví dụ một hành quá vượng thì khắc hành khác; "
+                "một thế xung như Sửu-Mùi hay Thìn phá Sửu làm Thổ bất an). Sau đó nêu đại vận hoặc "
+                "giai đoạn năm sắp tới giúp cải thiện hay làm nặng thêm."
+            )
+        else:
+            aspect_note = (
+                " Hãy chỉ ra giai đoạn thuận lợi nhất theo cấu trúc cho khía cạnh này — đại vận và các "
+                "năm cụ thể trong đó khi các sao chủ về khía cạnh này hiển lộ mạnh nhất — và các giai "
+                "đoạn cần thận trọng, luôn gắn với sao và ngũ hành của lá số."
+            )
+        instructions = (
+            _BASE_PERSONA
+            + f" Hãy luận giải CHI TIẾT, chuyên sâu MỘT khía cạnh duy nhất: {label}. "
+            + "Trình bày thành vài đoạn ngắn, mỗi đoạn mở đầu bằng một cụm dẫn ngắn (ví dụ một mốc "
+            + "thời gian, một nhóm tạng phủ, hay một chủ đề) để dễ đọc lướt. Mọi nhận định phải bám "
+            + "vào dữ liệu CỦA lá số này: nêu đích danh các sao trong cung liên quan và cung ảnh "
+            + "hưởng, thế ngũ hành, các quan hệ địa chi, và dòng đại vận; đưa ra khoảng tuổi, đại vận "
+            + "và năm dương lịch cụ thể khi lá số cho phép."
+            + aspect_note
+            + " Viết 6-12 câu tiếng Việt tự nhiên. Không dùng JSON hay tiêu đề Markdown; chỉ các đoạn "
+            + "văn thường cách nhau bằng dòng trống. Không bịa thêm sao không có trong lá số."
+        )
+        user = f"LÁ SỐ:\n{brief}\n\nKHÍA CẠNH CẦN LUẬN GIẢI SÂU: {label}"
+    text = _respond(instructions, user, _MAX_OUTPUT_TOKENS)
+    if not text.strip():
+        raise LLMError(
+            "Mô hình không trả về nội dung luận giải hợp lệ."
+            if lang != "en"
+            else "The model did not return a usable reading."
+        )
+    return text.strip()
+
+
 def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
-    """A running interpretation of every đại vận from first to last."""
+    """A concise **overview** of the whole major-period arc, up to the age limit.
+
+    This is deliberately a summary, not a year-by-year list: the year-by-year detail lives behind a
+    per-period button and is produced by :func:`interpret_dai_van_detail`. Keeping the overview short
+    lets the reader see the shape of the life first, then drill into any one đại vận.
+    """
     lang = _norm_lang(lang)
     brief = _chart_brief(chart)
-    periods = "\n".join(
-        f"- Đại vận {p['index']} ({p['startAge']}-{p['endAge']} tuổi), cung {p['palace']} "
-        f"tại {p['branchName']}: {', '.join(p['stars']) or 'vô chính diệu'}"
-        for p in chart["daiVan"]
-    )
+    periods = _eligible_dai_van(chart)
+    if not periods:
+        raise LLMError(
+            "Không có đại vận nào để luận giải." if lang != "en" else "No major periods to interpret."
+        )
+    birth_year = _birth_year(chart)
+    lines = []
+    for p in periods:
+        end_age = min(int(p["endAge"]), _DAI_VAN_AGE_LIMIT)
+        y0 = birth_year + int(p["startAge"]) - 1
+        y1 = birth_year + end_age - 1
+        lines.append(
+            f"- Đại vận {p['index']} ({p['startAge']}-{p['endAge']} tuổi, khoảng {y0}-{y1}), "
+            f"cung {p['palace']} tại {p['branchName']}: {', '.join(p['stars']) or 'vô chính diệu'}"
+        )
+    periods_text = "\n".join(lines)
     if lang == "en":
         instructions = (
             _BASE_PERSONA_EN
-            + " Interpret EACH major period (đại vận) in order, from the first to the last. "
-            + "For each one, write 2-3 sentences on the main trend of that period. "
-            + "Present it as a list, each item starting with the age range, e.g. '5-14 years old:'. "
-            + "Write in English, do not use JSON, and add no extra headings."
+            + " Write a concise OVERVIEW of the whole run of major periods (đại vận), covering only up "
+            + "to age 80. In 2-4 short paragraphs, describe the overall arc of the life across the "
+            + "decades: which periods look strongest and which hardest and why (grounded in the "
+            + "palaces, stars, tứ hóa and the five-element balance), and the through-line of advice. "
+            + "Do NOT go year by year here — that belongs to the per-period detail. No JSON, no "
+            + "headings, no bullet list."
         )
     else:
         instructions = (
             _BASE_PERSONA
-            + " Hãy luận giải TỪNG đại vận theo thứ tự từ đại vận đầu tiên đến cuối cùng. "
-            + "Với mỗi đại vận, viết 2-3 câu về xu hướng chính của giai đoạn đó. "
-            + "Trình bày dạng danh sách, mỗi mục bắt đầu bằng khoảng tuổi, ví dụ '5-14 tuổi:'. "
-            + "Viết bằng tiếng Việt, không dùng JSON, không thêm tiêu đề thừa."
+            + " Hãy viết phần TỔNG QUAN ngắn gọn cho toàn bộ chuỗi đại vận, chỉ luận đến 80 tuổi. "
+            + "Trong 2-4 đoạn văn ngắn, mô tả cung đường chung của cuộc đời qua các đại vận: những "
+            + "giai đoạn mạnh nhất và khó khăn nhất, vì sao (dựa trên cung, chính tinh, tứ hóa và cân "
+            + "bằng ngũ hành), cùng mạch lời khuyên xuyên suốt. KHÔNG luận theo từng năm ở đây — phần "
+            + "đó dành cho luận giải chi tiết từng đại vận. Không dùng JSON, không thêm tiêu đề, không "
+            + "gạch đầu dòng."
         )
-    return _respond(instructions, brief + "\n\nCác đại vận:\n" + periods, _MAX_OUTPUT_TOKENS)
+    return _respond(instructions, brief + "\n\nCác đại vận (đến 80 tuổi):\n" + periods_text, _MAX_OUTPUT_TOKENS)
+
+
+def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
+    """A detailed, year-by-year reading of one đại vận, chosen by its ``index``."""
+    lang = _norm_lang(lang)
+    by_index = {int(p["index"]): p for p in _eligible_dai_van(chart)}
+    period = by_index.get(int(index))
+    if period is None:
+        raise LLMError(
+            "Không tìm thấy đại vận này (hoặc đã quá 80 tuổi)."
+            if lang != "en"
+            else "That major period was not found (or is past age 80)."
+        )
+    brief = _chart_brief(chart)
+    years = _period_years(chart, period)
+    end_age = years[-1][2] if years else period["endAge"]
+    header = (
+        f"Đại vận {period['index']}: {period['startAge']}-{end_age} tuổi, "
+        f"cung {period['palace']} tại {period['branchName']}, các sao: "
+        f"{', '.join(period['stars']) or 'vô chính diệu'}."
+    )
+    years_text = "\n".join(f"- {year} ({name}), {age} tuổi" for (year, name, age) in years)
+    if lang == "en":
+        instructions = (
+            _BASE_PERSONA_EN
+            + " Interpret in DETAIL the single major period (đại vận) described below. Structure the "
+            + "answer in three parts, plain text only: (1) an opening paragraph naming the main theme "
+            + "of this period — how the palace, major stars, tứ hóa and the five elements interact; "
+            + "(2) a year-by-year reading, one line per year, each line beginning with the civil year "
+            + "and its can-chi, e.g. '2026 Bính Ngọ:', followed by 2-3 sentences on that year's trend "
+            + "from how the year's can-chi meets the chart; (3) a final part beginning 'Notes:' with "
+            + "2-3 things to keep across the whole period (health, key relationships, how to relieve "
+            + "the pressure). Interpret only the years listed (up to age 80). Write in English, no "
+            + "JSON, no Markdown headings."
+        )
+    else:
+        instructions = (
+            _BASE_PERSONA
+            + " Hãy luận giải CHI TIẾT đúng một đại vận được mô tả dưới đây. Trình bày ba phần, chỉ "
+            + "dùng văn bản thuần: (1) một đoạn mở đầu nêu chủ đề chính của đại vận — cung, chính tinh, "
+            + "tứ hóa và ngũ hành tương tác ra sao; (2) luận giải TỪNG NĂM, mỗi năm một dòng, bắt đầu "
+            + "bằng năm dương lịch và can chi, ví dụ '2026 Bính Ngọ:', rồi 2-3 câu về xu hướng năm đó "
+            + "từ cách can chi của năm gặp lá số; (3) phần cuối bắt đầu bằng 'Lưu ý:' gồm 2-3 điều cần "
+            + "giữ suốt đại vận (sức khỏe, quan hệ thân cận, cách hóa giải áp lực). Chỉ luận các năm "
+            + "được liệt kê (đến 80 tuổi). Viết bằng tiếng Việt, không dùng JSON, không thêm tiêu đề "
+            + "Markdown."
+        )
+    body = brief + "\n\n" + header + "\n\nCác năm trong đại vận này:\n" + years_text
+    return _respond(instructions, body, _MAX_DETAIL_TOKENS)
 
 
 def answer_question(chart: dict, question: str, history: list[dict], lang: str = "vi") -> str:
@@ -234,6 +480,48 @@ def answer_question(chart: dict, question: str, history: list[dict], lang: str =
             user += f"HỘI THOẠI TRƯỚC ĐÓ:\n{convo}\n"
         user += f"CÂU HỎI: {question}"
     return _respond(instructions, user, 1500)
+
+
+def compare_charts(chart_a: dict, chart_b: dict, deterministic: dict, lang: str = "vi") -> str:
+    """A narrative reading of how two charts get along, grounded in both charts' data.
+
+    ``deterministic`` is the structured result from :mod:`compare` (score, harmonies, conflicts) —
+    handed to the model so its prose agrees with the computed tương hợp / xung khắc rather than
+    inventing its own. Returns free text in the reader's language.
+    """
+    lang = _norm_lang(lang)
+    brief_a = _chart_brief(chart_a)
+    brief_b = _chart_brief(chart_b)
+    harmonies = "; ".join(deterministic.get("harmonies") or []) or "—"
+    conflicts = "; ".join(deterministic.get("conflicts") or []) or "—"
+    score = deterministic.get("score")
+    if lang == "en":
+        instructions = (
+            _BASE_PERSONA_EN
+            + " You are comparing TWO people's charts for compatibility (tương hợp) and conflict "
+            + "(xung khắc). A rule engine has already computed the objective relationships; interpret "
+            + "them warmly and concretely. Write 4-7 sentences in English: open with the overall fit, "
+            + "then the main strengths, then where to be careful, and one practical suggestion. Do not "
+            + "contradict the computed points, do not use JSON, and do not invent stars."
+        )
+        user = (
+            f"CHART A (the viewer):\n{brief_a}\n\nCHART B (the other person):\n{brief_b}\n\n"
+            f"COMPUTED COMPATIBILITY: {score}%.\nHARMONIES: {harmonies}\nCONFLICTS: {conflicts}"
+        )
+    else:
+        instructions = (
+            _BASE_PERSONA
+            + " Bạn đang so sánh HAI lá số để xét mức độ tương hợp và xung khắc giữa hai người. "
+            + "Một bộ quy tắc đã tính sẵn các mối quan hệ khách quan; hãy luận giải ấm áp và cụ thể. "
+            + "Viết 4-7 câu tiếng Việt: mở đầu bằng mức độ hợp tổng quan, rồi các điểm mạnh, rồi điều "
+            + "cần lưu ý, và một lời khuyên thiết thực. Không mâu thuẫn với các điểm đã tính, không "
+            + "dùng JSON, không bịa thêm sao."
+        )
+        user = (
+            f"LÁ SỐ A (người xem):\n{brief_a}\n\nLÁ SỐ B (người kia):\n{brief_b}\n\n"
+            f"MỨC ĐỘ HỢP ĐÃ TÍNH: {score}%.\nĐIỂM TƯƠNG HỢP: {harmonies}\nĐIỂM XUNG KHẮC: {conflicts}"
+        )
+    return _respond(instructions, user, _MAX_OUTPUT_TOKENS)
 
 
 def _respond(instructions: str, input_text: str, max_output_tokens: int) -> str:

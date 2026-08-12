@@ -16,7 +16,7 @@ from flask import Blueprint, abort, render_template, send_from_directory
 from auth import current_user, is_configured
 from registry import SUB_APPS
 
-from .api import api_token
+from .api import api_token, is_admin
 
 import os
 
@@ -38,14 +38,17 @@ def index():
     # operator — never the token value itself.
     #
     # The Task builder's "App name" picker is owner-scoped: it lists only the apps the signed-in user
-    # owns, plus a "create a new app" choice. Signed out (with auth enabled) it lists nothing and the
-    # create option is disabled. When Google sign-in is not configured at all, ownership cannot be
-    # enforced, so the picker falls back to every app — the capability disables only itself.
+    # owns, plus a "create a new app" choice. An **admin** account sees every app, so it can file a
+    # task against any of them. Signed out (with auth enabled) it lists nothing and the create option
+    # is disabled. When Google sign-in is not configured at all, ownership cannot be enforced, so the
+    # picker falls back to every app — the capability disables only itself.
     user = current_user()
     owner_email = (user or {}).get("email") if user else None
     auth_enabled = is_configured()
 
     if not auth_enabled:
+        app_names = [sub.name for sub in SUB_APPS]
+    elif owner_email and is_admin(owner_email):
         app_names = [sub.name for sub in SUB_APPS]
     elif owner_email:
         app_names = [sub.name for sub in SUB_APPS if sub.owner == owner_email]

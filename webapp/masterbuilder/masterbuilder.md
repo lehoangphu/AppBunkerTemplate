@@ -18,15 +18,26 @@ A human **dashboard** at `/masterbuilder/` fills and watches the queue; the JSON
 The dashboard has three tabs. **Task builder** files one task: an **App name** picker and a **Task
 instruction** box. The picker is **owner-scoped** — it lists only the apps the signed-in user owns
 (from `registry.SUB_APPS`, filtered by `SubApp.owner == current_user().email`), plus a "Create a new
-app…" choice that reveals a free-text field. **Signed out** (with Google sign-in configured) the
-picker is empty, the "Create a new app…" option is `disabled`/greyed, the **Add task** button is
-disabled, and a note invites the user to sign in. When sign-in is **not configured at all**,
+app…" choice that reveals a free-text field. **Admin accounts** (listed in
+`masterbuilder.api.ADMIN_EMAILS`, currently `lehoangphu@gmail.com`, matched case-insensitively) are
+the exception: they see **every** app in the picker and may file a task against any of them. **Signed
+out** (with Google sign-in configured) the
+picker is empty and **the whole App name `<select>` is `disabled`/greyed**, the "Create a new app…"
+option is `disabled`/greyed, the **Add task** button is disabled/greyed, and a note invites the user
+to sign in. Disabled controls carry a `:disabled` style (reduced opacity, `not-allowed` cursor) so
+they read as unclickable. When sign-in is **not configured at all**,
 ownership cannot be enforced, so the picker falls back to every app (the check disables only itself).
 On submit it POSTs `title = <app name>`, `payload = {app, instruction, createApp?}` (`createApp:
-true` only for a new app). The server then stamps `payload.owner` with the **signed-in creator's
-email** (read from the shared auth session, never the request body), so the app the task builds is
-owned by whoever filed it, and stamps `payload.taskTitle` with an **auto-generated short title**
-summarising the instruction (see [Auto-generated task titles](#auto-generated-task-titles)).
+true` only for a new app). The **App name picker is sticky**: the last-selected app is remembered in
+`localStorage` under `mb-app-selected` and re-selected on the next page load — even after a browser
+restart — and after a task is filed the picker **stays on the app just added** instead of snapping
+back to the first app, since tasks are usually filed in batches for one app. `"__new__"` (Create a
+new app…) is never persisted, so a reload never reopens the create field; a brand-new app is not yet
+an option in the list, so the picker falls back to the first app while the name is remembered and
+re-selected once that app exists. The server then stamps `payload.owner` with the **signed-in
+creator's email** (read from the shared auth session, never the request body), so the app the task
+builds is owned by whoever filed it, and stamps `payload.taskTitle` with an **auto-generated short
+title** summarising the instruction (see [Auto-generated task titles](#auto-generated-task-titles)).
 **Queue** shows **three tables — Pending, Running and Completed** — each
 listing the latest 5 tasks with a numbered pager (1, 2, …) at the bottom right; the Chat-style **tab
 badge counts the pending tasks**. The tables are **read-only in the UI** — there are no per-row
@@ -47,18 +58,33 @@ claimed` (how long it ran), **Waiting** = `claimed − created` (how long it wai
 formatted compactly (`8s`, `3m 12s`, `1h 5m`, `2d 3h`).
 
 **Stat** (to the right of Queue) is a read-only dashboard over the whole queue, served by one
-`GET /api/stats` call. At the top, seven **summary cards**: total tasks, pending, running, completed,
-distinct apps, distinct users, and the average run time of completed tasks (`completed − claimed`).
-Below them, a **Tasks per app** section draws one proportional bar per app — stacked done / running /
-pending segments — labelled with the total and how many are done, sorted by total descending. A
-**segmented control** then switches a fourth view between **By day**, **By week** and **By user**:
-the two time views draw one bar per bucket (created tasks as the main bar, completed as a thin
-underline) so the same series reads as an activity timeline; the user view is one bar per owner
-(total, with the done count). **Time buckets are keyed in UTC** and a note says so. Everything is
-computed by a single pass over the tasks server-side (`store.stats()`), so no backend-specific JSON
-operators are used and it behaves identically on any database. The Stat tab loads when first opened
-and on its **Refresh** button; like the Queue, its fetch is same-origin so it is authorised even when
-a token is set, and it degrades to an explanatory error line when the database is down.
+`GET /api/stats` call. At the top, eight **summary cards**: total tasks, pending, running, completed,
+distinct apps, distinct users, the average run time of completed tasks (`completed − claimed`), and
+the **total USD cost** across every task (see [Task cost](#task-cost)). Below them, a **Tasks per
+app** section draws one proportional bar per app — stacked done / running / pending segments —
+labelled with the total, how many are done, **and that app's aggregated USD cost**, sorted by total
+descending. A **segmented control** then switches a fourth view between **By day**, **By week** and
+**By user**: the two time views draw one bar per bucket (created tasks as the main bar, completed as
+a thin underline) so the same series reads as an activity timeline; the user view is one bar per
+owner (total, the done count, **and that user's aggregated USD cost**). **Time buckets are keyed in
+UTC** and a note says so. Everything is computed by a single pass over the tasks server-side
+(`store.stats()`), so no backend-specific JSON operators are used and it behaves identically on any
+database. The Stat tab loads when first opened and on its **Refresh** button; like the Queue, its
+fetch is same-origin so it is authorised even when a token is set, and it degrades to an explanatory
+error line when the database is down.
+
+## Task cost
+
+The queue has no per-token billing wired in, so a task's **USD cost is priced from its runtime**: an
+agent holds a session for as long as a task runs, and that compute is what money is spent on. Cost is
+`running_hours * rate`, where `rate` is a flat USD/hour — `6.0` by default, overridable with the
+**`MASTERBUILDER_COST_USD_PER_HOUR`** environment variable so the operator can match a real
+machine/model bill without a code change. A **ready** task has not run yet, so it costs `$0`; a
+**running** task accrues cost from when it was claimed up to now (so its cost is live); a **completed**
+task's cost is fixed at its `claimed → completed` span. `store._task_cost_usd` prices one task and
+`store.stats()` sums it into `totals.costUsd` and into each `byApp[].cost` / `byUser[].cost`, all
+rounded to cents. Timestamps are coerced to UTC before subtracting, so a naive/aware mismatch on any
+backend can never raise. `totals.costRateUsdPerHour` echoes the rate in use.
 
 ## Auto-generated task titles
 
@@ -222,6 +248,13 @@ scoping, which is convenience only). With Google sign-in configured:
   file work against someone else's app;
 - **a new app** (`payload.createApp`) → always allowed; the signer becomes its owner.
 
+**Admins bypass the app-match check.** An account in `masterbuilder.api.ADMIN_EMAILS`
+(currently `lehoangphu@gmail.com`, matched case-insensitively via `api.is_admin`) may file a task
+against **any** app. When an admin files against an existing app, `payload.owner` is stamped with
+that **app's** registered owner (so the app owner is the one credited/notified), not the admin's
+email; for a new or unknown app the admin becomes the owner. A signed-in admin also sees every app
+in the Task builder picker (`__init__.index`). Admins are still required to be signed in.
+
 The owner is read from the session, never the body, so it cannot be spoofed. When sign-in is not
 configured, this check is skipped and creation stays open.
 
@@ -272,7 +305,8 @@ Wiring (per AGENTS.md):
   `app.register_blueprint(masterbuilder_bp)`.
 - `webapp/registry.py` — a `SubApp` (name `MasterBuilder`, url `/masterbuilder`, theme `#0f766e`,
   short_name `MasterBuilder`), so it auto-appears on the home launcher and is PWA-ready.
-- `.env.example` — `MASTERBUILDER_API_TOKEN=` (blank) with an explanatory comment.
+- `.env.example` — `MASTERBUILDER_API_TOKEN=` and `MASTERBUILDER_COST_USD_PER_HOUR=` (both blank)
+  with explanatory comments.
 
 ## Architecture and why it is shaped this way
 
@@ -420,7 +454,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 | --- | --- | --- | --- |
 | `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt}], count}` | `401`, `503` |
 | `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE}` where `PAGE = {items:[…], total, page, pages, perPage}` | `401`, `503` |
-| `GET /api/stats` | Aggregated statistics over the whole queue — powers the Stat tab | `200 {totals:{ready,running,done,total,apps,users,avgCompleteSeconds}, byApp:[{app,total,ready,running,done}], byUser:[{user,total,done}], byDay:[{date,created,completed}], byWeek:[{week,created,completed}]}`; time buckets are UTC (day series capped to the last 60, week series to the last 26) | `401`, `503` |
+| `GET /api/stats` | Aggregated statistics over the whole queue — powers the Stat tab | `200 {totals:{ready,running,done,total,apps,users,avgCompleteSeconds,costUsd,costRateUsdPerHour}, byApp:[{app,total,ready,running,done,cost}], byUser:[{user,total,done,cost}], byDay:[{date,created,completed}], byWeek:[{week,created,completed}]}`; `cost`/`costUsd` are USD priced from task runtime (see [Task cost](#task-cost)); time buckets are UTC (day series capped to the last 60, week series to the last 26) | `401`, `503` |
 | `POST /api/tasks` | Create a task (optionally with attached pictures) | `201 {taskId,title,payload,priority,status,createdAt,pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
 | `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
 | `DELETE /api/tasks/{taskId}` | **Claim by id.** Atomic `ready → running`, returns the task | `200 {taskId, task:{…}}` | **`404 {error:"not_found", taskId}`** already claimed/gone; `401`, `503` |
@@ -446,7 +480,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 
 ## Auth
 
-One optional env var, **`MASTERBUILDER_API_TOKEN`**:
+Two optional env vars. The first, **`MASTERBUILDER_API_TOKEN`**, guards the API:
 
 - **Unset (default):** the `/api` endpoints are open (dev convenience) and `/config` reports
   `apiAuth: false`.
@@ -459,6 +493,10 @@ One optional env var, **`MASTERBUILDER_API_TOKEN`**:
 
 The token is only pushed to the App Service if the app is shipped and production protection is
 wanted; locally and in `.env.example` it is blank (open).
+
+The second, **`MASTERBUILDER_COST_USD_PER_HOUR`**, sets the USD/hour rate the Stat tab prices task
+runtime at (default `6.0`; see [Task cost](#task-cost)). It is blank in `.env.example` — unset falls
+back to the default.
 
 ## Database — `masterbuilder_tasks`
 
@@ -561,9 +599,11 @@ safe.
 - `GET /api/board` reports `counts.{ready,running,done}` and pages each table 5 at a time
   (`total`, `page`, `pages`); the tab badge tracks `counts.ready`.
 - `GET /api/stats` returns `totals`, `byApp`, `byUser`, `byDay`, `byWeek`; per-app rows carry
-  `ready/running/done`, time buckets carry `created/completed`, and totals are internally consistent
-  (`ready + running + done == total`). The Stat tab renders cards, the per-app bars and the
-  day/week/user views, and re-renders on a language toggle.
+  `ready/running/done` plus `cost`, per-user rows carry `cost`, `totals` carries `costUsd` and
+  `costRateUsdPerHour`, time buckets carry `created/completed`, and totals are internally consistent
+  (`ready + running + done == total`). The Stat tab renders cards (incl. total cost), the per-app
+  bars (with per-app cost) and the day/week/user views (user rows show per-user cost), and re-renders
+  on a language toggle.
 - `POST /api/tasks/claim` drains in priority order and returns `204` when empty; concurrent claimers
   get unique ids (no double-work) via `FOR UPDATE SKIP LOCKED`.
 - Token auth: no token / wrong token → `401`; correct bearer → `200`; same-origin dashboard fetch →

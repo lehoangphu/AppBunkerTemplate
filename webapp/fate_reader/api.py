@@ -1,7 +1,8 @@
 """JSON API for Fate Reader.
 
 Three concerns, all stateless: cast a chart from birth data (``/chart``), read the chart with the AI
-(``/interpret`` for the six aspects, ``/dai-van`` for the periods), and answer questions about it
+(``/interpret`` for the six aspects, ``/dai-van`` for the đại vận overview and ``/dai-van/detail``
+for one period's year-by-year reading), and answer questions about it
 (``/chat``). The chart maths never needs the network, so ``/chart`` always works; the AI routes report
 ``enabled: false`` and a clean 503 when terra is unconfigured, per the platform degradation rule.
 
@@ -15,7 +16,7 @@ from flask import jsonify, request
 
 import auth
 
-from . import llm, store, tuvi
+from . import compare, llm, store, translate, tuvi
 
 _MIN_YEAR = 1900
 _MAX_YEAR = 2100
@@ -27,6 +28,7 @@ _MSG = {
         "no_chart": "Thiếu dữ liệu lá số.",
         "ai_off_read": "Luận giải AI chưa được cấu hình.",
         "ai_off_chat": "Đối thoại AI chưa được cấu hình.",
+        "bad_period": "Thiếu hoặc sai chỉ số đại vận.",
         "birth_nan": "Ngày, tháng, năm và giờ sinh phải là số.",
         "gender": "Giới tính phải là 'nam' hoặc 'nữ'.",
         "month": "Tháng sinh phải từ 1 đến 12.",
@@ -37,11 +39,14 @@ _MSG = {
         "need_name": "Vui lòng đặt tên cho bộ lá số.",
         "save_off": "Chức năng lưu chưa sẵn sàng.",
         "not_found": "Không tìm thấy lá số đã lưu.",
+        "no_other": "Vui lòng chọn một lá số của người khác để so sánh.",
+        "other_not_found": "Không tìm thấy lá số của người khác để so sánh.",
     },
     "en": {
         "no_chart": "Chart data is missing.",
         "ai_off_read": "AI interpretation is not configured.",
         "ai_off_chat": "AI dialogue is not configured.",
+        "bad_period": "The major-period index is missing or invalid.",
         "birth_nan": "Day, month, year and birth hour must be numbers.",
         "gender": "Gender must be 'male' or 'female'.",
         "month": "Birth month must be between 1 and 12.",
@@ -52,6 +57,8 @@ _MSG = {
         "need_name": "Please give this chart a name.",
         "save_off": "Saving is not available right now.",
         "not_found": "Saved chart not found.",
+        "no_other": "Please choose another person's chart to compare with.",
+        "other_not_found": "That other person's chart could not be found.",
     },
 }
 
@@ -86,12 +93,37 @@ def register_api(bp) -> None:
         if error:
             return jsonify({"error": "invalid_request", "message": error}), 400
         try:
+            view_year = data.get("viewYear")
+            view_year = int(view_year) if view_year not in (None, "") else None
             result = tuvi.build_chart(
-                birth["day"], birth["month"], birth["year"], birth["hour"], birth["gender"]
+                birth["day"], birth["month"], birth["year"], birth["hour"], birth["gender"],
+                view_year=view_year,
             )
         except (ValueError, KeyError) as exc:
             return jsonify({"error": "invalid_request", "message": str(exc)}), 400
         return jsonify({"birth": birth, "chart": result.to_dict()})
+
+    @bp.route("/api/translate", methods=["POST"])
+    def translate_chart():
+        """Translate a cast chart's Vietnamese display strings to English for the English UI.
+
+        Returns ``{"translations": {<vi>: <en>}}``. Only meaningful for English readers; a Vietnamese
+        request gets an empty map (the chart is already Vietnamese). Per the platform degradation
+        rule, when terra is unconfigured the map still carries the deterministic glossary terms (the
+        client falls back to the Vietnamese original for anything absent), so the page never breaks.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        if lang != "en":
+            return jsonify({"translations": {}})
+        try:
+            translations = translate.translate_chart(chart)
+        except translate.TranslateError as exc:
+            return jsonify({"error": "llm", "message": str(exc)}), 502
+        return jsonify({"translations": translations})
 
     @bp.route("/api/interpret", methods=["POST"])
     def interpret():
@@ -108,6 +140,28 @@ def register_api(bp) -> None:
             return jsonify({"error": "llm", "message": str(exc)}), 502
         return jsonify({"aspects": aspects})
 
+    @bp.route("/api/aspect-detail", methods=["POST"])
+    def aspect_detail():
+        """A deep, structured reading of ONE life aspect, fetched when the reader expands its card.
+
+        The summary-first UX: ``/api/interpret`` returns short per-aspect summaries; this returns the
+        in-depth reading for a single ``aspect`` key on demand, so each call stays within the model's
+        token budget and only the aspects the reader opens cost a call.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        key = str(data.get("aspect") or "").strip()
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        if not llm.is_enabled():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
+        try:
+            text = llm.interpret_aspect_detail(chart, key, lang)
+        except llm.LLMError as exc:
+            return jsonify({"error": "llm", "message": str(exc)}), 502
+        return jsonify({"aspect": key, "detail": text})
+
     @bp.route("/api/dai-van", methods=["POST"])
     def dai_van():
         data = request.get_json(silent=True) or {}
@@ -118,7 +172,26 @@ def register_api(bp) -> None:
         if not llm.is_enabled():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
         try:
-            text = llm.interpret_dai_van(chart, lang)
+            summary = llm.interpret_dai_van(chart, lang)
+        except llm.LLMError as exc:
+            return jsonify({"error": "llm", "message": str(exc)}), 502
+        return jsonify({"summary": summary, "periods": llm.dai_van_periods(chart)})
+
+    @bp.route("/api/dai-van/detail", methods=["POST"])
+    def dai_van_detail():
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        try:
+            index = int(data.get("index"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["bad_period"]}), 400
+        if not llm.is_enabled():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
+        try:
+            text = llm.interpret_dai_van_detail(chart, index, lang)
         except llm.LLMError as exc:
             return jsonify({"error": "llm", "message": str(exc)}), 502
         return jsonify({"text": text})
@@ -173,7 +246,10 @@ def register_api(bp) -> None:
         if not isinstance(chart, dict) or not isinstance(birth, dict):
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         try:
-            saved = store.save_chart(user["sub"], name, {"birth": birth, "chart": chart})
+            saved = store.save_chart(
+                user["sub"], name, {"birth": birth, "chart": chart},
+                owner_name=user.get("name") or user.get("email") or "",
+            )
         except store.SAVE_ERRORS:
             return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
         return jsonify(saved)
@@ -209,6 +285,68 @@ def register_api(bp) -> None:
         if not removed:
             return jsonify({"error": "not_found", "message": _MSG[lang]["not_found"]}), 404
         return jsonify({"ok": True})
+
+    # --- Compare against another account's saved chart ----------------------
+
+    @bp.route("/api/others", methods=["GET"])
+    def others_list():
+        """The charts *other* users have saved, offered as targets to compare against."""
+        lang = _lang(request.args)
+        user = auth.current_user()
+        if not user or not user.get("sub"):
+            return jsonify({"error": "unauthorized", "message": _MSG[lang]["need_login"]}), 401
+        if not store.is_configured():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        try:
+            items = store.list_other_charts(user["sub"])
+        except store.SAVE_ERRORS:
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        return jsonify({"charts": items})
+
+    @bp.route("/api/compare", methods=["POST"])
+    def compare_charts():
+        """Compare the posted (current) chart against another account's saved chart.
+
+        Returns the deterministic tương hợp / xung khắc breakdown always, and an optional AI
+        narrative (``analysis``) when terra is configured — mirroring the app's degradation rule so
+        the comparison still works with the reading layer off.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        user = auth.current_user()
+        if not user or not user.get("sub"):
+            return jsonify({"error": "unauthorized", "message": _MSG[lang]["need_login"]}), 401
+        if not store.is_configured():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        chart = data.get("chart")
+        other_id = str(data.get("otherId") or "").strip()
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        if not other_id:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_other"]}), 400
+        try:
+            other = store.get_chart_for_compare(user["sub"], other_id)
+        except store.SAVE_ERRORS:
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        if other is None or not isinstance(other.get("chart"), dict):
+            return jsonify({"error": "not_found", "message": _MSG[lang]["other_not_found"]}), 404
+
+        result = compare.compare(chart, other["chart"], lang)
+        # The AI narrative is a bonus on top of the always-available deterministic result. A model
+        # failure must not sink the comparison, so it is best-effort.
+        analysis = ""
+        if llm.is_enabled():
+            try:
+                analysis = llm.compare_charts(chart, other["chart"], result, lang)
+            except llm.LLMError:
+                analysis = ""
+        return jsonify(
+            {
+                "comparison": result,
+                "analysis": analysis,
+                "other": {"id": other["id"], "name": other["name"], "owner": other.get("owner", "")},
+            }
+        )
 
 
 def _read_birth(data: dict, lang: str = "vi") -> tuple[dict, str]:

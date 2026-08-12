@@ -40,7 +40,7 @@
     <form id="mb-add" class="mb-form" autocomplete="off">
       <label class="mb-field">
         <span data-i18n="field.appName">App name</span>
-        <select id="mb-app" class="mb-input mb-select" required>
+        <select id="mb-app" class="mb-input mb-select" required {% if auth_enabled and not signed_in %}disabled{% endif %}>
           {% for app in apps %}
           <option value="{{ app }}">{{ app }}</option>
           {% endfor %}

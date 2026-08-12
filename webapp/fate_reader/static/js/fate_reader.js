@@ -26,6 +26,9 @@
     authed: false,      // the visitor is signed in
     savedCharts: [],    // this user's saved charts (summaries)
     savedFilter: "",    // the current saved-charts filter query (by name)
+    otherCharts: [],    // other users' saved charts (summaries) offered for comparison
+    tr: {},             // {vi: en} translation map for the English chart board (empty in Vietnamese)
+    aspectDetails: {},  // {aspectKey: detailText} deep readings fetched lazily when a card is expanded
   };
 
   var PENDING_KEY = "fate_reader.pending"; // a cast chart stashed across the sign-in round-trip
@@ -71,7 +74,7 @@
       "confirm.editApply": "Xong",
       "confirm.voice": "🎙️ Sửa bằng giọng nói",
       "panel.aspects.title": "Luận giải theo khía cạnh",
-      "panel.aspects.btn": "Xem luận giải",
+      "panel.aspects.btn": "Xem tóm tắt",
       "panel.daivan.title": "Tử vi theo đại vận",
       "panel.daivan.btn": "Xem đại vận",
       "panel.chat.title": "Đối thoại với AI",
@@ -113,6 +116,24 @@
       "chat.placeholder": "Ví dụ: Sao Thất Sát nghĩa là gì?",
       "chat.voice.title": "Hỏi bằng giọng nói",
       "chat.send": "Gửi",
+      "panel.compare.title": "So sánh với người khác",
+      "compare.intro": "Chọn một lá số do người khác đã lưu để xem hai lá số tương hợp hay xung khắc ở đâu.",
+      "compare.signinHint": "Đăng nhập để so sánh lá số của bạn với lá số người khác.",
+      "compare.signin": "Đăng nhập",
+      "compare.pick": "Lá số của người khác",
+      "compare.go": "So sánh",
+      "compare.comparing": "Đang so sánh…",
+      "compare.empty": "Chưa có lá số nào của người khác để so sánh.",
+      "compare.fail": "Không so sánh được. Vui lòng thử lại.",
+      "compare.needPick": "Vui lòng chọn một lá số để so sánh.",
+      "compare.score": "Mức độ hợp",
+      "compare.harmonies": "Điểm tương hợp",
+      "compare.conflicts": "Điểm xung khắc",
+      "compare.neutral": "Ghi chú",
+      "compare.analysis": "Luận giải của AI",
+      "compare.anon": "một người dùng ẩn danh",
+      "compare.withWho": "So với: ",
+      "compare.optNoName": "Lá số không tên",
       "restart": "Lập lá số khác",
       "err.needDate": "Vui lòng chọn ngày sinh.",
       "err.castFail": "Không lập được lá số.",
@@ -120,9 +141,20 @@
       "err.conn": "Có lỗi kết nối. Vui lòng thử lại.",
       "read.loading": "Đang luận giải…",
       "read.loadingDaiVan": "Đang luận giải đại vận…",
+      "read.loadingDaiVanDetail": "Đang luận giải đại vận này…",
+      "daivan.summaryTitle": "Tổng quan đại vận (đến 80 tuổi)",
+      "daivan.detailHint": "Chạm vào một đại vận để xem luận giải chi tiết từng năm.",
+      "daivan.periodWord": "Đại vận",
+      "daivan.ageUnit": "tuổi",
+      "daivan.palaceWord": "cung",
       "read.fail": "Không luận giải được.",
       "read.conn": "Lỗi kết nối.",
       "read.empty": "Chưa có nội dung luận giải.",
+      "read.summaryHint": "Tóm tắt sáu khía cạnh — bấm một khía cạnh để xem luận giải chi tiết.",
+      "read.detailShow": "Xem chi tiết",
+      "read.detailHide": "Thu gọn",
+      "read.detailLoading": "Đang luận giải chi tiết…",
+      "read.detailFail": "Không luận giải chi tiết được.",
       "chat.thinking": "…",
       "chat.fail": "Xin lỗi, chưa trả lời được.",
       "sum.lunar": "Âm lịch",
@@ -136,6 +168,13 @@
       "sum.tuTru": "Tứ trụ (bát tự)",
       "sum.tuTruNote": "Bảng ngũ hành trên được tính từ tứ trụ này.",
       "sum.personality": "Nét tính cách nổi bật",
+      "sum.chuSao": "Cân lượng & sao chủ",
+      "sum.canLuong": "Cân lượng",
+      "sum.menhChu": "Chủ mệnh",
+      "sum.thanChu": "Chủ thân",
+      "sum.laiNhan": "Lai nhân cung",
+      "sum.namXem": "Năm xem",
+      "sum.tuoi": " tuổi",
       "sum.method": "Cơ sở tính toán & phiên bản",
       "sum.verify": "Kiểm chứng giờ sinh",
       "sum.verifyBody1": "Cung Mệnh có ",
@@ -150,6 +189,9 @@
       "center.menh": " · Mệnh ",
       "center.hour": "Giờ ",
       "cell.than": "Thân",
+      "cell.daiHan": "ĐH",
+      "legend.bright": "Độ sáng: M Miếu · V Vượng · Đ Đắc · B Bình hòa · H Hãm",
+      "legend.luu": "L. = lưu tinh (sao theo năm xem)",
     },
     en: {
       "doc.title": "Fate Reader — Vietnamese Astrology",
@@ -182,7 +224,7 @@
       "confirm.editApply": "Done",
       "confirm.voice": "🎙️ Edit by voice",
       "panel.aspects.title": "Reading by life aspect",
-      "panel.aspects.btn": "Show reading",
+      "panel.aspects.btn": "Show summary",
       "panel.daivan.title": "Major life periods (đại vận)",
       "panel.daivan.btn": "Show life periods",
       "panel.chat.title": "Chat with the AI",
@@ -224,6 +266,24 @@
       "chat.placeholder": "e.g. What does the star Thất Sát mean?",
       "chat.voice.title": "Ask by voice",
       "chat.send": "Send",
+      "panel.compare.title": "Compare with others",
+      "compare.intro": "Pick a chart another person has saved to see where the two charts are in harmony or in conflict.",
+      "compare.signinHint": "Sign in to compare your chart with other people's charts.",
+      "compare.signin": "Sign in",
+      "compare.pick": "Another person's chart",
+      "compare.go": "Compare",
+      "compare.comparing": "Comparing…",
+      "compare.empty": "No one else has saved a chart to compare with yet.",
+      "compare.fail": "Couldn't compare. Please try again.",
+      "compare.needPick": "Please choose a chart to compare with.",
+      "compare.score": "Compatibility",
+      "compare.harmonies": "Points of harmony",
+      "compare.conflicts": "Points of conflict",
+      "compare.neutral": "Notes",
+      "compare.analysis": "AI reading",
+      "compare.anon": "an anonymous reader",
+      "compare.withWho": "Compared with: ",
+      "compare.optNoName": "Untitled chart",
       "restart": "Cast another chart",
       "err.needDate": "Please choose a birth date.",
       "err.castFail": "Could not cast the chart.",
@@ -231,9 +291,20 @@
       "err.conn": "Connection error. Please try again.",
       "read.loading": "Interpreting…",
       "read.loadingDaiVan": "Interpreting the major life periods…",
+      "read.loadingDaiVanDetail": "Interpreting this period…",
+      "daivan.summaryTitle": "Major periods overview (to age 80)",
+      "daivan.detailHint": "Tap a period to see its detailed year-by-year reading.",
+      "daivan.periodWord": "Period",
+      "daivan.ageUnit": "yrs",
+      "daivan.palaceWord": "palace",
       "read.fail": "Could not produce a reading.",
       "read.conn": "Connection error.",
       "read.empty": "No reading available yet.",
+      "read.summaryHint": "A summary of all six aspects — tap one to read the detailed interpretation.",
+      "read.detailShow": "Show details",
+      "read.detailHide": "Hide details",
+      "read.detailLoading": "Interpreting in depth…",
+      "read.detailFail": "Could not produce a detailed reading.",
       "chat.thinking": "…",
       "chat.fail": "Sorry, I couldn't answer that.",
       "sum.lunar": "Lunar date",
@@ -247,6 +318,13 @@
       "sum.tuTru": "Four Pillars (bát tự)",
       "sum.tuTruNote": "The five-element balance above is tallied from these pillars.",
       "sum.personality": "Key personality traits",
+      "sum.chuSao": "Bone weight & master stars",
+      "sum.canLuong": "Bone weight",
+      "sum.menhChu": "Life master",
+      "sum.thanChu": "Body master",
+      "sum.laiNhan": "Origin palace",
+      "sum.namXem": "Viewing year",
+      "sum.tuoi": " yrs",
       "sum.method": "Method & version",
       "sum.verify": "Check the birth hour",
       "sum.verifyBody1": "The Life palace holds ",
@@ -261,6 +339,9 @@
       "center.menh": " · Life ",
       "center.hour": "Hour ",
       "cell.than": "Body",
+      "cell.daiHan": "MP",
+      "legend.bright": "Brightness: M Exalted · V Prosperous · Đ Favorable · B Neutral · H Fallen",
+      "legend.luu": "L. = annual star (for the viewing year)",
     },
   };
 
@@ -268,6 +349,29 @@
     var table = STR[lang] || STR.vi;
     if (key in table) return table[key];
     return (STR.vi[key] !== undefined) ? STR.vi[key] : key;
+  }
+
+  // Translate a *chart data* string (a star / palace / branch name, or a highlight sentence) to
+  // English using the map fetched from /api/translate. In Vietnamese, or when a term has no
+  // translation yet, the original Vietnamese is returned unchanged.
+  function tx(text) {
+    if (lang !== "en" || !text) return text;
+    var mapped = state.tr[text];
+    return (typeof mapped === "string" && mapped) ? mapped : text;
+  }
+
+  // Fetch the English translation of the current chart's Vietnamese strings, then run `cb`. A no-op
+  // (empty map) in Vietnamese or without a chart. Failures degrade silently to the Vietnamese chart.
+  function fetchTranslations(cb) {
+    if (lang !== "en" || !state.chart) {
+      state.tr = {};
+      if (cb) cb();
+      return;
+    }
+    postJSON("/api/translate", { chart: state.chart, lang: lang }).then(function (res) {
+      state.tr = (res.ok && res.data && res.data.translations) ? res.data.translations : {};
+      if (cb) cb();
+    }).catch(function () { state.tr = {}; if (cb) cb(); });
   }
 
   function applyI18n() {
@@ -306,6 +410,9 @@
     // The hour dropdowns hold language-specific labels — repopulate them, keeping the selection.
     if ($("fr-hour")) populateHours($("fr-hour"));
     if ($("fr-edit-hour")) populateHours($("fr-edit-hour"));
+    // The edit month dropdown likewise carries localized labels (English month names / Vietnamese
+    // numbers) over numeric values — repopulate it too so a switch relabels without losing the pick.
+    if ($("fr-edit-month")) populateMonths($("fr-edit-month"));
     // Re-render whatever dynamic view is on screen so it matches the new language.
     if (state.birth && !$("fr-step-confirm").hidden) renderConfirm();
     if (state.chart && !$("fr-step-chart").hidden) renderChart();
@@ -329,6 +436,16 @@
     ],
   };
   function hoursTable() { return HOURS_BY_LANG[lang] || HOURS_BY_LANG.vi; }
+  // Month labels per language. Vietnamese keeps the bare number (as the rest of the UI does);
+  // English shows the month name so a reader edits by name — but the option *value* is always the
+  // numeric month, so whatever the user picks is normalised into the same `month` metadata field
+  // the Vietnamese version uses.
+  var MONTHS_BY_LANG = {
+    vi: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
+    en: ["January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December"],
+  };
+  function monthsTable() { return MONTHS_BY_LANG[lang] || MONTHS_BY_LANG.vi; }
   // Grid placement of each branch on the traditional 4×4 địa bàn (col/row, 1-indexed).
   var GRID = {
     5: [1, 1], 6: [2, 1], 7: [3, 1], 8: [4, 1],
@@ -562,6 +679,22 @@
     if (prev !== "") select.value = prev;
   }
 
+  // The month select carries language-specific labels (English month names, Vietnamese numbers)
+  // while its option values stay the numeric month, so an edit made through the English interface
+  // is translated/normalised straight into the numeric `month` metadata field. Mirrors
+  // populateHours: repopulate on a language switch while preserving the current selection.
+  function populateMonths(select) {
+    var prev = select.value;
+    select.innerHTML = "";
+    monthsTable().forEach(function (label, i) {
+      var opt = document.createElement("option");
+      opt.value = String(i + 1);
+      opt.textContent = label;
+      select.appendChild(opt);
+    });
+    if (prev !== "") select.value = prev;
+  }
+
   function initInput() {
     populateHours($("fr-hour"));
 
@@ -634,7 +767,7 @@
     var daySel = $("fr-edit-day");
     for (var d = 1; d <= 31; d++) daySel.add(new Option(String(d), String(d)));
     var monthSel = $("fr-edit-month");
-    for (var m = 1; m <= 12; m++) monthSel.add(new Option(String(m), String(m)));
+    populateMonths(monthSel);
     populateHours($("fr-edit-hour"));
 
     $("fr-confirm-edit").addEventListener("click", function () {
@@ -713,37 +846,56 @@
       okBtn.textContent = okLabel;
     }
 
-    // Casting is pure, idempotent maths server-side, so a transient network blip or a
-    // busy-worker 5xx is safe to retry rather than dead-ending the user with an error.
-    function attempt(triesLeft) {
-      postJSON("/api/chart", body).then(function (res) {
-        if (!res.ok) {
-          if (res.status >= 500 && triesLeft > 0) {
-            setTimeout(function () { attempt(triesLeft - 1); }, 700);
-            return;
-          }
-          err.textContent = (res.data && res.data.message) || t("err.castFail");
-          err.hidden = false;
+    function fail(message) {
+      err.textContent = message;
+      err.hidden = false;
+      done();
+    }
+
+    // Casting is pure, idempotent maths server-side and normally answers in well under a second, so
+    // any failure is transient: a mobile-network stall, or a brief server restart/blip. Ride it out
+    // rather than dead-ending the user with a connection error. Each try uses a short timeout (so a
+    // stalled request is abandoned and retried quickly instead of hanging for the full 20s default),
+    // and tries are spaced by exponential backoff so a few seconds of server unavailability is
+    // survived. Only a real client error (4xx, e.g. bad birth data) stops early — it cannot fix
+    // itself. The button keeps showing "casting…" throughout, so a retry is invisible to the user.
+    var MAX_ATTEMPTS = 5;
+
+    function retry(n, lastMessage) {
+      if (n >= MAX_ATTEMPTS) {
+        fail(lastMessage);
+        return;
+      }
+      setTimeout(function () { attempt(n + 1); }, Math.min(600 * Math.pow(2, n - 1), 4000));
+    }
+
+    function attempt(n) {
+      postJSON("/api/chart", body, { timeoutMs: 8000 }).then(function (res) {
+        if (res.ok) {
+          state.chart = res.data.chart;
+          state.chatHistory = [];
           done();
+          try {
+            renderChart();
+            show("chart");
+          } catch (e) {
+            // A rendering bug must never masquerade as a connection error or trigger pointless
+            // network retries: the request succeeded, so surface a distinct failure instead.
+            fail(t("err.castFail"));
+          }
           return;
         }
-        state.chart = res.data.chart;
-        state.chatHistory = [];
-        done();
-        renderChart();
-        show("chart");
+        if (res.status < 500) {
+          fail((res.data && res.data.message) || t("err.castFail"));
+          return;
+        }
+        retry(n, (res.data && res.data.message) || t("err.castFail"));
       }).catch(function () {
-        if (triesLeft > 0) {
-          setTimeout(function () { attempt(triesLeft - 1); }, 700);
-          return;
-        }
-        err.textContent = t("err.conn");
-        err.hidden = false;
-        done();
+        retry(n, t("err.conn"));
       });
     }
 
-    attempt(2);
+    attempt(1);
   }
 
   function renderChart() {
@@ -756,10 +908,20 @@
     $("fr-daivan").innerHTML = "";
     $("fr-chat-log").innerHTML = "";
     state.chatHistory = [];
+    state.aspectDetails = {};
     $("fr-load-aspects").disabled = false;
     $("fr-load-daivan").disabled = false;
     toggleAiControls();
     updateSaveUI();
+    // The board above renders with the engine's Vietnamese proper nouns. On the English UI, fetch a
+    // professional English translation of every chart string (star names, palaces, branches, the
+    // highlights) and re-render just the board/summary/export in place — the readings are untouched.
+    fetchTranslations(function () {
+      if (!state.chart) return;
+      renderSummary(state.chart);
+      renderBoard(state.chart);
+      renderExport();
+    });
   }
 
   function renderSummary(c) {
@@ -770,33 +932,42 @@
     var strong = c.elementBalance.strongest;
     var els = Object.keys(elCounts).map(function (k) {
       return '<span class="fr-el" data-strong="' + (k === strong ? 1 : 0) + '">' +
-        k + " " + elCounts[k] + "</span>";
+        tx(k) + " " + elCounts[k] + "</span>";
     }).join("");
 
     var banMenh = c.banMenh
-      ? '<span>' + t("sum.banMenh") + ": <b>" + c.banMenh.name + " (" + c.banMenh.element + ")</b></span>"
+      ? '<span>' + t("sum.banMenh") + ": <b>" + tx(c.banMenh.name) + " (" + tx(c.banMenh.element) + ")</b></span>"
       : "";
 
     var pillarLabels = { "Năm": t("edit.year"), "Tháng": t("edit.month"), "Ngày": t("edit.day"), "Giờ": t("edit.hour") };
     var tuTru = (c.pillars || []).map(function (p) {
-      return '<span class="fr-el">' + (pillarLabels[p.label] || p.label) + " " + p.name + "</span>";
+      return '<span class="fr-el">' + (pillarLabels[p.label] || p.label) + " " + tx(p.name) + "</span>";
     }).join("");
 
     wrap.innerHTML =
       card(t("sum.lunar"),
         lunar.day + "/" + lunar.month + "/" + lunar.year +
-        (lunar.leap ? t("sum.leap") : "") + t("sum.yearWord") + "<b>" + lunar.yearName + "</b>") +
+        (lunar.leap ? t("sum.leap") : "") + t("sum.yearWord") + "<b>" + tx(lunar.yearName) + "</b>") +
       card(t("sum.cuc"),
-        "<b>" + c.cucName + "</b>" + t("sum.cucBody1") + "<b>" + c.menh.branchName +
-        "</b>" + t("sum.cucBody2") + "<b>" + c.than.branchName + "</b>.") +
+        "<b>" + tx(c.cucName) + "</b>" + t("sum.cucBody1") + "<b>" + tx(c.menh.branchName) +
+        "</b>" + t("sum.cucBody2") + "<b>" + tx(c.than.branchName) + "</b>.") +
       (tuTru
         ? card(t("sum.tuTru"),
             '<div class="fr-elements">' + tuTru + "</div>" + banMenh)
         : "") +
       card(t("sum.nguhanh"),
-        '<span>' + (h.elementNote || "") + '</span><div class="fr-elements">' + els + "</div>" +
+        '<span>' + tx(h.elementNote || "") + '</span><div class="fr-elements">' + els + "</div>" +
         '<span class="fr-el-note">' + t("sum.tuTruNote") + "</span>") +
-      card(t("sum.personality"), h.personality || "");
+      card(t("sum.personality"), tx(h.personality || "")) +
+      card(t("sum.chuSao"),
+        "<span>" + t("sum.canLuong") + ": <b>" + (c.canLuong ? tx(c.canLuong.text) : "") + "</b></span>" +
+        "<span>" + t("sum.menhChu") + ": <b>" + tx(c.menhChu || "") + "</b> · " +
+        t("sum.thanChu") + ": <b>" + tx(c.thanChu || "") + "</b></span>" +
+        "<span>" + t("sum.laiNhan") + ": <b>" + tx(c.laiNhanCung || "") + "</b></span>" +
+        (c.viewYear
+          ? "<span>" + t("sum.namXem") + ": <b>" + tx(c.viewYear.yearName) + " (" +
+            c.viewYear.year + ")</b> · " + c.viewYear.age + t("sum.tuoi") + "</span>"
+          : ""));
 
     // A versioned, disclosed basis for the chart — which ruleset (Tứ Hóa table, day boundary, time
     // basis, timezone assumption) produced these placements, so the reading is reproducible and its
@@ -805,7 +976,7 @@
       var rs = c.ruleset;
       var note = (rs.notes && (rs.notes[lang] || rs.notes.vi)) || "";
       var method = '<span>' + note + "</span>";
-      if (rs.disclaimer) method += '<span class="fr-el-note">' + rs.disclaimer + "</span>";
+      if (rs.disclaimer) method += '<span class="fr-el-note">' + tx(rs.disclaimer) + "</span>";
       wrap.innerHTML += card(t("sum.method") + " · " + (rs.id || ""), method);
     }
 
@@ -814,7 +985,7 @@
     hint.className = "fr-sum-card";
     hint.style.gridColumn = "1 / -1";
     hint.innerHTML = "<h3>" + t("sum.verify") + "</h3><p>" + t("sum.verifyBody1") + "<b>" +
-      (h.menhStars.length ? h.menhStars.join(", ") : t("sum.voChinhDien")) +
+      (h.menhStars.length ? h.menhStars.map(tx).join(", ") : t("sum.voChinhDien")) +
       "</b>" + t("sum.verifyBody2") + "</p>";
     wrap.appendChild(hint);
   }
@@ -835,13 +1006,23 @@
       if (p.branch === c.menh.branch) cell.setAttribute("data-menh", "1");
 
       var stars = p.stars.map(function (s) {
-        return '<span class="fr-star" data-kind="' + s.kind + '">' + s.name + "</span>";
+        var b = s.bright
+          ? ' <b class="fr-star-bright" title="' + tx(s.bright) + '">' + s.bright.charAt(0) + "</b>"
+          : "";
+        return '<span class="fr-star" data-kind="' + s.kind + '">' + tx(s.name) + b + "</span>";
       }).join("");
 
+      var dh = "";
+      if (p.daiHan) {
+        dh = '<span class="fr-cell-daihan" title="' + t("cell.daiHan") + " " + p.daiHan.index +
+          '">' + t("cell.daiHan") + " " + p.daiHan.index + " · " + p.daiHan.startAge + "–" +
+          p.daiHan.endAge + "</span>";
+      }
+
       cell.innerHTML =
-        '<div class="fr-cell-head"><span class="fr-cell-name">' + p.name +
-        '</span><span class="fr-cell-branch">' + p.branchName + " · " + p.can + "</span></div>" +
-        (p.isThan ? '<span class="fr-cell-than">' + t("cell.than") + '</span>' : "") +
+        '<div class="fr-cell-head"><span class="fr-cell-name">' + tx(p.name) +
+        '</span><span class="fr-cell-branch">' + tx(p.branchName) + " · " + tx(p.can) + "</span></div>" +
+        (p.isThan ? '<span class="fr-cell-than">' + t("cell.than") + '</span>' : "") + dh +
         '<div class="fr-stars">' + (stars || '<span class="fr-star" data-kind="phụ">—</span>') + "</div>";
       board.appendChild(cell);
     });
@@ -851,9 +1032,13 @@
     center.innerHTML =
       "<h3>" + (state.birth.gender === "nam" ? t("center.male") : t("center.female")) + "</h3>" +
       "<p>" + c.lunar.day + "/" + c.lunar.month + "/" + c.lunar.year +
-      t("center.al") + c.lunar.yearName + "</p>" +
-      "<p>" + c.cucName + t("center.menh") + c.menh.branchName + "</p>" +
-      "<p>" + t("center.hour") + c.hourName + "</p>";
+      t("center.al") + tx(c.lunar.yearName) + "</p>" +
+      "<p>" + tx(c.cucName) + t("center.menh") + tx(c.menh.branchName) + "</p>" +
+      "<p>" + t("center.hour") + tx(c.hourName) + "</p>" +
+      (c.viewYear ? "<p>" + t("sum.namXem") + ": " + tx(c.viewYear.yearName) + " (" +
+        c.viewYear.year + ") · " + c.viewYear.age + t("sum.tuoi") + "</p>" : "") +
+      '<p class="fr-legend">' + t("legend.bright") + "</p>" +
+      '<p class="fr-legend">' + t("legend.luu") + "</p>";
     board.appendChild(center);
   }
 
@@ -873,7 +1058,7 @@
       month: b.month,
       year: b.year,
       hourBranch: branch,
-      hourLabel: HOURS[branch],
+      hourLabel: hoursTable()[branch],
       lunar: c ? c.lunar : null,
       cucName: c ? c.cucName : null,
       menh: c ? c.menh.branchName : null,
@@ -893,11 +1078,11 @@
     ];
     if (md.lunar) {
       lines.push(t("export.lunar") + ": " + md.lunar.day + "/" + md.lunar.month + "/" +
-        md.lunar.year + (md.lunar.leap ? t("sum.leap") : "") + t("sum.yearWord") + md.lunar.yearName);
+        md.lunar.year + (md.lunar.leap ? t("sum.leap") : "") + t("sum.yearWord") + tx(md.lunar.yearName));
     }
     if (md.cucName) {
-      lines.push(t("export.cuc") + ": " + md.cucName +
-        t("sum.cucBody1") + md.menh + t("sum.cucBody2") + md.than + ".");
+      lines.push(t("export.cuc") + ": " + tx(md.cucName) +
+        t("sum.cucBody1") + tx(md.menh) + t("sum.cucBody2") + tx(md.than) + ".");
     }
     if (c && c.ruleset) {
       var rnote = (c.ruleset.notes && (c.ruleset.notes[lang] || c.ruleset.notes.vi)) || "";
@@ -1009,6 +1194,7 @@
         state.authed = !!(me && me.authenticated);
         updateSaveUI();
         loadSavedList();
+        loadOtherCharts();
         restorePending();
       })
       .catch(function () { state.authed = false; updateSaveUI(); });
@@ -1018,13 +1204,14 @@
   // out, or the name+save form when signed in. Only visible on the chart step with a chart present.
   function updateSaveUI() {
     var panel = $("fr-save-panel");
-    if (!panel) return;
+    if (!panel) { updateCompareUI(); return; }
     var onChart = state.chart && !$("fr-step-chart").hidden;
-    if (!state.saveEnabled || !onChart) { panel.hidden = true; return; }
+    if (!state.saveEnabled || !onChart) { panel.hidden = true; updateCompareUI(); return; }
     panel.hidden = false;
     $("fr-save-signin").hidden = state.authed;
     $("fr-save-form").hidden = !state.authed;
     if (state.authed) setSaveStatus("", false);
+    updateCompareUI();
   }
 
   function setSaveStatus(msg, isErr) {
@@ -1238,6 +1425,191 @@
     });
   }
 
+  // --- Compare with other users' charts ----------------------------------
+
+  // The compare panel mirrors the save panel's gating: only on the chart step, only when accounts +
+  // database are configured. Signed out shows a sign-in prompt; signed in shows the picker + result.
+  function updateCompareUI() {
+    var panel = $("fr-compare-panel");
+    if (!panel) return;
+    var onChart = state.chart && !$("fr-step-chart").hidden;
+    if (!state.saveEnabled || !onChart) { panel.hidden = true; return; }
+    panel.hidden = false;
+    $("fr-compare-signin").hidden = state.authed;
+    $("fr-compare-form").hidden = !state.authed;
+    if (state.authed) {
+      renderOtherOptions();
+      setCompareStatus("", false);
+    }
+  }
+
+  function setCompareStatus(msg, isErr) {
+    var el = $("fr-compare-status");
+    if (!el) return;
+    if (!msg) { el.hidden = true; el.textContent = ""; return; }
+    el.textContent = msg;
+    el.hidden = false;
+    el.classList.toggle("fr-compare-err", !!isErr);
+  }
+
+  function loadOtherCharts() {
+    if (!state.saveEnabled || !state.authed) { state.otherCharts = []; renderOtherOptions(); return; }
+    reqJSON("GET", "/api/others?lang=" + lang).then(function (res) {
+      state.otherCharts = (res.ok && res.data && res.data.charts) ? res.data.charts : [];
+      renderOtherOptions();
+    }).catch(function () { state.otherCharts = []; renderOtherOptions(); });
+  }
+
+  // A readable label for one of another user's charts: their name for it, whose it is, and the
+  // birth year/gender so two similar entries can be told apart.
+  function otherOptionLabel(item) {
+    var name = (item && item.name) ? item.name : t("compare.optNoName");
+    var owner = (item && item.owner) ? item.owner : t("compare.anon");
+    var bits = [];
+    if (item && item.birthYear) bits.push(String(item.birthYear));
+    if (item && item.gender) bits.push(genderLabel(item.gender));
+    var tail = bits.length ? " (" + bits.join(", ") + ")" : "";
+    return name + " — " + owner + tail;
+  }
+
+  function renderOtherOptions() {
+    var select = $("fr-compare-select");
+    var empty = $("fr-compare-empty");
+    var goBtn = $("fr-compare-btn");
+    if (!select) return;
+    var prev = select.value;
+    select.innerHTML = "";
+    var items = state.otherCharts || [];
+    items.forEach(function (item) {
+      var opt = document.createElement("option");
+      opt.value = item.id;
+      opt.textContent = otherOptionLabel(item);
+      select.appendChild(opt);
+    });
+    var has = items.length > 0;
+    select.hidden = !has;
+    if (goBtn) goBtn.disabled = !has;
+    if (empty) empty.hidden = has;
+    if (has && prev) {
+      // Preserve the selection across a language-driven re-render when it still exists.
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].id === prev) { select.value = prev; break; }
+      }
+    }
+  }
+
+  function runCompare() {
+    if (!state.chart || !state.birth) return;
+    var select = $("fr-compare-select");
+    var otherId = select ? select.value : "";
+    if (!otherId) { setCompareStatus(t("compare.needPick"), true); return; }
+    var btn = $("fr-compare-btn");
+    var result = $("fr-compare-result");
+    if (btn) btn.disabled = true;
+    if (result) { result.hidden = true; result.innerHTML = ""; }
+    setCompareStatus(t("compare.comparing"), false);
+    postJSON("/api/compare", {
+      chart: state.chart, otherId: otherId, lang: lang,
+    }, { timeoutMs: 60000 }).then(function (res) {
+      if (btn) btn.disabled = false;
+      if (!res.ok || !res.data || !res.data.comparison) {
+        setCompareStatus((res.data && res.data.message) || t("compare.fail"), true);
+        return;
+      }
+      setCompareStatus("", false);
+      renderCompareResult(res.data);
+    }).catch(function () {
+      if (btn) btn.disabled = false;
+      setCompareStatus(t("compare.fail"), true);
+    });
+  }
+
+  function renderCompareResult(data) {
+    var host = $("fr-compare-result");
+    if (!host) return;
+    host.innerHTML = "";
+    host.hidden = false;
+    var cmp = data.comparison || {};
+
+    var withWho = data.other ? (data.other.owner || t("compare.anon")) : "";
+    if (data.other) {
+      var whoEl = document.createElement("p");
+      whoEl.className = "fr-compare-who";
+      whoEl.textContent = t("compare.withWho") +
+        ((data.other.name ? data.other.name + " — " : "") + withWho);
+      host.appendChild(whoEl);
+    }
+
+    // Score + verdict headline with a proportional bar.
+    var head = document.createElement("div");
+    head.className = "fr-compare-score";
+    var score = typeof cmp.score === "number" ? cmp.score : 0;
+    var label = document.createElement("div");
+    label.className = "fr-compare-score-label";
+    var labelName = document.createElement("span");
+    labelName.textContent = t("compare.score");
+    var labelVal = document.createElement("b");
+    labelVal.textContent = score + "% · " + (cmp.verdict || "");
+    label.appendChild(labelName);
+    label.appendChild(labelVal);
+    var bar = document.createElement("div");
+    bar.className = "fr-compare-bar";
+    var fill = document.createElement("div");
+    fill.className = "fr-compare-bar-fill";
+    fill.style.width = Math.max(0, Math.min(100, score)) + "%";
+    // Tint the bar by band so the verdict reads at a glance.
+    fill.classList.add(score >= 65 ? "is-high" : (score >= 45 ? "is-mid" : "is-low"));
+    bar.appendChild(fill);
+    head.appendChild(label);
+    head.appendChild(bar);
+    host.appendChild(head);
+
+    host.appendChild(compareList(t("compare.harmonies"), cmp.harmonies, "fr-compare-hop"));
+    host.appendChild(compareList(t("compare.conflicts"), cmp.conflicts, "fr-compare-xung"));
+    if (cmp.neutral && cmp.neutral.length) {
+      host.appendChild(compareList(t("compare.neutral"), cmp.neutral, "fr-compare-trung"));
+    }
+
+    if (data.analysis) {
+      var box = document.createElement("div");
+      box.className = "fr-compare-analysis";
+      var h = document.createElement("h4");
+      h.textContent = t("compare.analysis");
+      var p = document.createElement("p");
+      p.textContent = data.analysis;
+      box.appendChild(h);
+      box.appendChild(p);
+      host.appendChild(box);
+    }
+  }
+
+  function compareList(title, items, cls) {
+    var wrap = document.createElement("div");
+    wrap.className = "fr-compare-group " + cls;
+    if (!items || !items.length) { wrap.hidden = true; return wrap; }
+    var h = document.createElement("h4");
+    h.textContent = title;
+    wrap.appendChild(h);
+    var ul = document.createElement("ul");
+    items.forEach(function (line) {
+      var li = document.createElement("li");
+      li.textContent = line;
+      ul.appendChild(li);
+    });
+    wrap.appendChild(ul);
+    return wrap;
+  }
+
+  function initCompare() {
+    var login = $("fr-compare-login");
+    if (login) login.addEventListener("click", function (e) {
+      e.preventDefault();
+      stashPendingAndSignIn();
+    });
+    var btn = $("fr-compare-btn");
+    if (btn) btn.addEventListener("click", runCompare);
+  }
+
   function toggleAiControls() {
     var on = state.aiEnabled;
     ["fr-load-aspects", "fr-load-daivan"].forEach(function (id) {
@@ -1282,7 +1654,8 @@
           btn.disabled = false;
           return;
         }
-        renderDaiVan(res.data.text);
+        renderDaiVan(res.data.summary, res.data.periods);
+        btn.disabled = false;
       }).catch(function () {
         target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
         btn.disabled = false;
@@ -1332,39 +1705,193 @@
     target.innerHTML = "";
     var order = ["tong_quan", "cong_viec", "suc_khoe", "hon_nhan", "ban_be", "gia_dinh"];
     var any = false;
+    var hint = document.createElement("p");
+    hint.className = "fr-note fr-aspects-hint";
+    hint.textContent = t("read.summaryHint");
+    target.appendChild(hint);
     order.forEach(function (key) {
       var text = aspects[key];
       if (!text) return;
       any = true;
-      var el = document.createElement("div");
-      el.className = "fr-aspect";
-      el.innerHTML = "<h4></h4><p></p>";
-      el.querySelector("h4").textContent = aspectLabel(key);
-      el.querySelector("p").textContent = text;
-      target.appendChild(el);
+      target.appendChild(buildAspectCard(key, text));
     });
     if (!any) target.innerHTML = '<p class="fr-note">' + t("read.empty") + "</p>";
   }
 
-  function renderDaiVan(text) {
-    var target = $("fr-daivan");
+  // One expandable aspect card: the summary is always shown; a toggle reveals the deep reading,
+  // which is fetched on first expand from /api/aspect-detail and then cached for the session.
+  function buildAspectCard(key, summary) {
+    var el = document.createElement("div");
+    el.className = "fr-aspect";
+    var head = document.createElement("div");
+    head.className = "fr-aspect-head";
+    var h4 = document.createElement("h4");
+    h4.textContent = aspectLabel(key);
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "fr-aspect-toggle";
+    btn.setAttribute("aria-expanded", "false");
+    btn.textContent = t("read.detailShow");
+    head.appendChild(h4);
+    head.appendChild(btn);
+    var sum = document.createElement("p");
+    sum.className = "fr-aspect-summary";
+    sum.textContent = summary;
+    var detail = document.createElement("div");
+    detail.className = "fr-aspect-detail";
+    detail.hidden = true;
+    el.appendChild(head);
+    el.appendChild(sum);
+    el.appendChild(detail);
+    btn.addEventListener("click", function () {
+      var open = detail.hidden === false;
+      if (open) {
+        detail.hidden = true;
+        btn.setAttribute("aria-expanded", "false");
+        btn.textContent = t("read.detailShow");
+        return;
+      }
+      detail.hidden = false;
+      btn.setAttribute("aria-expanded", "true");
+      btn.textContent = t("read.detailHide");
+      if (detail.getAttribute("data-loaded") === "1") return;
+      loadAspectDetail(key, detail, btn);
+    });
+    return el;
+  }
+
+  function loadAspectDetail(key, detail, btn) {
+    if (state.aspectDetails[key]) {
+      renderReadingLines(detail, state.aspectDetails[key]);
+      detail.setAttribute("data-loaded", "1");
+      return;
+    }
+    detail.innerHTML = '<p class="fr-spinner">' + t("read.detailLoading") + "</p>";
+    postJSON("/api/aspect-detail", { chart: state.chart, aspect: key, lang: lang }).then(function (res) {
+      if (!res.ok || !res.data || !res.data.detail) {
+        detail.innerHTML = '<p class="fr-note"></p>';
+        detail.querySelector("p").textContent =
+          (res.data && res.data.message) || t("read.detailFail");
+        return;
+      }
+      state.aspectDetails[key] = res.data.detail;
+      renderReadingLines(detail, res.data.detail);
+      detail.setAttribute("data-loaded", "1");
+    }).catch(function () {
+      detail.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
+    });
+  }
+
+  // Split an AI reading into structured lines: a leading marker (an age range, a civil year +
+  // can-chi, or a "Lưu ý:" / "Notes:" label) is bolded, the rest is body text. Used by both the
+  // per-decade detail and any list-style reading.
+  function renderReadingLines(target, text) {
     target.innerHTML = "";
     var lines = text.split(/\n+/).filter(function (l) { return l.trim(); });
     lines.forEach(function (line) {
       var item = document.createElement("div");
       item.className = "fr-daivan-item";
-      // Bold a leading age marker when present ("x-y tuổi:" in VN, "x-y:" / "x-y years" in EN).
-      var m = line.match(/^\s*[-•*]?\s*([0-9]{1,3}\s*[-–]\s*[0-9]{1,3}(?:\s*(?:tuổi|years?(?:\s*old)?))?)\s*[:：]\s*(.*)$/i);
+      // A civil year + can-chi marker ("2026 Bính Ngọ:"), an age range ("5-14 tuổi:"),
+      // or a section label ("Lưu ý:" / "Notes:").
+      var m = line.match(/^\s*[-•*]?\s*((?:[0-9]{3,4}\s+[^:：]+)|(?:[0-9]{1,3}\s*[-–]\s*[0-9]{1,3}(?:\s*(?:tuổi|years?(?:\s*old)?))?)|(?:Lưu ý|Ghi chú|Notes?))\s*[:：]\s*(.*)$/i);
       if (m) {
         item.innerHTML = '<span class="fr-daivan-age"></span>: ';
-        item.querySelector(".fr-daivan-age").textContent = m[1];
-        item.appendChild(document.createTextNode(m[2]));
+        item.querySelector(".fr-daivan-age").textContent = m[1].trim();
+        if (m[2]) item.appendChild(document.createTextNode(m[2]));
       } else {
         item.textContent = line.replace(/^\s*[-•*]\s*/, "");
       }
       target.appendChild(item);
     });
     if (!lines.length) target.textContent = text;
+  }
+
+  function periodLabel(p) {
+    var years = p.startYear && p.endYear ? " (" + p.startYear + "–" + p.endYear + ")" : "";
+    return t("daivan.periodWord") + " " + p.index + " · " + p.startAge + "–" + p.endAge + " " +
+      t("daivan.ageUnit") + years + " · " + t("daivan.palaceWord") + " " + p.palace;
+  }
+
+  function loadDaiVanDetail(period, body, toggle) {
+    if (toggle.dataset.loaded === "1") return;
+    toggle.dataset.loaded = "1";
+    body.innerHTML = '<p class="fr-spinner">' + t("read.loadingDaiVanDetail") + "</p>";
+    postJSON("/api/dai-van/detail", { chart: state.chart, index: period.index, lang: lang })
+      .then(function (res) {
+        if (!res.ok) {
+          toggle.dataset.loaded = "";
+          body.innerHTML = '<p class="fr-note"></p>';
+          body.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
+          return;
+        }
+        renderReadingLines(body, res.data.text);
+      }).catch(function () {
+        toggle.dataset.loaded = "";
+        body.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
+      });
+  }
+
+  function renderDaiVan(summary, periods) {
+    var target = $("fr-daivan");
+    target.innerHTML = "";
+
+    // 1) The overview.
+    if (summary && summary.trim()) {
+      var sum = document.createElement("div");
+      sum.className = "fr-dv-summary";
+      var h = document.createElement("h4");
+      h.textContent = t("daivan.summaryTitle");
+      sum.appendChild(h);
+      summary.split(/\n+/).forEach(function (para) {
+        if (!para.trim()) return;
+        var p = document.createElement("p");
+        p.textContent = para.trim();
+        sum.appendChild(p);
+      });
+      target.appendChild(sum);
+    }
+
+    // 2) One expandable button per period (already capped at age 80 server-side).
+    if (!periods || !periods.length) return;
+    var hint = document.createElement("p");
+    hint.className = "fr-note";
+    hint.textContent = t("daivan.detailHint");
+    target.appendChild(hint);
+
+    periods.forEach(function (period) {
+      var wrap = document.createElement("div");
+      wrap.className = "fr-dv-period";
+
+      var toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "fr-dv-toggle";
+      toggle.setAttribute("aria-expanded", "false");
+      var lbl = document.createElement("span");
+      lbl.className = "fr-dv-label";
+      lbl.textContent = periodLabel(period);
+      var caret = document.createElement("span");
+      caret.className = "fr-dv-caret";
+      caret.setAttribute("aria-hidden", "true");
+      caret.textContent = "▾";
+      toggle.appendChild(lbl);
+      toggle.appendChild(caret);
+
+      var body = document.createElement("div");
+      body.className = "fr-dv-body";
+      body.hidden = true;
+
+      toggle.addEventListener("click", function () {
+        var open = body.hidden;
+        body.hidden = !open;
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+        wrap.classList.toggle("is-open", open);
+        if (open) loadDaiVanDetail(period, body, toggle);
+      });
+
+      wrap.appendChild(toggle);
+      wrap.appendChild(body);
+      target.appendChild(wrap);
+    });
   }
 
   function sendChat() {
@@ -1435,6 +1962,7 @@
     initExport();
     initSave();
     initSavedFilter();
+    initCompare();
     loadConfig();
     $("fr-restart").addEventListener("click", function () {
       show("input");

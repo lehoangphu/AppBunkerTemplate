@@ -14,6 +14,7 @@ a network; interpretation is a separate, optional layer.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 
 from .lunar import (
     CAN,
@@ -172,6 +173,97 @@ for _chi in (11, 3, 7):  # Hợi · Mão · Mùi
 # Thiên Mã always sits on a tứ-Sinh branch (Dần/Thân/Tỵ/Hợi), fixed by the year branch's tam hợp.
 _THIEN_MA = {0: 2, 2: 8, 1: 11, 3: 5}  # keyed by (year branch % 4)
 
+# --- Độ sáng (star brightness) --------------------------------------------------------------------
+#
+# The fourteen chính tinh each shine at one of five grades in each of the twelve branches: Miếu (M) >
+# Vượng (V) > Đắc (Đ) > Bình hòa (B) > Hãm (H). This is the classical "độ sáng" table, cross-checked
+# cell-by-cell against tuvi.vn reference charts. Each string is indexed by branch Tý..Hợi.
+_BR_WORD = {"M": "Miếu", "V": "Vượng", "Đ": "Đắc", "B": "Bình", "H": "Hãm"}
+_BRIGHTNESS = {
+    #                Tý Sửu Dần Mão Thìn Tỵ Ngọ Mùi Thân Dậu Tuất Hợi
+    "Tử Vi":        "V M M V V V M M V V Đ V".split(),
+    "Thiên Cơ":     "M H V M Đ B M H V M Đ B".split(),
+    "Thái Dương":   "H Đ V M V V M Đ Đ H H H".split(),
+    "Vũ Khúc":      "V M Đ H M B V M Đ H M B".split(),
+    "Thiên Đồng":   "V H H M B M H H V V B Đ".split(),
+    "Liêm Trinh":   "B V M H V H B V V H V H".split(),
+    "Thiên Phủ":    "M M Đ M V Đ V M Đ M M V".split(),
+    "Thái Âm":      "M Đ H H H H H Đ V V V M".split(),
+    "Tham Lang":    "V M Đ H M H V M Đ H M H".split(),
+    "Cự Môn":       "V H M M H Đ V H M M H Đ".split(),
+    "Thiên Tướng":  "M M M H V Đ M M M H V Đ".split(),
+    "Thiên Lương":  "M V M M M H M V H Đ M H".split(),
+    "Thất Sát":     "M M M H M Đ M M M H M Đ".split(),
+    "Phá Quân":     "M V Đ H V B M V Đ H Đ B".split(),
+}
+
+
+def _brightness(name: str, branch: int) -> str:
+    """Full độ-sáng word for a chính tinh at a branch, or '' for stars with no brightness grade."""
+    code = _BRIGHTNESS.get(name)
+    return _BR_WORD[code[branch]] if code else ""
+
+
+# --- Phụ tinh (minor / auxiliary stars) -----------------------------------------------------------
+#
+# The dozens of secondary stars a full chart carries. Each formula below is the classical rule,
+# validated against tuvi.vn (an Đinh Mão / giờ Tỵ / âm nữ reference chart matches every placement).
+# Keys are branch groups (tam hợp / mùa / can) → branch index.
+
+# Đào Hoa, Hoa Cái, Kiếp Sát: by the year branch's tam hợp (four triads).
+_TAM_HOP_DAO_HOA = {8: 9, 0: 9, 4: 9, 2: 3, 6: 3, 10: 3, 5: 6, 9: 6, 1: 6, 11: 0, 3: 0, 7: 0}
+_TAM_HOP_HOA_CAI = {8: 4, 0: 4, 4: 4, 2: 10, 6: 10, 10: 10, 5: 1, 9: 1, 1: 1, 11: 7, 3: 7, 7: 7}
+_TAM_HOP_KIEP_SAT = {8: 5, 0: 5, 4: 5, 2: 11, 6: 11, 10: 11, 5: 2, 9: 2, 1: 2, 11: 8, 3: 8, 7: 8}
+
+# Cô Thần / Quả Tú: by the year branch's season (four seasonal triads).
+_MUA_CO_THAN = {2: 5, 3: 5, 4: 5, 5: 8, 6: 8, 7: 8, 8: 11, 9: 11, 10: 11, 11: 2, 0: 2, 1: 2}
+_MUA_QUA_TU = {2: 1, 3: 1, 4: 1, 5: 4, 6: 4, 7: 4, 8: 7, 9: 7, 10: 7, 11: 10, 0: 10, 1: 10}
+
+# Phá Toái: by the year branch (Tý/Ngọ/Mão/Dậu → Tỵ; Dần/Thân/Tỵ/Hợi → Dậu; Thìn/Tuất/Sửu/Mùi → Sửu).
+_PHA_TOAI = {0: 5, 6: 5, 3: 5, 9: 5, 2: 9, 8: 9, 5: 9, 11: 9, 4: 1, 10: 1, 1: 1, 7: 1}
+
+# By the year stem (Giáp..Quý = 0..9).
+_THIEN_TRU = {0: 5, 1: 6, 2: 0, 3: 5, 4: 6, 5: 8, 6: 2, 7: 6, 8: 9, 9: 10}
+_THIEN_QUAN = {0: 7, 1: 4, 2: 5, 3: 2, 4: 3, 5: 9, 6: 11, 7: 9, 8: 10, 9: 6}
+_THIEN_PHUC = {0: 9, 1: 8, 2: 0, 3: 11, 4: 3, 5: 2, 6: 6, 7: 5, 8: 6, 9: 5}
+_LUU_HA = {0: 9, 1: 10, 2: 7, 3: 8, 4: 5, 5: 6, 6: 4, 7: 3, 8: 11, 9: 2}
+
+# Lưu Văn Xương / Lưu Văn Khúc: annual văn tinh by the *viewing* year's stem (Giáp..Quý = 0..9).
+_LUU_VAN_XUONG = {0: 5, 1: 6, 2: 8, 3: 9, 4: 8, 5: 9, 6: 11, 7: 0, 8: 2, 9: 3}
+_LUU_VAN_KHUC = {0: 9, 1: 8, 2: 6, 3: 5, 4: 6, 5: 5, 6: 3, 7: 2, 8: 0, 9: 11}
+
+# --- Sao chủ Mệnh / chủ Thân, by the birth-year branch (Tý..Hợi) -----------------------------------
+_MENH_CHU = {
+    0: "Tham Lang", 1: "Cự Môn", 2: "Lộc Tồn", 3: "Văn Khúc", 4: "Liêm Trinh", 5: "Vũ Khúc",
+    6: "Phá Quân", 7: "Vũ Khúc", 8: "Liêm Trinh", 9: "Văn Khúc", 10: "Lộc Tồn", 11: "Cự Môn",
+}
+_THAN_CHU = {
+    0: "Linh Tinh", 1: "Thiên Tướng", 2: "Thiên Lương", 3: "Thiên Đồng", 4: "Văn Xương",
+    5: "Thiên Cơ", 6: "Hỏa Tinh", 7: "Thiên Cơ", 8: "Văn Xương", 9: "Thiên Đồng",
+    10: "Thiên Lương", 11: "Thiên Tướng",
+}
+
+# --- Cân lượng (bone weight) — the traditional Thiệu Tử "cân xương tính số" tables, in lượng --------
+# Year weight by the 60 can-chi sexagenary index (0..59), month by lunar month (1..12), day by lunar
+# day (1..30), hour by the birth-hour branch (Tý..Hợi). The total is expressed in lượng (1 lượng = 10
+# chỉ). Cross-checked: Đinh Mão / tháng 4 / ngày 9 / giờ Tỵ → 0.7 + 0.9 + 0.8 + 1.6 = 4.0 lượng.
+_WEIGHT_YEAR = [
+    1.2, 0.9, 0.6, 0.7, 1.2, 0.5, 0.9, 0.8, 0.7, 0.8,
+    1.5, 0.9, 1.6, 0.8, 0.8, 1.9, 1.2, 0.6, 0.8, 0.7,
+    0.5, 1.5, 0.6, 1.6, 1.5, 0.7, 0.9, 1.2, 1.0, 0.7,
+    1.5, 0.6, 0.5, 1.4, 1.4, 0.9, 0.7, 0.7, 0.9, 1.2,
+    0.8, 0.7, 1.3, 0.5, 1.4, 0.5, 0.9, 1.7, 0.5, 0.7,
+    1.2, 0.8, 0.8, 0.6, 1.9, 0.6, 0.8, 1.6, 1.0, 0.6,
+]
+_WEIGHT_MONTH = [0.6, 0.7, 1.8, 0.9, 0.5, 1.6, 0.9, 1.5, 1.8, 0.8, 0.9, 0.5]
+_WEIGHT_DAY = [
+    0.5, 1.0, 0.8, 1.5, 1.6, 1.5, 0.8, 1.6, 0.8, 1.6,
+    0.9, 1.7, 0.8, 1.7, 1.0, 0.8, 0.9, 1.8, 0.5, 1.5,
+    1.0, 0.9, 0.8, 0.9, 1.5, 1.8, 0.7, 0.8, 1.6, 0.6,
+]
+_WEIGHT_HOUR = [1.6, 0.6, 0.7, 1.0, 0.9, 1.6, 1.0, 0.8, 0.8, 0.9, 0.6, 0.6]
+
+
 # Triệt Lộ Không Vong covers two branches, fixed by the year stem (paired stems share a value).
 _TRIET = {
     0: (8, 9), 5: (8, 9),   # Giáp · Kỷ  → Thân · Dậu
@@ -322,8 +414,11 @@ def _place_tu_vi(cuc: int, day: int) -> int:
     return pos % 12
 
 
-def _add_star(palaces: list[Palace], branch: int, name: str, kind: str = "phụ") -> None:
-    palaces[branch].stars.append({"name": name, "kind": kind})
+def _add_star(palaces: list[Palace], branch: int, name: str, kind: str = "phụ", bright: str = "") -> None:
+    star = {"name": name, "kind": kind}
+    if bright:
+        star["bright"] = bright
+    palaces[branch].stars.append(star)
 
 
 @dataclass
@@ -342,8 +437,16 @@ class Chart:
     highlights: dict
     pillars: list[dict]
     ban_menh: dict
+    can_luong: dict
+    menh_chu: str
+    than_chu: str
+    lai_nhan_cung: str
+    view_year: int
+    view_can: int
+    view_chi: int
 
     def to_dict(self) -> dict:
+        dai_van_by_branch = {d["branch"]: d for d in self.dai_van}
         return {
             "lunar": {
                 "day": self.lunar.day,
@@ -367,6 +470,15 @@ class Chart:
                     "can": p.can_name,
                     "stars": p.stars,
                     "isThan": p.branch == self.than_branch,
+                    "daiHan": (
+                        {
+                            "index": dai_van_by_branch[p.branch]["index"],
+                            "startAge": dai_van_by_branch[p.branch]["startAge"],
+                            "endAge": dai_van_by_branch[p.branch]["endAge"],
+                        }
+                        if p.branch in dai_van_by_branch
+                        else None
+                    ),
                 }
                 for p in self.palaces
             ],
@@ -375,12 +487,25 @@ class Chart:
             "highlights": self.highlights,
             "pillars": self.pillars,
             "banMenh": self.ban_menh,
+            "canLuong": self.can_luong,
+            "menhChu": self.menh_chu,
+            "thanChu": self.than_chu,
+            "laiNhanCung": self.lai_nhan_cung,
+            "viewYear": {
+                "year": self.view_year,
+                "yearName": f"{CAN[self.view_can]} {CHI[self.view_chi]}",
+                "age": self.view_year - self.lunar.year + 1,
+            },
             "ruleset": RULESET,
         }
 
 
-def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str) -> Chart:
-    """Cast a full basic chart from a Gregorian birth date/time and gender ('nam'/'nữ')."""
+def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str, view_year: int | None = None) -> Chart:
+    """Cast a full basic chart from a Gregorian birth date/time and gender ('nam'/'nữ').
+
+    ``view_year`` is the năm xem the annual lưu tinh are cast for (default: the current civil year),
+    e.g. 2026 → Bính Ngọ overlays the natal chart.
+    """
     lunar = solar_to_lunar(dd, mm, yy)
     year_can, year_chi = year_can_chi(lunar.year)
     hour_branch = hour_branch_from_time(hour)
@@ -400,13 +525,24 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str) -> Chart:
     ordered = [by_branch[b] for b in range(12)]  # indexable by branch for star placement
 
     _place_major_stars(ordered, cuc, lunar.day)
-    _place_support_stars(ordered, year_can, year_chi, hour_branch, lunar.month, cuc, gender)
+    _place_support_stars(
+        ordered, year_can, year_chi, hour_branch, lunar.month, lunar.day, menh, than, cuc, gender
+    )
+
+    if view_year is None:
+        view_year = date.today().year
+    view_can, view_chi = year_can_chi(view_year)
+    _place_luu_stars(ordered, view_can, view_chi)
 
     pillars = _four_pillars(dd, mm, yy, hour, year_can, year_chi)
     ban_menh = _ban_menh(year_can, year_chi)
     dai_van = _build_dai_van(palaces, cuc, year_can, gender)
     element_balance = _element_balance(pillars, cuc)
     highlights = _highlights(ordered, menh, than, cuc, element_balance)
+    can_luong = _cân_lượng(_sexagenary_index(year_can, year_chi), lunar.month, lunar.day, hour_branch)
+    menh_chu = _MENH_CHU[year_chi]
+    than_chu = _THAN_CHU[year_chi]
+    lai_nhan_cung = _lai_nhan_cung(palaces, year_can)
 
     return Chart(
         lunar=lunar,
@@ -423,6 +559,13 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str) -> Chart:
         highlights=highlights,
         pillars=pillars,
         ban_menh=ban_menh,
+        can_luong=can_luong,
+        menh_chu=menh_chu,
+        than_chu=than_chu,
+        lai_nhan_cung=lai_nhan_cung,
+        view_year=view_year,
+        view_can=view_can,
+        view_chi=view_chi,
     )
 
 
@@ -485,14 +628,16 @@ def _place_major_stars(ordered: list[Palace], cuc: int, day: int) -> None:
         ("Tử Vi", 0), ("Thiên Cơ", -1), ("Thái Dương", -3), ("Vũ Khúc", -4),
         ("Thiên Đồng", -5), ("Liêm Trinh", -8),
     ]:
-        _add_star(ordered, (tu_vi + offset) % 12, name, "chính")
+        branch = (tu_vi + offset) % 12
+        _add_star(ordered, branch, name, "chính", _brightness(name, branch))
 
     # Thiên Phủ series, clockwise from Thiên Phủ.
     for name, offset in [
         ("Thiên Phủ", 0), ("Thái Âm", 1), ("Tham Lang", 2), ("Cự Môn", 3),
         ("Thiên Tướng", 4), ("Thiên Lương", 5), ("Thất Sát", 6), ("Phá Quân", 10),
     ]:
-        _add_star(ordered, (thien_phu + offset) % 12, name, "chính")
+        branch = (thien_phu + offset) % 12
+        _add_star(ordered, branch, name, "chính", _brightness(name, branch))
 
 
 def _life_forward(year_can: int, gender: str) -> bool:
@@ -508,6 +653,9 @@ def _place_support_stars(
     year_chi: int,
     hour_branch: int,
     month: int,
+    day: int,
+    menh: int,
+    than: int,
     cuc: int,
     gender: str,
 ) -> None:
@@ -538,6 +686,7 @@ def _place_support_stars(
     # Thiên Mã: fixed on a tứ-Sinh branch by the year branch's tam hợp.
     _add_star(ordered, _THIEN_MA[year_chi % 4], "Thiên Mã")
 
+    _place_minor_stars(ordered, year_can, year_chi, hour_branch, month, day, menh, than)
     _place_vong_stars(ordered, year_can, year_chi, cuc, loc_ton, gender)
     _place_tuan_triet(ordered, year_can, year_chi)
 
@@ -548,6 +697,148 @@ def _place_support_stars(
             if any(s["name"] == star_name for s in palace.stars):
                 _add_star(ordered, palace.branch, f"{label} ({star_name})", "hóa")
                 break
+
+
+def _place_minor_stars(
+    ordered: list[Palace],
+    year_can: int,
+    year_chi: int,
+    hour_branch: int,
+    month: int,
+    day: int,
+    menh: int,
+    than: int,
+) -> None:
+    """The full set of phụ tinh a complete chart carries, beyond the headline trợ/sát tinh.
+
+    Every rule here is the classical "an sao" placement and is cross-checked against a tuvi.vn
+    reference chart (Đinh Mão, giờ Tỵ, âm nữ) — Đào Hoa, Hồng Loan, Thiên Khốc/Hư/Hình/Diêu, Tam
+    Thai/Bát Tọa, Ân Quang/Thiên Quý, Long Trì/Phượng Các, Cô Thần/Quả Tú, Thiên La/Địa Võng and the
+    rest all land where tuvi.vn puts them. ``month`` is 1-based; ``day`` is the lunar day.
+    """
+    d = day - 1  # zero-based offset used by the day-counted stars
+
+    van_xuong = (10 - hour_branch) % 12
+    van_khuc = (4 + hour_branch) % 12
+    ta_phu = (3 + month) % 12
+    huu_bat = (11 - month) % 12
+
+    stars = {
+        "Đào Hoa": _TAM_HOP_DAO_HOA[year_chi],
+        "Hồng Loan": (3 - year_chi) % 12,
+        "Thiên Hỷ": (9 - year_chi) % 12,
+        "Thiên Khốc": (6 - year_chi) % 12,
+        "Thiên Hư": (6 + year_chi) % 12,
+        "Cô Thần": _MUA_CO_THAN[year_chi],
+        "Quả Tú": _MUA_QUA_TU[year_chi],
+        "Long Trì": (4 + year_chi) % 12,
+        "Phượng Các": (10 - year_chi) % 12,
+        "Hoa Cái": _TAM_HOP_HOA_CAI[year_chi],
+        "Kiếp Sát": _TAM_HOP_KIEP_SAT[year_chi],
+        "Phá Toái": _PHA_TOAI[year_chi],
+        "Thiên Đức": (9 + year_chi) % 12,
+        "Nguyệt Đức": (5 + year_chi) % 12,
+        "Thiên Tài": (menh + year_chi) % 12,
+        "Thiên Thọ": (than + year_chi) % 12,
+        "Thiên Hình": (9 + (month - 1)) % 12,
+        "Thiên Diêu": (1 + (month - 1)) % 12,
+        "Thiên Y": (1 + (month - 1)) % 12,
+        "Thiên Giải": (8 + (month - 1)) % 12,
+        "Địa Giải": (7 + (month - 1)) % 12,
+        "Giải Thần": (10 - (month - 1)) % 12,
+        "Tam Thai": (ta_phu + d) % 12,
+        "Bát Tọa": (huu_bat - d) % 12,
+        "Ân Quang": (van_xuong + d - 1) % 12,
+        "Thiên Quý": (van_khuc - d + 1) % 12,
+        "Thiên Quan": _THIEN_QUAN[year_can],
+        "Thiên Phúc": _THIEN_PHUC[year_can],
+        "Thiên Trù": _THIEN_TRU[year_can],
+        "Lưu Hà": _LUU_HA[year_can],
+        "Thai Phụ": (6 + hour_branch) % 12,
+        "Phong Cáo": (2 + hour_branch) % 12,
+        "Thiên Không": (year_chi + 1) % 12,
+        "Đẩu Quân": (year_chi - (month - 1) + hour_branch) % 12,
+        "Thiên La": 4,
+        "Địa Võng": 10,
+        # Thiên Thương always sits on Nô Bộc, Thiên Sứ on Tật Ách (fixed offsets from Mệnh).
+        "Thiên Thương": (menh - 7) % 12,
+        "Thiên Sứ": (menh - 5) % 12,
+    }
+    loc_ton = _LOC_TON[year_can]
+    stars["Quốc Ấn"] = (loc_ton + 8) % 12
+    stars["Đường Phù"] = (loc_ton + 5) % 12
+
+    for name, branch in stars.items():
+        _add_star(ordered, branch, name)
+
+
+def _place_luu_stars(
+    ordered: list[Palace], view_can: int, view_chi: int
+) -> None:
+    """Lưu tinh — the annual "flowing" stars for the viewing year, prefixed 'L.' and kind 'lưu'.
+
+    They overlay the natal chart with the year's own Thái Tuế, Lộc Tồn/Kình/Đà, Tứ Hóa, Khôi/Việt,
+    Xương/Khúc, Mã, Hồng Loan, Khốc/Hư and the twelve-star Thái Tuế cycle, so a reader can see the
+    year (e.g. Bính Ngọ 2026) laid over the birth chart the way tuvi.vn shows it.
+    """
+    loc_ton = _LOC_TON[view_can]
+    khoi, viet = _KHOI_VIET[view_can]
+    simple = {
+        "L.Lộc Tồn": loc_ton,
+        "L.Kình Dương": (loc_ton + 1) % 12,
+        "L.Đà La": (loc_ton - 1) % 12,
+        "L.Thiên Khôi": khoi,
+        "L.Thiên Việt": viet,
+        "L.Văn Xương": _LUU_VAN_XUONG[view_can],
+        "L.Văn Khúc": _LUU_VAN_KHUC[view_can],
+        "L.Thiên Mã": _THIEN_MA[view_chi % 4],
+        "L.Hồng Loan": (3 - view_chi) % 12,
+        "L.Thiên Hỷ": (9 - view_chi) % 12,
+        "L.Thiên Khốc": (6 - view_chi) % 12,
+        "L.Thiên Hư": (6 + view_chi) % 12,
+        "L.Kiếp Sát": _TAM_HOP_KIEP_SAT[view_chi],
+    }
+    for name, branch in simple.items():
+        _add_star(ordered, branch, name, "lưu")
+
+    # Lưu Tứ Hóa attach to whichever palace holds the viewing year's four transformed stars.
+    for label, star_name in zip(_HOA_LABEL, _TU_HOA[view_can]):
+        for palace in ordered:
+            if any(s["name"] == star_name for s in palace.stars):
+                _add_star(ordered, palace.branch, f"L.{label} ({star_name})", "lưu")
+                break
+
+    # Lưu Thái Tuế cycle — the twelve Thái Tuế stars laid from the viewing year's branch, thuận.
+    for i, name in enumerate(_THAI_TUE):
+        _add_star(ordered, (view_chi + i) % 12, f"L.{name}", "lưu")
+
+
+def _cân_lượng(year_index: int, month: int, day: int, hour_branch: int) -> dict:
+    """Bone weight (cân xương tính số) in lượng, summed across year, month, day and hour tables."""
+    total = round(
+        _WEIGHT_YEAR[year_index]
+        + _WEIGHT_MONTH[month - 1]
+        + _WEIGHT_DAY[day - 1]
+        + _WEIGHT_HOUR[hour_branch],
+        1,
+    )
+    luong = int(total)
+    chi = int(round((total - luong) * 10))
+    if chi:
+        text = f"{luong} lượng {chi} chỉ" if luong else f"{chi} chỉ"
+    else:
+        text = f"{luong} lượng"
+    return {"luong": total, "text": text}
+
+
+def _lai_nhan_cung(palaces: list[Palace], year_can: int) -> str:
+    """The 'Lai Nhân' palace: the palace whose Ngũ-Hổ-Độn stem equals the birth-year stem (Trung
+    Châu). Prefer a non-Mệnh match when the stem repeats across two branches."""
+    matches = [p for p in palaces if p.can == year_can]
+    if not matches:
+        return ""
+    non_menh = [p for p in matches if p.name != "Mệnh"]
+    return (non_menh or matches)[0].name
 
 
 def _place_vong_stars(
