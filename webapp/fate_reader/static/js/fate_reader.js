@@ -871,6 +871,43 @@
     return grabNumber(text, kw.hour);
   }
 
+  // Natural English dates carry no field keywords: a speaker says "May 6, 1987" or "6 May 1987",
+  // never "day 6 ... year 1987". The Vietnamese path works off "ngày/tháng/năm", so the keyword
+  // grab alone leaves the English day and year unset (only the month name is recognised) and they
+  // silently fall back to today's date. Parse the spoken English forms explicitly instead: a
+  // numeric M/D/Y, or a month name with the day/year adjacent to it. The day is anchored to the
+  // month name so an unrelated number like a clock time ("at 10:30") can never be read as the day.
+  function parseEnglishDate(text) {
+    var out = {};
+    // Numeric date, US month/day/year order: "5/6/1987", "5-6-1987", "5.6.1987".
+    var num = text.match(/(?:^|\s)([0-9]{1,2})[\/\-.]([0-9]{1,2})[\/\-.]((?:19|20)[0-9]{2})(?:\s|$)/);
+    if (num) {
+      out.month = parseInt(num[1], 10);
+      out.day = parseInt(num[2], 10);
+      out.year = parseInt(num[3], 10);
+      return out;
+    }
+    // Month name plus the day beside it, in either order ("may 6", "6 may", "6 of may").
+    var monthName = null, monthIdx = -1;
+    for (var name in EN_MONTHS) {
+      var idx = text.indexOf(name);
+      if (idx !== -1) { out.month = EN_MONTHS[name]; monthName = name; monthIdx = idx; break; }
+    }
+    if (monthName) {
+      var after = text.slice(monthIdx + monthName.length).match(/^\s+([0-9]{1,2})\b/);
+      if (after && +after[1] >= 1 && +after[1] <= 31) {
+        out.day = parseInt(after[1], 10);
+      } else {
+        var before = text.slice(0, monthIdx).match(/([0-9]{1,2})\s+(?:of\s+)?$/);
+        if (before && +before[1] >= 1 && +before[1] <= 31) out.day = parseInt(before[1], 10);
+      }
+    }
+    // Year: the first standalone 19xx/20xx anywhere in the sentence.
+    var ym = text.match(/(?:^|\s)((?:19|20)[0-9]{2})(?:\s|$)/);
+    if (ym) out.year = parseInt(ym[1], 10);
+    return out;
+  }
+
   function parseSpeech(raw) {
     // Normalise: lower-case, drop commas, strip ordinal suffixes ("11th" -> "11").
     var text = " " + raw.toLowerCase().replace(/,/g, " ").replace(/(\d+)(st|nd|rd|th)\b/g, "$1") + " ";
@@ -886,6 +923,14 @@
       for (var name in EN_MONTHS) {
         if (text.indexOf(name) !== -1) { month = EN_MONTHS[name]; break; }
       }
+    }
+
+    // Fill the fields spoken English leaves without a keyword (day and year, and the numeric form).
+    if (lang === "en") {
+      var ed = parseEnglishDate(text);
+      if (day == null && ed.day != null) day = ed.day;
+      if (month == null && ed.month != null) month = ed.month;
+      if (year == null && ed.year != null) year = ed.year;
     }
     if (day) out.day = day;
     if (month) out.month = month;
