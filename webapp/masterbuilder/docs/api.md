@@ -76,7 +76,8 @@ Every endpoint that returns a task returns this shape:
     "app": "LegalRally",
     "instruction": "Add a reset button to the timer.",
     "createApp": false,             // true when the task asks to build a brand-new app
-    "owner": "someone@gmail.com"    // the app owner (the signed-in creator); server-stamped
+    "owner": "someone@gmail.com",   // the app owner (the signed-in creator); server-stamped
+    "model": "gpt-5.6-terra"        // optional; omitted means any model may claim it
   },
   "priority": 0,                    // higher is claimed first
   "status": "ready",               // ready | running | done
@@ -129,17 +130,79 @@ All paths are relative to the base URL. All require the bearer header when `apiA
 Non-secret bootstrap. No auth needed to read it in a browser, but send the header from an agent.
 
 ```json
-{ "apiAuth": true, "persists": true }
+{ "apiAuth": true, "persists": true, "agentHeartbeatTimeoutSeconds": 120 }
 ```
 
 - `apiAuth` — whether the bearer token is required.
 - `persists` — whether the database is configured (if `false`, the queue is unavailable and calls
   return `503`).
+- `agentHeartbeatTimeoutSeconds` — how long an agent heartbeat remains fresh.
+
+### Agent startup — register before polling the queue
+
+Every worker should register itself when it starts, then send a heartbeat periodically while it is
+able to accept work. Use a stable `agentId` so restarting the same worker updates its existing
+registration instead of creating another row. The `model` value must be the exact LLM model/deployment
+name that the worker will use for tasks.
+
+```bash
+BASE=https://appbunker.org/masterbuilder
+TOKEN='your-masterbuilder-api-token'
+
+curl -sS -X POST "$BASE/api/agents/register" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"agentId":"builder-01","name":"Builder 01","model":"gpt-5.6-terra","available":true}'
+```
+
+The JSON body fields are:
+
+| Field | Required | Meaning |
+| ----- | -------- | ------- |
+| `agentId` | yes | Stable worker identifier, at most 128 characters. |
+| `name` | yes | Human-readable name shown in Task Builder, at most 200 characters. |
+| `model` | yes | Exact LLM model/deployment this worker can execute. |
+| `available` | no | `true` to accept work; defaults to `true`. |
+
+Registration is an upsert and also counts as the first heartbeat. A successful response is
+`200 { "agent": { "agentId", "name", "model", "available", "registeredAt", "lastSeenAt" } }`.
+Invalid fields return `400`; missing/invalid authentication returns `401`; an unavailable database
+returns `503`.
+
+Send a heartbeat at least once per minute (the current freshness window is 120 seconds):
+
+```bash
+curl -sS -X POST "$BASE/api/agents/builder-01/heartbeat" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"available":true}'
+```
+
+Set `available` to `false` before a planned shutdown. A stale heartbeat or `available: false` removes
+the worker's model from the Task Builder dropdown, but the registration remains visible as offline.
+The alternative `POST /api/agents/heartbeat` accepts `agentId` in the JSON body.
+
+### `GET /api/agents` — agent directory and model choices
+
+Returns registered agents plus a curated `models` list containing models whose agents are available
+and have sent a heartbeat within `agentHeartbeatTimeoutSeconds`. Stale or explicitly unavailable
+agents remain in `agents` with `available: false`, but do not contribute a model choice.
+
+### `POST /api/agents/{agentId}/heartbeat` (or `/api/agents/heartbeat`)
+
+Refreshes an existing registration. The body form accepts `agentId`; either form may include
+`available`, `name`, or `model`. Setting `available: false` is a graceful offline signal. A missing
+registration returns `404`; otherwise the response is `{ "agent": { ... } }`.
 
 ### `POST /api/tasks/claim`  — **claim the next task (recommended)**
 
-Atomically picks the highest-priority `ready` task, flips it to `running`, and returns it. Safe for
-many agents to call concurrently — each gets a different task (`FOR UPDATE SKIP LOCKED`).
+Atomically picks the highest-priority `ready` task, flips it to `running`, and returns it. Send the
+caller's model as `{ "model": "gpt-5.6-terra" }`, as `?model=…`, or in
+`X-MasterBuilder-Model`. A registered agent may instead send `agentId` in the body or
+`X-MasterBuilder-Agent-ID`; the server resolves the model from that registration and rejects a
+conflicting model. A model-targeted task is claimable only by that exact model; a task with no model
+remains claimable by any model. A caller that omits its model can claim only legacy any-model tasks.
+Safe for many agents to call concurrently — each gets a different task (`FOR UPDATE SKIP LOCKED`).
 
 - **200** `{ "taskId": "…", "task": { … } }`
 - **204** No Content — the queue is empty.
@@ -187,7 +250,8 @@ curl -sS -X POST https://appbunker.org/masterbuilder/api/tasks/$TASK_ID/complete
 
 Lists tasks in one lifecycle state, priority-first then oldest — the order a puller should try them.
 
-- Query params: `status` (`ready` default, or `running`/`done`), `limit` (default 50, max 200).
+- Query params: `status` (`ready` default, or `running`/`done`), `limit` (default 50, max 200), and
+  optional `model`. With `model`, legacy any-model tasks and tasks for that exact model are returned.
 - **200** `{ "tasks": [ {task}, … ], "count": N }`
 - **401** · **503**.
 

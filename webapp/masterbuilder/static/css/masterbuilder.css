@@ -289,6 +289,65 @@
   color: #8a5a12;
 }
 
+/* The agent directory stays compact until expanded so the builder remains the primary action. */
+.mb-agents {
+  margin-top: 1.1rem;
+  border-top: 1px solid var(--line);
+  padding-top: 0.8rem;
+}
+
+.mb-agents summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mb-agents-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.7rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.mb-agent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 0.45rem 0.6rem;
+}
+
+.mb-agent-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mb-agent-model {
+  color: var(--muted);
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mb-agent-state {
+  flex: 0 0 auto;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.mb-agent-state.is-available {
+  color: #0f766e;
+}
+
+.mb-agent-state.is-offline {
+  color: var(--muted);
+}
+
 /* Tabs -------------------------------------------------------------------- */
 .mb-tabs {
   display: flex;

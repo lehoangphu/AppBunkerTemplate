@@ -27,7 +27,7 @@ option is `disabled`/greyed, the **Add task** button is disabled/greyed, and a n
 to sign in. Disabled controls carry a `:disabled` style (reduced opacity, `not-allowed` cursor) so
 they read as unclickable. When sign-in is **not configured at all**,
 ownership cannot be enforced, so the picker falls back to every app (the check disables only itself).
-On submit it POSTs `title = <app name>`, `payload = {app, instruction, createApp?}` (`createApp:
+On submit it POSTs `title = <app name>`, `payload = {app, instruction, model?, createApp?}` (`createApp:
 true` only for a new app). The **App name picker is sticky**: the last-selected app is remembered in
 `localStorage` under `mb-app-selected` and re-selected on the next page load — even after a browser
 restart — and after a task is filed the picker **stays on the app just added** instead of snapping
@@ -650,3 +650,36 @@ safe.
   `.mb-item-main`, `.mb-item-title`, `.mb-item-meta`, `.mb-item-payload`, `.mb-item-owner` and
   `.mb-prio`. Neither the JS nor the template creates those elements, so the rules are dead; they
   are kept token-correct so that deleting them stays a safe, separate change.
+
+## Agent directory and model routing
+
+Agents register at startup through `POST /masterbuilder/api/agents/register` with a stable
+`agentId`, display `name`, exact LLM `model`, and optional `available` boolean. The endpoint requires
+the configured bearer token and is an upsert, so a restart with the same id refreshes one registration:
+
+```json
+{
+  "agentId": "builder-01",
+  "name": "Builder 01",
+  "model": "gpt-5.6-terra",
+  "available": true
+}
+```
+
+Registration starts the heartbeat clock. Agents should call
+`POST /masterbuilder/api/agents/{agentId}/heartbeat` at least once per minute; set `available: false`
+before a planned shutdown. The directory marks an agent unavailable after 120 seconds without a
+heartbeat. `GET /masterbuilder/api/agents` returns all registrations and a `models` list containing
+only models with a fresh, available agent. The complete request/response and curl examples are in
+`docs/api.md`.
+
+The Task builder keeps this directory collapsed at the bottom of the form. Expanding it shows each
+agent's name, model, and availability. Its LLM model dropdown is populated from the active `models`
+list and includes an any-model choice. A selected model is persisted in `payload.model`; tasks without
+that field are legacy any-model work.
+
+Claims accept the agent model in the JSON body, `model` query parameter, or
+`X-MasterBuilder-Model`. A model-targeted task is claimable only by the exact same model. A caller
+without a model can claim only legacy tasks with no model, preserving the old API while preventing a
+different model from taking targeted work. The denormalised `masterbuilder_tasks.model` column keeps
+this filter atomic; it is nullable for existing rows.

@@ -19,6 +19,15 @@
       "builder.heading": "Task builder",
       "builder.signinWarn": "Sign in to see the apps you own and file tasks for them.",
       "field.appName": "App name",
+      "field.model": "LLM model",
+      "option.anyModel": "Any available model",
+      "model.hint": "Choices come from agents with a fresh heartbeat.",
+      "agents.heading": "Registered agents",
+      "agents.hint": "Agents appear here while they send heartbeats.",
+      "agents.empty": "No agents are registered.",
+      "agents.available": "Available",
+      "agents.offline": "Offline",
+      "agents.unavailable": "The agent directory is unavailable right now.",
       "option.newApp": "Create a new app…",
       "field.newAppName": "New app name",
       "placeholder.newApp": "Name of the new app to build",
@@ -52,6 +61,7 @@
       "confirm.title": "Confirm task",
       "confirm.lede": "Please confirm that you want to add this task.",
       "confirm.app": "App",
+      "confirm.model": "Model",
       "confirm.instruction": "Task instruction",
       "btn.back": "Back to edit",
       "btn.submit": "Submit",
@@ -106,6 +116,15 @@
       "builder.heading": "Trình tạo công việc",
       "builder.signinWarn": "Đăng nhập để xem các ứng dụng bạn sở hữu và tạo công việc cho chúng.",
       "field.appName": "Tên ứng dụng",
+      "field.model": "Mô hình LLM",
+      "option.anyModel": "Bất kỳ mô hình khả dụng",
+      "model.hint": "Lựa chọn lấy từ các tác nhân còn gửi heartbeat.",
+      "agents.heading": "Tác nhân đã đăng ký",
+      "agents.hint": "Tác nhân xuất hiện khi vẫn gửi heartbeat.",
+      "agents.empty": "Chưa có tác nhân nào được đăng ký.",
+      "agents.available": "Đang khả dụng",
+      "agents.offline": "Ngoại tuyến",
+      "agents.unavailable": "Danh bạ tác nhân hiện không khả dụng.",
       "option.newApp": "Tạo ứng dụng mới…",
       "field.newAppName": "Tên ứng dụng mới",
       "placeholder.newApp": "Tên của ứng dụng mới cần xây dựng",
@@ -139,6 +158,7 @@
       "confirm.title": "Xác nhận công việc",
       "confirm.lede": "Vui lòng xác nhận rằng bạn muốn thêm công việc này.",
       "confirm.app": "Ứng dụng",
+      "confirm.model": "Mô hình",
       "confirm.instruction": "Nội dung công việc",
       "btn.back": "Quay lại chỉnh sửa",
       "btn.submit": "Gửi",
@@ -236,9 +256,14 @@
   const addForm = document.getElementById("mb-add");
   const addNote = document.getElementById("mb-add-note");
   const appSelect = document.getElementById("mb-app");
+  const modelSelect = document.getElementById("mb-model");
   const newAppField = document.getElementById("mb-newapp-field");
   const newAppInput = document.getElementById("mb-newapp");
   const instructionInput = document.getElementById("mb-instruction");
+  const agentsDetails = document.getElementById("mb-agents");
+  const agentsList = document.getElementById("mb-agents-list");
+  const agentsError = document.getElementById("mb-agents-error");
+  const confirmModel = document.getElementById("mb-confirm-model");
 
   // Attached pictures. Each entry: { name, mimeType, dataUrl }. Kept in DOM-independent state so
   // the same list survives re-renders (language toggle) and is what gets posted with the task.
@@ -392,6 +417,80 @@
     el.hidden = !message;
     el.classList.toggle("mb-note-warn", !!isError);
   }
+
+  function renderAgents(data) {
+    if (!agentsList) {
+      return;
+    }
+    agentsList.innerHTML = "";
+    const items = (data && data.agents) || [];
+    if (!items.length) {
+      const empty = document.createElement("li");
+      empty.className = "mb-note";
+      empty.textContent = t("agents.empty");
+      agentsList.appendChild(empty);
+    } else {
+      items.forEach(function (agent) {
+        const item = document.createElement("li");
+        item.className = "mb-agent";
+        const main = document.createElement("span");
+        main.className = "mb-agent-main";
+        const name = document.createElement("strong");
+        name.textContent = agent.name || agent.agentId || "—";
+        main.appendChild(name);
+        const model = document.createElement("span");
+        model.className = "mb-agent-model";
+        model.textContent = agent.model || "—";
+        main.appendChild(model);
+        item.appendChild(main);
+        const state = document.createElement("span");
+        state.className = "mb-agent-state " + (agent.available ? "is-available" : "is-offline");
+        state.textContent = t(agent.available ? "agents.available" : "agents.offline");
+        item.appendChild(state);
+        agentsList.appendChild(item);
+      });
+    }
+
+    if (!modelSelect) {
+      return;
+    }
+    const selected = modelSelect.value;
+    modelSelect.innerHTML = "";
+    const any = document.createElement("option");
+    any.value = "";
+    any.textContent = t("option.anyModel");
+    modelSelect.appendChild(any);
+    (data && data.models || []).forEach(function (model) {
+      const option = document.createElement("option");
+      option.value = model;
+      option.textContent = model;
+      modelSelect.appendChild(option);
+    });
+    if (selected && Array.prototype.some.call(modelSelect.options, function (opt) {
+      return opt.value === selected;
+    })) {
+      modelSelect.value = selected;
+    }
+  }
+
+  async function loadAgents() {
+    const result = await getJson(BASE + "/api/agents");
+    if (!result.ok || !result.body) {
+      note(agentsError, t("agents.unavailable"), true);
+      return;
+    }
+    note(agentsError, "", true);
+    renderAgents(result.body);
+  }
+
+  if (agentsDetails) {
+    agentsDetails.addEventListener("toggle", function () {
+      if (agentsDetails.open) {
+        loadAgents();
+      }
+    });
+  }
+  loadAgents();
 
   // --- Queue board rendering ------------------------------------------------
   function taskLabel(task) {
@@ -910,7 +1009,11 @@
     // The app name is the task title (so the queue reads at a glance); the instruction and the
     // new-app flag ride along in the payload the worker acts on. Attached pictures are posted as a
     // top-level `pictures` array of data URLs, stored separately from the payload.
+    const selectedModel = modelSelect ? modelSelect.value : "";
     const payload = { app: app.name, instruction: instruction };
+    if (selectedModel) {
+      payload.model = selectedModel;
+    }
     if (app.isNew) {
       payload.createApp = true;
     }
@@ -921,11 +1024,12 @@
       });
     }
 
-    openConfirm(app.name, instruction);
+    openConfirm(app.name, instruction, selectedModel);
   });
 
-  function openConfirm(appName, instruction) {
+  function openConfirm(appName, instruction, model) {
     confirmApp.textContent = appName;
+    confirmModel.textContent = model || t("option.anyModel");
     confirmInstruction.textContent = instruction;
     confirmPics.innerHTML = "";
     if (attachedPictures.length) {
@@ -1359,6 +1463,7 @@
     }
     applyStaticI18n();
     reflectLangButtons();
+    loadAgents();
     // Keep the talk button label in sync with its listening state, and re-render the board so the
     // dynamically built cells (empty-state) pick up the new language.
     if (talk.listening !== undefined) {

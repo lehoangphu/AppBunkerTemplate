@@ -134,7 +134,104 @@ def register_api(bp) -> None:
             apiAuth=bool(api_token()),
             persists=_db_configured(),
             talkToEdit=speech.is_enabled() and llm.is_enabled(),
+            agentHeartbeatTimeoutSeconds=store.HEARTBEAT_TIMEOUT_SECONDS,
         )
+
+    @bp.route("/api/agents", methods=["GET"])
+    def list_agents():
+        """List registrations and the currently available model choices for the Task builder."""
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        try:
+            return jsonify(store.list_agents())
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The agent directory is unavailable.", 503)
+
+    @bp.route("/api/agents/register", methods=["POST"])
+    def register_agent():
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return _error("invalid_request", "A JSON object body is required.", 400)
+        agent_id = data.get("agentId", data.get("id"))
+        name = data.get("name")
+        model = data.get("model")
+        if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id.strip()) > 128:
+            return _error("invalid_request", "'agentId' must be a non-empty string of at most 128 characters.", 400)
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 200:
+            return _error("invalid_request", "'name' must be a non-empty string of at most 200 characters.", 400)
+        if not isinstance(model, str) or not model.strip() or len(model.strip()) > 200:
+            return _error("invalid_request", "'model' must be a non-empty string of at most 200 characters.", 400)
+        available = data.get("available", True)
+        if not isinstance(available, bool):
+            return _error("invalid_request", "'available' must be a boolean.", 400)
+        try:
+            agent = store.register_agent(agent_id.strip(), name.strip(), model.strip(), available)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The agent directory is unavailable.", 503)
+        return jsonify(agent=agent), 200
+
+    @bp.route("/api/agents/heartbeat", methods=["POST"])
+    def heartbeat_agent_body():
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return _error("invalid_request", "A JSON object body is required.", 400)
+        agent_id = data.get("agentId", data.get("id"))
+        if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id.strip()) > 128:
+            return _error("invalid_request", "'agentId' must be a non-empty string of at most 128 characters.", 400)
+        try:
+            model = data.get("model")
+            name = data.get("name")
+            if model is not None and (not isinstance(model, str) or not model.strip() or len(model.strip()) > 200):
+                return _error("invalid_request", "'model' must be a non-empty string of at most 200 characters.", 400)
+            if name is not None and (not isinstance(name, str) or not name.strip() or len(name.strip()) > 200):
+                return _error("invalid_request", "'name' must be a non-empty string of at most 200 characters.", 400)
+            available = data.get("available")
+            if available is not None and not isinstance(available, bool):
+                return _error("invalid_request", "'available' must be a boolean.", 400)
+            agent = store.heartbeat_agent(
+                agent_id.strip(),
+                available=available,
+                name=name.strip() if isinstance(name, str) else None,
+                model=model.strip() if isinstance(model, str) else None,
+            )
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The agent directory is unavailable.", 503)
+        if agent is None:
+            return _error("not_found", "No such registered agent.", 404, agentId=agent_id.strip())
+        return jsonify(agent=agent)
+
+    @bp.route("/api/agents/<agent_id>/heartbeat", methods=["POST"])
+    def heartbeat_agent_path(agent_id):
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return _error("invalid_request", "A JSON object body is required.", 400)
+        data["agentId"] = agent_id
+        try:
+            available = data.get("available")
+            model = data.get("model")
+            name = data.get("name")
+            if available is not None and not isinstance(available, bool):
+                return _error("invalid_request", "'available' must be a boolean.", 400)
+            if model is not None and (not isinstance(model, str) or not model.strip() or len(model.strip()) > 200):
+                return _error("invalid_request", "'model' must be a non-empty string of at most 200 characters.", 400)
+            if name is not None and (not isinstance(name, str) or not name.strip() or len(name.strip()) > 200):
+                return _error("invalid_request", "'name' must be a non-empty string of at most 200 characters.", 400)
+            agent = store.heartbeat_agent(
+                agent_id, available=available,
+                name=name.strip() if isinstance(name, str) else None,
+                model=model.strip() if isinstance(model, str) else None,
+            )
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The agent directory is unavailable.", 503)
+        if agent is None:
+            return _error("not_found", "No such registered agent.", 404, agentId=agent_id)
+        return jsonify(agent=agent)
 
     # ------------------------------------------------------------------ Talk to edit
     # The Task builder can dictate an instruction: the browser recognises speech with a short-lived
@@ -196,7 +293,10 @@ def register_api(bp) -> None:
         limit = request.args.get("limit", default=50, type=int) or 50
         status = request.args.get("status", default="ready", type=str) or "ready"
         try:
-            items = store.list_tasks(limit=limit, status=status)
+            model = _model_from_request()
+            items = store.list_tasks(limit=limit, status=status, model=model)
+        except ValueError as exc:
+            return _error("invalid_request", str(exc), 400)
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
         return jsonify(tasks=items, count=len(items))
@@ -252,6 +352,21 @@ def register_api(bp) -> None:
             return _error("invalid_request", "'payload' must be a JSON object.", 400)
 
         payload = dict(payload or {})
+        requested_model = data.get("model")
+        if requested_model is not None and "model" in payload and payload.get("model") != requested_model:
+            return _error("invalid_request", "'model' conflicts with 'payload.model'.", 400)
+        if requested_model is not None:
+            payload["model"] = requested_model
+        try:
+            task_model = _model_from_request(payload)
+        except ValueError as exc:
+            return _error("invalid_request", str(exc), 400)
+        if task_model is not None:
+            payload["model"] = task_model
+        elif "model" in payload:
+            # Empty/null model is the explicit any-model choice; do not store a misleading empty
+            # routing key in either the JSON payload or the denormalised column.
+            payload.pop("model", None)
 
         # Owner enforcement. When Google sign-in is configured, a task must have a matching owner:
         #   * nobody signed in            -> 403, there is no owner to attribute the task to;
@@ -321,7 +436,17 @@ def register_api(bp) -> None:
         if not _authorised():
             return _error("unauthorized", "A valid bearer token is required.", 401)
         try:
-            task = store.claim_next()
+            model = _claim_model(request.get_json(silent=True))
+        except ValueError as exc:
+            return _error("invalid_request", str(exc), 400)
+        except LookupError as exc:
+            return _error("not_found", str(exc), 404)
+        except PermissionError as exc:
+            return _error("forbidden", str(exc), 403)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The agent directory is unavailable.", 503)
+        try:
+            task = store.claim_next(model=model)
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
         if task is None:
@@ -347,7 +472,17 @@ def register_api(bp) -> None:
         if not _authorised():
             return _error("unauthorized", "A valid bearer token is required.", 401)
         try:
-            task = store.claim_by_id(task_id)
+            model = _claim_model(request.get_json(silent=True))
+        except ValueError as exc:
+            return _error("invalid_request", str(exc), 400)
+        except LookupError as exc:
+            return _error("not_found", str(exc), 404)
+        except PermissionError as exc:
+            return _error("forbidden", str(exc), 403)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The agent directory is unavailable.", 503)
+        try:
+            task = store.claim_by_id(task_id, model=model)
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
         if task is None:
@@ -392,3 +527,37 @@ def _db_configured() -> bool:
     import db
 
     return db.is_configured()
+
+
+def _model_from_request(data=None) -> str | None:
+    """Read the caller's model from a body, query string, or agent header."""
+    value = None
+    if isinstance(data, dict):
+        value = data.get("model")
+    if value is None:
+        value = request.args.get("model")
+    if value is None:
+        value = request.headers.get("X-MasterBuilder-Model")
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or not value.strip() or len(value.strip()) > 200:
+        raise ValueError("'model' must be a non-empty string of at most 200 characters.")
+    return value.strip()
+
+
+def _claim_model(data=None) -> str | None:
+    """Resolve a claimer's model, preferring the server-side registration when an agent id is sent."""
+    explicit = _model_from_request(data)
+    agent_id = data.get("agentId") if isinstance(data, dict) else None
+    if agent_id is None:
+        agent_id = request.headers.get("X-MasterBuilder-Agent-ID")
+    if agent_id is None:
+        return explicit
+    if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id.strip()) > 128:
+        raise ValueError("'agentId' must be a non-empty string of at most 128 characters.")
+    registered = store.agent_model(agent_id.strip())
+    if registered is None:
+        raise LookupError("No such registered agent.")
+    if explicit is not None and explicit != registered:
+        raise PermissionError("The requested model does not match the registered agent.")
+    return registered

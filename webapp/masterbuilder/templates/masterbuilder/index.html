@@ -47,6 +47,13 @@
           <option value="__new__" data-i18n="option.newApp" {% if auth_enabled and not signed_in %}disabled{% endif %}>Create a new app…</option>
         </select>
       </label>
+      <label class="mb-field">
+        <span data-i18n="field.model">LLM model</span>
+        <select id="mb-model" class="mb-input mb-select" {% if auth_enabled and not signed_in %}disabled{% endif %}>
+          <option value="" data-i18n="option.anyModel">Any available model</option>
+        </select>
+        <span class="mb-note" data-i18n="model.hint">Choices come from agents with a fresh heartbeat.</span>
+      </label>
       <label class="mb-field" id="mb-newapp-field" hidden>
         <span data-i18n="field.newAppName">New app name</span>
         <input id="mb-newapp" class="mb-input" type="text"
@@ -93,6 +100,12 @@
       </div>
       <p id="mb-add-note" class="mb-note" hidden></p>
     </form>
+    <details class="mb-agents" id="mb-agents">
+      <summary data-i18n="agents.heading">Registered agents</summary>
+      <p class="mb-note" data-i18n="agents.hint">Agents appear here while they send heartbeats.</p>
+      <p id="mb-agents-error" class="mb-note mb-note-warn" hidden></p>
+      <ul id="mb-agents-list" class="mb-agents-list"></ul>
+    </details>
   </section>
 
   <section class="mb-card mb-panel" id="mb-panel-queue" role="tabpanel"
@@ -185,6 +198,8 @@
       <dl class="mb-confirm-meta">
         <dt data-i18n="confirm.app">App</dt>
         <dd id="mb-confirm-app"></dd>
+        <dt data-i18n="confirm.model">Model</dt>
+        <dd id="mb-confirm-model"></dd>
       </dl>
       <p class="mb-confirm-inst-label" data-i18n="confirm.instruction">Task instruction</p>
       <div class="mb-confirm-inst" id="mb-confirm-instruction"></div>

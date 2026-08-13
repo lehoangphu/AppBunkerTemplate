@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 
 from sqlalchemy import (
+    Boolean,
     Column,
     DateTime,
     Float,
@@ -52,6 +53,9 @@ tasks = Table(
     # "most recently claimed/completed" cheaply.
     Column("claimed_at", DateTime(timezone=True), nullable=True, index=True),
     Column("completed_at", DateTime(timezone=True), nullable=True, index=True),
+    # Denormalised routing key. The selected model is also persisted in payload for agents and
+    # backwards-compatible clients; this column keeps matching atomic and backend-neutral.
+    Column("model", String(200), nullable=True, index=True),
     # Azure AI credits actually spent working the task, reported by the agent when it completes
     # (1 credit = 1 cent). Nullable on purpose: it is only known if the worker measured and reported
     # it, so a NULL means "not reported" and the Stat tab falls back to its runtime estimate for that
@@ -90,12 +94,27 @@ task_pictures = Table(
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
 
+# Agent registrations are deliberately separate from the task queue. A heartbeat updates the
+# liveness timestamp; callers should treat an agent as available only while that timestamp is fresh
+# and the explicit availability flag is true.
+agents = Table(
+    f"{TABLE_PREFIX}agents",
+    metadata,
+    Column("agent_id", String(128), primary_key=True),
+    Column("name", String(200), nullable=False),
+    Column("model", String(200), nullable=False),
+    Column("available", Boolean, nullable=False, default=True, index=True),
+    Column("registered_at", DateTime(timezone=True), nullable=False),
+    Column("last_seen_at", DateTime(timezone=True), nullable=False, index=True),
+)
+
 # The lifecycle columns were added after the table first shipped, so an existing database already
 # has masterbuilder_tasks without them. create_all() never alters an existing table, so migrate them
 # in explicitly; ADD COLUMN IF NOT EXISTS makes it idempotent and safe to race.
 _MIGRATIONS = (
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ',
+    f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS model VARCHAR(200)',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS credits_used DOUBLE PRECISION',
 )
 

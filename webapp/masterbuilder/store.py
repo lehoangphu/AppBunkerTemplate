@@ -20,12 +20,12 @@ import re
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import func, insert, select, text, update
+from sqlalchemy import func, insert, or_, select, text, update
 
 import db
 
 from . import schema
-from .schema import task_pictures, tasks
+from .schema import agents, task_pictures, tasks
 
 READY = "ready"
 RUNNING = "running"
@@ -39,6 +39,7 @@ _DATA_URL_RE = re.compile(r"^data:(?P<mime>[\w.+/-]+);base64,(?P<data>[A-Za-z0-9
 # dozen phone photos — while keeping any single task's storage bounded.
 MAX_PICTURES = 12
 MAX_PICTURE_BYTES = 8 * 1024 * 1024  # 8 MB decoded, per picture.
+HEARTBEAT_TIMEOUT_SECONDS = 120
 
 
 class PictureError(ValueError):
@@ -157,6 +158,7 @@ def _row_to_task(row) -> dict:
         payload = json.loads(row.payload) if row.payload else {}
     except (ValueError, TypeError):
         payload = {}
+    model = getattr(row, "model", None) or (payload.get("model") if isinstance(payload, dict) else None)
     credits = getattr(row, "credits_used", None)
     return {
         "taskId": row.task_id,
@@ -167,12 +169,110 @@ def _row_to_task(row) -> dict:
         "createdAt": _iso(row.created_at),
         "claimedAt": _iso(getattr(row, "claimed_at", None)),
         "completedAt": _iso(getattr(row, "completed_at", None)),
+        "model": model,
         # Measured Azure AI spend, when the worker reported it. None means "not reported".
         "creditsUsed": float(credits) if credits is not None else None,
     }
 
 
-def list_tasks(limit: int = 50, status: str = READY) -> list[dict]:
+def _model_clause(model: str | None):
+    """Match legacy any-model tasks only when no agent model is supplied.
+
+    A missing model on a task means any registered model may claim it. A missing model on a caller
+    is kept compatible with old clients by allowing only those legacy tasks, never model-targeted work.
+    """
+    if model:
+        return or_(tasks.c.model.is_(None), tasks.c.model == model)
+    return tasks.c.model.is_(None)
+
+
+def _agent_available(row, now: datetime | None = None) -> bool:
+    now = now or _now()
+    last_seen = getattr(row, "last_seen_at", None)
+    if not row.available or not last_seen:
+        return False
+    return (now - _as_utc(last_seen)).total_seconds() <= HEARTBEAT_TIMEOUT_SECONDS
+
+
+def _agent_dict(row, now: datetime | None = None) -> dict:
+    last_seen = getattr(row, "last_seen_at", None)
+    return {
+        "agentId": row.agent_id,
+        "name": row.name,
+        "model": row.model,
+        "available": _agent_available(row, now),
+        "registeredAt": _iso(row.registered_at),
+        "lastSeenAt": _iso(last_seen),
+    }
+
+
+def list_agents() -> dict:
+    """Return registrations and model choices, with stale heartbeats marked unavailable."""
+    schema.ensure_schema()
+    now = _now()
+    with db.get_engine().connect() as conn:
+        rows = conn.execute(select(agents).order_by(agents.c.name.asc(), agents.c.agent_id.asc())).all()
+    items = [_agent_dict(row, now) for row in rows]
+    models = sorted({item["model"] for item in items if item["available"] and item["model"]})
+    return {"agents": items, "models": models, "heartbeatTimeoutSeconds": HEARTBEAT_TIMEOUT_SECONDS}
+
+
+def register_agent(agent_id: str, name: str, model: str, available: bool = True) -> dict:
+    """Create or refresh an agent registration without requiring a separate migration."""
+    schema.ensure_schema()
+    now = _now()
+    with db.get_engine().begin() as conn:
+        row = conn.execute(select(agents).where(agents.c.agent_id == agent_id)).first()
+        if row is None:
+            conn.execute(
+                insert(agents).values(
+                    agent_id=agent_id,
+                    name=name,
+                    model=model,
+                    available=bool(available),
+                    registered_at=now,
+                    last_seen_at=now,
+                )
+            )
+        else:
+            conn.execute(
+                update(agents)
+                .where(agents.c.agent_id == agent_id)
+                .values(name=name, model=model, available=bool(available), last_seen_at=now)
+            )
+        row = conn.execute(select(agents).where(agents.c.agent_id == agent_id)).first()
+    return _agent_dict(row, now)
+
+
+def heartbeat_agent(agent_id: str, available: bool | None = None, name: str | None = None,
+                    model: str | None = None) -> dict | None:
+    """Refresh an existing registration. ``available=false`` is an explicit graceful offline state."""
+    schema.ensure_schema()
+    values = {"last_seen_at": _now()}
+    if available is not None:
+        values["available"] = bool(available)
+    if name is not None:
+        values["name"] = name
+    if model is not None:
+        values["model"] = model
+    with db.get_engine().begin() as conn:
+        row = conn.execute(select(agents).where(agents.c.agent_id == agent_id)).first()
+        if row is None:
+            return None
+        conn.execute(update(agents).where(agents.c.agent_id == agent_id).values(**values))
+        row = conn.execute(select(agents).where(agents.c.agent_id == agent_id)).first()
+    return _agent_dict(row)
+
+
+def agent_model(agent_id: str) -> str | None:
+    """Return a registered agent's model so claims can be bound to its registration."""
+    schema.ensure_schema()
+    with db.get_engine().connect() as conn:
+        row = conn.execute(select(agents.c.model).where(agents.c.agent_id == agent_id)).first()
+    return row.model if row else None
+
+
+def list_tasks(limit: int = 50, status: str = READY, model: str | None = None) -> list[dict]:
     """Tasks in a given state, in the order a puller should try them (priority, then oldest).
 
     Defaults to the ready queue — the set an agent claims from.
@@ -182,7 +282,7 @@ def list_tasks(limit: int = 50, status: str = READY) -> list[dict]:
     with db.get_engine().connect() as conn:
         rows = conn.execute(
             select(tasks)
-            .where(tasks.c.status == status)
+            .where(tasks.c.status == status, _model_clause(model) if model is not None else True)
             .order_by(tasks.c.priority.desc(), tasks.c.created_at.asc())
             .limit(limit)
         ).all()
@@ -250,7 +350,9 @@ def add_task(
     """
     schema.ensure_schema()
     task_id = uuid.uuid4().hex
-    body = json.dumps(payload if payload is not None else {}, ensure_ascii=False)
+    payload = dict(payload if payload is not None else {})
+    model = payload.get("model")
+    body = json.dumps(payload, ensure_ascii=False)
     now = _now()
     pictures = pictures or []
     with db.get_engine().begin() as conn:
@@ -262,6 +364,7 @@ def add_task(
                 priority=int(priority),
                 status="ready",
                 created_at=now,
+                model=model,
             )
         )
         if pictures:
@@ -282,7 +385,7 @@ def add_task(
     return {
         "taskId": task_id,
         "title": (title or "")[:200],
-        "payload": payload if payload is not None else {},
+        "payload": payload,
         "priority": int(priority),
         "status": "ready",
         "createdAt": now.isoformat(),
@@ -315,7 +418,7 @@ def get_task(task_id: str) -> dict | None:
     return task
 
 
-def claim_by_id(task_id: str) -> dict | None:
+def claim_by_id(task_id: str, model: str | None = None) -> dict | None:
     """Claim a specific task by moving it from ready to running.
 
     An atomic conditional UPDATE: only a row that is still ``ready`` transitions, and the
@@ -328,14 +431,14 @@ def claim_by_id(task_id: str) -> dict | None:
     with db.get_engine().begin() as conn:
         row = conn.execute(
             update(tasks)
-            .where(tasks.c.task_id == task_id, tasks.c.status == READY)
+            .where(tasks.c.task_id == task_id, tasks.c.status == READY, _model_clause(model))
             .values(status=RUNNING, claimed_at=_now())
             .returning(*tasks.c)
         ).first()
     return _row_to_task(row) if row else None
 
 
-def claim_next() -> dict | None:
+def claim_next(model: str | None = None) -> dict | None:
     """Atomically claim the highest-priority ready task, or ``None`` when the queue is empty.
 
     One statement, no list-then-claim window: it selects the next ready row with
@@ -351,15 +454,16 @@ def claim_next() -> dict | None:
         WHERE task_id = (
             SELECT task_id FROM {table}
             WHERE status = 'ready'
+              AND (model IS NULL OR model = :model)
             ORDER BY priority DESC, created_at ASC
             LIMIT 1
             FOR UPDATE SKIP LOCKED
         )
-        RETURNING task_id, title, payload, priority, status, created_at, claimed_at, completed_at
+        RETURNING task_id, title, payload, priority, status, created_at, claimed_at, completed_at, model
         """
     )
     with db.get_engine().begin() as conn:
-        row = conn.execute(statement, {"now": _now()}).first()
+        row = conn.execute(statement,         {"now": _now(), "model": model}).first()
     return _row_to_task(row) if row else None
 
 
