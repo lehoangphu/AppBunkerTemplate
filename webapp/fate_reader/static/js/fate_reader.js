@@ -125,7 +125,7 @@
       "share.emailBirth": "Ngày sinh",
       "share.emailNote": "Lời nhắn",
       "share.emailChartNote": "Hình lá số được đính kèm trong email này.",
-      "share.emailFrom": "Gửi từ Fate Reader · appbunker.org/fate_reader",
+      "share.emailFrom": "Gửi từ Fate Reader",
       "panel.save.title": "Lưu vào tài khoản",
       "save.currentTitle": "Lá số đã lưu",
       "save.currentLabel": "Tên đã lưu",
@@ -317,7 +317,7 @@
       "share.emailBirth": "Born",
       "share.emailNote": "Message",
       "share.emailChartNote": "The chart image is attached to this email.",
-      "share.emailFrom": "Sent from Fate Reader · appbunker.org/fate_reader",
+      "share.emailFrom": "Sent from Fate Reader",
       "panel.save.title": "Save to your account",
       "save.currentTitle": "Saved chart",
       "save.currentLabel": "Saved name",
@@ -1700,7 +1700,7 @@
     var canvas = document.createElement("canvas");
     var ctx = canvas.getContext ? canvas.getContext("2d") : null;
     if (!ctx) return null;
-    var SIZE = 1240, cell = SIZE / 4;
+    var SIZE = 1600, cell = SIZE / 4;
     canvas.width = SIZE;
     canvas.height = SIZE;
 
@@ -1723,7 +1723,7 @@
   }
 
   function drawPalace(ctx, p, x, y, size, isMenh) {
-    var pad = 14;
+    var pad = 16;
     ctx.strokeStyle = "#e2d9c3";
     ctx.lineWidth = 1;
     ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
@@ -1732,6 +1732,11 @@
       ctx.lineWidth = 3;
       ctx.strokeRect(x + 3, y + 3, size - 6, size - 6);
     }
+    // Clip everything to this cell so a long name can never bleed into a neighbour or off the image.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, size, size);
+    ctx.clip();
     // Header: palace name (left, accent) and branch · can (right, muted).
     ctx.textAlign = "left";
     ctx.fillStyle = "#b8860b";
@@ -1757,22 +1762,59 @@
       cursorY += 20;
     }
 
-    // Stars, wrapped to the cell width.
+    // Stars flow across the cell width; a name too wide for a whole line (common in English) wraps at
+    // word boundaries onto continuation lines instead of running off the edge, and the cell clip above
+    // hides any small residual overrun, so nothing overlaps a neighbouring palace.
     var stars = (p.stars || []).map(function (s) { return { text: tx(s.name), kind: s.kind }; });
     if (!stars.length) stars = [{ text: "—", kind: "phụ" }];
-    var maxX = x + size - pad;
+    var contentW = size - pad * 2;
     var lineH = 26;
+    var bottom = y + size - 8;
     var sx = x + pad;
     var sy = cursorY + 4;
     stars.forEach(function (s) {
+      if (sy + lineH > bottom) return; // no vertical room left
       ctx.font = starFont(s.kind);
-      var w = ctx.measureText(s.text).width;
-      if (sx + w > maxX && sx > x + pad) { sx = x + pad; sy += lineH; }
-      if (sy + lineH > y + size - 6) return; // overflow guard
       ctx.fillStyle = starColor(s.kind);
-      ctx.fillText(s.text, sx, sy);
-      sx += w + 14;
+      var w = ctx.measureText(s.text).width;
+      if (w <= contentW) {
+        if (sx + w > x + size - pad && sx > x + pad) { sx = x + pad; sy += lineH; }
+        if (sy + lineH > bottom) return;
+        ctx.fillText(s.text, sx, sy);
+        sx += w + 14;
+      } else {
+        if (sx > x + pad) { sx = x + pad; sy += lineH; }
+        var wrapped = wrapToken(ctx, s.text, contentW);
+        for (var li = 0; li < wrapped.length; li++) {
+          if (sy + lineH > bottom) break;
+          ctx.fillText(wrapped[li], x + pad, sy);
+          sy += lineH;
+        }
+        sx = x + pad;
+      }
     });
+    ctx.restore();
+  }
+
+  // Break a single label into lines no wider than maxWidth, splitting only at spaces. A word that is
+  // itself wider than the line is kept whole (the palace clip trims any tiny overrun) rather than
+  // dropped, so a star name is never silently lost.
+  function wrapToken(ctx, text, maxWidth) {
+    var words = String(text).split(" ");
+    var lines = [];
+    var cur = "";
+    for (var i = 0; i < words.length; i++) {
+      var word = words[i];
+      var trial = cur ? cur + " " + word : word;
+      if (!cur || ctx.measureText(trial).width <= maxWidth) {
+        cur = trial;
+      } else {
+        lines.push(cur);
+        cur = word;
+      }
+    }
+    if (cur) lines.push(cur);
+    return lines;
   }
 
   function starFont(kind) {
@@ -1823,6 +1865,51 @@
       .replace(/"/g, "&quot;");
   }
 
+  // Split a section's plain text into clean rows: sub-headings are prefixed "▸" by the collectors,
+  // the rest are the paragraphs/points copied from the reading.
+  function sectionLines(body) {
+    return String(body).split(/\n+/)
+      .map(function (l) { return l.replace(/\s+/g, " ").trim(); })
+      .filter(function (l) { return l.length; });
+  }
+
+  // Render a section body as tidy email HTML: each "▸" sub-heading becomes a bold label and the
+  // paragraphs under it become a bulleted list, so a long copied reading reads as scannable points
+  // instead of one dense block of text.
+  function renderSectionHtml(body) {
+    var lines = sectionLines(body);
+    if (!lines.length) return "";
+    var parts = [];
+    var bullets = [];
+    function flush() {
+      if (!bullets.length) return;
+      parts.push('<ul style="margin:6px 0 14px;padding-left:22px;">' +
+        bullets.map(function (b) {
+          return '<li style="font-size:15px;line-height:1.6;color:#2a2833;margin:0 0 7px;">' + escapeHtml(b) + "</li>";
+        }).join("") + "</ul>");
+      bullets = [];
+    }
+    lines.forEach(function (line) {
+      if (line.charAt(0) === "\u25B8") { // ▸ sub-heading
+        flush();
+        parts.push('<p style="font-size:15px;font-weight:600;color:#4a4636;margin:16px 0 4px;">' +
+          escapeHtml(line.replace(/^\u25B8\s*/, "")) + "</p>");
+      } else {
+        bullets.push(line);
+      }
+    });
+    flush();
+    return parts.join("\n");
+  }
+
+  // The plain-text twin of the above: sub-headings upper-cased, paragraphs as "• " bullets.
+  function renderSectionText(body) {
+    return sectionLines(body).map(function (line) {
+      if (line.charAt(0) === "\u25B8") return "\n" + line.replace(/^\u25B8\s*/, "").toUpperCase();
+      return "\u2022 " + line;
+    }).join("\n");
+  }
+
   // Assemble the email HTML + plain text from the ticked sections and the current chart metadata.
   function buildShareEmail(selected, includeChart, note) {
     var md = birthMetadata();
@@ -1849,10 +1936,10 @@
       if (sec.isChart) return; // the chart travels as an attachment, noted at the end
       var body = sec.getText();
       if (!body) return;
-      htmlParts.push('<h2 style="font-size:17px;color:#1c1b22;margin:20px 0 6px;border-bottom:1px solid #ece5d3;padding-bottom:4px;">' + escapeHtml(sec.title) + "</h2>");
-      htmlParts.push('<div style="font-size:15px;white-space:normal;">' + escapeHtml(body).replace(/\n/g, "<br>") + "</div>");
+      htmlParts.push('<h2 style="font-size:18px;color:#b8860b;margin:26px 0 10px;padding:7px 0 7px 12px;border-left:4px solid #d4a017;background:#faf6ec;border-radius:0 4px 4px 0;">' + escapeHtml(sec.title) + "</h2>");
+      htmlParts.push(renderSectionHtml(body));
       textParts.push("\n" + sec.title.toUpperCase());
-      textParts.push(body);
+      textParts.push(renderSectionText(body));
     });
 
     if (includeChart) {

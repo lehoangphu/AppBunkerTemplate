@@ -546,15 +546,25 @@ with `MAIL_ERRORS = (AzureError, OSError, ValueError, RuntimeError)`.
   …), **the chart** (as an image), and the six-aspect and đại vận readings **if they have been
   loaded**. All are ticked by default. Section text is extracted from the DOM at send time
   (`cardBodyText` / `aspectsText` / `daiVanText`), so late-expanded aspect/period details are included.
-- **The chart image.** `chartToPng()` draws the 4×4 board on a `<canvas>` from `state.chart` (palaces
-  via the same `GRID`, stars coloured by kind, the centre summary) and exports a PNG data URL. It is
-  drawn from data, not rasterised from the DOM, so the canvas is never tainted and it works on every
-  browser including iOS Safari. The PNG is attached to the email (`la-so.png`), capped at 8 MB.
+- **The chart image.** `chartToPng()` draws the 4×4 board on a **1600×1600** `<canvas>` from
+  `state.chart` (palaces via the same `GRID`, stars coloured by kind, the centre summary) and exports
+  a PNG data URL. It is drawn from data, not rasterised from the DOM, so the canvas is never tainted
+  and it works on every browser including iOS Safari. The PNG is attached to the email (`la-so.png`),
+  capped at 8 MB. **Each palace is clipped to its own cell** and every star name that is wider than
+  the cell **wraps at word boundaries onto continuation lines** (`wrapToken`), so a long label — common
+  in English, e.g. "Transformation into Obstruction (Hóa Kỵ)" — is shown in full instead of being
+  clipped at the image edge or overlapping a neighbouring palace. The larger canvas also keeps the
+  text crisp when the recipient opens the attachment.
 - **The email.** `buildShareEmail()` composes a styled bilingual HTML body (heading, birth line, an
   optional free-text note, one titled block per selected section, a chart-attached note) plus a
   plain-text fallback; the client `POST`s `{to, subject, html, text, chart?, lang}` to
-  `/api/share-email`. The server validates the address, drops a malformed/oversize attachment
-  silently, and relays via `mailer.send`, returning `{ok, id}`.
+  `/api/share-email`. Each section renders as a prominent accent-bar **heading** followed by its
+  paragraphs as a **bulleted list** (`renderSectionHtml` / `renderSectionText`): "▸"-prefixed
+  sub-headings from the collectors become bold labels, and the copied reading below each becomes
+  scannable `<li>` points rather than one dense block. The footer credits "Fate Reader" **without the
+  `appbunker.org` URL**, so nothing in the message auto-linkifies to the site. The server validates
+  the address, drops a malformed/oversize attachment silently, and relays via `mailer.send`,
+  returning `{ok, id}`.
 - **Degradation.** `email` unset → panel hidden, `/api/share-email` → 503 `unavailable`; a bad
   address → 400 `invalid_request`; an ACS failure → 502 `mail`. Never a 500, and nothing else in the
   app depends on it.
