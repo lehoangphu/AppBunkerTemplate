@@ -13,6 +13,7 @@ import threading
 from sqlalchemy import (
     Column,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     MetaData,
@@ -51,6 +52,11 @@ tasks = Table(
     # "most recently claimed/completed" cheaply.
     Column("claimed_at", DateTime(timezone=True), nullable=True, index=True),
     Column("completed_at", DateTime(timezone=True), nullable=True, index=True),
+    # Azure AI credits actually spent working the task, reported by the agent when it completes
+    # (1 credit = 1 cent). Nullable on purpose: it is only known if the worker measured and reported
+    # it, so a NULL means "not reported" and the Stat tab falls back to its runtime estimate for that
+    # task. Stored as credits rather than USD so the unit matches what the agent measures.
+    Column("credits_used", Float, nullable=True),
 )
 
 # Pictures attached to a task. A task can carry any number of images alongside its text
@@ -90,6 +96,7 @@ task_pictures = Table(
 _MIGRATIONS = (
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ',
+    f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS credits_used DOUBLE PRECISION',
 )
 
 _lock = threading.Lock()

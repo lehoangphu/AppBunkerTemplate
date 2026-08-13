@@ -82,7 +82,8 @@ Every endpoint that returns a task returns this shape:
   "status": "ready",               // ready | running | done
   "createdAt": "2026-08-11T00:00:00+00:00",
   "claimedAt": null,                // set when ready→running
-  "completedAt": null               // set when running→done
+  "completedAt": null,              // set when running→done
+  "creditsUsed": null               // measured Azure AI spend, if the worker reported it (1 credit = 1 cent)
 }
 ```
 
@@ -167,7 +168,12 @@ curl -sS -X DELETE https://appbunker.org/masterbuilder/api/tasks/$TASK_ID \
 
 Atomic `running → done`. Call this after finishing the work.
 
-- **200** `{ "taskId": "…", "task": { … } }` (with `completedAt` set).
+- **Body (optional):** `{ "creditsUsed": <number> }` — the Azure AI credit spend you measured for
+  this task (**1 credit = 1 cent**). Omit it entirely if you did not measure; the body is optional
+  and a bare POST still completes the task. When reported, it becomes the task's **real** cost on the
+  Stat tab instead of the runtime estimate. See §7.
+- **200** `{ "taskId": "…", "task": { … } }` (with `completedAt` and, if reported, `creditsUsed` set).
+- **400** `invalid_request` — `creditsUsed` is not a number, or is negative.
 - **404** `{ "error": "not_found", "taskId": "…" }` — the task was not `running` (already completed,
   never claimed, or gone).
 - **401** · **503**.
@@ -311,3 +317,55 @@ done
 - Retry `503` with backoff; it means the queue is temporarily unavailable, not that your request was
   wrong.
 - Always `complete` a task you claimed, so it doesn't sit in `running` forever.
+- Report `creditsUsed` when you complete, so the Stat tab shows real cost instead of an estimate.
+
+---
+
+## 7. Reporting Azure AI credit spend
+
+The Stat tab prices every task. By default it can only **estimate**, from how long the task was
+`running` (`runtime_hours × MASTERBUILDER_COST_USD_PER_HOUR`, default $6/hr). If you report what you
+actually spent, that number is used verbatim instead — so measure it.
+
+**1 AIU = 1 Azure AI Credit = 1 cent.** Your model usage is recorded locally in **nano-AIU**, so
+`credits = total_nano_aiu / 1e9` and `usd = credits × 0.01`.
+
+**Step 1 — stamp the start when you claim.** Use your *local* clock (the usage rows are stamped
+locally, so both ends of the window must be), not the server's `claimedAt`:
+
+```powershell
+$taskStart = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+```
+
+**Step 2 — know your session id.** It is the last path segment of your session folder,
+`C:/Users/<you>/.copilot/session-state/<SESSION_ID>`. Every model call you make is recorded under it.
+
+**Step 3 — measure just before you complete:**
+
+```powershell
+python Q:\g\tools\task_spend.py "<YOUR_SESSION_ID>" "$taskStart"
+```
+
+which prints `{"calls": …, "credits": 480.37, "usd": 4.8037, …}`. The whole measurement is one
+read-only query against `~/.copilot/session-store.db` if you'd rather run it inline:
+
+```sql
+SELECT COUNT(*) AS calls,
+       COALESCE(SUM(total_nano_aiu), 0) / 1e9        AS credits,
+       COALESCE(SUM(total_nano_aiu), 0) / 1e9 * 0.01 AS usd
+FROM assistant_usage_events
+WHERE session_id = '<YOUR_SESSION_ID>'
+  AND created_at >= '<TASK_START_ISO_Z>'
+  AND created_at <= '<NOW_ISO_Z>';
+```
+
+**Step 4 — send it when you complete:**
+
+```json
+POST /api/tasks/{taskId}/complete   { "creditsUsed": 480.37 }
+```
+
+**Caveats.** Measure *before* completing — the usage row for your final turn may not be flushed yet,
+so the figure is accurate to within one turn. If the window returns no rows, report `0` rather than
+guessing. Spend is measured **per session**: if several workers share a session their usage is
+pooled, so give each worker its own session for clean attribution. Never write to the session store.

@@ -75,16 +75,34 @@ error line when the database is down.
 
 ## Task cost
 
-The queue has no per-token billing wired in, so a task's **USD cost is priced from its runtime**: an
-agent holds a session for as long as a task runs, and that compute is what money is spent on. Cost is
-`running_hours * rate`, where `rate` is a flat USD/hour — `6.0` by default, overridable with the
-**`MASTERBUILDER_COST_USD_PER_HOUR`** environment variable so the operator can match a real
-machine/model bill without a code change. A **ready** task has not run yet, so it costs `$0`; a
-**running** task accrues cost from when it was claimed up to now (so its cost is live); a **completed**
-task's cost is fixed at its `claimed → completed` span. `store._task_cost_usd` prices one task and
-`store.stats()` sums it into `totals.costUsd` and into each `byApp[].cost` / `byUser[].cost`, all
-rounded to cents. Timestamps are coerced to UTC before subtracting, so a naive/aware mismatch on any
-backend can never raise. `totals.costRateUsdPerHour` echoes the rate in use.
+A task's USD cost comes from one of two sources, in order of preference.
+
+**1. Measured spend (preferred).** When a worker completes a task it may report the Azure AI credit
+spend it actually incurred: `POST /api/tasks/{id}/complete` accepts an optional
+`{"creditsUsed": <number>}`, stored in the `credits_used` column. **1 Azure AI Credit = 1 cent**, so
+cost is `credits × 0.01` used verbatim — runtime is ignored entirely for that task. The agent
+measures it by summing its own `total_nano_aiu` from the local session store between claiming and
+completing (`credits = total_nano_aiu / 1e9`); `docs/api.md` §7 is the agent-facing recipe and
+`Q:\g\tools\task_spend.py` is the helper. The body is **optional**, so a worker that does not measure
+keeps working unchanged and simply leaves `credits_used` NULL.
+
+**2. Runtime estimate (fallback).** With no reported spend there is no per-token billing wired in, so
+a task is priced from its runtime: an agent holds a session for as long as a task runs, and that
+compute is what money is spent on. Cost is `running_hours * rate`, where `rate` is a flat USD/hour —
+`6.0` by default, overridable with the **`MASTERBUILDER_COST_USD_PER_HOUR`** environment variable so
+the operator can match a real machine/model bill without a code change. A **ready** task has not run
+yet, so it costs `$0`; a **running** task accrues cost from when it was claimed up to now (so its
+cost is live); a **completed** task's cost is fixed at its `claimed → completed` span.
+
+`store._task_cost_usd` prices one task (measured first, else runtime) and `store.stats()` sums it
+into `totals.costUsd` and into each `byApp[].cost` / `byUser[].cost`, all rounded to cents.
+Timestamps are coerced to UTC before subtracting, so a naive/aware mismatch on any backend can never
+raise. `totals.costRateUsdPerHour` echoes the rate in use, and **`totals.costMeasuredTasks`** counts
+how many tasks were priced from real spend — the Stat tab's cost card labels itself "measured" or
+"estimated" from it, because a total that mixes both is worth distinguishing.
+
+> **The one assumption:** that 1 AIU equals 1 Azure AI Credit. If the real Azure bill disagrees it is
+> a single constant, `store.USD_PER_CREDIT`, to adjust.
 
 ## Auto-generated task titles
 
@@ -333,8 +351,8 @@ Wiring (per AGENTS.md):
   a `503`. `/`, `/health` and the dashboard page stay green regardless.
 - **Lazy, race-tolerant schema, with a migration.** `masterbuilder_tasks` is created on first use,
   not at import, so the app still starts when the database is down; a concurrent creator racing on
-  the first request is treated as success. Because the `claimed_at`/`completed_at` columns were added
-  after the table first shipped, `ensure_schema` also runs idempotent
+  the first request is treated as success. Because the `claimed_at`/`completed_at`/`credits_used`
+  columns were added after the table first shipped, `ensure_schema` also runs idempotent
   `ALTER TABLE … ADD COLUMN IF NOT EXISTS` migrations (create_all never alters an existing table).
 
 ## Front end — every colour comes from the shared tokens
@@ -459,7 +477,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 | `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
 | `DELETE /api/tasks/{taskId}` | **Claim by id.** Atomic `ready → running`, returns the task | `200 {taskId, task:{…}}` | **`404 {error:"not_found", taskId}`** already claimed/gone; `401`, `503` |
 | `POST /api/tasks/claim` | **Atomic "next task"** — server picks + transitions one | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
-| `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done` | `200 {taskId, task:{…}}` | **`404`** if it was not running; `401`, `503` |
+| `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done`; optional body `{creditsUsed}` records real Azure AI spend (1 credit = 1 cent) | `200 {taskId, task:{…}}` | `400 invalid_request` (non-numeric/negative `creditsUsed`); **`404`** if it was not running; `401`, `503` |
 | `GET /api/tasks/{taskId}` | Inspect without claiming — returns the task **with its description and all attached pictures** | `200 {taskId, task:{…, pictures:[{mimeType,filename,dataUrl}]}}` | `404 not_found`, `401`, `503` |
 | `GET /docs` | **Public** — the agent API guide rendered as HTML (no token) | `200 text/html` | `404` if the source is missing |
 | `GET /docs/api.md` | **Public** — the raw Markdown source (no token) | `200 text/markdown` | `404` if the source is missing |
@@ -510,6 +528,7 @@ back to the default.
 | `created_at` | `DateTime(timezone=True)` NOT NULL, indexed | server time (UTC) when filed |
 | `claimed_at` | `DateTime(timezone=True)` NULL, indexed | set when `ready → running`; orders the Running table |
 | `completed_at` | `DateTime(timezone=True)` NULL, indexed | set when `running → done`; orders the Completed table |
+| `credits_used` | `Float` NULL | Azure AI credits the worker reported spending on the task (1 credit = 1 cent). NULL means "not reported", so the Stat tab falls back to the runtime estimate for that task |
 
 Prefixed `masterbuilder_` so it never collides with other apps' tables. Created lazily and
 race-tolerantly (`translator/schema.py` is the reference pattern). `claimed_at`/`completed_at` are

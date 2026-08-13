@@ -157,6 +157,7 @@ def _row_to_task(row) -> dict:
         payload = json.loads(row.payload) if row.payload else {}
     except (ValueError, TypeError):
         payload = {}
+    credits = getattr(row, "credits_used", None)
     return {
         "taskId": row.task_id,
         "title": row.title or "",
@@ -166,6 +167,8 @@ def _row_to_task(row) -> dict:
         "createdAt": _iso(row.created_at),
         "claimedAt": _iso(getattr(row, "claimed_at", None)),
         "completedAt": _iso(getattr(row, "completed_at", None)),
+        # Measured Azure AI spend, when the worker reported it. None means "not reported".
+        "creditsUsed": float(credits) if credits is not None else None,
     }
 
 
@@ -360,14 +363,22 @@ def claim_next() -> dict | None:
     return _row_to_task(row) if row else None
 
 
-def complete_task(task_id: str) -> dict | None:
-    """Mark a running task done. Atomic UPDATE running->done; ``None`` if it was not running."""
+def complete_task(task_id: str, credits_used: float | None = None) -> dict | None:
+    """Mark a running task done. Atomic UPDATE running->done; ``None`` if it was not running.
+
+    ``credits_used`` is the Azure AI credit spend the worker measured for the task (1 credit =
+    1 cent). It is optional: a worker that does not measure simply omits it, and the task keeps a
+    NULL, which the Stat tab reads as "fall back to the runtime estimate for this one".
+    """
     schema.ensure_schema()
+    values = {"status": DONE, "completed_at": _now()}
+    if credits_used is not None:
+        values["credits_used"] = float(credits_used)
     with db.get_engine().begin() as conn:
         row = conn.execute(
             update(tasks)
             .where(tasks.c.task_id == task_id, tasks.c.status == RUNNING)
-            .values(status=DONE, completed_at=_now())
+            .values(**values)
             .returning(*tasks.c)
         ).first()
     return _row_to_task(row) if row else None
@@ -383,14 +394,21 @@ def complete_task(task_id: str) -> dict | None:
 _MAX_DAYS = 60      # cap the day series so the response stays small on a long-lived queue
 _MAX_WEEKS = 26     # ~6 months of weeks
 
-# What a task "costs" in USD. There is no per-token billing wired into the queue, so the honest,
-# tunable proxy for cost is **agent runtime**: an agent holds a session for as long as a task runs,
-# and that compute is what money is spent on. Cost is therefore `running_hours * rate`, where the
-# rate is a flat USD/hour that the operator can override with MASTERBUILDER_COST_USD_PER_HOUR without
-# a code change (e.g. to match a real machine/model bill). A ready task has not run yet, so it costs
-# nothing; a running task accrues cost from when it was claimed up to now; a completed task's cost is
-# fixed at its claimed→completed span.
+# What a task "costs" in USD. Two sources, in order of preference:
+#
+#   1. **Measured spend.** If the worker reported `credits_used` when it completed the task, that is
+#      the real Azure AI spend for the task (1 credit = 1 cent), and it is used verbatim. This is the
+#      honest number and always wins when present.
+#   2. **Runtime estimate.** Otherwise there is no per-token billing wired into the queue, so the
+#      tunable proxy is **agent runtime**: an agent holds a session for as long as a task runs, and
+#      that compute is what money is spent on. Cost is `running_hours * rate`, where the rate is a
+#      flat USD/hour the operator can override with MASTERBUILDER_COST_USD_PER_HOUR without a code
+#      change. A ready task has not run yet, so it costs nothing; a running task accrues cost from
+#      when it was claimed up to now; a completed task's cost is fixed at its claimed→completed span.
 _DEFAULT_COST_USD_PER_HOUR = 6.0
+
+# 1 Azure AI Credit == 1 cent.
+USD_PER_CREDIT = 0.01
 
 
 def cost_rate_usd_per_hour() -> float:
@@ -406,8 +424,20 @@ def cost_rate_usd_per_hour() -> float:
     return _DEFAULT_COST_USD_PER_HOUR
 
 
-def _task_cost_usd(status: str, claimed_at, completed_at, now: datetime, rate: float) -> float:
-    """Price one task from its runtime. ready → 0; running → now − claimed; done → completed − claimed."""
+def _task_cost_usd(status: str, claimed_at, completed_at, now: datetime, rate: float,
+                   credits_used=None) -> float:
+    """Price one task.
+
+    Measured spend wins: a reported ``credits_used`` is the real bill, so it is converted straight to
+    USD regardless of how long the task ran. Otherwise fall back to runtime — ready → 0;
+    running → now − claimed; done → completed − claimed.
+    """
+    if credits_used is not None:
+        try:
+            credits = float(credits_used)
+        except (TypeError, ValueError):
+            credits = 0.0
+        return max(0.0, credits) * USD_PER_CREDIT
     if not claimed_at:
         return 0.0
     if status == DONE and completed_at:
@@ -466,6 +496,7 @@ def stats() -> dict:
                 tasks.c.created_at,
                 tasks.c.claimed_at,
                 tasks.c.completed_at,
+                tasks.c.credits_used,
             )
         ).all()
 
@@ -478,6 +509,7 @@ def stats() -> dict:
     rate = cost_rate_usd_per_hour()
     now = _now()
     total_cost = 0.0
+    measured_tasks = 0  # how many tasks priced from real reported spend rather than the estimate
 
     def _bucket(store_: dict, key: str) -> dict:
         slot = store_.get(key)
@@ -494,8 +526,13 @@ def stats() -> dict:
         status = row.status if row.status in totals else READY
         totals[status] += 1
 
-        cost = _task_cost_usd(status, row.claimed_at, row.completed_at, now, rate)
+        cost = _task_cost_usd(
+            status, row.claimed_at, row.completed_at, now, rate,
+            getattr(row, "credits_used", None),
+        )
         total_cost += cost
+        if getattr(row, "credits_used", None) is not None:
+            measured_tasks += 1
 
         app = _app_of(payload, row.title or "")
         app_slot = by_app.setdefault(
@@ -562,6 +599,9 @@ def stats() -> dict:
             "avgCompleteSeconds": avg_seconds,
             "costUsd": round(total_cost, 2),
             "costRateUsdPerHour": rate,
+            # How many tasks were priced from real measured spend. The rest use the runtime
+            # estimate, so the UI can say how trustworthy the total is.
+            "costMeasuredTasks": measured_tasks,
         },
         "byApp": by_app_list,
         "byUser": by_user_list,

@@ -356,11 +356,28 @@ def register_api(bp) -> None:
 
     @bp.route("/api/tasks/<task_id>/complete", methods=["POST"])
     def complete_task(task_id):
-        """Finish a running task — moves it from running to done."""
+        """Finish a running task — moves it from running to done.
+
+        Optionally accepts ``{"creditsUsed": <number>}``: the Azure AI credit spend the worker
+        measured for this task (1 credit = 1 cent). It is optional so an existing worker that sends
+        no body keeps working unchanged; when reported it becomes the task's real cost on the Stat
+        tab instead of the runtime estimate.
+        """
         if not _authorised():
             return _error("unauthorized", "A valid bearer token is required.", 401)
+
+        credits_used = None
+        data = request.get_json(silent=True)
+        if isinstance(data, dict) and data.get("creditsUsed") is not None:
+            raw = data.get("creditsUsed")
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                return _error("invalid_request", "'creditsUsed' must be a number.", 400)
+            if raw < 0:
+                return _error("invalid_request", "'creditsUsed' must not be negative.", 400)
+            credits_used = float(raw)
+
         try:
-            task = store.complete_task(task_id)
+            task = store.complete_task(task_id, credits_used=credits_used)
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
         if task is None:

@@ -86,6 +86,8 @@
       "stat.users": "Users",
       "stat.avgComplete": "Avg. run time",
       "stat.cost": "Total cost",
+      "stat.costMeasured": "measured",
+      "stat.costEstimated": "estimated",
       "stat.perApp": "Tasks per app",
       "stat.byDay": "By day",
       "stat.byWeek": "By week",
@@ -171,6 +173,8 @@
       "stat.users": "Người dùng",
       "stat.avgComplete": "TG chạy TB",
       "stat.cost": "Tổng chi phí",
+      "stat.costMeasured": "đã đo",
+      "stat.costEstimated": "ước tính",
       "stat.perApp": "Công việc theo ứng dụng",
       "stat.byDay": "Theo ngày",
       "stat.byWeek": "Theo tuần",
@@ -656,7 +660,15 @@
     statCards.appendChild(statCard("stat.done", totals.done || 0));
     statCards.appendChild(statCard("stat.apps", totals.apps || 0));
     statCards.appendChild(statCard("stat.users", totals.users || 0));
-    statCards.appendChild(statCard("stat.cost", fmtUsd(totals.costUsd)));
+    // Say where the cost number came from: real reported spend, or the runtime estimate. A total
+    // mixing both is worth distinguishing, so the label names how many tasks were actually measured.
+    const measured = totals.costMeasuredTasks || 0;
+    const costLabel = measured > 0
+      ? t("stat.cost") + " · " + measured + " " + t("stat.costMeasured")
+      : t("stat.cost") + " · " + t("stat.costEstimated");
+    const costCard = statCard("stat.cost", fmtUsd(totals.costUsd));
+    costCard.querySelector(".mb-stat-label").textContent = costLabel;
+    statCards.appendChild(costCard);
 
     const avg = document.createElement("div");
     avg.className = "mb-stat-card";
