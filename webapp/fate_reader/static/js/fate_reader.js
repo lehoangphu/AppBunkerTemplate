@@ -113,6 +113,9 @@
       "saved.load": "Mở",
       "saved.delete": "Xoá",
       "saved.deleteConfirm": "Xoá bộ lá số đã lưu này?",
+      "saved.rename": "Đổi tên",
+      "saved.renamePrompt": "Nhập tên mới cho bộ lá số:",
+      "saved.renameFail": "Không đổi được tên lá số.",
       "saved.empty": "Chưa có lá số nào được lưu.",
       "saved.loadFail": "Không mở được lá số đã lưu.",
       "saved.filterPh": "Lọc lá số theo tên…",
@@ -279,6 +282,9 @@
       "saved.load": "Open",
       "saved.delete": "Delete",
       "saved.deleteConfirm": "Delete this saved chart?",
+      "saved.rename": "Rename",
+      "saved.renamePrompt": "Enter a new name for this chart:",
+      "saved.renameFail": "Couldn't rename the saved chart.",
       "saved.empty": "No charts saved yet.",
       "saved.loadFail": "Couldn't open the saved chart.",
       "saved.filterPh": "Filter charts by name…",
@@ -1620,12 +1626,18 @@
       openBtn.className = "fr-btn fr-btn-primary fr-btn-sm";
       openBtn.textContent = t("saved.load");
       openBtn.addEventListener("click", function () { loadSavedChart(item.id); });
+      var renameBtn = document.createElement("button");
+      renameBtn.type = "button";
+      renameBtn.className = "fr-btn fr-btn-ghost fr-btn-sm";
+      renameBtn.textContent = t("saved.rename");
+      renameBtn.addEventListener("click", function () { renameSavedChart(item.id, item.name); });
       var delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "fr-btn fr-btn-ghost fr-btn-sm";
       delBtn.textContent = t("saved.delete");
       delBtn.addEventListener("click", function () { deleteSavedChart(item.id); });
       actions.appendChild(openBtn);
+      actions.appendChild(renameBtn);
       actions.appendChild(delBtn);
       li.appendChild(meta);
       li.appendChild(actions);
@@ -1663,6 +1675,21 @@
       loadSavedList();
       loadCompareTargets();
     }).catch(function () { loadSavedList(); loadCompareTargets(); });
+  }
+
+  function renameSavedChart(id, current) {
+    var next;
+    try { next = window.prompt(t("saved.renamePrompt"), current || ""); }
+    catch (e) { next = null; }
+    if (next === null) return;  // cancelled
+    next = (next || "").trim();
+    if (!next || next === (current || "")) return;  // empty or unchanged: nothing to do
+    reqJSON("PATCH", "/api/saved/" + encodeURIComponent(id), { name: next, lang: lang })
+      .then(function (res) {
+        if (!res.ok) { alertSaved((res.data && res.data.message) || t("saved.renameFail")); return; }
+        loadSavedList();
+        loadCompareTargets();
+      }).catch(function () { alertSaved(t("saved.renameFail")); });
   }
 
   function alertSaved(msg) {

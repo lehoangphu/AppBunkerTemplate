@@ -15,7 +15,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
 import db
@@ -171,6 +171,30 @@ def delete_chart(user_sub: str, chart_id: str) -> bool:
             )
         )
     return bool(result.rowcount)
+
+
+def rename_chart(user_sub: str, chart_id: str, name: str) -> dict | None:
+    """Rename one of a user's saved charts and return its updated summary.
+
+    Scoped to the caller's own charts exactly like every other per-user read/write here, so a user
+    can only rename a chart they own. Returns the ``{id, name, createdAt}`` summary on success, or
+    ``None`` when no such chart belongs to the user (already deleted, or another account's).
+    """
+    schema.ensure_schema()
+    with db.get_engine().begin() as conn:
+        result = conn.execute(
+            update(charts)
+            .where(charts.c.id == chart_id, charts.c.user_sub == user_sub)
+            .values(name=name)
+        )
+        if not result.rowcount:
+            return None
+        row = conn.execute(
+            select(charts).where(
+                charts.c.id == chart_id, charts.c.user_sub == user_sub
+            )
+        ).first()
+    return _summary(row) if row is not None else None
 
 
 def list_compare_targets(user_sub: str) -> list[dict]:

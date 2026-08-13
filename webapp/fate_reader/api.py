@@ -360,6 +360,26 @@ def register_api(bp) -> None:
             return jsonify({"error": "not_found", "message": _MSG[lang]["not_found"]}), 404
         return jsonify({"ok": True})
 
+    @bp.route("/api/saved/<chart_id>", methods=["PATCH"])
+    def saved_rename(chart_id):
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        user = auth.current_user()
+        if not user or not user.get("sub"):
+            return jsonify({"error": "unauthorized", "message": _MSG[lang]["need_login"]}), 401
+        if not store.is_configured():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        name = store.normalise_name(data.get("name"))
+        if not name:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["need_name"]}), 400
+        try:
+            renamed = store.rename_chart(user["sub"], chart_id, name)
+        except store.SAVE_ERRORS:
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        if renamed is None:
+            return jsonify({"error": "not_found", "message": _MSG[lang]["not_found"]}), 404
+        return jsonify(renamed)
+
     # --- Compare against a saved chart (your own or another account's) ------
 
     @bp.route("/api/compare-targets", methods=["GET"])

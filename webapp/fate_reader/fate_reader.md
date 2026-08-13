@@ -166,6 +166,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | GET  | `/fate_reader/api/saved` | List the signed-in user's saved charts | 200 `{charts[]}` | 401 · 503 |
 | POST | `/fate_reader/api/saved` | Save the current chart under a name | 200 `{chart}` | 400 · 401 · 503 |
 | GET  | `/fate_reader/api/saved/<id>` | Load one saved chart in full | 200 `{chart}` | 401 · 404 · 503 |
+| PATCH | `/fate_reader/api/saved/<id>` | Rename one saved chart (`{name, lang}`) | 200 `{id, name, createdAt}` | 400 · 401 · 404 · 503 |
 | DELETE | `/fate_reader/api/saved/<id>` | Delete one saved chart | 200 `{ok:true}` | 401 · 404 · 503 |
 | GET  | `/fate_reader/api/compare-targets` | List saved charts to compare against (own + other users') | 200 `{charts[]}` | 401 · 503 |
 | POST | `/fate_reader/api/compare` | Compare the current chart with a saved chart (own or another user's) | 200 `{comparison, analysis, other}` | 400 · 401 · 404 · 503 |
@@ -539,8 +540,12 @@ the database are configured (`/config` `auth` and `save`).
   trimmed/clamped server-side (`normalise_name`, ≤120 chars). A signed-**out** user sees a short
   prompt and a sign-in link instead of the form.
 - **Saved-charts list (step 1, at the bottom).** A signed-in user sees their saved charts
-  newest-first, each with an **Open** (loads it back to the chart step via `GET /api/saved/<id>`) and
-  **Delete** (`DELETE /api/saved/<id>`) action. The list is hidden entirely when signed out or when
+  newest-first, each with an **Open** (loads it back to the chart step via `GET /api/saved/<id>`), a
+  **Rename** ("Đổi tên") and a **Delete** (`DELETE /api/saved/<id>`) action. Rename prompts for a new
+  name (prefilled with the current one) and `PATCH`es `{name, lang}` to `/api/saved/<id>`; the name is
+  trimmed and clamped server-side exactly like on save, an empty or unchanged name is a no-op, and the
+  list plus the compare picker refresh so the new name shows everywhere. The list is hidden entirely
+  when signed out or when
   saving is off. It lives in **its own card at the very bottom of the input step**, *below* the
   new-chart form, so a user's first action is always entering a new chart — a heavy save history no
   longer pushes the form down the page.
