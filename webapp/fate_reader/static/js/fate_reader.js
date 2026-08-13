@@ -29,6 +29,7 @@
     savedPage: 1,       // current page of the saved-charts list (5 per page)
     compareTargets: [], // saved charts (own + others') offered for comparison
     loadedSavedId: null, // id of the saved chart currently loaded, if any (excluded from compare)
+    loadedSavedName: null, // name of the saved chart currently loaded, shown in the save panel
     lastCompareId: null, // otherId of the comparison currently shown, so a language switch can redo it
     compareDetail: null, // cached đại-vận-based deep comparison reading, cleared when the pair changes
     tr: {},             // {vi: en} translation map for the English chart board (empty in Vietnamese)
@@ -105,6 +106,8 @@
       "export.lunar": "Âm lịch",
       "export.cuc": "Cục & Mệnh – Thân",
       "panel.save.title": "Lưu vào tài khoản",
+      "save.currentTitle": "Lá số đã lưu",
+      "save.currentLabel": "Tên đã lưu",
       "save.signinHint": "Đăng nhập để lưu lá số này vào tài khoản của bạn.",
       "save.signin": "Đăng nhập để lưu",
       "save.nameLabel": "Tên bộ lá số",
@@ -275,6 +278,8 @@
       "export.lunar": "Lunar date",
       "export.cuc": "Cục & Life – Body palace",
       "panel.save.title": "Save to your account",
+      "save.currentTitle": "Saved chart",
+      "save.currentLabel": "Saved name",
       "save.signinHint": "Sign in to save this chart to your account.",
       "save.signin": "Sign in to save",
       "save.nameLabel": "Chart name",
@@ -1183,6 +1188,7 @@
         if (res.ok) {
           state.chart = res.data.chart;
           state.loadedSavedId = null;
+          state.loadedSavedName = null;
           state.chatHistory = [];
           clearCompareResult();
           done();
@@ -1522,16 +1528,27 @@
   }
 
   // Show the right half of the save panel: nothing when saving is off, a sign-in prompt when signed
-  // out, or the name+save form when signed in. Only visible on the chart step with a chart present.
+  // out, the name+save form for an unsaved chart, or — when the chart on screen is already a saved
+  // chart — its current name with rename/delete options (mirroring the home-screen saved list).
+  // Only visible on the chart step with a chart present.
   function updateSaveUI() {
     var panel = $("fr-save-panel");
     if (!panel) { updateCompareUI(); return; }
     var onChart = state.chart && !$("fr-step-chart").hidden;
     if (!state.saveEnabled || !onChart) { panel.hidden = true; updateCompareUI(); return; }
     panel.hidden = false;
+    var isSaved = !!(state.authed && state.loadedSavedId);
     $("fr-save-signin").hidden = state.authed;
-    $("fr-save-form").hidden = !state.authed;
-    if (state.authed) setSaveStatus("", false);
+    $("fr-save-form").hidden = !state.authed || isSaved;
+    var current = $("fr-save-current");
+    if (current) current.hidden = !isSaved;
+    var title = $("fr-save-title");
+    if (title) title.textContent = isSaved ? t("save.currentTitle") : t("panel.save.title");
+    if (isSaved) {
+      var nameEl = $("fr-save-current-name");
+      if (nameEl) nameEl.textContent = state.loadedSavedName || "";
+    }
+    if (state.authed && !isSaved) setSaveStatus("", false);
     updateCompareUI();
   }
 
@@ -1686,6 +1703,7 @@
       state.birth = res.data.birth;
       state.chart = res.data.chart;
       state.loadedSavedId = id;
+      state.loadedSavedName = res.data.name || "";
       state.chatHistory = [];
       clearCompareResult();
       renderChart();
@@ -1698,6 +1716,12 @@
   function deleteSavedChart(id) {
     if (!window.confirm(t("saved.deleteConfirm"))) return;
     reqJSON("DELETE", "/api/saved/" + encodeURIComponent(id) + "?lang=" + lang).then(function () {
+      if (id === state.loadedSavedId) {
+        // The chart still on screen is no longer a saved chart: revert the panel to the save form.
+        state.loadedSavedId = null;
+        state.loadedSavedName = null;
+        updateSaveUI();
+      }
       loadSavedList();
       loadCompareTargets();
     }).catch(function () { loadSavedList(); loadCompareTargets(); });
@@ -1713,6 +1737,10 @@
     reqJSON("PATCH", "/api/saved/" + encodeURIComponent(id), { name: next, lang: lang })
       .then(function (res) {
         if (!res.ok) { alertSaved((res.data && res.data.message) || t("saved.renameFail")); return; }
+        if (id === state.loadedSavedId) {
+          state.loadedSavedName = next;
+          updateSaveUI();
+        }
         loadSavedList();
         loadCompareTargets();
       }).catch(function () { alertSaved(t("saved.renameFail")); });
@@ -1780,6 +1808,8 @@
       // opened (and anything they open next) are tracked, and persist the current progress now.
       if (res.data && res.data.id) {
         state.loadedSavedId = res.data.id;
+        state.loadedSavedName = name;
+        updateSaveUI();
         saveProgressNow();
       }
       loadSavedList();
@@ -1798,6 +1828,14 @@
     });
     var btn = $("fr-save-btn");
     if (btn) btn.addEventListener("click", saveCurrentChart);
+    var renameBtn = $("fr-save-current-rename");
+    if (renameBtn) renameBtn.addEventListener("click", function () {
+      if (state.loadedSavedId) renameSavedChart(state.loadedSavedId, state.loadedSavedName);
+    });
+    var delBtn = $("fr-save-current-delete");
+    if (delBtn) delBtn.addEventListener("click", function () {
+      if (state.loadedSavedId) deleteSavedChart(state.loadedSavedId);
+    });
     var voice = $("fr-save-voice");
     if (!SR && voice) voice.hidden = true;
     if (voice) voice.addEventListener("click", function () {

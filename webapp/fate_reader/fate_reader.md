@@ -539,7 +539,13 @@ the database are configured (`/config` `auth` and `save`).
   to speak the name (same `SpeechRecognition` as the birth input, following the UI language), and a
   **Save** button. Saving posts `{name, birth, chart, lang}` to `POST /api/saved`; the name is
   trimmed/clamped server-side (`normalise_name`, ≤120 chars). A signed-**out** user sees a short
-  prompt and a sign-in link instead of the form.
+  prompt and a sign-in link instead of the form. **When the chart on screen is itself a saved chart**
+  — opened from the saved list, or just saved — the panel's heading becomes *"Lá số đã lưu / Saved
+  chart"* and, in place of the name+Save form, it shows the chart's **current saved name** with
+  **Rename** and **Delete** actions (the same operations as the home-screen saved list, wired to
+  `state.loadedSavedId`). Renaming there updates the name shown in place; deleting reverts the panel
+  to the save form (the chart stays on screen, now unsaved). Casting a fresh chart clears
+  `loadedSavedId`/`loadedSavedName`, so it returns to the save form.
 - **Saved-charts list (step 1, at the bottom).** A signed-in user sees their saved charts
   newest-first, each with an **Open** (loads it back to the chart step via `GET /api/saved/<id>`), a
   **Rename** ("Đổi tên") and a **Delete** (`DELETE /api/saved/<id>`) action. Rename prompts for a new

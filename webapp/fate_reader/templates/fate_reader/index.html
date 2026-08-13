@@ -163,11 +163,21 @@
 
       <div class="fr-panel fr-save-panel" id="fr-save-panel" hidden>
         <div class="fr-panel-head">
-          <h2 class="fr-h2" data-i18n="panel.save.title">Lưu vào tài khoản</h2>
+          <h2 class="fr-h2" id="fr-save-title" data-i18n="panel.save.title">Lưu vào tài khoản</h2>
         </div>
         <div class="fr-save-signin" id="fr-save-signin" hidden>
           <p data-i18n="save.signinHint">Đăng nhập để lưu lá số này vào tài khoản của bạn.</p>
           <a class="fr-btn fr-btn-primary fr-btn-sm" id="fr-save-login" href="/auth/login" target="_top" data-i18n="save.signin">Đăng nhập để lưu</a>
+        </div>
+        <div class="fr-save-current" id="fr-save-current" hidden>
+          <div class="fr-save-current-row">
+            <span class="fr-save-current-label" data-i18n="save.currentLabel">Tên đã lưu</span>
+            <span class="fr-save-current-name" id="fr-save-current-name"></span>
+          </div>
+          <div class="fr-save-current-actions">
+            <button type="button" class="fr-btn fr-btn-ghost fr-btn-sm" id="fr-save-current-rename" data-i18n="saved.rename">Đổi tên</button>
+            <button type="button" class="fr-btn fr-btn-ghost fr-btn-sm" id="fr-save-current-delete" data-i18n="saved.delete">Xoá</button>
+          </div>
         </div>
         <div class="fr-save-form" id="fr-save-form" hidden>
           <label class="fr-field fr-save-field">

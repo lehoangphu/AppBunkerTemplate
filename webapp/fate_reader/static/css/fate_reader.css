@@ -777,6 +777,36 @@
 .fr-save-field {
   display: block;
 }
+.fr-save-current {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0.8rem;
+  background: var(--fr-accent-soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.fr-save-current-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.fr-save-current-label {
+  font-size: 0.8rem;
+  opacity: 0.7;
+}
+.fr-save-current-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.fr-save-current-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
 .fr-save-name-row {
   display: flex;
   gap: 0.5rem;
