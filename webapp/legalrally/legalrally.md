@@ -79,7 +79,7 @@ webapp/legalrally/
     js/legalrally.js     the entire client — game, guidance, telemetry
     js/lrmap.js          window.LRMap: the per-card route maps and the following nav map
     icons/icon.svg
-  legalrally.md    this file (mirrored to Q:\g\documentation\legalrally.md)
+  legalrally.md    this file (mirrored to %OneDrive%\Phu\g\copilot\docs\legalrally.md)
 ```
 
 `lrmap.js` is a **strictly optional layer**. `legalrally.js` calls it only through

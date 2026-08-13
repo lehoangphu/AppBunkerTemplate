@@ -9,7 +9,7 @@ scratch. It is the specification, not a tour — where a number or a name is loa
 says so.
 
 > **Keep this file current.** Any change to how the TranslatorDemo behaves must be reflected
-> here and mirrored to `Q:\g\documentation\translatordemo.md`. See
+> here and mirrored to `%OneDrive%\Phu\g\copilot\docs\translatordemo.md`. See
 > [Keeping this document honest](#keeping-this-document-honest).
 
 ---
@@ -1496,7 +1496,7 @@ This file is the rebuild spec. It is only worth anything if it matches the code.
 mirror it:
 
 ```powershell
-Copy-Item webapp\translatordemo\translatordemo.md Q:\g\documentation\translatordemo.md -Force
+Copy-Item -LiteralPath webapp\translatordemo\translatordemo.md -Destination "$env:OneDrive\Phu\g\copilot\docs\translatordemo.md" -Force
 ```
 
 Both copies must stay identical. The `app-docs` skill automates this — it fires on any change

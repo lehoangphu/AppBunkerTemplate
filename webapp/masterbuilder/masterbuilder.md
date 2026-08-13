@@ -298,7 +298,7 @@ webapp/masterbuilder/
   static/css/masterbuilder.css       # app-specific styles only (.mb- prefix), incl. talk button + confirm overlay + language toggle (.mb-lang) + Stat cards/bars/segmented control
   static/js/masterbuilder.js         # EN/VI i18n dictionary + toggle, tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), board tables + pager + live refresh, Stat tab fetch + render
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech browser SDK (window.SpeechSDK) for "Talk to edit" — avoids a flaky CDN import
-  masterbuilder.md                   # this file, mirrored to Q:\g\documentation\masterbuilder.md
+  masterbuilder.md                   # this file, mirrored to %OneDrive%\Phu\g\copilot\docs\masterbuilder.md
 ```
 
 ## Public API documentation

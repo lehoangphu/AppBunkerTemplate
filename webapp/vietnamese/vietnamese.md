@@ -8,7 +8,7 @@ This document describes how the app works today, in enough detail to rebuild it 
 the specification, not a tour — where a number or a name is load-bearing, it says so.
 
 > **Keep this file current.** Any change to how this app behaves must be reflected here and mirrored
-> to `Q:\g\documentation\vietnamese.md`.
+> to `%OneDrive%\Phu\g\copilot\docs\vietnamese.md`.
 
 ---
 

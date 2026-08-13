@@ -84,7 +84,7 @@ the app name, lowercased with underscores for spaces (`xyz`):
 | Static assets    | `webapp/xyz/static/`, served at `/xyz/static/…` |
 | Database tables  | prefixed `xyz_`, e.g. `xyz_items`            |
 | Home page entry  | a `SubApp` in `webapp/registry.py`           |
-| Documentation    | `webapp/xyz/xyz.md`, mirrored to `Q:\g\documentation\xyz.md` |
+| Documentation    | `webapp/xyz/xyz.md`, mirrored to `%OneDrive%\Phu\g\copilot\docs\xyz.md` |
 
 ### 1. Create the blueprint — `webapp/xyz/__init__.py`
 
@@ -176,16 +176,18 @@ The file lives in two places and they must stay identical:
 | # | Location | Purpose |
 | - | -------- | ------- |
 | 1 | `webapp/xyz/xyz.md` | Source of truth, tracked in git |
-| 2 | `Q:\g\documentation\xyz.md` | Machine-wide mirror, outside any repo |
+| 2 | `%OneDrive%\Phu\g\copilot\docs\xyz.md` | Machine-wide mirror, outside any repo |
 
 ```powershell
-Copy-Item webapp\xyz\xyz.md Q:\g\documentation\xyz.md -Force
+Copy-Item -LiteralPath webapp\xyz\xyz.md -Destination "$env:OneDrive\Phu\g\copilot\docs\xyz.md" -Force
 ```
+
+Resolve that folder rather than pasting it — see [The docs mirror](#the-docs-mirror-lives-beside-it).
 
 **Update both whenever the app's behaviour changes** — a route, a parameter, a status code, a
 table, an environment variable, a capability flag, or a load-bearing constant. Refactors that
 leave the contract intact do not need it. The user-scope `app-docs` skill covers this; see
-`webapp/translator/translator.md` for the reference example.
+`webapp/translatordemo/translatordemo.md` for the reference example.
 
 ### Notes
 
@@ -630,8 +632,32 @@ Use **`-LiteralPath`** everywhere — the path contains a space and a hyphen
 surviving copies can drift, and picking one silently loses the other's edits. Set
 `COPILOT_ENV_FILE` to override the search entirely.
 
-`Q:\g\documentation\` is a **separate** machine-wide folder and has *not* moved — app doc
-mirrors still go there.
+### The docs mirror lives beside it
+
+`Q:\g\documentation\` — the machine-wide mirror of every app's rebuild spec — **has now moved into
+that same folder**:
+
+```
+%OneDrive%\Phu\g\copilot\docs\   →  C:\Users\phle\OneDrive - Microsoft\Phu\g\copilot\docs\
+```
+
+Resolve it the same way, with one difference: the mirror is a **write** target, so *create* the
+folder rather than searching for an older copy. Falling back to a previous location would split the
+mirror in two and leave half the specs stale.
+
+```powershell
+$docs = if ($env:COPILOT_DOCS_DIR) { $env:COPILOT_DOCS_DIR }
+        elseif ($env:OneDrive)     { Join-Path $env:OneDrive 'Phu\g\copilot\docs' }
+        else                       { 'Q:\g\documentation' }   # legacy, pre-OneDrive machines only
+if (-not (Test-Path -LiteralPath $docs)) { New-Item -ItemType Directory -Force -Path $docs | Out-Null }
+```
+
+Note the create step uses **`-Path`**: `New-Item` has no `-LiteralPath` parameter, so the
+`-LiteralPath` habit that the rest of this section insists on will throw there.
+
+`Q:\g\documentation\` still holds the copy taken at the time of the move, so **anything left there
+is stale by definition** — never read from it, and never write to it on a machine where OneDrive
+resolves. Set `COPILOT_DOCS_DIR` to override the whole thing.
 
 ## Conventions
 
@@ -655,8 +681,8 @@ mirrors still go there.
   missing database into a 500 HTML page — which breaks JSON clients and violates the rule above.
   `webapp/translator/api.py` uses `RELAY_ERRORS = (SQLAlchemyError, OSError, RuntimeError)`.
 - **Changing how an app behaves means updating its `webapp/<app_name>/<app_name>.md` in the same
-  change, and mirroring it to `Q:\g\documentation\<app_name>.md`.** These files are the rebuild
-  specs; a stale one is worse than none.
+  change, and mirroring it to `%OneDrive%\Phu\g\copilot\docs\<app_name>.md`.** These files are the
+  rebuild specs; a stale one is worse than none.
 
 ## Available Azure services and AI models
 

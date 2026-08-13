@@ -9,7 +9,7 @@ This document describes how the app works today, in enough detail to rebuild it 
 the specification, not a tour — where a number or a name is load-bearing, it says so.
 
 > **Keep this file current.** Any change to how this app behaves must be reflected here and mirrored
-> to `Q:\g\documentation\voiceassistant.md`.
+> to `%OneDrive%\Phu\g\copilot\docs\voiceassistant.md`.
 
 ---
 
@@ -452,10 +452,12 @@ The site as a whole never breaks: losing any one dependency disables only this a
 
 ## Keeping this document honest
 
-Mirror every change to `Q:\g\documentation\voiceassistant.md` and keep the two byte-identical:
+Mirror every change to `%OneDrive%\Phu\g\copilot\docs\voiceassistant.md` and keep the two
+byte-identical:
 
 ```powershell
-Copy-Item webapp\voiceassistant\voiceassistant.md Q:\g\documentation\voiceassistant.md -Force
-(Get-FileHash webapp\voiceassistant\voiceassistant.md).Hash -eq `
-  (Get-FileHash Q:\g\documentation\voiceassistant.md).Hash
+$docs = Join-Path $env:OneDrive 'Phu\g\copilot\docs'
+Copy-Item -LiteralPath webapp\voiceassistant\voiceassistant.md -Destination "$docs\voiceassistant.md" -Force
+(Get-FileHash -LiteralPath webapp\voiceassistant\voiceassistant.md).Hash -eq `
+  (Get-FileHash -LiteralPath "$docs\voiceassistant.md").Hash
 ```

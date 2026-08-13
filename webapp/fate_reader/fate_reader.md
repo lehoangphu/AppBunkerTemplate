@@ -13,7 +13,7 @@ language. Voice input gives **immediate on-screen feedback**
 (listening / the heard text / a clear error) so a mic press is never silent.
 
 This document describes the app in enough detail to rebuild it from scratch. It is mirrored to
-`Q:\g\documentation\fate_reader.md`; keep both identical when behaviour changes.
+`%OneDrive%\Phu\g\copilot\docs\fate_reader.md`; keep both identical when behaviour changes.
 
 ## File map
 

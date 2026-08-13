@@ -16,7 +16,7 @@ webapp/anle/
   schema.py              # the two anle_* tables, created lazily
   store.py               # DB access: media rows + settings key/value store
   api.py                 # all HTTP routes (config, settings, media CRUD, raw bytes with Range)
-  anle.md                # this file (mirrored to Q:\g\documentation\anle.md)
+  anle.md                # this file (mirrored to %OneDrive%\Phu\g\copilot\docs\anle.md)
   templates/anle/
     index.html           # the single page (public wall + admin edit chrome)
   static/
