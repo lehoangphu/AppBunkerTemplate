@@ -565,6 +565,14 @@ with `MAIL_ERRORS = (AzureError, OSError, ValueError, RuntimeError)`.
   `appbunker.org` URL**, so nothing in the message auto-linkifies to the site. The server validates
   the address, drops a malformed/oversize attachment silently, and relays via `mailer.send`,
   returning `{ok, id}`.
+- **Long readings are broken into scannable paragraphs.** Readings are frequently one long run-on
+  block, and copied text often glues an inline sub-heading straight onto the previous sentence
+  ("…writing.Inner tension: …"). `sectionLines()` (with `splitBlock` / `splitLongParagraph`) analyses
+  each block: it restores the missing space at a glued sentence seam, promotes an inline "Label:"
+  heading (a Title-case phrase of ≤ 5 words ending in a colon) to its own `▸` sub-heading row, and
+  splits the remaining prose at sentence boundaries so no row runs much past `MAX_PARA_CHARS` (300).
+  Both the HTML (`renderSectionHtml`) and plain-text (`renderSectionText`) bodies consume those rows,
+  so a wall-of-text reading emails as clear, labelled paragraphs rather than one dense block.
 - **Status is per chart.** The “sent to …” confirmation (and any send error) is tied to the chart it
   was shown for, keyed by the loaded saved-chart id or, for a fresh cast, its birth inputs
   (`currentShareKey()` / `state.shareStatusKey`). `refreshShareSections()` — which runs on every chart

@@ -1872,12 +1872,79 @@
       .replace(/"/g, "&quot;");
   }
 
+  // A paragraph longer than this reads as a wall of text in an inbox, so it is split further at
+  // sentence boundaries until each row is comfortably scannable.
+  var MAX_PARA_CHARS = 300;
+
+  // Matches an inline sub-heading label: a Title-case phrase of up to five words ending in a colon,
+  // e.g. "Core temperament:", "Mind and expression:", "Current developmental window:". Kept tight —
+  // no sentence punctuation inside, at most five words — so an ordinary mid-sentence colon is left
+  // alone. Copied readings often glue such a label straight onto the previous sentence
+  // ("…writing.Inner tension: …"); this is what lets us find and promote it.
+  var HEADING_LABEL = "[A-ZÀ-Ỹ][^\\s:.!?\\n]*(?:\\s+[^\\s:.!?\\n]+){0,4}:";
+  var INLINE_HEADING = new RegExp("([.!?\\u2026])\\s+(" + HEADING_LABEL + ")\\s+", "g");
+  var LEADING_HEADING = new RegExp("^(" + HEADING_LABEL + ")\\s+");
+
+  // Break a long paragraph into shorter ones at sentence boundaries, grouping whole sentences so no
+  // row runs much past MAX_PARA_CHARS. Short paragraphs are returned untouched.
+  function splitLongParagraph(seg) {
+    if (seg.length <= MAX_PARA_CHARS) return [seg];
+    var sentences = seg.match(/[^.!?\u2026]+[.!?\u2026]+(?=\s|$)|[^.!?\u2026]+$/g) || [seg];
+    var out = [];
+    var cur = "";
+    sentences.forEach(function (s) {
+      s = s.trim();
+      if (!s) return;
+      if (cur && (cur.length + 1 + s.length) > MAX_PARA_CHARS) {
+        out.push(cur);
+        cur = s;
+      } else {
+        cur = cur ? cur + " " + s : s;
+      }
+    });
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  // Turn one run-on block into scannable rows: promote inline "Label:" headings to their own "▸"
+  // rows (the renderers draw those as bold labels / upper-cased headings) and split the prose
+  // between them into short paragraphs. A row that is already a "▸" sub-heading is left as-is.
+  function splitBlock(line) {
+    if (line.charAt(0) === "\u25B8") return [line];
+    // A sentence-ending mark glued straight onto the next capitalised word is a copied-text defect
+    // ("…writing.Inner…"); restore the space so heading and sentence detection can see the seam.
+    line = line.replace(/([.!?\u2026])([A-ZÀ-Ỹ])/g, "$1 $2");
+    var marked = line.replace(INLINE_HEADING, function (m, endPunct, label) {
+      return endPunct + "\n\u25B8 " + label + "\n";
+    });
+    marked = marked.replace(LEADING_HEADING, "\u25B8 $1\n");
+    var pieces = [];
+    marked.split(/\n+/).forEach(function (seg) {
+      seg = seg.trim();
+      if (!seg) return;
+      if (seg.charAt(0) === "\u25B8") {
+        pieces.push(seg);
+        return;
+      }
+      splitLongParagraph(seg).forEach(function (p) { pieces.push(p); });
+    });
+    return pieces;
+  }
+
   // Split a section's plain text into clean rows: sub-headings are prefixed "▸" by the collectors,
-  // the rest are the paragraphs/points copied from the reading.
+  // the rest are the paragraphs/points copied from the reading. A copied reading often arrives as
+  // one long run-on block, sometimes with inline "Label:" sub-headings glued onto the previous
+  // sentence; splitBlock() analyses each block and breaks it into scannable paragraphs so no email
+  // row is a wall of text.
   function sectionLines(body) {
-    return String(body).split(/\n+/)
+    var out = [];
+    String(body).split(/\n+/)
       .map(function (l) { return l.replace(/\s+/g, " ").trim(); })
-      .filter(function (l) { return l.length; });
+      .filter(function (l) { return l.length; })
+      .forEach(function (line) {
+        splitBlock(line).forEach(function (piece) { out.push(piece); });
+      });
+    return out;
   }
 
   // Render a section body as tidy email HTML: each "▸" sub-heading becomes a bold label and the
