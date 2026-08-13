@@ -422,7 +422,14 @@ B Neutral · H Fallen`).
 Voice recognition follows the language too — `SpeechRecognition.lang` is `vi-VN` or `en-US`, and the
 transcript parser (`parseSpeech`) understands both Vietnamese keywords (ngày/tháng/năm/giờ, nam/nữ)
 and English ones (day/month/year/hour, month names, am/pm, male/female), including ordinal suffixes
-like "11th". The **hour** is matched from clock notation (`10.30`, `10:30`, `10h30`), number-first
+like "11th". **Natural spoken English carries no field keywords**, though — a speaker says
+"May 6, 1987", never "day 6 … year 1987" — so for English the keyword grab is backed by
+`parseEnglishDate`, which reads the spoken forms directly: a numeric M/D/Y (`5/6/1987`), or a month
+name with the day beside it in either order (`May 6`, `6 May`, `6 of May`) plus the first standalone
+`19xx`/`20xx` as the year. The day is **anchored to the month name** so an unrelated number such as a
+clock time (`at 10:30`) can never be mistaken for it. Without this the English day and year stayed
+unset and silently fell back to today's date (only the month name was ever recognised). The **hour**
+is matched from clock notation (`10.30`, `10:30`, `10h30`), number-first
 (`10 giờ`, `10 giờ30`, `10 o'clock`) *and* keyword-first (`giờ 10`, `at 10`). Clock and number-first
 are tried before keyword-first because in Vietnamese `10 giờ 30` / `10.30` means 10:30 — the hour is
 the number *before* the separator/`giờ` and the number after it is minutes, so reading keyword-first
