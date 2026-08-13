@@ -2331,16 +2331,35 @@
         alertSaved(t("saved.loadFail"));
         return;
       }
-      state.birth = res.data.birth;
-      state.chart = res.data.chart;
-      state.loadedSavedId = id;
-      state.loadedSavedName = res.data.name || "";
-      state.chatHistory = [];
-      clearCompareResult();
-      renderChart();
-      show("chart");
-      // Resume the reading where they left off: replay the sections they had already opened.
-      restoreProgress(res.data.progress);
+      var birth = res.data.birth;
+      var storedChart = res.data.chart;
+      var savedName = res.data.name || "";
+      var progress = res.data.progress;
+
+      function apply(chart) {
+        state.birth = birth;
+        state.chart = chart;
+        state.loadedSavedId = id;
+        state.loadedSavedName = savedName;
+        state.chatHistory = [];
+        clearCompareResult();
+        renderChart();
+        show("chart");
+        // Resume the reading where they left off: replay the sections they had already opened.
+        restoreProgress(progress);
+      }
+
+      // Re-cast from the stored birth data so the chart always reflects the *current* engine, not the
+      // snapshot taken when it was first saved. Chart maths is pure and server-side, so a corrected
+      // placement (e.g. the sao-chủ-Thân or độ-sáng tables) reaches an already-saved profile the
+      // moment it is re-opened, instead of the reader forever seeing the stale figures the AI reading
+      // was built on. Casting is idempotent and normally sub-second; if it fails for any reason we
+      // fall back to the saved snapshot, so a saved chart still opens even offline.
+      postJSON("/api/chart", Object.assign({ lang: lang }, birth), { timeoutMs: 8000 })
+        .then(function (cast) {
+          apply(cast && cast.ok && cast.data && cast.data.chart ? cast.data.chart : storedChart);
+        })
+        .catch(function () { apply(storedChart); });
     }).catch(function () { alertSaved(t("saved.loadFail")); });
   }
 

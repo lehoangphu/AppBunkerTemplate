@@ -89,7 +89,9 @@ The engine implements the standard algorithm, verified against published "an sao
   (`(4 − TửVi) mod 12`); the two series then fan out at their fixed offsets. Each chính tinh carries a
   **độ sáng (brightness)** — `bright` on the star: one of Miếu / Vượng / Đắc / Bình / Hãm (`_BRIGHTNESS`
   is a 14-star × 12-branch table, rendered as a superscript in the board). No other star kind has a
-  brightness.
+  brightness. Nhật–Nguyệt on the Sửu/Mùi axis are always *opposite* grades: at **Sửu** Thái Âm is
+  **Miếu** and Thái Dương is **Hãm** (it reverses at Mùi) — an earlier table had both at Đắc on Sửu,
+  which over-brightened a Sun sitting in a Sửu palace.
 - **Auxiliary stars** — Lộc Tồn / Kình Dương / Đà La and Thiên Khôi / Thiên Việt from the year stem,
   Văn Xương / Văn Khúc from the hour, Tả Phụ / Hữu Bật from the month, and the Tứ Hóa (Lộc/Quyền/Khoa/
   Kỵ) attached to whichever palace holds their target star.
@@ -128,7 +130,11 @@ The engine implements the standard algorithm, verified against published "an sao
   (`_WEIGHT_*` tables) in *lượng/chỉ*, e.g. Đinh Mão / tháng 4 / ngày 9 / giờ Tỵ → 4 lượng.
 - **Sao chủ Mệnh / Thân** — `menhChu` / `thanChu`. **Sao chủ Mệnh** is keyed off the **Mệnh palace
   branch** (命宮地支), while **sao chủ Thân** is keyed off the **birth-year branch** (生年地支): e.g. a
-  Mệnh palace at Mão → Văn Khúc (chủ Mệnh); birth year Mão → Thiên Đồng (chủ Thân).
+  Mệnh palace at Mão → Văn Khúc (chủ Mệnh); birth year Mão → Thiên Đồng (chủ Thân). The chủ-Thân table
+  (`_THAN_CHU`) is symmetric across the six branch pairs: Tý → Linh Tinh · Ngọ → Hỏa Tinh, then
+  Sửu/Mùi → Thiên Tướng · Dần/Thân → Thiên Lương · Mão/Dậu → Thiên Đồng · Thìn/Tuất → Văn Xương ·
+  Tỵ/Hợi → Thiên Cơ — so a birth year of Thân gives **Thiên Lương** (an earlier table scrambled the
+  Mùi/Thân/Tuất/Hợi half and wrongly returned Văn Xương).
 - **Lai nhân cung** — `laiNhanCung`: the palace whose Ngũ Hổ Độn stem equals the birth-year stem
   (preferring a non-Mệnh match). Đinh year → Tật Ách.
 - **Tứ Trụ / Bát Tự (four pillars)** — the can-chi of year, month, day and hour. A *solar*
@@ -606,7 +612,13 @@ the database are configured (`/config` `auth` and `save`).
   `loadedSavedId`/`loadedSavedName`, so it returns to the save form.
 - **Saved-charts list (step 1, at the bottom).** A signed-in user sees their saved charts
   newest-first, each with an **Open** (loads it back to the chart step via `GET /api/saved/<id>`), a
-  **Rename** ("Đổi tên") and a **Delete** (`DELETE /api/saved/<id>`) action. Rename prompts for a new
+  **Rename** ("Đổi tên") and a **Delete** (`DELETE /api/saved/<id>`) action. **Opening a saved chart
+  re-casts it from its stored `birth` via `/api/chart` rather than trusting the `chart` snapshot saved
+  with it**, so any later correction to the chart engine (e.g. the `_THAN_CHU` or `_BRIGHTNESS` tables)
+  reaches an already-saved profile the moment it is re-opened, and the AI reading — keyed on the chart
+  brief — is regenerated from the corrected figures instead of the stale ones. Casting is pure,
+  server-side and idempotent; if it fails (offline), `loadSavedChart` falls back to the saved snapshot
+  so the chart still opens. Rename prompts for a new
   name (prefilled with the current one) and `PATCH`es `{name, lang}` to `/api/saved/<id>`; the name is
   trimmed and clamped server-side exactly like on save, an empty or unchanged name is a no-op, and the
   list plus the compare picker refresh so the new name shows everywhere. The list is hidden entirely

@@ -178,17 +178,22 @@ _THIEN_MA = {0: 2, 2: 8, 1: 11, 3: 5}  # keyed by (year branch % 4)
 # The fourteen chính tinh each shine at one of five grades in each of the twelve branches: Miếu (M) >
 # Vượng (V) > Đắc (Đ) > Bình hòa (B) > Hãm (H). This is the classical "độ sáng" table, cross-checked
 # cell-by-cell against tuvi.vn reference charts. Each string is indexed by branch Tý..Hợi.
+#
+# Nhật–Nguyệt at Sửu/Mùi: by the classical doctrine the Sun and Moon are always *opposite* grades on
+# these two nocturnal/diurnal branches — at Sửu (deep night) Thái Âm is Miếu while Thái Dương is Hãm;
+# at Mùi it reverses. An earlier revision had both at Đắc on Sửu (Thái Dương "Đ", Thái Âm "Đ"), which
+# is the one impossible combination and made readings over-brighten the Sun in a Sửu palace.
 _BR_WORD = {"M": "Miếu", "V": "Vượng", "Đ": "Đắc", "B": "Bình", "H": "Hãm"}
 _BRIGHTNESS = {
     #                Tý Sửu Dần Mão Thìn Tỵ Ngọ Mùi Thân Dậu Tuất Hợi
     "Tử Vi":        "V M M V V V M M V V Đ V".split(),
     "Thiên Cơ":     "M H V M Đ B M H V M Đ B".split(),
-    "Thái Dương":   "H Đ V M V V M Đ Đ H H H".split(),
+    "Thái Dương":   "H H V M V V M Đ Đ H H H".split(),
     "Vũ Khúc":      "V M Đ H M B V M Đ H M B".split(),
     "Thiên Đồng":   "V H H M B M H H V V B Đ".split(),
     "Liêm Trinh":   "B V M H V H B V V H V H".split(),
     "Thiên Phủ":    "M M Đ M V Đ V M Đ M M V".split(),
-    "Thái Âm":      "M Đ H H H H H Đ V V V M".split(),
+    "Thái Âm":      "M M H H H H H Đ V V V M".split(),
     "Tham Lang":    "V M Đ H M H V M Đ H M H".split(),
     "Cự Môn":       "V H M M H Đ V H M M H Đ".split(),
     "Thiên Tướng":  "M M M H V Đ M M M H V Đ".split(),
@@ -240,10 +245,15 @@ _MENH_CHU = {
     0: "Tham Lang", 1: "Cự Môn", 2: "Lộc Tồn", 3: "Văn Khúc", 4: "Liêm Trinh", 5: "Vũ Khúc",
     6: "Phá Quân", 7: "Vũ Khúc", 8: "Liêm Trinh", 9: "Văn Khúc", 10: "Lộc Tồn", 11: "Cự Môn",
 }
+# The classical 身主 table is symmetric across the six branch pairs that share a trine axis:
+# Tý→Linh Tinh · Ngọ→Hỏa Tinh, then Sửu/Mùi→Thiên Tướng · Dần/Thân→Thiên Lương ·
+# Mão/Dậu→Thiên Đồng · Thìn/Tuất→Văn Xương · Tỵ/Hợi→Thiên Cơ. The second half (Mùi..Hợi) must
+# mirror the first (Sửu..Tỵ); earlier the four entries Mùi/Thân/Tuất/Hợi were scrambled, so e.g. a
+# tuổi Thân (year branch Thân) got Văn Xương instead of the correct Thiên Lương.
 _THAN_CHU = {
     0: "Linh Tinh", 1: "Thiên Tướng", 2: "Thiên Lương", 3: "Thiên Đồng", 4: "Văn Xương",
-    5: "Thiên Cơ", 6: "Hỏa Tinh", 7: "Thiên Cơ", 8: "Văn Xương", 9: "Thiên Đồng",
-    10: "Thiên Lương", 11: "Thiên Tướng",
+    5: "Thiên Cơ", 6: "Hỏa Tinh", 7: "Thiên Tướng", 8: "Thiên Lương", 9: "Thiên Đồng",
+    10: "Văn Xương", 11: "Thiên Cơ",
 }
 
 # --- Cân lượng (bone weight) — the traditional Thiệu Tử "cân xương tính số" tables, in lượng --------
