@@ -1639,7 +1639,9 @@
       if (h4) block.push("▸ " + h4.textContent.trim());
       if (sum) block.push(sum.textContent.trim());
       if (detail && !detail.hidden && detail.textContent.trim()) {
-        block.push(detail.textContent.replace(/\n{2,}/g, "\n").trim());
+        block.push(detail.textContent.replace(/\n{2,}/g, "\n").trim().split("\n").map(function (line) {
+          return "↳ " + line.trim();
+        }).join("\n"));
       }
       out.push(block.join("\n"));
     }
@@ -1658,7 +1660,9 @@
       var block = [];
       if (label) block.push("▸ " + label.textContent.trim());
       if (body && !body.hidden && body.textContent.trim()) {
-        block.push(body.textContent.replace(/\n{2,}/g, "\n").trim());
+        block.push(body.textContent.replace(/\n{2,}/g, "\n").trim().split("\n").map(function (line) {
+          return "↳ " + line.trim();
+        }).join("\n"));
       }
       out.push(block.join("\n"));
     }
@@ -1955,19 +1959,30 @@
     if (!lines.length) return "";
     var parts = [];
     var bullets = [];
+    var detailBullets = [];
     function flush() {
-      if (!bullets.length) return;
-      parts.push('<ul style="margin:6px 0 14px;padding-left:22px;">' +
-        bullets.map(function (b) {
-          return '<li style="font-size:15px;line-height:1.6;color:#2a2833;margin:0 0 7px;">' + escapeHtml(b) + "</li>";
-        }).join("") + "</ul>");
+      if (bullets.length) {
+        parts.push('<ul style="margin:6px 0 14px;padding-left:22px;">' +
+          bullets.map(function (b) {
+            return '<li style="font-size:15px;line-height:1.6;color:#2a2833;margin:0 0 7px;">' + escapeHtml(b) + "</li>";
+          }).join("") + "</ul>");
+      }
+      if (detailBullets.length) {
+        parts.push('<ul style="margin:2px 0 14px 22px;padding-left:22px;border-left:2px solid #ece5d3;">' +
+          detailBullets.map(function (b) {
+            return '<li style="font-size:15px;line-height:1.6;color:#4a4636;margin:0 0 7px;">' + escapeHtml(b) + "</li>";
+          }).join("") + "</ul>");
+      }
       bullets = [];
+      detailBullets = [];
     }
     lines.forEach(function (line) {
       if (line.charAt(0) === "\u25B8") { // ▸ sub-heading
         flush();
         parts.push('<p style="font-size:15px;font-weight:600;color:#4a4636;margin:16px 0 4px;">' +
           escapeHtml(line.replace(/^\u25B8\s*/, "")) + "</p>");
+      } else if (line.charAt(0) === "↳") {
+        detailBullets.push(line.replace(/^↳\s*/, ""));
       } else {
         bullets.push(line);
       }
@@ -1980,6 +1995,7 @@
   function renderSectionText(body) {
     return sectionLines(body).map(function (line) {
       if (line.charAt(0) === "\u25B8") return "\n" + line.replace(/^\u25B8\s*/, "").toUpperCase();
+      if (line.charAt(0) === "↳") return "    • " + line.replace(/^↳\s*/, "");
       return "\u2022 " + line;
     }).join("\n");
   }
