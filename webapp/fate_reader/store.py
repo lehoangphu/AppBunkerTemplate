@@ -33,6 +33,13 @@ MAX_CHARTS_PER_USER = 200
 # How many of *other* users' charts to offer in the compare picker (newest first).
 MAX_OTHER_CHARTS = 200
 
+# The six aspect keys and the đại vận index range the reader can open. Progress is validated against
+# these so a stored blob can never grow unbounded or carry junk — it only ever names real sections.
+_ASPECT_KEYS = {
+    "tong_quan", "cong_viec", "suc_khoe", "hon_nhan", "ban_be", "gia_dinh",
+}
+_MAX_PERIOD_INDEX = 20  # đại vận periods are capped near age 80; 20 is a generous ceiling.
+
 
 def is_configured() -> bool:
     """True when a database is configured, so saving is even possible. No connection is opened."""
@@ -99,6 +106,53 @@ def normalise_name(raw) -> str:
     return name[:MAX_NAME_LEN]
 
 
+def normalise_progress(raw) -> dict:
+    """Sanitise a client-supplied viewing-progress blob into a safe, bounded dict.
+
+    Progress records *which* interpretation sections the reader has opened, never their text, so it
+    is language-independent and tiny. Anything unexpected is dropped rather than trusted, so the
+    stored value can never grow unbounded or carry data the reader could not have produced:
+
+    - ``aspectsLoaded`` / ``daiVanLoaded`` — booleans: did they open the six-aspect summaries / the
+      đại vận overview at all.
+    - ``aspects`` — the subset of the six known aspect keys whose deep reading they expanded.
+    - ``periods`` — the đại vận period indexes (1.._MAX_PERIOD_INDEX) whose detail they expanded.
+    - ``lang`` — the language last viewed in ("vi"/"en"), informational only.
+    """
+    data = raw if isinstance(raw, dict) else {}
+    aspects = data.get("aspects")
+    periods = data.get("periods")
+    aspect_list = sorted(
+        {a for a in aspects if a in _ASPECT_KEYS}
+    ) if isinstance(aspects, list) else []
+    period_list = sorted(
+        {
+            int(p)
+            for p in periods
+            if isinstance(p, (int, float)) and 1 <= int(p) <= _MAX_PERIOD_INDEX
+        }
+    ) if isinstance(periods, list) else []
+    lang = data.get("lang")
+    return {
+        "aspectsLoaded": bool(data.get("aspectsLoaded")),
+        "daiVanLoaded": bool(data.get("daiVanLoaded")),
+        "aspects": aspect_list,
+        "periods": period_list,
+        "lang": lang if lang in ("vi", "en") else "vi",
+    }
+
+
+def _progress_of(row) -> dict:
+    """Read a saved chart's stored progress blob, tolerant of a NULL/legacy/corrupt value."""
+    raw = getattr(row, "progress", None)
+    if not raw:
+        return normalise_progress({})
+    try:
+        return normalise_progress(json.loads(raw))
+    except (ValueError, TypeError):
+        return normalise_progress({})
+
+
 def save_chart(user_sub: str, name: str, payload: dict, owner_name: str = "") -> dict:
     """Store one chart for a user and return its summary ``{id, name, createdAt}``.
 
@@ -158,7 +212,27 @@ def get_chart(user_sub: str, chart_id: str) -> dict | None:
         "createdAt": _iso(row.created_at),
         "birth": data.get("birth"),
         "chart": data.get("chart"),
+        "progress": _progress_of(row),
     }
+
+
+def save_progress(user_sub: str, chart_id: str, progress: dict) -> bool:
+    """Store the reader's viewing progress for one of their saved charts.
+
+    Scoped by owner ``sub`` exactly like every other read/write here, so a user can only update
+    progress on a chart they own. ``progress`` is sanitised by :func:`normalise_progress` before it
+    is written. Returns True when a row was updated (the chart exists and is the user's), False
+    otherwise.
+    """
+    schema.ensure_schema()
+    clean = normalise_progress(progress)
+    with db.get_engine().begin() as conn:
+        result = conn.execute(
+            update(charts)
+            .where(charts.c.id == chart_id, charts.c.user_sub == user_sub)
+            .values(progress=json.dumps(clean, ensure_ascii=False))
+        )
+    return bool(result.rowcount)
 
 
 def delete_chart(user_sub: str, chart_id: str) -> bool:

@@ -20,7 +20,7 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 ```
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
-  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/voice, /api/saved, /api/compare-targets, /api/compare, /api/compare/detail
+  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/voice, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries + per-aspect deep detail + đại vận readings, chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup
@@ -28,7 +28,7 @@ webapp/fate_reader/
   translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
   speech.py                         # Azure AI Speech token minting for the chat's server-token voice dictation (key stays server-side)
   compare.py                        # deterministic tương hợp / xung khắc between two charts (pure maths)
-  schema.py                         # the fate_reader_charts table (lazy, concurrency-tolerant)
+  schema.py                         # the fate_reader_charts table (lazy, concurrency-tolerant; carries per-chart reading progress)
   store.py                          # save/list/get/delete a user's charts, scoped by Google sub; list/read own+others' for comparison
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
@@ -165,9 +165,10 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | POST | `/fate_reader/api/voice` | Tidy a dictated chat transcript into one clear question with terra | 200 `{text}` | 400 · 502 `llm` · 503 `unavailable` |
 | GET  | `/fate_reader/api/saved` | List the signed-in user's saved charts | 200 `{charts[]}` | 401 · 503 |
 | POST | `/fate_reader/api/saved` | Save the current chart under a name | 200 `{chart}` | 400 · 401 · 503 |
-| GET  | `/fate_reader/api/saved/<id>` | Load one saved chart in full | 200 `{chart}` | 401 · 404 · 503 |
+| GET  | `/fate_reader/api/saved/<id>` | Load one saved chart in full (incl. saved reading `progress`) | 200 `{chart}` | 401 · 404 · 503 |
 | PATCH | `/fate_reader/api/saved/<id>` | Rename one saved chart (`{name, lang}`) | 200 `{id, name, createdAt}` | 400 · 401 · 404 · 503 |
 | DELETE | `/fate_reader/api/saved/<id>` | Delete one saved chart | 200 `{ok:true}` | 401 · 404 · 503 |
+| PUT | `/fate_reader/api/saved/<id>/progress` | Save which interpretation sections the reader has opened | 200 `{ok:true}` | 400 · 401 · 404 · 503 |
 | GET  | `/fate_reader/api/compare-targets` | List saved charts to compare against (own + other users') | 200 `{charts[]}` | 401 · 503 |
 | POST | `/fate_reader/api/compare` | Compare the current chart with a saved chart (own or another user's) | 200 `{comparison, analysis, other}` | 400 · 401 · 404 · 503 |
 | POST | `/fate_reader/api/compare/detail` | Deep đại-vận-based interpretation of a comparison (click-to-expand) | 200 `{detail}` | 400 · 401 · 404 · 503 |
@@ -576,6 +577,47 @@ the database are configured (`/config` `auth` and `save`).
 - **Client caps.** The store keeps at most `MAX_CHARTS_PER_USER` (200) charts per user; the full
   `{birth, chart}` object is stored verbatim as JSON so a load re-renders exactly what was cast.
 
+#### Resuming reading progress
+
+A saved chart is a **profile**, so the app remembers **where in the reading the user left off** and
+resumes there next time — the reader never has to re-open the six-aspect summaries, re-expand a
+particular aspect's deep reading, re-open the đại vận overview or re-expand a period they had already
+read. It works across sessions, devices and **either language**.
+
+- **What is stored — the sections viewed, never their text.** Progress is a small, bounded JSON blob
+  on the chart's own row (a `progress` column on `fate_reader_charts`, added by `schema._migrate`
+  alongside `owner_name`): `{aspectsLoaded, daiVanLoaded, aspects:[keys], periods:[indexes], lang}`.
+  It records *that* the reader opened the six-aspect summaries / the đại vận overview, *which* of the
+  six aspect deep-readings they expanded, and *which* đại vận period details they expanded — not the
+  readings themselves (those already live in the language-keyed `fate_reader_readings` cache). So it
+  is **language-independent**: it names sections, and a resume renders them in whatever language the
+  UI is now in. `store.normalise_progress` sanitises every write — dropping unknown aspect keys and
+  out-of-range period indexes — so the blob can never grow unbounded or carry data the reader could
+  not have produced. `lang` is the language last viewed in, kept for information only.
+- **When it is saved (auto, debounced).** The client (`fate_reader.js`) tracks these opens in
+  `state.progress` and `PUT`s them to `/api/saved/<id>/progress` ~700 ms after the last change
+  (`scheduleSaveProgress`), so a burst of expands makes one request. It only tracks a chart that is a
+  saved profile — `state.loadedSavedId` is set — and only for a signed-in user with saving on. A
+  failed progress save is swallowed and **never** disturbs the reading. Saving a freshly cast chart
+  adopts its new id and immediately persists any sections the reader had already opened before
+  saving.
+- **When it is restored.** `loadSavedChart` reads `progress` off the `GET /api/saved/<id>` response
+  (it is returned inline, so no extra round-trip) and `restoreProgress` replays it: it re-loads the
+  aspect summaries and/or đại vận overview the reader had opened, then re-expands exactly the aspect
+  and period details they had viewed, by locating each rendered card via its `data-aspect` /
+  `data-period` attribute and triggering the same open path a click would. A `state.restoringProgress`
+  guard stops that replay from re-saving what it is replaying.
+- **Across a language switch.** Switching Tiếng Việt ↔ English re-renders the board and readings
+  (which clears the panels), so `setLang` snapshots the loaded chart's progress and calls
+  `restoreProgress` again in the new language — the reader keeps their exact place, now translated.
+  Because readings are cached per language and warmed on save, the resumed sections come back
+  instantly on the saved language and generate once (then cache) on the other.
+- **Degradation.** Progress rides entirely on the accounts layer: no sign-in or no database means no
+  `loadedSavedId`, so nothing is tracked or restored and the reader simply opens sections by hand as
+  before. The `progress` column is nullable and defaulted, and a NULL/legacy/corrupt value reads back
+  as empty progress, so charts saved before this feature existed load fine and start accumulating
+  progress the first time their reader opens a section.
+
 The 4×4 grid maps each branch to a fixed cell (Tỵ top-left … Hợi bottom-right), with a 2×2 centre
 holding the identity summary — the classic layout.
 
@@ -685,6 +727,7 @@ back to the browser recogniser when those are off.
 | Signed out | Save panel shows a sign-in prompt; saved-charts list is hidden. Casting, reading and export all work. `/api/saved` → 401. The compare panel likewise shows a sign-in prompt; `/api/compare-targets` and `/api/compare` → 401. |
 | terra off but comparing | The comparison still returns its deterministic qualitative breakdown (verdict + harmonies/conflicts); only the AI `analysis` narrative and the expandable **Luận giải chi tiết** are omitted (empty / `/api/compare/detail` → 503), so the compare panel drops just those AI blocks. |
 | Database down or unconfigured, or Google OAuth unconfigured | `/config` `save:false` (and `auth:false` if OAuth is off); the save panel, saved-charts list **and the compare panel** hide entirely. Saving and comparison routes return 401/503, never 500. Everything else — casting, reading, export — is unaffected. |
+| Reading-progress save fails, or chart isn't a saved profile | Progress is auto-saved only for a signed-in user's **saved** chart (`loadedSavedId` set); an unsaved cast tracks nothing. A failed `PUT /api/saved/<id>/progress` (503/404) is swallowed and never disturbs the reading — the reader just opens sections by hand. A NULL/legacy/corrupt `progress` value loads as empty, so pre-feature charts resume cleanly and start recording on first open. |
 
 ## Known gaps / non-goals
 

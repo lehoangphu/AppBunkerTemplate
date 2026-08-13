@@ -380,6 +380,30 @@ def register_api(bp) -> None:
             return jsonify({"error": "not_found", "message": _MSG[lang]["not_found"]}), 404
         return jsonify(renamed)
 
+    @bp.route("/api/saved/<chart_id>/progress", methods=["PUT"])
+    def saved_progress(chart_id):
+        # Auto-saved reading progress for a saved chart: which interpretation sections the reader has
+        # opened (aspect summaries + expanded aspect details, đại vận overview + expanded periods),
+        # so re-opening the chart later resumes from what they had already viewed. Owner-scoped and
+        # DB-gated exactly like the rest of /api/saved; the body is sanitised in store.save_progress.
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        user = auth.current_user()
+        if not user or not user.get("sub"):
+            return jsonify({"error": "unauthorized", "message": _MSG[lang]["need_login"]}), 401
+        if not store.is_configured():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        progress = data.get("progress")
+        if not isinstance(progress, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        try:
+            updated = store.save_progress(user["sub"], chart_id, progress)
+        except store.SAVE_ERRORS:
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        if not updated:
+            return jsonify({"error": "not_found", "message": _MSG[lang]["not_found"]}), 404
+        return jsonify({"ok": True})
+
     # --- Compare against a saved chart (your own or another account's) ------
 
     @bp.route("/api/compare-targets", methods=["GET"])

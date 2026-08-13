@@ -48,6 +48,12 @@ charts = Table(
     # The saved chart: JSON `{birth, chart}`, serialised to text so it is backend-neutral and the
     # client can re-render it exactly as first cast.
     Column("data", Text, nullable=False, default="{}"),
+    # The reader's viewing progress for this chart: JSON recording which interpretation sections
+    # they have opened (the six-aspect summaries, each expanded aspect detail, the đại vận overview
+    # and each expanded đại vận period). Language-independent — it stores *which* sections were
+    # viewed, not their text — so re-opening restores the same reading in whatever language the UI
+    # is now in. Nullable + defaulted so rows saved before this column existed migrate cleanly.
+    Column("progress", Text, nullable=True, default="{}"),
     Column("created_at", DateTime(timezone=True), nullable=False, index=True),
 )
 
@@ -88,22 +94,24 @@ def _migrate(engine) -> None:
     """Add columns introduced after the table first shipped.
 
     ``create_all`` only creates missing *tables*, never new columns on an existing one, so a table
-    saved before ``owner_name`` existed needs an explicit ``ALTER``. Kept idempotent and tolerant of
-    a concurrent migrator (``ADD COLUMN IF NOT EXISTS``), and of a backend that lacks the column
-    already for another reason — a failure here must not stop the app from serving.
+    saved before ``owner_name`` / ``progress`` existed needs an explicit ``ALTER``. Kept idempotent
+    and tolerant of a concurrent migrator (``ADD COLUMN IF NOT EXISTS``), and of a backend that
+    lacks the column already for another reason — a failure here must not stop the app from serving.
     """
     table = charts.name
     try:
         columns = {col["name"] for col in inspect(engine).get_columns(table)}
     except SQLAlchemyError:
         return
-    if "owner_name" in columns:
-        return
-    try:
-        with engine.begin() as conn:
-            conn.execute(
-                text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS owner_name VARCHAR(200)")
-            )
-    except SQLAlchemyError:
-        # Best effort: the feature that reads owner_name tolerates a missing/NULL value.
-        pass
+    additions = []
+    if "owner_name" not in columns:
+        additions.append("ADD COLUMN IF NOT EXISTS owner_name VARCHAR(200)")
+    if "progress" not in columns:
+        additions.append("ADD COLUMN IF NOT EXISTS progress TEXT")
+    for clause in additions:
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE {table} {clause}"))
+        except SQLAlchemyError:
+            # Best effort: the features that read these columns tolerate a missing/NULL value.
+            pass

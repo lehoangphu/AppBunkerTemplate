@@ -35,10 +35,16 @@
     aspectDetails: {},  // {aspectKey: detailText} deep readings fetched lazily when a card is expanded
     voiceAzure: false,  // Azure Speech server-token dictation available for the chat (config.voice)
     speechSdkUrl: "",   // URL of the vendored Speech SDK bundle, loaded on demand
+    // Reading progress for the loaded saved chart: which interpretation sections the reader has
+    // opened. Persisted to the server (per saved chart) so re-opening resumes where they left off.
+    // Language-independent — it records *which* sections were seen, not their text.
+    progress: null,     // {aspectsLoaded, daiVanLoaded, aspects:[keys], periods:[indexes]}
+    restoringProgress: false, // true while replaying saved progress, so the replay doesn't re-save
   };
 
   var PENDING_KEY = "fate_reader.pending"; // a cast chart stashed across the sign-in round-trip
   var SAVED_PAGE_SIZE = 5; // saved charts shown per page before paginating
+  var _progressTimer = null; // debounce handle for persisting progress
 
   // --- Language -----------------------------------------------------------
 
@@ -460,7 +466,19 @@
     if ($("fr-edit-month")) populateMonths($("fr-edit-month"));
     // Re-render whatever dynamic view is on screen so it matches the new language.
     if (state.birth && !$("fr-step-confirm").hidden) renderConfirm();
-    if (state.chart && !$("fr-step-chart").hidden) renderChart();
+    if (state.chart && !$("fr-step-chart").hidden) {
+      // renderChart() clears the readings and resets progress; for a saved chart, snapshot the
+      // sections the reader had opened and replay them in the new language so they keep their place
+      // regardless of whether they were reading in Vietnamese or English.
+      var resume = (state.loadedSavedId && state.progress) ? {
+        aspectsLoaded: state.progress.aspectsLoaded,
+        daiVanLoaded: state.progress.daiVanLoaded,
+        aspects: state.progress.aspects.slice(),
+        periods: state.progress.periods.slice(),
+      } : null;
+      renderChart();
+      if (resume) restoreProgress(resume);
+    }
     renderSaved();
     updateSaveUI();
     toggleAiControls();
@@ -1200,6 +1218,7 @@
     $("fr-chat-log").innerHTML = "";
     state.chatHistory = [];
     state.aspectDetails = {};
+    resetProgress();
     $("fr-load-aspects").disabled = false;
     $("fr-load-daivan").disabled = false;
     toggleAiControls();
@@ -1666,6 +1685,8 @@
       clearCompareResult();
       renderChart();
       show("chart");
+      // Resume the reading where they left off: replay the sections they had already opened.
+      restoreProgress(res.data.progress);
     }).catch(function () { alertSaved(t("saved.loadFail")); });
   }
 
@@ -1750,6 +1771,12 @@
       }
       setSaveStatus(t("save.saved"), false);
       nameEl.value = "";
+      // This chart is now a saved profile: adopt its id so any sections the reader has already
+      // opened (and anything they open next) are tracked, and persist the current progress now.
+      if (res.data && res.data.id) {
+        state.loadedSavedId = res.data.id;
+        saveProgressNow();
+      }
       loadSavedList();
       loadCompareTargets();
     }).catch(function () {
@@ -2097,44 +2124,184 @@
     if (intro) intro.textContent = on ? t("chat.intro") : t("chat.disabled");
   }
 
+  // --- Reading progress (auto-saved for a signed-in user's saved chart) ---
+  //
+  // For a chart the reader has saved to their account ("created a profile"), we remember which
+  // interpretation sections they have opened — the six-aspect summaries, each expanded aspect
+  // detail, the đại vận overview and each expanded period — and persist that to the server. When
+  // they re-open the saved chart later, restoreProgress() replays those opens so they pick up
+  // exactly where they left off, in whatever language the UI is now in. The record is
+  // language-independent: it names the sections seen, never their (already server-cached) text.
+
+  function resetProgress() {
+    state.progress = { aspectsLoaded: false, daiVanLoaded: false, aspects: [], periods: [] };
+  }
+
+  // Mutate the progress record via `fn`, then persist it (debounced). No-ops when this chart isn't a
+  // saved one (nothing to attach progress to) or while we're replaying saved progress.
+  function markProgress(fn) {
+    if (!state.progress) resetProgress();
+    if (state.restoringProgress) return;
+    var before = JSON.stringify(state.progress);
+    fn(state.progress);
+    if (JSON.stringify(state.progress) === before) return; // nothing actually changed
+    if (!state.loadedSavedId || !state.saveEnabled || !state.authed) return;
+    scheduleSaveProgress();
+  }
+
+  function markAspectsLoaded() {
+    markProgress(function (p) { p.aspectsLoaded = true; });
+  }
+  function markDaiVanLoaded() {
+    markProgress(function (p) { p.daiVanLoaded = true; });
+  }
+  function markAspectViewed(key) {
+    markProgress(function (p) {
+      if (p.aspects.indexOf(key) === -1) p.aspects.push(key);
+    });
+  }
+  function markPeriodViewed(index) {
+    markProgress(function (p) {
+      if (p.periods.indexOf(index) === -1) p.periods.push(index);
+    });
+  }
+
+  function scheduleSaveProgress() {
+    if (_progressTimer) clearTimeout(_progressTimer);
+    _progressTimer = setTimeout(saveProgressNow, 700);
+  }
+
+  function saveProgressNow() {
+    _progressTimer = null;
+    var id = state.loadedSavedId;
+    if (!id || !state.progress || !state.saveEnabled || !state.authed) return;
+    var body = {
+      progress: {
+        aspectsLoaded: !!state.progress.aspectsLoaded,
+        daiVanLoaded: !!state.progress.daiVanLoaded,
+        aspects: state.progress.aspects.slice(),
+        periods: state.progress.periods.slice(),
+        lang: lang,
+      },
+      lang: lang,
+    };
+    // Best-effort: a failed progress save must never disturb the reading, so errors are swallowed.
+    reqJSON("PUT", "/api/saved/" + encodeURIComponent(id) + "/progress", body).catch(function () {});
+  }
+
+  // Replay a saved chart's stored progress: re-open the summaries/overview the reader had loaded and
+  // re-expand the aspect and period details they had viewed, so they resume where they left off.
+  function restoreProgress(progress) {
+    resetProgress();
+    if (!progress) return;
+    var aspects = Array.isArray(progress.aspects) ? progress.aspects : [];
+    var periods = Array.isArray(progress.periods) ? progress.periods : [];
+    if (!progress.aspectsLoaded && !progress.daiVanLoaded) return;
+    state.restoringProgress = true;
+    var pending = 0;
+    var settle = function () {
+      pending -= 1;
+      if (pending <= 0) {
+        state.restoringProgress = false;
+        // Adopt the restored record as the live one so further viewing keeps extending it.
+        state.progress = {
+          aspectsLoaded: !!progress.aspectsLoaded,
+          daiVanLoaded: !!progress.daiVanLoaded,
+          aspects: aspects.slice(),
+          periods: periods.slice(),
+        };
+      }
+    };
+    if (progress.aspectsLoaded) {
+      pending += 1;
+      runLoadAspects(function () {
+        aspects.forEach(function (key) { expandAspect(key); });
+        settle();
+      });
+    }
+    if (progress.daiVanLoaded) {
+      pending += 1;
+      runLoadDaiVan(function () {
+        periods.forEach(function (index) { expandPeriod(index); });
+        settle();
+      });
+    }
+    if (pending === 0) state.restoringProgress = false;
+  }
+
+  // Programmatically expand a rendered aspect card / đại vận period, as if the reader had clicked it.
+  function expandAspect(key) {
+    var card = document.querySelector('#fr-aspects .fr-aspect[data-aspect="' + key + '"]');
+    if (!card) return;
+    var btn = card.querySelector(".fr-aspect-toggle");
+    var detail = card.querySelector(".fr-aspect-detail");
+    if (btn && detail && detail.hidden) btn.click();
+  }
+  function expandPeriod(index) {
+    var wrap = document.querySelector('#fr-daivan .fr-dv-period[data-period="' + index + '"]');
+    if (!wrap) return;
+    var btn = wrap.querySelector(".fr-dv-toggle");
+    var body = wrap.querySelector(".fr-dv-body");
+    if (btn && body && body.hidden) btn.click();
+  }
+
+  // Load the six-aspect summaries (the click handler and progress-restore share this). `cb` runs
+  // after the summaries render (or on failure, so a restore never hangs).
+  function runLoadAspects(cb) {
+    var btn = $("fr-load-aspects");
+    if (btn) btn.disabled = true;
+    var target = $("fr-aspects");
+    target.innerHTML = '<p class="fr-spinner">' + t("read.loading") + "</p>";
+    postJSON("/api/interpret", { chart: state.chart, lang: lang }).then(function (res) {
+      if (!res.ok) {
+        target.innerHTML = '<p class="fr-note"></p>';
+        target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
+        if (btn) btn.disabled = false;
+        if (cb) cb(false);
+        return;
+      }
+      renderAspects(res.data.aspects);
+      markAspectsLoaded();
+      if (cb) cb(true);
+    }).catch(function () {
+      target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
+      if (btn) btn.disabled = false;
+      if (cb) cb(false);
+    });
+  }
+
+  // Load the đại vận overview + periods (shared by the click handler and progress-restore).
+  function runLoadDaiVan(cb) {
+    var btn = $("fr-load-daivan");
+    if (btn) btn.disabled = true;
+    var target = $("fr-daivan");
+    target.innerHTML = '<p class="fr-spinner">' + t("read.loadingDaiVan") + "</p>";
+    postJSON("/api/dai-van", { chart: state.chart, lang: lang }, { timeoutMs: 90000 }).then(function (res) {
+      if (!res.ok) {
+        target.innerHTML = '<p class="fr-note"></p>';
+        target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
+        if (btn) btn.disabled = false;
+        if (cb) cb(false);
+        return;
+      }
+      renderDaiVan(res.data.summary, res.data.periods);
+      markDaiVanLoaded();
+      if (btn) btn.disabled = false;
+      if (cb) cb(true);
+    }).catch(function () {
+      target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
+      if (btn) btn.disabled = false;
+      if (cb) cb(false);
+    });
+  }
+
   function initReadings() {
     $("fr-load-aspects").addEventListener("click", function () {
-      var btn = this;
-      btn.disabled = true;
-      var target = $("fr-aspects");
-      target.innerHTML = '<p class="fr-spinner">' + t("read.loading") + "</p>";
-      postJSON("/api/interpret", { chart: state.chart, lang: lang }).then(function (res) {
-        if (!res.ok) {
-          target.innerHTML = '<p class="fr-note"></p>';
-          target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
-          btn.disabled = false;
-          return;
-        }
-        renderAspects(res.data.aspects);
-      }).catch(function () {
-        target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
-        btn.disabled = false;
-      });
+      runLoadAspects();
     });
 
     $("fr-load-daivan").addEventListener("click", function () {
-      var btn = this;
-      btn.disabled = true;
-      var target = $("fr-daivan");
-      target.innerHTML = '<p class="fr-spinner">' + t("read.loadingDaiVan") + "</p>";
-      postJSON("/api/dai-van", { chart: state.chart, lang: lang }, { timeoutMs: 90000 }).then(function (res) {
-        if (!res.ok) {
-          target.innerHTML = '<p class="fr-note"></p>';
-          target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
-          btn.disabled = false;
-          return;
-        }
-        renderDaiVan(res.data.summary, res.data.periods);
-        btn.disabled = false;
-      }).catch(function () {
-        target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
-        btn.disabled = false;
-      });
+      runLoadDaiVan();
     });
 
     var form = $("fr-chat-form");
@@ -2205,6 +2372,7 @@
   function buildAspectCard(key, summary) {
     var el = document.createElement("div");
     el.className = "fr-aspect";
+    el.setAttribute("data-aspect", key);
     var head = document.createElement("div");
     head.className = "fr-aspect-head";
     var h4 = document.createElement("h4");
@@ -2236,6 +2404,7 @@
       detail.hidden = false;
       btn.setAttribute("aria-expanded", "true");
       btn.textContent = t("read.detailHide");
+      markAspectViewed(key);
       if (detail.getAttribute("data-loaded") === "1") return;
       loadAspectDetail(key, detail, btn);
     });
@@ -2343,6 +2512,7 @@
     periods.forEach(function (period) {
       var wrap = document.createElement("div");
       wrap.className = "fr-dv-period";
+      wrap.setAttribute("data-period", period.index);
 
       var toggle = document.createElement("button");
       toggle.type = "button";
@@ -2367,7 +2537,7 @@
         body.hidden = !open;
         toggle.setAttribute("aria-expanded", open ? "true" : "false");
         wrap.classList.toggle("is-open", open);
-        if (open) loadDaiVanDetail(period, body, toggle);
+        if (open) { markPeriodViewed(period.index); loadDaiVanDetail(period, body, toggle); }
       });
 
       wrap.appendChild(toggle);
