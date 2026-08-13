@@ -2330,22 +2330,19 @@
   }
 
   // A readable label for a compare target: its name, and the birth year/gender so two similar
-  // entries can be told apart. Another account's chart also carries whose it is; the caller's own
-  // charts are grouped under a "yours" heading instead, so the owner is omitted there.
+  // entries can be told apart. Only the caller's own charts are ever offered, so no owner is shown.
   function compareOptionLabel(item) {
     var name = (item && item.name) ? item.name : t("compare.optNoName");
     var bits = [];
     if (item && item.birthYear) bits.push(String(item.birthYear));
     if (item && item.gender) bits.push(genderLabel(item.gender));
     var tail = bits.length ? " (" + bits.join(", ") + ")" : "";
-    if (item && item.self) return name + tail;
-    var owner = (item && item.owner) ? item.owner : t("compare.anon");
-    return name + " — " + owner + tail;
+    return name + tail;
   }
 
-  // Build the compare picker from every saved chart the user may compare against: their own first
-  // (minus the one currently loaded, which would only ever score 100% against itself), then other
-  // accounts', each set under its own optgroup so the two are easy to tell apart.
+  // Build the compare picker from the user's own saved charts (minus the one currently loaded,
+  // which would only ever score 100% against itself). Charts saved by other accounts are never
+  // listed or comparable — a user may only compare charts they created themselves.
   function renderCompareOptions() {
     var select = $("fr-compare-select");
     var empty = $("fr-compare-empty");
@@ -2355,39 +2352,20 @@
     select.innerHTML = "";
     var all = state.compareTargets || [];
     var own = [];
-    var others = [];
     all.forEach(function (item) {
       if (!item || !item.id) return;
-      if (item.self) {
-        if (item.id === state.loadedSavedId) return;  // don't offer the chart against itself
-        own.push(item);
-      } else {
-        others.push(item);
-      }
+      if (item.id === state.loadedSavedId) return;  // don't offer the chart against itself
+      own.push(item);
     });
 
-    function fill(group, items) {
-      items.forEach(function (item) {
-        var opt = document.createElement("option");
-        opt.value = item.id;
-        opt.textContent = compareOptionLabel(item);
-        group.appendChild(opt);
-      });
-    }
-    if (own.length) {
-      var gOwn = document.createElement("optgroup");
-      gOwn.label = t("compare.groupOwn");
-      fill(gOwn, own);
-      select.appendChild(gOwn);
-    }
-    if (others.length) {
-      var gOther = document.createElement("optgroup");
-      gOther.label = t("compare.groupOthers");
-      fill(gOther, others);
-      select.appendChild(gOther);
-    }
+    own.forEach(function (item) {
+      var opt = document.createElement("option");
+      opt.value = item.id;
+      opt.textContent = compareOptionLabel(item);
+      select.appendChild(opt);
+    });
 
-    var has = (own.length + others.length) > 0;
+    var has = own.length > 0;
     select.hidden = !has;
     if (goBtn) goBtn.disabled = !has;
     if (empty) empty.hidden = has;

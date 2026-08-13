@@ -472,7 +472,7 @@ def register_api(bp) -> None:
 
     @bp.route("/api/compare-targets", methods=["GET"])
     def compare_targets():
-        """The saved charts offered as compare targets — the caller's own plus other accounts'."""
+        """The saved charts offered as compare targets — the caller's own charts only."""
         lang = _lang(request.args)
         user = auth.current_user()
         if not user or not user.get("sub"):
@@ -487,12 +487,12 @@ def register_api(bp) -> None:
 
     @bp.route("/api/compare", methods=["POST"])
     def compare_charts():
-        """Compare the posted (current) chart against a saved chart — the caller's own or another
-        account's.
+        """Compare the posted (current) chart against one of the caller's **own** saved charts.
 
         Returns the deterministic tương hợp / xung khắc breakdown always, and an optional AI
         narrative (``analysis``) when terra is configured — mirroring the app's degradation rule so
-        the comparison still works with the reading layer off.
+        the comparison still works with the reading layer off. Another account's chart id is never a
+        valid target (the load is scoped to the caller), so it resolves to a 404.
         """
         data = request.get_json(silent=True) or {}
         lang = _lang(data)

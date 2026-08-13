@@ -30,8 +30,6 @@ SAVE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
 
 MAX_NAME_LEN = 120
 MAX_CHARTS_PER_USER = 200
-# How many of *other* users' charts to offer in the compare picker (newest first).
-MAX_OTHER_CHARTS = 200
 
 # The six aspect keys and the đại vận index range the reader can open. Progress is validated against
 # these so a stored blob can never grow unbounded or carry junk — it only ever names real sections.
@@ -274,11 +272,10 @@ def rename_chart(user_sub: str, chart_id: str, name: str) -> dict | None:
 def list_compare_targets(user_sub: str) -> list[dict]:
     """Charts the user can compare their current cast against, as narrow picker summaries.
 
-    Offers both the caller's **own** saved charts (``self: true``, newest first) and *other*
-    accounts' charts (``self: false``, newest first), own charts first. Including the user's own is
-    what makes the picker usable for someone who is the only person to have saved anything — the
-    common case. Each item is ``{id, name, owner, createdAt, birthYear, gender, self}``; the full
-    chart is never listed, only read inside a comparison via :func:`get_compare_target`.
+    Scoped to the caller's **own** saved charts only (``self: true``, newest first) — a user may
+    compare charts they created themselves and never sees or compares against charts saved by other
+    accounts. Each item is ``{id, name, owner, createdAt, birthYear, gender, self}``; the full chart
+    is never listed, only read inside a comparison via :func:`get_compare_target`.
     """
     schema.ensure_schema()
     with db.get_engine().connect() as conn:
@@ -288,28 +285,24 @@ def list_compare_targets(user_sub: str) -> list[dict]:
             .order_by(charts.c.created_at.desc())
             .limit(MAX_CHARTS_PER_USER)
         ).all()
-        other_rows = conn.execute(
-            select(charts)
-            .where(charts.c.user_sub != user_sub)
-            .order_by(charts.c.created_at.desc())
-            .limit(MAX_OTHER_CHARTS)
-        ).all()
-    targets = [_target_summary(row, True) for row in own_rows]
-    targets += [_target_summary(row, False) for row in other_rows]
-    return targets
+    return [_target_summary(row, True) for row in own_rows]
 
 
 def get_compare_target(user_sub: str, chart_id: str) -> dict | None:
-    """Load a saved chart to compare against — the caller's own or another account's.
+    """Load one of the caller's **own** saved charts to compare against.
 
-    Unlike a plain per-user read this is not scoped to the caller, so a user can compare their
-    current chart against one they saved earlier *or* one another account saved. Every stored chart
-    is owned by some account, so this exposes nothing a comparison could not already reach. Returns
-    ``{id, name, owner, createdAt, birth, chart, self}`` or ``None`` when no such chart exists.
+    Scoped to the caller exactly like every other per-user read here, so a user can only compare
+    their current chart against one they saved earlier — never another account's, even if its id is
+    supplied directly. Returns ``{id, name, owner, createdAt, birth, chart, self}`` or ``None`` when
+    no such chart belongs to the user.
     """
     schema.ensure_schema()
     with db.get_engine().connect() as conn:
-        row = conn.execute(select(charts).where(charts.c.id == chart_id)).first()
+        row = conn.execute(
+            select(charts).where(
+                charts.c.id == chart_id, charts.c.user_sub == user_sub
+            )
+        ).first()
     if row is None:
         return None
     try:

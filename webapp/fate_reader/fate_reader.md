@@ -173,8 +173,8 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | PATCH | `/fate_reader/api/saved/<id>` | Rename one saved chart (`{name, lang}`) | 200 `{id, name, createdAt}` | 400 · 401 · 404 · 503 |
 | DELETE | `/fate_reader/api/saved/<id>` | Delete one saved chart | 200 `{ok:true}` | 401 · 404 · 503 |
 | PUT | `/fate_reader/api/saved/<id>/progress` | Save which interpretation sections the reader has opened | 200 `{ok:true}` | 400 · 401 · 404 · 503 |
-| GET  | `/fate_reader/api/compare-targets` | List saved charts to compare against (own + other users') | 200 `{charts[]}` | 401 · 503 |
-| POST | `/fate_reader/api/compare` | Compare the current chart with a saved chart (own or another user's) | 200 `{comparison, analysis, other}` | 400 · 401 · 404 · 503 |
+| GET  | `/fate_reader/api/compare-targets` | List the caller's **own** saved charts to compare against | 200 `{charts[]}` | 401 · 503 |
+| POST | `/fate_reader/api/compare` | Compare the current chart with one of the caller's **own** saved charts | 200 `{comparison, analysis, other}` | 400 · 401 · 404 · 503 |
 | POST | `/fate_reader/api/compare/detail` | Deep đại-vận-based interpretation of a comparison (click-to-expand) | 200 `{detail}` | 400 · 401 · 404 · 503 |
 
 ### `POST /api/chart`
@@ -318,18 +318,18 @@ the chart itself is language-neutral data the client renders.
 Both require a signed-in user (else **401**) and the database (else **503**), like `/api/saved`.
 
 `GET /api/compare-targets` returns `{charts: [{id, name, owner, createdAt, birthYear, gender, self}]}`
-— the narrow summaries of every saved chart the caller may compare against: their **own** charts
-(`self: true`, newest-first, capped at `MAX_CHARTS_PER_USER`) listed first, then **other** accounts'
-charts (`self: false`, newest-first, capped at `MAX_OTHER_CHARTS` = 200). The full chart is never
-listed, only ever read inside a comparison. `owner` is the saver's display name, or the localised
-“anonymous reader” string for rows saved before `owner_name` existed. Including the caller's own
-charts is what makes the picker usable for the common case where nobody else has saved anything yet.
+— the narrow summaries of the caller's **own** saved charts (`self: true` always, newest-first,
+capped at `MAX_CHARTS_PER_USER`). A user may only compare charts they created themselves, so other
+accounts' charts are **never listed** here. The full chart is never listed, only ever read inside a
+comparison. `owner` is the saver's own display name (or the localised “anonymous reader” string for
+rows saved before `owner_name` existed).
 
 `POST /api/compare` takes `{ "chart": <current chart>, "otherId": <id>, "lang": "vi"|"en" }` (a
 missing `otherId` is **400** `no_other`). It reads the target chart's full data server-side via
-`store.get_compare_target` — the caller's **own** saved chart or **another** account's (**404**
-`other_not_found` if no such chart exists) — runs `compare.compare()` for the deterministic result,
-then asks terra for a grounded narrative. It returns `{comparison: {verdict, harmonies[],
+`store.get_compare_target`, which is **scoped to the caller** — only the user's **own** saved chart
+resolves, so another account's id (or a deleted one) is **404** `other_not_found` and can never be
+compared, even if the id is supplied directly. It runs `compare.compare()` for the deterministic
+result, then asks terra for a grounded narrative. It returns `{comparison: {verdict, harmonies[],
 conflicts[], neutral[], summary}, analysis: "<AI prose or ''>", other: {id, name, owner, self}}`. The
 deterministic `comparison` is always present; **there is deliberately no numeric compatibility
 percentage** (see the Compare feature below); `analysis` is `""` when terra is off or a model call
@@ -663,8 +663,8 @@ holding the identity summary — the classic layout.
 
 ### Comparing charts
 
-A signed-in user can compare the chart they are looking at against any chart they have **saved
-earlier** — their own **or** another account's — and see where the two are in harmony (**tương
+A signed-in user can compare the chart they are looking at against any chart **they saved
+earlier** — their own charts only — and see where the two are in harmony (**tương
 hợp**) and where they clash (**xung khắc**). It rides on top of the same accounts layer and
 degrades the same way — it appears only when `save` is on and the visitor is signed in.
 
@@ -701,27 +701,26 @@ degrades the same way — it appears only when `save` is on and the visitor is s
   work through the coming years — naming calendar years and can-chi where the charts support it — and
   to lay out the compatible and incompatible parts separately before a frank “Tóm lại”.
 - **Which charts, and privacy.** `store.list_compare_targets(sub)` returns the picker's options:
-  the caller's **own** saved charts first (`self: true`), then charts owned by **any other account**
-  (`self: false`), newest-first within each group, as *narrow* summaries — `{id, name, owner,
-  createdAt, birthYear, gender, self}`. The full chart is **never** listed; it is only ever read
-  server-side, inside a comparison, via `store.get_compare_target(sub, id)`, which loads the target
-  chart whether it is the caller's own or another account's (every stored chart is owned by some
-  account, so this reaches nothing a comparison could not already). The picker shows the chart's
-  name and the birth year/gender to tell entries apart — plus the owner's display name for other
-  people's charts — enough to choose one, without exposing another person's palaces or reading. The
-  client hides the currently-loaded saved chart from its own group so a chart is never offered to be
-  compared against itself.
-- **Owner display name.** So a comparison can say *whose* chart it is, `save_chart` now records the
-  saver's Google account **name** (falling back to their email) in a new `owner_name` column
+  the caller's **own** saved charts only (`self: true` always), newest-first, as *narrow* summaries —
+  `{id, name, owner, createdAt, birthYear, gender, self}`. **A user may only compare charts they
+  created themselves** — other accounts' charts are never listed and never comparable. The full chart
+  is **never** listed; it is only ever read server-side, inside a comparison, via
+  `store.get_compare_target(sub, id)`, which is **scoped to the caller** (`user_sub == sub`), so
+  another account's chart id resolves to `None` → **404**, even if supplied directly to `/api/compare`.
+  This is the privacy boundary: one user can neither see nor read another user's chart through compare.
+  The picker shows the chart's name and the birth year/gender to tell entries apart — enough to choose
+  one. The client hides the currently-loaded saved chart from the list so a chart is never offered to
+  be compared against itself.
+- **Owner display name.** So a comparison can label *whose* chart it is, `save_chart` records the
+  saver's Google account **name** (falling back to their email) in the `owner_name` column
   (`VARCHAR(200)`, nullable). `schema.py` adds the column to `fate_reader_charts` and `_migrate()`
   brings existing databases forward with an idempotent `ALTER TABLE … ADD COLUMN IF NOT EXISTS`,
-  run lazily from `ensure_schema()`. Rows saved before the column existed keep `owner_name` NULL and
-  show as “một người dùng ẩn danh / an anonymous reader”. A comparison against one of the caller's
-  own charts is labelled “của bạn / yours” instead of an owner name.
-- **UI (step 3).** Below the save panel a **“So sánh lá số”** panel offers a `<select>` of saved
-  charts — grouped into **“Lá số của bạn”** (own) and **“Lá số của người khác”** (others) via
-  `<optgroup>` — and a **So sánh** button; the result renders a plain-language **verdict headline**
-  (no percentage), a **Điểm tương hợp** list (green) and a **Điểm xung khắc** list (accent), plus the
+  run lazily from `ensure_schema()`. Since only the caller's own charts are ever compared, the
+  comparison result labels the target “của bạn / yours”; the column remains for the saved-charts list.
+- **UI (step 3).** Below the save panel a **“So sánh lá số”** panel offers a `<select>` of the
+  caller's **own** saved charts and a **So sánh** button; the result renders a plain-language
+  **verdict headline** (no percentage), a **Điểm tương hợp** list (green) and a **Điểm xung khắc**
+  list (accent), plus the
   AI **Luận giải** and an expandable **Luận giải chi tiết** (đại-vận-based deep reading, fetched from
   `/api/compare/detail` on first expand and cached) when terra is on. Signed out, it shows a sign-in
   prompt (same top-level `/auth/login` break-out as saving); with nothing else saved yet, it shows an
