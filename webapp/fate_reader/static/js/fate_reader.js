@@ -28,9 +28,11 @@
     savedCharts: [],    // this user's saved charts (summaries)
     savedFilter: "",    // the current saved-charts filter query (by name)
     savedPage: 1,       // current page of the saved-charts list (5 per page)
-    compareTargets: [], // saved charts (own + others') offered for comparison
+    compareTargets: [], // the user's own saved charts offered for comparison
     loadedSavedId: null, // id of the saved chart currently loaded, if any (excluded from compare)
     loadedSavedName: null, // name of the saved chart currently loaded, shown in the save panel
+    shareStatusKey: null, // identity of the chart the share-email status message belongs to, so a
+                          // "sent" (or error) note never lingers when a different chart is shown
     lastCompareId: null, // otherId of the comparison currently shown, so a language switch can redo it
     compareDetail: null, // cached đại-vận-based deep comparison reading, cleared when the pair changes
     tr: {},             // {vi: en} translation map for the English chart board (empty in Vietnamese)
@@ -1665,6 +1667,11 @@
 
   // Rebuild the checkbox list, preserving which ids were ticked (default: everything on first build).
   function refreshShareSections() {
+    // Drop any "sent"/error status that belongs to a previously shown chart — a chart that has
+    // never been emailed must not display another chart's send result.
+    if (state.shareStatusKey !== null && state.shareStatusKey !== currentShareKey()) {
+      clearShareStatus();
+    }
     var host = $("fr-share-sections");
     if (!host) return;
     var prev = {};
@@ -1955,12 +1962,34 @@
     return { subject: subject, html: htmlParts.join("\n"), text: textParts.join("\n") };
   }
 
+  // A stable identity for the chart currently on screen, so the share-email status can be tied to
+  // it. A loaded saved chart is keyed by its id; a freshly cast chart by its birth inputs (which are
+  // language-independent, so an EN/VI re-render of the *same* chart keeps the same key and its
+  // status). Switching to any other chart yields a different key, which clears a stale status.
+  function currentShareKey() {
+    if (state.loadedSavedId) return "saved:" + state.loadedSavedId;
+    var b = state.birth;
+    if (b) return "birth:" + [b.year, b.month, b.day, b.hour, b.gender, b.calendar, b.leap].join("|");
+    return "";
+  }
+
+  function clearShareStatus() {
+    var el = $("fr-share-status");
+    state.shareStatusKey = null;
+    if (!el) return;
+    el.textContent = "";
+    el.hidden = true;
+    el.classList.remove("fr-share-err");
+  }
+
   function setShareStatus(msg, isErr) {
     var el = $("fr-share-status");
     if (!el) return;
     el.textContent = msg;
     el.hidden = false;
     el.classList.toggle("fr-share-err", !!isErr);
+    // Stamp the status with the chart it refers to, so it is dropped once a different chart is shown.
+    state.shareStatusKey = currentShareKey();
   }
 
   var EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -2255,6 +2284,8 @@
         // The chart still on screen is no longer a saved chart: revert the panel to the save form.
         state.loadedSavedId = null;
         state.loadedSavedName = null;
+        // Same chart on screen — keep any share status attached to it across the id change.
+        if (state.shareStatusKey !== null) state.shareStatusKey = currentShareKey();
         updateSaveUI();
       }
       loadSavedList();
@@ -2344,6 +2375,9 @@
       if (res.data && res.data.id) {
         state.loadedSavedId = res.data.id;
         state.loadedSavedName = name;
+        // The chart on screen is unchanged, only its identity became a saved id. Keep any share
+        // status attached to it (rather than letting the id flip look like a chart switch).
+        if (state.shareStatusKey !== null) state.shareStatusKey = currentShareKey();
         updateSaveUI();
         saveProgressNow();
       }

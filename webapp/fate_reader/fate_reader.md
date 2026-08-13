@@ -565,6 +565,12 @@ with `MAIL_ERRORS = (AzureError, OSError, ValueError, RuntimeError)`.
   `appbunker.org` URL**, so nothing in the message auto-linkifies to the site. The server validates
   the address, drops a malformed/oversize attachment silently, and relays via `mailer.send`,
   returning `{ok, id}`.
+- **Status is per chart.** The “sent to …” confirmation (and any send error) is tied to the chart it
+  was shown for, keyed by the loaded saved-chart id or, for a fresh cast, its birth inputs
+  (`currentShareKey()` / `state.shareStatusKey`). `refreshShareSections()` — which runs on every chart
+  change — drops the status the moment a *different* chart is displayed, so a chart that has never been
+  emailed never shows another chart's send result. A language re-render of the same chart keeps it, and
+  saving/unsaving the chart on screen migrates the status across the id change rather than clearing it.
 - **Degradation.** `email` unset → panel hidden, `/api/share-email` → 503 `unavailable`; a bad
   address → 400 `invalid_request`; an ACS failure → 502 `mail`. Never a 500, and nothing else in the
   app depends on it.
