@@ -189,6 +189,7 @@
       "read.detailFail": "Không luận giải chi tiết được.",
       "chat.thinking": "…",
       "chat.fail": "Xin lỗi, chưa trả lời được.",
+      "sum.solar": "Dương lịch",
       "sum.lunar": "Âm lịch",
       "sum.leap": " (nhuận)",
       "sum.yearWord": " — năm ",
@@ -358,6 +359,7 @@
       "read.detailFail": "Could not produce a detailed reading.",
       "chat.thinking": "…",
       "chat.fail": "Sorry, I couldn't answer that.",
+      "sum.solar": "Solar date",
       "sum.lunar": "Lunar date",
       "sum.leap": " (leap)",
       "sum.yearWord": " — year ",
@@ -1237,6 +1239,7 @@
   function renderSummary(c) {
     var h = c.highlights;
     var lunar = c.lunar;
+    var b = state.birth || {};
     var wrap = $("fr-summary");
     var elCounts = c.elementBalance.counts;
     var strong = c.elementBalance.strongest;
@@ -1255,6 +1258,8 @@
     }).join("");
 
     wrap.innerHTML =
+      card(t("sum.solar"),
+        "<b>" + b.day + "/" + b.month + "/" + b.year + "</b>") +
       card(t("sum.lunar"),
         lunar.day + "/" + lunar.month + "/" + lunar.year +
         (lunar.leap ? t("sum.leap") : "") + t("sum.yearWord") + "<b>" + tx(lunar.yearName) + "</b>") +

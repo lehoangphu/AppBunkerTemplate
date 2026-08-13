@@ -471,7 +471,7 @@ them.
    helper tolerates a non-JSON body (a proxy `502/504` HTML page), so a real HTTP status can never surface
    to the user as a
    bare "Có lỗi kết nối".
-3. **Chart & readings** — a summary grid (âm lịch + năm can-chi, cục & Mệnh/Thân, ngũ hành chips with
+3. **Chart & readings** — a summary grid (dương lịch birth date, then âm lịch + năm can-chi, cục & Mệnh/Thân, ngũ hành chips with
    the strongest highlighted, a personality line, and an explicit *"kiểm chứng giờ sinh"* card), the
    traditional 4×4 địa bàn (each palace positioned by its branch, Mệnh outlined, Thân badged, Tứ Hóa
    in the accent colour), three reading panels: **Luận giải theo khía cạnh** (a summary of all six
