@@ -12,14 +12,24 @@ every AI call, so the server keeps no per-user state and any worker can serve an
 
 from __future__ import annotations
 
+import base64
+import re
+
 from flask import jsonify, request
 
 import auth
 
-from . import cache, compare, llm, speech, store, translate, tuvi
+from . import cache, compare, llm, mailer, speech, store, translate, tuvi
 
 _MIN_YEAR = 1900
 _MAX_YEAR = 2100
+
+# A deliberately permissive check — the recipient is a human-typed address, so this only guards
+# against obvious mistakes; ACS is the real authority on deliverability.
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+# Cap an attached chart image at 8 MB decoded, matching ACS's per-attachment ceiling.
+_MAX_ATTACH_BYTES = 8 * 1024 * 1024
 
 # User-facing API messages in both supported languages. The client sends ``lang`` ("vi" default,
 # "en" when the reader has switched the UI to English) so error text matches the interface.
@@ -43,6 +53,11 @@ _MSG = {
         "not_found": "Không tìm thấy lá số đã lưu.",
         "no_other": "Vui lòng chọn một lá số của người khác để so sánh.",
         "other_not_found": "Không tìm thấy lá số của người khác để so sánh.",
+        "email_off": "Gửi email chưa được cấu hình.",
+        "email_bad": "Địa chỉ email người nhận không hợp lệ.",
+        "email_empty": "Chưa chọn nội dung nào để gửi.",
+        "email_fail": "Không gửi được email. Vui lòng thử lại.",
+        "email_subject": "Lá số tử vi từ Fate Reader",
     },
     "en": {
         "no_chart": "Chart data is missing.",
@@ -63,6 +78,11 @@ _MSG = {
         "not_found": "Saved chart not found.",
         "no_other": "Please choose another person's chart to compare with.",
         "other_not_found": "That other person's chart could not be found.",
+        "email_off": "Email sharing is not configured.",
+        "email_bad": "The recipient email address is not valid.",
+        "email_empty": "No content was selected to send.",
+        "email_fail": "The email could not be sent. Please try again.",
+        "email_subject": "A Tử Vi chart from Fate Reader",
     },
 }
 
@@ -101,6 +121,10 @@ def register_api(bp) -> None:
                 # own charts) and a database must be configured (so there is somewhere to keep them).
                 "auth": auth.is_configured(),
                 "save": auth.is_configured() and store.is_configured(),
+                # Whether the reader can email selected sections of the result to someone. Needs the
+                # ACS email resource (its own connection string + verified sender), independent of
+                # everything else — losing it hides only the share panel.
+                "email": mailer.is_configured(),
             }
         )
 
@@ -284,7 +308,47 @@ def register_api(bp) -> None:
             return jsonify({"error": "llm", "message": str(exc)}), 502
         return jsonify({"answer": answer})
 
-    # --- Saved charts (per signed-in account) ------------------------------
+    @bp.route("/api/share-email", methods=["POST"])
+    def share_email():
+        """Email selected sections of a reading (and, optionally, a chart image) to someone.
+
+        Body: ``{ to, subject?, html, text?, chart?, lang }`` where ``html``/``text`` are the
+        already-formatted body the client built from the sections the reader ticked, and ``chart`` is
+        an optional ``data:image/png;base64,…`` URL of the rendered chart, attached to the message.
+
+        Reports a clean 503 when the ACS email resource is unconfigured and 400 on a bad address or
+        empty body, per the platform degradation rule — never a 500.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        if not mailer.is_configured():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["email_off"]}), 503
+
+        to = str(data.get("to", "")).strip()
+        if not _EMAIL_RE.match(to):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["email_bad"]}), 400
+
+        html = data.get("html")
+        if not isinstance(html, str) or not html.strip():
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["email_empty"]}), 400
+
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip():
+            text = re.sub(r"<[^>]+>", " ", html)
+
+        subject = str(data.get("subject", "")).strip() or _MSG[lang]["email_subject"]
+
+        attachments = _chart_attachment(data.get("chart"))
+
+        try:
+            message_id = mailer.send(to, subject, html, text, attachments or None)
+        except mailer.MailError:
+            return jsonify({"error": "mail", "message": _MSG[lang]["email_fail"]}), 502
+        except mailer.MAIL_ERRORS:
+            return jsonify({"error": "mail", "message": _MSG[lang]["email_fail"]}), 502
+        return jsonify({"ok": True, "id": message_id})
+
+
 
     @bp.route("/api/saved", methods=["GET"])
     def saved_list():
@@ -509,6 +573,25 @@ def register_api(bp) -> None:
         except llm.LLMError as exc:
             return jsonify({"error": "unavailable", "message": str(exc)}), 503
         return jsonify({"detail": detail})
+
+
+def _chart_attachment(chart) -> list[dict]:
+    """Turn a posted ``data:image/…;base64,…`` chart URL into an ACS attachment list, or ``[]``.
+
+    Tolerant by design: an absent, malformed or oversize image simply yields no attachment rather
+    than failing the send, so the reader still gets the text they selected.
+    """
+    if not isinstance(chart, str) or not chart.startswith("data:image/"):
+        return []
+    try:
+        header, b64 = chart.split(",", 1)
+        content_type = header[len("data:"):].split(";", 1)[0] or "image/png"
+        if len(base64.b64decode(b64, validate=True)) > _MAX_ATTACH_BYTES:
+            return []
+    except (ValueError, TypeError):
+        return []
+    ext = "png" if content_type.endswith("png") else "jpg"
+    return [{"name": f"la-so.{ext}", "contentType": content_type, "contentInBase64": b64}]
 
 
 def _read_birth(data: dict, lang: str = "vi") -> tuple[dict, str]:

@@ -161,6 +161,26 @@
         <p class="fr-export-status" id="fr-export-status" role="status" aria-live="polite" hidden></p>
       </div>
 
+      <div class="fr-panel fr-share-panel" id="fr-share-panel" hidden>
+        <div class="fr-panel-head">
+          <h2 class="fr-h2" data-i18n="panel.share.title">Chia sẻ qua email</h2>
+        </div>
+        <p class="fr-share-intro" data-i18n="share.intro">Chọn những phần bạn muốn gửi, rồi nhập email người nhận.</p>
+        <div class="fr-share-sections" id="fr-share-sections" role="group" aria-label="Sections"></div>
+        <div class="fr-share-form">
+          <label class="fr-field fr-share-field">
+            <span data-i18n="share.toLabel">Email người nhận</span>
+            <input type="email" id="fr-share-to" data-i18n-ph="share.toPh" placeholder="ten@vidu.com" autocomplete="off" inputmode="email" />
+          </label>
+          <label class="fr-field fr-share-field">
+            <span data-i18n="share.noteLabel">Lời nhắn (không bắt buộc)</span>
+            <textarea id="fr-share-note" class="fr-share-note" rows="2" data-i18n-ph="share.notePh" placeholder="Vài dòng gửi kèm cho người nhận…"></textarea>
+          </label>
+          <button type="button" class="fr-btn fr-btn-primary fr-btn-sm fr-share-send" id="fr-share-send" data-i18n="share.send">Gửi email</button>
+          <p class="fr-share-status" id="fr-share-status" role="status" aria-live="polite" hidden></p>
+        </div>
+      </div>
+
       <div class="fr-panel fr-save-panel" id="fr-save-panel" hidden>
         <div class="fr-panel-head">
           <h2 class="fr-h2" id="fr-save-title" data-i18n="panel.save.title">Lưu vào tài khoản</h2>

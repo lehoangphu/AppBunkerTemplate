@@ -690,6 +690,73 @@
   color: var(--accent);
 }
 
+/* Share-by-email panel -------------------------------------------------- */
+.fr-share-intro {
+  margin: 0.25rem 0 0.75rem;
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
+.fr-share-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.9rem;
+}
+.fr-share-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.88rem;
+  cursor: pointer;
+  user-select: none;
+}
+.fr-share-opt:has(input:checked) {
+  background: var(--fr-accent-soft);
+  border-color: var(--fr-accent);
+  color: var(--fr-accent);
+}
+.fr-share-opt input {
+  accent-color: var(--fr-accent);
+  width: 1rem;
+  height: 1rem;
+}
+.fr-share-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.fr-share-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.fr-share-note {
+  font: inherit;
+  font-size: 16px;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--fr-ink);
+  resize: vertical;
+  min-height: 2.6rem;
+}
+.fr-share-send {
+  align-self: flex-start;
+}
+.fr-share-status {
+  margin: 0.2rem 0 0;
+  font-size: 0.9rem;
+  color: var(--fr-accent);
+}
+.fr-share-status.fr-share-err {
+  color: var(--accent);
+}
+
 /* Save-to-account & saved charts --------------------------------------- */
 .fr-saved {
   margin-top: 1.25rem;

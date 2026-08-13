@@ -21,6 +21,8 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
   api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/voice, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
+  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/voice, /api/share-email, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
+  mailer.py                         # Azure Communication Services email (ACS_EMAIL_*) for the "share by email" panel; separate ACS resource from MeetingApp's chat/calling
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries + per-aspect deep detail + đại vận readings, chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup
@@ -33,7 +35,7 @@ webapp/fate_reader/
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
   static/css/fate_reader.css        # all styling, prefixed .fr-
-  static/js/fate_reader.js          # client logic: voice, flow, chart render, AI calls, export, save
+  static/js/fate_reader.js          # client logic: voice, flow, chart render, AI calls, export, save, share-by-email (section picker + canvas-drawn chart PNG)
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech SDK (classic browser bundle), loaded on demand for chat dictation
 ```
 
@@ -153,7 +155,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | Method | Path | Purpose | Success | Failure |
 | ------ | ---- | ------- | ------- | ------- |
 | GET  | `/fate_reader/` | The single-page app | 200 HTML | — |
-| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], voice, speechSdk, ruleset{}, auth, save}` | — |
+| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], voice, speechSdk, ruleset{}, auth, save, email}` | — |
 | POST | `/fate_reader/speech/token` | Mint a short-lived Azure Speech token for in-browser chat dictation | 200 `{token, region}` | 502 · 503 `unavailable` |
 | POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
 | POST | `/fate_reader/api/translate` | English translation of a chart's Vietnamese strings | 200 `{translations{}}` (empty for `lang:vi`) | 400 · 502 `llm` |
@@ -163,6 +165,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | POST | `/fate_reader/api/dai-van/detail` | One đại vận's year-by-year detail | 200 `{text}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/voice` | Tidy a dictated chat transcript into one clear question with terra | 200 `{text}` | 400 · 502 `llm` · 503 `unavailable` |
+| POST | `/fate_reader/api/share-email` | Email selected result sections (+ optional chart PNG attachment) to someone | 200 `{ok, id}` | 400 `invalid_request` · 502 `mail` · 503 `unavailable` |
 | GET  | `/fate_reader/api/saved` | List the signed-in user's saved charts | 200 `{charts[]}` | 401 · 503 |
 | POST | `/fate_reader/api/saved` | Save the current chart under a name | 200 `{chart}` | 400 · 401 · 503 |
 | GET  | `/fate_reader/api/saved/<id>` | Load one saved chart in full (incl. saved reading `progress`) | 200 `{chart}` | 401 · 404 · 503 |
@@ -525,6 +528,36 @@ The panel is fully bilingual (its labels re-render on a language switch, since `
 `renderExport()`), so a chart cast from Vietnamese or English voice input exports in the active
 language. The export needs no server call — the metadata already lives on the client.
 
+### Share by email — pick sections, attach the chart
+
+The share panel (`.fr-share-panel`, `#fr-share-panel`) lets a reader **email selected parts of the
+result** to someone. It is optional and self-disabling: it renders only when `/config` reports
+`email: true`, i.e. the ACS **email** resource is configured (`ACS_EMAIL_CONNECTION_STRING` +
+`ACS_EMAIL_SENDER`). This is a **different ACS resource** from the one MeetingApp uses for
+chat/calling — email needs a verified sender domain — so it reads its own two variables and never
+`COMMUNICATION_SERVICES_CONNECTION_STRING`. `webapp/fate_reader/mailer.py` owns the send
+(`EmailClient.from_connection_string(...).begin_send(message).result()`), created lazily and cached,
+with `MAIL_ERRORS = (AzureError, OSError, ValueError, RuntimeError)`.
+
+- **Section picker.** `collectShareSections()` reads the live DOM and offers, as pill checkboxes
+  (`refreshShareSections()`, rebuilt on every `renderChart` and when the readings load, preserving
+  ticks): each summary card (`.fr-sum-card` — Cục & Mệnh–Thân, Tứ Trụ, Tính cách, Ngũ hành, Chủ sao,
+  …), **the chart** (as an image), and the six-aspect and đại vận readings **if they have been
+  loaded**. All are ticked by default. Section text is extracted from the DOM at send time
+  (`cardBodyText` / `aspectsText` / `daiVanText`), so late-expanded aspect/period details are included.
+- **The chart image.** `chartToPng()` draws the 4×4 board on a `<canvas>` from `state.chart` (palaces
+  via the same `GRID`, stars coloured by kind, the centre summary) and exports a PNG data URL. It is
+  drawn from data, not rasterised from the DOM, so the canvas is never tainted and it works on every
+  browser including iOS Safari. The PNG is attached to the email (`la-so.png`), capped at 8 MB.
+- **The email.** `buildShareEmail()` composes a styled bilingual HTML body (heading, birth line, an
+  optional free-text note, one titled block per selected section, a chart-attached note) plus a
+  plain-text fallback; the client `POST`s `{to, subject, html, text, chart?, lang}` to
+  `/api/share-email`. The server validates the address, drops a malformed/oversize attachment
+  silently, and relays via `mailer.send`, returning `{ok, id}`.
+- **Degradation.** `email` unset → panel hidden, `/api/share-email` → 503 `unavailable`; a bad
+  address → 400 `invalid_request`; an ACS failure → 502 `mail`. Never a 500, and nothing else in the
+  app depends on it.
+
 ### Accounts & saved charts
 
 A user can **save a cast chart to their account** and load it back later. This is the app's only
@@ -696,8 +729,8 @@ degrades the same way — it appears only when `save` is on and the visitor is s
 ## Environment variables
 
 The reading uses the shared terra credentials; the chat's voice dictation reuses those **and** the
-platform's Azure Speech; saving reuses the platform database and Google OAuth — no variables are
-introduced by this app. All are read server-side.
+platform's Azure Speech; saving reuses the platform database and Google OAuth. The **only** variables
+this app introduces are the ACS **email** pair for the share-by-email panel. All are read server-side.
 
 | Variable | Purpose | Set where |
 | -------- | ------- | --------- |
@@ -707,6 +740,8 @@ introduced by this app. All are read server-side.
 | `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | Azure Speech, for the chat's server-token voice dictation | `.env`, App Service |
 | `DATABASE_URL` (or the Azure `*_CONNECTIONSTRING` shapes) | saved-charts storage **and the reading cache** (`fate_reader_readings`) | `.env`, App Service |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | platform Google sign-in for saving | `.env`, App Service |
+| `ACS_EMAIL_CONNECTION_STRING` | ACS **email** resource (verified sender domain) for the share-by-email panel — **not** the MeetingApp chat/calling resource | `.env`, App Service |
+| `ACS_EMAIL_SENDER` | the verified sender address emails are sent from | `.env`, App Service |
 
 The terra and Azure Speech credentials are already on the App Service, so the reading and the chat's
 server-token voice dictation work in production out of the box. Saving lights up wherever the database
@@ -731,6 +766,7 @@ back to the browser recogniser when those are off.
 | `viewYear` omitted | The lưu tinh (and `viewYear` block) default to the current civil year. |
 | Transient network blip / server restart while casting | `castChart()` retries the idempotent cast up to five times with an 8s per-attempt timeout and exponential backoff, so a stalled request is abandoned and retried quickly and a few seconds of server unavailability is survived; `postJSON` never lets a non-JSON error body reject as a raw "connection error". Only a persistent failure shows `err.conn`. |
 | Signed out | Save panel shows a sign-in prompt; saved-charts list is hidden. Casting, reading and export all work. `/api/saved` → 401. The compare panel likewise shows a sign-in prompt; `/api/compare-targets` and `/api/compare` → 401. |
+| ACS email unconfigured / send fails | `/config` `email:false`; the **share-by-email** panel is hidden entirely. `/api/share-email` → 503 `unavailable` when unconfigured, 400 `invalid_request` on a bad recipient address, 502 `mail` on an ACS failure — never 500. A malformed or oversize chart attachment is dropped silently and the text still sends. Everything else is unaffected. |
 | terra off but comparing | The comparison still returns its deterministic qualitative breakdown (verdict + harmonies/conflicts); only the AI `analysis` narrative and the expandable **Luận giải chi tiết** are omitted (empty / `/api/compare/detail` → 503), so the compare panel drops just those AI blocks. |
 | Database down or unconfigured, or Google OAuth unconfigured | `/config` `save:false` (and `auth:false` if OAuth is off); the save panel, saved-charts list **and the compare panel** hide entirely. Saving and comparison routes return 401/503, never 500. Everything else — casting, reading, export — is unaffected. |
 | Reading-progress save fails, or chart isn't a saved profile | Progress is auto-saved only for a signed-in user's **saved** chart (`loadedSavedId` set); an unsaved cast tracks nothing. A failed `PUT /api/saved/<id>/progress` (503/404) is swallowed and never disturbs the reading — the reader just opens sections by hand. A NULL/legacy/corrupt `progress` value loads as empty, so pre-feature charts resume cleanly and start recording on first open. |

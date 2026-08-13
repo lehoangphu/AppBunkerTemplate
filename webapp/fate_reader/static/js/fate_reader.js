@@ -23,6 +23,7 @@
     aiEnabled: false,
     chatHistory: [],
     saveEnabled: false, // accounts + database both configured
+    emailEnabled: false, // ACS email configured -> the share-by-email panel is available
     authed: false,      // the visitor is signed in
     savedCharts: [],    // this user's saved charts (summaries)
     savedFilter: "",    // the current saved-charts filter query (by name)
@@ -105,6 +106,26 @@
       "export.hour": "Giờ sinh",
       "export.lunar": "Âm lịch",
       "export.cuc": "Cục & Mệnh – Thân",
+      "panel.share.title": "Chia sẻ qua email",
+      "share.intro": "Chọn những phần bạn muốn gửi, rồi nhập email người nhận.",
+      "share.toLabel": "Email người nhận",
+      "share.toPh": "ten@vidu.com",
+      "share.noteLabel": "Lời nhắn (không bắt buộc)",
+      "share.notePh": "Vài dòng gửi kèm cho người nhận…",
+      "share.send": "Gửi email",
+      "share.sending": "Đang gửi…",
+      "share.sent": "Đã gửi email tới {to}.",
+      "share.noSection": "Hãy chọn ít nhất một phần để gửi.",
+      "share.badEmail": "Địa chỉ email không hợp lệ.",
+      "share.fail": "Không gửi được email. Vui lòng thử lại.",
+      "share.sec.chart": "Lá số (hình ảnh)",
+      "share.selectAll": "Chọn tất cả",
+      "share.subject": "Lá số tử vi — {who}",
+      "share.emailTitle": "Lá số tử vi",
+      "share.emailBirth": "Ngày sinh",
+      "share.emailNote": "Lời nhắn",
+      "share.emailChartNote": "Hình lá số được đính kèm trong email này.",
+      "share.emailFrom": "Gửi từ Fate Reader · appbunker.org/fate_reader",
       "panel.save.title": "Lưu vào tài khoản",
       "save.currentTitle": "Lá số đã lưu",
       "save.currentLabel": "Tên đã lưu",
@@ -277,6 +298,26 @@
       "export.hour": "Birth hour",
       "export.lunar": "Lunar date",
       "export.cuc": "Cục & Life – Body palace",
+      "panel.share.title": "Share by email",
+      "share.intro": "Tick the sections you want to send, then enter the recipient's email.",
+      "share.toLabel": "Recipient email",
+      "share.toPh": "name@example.com",
+      "share.noteLabel": "Message (optional)",
+      "share.notePh": "A few words to send along…",
+      "share.send": "Send email",
+      "share.sending": "Sending…",
+      "share.sent": "Emailed to {to}.",
+      "share.noSection": "Please pick at least one section to send.",
+      "share.badEmail": "That email address is not valid.",
+      "share.fail": "The email could not be sent. Please try again.",
+      "share.sec.chart": "The chart (image)",
+      "share.selectAll": "Select all",
+      "share.subject": "Tử Vi chart — {who}",
+      "share.emailTitle": "Tử Vi chart",
+      "share.emailBirth": "Born",
+      "share.emailNote": "Message",
+      "share.emailChartNote": "The chart image is attached to this email.",
+      "share.emailFrom": "Sent from Fate Reader · appbunker.org/fate_reader",
       "panel.save.title": "Save to your account",
       "save.currentTitle": "Saved chart",
       "save.currentLabel": "Saved name",
@@ -1231,6 +1272,7 @@
     $("fr-load-daivan").disabled = false;
     toggleAiControls();
     updateSaveUI();
+    refreshShareSections();
     // The board above renders with the engine's Vietnamese proper nouns. On the English UI, fetch a
     // professional English translation of every chart string (star names, palaces, branches, the
     // highlights) and re-render just the board/summary/export in place — the readings are untouched.
@@ -1239,6 +1281,7 @@
       renderSummary(state.chart);
       renderBoard(state.chart);
       renderExport();
+      refreshShareSections();
     });
   }
 
@@ -1481,12 +1524,417 @@
     if (dlBtn) dlBtn.addEventListener("click", downloadExport);
   }
 
+  // --- Step 3: share selected sections by email -------------------------
+  //
+  // The reader ticks which parts of the result they want to send — each summary card, the readings,
+  // and the chart itself (rendered to a PNG and attached) — types a recipient, and the server relays
+  // it through Azure Communication Services email. The whole panel hides itself when email is
+  // unconfigured (config.email false), like every other optional capability.
+
+  // Small interpolating translate: t() then replace {name} tokens from `params`.
+  function tp(key, params) {
+    var s = t(key);
+    if (params) Object.keys(params).forEach(function (k) {
+      s = s.replace("{" + k + "}", params[k]);
+    });
+    return s;
+  }
+
+  // The ordered list of shareable sections currently on screen. Each descriptor carries a stable id
+  // (so a rebuild can keep the reader's ticks), a human title, and a function that returns the
+  // section's plain text at send time — read live from the DOM so late-loading readings are included.
+  function collectShareSections() {
+    var out = [];
+    var summary = $("fr-summary");
+    if (summary) {
+      var cards = summary.querySelectorAll(".fr-sum-card");
+      for (var i = 0; i < cards.length; i++) {
+        (function (card, idx) {
+          var h3 = card.querySelector("h3");
+          var title = h3 ? h3.textContent.trim() : t("panel.export.title");
+          out.push({
+            id: "sum:" + idx,
+            title: title,
+            getText: function () { return cardBodyText(card); },
+          });
+        })(cards[i], i);
+      }
+    }
+    // The chart, sent as an image attachment.
+    if (state.chart) {
+      out.push({ id: "chart", title: t("share.sec.chart"), isChart: true, getText: function () { return ""; } });
+    }
+    // The six-aspect readings, if they've been loaded.
+    var aspects = $("fr-aspects");
+    if (aspects && aspects.querySelector(".fr-aspect")) {
+      out.push({
+        id: "aspects",
+        title: t("panel.aspects.title"),
+        getText: function () { return aspectsText(); },
+      });
+    }
+    // The đại vận overview + periods, if loaded.
+    var daivan = $("fr-daivan");
+    if (daivan && (daivan.querySelector(".fr-dv-summary") || daivan.querySelector(".fr-dv-period"))) {
+      out.push({
+        id: "daivan",
+        title: t("panel.daivan.title"),
+        getText: function () { return daiVanText(); },
+      });
+    }
+    return out;
+  }
+
+  // A summary card's body as clean text: its title <h3> dropped, inline element chips separated by
+  // "  ·  " and block rows by newlines, so a run-on of styled spans reads as a tidy list.
+  function cardBodyText(card) {
+    var lines = [];
+    var kids = card.childNodes;
+    for (var i = 0; i < kids.length; i++) {
+      var node = kids[i];
+      if (node.nodeType === 1 && node.tagName === "H3") continue;
+      collectTextRows(node, lines);
+    }
+    return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  // Walk a node, emitting a text row per block-ish container and joining inline chips with " · ".
+  function collectTextRows(node, lines) {
+    if (node.nodeType === 3) {
+      var txt = node.textContent.replace(/\s+/g, " ").trim();
+      if (txt) lines.push(txt);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    if (node.classList && node.classList.contains("fr-elements")) {
+      var chips = node.querySelectorAll(".fr-el");
+      var parts = [];
+      for (var j = 0; j < chips.length; j++) {
+        var c = chips[j].textContent.replace(/\s+/g, " ").trim();
+        if (c) parts.push(c);
+      }
+      if (parts.length) lines.push(parts.join("  ·  "));
+      return;
+    }
+    if (node.tagName === "SPAN" || node.tagName === "DIV") {
+      var t2 = node.textContent.replace(/\s+/g, " ").trim();
+      if (t2) lines.push(t2);
+      return;
+    }
+    var fallback = node.textContent.replace(/\s+/g, " ").trim();
+    if (fallback) lines.push(fallback);
+  }
+
+  function aspectsText() {
+    var out = [];
+    var cards = $("fr-aspects").querySelectorAll(".fr-aspect");
+    for (var i = 0; i < cards.length; i++) {
+      var card = cards[i];
+      var h4 = card.querySelector("h4");
+      var sum = card.querySelector(".fr-aspect-summary");
+      var detail = card.querySelector(".fr-aspect-detail");
+      var block = [];
+      if (h4) block.push("▸ " + h4.textContent.trim());
+      if (sum) block.push(sum.textContent.trim());
+      if (detail && !detail.hidden && detail.textContent.trim()) {
+        block.push(detail.textContent.replace(/\n{2,}/g, "\n").trim());
+      }
+      out.push(block.join("\n"));
+    }
+    return out.join("\n\n");
+  }
+
+  function daiVanText() {
+    var out = [];
+    var root = $("fr-daivan");
+    var sum = root.querySelector(".fr-dv-summary");
+    if (sum) out.push(sum.textContent.replace(/\n{2,}/g, "\n").trim());
+    var periods = root.querySelectorAll(".fr-dv-period");
+    for (var i = 0; i < periods.length; i++) {
+      var label = periods[i].querySelector(".fr-dv-label");
+      var body = periods[i].querySelector(".fr-dv-body");
+      var block = [];
+      if (label) block.push("▸ " + label.textContent.trim());
+      if (body && !body.hidden && body.textContent.trim()) {
+        block.push(body.textContent.replace(/\n{2,}/g, "\n").trim());
+      }
+      out.push(block.join("\n"));
+    }
+    return out.join("\n\n");
+  }
+
+  // Rebuild the checkbox list, preserving which ids were ticked (default: everything on first build).
+  function refreshShareSections() {
+    var host = $("fr-share-sections");
+    if (!host) return;
+    var prev = {};
+    var hadAny = false;
+    var boxes = host.querySelectorAll("input[type=checkbox]");
+    for (var b = 0; b < boxes.length; b++) { prev[boxes[b].value] = boxes[b].checked; hadAny = true; }
+
+    var sections = collectShareSections();
+    host.innerHTML = "";
+    if (!sections.length) return;
+
+    sections.forEach(function (sec) {
+      var label = document.createElement("label");
+      label.className = "fr-share-opt";
+      var cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.value = sec.id;
+      cb.checked = hadAny ? (prev[sec.id] !== false) : true;
+      var span = document.createElement("span");
+      span.textContent = sec.title;
+      label.appendChild(cb);
+      label.appendChild(span);
+      host.appendChild(label);
+    });
+  }
+
+  // Render the chart board to a PNG data URL by drawing it on a canvas from the chart data — this
+  // never taints the canvas (no external images), so it works on every browser including iOS Safari,
+  // unlike SVG/foreignObject rasterisation.
+  function chartToPng() {
+    var c = state.chart;
+    if (!c || !c.palaces) return null;
+    var canvas = document.createElement("canvas");
+    var ctx = canvas.getContext ? canvas.getContext("2d") : null;
+    if (!ctx) return null;
+    var SIZE = 1240, cell = SIZE / 4;
+    canvas.width = SIZE;
+    canvas.height = SIZE;
+
+    ctx.fillStyle = "#fbf7ef";
+    ctx.fillRect(0, 0, SIZE, SIZE);
+    ctx.textBaseline = "top";
+
+    c.palaces.forEach(function (p) {
+      var pos = GRID[p.branch];
+      if (!pos) return;
+      drawPalace(ctx, p, (pos[0] - 1) * cell, (pos[1] - 1) * cell, cell, p.branch === c.menh.branch);
+    });
+    drawChartCenter(ctx, c, cell, cell, cell * 2);
+
+    // Outer frame.
+    ctx.strokeStyle = "#b8860b";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(1.5, 1.5, SIZE - 3, SIZE - 3);
+    try { return canvas.toDataURL("image/png"); } catch (e) { return null; }
+  }
+
+  function drawPalace(ctx, p, x, y, size, isMenh) {
+    var pad = 14;
+    ctx.strokeStyle = "#e2d9c3";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+    if (isMenh) {
+      ctx.strokeStyle = "#b8860b";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x + 3, y + 3, size - 6, size - 6);
+    }
+    // Header: palace name (left, accent) and branch · can (right, muted).
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#b8860b";
+    ctx.font = "700 24px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(tx(p.name), x + pad, y + pad);
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#8a8577";
+    ctx.font = "16px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(tx(p.branchName) + " · " + tx(p.can), x + size - pad, y + pad + 4);
+    ctx.textAlign = "left";
+
+    var cursorY = y + pad + 34;
+    if (p.isThan) {
+      ctx.fillStyle = "#b8860b";
+      ctx.font = "600 14px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText("· " + t("cell.than"), x + pad, cursorY);
+      cursorY += 20;
+    }
+    if (p.daiHan) {
+      ctx.fillStyle = "#8a8577";
+      ctx.font = "14px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(t("cell.daiHan") + " " + p.daiHan.index + " · " + p.daiHan.startAge + "–" + p.daiHan.endAge, x + pad, cursorY);
+      cursorY += 20;
+    }
+
+    // Stars, wrapped to the cell width.
+    var stars = (p.stars || []).map(function (s) { return { text: tx(s.name), kind: s.kind }; });
+    if (!stars.length) stars = [{ text: "—", kind: "phụ" }];
+    var maxX = x + size - pad;
+    var lineH = 26;
+    var sx = x + pad;
+    var sy = cursorY + 4;
+    stars.forEach(function (s) {
+      ctx.font = starFont(s.kind);
+      var w = ctx.measureText(s.text).width;
+      if (sx + w > maxX && sx > x + pad) { sx = x + pad; sy += lineH; }
+      if (sy + lineH > y + size - 6) return; // overflow guard
+      ctx.fillStyle = starColor(s.kind);
+      ctx.fillText(s.text, sx, sy);
+      sx += w + 14;
+    });
+  }
+
+  function starFont(kind) {
+    if (kind === "chính") return "700 21px 'Segoe UI', system-ui, sans-serif";
+    if (kind === "hóa") return "600 20px 'Segoe UI', system-ui, sans-serif";
+    if (kind === "tuần" || kind === "triệt") return "700 17px 'Segoe UI', system-ui, sans-serif";
+    return "18px 'Segoe UI', system-ui, sans-serif";
+  }
+  function starColor(kind) {
+    if (kind === "chính") return "#1c1b22";
+    if (kind === "hóa") return "#b8860b";
+    if (kind === "tuần" || kind === "triệt") return "#b91c1c";
+    if (kind === "lưu") return "#0e7490";
+    return "#6b6658";
+  }
+
+  function drawChartCenter(ctx, c, x, y, size) {
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(x, y, size, size);
+    ctx.strokeStyle = "#e2d9c3";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+
+    var cx = x + size / 2;
+    ctx.textAlign = "center";
+    var lines = [
+      { s: state.birth.gender === "nam" ? t("center.male") : t("center.female"), f: "700 26px 'Segoe UI', system-ui, sans-serif", col: "#b8860b" },
+      { s: c.lunar.day + "/" + c.lunar.month + "/" + c.lunar.year + t("center.al") + tx(c.lunar.yearName), f: "18px 'Segoe UI', system-ui, sans-serif", col: "#1c1b22" },
+      { s: tx(c.cucName) + t("center.menh") + tx(c.menh.branchName), f: "18px 'Segoe UI', system-ui, sans-serif", col: "#1c1b22" },
+      { s: t("center.hour") + tx(c.hourName), f: "18px 'Segoe UI', system-ui, sans-serif", col: "#1c1b22" },
+    ];
+    if (c.viewYear) {
+      lines.push({ s: t("sum.namXem") + ": " + tx(c.viewYear.yearName) + " (" + c.viewYear.year + ")", f: "16px 'Segoe UI', system-ui, sans-serif", col: "#8a8577" });
+    }
+    var ty = y + size / 2 - (lines.length * 30) / 2;
+    lines.forEach(function (ln) {
+      ctx.font = ln.f;
+      ctx.fillStyle = ln.col;
+      ctx.fillText(ln.s, cx, ty);
+      ty += 32;
+    });
+    ctx.textAlign = "left";
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  // Assemble the email HTML + plain text from the ticked sections and the current chart metadata.
+  function buildShareEmail(selected, includeChart, note) {
+    var md = birthMetadata();
+    var who = md.day + "/" + md.month + "/" + md.year;
+    var subject = tp("share.subject", { who: who });
+    var birthLine = t("share.emailBirth") + ": " + md.genderLabel + " · " +
+      md.day + "/" + md.month + "/" + md.year + " · " + md.hourLabel;
+
+    var htmlParts = [];
+    var textParts = [];
+    htmlParts.push('<div style="font-family:\'Segoe UI\',system-ui,Arial,sans-serif;color:#1c1b22;max-width:640px;margin:0 auto;line-height:1.5;">');
+    htmlParts.push('<h1 style="font-size:22px;color:#b8860b;margin:0 0 4px;">' + escapeHtml(t("share.emailTitle")) + "</h1>");
+    htmlParts.push('<p style="margin:0 0 16px;color:#6b6658;font-size:14px;">' + escapeHtml(birthLine) + "</p>");
+    textParts.push(t("share.emailTitle"));
+    textParts.push(birthLine);
+
+    if (note) {
+      htmlParts.push('<div style="margin:0 0 18px;padding:10px 14px;background:#faf3e0;border-left:3px solid #b8860b;border-radius:4px;">' +
+        '<b style="color:#b8860b;">' + escapeHtml(t("share.emailNote")) + "</b><br>" + escapeHtml(note).replace(/\n/g, "<br>") + "</div>");
+      textParts.push("\n" + t("share.emailNote") + ": " + note);
+    }
+
+    selected.forEach(function (sec) {
+      if (sec.isChart) return; // the chart travels as an attachment, noted at the end
+      var body = sec.getText();
+      if (!body) return;
+      htmlParts.push('<h2 style="font-size:17px;color:#1c1b22;margin:20px 0 6px;border-bottom:1px solid #ece5d3;padding-bottom:4px;">' + escapeHtml(sec.title) + "</h2>");
+      htmlParts.push('<div style="font-size:15px;white-space:normal;">' + escapeHtml(body).replace(/\n/g, "<br>") + "</div>");
+      textParts.push("\n" + sec.title.toUpperCase());
+      textParts.push(body);
+    });
+
+    if (includeChart) {
+      htmlParts.push('<p style="margin:18px 0 0;color:#6b6658;font-size:13px;font-style:italic;">' + escapeHtml(t("share.emailChartNote")) + "</p>");
+      textParts.push("\n" + t("share.emailChartNote"));
+    }
+
+    htmlParts.push('<hr style="border:none;border-top:1px solid #ece5d3;margin:22px 0 8px;">');
+    htmlParts.push('<p style="color:#a49f90;font-size:12px;margin:0;">' + escapeHtml(t("share.emailFrom")) + "</p>");
+    htmlParts.push("</div>");
+    textParts.push("\n— " + t("share.emailFrom"));
+
+    return { subject: subject, html: htmlParts.join("\n"), text: textParts.join("\n") };
+  }
+
+  function setShareStatus(msg, isErr) {
+    var el = $("fr-share-status");
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = false;
+    el.classList.toggle("fr-share-err", !!isErr);
+  }
+
+  var EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+  function sendShareEmail() {
+    var toInput = $("fr-share-to");
+    var to = (toInput.value || "").trim();
+    if (!EMAIL_RE.test(to)) { setShareStatus(t("share.badEmail"), true); toInput.focus(); return; }
+
+    var host = $("fr-share-sections");
+    var checked = {};
+    var boxes = host.querySelectorAll("input[type=checkbox]:checked");
+    for (var i = 0; i < boxes.length; i++) checked[boxes[i].value] = true;
+    if (!Object.keys(checked).length) { setShareStatus(t("share.noSection"), true); return; }
+
+    var sections = collectShareSections();
+    var selected = sections.filter(function (s) { return checked[s.id]; });
+    var includeChart = !!checked["chart"];
+
+    var payload = buildShareEmail(selected, includeChart, ($("fr-share-note").value || "").trim());
+    var chart = includeChart ? chartToPng() : null;
+
+    var btn = $("fr-share-send");
+    btn.disabled = true;
+    setShareStatus(t("share.sending"), false);
+
+    postJSON("/api/share-email", {
+      to: to,
+      subject: payload.subject,
+      html: payload.html,
+      text: payload.text,
+      chart: chart || undefined,
+      lang: lang,
+    }, { timeoutMs: 60000 }).then(function (res) {
+      btn.disabled = false;
+      if (res.ok && res.data && res.data.ok) {
+        setShareStatus(tp("share.sent", { to: to }), false);
+      } else {
+        setShareStatus((res.data && res.data.message) || t("share.fail"), true);
+      }
+    }).catch(function () {
+      btn.disabled = false;
+      setShareStatus(t("share.fail"), true);
+    });
+  }
+
+  function initShare() {
+    var btn = $("fr-share-send");
+    if (btn) btn.addEventListener("click", sendShareEmail);
+  }
+
   // --- AI readings & chat ------------------------------------------------
 
   function loadConfig() {
     fetch(BASE + "/config").then(function (r) { return r.json(); }).then(function (cfg) {
       state.aiEnabled = !!cfg.ai;
       state.saveEnabled = !!cfg.save;
+      state.emailEnabled = !!cfg.email;
+      var sharePanel = $("fr-share-panel");
+      if (sharePanel) sharePanel.hidden = !state.emailEnabled;
+      if (state.emailEnabled) refreshShareSections();
       state.voiceAzure = !!cfg.voice;
       state.speechSdkUrl = cfg.speechSdk || "";
       // The chat mic is usable if either the Azure path (config.voice) or the browser recogniser is
@@ -2408,6 +2856,7 @@
       target.appendChild(buildAspectCard(key, text));
     });
     if (!any) target.innerHTML = '<p class="fr-note">' + t("read.empty") + "</p>";
+    refreshShareSections();
   }
 
   // One expandable aspect card: the summary is always shown; a toggle reveals the deep reading,
@@ -2587,6 +3036,7 @@
       wrap.appendChild(body);
       target.appendChild(wrap);
     });
+    refreshShareSections();
   }
 
   function sendChat() {
@@ -2670,6 +3120,7 @@
     initConfirm();
     initReadings();
     initExport();
+    initShare();
     initSave();
     initSavedFilter();
     initCompare();
