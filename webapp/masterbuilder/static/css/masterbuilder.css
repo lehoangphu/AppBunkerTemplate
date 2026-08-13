@@ -290,6 +290,28 @@
 }
 
 /* The agent directory stays compact until expanded so the builder remains the primary action. */
+.mb-advanced {
+  margin-top: 1.1rem;
+  border-top: 1px solid var(--line);
+  padding-top: 0.8rem;
+}
+
+.mb-advanced > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mb-advanced-model {
+  margin-top: 0.9rem;
+}
+
+.mb-advanced .mb-agents {
+  margin-top: 0.9rem;
+  border-top: none;
+  padding-top: 0;
+}
+
 .mb-agents {
   margin-top: 1.1rem;
   border-top: 1px solid var(--line);
@@ -471,6 +493,17 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   font-size: 0.82rem;
+}
+
+.mb-col-cost {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.82rem;
+  text-align: right;
+}
+
+.mb-col-cost.is-estimated {
+  color: var(--muted);
 }
 
 .mb-cell-title {

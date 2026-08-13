@@ -19,7 +19,8 @@
       "builder.heading": "Task builder",
       "builder.signinWarn": "Sign in to see the apps you own and file tasks for them.",
       "field.appName": "App name",
-      "field.model": "LLM model",
+      "field.model": "Selected LLM Model",
+      "advanced.heading": "Advanced",
       "option.anyModel": "Any available model",
       "model.hint": "Choices come from agents with a fresh heartbeat.",
       "agents.heading": "Registered agents",
@@ -55,6 +56,7 @@
       "col.completed": "Completed",
       "col.runDur": "Running",
       "col.waitDur": "Waiting",
+      "col.cost": "Cost",
       "board.pending": "Pending",
       "board.running": "Running",
       "board.completed": "Completed",
@@ -116,7 +118,8 @@
       "builder.heading": "Trình tạo công việc",
       "builder.signinWarn": "Đăng nhập để xem các ứng dụng bạn sở hữu và tạo công việc cho chúng.",
       "field.appName": "Tên ứng dụng",
-      "field.model": "Mô hình LLM",
+      "field.model": "Mô hình LLM đã chọn",
+      "advanced.heading": "Nâng cao",
       "option.anyModel": "Bất kỳ mô hình khả dụng",
       "model.hint": "Lựa chọn lấy từ các tác nhân còn gửi heartbeat.",
       "agents.heading": "Tác nhân đã đăng ký",
@@ -152,6 +155,7 @@
       "col.completed": "Hoàn thành",
       "col.runDur": "Chạy",
       "col.waitDur": "Chờ",
+      "col.cost": "Chi phí",
       "board.pending": "Đang chờ",
       "board.running": "Đang chạy",
       "board.completed": "Đã hoàn thành",
@@ -599,6 +603,20 @@
       tdWait.className = "mb-col-dur";
       tdWait.textContent = durationBetween(task.createdAt, task.claimedAt);
       tr.appendChild(tdWait);
+
+      // Per-task cost, priced the same way as the Stat tab total. An estimated cost (runtime, no
+      // reported spend) is prefixed with "~" so it reads as approximate; measured spend is exact.
+      const tdCost = document.createElement("td");
+      tdCost.className = "mb-col-cost";
+      const costUsd = typeof task.costUsd === "number" ? task.costUsd : 0;
+      tdCost.textContent = (task.costMeasured ? "" : "~") + fmtUsd(costUsd);
+      if (!task.costMeasured) {
+        tdCost.classList.add("is-estimated");
+        tdCost.title = t("stat.costEstimated");
+      } else {
+        tdCost.title = t("stat.costMeasured");
+      }
+      tr.appendChild(tdCost);
     }
 
     return tr;
@@ -634,7 +652,7 @@
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.className = "mb-empty-row";
-      td.colSpan = board === "completed" ? 5 : 3;
+      td.colSpan = board === "completed" ? 6 : 3;
       td.textContent = t("table.empty");
       tr.appendChild(td);
       tbody.appendChild(tr);

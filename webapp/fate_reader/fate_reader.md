@@ -567,10 +567,12 @@ with `MAIL_ERRORS = (AzureError, OSError, ValueError, RuntimeError)`.
   `/api/share-email`. Each section renders as a prominent accent-bar **heading** followed by its
   paragraphs as a **bulleted list** (`renderSectionHtml` / `renderSectionText`): "▸"-prefixed
   sub-headings from the collectors become bold labels, and the copied reading below each becomes
-  scannable `<li>` points rather than one dense block. The footer credits "Fate Reader" **without the
-  `appbunker.org` URL**, so nothing in the message auto-linkifies to the site. The server validates
-  the address, drops a malformed/oversize attachment silently, and relays via `mailer.send`,
-  returning `{ok, id}`.
+  scannable `<li>` points rather than one dense block. Expanded aspect and đại vận detail is marked
+  with a `↳` prefix and rendered as a second, indented list level, keeping the overview (for example,
+  "Overall") visually distinct from its inner detail reading (for example, "Core temperament").
+  The footer credits "Fate Reader" **without the `appbunker.org` URL**, so nothing in the message
+  auto-linkifies to the site. The server validates the address, drops a malformed/oversize
+  attachment silently, and relays via `mailer.send`, returning `{ok, id}`.
 - **Long readings are broken into scannable paragraphs.** Readings are frequently one long run-on
   block, and copied text often glues an inline sub-heading straight onto the previous sentence
   ("…writing.Inner tension: …"). `sectionLines()` (with `splitBlock` / `splitLongParagraph`) analyses
