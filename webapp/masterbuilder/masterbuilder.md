@@ -47,7 +47,7 @@ done by **agents calling the API programmatically** (`POST /api/tasks/claim`, `D
 tasks. The dashboard's own fetches are same-origin, so they are authorised even when a token is set.
 
 The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
-**Completed** — Task, Owner, Completed, Running, Waiting. In every table the **Task** cell shows a
+**Completed** — Task, Owner, Completed, Running, Waiting, **Cost**. In every table the **Task** cell shows a
 single line: the **target app name in bold** (from `payload.app`, falling back to `title`), prefixed
 in front of the auto-generated `payload.taskTitle`. Older tasks with no `taskTitle` show just the
 bold app name. A **new app** task also carries a small "new app" badge. The instruction and short
@@ -55,7 +55,10 @@ task id are **not** shown in the cell. Timestamp columns (Added / Claimed /
 Completed) render in the **viewer's local time** (`new Date(iso).toLocaleString()`). The two
 duration columns are **computed client-side** from the stored timestamps: **Running** = `completed −
 claimed` (how long it ran), **Waiting** = `claimed − created` (how long it waited before running),
-formatted compactly (`8s`, `3m 12s`, `1h 5m`, `2d 3h`).
+formatted compactly (`8s`, `3m 12s`, `1h 5m`, `2d 3h`). The **Cost** column shows that task's own USD
+cost (see [Task cost](#task-cost)), priced the same way as the Stat tab total, right-aligned; a cost
+from **measured** spend is shown exactly (`$4.80`) while a **runtime-estimated** cost is prefixed with
+`~` and muted (`~$0.35`), so every completed task carries a cost even when the worker reported none.
 
 **Stat** (to the right of Queue) is a read-only dashboard over the whole queue, served by one
 `GET /api/stats` call. At the top, eight **summary cards**: total tasks, pending, running, completed,
@@ -95,7 +98,11 @@ yet, so it costs `$0`; a **running** task accrues cost from when it was claimed 
 cost is live); a **completed** task's cost is fixed at its `claimed → completed` span.
 
 `store._task_cost_usd` prices one task (measured first, else runtime) and `store.stats()` sums it
-into `totals.costUsd` and into each `byApp[].cost` / `byUser[].cost`, all rounded to cents.
+into `totals.costUsd` and into each `byApp[].cost` / `byUser[].cost`, all rounded to cents. The same
+function also prices **every serialized task**: `store._row_to_task` adds a per-task **`costUsd`**
+(rounded to cents) and a boolean **`costMeasured`** (true when priced from reported `credits_used`,
+false when estimated from runtime) to the object returned by the list, board and claim endpoints, so
+the Queue's Completed table can show each task's cost without a second call.
 Timestamps are coerced to UTC before subtracting, so a naive/aware mismatch on any backend can never
 raise. `totals.costRateUsdPerHour` echoes the rate in use, and **`totals.costMeasuredTasks`** counts
 how many tasks were priced from real spend — the Stat tab's cost card labels itself "measured" or
@@ -470,7 +477,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 
 | Method & path | Purpose | Success | Failure |
 | --- | --- | --- | --- |
-| `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt}], count}` | `401`, `503` |
+| `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt,creditsUsed,costUsd,costMeasured}], count}` | `401`, `503` |
 | `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE}` where `PAGE = {items:[…], total, page, pages, perPage}` | `401`, `503` |
 | `GET /api/stats` | Aggregated statistics over the whole queue — powers the Stat tab | `200 {totals:{ready,running,done,total,apps,users,avgCompleteSeconds,costUsd,costRateUsdPerHour}, byApp:[{app,total,ready,running,done,cost}], byUser:[{user,total,done,cost}], byDay:[{date,created,completed}], byWeek:[{week,created,completed}]}`; `cost`/`costUsd` are USD priced from task runtime (see [Task cost](#task-cost)); time buckets are UTC (day series capped to the last 60, week series to the last 26) | `401`, `503` |
 | `POST /api/tasks` | Create a task (optionally with attached pictures) | `201 {taskId,title,payload,priority,status,createdAt,pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |

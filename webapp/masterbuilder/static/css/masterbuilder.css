@@ -473,6 +473,17 @@
   font-size: 0.82rem;
 }
 
+.mb-col-cost {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.82rem;
+  text-align: right;
+}
+
+.mb-col-cost.is-estimated {
+  color: var(--muted);
+}
+
 .mb-cell-title {
   font-weight: 400;
   word-break: break-word;

@@ -160,18 +160,38 @@ def _row_to_task(row) -> dict:
         payload = {}
     model = getattr(row, "model", None) or (payload.get("model") if isinstance(payload, dict) else None)
     credits = getattr(row, "credits_used", None)
+    status = row.status
+    claimed_at = getattr(row, "claimed_at", None)
+    completed_at = getattr(row, "completed_at", None)
+    # Price the task the same way the Stat tab does: measured spend wins, otherwise the runtime
+    # estimate. This makes every task carry a cost the Completed table can show directly, rather
+    # than only the aggregate on the Stat tab.
+    cost_usd = _task_cost_usd(
+        status,
+        claimed_at,
+        completed_at,
+        datetime.now(timezone.utc),
+        cost_rate_usd_per_hour(),
+        credits,
+    )
     return {
         "taskId": row.task_id,
         "title": row.title or "",
         "payload": payload,
         "priority": row.priority,
-        "status": row.status,
+        "status": status,
         "createdAt": _iso(row.created_at),
-        "claimedAt": _iso(getattr(row, "claimed_at", None)),
-        "completedAt": _iso(getattr(row, "completed_at", None)),
+        "claimedAt": _iso(claimed_at),
+        "completedAt": _iso(completed_at),
         "model": model,
         # Measured Azure AI spend, when the worker reported it. None means "not reported".
         "creditsUsed": float(credits) if credits is not None else None,
+        # What this task cost in USD, computed the same way as the Stat tab total. Present on every
+        # task; the Completed table renders it per row.
+        "costUsd": round(cost_usd, 2),
+        # Whether the cost above is real measured spend (True) or the runtime estimate (False), so
+        # the UI can mark estimates as approximate.
+        "costMeasured": credits is not None,
     }
 
 

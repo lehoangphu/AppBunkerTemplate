@@ -55,6 +55,7 @@
       "col.completed": "Completed",
       "col.runDur": "Running",
       "col.waitDur": "Waiting",
+      "col.cost": "Cost",
       "board.pending": "Pending",
       "board.running": "Running",
       "board.completed": "Completed",
@@ -152,6 +153,7 @@
       "col.completed": "Hoàn thành",
       "col.runDur": "Chạy",
       "col.waitDur": "Chờ",
+      "col.cost": "Chi phí",
       "board.pending": "Đang chờ",
       "board.running": "Đang chạy",
       "board.completed": "Đã hoàn thành",
@@ -599,6 +601,20 @@
       tdWait.className = "mb-col-dur";
       tdWait.textContent = durationBetween(task.createdAt, task.claimedAt);
       tr.appendChild(tdWait);
+
+      // Per-task cost, priced the same way as the Stat tab total. An estimated cost (runtime, no
+      // reported spend) is prefixed with "~" so it reads as approximate; measured spend is exact.
+      const tdCost = document.createElement("td");
+      tdCost.className = "mb-col-cost";
+      const costUsd = typeof task.costUsd === "number" ? task.costUsd : 0;
+      tdCost.textContent = (task.costMeasured ? "" : "~") + fmtUsd(costUsd);
+      if (!task.costMeasured) {
+        tdCost.classList.add("is-estimated");
+        tdCost.title = t("stat.costEstimated");
+      } else {
+        tdCost.title = t("stat.costMeasured");
+      }
+      tr.appendChild(tdCost);
     }
 
     return tr;
@@ -634,7 +650,7 @@
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.className = "mb-empty-row";
-      td.colSpan = board === "completed" ? 5 : 3;
+      td.colSpan = board === "completed" ? 6 : 3;
       td.textContent = t("table.empty");
       tr.appendChild(td);
       tbody.appendChild(tr);
