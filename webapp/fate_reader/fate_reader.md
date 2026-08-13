@@ -567,9 +567,12 @@ with `MAIL_ERRORS = (AzureError, OSError, ValueError, RuntimeError)`.
   `/api/share-email`. Each section renders as a prominent accent-bar **heading** followed by its
   paragraphs as a **bulleted list** (`renderSectionHtml` / `renderSectionText`): "▸"-prefixed
   sub-headings from the collectors become bold labels, and the copied reading below each becomes
-  scannable `<li>` points rather than one dense block. Expanded aspect and đại vận detail is marked
-  with a `↳` prefix and rendered as a second, indented list level, keeping the overview (for example,
-  "Overall") visually distinct from its inner detail reading (for example, "Core temperament").
+  scannable `<li>` points rather than one dense block. Inline "Label:" lead-ins found *inside* an
+  aspect's or đại vận's own detail reading (for example "Mental style:", "Outer conduct:",
+  "Cautionary pattern:" within "Overall Character") are promoted one level deeper, to a `▹`
+  detail sub-heading rendered smaller and indented with a left rule, so they nest **under** their
+  parent "▸" section instead of reading level with the next section — keeping the overview
+  (for example, "Overall Character") visually distinct from its inner detail reading.
   The footer credits "Fate Reader" **without the `appbunker.org` URL**, so nothing in the message
   auto-linkifies to the site. The server validates the address, drops a malformed/oversize
   attachment silently, and relays via `mailer.send`, returning `{ok, id}`.
@@ -577,7 +580,8 @@ with `MAIL_ERRORS = (AzureError, OSError, ValueError, RuntimeError)`.
   block, and copied text often glues an inline sub-heading straight onto the previous sentence
   ("…writing.Inner tension: …"). `sectionLines()` (with `splitBlock` / `splitLongParagraph`) analyses
   each block: it restores the missing space at a glued sentence seam, promotes an inline "Label:"
-  heading (a Title-case phrase of ≤ 5 words ending in a colon) to its own `▸` sub-heading row, and
+  heading (a Title-case phrase of ≤ 5 words ending in a colon) to its own `▹` detail sub-heading
+  row nested under the section's `▸` heading, and
   splits the remaining prose at sentence boundaries so no row runs much past `MAX_PARA_CHARS` (300).
   Both the HTML (`renderSectionHtml`) and plain-text (`renderSectionText`) bodies consume those rows,
   so a wall-of-text reading emails as clear, labelled paragraphs rather than one dense block.

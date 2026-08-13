@@ -1639,9 +1639,7 @@
       if (h4) block.push("▸ " + h4.textContent.trim());
       if (sum) block.push(sum.textContent.trim());
       if (detail && !detail.hidden && detail.textContent.trim()) {
-        block.push(detail.textContent.replace(/\n{2,}/g, "\n").trim().split("\n").map(function (line) {
-          return "↳ " + line.trim();
-        }).join("\n"));
+        block.push(detail.textContent.replace(/\n{2,}/g, "\n").trim());
       }
       out.push(block.join("\n"));
     }
@@ -1660,9 +1658,7 @@
       var block = [];
       if (label) block.push("▸ " + label.textContent.trim());
       if (body && !body.hidden && body.textContent.trim()) {
-        block.push(body.textContent.replace(/\n{2,}/g, "\n").trim().split("\n").map(function (line) {
-          return "↳ " + line.trim();
-        }).join("\n"));
+        block.push(body.textContent.replace(/\n{2,}/g, "\n").trim());
       }
       out.push(block.join("\n"));
     }
@@ -1910,23 +1906,26 @@
     return out;
   }
 
-  // Turn one run-on block into scannable rows: promote inline "Label:" headings to their own "▸"
-  // rows (the renderers draw those as bold labels / upper-cased headings) and split the prose
-  // between them into short paragraphs. A row that is already a "▸" sub-heading is left as-is.
+  // Turn one run-on block into scannable rows: promote inline "Label:" headings to their own "▹"
+  // detail rows — rendered one level *under* the section's own "▸" sub-heading, so e.g. the
+  // "Mental style:", "Outer conduct:", "Cautionary pattern:" lead-ins inside an aspect's deep reading
+  // nest beneath that aspect rather than reading level with the next aspect — and split the prose
+  // between them into short paragraphs. A row that is already a "▸" heading or "▹" detail is left
+  // as-is.
   function splitBlock(line) {
-    if (line.charAt(0) === "\u25B8") return [line];
+    if (line.charAt(0) === "\u25B8" || line.charAt(0) === "\u25B9") return [line];
     // A sentence-ending mark glued straight onto the next capitalised word is a copied-text defect
     // ("…writing.Inner…"); restore the space so heading and sentence detection can see the seam.
     line = line.replace(/([.!?\u2026])([A-ZÀ-Ỹ])/g, "$1 $2");
     var marked = line.replace(INLINE_HEADING, function (m, endPunct, label) {
-      return endPunct + "\n\u25B8 " + label + "\n";
+      return endPunct + "\n\u25B9 " + label + "\n";
     });
-    marked = marked.replace(LEADING_HEADING, "\u25B8 $1\n");
+    marked = marked.replace(LEADING_HEADING, "\u25B9 $1\n");
     var pieces = [];
     marked.split(/\n+/).forEach(function (seg) {
       seg = seg.trim();
       if (!seg) return;
-      if (seg.charAt(0) === "\u25B8") {
+      if (seg.charAt(0) === "\u25B8" || seg.charAt(0) === "\u25B9") {
         pieces.push(seg);
         return;
       }
@@ -1935,11 +1934,12 @@
     return pieces;
   }
 
-  // Split a section's plain text into clean rows: sub-headings are prefixed "▸" by the collectors,
-  // the rest are the paragraphs/points copied from the reading. A copied reading often arrives as
-  // one long run-on block, sometimes with inline "Label:" sub-headings glued onto the previous
-  // sentence; splitBlock() analyses each block and breaks it into scannable paragraphs so no email
-  // row is a wall of text.
+  // Split a section's plain text into clean rows: a section's own sub-headings are prefixed "▸" by
+  // the collectors, the rest are the paragraphs/points copied from the reading. A copied reading
+  // often arrives as one long run-on block, sometimes with inline "Label:" sub-headings glued onto
+  // the previous sentence; splitBlock() analyses each block, promotes those inline labels to "▹"
+  // detail rows nested under the "▸" heading, and breaks the prose into scannable paragraphs so no
+  // email row is a wall of text.
   function sectionLines(body) {
     var out = [];
     String(body).split(/\n+/)
@@ -1951,38 +1951,40 @@
     return out;
   }
 
-  // Render a section body as tidy email HTML: each "▸" sub-heading becomes a bold label and the
-  // paragraphs under it become a bulleted list, so a long copied reading reads as scannable points
-  // instead of one dense block of text.
+  // Render a section body as tidy email HTML: a "▸" row becomes a bold section sub-heading, a "▹"
+  // row becomes a smaller, indented detail sub-heading nested under it, and the paragraphs under
+  // either become a bulleted list — indented, with a left rule, when they sit under a "▹" detail —
+  // so a long copied reading reads as a scannable, correctly-nested outline instead of one dense
+  // block of text.
   function renderSectionHtml(body) {
     var lines = sectionLines(body);
     if (!lines.length) return "";
     var parts = [];
     var bullets = [];
-    var detailBullets = [];
+    var deep = false; // are the pending bullets under a "▹" detail sub-heading?
     function flush() {
-      if (bullets.length) {
-        parts.push('<ul style="margin:6px 0 14px;padding-left:22px;">' +
-          bullets.map(function (b) {
-            return '<li style="font-size:15px;line-height:1.6;color:#2a2833;margin:0 0 7px;">' + escapeHtml(b) + "</li>";
-          }).join("") + "</ul>");
-      }
-      if (detailBullets.length) {
-        parts.push('<ul style="margin:2px 0 14px 22px;padding-left:22px;border-left:2px solid #ece5d3;">' +
-          detailBullets.map(function (b) {
-            return '<li style="font-size:15px;line-height:1.6;color:#4a4636;margin:0 0 7px;">' + escapeHtml(b) + "</li>";
-          }).join("") + "</ul>");
-      }
+      if (!bullets.length) return;
+      var style = deep
+        ? 'margin:2px 0 12px 22px;padding-left:22px;border-left:2px solid #ece5d3;'
+        : 'margin:6px 0 14px;padding-left:22px;';
+      var color = deep ? "#4a4636" : "#2a2833";
+      parts.push('<ul style="' + style + '">' +
+        bullets.map(function (b) {
+          return '<li style="font-size:15px;line-height:1.6;color:' + color + ';margin:0 0 7px;">' + escapeHtml(b) + "</li>";
+        }).join("") + "</ul>");
       bullets = [];
-      detailBullets = [];
     }
     lines.forEach(function (line) {
-      if (line.charAt(0) === "\u25B8") { // ▸ sub-heading
+      if (line.charAt(0) === "\u25B8") { // ▸ section sub-heading
         flush();
+        deep = false;
         parts.push('<p style="font-size:15px;font-weight:600;color:#4a4636;margin:16px 0 4px;">' +
           escapeHtml(line.replace(/^\u25B8\s*/, "")) + "</p>");
-      } else if (line.charAt(0) === "↳") {
-        detailBullets.push(line.replace(/^↳\s*/, ""));
+      } else if (line.charAt(0) === "\u25B9") { // ▹ detail sub-heading, nested one level deeper
+        flush();
+        deep = true;
+        parts.push('<p style="font-size:14px;font-weight:600;color:#6b6658;margin:10px 0 3px 22px;">' +
+          escapeHtml(line.replace(/^\u25B9\s*/, "")) + "</p>");
       } else {
         bullets.push(line);
       }
@@ -1991,13 +1993,24 @@
     return parts.join("\n");
   }
 
-  // The plain-text twin of the above: sub-headings upper-cased, paragraphs as "• " bullets.
+  // The plain-text twin of the above: "▸" sub-headings upper-cased, "▹" detail sub-headings indented
+  // (not upper-cased) to read as nested, and paragraphs as "• " bullets — indented further under a
+  // detail sub-heading.
   function renderSectionText(body) {
-    return sectionLines(body).map(function (line) {
-      if (line.charAt(0) === "\u25B8") return "\n" + line.replace(/^\u25B8\s*/, "").toUpperCase();
-      if (line.charAt(0) === "↳") return "    • " + line.replace(/^↳\s*/, "");
-      return "\u2022 " + line;
-    }).join("\n");
+    var out = [];
+    var deep = false;
+    sectionLines(body).forEach(function (line) {
+      if (line.charAt(0) === "\u25B8") {
+        deep = false;
+        out.push("\n" + line.replace(/^\u25B8\s*/, "").toUpperCase());
+      } else if (line.charAt(0) === "\u25B9") {
+        deep = true;
+        out.push("\n  " + line.replace(/^\u25B9\s*/, ""));
+      } else {
+        out.push((deep ? "    \u2022 " : "\u2022 ") + line);
+      }
+    });
+    return out.join("\n");
   }
 
   // Assemble the email HTML + plain text from the ticked sections and the current chart metadata.
