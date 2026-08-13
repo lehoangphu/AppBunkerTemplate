@@ -680,8 +680,10 @@ heartbeat. `GET /masterbuilder/api/agents` returns all registrations and a `mode
 only models with a fresh, available agent. The complete request/response and curl examples are in
 `docs/api.md`.
 
-The Task builder keeps this directory collapsed at the bottom of the form. Expanding it shows each
-agent's name, model, and availability. Its LLM model dropdown is populated from the active `models`
+The Task builder keeps a collapsed **Advanced** section at the bottom of the form, closed by default.
+Expanding it reveals the **Selected LLM Model** dropdown and, nested inside it, the **Registered
+agents** directory (itself collapsed). Expanding the agents directory shows each agent's name, model,
+and availability. The Selected LLM Model dropdown is populated from the active `models`
 list and includes an any-model choice. A selected model is persisted in `payload.model`; tasks without
 that field are legacy any-model work.
 
