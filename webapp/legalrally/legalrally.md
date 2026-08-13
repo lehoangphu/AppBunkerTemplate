@@ -1493,7 +1493,8 @@ releases. A rising rate of that log line is the only signal that the pool needs 
 | `AZURE_SPEECH_REGION` | for neural voice | `centralus`. Both halves are required; either one missing ⇒ `voice:false` |
 | `LEGALRALLY_VOICE` | no | the neural voice name. Unset ⇒ `en-US-AvaMultilingualNeural`. Exists so a region that retires a voice cannot take guidance down with it |
 
-All of these are listed in `.env.example`. Set them in the repo-root `.env`, `Q:\g\.env`, **and** on
+All of these are listed in `.env.example`. Set them in the repo-root `.env`, the machine's golden
+env file (`%OneDrive%\Phu\g\copilot\.env` — see AGENTS.md, "The golden env file"), **and** on
 the App Service, or the app will work locally and be demo-only in production:
 
 ```powershell

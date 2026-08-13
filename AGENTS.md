@@ -435,7 +435,8 @@ per-app login.
   every app loads exactly as before. Sign-in is purely additive — nothing else depends on it, and the
   existing anonymous per-app `listenerId` identity is untouched.
 - **Configuration.** Uses `Authlib` (OIDC discovery) + `requests`. Env vars `GOOGLE_CLIENT_ID`,
-  `GOOGLE_CLIENT_SECRET`, `FLASK_SECRET_KEY` — set in the repo-root `.env`, `Q:\g\.env`, and on the
+  `GOOGLE_CLIENT_SECRET`, `FLASK_SECRET_KEY` — set in the repo-root `.env`, the machine's golden
+  env file (see [The golden env file](#the-golden-env-file)), and on the
   App Service. In Google Cloud Console the OAuth client must register a redirect URI **per host and
   port** it runs on: `http://localhost:{8000,9002,9003}/auth/callback` for dev and
   `https://appbunker.org/auth/callback`, `https://www.appbunker.org/auth/callback`,
@@ -597,6 +598,40 @@ The site is served at **`appbunker.org`** and **`www.appbunker.org`**, alongside
   `az webapp config ssl show --certificate-name <host>` instead.
 - `httpsOnly` is enabled, so plain HTTP 301-redirects to HTTPS. A missing certificate therefore
   breaks *every* visit rather than just HTTPS ones.
+
+## The golden env file
+
+Outside any repo, this machine keeps one **golden env file** holding the real values for every
+service the apps use. It is what the repo-root `.env` of a fresh worktree gets seeded from, and
+what the `sync-service-secret` and `send-email` skills read and write.
+
+It currently lives at:
+
+```
+%OneDrive%\Phu\g\copilot\.env      →  C:\Users\phle\OneDrive - Microsoft\Phu\g\copilot\.env
+```
+
+**Resolve it; never hardcode it.** It has already moved twice — `Q:\g\.env`, then
+`Q:\g\prototype_agent\.env`, now the OneDrive path above — and a stale path fails *silently* in
+both directions: a reader gets an empty dict that is indistinguishable from a missing variable,
+and a writer happily creates an orphan file that nothing ever reads while reporting success.
+
+```powershell
+$golden = @(
+  $env:COPILOT_ENV_FILE,
+  (Join-Path $env:OneDrive 'Phu\g\copilot\.env'),
+  'Q:\g\prototype_agent\.env',
+  'Q:\g\.env'
+) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+```
+
+Use **`-LiteralPath`** everywhere — the path contains a space and a hyphen
+(`OneDrive - Microsoft`). If more than one candidate exists, hash them before writing: two
+surviving copies can drift, and picking one silently loses the other's edits. Set
+`COPILOT_ENV_FILE` to override the search entirely.
+
+`Q:\g\documentation\` is a **separate** machine-wide folder and has *not* moved — app doc
+mirrors still go there.
 
 ## Conventions
 
@@ -1013,9 +1048,10 @@ splitting the key rather than breaking it: `HERE_API_KEY` does routing and searc
 the process, and `HERE_MAPS_JS_KEY` can only fetch tiles and is restricted in the HERE console to
 `appbunker.org`, `www.appbunker.org` and `localhost`. Never use the routing key in a template.
 
-**Both keys are live** in the repo-root `.env`, `Q:\g\.env` and the App Service, so LegalRally does
-real routing in production. **Both are restricted in the HERE console to `appbunker.org` and
-`www.appbunker.org`** — and that has a consequence worth knowing before it costs you an hour:
+**Both keys are live** in the repo-root `.env`, the golden env file and the App Service, so
+LegalRally does real routing in production. **Both are restricted in the HERE console to
+`appbunker.org` and `www.appbunker.org`** — and that has a consequence worth knowing before it
+costs you an hour:
 
 - **A restricted key rejects a request that carries no `Referer`**, with
   `401 "The request is not from an authorized source"` — which reads exactly like a bad key. Every
