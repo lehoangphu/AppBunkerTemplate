@@ -232,7 +232,10 @@ _LUU_HA = {0: 9, 1: 10, 2: 7, 3: 8, 4: 5, 5: 6, 6: 4, 7: 3, 8: 11, 9: 2}
 _LUU_VAN_XUONG = {0: 5, 1: 6, 2: 8, 3: 9, 4: 8, 5: 9, 6: 11, 7: 0, 8: 2, 9: 3}
 _LUU_VAN_KHUC = {0: 9, 1: 8, 2: 6, 3: 5, 4: 6, 5: 5, 6: 3, 7: 2, 8: 0, 9: 11}
 
-# --- Sao chủ Mệnh / chủ Thân, by the birth-year branch (Tý..Hợi) -----------------------------------
+# --- Sao chủ Mệnh / chủ Thân ------------------------------------------------------------------------
+# Sao chủ Mệnh (命主) is keyed by the branch of the *Mệnh palace* (命宮地支), NOT the birth-year branch;
+# sao chủ Thân (身主) is keyed by the birth-year branch (生年地支). Both tables below are indexed by a
+# branch 0..11 (Tý..Hợi).
 _MENH_CHU = {
     0: "Tham Lang", 1: "Cự Môn", 2: "Lộc Tồn", 3: "Văn Khúc", 4: "Liêm Trinh", 5: "Vũ Khúc",
     6: "Phá Quân", 7: "Vũ Khúc", 8: "Liêm Trinh", 9: "Văn Khúc", 10: "Lộc Tồn", 11: "Cự Môn",
@@ -540,8 +543,8 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str, view_year: in
     element_balance = _element_balance(pillars, cuc)
     highlights = _highlights(ordered, menh, than, cuc, element_balance)
     can_luong = _cân_lượng(_sexagenary_index(year_can, year_chi), lunar.month, lunar.day, hour_branch)
-    menh_chu = _MENH_CHU[year_chi]
-    than_chu = _THAN_CHU[year_chi]
+    menh_chu = _MENH_CHU[menh]  # sao chủ Mệnh is by the Mệnh palace branch, not the year branch
+    than_chu = _THAN_CHU[year_chi]  # sao chủ Thân is by the birth-year branch
     lai_nhan_cung = _lai_nhan_cung(palaces, year_can)
 
     return Chart(

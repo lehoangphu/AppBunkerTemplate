@@ -126,8 +126,9 @@ The engine implements the standard algorithm, verified against published "an sao
   current civil year and is overridable per request (`viewYear`). `_place_luu_stars` owns these.
 - **Cân lượng (bone weight)** — `canLuong` `{grams, text}`: the sum of year/month/day/hour weights
   (`_WEIGHT_*` tables) in *lượng/chỉ*, e.g. Đinh Mão / tháng 4 / ngày 9 / giờ Tỵ → 4 lượng.
-- **Sao chủ Mệnh / Thân** — `menhChu` / `thanChu`, keyed off the **birth-year branch** (not the Mệnh
-  palace branch): Mão → Văn Khúc (Mệnh) / Thiên Đồng (Thân).
+- **Sao chủ Mệnh / Thân** — `menhChu` / `thanChu`. **Sao chủ Mệnh** is keyed off the **Mệnh palace
+  branch** (命宮地支), while **sao chủ Thân** is keyed off the **birth-year branch** (生年地支): e.g. a
+  Mệnh palace at Mão → Văn Khúc (chủ Mệnh); birth year Mão → Thiên Đồng (chủ Thân).
 - **Lai nhân cung** — `laiNhanCung`: the palace whose Ngũ Hổ Độn stem equals the birth-year stem
   (preferring a non-Mệnh match). Đinh year → Tật Ách.
 - **Tứ Trụ / Bát Tự (four pillars)** — the can-chi of year, month, day and hour. A *solar*
