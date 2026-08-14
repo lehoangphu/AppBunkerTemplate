@@ -381,7 +381,7 @@ foundation those build on.
 ### `POST /api/interpret` · `/api/aspect-detail` · `/api/dai-van` · `/api/dai-van/detail` · `/api/chat`
 
 Each takes `{ "chart": <the chart object from /api/chart>, "lang": "vi"|"en" }`; `/api/aspect-detail`
-also takes `aspect` (one of the seven keys); `/api/dai-van/detail` also takes `index` (the đại vận
+also takes `aspect` (one of the eleven keys); `/api/dai-van/detail` also takes `index` (the đại vận
 number to read); and `/api/chat` also takes `question` and an optional `history[]` of
 `{role, content}`. These four reading routes and the two comparison routes also accept **`refresh`** (see
 [Refreshing a stale reading](#refreshing-a-stale-reading)). `lang` (default `vi`) selects the language
@@ -391,18 +391,51 @@ unconfigured they return **503** `unavailable`; on a model/transport failure, **
 messages are localised to `lang`. The client renders the message and leaves the raw chart intact.
 
 **The aspect reading is summary-first.** `/api/interpret` returns a *concise 2-3 sentence summary*
-per aspect (`{aspects: {key: summary}}`) in one call, so the reader sees all seven at a glance. Expanding
+per aspect (`{aspects: {key: summary}}`) in one call, so the reader sees every aspect at a glance. Expanding
 a card fetches `/api/aspect-detail` for that single aspect on demand, which returns a **deep, structured
 reading** (`{aspect, detail}`) grounded in that chart's own data: the stars in the relevant palace and
 its trine/opposition, the ngũ hành balance and any excess/deficiency, the branch relationships
 (xung/hình/phá/hại), and the đại vận timeline — with concrete age ranges, đại vận and calendar years.
-For **health** (`suc_khoe`) the detail breaks the body down by the Five Elements (Metal→lungs/skin,
-Water→kidneys/circulation/mood, Wood→liver/tendons, Fire→heart/blood, Earth→spleen-stomach/joints),
-explaining each from the chart's imbalances and branch clashes. For **money** (`tai_bach`) it reads
+
+**Eleven aspects, one palace each.** `llm._ASPECTS` lists them and `llm._ASPECT_PALACE` binds each to
+the palace it is read from, which is also handed to the model in the prompt so a section cannot drift
+onto its neighbour's ground:
+
+| key | section | palace |
+| --- | ------- | ------ |
+| `tong_quan` | Tính cách tổng quan | Mệnh |
+| `cong_viec` | Công việc & sự nghiệp | Quan Lộc |
+| `tai_bach` | Tài chính & tiền bạc | Tài Bạch |
+| `suc_khoe` | Sức khỏe | Tật Ách |
+| `hon_nhan` | Hôn nhân & tình duyên | Phu Thê |
+| `ban_be` | Bạn bè & giao tiếp | Nô Bộc |
+| `gia_dinh` | Gia đình | Phụ Mẫu |
+| `phuc_duc` | Phúc đức & nội tâm | Phúc Đức |
+| `dien_trach` | Nhà cửa & điền trạch | Điền Trạch |
+| `tu_tuc` | Con cái | Tử Tức |
+| `huynh_de` | Anh chị em | Huynh Đệ |
+
+The last four were added after a reader pointed out that a twelve-palace chart was being reported
+through seven sections: **Phúc Đức, Tử Tức, Điền Trạch and Huynh Đệ were never read at all** — and
+Phúc Đức is the palace a Vietnamese reader weighs second only to Mệnh, while Điền Trạch was being
+borrowed by the money section without ever being read on its own terms. Adding an aspect is
+additive: `llm._ASPECTS` (+ `_ASPECT_LABELS_EN`, `_ASPECT_PALACE`, `_ASPECT_FOCUS_VI`/`_EN`), the
+allow-list in `store._ASPECT_KEYS` so a saved chart can resume it, and `ASPECT_LABELS` + the render
+order in `fate_reader.js`. Everything else — warming, caching, the share picker, the PDF — is driven
+from those lists.
+
+For **health** (`suc_khoe`) the detail now **starts at the natal Tật Ách palace** — its chính tinh and
+exact brightness (or what it borrows), any Tuần/Triệt covering it, the malefics there — says what
+*kind* of wear the chart implies, and only then breaks the body down by the Five Elements
+(Metal→lungs/skin, Water→kidneys/circulation/mood, Wood→liver/tendons, Fire→heart/blood,
+Earth→spleen-stomach/joints), explaining each from the chart's imbalances and branch clashes. It used
+to be told to *open with the viewing year*, which is why a reader found the Health section re-telling
+the annual reading and never reading Tật Ách; the year now gets **at most one closing sentence**,
+phrased as pace and routine check-ups. For **money** (`tai_bach`) it reads
 Tài Bạch first (or the chính tinh it borrows when vô chính diệu), then the Mệnh–Tài–Quan trine and
 Điền Trạch as the store of wealth, and must say where money comes from, whether it accumulates, and
 what drains it — naming the Hóa Lộc/Lộc Tồn that feed it and the Hóa Kỵ, Không/Kiếp, Triệt/Tuần that
-do not. Money is a **seventh aspect of its own**, not a paragraph inside Công việc: the chart has a
+do not. Money is an **aspect of its own**, not a paragraph inside Công việc: the chart has a
 dedicated wealth palace and a reading without it left the reader's most concrete question
 unanswered.
 
@@ -417,8 +450,54 @@ Thiên Di, the malefics in Mệnh and the giáp cách, the cách cục, the **na
 Mệnh/Thân and the bát tự balance — no year framing, no year lists, no `L.` stars — with at most
 **one** closing sentence on the annual layer, said plainly to be a passing expression. Measured on
 the same chart before and after: the detail went from opening on 2026 to **zero** mentions of it,
-while `suc_khoe` still opens on the year and names its lưu formations, which is what that aspect is
-for. Year-by-year movement has its own đại vận and viewing-year sections.
+while `suc_khoe` reads Tật Ách first and keeps the year to a closing sentence, which is what that
+aspect is for. Year-by-year movement has its own đại vận and viewing-year sections.
+
+### Weight, not a list — how a section is allowed to argue
+
+A reading can have every placement right and still be worthless. A reader who knows the subject took
+a shipped reading apart, and every fault was about *reasoning*, not data. All of it is now enforced
+in `llm._WEIGHTING_VI` / `_WEIGHTING_EN` (appended to both personas, so aspects, đại vận, chat and
+comparison all inherit it) and, where the engine can simply state the fact, in the chart brief:
+
+1. **A required weighting order in every section.** (1) chính tinh at the palace with its exact
+   brightness, (2) the tứ hóa touching it plus Lộc Tồn, (3) the cutting/malefic stars — Tuần, Triệt,
+   Không, Kiếp, Kình, Đà, Hỏa, Linh, Hình, (4) phụ tinh, **at most three per section** and only when
+   one changes the conclusion. The reading used to argue Thiên Trù, Địa Giải and Ân Quang as hard as
+   a chính tinh, so nothing told the reader what decided the reading and what merely tinted it. The
+   brief now prints each palace **pre-grouped** in exactly those tiers — `[CHÍNH TINH] … | [TỨ
+   HÓA/LỘC TỒN] … | [CẮT/SÁT] … | [PHỤ TINH] … | [LƯU] …` (`llm._tiered_stars`) — so the model sees
+   the weighting before it writes a word.
+2. **Tuần/Triệt is stated as its own fact** (`llm._cut_lines`). On the reported chart Tuần covered
+   Tuất–Hợi, i.e. it sat on both Thiên Đồng and Lộc Tồn thủ Mệnh, and the personality section never
+   mentioned it *while still crediting Lộc Tồn with preserving resources*. That does not weaken a
+   conclusion, it reverses it. Both stars were correctly listed in the palace line; being listed was
+   not enough. The brief now names every palace a cutter covers, the stars underneath it, and marks
+   the Mệnh/Thân case explicitly — and the rule forbids praising a covered star while omitting what
+   covers it.
+3. **Mechanical formations are mentioned once.** Lộc Tồn is flanked by Kình Dương and Đà La in
+   *every* chart that has it; the annual Lộc Tồn always brings the annual pair; Tuần and Triệt always
+   cover two adjacent palaces. Presenting a certainty as this person's private burden is a reasoning
+   error however well it reads, so such a formation may be stated at most once, as mechanics, never
+   as an argument and never repeated in another section. `llm._structure_lines` detects the Lộc
+   Tồn + giáp Kình/Đà case and says so in the data rather than trusting the model to remember.
+4. **No unfalsifiable sentences.** "Soft outside, firm inside", "thinks things over alone", "needs to
+   communicate clearly" — swap the name and they still hold, so they carry no information. Every
+   paragraph must be anchored to a star or palace named in *this* chart and must be specific enough
+   to be disagreed with; a short section beats a complete-looking one made of generalities.
+5. **No repetition between sections.** Each section reads its own palace; the đại vận overview is
+   about **movement and timing only** and may not restate personality or career (it was reproducing
+   both almost verbatim), and no section may be replaced by the viewing-year reading.
+6. **No alarming, unverifiable warnings** — traffic accidents, blades, machinery, surgery. The same
+   chart facts are expressed as pace, priorities and routine check-ups.
+
+**English readings name stars the way the chart board does** (`llm._brief_for`). The engine is
+Vietnamese to the bone, so an English reading described "Thiên Đồng (Đắc)" while the board beside it
+said "Heavenly Harmony (Thiên Đồng)", leaving the reader to cross-reference two vocabularies to check
+a single claim. In English the brief now carries the *same* deterministic star and palace glossary
+`translate.py` uses for the board, and the model is told to write `English name (Vietnamese)` on first
+use — so the prose and the picture agree by construction. Vietnamese readings are untouched, and the
+glossary is appended to the model input only, so it never changes a cache key.
 
 Splitting summary from detail keeps each
 model call within its token budget and means only the aspects a reader opens cost a call; details are
@@ -917,10 +996,19 @@ emailed reading are one document in two skins and a change to how a reading is s
   `fate-reader-<yyyy>-<mm>-<dd>.pdf`. A legacy **`footer`** field is still accepted and **ignored**
   (see below), so an older cached client cannot put a credit line back on the file.
 - **The document.** A4 with 16 mm margins and a running footer reading
-  **`confidential document, generated by zyzy · <page>`**, so a full
+  **`— confidential document, generated by zyzy — page <n> —`**, so a full
   reading paginates by itself: accent title, birth line, the optional note in a tinted box, then one
   accent band per section with its rows beneath. The chart travels as the same canvas-drawn PNG the
   email attaches and gets **a page of its own** (it is square and unreadable at half width).
+- **A paragraph is never split across a page.** A running footer plus a paragraph that straddles the
+  break reads, in the *extracted* text, as the confidentiality marking shoved into the middle of a
+  sentence — which is exactly what a reader reported on pages 1 and 2, and what an AI asked to review
+  the reading sees. Paragraphs in a reading are short, so `pdf._bullet` measures each one first
+  (fpdf2's `dry_run`) and `pdf._keep_together` moves it whole to the next page when it would
+  otherwise be cut; sub-headings are kept with the lines that follow them. A block genuinely taller
+  than one page still flows, because refusing to draw it would lose content. The footer is also
+  wrapped in em dashes and labelled `page <n>`, so where a break is unavoidable the marking still
+  reads as a page artefact rather than a clause.
 - **The footer is server-owned and fixed** (`pdf.FOOTER_TEXT`), not taken from the request. It used
   to be whatever the client sent — the share panel's "Gửi từ Fate Reader" / "Sent from Fate Reader"
   line — but it is now a **confidentiality marking**, and a marking the client can choose is not a
@@ -1009,7 +1097,7 @@ read. It works across sessions, devices and **either language**.
   on the chart's own row (a `progress` column on `fate_reader_charts`, added by `schema._migrate`
   alongside `owner_name`): `{aspectsLoaded, daiVanLoaded, aspects:[keys], periods:[indexes], lang}`.
   It records *that* the reader opened the aspect summaries / the đại vận overview, *which* of the
-  seven aspect deep-readings they expanded, and *which* đại vận period details they expanded — not the
+  aspect deep-readings they expanded, and *which* đại vận period details they expanded — not the
   readings themselves (those already live in the language-keyed `fate_reader_readings` cache). So it
   is **language-independent**: it names sections, and a resume renders them in whatever language the
   UI is now in. `store.normalise_progress` sanitises every write — dropping unknown aspect keys and

@@ -60,7 +60,32 @@ _ASPECTS = [
     ("hon_nhan", "Hôn nhân & tình duyên"),
     ("ban_be", "Bạn bè & giao tiếp"),
     ("gia_dinh", "Gia đình"),
+    # Four palaces the reading used to skip entirely. A twelve-palace chart read through seven
+    # aspects leaves Phúc Đức (the palace a Vietnamese reader weighs second only to Mệnh), Tử Tức,
+    # Điền Trạch and Huynh Đệ uninterpreted — and the money reading was quietly borrowing Điền Trạch
+    # while no section ever read it on its own terms.
+    ("phuc_duc", "Phúc đức & nội tâm"),
+    ("dien_trach", "Nhà cửa & điền trạch"),
+    ("tu_tuc", "Con cái"),
+    ("huynh_de", "Anh chị em"),
 ]
+
+# The palace each aspect is actually read from, so a section cannot drift onto another palace's
+# ground. Used to build the per-aspect instruction and to name the palace in the prompt.
+_ASPECT_PALACE = {
+    "tong_quan": "Mệnh",
+    "cong_viec": "Quan Lộc",
+    "tai_bach": "Tài Bạch",
+    "suc_khoe": "Tật Ách",
+    "hon_nhan": "Phu Thê",
+    "ban_be": "Nô Bộc",
+    "gia_dinh": "Phụ Mẫu",
+    "phuc_duc": "Phúc Đức",
+    "dien_trach": "Điền Trạch",
+    "tu_tuc": "Tử Tức",
+    "huynh_de": "Huynh Đệ",
+}
+
 
 # --- The grounding rule: the chart is the only source of truth --------------------------------
 #
@@ -101,6 +126,90 @@ _GROUNDING_EN = (
     "star in the wrong place, LOOK IT UP again first: answer with whatever the data says, and if you "
     "were wrong, say so at once and cite the chart line; never defend the earlier answer by "
     "restating the placement arithmetic."
+)
+
+# --- Weighting, non-repetition and falsifiability ------------------------------------------------
+#
+# A reading can be entirely correct about placements and still be worthless, and every fault below was
+# found in a shipped reading by a reader who knows the subject:
+#
+# * **Everything was listed flat.** Thiên Trù, Địa Giải and Ân Quang — decorative phụ tinh — were given
+#   the same sentence weight as a chính tinh and the tứ hóa, so nothing told the reader what actually
+#   decides the reading and what merely tints it.
+# * **The single most important star at Mệnh was missed.** Tuần covered Tuất–Hợi, i.e. it sat on both
+#   Thiên Đồng and Lộc Tồn thủ Mệnh, and the personality section never mentioned it — while still
+#   crediting Lộc Tồn with "preserving resources". That does not weaken a conclusion, it reverses it.
+# * **Mechanical certainties were sold as personal fate.** Lộc Tồn is flanked by Kình Dương and Đà La
+#   in *every* chart that has it, with no exception; presenting that as this person's private burden is
+#   a reasoning error however well it reads. Same for the lưu Kình/Đà pair around the lưu Lộc Tồn.
+# * **Sentences that cannot be wrong.** "Soft outside, firm inside", "thinks things over alone",
+#   "needs to communicate clearly" — swap the name and they still hold, so they carry no information.
+# * **Sections repeated each other.** The đại vận overview restated the personality and career
+#   sections almost verbatim, and Health never read Tật Ách at all — it re-told the annual reading.
+#
+# These are appended to both personas, so every path (aspects, đại vận, chat, comparison) inherits
+# them, and they are deliberately phrased as ordering + budget rules rather than as taste.
+_WEIGHTING_VI = (
+    " THỨ TỰ TRỌNG SỐ (bắt buộc trong MỌI mục): mỗi mục phải lập luận theo đúng thứ tự bốn tầng, "
+    "tầng trên quyết định kết luận, tầng dưới chỉ tô màu. (1) CHÍNH TINH tại cung đang luận cùng độ "
+    "sáng miếu/vượng/đắc/bình/hãm (cung vô chính diệu thì dùng chính tinh mượn và nói rõ là mượn); "
+    "(2) TỨ HÓA chạm vào cung đó — bản mệnh, rồi vận, rồi lưu niên — cùng Lộc Tồn; (3) SAO CẮT VÀ "
+    "SÁT TINH: Tuần, Triệt, Địa Không, Địa Kiếp, Kình Dương, Đà La, Hỏa Tinh, Linh Tinh, Thiên Hình; "
+    "(4) PHỤ TINH — TỐI ĐA BA sao mỗi mục, và chỉ nêu sao nào thật sự đổi kết luận. Tuyệt đối không "
+    "đặt một phụ tinh (Thiên Trù, Địa Giải, Ân Quang, Thiên Quan, Thiên Phúc, Tam Thai, Bát Tọa, "
+    "Long Trì, Phượng Các...) ngang hàng với chính tinh hay tứ hóa, và không mở đầu một đoạn bằng "
+    "phụ tinh. "
+    "TUẦN/TRIỆT ĐÈ LÊN CUNG ĐANG LUẬN LÀ VIỆC PHẢI NÓI ĐẦU TIÊN, ngay sau chính tinh: nó làm chậm, "
+    "làm mờ hoặc làm hỏng chính những sao tốt đóng tại đó, nên không được vừa bỏ qua Tuần/Triệt vừa "
+    "ca ngợi tác dụng của sao bị nó đè — đó là mâu thuẫn tự bác bỏ. "
+    "CÁCH CỤC CƠ HỌC CHỈ ĐƯỢC NHẮC MỘT LẦN: một thế cục là hệ quả tất yếu của một sao khác — Lộc Tồn "
+    "thì LUÔN bị Kình Dương và Đà La giáp hai bên (không có ngoại lệ trong bất kỳ lá số nào), lưu Lộc "
+    "Tồn thì luôn bị lưu Kình/Đà giáp, Tuần và Triệt luôn đóng theo cặp cung liền nhau — phải trình "
+    "bày như một đặc điểm cơ học, nêu tối đa MỘT lần trong toàn bản luận, và KHÔNG được dùng làm luận "
+    "cứ riêng, không lặp lại ở mục khác, không mô tả như gánh nặng riêng của người này. "
+    "KHÔNG VIẾT CÂU KHÔNG THỂ SAI: bỏ mọi câu mà đổi tên chủ thể vẫn đúng (kiểu 'ngoài mềm trong "
+    "cứng', 'hay nghĩ ngợi một mình', 'cần rõ ràng trong giao tiếp', 'nên cân bằng công việc và nghỉ "
+    "ngơi'). Mỗi đoạn phải gắn với ít nhất một sao hoặc một cung có tên trong lá số này, và phải nói "
+    "được điều gì đó cụ thể đến mức người đọc có thể phản bác. Thà viết ngắn còn hơn viết đủ mục bằng "
+    "câu chung chung. "
+    "KHÔNG LẶP GIỮA CÁC MỤC: mỗi mục đọc CUNG CỦA CHÍNH NÓ. Không chép lại nội dung mục khác, không "
+    "kể lại phần tính cách hay nghề nghiệp trong mục đại vận, và không thay phần luận cung bằng phần "
+    "luận năm xem. "
+    "KHÔNG DỌA NGƯỜI ĐỌC: không cảnh báo tai nạn giao thông, dao kéo, máy móc, phẫu thuật, tang sự "
+    "hay những rủi ro cụ thể không kiểm chứng được. Cùng một dữ kiện hãy diễn đạt thành lời khuyên về "
+    "nhịp độ, thứ tự ưu tiên và việc nên kiểm tra định kỳ."
+)
+
+_WEIGHTING_EN = (
+    " WEIGHTING ORDER (required in EVERY section): argue in four tiers, top tier decides the "
+    "conclusion, lower tiers only colour it. (1) the MAJOR STARS in the palace being read with their "
+    "exact brightness (Miếu/Vượng/Đắc/Bình/Hãm; a palace with none is read through its borrowed stars, "
+    "said to be borrowed); (2) the FOUR TRANSFORMATIONS touching that palace — natal, then period, "
+    "then annual — plus Lộc Tồn; (3) the CUTTING AND MALEFIC stars: Tuần, Triệt, Địa Không, Địa Kiếp, "
+    "Kình Dương, Đà La, Hỏa Tinh, Linh Tinh, Thiên Hình; (4) MINOR STARS — AT MOST THREE per section, "
+    "and only where one genuinely changes the conclusion. Never give a minor star (Thiên Trù, Địa "
+    "Giải, Ân Quang, Thiên Quan, Thiên Phúc, Tam Thai, Bát Tọa, Long Trì, Phượng Các…) the same weight "
+    "as a major star or a transformation, and never open a paragraph with one. "
+    "A TUẦN OR TRIỆT SITTING ON THE PALACE YOU ARE READING MUST BE SAID FIRST, right after the major "
+    "stars: it delays, dims or voids the very stars placed there, so you may never skip it and then "
+    "praise what a covered star supposedly delivers — that contradicts itself. "
+    "MECHANICAL FORMATIONS ARE MENTIONED ONCE: a formation that follows automatically from another "
+    "star — Lộc Tồn is ALWAYS flanked by Kình Dương and Đà La, in every chart without exception; the "
+    "annual Lộc Tồn always brings the annual Kình/Đà pair; Tuần and Triệt always cover two adjacent "
+    "palaces — must be presented as mechanics, stated AT MOST ONCE in the whole reading, never used as "
+    "an argument in its own right, never repeated in another section, and never described as this "
+    "person's particular burden. "
+    "NO UNFALSIFIABLE SENTENCES: cut anything that stays true when you swap the subject ('soft "
+    "outside, firm inside', 'thinks things through alone', 'needs to communicate clearly', 'should "
+    "balance work and rest'). Every paragraph must be anchored to at least one star or palace named in "
+    "THIS chart and must say something specific enough that the reader could disagree with it. A short "
+    "section beats a complete-looking one made of generalities. "
+    "NO REPETITION BETWEEN SECTIONS: each section reads ITS OWN palace. Do not restate another "
+    "section, do not retell personality or career inside the major-period reading, and never replace a "
+    "palace reading with the viewing year's reading. "
+    "DO NOT ALARM THE READER: no warnings about traffic accidents, blades, machinery, surgery, "
+    "bereavement or other specific, unverifiable hazards. Express the same chart facts as advice about "
+    "pace, priorities and routine check-ups."
 )
 
 _BASE_PERSONA = (
@@ -159,6 +268,7 @@ _BASE_PERSONA = (
     "biến. Riêng mục 'Tính cách tổng quan' là CHÂN DUNG TRỌN ĐỜI: không được lấy năm xem làm khung, "
     "không mở đầu bằng năm xem, và không được biến nó thành bản luận của một năm. "
     + _GROUNDING_VI
+    + _WEIGHTING_VI
 )
 
 # The English persona mirrors the Vietnamese one so an English reader gets the same grounded,
@@ -228,6 +338,7 @@ _BASE_PERSONA_EN = (
     "frame it around the viewing year, never open it with that year, and never let it turn into a "
     "reading of a single year. "
     + _GROUNDING_EN
+    + _WEIGHTING_EN
 )
 
 _ASPECT_LABELS_EN = {
@@ -238,6 +349,10 @@ _ASPECT_LABELS_EN = {
     "hon_nhan": "Marriage & romance",
     "ban_be": "Friends & communication",
     "gia_dinh": "Family",
+    "phuc_duc": "Inner life & fortune",
+    "dien_trach": "Home & property",
+    "tu_tuc": "Children",
+    "huynh_de": "Siblings",
 }
 
 
@@ -315,11 +430,12 @@ def _chart_brief(chart: dict) -> str:
         lines.append(
             "Tứ trụ (bát tự): " + ", ".join(f"{p['label']} {p['name']}" for p in pillars) + "."
         )
-    lines.append("Các cung và sao:")
+    lines.append(
+        "Các cung và sao — sao đã được XẾP THEO TRỌNG SỐ trong từng cung: [CHÍNH TINH] quyết định, "
+        "rồi [TỨ HÓA/LỘC TỒN], rồi [CẮT/SÁT] (Tuần, Triệt, Không, Kiếp, Kình, Đà, Hỏa, Linh, Hình), "
+        "cuối cùng [PHỤ TINH] chỉ tô màu (tối đa ba sao mỗi mục) và [LƯU] chỉ ứng trong năm xem:"
+    )
     for palace in chart["palaces"]:
-        star_names = ", ".join(
-            s["name"] + (f" ({s['bright']})" if s.get("bright") else "") for s in palace["stars"]
-        ) or "không có sao"
         than = " [an Thân]" if palace.get("isThan") else ""
         dh = palace.get("daiHan")
         dh_note = f" [đại hạn {dh['startAge']}-{dh['endAge']}]" if dh else ""
@@ -330,7 +446,10 @@ def _chart_brief(chart: dict) -> str:
         if palace.get("voChinhDieu"):
             borrowed = ", ".join(palace.get("borrowedStars") or []) or "không có chính tinh đối cung"
             vcd = f" [VÔ CHÍNH DIỆU — mượn {borrowed} từ cung {palace.get('borrowedFrom', '')}]"
-        lines.append(f"- {palace['name']} ({palace['branchName']}){than}{dh_note}{vcd}: {star_names}")
+        lines.append(
+            f"- {palace['name']} ({palace['branchName']}){than}{dh_note}{vcd}: {_tiered_stars(palace)}"
+        )
+
     balance = chart["elementBalance"]
     lines.append(
         "Ngũ hành (từ bát tự): " + ", ".join(f"{k} {v}" for k, v in balance["counts"].items())
@@ -338,6 +457,7 @@ def _chart_brief(chart: dict) -> str:
         + " — đây chỉ là bối cảnh, KHÔNG dùng để suy ra nghề nghiệp."
     )
     lines.extend(_structure_lines(chart))
+    lines.extend(_cut_lines(chart))
     lines.extend(_tu_hoa_lines(chart))
     lines.extend(_star_index_lines(chart))
     rules = chart.get("ruleset")
@@ -348,6 +468,100 @@ def _chart_brief(chart: dict) -> str:
             # rules and does not silently reconcile a conflicting tradition (per the source guidance).
             lines.append(f"Bộ quy tắc an sao: {rules.get('id', '')} — {note}")
     return "\n".join(lines)
+
+
+# The stars that cut a palace, and the malefics — tier 3 of the weighting order. They outrank every
+# phụ tinh however pretty its name, and Tuần/Triệt outrank the rest of the tier because they act on
+# whatever is placed under them rather than beside it.
+_CUT_STARS = ("Tuần", "Triệt")
+_MALEFIC_STARS = (
+    "Địa Không", "Địa Kiếp", "Kình Dương", "Đà La", "Hỏa Tinh", "Linh Tinh", "Thiên Hình", "Kiếp Sát",
+)
+
+
+def _tiered_stars(palace: dict) -> str:
+    """One palace's stars, grouped by the weight they actually carry in a reading.
+
+    The brief used to print every star of a palace in one flat comma list, and the reading duly
+    treated them as equals — a decorative Thiên Trù argued as hard as the chính tinh, while the Tuần
+    covering Mệnh went unmentioned. Grouping is the cheapest possible fix: the model sees the tiers
+    before it writes a word, and the labels match the ordering rule in the persona exactly.
+    """
+    tiers: dict[str, list[str]] = {"chinh": [], "hoa": [], "cut": [], "phu": [], "luu": []}
+    for star in palace.get("stars") or []:
+        name = str(star.get("name") or "")
+        if not name:
+            continue
+        label = name + (f" ({star['bright']})" if star.get("bright") else "")
+        kind = star.get("kind") or "phụ"
+        if kind == "chính":
+            tiers["chinh"].append(label)
+        elif kind == "lưu":
+            tiers["luu"].append(label)
+        elif kind in ("hóa",) or name == "Lộc Tồn":
+            tiers["hoa"].append(label)
+        elif name in _CUT_STARS or name in _MALEFIC_STARS:
+            tiers["cut"].append(label)
+        else:
+            tiers["phu"].append(label)
+    parts = []
+    if tiers["chinh"]:
+        parts.append("[CHÍNH TINH] " + ", ".join(tiers["chinh"]))
+    if tiers["hoa"]:
+        parts.append("[TỨ HÓA/LỘC TỒN] " + ", ".join(tiers["hoa"]))
+    if tiers["cut"]:
+        parts.append("[CẮT/SÁT] " + ", ".join(tiers["cut"]))
+    if tiers["phu"]:
+        parts.append("[PHỤ TINH] " + ", ".join(tiers["phu"]))
+    if tiers["luu"]:
+        parts.append("[LƯU] " + ", ".join(tiers["luu"]))
+    return " | ".join(parts) or "không có sao"
+
+
+def _cut_lines(chart: dict) -> list[str]:
+    """Where Tuần and Triệt fall, and exactly which stars they sit on.
+
+    This is the failure that made the rest of the weighting work necessary. Tuần covered Tuất–Hợi on
+    a chart whose Mệnh is at Hợi, so it lay on both Thiên Đồng and Lộc Tồn thủ Mệnh — and the
+    personality reading never mentioned it while still crediting Lộc Tồn with preserving resources.
+    Both stars were listed correctly in the palace line; being *listed* was not enough. So the engine
+    now states the coverage as its own fact, names the stars underneath, and flags the palaces where
+    a reader will notice the omission immediately (Mệnh, Thân, and the palace of the viewing year).
+    """
+    menh = (chart.get("menh") or {}).get("branchName")
+    than = (chart.get("than") or {}).get("branchName")
+    covered: list[str] = []
+    for palace in chart.get("palaces") or []:
+        cutters = [
+            s["name"] for s in palace.get("stars") or [] if str(s.get("name")) in _CUT_STARS
+        ]
+        if not cutters:
+            continue
+        under = [
+            s["name"] + (f" ({s['bright']})" if s.get("bright") else "")
+            for s in palace.get("stars") or []
+            if s.get("kind") == "chính" or s.get("name") == "Lộc Tồn" or s.get("kind") == "hóa"
+        ]
+        marks = []
+        if palace.get("branchName") == menh:
+            marks.append("ĐÂY LÀ CUNG MỆNH")
+        if palace.get("isThan") or palace.get("branchName") == than:
+            marks.append("đây là cung an Thân")
+        mark = f" [{'; '.join(marks)}]" if marks else ""
+        covered.append(
+            f"- {' và '.join(cutters)} đóng tại {palace.get('name', '')} "
+            f"({palace.get('branchName', '')}){mark}: đè lên "
+            + (", ".join(under) if under else "không có chính tinh/tứ hóa nào")
+        )
+    if not covered:
+        return []
+    return [
+        "TUẦN / TRIỆT — sao CẮT, phải luận NGAY SAU chính tinh của cung bị đè và trước mọi phụ tinh. "
+        "Sao tốt nằm dưới Tuần/Triệt thì chậm, mờ, đến muộn hoặc khó thành khối; tuyệt đối không được "
+        "vừa bỏ qua Tuần/Triệt vừa ca ngợi tác dụng của sao bị đè (Tuần và Triệt luôn đóng theo cặp "
+        "hai cung liền nhau — đó là đặc điểm cơ học, chỉ nêu một lần):",
+        *covered,
+    ]
 
 
 def _luu_focus_lines(luu: dict) -> list[str]:
@@ -503,10 +717,25 @@ def _structure_lines(chart: dict) -> list[str]:
             + " — nội tâm có thể khác hẳn vẻ ngoài của chính tinh thủ Mệnh."
         )
     if h.get("giapMenh"):
-        lines.append(
-            "Mệnh bị kẹp (giáp cách): " + ", ".join(h["giapMenh"])
-            + " — hai cung liền kề kẹp Mệnh hai bên."
-        )
+        giap = ", ".join(h["giapMenh"])
+        line = "Mệnh bị kẹp (giáp cách): " + giap + " — hai cung liền kề kẹp Mệnh hai bên."
+        # Kình Dương and Đà La sit either side of Lộc Tồn in every chart that has it, so "Mệnh giáp
+        # Kình Đà" on a Lộc Tồn Mệnh carries no information about *this* person. A reading that
+        # presented it as a personal burden was reasoning from a definition; say so in the data
+        # rather than hoping the model remembers.
+        menh_stars = {
+            str(s.get("name"))
+            for p in chart.get("palaces") or []
+            if p.get("branchName") == (chart.get("menh") or {}).get("branchName")
+            for s in p.get("stars") or []
+        }
+        if "Lộc Tồn" in menh_stars and "Kình Dương" in giap and "Đà La" in giap:
+            line += (
+                " LƯU Ý CƠ HỌC: Lộc Tồn thủ Mệnh thì LUÔN bị Kình Dương và Đà La giáp — đúng với mọi "
+                "lá số có Lộc Tồn, không có ngoại lệ. Chỉ được nêu tối đa MỘT lần như một đặc điểm "
+                "cơ học, không dùng làm luận cứ riêng và không mô tả như gánh nặng riêng của người này."
+            )
+        lines.append(line)
     return lines
 
 
@@ -611,38 +840,92 @@ def _star_index_lines(chart: dict) -> list[str]:
     ]
 
 
+def _brief_for(chart: dict, lang: str) -> str:
+    """The chart brief the model reads, plus — in English — the star names the chart board shows.
+
+    The engine is Vietnamese to the bone, so an English reading used to describe "Thiên Đồng (Đắc)"
+    while the chart printed beside it said "Heavenly Harmony (Thiên Đồng)": the reader had to
+    cross-reference two vocabularies to check a single claim, which is exactly what a reading must
+    never make them do. The glossary handed over here is the *same* deterministic table
+    ``translate.py`` uses for the board, so the prose and the picture agree by construction.
+
+    Imported lazily because ``translate`` imports this module.
+    """
+    brief = _chart_brief(chart)
+    if _norm_lang(lang) != "en":
+        return brief
+    try:
+        from .translate import _STAR_EN, _PALACE_EN  # noqa: PLC0415 — avoids a circular import.
+    except ImportError:  # pragma: no cover — translate is part of the app, but never fail a reading.
+        return brief
+    names: list[str] = []
+    seen: set[str] = set()
+    for palace in chart.get("palaces") or []:
+        for star in palace.get("stars") or []:
+            name = str(star.get("name") or "")
+            base = name[2:] if name.startswith("L.") else name
+            english = _STAR_EN.get(base)
+            if english and base not in seen:
+                seen.add(base)
+                names.append(f"{base} = {english}")
+    if not names:
+        return brief
+    palaces = "; ".join(f"{vi} = {en}" for vi, en in _PALACE_EN.items())
+    return (
+        brief
+        + "\n\nENGLISH NAMES — the chart board shown to this reader is labelled with these exact "
+        "names, so use them and never a name of your own. Write each star as its English name with "
+        "the Vietnamese in parentheses the FIRST time it appears in a section (the table already "
+        "carries that form), and the same for palaces.\nStars: "
+        + "; ".join(names)
+        + ".\nPalaces: "
+        + palaces
+        + "."
+    )
+
+
 def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
     """Concise summary of every life aspect; returns ``{key: summary}``.
 
     This is the *summary-first* layer: each value is a short 2-3 sentence overview so the reader sees
-    all seven aspects at a glance, then clicks one to fetch the deep reading via
+    every aspect at a glance, then clicks one to fetch the deep reading via
     :func:`interpret_aspect_detail`.
     """
     lang = _norm_lang(lang)
-    brief = _chart_brief(chart)
+    brief = _brief_for(chart, lang)
     keys = ", ".join(f'"{k}"' for k, _ in _ASPECTS)
+    count = len(_ASPECTS)
     if lang == "en":
-        labels = "; ".join(f"{k} = {_ASPECT_LABELS_EN[k]}" for k, _ in _ASPECTS)
+        labels = "; ".join(
+            f"{k} = {_ASPECT_LABELS_EN[k]} (palace {_ASPECT_PALACE[k]})" for k, _ in _ASPECTS
+        )
         instructions = (
             _BASE_PERSONA_EN
-            + " Summarise the chart across seven life aspects. Return ONLY a single valid JSON "
-            + f"object with exactly these keys: {keys}. Meaning of the keys: {labels}. "
+            + f" Summarise the chart across {count} life aspects. Return ONLY a single valid JSON "
+            + f"object with exactly these keys: {keys}. Meaning of the keys, with the palace each one "
+            + f"is read from: {labels}. "
             + "Each value is a CONCISE 2-3 sentence summary in English capturing the core of that "
             + "aspect and its single most important point; the reader will open a detailed reading "
             + "separately, so do not try to be exhaustive here. "
+            + "Read each aspect from ITS OWN palace, lead with that palace's major stars and their "
+            + "brightness (and any Tuần/Triệt covering it), and make every summary say something "
+            + "that could only be said about THIS chart — no two summaries may make the same point. "
             + "For \"tong_quan\" specifically, describe lifelong character from the natal chart only "
             + "— do not mention the viewing year, its annual stars or its transformations there. "
             + "Add nothing outside the JSON object."
         )
     else:
-        labels = "; ".join(f"{k} = {label}" for k, label in _ASPECTS)
+        labels = "; ".join(f"{k} = {label} (cung {_ASPECT_PALACE[k]})" for k, label in _ASPECTS)
         instructions = (
             _BASE_PERSONA
-            + " Hãy TÓM TẮT lá số theo bảy khía cạnh. Trả về DUY NHẤT một đối tượng JSON hợp lệ, "
-            + f"với đúng các khóa: {keys}. Ý nghĩa các khóa: {labels}. "
+            + f" Hãy TÓM TẮT lá số theo {count} khía cạnh. Trả về DUY NHẤT một đối tượng JSON hợp lệ, "
+            + f"với đúng các khóa: {keys}. Ý nghĩa các khóa, kèm cung phải đọc cho từng khóa: {labels}. "
             + "Mỗi giá trị là một đoạn TÓM TẮT ngắn gọn 2-3 câu tiếng Việt nêu cốt lõi của khía cạnh "
             + "đó và điểm quan trọng nhất; người xem sẽ mở phần luận giải chi tiết riêng, nên không "
             + "cần liệt kê đầy đủ ở đây. "
+            + "Mỗi khóa phải đọc ĐÚNG CUNG CỦA NÓ, mở đầu bằng chính tinh và độ sáng tại cung đó "
+            + "(kèm Tuần/Triệt nếu có đè lên cung), và phải nói được điều chỉ đúng với lá số NÀY — "
+            + "không khóa nào được lặp lại ý của khóa khác. "
             + "Riêng khóa \"tong_quan\", chỉ mô tả tính cách trọn đời theo lá số gốc — không nhắc "
             + "đến năm xem, sao lưu hay tứ hóa lưu niên ở mục này. "
             + "Không thêm chữ nào ngoài đối tượng JSON."
@@ -726,6 +1009,74 @@ def dai_van_periods(chart: dict) -> list[dict]:
 # reading came back organised around 2026, its stars and its tứ hóa. Character is what the natal
 # chart says, and a year cannot change it — only how it is currently expressed. So this aspect gets
 # an explicit override rather than relying on the model to weigh two competing instructions.
+# What each palace is actually asked about, so a section reads its own ground instead of drifting
+# into the neighbouring one. Only the aspects that take the generic instruction need an entry;
+# tong_quan, tai_bach and suc_khoe carry notes of their own.
+_ASPECT_FOCUS_VI = {
+    "hon_nhan": (
+        " Nói về cách người này chọn bạn đời và sống trong hôn nhân, thời điểm dễ thành, và điều gì "
+        "trong lá số làm quan hệ căng — không nói thay phần tính cách."
+    ),
+    "ban_be": (
+        " Nói về chất lượng của người xung quanh (cấp dưới, đồng nghiệp, bạn), người này được giúp "
+        "hay bị dựa vào, và cách giao tiếp thực tế — không kết luận chung chung kiểu 'cần cởi mở hơn'."
+    ),
+    "gia_dinh": (
+        " Đọc cung Phụ Mẫu: quan hệ với cha mẹ và người trên, sự nâng đỡ hay áp lực từ họ, và thời "
+        "điểm quan hệ đó chuyển."
+    ),
+    "phuc_duc": (
+        " Cung Phúc Đức nói về đời sống nội tâm, phúc phần thừa hưởng, cái người này thấy là 'đủ', và "
+        "gốc của bất an hay bình an — đây cũng là cung mà tiền bạc và sức khỏe đều soi vào, nên nêu rõ "
+        "chỗ nó chạm sang hai lĩnh vực đó."
+    ),
+    "dien_trach": (
+        " Cung Điền Trạch là kho của cải và nhà cửa: tài sản có giữ được không, nhà đất mua hay thừa "
+        "kế, môi trường sống, và các vận mà tứ hóa rơi vào đây."
+    ),
+    "tu_tuc": (
+        " Cung Tử Tức nói về con cái và cả sức sáng tạo: quan hệ với con theo lá số, thời điểm thuận, "
+        "và điều cần lưu ý — viết nhẹ tay, không phán về khả năng sinh sản."
+    ),
+    "huynh_de": (
+        " Cung Huynh Đệ nói về anh chị em và cả cộng sự ngang hàng: nương tựa được hay không, ai là "
+        "người gánh, và thời điểm quan hệ đó đổi."
+    ),
+}
+
+_ASPECT_FOCUS_EN = {
+    "hon_nhan": (
+        " Speak to how this person chooses a partner and behaves inside a marriage, when it is most "
+        "likely to settle, and what in the chart strains it — do not restate the personality section."
+    ),
+    "ban_be": (
+        " Speak to the quality of the people around them (subordinates, colleagues, friends), whether "
+        "they are supported or leaned on, and how they actually communicate — no generic 'be more open'."
+    ),
+    "gia_dinh": (
+        " Read the Phụ Mẫu palace: the relationship with parents and elders, the support or pressure "
+        "coming from them, and when that relationship shifts."
+    ),
+    "phuc_duc": (
+        " Phúc Đức is the inner life, inherited fortune, what this person counts as 'enough', and "
+        "where unease or peace comes from — money and health both look into this palace, so say where "
+        "it touches those two."
+    ),
+    "dien_trach": (
+        " Điền Trạch is the store of wealth and the home: whether assets are kept, property bought or "
+        "inherited, the living environment, and the periods whose transformations land here."
+    ),
+    "tu_tuc": (
+        " Tử Tức covers children and creative offspring: what the chart says about children and the "
+        "relationship with them, favourable timing, and what to watch — written gently, with no "
+        "verdict on fertility."
+    ),
+    "huynh_de": (
+        " Huynh Đệ covers siblings and equal-standing partners: whether they can be relied on, who "
+        "carries whom, and when that changes."
+    ),
+}
+
 _TONG_QUAN_NOTE_VI = (
     " Riêng về tính cách, đây là CHÂN DUNG TRỌN ĐỜI, KHÔNG phải bản luận của một năm. Hãy luận từ "
     "chính tinh và độ sáng tại Mệnh, cung Thân, cung Thiên Di xung chiếu, các sát tinh tại Mệnh và "
@@ -767,21 +1118,26 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
         raise LLMError(
             "Khía cạnh không hợp lệ." if lang != "en" else "That aspect is not recognised."
         )
-    brief = _chart_brief(chart)
+    brief = _brief_for(chart, lang)
     if lang == "en":
         label = _ASPECT_LABELS_EN[key]
         if key == "suc_khoe":
             aspect_note = (
-                " For health specifically, analyse the body through the Five Elements: take each "
-                "element that is in EXCESS or DEFICIENCY in this chart and map it to the organs and "
-                "tendencies it governs (Metal -> lungs, respiratory tract, skin; Water -> kidneys, "
-                "circulation, cold extremities, low blood pressure and a tendency to low mood; Wood "
-                "-> liver, tendons; Fire -> heart, blood, warmth; Earth -> spleen/stomach, digestion, "
-                "joints and bones), and explain WHY from the chart (e.g. an element that is too strong "
-                "over-controls another; a branch clash such as Sửu-Mùi or Thìn phá Sửu unsettles Earth). "
-                "Then say which upcoming đại vận or run of years eases or aggravates it. Start with "
-                "the viewing year: identify Lưu Mệnh and the annual stars/transformations in its "
-                "rotated palace before discussing the natal Health palace."
+                " For health specifically, START from the natal Tật Ách palace — its major stars and "
+                "their exact brightness (or, if it has none, the stars it borrows and from where), "
+                "any Tuần/Triệt covering it, then the malefics sitting there, and only then up to "
+                "three minor stars. Say what KIND of wear the chart implies (sudden versus "
+                "long-smouldering; which system is involved) and why, from those stars. Then analyse "
+                "the body through the Five Elements: take each element in EXCESS or DEFICIENCY and "
+                "map it to the organs and tendencies it governs (Metal -> lungs, respiratory tract, "
+                "skin; Water -> kidneys, circulation, cold extremities, low blood pressure and a "
+                "tendency to low mood; Wood -> liver, tendons; Fire -> heart, blood, warmth; Earth "
+                "-> spleen/stomach, digestion, joints and bones), explaining WHY from the chart (an "
+                "over-strong element over-controls another; a branch clash such as Sửu-Mùi or Thìn "
+                "phá Sửu unsettles Earth). Then say which upcoming đại vận or run of years eases or "
+                "aggravates it. The viewing year has its own section, so give it AT MOST one closing "
+                "sentence here, phrased as pace and routine check-ups — never as a warning about "
+                "accidents, blades, machinery or surgery."
             )
         elif key == "tai_bach":
             aspect_note = (
@@ -798,9 +1154,14 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
             aspect_note = _TONG_QUAN_NOTE_EN
         else:
             aspect_note = (
-                " Identify the most favourable structural window for this aspect — the đại vận and the "
-                "specific years within it when the governing stars are strongest — and the periods to "
-                "be careful, always tied to the chart's stars and element balance."
+                f" Read this aspect from the {_ASPECT_PALACE.get(key, '')} palace — its major stars "
+                "and their brightness (or the borrowed ones if it has none), any Tuần/Triệt covering "
+                "it, the transformations touching it, and only then the malefics and at most three "
+                "minor stars; plus its facing palace and its trine."
+                + _ASPECT_FOCUS_EN.get(key, "")
+                + " Then identify the most favourable structural window for this aspect — the đại vận "
+                "and the specific years within it when the governing stars are strongest — and the "
+                "periods to be careful, always tied to the chart's stars and element balance."
             )
         instructions = (
             _BASE_PERSONA_EN
@@ -821,15 +1182,21 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
         label = dict(_ASPECTS)[key]
         if key == "suc_khoe":
             aspect_note = (
-                " Riêng về sức khỏe, hãy phân tích cơ thể theo Ngũ Hành: với mỗi hành đang THỪA hoặc "
+                " Riêng về sức khỏe, hãy BẮT ĐẦU từ cung Tật Ách nguyên cục — chính tinh và đúng độ "
+                "sáng của nó (hoặc, nếu vô chính diệu, chính tinh mượn và mượn từ cung nào), Tuần/"
+                "Triệt có đè lên cung không, rồi các sát tinh đóng tại đó, sau cùng mới tối đa ba "
+                "phụ tinh. Nói rõ KIỂU hao tổn mà lá số hàm ý (đột ngột hay âm ỉ kéo dài; liên quan "
+                "đến hệ cơ quan nào) và vì sao, căn cứ vào chính những sao đó. Sau đó phân tích cơ "
+                "thể theo Ngũ Hành: với mỗi hành đang THỪA hoặc "
                 "THIẾU trong lá số này, ứng vào các tạng phủ và xu hướng mà hành đó chủ quản (Kim -> "
                 "phổi, đường hô hấp, da; Thủy -> thận, tuần hoàn, tay chân lạnh, huyết áp thấp và dễ "
                 "trầm; Mộc -> gan, gân; Hỏa -> tim, huyết, sự ấm; Thổ -> tỳ vị, tiêu hóa, khớp và "
                 "xương), và giải thích LÝ DO từ lá số (ví dụ một hành quá vượng thì khắc hành khác; "
                 "một thế xung như Sửu-Mùi hay Thìn phá Sửu làm Thổ bất an). Sau đó nêu đại vận hoặc "
-                "giai đoạn năm sắp tới giúp cải thiện hay làm nặng thêm. Hãy bắt đầu bằng năm xem hiện "
-                "tại: xác định Lưu Mệnh và các sao/tứ hóa lưu niên trong cung đã xoay theo năm, rồi "
-                "mới đi vào cung Tật Ách nguyên cục."
+                "giai đoạn năm sắp tới giúp cải thiện hay làm nặng thêm. Năm xem đã có mục riêng, "
+                "nên ở đây chỉ được nhắc TỐI ĐA MỘT câu ở cuối, diễn đạt thành lời khuyên về nhịp độ "
+                "và việc kiểm tra định kỳ — tuyệt đối không cảnh báo tai nạn giao thông, dao kéo, "
+                "máy móc hay phẫu thuật."
             )
         elif key == "tai_bach":
             aspect_note = (
@@ -846,9 +1213,14 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
             aspect_note = _TONG_QUAN_NOTE_VI
         else:
             aspect_note = (
-                " Hãy chỉ ra giai đoạn thuận lợi nhất theo cấu trúc cho khía cạnh này — đại vận và các "
-                "năm cụ thể trong đó khi các sao chủ về khía cạnh này hiển lộ mạnh nhất — và các giai "
-                "đoạn cần thận trọng, luôn gắn với sao và ngũ hành của lá số."
+                f" Hãy đọc khía cạnh này từ CUNG {_ASPECT_PALACE.get(key, '')} — chính tinh và độ "
+                "sáng tại đó (hoặc chính tinh mượn nếu vô chính diệu), Tuần/Triệt đè lên cung, tứ "
+                "hóa chạm vào cung, rồi mới đến sát tinh và tối đa ba phụ tinh; kèm cung xung chiếu "
+                "và thế tam hợp của nó."
+                + _ASPECT_FOCUS_VI.get(key, "")
+                + " Sau đó chỉ ra giai đoạn thuận lợi nhất theo cấu trúc cho khía cạnh này — đại vận "
+                "và các năm cụ thể trong đó khi các sao chủ về khía cạnh này hiển lộ mạnh nhất — và "
+                "các giai đoạn cần thận trọng, luôn gắn với sao và ngũ hành của lá số."
             )
         instructions = (
             _BASE_PERSONA
@@ -881,7 +1253,7 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
     lets the reader see the shape of the life first, then drill into any one đại vận.
     """
     lang = _norm_lang(lang)
-    brief = _chart_brief(chart)
+    brief = _brief_for(chart, lang)
     periods = _eligible_dai_van(chart)
     if not periods:
         raise LLMError(
@@ -911,6 +1283,10 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             + "In 2-4 short paragraphs, describe the overall arc of the life across the "
             + "decades: which periods look strongest and which hardest and why (grounded in the "
             + "palaces, stars, tứ hóa and the five-element balance), and the through-line of advice. "
+            + "This section is about MOVEMENT and TIMING only: it must not restate the personality or "
+            + "career sections, must not re-describe who this person is, and every claim must be tied "
+            + "to a named period and the palace it rotates onto. Say where the turns are — which "
+            + "period hands over to which, and what changes at the handover. "
             + "Do NOT go year by year here — that belongs to the per-period detail. No JSON, no "
             + "headings, no bullet list."
         )
@@ -920,7 +1296,11 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             + " Hãy viết phần TỔNG QUAN ngắn gọn cho chuỗi đại vận được liệt kê dưới đây. "
             + "Trong 2-4 đoạn văn ngắn, mô tả cung đường chung của cuộc đời qua các đại vận: những "
             + "giai đoạn mạnh nhất và khó khăn nhất, vì sao (dựa trên cung, chính tinh, tứ hóa và cân "
-            + "bằng ngũ hành), cùng mạch lời khuyên xuyên suốt. KHÔNG luận theo từng năm ở đây — phần "
+            + "bằng ngũ hành), cùng mạch lời khuyên xuyên suốt. Mục này CHỈ nói về SỰ CHUYỂN ĐỘNG và "
+            + "THỜI ĐIỂM: không được kể lại mục tính cách hay mục công việc, không mô tả lại con người "
+            + "này là ai, và mọi nhận định phải gắn với một đại vận cụ thể cùng cung mà vận đó xoay "
+            + "tới. Hãy nói rõ các mốc chuyển: vận nào giao sang vận nào, và cái gì đổi ở chỗ giao đó. "
+            + "KHÔNG luận theo từng năm ở đây — phần "
             + "đó dành cho luận giải chi tiết từng đại vận. Không dùng JSON, không thêm tiêu đề, không "
             + "gạch đầu dòng."
         )
@@ -938,7 +1318,7 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
             if lang != "en"
             else "That major period was not found (or it begins past age 80)."
         )
-    brief = _chart_brief(chart)
+    brief = _brief_for(chart, lang)
     years = _period_years(chart, period)
     end_age = int(period["endAge"])
     stars_text = ", ".join(period["stars"]) or (
@@ -1007,7 +1387,7 @@ def answer_question(chart: dict, question: str, history: list[dict], lang: str =
     question = (question or "").strip()
     if not question:
         raise LLMError("Chưa có câu hỏi nào." if lang != "en" else "No question was asked.")
-    brief = _chart_brief(chart)
+    brief = _brief_for(chart, lang)
     convo = ""
     for turn in (history or [])[-8:]:
         if lang == "en":

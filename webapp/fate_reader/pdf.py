@@ -46,8 +46,8 @@ FONT = "DejaVu"
 HEADING = "\u25b8"
 SUBHEADING = "\u25b9"
 
-# Bounds on an untrusted body. Generous enough for the longest full reading (seven aspects + ten đại
-# vận periods, each several hundred words) and small enough that no request can exhaust the worker.
+# Bounds on an untrusted body. Generous enough for the longest full reading (every life aspect + ten
+# đại vận periods, each several hundred words) and small enough that no request can exhaust the worker.
 MAX_SECTIONS = 40
 MAX_LINES = 3000
 MAX_LINE_CHARS = 6000
@@ -157,7 +157,40 @@ class _Doc(FPDF if FPDF is not None else object):
         self.set_y(-13)
         self.set_font(FONT, "", 8)
         self.set_text_color(*MUTED)
-        self.cell(0, 6, f"{FOOTER_TEXT}  ·  {self.page_no()}", align="C")
+        # Wrapped in em dashes and given a page label so that when the file is read as *text* — by a
+        # copy-paste, a screen reader or an AI asked to review the reading — the marking is plainly a
+        # page artefact and not a clause of the sentence it happens to fall between.
+        self.cell(0, 6, f"— {FOOTER_TEXT} — page {self.page_no()} —", align="C")
+
+
+def _fits(pdf, height: float) -> bool:
+    """Whether ``height`` mm still fits above the bottom margin of the current page."""
+    return pdf.get_y() + height <= pdf.h - pdf.b_margin
+
+
+def _keep_together(pdf, height: float) -> None:
+    """Start a new page when a block would be split, unless it is taller than a page anyway.
+
+    A running footer plus a paragraph that straddles a page break reads, in the extracted text, as
+    the confidentiality marking shoved into the middle of a sentence — which is exactly what a
+    reader reported on pages 1 and 2. Paragraphs in a reading are short, so the fix is simply not to
+    split one: if it does not fit in what is left of the page but would fit on an empty one, it
+    starts on the next page. A block genuinely taller than a page still flows, because refusing to
+    draw it would lose content.
+    """
+    body = pdf.h - pdf.t_margin - pdf.b_margin
+    if height <= body and not _fits(pdf, height):
+        pdf.add_page()
+
+
+def _measure(pdf, width: float, line_height: float, text: str) -> float:
+    """The height ``text`` will occupy, without drawing it (fpdf2's dry run)."""
+    try:
+        return float(
+            pdf.multi_cell(width, line_height, text, align="L", dry_run=True, output="HEIGHT")
+        )
+    except Exception:  # pragma: no cover — a measuring failure must never cost the document.
+        return 0.0
 
 
 def build(doc: dict) -> bytes:
@@ -235,6 +268,9 @@ def _section(pdf, section: dict) -> None:
             pdf.ln(1.5)
             pdf.set_font(FONT, "B", 11.5)
             pdf.set_text_color(*INK)
+            # A sub-heading alone at the foot of a page is the other way a thought gets cut in two:
+            # keep it with a couple of lines of whatever follows it.
+            _keep_together(pdf, 18)
             pdf.set_x(pdf.l_margin)
             pdf.multi_cell(0, 5.8, line[len(HEADING):].strip(), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
             pdf.ln(0.8)
@@ -242,6 +278,7 @@ def _section(pdf, section: dict) -> None:
             pdf.ln(1.2)
             pdf.set_font(FONT, "B", 10.5)
             pdf.set_text_color(*MUTED)
+            _keep_together(pdf, 16)
             pdf.set_x(pdf.l_margin + 6)
             pdf.multi_cell(
                 pdf.w - pdf.r_margin - pdf.l_margin - 6,
@@ -256,15 +293,21 @@ def _section(pdf, section: dict) -> None:
 
 
 def _bullet(pdf, text: str) -> None:
-    """A paragraph as a hanging-indent bullet, so wrapped lines align under the first word."""
+    """A paragraph as a hanging-indent bullet, so wrapped lines align under the first word.
+
+    Measured first and moved whole to the next page when it would otherwise straddle the break —
+    see :func:`_keep_together`.
+    """
     left = pdf.l_margin + 6
     pdf.set_font(FONT, "", 10.5)
     pdf.set_text_color(*INK)
+    width = pdf.w - pdf.r_margin - left - 4
+    _keep_together(pdf, _measure(pdf, width, 5.4, text))
     pdf.set_x(left)
     pdf.cell(4, 5.4, "\u2022")
     pdf.set_x(left + 4)
     pdf.multi_cell(
-        pdf.w - pdf.r_margin - left - 4,
+        width,
         5.4,
         text,
         align="L",

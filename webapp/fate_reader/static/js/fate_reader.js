@@ -224,7 +224,7 @@
       "read.fail": "Không luận giải được.",
       "read.conn": "Lỗi kết nối.",
       "read.empty": "Chưa có nội dung luận giải.",
-      "read.summaryHint": "Tóm tắt bảy khía cạnh — bấm một khía cạnh để xem luận giải chi tiết.",
+      "read.summaryHint": "Tóm tắt các khía cạnh — bấm một khía cạnh để xem luận giải chi tiết.",
       "read.detailShow": "Xem chi tiết",
       "read.detailHide": "Thu gọn",
       "read.detailLoading": "Đang luận giải chi tiết…",
@@ -426,7 +426,7 @@
       "read.fail": "Could not produce a reading.",
       "read.conn": "Connection error.",
       "read.empty": "No reading available yet.",
-      "read.summaryHint": "A summary of all seven aspects — tap one to read the detailed interpretation.",
+      "read.summaryHint": "A summary of every aspect — tap one to read the detailed interpretation.",
       "read.detailShow": "Show details",
       "read.detailHide": "Hide details",
       "read.detailLoading": "Interpreting in depth…",
@@ -3385,6 +3385,10 @@
       hon_nhan: "Hôn nhân & tình duyên",
       ban_be: "Bạn bè & giao tiếp",
       gia_dinh: "Gia đình",
+      phuc_duc: "Phúc đức & nội tâm",
+      dien_trach: "Nhà cửa & điền trạch",
+      tu_tuc: "Con cái",
+      huynh_de: "Anh chị em",
     },
     en: {
       tong_quan: "Overall character",
@@ -3394,6 +3398,10 @@
       hon_nhan: "Marriage & romance",
       ban_be: "Friends & social life",
       gia_dinh: "Family",
+      phuc_duc: "Inner life & fortune",
+      dien_trach: "Home & property",
+      tu_tuc: "Children",
+      huynh_de: "Siblings",
     },
   };
 
@@ -3405,7 +3413,8 @@
   function renderAspects(aspects) {
     var target = $("fr-aspects");
     target.innerHTML = "";
-    var order = ["tong_quan", "cong_viec", "tai_bach", "suc_khoe", "hon_nhan", "ban_be", "gia_dinh"];
+    var order = ["tong_quan", "cong_viec", "tai_bach", "suc_khoe", "hon_nhan", "ban_be", "gia_dinh",
+      "phuc_duc", "dien_trach", "tu_tuc", "huynh_de"];
     var any = false;
     var hint = document.createElement("p");
     hint.className = "fr-note fr-aspects-hint";

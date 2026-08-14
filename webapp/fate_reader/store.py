@@ -31,10 +31,12 @@ SAVE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
 MAX_NAME_LEN = 120
 MAX_CHARTS_PER_USER = 200
 
-# The seven aspect keys and the đại vận index range the reader can open. Progress is validated against
+# The aspect keys and the đại vận index range the reader can open. Progress is validated against
 # these so a stored blob can never grow unbounded or carry junk — it only ever names real sections.
+# Kept in step with ``llm._ASPECTS``: a key missing here is a section a saved chart cannot resume.
 _ASPECT_KEYS = {
     "tong_quan", "cong_viec", "tai_bach", "suc_khoe", "hon_nhan", "ban_be", "gia_dinh",
+    "phuc_duc", "dien_trach", "tu_tuc", "huynh_de",
 }
 _MAX_PERIOD_INDEX = 20  # đại vận periods are capped near age 80; 20 is a generous ceiling.
 
