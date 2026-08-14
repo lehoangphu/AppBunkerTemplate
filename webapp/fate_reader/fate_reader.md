@@ -128,6 +128,41 @@ The engine implements the standard algorithm, verified against published "an sao
   and a period hóa land on the same star, **Lộc-Kỵ trùng phùng** (chiết Lộc) where they conflict, and
   Triệt/Tuần sitting on the period's own palace. `RULESET.daiVanTuHoaRoot` records the rule as
   `cung_dai_van_ngu_ho_don`.
+- **Two periods always share a tứ hóa set — `sameTuHoaAs`.** Ngũ Hổ Độn hands **twelve** palaces only
+  **ten** stems, so exactly **two pairs** of palaces repeat a stem, and the two đại vận on those
+  palaces have *identical* transformations. For a Nhâm year: Dần and Tý are both Nhâm, Mão and Sửu
+  are both Quý. Each period therefore carries `sameTuHoaAs` (the index of its twin), and the brief
+  says so in words. This corrects an over-correction: the persona used to assert that "each period
+  has its own stem and therefore its own set", which is true of ten periods and false of the other
+  two, and a reading that believed it presented one repeated set as four unrelated phases.
+- **When the period stem *is* the birth stem, all four hóa double — not just the Kỵ.** The note now
+  says so explicitly, because the failure mode was specific and repeatable: a reading would spot the
+  doubled Hóa Kỵ ("song Kỵ on Vũ Khúc"), then discuss the period's Lộc, Quyền and Khoa as if they
+  were fresh influences of the decade — when they are exactly as doubled as the Kỵ. Such a decade
+  **amplifies** what the chart already says; it introduces nothing new.
+- **Every đại vận hóa is reported in two palace layers — `tuHoa[].palaceDaiVan`.** A đại vận
+  re-anchors the twelve palaces on its own palace as Mệnh vận (`tuvi._dai_van_palace_name`), so each
+  transformation has a natal palace *and* a period palace, and they say different things. The brief
+  prints both as `Lộc Thiên Lương (Thiên Di nguyên cục → Điền Trạch vận)`. The natal layer says which
+  lifelong area is touched; the period layer says what the ten years actually revolve around — a Hóa
+  Kỵ in natal Phụ Mẫu that lands on Phu Thê vận is a marriage-finance decade, and nothing in the
+  natal layer alone reveals that.
+- **Structural facts the reading kept missing — `highlights` (`llm._structure_lines`).** All four are
+  derivable from the palace list, and all four were being got wrong or skipped:
+  - `cachCuc` — which of Sát Phá Tham / Cơ Nguyệt Đồng Lương / Tử Phủ Vũ Tướng / Cự Nhật the Mệnh
+    trine (branch, ±4) plus the facing palace assemble, each with `found`, `missing` and `complete`.
+    **Career direction is grounded here and in Quan Lộc, not in the bát tự element tally**, which the
+    brief now labels as background only. Reporting `missing` matters: a three-of-four grouping must
+    be called partial, never "đầy đủ".
+  - `thanPalace` — Thân's palace, flagged as governing the second half of life and mandatory to
+    interpret. A vô-chính-diệu Thân is reported with the palace lending its stars, because that
+    lending ties the two life areas together.
+  - `facingPalace` / `facingStars` / `facingSatTinh` — Thiên Di shines on Mệnh for life, so the
+    personality description has to weigh it; `menhSatTinh` does the same for malefics sitting *in*
+    Mệnh. An outwardly easy-going Mệnh can be very different inside.
+  - `giapMenh` — giáp cách: which pairs flank Mệnh on both sides (giáp Kình Đà, giáp Không Kiếp,
+    giáp Hỏa Linh, giáp Tả Hữu, giáp Xương Khúc, giáp Khôi Việt). Kình Dương and Đà La always flank
+    Lộc Tồn, so a Mệnh beside Lộc Tồn is squeezed by both — load-bearing, and invisible in a star list.
 - **Vô chính diệu & mượn sao** — a palace with no chính tinh is flagged `voChinhDieu`, with
   `borrowedStars` (the facing palace's chính tinh, with their brightness) and `borrowedFrom` (that
   branch). Phụ tinh do **not** make a palace "có chính diệu", so this cannot be inferred from a star
@@ -178,7 +213,10 @@ The engine implements the standard algorithm, verified against published "an sao
   once each), so it wrongly reported "nhiều Thủy" for everyone. The engine names the strongest/weakest
   element and seeds a one-line personality note from the Mệnh stars. This is the "does this chart feel
   like me?" check that most often exposes a **wrong birth hour**. The Cục element is reported alongside
-  (`cucElement`) but deliberately kept out of the tally, which is pure Tứ Trụ.
+  (`cucElement`) but deliberately kept out of the tally, which is pure Tứ Trụ. `highlights` also
+  carries the structural facts described above — `cachCuc`, `thanPalace`, `facingPalace` /
+  `facingStars` / `facingSatTinh`, `menhSatTinh` and `giapMenh` — and the element tally is explicitly
+  labelled *background* in the brief so a career reading is never derived from it.
 
 ## Routes
 
@@ -334,8 +372,9 @@ through `cache.py` before touching terra:
   are fed facts the brief never carries — the đại vận age spans, for instance. So a prompt or
   fact change leaves every stored reading of that kind stale under an unchanged key, and it would be
   served forever. Bump that kind's version and the key moves, retiring the old rows without touching
-  the others. `dai_van` and `dai_van_detail` are at **v2** (the age-80 truncation fix); everything
-  absent from the map is v1.
+  the others. `dai_van` and `dai_van_detail` are at **v3** (the age-80 truncation fix, then the
+  shared-stem / two-layer / structural-facts rewrite); `aspects` and `aspect_detail` are at **v2**
+  (the persona change reaches them too); everything absent from the map is v1.
 - **Two tiers.** An in-process LRU (`cache._MEM_MAX`, ~1024 entries) for instant hits, backed by the
   `fate_reader_readings` table so a reading survives a restart and is shared across the process's
   threads. A DB miss just costs the original terra call — the cache is never load-bearing.

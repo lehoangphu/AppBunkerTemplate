@@ -129,10 +129,11 @@ def _ensure_schema() -> bool:
 
 # Bump a kind's version when the facts or the prompt behind that kind of reading change, so a reading
 # written under the old wording is not served forever afterwards. The chart brief is part of the key,
-# but the đại vận prompts carry age spans and instructions the brief never sees — when the boundary
-# period stopped being truncated at age 80, every stored đại vận reading still said "đến 80 tuổi".
-# Kinds absent from this map are version 1.
-_KIND_VERSION = {"dai_van": 2, "dai_van_detail": 2}
+# but the prompts and the persona are not — when the boundary period stopped being truncated at age
+# 80, every stored đại vận reading still said "đến 80 tuổi", and when the persona stopped claiming
+# that no two periods share a tứ hóa set, every stored reading still read the repeats as four
+# separate phases. Kinds absent from this map are version 1.
+_KIND_VERSION = {"dai_van": 3, "dai_van_detail": 3, "aspects": 2, "aspect_detail": 2}
 
 
 def _key(kind: str, lang: str, index, chart: dict) -> str:
