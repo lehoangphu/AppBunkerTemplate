@@ -404,7 +404,23 @@ Tài Bạch first (or the chính tinh it borrows when vô chính diệu), then t
 what drains it — naming the Hóa Lộc/Lộc Tồn that feed it and the Hóa Kỵ, Không/Kiếp, Triệt/Tuần that
 do not. Money is a **seventh aspect of its own**, not a paragraph inside Công việc: the chart has a
 dedicated wealth palace and a reading without it left the reader's most concrete question
-unanswered. Splitting summary from detail keeps each
+unanswered.
+
+For **personality** (`tong_quan`) the rule runs the other way: it is a **lifelong portrait, and the
+viewing year is kept out of it** (`llm._TONG_QUAN_NOTE_VI` / `_EN`, plus an explicit exception in
+both personas). The persona pushes the viewing year hard — deliberately, since a reader wants to
+know about *now* and the annual layer used to be buried in a side sentence — but that pull reaches
+every aspect prompt, and on this one it is simply wrong: asked who someone is, the reading came back
+organised around 2026, its annual stars and its lưu tứ hóa. Character is what the natal chart says;
+a year can only change how it is currently expressed. So `tong_quan` reads Mệnh, Thân, the facing
+Thiên Di, the malefics in Mệnh and the giáp cách, the cách cục, the **natal** tứ hóa, sao chủ
+Mệnh/Thân and the bát tự balance — no year framing, no year lists, no `L.` stars — with at most
+**one** closing sentence on the annual layer, said plainly to be a passing expression. Measured on
+the same chart before and after: the detail went from opening on 2026 to **zero** mentions of it,
+while `suc_khoe` still opens on the year and names its lưu formations, which is what that aspect is
+for. Year-by-year movement has its own đại vận and viewing-year sections.
+
+Splitting summary from detail keeps each
 model call within its token budget and means only the aspects a reader opens cost a call; details are
 cached per aspect in `state.aspectDetails` for the session and cleared when a new chart is cast or the
 language switches. The detail is plain text (blank-line-separated paragraphs the client renders as
@@ -458,8 +474,9 @@ through `cache.py` before touching terra:
   fact change leaves every stored reading of that kind stale under an unchanged key, and it would be
   served forever. Bump that kind's version and the key moves, retiring the old rows without touching
   the others. `dai_van` and `dai_van_detail` are at **v3** (the age-80 truncation fix, then the
-  shared-stem / two-layer / structural-facts rewrite); `aspects` and `aspect_detail` are at **v2**
-  (the persona change reaches them too); everything absent from the map is v1.
+  shared-stem / two-layer / structural-facts rewrite); `aspects` and `aspect_detail` are at **v3**
+  (the persona change reaches them too, then the lifelong-portrait rule for Tính cách tổng quan);
+  everything absent from the map is v1.
 - **Two tiers.** An in-process LRU (`cache._MEM_MAX`, ~1024 entries) for instant hits, backed by the
   `fate_reader_readings` table so a reading survives a restart and is shared across the process's
   threads. A DB miss just costs the original terra call — the cache is never load-bearing.

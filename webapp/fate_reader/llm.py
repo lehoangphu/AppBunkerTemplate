@@ -154,6 +154,10 @@ _BASE_PERSONA = (
     "nghề nghiệp) — ví dụ Mã đầu đới kiếm, tức Kình Dương cư Ngọ: nếu một cách sát tinh rơi vào cung "
     "đang luận thì phải gọi đúng tên cách đó và nói rõ nó thuộc lớp bản mệnh hay lớp lưu; cách dạng "
     "lưu chỉ ứng trong năm xem và phải được luận nhẹ hơn cách bản mệnh. "
+    "NGOẠI LỆ VỀ NĂM XEM: mọi yêu cầu 'lấy năm xem làm trọng tâm' ở trên chỉ áp dụng cho các phần "
+    "luận GẮN VỚI THỜI GIAN — luận năm, luận đại vận, và những khía cạnh mà người xem hỏi về diễn "
+    "biến. Riêng mục 'Tính cách tổng quan' là CHÂN DUNG TRỌN ĐỜI: không được lấy năm xem làm khung, "
+    "không mở đầu bằng năm xem, và không được biến nó thành bản luận của một năm. "
     + _GROUNDING_VI
 )
 
@@ -218,6 +222,11 @@ _BASE_PERSONA_EN = (
     "Dương on Ngọ: when one lands on the palace you are reading, name it "
     "explicitly and say whether it is the natal layer or the annual (lưu) layer; an annual formation "
     "applies only within the viewing year and must be read as lighter than the natal one. "
+    "EXCEPTION ABOUT THE VIEWING YEAR: every instruction above to lead with the viewing year applies "
+    "only to TIME-BOUND readings — a year, a major period, or an aspect the reader is asking about "
+    "in terms of what happens next. The 'Overall personality' aspect is a LIFELONG PORTRAIT: never "
+    "frame it around the viewing year, never open it with that year, and never let it turn into a "
+    "reading of a single year. "
     + _GROUNDING_EN
 )
 
@@ -620,7 +629,10 @@ def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
             + f"object with exactly these keys: {keys}. Meaning of the keys: {labels}. "
             + "Each value is a CONCISE 2-3 sentence summary in English capturing the core of that "
             + "aspect and its single most important point; the reader will open a detailed reading "
-            + "separately, so do not try to be exhaustive here. Add nothing outside the JSON object."
+            + "separately, so do not try to be exhaustive here. "
+            + "For \"tong_quan\" specifically, describe lifelong character from the natal chart only "
+            + "— do not mention the viewing year, its annual stars or its transformations there. "
+            + "Add nothing outside the JSON object."
         )
     else:
         labels = "; ".join(f"{k} = {label}" for k, label in _ASPECTS)
@@ -630,7 +642,10 @@ def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
             + f"với đúng các khóa: {keys}. Ý nghĩa các khóa: {labels}. "
             + "Mỗi giá trị là một đoạn TÓM TẮT ngắn gọn 2-3 câu tiếng Việt nêu cốt lõi của khía cạnh "
             + "đó và điểm quan trọng nhất; người xem sẽ mở phần luận giải chi tiết riêng, nên không "
-            + "cần liệt kê đầy đủ ở đây. Không thêm chữ nào ngoài đối tượng JSON."
+            + "cần liệt kê đầy đủ ở đây. "
+            + "Riêng khóa \"tong_quan\", chỉ mô tả tính cách trọn đời theo lá số gốc — không nhắc "
+            + "đến năm xem, sao lưu hay tứ hóa lưu niên ở mục này. "
+            + "Không thêm chữ nào ngoài đối tượng JSON."
         )
     raw = _respond(instructions, brief, _MAX_OUTPUT_TOKENS)
     data = _parse_json_object(raw)
@@ -703,6 +718,39 @@ def dai_van_periods(chart: dict) -> list[dict]:
     return out
 
 
+# --- "Tính cách tổng quan" is a lifelong portrait, not a report on this year ----------------------
+#
+# The persona pushes the viewing year hard — deliberately, because a reader opening the app wants to
+# know about *now*, and the annual layer used to be buried in a side sentence. But that pull reaches
+# every aspect prompt, and on the personality reading it is simply wrong: asked who someone is, the
+# reading came back organised around 2026, its stars and its tứ hóa. Character is what the natal
+# chart says, and a year cannot change it — only how it is currently expressed. So this aspect gets
+# an explicit override rather than relying on the model to weigh two competing instructions.
+_TONG_QUAN_NOTE_VI = (
+    " Riêng về tính cách, đây là CHÂN DUNG TRỌN ĐỜI, KHÔNG phải bản luận của một năm. Hãy luận từ "
+    "chính tinh và độ sáng tại Mệnh, cung Thân, cung Thiên Di xung chiếu, các sát tinh tại Mệnh và "
+    "thế giáp Mệnh, cách cục, tứ hóa BẢN MỆNH, sao chủ Mệnh/chủ Thân và ngũ hành bát tự — tức những "
+    "gì theo người ta suốt đời. TUYỆT ĐỐI KHÔNG lấy năm xem làm khung, không mở đầu bằng năm xem, "
+    "không liệt kê các năm, và không dựng đoạn văn quanh tứ hóa lưu niên hay các sao 'L.'. Nếu lớp "
+    "lưu niên thật sự làm thay đổi cách bộc lộ tính cách thì chỉ được nhắc TỐI ĐA MỘT câu ở cuối, "
+    "nói rõ đó là biểu hiện nhất thời của năm chứ không phải bản chất; nếu không có gì đáng nói thì "
+    "bỏ hẳn. Diễn biến theo năm và theo vận đã có mục Đại vận và mục Năm xem riêng."
+)
+
+_TONG_QUAN_NOTE_EN = (
+    " For personality specifically, this is a LIFELONG PORTRAIT, not a reading of one year. Work "
+    "from the major stars and their brightness in Mệnh, the Thân palace, the facing Thiên Di palace, "
+    "the malefics sitting in Mệnh and the giáp cách around it, the cách cục, the NATAL four "
+    "transformations, the sao chủ Mệnh / chủ Thân and the bát tự element balance — the things that "
+    "stay with a person for life. Do NOT frame it around the viewing year, do not open with that "
+    "year, do not list years, and do not build paragraphs around the annual transformations or the "
+    "'L.' annual stars. If the annual layer genuinely changes how the character is currently "
+    "expressed, you may spend AT MOST ONE closing sentence on it, saying plainly that it is a "
+    "passing expression rather than the nature itself; if there is nothing worth saying, leave it "
+    "out. Year-by-year and period movement have their own Đại vận and viewing-year sections."
+)
+
+
 def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
     """A deep, structured reading of ONE life aspect, fetched on demand when the reader expands it.
 
@@ -746,6 +794,8 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
                 "Hóa Kỵ, Không/Kiếp, Triệt/Tuần that drain it. Then name the đại vận and years when "
                 "the period's own transformations land on the money palaces for better or worse."
             )
+        elif key == "tong_quan":
+            aspect_note = _TONG_QUAN_NOTE_EN
         else:
             aspect_note = (
                 " Identify the most favourable structural window for this aspect — the đại vận and the "
@@ -792,6 +842,8 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
                 "làm thất thoát. Sau đó nêu các đại vận và năm mà tứ hóa CỦA CHÍNH VẬN ĐÓ rơi vào "
                 "nhóm cung tài lộc, theo hướng tốt hoặc xấu."
             )
+        elif key == "tong_quan":
+            aspect_note = _TONG_QUAN_NOTE_VI
         else:
             aspect_note = (
                 " Hãy chỉ ra giai đoạn thuận lợi nhất theo cấu trúc cho khía cạnh này — đại vận và các "

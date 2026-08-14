@@ -133,7 +133,7 @@ def _ensure_schema() -> bool:
 # 80, every stored đại vận reading still said "đến 80 tuổi", and when the persona stopped claiming
 # that no two periods share a tứ hóa set, every stored reading still read the repeats as four
 # separate phases. Kinds absent from this map are version 1.
-_KIND_VERSION = {"dai_van": 3, "dai_van_detail": 3, "aspects": 2, "aspect_detail": 2}
+_KIND_VERSION = {"dai_van": 3, "dai_van_detail": 3, "aspects": 3, "aspect_detail": 3}
 
 
 def _key(kind: str, lang: str, index, chart: dict) -> str:
