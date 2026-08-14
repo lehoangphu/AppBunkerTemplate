@@ -2300,7 +2300,8 @@
         md.day + "/" + md.month + "/" + md.year + " · " + md.hourLabel,
       note: note,
       noteLabel: t("share.emailNote"),
-      footer: t("share.emailFrom"),
+      // No footer is sent: the PDF's running footer is the server's fixed confidentiality marking
+      // (pdf.FOOTER_TEXT). The emailed version keeps its own "sent from" line — only the file is marked.
       chartCaption: t("share.sec.chart"),
       sections: sections,
       lang: lang,
