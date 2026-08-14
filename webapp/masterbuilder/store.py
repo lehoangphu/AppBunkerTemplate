@@ -17,8 +17,9 @@ import base64
 import json
 import os
 import re
+import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, insert, or_, select, text, update
 
@@ -45,6 +46,38 @@ HEARTBEAT_TIMEOUT_SECONDS = 120
 # so the Task Builder's registered-agents list stays short and current rather than
 # accumulating every worker that ever registered.
 AGENT_DISPLAY_WINDOW_SECONDS = 30 * 60  # 30 minutes
+
+# --- Task liveness -------------------------------------------------------------------------------
+#
+# A claimed task is only genuinely being worked while the agent holding it keeps saying so. The
+# worker stamps `heartbeat_at` every TASK_HEARTBEAT_INTERVAL_SECONDS; if that stamp goes quiet for
+# longer than TASK_STALE_TIMEOUT_SECONDS the agent is assumed dead (crashed session, killed
+# process, lost machine) and the task is swept back to 'ready' so another agent can pick it up.
+# Without this a dead agent parks its task in `running` forever and the work is silently lost.
+TASK_HEARTBEAT_INTERVAL_SECONDS = 10 * 60  # what an agent is asked to do: ping every 10 minutes
+_DEFAULT_TASK_STALE_TIMEOUT_SECONDS = 30 * 60  # when we give up on it: 30 minutes of silence
+# The sweep is lazy — there is no scheduler in the process, so it runs off ordinary queue traffic
+# (claiming, listing, the dashboard board). This throttle keeps that to one write attempt a minute
+# however busy the dashboard is.
+_STALE_SWEEP_MIN_INTERVAL_SECONDS = 60
+
+
+def task_stale_timeout_seconds() -> int:
+    """How long a running task may go without a heartbeat before it is requeued.
+
+    Env-overridable with ``MASTERBUILDER_TASK_STALE_TIMEOUT_SECONDS`` so an operator can loosen it
+    for long single-shot tasks without a code change. Never below one heartbeat interval, or a
+    perfectly healthy worker would be reclaimed between its own pings.
+    """
+    raw = os.environ.get("MASTERBUILDER_TASK_STALE_TIMEOUT_SECONDS", "").strip()
+    if raw:
+        try:
+            value = int(float(raw))
+            if value >= TASK_HEARTBEAT_INTERVAL_SECONDS:
+                return value
+        except ValueError:
+            pass
+    return _DEFAULT_TASK_STALE_TIMEOUT_SECONDS
 
 
 class PictureError(ValueError):
@@ -188,6 +221,14 @@ def _row_to_task(row) -> dict:
         "createdAt": _iso(row.created_at),
         "claimedAt": _iso(claimed_at),
         "completedAt": _iso(completed_at),
+        # When the worker last said it was still alive on this task. None on a pending task, and on
+        # a running one that predates heartbeats (the sweep falls back to claimedAt for those).
+        "heartbeatAt": _iso(getattr(row, "heartbeat_at", None)),
+        # The registered agent holding the task, when the claimer identified itself.
+        "agentId": getattr(row, "agent_id", None),
+        # How many times this task has been requeued after its agent went silent. 0 for a task that
+        # has never gone stale.
+        "staleCount": int(getattr(row, "stale_count", 0) or 0),
         "model": model,
         # Measured Azure AI spend, when the worker reported it. None means "not reported".
         "creditsUsed": float(credits) if credits is not None else None,
@@ -302,6 +343,14 @@ def heartbeat_agent(agent_id: str, available: bool | None = None, name: str | No
             return None
         conn.execute(update(agents).where(agents.c.agent_id == agent_id).values(**values))
         row = conn.execute(select(agents).where(agents.c.agent_id == agent_id)).first()
+    # An agent that is alive keeps its work alive: the same ping refreshes every running task this
+    # agent holds, so a worker that only talks to the agent directory is never reclaimed as stale.
+    # Going explicitly offline is not a sign of life for its tasks, so those are left to age out.
+    if values.get("available", True):
+        try:
+            heartbeat_agent_tasks(agent_id)
+        except Exception:  # noqa: BLE001 — the agent's own heartbeat must still succeed.
+            pass
     return _agent_dict(row)
 
 
@@ -319,6 +368,7 @@ def list_tasks(limit: int = 50, status: str = READY, model: str | None = None) -
     Defaults to the ready queue — the set an agent claims from.
     """
     schema.ensure_schema()
+    _maybe_reclaim_stale()
     limit = max(1, min(int(limit), 200))
     with db.get_engine().connect() as conn:
         rows = conn.execute(
@@ -333,6 +383,7 @@ def list_tasks(limit: int = 50, status: str = READY, model: str | None = None) -
 def counts() -> dict:
     """How many tasks sit in each lifecycle state — powers the tab badge and the table headers."""
     schema.ensure_schema()
+    _maybe_reclaim_stale()
     out = {READY: 0, RUNNING: 0, DONE: 0}
     with db.get_engine().connect() as conn:
         rows = conn.execute(
@@ -459,7 +510,7 @@ def get_task(task_id: str) -> dict | None:
     return task
 
 
-def claim_by_id(task_id: str, model: str | None = None) -> dict | None:
+def claim_by_id(task_id: str, model: str | None = None, agent_id: str | None = None) -> dict | None:
     """Claim a specific task by moving it from ready to running.
 
     An atomic conditional UPDATE: only a row that is still ``ready`` transitions, and the
@@ -467,19 +518,24 @@ def claim_by_id(task_id: str, model: str | None = None) -> dict | None:
     row was already claimed or gone — exactly the "another agent got there first" signal the API
     turns into a ``404``. The task is *not* deleted; it lives on as ``running`` so the dashboard can
     show it, while the guarantee that only one caller ever claims it is unchanged.
+
+    The claim also starts the task's liveness clock (``heartbeat_at``) and records the claiming
+    ``agent_id``, so an abandoned task can be told apart from one still being worked.
     """
     schema.ensure_schema()
+    _maybe_reclaim_stale()
+    now = _now()
     with db.get_engine().begin() as conn:
         row = conn.execute(
             update(tasks)
             .where(tasks.c.task_id == task_id, tasks.c.status == READY, _model_clause(model))
-            .values(status=RUNNING, claimed_at=_now())
+            .values(status=RUNNING, claimed_at=now, heartbeat_at=now, agent_id=agent_id)
             .returning(*tasks.c)
         ).first()
     return _row_to_task(row) if row else None
 
 
-def claim_next(model: str | None = None) -> dict | None:
+def claim_next(model: str | None = None, agent_id: str | None = None) -> dict | None:
     """Atomically claim the highest-priority ready task, or ``None`` when the queue is empty.
 
     One statement, no list-then-claim window: it selects the next ready row with
@@ -488,10 +544,14 @@ def claim_next(model: str | None = None) -> dict | None:
     the queue never collide and never double-work.
     """
     schema.ensure_schema()
+    # Sweep first, so a task abandoned by a dead agent is back in the queue and claimable by this
+    # very call rather than waiting for the next one.
+    _maybe_reclaim_stale()
     table = tasks.name
     statement = text(
         f"""
-        UPDATE {table} SET status = 'running', claimed_at = :now
+        UPDATE {table}
+           SET status = 'running', claimed_at = :now, heartbeat_at = :now, agent_id = :agent_id
         WHERE task_id = (
             SELECT task_id FROM {table}
             WHERE status = 'ready'
@@ -500,12 +560,115 @@ def claim_next(model: str | None = None) -> dict | None:
             LIMIT 1
             FOR UPDATE SKIP LOCKED
         )
-        RETURNING task_id, title, payload, priority, status, created_at, claimed_at, completed_at, model
+        RETURNING task_id, title, payload, priority, status, created_at, claimed_at, completed_at,
+                  model, credits_used, heartbeat_at, agent_id, stale_count
         """
     )
     with db.get_engine().begin() as conn:
-        row = conn.execute(statement,         {"now": _now(), "model": model}).first()
+        row = conn.execute(
+            statement, {"now": _now(), "model": model, "agent_id": agent_id}
+        ).first()
     return _row_to_task(row) if row else None
+
+
+def heartbeat_task(task_id: str, agent_id: str | None = None) -> dict | None:
+    """Say "I am still working this" — refresh a running task's ``heartbeat_at``.
+
+    Only a ``running`` row is touched, so heartbeating a pending, completed or already-requeued task
+    returns ``None`` (a ``404`` to the caller). That ``None`` is the signal a worker needs: its task
+    was taken away because it went quiet, so it should stop rather than finish work nobody is
+    waiting for. A supplied ``agent_id`` is recorded, which adopts a task claimed by an older client
+    that never identified itself.
+    """
+    schema.ensure_schema()
+    values = {"heartbeat_at": _now()}
+    if agent_id:
+        values["agent_id"] = agent_id
+    with db.get_engine().begin() as conn:
+        row = conn.execute(
+            update(tasks)
+            .where(tasks.c.task_id == task_id, tasks.c.status == RUNNING)
+            .values(**values)
+            .returning(*tasks.c)
+        ).first()
+    return _row_to_task(row) if row else None
+
+
+def heartbeat_agent_tasks(agent_id: str) -> int:
+    """Refresh every running task held by ``agent_id``; returns how many were touched.
+
+    An agent that pings the agent directory is by definition alive, so its tasks are alive too.
+    Wiring the two together means an existing worker that only sends agent heartbeats never has its
+    task reclaimed underneath it, and a worker only has to remember one call.
+    """
+    if not agent_id:
+        return 0
+    schema.ensure_schema()
+    with db.get_engine().begin() as conn:
+        result = conn.execute(
+            update(tasks)
+            .where(tasks.c.status == RUNNING, tasks.c.agent_id == agent_id)
+            .values(heartbeat_at=_now())
+        )
+    return int(result.rowcount or 0)
+
+
+def reclaim_stale_tasks(timeout_seconds: int | None = None) -> list[dict]:
+    """Move every running task whose worker has gone silent back to ``ready``.
+
+    Staleness is measured from the most recent sign of life — ``heartbeat_at``, falling back to
+    ``claimed_at`` and then ``created_at`` for rows claimed before heartbeats existed. A reclaimed
+    task keeps its payload and priority but loses its claim: ``claimed_at``, ``heartbeat_at`` and
+    ``agent_id`` are cleared so it looks exactly like a task that was never claimed, and
+    ``stale_count`` is incremented so the dashboard can show that it was requeued.
+
+    One statement, so several processes sweeping at once cannot reclaim the same row twice, and a
+    worker completing at the same instant either wins (its ``running → done`` lands first) or finds
+    its task already requeued and gets a ``404``.
+    """
+    schema.ensure_schema()
+    cutoff = _now() - timedelta(seconds=timeout_seconds or task_stale_timeout_seconds())
+    with db.get_engine().begin() as conn:
+        rows = conn.execute(
+            update(tasks)
+            .where(
+                tasks.c.status == RUNNING,
+                func.coalesce(tasks.c.heartbeat_at, tasks.c.claimed_at, tasks.c.created_at) < cutoff,
+            )
+            .values(
+                status=READY,
+                claimed_at=None,
+                heartbeat_at=None,
+                agent_id=None,
+                stale_count=func.coalesce(tasks.c.stale_count, 0) + 1,
+            )
+            .returning(*tasks.c)
+        ).all()
+    return [_row_to_task(row) for row in rows]
+
+
+_sweep_lock = threading.Lock()
+_last_sweep: datetime | None = None
+
+
+def _maybe_reclaim_stale() -> None:
+    """Run the stale sweep off ordinary queue traffic, at most once a minute.
+
+    There is no scheduler in the web process (one gunicorn worker, no background jobs), so the
+    sweep piggybacks on the calls that care about the answer: claiming, listing, and the dashboard's
+    board. It is throttled so a dashboard on a 5-second refresh does not turn into a write per
+    request, and it never raises — a sweep failing must not take down a read of the queue.
+    """
+    global _last_sweep
+    now = _now()
+    with _sweep_lock:
+        if _last_sweep and (now - _last_sweep).total_seconds() < _STALE_SWEEP_MIN_INTERVAL_SECONDS:
+            return
+        _last_sweep = now
+    try:
+        reclaim_stale_tasks()
+    except Exception:  # noqa: BLE001 — housekeeping must never break the caller's request.
+        pass
 
 
 def complete_task(task_id: str, credits_used: float | None = None) -> dict | None:

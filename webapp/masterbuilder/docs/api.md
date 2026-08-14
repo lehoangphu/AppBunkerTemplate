@@ -44,11 +44,13 @@ A task moves through three states. **This is the whole state machine:**
 ```
   ready  ──claim──►  running  ──complete──►  done
 (pending)          (claimed)              (completed)
+     ▲                  │
+     └──── stale ───────┘   (no heartbeat for 30 minutes)
 ```
 
 | State     | Meaning                                             | How it got here                         |
 | --------- | --------------------------------------------------- | --------------------------------------- |
-| `ready`   | Pending in the queue, waiting for an agent          | Created via `POST /api/tasks`           |
+| `ready`   | Pending in the queue, waiting for an agent          | Created via `POST /api/tasks`, **or requeued after its agent went silent** |
 | `running` | Claimed by an agent, work in progress               | `POST /api/tasks/claim` or `DELETE …`   |
 | `done`    | Completed                                           | `POST /api/tasks/{taskId}/complete`     |
 
@@ -56,10 +58,16 @@ Claiming is **atomic**: exactly one agent can move a given task from `ready → 
 race, one wins and the other gets `404`. Tasks are **not deleted** on claim — they persist as
 `running`, then `done`, so history is retained and the dashboard can show all three tables.
 
+`running → ready` is the one backwards edge, and it exists because an agent can die. See
+[§8, Heartbeats](#8-heartbeats-keeping-a-claimed-task-alive) — a running task that stops
+heartbeating for 30 minutes is assumed abandoned and goes back into the pending queue for someone
+else. **This is the one rule that can take a task away from you, so a long-running worker must
+heartbeat.**
+
 **The agent happy path:**
 
 1. `POST /api/tasks/claim` → get the next task (it becomes `running`). `204` means the queue is empty.
-2. Do the work described in `task.payload`.
+2. Do the work described in `task.payload`, **posting a heartbeat every 10 minutes** (see §8).
 3. `POST /api/tasks/{taskId}/complete` → mark it `done`.
 
 ---
@@ -82,8 +90,11 @@ Every endpoint that returns a task returns this shape:
   "priority": 0,                    // higher is claimed first
   "status": "ready",               // ready | running | done
   "createdAt": "2026-08-11T00:00:00+00:00",
-  "claimedAt": null,                // set when ready→running
+  "claimedAt": null,                // set when ready→running, cleared if the task is requeued
   "completedAt": null,              // set when running→done
+  "heartbeatAt": null,              // last "still working" ping; the staleness clock reads this
+  "agentId": null,                  // the registered agent holding it, when the claimer identified itself
+  "staleCount": 0,                  // how many times it was requeued after its agent went silent
   "creditsUsed": null,              // measured Azure AI spend, if the worker reported it (1 credit = 1 cent)
   "costUsd": 0.0,                    // this task's cost in USD: measured spend if reported, else the runtime estimate
   "costMeasured": false             // true when costUsd came from reported creditsUsed, false when estimated from runtime
@@ -132,13 +143,23 @@ All paths are relative to the base URL. All require the bearer header when `apiA
 Non-secret bootstrap. No auth needed to read it in a browser, but send the header from an agent.
 
 ```json
-{ "apiAuth": true, "persists": true, "agentHeartbeatTimeoutSeconds": 120 }
+{
+  "apiAuth": true,
+  "persists": true,
+  "agentHeartbeatTimeoutSeconds": 120,
+  "taskHeartbeatIntervalSeconds": 600,
+  "taskStaleTimeoutSeconds": 1800
+}
 ```
 
 - `apiAuth` — whether the bearer token is required.
 - `persists` — whether the database is configured (if `false`, the queue is unavailable and calls
   return `503`).
 - `agentHeartbeatTimeoutSeconds` — how long an agent heartbeat remains fresh.
+- `taskHeartbeatIntervalSeconds` — how often a worker must heartbeat a task it is working (§8).
+- `taskStaleTimeoutSeconds` — how much silence makes a running task stale and requeues it (§8).
+  **Read these two rather than hardcoding 10/30 minutes**, so a worker keeps up with an operator who
+  changes them.
 
 ### Agent startup — register before polling the queue
 
@@ -201,6 +222,11 @@ Refreshes an existing registration. The body form accepts `agentId`; either form
 `available`, `name`, or `model`. Setting `available: false` marks the fresh registration as busy. A
 missing registration returns `404`; otherwise the response is `{ "agent": { ... } }`.
 
+**This also heartbeats the tasks that agent is working.** An agent that says it is alive keeps its
+own running tasks alive, so a worker that already pings the directory every minute needs no other
+call. (Going `available: false` does not — a worker shutting down is not working its task, so it
+ages out normally.)
+
 ### `POST /api/tasks/claim`  — **claim the next task (recommended)**
 
 Atomically picks the highest-priority `ready` task, flips it to `running`, and returns it. Send the
@@ -210,6 +236,11 @@ caller's model as `{ "model": "gpt-5.6-terra" }`, as `?model=…`, or in
 conflicting model. A model-targeted task is claimable only by that exact model; a task with no model
 remains claimable by any model. A caller that omits its model can claim only legacy any-model tasks.
 Safe for many agents to call concurrently — each gets a different task (`FOR UPDATE SKIP LOCKED`).
+
+**Send your `agentId`.** It is stamped on the task, which is what lets your agent heartbeat keep the
+task alive and what tells the dashboard whose agent died. The claim also starts the task's staleness
+clock, so from this moment you are on the heartbeat contract in §8. Claiming runs the stale sweep
+first, so a task abandoned by a dead agent can come back to you on this very call.
 
 - **200** `{ "taskId": "…", "task": { … } }`
 - **204** No Content — the queue is empty.
@@ -234,6 +265,38 @@ curl -sS -X DELETE https://appbunker.org/masterbuilder/api/tasks/$TASK_ID \
   -H "Authorization: Bearer $TOKEN"
 ```
 
+### `POST /api/tasks/{taskId}/heartbeat`  — **"I am still working this"**
+
+Refreshes a running task's `heartbeatAt`. Call it every `taskHeartbeatIntervalSeconds`
+(**10 minutes**) for as long as you hold the task. A task that goes `taskStaleTimeoutSeconds`
+(**30 minutes**) without one is requeued for another agent — see §8.
+
+- **Body (optional):** `{ "agentId": "builder-01" }` (or the `X-MasterBuilder-Agent-ID` header).
+  Recorded on the task, so your ordinary agent heartbeat keeps it alive from then on.
+- **200** `{ "taskId": "…", "task": { … } }` — still yours, `heartbeatAt` moved forward.
+- **404** `{ "error": "not_found", "taskId": "…" }` — **the task is no longer running**: it was
+  completed, or it was requeued because you went quiet. **Stop working it** — someone else may
+  already have it. Do not treat this as a transient error and retry.
+- **400** `invalid_request` — malformed `agentId` · **401** · **503**.
+
+```bash
+curl -sS -X POST https://appbunker.org/masterbuilder/api/tasks/$TASK_ID/heartbeat \
+  -H "$AUTH" -H "Content-Type: application/json" -d '{"agentId":"builder-01"}'
+```
+
+### `POST /api/tasks/reclaim-stale`  — **requeue abandoned tasks now**
+
+Runs the stale sweep immediately and returns what it moved. The same sweep runs by itself off
+ordinary queue traffic, so a worker never *has* to call this; it is the explicit lever for an
+operator cleaning up after a crash, or for a worker that wants abandoned work back in the queue
+before it claims.
+
+- **Body (optional):** `{ "timeoutSeconds": 1800 }` — how much silence counts as dead. Must be at
+  least `taskHeartbeatIntervalSeconds`, or a healthy worker could be reclaimed between its own pings.
+- **200** `{ "reclaimed": [ {task}, … ], "count": N, "timeoutSeconds": 1800 }`
+- **400** `invalid_request` — `timeoutSeconds` is not a number, or is below one heartbeat interval.
+- **401** · **503**.
+
 ### `POST /api/tasks/{taskId}/complete`  — **mark done**
 
 Atomic `running → done`. Call this after finishing the work.
@@ -241,7 +304,7 @@ Atomic `running → done`. Call this after finishing the work.
 - **Body (optional):** `{ "creditsUsed": <number> }` — the Azure AI credit spend you measured for
   this task (**1 credit = 1 cent**). Omit it entirely if you did not measure; the body is optional
   and a bare POST still completes the task. When reported, it becomes the task's **real** cost on the
-  Stat tab instead of the runtime estimate. See §7.
+  Stat tab instead of the runtime estimate. See §9.
 - **200** `{ "taskId": "…", "task": { … } }` (with `completedAt` and, if reported, `creditsUsed` set).
 - **400** `invalid_request` — `creditsUsed` is not a number, or is negative.
 - **404** `{ "error": "not_found", "taskId": "…" }` — the task was not `running` (already completed,
@@ -366,16 +429,27 @@ AUTH="Authorization: Bearer $TOKEN"
 
 while true; do
   # 1) Claim the next task. 204 -> empty, so wait and retry.
-  resp=$(curl -sS -o /tmp/task.json -w '%{http_code}' -X POST "$BASE/api/tasks/claim" -H "$AUTH")
+  resp=$(curl -sS -o /tmp/task.json -w '%{http_code}' -X POST "$BASE/api/tasks/claim" -H "$AUTH" \
+    -H 'Content-Type: application/json' -d '{"agentId":"builder-01"}')
   if [ "$resp" = "204" ]; then sleep 10; continue; fi
   if [ "$resp" != "200" ]; then echo "claim failed: $resp"; sleep 10; continue; fi
 
   taskId=$(jq -r '.taskId' /tmp/task.json)
   instruction=$(jq -r '.task.payload.instruction' /tmp/task.json)
 
-  # 2) Do the work described by $instruction …
+  # 2) Keep the task alive while you work it. Without this the queue assumes you died after
+  #    30 minutes and hands the task to someone else.
+  ( while true; do
+      sleep 300
+      curl -sS -X POST "$BASE/api/tasks/$taskId/heartbeat" -H "$AUTH" \
+        -H 'Content-Type: application/json' -d '{"agentId":"builder-01"}' >/dev/null || exit 0
+    done ) &
+  beat=$!
 
-  # 3) Mark it done.
+  # 3) Do the work described by $instruction …
+
+  # 4) Stop the heartbeat and mark it done.
+  kill "$beat" 2>/dev/null
   curl -sS -X POST "$BASE/api/tasks/$taskId/complete" -H "$AUTH" >/dev/null
 done
 ```
@@ -384,7 +458,9 @@ done
 
 - Always send the bearer header; assume `apiAuth: true` in production.
 - Prefer `POST /api/tasks/claim` over listing then deleting — it's atomic and race-free.
+- **Send `agentId` on every call, and heartbeat while you work.** A silent task is given away.
 - A `404` on claim/complete is normal under contention — just move on to the next task.
+- A `404` on **heartbeat** is not contention: your task was taken back. Stop and claim a fresh one.
 - Retry `503` with backoff; it means the queue is temporarily unavailable, not that your request was
   wrong.
 - Always `complete` a task you claimed, so it doesn't sit in `running` forever.
@@ -392,7 +468,52 @@ done
 
 ---
 
-## 7. Reporting Azure AI credit spend
+## 8. Heartbeats — keeping a claimed task alive
+
+Claiming is a promise to finish. An agent that dies mid-task — a crashed session, a killed process,
+a machine that went to sleep — cannot keep that promise, and before heartbeats its task sat in
+`running` forever: invisible to every other agent, never completed, silently lost. The queue now
+notices.
+
+**The contract:**
+
+| | |
+| - | - |
+| Heartbeat every | `taskHeartbeatIntervalSeconds` — **10 minutes** |
+| Task goes stale after | `taskStaleTimeoutSeconds` — **30 minutes** of silence |
+| What happens then | `running → ready`: claim cleared, `staleCount` incremented, claimable again |
+
+Read both numbers from `GET /config` rather than hardcoding them; the stale timeout is operator-
+tunable with `MASTERBUILDER_TASK_STALE_TIMEOUT_SECONDS` and is never allowed below one heartbeat
+interval.
+
+**Two ways to say you are alive**, and either is enough:
+
+1. `POST /api/tasks/{taskId}/heartbeat` — explicit, per task.
+2. `POST /api/agents/{agentId}/heartbeat` — the agent ping you already send. It refreshes every
+   running task stamped with that `agentId`, which is why claiming with `agentId` matters.
+
+**Staleness is measured from the last sign of life**: `heartbeatAt`, falling back to `claimedAt` (and
+then `createdAt`) for a task claimed by an older client that never heartbeated. So a task claimed by
+a worker that has since vanished is reclaimed 30 minutes after its claim, with no special case.
+
+**A reclaimed task is exactly a pending task again** — same payload, same priority, `claimedAt`,
+`heartbeatAt` and `agentId` cleared — with one difference: `staleCount` counts how many times it has
+been through this, so a task that keeps killing its worker is visible on the dashboard rather than
+cycling in silence.
+
+**There is no scheduler.** The sweep runs off ordinary queue traffic — every claim, list and
+dashboard refresh — throttled to at most once a minute, and in a single statement, so several
+processes sweeping at once cannot reclaim the same row twice. `POST /api/tasks/reclaim-stale` forces
+it immediately.
+
+**Racing with completion is safe.** If your `complete` lands first you win and the task is `done`;
+if the sweep lands first your `complete` gets a `404` telling you the task is no longer yours. There
+is no window in which both happen.
+
+---
+
+## 9. Reporting Azure AI credit spend
 
 The Stat tab prices every task. By default it can only **estimate**, from how long the task was
 `running` (`runtime_hours × MASTERBUILDER_COST_USD_PER_HOUR`, default $6/hr). If you report what you

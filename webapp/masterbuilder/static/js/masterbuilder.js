@@ -68,6 +68,10 @@
       "btn.back": "Back to edit",
       "btn.submit": "Submit",
       "badge.newApp": "new app",
+      "badge.requeued": "requeued ×{n}",
+      "badge.requeuedTitle": "Requeued {n} time(s) after its agent stopped sending heartbeats.",
+      "badge.silent": "no heartbeat",
+      "badge.silentTitle": "No heartbeat for {mins} min — this task is requeued after {limit} min of silence.",
       "task.untitled": "(untitled)",
       "table.empty": "Nothing here.",
       "board.unavailable": "The queue is unavailable right now.",
@@ -167,6 +171,10 @@
       "btn.back": "Quay lại chỉnh sửa",
       "btn.submit": "Gửi",
       "badge.newApp": "ứng dụng mới",
+      "badge.requeued": "xếp lại ×{n}",
+      "badge.requeuedTitle": "Đã xếp lại hàng đợi {n} lần sau khi tác nhân ngừng gửi tín hiệu.",
+      "badge.silent": "mất tín hiệu",
+      "badge.silentTitle": "Không có tín hiệu trong {mins} phút — công việc sẽ được xếp lại sau {limit} phút im lặng.",
       "task.untitled": "(chưa có tiêu đề)",
       "table.empty": "Không có gì ở đây.",
       "board.unavailable": "Hàng đợi hiện không khả dụng.",
@@ -297,6 +305,8 @@
   // Which page each table is showing (1-based). Reset to 1 on a full reload.
   const pageState = { pending: 1, running: 1, completed: 1 };
   const PAGE_PARAM = { pending: "pendingPage", running: "runningPage", completed: "completedPage" };
+  // Mirrors the server's task stale timeout (30 minutes by default); refreshed from /config.
+  let staleTimeoutSeconds = 30 * 60;
 
   // --- Tabs -----------------------------------------------------------------
   const tabs = {
@@ -498,7 +508,7 @@
   loadAgents();
 
   // --- Queue board rendering ------------------------------------------------
-  function taskLabel(task) {
+  function taskLabel(board, task) {
     const payload = task.payload || {};
     const wrap = document.createElement("div");
     wrap.className = "mb-cell-task";
@@ -535,8 +545,49 @@
       title.appendChild(document.createTextNode(" "));
       title.appendChild(badge);
     }
+
+    // A task that has been requeued after its agent went silent carries that history, so a task
+    // that keeps killing its worker is visible rather than quietly cycling through the queue.
+    const staleCount = task.staleCount || 0;
+    if (staleCount > 0) {
+      const badge = document.createElement("span");
+      badge.className = "mb-stalebadge";
+      badge.textContent = t("badge.requeued", { n: staleCount });
+      badge.title = t("badge.requeuedTitle", { n: staleCount });
+      title.appendChild(document.createTextNode(" "));
+      title.appendChild(badge);
+    }
+
+    // A running task whose worker has stopped heartbeating is about to be requeued — say so before
+    // it happens, so the board explains itself rather than a task appearing to jump backwards.
+    if (board === "running") {
+      const silentSeconds = secondsSince(task.heartbeatAt || task.claimedAt);
+      if (silentSeconds !== null && silentSeconds > staleTimeoutSeconds / 2) {
+        const badge = document.createElement("span");
+        badge.className = "mb-stalebadge";
+        badge.textContent = t("badge.silent");
+        badge.title = t("badge.silentTitle", {
+          mins: Math.floor(silentSeconds / 60),
+          limit: Math.round(staleTimeoutSeconds / 60),
+        });
+        title.appendChild(document.createTextNode(" "));
+        title.appendChild(badge);
+      }
+    }
     wrap.appendChild(title);
     return wrap;
+  }
+
+  // Seconds since an ISO timestamp, or null when it is missing/unparseable.
+  function secondsSince(iso) {
+    if (!iso) {
+      return null;
+    }
+    const ms = Date.now() - new Date(iso).getTime();
+    if (isNaN(ms)) {
+      return null;
+    }
+    return Math.max(0, Math.floor(ms / 1000));
   }
 
   function whenFor(board, task) {
@@ -579,7 +630,7 @@
     tr.dataset.taskId = task.taskId;
 
     const tdTask = document.createElement("td");
-    tdTask.appendChild(taskLabel(task));
+    tdTask.appendChild(taskLabel(board, task));
     tr.appendChild(tdTask);
 
     const tdOwner = document.createElement("td");
@@ -1409,6 +1460,12 @@
     if (ok && body && body.talkToEdit) {
       talk.supported = true;
       talkRow.hidden = false;
+    }
+    // How long a claimed task may go without a heartbeat before it is requeued. Read from the
+    // server so the "no heartbeat" warning on the Running table matches the real sweep, whatever
+    // the operator has configured.
+    if (ok && body && typeof body.taskStaleTimeoutSeconds === "number") {
+      staleTimeoutSeconds = body.taskStaleTimeoutSeconds;
     }
   }
   // --- Full-screen instruction editor --------------------------------------

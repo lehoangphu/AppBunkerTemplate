@@ -53,6 +53,19 @@ tasks = Table(
     # "most recently claimed/completed" cheaply.
     Column("claimed_at", DateTime(timezone=True), nullable=True, index=True),
     Column("completed_at", DateTime(timezone=True), nullable=True, index=True),
+    # Liveness of the worker holding a running task. Stamped at claim time and refreshed by the
+    # agent every few minutes; a running row whose heartbeat has gone quiet for longer than the
+    # stale timeout is assumed abandoned (the agent died) and is swept back to 'ready' so another
+    # agent can pick it up. Indexed because the sweep scans on it.
+    Column("heartbeat_at", DateTime(timezone=True), nullable=True, index=True),
+    # Which registered agent claimed the task, when the claimer identified itself. It is what lets
+    # an ordinary agent heartbeat double as a heartbeat for the tasks that agent is working, so a
+    # worker that only pings /api/agents/<id>/heartbeat never has its task reclaimed underneath it.
+    Column("agent_id", String(128), nullable=True, index=True),
+    # How many times this task has been requeued after its worker went silent. Never reset, so a
+    # task that repeatedly kills its agent is visible on the dashboard rather than silently
+    # cycling.
+    Column("stale_count", Integer, nullable=False, default=0, server_default="0"),
     # Denormalised routing key. The selected model is also persisted in payload for agents and
     # backwards-compatible clients; this column keeps matching atomic and backend-neutral.
     Column("model", String(200), nullable=True, index=True),
@@ -116,6 +129,9 @@ _MIGRATIONS = (
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS model VARCHAR(200)',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS credits_used DOUBLE PRECISION',
+    f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS heartbeat_at TIMESTAMPTZ',
+    f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS agent_id VARCHAR(128)',
+    f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS stale_count INTEGER NOT NULL DEFAULT 0',
 )
 
 _lock = threading.Lock()
@@ -149,11 +165,12 @@ def ensure_schema() -> None:
                 raise
         # Bring an already-existing table up to the current shape. Idempotent, and an error here
         # (e.g. the table genuinely does not exist yet on a brand-new DB) is non-fatal because
-        # create_all above already made the current columns.
-        try:
-            with engine.begin() as conn:
-                for statement in _MIGRATIONS:
+        # create_all above already made the current columns. Each statement gets its own
+        # transaction so one failure cannot roll back the migrations that already succeeded.
+        for statement in _MIGRATIONS:
+            try:
+                with engine.begin() as conn:
                     conn.execute(text(statement))
-        except SQLAlchemyError:
-            pass
+            except SQLAlchemyError:
+                pass
         _ready = True
