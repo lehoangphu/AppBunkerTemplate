@@ -727,6 +727,26 @@
   margin-top: 1.1rem;
 }
 
+.mb-submit-spinner {
+  display: none;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin-left: 0.45rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -0.12rem;
+  animation: mb-spin 0.7s linear infinite;
+}
+
+#mb-confirm-submit.is-loading .mb-submit-spinner {
+  display: inline-block;
+}
+
+@keyframes mb-spin {
+  to { transform: rotate(360deg); }
+}
+
 body.mb-modal-open {
   overflow: hidden;
 }

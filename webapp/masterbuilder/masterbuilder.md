@@ -40,7 +40,9 @@ an option in the list, so the picker falls back to the first app while the name 
 re-selected once that app exists. The server then stamps `payload.owner` with the **signed-in
 creator's email** (read from the shared auth session, never the request body), so the app the task
 builds is owned by whoever filed it, and stamps `payload.taskTitle` with an **auto-generated short
-title** summarising the instruction (see [Auto-generated task titles](#auto-generated-task-titles)).
+title** summarising the instruction (see [Auto-generated task titles](#auto-generated-task-titles)). The
+final confirmation button disables itself and shows an animated spinner immediately while the task
+POST is pending.
 **Queue** shows **three tables — Pending, Running and Completed** — each
 listing the latest 5 tasks with a numbered pager (1, 2, …) at the bottom right; the Chat-style **tab
 badge counts the pending tasks**. The tables are **read-only in the UI** — there are no per-row
