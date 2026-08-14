@@ -251,10 +251,6 @@
       "sum.namXem": "Năm xem",
       "sum.tuoi": " tuổi",
       "sum.method": "Cơ sở tính toán & phiên bản",
-      "sum.verify": "Kiểm chứng giờ sinh",
-      "sum.verifyBody1": "Cung Mệnh có ",
-      "sum.verifyBody2": ". Nếu các nét trên không giống bạn, rất có thể giờ sinh chưa đúng — hãy quay lại chỉnh sửa giờ.",
-      "sum.voChinhDien": "vô chính diệu",
       "confirm.linePrefix": "Ngày ",
       "confirm.lineSolar": " (dương lịch), giờ ",
       "confirm.lineGender": ", giới tính ",
@@ -457,10 +453,6 @@
       "sum.namXem": "Viewing year",
       "sum.tuoi": " yrs",
       "sum.method": "Method & version",
-      "sum.verify": "Check the birth hour",
-      "sum.verifyBody1": "The Life palace holds ",
-      "sum.verifyBody2": ". If the traits above don't sound like you, the birth hour may be wrong — go back and adjust the hour.",
-      "sum.voChinhDien": "no major star",
       "confirm.linePrefix": "Date ",
       "confirm.lineSolar": " (solar), hour ",
       "confirm.lineGender": ", gender ",
@@ -1381,15 +1373,6 @@
       if (rs.disclaimer) method += '<span class="fr-el-note">' + tx(rs.disclaimer) + "</span>";
       wrap.innerHTML += card(t("sum.method") + " · " + (rs.id || ""), method);
     }
-
-    // A verify hint to catch a wrong birth hour.
-    var hint = document.createElement("div");
-    hint.className = "fr-sum-card";
-    hint.style.gridColumn = "1 / -1";
-    hint.innerHTML = "<h3>" + t("sum.verify") + "</h3><p>" + t("sum.verifyBody1") + "<b>" +
-      (h.menhStars.length ? h.menhStars.map(tx).join(", ") : t("sum.voChinhDien")) +
-      "</b>" + t("sum.verifyBody2") + "</p>";
-    wrap.appendChild(hint);
   }
 
   function card(title, body) {
