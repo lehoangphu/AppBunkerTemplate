@@ -78,6 +78,18 @@
             data-i18n-placeholder="placeholder.instruction"
             placeholder="Describe the work the agent should do" required></textarea>
         </div>
+        <!-- The live transcript, directly beneath the waveform strip so the two read as one
+             recording HUD: the bars say audio is arriving, this says what was heard. Finalised
+             words and the recogniser's in-flight hypothesis are separate spans, written adjacent
+             with no whitespace between them so the markup cannot inject a stray space. -->
+        <div class="mb-talk-transcript" id="mb-talk-transcript" hidden
+          data-i18n-aria="talk.transcriptAria" aria-label="Live transcript">
+          <p class="mb-talk-transcript-body" id="mb-talk-transcript-body"><span
+            class="mb-talk-transcript-final" id="mb-talk-transcript-final"></span><span
+            class="mb-talk-transcript-partial" id="mb-talk-transcript-partial"></span><span
+            class="mb-talk-transcript-empty" id="mb-talk-transcript-empty"
+            data-i18n="talk.transcriptEmpty">Your words appear here as you speak.</span></p>
+        </div>
         <div class="mb-row mb-row-talk" id="mb-talk-row" hidden>
           <button class="mb-btn mb-btn-talk" id="mb-talk" type="button" aria-pressed="false"
                   data-sdk-url="{{ url_for('masterbuilder.static', filename='vendor/speech.sdk.bundle-min.js') }}">

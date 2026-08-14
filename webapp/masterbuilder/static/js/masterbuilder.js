@@ -86,8 +86,9 @@
       "talk.micIndicator": "Using {device} for the microphone",
       "talk.micSwitched": "Switched to {device}.",
       "talk.micSwitchedBack": "Switched back to the built-in microphone.",
-      "talk.listeningPrefix": "Listening… ",
       "talk.waveAria": "Live microphone waveform",
+      "talk.transcriptAria": "Live transcript",
+      "talk.transcriptEmpty": "Your words appear here as you speak.",
       "talk.recognitionStopped": "Recognition stopped",
       "talk.couldNotStart": "Could not start listening: ",
       "talk.noSpeech": "No speech was recognised. Try again.",
@@ -197,8 +198,9 @@
       "talk.micIndicator": "Đang dùng micro của {device}",
       "talk.micSwitched": "Đã chuyển sang {device}.",
       "talk.micSwitchedBack": "Đã chuyển lại micro tích hợp.",
-      "talk.listeningPrefix": "Đang nghe… ",
       "talk.waveAria": "Dạng sóng micro trực tiếp",
+      "talk.transcriptAria": "Bản ghi trực tiếp",
+      "talk.transcriptEmpty": "Lời bạn nói sẽ hiện ở đây.",
       "talk.recognitionStopped": "Nhận dạng đã dừng",
       "talk.couldNotStart": "Không thể bắt đầu nghe: ",
       "talk.noSpeech": "Không nhận được giọng nói. Hãy thử lại.",
@@ -311,6 +313,10 @@
   const talkStatus = document.getElementById("mb-talk-status");
   const talkWave = document.getElementById("mb-talk-wave");
   const talkWaveBars = document.getElementById("mb-talk-wave-bars");
+  const talkTranscript = document.getElementById("mb-talk-transcript");
+  const talkTranscriptFinal = document.getElementById("mb-talk-transcript-final");
+  const talkTranscriptPartial = document.getElementById("mb-talk-transcript-partial");
+  const talkTranscriptEmpty = document.getElementById("mb-talk-transcript-empty");
 
   // Confirm overlay.
   const confirmOverlay = document.getElementById("mb-confirm");
@@ -1270,6 +1276,10 @@
     busy: false,
     switching: false,
     chunks: [],
+    // The recogniser's in-flight hypothesis for the phrase currently being spoken. It is rewritten
+    // on every `recognizing` event and replaced by a finalised chunk on `recognized`, so it is kept
+    // apart from `chunks` and never reaches the formatter.
+    partial: "",
     langCounts: {},
     refreshTimer: null,
     // The microphone currently in use: {deviceId, label, wireless, airpods}. `deviceId` empty means
@@ -1350,6 +1360,52 @@
     }
     talkWave.classList.remove("is-visible");
     talkWave.hidden = true;
+  }
+
+  // --- Live transcript -------------------------------------------------------
+  //
+  // The waveform answers "is my voice being captured"; it cannot answer "are the right words being
+  // heard", which is the question that actually decides whether a dictation is worth finishing.
+  // Continuous recognition already emits an interim hypothesis for the phrase in flight
+  // (`recognizing`) long before it settles it (`recognized`), so the words can be shown as they are
+  // spoken instead of only after the whole dictation is stopped and formatted.
+  //
+  // Deliberately **not** an aria-live region: the interim text is rewritten several times a second,
+  // so announcing it would talk over the speaker continuously. The status line beside the button
+  // stays the announced surface.
+  function renderTranscript() {
+    if (!talkTranscript) {
+      return;
+    }
+    const settled = talk.chunks.join(" ");
+    const partial = talk.partial || "";
+    talkTranscriptFinal.textContent = settled;
+    // The gap between the settled text and the hypothesis belongs to the hypothesis, so an empty
+    // hypothesis cannot leave a trailing space behind.
+    talkTranscriptPartial.textContent = settled && partial ? " " + partial : partial;
+    talkTranscriptEmpty.hidden = !!(settled || partial);
+    // Pin to the newest line. Speech arrives at the end, so a transcript that stayed where the user
+    // last left it would show the oldest words while the newest ones scrolled out of sight.
+    talkTranscript.scrollTop = talkTranscript.scrollHeight;
+  }
+
+  function setTranscriptVisible(visible) {
+    if (!talkTranscript) {
+      return;
+    }
+    talkTranscript.hidden = !visible;
+    if (visible) {
+      renderTranscript();
+    }
+  }
+
+  function clearTranscript() {
+    talk.partial = "";
+    if (talkTranscript) {
+      talkTranscriptFinal.textContent = "";
+      talkTranscriptPartial.textContent = "";
+      talkTranscriptEmpty.hidden = false;
+    }
   }
 
   function stopMeter() {
@@ -1759,6 +1815,21 @@
       : sdk.AudioConfig.fromDefaultMicrophoneInput();
     const recognizer = sdk.SpeechRecognizer.FromConfig(config, autoDetect, audio);
 
+    // A microphone switch builds a new recognizer; whatever the old one was part-way through
+    // hearing is gone, so its hypothesis must not linger in the transcript.
+    talk.partial = "";
+
+    // Interim results: the phrase currently being spoken, rewritten as the recogniser refines it.
+    // Shown as the live tail of the transcript and never pushed into `talk.chunks`, so the text
+    // sent for formatting is still only what the service finalised.
+    recognizer.recognizing = function (_s, e) {
+      if (talk.recognizer && talk.recognizer !== recognizer) {
+        return;
+      }
+      talk.partial = (e.result && e.result.text) || "";
+      renderTranscript();
+    };
+
     recognizer.recognized = function (_s, e) {
       if (e.result && e.result.reason === sdk.ResultReason.RecognizedSpeech && e.result.text) {
         talk.chunks.push(e.result.text);
@@ -1775,7 +1846,9 @@
         } catch (_e) {
           /* language identification is best-effort */
         }
-        talkNote(t("talk.listeningPrefix") + "“" + talk.chunks.join(" ").slice(-80) + "”", false);
+        // The phrase just settled, so the hypothesis it came from is now part of `chunks`.
+        talk.partial = "";
+        renderTranscript();
       }
     };
     recognizer.canceled = function (_s, e) {
@@ -1864,6 +1937,10 @@
       const mic = await preferredMic();
       talk.chunks = [];
       talk.langCounts = {};
+      // Show the transcript as soon as the microphone is being prepared, so the panel is already
+      // in place when the first words land rather than appearing under the user's eyes mid-sentence.
+      clearTranscript();
+      setTranscriptVisible(true);
       await beginRecognition(mic);
       setTalkState(true);
       talkNote(
@@ -1874,6 +1951,8 @@
       );
       talk.busy = false;
     } catch (err) {
+      setTranscriptVisible(false);
+      clearTranscript();
       talkNote(t("talk.couldNotStart") + (err && err.message ? err.message : err), true);
       talk.busy = false;
     }
@@ -1915,6 +1994,9 @@
 
     const transcript = talk.chunks.join(" ").trim();
     talk.chunks = [];
+    // The transcript panel deliberately keeps showing the captured words here — it is not
+    // re-rendered from the now-empty `chunks` — so the user can read what was heard while the
+    // formatter works on it. It is cleared once the instruction has been written.
     // Resolve the dominant recognised language (weighted by how much was said in each) so the
     // formatter writes the instruction in the same language the speaker used.
     let detectedLang = "";
@@ -1928,6 +2010,8 @@
     talk.langCounts = {};
     const language = /^vi/i.test(detectedLang) ? "vi" : (detectedLang ? "en" : "");
     if (!transcript) {
+      setTranscriptVisible(false);
+      clearTranscript();
       talkNote(t("talk.noSpeech"), true);
       talk.busy = false;
       return;
@@ -1944,8 +2028,13 @@
     if (res.ok && res.body && res.body.instruction) {
       instructionInput.value = res.body.instruction;
       syncClearButton();
+      // The words now live in the instruction box, so the transcript has nothing left to add.
+      setTranscriptVisible(false);
+      clearTranscript();
       talkNote(t("talk.updated"), false);
     } else {
+      // Formatting failed, so the instruction box is unchanged and the transcript is the only copy
+      // of what was said. Leave it on screen to be read or copied rather than throwing it away.
       const msg = (res.body && res.body.message) || t("talk.couldNotFormat");
       talkNote(msg, true);
     }

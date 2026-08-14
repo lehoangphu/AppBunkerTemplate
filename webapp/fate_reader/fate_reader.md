@@ -198,7 +198,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | POST | `/fate_reader/api/translate` | English translation of a chart's Vietnamese strings | 200 `{translations{}}` (empty for `lang:vi`) | 400 · 502 `llm` |
 | POST | `/fate_reader/api/interpret` | Six-aspect **summaries** (summary-first reading). `refresh: true` regenerates them and the deep readings behind them | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
 | POST | `/fate_reader/api/aspect-detail` | Deep, structured reading of **one** aspect (fetched on expand). `refresh: true` regenerates just that one | 200 `{aspect, detail}` | 400 · 502 `llm` · 503 `unavailable` |
-| POST | `/fate_reader/api/dai-van` | Đại vận **overview** + readable periods (to age 80). `refresh: true` regenerates the overview and every period detail | 200 `{summary, periods[]}` | 400 · 502 · 503 |
+| POST | `/fate_reader/api/dai-van` | Đại vận **overview** + readable periods (those beginning at or before age 80, each with its full ten-year span). `refresh: true` regenerates the overview and every period detail | 200 `{summary, periods[]}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/dai-van/detail` | One đại vận's year-by-year detail. `refresh: true` regenerates just that one | 200 `{text}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/voice` | Tidy a dictated chat transcript into one clear question with terra | 200 `{text}` | 400 · 502 `llm` · 503 `unavailable` |
@@ -297,18 +297,28 @@ single running list of all twelve periods was long and shallow, and covered deca
 comparable reader interprets. Instead:
 
 - `POST /api/dai-van` returns `{summary, periods[]}`. `summary` is a concise 2–4 paragraph overview
-  of the whole major-period arc **up to age 80** — the trajectory, which decades look strongest and
-  hardest and why — with no year-by-year detail. `periods[]` is pure maths (no model call):
+  of the major-period arc **for every period that begins at or before age 80** — the trajectory,
+  which decades look strongest and hardest and why — with no year-by-year detail. `periods[]` is pure
+  maths (no model call):
   `{index, startAge, endAge, startYear, endYear, palace, branchName, menhBranch, menhPalace, can, stars[], voChinhDieu, borrowedStars[], borrowedFrom, tuHoa[]}` for each readable
-  period. **Only periods beginning at or before age 80 are returned** (`llm._DAI_VAN_AGE_LIMIT`), and
-  the boundary period's `endAge`/`endYear` are capped at 80 so its age span and civil-year span agree
-  (`llm.dai_van_periods`). Age→civil-year uses âm-age 1 = the lunar birth year.
+  period. **Only periods beginning at or before age 80 are returned** (`llm._DAI_VAN_AGE_LIMIT`).
+  The limit selects whole periods and **never truncates one**: every returned period shows its full
+  ten-year span, identical to the `daiHan` printed in the chart cell. Age→civil-year uses âm-age 1 =
+  the lunar birth year.
+
+  **This is load-bearing, and getting it wrong is a reported bug.** The boundary period's
+  `endAge`/`endYear` used to be clamped to 80, which made the reading contradict the lá số it was
+  read from: a chart whose grid printed `ĐH 8 · 74–83` (with đại vận 9 plainly starting at 84) was
+  labelled `Đại vận 8 · 74–80 tuổi (2065–2071)` in the text. A đại vận is ten years by construction,
+  so the only self-consistent span to show is the real one.
 - `POST /api/dai-van/detail` returns `{text}` — a detailed reading of the single period named by
   `index`: an opening theme paragraph, then one line per civil year (`"2026 Bính Ngọ: …"`, the
   can-chi computed with `lunar.year_can_chi_name`), then a closing `Lưu ý:` with 2–3 things to keep
-  across the period. Years past age 80 are omitted. It uses a larger token budget
+  across the period. All ten years of the period are read, including any past age 80 — the limit
+  decides *which periods* are readable, not where one stops. It uses a larger token budget
   (`llm._MAX_DETAIL_TOKENS`) than the other readings because ten detailed years plus the note would
-  otherwise be truncated. An unknown/`>80` `index` returns **502** `llm`; a missing/non-integer
+  otherwise be truncated. An `index` for a period beginning past 80 (or unknown) returns **502**
+  `llm`; a missing/non-integer
   `index` returns **400** `invalid_request`. The client only ever posts an `index` drawn from the
   `periods[]` it was given. Because this is the heaviest model call in the app (measured ~20–30s), it
   runs on a far larger wire timeout than the summary calls — `llm._DETAIL_TIMEOUT_SECONDS` (180s)
@@ -320,11 +330,17 @@ comparable reader interprets. Instead:
 endpoints (`/api/interpret`, `/api/aspect-detail`, `/api/dai-van`, `/api/dai-van/detail`) all go
 through `cache.py` before touching terra:
 
-- **Cache key.** A SHA-256 of `(kind, lang, index, chart-brief)`, where the *chart brief* is the exact
+- **Cache key.** A SHA-256 of `(kind + kind-version, lang, index, chart-brief)`, where the *chart brief* is the exact
   text `llm._chart_brief` hands the model. Two casts that present the model with identical facts (same
   chart, same `viewYear`) therefore share a cached reading, and the key is per-language and per period/
   aspect. The reading is stored as JSON `{"v": <reading>}` so a dict (the aspect summaries) and a string
   (the details/overview) share one code path.
+- **Kind version (`cache._KIND_VERSION`).** The brief does not contain the prompts, and some readings
+  are fed facts the brief never carries — the đại vận age spans, for instance. So a prompt or
+  fact change leaves every stored reading of that kind stale under an unchanged key, and it would be
+  served forever. Bump that kind's version and the key moves, retiring the old rows without touching
+  the others. `dai_van` and `dai_van_detail` are at **v2** (the age-80 truncation fix); everything
+  absent from the map is v1.
 - **Two tiers.** An in-process LRU (`cache._MEM_MAX`, ~1024 entries) for instant hits, backed by the
   `fate_reader_readings` table so a reading survives a restart and is shared across the process's
   threads. A DB miss just costs the original terra call — the cache is never load-bearing.
@@ -555,7 +571,7 @@ them.
    in the accent colour), three reading panels: **Luận giải theo khía cạnh** (a summary of all six
    aspects on demand, each expandable to a deep detailed reading), **Tử vi theo đại vận** (a whole-life
    overview followed by one expandable button per period — each opens a detailed year-by-year reading
-   of that decade on demand, capped at age 80), and **Đối thoại với AI** (a chat box,
+   of that decade on demand; the list runs to the last period beginning at or before age 80), and **Đối thoại với AI** (a chat box,
    optionally spoken), and an **"Xuất thông tin" (Export details)** panel. "Lập lá số khác" returns to
    step 1.
 

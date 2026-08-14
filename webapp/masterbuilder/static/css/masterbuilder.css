@@ -196,6 +196,58 @@
   }
 }
 
+/* The live transcript sits immediately below the waveform strip, so the pair reads as one
+   recording HUD: the bars prove audio is arriving, the transcript proves the right words are
+   being heard. It is a fixed-height scroller pinned to its newest line rather than a block that
+   grows, because a long dictation would otherwise push the "Talk to edit" button off a phone
+   screen mid-sentence — the one control the user needs to end the recording. */
+.mb-talk-transcript {
+  /* The bottom margin exists to cancel `.mb-row-talk`'s -0.3rem pull-up, which was tuned to tighten
+     the gap between the textarea and the button and would otherwise drag the button onto this
+     panel's bottom border. It is a margin rather than a change to that rule because a hidden
+     transcript is `display: none` and contributes no margin at all, so the idle layout — textarea
+     straight into button — is left exactly as it was. */
+  margin: 0.45rem 0 0.3rem;
+  max-height: 6.5rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.mb-talk-transcript[hidden] {
+  display: none;
+}
+
+.mb-talk-transcript-body {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Finalised words read as ordinary text; the in-flight hypothesis is muted and italic because the
+   recogniser will still rewrite it, and settled-looking text that changes under the reader looks
+   like a bug rather than like speech recognition. */
+.mb-talk-transcript-partial {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.mb-talk-transcript-empty {
+  color: var(--muted);
+}
+
+/* Maximized, there is room for far more of the transcript, and the field above it flexes. */
+.mb-fs-body .mb-talk-transcript {
+  margin-top: 0;
+  flex: 0 0 auto;
+  max-height: 30vh;
+}
+
 .mb-btn-talk.is-listening + .mb-talk-status {
   min-height: 1.25rem;
 }

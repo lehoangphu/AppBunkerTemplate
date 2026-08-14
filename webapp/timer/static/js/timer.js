@@ -1,0 +1,1039 @@
+/* Timer — a chain of countdowns that run one after another.
+ *
+ * Everything here is client-side: a chain of timers needs no server to tick, so the server is only
+ * asked for the built-in chains and for storing the ones a signed-in user saves. That is also what
+ * makes the app work with no database and no sign-in — those two capabilities disable only
+ * themselves, and the timers keep running.
+ */
+(function () {
+  "use strict";
+
+  const BASE = "/timer";
+  const LANG_KEY = "timer-lang";
+  const CHAIN_KEY = "timer-chain";
+
+  const STRINGS = {
+    vi: {
+      "lede": "Xâu nhiều hẹn giờ lại với nhau và chạy liên tiếp — hết cái này tự sang cái kế tiếp.",
+      "tab.chain": "Chuỗi hẹn giờ",
+      "tab.library": "Thư viện",
+      "btn.start": "Bắt đầu",
+      "btn.pause": "Tạm dừng",
+      "btn.resume": "Tiếp tục",
+      "btn.restart": "Chạy lại",
+      "btn.reset": "Đặt lại",
+      "btn.add": "＋ Thêm hẹn giờ",
+      "btn.save": "Lưu chuỗi",
+      "btn.load": "Nạp",
+      "btn.delete": "Xoá",
+      "btn.remove": "Xoá hẹn giờ",
+      "now.idle": "Chưa chạy",
+      "now.done": "Đã xong toàn bộ chuỗi",
+      "now.paused": "Đang tạm dừng",
+      "now.step": "Bước {n}/{total}",
+      "now.next": "Kế tiếp: {label}",
+      "now.last": "Bước cuối",
+      "chain.empty": "Chưa có hẹn giờ nào. Nhấn “Thêm hẹn giờ” để bắt đầu.",
+      "chain.total": "Tổng cộng: {time} · {n} hẹn giờ",
+      "step.default": "Hẹn giờ {n}",
+      "unit.hours": "Giờ",
+      "unit.minutes": "Phút",
+      "unit.seconds": "Giây",
+      "save.heading": "Lưu chuỗi này",
+      "save.name": "Tên",
+      "save.purpose": "Mục đích",
+      "save.namePlaceholder": "Ví dụ: Yoga buổi sáng",
+      "save.purposePlaceholder": "Yoga, ngồi thiền…",
+      "save.needName": "Hãy đặt tên cho chuỗi.",
+      "save.needSteps": "Hãy thêm ít nhất một hẹn giờ.",
+      "save.needSignIn": "Hãy đăng nhập để lưu chuỗi.",
+      "save.unavailable": "Hiện chưa lưu được — kho lưu trữ không khả dụng.",
+      "save.ok": "Đã lưu “{name}”.",
+      "save.failed": "Không lưu được chuỗi.",
+      "library.presets": "Chuỗi có sẵn theo mục đích",
+      "library.presetsHint": "Chọn một chuỗi để nạp vào trình chỉnh sửa — bạn vẫn sửa được trước khi chạy.",
+      "library.filterAria": "Lọc theo mục đích",
+      "library.saved": "Chuỗi đã lưu của bạn",
+      "library.savedEmpty": "Bạn chưa lưu chuỗi nào.",
+      "library.savedSignIn": "Hãy đăng nhập để lưu và mở lại các chuỗi của bạn.",
+      "library.savedUnavailable": "Chuỗi đã lưu hiện không khả dụng.",
+      "library.all": "Tất cả",
+      "card.meta": "{n} bước · {time}",
+      "confirm.delete": "Xoá chuỗi “{name}”?",
+      "loaded": "Đã nạp “{name}”.",
+    },
+    en: {
+      "lede": "Chain several timers together and run them back to back — each one starts the next.",
+      "tab.chain": "Timer chain",
+      "tab.library": "Library",
+      "btn.start": "Start",
+      "btn.pause": "Pause",
+      "btn.resume": "Resume",
+      "btn.restart": "Run again",
+      "btn.reset": "Reset",
+      "btn.add": "＋ Add timer",
+      "btn.save": "Save chain",
+      "btn.load": "Load",
+      "btn.delete": "Delete",
+      "btn.remove": "Remove timer",
+      "now.idle": "Not running",
+      "now.done": "Whole chain finished",
+      "now.paused": "Paused",
+      "now.step": "Step {n}/{total}",
+      "now.next": "Next: {label}",
+      "now.last": "Last step",
+      "chain.empty": "No timers yet. Press “Add timer” to start.",
+      "chain.total": "Total: {time} · {n} timers",
+      "step.default": "Timer {n}",
+      "unit.hours": "Hours",
+      "unit.minutes": "Minutes",
+      "unit.seconds": "Seconds",
+      "save.heading": "Save this chain",
+      "save.name": "Name",
+      "save.purpose": "Purpose",
+      "save.namePlaceholder": "e.g. Morning yoga",
+      "save.purposePlaceholder": "Yoga, meditation…",
+      "save.needName": "Give the chain a name.",
+      "save.needSteps": "Add at least one timer.",
+      "save.needSignIn": "Sign in to save a chain.",
+      "save.unavailable": "Saving is unavailable right now.",
+      "save.ok": "Saved “{name}”.",
+      "save.failed": "The chain could not be saved.",
+      "library.presets": "Built-in chains by purpose",
+      "library.presetsHint": "Pick one to load it into the editor — you can still change it before running.",
+      "library.filterAria": "Filter by purpose",
+      "library.saved": "Your saved chains",
+      "library.savedEmpty": "You have not saved any chains yet.",
+      "library.savedSignIn": "Sign in to save chains and reopen them later.",
+      "library.savedUnavailable": "Saved chains are unavailable right now.",
+      "library.all": "All",
+      "card.meta": "{n} steps · {time}",
+      "confirm.delete": "Delete the chain “{name}”?",
+      "loaded": "Loaded “{name}”.",
+    },
+  };
+
+  let lang = "vi";
+  try {
+    const stored = window.localStorage.getItem(LANG_KEY);
+    if (stored === "en" || stored === "vi") {
+      lang = stored;
+    }
+  } catch (_e) {
+    /* private mode: the default is fine */
+  }
+
+  function t(key, vars) {
+    const table = STRINGS[lang] || STRINGS.vi;
+    let value = table[key];
+    if (value === undefined) {
+      value = (STRINGS.vi[key] !== undefined) ? STRINGS.vi[key] : key;
+    }
+    if (vars) {
+      Object.keys(vars).forEach(function (name) {
+        value = value.split("{" + name + "}").join(String(vars[name]));
+      });
+    }
+    return value;
+  }
+
+  function applyStaticI18n() {
+    document.documentElement.setAttribute("lang", lang);
+    document.querySelectorAll("[data-i18n]").forEach(function (el) {
+      el.textContent = t(el.getAttribute("data-i18n"));
+    });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach(function (el) {
+      el.setAttribute("placeholder", t(el.getAttribute("data-i18n-placeholder")));
+    });
+    document.querySelectorAll("[data-i18n-aria]").forEach(function (el) {
+      el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria")));
+    });
+  }
+
+  // --- Elements --------------------------------------------------------------
+  const runEl = document.getElementById("tm-run");
+  const startBtn = document.getElementById("tm-start");
+  const startLabel = startBtn.querySelector(".tm-btn-label");
+  const resetBtn = document.getElementById("tm-reset");
+  const nowLabel = document.getElementById("tm-now-label");
+  const nowTime = document.getElementById("tm-now-time");
+  const nowMeta = document.getElementById("tm-now-meta");
+  const progress = document.getElementById("tm-progress");
+  const listEl = document.getElementById("tm-list");
+  const emptyEl = document.getElementById("tm-empty");
+  const totalEl = document.getElementById("tm-total");
+  const addBtn = document.getElementById("tm-add");
+  const saveName = document.getElementById("tm-save-name");
+  const savePurpose = document.getElementById("tm-save-purpose");
+  const saveBtn = document.getElementById("tm-save");
+  const saveNote = document.getElementById("tm-save-note");
+  const purposeList = document.getElementById("tm-purposes");
+  const presetsEl = document.getElementById("tm-presets");
+  const savedEl = document.getElementById("tm-saved");
+  const savedNote = document.getElementById("tm-saved-note");
+  const filterEl = document.getElementById("tm-purpose-filter");
+  const langButtons = Array.prototype.slice.call(document.querySelectorAll(".tm-lang-btn"));
+
+  const tabs = {
+    chain: { btn: document.getElementById("tm-tab-chain"), panel: document.getElementById("tm-panel-chain") },
+    library: { btn: document.getElementById("tm-tab-library"), panel: document.getElementById("tm-panel-library") },
+  };
+
+  // --- State -----------------------------------------------------------------
+  const MAX_SECONDS = 24 * 3600 - 1;
+  let seq = 0;
+  let chain = [];
+  let capabilities = { persists: false, signIn: false, signedIn: false };
+  let presets = [];
+  let savedChains = [];
+  let purposeFilter = "";
+
+  // `endsAt` is a wall-clock deadline, not a countdown that is decremented. A decremented counter
+  // drifts with every missed frame and stops entirely in a backgrounded tab, which is exactly what
+  // happens when the phone locks mid-yoga; a deadline is still correct when the tab wakes up.
+  const run = { status: "idle", index: 0, endsAt: 0, remainingMs: 0, timerId: 0 };
+
+  function uid() {
+    seq += 1;
+    return "s" + seq + "-" + Math.random().toString(36).slice(2, 7);
+  }
+
+  function clampSeconds(value) {
+    if (!isFinite(value)) {
+      return 0;
+    }
+    return Math.max(0, Math.min(MAX_SECONDS, Math.round(value)));
+  }
+
+  function fmtClock(totalSeconds) {
+    const s = Math.max(0, Math.round(totalSeconds));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const pad = function (n) { return n < 10 ? "0" + n : String(n); };
+    return pad(h) + ":" + pad(m) + ":" + pad(sec);
+  }
+
+  function fmtShort(totalSeconds) {
+    const s = Math.max(0, Math.round(totalSeconds));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const parts = [];
+    if (h) { parts.push(h + "h"); }
+    if (m) { parts.push(m + "m"); }
+    if (sec || !parts.length) { parts.push(sec + "s"); }
+    return parts.join(" ");
+  }
+
+  function chainTotal() {
+    return chain.reduce(function (sum, step) { return sum + step.seconds; }, 0);
+  }
+
+  function defaultLabel(index) {
+    return t("step.default", { n: index + 1 });
+  }
+
+  // --- Persistence of the working chain --------------------------------------
+  // The chain being edited is kept in localStorage, so closing the tab mid-build (or a phone
+  // reclaiming the page while the screen is off) does not throw the layout away. It is separate
+  // from the saved chains, which are the user's deliberate, named, reopenable ones.
+  function persistChain() {
+    try {
+      window.localStorage.setItem(CHAIN_KEY, JSON.stringify(chain.map(function (step) {
+        return { label: step.label, seconds: step.seconds };
+      })));
+    } catch (_e) {
+      /* storage full or unavailable: the chain simply is not restored next time */
+    }
+  }
+
+  function restoreChain() {
+    let raw = null;
+    try {
+      raw = window.localStorage.getItem(CHAIN_KEY);
+    } catch (_e) {
+      return false;
+    }
+    if (!raw) {
+      return false;
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed) || !parsed.length) {
+        return false;
+      }
+      chain = parsed.slice(0, 60).map(function (step) {
+        return {
+          id: uid(),
+          label: typeof step.label === "string" ? step.label.slice(0, 80) : "",
+          seconds: clampSeconds(Number(step.seconds)),
+        };
+      }).filter(function (step) { return step.seconds > 0; });
+      return chain.length > 0;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  // --- Sound and screen ------------------------------------------------------
+  // A chain is watched from a mat or a desk, not held in the hand, so the end of a step has to be
+  // audible. The AudioContext is created on the Start click because a browser will not let a page
+  // make noise before a gesture — building it at load time yields a context stuck in "suspended"
+  // and a chain that runs in total silence.
+  let audioCtx = null;
+
+  function ensureAudio() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) {
+        return null;
+      }
+      if (!audioCtx) {
+        audioCtx = new Ctx();
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+      return audioCtx;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function beep(count, frequency) {
+    const ctx = ensureAudio();
+    if (!ctx) {
+      return;
+    }
+    for (let i = 0; i < count; i += 1) {
+      const start = ctx.currentTime + i * 0.28;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = frequency;
+      // A short attack/decay envelope: a bare oscillator switched on and off clicks audibly.
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.35, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.25);
+    }
+    if (navigator.vibrate) {
+      try { navigator.vibrate(count > 2 ? [200, 100, 200, 100, 200] : [120, 80, 120]); } catch (_e) { /* ignore */ }
+    }
+  }
+
+  let wakeLock = null;
+
+  async function acquireWakeLock() {
+    if (!navigator.wakeLock || wakeLock) {
+      return;
+    }
+    try {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", function () { wakeLock = null; });
+    } catch (_e) {
+      /* denied or unsupported: the chain still runs, the screen may just sleep */
+    }
+  }
+
+  function releaseWakeLock() {
+    if (wakeLock) {
+      try { wakeLock.release(); } catch (_e) { /* ignore */ }
+      wakeLock = null;
+    }
+  }
+
+  // --- Rendering the chain ---------------------------------------------------
+  function makeDial(step, unitKey, get, set, max) {
+    const dial = document.createElement("div");
+    dial.className = "tm-dial";
+    dial.setAttribute("role", "spinbutton");
+    dial.setAttribute("aria-label", t(unitKey));
+    dial.setAttribute("aria-valuemin", "0");
+    dial.setAttribute("aria-valuemax", String(max));
+    dial.tabIndex = 0;
+
+    const value = document.createElement("div");
+    value.className = "tm-dial-value";
+    const unit = document.createElement("div");
+    unit.className = "tm-dial-unit";
+    unit.textContent = t(unitKey);
+
+    const steps = document.createElement("div");
+    steps.className = "tm-dial-steps";
+    const minus = document.createElement("button");
+    minus.type = "button";
+    minus.className = "tm-dial-step";
+    minus.textContent = "−";
+    minus.setAttribute("aria-label", t(unitKey) + " −1");
+    const plus = document.createElement("button");
+    plus.type = "button";
+    plus.className = "tm-dial-step";
+    plus.textContent = "+";
+    plus.setAttribute("aria-label", t(unitKey) + " +1");
+    steps.appendChild(minus);
+    steps.appendChild(plus);
+
+    dial.appendChild(value);
+    dial.appendChild(unit);
+    dial.appendChild(steps);
+
+    function paint() {
+      const current = get();
+      value.textContent = current < 10 ? "0" + current : String(current);
+      dial.setAttribute("aria-valuenow", String(current));
+    }
+
+    function nudge(delta) {
+      if (isLocked()) {
+        return;
+      }
+      set(Math.max(0, Math.min(max, get() + delta)));
+      paint();
+      afterEdit(step);
+    }
+
+    minus.addEventListener("click", function (e) { e.stopPropagation(); nudge(-1); });
+    plus.addEventListener("click", function (e) { e.stopPropagation(); nudge(1); });
+
+    dial.addEventListener("keydown", function (event) {
+      if (event.key === "ArrowUp" || event.key === "ArrowRight") {
+        event.preventDefault();
+        nudge(1);
+      } else if (event.key === "ArrowDown" || event.key === "ArrowLeft") {
+        event.preventDefault();
+        nudge(-1);
+      }
+    });
+
+    // Vertical finger drag. One unit per ~12px of travel, tracked against the value the drag
+    // started from rather than accumulated per event, so a slow drag back to where it began lands
+    // exactly on the original number instead of somewhere near it.
+    const PIXELS_PER_UNIT = 12;
+    let dragging = null;
+
+    dial.addEventListener("pointerdown", function (event) {
+      if (isLocked() || event.button !== 0) {
+        return;
+      }
+      // A press that starts on the +/- buttons is a tap, not a drag. Capturing the pointer here
+      // would retarget the pointerup to the dial, and the browser then dispatches the click to the
+      // dial rather than to the button — which silently disables both buttons, and with them the
+      // only way to adjust a timer without a drag (desktop, and any assistive pointer).
+      if (event.target && event.target.closest && event.target.closest(".tm-dial-step")) {
+        return;
+      }
+      dragging = { y: event.clientY, from: get(), moved: false, pointerId: event.pointerId };
+      dial.setPointerCapture(event.pointerId);
+      dial.classList.add("is-dragging");
+    });
+
+    dial.addEventListener("pointermove", function (event) {
+      if (!dragging) {
+        return;
+      }
+      // Up is more, the way a wheel would turn under the finger.
+      const delta = Math.round((dragging.y - event.clientY) / PIXELS_PER_UNIT);
+      const next = Math.max(0, Math.min(max, dragging.from + delta));
+      if (next !== get()) {
+        dragging.moved = true;
+        set(next);
+        paint();
+        afterEdit(step, true);
+      }
+      event.preventDefault();
+    });
+
+    function endDrag(event) {
+      if (!dragging) {
+        return;
+      }
+      try { dial.releasePointerCapture(dragging.pointerId); } catch (_e) { /* ignore */ }
+      dragging = null;
+      dial.classList.remove("is-dragging");
+      persistChain();
+      if (event) {
+        event.preventDefault();
+      }
+    }
+
+    dial.addEventListener("pointerup", endDrag);
+    dial.addEventListener("pointercancel", endDrag);
+
+    paint();
+    dial.__paint = paint;
+    return dial;
+  }
+
+  function isLocked() {
+    // Editing a step while its chain is counting down would silently change what "Reset" restores
+    // and could move the finish line under the user, so the chain is read-only while running.
+    return run.status === "running";
+  }
+
+  function afterEdit(step, skipPersist) {
+    step.seconds = clampSeconds(step.hours * 3600 + step.minutes * 60 + step.secs);
+    if (step.totalEl) {
+      step.totalEl.textContent = fmtClock(step.seconds);
+    }
+    renderTotal();
+    if (run.status === "idle" || run.status === "done") {
+      renderRun();
+    }
+    if (!skipPersist) {
+      persistChain();
+    }
+  }
+
+  function splitSeconds(step) {
+    step.hours = Math.floor(step.seconds / 3600);
+    step.minutes = Math.floor((step.seconds % 3600) / 60);
+    step.secs = step.seconds % 60;
+  }
+
+  function renderList() {
+    listEl.innerHTML = "";
+    chain.forEach(function (step, index) {
+      splitSeconds(step);
+      const li = document.createElement("li");
+      li.className = "tm-item";
+      li.dataset.id = step.id;
+
+      const head = document.createElement("div");
+      head.className = "tm-item-head";
+
+      const badge = document.createElement("span");
+      badge.className = "tm-item-index";
+      badge.textContent = String(index + 1);
+
+      const label = document.createElement("input");
+      label.className = "tm-item-label";
+      label.type = "text";
+      label.maxLength = 80;
+      label.value = step.label;
+      label.placeholder = defaultLabel(index);
+      label.addEventListener("input", function () {
+        step.label = label.value;
+        persistChain();
+        if (run.index === index) {
+          renderRun();
+        }
+      });
+
+      const actions = document.createElement("div");
+      actions.className = "tm-item-actions";
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "tm-btn tm-btn-icon";
+      remove.textContent = "✕";
+      remove.setAttribute("aria-label", t("btn.remove"));
+      remove.addEventListener("click", function () {
+        if (isLocked()) {
+          return;
+        }
+        chain = chain.filter(function (item) { return item.id !== step.id; });
+        if (run.index >= chain.length) {
+          run.index = 0;
+        }
+        resetRun();
+        renderList();
+        persistChain();
+      });
+      actions.appendChild(remove);
+
+      head.appendChild(badge);
+      head.appendChild(label);
+      head.appendChild(actions);
+
+      const dials = document.createElement("div");
+      dials.className = "tm-dials";
+      dials.appendChild(makeDial(step, "unit.hours",
+        function () { return step.hours; },
+        function (v) { step.hours = v; }, 23));
+      dials.appendChild(makeDial(step, "unit.minutes",
+        function () { return step.minutes; },
+        function (v) { step.minutes = v; }, 59));
+      dials.appendChild(makeDial(step, "unit.seconds",
+        function () { return step.secs; },
+        function (v) { step.secs = v; }, 59));
+
+      const total = document.createElement("p");
+      total.className = "tm-item-total";
+      total.textContent = fmtClock(step.seconds);
+      step.totalEl = total;
+
+      li.appendChild(head);
+      li.appendChild(dials);
+      li.appendChild(total);
+      listEl.appendChild(li);
+    });
+
+    emptyEl.hidden = chain.length > 0;
+    renderTotal();
+    syncItemStates();
+  }
+
+  function renderTotal() {
+    totalEl.textContent = chain.length
+      ? t("chain.total", { time: fmtClock(chainTotal()), n: chain.length })
+      : "";
+  }
+
+  function syncItemStates() {
+    const items = listEl.children;
+    for (let i = 0; i < items.length; i += 1) {
+      const active = (run.status === "running" || run.status === "paused") && i === run.index;
+      const done = run.status === "done" || ((run.status === "running" || run.status === "paused") && i < run.index);
+      items[i].classList.toggle("is-current", active);
+      items[i].classList.toggle("is-done", done);
+    }
+  }
+
+  // --- The run engine --------------------------------------------------------
+  function currentStep() {
+    return chain[run.index] || null;
+  }
+
+  function remainingMs() {
+    if (run.status === "running") {
+      return Math.max(0, run.endsAt - Date.now());
+    }
+    return Math.max(0, run.remainingMs);
+  }
+
+  function renderRun() {
+    const step = currentStep();
+    runEl.classList.toggle("is-running", run.status === "running");
+    runEl.classList.toggle("is-done", run.status === "done");
+
+    if (run.status === "done") {
+      startLabel.textContent = t("btn.restart");
+      nowLabel.textContent = t("now.done");
+      nowTime.textContent = fmtClock(0);
+      nowMeta.textContent = "";
+      progress.style.width = "100%";
+    } else if (run.status === "idle") {
+      startLabel.textContent = t("btn.start");
+      nowLabel.textContent = t("now.idle");
+      nowTime.textContent = fmtClock(step ? step.seconds : 0);
+      nowMeta.textContent = chain.length ? t("chain.total", { time: fmtClock(chainTotal()), n: chain.length }) : "";
+      progress.style.width = "0%";
+    } else {
+      startLabel.textContent = run.status === "running" ? t("btn.pause") : t("btn.resume");
+      const name = (step && step.label) || defaultLabel(run.index);
+      nowLabel.textContent = (run.status === "paused" ? t("now.paused") + " · " : "")
+        + t("now.step", { n: run.index + 1, total: chain.length }) + " · " + name;
+      const left = remainingMs();
+      nowTime.textContent = fmtClock(left / 1000);
+      const span = step ? step.seconds * 1000 : 0;
+      progress.style.width = span > 0 ? String(Math.min(100, ((span - left) / span) * 100)) + "%" : "0%";
+      const next = chain[run.index + 1];
+      nowMeta.textContent = next
+        ? t("now.next", { label: next.label || defaultLabel(run.index + 1) })
+        : t("now.last");
+    }
+
+    startBtn.disabled = chain.length === 0;
+    resetBtn.disabled = chain.length === 0 || run.status === "idle";
+  }
+
+  function stopTicking() {
+    if (run.timerId) {
+      clearInterval(run.timerId);
+      run.timerId = 0;
+    }
+  }
+
+  function startTicking() {
+    stopTicking();
+    // 200ms is four repaints a second: fast enough that the seconds digit never looks late, slow
+    // enough to be free. Correctness does not depend on it — every frame recomputes from the
+    // deadline — so a throttled background tab only means a stale display, not a stale clock.
+    run.timerId = setInterval(tick, 200);
+  }
+
+  function tick() {
+    if (run.status !== "running") {
+      return;
+    }
+    // A while loop, not an if: a backgrounded tab can come back with several short steps already
+    // elapsed, and each of them must be walked through rather than the chain resuming as if only
+    // one had passed. Advancing the deadline by the next step's length (rather than from "now")
+    // also keeps the whole chain drift-free.
+    while (run.status === "running" && Date.now() >= run.endsAt) {
+      const wasLast = run.index >= chain.length - 1;
+      run.index += 1;
+      if (wasLast) {
+        run.status = "done";
+        run.remainingMs = 0;
+        stopTicking();
+        releaseWakeLock();
+        beep(3, 880);
+        break;
+      }
+      run.endsAt += chain[run.index].seconds * 1000;
+      beep(2, 660);
+    }
+    renderRun();
+    syncItemStates();
+  }
+
+  function startRun() {
+    if (!chain.length) {
+      return;
+    }
+    ensureAudio();
+    if (run.status === "running") {
+      run.remainingMs = remainingMs();
+      run.status = "paused";
+      stopTicking();
+      releaseWakeLock();
+    } else if (run.status === "paused") {
+      run.endsAt = Date.now() + run.remainingMs;
+      run.status = "running";
+      startTicking();
+      acquireWakeLock();
+    } else {
+      run.index = 0;
+      run.status = "running";
+      run.endsAt = Date.now() + chain[0].seconds * 1000;
+      startTicking();
+      acquireWakeLock();
+    }
+    renderRun();
+    syncItemStates();
+    renderList();
+  }
+
+  function resetRun() {
+    stopTicking();
+    releaseWakeLock();
+    run.status = "idle";
+    run.index = 0;
+    run.remainingMs = 0;
+    run.endsAt = 0;
+    renderRun();
+    syncItemStates();
+  }
+
+  // --- Chain editing ---------------------------------------------------------
+  function addStep(seconds, label) {
+    const step = {
+      id: uid(),
+      label: label || "",
+      seconds: clampSeconds(seconds === undefined ? 60 : seconds),
+    };
+    chain.push(step);
+    resetRun();
+    renderList();
+    persistChain();
+    return step;
+  }
+
+  function loadSteps(steps) {
+    chain = (steps || []).map(function (step) {
+      return {
+        id: uid(),
+        label: typeof step.label === "string" ? step.label : "",
+        seconds: clampSeconds(Number(step.seconds)),
+      };
+    }).filter(function (step) { return step.seconds > 0; });
+    resetRun();
+    renderList();
+    persistChain();
+  }
+
+  // --- Library ---------------------------------------------------------------
+  function presetName(preset) {
+    return lang === "en" ? (preset.nameEn || preset.nameVi) : (preset.nameVi || preset.nameEn);
+  }
+
+  function presetPurpose(preset) {
+    return lang === "en" ? (preset.purposeEn || preset.purposeVi) : (preset.purposeVi || preset.purposeEn);
+  }
+
+  function presetSteps(preset) {
+    return (preset.steps || []).map(function (step) {
+      return {
+        label: lang === "en" ? (step.labelEn || step.labelVi) : (step.labelVi || step.labelEn),
+        seconds: step.seconds,
+      };
+    });
+  }
+
+  function card(title, meta, actions) {
+    const li = document.createElement("li");
+    li.className = "tm-card";
+    const h = document.createElement("h3");
+    h.textContent = title;
+    const m = document.createElement("p");
+    m.className = "tm-card-meta";
+    m.textContent = meta;
+    const row = document.createElement("div");
+    row.className = "tm-card-actions";
+    actions.forEach(function (btn) { row.appendChild(btn); });
+    li.appendChild(h);
+    li.appendChild(m);
+    li.appendChild(row);
+    return li;
+  }
+
+  function button(label, onClick) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tm-btn tm-btn-icon";
+    btn.textContent = label;
+    btn.addEventListener("click", onClick);
+    return btn;
+  }
+
+  function renderFilter() {
+    filterEl.innerHTML = "";
+    const purposes = [];
+    presets.forEach(function (preset) {
+      const purpose = presetPurpose(preset);
+      if (purpose && purposes.indexOf(purpose) === -1) {
+        purposes.push(purpose);
+      }
+    });
+    const all = [""].concat(purposes);
+    all.forEach(function (purpose) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "tm-chip" + (purpose === purposeFilter ? " is-active" : "");
+      chip.textContent = purpose || t("library.all");
+      chip.addEventListener("click", function () {
+        purposeFilter = purpose;
+        renderFilter();
+        renderPresets();
+      });
+      filterEl.appendChild(chip);
+    });
+
+    purposeList.innerHTML = "";
+    purposes.forEach(function (purpose) {
+      const option = document.createElement("option");
+      option.value = purpose;
+      purposeList.appendChild(option);
+    });
+  }
+
+  function renderPresets() {
+    presetsEl.innerHTML = "";
+    presets
+      .filter(function (preset) { return !purposeFilter || presetPurpose(preset) === purposeFilter; })
+      .forEach(function (preset) {
+        const steps = presetSteps(preset);
+        const total = steps.reduce(function (sum, step) { return sum + step.seconds; }, 0);
+        presetsEl.appendChild(card(
+          presetName(preset),
+          presetPurpose(preset) + " · " + t("card.meta", { n: steps.length, time: fmtShort(total) }),
+          [button(t("btn.load"), function () {
+            loadSteps(steps);
+            saveName.value = presetName(preset);
+            savePurpose.value = presetPurpose(preset);
+            showTab("chain");
+            note(saveNote, t("loaded", { name: presetName(preset) }), false);
+          })]
+        ));
+      });
+  }
+
+  function renderSaved() {
+    savedEl.innerHTML = "";
+    if (!capabilities.signIn || !capabilities.signedIn) {
+      savedNote.textContent = t("library.savedSignIn");
+      return;
+    }
+    if (!capabilities.persists) {
+      savedNote.textContent = t("library.savedUnavailable");
+      return;
+    }
+    savedNote.textContent = savedChains.length ? "" : t("library.savedEmpty");
+    savedChains.forEach(function (item) {
+      const total = (item.steps || []).reduce(function (sum, step) { return sum + (step.seconds || 0); }, 0);
+      savedEl.appendChild(card(
+        item.name,
+        (item.purpose ? item.purpose + " · " : "") + t("card.meta", { n: (item.steps || []).length, time: fmtShort(total) }),
+        [
+          button(t("btn.load"), function () {
+            loadSteps(item.steps);
+            saveName.value = item.name;
+            savePurpose.value = item.purpose || "";
+            showTab("chain");
+            note(saveNote, t("loaded", { name: item.name }), false);
+          }),
+          button(t("btn.delete"), function () {
+            if (!window.confirm(t("confirm.delete", { name: item.name }))) {
+              return;
+            }
+            fetch(BASE + "/api/chains/" + encodeURIComponent(item.id), {
+              method: "DELETE",
+              headers: { "Accept": "application/json" },
+            }).then(function () { loadSavedChains(); }).catch(function () { /* stays listed */ });
+          }),
+        ]
+      ));
+    });
+  }
+
+  function note(el, message, isError) {
+    el.textContent = message || "";
+    el.classList.toggle("tm-note-warn", !!isError);
+  }
+
+  async function getJson(url, options) {
+    try {
+      const res = await fetch(url, Object.assign({ headers: { "Accept": "application/json" } }, options || {}));
+      let body = null;
+      try { body = await res.json(); } catch (_e) { body = null; }
+      return { ok: res.ok, status: res.status, body: body };
+    } catch (_e) {
+      return { ok: false, status: 0, body: null };
+    }
+  }
+
+  async function loadConfig() {
+    const { ok, body } = await getJson(BASE + "/config");
+    if (ok && body) {
+      capabilities = {
+        persists: !!body.persists,
+        signIn: !!body.signIn,
+        signedIn: !!body.signedIn,
+      };
+      presets = Array.isArray(body.presets) ? body.presets : [];
+    }
+    renderFilter();
+    renderPresets();
+    renderSaved();
+  }
+
+  async function loadSavedChains() {
+    if (!capabilities.signedIn || !capabilities.persists) {
+      savedChains = [];
+      renderSaved();
+      return;
+    }
+    const { ok, body } = await getJson(BASE + "/api/chains");
+    savedChains = (ok && body && Array.isArray(body.chains)) ? body.chains : [];
+    renderSaved();
+  }
+
+  async function saveChain() {
+    const name = saveName.value.trim();
+    if (!capabilities.signedIn) {
+      note(saveNote, t("save.needSignIn"), true);
+      return;
+    }
+    if (!capabilities.persists) {
+      note(saveNote, t("save.unavailable"), true);
+      return;
+    }
+    if (!name) {
+      note(saveNote, t("save.needName"), true);
+      saveName.focus();
+      return;
+    }
+    const steps = chain
+      .filter(function (step) { return step.seconds > 0; })
+      .map(function (step, index) {
+        return { label: step.label || defaultLabel(index), seconds: step.seconds };
+      });
+    if (!steps.length) {
+      note(saveNote, t("save.needSteps"), true);
+      return;
+    }
+
+    saveBtn.disabled = true;
+    const res = await getJson(BASE + "/api/chains", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify({ name: name, purpose: savePurpose.value.trim(), steps: steps }),
+    });
+    saveBtn.disabled = false;
+    if (res.ok) {
+      note(saveNote, t("save.ok", { name: name }), false);
+      loadSavedChains();
+    } else {
+      note(saveNote, (res.body && res.body.message) || t("save.failed"), true);
+    }
+  }
+
+  // --- Tabs, language, wiring ------------------------------------------------
+  function showTab(which) {
+    Object.keys(tabs).forEach(function (key) {
+      const active = key === which;
+      tabs[key].btn.classList.toggle("is-active", active);
+      tabs[key].btn.setAttribute("aria-selected", active ? "true" : "false");
+      tabs[key].panel.hidden = !active;
+    });
+  }
+
+  Object.keys(tabs).forEach(function (key) {
+    tabs[key].btn.addEventListener("click", function () { showTab(key); });
+  });
+
+  function reflectLangButtons() {
+    langButtons.forEach(function (btn) {
+      const active = btn.getAttribute("data-lang") === lang;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+  }
+
+  function setLang(next) {
+    if (next !== "en" && next !== "vi") {
+      return;
+    }
+    lang = next;
+    try { window.localStorage.setItem(LANG_KEY, lang); } catch (_e) { /* ignore */ }
+    applyStaticI18n();
+    reflectLangButtons();
+    // The chain and library are built in JS, so they do not follow `data-i18n` and must be redrawn.
+    renderList();
+    renderRun();
+    renderFilter();
+    renderPresets();
+    renderSaved();
+  }
+
+  langButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () { setLang(btn.getAttribute("data-lang")); });
+  });
+
+  startBtn.addEventListener("click", startRun);
+  resetBtn.addEventListener("click", function () {
+    resetRun();
+    renderList();
+  });
+  addBtn.addEventListener("click", function () { addStep(); });
+  saveBtn.addEventListener("click", saveChain);
+
+  // Coming back from a locked screen: the deadline is still right, but the display is stale and the
+  // wake lock was dropped by the system, so both are put back.
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "visible") {
+      return;
+    }
+    if (run.status === "running") {
+      tick();
+      acquireWakeLock();
+    }
+  });
+
+  applyStaticI18n();
+  reflectLangButtons();
+  if (!restoreChain()) {
+    // A first visit gets a usable chain rather than an empty screen: two timers is the smallest
+    // thing that demonstrates what "run one after another" means.
+    addStep(300, "");
+    addStep(60, "");
+  }
+  renderList();
+  renderRun();
+  loadConfig().then(loadSavedChains);
+})();

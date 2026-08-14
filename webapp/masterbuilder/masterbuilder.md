@@ -197,6 +197,34 @@ user dictate instead of type. It has two moving parts, and both stay server-side
    could not tell a listening app from a dead one.) Stopping dictation, canceling it, or switching
    microphones tears the meter stream down and hides the overlay immediately.
 
+   **A live transcript sits directly below the waveform, so the pair reads as one recording HUD.**
+   The bars answer "is my voice being captured"; they cannot answer "are the right words being
+   heard", which is what actually decides whether a dictation is worth finishing. Continuous
+   recognition already emits an interim hypothesis for the phrase in flight (`recognizing`) well
+   before it settles it (`recognized`), so `#mb-talk-transcript` renders **finalised chunks in
+   ordinary text followed by the in-flight hypothesis, muted and italic** — settled-looking text
+   that rewrites itself under the reader looks like a bug rather than like speech recognition. The
+   hypothesis is held in `talk.partial`, is replaced by the finalised chunk on `recognized`, is
+   reset whenever a new recognizer is built (a microphone switch), and is **never pushed into
+   `talk.chunks`**, so what goes to the formatter is still only what the service finalised. The
+   separating space belongs to the hypothesis, so an empty one cannot leave a trailing space.
+
+   It lives inside `#mb-instruction-group`, between the instruction field and the Talk row, which is
+   what keeps it under the waveform **and** carries it into the maximized editor (that whole group is
+   physically moved into the overlay). It is a **fixed-height scroller pinned to its newest line**
+   (`max-height: 6.5rem`, `30vh` maximized) rather than a block that grows: a long dictation would
+   otherwise push the "Stop & format" button off a phone screen — the one control needed to end the
+   recording — and a panel that stayed where the user left it would show the oldest words while the
+   newest scrolled out of sight. Its `margin-bottom: 0.3rem` exists solely to cancel
+   `.mb-row-talk`'s `-0.3rem` pull-up, which would otherwise drag the button onto the panel's bottom
+   border; a hidden panel is `display: none` and contributes no margin, so the idle layout is
+   untouched. It appears when the microphone is being prepared, shows a translated hint until the
+   first words land, and is cleared once the formatted instruction is written — but is **left on
+   screen when formatting fails**, because it is then the only copy of what was said. It is
+   deliberately **not** an aria-live region (interim text is rewritten several times a second, which
+   would talk over the speaker); the status line beside the button stays the announced surface, and
+   for the same reason it replaced the old "last 80 characters" echo in that status line.
+
    **The token is refreshed for the whole recording, so long dictations work.** The Speech
    authorization token lives only ~10 minutes and is minted once, when listening starts. A recording
    that outlives it — a multi-minute dictation, or even a short one begun a while after the token was
