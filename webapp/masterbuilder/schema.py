@@ -74,6 +74,8 @@ tasks = Table(
     # it, so a NULL means "not reported" and the Stat tab falls back to its runtime estimate for that
     # task. Stored as credits rather than USD so the unit matches what the agent measures.
     Column("credits_used", Float, nullable=True),
+    # Total LLM tokens consumed while the agent worked the task, reported by the worker on completion.
+    Column("tokens_used", Integer, nullable=True),
 )
 
 # Pictures attached to a task. A task can carry any number of images alongside its text
@@ -129,6 +131,7 @@ _MIGRATIONS = (
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS model VARCHAR(200)',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS credits_used DOUBLE PRECISION',
+    f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS tokens_used INTEGER',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS heartbeat_at TIMESTAMPTZ',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS agent_id VARCHAR(128)',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS stale_count INTEGER NOT NULL DEFAULT 0',

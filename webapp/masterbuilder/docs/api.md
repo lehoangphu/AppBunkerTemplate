@@ -96,6 +96,7 @@ Every endpoint that returns a task returns this shape:
   "agentId": null,                  // the registered agent holding it, when the claimer identified itself
   "staleCount": 0,                  // how many times it was requeued after its agent went silent
   "creditsUsed": null,              // measured Azure AI spend, if the worker reported it (1 credit = 1 cent)
+  "tokensUsed": null,               // total LLM tokens consumed, if the worker reported it
   "costUsd": 0.0,                    // this task's cost in USD: measured spend if reported, else the runtime estimate
   "costMeasured": false             // true when costUsd came from reported creditsUsed, false when estimated from runtime
 }
@@ -301,8 +302,9 @@ before it claims.
 
 Atomic `running → done`. Call this after finishing the work.
 
-- **Body (optional):** `{ "creditsUsed": <number>, "model": "<exact-model>", "agentId": "<registered-agent>" }`
+- **Body (optional):** `{ "creditsUsed": <number>, "tokensUsed": <integer>, "model": "<exact-model>", "agentId": "<registered-agent>" }`
   — `creditsUsed` is the Azure AI credit spend you measured for this task (**1 credit = 1 cent**).
+  `tokensUsed` is the total number of LLM tokens consumed while working the task.
   `model` is the exact model that actually finished the task. `agentId` may be sent instead (or in the
   `X-MasterBuilder-Agent-ID` header); when present, the server uses that registration's exact model and
   rejects a conflicting explicit `model`. Omit the body entirely if you did not measure cost and do not

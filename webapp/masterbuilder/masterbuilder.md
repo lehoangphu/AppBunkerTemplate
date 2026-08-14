@@ -64,6 +64,8 @@ formatted compactly (`8s`, `3m 12s`, `1h 5m`, `2d 3h`). The **Cost** column show
 cost (see [Task cost](#task-cost)), priced the same way as the Stat tab total; a cost
 from **measured** spend is shown exactly (`$4.80`) while a **runtime-estimated** cost is prefixed with
 `~` and muted (`~$0.35`), so every completed task carries a cost even when the worker reported none.
+When the worker reports total LLM tokens, the count is shown on the same line as the cost (for
+example, `~$0.35 · 12,345 tokens`); older tasks without usage data keep showing only the cost.
 The model used for the task is rendered above the cost in the same cell; legacy any-model tasks show
 the any-model label. **The model name and the amount are two stacked rows of one cell, so alignment
 belongs to the column and never to either row.** `.mb-table td` (specificity 0,1,1) outranks a bare
@@ -626,13 +628,14 @@ own pings. Blank in `.env.example`.
 | `claimed_at` | `DateTime(timezone=True)` NULL, indexed | set when `ready → running`; orders the Running table |
 | `completed_at` | `DateTime(timezone=True)` NULL, indexed | set when `running → done`; orders the Completed table |
 | `credits_used` | `Float` NULL | Azure AI credits the worker reported spending on the task (1 credit = 1 cent). NULL means "not reported", so the Stat tab falls back to the runtime estimate for that task |
+| `tokens_used` | `Integer` NULL | total LLM tokens the worker reported consuming for the task; NULL means usage was not reported |
 | `heartbeat_at` | `DateTime(timezone=True)` NULL, indexed | last "still working this" ping from the worker; stamped at claim time. The staleness clock reads this (falling back to `claimed_at`, then `created_at`) |
 | `agent_id` | `String(128)` NULL, indexed | the registered agent holding the task, when the claimer identified itself. Lets an ordinary agent heartbeat keep its tasks alive |
 | `stale_count` | `Integer` NOT NULL DEFAULT `0` | how many times the task has been requeued after its agent went silent; never reset |
 
 Prefixed `masterbuilder_` so it never collides with other apps' tables. Created lazily and
 race-tolerantly (`translator/schema.py` is the reference pattern). `claimed_at`/`completed_at`,
-`model`, `credits_used`, `heartbeat_at`, `agent_id` and `stale_count` are added to an existing table
+`model`, `credits_used`, `tokens_used`, `heartbeat_at`, `agent_id` and `stale_count` are added to an existing table
 by idempotent `ADD COLUMN IF NOT EXISTS` migrations in `ensure_schema`, **each in its own
 transaction** so one failing statement cannot roll back the ones that already applied.
 

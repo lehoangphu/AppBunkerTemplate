@@ -57,6 +57,7 @@
       "col.runDur": "Running",
       "col.waitDur": "Waiting",
       "col.cost": "Cost",
+      "col.tokens": "tokens",
       "board.pending": "Pending",
       "board.running": "Running",
       "board.completed": "Completed",
@@ -165,6 +166,7 @@
       "col.runDur": "Chạy",
       "col.waitDur": "Chờ",
       "col.cost": "Chi phí",
+      "col.tokens": "token",
       "board.pending": "Đang chờ",
       "board.running": "Đang chạy",
       "board.completed": "Đã hoàn thành",
@@ -680,7 +682,10 @@
       const costLabel = document.createElement("div");
       costLabel.className = "mb-cost-value";
       const costUsd = typeof task.costUsd === "number" ? task.costUsd : 0;
-      costLabel.textContent = (task.costMeasured ? "" : "~") + fmtUsd(costUsd);
+      const tokenLabel = typeof task.tokensUsed === "number"
+        ? " · " + task.tokensUsed.toLocaleString() + " " + t("col.tokens")
+        : "";
+      costLabel.textContent = (task.costMeasured ? "" : "~") + fmtUsd(costUsd) + tokenLabel;
       tdCost.appendChild(costLabel);
       if (!task.costMeasured) {
         tdCost.classList.add("is-estimated");

@@ -198,6 +198,7 @@ def _row_to_task(row) -> dict:
         payload = {}
     model = getattr(row, "model", None) or (payload.get("model") if isinstance(payload, dict) else None)
     credits = getattr(row, "credits_used", None)
+    tokens = getattr(row, "tokens_used", None)
     status = row.status
     claimed_at = getattr(row, "claimed_at", None)
     completed_at = getattr(row, "completed_at", None)
@@ -232,6 +233,7 @@ def _row_to_task(row) -> dict:
         "model": model,
         # Measured Azure AI spend, when the worker reported it. None means "not reported".
         "creditsUsed": float(credits) if credits is not None else None,
+        "tokensUsed": int(tokens) if tokens is not None else None,
         # What this task cost in USD, computed the same way as the Stat tab total. Present on every
         # task; the Completed table renders it per row.
         "costUsd": round(cost_usd, 2),
@@ -561,7 +563,7 @@ def claim_next(model: str | None = None, agent_id: str | None = None) -> dict | 
             FOR UPDATE SKIP LOCKED
         )
         RETURNING task_id, title, payload, priority, status, created_at, claimed_at, completed_at,
-                  model, credits_used, heartbeat_at, agent_id, stale_count
+                  model, credits_used, tokens_used, heartbeat_at, agent_id, stale_count
         """
     )
     with db.get_engine().begin() as conn:
@@ -674,6 +676,7 @@ def _maybe_reclaim_stale() -> None:
 def complete_task(
     task_id: str,
     credits_used: float | None = None,
+    tokens_used: int | None = None,
     completed_model: str | None = None,
 ) -> dict | None:
     """Mark a running task done. Atomic UPDATE running->done; ``None`` if it was not running.
@@ -681,6 +684,9 @@ def complete_task(
     ``credits_used`` is the Azure AI credit spend the worker measured for the task (1 credit =
     1 cent). It is optional: a worker that does not measure simply omits it, and the task keeps a
     NULL, which the Stat tab reads as "fall back to the runtime estimate for this one".
+
+    ``tokens_used`` is the total LLM token count the worker measured for this task. It is optional:
+    workers that do not measure it leave it NULL.
 
     ``completed_model`` is the exact model that actually finished the task. When the task was filed
     as "any model", completion is where the queue learns which concrete model really did the work,
@@ -690,6 +696,8 @@ def complete_task(
     values = {"status": DONE, "completed_at": _now()}
     if credits_used is not None:
         values["credits_used"] = float(credits_used)
+    if tokens_used is not None:
+        values["tokens_used"] = int(tokens_used)
     if completed_model is not None:
         values["model"] = str(completed_model).strip()[:200] or None
     with db.get_engine().begin() as conn:

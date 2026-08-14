@@ -581,7 +581,8 @@ def register_api(bp) -> None:
     def complete_task(task_id):
         """Finish a running task — moves it from running to done.
 
-        Optionally accepts ``{"creditsUsed": <number>}``: the Azure AI credit spend the worker
+        Optionally accepts ``{"creditsUsed": <number>, "tokensUsed": <integer>}``: the Azure AI credit spend and
+        total LLM token count the worker
         measured for this task (1 credit = 1 cent). It is optional so an existing worker that sends
         no body keeps working unchanged; when reported it becomes the task's real cost on the Stat
         tab instead of the runtime estimate. A worker may also send ``{"model": "..."}``, or identify
@@ -592,6 +593,7 @@ def register_api(bp) -> None:
             return _error("unauthorized", "A valid bearer token is required.", 401)
 
         credits_used = None
+        tokens_used = None
         data = request.get_json(silent=True)
         completed_model = None
         if data is not None and not isinstance(data, dict):
@@ -603,6 +605,13 @@ def register_api(bp) -> None:
             if raw < 0:
                 return _error("invalid_request", "'creditsUsed' must not be negative.", 400)
             credits_used = float(raw)
+        if isinstance(data, dict) and data.get("tokensUsed") is not None:
+            raw_tokens = data.get("tokensUsed")
+            if isinstance(raw_tokens, bool) or not isinstance(raw_tokens, int):
+                return _error("invalid_request", "'tokensUsed' must be an integer.", 400)
+            if raw_tokens < 0:
+                return _error("invalid_request", "'tokensUsed' must not be negative.", 400)
+            tokens_used = raw_tokens
         try:
             completed_model = _claim_model(data)
         except ValueError as exc:
@@ -618,6 +627,7 @@ def register_api(bp) -> None:
             task = store.complete_task(
                 task_id,
                 credits_used=credits_used,
+                tokens_used=tokens_used,
                 completed_model=completed_model,
             )
         except RUNTIME_ERRORS:
