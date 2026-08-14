@@ -97,6 +97,7 @@
       "talk.couldNotFormat": "Could not format the instruction.",
       "fs.open": "Maximize",
       "fs.close": "Minimize",
+      "clear.label": "Clear the instruction",
       "fs.title": "Task instruction",
       "stat.heading": "Statistics",
       "stat.tzNote": "Time buckets are in UTC.",
@@ -110,6 +111,7 @@
       "stat.cost": "Total cost",
       "stat.costMeasured": "measured",
       "stat.costEstimated": "estimated",
+      "stat.costCredits": "{credits} credits measured",
       "stat.perApp": "Tasks per app",
       "stat.byDay": "By day",
       "stat.byWeek": "By week",
@@ -206,6 +208,7 @@
       "talk.couldNotFormat": "Không thể định dạng nội dung.",
       "fs.open": "Phóng to",
       "fs.close": "Thu nhỏ",
+      "clear.label": "Xoá nội dung hướng dẫn",
       "fs.title": "Nội dung công việc",
       "stat.heading": "Thống kê",
       "stat.tzNote": "Các mốc thời gian theo giờ UTC.",
@@ -219,6 +222,7 @@
       "stat.cost": "Tổng chi phí",
       "stat.costMeasured": "đã đo",
       "stat.costEstimated": "ước tính",
+      "stat.costCredits": "đã đo {credits} tín dụng",
       "stat.perApp": "Công việc theo ứng dụng",
       "stat.byDay": "Theo ngày",
       "stat.byWeek": "Theo tuần",
@@ -671,7 +675,9 @@
       tr.appendChild(tdWait);
 
       // Per-task cost, priced the same way as the Stat tab total. The model is shown above the
-      // cost so completed work can be audited without opening the task.
+      // cost so completed work can be audited without opening the task, and the measured credit
+      // figure below it, because two adjacent tasks priced $4.00 and $5.00 look like placeholders
+      // until you can see that they are 400.37 and 499.71 credits of real, recorded spend.
       const tdCost = document.createElement("td");
       tdCost.className = "mb-col-cost";
       const model = task.model || t("option.anyModel");
@@ -685,12 +691,17 @@
       const tokenLabel = typeof task.tokensUsed === "number"
         ? " · " + task.tokensUsed.toLocaleString() + " " + t("col.tokens")
         : "";
-      costLabel.textContent = (task.costMeasured ? "" : "~") + fmtUsd(costUsd) + tokenLabel;
+      costLabel.textContent = (task.costMeasured ? "" : "~") + fmtUsdPrecise(costUsd) + tokenLabel;
       tdCost.appendChild(costLabel);
       if (!task.costMeasured) {
         tdCost.classList.add("is-estimated");
         tdCost.title = t("stat.costEstimated");
       } else {
+        const credits = typeof task.creditsUsed === "number" ? task.creditsUsed : 0;
+        const creditLabel = document.createElement("div");
+        creditLabel.className = "mb-cost-credits";
+        creditLabel.textContent = t("stat.costCredits", { credits: fmtCredits(credits) });
+        tdCost.appendChild(creditLabel);
         tdCost.title = t("stat.costMeasured");
       }
       tr.appendChild(tdCost);
@@ -843,6 +854,23 @@
   function fmtUsd(amount) {
     const n = (typeof amount === "number" && isFinite(amount)) ? amount : 0;
     return "$" + n.toFixed(2);
+  }
+
+  // Money to the cent, except for an amount that is real but smaller than a cent: a task measured at
+  // 0.32 credits genuinely cost $0.0032, and printing "$0.00" makes tracked spend look untracked.
+  function fmtUsdPrecise(amount) {
+    const n = (typeof amount === "number" && isFinite(amount)) ? amount : 0;
+    if (n > 0 && n < 0.01) {
+      return "$" + n.toFixed(4);
+    }
+    return "$" + n.toFixed(2);
+  }
+
+  // Credits carry two decimals (1 credit = 1 cent), dropping a trailing ".00" so whole figures stay
+  // easy to scan.
+  function fmtCredits(credits) {
+    const n = (typeof credits === "number" && isFinite(credits)) ? credits : 0;
+    return n.toFixed(2).replace(/\.00$/, "");
   }
 
   function renderStatCards() {
@@ -1191,6 +1219,7 @@
       note(addNote, t("add.success"), false);
       const filedApp = (pendingTask && pendingTask.payload && pendingTask.payload.app) || "";
       instructionInput.value = "";
+      syncClearButton();
       newAppInput.value = "";
       // Keep the picker on the app just filed (persisted so it also survives a browser restart)
       // rather than snapping back to the first app, since tasks are usually filed in batches for the
@@ -1452,9 +1481,67 @@
     return (label || "").replace(/^\s*(default|communications)\s*-\s*/i, "").trim();
   }
 
+  // Has the user already granted this site the microphone? Only "granted" counts: "prompt" means a
+  // probe would pop the permission dialog unbidden, which is exactly what must not happen on page
+  // load. Safari did not implement the microphone permission name until 16, and some browsers throw
+  // on an unknown name, so anything other than a clear yes is treated as no.
+  async function micPermissionStatus() {
+    if (!navigator.permissions || !navigator.permissions.query) {
+      return null;
+    }
+    try {
+      return await navigator.permissions.query({ name: "microphone" });
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  // Open a capture for a moment so the device list gains its labels, then stop it immediately.
+  // Returns the labelled device list, or null if we must not (or could not) look.
+  let labelProbe = null;
+  function probeDeviceLabels() {
+    if (labelProbe) {
+      return labelProbe;
+    }
+    labelProbe = (async function () {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        return null;
+      }
+      const status = await micPermissionStatus();
+      if (!status || status.state !== "granted") {
+        return null;
+      }
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        return await navigator.mediaDevices.enumerateDevices();
+      } catch (_e) {
+        return null;
+      } finally {
+        if (stream) {
+          stream.getTracks().forEach(function (track) {
+            try { track.stop(); } catch (_e2) { /* ignore */ }
+          });
+        }
+        // One probe per grant is enough for the load-time indicator; a later `devicechange` (which
+        // only fires once permission exists) re-reads the list without needing another capture.
+        labelProbe = null;
+      }
+    })();
+    return labelProbe;
+  }
+
   // The microphone we would like to listen on, or null when there is no wireless input (or no
   // permission yet, so no labels to look at).
-  async function preferredMic() {
+  //
+  // `probe` asks for one extra step when the device list comes back unlabelled: open a stream for a
+  // moment purely so the labels become readable, then stop it. That is what makes the AirPods
+  // indicator correct **on page load**, before the user has pressed anything. Safari (iOS in
+  // particular) only exposes device labels while a capture is live — a granted permission is not
+  // enough — so without the probe `enumerateDevices()` returns a list of nameless inputs and there is
+  // nothing to recognise. It is gated on the permission already being granted, so it can never raise
+  // a cold permission prompt on a first visit.
+  async function preferredMic(probe) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
       return null;
     }
@@ -1464,7 +1551,13 @@
     } catch (_e) {
       return null;
     }
-    const inputs = devices.filter(function (d) { return d.kind === "audioinput"; });
+    let inputs = devices.filter(function (d) { return d.kind === "audioinput"; });
+    if (probe && inputs.length && !inputs.some(function (d) { return d.label; })) {
+      const labelled = await probeDeviceLabels();
+      if (labelled) {
+        inputs = labelled.filter(function (d) { return d.kind === "audioinput"; });
+      }
+    }
     // No labels at all means permission has never been granted; we cannot tell what is connected.
     if (!inputs.length || !inputs.some(function (d) { return d.label; })) {
       return null;
@@ -1507,8 +1600,8 @@
   // Re-read the device list and reflect it on the button. While a dictation is in progress this also
   // **switches the live recognizer** onto a headset that has just connected, which is the whole point:
   // putting AirPods in mid-sentence should move the microphone without the user touching anything.
-  async function refreshMic() {
-    const next = await preferredMic();
+  async function refreshMic(probe) {
+    const next = await preferredMic(probe);
     const currentId = talk.mic ? talk.mic.deviceId : null;
     const currentWireless = !!(talk.mic && talk.mic.wireless);
     if (!talk.listening) {
@@ -1850,6 +1943,7 @@
 
     if (res.ok && res.body && res.body.instruction) {
       instructionInput.value = res.body.instruction;
+      syncClearButton();
       talkNote(t("talk.updated"), false);
     } else {
       const msg = (res.body && res.body.message) || t("talk.couldNotFormat");
@@ -1875,9 +1969,22 @@
       if (talkWave) {
         talkWave.setAttribute("aria-label", t("talk.waveAria"));
       }
-      // If microphone permission was granted on an earlier visit the device labels are already
-      // readable, so the AirPods indicator can be correct before the button is ever pressed.
-      refreshMic();
+      // If microphone permission was granted on an earlier visit the headset can be identified
+      // straight away, so the AirPods indicator is correct before the button is ever pressed. This
+      // may need a momentary capture to read the device labels (see `probeDeviceLabels`).
+      refreshMic(true);
+      // Granting permission later — the first time the user presses Talk to edit — is the other
+      // moment the indicator can become knowable, so re-read it then too.
+      micPermissionStatus().then(function (status) {
+        if (!status) {
+          return;
+        }
+        status.onchange = function () {
+          if (status.state === "granted") {
+            refreshMic(true);
+          }
+        };
+      });
     }
     // How long a claimed task may go without a heartbeat before it is requeued. Read from the
     // server so the "no heartbeat" warning on the Running table matches the real sweep, whatever
@@ -1886,6 +1993,48 @@
       staleTimeoutSeconds = body.taskStaleTimeoutSeconds;
     }
   }
+  // --- Clear the instruction ------------------------------------------------
+  // Refilling the box with a fresh dictation meant select-all then delete, which is fiddly on a
+  // phone and impossible one-handed. The clear control appears in the field header only when there
+  // is something to clear, so it never sits there as dead chrome.
+  //
+  // It clears through `execCommand("insertText")` over a full selection rather than by assigning
+  // `value`, because that keeps the deletion on the browser's native undo stack — a mistaken clear
+  // is one ctrl/cmd-Z (or an iOS shake) away from being undone, instead of losing a long dictation
+  // outright. Assigning `value` wipes the undo history, so it is only the fallback.
+  const clearBtn = document.getElementById("mb-clear");
+
+  function syncClearButton() {
+    if (clearBtn) {
+      clearBtn.hidden = !instructionInput.value;
+    }
+  }
+
+  function clearInstruction() {
+    if (!instructionInput.value) {
+      return;
+    }
+    instructionInput.focus();
+    instructionInput.select();
+    let undoable = false;
+    try {
+      undoable = document.execCommand("insertText", false, "");
+    } catch (_e) {
+      undoable = false;
+    }
+    if (!undoable || instructionInput.value) {
+      instructionInput.value = "";
+    }
+    instructionInput.dispatchEvent(new Event("input", { bubbles: true }));
+    instructionInput.focus();
+  }
+
+  if (clearBtn) {
+    clearBtn.addEventListener("click", clearInstruction);
+  }
+  instructionInput.addEventListener("input", syncClearButton);
+  syncClearButton();
+
   // --- Full-screen instruction editor --------------------------------------
   // A maximize button grows the instruction editor to fill the screen for easier review of a long
   // instruction. To avoid duplicating the textarea (and re-wiring Talk-to-edit), we physically move

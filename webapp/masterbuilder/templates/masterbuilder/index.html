@@ -57,10 +57,17 @@
         <div class="mb-field mb-field-instruction">
           <div class="mb-field-head">
             <label class="mb-field-label" for="mb-instruction" data-i18n="field.instruction">Task instruction</label>
-            <button type="button" class="mb-btn mb-btn-icon" id="mb-fs-open"
-              aria-label="Maximize" data-i18n-aria="fs.open" title="Maximize" data-i18n-title="fs.open">
-              <span class="mb-fs-icon" aria-hidden="true">⤢</span>
-            </button>
+            <div class="mb-field-actions">
+              <button type="button" class="mb-btn mb-btn-icon" id="mb-clear" hidden
+                aria-label="Clear the instruction" data-i18n-aria="clear.label"
+                title="Clear the instruction" data-i18n-title="clear.label">
+                <span class="mb-clear-icon" aria-hidden="true">✕</span>
+              </button>
+              <button type="button" class="mb-btn mb-btn-icon" id="mb-fs-open"
+                aria-label="Maximize" data-i18n-aria="fs.open" title="Maximize" data-i18n-title="fs.open">
+                <span class="mb-fs-icon" aria-hidden="true">⤢</span>
+              </button>
+            </div>
           </div>
           <div class="mb-talk-wave" id="mb-talk-wave" hidden aria-hidden="true">
             <div class="mb-talk-wave-panel">

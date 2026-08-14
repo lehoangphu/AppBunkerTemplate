@@ -117,13 +117,25 @@ cost is live); a **completed** task's cost is fixed at its `claimed → complete
 `store._task_cost_usd` prices one task (measured first, else runtime) and `store.stats()` sums it
 into `totals.costUsd` and into each `byApp[].cost` / `byUser[].cost`, all rounded to cents. The same
 function also prices **every serialized task**: `store._row_to_task` adds a per-task **`costUsd`**
-(rounded to cents) and a boolean **`costMeasured`** (true when priced from reported `credits_used`,
-false when estimated from runtime) to the object returned by the list, board and claim endpoints, so
-the Queue's Completed table can show each task's cost without a second call.
+and a boolean **`costMeasured`** (true when priced from reported `credits_used`, false when estimated
+from runtime) to the object returned by the list, board and claim endpoints, so the Queue's Completed
+table can show each task's cost without a second call.
 Timestamps are coerced to UTC before subtracting, so a naive/aware mismatch on any backend can never
 raise. `totals.costRateUsdPerHour` echoes the rate in use, and **`totals.costMeasuredTasks`** counts
 how many tasks were priced from real spend — the Stat tab's cost card labels itself "measured" or
 "estimated" from it, because a total that mixes both is worth distinguishing.
+
+**The per-task `costUsd` carries four decimals, not two, and the Completed table shows the credits
+behind it.** Rounding to the cent server-side was actively misleading: 499.71 credits is $4.9971 and
+400.37 credits is $4.0037, so two genuinely measured, genuinely different tasks appeared as a tidy
+`$5.00` above `$4.00` and read as hardcoded placeholders — while a real 0.32-credit task came back as
+`$0.00`, indistinguishable from spend that was never recorded at all. Four decimals keep the measured
+figure intact for the client to round (and stop per-row costs drifting from the Stat tab's unrounded
+total); `fmtUsdPrecise` in the front end prints cents normally but four decimals for an amount below a
+cent, and a measured row renders a third muted line, `<credits> credits measured`, under the price.
+An estimated row keeps its `~` prefix and muted styling instead. The cost is therefore auditable from
+the table itself: `$5.00` is visibly 499.71 credits of recorded spend rather than a round number
+somebody typed.
 
 > **The one assumption:** that 1 AIU equals 1 Azure AI Credit. If the real Azure bill disagrees it is
 > a single constant, `store.USD_PER_CREDIT`, to adjust.
@@ -233,6 +245,21 @@ user dictate instead of type. It has two moving parts, and both stay server-side
    to be made *before* the recogniser is built. Before permission has ever been granted there is
    nothing to detect and the indicator simply stays hidden — the feature disables only itself.
 
+   **The indicator is correct on page load, before anything is pressed.** `initTalkToEdit` calls
+   `refreshMic(true)`, and that `true` is a licence to probe: if `enumerateDevices()` comes back with
+   inputs but no labels, `probeDeviceLabels()` opens a capture for a moment purely so the labels
+   become readable, re-enumerates, and stops the stream in a `finally`. This is needed because
+   **Safari (iOS especially) exposes device labels only while a capture is live** — a granted
+   permission is not enough — so without it the list is a set of nameless inputs and the AirPods
+   glyph could never appear until the user had already pressed the button once.
+
+   The probe is gated on `navigator.permissions.query({name: "microphone"})` reporting **`granted`**,
+   and on nothing else: `prompt` (or a browser that does not answer the query, or throws on the
+   name — Safari only implemented it in 16) is treated as "do not look", so a first-time visitor is
+   never met with a permission dialog they did not ask for. A single in-flight probe is shared, and
+   the same permission status object is watched for `onchange`, so the moment the user grants
+   permission during their first dictation the indicator re-resolves itself.
+
    **The switch also happens mid-dictation.** A `devicechange` listener re-reads the device list; if
    the preferred microphone has changed while listening, `switchMic` stops and closes the current
    recogniser and starts a new one on the new input, **keeping the transcript so far** (`talk.chunks`
@@ -299,6 +326,21 @@ form when minimized, so the one textarea (and all its wiring) is reused and the 
 button is available in full-screen mode** as required. In the normal (non-maximized) form the
 textarea is taller (`rows="8"`, `min-height: 9rem`) and scrolls (`max-height: 60vh; overflow-y:
 auto`); maximized, it grows to fill the overlay.
+
+**Clearing the instruction.** Beside the maximize button sits a **clear** control (`#mb-clear`, ✕),
+so a user can empty the box and refill it with a fresh dictation in one tap instead of select-all and
+delete, which is fiddly on a phone and impossible one-handed. It is `hidden` while the textarea is
+empty — `syncClearButton()` runs on every `input` and at the two places the script assigns the value
+itself (after a task is filed, and after Talk-to-edit writes a formatted instruction) — so it never
+sits in the header as dead chrome. Both header controls live in a `.mb-field-actions` flex row and
+therefore travel into the maximized editor with the rest of the group.
+
+It clears with `document.execCommand("insertText", false, "")` over a full selection rather than by
+assigning `value`, because that keeps the deletion on the **browser's native undo stack**: a mistaken
+clear is one ctrl/cmd-Z (or an iOS shake-to-undo) away from being recovered, where assigning `value`
+would wipe the undo history and lose a long dictation outright. Assignment is the fallback for a
+browser that refuses the command, and an `input` event is dispatched either way so the control
+re-hides itself.
 
 ## Language toggle — English / Vietnamese
 

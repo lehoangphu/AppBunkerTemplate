@@ -97,7 +97,7 @@ Every endpoint that returns a task returns this shape:
   "staleCount": 0,                  // how many times it was requeued after its agent went silent
   "creditsUsed": null,              // measured Azure AI spend, if the worker reported it (1 credit = 1 cent)
   "tokensUsed": null,               // total LLM tokens consumed, if the worker reported it
-  "costUsd": 0.0,                    // this task's cost in USD: measured spend if reported, else the runtime estimate
+  "costUsd": 0.0,                    // this task's cost in USD to 4 decimals: measured spend if reported, else the runtime estimate
   "costMeasured": false             // true when costUsd came from reported creditsUsed, false when estimated from runtime
 }
 ```

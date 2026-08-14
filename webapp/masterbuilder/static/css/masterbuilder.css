@@ -208,6 +208,22 @@
   gap: 0.5rem;
 }
 
+/* The header's controls (clear, maximize) sit together at the right-hand end. */
+.mb-field-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.mb-clear-icon {
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+#mb-clear[hidden] {
+  display: none;
+}
+
 .mb-field-label {
   font-size: 0.85rem;
   color: var(--muted);
@@ -615,6 +631,16 @@
 
 .mb-cost-value {
   margin-top: 0.15rem;
+}
+
+/* The measured credit figure behind the price, so a round-looking $5.00 can be seen to be real
+   spend (499.71 credits) rather than a placeholder. Only rendered when the worker reported it.
+   No text-align of its own: the cell's three lines share the column's alignment, which is what
+   keeps the model, the price and this line flush with each other. */
+.mb-cost-credits {
+  margin-top: 0.1rem;
+  color: var(--muted);
+  font-size: 0.68rem;
 }
 
 .mb-col-cost.is-estimated {

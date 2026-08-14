@@ -236,7 +236,15 @@ def _row_to_task(row) -> dict:
         "tokensUsed": int(tokens) if tokens is not None else None,
         # What this task cost in USD, computed the same way as the Stat tab total. Present on every
         # task; the Completed table renders it per row.
-        "costUsd": round(cost_usd, 2),
+        #
+        # Kept to four decimals rather than two. A measured 499.71 credits is $4.9971, and rounding
+        # that to the cent server-side produced a Completed table of suspiciously round numbers
+        # ($5.00 next to $4.00) that read as placeholders rather than as real, tracked spend — while a
+        # genuinely cheap task measured at 0.32 credits came back as $0.00, indistinguishable from
+        # "never recorded". The client rounds for display and can show the exact figure when it is
+        # below a cent; the extra precision also stops the per-row costs drifting from the Stat tab's
+        # unrounded total.
+        "costUsd": round(cost_usd, 4),
         # Whether the cost above is real measured spend (True) or the runtime estimate (False), so
         # the UI can mark estimates as approximate.
         "costMeasured": credits is not None,
