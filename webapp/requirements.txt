@@ -11,4 +11,5 @@ requests==2.34.2
 azure-communication-identity==1.5.0
 azure-communication-chat==1.3.0
 azure-communication-email==1.1.0
+fpdf2==2.8.7
 Markdown==3.7

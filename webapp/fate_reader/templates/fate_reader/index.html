@@ -181,6 +181,26 @@
         </div>
       </div>
 
+      <div class="fr-panel fr-share-panel fr-pdf-panel" id="fr-pdf-panel" hidden>
+        <div class="fr-panel-head">
+          <h2 class="fr-h2" data-i18n="panel.pdf.title">Xuất file PDF</h2>
+        </div>
+        <p class="fr-share-intro" data-i18n="pdf.intro">Chọn những phần bạn muốn đưa vào file PDF, rồi tải về.</p>
+        <label class="fr-share-opt fr-share-all" id="fr-pdf-all-wrap">
+          <input type="checkbox" id="fr-pdf-all" checked />
+          <span data-i18n="share.selectAll">Chọn tất cả</span>
+        </label>
+        <div class="fr-share-sections" id="fr-pdf-sections" role="group" aria-label="Sections"></div>
+        <div class="fr-share-form">
+          <label class="fr-field fr-share-field">
+            <span data-i18n="pdf.noteLabel">Lời nhắn trong file (không bắt buộc)</span>
+            <textarea id="fr-pdf-note" class="fr-share-note" rows="2" data-i18n-ph="pdf.notePh" placeholder="Vài dòng ghi chú in kèm trong file PDF…"></textarea>
+          </label>
+          <button type="button" class="fr-btn fr-btn-primary fr-btn-sm fr-share-send" id="fr-pdf-export" data-i18n="pdf.export">Tạo file PDF</button>
+          <p class="fr-share-status" id="fr-pdf-status" role="status" aria-live="polite" hidden></p>
+        </div>
+      </div>
+
       <div class="fr-panel fr-save-panel" id="fr-save-panel" hidden>
         <div class="fr-panel-head">
           <h2 class="fr-h2" id="fr-save-title" data-i18n="panel.save.title">Lưu vào tài khoản</h2>

@@ -724,6 +724,13 @@
   width: 1rem;
   height: 1rem;
 }
+/* The PDF panel's "select all" is the same pill, set apart on its own row so it reads as the
+   control *over* the section list rather than another section in it. */
+.fr-share-all {
+  display: inline-flex;
+  margin: 0 0 0.6rem;
+  font-weight: 600;
+}
 .fr-share-form {
   display: flex;
   flex-direction: column;

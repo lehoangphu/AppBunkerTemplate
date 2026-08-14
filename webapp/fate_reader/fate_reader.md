@@ -20,9 +20,9 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 ```
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
-  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/voice, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
-  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/voice, /api/share-email, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
+  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/voice, /api/share-email, /api/export-pdf, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
   mailer.py                         # Azure Communication Services email (ACS_EMAIL_*) for the "share by email" panel; separate ACS resource from MeetingApp's chat/calling
+  pdf.py                            # the PDF renderer behind /api/export-pdf (fpdf2 + the embedded DejaVu font)
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries + per-aspect deep detail + đại vận readings, chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup
@@ -35,8 +35,9 @@ webapp/fate_reader/
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
   static/css/fate_reader.css        # all styling, prefixed .fr-
-  static/js/fate_reader.js          # client logic: voice, flow, chart render, AI calls, export, save, share-by-email (section picker + canvas-drawn chart PNG)
+  static/js/fate_reader.js          # client logic: voice, flow, chart render, AI calls, export, save, share-by-email and PDF export (one section picker + canvas-drawn chart PNG)
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech SDK (classic browser bundle), loaded on demand for chat dictation
+  static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -162,7 +163,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | Method | Path | Purpose | Success | Failure |
 | ------ | ---- | ------- | ------- | ------- |
 | GET  | `/fate_reader/` | The single-page app | 200 HTML | — |
-| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], voice, speechSdk, ruleset{}, auth, save, email}` | — |
+| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], voice, speechSdk, ruleset{}, auth, save, email, pdf}` | — |
 | POST | `/fate_reader/speech/token` | Mint a short-lived Azure Speech token for in-browser chat dictation | 200 `{token, region}` | 502 · 503 `unavailable` |
 | POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
 | POST | `/fate_reader/api/translate` | English translation of a chart's Vietnamese strings | 200 `{translations{}}` (empty for `lang:vi`) | 400 · 502 `llm` |
@@ -173,6 +174,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/voice` | Tidy a dictated chat transcript into one clear question with terra | 200 `{text}` | 400 · 502 `llm` · 503 `unavailable` |
 | POST | `/fate_reader/api/share-email` | Email selected result sections (+ optional chart PNG attachment) to someone | 200 `{ok, id}` | 400 `invalid_request` · 502 `mail` · 503 `unavailable` |
+| POST | `/fate_reader/api/export-pdf` | Render the same selected sections (+ optional chart image) as a PDF file | 200 `application/pdf` (attachment) | 400 `invalid_request` · 502 `pdf` · 503 `unavailable` |
 | GET  | `/fate_reader/api/saved` | List the signed-in user's saved charts | 200 `{charts[]}` | 401 · 503 |
 | POST | `/fate_reader/api/saved` | Save the current chart under a name | 200 `{chart}` | 400 · 401 · 503 |
 | GET  | `/fate_reader/api/saved/<id>` | Load one saved chart in full (incl. saved reading `progress`) | 200 `{chart}` | 401 · 404 · 503 |
@@ -611,6 +613,46 @@ with `MAIL_ERRORS = (AzureError, OSError, ValueError, RuntimeError)`.
   address → 400 `invalid_request`; an ACS failure → 502 `mail`. Never a 500, and nothing else in the
   app depends on it.
 
+### Export as PDF — the email's twin, as a file
+
+Directly below the share panel, `.fr-pdf-panel` (`#fr-pdf-panel`) offers the **same result, as a
+downloaded file**. It is deliberately the email's twin rather than a second feature: it reuses
+`collectShareSections()` for the picker and `sectionLines()` for the structuring, so a PDF and an
+emailed reading are one document in two skins and a change to how a reading is shaped reaches both.
+
+- **One picker, two panels.** `fillSectionPicker(host)` builds a picker into any host and
+  `pickedSections(hostId)` reads one back; `refreshShareSections()` and `refreshPdfSections()` each
+  own their host, and `refreshPickers()` rebuilds both wherever the chart or the readings change.
+  **The two keep their ticks independently** — the email's rebuild preserves the email's ticks and
+  the PDF's its own. The PDF panel adds a **"select all"** pill (`#fr-pdf-all`) that reflects the
+  list (all / none / indeterminate) and drives it, which is what makes "everything I am looking at,
+  as one file" a single click.
+- **Drawn on the server, not in the browser.** A Tử Vi reading is Vietnamese even in English mode
+  ("Thiên Đồng (Đắc)"), and PDF's 14 standard fonts are Latin-1 only, so a PDF that is not carrying
+  a Unicode font silently loses every diacritic. `webapp/fate_reader/pdf.py` therefore embeds
+  **DejaVu Sans** (regular + bold, `static/fonts/`, DejaVu Fonts License — free and redistributable,
+  full Latin Extended Additional coverage) in every document. Shipping a font *and* a PDF engine to
+  the browser would cost far more than posting a few kilobytes of text, so the client sends the rows
+  and the server draws them.
+- **The request.** `POST /api/export-pdf` with `{title, subtitle, note?, noteLabel?, footer?,
+  chartCaption?, sections: [{title, lines: [...]}], chart?, lang}` — `lines` are exactly the rows
+  `sectionLines()` produces, so a `▸` row becomes a bold sub-heading, a `▹` row an indented detail
+  sub-heading, and everything else a hanging-indent bullet. **Those markers are read as structure and
+  never drawn**, and the response is the file itself (`application/pdf`, `Content-Disposition:
+  attachment`), which is why this one call bypasses `postJSON()` — an error still arrives as JSON,
+  which is what the `r.ok` check separates. The client saves the blob as
+  `fate-reader-<yyyy>-<mm>-<dd>.pdf`.
+- **The document.** A4 with 16 mm margins and a running `Fate Reader · <page>` footer, so a full
+  reading paginates by itself: accent title, birth line, the optional note in a tinted box, then one
+  accent band per section with its rows beneath. The chart travels as the same canvas-drawn PNG the
+  email attaches and gets **a page of its own** (it is square and unreadable at half width).
+- **Bounds and degradation.** The body is untrusted, so it is bounded before it is drawn — at most
+  40 sections, 3 000 rows, 6 000 characters a row and an 8 MB chart — and control characters are
+  stripped. `pdf.is_available()` (fpdf2 importable **and** both font files on disk) drives
+  `config.pdf`; false hides the panel and answers 503. Nothing selected is a 400, a render failure is
+  a 502, and a chart image that cannot be decoded costs **the picture, not the document**. This is
+  independent of ACS, so losing email leaves PDF export working and vice versa.
+
 ### Accounts & saved charts
 
 A user can **save a cast chart to their account** and load it back later. This is the app's only
@@ -808,6 +850,12 @@ and Google OAuth are configured; when either is missing the feature simply hides
 capability; only the improved **chat** dictation uses the server (Azure Speech + terra), and it falls
 back to the browser recogniser when those are off.
 
+**PDF export introduces no variable at all** — it is a pure code capability. What it does add is a
+runtime dependency, `fpdf2==2.8.7` in `webapp/requirements.txt` (which pulls in Pillow and fonttools),
+plus the two committed DejaVu font files it embeds. It is therefore configured by *deployment*, not by
+environment: if either the package or a font file is missing, `config.pdf` is false and the panel
+hides itself.
+
 ## Degradation matrix
 
 | Condition | Effect |
@@ -826,6 +874,7 @@ back to the browser recogniser when those are off.
 | Signed out | Save panel shows a sign-in prompt; saved-charts list is hidden. Casting, reading and export all work. `/api/saved` → 401. The compare panel likewise shows a sign-in prompt; `/api/compare-targets` and `/api/compare` → 401. |
 | ACS email unconfigured / send fails | `/config` `email:false`; the **share-by-email** panel is hidden entirely. `/api/share-email` → 503 `unavailable` when unconfigured, 400 `invalid_request` on a bad recipient address, 502 `mail` on an ACS failure — never 500. A malformed or oversize chart attachment is dropped silently and the text still sends. Everything else is unaffected. |
 | terra off but comparing | The comparison still returns its deterministic qualitative breakdown (verdict + harmonies/conflicts); only the AI `analysis` narrative and the expandable **Luận giải chi tiết** are omitted (empty / `/api/compare/detail` → 503), so the compare panel drops just those AI blocks. |
+| PDF renderer unavailable (fpdf2 or a font file missing) | `/config` `pdf:false`; the **Xuất file PDF** panel is hidden entirely. `/api/export-pdf` → 503 `unavailable`, 400 `invalid_request` when nothing was picked, 502 `pdf` on a render failure — never 500. A chart image that cannot be decoded is dropped and the text pages still render. Independent of ACS, so email sharing is unaffected either way. |
 | Database down or unconfigured, or Google OAuth unconfigured | `/config` `save:false` (and `auth:false` if OAuth is off); the save panel, saved-charts list **and the compare panel** hide entirely. Saving and comparison routes return 401/503, never 500. Everything else — casting, reading, export — is unaffected. |
 | Reading-progress save fails, or chart isn't a saved profile | Progress is auto-saved only for a signed-in user's **saved** chart (`loadedSavedId` set); an unsaved cast tracks nothing. A failed `PUT /api/saved/<id>/progress` (503/404) is swallowed and never disturbs the reading — the reader just opens sections by hand. A NULL/legacy/corrupt `progress` value loads as empty, so pre-feature charts resume cleanly and start recording on first open. |
 

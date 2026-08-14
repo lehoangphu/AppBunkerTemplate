@@ -24,6 +24,7 @@
     chatHistory: [],
     saveEnabled: false, // accounts + database both configured
     emailEnabled: false, // ACS email configured -> the share-by-email panel is available
+    pdfEnabled: false,  // fpdf2 + its embedded font present -> the PDF export panel is available
     authed: false,      // the visitor is signed in
     savedCharts: [],    // this user's saved charts (summaries)
     savedFilter: "",    // the current saved-charts filter query (by name)
@@ -33,6 +34,7 @@
     loadedSavedName: null, // name of the saved chart currently loaded, shown in the save panel
     shareStatusKey: null, // identity of the chart the share-email status message belongs to, so a
                           // "sent" (or error) note never lingers when a different chart is shown
+    pdfStatusKey: null,   // the same, for the PDF export panel's status line
     lastCompareId: null, // otherId of the comparison currently shown, so a language switch can redo it
     compareDetail: null, // cached đại-vận-based deep comparison reading, cleared when the pair changes
     tr: {},             // {vi: en} translation map for the English chart board (empty in Vietnamese)
@@ -128,6 +130,15 @@
       "share.emailNote": "Lời nhắn",
       "share.emailChartNote": "Hình lá số được đính kèm trong email này.",
       "share.emailFrom": "Gửi từ Fate Reader",
+      "panel.pdf.title": "Xuất file PDF",
+      "pdf.intro": "Chọn những phần bạn muốn đưa vào file PDF, rồi tải về.",
+      "pdf.noteLabel": "Lời nhắn trong file (không bắt buộc)",
+      "pdf.notePh": "Vài dòng ghi chú in kèm trong file PDF…",
+      "pdf.export": "Tạo file PDF",
+      "pdf.making": "Đang tạo file PDF…",
+      "pdf.saved": "Đã tải file PDF về máy.",
+      "pdf.noSection": "Hãy chọn ít nhất một phần để xuất.",
+      "pdf.fail": "Không tạo được file PDF. Vui lòng thử lại.",
       "panel.save.title": "Lưu vào tài khoản",
       "save.currentTitle": "Lá số đã lưu",
       "save.currentLabel": "Tên đã lưu",
@@ -320,6 +331,15 @@
       "share.emailNote": "Message",
       "share.emailChartNote": "The chart image is attached to this email.",
       "share.emailFrom": "Sent from Fate Reader",
+      "panel.pdf.title": "Export as PDF",
+      "pdf.intro": "Tick the parts you want in the PDF file, then download it.",
+      "pdf.noteLabel": "A note inside the file (optional)",
+      "pdf.notePh": "A few lines printed at the top of the PDF…",
+      "pdf.export": "Create PDF file",
+      "pdf.making": "Creating the PDF…",
+      "pdf.saved": "The PDF has been downloaded.",
+      "pdf.noSection": "Please pick at least one section to export.",
+      "pdf.fail": "The PDF could not be created. Please try again.",
       "panel.save.title": "Save to your account",
       "save.currentTitle": "Saved chart",
       "save.currentLabel": "Saved name",
@@ -1274,7 +1294,7 @@
     $("fr-load-daivan").disabled = false;
     toggleAiControls();
     updateSaveUI();
-    refreshShareSections();
+    refreshPickers();
     // The board above renders with the engine's Vietnamese proper nouns. On the English UI, fetch a
     // professional English translation of every chart string (star names, palaces, branches, the
     // highlights) and re-render just the board/summary/export in place — the readings are untouched.
@@ -1283,7 +1303,7 @@
       renderSummary(state.chart);
       renderBoard(state.chart);
       renderExport();
-      refreshShareSections();
+      refreshPickers();
     });
   }
 
@@ -1665,14 +1685,10 @@
     return out.join("\n\n");
   }
 
-  // Rebuild the checkbox list, preserving which ids were ticked (default: everything on first build).
-  function refreshShareSections() {
-    // Drop any "sent"/error status that belongs to a previously shown chart — a chart that has
-    // never been emailed must not display another chart's send result.
-    if (state.shareStatusKey !== null && state.shareStatusKey !== currentShareKey()) {
-      clearShareStatus();
-    }
-    var host = $("fr-share-sections");
+  // Rebuild one picker's checkbox list, preserving which ids were ticked (default: everything on
+  // first build). Two panels use the same picker — email and PDF export — and they hold their ticks
+  // independently, so each keeps its own host element and its own previous state.
+  function fillSectionPicker(host) {
     if (!host) return;
     var prev = {};
     var hadAny = false;
@@ -1696,6 +1712,37 @@
       label.appendChild(span);
       host.appendChild(label);
     });
+  }
+
+  // The sections a picker currently has ticked, resolved against the live descriptors so their
+  // getText() reads the DOM as it is now.
+  function pickedSections(hostId) {
+    var host = $(hostId);
+    var checked = {};
+    if (host) {
+      var boxes = host.querySelectorAll("input[type=checkbox]:checked");
+      for (var i = 0; i < boxes.length; i++) checked[boxes[i].value] = true;
+    }
+    return {
+      selected: collectShareSections().filter(function (s) { return checked[s.id]; }),
+      includeChart: !!checked["chart"],
+    };
+  }
+
+  function refreshShareSections() {
+    // Drop any "sent"/error status that belongs to a previously shown chart — a chart that has
+    // never been emailed must not display another chart's send result.
+    if (state.shareStatusKey !== null && state.shareStatusKey !== currentShareKey()) {
+      clearShareStatus();
+    }
+    fillSectionPicker($("fr-share-sections"));
+  }
+
+  // Both panels offer the same sections, so they are rebuilt together — a late-loading reading has
+  // to appear in the email picker and the PDF picker alike.
+  function refreshPickers() {
+    refreshShareSections();
+    refreshPdfSections();
   }
 
   // Render the chart board to a PNG data URL by drawing it on a canvas from the chart data — this
@@ -2135,18 +2182,11 @@
     var to = (toInput.value || "").trim();
     if (!EMAIL_RE.test(to)) { setShareStatus(t("share.badEmail"), true); toInput.focus(); return; }
 
-    var host = $("fr-share-sections");
-    var checked = {};
-    var boxes = host.querySelectorAll("input[type=checkbox]:checked");
-    for (var i = 0; i < boxes.length; i++) checked[boxes[i].value] = true;
-    if (!Object.keys(checked).length) { setShareStatus(t("share.noSection"), true); return; }
+    var picked = pickedSections("fr-share-sections");
+    if (!picked.selected.length) { setShareStatus(t("share.noSection"), true); return; }
 
-    var sections = collectShareSections();
-    var selected = sections.filter(function (s) { return checked[s.id]; });
-    var includeChart = !!checked["chart"];
-
-    var payload = buildShareEmail(selected, includeChart, ($("fr-share-note").value || "").trim());
-    var chart = includeChart ? chartToPng() : null;
+    var payload = buildShareEmail(picked.selected, picked.includeChart, ($("fr-share-note").value || "").trim());
+    var chart = picked.includeChart ? chartToPng() : null;
 
     var btn = $("fr-share-send");
     btn.disabled = true;
@@ -2177,6 +2217,144 @@
     if (btn) btn.addEventListener("click", sendShareEmail);
   }
 
+  // --- Step 3b: export the same picked sections as a PDF file ------------
+  //
+  // Deliberately the email's twin: the same section picker, the same section text, and the same
+  // sectionLines() structuring — so a PDF and an emailed reading are one document in two skins, and
+  // a change to how a reading is shaped reaches both. Only the drawing differs, and that happens
+  // server-side (`fate_reader/pdf.py`), because a PDF needs an embedded Unicode font to render
+  // "Thiên Đồng (Đắc)" at all and shipping one to the browser costs far more than posting the text.
+
+  function refreshPdfSections() {
+    if (state.pdfStatusKey !== null && state.pdfStatusKey !== currentShareKey()) clearPdfStatus();
+    fillSectionPicker($("fr-pdf-sections"));
+    syncPdfSelectAll();
+  }
+
+  // The "select all" box reflects the picker (all / none / mixed) and drives it when clicked.
+  function syncPdfSelectAll() {
+    var all = $("fr-pdf-all");
+    var host = $("fr-pdf-sections");
+    if (!all || !host) return;
+    var boxes = host.querySelectorAll("input[type=checkbox]");
+    var on = 0;
+    for (var i = 0; i < boxes.length; i++) if (boxes[i].checked) on++;
+    all.checked = boxes.length > 0 && on === boxes.length;
+    all.indeterminate = on > 0 && on < boxes.length;
+  }
+
+  function togglePdfAll() {
+    var all = $("fr-pdf-all");
+    var host = $("fr-pdf-sections");
+    if (!all || !host) return;
+    var boxes = host.querySelectorAll("input[type=checkbox]");
+    for (var i = 0; i < boxes.length; i++) boxes[i].checked = all.checked;
+    all.indeterminate = false;
+  }
+
+  function clearPdfStatus() {
+    var el = $("fr-pdf-status");
+    state.pdfStatusKey = null;
+    if (!el) return;
+    el.textContent = "";
+    el.hidden = true;
+    el.classList.remove("fr-share-err");
+  }
+
+  function setPdfStatus(msg, isErr) {
+    var el = $("fr-pdf-status");
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = false;
+    el.classList.toggle("fr-share-err", !!isErr);
+    state.pdfStatusKey = currentShareKey();
+  }
+
+  // The document description the server draws: title, birth line, optional note, and one entry per
+  // ticked section carrying its rows exactly as the email's HTML/plain-text renderers receive them.
+  function buildPdfDoc(selected, note) {
+    var md = birthMetadata();
+    var sections = [];
+    selected.forEach(function (sec) {
+      if (sec.isChart) return; // the chart travels as an image, drawn on its own page
+      var body = sec.getText();
+      if (!body) return;
+      sections.push({ title: sec.title, lines: sectionLines(body) });
+    });
+    return {
+      title: t("share.emailTitle"),
+      subtitle: t("share.emailBirth") + ": " + md.genderLabel + " · " +
+        md.day + "/" + md.month + "/" + md.year + " · " + md.hourLabel,
+      note: note,
+      noteLabel: t("share.emailNote"),
+      footer: t("share.emailFrom"),
+      chartCaption: t("share.sec.chart"),
+      sections: sections,
+      lang: lang,
+    };
+  }
+
+  function pdfFileName() {
+    var md = birthMetadata();
+    return "fate-reader-" + md.year + "-" + pad(md.month) + "-" + pad(md.day) + ".pdf";
+  }
+
+  function saveBlob(blob, name) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function exportPdf() {
+    var picked = pickedSections("fr-pdf-sections");
+    if (!picked.selected.length) { setPdfStatus(t("pdf.noSection"), true); return; }
+
+    var doc = buildPdfDoc(picked.selected, ($("fr-pdf-note").value || "").trim());
+    if (!doc.sections.length && !picked.includeChart) { setPdfStatus(t("pdf.noSection"), true); return; }
+    if (picked.includeChart) doc.chart = chartToPng() || undefined;
+
+    var btn = $("fr-pdf-export");
+    btn.disabled = true;
+    setPdfStatus(t("pdf.making"), false);
+
+    // A binary response, so this cannot go through postJSON: the body is the file itself, and an
+    // error still arrives as JSON, which is what the ok check separates.
+    fetch(BASE + "/api/export-pdf", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(doc),
+    }).then(function (r) {
+      if (!r.ok) {
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          throw new Error(d.message || t("pdf.fail"));
+        });
+      }
+      return r.blob();
+    }).then(function (blob) {
+      btn.disabled = false;
+      saveBlob(blob, pdfFileName());
+      setPdfStatus(t("pdf.saved"), false);
+    }).catch(function (err) {
+      btn.disabled = false;
+      setPdfStatus((err && err.message) || t("pdf.fail"), true);
+    });
+  }
+
+  function initPdf() {
+    var btn = $("fr-pdf-export");
+    if (btn) btn.addEventListener("click", exportPdf);
+    var all = $("fr-pdf-all");
+    if (all) all.addEventListener("change", togglePdfAll);
+    var host = $("fr-pdf-sections");
+    if (host) host.addEventListener("change", syncPdfSelectAll);
+  }
+
   // --- AI readings & chat ------------------------------------------------
 
   function loadConfig() {
@@ -2187,6 +2365,12 @@
       var sharePanel = $("fr-share-panel");
       if (sharePanel) sharePanel.hidden = !state.emailEnabled;
       if (state.emailEnabled) refreshShareSections();
+      // PDF export is independent of email: it needs only the server-side renderer, so losing ACS
+      // hides the share panel and leaves this one working, and vice versa.
+      state.pdfEnabled = !!cfg.pdf;
+      var pdfPanel = $("fr-pdf-panel");
+      if (pdfPanel) pdfPanel.hidden = !state.pdfEnabled;
+      if (state.pdfEnabled) refreshPdfSections();
       state.voiceAzure = !!cfg.voice;
       state.speechSdkUrl = cfg.speechSdk || "";
       // The chat mic is usable if either the Azure path (config.voice) or the browser recogniser is
@@ -3110,7 +3294,7 @@
       target.appendChild(buildAspectCard(key, text));
     });
     if (!any) target.innerHTML = '<p class="fr-note">' + t("read.empty") + "</p>";
-    refreshShareSections();
+    refreshPickers();
   }
 
   // One expandable aspect card: the summary is always shown; a toggle reveals the deep reading,
@@ -3290,7 +3474,7 @@
       wrap.appendChild(body);
       target.appendChild(wrap);
     });
-    refreshShareSections();
+    refreshPickers();
   }
 
   function sendChat() {
@@ -3375,6 +3559,7 @@
     initReadings();
     initExport();
     initShare();
+    initPdf();
     initSave();
     initSavedFilter();
     initCompare();

@@ -15,11 +15,11 @@ from __future__ import annotations
 import base64
 import re
 
-from flask import jsonify, request
+from flask import Response, jsonify, request
 
 import auth
 
-from . import cache, compare, llm, mailer, speech, store, translate, tuvi
+from . import cache, compare, llm, mailer, pdf, speech, store, translate, tuvi
 
 _MIN_YEAR = 1900
 _MAX_YEAR = 2100
@@ -58,6 +58,9 @@ _MSG = {
         "email_empty": "Chưa chọn nội dung nào để gửi.",
         "email_fail": "Không gửi được email. Vui lòng thử lại.",
         "email_subject": "Lá số tử vi từ Fate Reader",
+        "pdf_off": "Xuất PDF chưa sẵn sàng.",
+        "pdf_empty": "Chưa chọn nội dung nào để xuất PDF.",
+        "pdf_fail": "Không tạo được file PDF. Vui lòng thử lại.",
     },
     "en": {
         "no_chart": "Chart data is missing.",
@@ -83,6 +86,9 @@ _MSG = {
         "email_empty": "No content was selected to send.",
         "email_fail": "The email could not be sent. Please try again.",
         "email_subject": "A Tử Vi chart from Fate Reader",
+        "pdf_off": "PDF export is not available.",
+        "pdf_empty": "No content was selected to export.",
+        "pdf_fail": "The PDF could not be created. Please try again.",
     },
 }
 
@@ -125,6 +131,10 @@ def register_api(bp) -> None:
                 # ACS email resource (its own connection string + verified sender), independent of
                 # everything else — losing it hides only the share panel.
                 "email": mailer.is_configured(),
+                # Whether the reader can export the picked sections as a PDF file. Needs only the
+                # server-side renderer (fpdf2 + its embedded Unicode font), so it is independent of
+                # ACS email — losing either capability leaves the other's panel working.
+                "pdf": pdf.is_available(),
             }
         )
 
@@ -347,6 +357,40 @@ def register_api(bp) -> None:
         except mailer.MAIL_ERRORS:
             return jsonify({"error": "mail", "message": _MSG[lang]["email_fail"]}), 502
         return jsonify({"ok": True, "id": message_id})
+
+    @bp.route("/api/export-pdf", methods=["POST"])
+    def export_pdf():
+        """Render the sections the reader ticked as a PDF file and return it as a download.
+
+        Body: ``{ title, subtitle, note?, noteLabel?, footer?, chartCaption?, sections: [{title,
+        lines: [...]}], chart?, lang }`` — the *same* rows the share-email renderers consume, so the
+        PDF and the email are one document in two skins. ``chart`` is an optional
+        ``data:image/png;base64,…`` URL drawn on a page of its own.
+
+        Answers 503 when the renderer is unavailable and 400 when nothing was selected, per the
+        platform degradation rule — never a 500.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        if not pdf.is_available():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["pdf_off"]}), 503
+        try:
+            blob = pdf.build(data)
+        except pdf.PdfError:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["pdf_empty"]}), 400
+        except Exception:  # noqa: BLE001 - a layout/font failure must degrade, never 500
+            return jsonify({"error": "pdf", "message": _MSG[lang]["pdf_fail"]}), 502
+        return Response(
+            blob,
+            mimetype="application/pdf",
+            headers={
+                # The browser supplies its own name from the download link; this is the fallback for
+                # anything that opens the URL directly.
+                "Content-Disposition": 'attachment; filename="fate-reader.pdf"',
+                "Content-Length": str(len(blob)),
+                "Cache-Control": "no-store",
+            },
+        )
 
 
 
