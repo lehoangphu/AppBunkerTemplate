@@ -147,6 +147,25 @@
   opacity: 0.5;
   cursor: default;
 }
+.fr-btn-loading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  cursor: wait;
+}
+.fr-btn-loading::before {
+  content: "";
+  width: 0.85em;
+  height: 0.85em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: fr-spin 0.7s linear infinite;
+}
+@keyframes fr-spin {
+  to { transform: rotate(360deg); }
+}
 
 .fr-btn-voice {
   display: inline-flex;

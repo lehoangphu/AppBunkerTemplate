@@ -630,6 +630,27 @@
     }, function (e) { clear(); throw e; });
   }
 
+  // Keep async actions visibly in progress and prevent duplicate submissions. The English label is
+  // intentional: it remains understandable while the requested work is running in either UI language.
+  function setButtonLoading(btn, busy, label) {
+    if (!btn) return;
+    if (busy) {
+      if (!btn.dataset.frIdleLabel) btn.dataset.frIdleLabel = btn.textContent;
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      btn.classList.add("fr-btn-loading");
+      btn.textContent = label || "Loading…";
+      return;
+    }
+    btn.disabled = false;
+    btn.removeAttribute("aria-busy");
+    btn.classList.remove("fr-btn-loading");
+    if (btn.dataset.frIdleLabel) {
+      btn.textContent = btn.dataset.frIdleLabel;
+      delete btn.dataset.frIdleLabel;
+    }
+  }
+
   function pad(n) { return String(n).padStart(2, "0"); }
 
   function genderLabel(g) {
@@ -1219,13 +1240,10 @@
     var okBtn = $("fr-confirm-ok");
     err.hidden = true;
     var body = Object.assign({ lang: lang }, state.birth);
-    var okLabel = okBtn.textContent;
-    okBtn.disabled = true;
-    okBtn.textContent = t("err.casting");
+    setButtonLoading(okBtn, true);
 
     function done() {
-      okBtn.disabled = false;
-      okBtn.textContent = okLabel;
+      setButtonLoading(okBtn, false);
     }
 
     function fail(message) {
@@ -2188,7 +2206,7 @@
     var chart = picked.includeChart ? chartToPng() : null;
 
     var btn = $("fr-share-send");
-    btn.disabled = true;
+    setButtonLoading(btn, true);
     setShareStatus(t("share.sending"), false);
 
     postJSON("/api/share-email", {
@@ -2199,14 +2217,14 @@
       chart: chart || undefined,
       lang: lang,
     }, { timeoutMs: 60000 }).then(function (res) {
-      btn.disabled = false;
+      setButtonLoading(btn, false);
       if (res.ok && res.data && res.data.ok) {
         setShareStatus(tp("share.sent", { to: to }), false);
       } else {
         setShareStatus((res.data && res.data.message) || t("share.fail"), true);
       }
     }).catch(function () {
-      btn.disabled = false;
+      setButtonLoading(btn, false);
       setShareStatus(t("share.fail"), true);
     });
   }
@@ -2319,7 +2337,7 @@
     if (picked.includeChart) doc.chart = chartToPng() || undefined;
 
     var btn = $("fr-pdf-export");
-    btn.disabled = true;
+    setButtonLoading(btn, true);
     setPdfStatus(t("pdf.making"), false);
 
     // A binary response, so this cannot go through postJSON: the body is the file itself, and an
@@ -2337,11 +2355,11 @@
       }
       return r.blob();
     }).then(function (blob) {
-      btn.disabled = false;
+      setButtonLoading(btn, false);
       saveBlob(blob, pdfFileName());
       setPdfStatus(t("pdf.saved"), false);
     }).catch(function (err) {
-      btn.disabled = false;
+      setButtonLoading(btn, false);
       setPdfStatus((err && err.message) || t("pdf.fail"), true);
     });
   }
@@ -2697,12 +2715,12 @@
     var name = (nameEl.value || "").trim();
     if (!name) { setSaveStatus(t("save.needName"), true); nameEl.focus(); return; }
     var btn = $("fr-save-btn");
-    btn.disabled = true;
+    setButtonLoading(btn, true);
     setSaveStatus(t("save.saving"), false);
     reqJSON("POST", "/api/saved", {
       name: name, birth: state.birth, chart: state.chart, lang: lang,
     }).then(function (res) {
-      btn.disabled = false;
+      setButtonLoading(btn, false);
       if (!res.ok) {
         setSaveStatus((res.data && res.data.message) || t("save.fail"), true);
         return;
@@ -2723,7 +2741,7 @@
       loadSavedList();
       loadCompareTargets();
     }).catch(function () {
-      btn.disabled = false;
+      setButtonLoading(btn, false);
       setSaveStatus(t("save.fail"), true);
     });
   }
@@ -2845,13 +2863,13 @@
     if (!otherId) { setCompareStatus(t("compare.needPick"), true); return; }
     var btn = $("fr-compare-btn");
     var result = $("fr-compare-result");
-    if (btn) btn.disabled = true;
+    setButtonLoading(btn, true);
     if (result) { result.hidden = true; result.innerHTML = ""; }
     setCompareStatus(t("compare.comparing"), false);
     postJSON("/api/compare", {
       chart: state.chart, otherId: otherId, lang: lang,
     }, { timeoutMs: 60000 }).then(function (res) {
-      if (btn) btn.disabled = false;
+      setButtonLoading(btn, false);
       if (!res.ok || !res.data || !res.data.comparison) {
         setCompareStatus((res.data && res.data.message) || t("compare.fail"), true);
         return;
@@ -2860,7 +2878,7 @@
       state.lastCompareId = otherId;
       renderCompareResult(res.data);
     }).catch(function () {
-      if (btn) btn.disabled = false;
+      setButtonLoading(btn, false);
       setCompareStatus(t("compare.fail"), true);
     });
   }
@@ -3184,7 +3202,7 @@
   // is told to forget what it cached for this chart and ask the model again — see initReadings().
   function runLoadAspects(cb, refresh) {
     var btn = $("fr-load-aspects");
-    if (btn) btn.disabled = true;
+    setButtonLoading(btn, true);
     setRefreshBusy("fr-refresh-aspects", true);
     var target = $("fr-aspects");
     target.innerHTML = '<p class="fr-spinner">' + t(refresh ? "read.refreshing" : "read.loading") + "</p>";
@@ -3196,18 +3214,19 @@
       if (!res.ok) {
         target.innerHTML = '<p class="fr-note"></p>';
         target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
-        if (btn) btn.disabled = false;
+        setButtonLoading(btn, false);
         if (cb) cb(false);
         return;
       }
       renderAspects(res.data.aspects);
       markAspectsLoaded();
       showRefresh("fr-refresh-aspects");
+      setButtonLoading(btn, false);
       if (cb) cb(true);
     }).catch(function () {
       setRefreshBusy("fr-refresh-aspects", false);
       target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
-      if (btn) btn.disabled = false;
+      setButtonLoading(btn, false);
       if (cb) cb(false);
     });
   }
@@ -3215,7 +3234,7 @@
   // Load the đại vận overview + periods (shared by the click handler and progress-restore).
   function runLoadDaiVan(cb, refresh) {
     var btn = $("fr-load-daivan");
-    if (btn) btn.disabled = true;
+    setButtonLoading(btn, true);
     setRefreshBusy("fr-refresh-daivan", true);
     var target = $("fr-daivan");
     target.innerHTML = '<p class="fr-spinner">' + t(refresh ? "read.refreshing" : "read.loadingDaiVan") + "</p>";
@@ -3224,19 +3243,19 @@
       if (!res.ok) {
         target.innerHTML = '<p class="fr-note"></p>';
         target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
-        if (btn) btn.disabled = false;
+        setButtonLoading(btn, false);
         if (cb) cb(false);
         return;
       }
       renderDaiVan(res.data.summary, res.data.periods);
       markDaiVanLoaded();
       showRefresh("fr-refresh-daivan");
-      if (btn) btn.disabled = false;
+      setButtonLoading(btn, false);
       if (cb) cb(true);
     }).catch(function () {
       setRefreshBusy("fr-refresh-daivan", false);
       target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
-      if (btn) btn.disabled = false;
+      setButtonLoading(btn, false);
       if (cb) cb(false);
     });
   }
@@ -3255,7 +3274,7 @@
 
   function setRefreshBusy(id, busy) {
     var el = $(id);
-    if (el) el.disabled = !!busy;
+    setButtonLoading(el, busy);
   }
 
   function initReadings() {
@@ -3394,8 +3413,10 @@
       detail.setAttribute("data-loaded", "1");
       return;
     }
+    setButtonLoading(btn, true);
     detail.innerHTML = '<p class="fr-spinner">' + t("read.detailLoading") + "</p>";
     postJSON("/api/aspect-detail", { chart: state.chart, aspect: key, lang: lang }, { timeoutMs: 180000 }).then(function (res) {
+      setButtonLoading(btn, false);
       if (!res.ok || !res.data || !res.data.detail) {
         detail.innerHTML = '<p class="fr-note"></p>';
         detail.querySelector("p").textContent =
@@ -3406,6 +3427,7 @@
       renderReadingLines(detail, res.data.detail);
       detail.setAttribute("data-loaded", "1");
     }).catch(function () {
+      setButtonLoading(btn, false);
       detail.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
     });
   }
@@ -3457,9 +3479,11 @@
   function loadDaiVanDetail(period, body, toggle) {
     if (toggle.dataset.loaded === "1") return;
     toggle.dataset.loaded = "1";
+    setButtonLoading(toggle, true);
     body.innerHTML = '<p class="fr-spinner">' + t("read.loadingDaiVanDetail") + "</p>";
     postJSON("/api/dai-van/detail", { chart: state.chart, index: period.index, lang: lang }, { timeoutMs: 180000 })
       .then(function (res) {
+        setButtonLoading(toggle, false);
         if (!res.ok) {
           toggle.dataset.loaded = "";
           body.innerHTML = '<p class="fr-note"></p>';
@@ -3468,6 +3492,7 @@
         }
         renderReadingLines(body, res.data.text);
       }).catch(function () {
+        setButtonLoading(toggle, false);
         toggle.dataset.loaded = "";
         body.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
       });
@@ -3557,6 +3582,8 @@
     state.chatHistory.push({ role: "user", content: q });
 
     var thinking = appendMsg("ai", t("chat.thinking"));
+    var sendButton = $("fr-chat-send");
+    setButtonLoading(sendButton, true);
     postJSON("/api/chat", {
       chart: state.chart,
       question: q,
@@ -3565,8 +3592,10 @@
     }).then(function (res) {
       var answer = res.ok ? res.data.answer : ((res.data && res.data.message) || t("chat.fail"));
       thinking.textContent = answer;
+      setButtonLoading(sendButton, false);
       if (res.ok) state.chatHistory.push({ role: "assistant", content: answer });
     }).catch(function () {
+      setButtonLoading(sendButton, false);
       thinking.textContent = t("err.conn");
     });
   }

@@ -556,7 +556,7 @@ them.
    picked. "Đúng rồi, lập lá số" casts the chart. Confirming (or applying edits) is what normalises the
    captured input into the canonical `state.birth` metadata — `{day, month, year, hour, gender}` — the
    single source of truth every later view derives from, never the raw transcript. Casting is
-   **resilient**: `castChart()` disables the button and shows an "Đang lập lá số…" busy label while the
+   **resilient**: `castChart()` disables the button and shows an animated English "Loading…" busy label while the
    POST is in flight, and because a chart is pure idempotent maths server-side it **rides out a transient
    failure** (a mobile-network stall, or a brief server restart/blip) — up to five attempts with a short
    8s per-try timeout and exponential backoff (0.6s→4s, capped) so a stalled request is abandoned and
@@ -574,6 +574,12 @@ them.
    of that decade on demand; the list runs to the last period beginning at or before age 80), and **Đối thoại với AI** (a chat box,
    optionally spoken), and an **"Xuất thông tin" (Export details)** panel. "Lập lá số khác" returns to
    step 1.
+
+All asynchronous action buttons use the shared `setButtonLoading()` helper: they become disabled,
+announce `aria-busy="true"`, show a small animated spinner, and replace their label with the English
+"Loading…" until the request settles. This covers chart casting, AI summaries and refreshes, expandable
+deep readings, chat, comparison, saving, email sharing, and PDF export, preventing duplicate requests
+while giving users a clear cross-language progress cue.
 
 ### Chat voice dictation — Azure server-token recording (the reliable path)
 
