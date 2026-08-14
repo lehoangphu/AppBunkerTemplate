@@ -133,7 +133,12 @@ The engine implements the standard algorithm, verified against published "an sao
   branch). Phụ tinh do **not** make a palace "có chính diệu", so this cannot be inferred from a star
   list — the reading previously described such a palace by its minor stars alone and never said the
   major stars were borrowed. The same flags are carried on each đại vận.
-- **Lưu niên coincidences** — `luuNien` `{can, tuHoa, notes}` resolves the viewing year's four
+- **Lưu niên layer** — `luuNien` `{can, menhBranch, menhPalace, tuHoa, notes}` identifies the
+  viewing year's Lưu Mệnh at the year branch and the natal palace it overlays. Each `tuHoa` item
+  retains its natal `palace` and also exposes `palaceByYear`, the palace name after rotating the
+  twelve labels to that year's Lưu Mệnh. The reader prompt must use `palaceByYear` for annual
+  conclusions and may show the natal palace only for verification.
+- **Lưu niên coincidences** — `luuNien` resolves the viewing year's four
   transformations onto their palaces and states what changes their meaning: a lưu Hóa Lộc landing on
   Lộc Tồn (**song Lộc thủ** that palace), a lưu hóa repeating or opposing a natal hóa on the same
   star, and a lưu hóa falling into a palace under **Triệt/Tuần** (which must be read as a pair, not
@@ -294,7 +299,7 @@ comparable reader interprets. Instead:
 - `POST /api/dai-van` returns `{summary, periods[]}`. `summary` is a concise 2–4 paragraph overview
   of the whole major-period arc **up to age 80** — the trajectory, which decades look strongest and
   hardest and why — with no year-by-year detail. `periods[]` is pure maths (no model call):
-  `{index, startAge, endAge, startYear, endYear, palace, branchName, can, stars[], voChinhDieu, borrowedStars[], borrowedFrom, tuHoa[]}` for each readable
+  `{index, startAge, endAge, startYear, endYear, palace, branchName, menhBranch, menhPalace, can, stars[], voChinhDieu, borrowedStars[], borrowedFrom, tuHoa[]}` for each readable
   period. **Only periods beginning at or before age 80 are returned** (`llm._DAI_VAN_AGE_LIMIT`), and
   the boundary period's `endAge`/`endYear` are capped at 80 so its age span and civil-year span agree
   (`llm.dai_van_periods`). Age→civil-year uses âm-age 1 = the lunar birth year.
@@ -972,7 +977,8 @@ hides itself.
   **Corollary, learned the hard way: anything derived that a reading needs must be computed here too.**
   The đại vận tứ hóa, vô chính diệu / mượn sao and the lưu-niên coincidences were all *derivable* from
   the chart but not *stated* in it, so the model derived them — and got the đại vận set wrong for
-  every period. If a reading must know it, the engine must say it.
+  every period. The engine now also states the rotated `palaceByVan` / `palaceByYear` names and the
+  Lưu Mệnh overlay, so a reading does not accidentally use natal palace names for a vận or year.
 - **The độ sáng table follows one school and is not being re-tuned per star.** `_BRIGHTNESS` is a
   single 14×12 table validated as a whole against the tuvi.vn reference chart the rest of the engine
   is verified against, and it is the same table the reading is told to quote verbatim. Individual
