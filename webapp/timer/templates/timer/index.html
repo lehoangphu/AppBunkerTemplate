@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+
+{% block title %}Timer — Prototype{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('timer.static', filename='css/timer.css') }}" />
+{% endblock %}
+
+{% block content %}
+<main class="tm">
+  <div class="tm-langbar">
+    <div class="tm-lang" role="group" aria-label="Language / Ngôn ngữ">
+      <button type="button" class="tm-lang-btn" data-lang="vi" aria-pressed="true">Tiếng Việt</button>
+      <button type="button" class="tm-lang-btn" data-lang="en" aria-pressed="false">English</button>
+    </div>
+  </div>
+
+  <section class="hero hero-sub">
+    <h1>Timer</h1>
+    <p class="lede" data-i18n="lede">Xâu nhiều hẹn giờ lại với nhau và chạy liên tiếp — hết cái này tự
+      sang cái kế tiếp.</p>
+  </section>
+
+  <!-- The run head is sticky: Start and Reset must stay reachable while the user scrolls a long
+       chain, and the current step's countdown is the one thing they are actually watching. -->
+  <div class="tm-run" id="tm-run">
+    <div class="tm-run-top">
+      <button type="button" class="tm-btn tm-btn-primary" id="tm-start">
+        <span class="tm-btn-label" data-i18n="btn.start">Bắt đầu</span>
+      </button>
+      <button type="button" class="tm-btn" id="tm-reset" data-i18n="btn.reset">Đặt lại</button>
+    </div>
+    <div class="tm-now" id="tm-now">
+      <p class="tm-now-label" id="tm-now-label" data-i18n="now.idle">Chưa chạy</p>
+      <p class="tm-now-time" id="tm-now-time">00:00:00</p>
+      <div class="tm-progress" aria-hidden="true"><span class="tm-progress-fill" id="tm-progress"></span></div>
+      <p class="tm-now-meta" id="tm-now-meta"></p>
+    </div>
+  </div>
+
+  <div class="tm-tabs" role="tablist" aria-label="Timer views">
+    <button class="tm-tab is-active" id="tm-tab-chain" type="button" role="tab"
+      aria-selected="true" aria-controls="tm-panel-chain" data-i18n="tab.chain">Chuỗi hẹn giờ</button>
+    <button class="tm-tab" id="tm-tab-library" type="button" role="tab"
+      aria-selected="false" aria-controls="tm-panel-library" data-i18n="tab.library">Thư viện</button>
+  </div>
+
+  <section class="tm-panel" id="tm-panel-chain" role="tabpanel" aria-labelledby="tm-tab-chain">
+    <ol class="tm-list" id="tm-list"></ol>
+    <p class="tm-empty" id="tm-empty" data-i18n="chain.empty">Chưa có hẹn giờ nào. Nhấn “Thêm hẹn giờ”
+      để bắt đầu.</p>
+    <p class="tm-total" id="tm-total"></p>
+
+    <div class="tm-save">
+      <h2 class="tm-save-heading" data-i18n="save.heading">Lưu chuỗi này</h2>
+      <div class="tm-save-fields">
+        <label class="tm-field">
+          <span data-i18n="save.name">Tên</span>
+          <input id="tm-save-name" class="tm-input" type="text" maxlength="120"
+            data-i18n-placeholder="save.namePlaceholder" placeholder="Ví dụ: Yoga buổi sáng" />
+        </label>
+        <label class="tm-field">
+          <span data-i18n="save.purpose">Mục đích</span>
+          <input id="tm-save-purpose" class="tm-input" type="text" maxlength="120" list="tm-purposes"
+            data-i18n-placeholder="save.purposePlaceholder" placeholder="Yoga, ngồi thiền…" />
+          <datalist id="tm-purposes"></datalist>
+        </label>
+      </div>
+      <div class="tm-save-actions">
+        <button type="button" class="tm-btn" id="tm-save" data-i18n="btn.save">Lưu chuỗi</button>
+        <span class="tm-note" id="tm-save-note" role="status" aria-live="polite"></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="tm-panel" id="tm-panel-library" role="tabpanel" aria-labelledby="tm-tab-library" hidden>
+    <h2 class="tm-lib-heading" data-i18n="library.presets">Chuỗi có sẵn theo mục đích</h2>
+    <p class="tm-note" data-i18n="library.presetsHint">Chọn một chuỗi để nạp vào trình chỉnh sửa —
+      bạn vẫn sửa được trước khi chạy.</p>
+    <div class="tm-purpose-filter" id="tm-purpose-filter" role="group"
+      data-i18n-aria="library.filterAria" aria-label="Lọc theo mục đích"></div>
+    <ul class="tm-cards" id="tm-presets"></ul>
+
+    <h2 class="tm-lib-heading" data-i18n="library.saved">Chuỗi đã lưu của bạn</h2>
+    <p class="tm-note" id="tm-saved-note"></p>
+    <ul class="tm-cards" id="tm-saved"></ul>
+  </section>
+
+  <!-- Pinned to the bottom of the screen, as the app was asked for: adding a timer is the one
+       action reached over and over while building a chain, and it must not scroll away. -->
+  <div class="tm-addbar">
+    <button type="button" class="tm-btn tm-btn-add" id="tm-add" data-i18n="btn.add">＋ Thêm hẹn giờ</button>
+  </div>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('timer.static', filename='js/timer.js') }}"></script>
+{% endblock %}

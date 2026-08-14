@@ -49,6 +49,7 @@ INITIALS: dict[str, str] = {
     "meetingapp": "MA",
     "anle": "AN",
     "fate_reader": "FR",
+    "timer": "TM",
     SITE_SLUG: "P",
 }
 

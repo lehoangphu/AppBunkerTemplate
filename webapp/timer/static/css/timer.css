@@ -1,0 +1,494 @@
+/* Timer — a chain of countdowns.
+ *
+ * Every class is prefixed `tm-` so nothing can leak into another app, and the palette is built from
+ * the shared design tokens (`--bg`, `--surface`, `--line`, `--accent`, `--muted`) rather than
+ * redefined, so Timer follows the platform's light/dark scheme for free.
+ *
+ * The layout has three fixed points and a scrolling middle: the run head (Start/Reset and the
+ * current countdown) sticks to the top, the "add timer" bar is pinned to the bottom of the screen,
+ * and the chain scrolls between them. Both pinned surfaces carry the safe-area tokens, because a
+ * PWA renders under the Dynamic Island and over the home indicator.
+ */
+
+.tm {
+  width: min(var(--measure), 100%);
+  margin: 0 auto;
+  /* Room for the pinned add bar, so the last timer in a long chain is never trapped underneath it. */
+  padding-bottom: calc(5.5rem + var(--safe-bottom));
+}
+
+.tm-langbar {
+  display: flex;
+  justify-content: flex-start;
+  margin: 0.4rem 0 0.2rem;
+}
+
+.tm-lang {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.tm-lang-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 0.3rem 0.8rem;
+  cursor: pointer;
+}
+
+.tm-lang-btn.is-active {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* --- Run head ------------------------------------------------------------- */
+
+/* Sticky, because Start/Reset and the current countdown are what the user reaches for while a long
+   chain scrolls past. It stops *below* the shared sign-in pill rather than at the top of the
+   viewport: that pill is `position: fixed` at `0.7rem + safe-top` with `z-index: 50`, so it wins
+   against any app chrome, and a head parked at the top would slide underneath it and put the Reset
+   button behind an avatar. 0.7rem + the pill's ~2rem height + 0.5rem of air is where it clears. */
+.tm-run {
+  position: sticky;
+  top: calc(3.2rem + var(--safe-top));
+  z-index: 3;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  padding: 0.6rem 0 0.7rem;
+}
+
+.tm-run-top {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.tm-now {
+  margin-top: 0.6rem;
+}
+
+.tm-now-label {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+/* Tabular figures so the countdown does not jitter as digits change width — the single most
+   noticeable flaw in a clock built from a proportional font. */
+.tm-now-time {
+  margin: 0.1rem 0 0.35rem;
+  font-size: 2.6rem;
+  line-height: 1.05;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.tm-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.tm-progress-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 200ms linear;
+}
+
+.tm-now-meta {
+  margin: 0.35rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.tm-run.is-running .tm-now-time {
+  color: var(--accent);
+}
+
+.tm-run.is-done .tm-now-label {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* --- Buttons -------------------------------------------------------------- */
+
+.tm-btn {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.95rem;
+  padding: 0.55rem 1rem;
+  border-radius: 999px;
+  cursor: pointer;
+  /* 44px is the smallest comfortable touch target, and this app is used at arm's length on a mat. */
+  min-height: 44px;
+}
+
+.tm-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tm-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  flex: 1 1 auto;
+}
+
+.tm-btn-icon {
+  min-height: 36px;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.85rem;
+}
+
+/* --- Tabs ----------------------------------------------------------------- */
+
+.tm-tabs {
+  display: flex;
+  gap: 0.4rem;
+  margin: 0.9rem 0 0.2rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.tm-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.95rem;
+  padding: 0.5rem 0.2rem;
+  margin-right: 0.8rem;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+}
+
+.tm-tab.is-active {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+
+.tm-panel {
+  padding-top: 0.8rem;
+}
+
+/* --- The chain ------------------------------------------------------------ */
+
+.tm-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.tm-item {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 0.6rem 0.7rem;
+}
+
+.tm-item.is-current {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.tm-item.is-done {
+  opacity: 0.55;
+}
+
+.tm-item-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.tm-item-index {
+  width: 1.6rem;
+  height: 1.6rem;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--line);
+  color: var(--text);
+  font-size: 0.78rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.tm-item.is-current .tm-item-index {
+  background: var(--accent);
+  color: #fff;
+}
+
+.tm-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  border-bottom: 1px dashed var(--line);
+  background: transparent;
+  color: var(--text);
+  /* 16px minimum, or iOS zooms the whole page when the field takes focus — the viewport is locked
+     platform-wide, and a sub-16px input defeats that lock. */
+  font-size: 1rem;
+  font-family: inherit;
+  padding: 0.2rem 0.1rem;
+}
+
+.tm-item-actions {
+  display: flex;
+  gap: 0.3rem;
+  flex: 0 0 auto;
+}
+
+/* --- The finger-adjustable dials ------------------------------------------ */
+
+/* Hours, minutes and seconds are three identical dials. Each is dragged vertically with a finger
+   to change its value — dragging *up* increases it, the way a physical wheel would turn — and also
+   carries +/- buttons, because a drag is undiscoverable on a desktop and impossible with a
+   keyboard. `touch-action: none` is what stops the browser scrolling the page instead of giving us
+   the drag; without it the gesture is stolen before the first pointermove arrives. */
+.tm-dials {
+  display: flex;
+  align-items: stretch;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.tm-dial {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  padding: 0.3rem 0.2rem 0.35rem;
+  text-align: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: ns-resize;
+}
+
+.tm-dial.is-dragging {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+}
+
+.tm-dial-value {
+  font-size: 1.6rem;
+  line-height: 1.1;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.tm-dial-unit {
+  font-size: 0.7rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tm-dial-steps {
+  display: flex;
+  justify-content: center;
+  gap: 0.3rem;
+  margin-top: 0.25rem;
+}
+
+.tm-dial-step {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.tm-item-total {
+  margin: 0.45rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tm-empty,
+.tm-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.tm-empty {
+  margin: 0.8rem 0;
+}
+
+.tm-total {
+  margin: 0.8rem 0 0;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Saving --------------------------------------------------------------- */
+
+.tm-save {
+  margin-top: 1.4rem;
+  border-top: 1px solid var(--line);
+  padding-top: 0.9rem;
+}
+
+.tm-save-heading,
+.tm-lib-heading {
+  margin: 0 0 0.4rem;
+  font-size: 1rem;
+}
+
+.tm-lib-heading {
+  margin-top: 1.4rem;
+}
+
+.tm-save-fields {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.tm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  flex: 1 1 12rem;
+}
+
+.tm-field > span {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.tm-input {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.55rem 0.6rem;
+  font: inherit;
+  font-size: 1rem;
+  background: var(--surface);
+  color: var(--text);
+  color-scheme: light dark;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.tm-save-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin-top: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.tm-note-warn {
+  color: var(--accent);
+}
+
+/* --- Library -------------------------------------------------------------- */
+
+.tm-purpose-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.5rem 0 0.7rem;
+}
+
+.tm-chip {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.tm-chip.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.tm-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.6rem;
+}
+
+.tm-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 0.7rem 0.8rem;
+}
+
+.tm-card h3 {
+  margin: 0 0 0.15rem;
+  font-size: 0.95rem;
+}
+
+.tm-card-meta {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tm-card-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+/* --- The pinned add bar --------------------------------------------------- */
+
+.tm-addbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  justify-content: center;
+  padding: 0.6rem 1rem calc(0.6rem + var(--safe-bottom));
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-top: 1px solid var(--line);
+}
+
+.tm-btn-add {
+  width: min(var(--measure), 100%);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tm-progress-fill {
+    transition: none;
+  }
+}
