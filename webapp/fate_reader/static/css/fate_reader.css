@@ -561,6 +561,15 @@
   margin-top: 0.6rem;
   overflow: hidden;
 }
+/* The period's own tứ hóa, shown under the button so the reading can be checked against it. */
+.fr-dv-hoa {
+  margin: 0;
+  padding: 0 0.85rem 0.6rem;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
 .fr-dv-toggle {
   width: 100%;
   display: flex;

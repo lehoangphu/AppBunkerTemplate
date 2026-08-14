@@ -46,7 +46,7 @@ FONT = "DejaVu"
 HEADING = "\u25b8"
 SUBHEADING = "\u25b9"
 
-# Bounds on an untrusted body. Generous enough for the longest full reading (six aspects + ten đại
+# Bounds on an untrusted body. Generous enough for the longest full reading (seven aspects + ten đại
 # vận periods, each several hundred words) and small enough that no request can exhaust the worker.
 MAX_SECTIONS = 40
 MAX_LINES = 3000

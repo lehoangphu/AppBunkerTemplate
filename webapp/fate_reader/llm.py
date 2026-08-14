@@ -47,6 +47,10 @@ _DAI_VAN_AGE_LIMIT = 80
 _ASPECTS = [
     ("tong_quan", "Tính cách tổng quan"),
     ("cong_viec", "Công việc & sự nghiệp"),
+    # Tài Bạch is its own aspect, not a footnote of Công việc: the chart has a dedicated money palace
+    # (plus Điền Trạch and the Lộc/Kỵ that land on them), and a reading with no financial section
+    # leaves the reader's most concrete question unanswered.
+    ("tai_bach", "Tài chính & tiền bạc"),
     ("suc_khoe", "Sức khỏe"),
     ("hon_nhan", "Hôn nhân & tình duyên"),
     ("ban_be", "Bạn bè & giao tiếp"),
@@ -63,7 +67,13 @@ _BASE_PERSONA = (
     "ghi cho sao đó tại cung đó — không tự nâng cấp hay hạ cấp, và tuyệt đối không mô tả một sao "
     "đang HÃM như thể nó vượng hay mạnh. Khi luận một năm hoặc một đại vận, hãy cân nhắc CẢ BỐN "
     "hóa (Lộc, Quyền, Khoa, Kỵ) của can năm/vận đó và những cung mà chúng rơi vào — không chỉ nêu "
-    "hóa thuận lợi rồi bỏ qua Hóa Kỵ."
+    "hóa thuận lợi rồi bỏ qua Hóa Kỵ. "
+    "Tứ hóa của mỗi đại vận đã được TÍNH SẴN trong dữ liệu lá số theo can của chính cung đại vận "
+    "(Ngũ Hổ Độn): hãy dùng đúng bộ tứ hóa ghi cho vận đang luận, tuyệt đối không tự suy ra từ can "
+    "của năm dương lịch mở vận, không lấy tứ hóa bản mệnh thay cho tứ hóa vận, và không nói rằng "
+    "mọi đại vận dùng chung một bộ tứ hóa — mỗi vận có can riêng nên bộ tứ hóa khác nhau. "
+    "Một cung được ghi VÔ CHÍNH DIỆU thì phải luận qua chính tinh mượn từ cung xung chiếu đã nêu "
+    "trong dữ liệu, và nói rõ là mượn."
 )
 
 # The English persona mirrors the Vietnamese one so an English reader gets the same grounded,
@@ -81,12 +91,20 @@ _BASE_PERSONA_EN = (
     "never upgrade or downgrade it, and never describe a star that is Hãm (fallen) as strong or "
     "empowered. When reading a specific year or major period, weigh ALL FOUR transformations (Lộc, "
     "Quyền, Khoa, Kỵ) of that period's stem and the palaces they land in — do not cite only the "
-    "favorable transformation while ignoring the Hóa Kỵ."
+    "favorable transformation while ignoring the Hóa Kỵ. "
+    "Each major period's four transformations are ALREADY COMPUTED in the chart data from that "
+    "period's own palace stem (Ngũ Hổ Độn): use exactly the set given for the period you are "
+    "reading. Never derive them from the stem of the civil year the period opens in, never "
+    "substitute the natal set, and never claim every period shares one set of transformations — "
+    "each period has its own stem and therefore its own set. "
+    "A palace marked VÔ CHÍNH DIỆU (no major star) must be read through the major stars borrowed "
+    "from the facing palace, as named in the data, and you must say they are borrowed."
 )
 
 _ASPECT_LABELS_EN = {
     "tong_quan": "Overall personality",
     "cong_viec": "Career & work",
+    "tai_bach": "Money & finances",
     "suc_khoe": "Health",
     "hon_nhan": "Marriage & romance",
     "ban_be": "Friends & communication",
@@ -161,16 +179,24 @@ def _chart_brief(chart: dict) -> str:
     for palace in chart["palaces"]:
         star_names = ", ".join(
             s["name"] + (f" ({s['bright']})" if s.get("bright") else "") for s in palace["stars"]
-        ) or "vô chính diệu"
+        ) or "không có sao"
         than = " [an Thân]" if palace.get("isThan") else ""
         dh = palace.get("daiHan")
         dh_note = f" [đại hạn {dh['startAge']}-{dh['endAge']}]" if dh else ""
-        lines.append(f"- {palace['name']} ({palace['branchName']}){than}{dh_note}: {star_names}")
+        # A palace with no chính tinh must be read through the palace facing it. Phụ tinh do not
+        # make a palace "có chính diệu", so this is stated explicitly rather than left to be
+        # inferred from the star list.
+        vcd = ""
+        if palace.get("voChinhDieu"):
+            borrowed = ", ".join(palace.get("borrowedStars") or []) or "không có chính tinh đối cung"
+            vcd = f" [VÔ CHÍNH DIỆU — mượn {borrowed} từ cung {palace.get('borrowedFrom', '')}]"
+        lines.append(f"- {palace['name']} ({palace['branchName']}){than}{dh_note}{vcd}: {star_names}")
     balance = chart["elementBalance"]
     lines.append(
         "Ngũ hành (từ bát tự): " + ", ".join(f"{k} {v}" for k, v in balance["counts"].items())
         + (". Đặc điểm: " + ", ".join(balance["notes"]) if balance["notes"] else "")
     )
+    lines.extend(_tu_hoa_lines(chart))
     rules = chart.get("ruleset")
     if isinstance(rules, dict):
         note = (rules.get("notes") or {}).get("vi") or ""
@@ -181,11 +207,62 @@ def _chart_brief(chart: dict) -> str:
     return "\n".join(lines)
 
 
+def _hoa_text(hoa: list[dict]) -> str:
+    """'Lộc Thiên Lương (Thiên Di), Quyền Tử Vi (Mệnh), …' for one stem's four transformations."""
+    parts = []
+    for h in hoa or []:
+        star = h.get("star") or ""
+        if not star:
+            continue
+        where = f" ({h.get('palace', '')})" if h.get("palace") else ""
+        parts.append(f"{str(h.get('label', '')).replace('Hóa ', '')} {star}{where}")
+    return ", ".join(parts)
+
+
+def _tu_hoa_lines(chart: dict) -> list[str]:
+    """The tứ hóa of every readable đại vận and of the viewing year, each with its own stem.
+
+    This is engine-computed, not model-inferred, and it is the single most error-prone thing in a
+    reading: a period's four transformations follow the **stem of its own palace** (Ngũ Hổ Độn), so
+    they differ from period to period and from the natal set. Handing the model the resolved table —
+    plus the coincidences the engine detected (song Lộc, song Kỵ, Triệt/Tuần on the period palace) —
+    removes the guesswork that produced wrong readings.
+    """
+    lines: list[str] = []
+    periods = [p for p in (chart.get("daiVan") or []) if int(p.get("startAge", 999)) <= _DAI_VAN_AGE_LIMIT]
+    if periods:
+        lines.append(
+            "Tứ hóa theo từng ĐẠI VẬN (can của cung đại vận theo Ngũ Hổ Độn — KHÔNG phải can của "
+            "năm dương lịch mở vận; mỗi vận một bộ khác nhau, dùng ĐÚNG bộ của vận đang luận):"
+        )
+        for p in periods:
+            head = (
+                f"- Đại vận {p['index']} ({p['startAge']}-{p['endAge']} tuổi), cung {p['palace']} "
+                f"tại {p['branchName']}, can {p.get('can', '?')}: {_hoa_text(p.get('tuHoa'))}"
+            )
+            if p.get("voChinhDieu"):
+                borrowed = ", ".join(p.get("borrowedStars") or []) or "không có"
+                head += f" [vô chính diệu — mượn {borrowed} từ {p.get('borrowedFrom', '')}]"
+            lines.append(head)
+            for note in p.get("tuHoaNotes") or []:
+                lines.append(f"    • {note}")
+    luu = chart.get("luuNien") or {}
+    if luu.get("tuHoa"):
+        view = chart.get("viewYear") or {}
+        lines.append(
+            f"Tứ hóa LƯU NIÊN năm xem ({view.get('yearName', '')}, can {luu.get('can', '')}): "
+            + _hoa_text(luu.get("tuHoa"))
+        )
+        for note in luu.get("notes") or []:
+            lines.append(f"    • {note}")
+    return lines
+
+
 def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
     """Concise summary of every life aspect; returns ``{key: summary}``.
 
     This is the *summary-first* layer: each value is a short 2-3 sentence overview so the reader sees
-    all six aspects at a glance, then clicks one to fetch the deep reading via
+    all seven aspects at a glance, then clicks one to fetch the deep reading via
     :func:`interpret_aspect_detail`.
     """
     lang = _norm_lang(lang)
@@ -195,7 +272,7 @@ def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
         labels = "; ".join(f"{k} = {_ASPECT_LABELS_EN[k]}" for k, _ in _ASPECTS)
         instructions = (
             _BASE_PERSONA_EN
-            + " Summarise the chart across six life aspects. Return ONLY a single valid JSON "
+            + " Summarise the chart across seven life aspects. Return ONLY a single valid JSON "
             + f"object with exactly these keys: {keys}. Meaning of the keys: {labels}. "
             + "Each value is a CONCISE 2-3 sentence summary in English capturing the core of that "
             + "aspect and its single most important point; the reader will open a detailed reading "
@@ -205,7 +282,7 @@ def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
         labels = "; ".join(f"{k} = {label}" for k, label in _ASPECTS)
         instructions = (
             _BASE_PERSONA
-            + " Hãy TÓM TẮT lá số theo sáu khía cạnh. Trả về DUY NHẤT một đối tượng JSON hợp lệ, "
+            + " Hãy TÓM TẮT lá số theo bảy khía cạnh. Trả về DUY NHẤT một đối tượng JSON hợp lệ, "
             + f"với đúng các khóa: {keys}. Ý nghĩa các khóa: {labels}. "
             + "Mỗi giá trị là một đoạn TÓM TẮT ngắn gọn 2-3 câu tiếng Việt nêu cốt lõi của khía cạnh "
             + "đó và điểm quan trọng nhất; người xem sẽ mở phần luận giải chi tiết riêng, nên không "
@@ -266,7 +343,14 @@ def dai_van_periods(chart: dict) -> list[dict]:
                 "endYear": birth_year + end_age - 1,
                 "palace": p["palace"],
                 "branchName": p["branchName"],
+                "can": p.get("can", ""),
                 "stars": list(p.get("stars") or []),
+                "voChinhDieu": bool(p.get("voChinhDieu")),
+                "borrowedStars": list(p.get("borrowedStars") or []),
+                "borrowedFrom": p.get("borrowedFrom", ""),
+                # The period's own tứ hóa, so the button can show which stem it is read under and the
+                # reader can check the reading against it.
+                "tuHoa": list(p.get("tuHoa") or []),
             }
         )
     return out
@@ -302,6 +386,17 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
                 "over-controls another; a branch clash such as Sửu-Mùi or Thìn phá Sửu unsettles Earth). "
                 "Then say which upcoming đại vận or run of years eases or aggravates it."
             )
+        elif key == "tai_bach":
+            aspect_note = (
+                " For money specifically, read the Tài Bạch palace first — its major stars and their "
+                "brightness, or, if it has none, the stars it borrows from the facing palace — then "
+                "its trine with Mệnh and Quan Lộc (the tam hợp that governs earning), and Điền Trạch "
+                "as the store of wealth. Say WHERE the money comes from (employment, business, "
+                "profession, property, other people's capital), whether it accumulates or runs "
+                "through, and what causes leakage — naming the Hóa Lộc / Lộc Tồn that feed it and the "
+                "Hóa Kỵ, Không/Kiếp, Triệt/Tuần that drain it. Then name the đại vận and years when "
+                "the period's own transformations land on the money palaces for better or worse."
+            )
         else:
             aspect_note = (
                 " Identify the most favourable structural window for this aspect — the đại vận and the "
@@ -334,6 +429,17 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
                 "xương), và giải thích LÝ DO từ lá số (ví dụ một hành quá vượng thì khắc hành khác; "
                 "một thế xung như Sửu-Mùi hay Thìn phá Sửu làm Thổ bất an). Sau đó nêu đại vận hoặc "
                 "giai đoạn năm sắp tới giúp cải thiện hay làm nặng thêm."
+            )
+        elif key == "tai_bach":
+            aspect_note = (
+                " Riêng về tài chính, hãy luận trước hết cung Tài Bạch — chính tinh và độ sáng của "
+                "chúng, hoặc nếu vô chính diệu thì các chính tinh mượn từ cung xung chiếu — rồi đến "
+                "thế tam hợp Mệnh - Tài - Quan (thế kiếm tiền), và cung Điền Trạch với tư cách kho "
+                "chứa của cải. Hãy nói rõ tiền ĐẾN TỪ ĐÂU (làm công, kinh doanh, nghề chuyên môn, "
+                "bất động sản, vốn của người khác), tiền có tụ lại hay chảy qua tay, và cái gì làm "
+                "hao — nêu đích danh Hóa Lộc / Lộc Tồn nuôi nó và Hóa Kỵ, Không/Kiếp, Triệt/Tuần "
+                "làm thất thoát. Sau đó nêu các đại vận và năm mà tứ hóa CỦA CHÍNH VẬN ĐÓ rơi vào "
+                "nhóm cung tài lộc, theo hướng tốt hoặc xấu."
             )
         else:
             aspect_note = (
@@ -386,7 +492,9 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
         y1 = birth_year + end_age - 1
         lines.append(
             f"- Đại vận {p['index']} ({p['startAge']}-{p['endAge']} tuổi, khoảng {y0}-{y1}), "
-            f"cung {p['palace']} tại {p['branchName']}: {', '.join(p['stars']) or 'vô chính diệu'}"
+            f"cung {p['palace']} tại {p['branchName']} (can {p.get('can', '?')}): "
+            f"{', '.join(p['stars']) or 'vô chính diệu, mượn ' + (', '.join(p.get('borrowedStars') or []) or 'đối cung')}"
+            f" — tứ hóa vận: {_hoa_text(p.get('tuHoa'))}"
         )
     periods_text = "\n".join(lines)
     if lang == "en":
@@ -426,11 +534,19 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
     brief = _chart_brief(chart)
     years = _period_years(chart, period)
     end_age = years[-1][2] if years else period["endAge"]
+    stars_text = ", ".join(period["stars"]) or (
+        "vô chính diệu — mượn "
+        + (", ".join(period.get("borrowedStars") or []) or "chính tinh đối cung")
+        + f" từ cung {period.get('borrowedFrom', '')}"
+    )
     header = (
         f"Đại vận {period['index']}: {period['startAge']}-{end_age} tuổi, "
-        f"cung {period['palace']} tại {period['branchName']}, các sao: "
-        f"{', '.join(period['stars']) or 'vô chính diệu'}."
+        f"cung {period['palace']} tại {period['branchName']}, can cung đại vận "
+        f"{period.get('can', '?')} (Ngũ Hổ Độn), các sao: {stars_text}.\n"
+        f"Tứ hóa CỦA ĐẠI VẬN NÀY (bắt buộc dùng đúng bộ này): {_hoa_text(period.get('tuHoa'))}."
     )
+    for note in period.get("tuHoaNotes") or []:
+        header += f"\n  • {note}"
     years_text = "\n".join(f"- {year} ({name}), {age} tuổi" for (year, name, age) in years)
     if lang == "en":
         instructions = (
@@ -582,9 +698,11 @@ def _dai_van_brief(chart: dict, lang: str) -> str:
     branch = p.get("branchName", "")
     if lang == "en":
         return (f"major period {p.get('index', '?')}, ages {start}-{end} (~{y0}-{y1}), "
-                f"palace {palace} ({branch}), stars: {stars}")
+                f"palace {palace} ({branch}), stem {p.get('can', '?')}, stars: {stars}"
+                f"; period transformations: {_hoa_text(p.get('tuHoa'))}")
     return (f"đại vận {p.get('index', '?')}, {start}-{end} tuổi (~{y0}-{y1}), "
-            f"cung {palace} ({branch}), sao: {stars}")
+            f"cung {palace} ({branch}), can {p.get('can', '?')}, sao: {stars}"
+            f"; tứ hóa vận: {_hoa_text(p.get('tuHoa'))}")
 
 
 def compare_charts(chart_a: dict, chart_b: dict, deterministic: dict, lang: str = "vi") -> str:

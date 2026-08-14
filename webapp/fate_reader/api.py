@@ -1,7 +1,7 @@
 """JSON API for Fate Reader.
 
 Three concerns, all stateless: cast a chart from birth data (``/chart``), read the chart with the AI
-(``/interpret`` for the six aspects, ``/dai-van`` for the đại vận overview and ``/dai-van/detail``
+(``/interpret`` for the seven aspects, ``/dai-van`` for the đại vận overview and ``/dai-van/detail``
 for one period's year-by-year reading), and answer questions about it
 (``/chat``). The chart maths never needs the network, so ``/chart`` always works; the AI routes report
 ``enabled: false`` and a clean 503 when terra is unconfigured, per the platform degradation rule.

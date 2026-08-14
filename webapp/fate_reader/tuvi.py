@@ -351,6 +351,9 @@ RULESET = {
     # Canh → Thái Dương Lộc, Vũ Khúc Quyền, Thiên Phủ Khoa, Thiên Đồng Kỵ — the Trung Châu variant.
     # Mậu/Nhâm follow the same transmitted table. Quan Thư / Quan Ký variants are NOT offered yet.
     "tuHoaTable": "trung_chau",
+    # The stem a period's tứ hóa is rooted in: the đại vận palace's own stem under Ngũ Hổ Độn — never
+    # the stem of the civil year the period opens in, which is a different sequence entirely.
+    "daiVanTuHoaRoot": "cung_dai_van_ngu_ho_don",
     "hoaLinhMethod": "tam_hop_tuvivn",
     "trangSinhMethod": "cuc_fixed_life_direction",
     "enabledModules": ["core"],
@@ -457,9 +460,11 @@ class Chart:
     view_year: int
     view_can: int
     view_chi: int
+    luu_nien: dict
 
     def to_dict(self) -> dict:
         dai_van_by_branch = {d["branch"]: d for d in self.dai_van}
+        by_branch = {p.branch: p for p in self.palaces}
         return {
             "lunar": {
                 "day": self.lunar.day,
@@ -483,6 +488,24 @@ class Chart:
                     "can": p.can_name,
                     "stars": p.stars,
                     "isThan": p.branch == self.than_branch,
+                    # A palace with no chính tinh is "vô chính diệu" and is read through the chính
+                    # tinh of the palace facing it (xung chiếu). Phụ tinh do not fill that role, so
+                    # this cannot be inferred from the star list alone — state it.
+                    "voChinhDieu": not any(s["kind"] == "chính" for s in p.stars),
+                    "borrowedFrom": (
+                        ""
+                        if any(s["kind"] == "chính" for s in p.stars)
+                        else CHI[(p.branch + 6) % 12]
+                    ),
+                    "borrowedStars": (
+                        []
+                        if any(s["kind"] == "chính" for s in p.stars)
+                        else [
+                            s["name"] + (f" ({s['bright']})" if s.get("bright") else "")
+                            for s in by_branch[(p.branch + 6) % 12].stars
+                            if s["kind"] == "chính"
+                        ]
+                    ),
                     "daiHan": (
                         {
                             "index": dai_van_by_branch[p.branch]["index"],
@@ -509,6 +532,7 @@ class Chart:
                 "yearName": f"{CAN[self.view_can]} {CHI[self.view_chi]}",
                 "age": self.view_year - self.lunar.year + 1,
             },
+            "luuNien": self.luu_nien,
             "ruleset": RULESET,
         }
 
@@ -556,6 +580,7 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str, view_year: in
     menh_chu = _MENH_CHU[menh]  # sao chủ Mệnh is by the Mệnh palace branch, not the year branch
     than_chu = _THAN_CHU[year_chi]  # sao chủ Thân is by the birth-year branch
     lai_nhan_cung = _lai_nhan_cung(palaces, year_can)
+    luu_nien = _luu_nien(ordered, view_can, view_chi, year_can)
 
     return Chart(
         lunar=lunar,
@@ -579,7 +604,102 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str, view_year: in
         view_year=view_year,
         view_can=view_can,
         view_chi=view_chi,
+        luu_nien=luu_nien,
     )
+
+
+def _hoa_placement(ordered: list[Palace], can: int) -> list[dict]:
+    """Where the four transformations of a **stem** land on this chart.
+
+    One helper for all three layers that need it — natal (birth-year stem), đại vận (the period
+    palace's own stem, via Ngũ Hổ Độn) and lưu niên (the viewing year's stem) — so they can never
+    drift apart. Returns one entry per hóa in Lộc/Quyền/Khoa/Kỵ order, naming the target star and
+    the palace it sits in.
+    """
+    out = []
+    for label, star_name in zip(_HOA_LABEL, _TU_HOA[can]):
+        host = next(
+            (p for p in ordered if any(s["name"] == star_name for s in p.stars)),
+            None,
+        )
+        out.append(
+            {
+                "label": label,
+                "star": star_name,
+                "palace": host.name if host else "",
+                "branchName": CHI[host.branch] if host else "",
+                "branch": host.branch if host else -1,
+            }
+        )
+    return out
+
+
+def _hoa_overlap_notes(base: list[dict], overlay: list[dict], base_word: str, overlay_word: str) -> list[str]:
+    """Notes for a star that carries a hóa in two layers at once — song Lộc, song Kỵ, Lộc-Kỵ.
+
+    Two Lộc (or two Kỵ) on the same star compound it; a Lộc met by a Kỵ is the classic "chiết Lộc"
+    where the benefit is taken back. These are the readings a model most often misses, so the engine
+    states them rather than hoping the model spots the coincidence.
+    """
+    notes = []
+    by_star = {h["star"]: h["label"] for h in base if h["star"]}
+    for h in overlay:
+        other = by_star.get(h["star"])
+        if not other:
+            continue
+        where = f" tại {h['palace']} ({h['branchName']})" if h["palace"] else ""
+        if other == h["label"]:
+            kind = {"Hóa Lộc": "song Lộc", "Hóa Quyền": "song Quyền",
+                    "Hóa Khoa": "song Khoa", "Hóa Kỵ": "song Kỵ"}[h["label"]]
+            notes.append(f"{kind} trên {h['star']}{where} ({base_word} và {overlay_word} cùng hóa)")
+        elif {other, h["label"]} == {"Hóa Lộc", "Hóa Kỵ"}:
+            notes.append(
+                f"Lộc-Kỵ trùng phùng trên {h['star']}{where} "
+                f"({base_word} {other}, {overlay_word} {h['label']}) — chiết Lộc, được rồi lại mất"
+            )
+        else:
+            notes.append(
+                f"{h['star']}{where} vừa {other} ({base_word}) vừa {h['label']} ({overlay_word})"
+            )
+    return notes
+
+
+def _blocked_by(ordered: list[Palace], branch: int) -> str:
+    """'Triệt', 'Tuần', 'Triệt và Tuần' or '' for whatever cuts the palace at ``branch``."""
+    names = [s["name"] for s in ordered[branch].stars if s["name"] in ("Triệt", "Tuần")]
+    return " và ".join(sorted(set(names), reverse=True))
+
+
+def _luu_nien(ordered: list[Palace], view_can: int, view_chi: int, year_can: int) -> dict:
+    """The viewing year's own tứ hóa placement plus the coincidences that change its meaning.
+
+    Where the lưu hóa land is already visible as 'L.Hóa …' stars on the palaces, but *what it means
+    when two of them meet* is not: a lưu Hóa Lộc landing on Lộc Tồn is song Lộc thủ that palace, and
+    a lưu hóa falling into a palace under Triệt/Tuần has to be read as a pair, not as a plain boost.
+    """
+    hoa = _hoa_placement(ordered, view_can)
+    notes = list(_hoa_overlap_notes(_hoa_placement(ordered, year_can), hoa, "bản mệnh", "lưu niên"))
+    loc_ton_branch = _LOC_TON[year_can]
+    luu_loc_ton_branch = _LOC_TON[view_can]
+    for h in hoa:
+        if h["branch"] < 0:
+            continue
+        if h["label"] == "Hóa Lộc" and h["branch"] == loc_ton_branch:
+            notes.append(
+                f"Lưu Hóa Lộc {h['star']} gặp Lộc Tồn tại {h['palace']} ({h['branchName']}) "
+                "— song Lộc thủ cung này"
+            )
+        if h["label"] == "Hóa Lộc" and h["branch"] == luu_loc_ton_branch:
+            notes.append(
+                f"Lưu Hóa Lộc {h['star']} gặp Lưu Lộc Tồn tại {h['palace']} ({h['branchName']})"
+            )
+        cut = _blocked_by(ordered, h["branch"])
+        if cut:
+            notes.append(
+                f"Lưu {h['label']} {h['star']} rơi vào {h['palace']} ({h['branchName']}) đang có "
+                f"{cut} — phải luận theo cặp, không chỉ nói tăng/giảm"
+            )
+    return {"can": CAN[view_can], "tuHoa": hoa, "notes": notes}
 
 
 def _four_pillars(dd: int, mm: int, yy: int, hour: int, year_can: int, year_chi: int) -> list[dict]:
@@ -704,12 +824,9 @@ def _place_support_stars(
     _place_tuan_triet(ordered, year_can, year_chi)
 
     # Tứ Hóa attach to whichever palace holds their target star.
-    targets = _TU_HOA[year_can]
-    for label, star_name in zip(_HOA_LABEL, targets):
-        for palace in ordered:
-            if any(s["name"] == star_name for s in palace.stars):
-                _add_star(ordered, palace.branch, f"{label} ({star_name})", "hóa")
-                break
+    for hoa in _hoa_placement(ordered, year_can):
+        if hoa["branch"] >= 0:
+            _add_star(ordered, hoa["branch"], f"{hoa['label']} ({hoa['star']})", "hóa")
 
 
 def _place_minor_stars(
@@ -815,11 +932,9 @@ def _place_luu_stars(
         _add_star(ordered, branch, name, "lưu")
 
     # Lưu Tứ Hóa attach to whichever palace holds the viewing year's four transformed stars.
-    for label, star_name in zip(_HOA_LABEL, _TU_HOA[view_can]):
-        for palace in ordered:
-            if any(s["name"] == star_name for s in palace.stars):
-                _add_star(ordered, palace.branch, f"L.{label} ({star_name})", "lưu")
-                break
+    for hoa in _hoa_placement(ordered, view_can):
+        if hoa["branch"] >= 0:
+            _add_star(ordered, hoa["branch"], f"L.{hoa['label']} ({hoa['star']})", "lưu")
 
     # Lưu Thái Tuế cycle — the twelve Thái Tuế stars laid from the viewing year's branch, thuận.
     for i, name in enumerate(_THAI_TUE):
@@ -883,27 +998,54 @@ def _place_tuan_triet(ordered: list[Palace], year_can: int, year_chi: int) -> No
 
 
 def _build_dai_van(palaces: list[Palace], cuc: int, year_can: int, gender: str) -> list[dict]:
-    """Ten-year major periods, starting at Mệnh at age = cục, in the yin/yang + gender direction."""
+    """Ten-year major periods, starting at Mệnh at age = cục, in the yin/yang + gender direction.
+
+    Each period carries **its own stem** — the stem of its palace branch under Ngũ Hổ Độn, which is
+    the only correct root for the period's tứ hóa. (The stem of the civil year the period happens to
+    open in is *not* it: an interpretation built on that lands the wrong four transformations on the
+    wrong palaces for nine periods out of ten.) The four hóa are resolved onto the palaces holding
+    their target stars, and any coincidence with the natal hóa — song Lộc, song Kỵ, chiết Lộc — is
+    stated outright so a reading cannot miss it.
+    """
     yang_year = year_can % 2 == 0
     male = gender.strip().lower() in ("nam", "male", "m")
     forward = (yang_year and male) or (not yang_year and not male)
     step = 1 if forward else -1
 
+    ordered = sorted(palaces, key=lambda p: p.branch)
+    natal_hoa = _hoa_placement(ordered, year_can)
+
     menh_branch = palaces[0].branch
     periods = []
     for i in range(12):
         branch = (menh_branch + step * i) % 12
-        palace = next(p for p in palaces if p.branch == branch)
+        palace = ordered[branch]
         start = cuc + i * 10
+        chinh_tinh = [s["name"] for s in palace.stars if s["kind"] == "chính"]
+        opposite = ordered[(branch + 6) % 12]
+        borrowed = [s["name"] for s in opposite.stars if s["kind"] == "chính"]
+        hoa = _hoa_placement(ordered, palace.can)
+        notes = _hoa_overlap_notes(natal_hoa, hoa, "bản mệnh", "đại vận")
+        if palace.can == year_can:
+            notes.insert(0, f"Can cung đại vận ({palace.can_name}) trùng can sinh")
+        cut = _blocked_by(ordered, branch)
+        if cut:
+            notes.append(f"Chính cung đại vận có {cut}")
         periods.append(
             {
                 "index": i + 1,
                 "branch": branch,
                 "branchName": CHI[branch],
+                "can": palace.can_name,
                 "palace": palace.name,
                 "startAge": start,
                 "endAge": start + 9,
-                "stars": [s["name"] for s in palace.stars if s["kind"] == "chính"],
+                "stars": chinh_tinh,
+                "voChinhDieu": not chinh_tinh,
+                "borrowedFrom": CHI[opposite.branch] if not chinh_tinh else "",
+                "borrowedStars": borrowed if not chinh_tinh else [],
+                "tuHoa": hoa,
+                "tuHoaNotes": notes,
             }
         )
     return periods

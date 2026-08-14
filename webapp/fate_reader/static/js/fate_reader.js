@@ -219,10 +219,12 @@
       "daivan.periodWord": "Đại vận",
       "daivan.ageUnit": "tuổi",
       "daivan.palaceWord": "cung",
+    "daivan.hoaWord": "Tứ hóa của vận",
+    "daivan.canWord": "can",
       "read.fail": "Không luận giải được.",
       "read.conn": "Lỗi kết nối.",
       "read.empty": "Chưa có nội dung luận giải.",
-      "read.summaryHint": "Tóm tắt sáu khía cạnh — bấm một khía cạnh để xem luận giải chi tiết.",
+      "read.summaryHint": "Tóm tắt bảy khía cạnh — bấm một khía cạnh để xem luận giải chi tiết.",
       "read.detailShow": "Xem chi tiết",
       "read.detailHide": "Thu gọn",
       "read.detailLoading": "Đang luận giải chi tiết…",
@@ -423,10 +425,12 @@
       "daivan.periodWord": "Period",
       "daivan.ageUnit": "yrs",
       "daivan.palaceWord": "palace",
+    "daivan.hoaWord": "Transformations of this period",
+    "daivan.canWord": "stem",
       "read.fail": "Could not produce a reading.",
       "read.conn": "Connection error.",
       "read.empty": "No reading available yet.",
-      "read.summaryHint": "A summary of all six aspects — tap one to read the detailed interpretation.",
+      "read.summaryHint": "A summary of all seven aspects — tap one to read the detailed interpretation.",
       "read.detailShow": "Show details",
       "read.detailHide": "Hide details",
       "read.detailLoading": "Interpreting in depth…",
@@ -3312,6 +3316,7 @@
     vi: {
       tong_quan: "Tính cách tổng quan",
       cong_viec: "Công việc & sự nghiệp",
+      tai_bach: "Tài chính & tiền bạc",
       suc_khoe: "Sức khỏe",
       hon_nhan: "Hôn nhân & tình duyên",
       ban_be: "Bạn bè & giao tiếp",
@@ -3320,6 +3325,7 @@
     en: {
       tong_quan: "Overall character",
       cong_viec: "Work & career",
+      tai_bach: "Money & finances",
       suc_khoe: "Health",
       hon_nhan: "Marriage & romance",
       ban_be: "Friends & social life",
@@ -3335,7 +3341,7 @@
   function renderAspects(aspects) {
     var target = $("fr-aspects");
     target.innerHTML = "";
-    var order = ["tong_quan", "cong_viec", "suc_khoe", "hon_nhan", "ban_be", "gia_dinh"];
+    var order = ["tong_quan", "cong_viec", "tai_bach", "suc_khoe", "hon_nhan", "ban_be", "gia_dinh"];
     var any = false;
     var hint = document.createElement("p");
     hint.className = "fr-note fr-aspects-hint";
@@ -3447,6 +3453,20 @@
       t("daivan.ageUnit") + years + " · " + t("daivan.palaceWord") + " " + p.palace;
   }
 
+  // The period's four transformations, read from its OWN palace stem (Ngũ Hổ Độn). Shown under the
+  // button so the reader can check the interpretation against the engine rather than taking it on
+  // trust — this is the part a model is most likely to get wrong.
+  function periodHoaLine(p) {
+    if (!p.tuHoa || !p.tuHoa.length) return "";
+    var parts = p.tuHoa.map(function (h) {
+      if (!h.star) return "";
+      return h.label.replace("Hóa ", "") + " " + tx(h.star) + (h.palace ? " (" + tx(h.palace) + ")" : "");
+    }).filter(Boolean);
+    if (!parts.length) return "";
+    return t("daivan.hoaWord") + (p.can ? " (" + t("daivan.canWord") + " " + tx(p.can) + ")" : "") +
+      ": " + parts.join(", ");
+  }
+
   function loadDaiVanDetail(period, body, toggle) {
     if (toggle.dataset.loaded === "1") return;
     toggle.dataset.loaded = "1";
@@ -3516,6 +3536,14 @@
       body.className = "fr-dv-body";
       body.hidden = true;
 
+      var hoaLine = periodHoaLine(period);
+      var hoa = null;
+      if (hoaLine) {
+        hoa = document.createElement("p");
+        hoa.className = "fr-dv-hoa";
+        hoa.textContent = hoaLine;
+      }
+
       toggle.addEventListener("click", function () {
         var open = body.hidden;
         body.hidden = !open;
@@ -3525,6 +3553,7 @@
       });
 
       wrap.appendChild(toggle);
+      if (hoa) wrap.appendChild(hoa);
       wrap.appendChild(body);
       target.appendChild(wrap);
     });

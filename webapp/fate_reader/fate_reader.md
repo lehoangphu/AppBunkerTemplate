@@ -114,6 +114,30 @@ The engine implements the standard algorithm, verified against published "an sao
   nam / âm nữ and backward for âm nam / dương nữ (yang = even year stem). The same periods are also
   surfaced **per palace** as `daiHan` (`{index, startAge, endAge}`) so the board can badge each cung
   with the ages it governs.
+- **Tứ hóa của đại vận — rooted in the period palace's own stem, never the calendar year.** Each
+  period carries `can` (its palace's Ngũ Hổ Độn stem) and `tuHoa` (the four transformations resolved
+  onto the palaces holding their target stars), so a reading never has to infer them. This is the
+  single most error-prone thing in an interpretation and it was previously left entirely to the
+  model, which invented one fixed set and reused it for every period — for a Nhâm-year chart it
+  applied the Ất set (Lộc Thiên Cơ / Quyền Thiên Lương / Khoa Tử Vi / Kỵ Thái Âm) to all ten decades,
+  so nine of them were wrong and the tenth was right by coincidence. The correct root is the stem of
+  the **đại vận palace**: for a Nhâm year, Dần khởi Nhâm and runs thuận, so Sửu = Quý (Lộc Phá Quân,
+  Quyền Cự Môn, Khoa Thái Âm, Kỵ Tham Lang), Dần = Nhâm, Mão = Quý, Thìn = Giáp, Tỵ = Ất — a different
+  set almost every decade. `tuHoaNotes` states the coincidences a reader would otherwise miss: the
+  period stem equalling the birth stem, **song Lộc / song Quyền / song Khoa / song Kỵ** where a natal
+  and a period hóa land on the same star, **Lộc-Kỵ trùng phùng** (chiết Lộc) where they conflict, and
+  Triệt/Tuần sitting on the period's own palace. `RULESET.daiVanTuHoaRoot` records the rule as
+  `cung_dai_van_ngu_ho_don`.
+- **Vô chính diệu & mượn sao** — a palace with no chính tinh is flagged `voChinhDieu`, with
+  `borrowedStars` (the facing palace's chính tinh, with their brightness) and `borrowedFrom` (that
+  branch). Phụ tinh do **not** make a palace "có chính diệu", so this cannot be inferred from a star
+  list — the reading previously described such a palace by its minor stars alone and never said the
+  major stars were borrowed. The same flags are carried on each đại vận.
+- **Lưu niên coincidences** — `luuNien` `{can, tuHoa, notes}` resolves the viewing year's four
+  transformations onto their palaces and states what changes their meaning: a lưu Hóa Lộc landing on
+  Lộc Tồn (**song Lộc thủ** that palace), a lưu hóa repeating or opposing a natal hóa on the same
+  star, and a lưu hóa falling into a palace under **Triệt/Tuần** (which must be read as a pair, not
+  as a plain boost).
 - **~40 minor stars** (`kind: "phụ"`) — the classical phụ tinh / sao lẻ that bring the chart to parity
   with tuvi.vn, each from its own an-sao rule and all verified against the Đinh Mão / giờ Tỵ reference:
   Đào Hoa, Hồng Loan, Thiên Hỷ, Thiên Khốc, Thiên Hư, Long Trì, Phượng Các, Hoa Cái, Kiếp Sát,
@@ -234,7 +258,7 @@ foundation those build on.
 ### `POST /api/interpret` · `/api/aspect-detail` · `/api/dai-van` · `/api/dai-van/detail` · `/api/chat`
 
 Each takes `{ "chart": <the chart object from /api/chart>, "lang": "vi"|"en" }`; `/api/aspect-detail`
-also takes `aspect` (one of the six keys); `/api/dai-van/detail` also takes `index` (the đại vận
+also takes `aspect` (one of the seven keys); `/api/dai-van/detail` also takes `index` (the đại vận
 number to read); and `/api/chat` also takes `question` and an optional `history[]` of
 `{role, content}`. The four reading routes also accept **`refresh`** (see
 [Refreshing a stale reading](#refreshing-a-stale-reading)). `lang` (default `vi`) selects the language
@@ -244,14 +268,20 @@ unconfigured they return **503** `unavailable`; on a model/transport failure, **
 messages are localised to `lang`. The client renders the message and leaves the raw chart intact.
 
 **The aspect reading is summary-first.** `/api/interpret` returns a *concise 2-3 sentence summary*
-per aspect (`{aspects: {key: summary}}`) in one call, so the reader sees all six at a glance. Expanding
+per aspect (`{aspects: {key: summary}}`) in one call, so the reader sees all seven at a glance. Expanding
 a card fetches `/api/aspect-detail` for that single aspect on demand, which returns a **deep, structured
 reading** (`{aspect, detail}`) grounded in that chart's own data: the stars in the relevant palace and
 its trine/opposition, the ngũ hành balance and any excess/deficiency, the branch relationships
 (xung/hình/phá/hại), and the đại vận timeline — with concrete age ranges, đại vận and calendar years.
 For **health** (`suc_khoe`) the detail breaks the body down by the Five Elements (Metal→lungs/skin,
 Water→kidneys/circulation/mood, Wood→liver/tendons, Fire→heart/blood, Earth→spleen-stomach/joints),
-explaining each from the chart's imbalances and branch clashes. Splitting summary from detail keeps each
+explaining each from the chart's imbalances and branch clashes. For **money** (`tai_bach`) it reads
+Tài Bạch first (or the chính tinh it borrows when vô chính diệu), then the Mệnh–Tài–Quan trine and
+Điền Trạch as the store of wealth, and must say where money comes from, whether it accumulates, and
+what drains it — naming the Hóa Lộc/Lộc Tồn that feed it and the Hóa Kỵ, Không/Kiếp, Triệt/Tuần that
+do not. Money is a **seventh aspect of its own**, not a paragraph inside Công việc: the chart has a
+dedicated wealth palace and a reading without it left the reader's most concrete question
+unanswered. Splitting summary from detail keeps each
 model call within its token budget and means only the aspects a reader opens cost a call; details are
 cached per aspect in `state.aspectDetails` for the session and cleared when a new chart is cast or the
 language switches. The detail is plain text (blank-line-separated paragraphs the client renders as
@@ -264,7 +294,7 @@ comparable reader interprets. Instead:
 - `POST /api/dai-van` returns `{summary, periods[]}`. `summary` is a concise 2–4 paragraph overview
   of the whole major-period arc **up to age 80** — the trajectory, which decades look strongest and
   hardest and why — with no year-by-year detail. `periods[]` is pure maths (no model call):
-  `{index, startAge, endAge, startYear, endYear, palace, branchName, stars[]}` for each readable
+  `{index, startAge, endAge, startYear, endYear, palace, branchName, can, stars[], voChinhDieu, borrowedStars[], borrowedFrom, tuHoa[]}` for each readable
   period. **Only periods beginning at or before age 80 are returned** (`llm._DAI_VAN_AGE_LIMIT`), and
   the boundary period's `endAge`/`endYear` are capped at 80 so its age span and civil-year span agree
   (`llm.dai_van_periods`). Age→civil-year uses âm-age 1 = the lunar birth year.
@@ -758,8 +788,8 @@ read. It works across sessions, devices and **either language**.
 - **What is stored — the sections viewed, never their text.** Progress is a small, bounded JSON blob
   on the chart's own row (a `progress` column on `fate_reader_charts`, added by `schema._migrate`
   alongside `owner_name`): `{aspectsLoaded, daiVanLoaded, aspects:[keys], periods:[indexes], lang}`.
-  It records *that* the reader opened the six-aspect summaries / the đại vận overview, *which* of the
-  six aspect deep-readings they expanded, and *which* đại vận period details they expanded — not the
+  It records *that* the reader opened the aspect summaries / the đại vận overview, *which* of the
+  seven aspect deep-readings they expanded, and *which* đại vận period details they expanded — not the
   readings themselves (those already live in the language-keyed `fate_reader_readings` cache). So it
   is **language-independent**: it names sections, and a resume renders them in whatever language the
   UI is now in. `store.normalise_progress` sanitises every write — dropping unknown aspect keys and
@@ -930,6 +960,19 @@ hides itself.
   reproducible, so casting the chart and tallying ngũ hành must never be delegated to a model (which
   cannot be trusted to place stars or count elements reliably). terra is used **only** to *interpret*
   the already-computed chart. This separation is the whole reason `/api/chart` never needs the network.
+  **Corollary, learned the hard way: anything derived that a reading needs must be computed here too.**
+  The đại vận tứ hóa, vô chính diệu / mượn sao and the lưu-niên coincidences were all *derivable* from
+  the chart but not *stated* in it, so the model derived them — and got the đại vận set wrong for
+  every period. If a reading must know it, the engine must say it.
+- **The độ sáng table follows one school and is not being re-tuned per star.** `_BRIGHTNESS` is a
+  single 14×12 table validated as a whole against the tuvi.vn reference chart the rest of the engine
+  is verified against, and it is the same table the reading is told to quote verbatim. Individual
+  cells do differ between printed schools — Tham Lang at Dần is Đắc here where several Vietnamese
+  tables print Bình, and Thất Sát at Ngọ is Miếu here where they print Vượng — but these are *school*
+  differences, not errors, and changing single cells piecemeal would leave the table internally
+  inconsistent and no longer matching any one source. The honest fix is the already-declared
+  outstanding work of pinning `RULESET.primaryEdition` to a specific printed edition and re-deriving
+  the whole table from it; until then `editionStatus` discloses that it is unpinned.
 - Voice parsing is best-effort on the browser transcript; the confirm step exists precisely so the
   user fixes anything misheard.
 - Interpretation quality depends on terra; the app never invents stars — it feeds the model only the
