@@ -244,7 +244,14 @@ _BASE_PERSONA = (
     "Định hướng nghề nghiệp phải căn cứ vào CÁCH CỤC (Sát Phá Tham / Cơ Nguyệt Đồng Lương / Tử Phủ "
     "Vũ Tướng / Cự Nhật — dữ liệu ghi rõ cách nào đủ bộ, cách nào chỉ có một phần) và vào cung Quan "
     "Lộc, KHÔNG suy ra từ bảng ngũ hành bát tự; bảng ngũ hành chỉ là bối cảnh. Một cách cục mới có "
-    "một phần thì phải nói là một phần, không được gọi là đủ bộ. "
+    "một phần thì phải nói là một phần, không được gọi là đủ bộ. SAO MƯỢN KHÔNG KẾT THÀNH CÁCH: một "
+    "sao chỉ đến tam hợp qua đường mượn (cung vô chính diệu mượn của cung xung chiếu) thì được dùng "
+    "để luận việc của chính cung ấy nhưng không tính là an thật để thành cách. Với sao như vậy, "
+    "TUYỆT ĐỐI không được viết trống là 'thiếu <sao>' — phải viết 'có <sao> qua đường mượn tại cung "
+    "<cung>, nhưng sao mượn không tính vào cách nên cách chỉ bán phần'. Nói 'thiếu' trong khi mục "
+    "khác lại dùng đúng sao mượn ấy để luận cung đó là tự mâu thuẫn. Nếu dữ liệu nêu TRỤC KẾT QUẢ "
+    "đối ngoại (Lộc/Quyền bản mệnh tại Thiên Di hoặc Nô Bộc) thì kết luận nghề nghiệp phải cân lại "
+    "theo hướng đó và nói rõ đã cân, thay vì chép lời khuyên mặc định của cách cục. "
     "Cung xung chiếu Mệnh (Thiên Di) chiếu về Mệnh suốt đời, nên khi tả tính cách phải cân nhắc cả "
     "sao ở Thiên Di và các sát tinh ở Mệnh — một Mệnh trông hòa nhã vẫn có thể rất khác bên trong. "
     "Một cung được ghi VÔ CHÍNH DIỆU thì phải luận qua chính tinh mượn từ cung xung chiếu đã nêu "
@@ -310,7 +317,16 @@ _BASE_PERSONA_EN = (
     "Career direction must be grounded in the CÁCH CỤC (Sát Phá Tham / Cơ Nguyệt Đồng Lương / Tử Phủ "
     "Vũ Tướng / Cự Nhật — the data says which are complete and which are only partial) and in the "
     "Quan Lộc palace, NOT inferred from the bát tự element tally, which is background only. A partial "
-    "grouping must be described as partial, never as the complete cách. "
+    "grouping must be described as partial, never as the complete cách. A BORROWED STAR DOES NOT "
+    "FORM A CÁCH: a star that reaches the trine only on loan (a vô-chính-diệu palace borrowing from "
+    "the palace facing it) may be used to read that palace's own affairs but does not count as placed "
+    "for the purpose of assembling a cách. For such a star you must NEVER write a bare 'missing "
+    "<star>' — write 'has <star> only on loan at <palace>, and a borrowed star does not count towards "
+    "the cách, so the grouping is only partial'. Calling it missing while another section of the same "
+    "reading uses that very borrowed star to read that palace is a self-contradiction. If the data "
+    "reports an outward-facing RESULTS AXIS (natal Hóa Lộc / Hóa Quyền in Thiên Di or Nô Bộc), the "
+    "career conclusion must be re-weighted towards it and must say so, instead of repeating the "
+    "cách's stock advice. "
     "The palace facing Mệnh (Thiên Di) shines on Mệnh for life, so a personality description must "
     "weigh its stars and any malefic stars sitting in Mệnh — an outwardly easy-going Mệnh can be very "
     "different inside. "
@@ -664,18 +680,54 @@ def _structure_lines(chart: dict) -> list[str]:
     cach = h.get("cachCuc") or []
     if cach:
         parts = []
+        borrowed_seen = False
         for c in cach:
+            borrowed = c.get("borrowedOnly") or []
+            found_text = ", ".join(c["found"]) or "không sao nào an thật"
+            borrowed_text = "; ".join(
+                f"{b['star']} CHỈ CÓ QUA ĐƯỜNG MƯỢN (cung {b['viaPalace']} — {b['viaBranch']} — vô "
+                f"chính diệu, mượn từ {b['fromPalace']} — {b['fromBranch']})"
+                for b in borrowed
+            )
+            if borrowed:
+                borrowed_seen = True
             if c.get("complete"):
-                parts.append(f"{c['name']} (ĐỦ BỘ: {', '.join(c['found'])})")
+                parts.append(f"{c['name']} (ĐỦ BỘ, an thật: {found_text})")
+            elif borrowed and c.get("completeWithBorrowed"):
+                parts.append(
+                    f"{c['name']} (an thật: {found_text}; {borrowed_text} — ĐỦ BỘ nếu tính sao mượn, "
+                    "BÁN PHẦN nếu không tính)"
+                )
+            elif borrowed:
+                parts.append(
+                    f"{c['name']} (an thật: {found_text}; {borrowed_text}; vẫn thiếu hẳn "
+                    f"{', '.join(c['missing'])} — không phải đủ bộ)"
+                )
             else:
                 parts.append(
-                    f"{c['name']} (chỉ có {', '.join(c['found'])}; THIẾU "
+                    f"{c['name']} (chỉ có {found_text}; THIẾU HẲN "
                     f"{', '.join(c['missing'])} — không phải đủ bộ)"
                 )
         lines.append(
             "Cách cục theo tam hợp Mệnh + cung xung chiếu: " + "; ".join(parts)
             + ". Định hướng nghề nghiệp căn cứ vào đây và cung Quan Lộc, không căn cứ ngũ hành bát tự."
         )
+        if borrowed_seen:
+            # The self-contradiction this exists to stop: the money section reads a vô-chính-diệu
+            # palace through the stars it borrows, and the cách cục section then calls those same
+            # stars missing. Both are defensible under the usual rule — a borrowed star reads the
+            # palace but does not build a cách — but only if the reading says so.
+            lines.append(
+                "QUY TẮC SAO MƯỢN ↔ CÁCH CỤC (bắt buộc, để bản luận không tự mâu thuẫn): sao mượn từ "
+                "cung xung chiếu ĐƯỢC dùng để luận công việc của chính cung vô chính diệu đó, nhưng "
+                "KHÔNG được tính là an thật để kết thành cách cục — cách cục đòi sao an thật, sao "
+                "mượn chỉ là ánh chiếu từ cung xung. Vì vậy với một sao chỉ có qua đường mượn, TUYỆT "
+                "ĐỐI không được viết trống là 'thiếu <sao>'; phải viết đúng dạng: 'có <sao> qua "
+                "đường mượn tại cung <cung vô chính diệu> (mượn từ <cung cho mượn>), nhưng theo quy "
+                "tắc này sao mượn không tính vào cách, nên cách chỉ là bán phần'. Viết 'thiếu' trong "
+                "khi một mục khác của chính bản luận lại dùng đúng sao mượn ấy để luận cung đó là tự "
+                "mâu thuẫn trong cùng một lá số."
+            )
     else:
         lines.append(
             "Cách cục: tam hợp Mệnh không hợp thành cách cục cổ điển nào — luận nghề nghiệp theo "
@@ -699,7 +751,50 @@ def _structure_lines(chart: dict) -> list[str]:
             )
         elif h.get("thanStars"):
             than_line += f"; chính tinh: {', '.join(h['thanStars'])}"
+        if h.get("thanSatTinh"):
+            than_line += (
+                "; sao rủi ro tại cung Thân: " + ", ".join(h["thanSatTinh"])
+            )
         lines.append(than_line + ".")
+
+    outward = h.get("outwardHoa") or []
+    if outward:
+        # Where the results are produced. A cách cục answers "what kind of work suits this chart",
+        # but Lộc/Quyền out in Thiên Di or Nô Bộc answers "through whom", and a reading that recites
+        # the cách's stock advice (fit in, climb the ladder) while the chart's benefits sit outside
+        # the organisation is arguing against its own data. Also decides what "hợp tác" means at Thân.
+        placed = "; ".join(
+            f"{o['hoa']} tại {o['palace']} ({o.get('branchName', '')})" for o in outward
+        )
+        line = (
+            f"TRỤC KẾT QUẢ — Lộc/Quyền BẢN MỆNH nằm ở cung đối ngoại: {placed}. Lộc hay Quyền an "
+            "tại Thiên Di / Nô Bộc đẩy kết quả ra BÊN NGOÀI bộ máy: đối tác, liên kết, thỏa thuận, "
+            "quan hệ ngoài tổ chức — chứ không phải thăng tiến nội bộ. Khi kết luận nghề nghiệp từ "
+            "cách cục (nhất là Cơ Nguyệt Đồng Lương, vốn thiên về ổn định trong hệ thống) phải cân "
+            "lại theo hướng chủ động đối ngoại này và nói rõ đã cân, không được chép nguyên lời "
+            "khuyên mặc định của cách."
+        )
+        if h.get("thanPalace"):
+            than_name = h["thanPalace"]
+            if than_name in ("Phu Thê", "Nô Bộc", "Thiên Di"):
+                line += (
+                    f" Cùng lẽ đó, khi luận cung Thân ({than_name}) mà nói đến 'hợp tác', phải nói "
+                    "rõ là quan hệ ĐỐI TÁC / liên kết hay quan hệ ĐỒNG NGHIỆP nội bộ — hai thứ khác "
+                    "hẳn nhau về rủi ro"
+                )
+                if h.get("thanSatTinh"):
+                    line += (
+                        f", và các sao rủi ro tại cung Thân ({', '.join(h['thanSatTinh'])}) phải "
+                        "được cân NẶNG HƠN trong mô hình đối tác so với mô hình đồng nghiệp"
+                    )
+                line += "."
+            elif h.get("thanSatTinh"):
+                line += (
+                    f" Các sao rủi ro tại cung Thân ({', '.join(h['thanSatTinh'])}) cũng phải cân "
+                    "theo trục đối ngoại này, vì rủi ro của mô hình đối tác cao hơn rủi ro của quan "
+                    "hệ nội bộ."
+                )
+        lines.append(line)
 
     if h.get("facingPalace"):
         facing = (

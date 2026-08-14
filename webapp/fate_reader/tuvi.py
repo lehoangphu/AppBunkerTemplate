@@ -1513,27 +1513,84 @@ _SAT_TINH = (
     "Kiếp Sát", "Thiên Riêu", "Thiên Diêu",
 )
 
+# Palaces that face outward: what happens away from the desk, through other people. A natal Hóa Lộc
+# or Hóa Quyền sitting in one of them says the chart's results are produced *outside* the org chart —
+# partners, counterparties, the world — and that changes what a cách cục conclusion means. Cơ Nguyệt
+# Đồng Lương read straight says "thrive inside a system"; with Lộc/Quyền out here, the same stars are
+# doing their work in negotiation and alliance, not in a promotion ladder. The engine states the
+# placement so the reading weighs it, rather than reciting the cách's stock career advice.
+_OUTWARD_PALACES = ("Thiên Di", "Nô Bộc")
+_OUTWARD_HOA = ("Hóa Lộc", "Hóa Quyền")
+
+# Read at the Thân palace, which governs the second half of life. The plain sát tinh list is joined
+# by Thiên Không and Phá Toái: they are the "it evaporated" / "it broke apart" stars, mild noise in a
+# salaried, colleague-shaped life and a real hazard once the same palace is describing partners and
+# deals. Naming them here does not change what _SAT_TINH means anywhere else in the chart.
+_THAN_RISK_TINH = _SAT_TINH + ("Thiên Không", "Phá Toái")
+
 
 def _cach_cuc(ordered: list[Palace], menh: int) -> list[dict]:
-    """Which classic tam-hợp groupings the Mệnh trine plus its facing palace assemble."""
-    branches = {menh, (menh + 4) % 12, (menh + 8) % 12, (menh + 6) % 12}
-    present = {
+    """Which classic tam-hợp groupings the Mệnh trine plus its facing palace assemble.
+
+    A star can be in that trine in two different ways, and conflating them is what let a reading
+    contradict itself inside one chart. A vô-chính-diệu palace in the trine is read through the chính
+    tinh it **borrows** from the palace facing it — the money section duly borrowed Thái Âm to read a
+    vô-chính-diệu Tài Bạch — while the cách cục section, counting only stars actually placed in the
+    trine, reported the same Thái Âm as simply "missing". Same chart, same palace, present in one
+    paragraph and absent in the next.
+
+    Both facts are now stated separately instead of one silently overwriting the other:
+
+    - ``found`` — members actually placed in the trine or its facing palace;
+    - ``borrowedOnly`` — members that reach it only on loan, each with the vô-chính-diệu palace that
+      borrows it and the palace that lends it;
+    - ``missing`` — members that are nowhere in either.
+
+    ``complete`` stays **placed-only**, which is the common school's rule: a borrowed star reads the
+    affairs of the palace that borrows it but does not assemble a cách, because a cách wants stars
+    genuinely an there rather than light shining across from the opposite palace.
+    ``completeWithBorrowed`` records the other reading. Keeping both lets the brief require the
+    reading to *say* which rule it is applying, instead of asserting an absence it elsewhere denies.
+    """
+    branches = [menh, (menh + 4) % 12, (menh + 8) % 12, (menh + 6) % 12]
+    placed = {
         s["name"]
         for b in branches
         for s in ordered[b].stars
         if s["kind"] == "chính"
     }
+    lent: dict[str, dict] = {}
+    for b in branches:
+        if any(s["kind"] == "chính" for s in ordered[b].stars):
+            continue
+        source = (b + 6) % 12
+        for s in ordered[source].stars:
+            if s["kind"] != "chính" or s["name"] in placed:
+                continue
+            lent.setdefault(
+                s["name"],
+                {
+                    "star": s["name"],
+                    "viaPalace": ordered[b].name,
+                    "viaBranch": CHI[b],
+                    "fromPalace": ordered[source].name,
+                    "fromBranch": CHI[source],
+                },
+            )
     out = []
     for name, members in _CACH_CUC.items():
-        have = [m for m in members if m in present]
-        if len(have) < 2:
+        have = [m for m in members if m in placed]
+        borrowed = [lent[m] for m in members if m not in placed and m in lent]
+        if len(have) + len(borrowed) < 2:
             continue
         out.append(
             {
                 "name": name,
                 "found": have,
-                "missing": [m for m in members if m not in present],
+                "borrowedOnly": borrowed,
+                "missing": [m for m in members if m not in placed and m not in lent],
                 "complete": len(have) == len(members),
+                "completeWithBorrowed": len(have) + len(borrowed) == len(members),
             }
         )
     return out
@@ -1574,16 +1631,33 @@ def _highlights(ordered: list[Palace], menh: int, than: int, cuc: int, balance: 
     facing_sat = [s["name"] for s in facing.stars if s["name"] in _SAT_TINH]
     menh_sat = [s["name"] for s in menh_palace.stars if s["name"] in _SAT_TINH]
 
+    # Natal Lộc/Quyền sitting in an outward-facing palace — see _OUTWARD_PALACES.
+    outward_hoa = [
+        {
+            "hoa": s["name"],
+            "palace": p.name,
+            "branchName": CHI[p.branch],
+        }
+        for p in ordered
+        if p.name in _OUTWARD_PALACES
+        for s in p.stars
+        if s["kind"] == "hóa" and s["name"].split(" (")[0] in _OUTWARD_HOA
+    ]
+
+    than_sat = [s["name"] for s in than_palace.stars if s["name"] in _THAN_RISK_TINH]
+
     return {
         "menhStars": menh_stars,
         "menhBranch": CHI[menh],
         "thanStars": than_stars,
         "thanBranch": CHI[than],
         "thanPalace": than_palace.name,
+        "thanSatTinh": than_sat,
         "cucName": _CUC_NAME[cuc],
         "elementNote": ", ".join(balance["notes"]) if balance["notes"] else "ngũ hành khá cân bằng",
         "personality": summary,
         "cachCuc": _cach_cuc(ordered, menh),
+        "outwardHoa": outward_hoa,
         "giapMenh": _giap_notes(ordered, menh),
         "menhSatTinh": menh_sat,
         "facingPalace": facing.name,

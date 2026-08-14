@@ -167,10 +167,37 @@ The engine implements the standard algorithm, verified against published "an sao
 - **Structural facts the reading kept missing — `highlights` (`llm._structure_lines`).** All four are
   derivable from the palace list, and all four were being got wrong or skipped:
   - `cachCuc` — which of Sát Phá Tham / Cơ Nguyệt Đồng Lương / Tử Phủ Vũ Tướng / Cự Nhật the Mệnh
-    trine (branch, ±4) plus the facing palace assemble, each with `found`, `missing` and `complete`.
+    trine (branch, ±4) plus the facing palace assemble, each with `found`, `borrowedOnly`, `missing`,
+    `complete` and `completeWithBorrowed`.
     **Career direction is grounded here and in Quan Lộc, not in the bát tự element tally**, which the
     brief now labels as background only. Reporting `missing` matters: a three-of-four grouping must
     be called partial, never "đầy đủ".
+    **`borrowedOnly` is the fix for a self-contradiction the reading could produce inside one chart.**
+    A vô-chính-diệu palace in the trine is read through the chính tinh it *borrows* from the palace
+    facing it — the money section duly borrowed Thái Âm to read a vô-chính-diệu Tài Bạch — while the
+    cách cục list, counting only stars actually placed, reported that same Thái Âm as flatly
+    "missing". Present in one paragraph, absent in the next. The engine now separates the two: `found`
+    is placed, `borrowedOnly` is on loan (each entry `{star, viaPalace, viaBranch, fromPalace,
+    fromBranch}`), `missing` is nowhere at all. `complete` stays **placed-only**, which is the common
+    school's rule — a borrowed star reads its palace's affairs but does not assemble a cách, because a
+    cách wants stars genuinely an there rather than light shining across from the opposite palace —
+    and `completeWithBorrowed` records the other reading. The brief prints both and adds a mandatory
+    rule: a star that arrives only on loan may never be written as a bare "thiếu <sao>"; it must be
+    stated as "có <sao> qua đường mượn tại <cung>, nhưng sao mượn không tính vào cách nên cách chỉ
+    bán phần". A grouping is listed once at least two members are present in either form, so a cách
+    that only exists *if* borrowing counts is visible rather than silently dropped.
+  - `outwardHoa` — natal Hóa Lộc / Hóa Quyền sitting in **Thiên Di or Nô Bộc**, the outward-facing
+    palaces. A cách cục answers "what kind of work suits this chart"; this answers "through whom the
+    results arrive". Read straight, Cơ Nguyệt Đồng Lương says *thrive inside a system* — advice that
+    argues against its own chart when the benefits sit outside the org chart, in partners,
+    counterparties and deals. When present, the brief requires the career conclusion to be
+    re-weighted towards the outward axis and to say that it was, instead of reciting the cách's stock
+    advice; and where Thân sits in Phu Thê / Nô Bộc / Thiên Di, it requires "hợp tác" to be pinned
+    down as *partnership* or *colleague*, since the two carry very different risk.
+  - `thanSatTinh` — the risk stars sitting in the Thân palace, `_SAT_TINH` plus **Thiên Không** and
+    **Phá Toái**: the "it evaporated" / "it broke apart" stars, mild noise in a salaried,
+    colleague-shaped second half of life and a real hazard once the same palace is describing
+    partners and deals. Widened only for Thân — `menhSatTinh` and `facingSatTinh` are unchanged.
   - `thanPalace` — Thân's palace, flagged as governing the second half of life and mandatory to
     interpret. A vô-chính-diệu Thân is reported with the palace lending its stars, because that
     lending ties the two life areas together.
@@ -184,7 +211,9 @@ The engine implements the standard algorithm, verified against published "an sao
   `borrowedStars` (the facing palace's chính tinh, with their brightness) and `borrowedFrom` (that
   branch). Phụ tinh do **not** make a palace "có chính diệu", so this cannot be inferred from a star
   list — the reading previously described such a palace by its minor stars alone and never said the
-  major stars were borrowed. The same flags are carried on each đại vận.
+  major stars were borrowed. The same flags are carried on each đại vận. Borrowing reads the palace
+  but does **not** build a cách cục — see `cachCuc.borrowedOnly` above for the rule and the wording
+  the brief enforces.
 - **Lưu niên layer** — `luuNien` `{can, menhBranch, menhPalace, focus, cachCucSatTinh, tuHoa, notes}` identifies
   the viewing year's Lưu Mệnh at the year branch and the natal palace it overlays. Each `tuHoa` item
   retains its natal `palace` and also exposes `palaceByYear`, the palace name after rotating the
@@ -549,6 +578,23 @@ comparison all inherit it) and, where the engine can simply state the fact, in t
    both almost verbatim), and no section may be replaced by the viewing-year reading.
 6. **No alarming, unverifiable warnings** — traffic accidents, blades, machinery, surgery. The same
    chart facts are expressed as pace, priorities and routine check-ups.
+7. **A reading may not contradict itself about the same star.** The money section read a
+   vô-chính-diệu Tài Bạch through the Thái Âm it borrows from the facing palace, and the cách cục
+   verdict then called Thái Âm missing — the same star, in the same palace, present in one paragraph
+   and absent in the next. Both statements follow the usual rule (a borrowed star reads its palace's
+   affairs but does not assemble a cách), and the fault was purely that the reading never said so.
+   The engine now separates placed from borrowed (`highlights.cachCuc.borrowedOnly`) and the brief
+   forbids a bare "thiếu <sao>" for a star that is available on loan, requiring the reading to name
+   the borrowing and the rule that excludes it from the cách. The verdict usually lands in the same
+   place; it just stops asserting an absence it elsewhere denies.
+8. **A cách cục conclusion is re-weighted by where the results actually arrive.** Cơ Nguyệt Đồng
+   Lương read straight recommends a settled place inside a system, which argues against its own chart
+   when the natal Hóa Lộc and Hóa Quyền sit in Thiên Di or Nô Bộc — outward-facing palaces, i.e.
+   partners and counterparties rather than a promotion ladder. `highlights.outwardHoa` states that
+   placement, and the brief requires the career conclusion to weigh it and to say it did. The same
+   line pins down "hợp tác" at a Thân in Phu Thê / Nô Bộc / Thiên Di as *partnership* or *colleague*,
+   because the risk stars there (`thanSatTinh`, which includes Thiên Không and Phá Toái) matter far
+   more in a partnership than among colleagues.
 
 **English readings name stars the way the chart board does** (`llm._brief_for`). The engine is
 Vietnamese to the bone, so an English reading described "Thiên Đồng (Đắc)" while the board beside it
