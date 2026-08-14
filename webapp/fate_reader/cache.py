@@ -1,19 +1,21 @@
 """Server-side cache and background pre-generation for Fate Reader's AI readings.
 
-The chart maths is instant, but every *reading* (aspect summaries, đại vận overview, and the two
-on-demand "detail" panels) is a terra call that takes 2–6s each — and the đại vận detail, at up to
-6000 tokens, is the heaviest. Tapping "view more" therefore felt slow. This module removes that wait
-two ways:
+The chart maths is instant, but every *reading* (aspect summaries, đại vận overview, the two on-demand
+"detail" panels, and both halves of a chart comparison) is a terra call that takes 2–6s each — and the
+đại vận detail, at up to 6000 tokens, is the heaviest. Tapping "view more" therefore felt slow. This
+module removes that wait two ways:
 
 1. **Cache.** Every reading is stored keyed by ``(kind, index, lang, chart signature)`` — in a small
    in-process LRU for speed, and in the ``fate_reader_readings`` table so it survives a restart and is
    shared across the workers/threads of the one process. A reading is generated once and thereafter
-   returned instantly, in either language.
+   returned instantly, in either language. A comparison folds the *second* chart into the index (see
+   :func:`_pair`), so a pair is keyed by both charts.
 
-2. **Warm ahead.** When the reader loads the đại vận overview (or the aspect summaries), we kick off
-   background generation of every eligible period's detail (or every aspect's deep reading)
-   concurrently through a small bounded pool, so by the time they tap a period it is already cached.
-   Saving a chart warms it too, so re-opening a saved chart is immediate.
+2. **Warm ahead.** When the reader loads the đại vận overview (or the aspect summaries, or a chart
+   comparison), we kick off background generation of every eligible period's detail (or every aspect's
+   deep reading, or the comparison's deep reading) concurrently through a small bounded pool, so by the
+   time they tap it is already cached. Saving a chart warms it too, so re-opening a saved chart is
+   immediate.
 
 Everything degrades exactly like the rest of the app: :func:`db.get_engine` raises ``RuntimeError``
 when no database is configured, connectivity failures surface as ``SQLAlchemyError``/``OSError``, and
@@ -133,7 +135,14 @@ def _ensure_schema() -> bool:
 # 80, every stored đại vận reading still said "đến 80 tuổi", and when the persona stopped claiming
 # that no two periods share a tứ hóa set, every stored reading still read the repeats as four
 # separate phases. Kinds absent from this map are version 1.
-_KIND_VERSION = {"dai_van": 3, "dai_van_detail": 3, "aspects": 3, "aspect_detail": 3}
+_KIND_VERSION = {
+    "dai_van": 3,
+    "dai_van_detail": 3,
+    "aspects": 3,
+    "aspect_detail": 3,
+    "compare": 1,
+    "compare_detail": 1,
+}
 
 
 def _key(kind: str, lang: str, index, chart: dict) -> str:
@@ -147,6 +156,17 @@ def _key(kind: str, lang: str, index, chart: dict) -> str:
     version = _KIND_VERSION.get(kind, 1)
     raw = f"{kind}.v{version}\x1f{llm._norm_lang(lang)}\x1f{index}\x1f{brief}"  # noqa: SLF001
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _pair(other_chart: dict) -> str:
+    """The cache *index* identifying the second chart of a comparison.
+
+    A comparison reading is about **two** charts, but :func:`_key` only hashes one, so the other
+    chart is folded into the index: a short hash of its own brief. Two comparisons that show the
+    model the same pair therefore share a reading, and swapping the other person changes the key.
+    Order matters and is preserved — chart A read against B is not the reading B gets against A.
+    """
+    return hashlib.sha256(llm._chart_brief(other_chart).encode("utf-8")).hexdigest()[:32]  # noqa: SLF001
 
 
 def _mem_get(key: str) -> str | None:
@@ -271,6 +291,22 @@ def reading(kind: str, lang: str, index, chart: dict, produce):
         return value
 
 
+def compare_reading(kind: str, lang: str, chart: dict, other_chart: dict, produce):
+    """Return a cached **comparison** reading of ``chart`` against ``other_chart``.
+
+    The compare narratives cost the same 2–6s terra call as every other reading and were the last
+    ones generated from scratch on every view, so re-opening a comparison the reader had already
+    read made them wait again for text they had seen. Keyed by both charts (via :func:`_pair`) plus
+    the kind and language, exactly like the rest, and degrading the same way: an unkeyable chart
+    just generates on demand.
+    """
+    try:
+        index = _pair(other_chart)
+    except (KeyError, TypeError, ValueError):
+        return produce()
+    return reading(kind, lang, index, chart, produce)
+
+
 def _warm_one(kind: str, lang: str, index, chart: dict, produce) -> None:
     """Generate and cache one reading in the background, swallowing every failure.
 
@@ -329,6 +365,52 @@ def invalidate_dai_van(chart: dict, lang: str) -> None:
         idx = period.get("index")
         if idx is not None:
             invalidate("dai_van_detail", lang, idx, chart)
+
+
+def invalidate_compare(chart: dict, other_chart: dict, lang: str) -> None:
+    """Forget a comparison's AI narrative **and** its deep reading, for one pair and language.
+
+    Both, for the same reason the aspects panel drops its details: the compare panel is one thing to
+    the reader, so refreshing the narrative while the "Luận giải chi tiết" behind it stayed cached
+    would hand back the very text they asked to be redone.
+    """
+    try:
+        index = _pair(other_chart)
+    except (KeyError, TypeError, ValueError):
+        return
+    invalidate("compare", lang, index, chart)
+    invalidate("compare_detail", lang, index, chart)
+
+
+def invalidate_compare_detail(chart: dict, other_chart: dict, lang: str) -> None:
+    """Forget just the deep comparison reading, for re-rolling it without redoing the narrative."""
+    try:
+        index = _pair(other_chart)
+    except (KeyError, TypeError, ValueError):
+        return
+    invalidate("compare_detail", lang, index, chart)
+
+
+def warm_compare_detail(chart: dict, other_chart: dict, deterministic: dict, lang: str) -> None:
+    """Pre-generate the deep comparison reading while the reader is looking at the narrative.
+
+    The detail is the heavy half of the compare panel and sits behind a click-to-expand, exactly
+    like a đại vận period — so it is warmed exactly like one, and expanding it is then instant.
+    """
+    if not llm.is_enabled():
+        return
+    try:
+        index = _pair(other_chart)
+    except (KeyError, TypeError, ValueError):
+        return
+    _executor.submit(
+        _warm_one,
+        "compare_detail",
+        lang,
+        index,
+        chart,
+        lambda a=chart, b=other_chart, d=deterministic, l=lang: llm.compare_charts_detail(a, b, d, l),
+    )
 
 
 def warm_dai_van_details(chart: dict, lang: str) -> None:

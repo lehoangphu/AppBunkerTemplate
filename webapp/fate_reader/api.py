@@ -581,14 +581,24 @@ def register_api(bp) -> None:
             return jsonify({"error": "not_found", "message": _MSG[lang]["other_not_found"]}), 404
 
         result = compare.compare(chart, other["chart"], lang)
+        # "Làm mới": the reader wants this comparison produced again rather than served from the
+        # cache — the narrative and the deep reading behind it both, since the panel is one thing.
+        if _wants_refresh(data):
+            cache.invalidate_compare(chart, other["chart"], lang)
         # The AI narrative is a bonus on top of the always-available deterministic result. A model
         # failure must not sink the comparison, so it is best-effort.
         analysis = ""
         if llm.is_enabled():
             try:
-                analysis = llm.compare_charts(chart, other["chart"], result, lang)
+                analysis = cache.compare_reading(
+                    "compare", lang, chart, other["chart"],
+                    lambda: llm.compare_charts(chart, other["chart"], result, lang),
+                )
             except llm.LLMError:
                 analysis = ""
+            # The reader is now looking at this comparison; warm its deep reading in the background
+            # so expanding "Luận giải chi tiết" is instant instead of another long terra call.
+            cache.warm_compare_detail(chart, other["chart"], result, lang)
         return jsonify(
             {
                 "comparison": result,
@@ -634,8 +644,13 @@ def register_api(bp) -> None:
             return jsonify({"error": "not_found", "message": _MSG[lang]["other_not_found"]}), 404
 
         result = compare.compare(chart, other["chart"], lang)
+        if _wants_refresh(data):
+            cache.invalidate_compare_detail(chart, other["chart"], lang)
         try:
-            detail = llm.compare_charts_detail(chart, other["chart"], result, lang)
+            detail = cache.compare_reading(
+                "compare_detail", lang, chart, other["chart"],
+                lambda: llm.compare_charts_detail(chart, other["chart"], result, lang),
+            )
         except llm.LLMError as exc:
             return jsonify({"error": "unavailable", "message": str(exc)}), 503
         return jsonify({"detail": detail})

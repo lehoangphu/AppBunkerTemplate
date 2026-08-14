@@ -2895,7 +2895,10 @@
     }
   }
 
-  function runCompare() {
+  // Run (or re-run) the comparison. The narrative and its deep reading are cached server-side per
+  // (pair, language), so a comparison the reader has already loaded comes back instantly; `refresh`
+  // is the escape hatch that asks the server to drop those two keys and produce them again.
+  function runCompare(refresh) {
     if (!state.chart || !state.birth) return;
     var select = $("fr-compare-select");
     var otherId = select ? select.value : "";
@@ -2903,12 +2906,17 @@
     var btn = $("fr-compare-btn");
     var result = $("fr-compare-result");
     setButtonLoading(btn, true);
+    setRefreshBusy("fr-refresh-compare", true);
     if (result) { result.hidden = true; result.innerHTML = ""; }
-    setCompareStatus(t("compare.comparing"), false);
+    // A refreshed comparison must not redisplay the deep reading it just asked to be redone; the
+    // server has dropped it too, so the next expand fetches a genuinely new one.
+    if (refresh) state.compareDetail = null;
+    setCompareStatus(t(refresh ? "read.refreshing" : "compare.comparing"), false);
     postJSON("/api/compare", {
-      chart: state.chart, otherId: otherId, lang: lang,
+      chart: state.chart, otherId: otherId, lang: lang, refresh: !!refresh,
     }, { timeoutMs: 60000 }).then(function (res) {
       setButtonLoading(btn, false);
+      setRefreshBusy("fr-refresh-compare", false);
       if (!res.ok || !res.data || !res.data.comparison) {
         setCompareStatus((res.data && res.data.message) || t("compare.fail"), true);
         return;
@@ -2916,8 +2924,13 @@
       setCompareStatus("", false);
       state.lastCompareId = otherId;
       renderCompareResult(res.data);
+      // Only worth offering once there is an AI reading on screen to re-roll: the deterministic
+      // breakdown is pure maths and identical every time.
+      if (res.data.analysis) showRefresh("fr-refresh-compare");
+      else hideRefresh("fr-refresh-compare");
     }).catch(function () {
       setButtonLoading(btn, false);
+      setRefreshBusy("fr-refresh-compare", false);
       setCompareStatus(t("compare.fail"), true);
     });
   }
@@ -2929,6 +2942,7 @@
     state.compareDetail = null; // drop the cached deep reading so a new pair can't show stale detail
     var host = $("fr-compare-result");
     if (host) { host.hidden = true; host.innerHTML = ""; }
+    hideRefresh("fr-refresh-compare"); // nothing on screen to regenerate
     setCompareStatus("", false);
   }
 
@@ -3095,7 +3109,11 @@
       stashPendingAndSignIn();
     });
     var btn = $("fr-compare-btn");
-    if (btn) btn.addEventListener("click", runCompare);
+    if (btn) btn.addEventListener("click", function () { runCompare(false); });
+    // Refresh: the comparison came out poorly (or a chart was corrected) and the reader wants it
+    // produced again — narrative and deep reading both, like the other reading panels.
+    var again = $("fr-refresh-compare");
+    if (again) again.addEventListener("click", function () { runCompare(true); });
   }
 
   function toggleAiControls() {
@@ -3108,6 +3126,7 @@
     if (!on) {
       hideRefresh("fr-refresh-aspects");
       hideRefresh("fr-refresh-daivan");
+      hideRefresh("fr-refresh-compare");
     }
     var chat = $("fr-chat-form");
     if (chat) chat.style.display = on ? "flex" : "none";

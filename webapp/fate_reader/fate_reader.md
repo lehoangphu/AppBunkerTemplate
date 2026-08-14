@@ -321,8 +321,8 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | DELETE | `/fate_reader/api/saved/<id>` | Delete one saved chart | 200 `{ok:true}` | 401 · 404 · 503 |
 | PUT | `/fate_reader/api/saved/<id>/progress` | Save which interpretation sections the reader has opened | 200 `{ok:true}` | 400 · 401 · 404 · 503 |
 | GET  | `/fate_reader/api/compare-targets` | List the caller's **own** saved charts to compare against | 200 `{charts[]}` | 401 · 503 |
-| POST | `/fate_reader/api/compare` | Compare the current chart with one of the caller's **own** saved charts | 200 `{comparison, analysis, other}` | 400 · 401 · 404 · 503 |
-| POST | `/fate_reader/api/compare/detail` | Deep đại-vận-based interpretation of a comparison (click-to-expand) | 200 `{detail}` | 400 · 401 · 404 · 503 |
+| POST | `/fate_reader/api/compare` | Compare the current chart with one of the caller's **own** saved charts. `refresh: true` regenerates the AI narrative and the deep reading behind it | 200 `{comparison, analysis, other}` | 400 · 401 · 404 · 503 |
+| POST | `/fate_reader/api/compare/detail` | Deep đại-vận-based interpretation of a comparison (click-to-expand). `refresh: true` regenerates just that one | 200 `{detail}` | 400 · 401 · 404 · 503 |
 
 ### `POST /api/chart`
 
@@ -383,7 +383,7 @@ foundation those build on.
 Each takes `{ "chart": <the chart object from /api/chart>, "lang": "vi"|"en" }`; `/api/aspect-detail`
 also takes `aspect` (one of the seven keys); `/api/dai-van/detail` also takes `index` (the đại vận
 number to read); and `/api/chat` also takes `question` and an optional `history[]` of
-`{role, content}`. The four reading routes also accept **`refresh`** (see
+`{role, content}`. These four reading routes and the two comparison routes also accept **`refresh`** (see
 [Refreshing a stale reading](#refreshing-a-stale-reading)). `lang` (default `vi`) selects the language
 the model writes in — the aspect labels,
 đại vận readings and chat answers all come back in Vietnamese or English to match the UI. When terra is
@@ -460,15 +460,20 @@ comparable reader interprets. Instead:
   timeouts and surfaces a spurious "Có lỗi kết nối"; the `/api/aspect-detail` deep reading uses the
   same 180s budget, and the đại vận overview uses 90s.
 
-**Every AI reading is cached and pre-generated, so "view more" is instant.** The four reading
-endpoints (`/api/interpret`, `/api/aspect-detail`, `/api/dai-van`, `/api/dai-van/detail`) all go
-through `cache.py` before touching terra:
+**Every AI reading is cached and pre-generated, so "view more" is instant.** All six reading
+endpoints (`/api/interpret`, `/api/aspect-detail`, `/api/dai-van`, `/api/dai-van/detail`, and the two
+comparison readings `/api/compare` + `/api/compare/detail`) go through `cache.py` before touching
+terra:
 
 - **Cache key.** A SHA-256 of `(kind + kind-version, lang, index, chart-brief)`, where the *chart brief* is the exact
   text `llm._chart_brief` hands the model. Two casts that present the model with identical facts (same
   chart, same `viewYear`) therefore share a cached reading, and the key is per-language and per period/
   aspect. The reading is stored as JSON `{"v": <reading>}` so a dict (the aspect summaries) and a string
   (the details/overview) share one code path.
+- **A comparison is keyed by both charts.** `_key` hashes one chart, so `cache._pair(other_chart)` — a
+  short hash of the *other* chart's brief — is folded in as the `index`, and `cache.compare_reading()`
+  is the wrapper that does it. Order is preserved (A-read-against-B is not B-read-against-A), and
+  changing the person compared against changes the key, so no comparison can leak another pair's text.
 - **Kind version (`cache._KIND_VERSION`).** The brief does not contain the prompts, and some readings
   are fed facts the brief never carries — the đại vận age spans, for instance. So a prompt or
   fact change leaves every stored reading of that kind stale under an unchanged key, and it would be
@@ -476,7 +481,7 @@ through `cache.py` before touching terra:
   the others. `dai_van` and `dai_van_detail` are at **v3** (the age-80 truncation fix, then the
   shared-stem / two-layer / structural-facts rewrite); `aspects` and `aspect_detail` are at **v3**
   (the persona change reaches them too, then the lifelong-portrait rule for Tính cách tổng quan);
-  everything absent from the map is v1.
+  `compare` and `compare_detail` are at **v1**; everything absent from the map is v1.
 - **Two tiers.** An in-process LRU (`cache._MEM_MAX`, ~1024 entries) for instant hits, backed by the
   `fate_reader_readings` table so a reading survives a restart and is shared across the process's
   threads. A DB miss just costs the original terra call — the cache is never load-bearing.
@@ -485,7 +490,8 @@ through `cache.py` before touching terra:
   called **at most once** per `(chart, kind, index, lang)`.
 - **Pre-generation (warming).** Loading the đại vận overview kicks off background generation of *every*
   eligible period's detail (`cache.warm_dai_van_details`); loading the aspect summaries warms *every*
-  aspect's deep reading (`cache.warm_aspect_details`). By the time the reader taps, it is usually
+  aspect's deep reading (`cache.warm_aspect_details`); running a comparison warms its **Luận giải chi
+  tiết** (`cache.warm_compare_detail`). By the time the reader taps, it is usually
   already cached, so the panel opens instantly instead of on a fresh 6000-token call. Saving a chart
   warms the overview, all period details and all aspect details (`cache.warm_saved_chart`), so
   re-opening a saved chart is immediate. Warming runs on a small **bounded** pool
@@ -512,7 +518,7 @@ The cache key is a hash of what the model was *shown*, so a corrected chart alre
 reading by itself. What the key cannot notice is a reading going stale for a reason outside the
 chart — a prompt or model change, or simply a poor answer worth re-rolling — and until now there was
 no way to ask for a new one: the chart was identical, so the cache answered every time. Each reading
-panel therefore carries a **"Làm mới" / "Refresh"** control, and each of the four reading routes
+panel therefore carries a **"Làm mới" / "Refresh"** control, and each of the six reading routes
 accepts `refresh` (JSON `true`, or the strings `"1"/"true"/"yes"`, via `api._wants_refresh`).
 
 - **It is invalidation, not a bypass.** `cache.invalidate()` drops the key from the in-process LRU
@@ -521,16 +527,21 @@ accepts `refresh` (JSON `true`, or the strings `"1"/"true"/"yes"`, via `api._wan
   wrong — and the fresh answer is cached in the usual way, so the *next* reader pays nothing.
 - **A panel refreshes whole.** `/api/interpret` with `refresh` drops the summaries **and all six**
   aspect deep readings (`cache.invalidate_aspects`); `/api/dai-van` drops the overview **and every
-  period's detail** (`cache.invalidate_dai_van`). Refreshing summaries while the deep readings behind
-  them stayed cached would hand back the very text the reader asked to be redone. The two detail
-  routes can also be refreshed individually, for re-rolling exactly one aspect or period.
+  period's detail** (`cache.invalidate_dai_van`); `/api/compare` drops that pair's narrative **and its
+  deep reading** (`cache.invalidate_compare`). Refreshing summaries while the deep readings behind
+  them stayed cached would hand back the very text the reader asked to be redone. The three detail
+  routes can also be refreshed individually (`cache.invalidate_compare_detail` for the comparison),
+  for re-rolling exactly one aspect, period or comparison deep-dive.
   Because the panel re-warms after it reloads, the deep readings are regenerated in the background as
   usual.
 - **In the UI.** The control appears only once a panel has a reading to redo, hides again when a new
   chart is cast (nothing to refresh) or when the AI is unconfigured, disables itself while it works,
   and shows its own "Đang tạo lại luận giải…" status so a refresh is never mistaken for a cache hit.
-  The client also clears `state.aspectDetails`, so an already-expanded card cannot redisplay the text
-  that was just discarded.
+  The client also clears `state.aspectDetails` (and `state.compareDetail`), so an already-expanded
+  card cannot redisplay the text that was just discarded. The compare panel's control lives beside
+  its "So sánh" button and appears only when the response actually carried an AI `analysis` — with
+  terra off there is nothing to re-roll, since the tương hợp / xung khắc breakdown is pure maths and
+  identical every time.
 - **Cost.** A refresh is a real terra call (and a panel refresh re-warms every reading behind it), so
   it is a ghost-styled secondary control next to the panel's own primary button — deliberately not
   the obvious thing to press.
@@ -561,6 +572,14 @@ deterministic `comparison` is always present; **there is deliberately no numeric
 percentage** (see the Compare feature below); `analysis` is `""` when terra is off or a model call
 fails, so the route degrades to 200 with the qualitative breakdown rather than erroring.
 
+Both AI halves are **cached** (`cache.compare_reading`, keyed by both charts + language), so a
+comparison the reader has already loaded comes back instantly instead of costing another 2–6s call,
+and `/api/compare` **warms** the deep reading in the background so expanding it is instant too. A
+failed model call is never cached. `refresh: true` on `/api/compare` drops that pair's narrative and
+its deep reading (`cache.invalidate_compare`) before regenerating; on `/api/compare/detail` it drops
+only the deep reading (`cache.invalidate_compare_detail`). See
+[Refreshing a stale reading](#refreshing-a-stale-reading).
+
 `POST /api/compare/detail` takes the same `{ "chart", "otherId", "lang" }` and returns
 `{detail: "<long AI reading>"}` — the on-demand **detailed interpretation** the reader expands under
 the comparison. It recomputes the deterministic breakdown for the pair (so the prose stays grounded)
@@ -575,8 +594,9 @@ backend-generated in the requested `lang`, so it cannot be relabelled on the cli
 switches language while a comparison is on screen, `fate_reader.js` **recomputes** it in the new
 language (`refreshCompareLanguage()` re-runs `runCompare()` against the remembered `state.lastCompareId`),
 which returns the deterministic points in native English and a fresh natural-English AI reading from
-terra. Casting a new chart or loading a saved one first `clearCompareResult()`s the shown comparison
-so a stale result can never be recomputed against a different chart.
+terra — cached per language, so switching back and forth costs terra only the first time. Casting a
+new chart or loading a saved one first `clearCompareResult()`s the shown comparison so a stale result
+can never be recomputed against a different chart.
 
 ## Language (bilingual UI)
 
@@ -1085,7 +1105,11 @@ degrades the same way — it appears only when `save` is on and the visitor is s
   AI **Luận giải** and an expandable **Luận giải chi tiết** (đại-vận-based deep reading, fetched from
   `/api/compare/detail` on first expand and cached) when terra is on. Signed out, it shows a sign-in
   prompt (same top-level `/auth/login` break-out as saving); with nothing else saved yet, it shows an
-  empty note. The picker re-labels on a language switch and preserves the selection.
+  empty note. The picker re-labels on a language switch and preserves the selection. A ghost
+  **“Làm mới”** button (`#fr-refresh-compare`) sits next to **So sánh** and appears only once a
+  comparison with an AI reading is on screen: re-running the same pair is otherwise served from the
+  cache, which is exactly the point — the reading loads instantly the second time, and re-rolling it
+  is an explicit, deliberate press.
 
 ## Environment variables
 
