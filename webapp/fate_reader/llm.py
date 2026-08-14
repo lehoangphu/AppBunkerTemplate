@@ -318,8 +318,9 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
             + "đại vận timeline; give concrete age ranges, đại vận and calendar years where the chart "
             + "supports it."
             + aspect_note
-            + " Write 6-12 sentences in natural English. Do not use JSON or Markdown headers; plain "
-            + "paragraphs separated by blank lines. Do not invent stars that are not in the chart."
+            + " Write 6-12 sentences in natural English. Do not use JSON or Markdown headers; write plain "
+            + "paragraphs separated by a single blank line. Do not break a paragraph mid-sentence or mid-thought. "
+            + "Do not invent stars that are not in the chart."
         )
         user = f"CHART:\n{brief}\n\nASPECT TO INTERPRET IN DEPTH: {label}"
     else:
@@ -350,7 +351,7 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
             + "và năm dương lịch cụ thể khi lá số cho phép."
             + aspect_note
             + " Viết 6-12 câu tiếng Việt tự nhiên. Không dùng JSON hay tiêu đề Markdown; chỉ các đoạn "
-            + "văn thường cách nhau bằng dòng trống. Không bịa thêm sao không có trong lá số."
+            + "văn thường cách nhau bằng một dòng trống. Không cắt ngang một đoạn văn hoặc ý tưởng. Không bịa thêm sao không có trong lá số."
         )
         user = f"LÁ SỐ:\n{brief}\n\nKHÍA CẠNH CẦN LUẬN GIẢI SÂU: {label}"
     text = _respond(instructions, user, _MAX_OUTPUT_TOKENS, timeout=_DETAIL_TIMEOUT_SECONDS)
