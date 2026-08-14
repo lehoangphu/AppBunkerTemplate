@@ -1166,12 +1166,16 @@
       return;
     }
     confirmSubmit.disabled = true;
+    confirmSubmit.classList.add("is-loading");
+    confirmSubmit.setAttribute("aria-busy", "true");
     const { ok, status, body } = await getJson(BASE + "/api/tasks", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
       body: JSON.stringify(pendingTask),
     });
     confirmSubmit.disabled = false;
+    confirmSubmit.classList.remove("is-loading");
+    confirmSubmit.removeAttribute("aria-busy");
     closeConfirm();
 
     if (ok) {
