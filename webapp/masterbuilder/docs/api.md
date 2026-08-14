@@ -187,8 +187,12 @@ The alternative `POST /api/agents/heartbeat` accepts `agentId` in the JSON body.
 ### `GET /api/agents` — agent directory and model choices
 
 Returns registered agents plus a curated `models` list containing models whose agents are available
-and have sent a heartbeat within `agentHeartbeatTimeoutSeconds`. Stale or explicitly unavailable
-agents remain in `agents` with `available: false`, but do not contribute a model choice.
+and have sent a heartbeat within `agentHeartbeatTimeoutSeconds`. Only agents seen within the last
+**30 minutes** are listed at all — an agent silent longer than that is dropped from `agents`
+entirely, so the directory stays short and current instead of accumulating every worker that ever
+registered. Within that window, an agent whose heartbeat is older than `agentHeartbeatTimeoutSeconds`
+(or that is explicitly unavailable) remains in `agents` with `available: false`, but does not
+contribute a model choice.
 
 ### `POST /api/agents/{agentId}/heartbeat` (or `/api/agents/heartbeat`)
 

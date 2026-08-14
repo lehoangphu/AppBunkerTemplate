@@ -676,14 +676,17 @@ the configured bearer token and is an upsert, so a restart with the same id refr
 Registration starts the heartbeat clock. Agents should call
 `POST /masterbuilder/api/agents/{agentId}/heartbeat` at least once per minute; set `available: false`
 before a planned shutdown. The directory marks an agent unavailable after 120 seconds without a
-heartbeat. `GET /masterbuilder/api/agents` returns all registrations and a `models` list containing
-only models with a fresh, available agent. The complete request/response and curl examples are in
-`docs/api.md`.
+heartbeat, and drops it from the listing entirely after 30 minutes of silence
+(`AGENT_DISPLAY_WINDOW_SECONDS`) so the directory stays short and current rather than accumulating
+every worker that ever registered. `GET /masterbuilder/api/agents` returns the recently-seen
+registrations and a `models` list containing only models with a fresh, available agent. The complete
+request/response and curl examples are in `docs/api.md`.
 
 The Task builder keeps a collapsed **Advanced** section at the bottom of the form, closed by default.
 Expanding it reveals the **Selected LLM Model** dropdown and, nested inside it, the **Registered
 agents** directory (itself collapsed). Expanding the agents directory shows each agent's name, model,
-and availability. The Selected LLM Model dropdown is populated from the active `models`
+and availability — only agents with a heartbeat in the last 30 minutes appear, so the list does not
+grow stale and unbounded. The Selected LLM Model dropdown is populated from the active `models`
 list and includes an any-model choice. A selected model is persisted in `payload.model`; tasks without
 that field are legacy any-model work.
 

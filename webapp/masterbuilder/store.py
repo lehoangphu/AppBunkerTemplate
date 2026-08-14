@@ -40,6 +40,11 @@ _DATA_URL_RE = re.compile(r"^data:(?P<mime>[\w.+/-]+);base64,(?P<data>[A-Za-z0-9
 MAX_PICTURES = 12
 MAX_PICTURE_BYTES = 8 * 1024 * 1024  # 8 MB decoded, per picture.
 HEARTBEAT_TIMEOUT_SECONDS = 120
+# How recently an agent must have sent a heartbeat to appear in the directory at all.
+# Agents that have been silent longer than this are dropped from the listing entirely,
+# so the Task Builder's registered-agents list stays short and current rather than
+# accumulating every worker that ever registered.
+AGENT_DISPLAY_WINDOW_SECONDS = 30 * 60  # 30 minutes
 
 
 class PictureError(ValueError):
@@ -226,13 +231,27 @@ def _agent_dict(row, now: datetime | None = None) -> dict:
     }
 
 
+def _agent_recent(row, now: datetime | None = None) -> bool:
+    """Whether the agent has a heartbeat within the display window (last 30 minutes)."""
+    now = now or _now()
+    last_seen = getattr(row, "last_seen_at", None)
+    if not last_seen:
+        return False
+    return (now - _as_utc(last_seen)).total_seconds() <= AGENT_DISPLAY_WINDOW_SECONDS
+
+
 def list_agents() -> dict:
-    """Return registrations and model choices, with stale heartbeats marked unavailable."""
+    """Return recently-seen registrations and model choices.
+
+    Only agents whose last heartbeat is within ``AGENT_DISPLAY_WINDOW_SECONDS`` are
+    listed, so the directory does not grow stale and unbounded. Within that set,
+    heartbeats older than ``HEARTBEAT_TIMEOUT_SECONDS`` are still marked unavailable.
+    """
     schema.ensure_schema()
     now = _now()
     with db.get_engine().connect() as conn:
         rows = conn.execute(select(agents).order_by(agents.c.name.asc(), agents.c.agent_id.asc())).all()
-    items = [_agent_dict(row, now) for row in rows]
+    items = [_agent_dict(row, now) for row in rows if _agent_recent(row, now)]
     models = sorted({item["model"] for item in items if item["available"] and item["model"]})
     return {"agents": items, "models": models, "heartbeatTimeoutSeconds": HEARTBEAT_TIMEOUT_SECONDS}
 
