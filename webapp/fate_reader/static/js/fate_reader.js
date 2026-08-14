@@ -1882,14 +1882,49 @@
   // alone. Copied readings often glue such a label straight onto the previous sentence
   // ("…writing.Inner tension: …"); this is what lets us find and promote it.
   var HEADING_LABEL = "[A-ZÀ-Ỹ][^\\s:.!?\\n]*(?:\\s+[^\\s:.!?\\n]+){0,4}:";
-  var INLINE_HEADING = new RegExp("([.!?\\u2026])\\s+(" + HEADING_LABEL + ")\\s+", "g");
+  var INLINE_HEADING = new RegExp("([^\\s.!?\\u2026]*)([.!?\\u2026])\\s+(" + HEADING_LABEL + ")\\s+", "g");
   var LEADING_HEADING = new RegExp("^(" + HEADING_LABEL + ")\\s+");
+
+  // The dot after a one-letter word is an abbreviation, not a full stop. The chart names every
+  // annual star with an "L." prefix ("L.Hóa Lộc", "L.Lộc Tồn" — kind "lưu"), and a reading writes
+  // them into ordinary prose: "In 2026, L. Hóa Lộc on Thiên Đồng supports personal confidence…".
+  // Read as a sentence end, that dot cut the bullet mid-thought and left a dangling "In 2026, L."
+  // above the rest of its own sentence, so every seam test below skips a lone initial.
+  var ENDS_WITH_INITIAL = /(?:^|[\s("'\u2018\u201c])[A-Za-zÀ-Ỹà-ỹ][.]$/;
+  var GLUED_SENTENCE = /([^\s.!?\u2026]*)([.!?\u2026])([A-ZÀ-Ỹ])/g;
+
+  var TERMINATORS = ".!?\u2026";
+
+  // Cut a paragraph into sentences. Written as a scan rather than a match() regex because the two
+  // must-hold properties are hard to see in a pattern and easy to lose: the pieces are contiguous
+  // slices covering the whole paragraph, so **no text can ever be dropped**, and a break is only
+  // taken at a terminator that both ends a real sentence (whitespace or end of text after it) and
+  // is not an abbreviation's dot. The old regex satisfied neither: "In 2026, L.Hóa Lộc supports…"
+  // matched nothing up to the dot, so "In 2026, L." vanished from the email entirely.
+  function splitSentences(seg) {
+    var out = [];
+    var start = 0;
+    for (var i = 0; i < seg.length; i++) {
+      if (TERMINATORS.indexOf(seg.charAt(i)) < 0) continue;
+      var end = i;
+      while (end + 1 < seg.length && TERMINATORS.indexOf(seg.charAt(end + 1)) >= 0) end++; // "…" / "?!"
+      i = end;
+      // A terminator glued onto the next word is mid-sentence, not a boundary.
+      if (end + 1 < seg.length && !/\s/.test(seg.charAt(end + 1))) continue;
+      var piece = seg.slice(start, end + 1);
+      if (ENDS_WITH_INITIAL.test(piece)) continue; // "…, L." — keep the sentence together
+      out.push(piece);
+      start = end + 1;
+    }
+    if (start < seg.length) out.push(seg.slice(start));
+    return out;
+  }
 
   // Break a long paragraph into shorter ones at sentence boundaries, grouping whole sentences so no
   // row runs much past MAX_PARA_CHARS. Short paragraphs are returned untouched.
   function splitLongParagraph(seg) {
     if (seg.length <= MAX_PARA_CHARS) return [seg];
-    var sentences = seg.match(/[^.!?\u2026]+[.!?\u2026]+(?=\s|$)|[^.!?\u2026]+$/g) || [seg];
+    var sentences = splitSentences(seg);
     var out = [];
     var cur = "";
     sentences.forEach(function (s) {
@@ -1916,9 +1951,14 @@
     if (line.charAt(0) === "\u25B8" || line.charAt(0) === "\u25B9") return [line];
     // A sentence-ending mark glued straight onto the next capitalised word is a copied-text defect
     // ("…writing.Inner…"); restore the space so heading and sentence detection can see the seam.
-    line = line.replace(/([.!?\u2026])([A-ZÀ-Ỹ])/g, "$1 $2");
-    var marked = line.replace(INLINE_HEADING, function (m, endPunct, label) {
-      return endPunct + "\n\u25B9 " + label + "\n";
+    // An abbreviation's dot is left glued ("L.Hóa Lộc" is one star name, not two sentences) —
+    // spacing it out would manufacture exactly the false sentence end this guards against.
+    line = line.replace(GLUED_SENTENCE, function (m, word, punct, next) {
+      return word.length <= 1 ? m : word + punct + " " + next;
+    });
+    var marked = line.replace(INLINE_HEADING, function (m, word, endPunct, label) {
+      if (word.length <= 1) return m; // "…, L. Hóa Lộc bring:" — an initial, not a sentence end
+      return word + endPunct + "\n\u25B9 " + label + "\n";
     });
     marked = marked.replace(LEADING_HEADING, "\u25B9 $1\n");
     var pieces = [];

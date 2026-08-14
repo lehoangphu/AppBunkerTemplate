@@ -585,6 +585,22 @@ with `MAIL_ERRORS = (AzureError, OSError, ValueError, RuntimeError)`.
   splits the remaining prose at sentence boundaries so no row runs much past `MAX_PARA_CHARS` (300).
   Both the HTML (`renderSectionHtml`) and plain-text (`renderSectionText`) bodies consume those rows,
   so a wall-of-text reading emails as clear, labelled paragraphs rather than one dense block.
+- **A one-letter abbreviation is not a sentence end, and no text may be dropped.** Every annual star
+  is named with an `L.` prefix (`L.Hóa Lộc`, `L.Lộc Tồn` — `kind: "lưu"`), and a reading writes them
+  into ordinary prose: *"In 2026, L. Hóa Lộc on Thiên Đồng supports personal confidence…"*. Treated
+  as a full stop, that dot ended a bullet at a dangling **"In 2026, L."** with the rest of its own
+  sentence starting the next one — and in the *unspaced* spelling it was worse: the old
+  `seg.match(…)` sentence regex matched nothing across `L.Hóa`, so `match()` skipped those
+  characters and **"In 2026, L." disappeared from the email altogether**. Sentence cutting is
+  therefore `splitSentences()`, a scan rather than a pattern, chosen because the two properties that
+  matter are invisible in a regex and easy to lose again: its pieces are **contiguous slices of the
+  whole paragraph**, so text can never be dropped, and a break is taken only at a terminator that is
+  followed by whitespace/end **and** is not preceded by a lone initial (`ENDS_WITH_INITIAL`). The
+  same guard is applied to the two other seam detectors, so neither can manufacture the boundary the
+  splitter refuses to take: the glued-seam repair (`GLUED_SENTENCE`) leaves `L.Hóa Lộc` glued instead
+  of spacing it into a false sentence end, and `INLINE_HEADING` will not promote a "Label:" that sits
+  behind an initial. This is prose-shaping in the **email only** — the on-screen reading
+  (`renderReadingLines`) splits on newlines and was never affected.
 - **Status is per chart.** The “sent to …” confirmation (and any send error) is tied to the chart it
   was shown for, keyed by the loaded saved-chart id or, for a fresh cast, its birth inputs
   (`currentShareKey()` / `state.shareStatusKey`). `refreshShareSections()` — which runs on every chart
