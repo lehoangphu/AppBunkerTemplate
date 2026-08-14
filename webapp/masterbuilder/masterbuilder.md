@@ -756,23 +756,25 @@ the configured bearer token and is an upsert, so a restart with the same id refr
 ```
 
 Registration starts the heartbeat clock. Agents should call
-`POST /masterbuilder/api/agents/{agentId}/heartbeat` at least once per minute; set `available: false`
-before a planned shutdown. **That same ping keeps the agent's running tasks alive** (see
+`POST /masterbuilder/api/agents/{agentId}/heartbeat` at least once per minute. **That same ping keeps
+the agent's running tasks alive** (see
 [Task heartbeats and stale recovery](#task-heartbeats-and-stale-recovery)), which is why an agent
-should claim with its `agentId`. The directory marks an agent unavailable after 120 seconds without a
-heartbeat, and drops it from the listing entirely after 30 minutes of silence
-(`AGENT_DISPLAY_WINDOW_SECONDS`) so the directory stays short and current rather than accumulating
-every worker that ever registered. `GET /masterbuilder/api/agents` returns the recently-seen
-registrations and a `models` list containing only models with a fresh, available agent. The complete
-request/response and curl examples are in `docs/api.md`.
+should claim with its `agentId`. The directory drops an agent from the listing after 30 minutes of
+silence (`AGENT_DISPLAY_WINDOW_SECONDS`) so it stays short and current rather than accumulating every
+worker that ever registered. Within that window, the response exposes `status: "available"` when the
+heartbeat is fresh and `available` is true, otherwise `status: "busy"`; an offline agent is never
+shown. `GET /masterbuilder/api/agents` returns every recently-seen registered agent and a `models`
+list containing every model represented in that agent list, including busy agents, so the model
+selector does not disappear while a worker is occupied. The complete request/response and curl
+examples are in `docs/api.md`.
 
 The Task builder keeps a collapsed **Advanced** section at the bottom of the form, closed by default.
 Expanding it reveals the **Selected LLM Model** dropdown and, nested inside it, the **Registered
 agents** directory (itself collapsed). Expanding the agents directory shows each agent's name, model,
-and availability — only agents with a heartbeat in the last 30 minutes appear, so the list does not
-grow stale and unbounded. The Selected LLM Model dropdown is populated from the active `models`
-list and includes an any-model choice. A selected model is persisted in `payload.model`; tasks without
-that field are legacy any-model work.
+and state — only agents with a heartbeat in the last 30 minutes appear, so the list does not grow
+stale and unbounded. The Selected LLM Model dropdown is populated from all models in that agent list,
+regardless of whether each agent is available or busy, and includes an any-model choice. A selected
+model is persisted in `payload.model`; tasks without that field are legacy any-model work.
 
 Claims accept the agent model in the JSON body, `model` query parameter, or
 `X-MasterBuilder-Model`. A model-targeted task is claimable only by the exact same model. A caller

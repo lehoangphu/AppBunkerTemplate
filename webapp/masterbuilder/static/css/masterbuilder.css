@@ -366,7 +366,7 @@
   color: #0f766e;
 }
 
-.mb-agent-state.is-offline {
+.mb-agent-state.is-busy {
   color: var(--muted);
 }
 

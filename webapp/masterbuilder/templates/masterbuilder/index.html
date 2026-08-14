@@ -100,11 +100,11 @@
         <select id="mb-model" class="mb-input mb-select" {% if auth_enabled and not signed_in %}disabled{% endif %}>
           <option value="" data-i18n="option.anyModel">Any available model</option>
         </select>
-        <span class="mb-note" data-i18n="model.hint">Choices come from agents with a fresh heartbeat.</span>
+        <span class="mb-note" data-i18n="model.hint">Choices come from registered agents with a fresh heartbeat.</span>
       </label>
       <details class="mb-agents" id="mb-agents">
         <summary data-i18n="agents.heading">Registered agents</summary>
-        <p class="mb-note" data-i18n="agents.hint">Agents appear here while they send heartbeats.</p>
+        <p class="mb-note" data-i18n="agents.hint">Online agents appear here while they send heartbeats.</p>
         <p id="mb-agents-error" class="mb-note mb-note-warn" hidden></p>
         <ul id="mb-agents-list" class="mb-agents-list"></ul>
       </details>

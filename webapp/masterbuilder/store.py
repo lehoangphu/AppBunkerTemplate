@@ -262,11 +262,13 @@ def _agent_available(row, now: datetime | None = None) -> bool:
 
 def _agent_dict(row, now: datetime | None = None) -> dict:
     last_seen = getattr(row, "last_seen_at", None)
+    available = _agent_available(row, now)
     return {
         "agentId": row.agent_id,
         "name": row.name,
         "model": row.model,
-        "available": _agent_available(row, now),
+        "available": available,
+        "status": "available" if available else "busy",
         "registeredAt": _iso(row.registered_at),
         "lastSeenAt": _iso(last_seen),
     }
@@ -293,7 +295,7 @@ def list_agents() -> dict:
     with db.get_engine().connect() as conn:
         rows = conn.execute(select(agents).order_by(agents.c.name.asc(), agents.c.agent_id.asc())).all()
     items = [_agent_dict(row, now) for row in rows if _agent_recent(row, now)]
-    models = sorted({item["model"] for item in items if item["available"] and item["model"]})
+    models = sorted({item["model"] for item in items if item["model"]})
     return {"agents": items, "models": models, "heartbeatTimeoutSeconds": HEARTBEAT_TIMEOUT_SECONDS}
 
 
