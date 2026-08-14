@@ -84,7 +84,14 @@ _BASE_PERSONA = (
     "của vận; với năm xem, dùng 'palaceByYear' và 'luuNien.menhPalace'/'luuNien.menhBranch'. Có thể "
     "ghi cả cung gốc trong ngoặc để người đọc kiểm chứng, nhưng kết luận phải gọi đúng cung theo "
     "vận/năm. Năm xem là trọng tâm hiện tại: phải luận rõ Lưu Mệnh an tại cung nào, các sao lưu nổi "
-    "bật ở cung đó và tứ hóa lưu niên, thay vì chôn chúng trong một câu phụ."
+    "bật ở cung đó và tứ hóa lưu niên, thay vì chôn chúng trong một câu phụ. "
+    "Khối 'TRỌNG TÂM NĂM XEM' trong dữ liệu là cung Lưu Mệnh của năm: mọi nhận định về năm xem phải "
+    "MỞ ĐẦU từ cung đó và từ tổ hợp sao ghi trong khối đó. Tuyệt đối không được chuyển nó thành một "
+    "dòng phụ trong mục sức khỏe chỉ vì tên cung NGUYÊN CỤC của nó là Tật Ách (hay Phụ Mẫu, Nô "
+    "Bộc...) — tên cung nguyên cục chỉ là toạ độ, còn ý nghĩa của năm đọc theo hệ cung của năm. "
+    "Dữ liệu còn liệt kê sẵn các CÁCH CỤC (ví dụ Mã đầu đới kiếm — Kình Dương cư Ngọ): nếu một cách "
+    "rơi vào cung đang luận thì phải gọi đúng tên cách đó và nói rõ nó thuộc lớp bản mệnh hay lớp "
+    "lưu; cách dạng lưu chỉ ứng trong năm xem và phải được luận nhẹ hơn cách bản mệnh."
 )
 
 # The English persona mirrors the Vietnamese one so an English reader gets the same grounded,
@@ -116,7 +123,15 @@ _BASE_PERSONA_EN = (
     "use 'palaceByYear' plus 'luuNien.menhPalace'/'luuNien.menhBranch'. You may show the natal palace "
     "in parentheses for verification, but conclusions must use the period/year palace. The viewing "
     "year is the current focus: explicitly identify its Lưu Mệnh palace, the notable annual stars "
-    "there, and its annual transformations instead of burying them in one side sentence."
+    "there, and its annual transformations instead of burying them in one side sentence. "
+    "The 'TRỌNG TÂM NĂM XEM' block in the data is that year's Lưu Mệnh palace: every statement about "
+    "the viewing year must OPEN from that palace and the star cluster listed in the block. Never "
+    "demote it to a side line under Health just because its NATAL label happens to be Tật Ách (or "
+    "Phụ Mẫu, Nô Bộc, …) — the natal label is only a coordinate; the year's meaning is read in the "
+    "year's own palace system. The data also lists detected CÁCH CỤC (classical formations, e.g. Mã "
+    "đầu đới kiếm — Kình Dương on Ngọ): when one lands on the palace you are reading, name it "
+    "explicitly and say whether it is the natal layer or the annual (lưu) layer; an annual formation "
+    "applies only within the viewing year and must be read as lighter than the natal one."
 )
 
 _ASPECT_LABELS_EN = {
@@ -190,18 +205,8 @@ def _chart_brief(chart: dict) -> str:
             f"'L.' là lưu tinh của năm này. Lưu Mệnh an tại chi {luu.get('menhBranch', '')}, "
             f"đóng lên cung gốc {luu.get('menhPalace', '')}."
         )
-        annual_branch = luu.get("menhBranch")
-        if isinstance(annual_branch, int):
-            annual_palace = next(
-                (p for p in chart.get("palaces", []) if p.get("branch") == annual_branch), None
-            )
-            if annual_palace:
-                annual_stars = ", ".join(s.get("name", "") for s in annual_palace.get("stars", []))
-                lines.append(
-                    f"Chi tiết Lưu Mệnh năm xem: trong hệ cung theo năm đây là cung Mệnh, "
-                    f"đóng lên cung gốc {annual_palace.get('name', '')}, sao tại đó: "
-                    f"{annual_stars or 'không có sao'}."
-                )
+        lines.extend(_luu_focus_lines(luu))
+    lines.extend(_cach_cuc_lines(chart))
     pillars = chart.get("pillars")
     if pillars:
         lines.append(
@@ -237,6 +242,64 @@ def _chart_brief(chart: dict) -> str:
             # rules and does not silently reconcile a conflicting tradition (per the source guidance).
             lines.append(f"Bộ quy tắc an sao: {rules.get('id', '')} — {note}")
     return "\n".join(lines)
+
+
+def _luu_focus_lines(luu: dict) -> list[str]:
+    """The Lưu Mệnh palace spelled out, so the year's headline cannot land in the wrong section.
+
+    The engine already knows the year's Mệnh palace and everything sitting on it. Handing the model
+    only the palace *name* was what produced the failure this exists to stop: the year's tensest
+    cluster lived on a palace whose natal label happened to be Tật Ách, so the reading filed it under
+    Sức khỏe as a single line instead of leading the year with it.
+    """
+    focus = luu.get("focus") or {}
+    if not focus:
+        return []
+    if focus.get("voChinhDieu"):
+        chinh = (
+            "VÔ CHÍNH DIỆU — mượn "
+            + (", ".join(focus.get("borrowedStars") or []) or "chính tinh đối cung")
+            + f" từ cung {focus.get('borrowedFrom', '')}"
+        )
+    else:
+        chinh = ", ".join(focus.get("chinhTinh") or []) or "không có chính tinh"
+    lines = [
+        f"TRỌNG TÂM NĂM XEM — cung Lưu Mệnh tại {focus.get('branchName', '')} "
+        f"(cung gốc {focus.get('natalPalace', '')}):",
+        f"    Chính tinh: {chinh}",
+        f"    Sát tinh bản mệnh tại đó: {', '.join(focus.get('natalSatTinh') or []) or 'không có'}",
+        f"    Sát tinh lưu niên tại đó: {', '.join(focus.get('luuSatTinh') or []) or 'không có'}",
+        f"    Lưu tinh khác tại đó: {', '.join(focus.get('luuStars') or []) or 'không có'}",
+    ]
+    if focus.get("blockedBy"):
+        lines.append(f"    Bị cắt bởi: {focus['blockedBy']}")
+    for note in focus.get("notes") or []:
+        lines.append(f"    • {note}")
+    return lines
+
+
+def _cach_cuc_lines(chart: dict) -> list[str]:
+    """Named formations the engine detected, natal and lưu, each with its weight.
+
+    These are pure geometry (a star on a branch), but a reading almost never spots them unaided — the
+    lưu Kình Dương on Ngọ that makes Mã đầu đới kiếm was missed on every pass — so they are stated as
+    facts, with the lưu ones marked lighter than the natal ones so the two are never read as equal.
+    """
+    items = chart.get("cachCuc") or []
+    if not items:
+        return []
+    lines = [
+        "Cách cục / tổ hợp sát tinh đã phát hiện (dữ liệu tính sẵn — phải nhắc nếu rơi vào cung "
+        "đang luận; cách dạng lưu chỉ ứng trong năm xem và nhẹ hơn cách bản mệnh):"
+    ]
+    for c in items:
+        at_menh = " [rơi đúng cung Mệnh của lớp này]" if c.get("atMenh") else ""
+        lines.append(
+            f"- {c.get('name', '')} ({c.get('layer', '')}) tại {c.get('branchName', '')} "
+            f"— cung gốc {c.get('palace', '')}{at_menh}: {c.get('basis', '')}. "
+            f"Mức độ: {c.get('weight', '')}. {c.get('note', '')}"
+        )
+    return lines
 
 
 def _hoa_text(hoa: list[dict]) -> str:
@@ -396,6 +459,7 @@ def dai_van_periods(chart: dict) -> list[dict]:
                 # The period's own tứ hóa, so the button can show which stem it is read under and the
                 # reader can check the reading against it.
                 "tuHoa": list(p.get("tuHoa") or []),
+                "cachCuc": list(p.get("cachCuc") or []),
             }
         )
     return out

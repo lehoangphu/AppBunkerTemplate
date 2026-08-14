@@ -133,11 +133,30 @@ The engine implements the standard algorithm, verified against published "an sao
   branch). Phụ tinh do **not** make a palace "có chính diệu", so this cannot be inferred from a star
   list — the reading previously described such a palace by its minor stars alone and never said the
   major stars were borrowed. The same flags are carried on each đại vận.
-- **Lưu niên layer** — `luuNien` `{can, menhBranch, menhPalace, tuHoa, notes}` identifies the
-  viewing year's Lưu Mệnh at the year branch and the natal palace it overlays. Each `tuHoa` item
+- **Lưu niên layer** — `luuNien` `{can, menhBranch, menhPalace, focus, cachCuc, tuHoa, notes}` identifies
+  the viewing year's Lưu Mệnh at the year branch and the natal palace it overlays. Each `tuHoa` item
   retains its natal `palace` and also exposes `palaceByYear`, the palace name after rotating the
   twelve labels to that year's Lưu Mệnh. The reader prompt must use `palaceByYear` for annual
   conclusions and may show the natal palace only for verification.
+- **Lưu Mệnh focus — the year's centre of gravity** — `luuNien.focus`
+  `{branch, branchName, natalPalace, chinhTinh, voChinhDieu, borrowedFrom, borrowedStars,
+  natalSatTinh, luuSatTinh, luuStars, blockedBy, cachCuc, notes}` describes the Lưu Mệnh palace in
+  full. Naming the palace was not enough: the year's tensest cluster can sit on a palace whose
+  *natal* label is Tật Ách, and the reading kept filing it as one line under Sức khỏe instead of
+  leading the year with it. `focus.notes` states outright that this palace is the year's headline and
+  must not be demoted because of its natal label, counts the sát tinh gathered there across both
+  layers, and repeats any formation landing on it. `_luu_focus` builds it; `llm._luu_focus_lines`
+  renders it into the brief under the heading `TRỌNG TÂM NĂM XEM`.
+- **Cách cục — named classical formations** (`chart.cachCuc`) — formations decided by **position
+  alone**, so the engine states them as facts rather than hoping the model spots the coincidence (it
+  never did). `_cach_cuc` detects **Mã đầu đới kiếm** (Kình Dương on Ngọ), **Kình Đà giáp** (a palace
+  with Kình one side and Đà the other — always the Lộc Tồn palace, since Kình is Lộc Tồn +1 and Đà is
+  −1), **Không Kiếp đồng cung** and **Hỏa Linh đồng cung**. Each entry carries `layer` (`bản mệnh` or
+  `lưu niên`), `basis` (the exact rule that fired), `weight` — a lưu formation is built from the
+  year's flowing stars, so it applies only within the viewing year and is explicitly read *lighter*
+  than the natal one — and `atMenh`, true when it lands on that layer's own Mệnh, which is where all
+  of these are strongest. The natal-layer entries for a period's own palace are also copied onto that
+  đại vận as `cachCuc` and summarised into its `tuHoaNotes`.
 - **Lưu niên coincidences** — `luuNien` resolves the viewing year's four
   transformations onto their palaces and states what changes their meaning: a lưu Hóa Lộc landing on
   Lộc Tồn (**song Lộc thủ** that palace), a lưu hóa repeating or opposing a natal hóa on the same
@@ -300,7 +319,7 @@ comparable reader interprets. Instead:
   of the major-period arc **for every period that begins at or before age 80** — the trajectory,
   which decades look strongest and hardest and why — with no year-by-year detail. `periods[]` is pure
   maths (no model call):
-  `{index, startAge, endAge, startYear, endYear, palace, branchName, menhBranch, menhPalace, can, stars[], voChinhDieu, borrowedStars[], borrowedFrom, tuHoa[]}` for each readable
+  `{index, startAge, endAge, startYear, endYear, palace, branchName, menhBranch, menhPalace, can, stars[], voChinhDieu, borrowedStars[], borrowedFrom, tuHoa[], cachCuc[]}` for each readable
   period. **Only periods beginning at or before age 80 are returned** (`llm._DAI_VAN_AGE_LIMIT`).
   The limit selects whole periods and **never truncates one**: every returned period shows its full
   ten-year span, identical to the `daiHan` printed in the chart cell. Age→civil-year uses âm-age 1 =
@@ -1000,7 +1019,12 @@ hides itself.
   The đại vận tứ hóa, vô chính diệu / mượn sao and the lưu-niên coincidences were all *derivable* from
   the chart but not *stated* in it, so the model derived them — and got the đại vận set wrong for
   every period. The engine now also states the rotated `palaceByVan` / `palaceByYear` names and the
-  Lưu Mệnh overlay, so a reading does not accidentally use natal palace names for a vận or year.
+  Lưu Mệnh overlay, so a reading does not accidentally use natal palace names for a vận or year — and
+  the same lesson applied twice more: the **Lưu Mệnh focus block** and the **cách cục list** are both
+  things a reading could in principle have derived from the star positions and reliably did not. A
+  lưu Kình Dương on Ngọ is textbook *Mã đầu đới kiếm* and went unmentioned on every pass, and the
+  year's tensest palace kept being demoted to a health footnote because its natal label said Tật Ách.
+  Both are now stated, with the lưu layer marked lighter than the natal one.
 - **The độ sáng table follows one school and is not being re-tuned per star.** `_BRIGHTNESS` is a
   single 14×12 table validated as a whole against the tuvi.vn reference chart the rest of the engine
   is verified against, and it is the same table the reading is told to quote verbatim. Individual
