@@ -78,7 +78,13 @@ _BASE_PERSONA = (
     "của năm dương lịch mở vận, không lấy tứ hóa bản mệnh thay cho tứ hóa vận, và không nói rằng "
     "mọi đại vận dùng chung một bộ tứ hóa — mỗi vận có can riêng nên bộ tứ hóa khác nhau. "
     "Một cung được ghi VÔ CHÍNH DIỆU thì phải luận qua chính tinh mượn từ cung xung chiếu đã nêu "
-    "trong dữ liệu, và nói rõ là mượn."
+    "trong dữ liệu, và nói rõ là mượn. Khi luận đại vận hoặc lưu niên, KHÔNG được dùng tên cung "
+    "nguyên cục như thể đó là tên cung của lớp vận/năm: phải xoay hệ mười hai cung theo Mệnh của "
+    "lớp đang luận. Với đại vận, dùng trường 'palaceByVan' của từng tứ hóa và 'menhPalace'/'menhBranch' "
+    "của vận; với năm xem, dùng 'palaceByYear' và 'luuNien.menhPalace'/'luuNien.menhBranch'. Có thể "
+    "ghi cả cung gốc trong ngoặc để người đọc kiểm chứng, nhưng kết luận phải gọi đúng cung theo "
+    "vận/năm. Năm xem là trọng tâm hiện tại: phải luận rõ Lưu Mệnh an tại cung nào, các sao lưu nổi "
+    "bật ở cung đó và tứ hóa lưu niên, thay vì chôn chúng trong một câu phụ."
 )
 
 # The English persona mirrors the Vietnamese one so an English reader gets the same grounded,
@@ -103,7 +109,14 @@ _BASE_PERSONA_EN = (
     "substitute the natal set, and never claim every period shares one set of transformations — "
     "each period has its own stem and therefore its own set. "
     "A palace marked VÔ CHÍNH DIỆU (no major star) must be read through the major stars borrowed "
-    "from the facing palace, as named in the data, and you must say they are borrowed."
+    "from the facing palace, as named in the data, and you must say they are borrowed. When reading "
+    "a major period or the viewing year, NEVER use natal palace names as if they were the layer's names: "
+    "rotate the twelve palace labels to the Mệnh of the layer. For a major period use each "
+    "transformation's 'palaceByVan' plus that period's 'menhPalace'/'menhBranch'; for the viewing year "
+    "use 'palaceByYear' plus 'luuNien.menhPalace'/'luuNien.menhBranch'. You may show the natal palace "
+    "in parentheses for verification, but conclusions must use the period/year palace. The viewing "
+    "year is the current focus: explicitly identify its Lưu Mệnh palace, the notable annual stars "
+    "there, and its annual transformations instead of burying them in one side sentence."
 )
 
 _ASPECT_LABELS_EN = {
@@ -171,10 +184,24 @@ def _chart_brief(chart: dict) -> str:
         lines.append(f"Lai nhân cung: {chart['laiNhanCung']}.")
     view = chart.get("viewYear")
     if view:
+        luu = chart.get("luuNien") or {}
         lines.append(
             f"Năm xem: {view['yearName']} ({view['year']}), {view['age']} tuổi — sao có tiền tố "
-            "'L.' là lưu tinh của năm này."
+            f"'L.' là lưu tinh của năm này. Lưu Mệnh an tại chi {luu.get('menhBranch', '')}, "
+            f"đóng lên cung gốc {luu.get('menhPalace', '')}."
         )
+        annual_branch = luu.get("menhBranch")
+        if isinstance(annual_branch, int):
+            annual_palace = next(
+                (p for p in chart.get("palaces", []) if p.get("branch") == annual_branch), None
+            )
+            if annual_palace:
+                annual_stars = ", ".join(s.get("name", "") for s in annual_palace.get("stars", []))
+                lines.append(
+                    f"Chi tiết Lưu Mệnh năm xem: trong hệ cung theo năm đây là cung Mệnh, "
+                    f"đóng lên cung gốc {annual_palace.get('name', '')}, sao tại đó: "
+                    f"{annual_stars or 'không có sao'}."
+                )
     pillars = chart.get("pillars")
     if pillars:
         lines.append(
@@ -249,15 +276,28 @@ def _tu_hoa_lines(chart: dict) -> list[str]:
                 borrowed = ", ".join(p.get("borrowedStars") or []) or "không có"
                 head += f" [vô chính diệu — mượn {borrowed} từ {p.get('borrowedFrom', '')}]"
             lines.append(head)
+            for item in p.get("tuHoa") or []:
+                if item.get("palaceByVan"):
+                    lines.append(
+                        f"    {item.get('label', '')} {item.get('star', '')}: cung theo vận "
+                        f"{item['palaceByVan']} (cung gốc {item.get('palace', '')})"
+                    )
             for note in p.get("tuHoaNotes") or []:
                 lines.append(f"    • {note}")
     luu = chart.get("luuNien") or {}
     if luu.get("tuHoa"):
         view = chart.get("viewYear") or {}
         lines.append(
-            f"Tứ hóa LƯU NIÊN năm xem ({view.get('yearName', '')}, can {luu.get('can', '')}): "
+            f"Tứ hóa LƯU NIÊN năm xem ({view.get('yearName', '')}, can {luu.get('can', '')}), "
+            f"Lưu Mệnh tại chi {luu.get('menhBranch', '')} (cung gốc {luu.get('menhPalace', '')}): "
             + _hoa_text(luu.get("tuHoa"))
         )
+        for item in luu.get("tuHoa") or []:
+            if item.get("palaceByYear"):
+                lines.append(
+                    f"    {item.get('label', '')} {item.get('star', '')}: cung theo năm "
+                    f"{item['palaceByYear']} (cung gốc {item.get('palace', '')})"
+                )
         for note in luu.get("notes") or []:
             lines.append(f"    • {note}")
     return lines
@@ -346,6 +386,8 @@ def dai_van_periods(chart: dict) -> list[dict]:
                 "endYear": birth_year + end_age - 1,
                 "palace": p["palace"],
                 "branchName": p["branchName"],
+                "menhBranch": p.get("menhBranch"),
+                "menhPalace": p.get("menhPalace", ""),
                 "can": p.get("can", ""),
                 "stars": list(p.get("stars") or []),
                 "voChinhDieu": bool(p.get("voChinhDieu")),
@@ -387,7 +429,9 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
                 "-> liver, tendons; Fire -> heart, blood, warmth; Earth -> spleen/stomach, digestion, "
                 "joints and bones), and explain WHY from the chart (e.g. an element that is too strong "
                 "over-controls another; a branch clash such as Sửu-Mùi or Thìn phá Sửu unsettles Earth). "
-                "Then say which upcoming đại vận or run of years eases or aggravates it."
+                "Then say which upcoming đại vận or run of years eases or aggravates it. Start with "
+                "the viewing year: identify Lưu Mệnh and the annual stars/transformations in its "
+                "rotated palace before discussing the natal Health palace."
             )
         elif key == "tai_bach":
             aspect_note = (
@@ -431,7 +475,9 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
                 "trầm; Mộc -> gan, gân; Hỏa -> tim, huyết, sự ấm; Thổ -> tỳ vị, tiêu hóa, khớp và "
                 "xương), và giải thích LÝ DO từ lá số (ví dụ một hành quá vượng thì khắc hành khác; "
                 "một thế xung như Sửu-Mùi hay Thìn phá Sửu làm Thổ bất an). Sau đó nêu đại vận hoặc "
-                "giai đoạn năm sắp tới giúp cải thiện hay làm nặng thêm."
+                "giai đoạn năm sắp tới giúp cải thiện hay làm nặng thêm. Hãy bắt đầu bằng năm xem hiện "
+                "tại: xác định Lưu Mệnh và các sao/tứ hóa lưu niên trong cung đã xoay theo năm, rồi "
+                "mới đi vào cung Tật Ách nguyên cục."
             )
         elif key == "tai_bach":
             aspect_note = (
@@ -542,11 +588,18 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
         + (", ".join(period.get("borrowedStars") or []) or "chính tinh đối cung")
         + f" từ cung {period.get('borrowedFrom', '')}"
     )
+    van_hoa_text = "; ".join(
+        f"{item.get('label', '')} {item.get('star', '')} ở cung theo vận "
+        f"{item.get('palaceByVan', item.get('palace', ''))} (gốc {item.get('palace', '')})"
+        for item in period.get("tuHoa") or []
+    )
     header = (
         f"Đại vận {period['index']}: {period['startAge']}-{end_age} tuổi, "
         f"cung {period['palace']} tại {period['branchName']}, can cung đại vận "
         f"{period.get('can', '?')} (Ngũ Hổ Độn), các sao: {stars_text}.\n"
-        f"Tứ hóa CỦA ĐẠI VẬN NÀY (bắt buộc dùng đúng bộ này): {_hoa_text(period.get('tuHoa'))}."
+        f"Mệnh theo vận: cung {period.get('menhPalace', '')} tại {period.get('branchName', '')}.\n"
+        f"Tứ hóa CỦA ĐẠI VẬN NÀY (bắt buộc dùng đúng bộ này và palaceByVan, không dùng chỉ tên "
+        f"cung nguyên cục): {van_hoa_text}."
     )
     for note in period.get("tuHoaNotes") or []:
         header += f"\n  • {note}"
@@ -556,7 +609,7 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
             _BASE_PERSONA_EN
             + " Interpret in DETAIL the single major period (đại vận) described below. Structure the "
             + "answer in three parts, plain text only: (1) an opening paragraph naming the main theme "
-            + "of this period — how the palace, major stars, tứ hóa and the five elements interact; "
+            + "of this period — how the rotated period palace, major stars, tứ hóa and the five elements interact; "
             + "(2) a year-by-year reading, one line per year, each line beginning with the civil year "
             + "and its can-chi, e.g. '2026 Bính Ngọ:', followed by 2-3 sentences on that year's trend "
             + "from how the year's can-chi meets the chart; (3) a final part beginning 'Notes:' with "
@@ -568,7 +621,7 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
         instructions = (
             _BASE_PERSONA
             + " Hãy luận giải CHI TIẾT đúng một đại vận được mô tả dưới đây. Trình bày ba phần, chỉ "
-            + "dùng văn bản thuần: (1) một đoạn mở đầu nêu chủ đề chính của đại vận — cung, chính tinh, "
+            + "dùng văn bản thuần: (1) một đoạn mở đầu nêu chủ đề chính của đại vận — cung theo vận, chính tinh, "
             + "tứ hóa và ngũ hành tương tác ra sao; (2) luận giải TỪNG NĂM, mỗi năm một dòng, bắt đầu "
             + "bằng năm dương lịch và can chi, ví dụ '2026 Bính Ngọ:', rồi 2-3 câu về xu hướng năm đó "
             + "từ cách can chi của năm gặp lá số; (3) phần cuối bắt đầu bằng 'Lưu ý:' gồm 2-3 điều cần "
