@@ -114,6 +114,65 @@
   line-height: 1.5;
 }
 
+.mb-field-instruction {
+  position: relative;
+}
+
+.mb-talk-wave {
+  position: absolute;
+  inset: 2.55rem 0.7rem 0.7rem;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.mb-talk-wave.is-visible {
+  opacity: 1;
+}
+
+.mb-talk-wave[hidden] {
+  display: none;
+}
+
+.mb-talk-wave-panel {
+  width: min(100%, 28rem);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.mb-talk-wave-bars {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: end;
+  gap: 0.22rem;
+  width: 100%;
+  height: clamp(3.8rem, 24vh, 7rem);
+}
+
+.mb-talk-wave-bar {
+  height: 0.9rem;
+  border-radius: 999px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 72%, white), var(--accent));
+  opacity: 0.38;
+  transform-origin: center bottom;
+  transform: scaleY(0.2);
+  transition: transform 80ms linear, opacity 80ms linear;
+}
+
+.mb-btn-talk.is-listening + .mb-talk-status {
+  min-height: 1.25rem;
+}
+
 /* Instruction field header: the label on the left, the maximize control on the right. */
 .mb-field-head {
   display: flex;

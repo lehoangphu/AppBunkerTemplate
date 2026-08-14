@@ -149,6 +149,18 @@ user dictate instead of type. It has two moving parts, and both stay server-side
    The button flips to **"Stop & format"** while listening, with a pulsing red dot and a live status
    line.
 
+   **A speaking-only waveform confirms the active microphone.** While dictation is armed, the client
+   opens a second `getUserMedia` stream on the **same selected microphone** (the explicit headset
+   `deviceId` when one is chosen, otherwise the browser default), feeds it into a Web Audio
+   `AnalyserNode`, and computes a small RMS level from the time-domain samples on every animation
+   frame. When that level crosses `WAVE_SPEECH_THRESHOLD` (**0.06**) the instruction textarea is
+   temporarily covered by a translucent overlay of animated bars, so the user can see that this mic
+   — and not some other one — is hearing them. The overlay does **not** show merely because the app
+   is listening: it appears only while speech is detected, then lingers for `WAVE_IDLE_HOLD_MS`
+   (**900 ms**) so the bars do not flicker between words, and disappears again when the speaker goes
+   quiet. Stopping dictation, canceling it, or switching microphones tears that meter stream down and
+   hides the overlay immediately.
+
    **The token is refreshed for the whole recording, so long dictations work.** The Speech
    authorization token lives only ~10 minutes and is minted once, when listening starts. A recording
    that outlives it — a multi-minute dictation, or even a short one begun a while after the token was

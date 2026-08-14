@@ -86,6 +86,7 @@
       "talk.micSwitched": "Switched to {device}.",
       "talk.micSwitchedBack": "Switched back to the built-in microphone.",
       "talk.listeningPrefix": "Listening… ",
+      "talk.waveAria": "Microphone input level",
       "talk.recognitionStopped": "Recognition stopped",
       "talk.couldNotStart": "Could not start listening: ",
       "talk.noSpeech": "No speech was recognised. Try again.",
@@ -193,6 +194,7 @@
       "talk.micSwitched": "Đã chuyển sang {device}.",
       "talk.micSwitchedBack": "Đã chuyển lại micro tích hợp.",
       "talk.listeningPrefix": "Đang nghe… ",
+      "talk.waveAria": "Mức tín hiệu micro",
       "talk.recognitionStopped": "Nhận dạng đã dừng",
       "talk.couldNotStart": "Không thể bắt đầu nghe: ",
       "talk.noSpeech": "Không nhận được giọng nói. Hãy thử lại.",
@@ -301,6 +303,8 @@
   const talkRow = document.getElementById("mb-talk-row");
   const talkBtn = document.getElementById("mb-talk");
   const talkStatus = document.getElementById("mb-talk-status");
+  const talkWave = document.getElementById("mb-talk-wave");
+  const talkWaveBars = document.getElementById("mb-talk-wave-bars");
 
   // Confirm overlay.
   const confirmOverlay = document.getElementById("mb-confirm");
@@ -1238,7 +1242,149 @@
     // "whatever the browser calls default", which is what iOS gives us — it routes to the AirPods
     // itself and does not offer them as a separately selectable input.
     mic: null,
+    meter: null,
+    speaking: false,
+    speechHoldUntil: 0,
   };
+
+  const WAVE_BAR_COUNT = 20;
+  const WAVE_SPEECH_THRESHOLD = 0.06;
+  const WAVE_IDLE_HOLD_MS = 900;
+
+  function createWaveBars() {
+    if (!talkWaveBars || talkWaveBars.childElementCount) {
+      return;
+    }
+    for (let i = 0; i < WAVE_BAR_COUNT; i += 1) {
+      const bar = document.createElement("span");
+      bar.className = "mb-talk-wave-bar";
+      talkWaveBars.appendChild(bar);
+    }
+  }
+
+  function resetWaveBars() {
+    if (!talkWaveBars) {
+      return;
+    }
+    Array.prototype.forEach.call(talkWaveBars.children, function (bar) {
+      bar.style.transform = "scaleY(0.2)";
+      bar.style.opacity = "0.38";
+    });
+  }
+
+  function setWaveVisible(visible) {
+    if (!talkWave) {
+      return;
+    }
+    if (visible) {
+      talkWave.hidden = false;
+      requestAnimationFrame(function () {
+        talkWave.classList.add("is-visible");
+      });
+      return;
+    }
+    talkWave.classList.remove("is-visible");
+    talkWave.hidden = true;
+  }
+
+  function renderWaveLevel(level) {
+    if (!talkWaveBars) {
+      return;
+    }
+    const bars = talkWaveBars.children;
+    const count = bars.length || 1;
+    const active = level > 0 ? Math.max(1, Math.round(level * count)) : 0;
+    for (let i = 0; i < count; i += 1) {
+      const distance = active ? Math.max(0, active - i) / active : 0;
+      const strength = Math.max(0.16, Math.min(1, distance || (i < active ? 1 : 0.16)));
+      const height = (0.18 + (0.82 * strength)) * (active && i < active ? 1 : 0.34);
+      bars[i].style.transform = "scaleY(" + height.toFixed(3) + ")";
+      bars[i].style.opacity = (active && i < active ? 0.95 : 0.26).toFixed(2);
+    }
+  }
+
+  function stopMeter() {
+    if (!talk.meter) {
+      setWaveVisible(false);
+      resetWaveBars();
+      talk.speaking = false;
+      talk.speechHoldUntil = 0;
+      return;
+    }
+    if (talk.meter.rafId) {
+      cancelAnimationFrame(talk.meter.rafId);
+    }
+    if (talk.meter.stream) {
+      talk.meter.stream.getTracks().forEach(function (track) {
+        try { track.stop(); } catch (_e) { /* ignore */ }
+      });
+    }
+    if (talk.meter.source) {
+      try { talk.meter.source.disconnect(); } catch (_e) { /* ignore */ }
+    }
+    if (talk.meter.analyser) {
+      try { talk.meter.analyser.disconnect(); } catch (_e) { /* ignore */ }
+    }
+    if (talk.meter.context) {
+      try { talk.meter.context.close(); } catch (_e) { /* ignore */ }
+    }
+    talk.meter = null;
+    talk.speaking = false;
+    talk.speechHoldUntil = 0;
+    setWaveVisible(false);
+    resetWaveBars();
+  }
+
+  async function startMeter(mic) {
+    stopMeter();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !talkWave) {
+      return;
+    }
+    const constraints = mic && mic.deviceId
+      ? { audio: { deviceId: { exact: mic.deviceId } } }
+      : { audio: true };
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (_e) {
+      return;
+    }
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      stream.getTracks().forEach(function (track) { track.stop(); });
+      return;
+    }
+    const context = new AudioCtx();
+    const source = context.createMediaStreamSource(stream);
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.75;
+    source.connect(analyser);
+    const data = new Uint8Array(analyser.fftSize);
+    talk.meter = { context: context, source: source, analyser: analyser, data: data, stream: stream, rafId: 0 };
+    const tick = function () {
+      if (!talk.meter || talk.meter.analyser !== analyser) {
+        return;
+      }
+      analyser.getByteTimeDomainData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i += 1) {
+        const sample = (data[i] - 128) / 128;
+        sum += sample * sample;
+      }
+      const rms = Math.sqrt(sum / data.length);
+      const now = Date.now();
+      if (rms >= WAVE_SPEECH_THRESHOLD) {
+        talk.speechHoldUntil = now + WAVE_IDLE_HOLD_MS;
+      }
+      const visible = talk.listening && now < talk.speechHoldUntil;
+      talk.speaking = visible;
+      setWaveVisible(visible);
+      renderWaveLevel(visible ? Math.min(1, rms / 0.22) : 0);
+      talk.meter.rafId = requestAnimationFrame(tick);
+    };
+    talk.meter.rafId = requestAnimationFrame(tick);
+  }
 
   // --- AirPods / Bluetooth microphone ---------------------------------------
   //
@@ -1382,6 +1528,9 @@
     talkBtn.classList.toggle("is-listening", listening);
     talkBtn.setAttribute("aria-pressed", listening ? "true" : "false");
     talkBtn.querySelector(".mb-talk-label").textContent = listening ? t("talk.stop") : t("talk.label");
+    if (!listening) {
+      stopMeter();
+    }
   }
 
   async function loadSdk() {
@@ -1511,6 +1660,7 @@
           talk.mic = mic;
           startTokenRefresh(recognizer);
           renderMicIndicator(mic);
+          startMeter(mic);
           resolve();
         },
         function (err) {
@@ -1680,6 +1830,10 @@
     if (ok && body && body.talkToEdit) {
       talk.supported = true;
       talkRow.hidden = false;
+      createWaveBars();
+      if (talkWave) {
+        talkWave.setAttribute("aria-label", t("talk.waveAria"));
+      }
       // If microphone permission was granted on an earlier visit the device labels are already
       // readable, so the AirPods indicator can be correct before the button is ever pressed.
       refreshMic();
@@ -1767,6 +1921,9 @@
     // dynamically built cells (empty-state) pick up the new language.
     if (talk.listening !== undefined) {
       setTalkState(talk.listening);
+    }
+    if (talkWave) {
+      talkWave.setAttribute("aria-label", t("talk.waveAria"));
     }
     // The AirPods indicator's tooltip/aria-label is built from a translated string, so re-render it.
     renderMicIndicator(talk.mic);
