@@ -70,6 +70,13 @@
           <button class="mb-btn mb-btn-talk" id="mb-talk" type="button" aria-pressed="false"
                   data-sdk-url="{{ url_for('masterbuilder.static', filename='vendor/speech.sdk.bundle-min.js') }}">
             <span class="mb-talk-dot" aria-hidden="true"></span>
+            <span class="mb-talk-airpods" id="mb-talk-airpods" hidden aria-hidden="true" title="">
+              <!-- AirPods glyph: two stems with their buds, drawn from currentColor so it
+                   inherits the button's state colour (including the listening red). -->
+              <svg viewBox="0 0 24 24" width="16" height="16" focusable="false" aria-hidden="true">
+                <path fill="currentColor" d="M8 2.5A3.5 3.5 0 0 0 4.5 6v2.2a3.5 3.5 0 0 0 2.6 3.39V18a2.4 2.4 0 0 0 4.8 0V6A3.5 3.5 0 0 0 8 2.5Zm0 1.8A1.7 1.7 0 0 1 9.7 6v3.9a1.7 1.7 0 1 1-3.4 0V6A1.7 1.7 0 0 1 8 4.3Zm8 -1.8A3.5 3.5 0 0 0 12.5 6v12a2.4 2.4 0 0 0 4.8 0v-6.41A3.5 3.5 0 0 0 19.5 8.2V6A3.5 3.5 0 0 0 16 2.5Zm0 1.8A1.7 1.7 0 0 1 17.7 6v3.9a1.7 1.7 0 1 1-3.4 0V6A1.7 1.7 0 0 1 16 4.3Z"/>
+              </svg>
+            </span>
             <span class="mb-talk-label" data-i18n="talk.label">Talk to edit</span>
           </button>
           <span id="mb-talk-status" class="mb-note mb-talk-status" role="status" aria-live="polite"></span>

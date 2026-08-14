@@ -602,6 +602,24 @@
   flex: 0 0 auto;
 }
 
+/* The AirPods indicator inside the Talk to edit button. Shown only while a Bluetooth
+   headset is the microphone in use, so the button says which mic it is listening on. */
+.mb-talk-airpods {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-right: -0.15rem;
+  color: var(--accent);
+}
+
+.mb-talk-airpods[hidden] {
+  display: none;
+}
+
+.mb-btn-talk.is-listening .mb-talk-airpods {
+  color: inherit;
+}
+
 .mb-btn-talk.is-listening {
   border-color: #d1242f;
   color: #d1242f;

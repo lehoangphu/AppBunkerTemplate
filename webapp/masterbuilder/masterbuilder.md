@@ -168,6 +168,42 @@ user dictate instead of type. It has two moving parts, and both stay server-side
    *"Failed to fetch dynamically imported module"*, which killed the feature. Serving our own copy
    removes that dependency. To update it, drop a newer browser bundle from the npm package
    (`distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js`) into that folder.
+
+   **AirPods (and any Bluetooth headset) are used automatically, and the button says so.** On a
+   phone the user is usually wearing AirPods, and the microphone that should be listening is the one
+   in their ears — not the one at the bottom of the handset. Two different things have to happen and
+   which applies depends on the platform, so both are handled:
+
+   - **iOS/macOS route audio at the system level.** `enumerateDevices` reports a single default-ish
+     input already *named* after the headset, so there is nothing to select — the job is to notice
+     and say so. The code deliberately passes **no** `deviceId` here; overriding the system route
+     buys nothing and risks fighting it.
+   - **Android and desktop Chrome enumerate the headset as its own `audioinput`**, while the default
+     may still be the built-in mic. The job there is to pick the headset's `deviceId` explicitly, via
+     `AudioConfig.fromMicrophoneInput(deviceId)` instead of `fromDefaultMicrophoneInput()`.
+
+   Detection is by device **label** (`/airpod|beats|bluetooth|hands-free|headset|headphone|bt|wireless/i`),
+   because that is the only signal a browser exposes — there is no "is this Bluetooth" flag on a
+   `MediaDeviceInfo`. **Labels are blank until microphone permission has been granted**, which is why
+   `startListening` calls `getUserMedia({audio:true})` itself first (`primeDeviceLabels`, the probe
+   stream is stopped immediately) rather than letting the SDK raise the prompt: the choice of mic has
+   to be made *before* the recogniser is built. Before permission has ever been granted there is
+   nothing to detect and the indicator simply stays hidden — the feature disables only itself.
+
+   **The switch also happens mid-dictation.** A `devicechange` listener re-reads the device list; if
+   the preferred microphone has changed while listening, `switchMic` stops and closes the current
+   recogniser and starts a new one on the new input, **keeping the transcript so far** (`talk.chunks`
+   is untouched), and the status line says which mic it moved to. Putting AirPods in — or pulling
+   them out — mid-sentence therefore moves the microphone with nothing for the user to press. The
+   deliberate stop is not reported as an error (`canceled` ignores events while `talk.switching` is
+   set, or from a recogniser that is no longer the current one), and if the user presses
+   "Stop & format" during the reconnect the new recogniser is stopped rather than left running.
+
+   The indicator itself is an inline **AirPods SVG glyph inside the Talk to edit button**
+   (`#mb-talk-airpods`), drawn in `currentColor` so it inherits the button's state colour including
+   the listening red, with a translated `title`/`aria-label` naming the device ("Using Phu's AirPods
+   Pro for the microphone"). It is refreshed on load (so a returning user with permission already
+   granted sees it before pressing anything), on every `devicechange`, and on the language toggle.
 2. **LLM shaping on the server.** Pressing "Stop & format" stops recognition and POSTs the raw
    transcript to `POST /masterbuilder/api/format`, which asks **gpt-5.6-terra** (Azure OpenAI, v1
    Responses API) to turn it into a crisp task instruction, and drops the result back into the box.
@@ -638,6 +674,7 @@ is fetched only by the retrieval endpoint that asks for it.
 | --- | --- |
 | Database unreachable / unconfigured | `/api` returns `503 unavailable`; the dashboard shows an explanatory empty state; the app still imports and `/`, `/health` stay green. `RUNTIME_ERRORS = (SQLAlchemyError, OSError, RuntimeError)`. |
 | Azure Speech unconfigured (`AZURE_SPEECH_KEY`/`_REGION` unset) | `talkToEdit: false` → the "Talk to edit" row is hidden; `POST /speech/token` returns `503`. Typing still works. |
+| No microphone permission yet, or a browser without `enumerateDevices` | Device labels are blank, so no wireless mic can be identified: the AirPods indicator stays hidden and recognition uses the default input. Dictation is unaffected. |
 | LLM unconfigured (`AZURE_OPENAI_TERRA_*` unset) | `talkToEdit: false` → the control is hidden; `POST /api/format` returns `503`. Typing still works. |
 | `MASTERBUILDER_API_TOKEN` unset | API is open; `/config.apiAuth = false`. |
 | The stale sweep fails (DB blip mid-housekeeping) | Swallowed: `_maybe_reclaim_stale` never raises, so the read or claim it piggybacks on still succeeds. The task is simply reclaimed on a later call. |
@@ -699,6 +736,16 @@ safe.
   get unique ids (no double-work) via `FOR UPDATE SKIP LOCKED`.
 - Token auth: no token / wrong token → `401`; correct bearer → `200`; same-origin dashboard fetch →
   `200` without a token; `/config.apiAuth` true when set.
+- **AirPods microphone** (22 assertions in a real Chromium, `navigator.mediaDevices` and
+  `window.SpeechSDK` stubbed so no Azure minutes are spent and the recogniser's audio input can be
+  observed): no icon with only a built-in mic; the icon appears on `devicechange` when a headset
+  connects, names the device in its `title` and `aria-label`, and sits inside the button; starting a
+  dictation builds the recogniser on the headset's `deviceId` (`device:bt-9`, not the phone mic);
+  pulling the headset out mid-dictation rebuilds on the default input, stops **and closes** the old
+  recogniser, hides the icon and stays listening; putting it back switches to it again; the iOS shape
+  (system-routed, headset *is* the default) is detected but passes **no** `deviceId`; unlabelled
+  devices (no permission) claim nothing and show nothing; the tooltip translates; no uncaught page
+  errors throughout.
 - **Task heartbeats / stale recovery** (33 assertions, all passing against local Postgres through the
   real Flask routes): `/config` reports `taskHeartbeatIntervalSeconds: 600` and
   `taskStaleTimeoutSeconds: 1800`; a claim stamps `heartbeatAt`, records `agentId` and starts at
@@ -731,6 +778,10 @@ safe.
   the queue, so on a completely idle queue an abandoned task is requeued the moment the next agent
   polls rather than exactly at the 30-minute mark. That is harmless (the only consumer is an agent
   asking for work) but it is not a wall-clock guarantee.
+- **AirPods detection is by device label**, because a browser exposes no "this input is Bluetooth"
+  flag. A headset whose OS label matches none of the known words (a renamed device, an unusual
+  locale) is treated as an ordinary mic — it still works, it just is not badged or preferred. A
+  *wired* headset is likewise indistinguishable from the built-in mic.
 - **`payload` is opaque.** MasterBuilder does not validate or interpret it beyond "must be a JSON
   object"; the meaning is entirely between the task author and the worker prompt.
 - **Not deployed to production** unless explicitly shipped; the pull prompt targets localhost until

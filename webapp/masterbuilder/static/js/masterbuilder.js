@@ -81,6 +81,10 @@
       "add.failure": "Could not add the task ({status}).",
       "talk.prep": "Preparing microphone…",
       "talk.listeningStart": "Listening… speak now, then press “Stop & format”.",
+      "talk.listeningStartMic": "Listening on {device}… speak now, then press “Stop & format”.",
+      "talk.micIndicator": "Using {device} for the microphone",
+      "talk.micSwitched": "Switched to {device}.",
+      "talk.micSwitchedBack": "Switched back to the built-in microphone.",
       "talk.listeningPrefix": "Listening… ",
       "talk.recognitionStopped": "Recognition stopped",
       "talk.couldNotStart": "Could not start listening: ",
@@ -184,6 +188,10 @@
       "add.failure": "Không thể thêm công việc ({status}).",
       "talk.prep": "Đang chuẩn bị micro…",
       "talk.listeningStart": "Đang nghe… hãy nói, rồi nhấn “Dừng & định dạng”.",
+      "talk.listeningStartMic": "Đang nghe qua {device}… hãy nói, rồi nhấn “Dừng & định dạng”.",
+      "talk.micIndicator": "Đang dùng micro của {device}",
+      "talk.micSwitched": "Đã chuyển sang {device}.",
+      "talk.micSwitchedBack": "Đã chuyển lại micro tích hợp.",
       "talk.listeningPrefix": "Đang nghe… ",
       "talk.recognitionStopped": "Nhận dạng đã dừng",
       "talk.couldNotStart": "Không thể bắt đầu nghe: ",
@@ -1209,10 +1217,118 @@
     recognizer: null,
     listening: false,
     busy: false,
+    switching: false,
     chunks: [],
     langCounts: {},
     refreshTimer: null,
+    // The microphone currently in use: {deviceId, label, wireless, airpods}. `deviceId` empty means
+    // "whatever the browser calls default", which is what iOS gives us — it routes to the AirPods
+    // itself and does not offer them as a separately selectable input.
+    mic: null,
   };
+
+  // --- AirPods / Bluetooth microphone ---------------------------------------
+  //
+  // On a phone the user is very often wearing AirPods, and the mic that should be used is the one in
+  // their ears, not the one at the bottom of the handset. Two different things have to happen, and
+  // which one applies depends on the platform:
+  //
+  //   * **iOS/macOS** route audio at the system level. `enumerateDevices` reports a single
+  //     "Default"-ish input already *named* after the headset, so there is nothing to switch — the
+  //     job is to notice and say so.
+  //   * **Android/desktop Chrome** enumerate the headset as its own `audioinput`. The default may
+  //     still be the built-in mic, so the job is to pick the headset's `deviceId` explicitly.
+  //
+  // Both reduce to "find the wireless input, use it if it is selectable, and show it on the button".
+  // Device labels are only exposed after microphone permission has been granted, so before the first
+  // use there is nothing to detect and the indicator simply stays hidden.
+  const WIRELESS_MIC_RE = /airpod|air pod|beats|bluetooth|hands[\s-]?free|headset|headphone|\bbt\b|wireless/i;
+  const AIRPODS_RE = /airpod|air pod|beats/i;
+  const airpodsIcon = document.getElementById("mb-talk-airpods");
+
+  // Chrome prefixes its pseudo-devices ("Default - Headset (AirPods)"); the prefix is noise in a
+  // tooltip, so strip it.
+  function cleanDeviceLabel(label) {
+    return (label || "").replace(/^\s*(default|communications)\s*-\s*/i, "").trim();
+  }
+
+  // The microphone we would like to listen on, or null when there is no wireless input (or no
+  // permission yet, so no labels to look at).
+  async function preferredMic() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+      return null;
+    }
+    let devices = [];
+    try {
+      devices = await navigator.mediaDevices.enumerateDevices();
+    } catch (_e) {
+      return null;
+    }
+    const inputs = devices.filter(function (d) { return d.kind === "audioinput"; });
+    // No labels at all means permission has never been granted; we cannot tell what is connected.
+    if (!inputs.length || !inputs.some(function (d) { return d.label; })) {
+      return null;
+    }
+
+    function describe(device, deviceId) {
+      const label = cleanDeviceLabel(device.label);
+      return { deviceId: deviceId, label: label, wireless: true, airpods: AIRPODS_RE.test(label) };
+    }
+
+    // If the browser's own default is already the headset (the iOS case, and the desktop case where
+    // the user picked it in the OS), leave the selection alone and just report it. Overriding with an
+    // explicit deviceId there buys nothing and risks fighting the system route.
+    const fallback = inputs.find(function (d) { return d.deviceId === "default"; }) || inputs[0];
+    if (fallback && WIRELESS_MIC_RE.test(fallback.label)) {
+      return describe(fallback, "");
+    }
+    const wireless = inputs.find(function (d) {
+      return d.deviceId && d.deviceId !== "default" && d.deviceId !== "communications"
+        && WIRELESS_MIC_RE.test(d.label);
+    });
+    return wireless ? describe(wireless, wireless.deviceId) : null;
+  }
+
+  // Show (or hide) the AirPods glyph inside the Talk to edit button.
+  function renderMicIndicator(mic) {
+    if (!airpodsIcon) {
+      return;
+    }
+    const on = !!(mic && mic.wireless);
+    airpodsIcon.hidden = !on;
+    airpodsIcon.title = on ? t("talk.micIndicator", { device: mic.label }) : "";
+    if (on) {
+      talkBtn.setAttribute("aria-label", t("talk.micIndicator", { device: mic.label }));
+    } else {
+      talkBtn.removeAttribute("aria-label");
+    }
+  }
+
+  // Re-read the device list and reflect it on the button. While a dictation is in progress this also
+  // **switches the live recognizer** onto a headset that has just connected, which is the whole point:
+  // putting AirPods in mid-sentence should move the microphone without the user touching anything.
+  async function refreshMic() {
+    const next = await preferredMic();
+    const currentId = talk.mic ? talk.mic.deviceId : null;
+    const currentWireless = !!(talk.mic && talk.mic.wireless);
+    if (!talk.listening) {
+      talk.mic = next;
+      renderMicIndicator(next);
+      return;
+    }
+    const changed = (!!next !== currentWireless)
+      || (next && currentId !== null && next.deviceId !== currentId);
+    if (!changed) {
+      return;
+    }
+    await switchMic(next);
+  }
+
+  if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+    navigator.mediaDevices.addEventListener("devicechange", function () {
+      refreshMic();
+    });
+  }
 
   function stopTokenRefresh() {
     if (talk.refreshTimer) {
@@ -1296,6 +1412,148 @@
     return talk.sdk;
   }
 
+  // Ask for microphone permission ourselves rather than letting the SDK do it, because device
+  // *labels* — the only way to tell an AirPod from the handset mic — stay blank until permission is
+  // granted. The probe stream is released immediately; the SDK opens its own.
+  async function primeDeviceLabels() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return;
+    }
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (_e) {
+      return; // denied or unavailable — fall back to the default input and let the SDK report.
+    }
+    try {
+      stream.getTracks().forEach(function (track) { track.stop(); });
+    } catch (_e) {
+      /* nothing to release */
+    }
+  }
+
+  // Mint a token, build a recognizer on `mic`, and start it. Shared by a fresh start and by a
+  // mid-dictation microphone switch, so both paths behave identically; the caller owns `talk.chunks`.
+  async function beginRecognition(mic) {
+    const tokenRes = await getJson(BASE + "/speech/token", { method: "POST" });
+    if (!tokenRes.ok || !tokenRes.body || !tokenRes.body.token) {
+      throw new Error((tokenRes.body && tokenRes.body.message) || t("talk.unavailable"));
+    }
+    const sdk = await loadSdk();
+    const config = sdk.SpeechConfig.fromAuthorizationToken(
+      tokenRes.body.token,
+      tokenRes.body.region
+    );
+    // Recognise both English and Vietnamese automatically, rather than a single fixed language.
+    // Continuous language identification lets the speaker switch between the two mid-dictation;
+    // Azure allows up to four candidate languages in this mode and we use two.
+    config.setProperty(
+      sdk.PropertyId.SpeechServiceConnection_LanguageIdMode,
+      "Continuous"
+    );
+    const autoDetect = sdk.AutoDetectSourceLanguageConfig.fromLanguages([
+      "en-US",
+      "vi-VN",
+    ]);
+    // An explicit deviceId is only used when the browser enumerates the headset separately (Android,
+    // desktop Chrome). On iOS the system route already points at the AirPods, so the default input
+    // *is* them and we must not try to second-guess it.
+    const audio = mic && mic.deviceId
+      ? sdk.AudioConfig.fromMicrophoneInput(mic.deviceId)
+      : sdk.AudioConfig.fromDefaultMicrophoneInput();
+    const recognizer = sdk.SpeechRecognizer.FromConfig(config, autoDetect, audio);
+
+    recognizer.recognized = function (_s, e) {
+      if (e.result && e.result.reason === sdk.ResultReason.RecognizedSpeech && e.result.text) {
+        talk.chunks.push(e.result.text);
+        // Remember which language each chunk was recognised in, weighted by its length, so we can
+        // tell the server the dominant language and have the formatted instruction match it
+        // (Vietnamese speech -> a Vietnamese instruction).
+        try {
+          const detected = sdk.AutoDetectSourceLanguageResult.fromResult(e.result);
+          const detectedLang = detected && detected.language ? detected.language : "";
+          if (detectedLang) {
+            const weight = e.result.text.length || 1;
+            talk.langCounts[detectedLang] = (talk.langCounts[detectedLang] || 0) + weight;
+          }
+        } catch (_e) {
+          /* language identification is best-effort */
+        }
+        talkNote(t("talk.listeningPrefix") + "“" + talk.chunks.join(" ").slice(-80) + "”", false);
+      }
+    };
+    recognizer.canceled = function (_s, e) {
+      // A switch stops the old recognizer deliberately; that cancellation is not an error to report.
+      if (talk.switching || talk.recognizer !== recognizer) {
+        return;
+      }
+      stopTokenRefresh();
+      talkNote(t("talk.recognitionStopped") + (e && e.errorDetails ? ": " + e.errorDetails : "."), true);
+    };
+
+    await new Promise(function (resolve, reject) {
+      recognizer.startContinuousRecognitionAsync(
+        function () {
+          talk.recognizer = recognizer;
+          talk.mic = mic;
+          startTokenRefresh(recognizer);
+          renderMicIndicator(mic);
+          resolve();
+        },
+        function (err) {
+          reject(new Error(String(err)));
+        }
+      );
+    });
+    return recognizer;
+  }
+
+  // Move a dictation already in progress onto a different microphone — AirPods connected (or
+  // removed) mid-sentence. The transcript so far is kept, so the user loses nothing but the moment
+  // it takes to reconnect.
+  async function switchMic(next) {
+    if (talk.switching || !talk.listening) {
+      return;
+    }
+    talk.switching = true;
+    const previous = talk.recognizer;
+    try {
+      stopTokenRefresh();
+      talk.recognizer = null;
+      if (previous) {
+        await new Promise(function (resolve) {
+          previous.stopContinuousRecognitionAsync(
+            function () {
+              try { previous.close(); } catch (_e) { /* already closed */ }
+              resolve();
+            },
+            function () { resolve(); }
+          );
+        });
+      }
+      await beginRecognition(next);
+      // The user may have pressed "Stop & format" while we were reconnecting; if so, the dictation
+      // is over and the recognizer we just started must not be left running.
+      if (!talk.listening) {
+        talk.switching = false;
+        await stopListening();
+        return;
+      }
+      talkNote(
+        next && next.wireless
+          ? t("talk.micSwitched", { device: next.label })
+          : t("talk.micSwitchedBack"),
+        false
+      );
+    } catch (err) {
+      setTalkState(false);
+      renderMicIndicator(null);
+      talkNote(t("talk.couldNotStart") + (err && err.message ? err.message : err), true);
+    } finally {
+      talk.switching = false;
+    }
+  }
+
   async function startListening() {
     if (talk.busy) {
       return;
@@ -1303,71 +1561,21 @@
     talk.busy = true;
     talkNote(t("talk.prep"), false);
     try {
-      const tokenRes = await getJson(BASE + "/speech/token", { method: "POST" });
-      if (!tokenRes.ok || !tokenRes.body || !tokenRes.body.token) {
-        const msg = (tokenRes.body && tokenRes.body.message) || t("talk.unavailable");
-        talkNote(msg, true);
-        talk.busy = false;
-        return;
-      }
-      const sdk = await loadSdk();
-      const config = sdk.SpeechConfig.fromAuthorizationToken(
-        tokenRes.body.token,
-        tokenRes.body.region
-      );
-      // Recognise both English and Vietnamese automatically, rather than a single fixed language.
-      // Continuous language identification lets the speaker switch between the two mid-dictation;
-      // Azure allows up to four candidate languages in this mode and we use two.
-      config.setProperty(
-        sdk.PropertyId.SpeechServiceConnection_LanguageIdMode,
-        "Continuous"
-      );
-      const autoDetect = sdk.AutoDetectSourceLanguageConfig.fromLanguages([
-        "en-US",
-        "vi-VN",
-      ]);
-      const audio = sdk.AudioConfig.fromDefaultMicrophoneInput();
-      const recognizer = sdk.SpeechRecognizer.FromConfig(config, autoDetect, audio);
-
+      // Permission first, so the device list carries labels and an AirPod can be told from the
+      // handset mic before the recognizer is built.
+      await primeDeviceLabels();
+      const mic = await preferredMic();
       talk.chunks = [];
       talk.langCounts = {};
-      recognizer.recognized = function (_s, e) {
-        if (e.result && e.result.reason === sdk.ResultReason.RecognizedSpeech && e.result.text) {
-          talk.chunks.push(e.result.text);
-          // Remember which language each chunk was recognised in, weighted by its length, so we can
-          // tell the server the dominant language and have the formatted instruction match it
-          // (Vietnamese speech -> a Vietnamese instruction).
-          try {
-            const detected = sdk.AutoDetectSourceLanguageResult.fromResult(e.result);
-            const detectedLang = detected && detected.language ? detected.language : "";
-            if (detectedLang) {
-              const weight = e.result.text.length || 1;
-              talk.langCounts[detectedLang] = (talk.langCounts[detectedLang] || 0) + weight;
-            }
-          } catch (_e) {
-            /* language identification is best-effort */
-          }
-          talkNote(t("talk.listeningPrefix") + "“" + talk.chunks.join(" ").slice(-80) + "”", false);
-        }
-      };
-      recognizer.canceled = function (_s, e) {
-        stopTokenRefresh();
-        talkNote(t("talk.recognitionStopped") + (e && e.errorDetails ? ": " + e.errorDetails : "."), true);
-      };
-
-      recognizer.startContinuousRecognitionAsync(
-        function () {
-          talk.recognizer = recognizer;
-          startTokenRefresh(recognizer);
-          setTalkState(true);
-          talkNote(t("talk.listeningStart"), false);
-          talk.busy = false;
-        },
-        function (err) {
-          talkNote(t("talk.couldNotStart") + err, true);
-          talk.busy = false;
-        }
+      await beginRecognition(mic);
+      setTalkState(true);
+      talkNote(
+        mic && mic.wireless
+          ? t("talk.listeningStartMic", { device: mic.label })
+          : t("talk.listeningStart"),
+        false
       );
+      talk.busy = false;
     } catch (err) {
       talkNote(t("talk.couldNotStart") + (err && err.message ? err.message : err), true);
       talk.busy = false;
@@ -1459,6 +1667,9 @@
     if (ok && body && body.talkToEdit) {
       talk.supported = true;
       talkRow.hidden = false;
+      // If microphone permission was granted on an earlier visit the device labels are already
+      // readable, so the AirPods indicator can be correct before the button is ever pressed.
+      refreshMic();
     }
     // How long a claimed task may go without a heartbeat before it is requeued. Read from the
     // server so the "no heartbeat" warning on the Running table matches the real sweep, whatever
@@ -1544,6 +1755,8 @@
     if (talk.listening !== undefined) {
       setTalkState(talk.listening);
     }
+    // The AirPods indicator's tooltip/aria-label is built from a translated string, so re-render it.
+    renderMicIndicator(talk.mic);
     if (!tabs.queue.panel.hidden) {
       refresh();
     }
