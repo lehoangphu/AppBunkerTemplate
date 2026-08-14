@@ -86,7 +86,7 @@
       "talk.micSwitched": "Switched to {device}.",
       "talk.micSwitchedBack": "Switched back to the built-in microphone.",
       "talk.listeningPrefix": "Listening… ",
-      "talk.waveAria": "Microphone input level",
+      "talk.waveAria": "Live microphone waveform",
       "talk.recognitionStopped": "Recognition stopped",
       "talk.couldNotStart": "Could not start listening: ",
       "talk.noSpeech": "No speech was recognised. Try again.",
@@ -194,7 +194,7 @@
       "talk.micSwitched": "Đã chuyển sang {device}.",
       "talk.micSwitchedBack": "Đã chuyển lại micro tích hợp.",
       "talk.listeningPrefix": "Đang nghe… ",
-      "talk.waveAria": "Mức tín hiệu micro",
+      "talk.waveAria": "Dạng sóng micro trực tiếp",
       "talk.recognitionStopped": "Nhận dạng đã dừng",
       "talk.couldNotStart": "Không thể bắt đầu nghe: ",
       "talk.noSpeech": "Không nhận được giọng nói. Hãy thử lại.",
@@ -1243,13 +1243,27 @@
     // itself and does not offer them as a separately selectable input.
     mic: null,
     meter: null,
-    speaking: false,
-    speechHoldUntil: 0,
   };
 
-  const WAVE_BAR_COUNT = 20;
-  const WAVE_SPEECH_THRESHOLD = 0.06;
-  const WAVE_IDLE_HOLD_MS = 900;
+  // The waveform is a **scrolling history**, not a level meter: each bar is one ~71ms slice of the
+  // last few seconds of microphone input, oldest on the left and newest on the right, and its height
+  // is how loud that slice was. A level meter only answered "is sound arriving right now"; a history
+  // shows the shape of what was said, so a user can see their words being captured and can tell a
+  // dead microphone (a flat line) from a working one that is simply between words.
+  //
+  // It is shown for the whole time the microphone is live — from the moment recording starts until
+  // it stops — rather than only while speech is detected, so it doubles as proof that recording is
+  // still running.
+  const WAVE_BAR_COUNT = 56;
+  const WAVE_HISTORY_MS = 4000;
+  const WAVE_SLOT_MS = WAVE_HISTORY_MS / WAVE_BAR_COUNT; // ~71ms of audio per bar
+  // The RMS that fills the strip top to bottom. Normal speech peaks around 0.2–0.3.
+  const WAVE_FULL_SCALE_RMS = 0.25;
+  // Silence still draws a hairline down the middle, so "live but quiet" never looks like "off".
+  const WAVE_MIN_SCALE = 0.04;
+
+  // Newest sample last, so index order is also left-to-right paint order.
+  const waveSamples = new Array(WAVE_BAR_COUNT).fill(0);
 
   function createWaveBars() {
     if (!talkWaveBars || talkWaveBars.childElementCount) {
@@ -1258,22 +1272,39 @@
     for (let i = 0; i < WAVE_BAR_COUNT; i += 1) {
       const bar = document.createElement("span");
       bar.className = "mb-talk-wave-bar";
+      // Older slices are dimmer, which is what makes the strip read as scrolling rather than as a
+      // row of independent bars. Set once — only the height changes per frame.
+      bar.style.opacity = (0.4 + (0.6 * ((i + 1) / WAVE_BAR_COUNT))).toFixed(2);
       talkWaveBars.appendChild(bar);
     }
   }
 
-  function resetWaveBars() {
+  function renderWave() {
     if (!talkWaveBars) {
       return;
     }
-    Array.prototype.forEach.call(talkWaveBars.children, function (bar) {
-      bar.style.transform = "scaleY(0.2)";
-      bar.style.opacity = "0.38";
-    });
+    const bars = talkWaveBars.children;
+    for (let i = 0; i < bars.length; i += 1) {
+      const level = waveSamples[i] || 0;
+      const scale = Math.max(WAVE_MIN_SCALE, Math.min(1, level));
+      bars[i].style.transform = "scaleY(" + scale.toFixed(3) + ")";
+    }
+  }
+
+  function pushWaveSample(level) {
+    waveSamples.shift();
+    waveSamples.push(level);
+  }
+
+  function resetWaveBars() {
+    for (let i = 0; i < waveSamples.length; i += 1) {
+      waveSamples[i] = 0;
+    }
+    renderWave();
   }
 
   function setWaveVisible(visible) {
-    if (!talkWave) {
+    if (!talkWave || visible === !talkWave.hidden) {
       return;
     }
     if (visible) {
@@ -1287,50 +1318,27 @@
     talkWave.hidden = true;
   }
 
-  function renderWaveLevel(level) {
-    if (!talkWaveBars) {
-      return;
-    }
-    const bars = talkWaveBars.children;
-    const count = bars.length || 1;
-    const active = level > 0 ? Math.max(1, Math.round(level * count)) : 0;
-    for (let i = 0; i < count; i += 1) {
-      const distance = active ? Math.max(0, active - i) / active : 0;
-      const strength = Math.max(0.16, Math.min(1, distance || (i < active ? 1 : 0.16)));
-      const height = (0.18 + (0.82 * strength)) * (active && i < active ? 1 : 0.34);
-      bars[i].style.transform = "scaleY(" + height.toFixed(3) + ")";
-      bars[i].style.opacity = (active && i < active ? 0.95 : 0.26).toFixed(2);
-    }
-  }
-
   function stopMeter() {
-    if (!talk.meter) {
-      setWaveVisible(false);
-      resetWaveBars();
-      talk.speaking = false;
-      talk.speechHoldUntil = 0;
-      return;
+    if (talk.meter) {
+      if (talk.meter.rafId) {
+        cancelAnimationFrame(talk.meter.rafId);
+      }
+      if (talk.meter.stream) {
+        talk.meter.stream.getTracks().forEach(function (track) {
+          try { track.stop(); } catch (_e) { /* ignore */ }
+        });
+      }
+      if (talk.meter.source) {
+        try { talk.meter.source.disconnect(); } catch (_e) { /* ignore */ }
+      }
+      if (talk.meter.analyser) {
+        try { talk.meter.analyser.disconnect(); } catch (_e) { /* ignore */ }
+      }
+      if (talk.meter.context) {
+        try { talk.meter.context.close(); } catch (_e) { /* ignore */ }
+      }
+      talk.meter = null;
     }
-    if (talk.meter.rafId) {
-      cancelAnimationFrame(talk.meter.rafId);
-    }
-    if (talk.meter.stream) {
-      talk.meter.stream.getTracks().forEach(function (track) {
-        try { track.stop(); } catch (_e) { /* ignore */ }
-      });
-    }
-    if (talk.meter.source) {
-      try { talk.meter.source.disconnect(); } catch (_e) { /* ignore */ }
-    }
-    if (talk.meter.analyser) {
-      try { talk.meter.analyser.disconnect(); } catch (_e) { /* ignore */ }
-    }
-    if (talk.meter.context) {
-      try { talk.meter.context.close(); } catch (_e) { /* ignore */ }
-    }
-    talk.meter = null;
-    talk.speaking = false;
-    talk.speechHoldUntil = 0;
     setWaveVisible(false);
     resetWaveBars();
   }
@@ -1357,11 +1365,27 @@
     const context = new AudioCtx();
     const source = context.createMediaStreamSource(stream);
     const analyser = context.createAnalyser();
-    analyser.fftSize = 256;
-    analyser.smoothingTimeConstant = 0.75;
+    // A 2048-sample window is ~43ms of audio, so each animation frame sees most of the slice it is
+    // measuring. The 256 used by the old level meter covered ~5ms and would have sampled a scrolling
+    // history far too sparsely to be a fair picture of what was said.
+    analyser.fftSize = 2048;
     source.connect(analyser);
     const data = new Uint8Array(analyser.fftSize);
-    talk.meter = { context: context, source: source, analyser: analyser, data: data, stream: stream, rafId: 0 };
+    const clock = (window.performance && window.performance.now)
+      ? function () { return window.performance.now(); }
+      : function () { return Date.now(); };
+    talk.meter = {
+      context: context,
+      source: source,
+      analyser: analyser,
+      data: data,
+      stream: stream,
+      rafId: 0,
+      slotPeak: 0,
+      slotEnd: clock() + WAVE_SLOT_MS,
+    };
+    resetWaveBars();
+    setWaveVisible(talk.listening);
     const tick = function () {
       if (!talk.meter || talk.meter.analyser !== analyser) {
         return;
@@ -1372,15 +1396,27 @@
         const sample = (data[i] - 128) / 128;
         sum += sample * sample;
       }
-      const rms = Math.sqrt(sum / data.length);
-      const now = Date.now();
-      if (rms >= WAVE_SPEECH_THRESHOLD) {
-        talk.speechHoldUntil = now + WAVE_IDLE_HOLD_MS;
+      const level = Math.sqrt(sum / data.length) / WAVE_FULL_SCALE_RMS;
+      // Keep the loudest reading in the slice rather than whichever frame happens to land on the
+      // boundary, so a syllable cannot fall between two frames and vanish from the history.
+      talk.meter.slotPeak = Math.max(talk.meter.slotPeak, level);
+      const now = clock();
+      if (now >= talk.meter.slotEnd) {
+        // A backgrounded tab stops firing frames; advance by the real elapsed time so the strip
+        // still spans WAVE_HISTORY_MS instead of silently stretching.
+        const missed = Math.min(
+          WAVE_BAR_COUNT - 1,
+          Math.max(0, Math.floor((now - talk.meter.slotEnd) / WAVE_SLOT_MS))
+        );
+        for (let i = 0; i < missed; i += 1) {
+          pushWaveSample(0);
+        }
+        pushWaveSample(talk.meter.slotPeak);
+        talk.meter.slotPeak = 0;
+        talk.meter.slotEnd = now + WAVE_SLOT_MS;
+        renderWave();
       }
-      const visible = talk.listening && now < talk.speechHoldUntil;
-      talk.speaking = visible;
-      setWaveVisible(visible);
-      renderWaveLevel(visible ? Math.min(1, rms / 0.22) : 0);
+      setWaveVisible(talk.listening);
       talk.meter.rafId = requestAnimationFrame(tick);
     };
     talk.meter.rafId = requestAnimationFrame(tick);

@@ -149,17 +149,34 @@ user dictate instead of type. It has two moving parts, and both stay server-side
    The button flips to **"Stop & format"** while listening, with a pulsing red dot and a live status
    line.
 
-   **A speaking-only waveform confirms the active microphone.** While dictation is armed, the client
-   opens a second `getUserMedia` stream on the **same selected microphone** (the explicit headset
-   `deviceId` when one is chosen, otherwise the browser default), feeds it into a Web Audio
-   `AnalyserNode`, and computes a small RMS level from the time-domain samples on every animation
-   frame. When that level crosses `WAVE_SPEECH_THRESHOLD` (**0.06**) the instruction textarea is
-   temporarily covered by a translucent overlay of animated bars, so the user can see that this mic
-   — and not some other one — is hearing them. The overlay does **not** show merely because the app
-   is listening: it appears only while speech is detected, then lingers for `WAVE_IDLE_HOLD_MS`
-   (**900 ms**) so the bars do not flicker between words, and disappears again when the speaker goes
-   quiet. Stopping dictation, canceling it, or switching microphones tears that meter stream down and
-   hides the overlay immediately.
+   **A live waveform confirms the active microphone and that recording is running.** While
+   dictation is armed, the client opens a second `getUserMedia` stream on the **same selected
+   microphone** (the explicit headset `deviceId` when one is chosen, otherwise the browser default)
+   and feeds it into a Web Audio `AnalyserNode` (`fftSize` **2048**, a ~43ms window, so each
+   animation frame sees most of the slice it is measuring).
+
+   What it draws is a **scrolling history, not a level meter**. Every animation frame computes an RMS
+   from the time-domain samples and keeps the loudest reading of the current slice; every
+   `WAVE_SLOT_MS` (**~71ms**, i.e. `WAVE_HISTORY_MS` **4000** ÷ `WAVE_BAR_COUNT` **56**) that peak is
+   pushed onto a fixed-length ring of samples and the strip is repainted. Bars run oldest on the left
+   to newest on the right, are scaled about their centre so the shape is mirrored the way a recorded
+   waveform is drawn, and fade with age so the strip reads as scrolling. `WAVE_FULL_SCALE_RMS`
+   (**0.25**) is the RMS that fills the strip; `WAVE_MIN_SCALE` (**0.04**) means silence still draws
+   a hairline down the middle, so "live but quiet" never looks like "off". If frames stop arriving —
+   a backgrounded tab — the loop pushes empty slices for the real elapsed time, so the strip always
+   spans the same four seconds rather than silently stretching.
+
+   The overlay covers the **bottom half of the instruction textarea** — `top: calc(50% + 1rem)` to
+   `bottom: 0.7rem`, the `1rem` being half the field's header row, which is what keeps the strip on
+   the textarea's midline both in the ordinary layout and in the maximized editor — so it sits
+   directly above the "Talk to edit" button and leaves the dictated text above it readable. It is
+   `pointer-events: none`, so the textarea underneath still scrolls and takes the caret.
+
+   **It is shown for the whole time the microphone is live**, from the moment recording starts until
+   it stops, so it doubles as proof that recording is still running. (It previously appeared only
+   above a speech threshold and lingered briefly after each phrase, which meant a user between words
+   could not tell a listening app from a dead one.) Stopping dictation, canceling it, or switching
+   microphones tears the meter stream down and hides the overlay immediately.
 
    **The token is refreshed for the whole recording, so long dictations work.** The Speech
    authorization token lives only ~10 minutes and is minted once, when listening starts. A recording

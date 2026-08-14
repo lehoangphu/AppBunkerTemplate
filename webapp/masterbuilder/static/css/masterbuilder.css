@@ -118,12 +118,25 @@
   position: relative;
 }
 
+/* The live waveform sits over the *bottom half* of the instruction box, hard against its lower edge
+   so it reads as a strip directly above the "Talk to edit" button, and leaves the top half of what
+   has already been dictated readable.
+
+   The field is [header row][textarea], so the textarea's own vertical midpoint is not 50% of the
+   field — it is `50% + headerHeight / 2`. The header is a 0.85rem label beside a compact icon button
+   (~1.6rem) plus the 0.3rem `.mb-field` gap, so half of it is ~1rem. Expressing it that way keeps
+   the strip on the textarea's midline in both the ordinary layout and the maximized editor, where
+   the field is several times taller and a fixed inset would drift badly. */
 .mb-talk-wave {
   position: absolute;
-  inset: 2.55rem 0.7rem 0.7rem;
+  top: calc(50% + 1rem);
+  left: 0.7rem;
+  right: 0.7rem;
+  bottom: 0.7rem;
+  min-height: 2.4rem;
   z-index: 2;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: center;
   pointer-events: none;
   border-radius: 6px;
@@ -143,30 +156,44 @@
 }
 
 .mb-talk-wave-panel {
-  width: min(100%, 28rem);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-}
-
-.mb-talk-wave-bars {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  align-items: end;
-  gap: 0.22rem;
   width: 100%;
-  height: clamp(3.8rem, 24vh, 7rem);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.4rem 0.5rem;
+  box-sizing: border-box;
 }
 
+/* One bar per time slice, oldest on the left, newest on the right. `flex` rather than a grid so the
+   bars divide whatever width the strip has, and a fixed gap so a 56-slice history stays legible on a
+   phone. */
+.mb-talk-wave-bars {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+}
+
+/* Each bar is full height and scaled about its centre, so the waveform is mirrored around the
+   midline the way a recorded waveform is drawn — rather than a bottom-anchored bar chart. The
+   transition is a touch longer than the ~71ms slice, so the history slides instead of stepping. */
 .mb-talk-wave-bar {
-  height: 0.9rem;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
   border-radius: 999px;
   background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 72%, white), var(--accent));
-  opacity: 0.38;
-  transform-origin: center bottom;
-  transform: scaleY(0.2);
-  transition: transform 80ms linear, opacity 80ms linear;
+  transform-origin: center center;
+  transform: scaleY(0.04);
+  transition: transform 90ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mb-talk-wave-bar {
+    transition: none;
+  }
 }
 
 .mb-btn-talk.is-listening + .mb-talk-status {
