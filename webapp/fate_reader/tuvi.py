@@ -534,7 +534,7 @@ class Chart:
                 "age": self.view_year - self.lunar.year + 1,
             },
             "luuNien": self.luu_nien,
-            "cachCuc": self.cach_cuc,
+            "cachCucSatTinh": self.cach_cuc,
             "ruleset": RULESET,
         }
 
@@ -575,7 +575,7 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str, view_year: in
 
     pillars = _four_pillars(dd, mm, yy, hour, year_can, year_chi)
     ban_menh = _ban_menh(year_can, year_chi)
-    cach_cuc = _cach_cuc(ordered, menh, view_chi)
+    cach_cuc = _sat_cach_cuc(ordered, menh, view_chi)
     dai_van = _build_dai_van(palaces, cuc, year_can, gender, cach_cuc)
     element_balance = _element_balance(pillars, cuc)
     highlights = _highlights(ordered, menh, than, cuc, element_balance)
@@ -703,9 +703,12 @@ def _sat_tinh_at(ordered: list[Palace], branch: int, prefix: str = "") -> list[s
     return [f"{prefix}{n}" for n in _LUC_SAT if _has_star(ordered, branch, f"{prefix}{n}")]
 
 
-def _cach_cuc(ordered: list[Palace], menh: int, view_chi: int) -> list[dict]:
-    """Named sát-tinh formations on this chart, in both the natal and the lưu-niên layer.
+def _sat_cach_cuc(ordered: list[Palace], menh: int, view_chi: int) -> list[dict]:
+    """Named **sát tinh** formations on this chart, in both the natal and the lưu-niên layer.
 
+    Distinct from :func:`_cach_cuc`, which groups the *chính tinh* of the Mệnh triad (Sát Phá Tham,
+    Cơ Nguyệt Đồng Lương, …). These are the malefic formations, and they answer a different question:
+    not what kind of life the chart is built for, but where the pressure lands.
     Only formations that are decided by **position alone** are listed, so each one is a fact about the
     chart rather than an interpretation: *Mã đầu đới kiếm* is Kình Dương sitting on Ngọ, *Kình Đà giáp*
     is a palace with Kình on one side and Đà on the other (which is always the Lộc Tồn palace, since
@@ -812,7 +815,11 @@ def _luu_focus(ordered: list[Palace], view_chi: int, cach_cuc: list[dict]) -> di
     opposite = ordered[(view_chi + 6) % 12]
     natal_sat = _sat_tinh_at(ordered, view_chi)
     luu_sat = _sat_tinh_at(ordered, view_chi, "L.")
-    luu_stars = [s["name"] for s in palace.stars if s["kind"] == "lưu"]
+    # The other flowing stars, with the sát tinh already listed above filtered out so the two lines
+    # do not repeat each other.
+    luu_stars = [
+        s["name"] for s in palace.stars if s["kind"] == "lưu" and s["name"] not in luu_sat
+    ]
     cut = _blocked_by(ordered, view_chi)
     here = [c for c in cach_cuc if c["branch"] == view_chi]
 
@@ -837,8 +844,8 @@ def _luu_focus(ordered: list[Palace], view_chi: int, cach_cuc: list[dict]) -> di
         notes.append(f"Cung Lưu Mệnh đang bị {cut} — phải luận theo cặp, không nói tăng/giảm suông.")
     for item in here:
         notes.append(
-            f"Cách {item['name']} ({item['layer']}, {item['weight']}) rơi đúng cung Lưu Mệnh: "
-            f"{item['basis']}."
+            f"Cách sát tinh {item['name']} ({item['layer']}, {item['weight']}) rơi đúng cung Lưu "
+            f"Mệnh: {item['basis']}."
         )
 
     return {
@@ -861,7 +868,7 @@ def _luu_focus(ordered: list[Palace], view_chi: int, cach_cuc: list[dict]) -> di
         "luuSatTinh": luu_sat,
         "luuStars": luu_stars,
         "blockedBy": cut,
-        "cachCuc": here,
+        "cachCucSatTinh": here,
         "notes": notes,
     }
 
@@ -908,7 +915,7 @@ def _luu_nien(
         "menhBranch": view_chi,
         "menhPalace": ordered[view_chi].name,
         "focus": _luu_focus(ordered, view_chi, cach_cuc),
-        "cachCuc": [c for c in cach_cuc if c["layer"] == _LAYER_ANNUAL],
+        "cachCucSatTinh": [c for c in cach_cuc if c["layer"] == _LAYER_ANNUAL],
         "tuHoa": hoa,
         "notes": notes,
     }
@@ -1218,8 +1225,15 @@ def _build_dai_van(
     the only correct root for the period's tứ hóa. (The stem of the civil year the period happens to
     open in is *not* it: an interpretation built on that lands the wrong four transformations on the
     wrong palaces for nine periods out of ten.) The four hóa are resolved onto the palaces holding
-    their target stars, and any coincidence with the natal hóa — song Lộc, song Kỵ, chiết Lộc — is
-    stated outright so a reading cannot miss it.
+    their target stars — in **both** layers, natal and đại vận — and any coincidence with the natal
+    hóa is stated outright so a reading cannot miss it.
+
+    **Ngũ Hổ Độn gives twelve palaces only ten stems, so exactly two pairs of palaces repeat one.**
+    Those two đại vận therefore have *identical* tứ hóa, and when the repeated stem is the birth-year
+    stem the set is the natal one as well — such a decade doubles what the chart already says instead
+    of adding a new theme. ``sameTuHoaAs`` names the twin so a reading cannot present the two as
+    unrelated phases, and the note on a natal-stem match spells out that **all four** hóa double, not
+    just the Kỵ that happens to be easiest to notice.
     """
     yang_year = year_can % 2 == 0
     male = gender.strip().lower() in ("nam", "male", "m")
@@ -1239,11 +1253,19 @@ def _build_dai_van(
         opposite = ordered[(branch + 6) % 12]
         borrowed = [s["name"] for s in opposite.stars if s["kind"] == "chính"]
         hoa = _hoa_placement(ordered, palace.can)
+        # The second layer: where each hóa lands once the palaces are re-anchored on this period.
         for item in hoa:
-            item["palaceByVan"] = _layer_palace_name(ordered, item["branch"], branch)
+            item["palaceByVan"] = (
+                _layer_palace_name(ordered, item["branch"], branch) if item.get("branch", -1) >= 0 else ""
+            )
         notes = _hoa_overlap_notes(natal_hoa, hoa, "bản mệnh", "đại vận")
         if palace.can == year_can:
-            notes.insert(0, f"Can cung đại vận ({palace.can_name}) trùng can sinh")
+            notes.insert(
+                0,
+                f"Can cung đại vận ({palace.can_name}) trùng can sinh — TOÀN BỘ tứ hóa của vận này "
+                "trùng khít tứ hóa nguyên cục (cả Lộc, Quyền, Khoa lẫn Kỵ đều nhân đôi). Đây không "
+                "phải một bộ ảnh hưởng mới, mà là bản chất sẵn có của lá số được khuếch đại.",
+            )
         cut = _blocked_by(ordered, branch)
         if cut:
             notes.append(f"Chính cung đại vận có {cut}")
@@ -1255,7 +1277,7 @@ def _build_dai_van(
         ]
         for item in van_cach:
             notes.append(
-                f"Cách {item['name']} rơi đúng cung Mệnh của đại vận này ({item['basis']})"
+                f"Cách sát tinh {item['name']} rơi đúng cung Mệnh của đại vận này ({item['basis']})"
             )
         periods.append(
             {
@@ -1263,6 +1285,7 @@ def _build_dai_van(
                 "branch": branch,
                 "branchName": CHI[branch],
                 "can": palace.can_name,
+                "canIndex": palace.can,
                 "palace": palace.name,
                 "startAge": start,
                 "endAge": start + 9,
@@ -1273,10 +1296,18 @@ def _build_dai_van(
                 "tuHoa": hoa,
                 "menhBranch": branch,
                 "menhPalace": palace.name,
-                "cachCuc": van_cach,
+                "cachCucSatTinh": van_cach,
                 "tuHoaNotes": notes,
+                "sameTuHoaAs": [],
             }
         )
+
+    # Two palaces out of twelve always share a stem under Ngũ Hổ Độn, so two pairs of periods share a
+    # tứ hóa set exactly. Link them both ways.
+    for a in periods:
+        a["sameTuHoaAs"] = [
+            b["index"] for b in periods if b is not a and b["canIndex"] == a["canIndex"]
+        ]
     return periods
 
 
@@ -1314,6 +1345,71 @@ def _element_balance(pillars: list[dict], cuc: int) -> dict:
     }
 
 
+# The classic tam-hợp groupings. A chart's working style is read off which of these the Mệnh's own
+# trine (branch, ±4) and its facing palace assemble — this, not the bát tự element tally, is what
+# traditional practice grounds a career direction in. Reported with the count found so a partial set
+# (three of four) is never presented as the full cách.
+_CACH_CUC = {
+    "Sát Phá Tham": ("Thất Sát", "Phá Quân", "Tham Lang"),
+    "Cơ Nguyệt Đồng Lương": ("Thiên Cơ", "Thái Âm", "Thiên Đồng", "Thiên Lương"),
+    "Tử Phủ Vũ Tướng": ("Tử Vi", "Thiên Phủ", "Vũ Khúc", "Thiên Tướng"),
+    "Cự Nhật": ("Cự Môn", "Thái Dương"),
+}
+
+# Pairs that mean something specific when one sits either side of a palace (giáp cách). Kình Dương
+# and Đà La always flank Lộc Tồn, so a Mệnh next to Lộc Tồn is squeezed by both — a hard, load-bearing
+# fact about the chart that no star list makes obvious.
+_GIAP_PAIRS = (
+    ("Kình Dương", "Đà La", "giáp Kình Đà"),
+    ("Địa Không", "Địa Kiếp", "giáp Không Kiếp"),
+    ("Hỏa Tinh", "Linh Tinh", "giáp Hỏa Linh"),
+    ("Tả Phụ", "Hữu Bật", "giáp Tả Hữu"),
+    ("Văn Xương", "Văn Khúc", "giáp Xương Khúc"),
+    ("Thiên Khôi", "Thiên Việt", "giáp Khôi Việt"),
+)
+
+_SAT_TINH = (
+    "Kình Dương", "Đà La", "Hỏa Tinh", "Linh Tinh", "Địa Không", "Địa Kiếp", "Thiên Hình",
+    "Kiếp Sát", "Thiên Riêu", "Thiên Diêu",
+)
+
+
+def _cach_cuc(ordered: list[Palace], menh: int) -> list[dict]:
+    """Which classic tam-hợp groupings the Mệnh trine plus its facing palace assemble."""
+    branches = {menh, (menh + 4) % 12, (menh + 8) % 12, (menh + 6) % 12}
+    present = {
+        s["name"]
+        for b in branches
+        for s in ordered[b].stars
+        if s["kind"] == "chính"
+    }
+    out = []
+    for name, members in _CACH_CUC.items():
+        have = [m for m in members if m in present]
+        if len(have) < 2:
+            continue
+        out.append(
+            {
+                "name": name,
+                "found": have,
+                "missing": [m for m in members if m not in present],
+                "complete": len(have) == len(members),
+            }
+        )
+    return out
+
+
+def _giap_notes(ordered: list[Palace], branch: int) -> list[str]:
+    """'giáp Kình Đà', … for whatever flanks the palace at ``branch`` on both sides."""
+    before = {s["name"] for s in ordered[(branch - 1) % 12].stars}
+    after = {s["name"] for s in ordered[(branch + 1) % 12].stars}
+    notes = []
+    for a, b, label in _GIAP_PAIRS:
+        if (a in before and b in after) or (b in before and a in after):
+            notes.append(label)
+    return notes
+
+
 def _highlights(ordered: list[Palace], menh: int, than: int, cuc: int, balance: dict) -> dict:
     menh_palace = next(p for p in ordered if p.branch == menh)
     menh_stars = [s["name"] for s in menh_palace.stars if s["kind"] == "chính"]
@@ -1327,12 +1423,31 @@ def _highlights(ordered: list[Palace], menh: int, than: int, cuc: int, balance: 
         # A palace with no major star ("vô chính diệu") borrows from the facing palace.
         summary = "Mệnh vô chính diệu — mượn sao ở cung xung chiếu, tính cách uyển chuyển, đa diện."
 
+    # Thiên Di faces Mệnh for life, so its stars colour the personality as much as Mệnh's own do —
+    # a fallen star or a sát tinh there is why an outwardly easy-going Mệnh reads harder inside.
+    facing = ordered[(menh + 6) % 12]
+    facing_chinh = [
+        s["name"] + (f" ({s['bright']})" if s.get("bright") else "")
+        for s in facing.stars
+        if s["kind"] == "chính"
+    ]
+    facing_sat = [s["name"] for s in facing.stars if s["name"] in _SAT_TINH]
+    menh_sat = [s["name"] for s in menh_palace.stars if s["name"] in _SAT_TINH]
+
     return {
         "menhStars": menh_stars,
         "menhBranch": CHI[menh],
         "thanStars": than_stars,
         "thanBranch": CHI[than],
+        "thanPalace": than_palace.name,
         "cucName": _CUC_NAME[cuc],
         "elementNote": ", ".join(balance["notes"]) if balance["notes"] else "ngũ hành khá cân bằng",
         "personality": summary,
+        "cachCuc": _cach_cuc(ordered, menh),
+        "giapMenh": _giap_notes(ordered, menh),
+        "menhSatTinh": menh_sat,
+        "facingPalace": facing.name,
+        "facingBranch": CHI[facing.branch],
+        "facingStars": facing_chinh,
+        "facingSatTinh": facing_sat,
     }

@@ -75,8 +75,28 @@ _BASE_PERSONA = (
     "hóa thuận lợi rồi bỏ qua Hóa Kỵ. "
     "Tứ hóa của mỗi đại vận đã được TÍNH SẴN trong dữ liệu lá số theo can của chính cung đại vận "
     "(Ngũ Hổ Độn): hãy dùng đúng bộ tứ hóa ghi cho vận đang luận, tuyệt đối không tự suy ra từ can "
-    "của năm dương lịch mở vận, không lấy tứ hóa bản mệnh thay cho tứ hóa vận, và không nói rằng "
-    "mọi đại vận dùng chung một bộ tứ hóa — mỗi vận có can riêng nên bộ tứ hóa khác nhau. "
+    "của năm dương lịch mở vận, và không lấy tứ hóa bản mệnh thay cho tứ hóa vận. "
+    "LƯU Ý QUAN TRỌNG: Ngũ Hổ Độn chỉ gán MƯỜI can cho MƯỜI HAI cung, nên luôn có ĐÚNG HAI CẶP cung "
+    "trùng can — hai đại vận trong mỗi cặp đó có bộ tứ hóa GIỐNG HỆT NHAU. Dữ liệu ghi sẵn điều này "
+    "ở mục 'sameTuHoaAs' / 'trùng tứ hóa với vận …'. Khi hai vận trùng nhau, phải nói rõ là chúng "
+    "trùng, không được trình bày như hai giai đoạn có ảnh hưởng khác nhau. "
+    "Khi can cung đại vận TRÙNG CAN SINH thì cả bốn hóa của vận trùng khít tứ hóa nguyên cục — "
+    "nghĩa là CẢ Lộc, Quyền, Khoa LẪN Kỵ đều nhân đôi, không phải chỉ riêng Hóa Kỵ. Hãy đọc mười năm "
+    "đó là sự KHUẾCH ĐẠI bản chất sẵn có của lá số, không phải một chủ đề mới; và tuyệt đối không "
+    "chỉ nêu 'song Kỵ' rồi lại đem Lộc/Quyền/Khoa ra luận như thể chúng là yếu tố mới của vận. "
+    "Mỗi hóa của đại vận rơi vào HAI lớp cung cùng lúc: cung nguyên cục (an từ Mệnh gốc) và cung "
+    "theo vận (an lại từ cung đại vận làm Mệnh vận) — dữ liệu ghi cả hai. Hãy luận cả hai lớp: lớp "
+    "nguyên cục nói lĩnh vực nào của cả đời bị chạm tới, lớp theo vận nói mười năm đó thực sự xoay "
+    "quanh việc gì; rồi nêu điểm hai lớp gặp nhau (cách gọi tên cung xem quy tắc ở cuối). "
+    "Cung THÂN (được đánh dấu [an Thân]) chi phối nửa sau cuộc đời và phải được luận, không được bỏ "
+    "qua; nếu cung Thân vô chính diệu thì luận qua chính tinh mượn và nói rõ mượn từ cung nào, vì "
+    "cung cho mượn buộc hai lĩnh vực đó dính vào nhau. "
+    "Định hướng nghề nghiệp phải căn cứ vào CÁCH CỤC (Sát Phá Tham / Cơ Nguyệt Đồng Lương / Tử Phủ "
+    "Vũ Tướng / Cự Nhật — dữ liệu ghi rõ cách nào đủ bộ, cách nào chỉ có một phần) và vào cung Quan "
+    "Lộc, KHÔNG suy ra từ bảng ngũ hành bát tự; bảng ngũ hành chỉ là bối cảnh. Một cách cục mới có "
+    "một phần thì phải nói là một phần, không được gọi là đủ bộ. "
+    "Cung xung chiếu Mệnh (Thiên Di) chiếu về Mệnh suốt đời, nên khi tả tính cách phải cân nhắc cả "
+    "sao ở Thiên Di và các sát tinh ở Mệnh — một Mệnh trông hòa nhã vẫn có thể rất khác bên trong. "
     "Một cung được ghi VÔ CHÍNH DIỆU thì phải luận qua chính tinh mượn từ cung xung chiếu đã nêu "
     "trong dữ liệu, và nói rõ là mượn. Khi luận đại vận hoặc lưu niên, KHÔNG được dùng tên cung "
     "nguyên cục như thể đó là tên cung của lớp vận/năm: phải xoay hệ mười hai cung theo Mệnh của "
@@ -89,9 +109,10 @@ _BASE_PERSONA = (
     "MỞ ĐẦU từ cung đó và từ tổ hợp sao ghi trong khối đó. Tuyệt đối không được chuyển nó thành một "
     "dòng phụ trong mục sức khỏe chỉ vì tên cung NGUYÊN CỤC của nó là Tật Ách (hay Phụ Mẫu, Nô "
     "Bộc...) — tên cung nguyên cục chỉ là toạ độ, còn ý nghĩa của năm đọc theo hệ cung của năm. "
-    "Dữ liệu còn liệt kê sẵn các CÁCH CỤC (ví dụ Mã đầu đới kiếm — Kình Dương cư Ngọ): nếu một cách "
-    "rơi vào cung đang luận thì phải gọi đúng tên cách đó và nói rõ nó thuộc lớp bản mệnh hay lớp "
-    "lưu; cách dạng lưu chỉ ứng trong năm xem và phải được luận nhẹ hơn cách bản mệnh."
+    "Dữ liệu còn liệt kê sẵn các CÁCH CỤC SÁT TINH (khác với cách cục chính tinh dùng để định hướng "
+    "nghề nghiệp) — ví dụ Mã đầu đới kiếm, tức Kình Dương cư Ngọ: nếu một cách sát tinh rơi vào cung "
+    "đang luận thì phải gọi đúng tên cách đó và nói rõ nó thuộc lớp bản mệnh hay lớp lưu; cách dạng "
+    "lưu chỉ ứng trong năm xem và phải được luận nhẹ hơn cách bản mệnh."
 )
 
 # The English persona mirrors the Vietnamese one so an English reader gets the same grounded,
@@ -112,9 +133,31 @@ _BASE_PERSONA_EN = (
     "favorable transformation while ignoring the Hóa Kỵ. "
     "Each major period's four transformations are ALREADY COMPUTED in the chart data from that "
     "period's own palace stem (Ngũ Hổ Độn): use exactly the set given for the period you are "
-    "reading. Never derive them from the stem of the civil year the period opens in, never "
-    "substitute the natal set, and never claim every period shares one set of transformations — "
-    "each period has its own stem and therefore its own set. "
+    "reading. Never derive them from the stem of the civil year the period opens in, and never "
+    "substitute the natal set. "
+    "IMPORTANT: Ngũ Hổ Độn assigns only TEN stems to TWELVE palaces, so exactly TWO PAIRS of palaces "
+    "always repeat a stem — the two major periods in each pair have IDENTICAL transformations. The "
+    "data states this ('sameTuHoaAs' / 'trùng tứ hóa với vận …'). When two periods coincide you must "
+    "say so, and must not present them as two phases with different influences. "
+    "When a period's palace stem EQUALS THE BIRTH-YEAR STEM, all four of its transformations coincide "
+    "with the natal set — meaning Lộc, Quyền and Khoa double just as much as the Kỵ does. Read such a "
+    "decade as an AMPLIFICATION of what the chart already says, not as a new theme; never point out "
+    "the doubled Hóa Kỵ and then discuss the Lộc/Quyền/Khoa as if they were fresh influences of the "
+    "period. "
+    "Each period transformation lands in TWO palace layers at once: the natal palace (numbered from "
+    "the natal Mệnh) and the period palace (renumbered with the period's own palace as its Mệnh) — "
+    "the data gives both. Read both: the natal layer says which lifelong area is touched, the period "
+    "layer says what those ten years actually revolve around; then say where the two agree. "
+    "The THÂN palace (marked [an Thân]) governs the second half of life and must be interpreted, "
+    "never skipped; if it has no major star, read it through its borrowed stars and say which palace "
+    "lends them, because that lending ties the two areas together. "
+    "Career direction must be grounded in the CÁCH CỤC (Sát Phá Tham / Cơ Nguyệt Đồng Lương / Tử Phủ "
+    "Vũ Tướng / Cự Nhật — the data says which are complete and which are only partial) and in the "
+    "Quan Lộc palace, NOT inferred from the bát tự element tally, which is background only. A partial "
+    "grouping must be described as partial, never as the complete cách. "
+    "The palace facing Mệnh (Thiên Di) shines on Mệnh for life, so a personality description must "
+    "weigh its stars and any malefic stars sitting in Mệnh — an outwardly easy-going Mệnh can be very "
+    "different inside. "
     "A palace marked VÔ CHÍNH DIỆU (no major star) must be read through the major stars borrowed "
     "from the facing palace, as named in the data, and you must say they are borrowed. When reading "
     "a major period or the viewing year, NEVER use natal palace names as if they were the layer's names: "
@@ -128,8 +171,9 @@ _BASE_PERSONA_EN = (
     "the viewing year must OPEN from that palace and the star cluster listed in the block. Never "
     "demote it to a side line under Health just because its NATAL label happens to be Tật Ách (or "
     "Phụ Mẫu, Nô Bộc, …) — the natal label is only a coordinate; the year's meaning is read in the "
-    "year's own palace system. The data also lists detected CÁCH CỤC (classical formations, e.g. Mã "
-    "đầu đới kiếm — Kình Dương on Ngọ): when one lands on the palace you are reading, name it "
+    "year's own palace system. The data also lists detected CÁCH CỤC SÁT TINH (malefic formations, "
+    "distinct from the chính-tinh cách cục used for career direction), e.g. Mã đầu đới kiếm — Kình "
+    "Dương on Ngọ: when one lands on the palace you are reading, name it "
     "explicitly and say whether it is the natal layer or the annual (lưu) layer; an annual formation "
     "applies only within the viewing year and must be read as lighter than the natal one."
 )
@@ -206,7 +250,7 @@ def _chart_brief(chart: dict) -> str:
             f"đóng lên cung gốc {luu.get('menhPalace', '')}."
         )
         lines.extend(_luu_focus_lines(luu))
-    lines.extend(_cach_cuc_lines(chart))
+    lines.extend(_sat_cach_cuc_lines(chart))
     pillars = chart.get("pillars")
     if pillars:
         lines.append(
@@ -232,7 +276,9 @@ def _chart_brief(chart: dict) -> str:
     lines.append(
         "Ngũ hành (từ bát tự): " + ", ".join(f"{k} {v}" for k, v in balance["counts"].items())
         + (". Đặc điểm: " + ", ".join(balance["notes"]) if balance["notes"] else "")
+        + " — đây chỉ là bối cảnh, KHÔNG dùng để suy ra nghề nghiệp."
     )
+    lines.extend(_structure_lines(chart))
     lines.extend(_tu_hoa_lines(chart))
     rules = chart.get("ruleset")
     if isinstance(rules, dict):
@@ -278,19 +324,22 @@ def _luu_focus_lines(luu: dict) -> list[str]:
     return lines
 
 
-def _cach_cuc_lines(chart: dict) -> list[str]:
-    """Named formations the engine detected, natal and lưu, each with its weight.
+def _sat_cach_cuc_lines(chart: dict) -> list[str]:
+    """Named **sát tinh** formations the engine detected, natal and lưu, each with its weight.
 
-    These are pure geometry (a star on a branch), but a reading almost never spots them unaided — the
-    lưu Kình Dương on Ngọ that makes Mã đầu đới kiếm was missed on every pass — so they are stated as
-    facts, with the lưu ones marked lighter than the natal ones so the two are never read as equal.
+    Kept separate from the chính-tinh cách cục in `_structure_lines` (Sát Phá Tham and friends), which
+    answer "what kind of life is this chart built for". These answer "where does the pressure land",
+    and they are pure geometry (a star on a branch) — yet a reading almost never spotted them unaided:
+    the lưu Kình Dương on Ngọ that makes Mã đầu đới kiếm was missed on every pass. So they are stated
+    as facts, with the lưu ones marked lighter than the natal ones so the two are never read as equal.
     """
-    items = chart.get("cachCuc") or []
+    items = chart.get("cachCucSatTinh") or []
     if not items:
         return []
     lines = [
-        "Cách cục / tổ hợp sát tinh đã phát hiện (dữ liệu tính sẵn — phải nhắc nếu rơi vào cung "
-        "đang luận; cách dạng lưu chỉ ứng trong năm xem và nhẹ hơn cách bản mệnh):"
+        "Cách cục SÁT TINH đã phát hiện (khác với cách cục chính tinh ở trên; dữ liệu tính sẵn — "
+        "phải nhắc nếu rơi vào cung đang luận; cách dạng lưu chỉ ứng trong năm xem và nhẹ hơn cách "
+        "bản mệnh):"
     ]
     for c in items:
         at_menh = " [rơi đúng cung Mệnh của lớp này]" if c.get("atMenh") else ""
@@ -302,16 +351,108 @@ def _cach_cuc_lines(chart: dict) -> list[str]:
     return lines
 
 
-def _hoa_text(hoa: list[dict]) -> str:
-    """'Lộc Thiên Lương (Thiên Di), Quyền Tử Vi (Mệnh), …' for one stem's four transformations."""
+def _hoa_text(hoa: list[dict], period_branch_known: bool = False) -> str:
+    """'Lộc Thiên Lương (Thiên Di → Điền Trạch vận), …' for one stem's four transformations.
+
+    When the hóa belongs to a đại vận, each entry also carries the palace that branch means *within*
+    that period (``palaceByVan``), so the model gets both layers in one line and cannot read only the
+    natal one.
+    """
     parts = []
     for h in hoa or []:
         star = h.get("star") or ""
         if not star:
             continue
-        where = f" ({h.get('palace', '')})" if h.get("palace") else ""
+        natal = h.get("palace", "")
+        period = h.get("palaceByVan", "") if period_branch_known else ""
+        if natal and period:
+            where = f" ({natal} nguyên cục → {period} vận)"
+        elif natal:
+            where = f" ({natal})"
+        else:
+            where = ""
         parts.append(f"{str(h.get('label', '')).replace('Hóa ', '')} {star}{where}")
     return ", ".join(parts)
+
+
+def _structure_lines(chart: dict) -> list[str]:
+    """The structural facts a reading kept missing: cách cục, Thân, the facing palace, giáp cách.
+
+    Every one of these is derivable from the palace list the brief already prints, and every one was
+    being derived wrongly or skipped entirely — a career direction reasoned off the bát tự element
+    tally instead of the cách cục, a Thân palace never mentioned, a Mệnh described as easy-going with
+    no weight given to what faces it or to the malefics sitting in it. Stating them costs a handful
+    of lines and removes the guesswork.
+    """
+    h = chart.get("highlights") or {}
+    lines: list[str] = []
+
+    cach = h.get("cachCuc") or []
+    if cach:
+        parts = []
+        for c in cach:
+            if c.get("complete"):
+                parts.append(f"{c['name']} (ĐỦ BỘ: {', '.join(c['found'])})")
+            else:
+                parts.append(
+                    f"{c['name']} (chỉ có {', '.join(c['found'])}; THIẾU "
+                    f"{', '.join(c['missing'])} — không phải đủ bộ)"
+                )
+        lines.append(
+            "Cách cục theo tam hợp Mệnh + cung xung chiếu: " + "; ".join(parts)
+            + ". Định hướng nghề nghiệp căn cứ vào đây và cung Quan Lộc, không căn cứ ngũ hành bát tự."
+        )
+    else:
+        lines.append(
+            "Cách cục: tam hợp Mệnh không hợp thành cách cục cổ điển nào — luận nghề nghiệp theo "
+            "chính tinh cung Mệnh và cung Quan Lộc."
+        )
+
+    than_palace = h.get("thanPalace") or ""
+    if than_palace:
+        than_line = (
+            f"Cung THÂN an tại {than_palace} ({h.get('thanBranch', '')}) — chi phối nửa sau cuộc "
+            "đời, BẮT BUỘC phải luận"
+        )
+        than_entry = next(
+            (p for p in chart.get("palaces") or [] if p.get("isThan")), None
+        )
+        if than_entry and than_entry.get("voChinhDieu"):
+            borrowed = ", ".join(than_entry.get("borrowedStars") or []) or "không có chính tinh"
+            than_line += (
+                f"; cung này VÔ CHÍNH DIỆU, mượn {borrowed} từ cung "
+                f"{than_entry.get('borrowedFrom', '')} — nên hai lĩnh vực đó gắn chặt vào nhau"
+            )
+        elif h.get("thanStars"):
+            than_line += f"; chính tinh: {', '.join(h['thanStars'])}"
+        lines.append(than_line + ".")
+
+    if h.get("facingPalace"):
+        facing = (
+            f"Cung xung chiếu Mệnh: {h['facingPalace']} ({h.get('facingBranch', '')}), chính tinh "
+            + (", ".join(h.get("facingStars") or []) or "vô chính diệu")
+        )
+        if h.get("facingSatTinh"):
+            facing += f"; sát tinh tại đó: {', '.join(h['facingSatTinh'])}"
+        facing += " — chiếu về Mệnh suốt đời, phải tính vào phần mô tả tính cách."
+        lines.append(facing)
+
+    if h.get("menhSatTinh"):
+        lines.append(
+            "Sát tinh ngay tại Mệnh: " + ", ".join(h["menhSatTinh"])
+            + " — nội tâm có thể khác hẳn vẻ ngoài của chính tinh thủ Mệnh."
+        )
+    if h.get("giapMenh"):
+        lines.append(
+            "Mệnh bị kẹp (giáp cách): " + ", ".join(h["giapMenh"])
+            + " — hai cung liền kề kẹp Mệnh hai bên."
+        )
+    return lines
+
+
+def _is_readable_index(periods: list[dict], index: int) -> bool:
+    """Whether ``index`` is one of the periods actually being reported (twins past 80 are not)."""
+    return any(int(p.get("index", -1)) == int(index) for p in periods)
 
 
 def _tu_hoa_lines(chart: dict) -> list[str]:
@@ -322,23 +463,40 @@ def _tu_hoa_lines(chart: dict) -> list[str]:
     they differ from period to period and from the natal set. Handing the model the resolved table —
     plus the coincidences the engine detected (song Lộc, song Kỵ, Triệt/Tuần on the period palace) —
     removes the guesswork that produced wrong readings.
+
+    Two facts here were previously left for the model to notice, and it did not. Ngũ Hổ Độn gives
+    twelve palaces ten stems, so **two pairs of periods carry an identical set** — presented as four
+    separate phases, that is simply wrong. And each hóa lands in two palace layers at once (natal and
+    đại vận); reporting only the natal one hides what the decade is actually about. Both are stated
+    outright now.
     """
     lines: list[str] = []
     periods = [p for p in (chart.get("daiVan") or []) if int(p.get("startAge", 999)) <= _DAI_VAN_AGE_LIMIT]
     if periods:
         lines.append(
             "Tứ hóa theo từng ĐẠI VẬN (can của cung đại vận theo Ngũ Hổ Độn — KHÔNG phải can của "
-            "năm dương lịch mở vận; mỗi vận một bộ khác nhau, dùng ĐÚNG bộ của vận đang luận):"
+            "năm dương lịch mở vận; dùng ĐÚNG bộ của vận đang luận). Mỗi hóa ghi hai lớp cung: "
+            "'X nguyên cục → Y vận', tức cung theo lá số gốc và cung khi lấy chính cung đại vận làm "
+            "Mệnh vận — phải luận cả hai lớp:"
         )
         for p in periods:
             head = (
                 f"- Đại vận {p['index']} ({p['startAge']}-{p['endAge']} tuổi), cung {p['palace']} "
-                f"tại {p['branchName']}, can {p.get('can', '?')}: {_hoa_text(p.get('tuHoa'))}"
+                f"tại {p['branchName']}, can {p.get('can', '?')}: "
+                f"{_hoa_text(p.get('tuHoa'))}"
             )
             if p.get("voChinhDieu"):
                 borrowed = ", ".join(p.get("borrowedStars") or []) or "không có"
                 head += f" [vô chính diệu — mượn {borrowed} từ {p.get('borrowedFrom', '')}]"
             lines.append(head)
+            twins = [i for i in (p.get("sameTuHoaAs") or []) if _is_readable_index(periods, i)]
+            if twins:
+                lines.append(
+                    "    • TRÙNG TỨ HÓA với đại vận "
+                    + ", ".join(str(i) for i in twins)
+                    + f" (cùng can {p.get('can', '?')}) — bộ tứ hóa giống hệt nhau, phải nói rõ là "
+                    "trùng, không luận như hai giai đoạn khác nhau"
+                )
             for item in p.get("tuHoa") or []:
                 if item.get("palaceByVan"):
                     lines.append(
@@ -459,7 +617,9 @@ def dai_van_periods(chart: dict) -> list[dict]:
                 # The period's own tứ hóa, so the button can show which stem it is read under and the
                 # reader can check the reading against it.
                 "tuHoa": list(p.get("tuHoa") or []),
-                "cachCuc": list(p.get("cachCuc") or []),
+                "cachCucSatTinh": list(p.get("cachCucSatTinh") or []),
+                # The other period(s) sharing this one's stem, hence its exact tứ hóa set.
+                "sameTuHoaAs": list(p.get("sameTuHoaAs") or []),
             }
         )
     return out
@@ -603,11 +763,15 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
         end_age = int(p["endAge"])
         y0 = birth_year + int(p["startAge"]) - 1
         y1 = birth_year + end_age - 1
+        twins = [i for i in (p.get("sameTuHoaAs") or []) if _is_readable_index(periods, i)]
+        twin_note = (
+            " [TRÙNG TỨ HÓA với vận " + ", ".join(str(i) for i in twins) + "]" if twins else ""
+        )
         lines.append(
             f"- Đại vận {p['index']} ({p['startAge']}-{end_age} tuổi, khoảng {y0}-{y1}), "
             f"cung {p['palace']} tại {p['branchName']} (can {p.get('can', '?')}): "
             f"{', '.join(p['stars']) or 'vô chính diệu, mượn ' + (', '.join(p.get('borrowedStars') or []) or 'đối cung')}"
-            f" — tứ hóa vận: {_hoa_text(p.get('tuHoa'))}"
+            f" — tứ hóa vận: {_hoa_text(p.get('tuHoa'), period_branch_known=True)}{twin_note}"
         )
     periods_text = "\n".join(lines)
     if lang == "en":
@@ -661,10 +825,20 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
         f"Đại vận {period['index']}: {period['startAge']}-{end_age} tuổi, "
         f"cung {period['palace']} tại {period['branchName']}, can cung đại vận "
         f"{period.get('can', '?')} (Ngũ Hổ Độn), các sao: {stars_text}.\n"
-        f"Mệnh theo vận: cung {period.get('menhPalace', '')} tại {period.get('branchName', '')}.\n"
-        f"Tứ hóa CỦA ĐẠI VẬN NÀY (bắt buộc dùng đúng bộ này và palaceByVan, không dùng chỉ tên "
+        f"Trong mười năm này, chính cung đại vận là MỆNH VẬN — mười một cung còn lại được an lại từ "
+        f"đó, nên mỗi hóa dưới đây ghi cả hai lớp: cung theo vận và cung nguyên cục.\n"
+        f"Tứ hóa CỦA ĐẠI VẬN NÀY (bắt buộc dùng đúng bộ này và cung theo vận, không chỉ dùng tên "
         f"cung nguyên cục): {van_hoa_text}."
     )
+    twins = [
+        i for i in (period.get("sameTuHoaAs") or []) if _is_readable_index(_eligible_dai_van(chart), i)
+    ]
+    if twins:
+        header += (
+            "\n  • TRÙNG TỨ HÓA với đại vận " + ", ".join(str(i) for i in twins)
+            + f" (cùng can {period.get('can', '?')}): bộ tứ hóa của hai vận giống hệt nhau. Hãy nói "
+            "rõ điều này thay vì trình bày như hai giai đoạn có ảnh hưởng khác nhau."
+        )
     for note in period.get("tuHoaNotes") or []:
         header += f"\n  • {note}"
     years_text = "\n".join(f"- {year} ({name}), {age} tuổi" for (year, name, age) in years)
@@ -819,10 +993,10 @@ def _dai_van_brief(chart: dict, lang: str) -> str:
     if lang == "en":
         return (f"major period {p.get('index', '?')}, ages {start}-{end} (~{y0}-{y1}), "
                 f"palace {palace} ({branch}), stem {p.get('can', '?')}, stars: {stars}"
-                f"; period transformations: {_hoa_text(p.get('tuHoa'))}")
+                f"; period transformations: {_hoa_text(p.get('tuHoa'), period_branch_known=True)}")
     return (f"đại vận {p.get('index', '?')}, {start}-{end} tuổi (~{y0}-{y1}), "
             f"cung {palace} ({branch}), can {p.get('can', '?')}, sao: {stars}"
-            f"; tứ hóa vận: {_hoa_text(p.get('tuHoa'))}")
+            f"; tứ hóa vận: {_hoa_text(p.get('tuHoa'), period_branch_known=True)}")
 
 
 def compare_charts(chart_a: dict, chart_b: dict, deterministic: dict, lang: str = "vi") -> str:
