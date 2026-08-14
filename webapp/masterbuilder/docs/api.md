@@ -164,10 +164,10 @@ The JSON body fields are:
 | `agentId` | yes | Stable worker identifier, at most 128 characters. |
 | `name` | yes | Human-readable name shown in Task Builder, at most 200 characters. |
 | `model` | yes | Exact LLM model/deployment this worker can execute. |
-| `available` | no | `true` to accept work; defaults to `true`. |
+| `available` | no | `true` to accept work; defaults to `true`. A false value reports the registered worker as busy while its heartbeat remains fresh. |
 
 Registration is an upsert and also counts as the first heartbeat. A successful response is
-`200 { "agent": { "agentId", "name", "model", "available", "registeredAt", "lastSeenAt" } }`.
+`200 { "agent": { "agentId", "name", "model", "available", "status", "registeredAt", "lastSeenAt" } }`.
 Invalid fields return `400`; missing/invalid authentication returns `401`; an unavailable database
 returns `503`.
 
@@ -180,25 +180,26 @@ curl -sS -X POST "$BASE/api/agents/builder-01/heartbeat" \
   -d '{"available":true}'
 ```
 
-Set `available` to `false` before a planned shutdown. A stale heartbeat or `available: false` removes
-the worker's model from the Task Builder dropdown, but the registration remains visible as offline.
+Set `available` to `false` while the worker is busy. A stale heartbeat removes the worker from the
+directory entirely; while its heartbeat is fresh, the registration remains visible with
+`status: "busy"` and its model remains in the Task Builder dropdown.
 The alternative `POST /api/agents/heartbeat` accepts `agentId` in the JSON body.
 
 ### `GET /api/agents` — agent directory and model choices
 
-Returns registered agents plus a curated `models` list containing models whose agents are available
-and have sent a heartbeat within `agentHeartbeatTimeoutSeconds`. Only agents seen within the last
-**30 minutes** are listed at all — an agent silent longer than that is dropped from `agents`
-entirely, so the directory stays short and current instead of accumulating every worker that ever
-registered. Within that window, an agent whose heartbeat is older than `agentHeartbeatTimeoutSeconds`
-(or that is explicitly unavailable) remains in `agents` with `available: false`, but does not
-contribute a model choice.
+Returns recently registered agents plus a `models` list containing every model represented by those
+agents. Only agents seen within the last **30 minutes** are listed at all — an agent silent longer
+than that is dropped from `agents` entirely, so the directory stays short and current instead of
+accumulating every worker that ever registered. Within that window, `status` is `"available"` when
+the heartbeat is fresh and `available` is true; otherwise it is `"busy"`. Busy agents remain in the
+directory and their models remain in `models`, so a selected model does not disappear while its
+worker is occupied. Offline agents are not listed.
 
 ### `POST /api/agents/{agentId}/heartbeat` (or `/api/agents/heartbeat`)
 
 Refreshes an existing registration. The body form accepts `agentId`; either form may include
-`available`, `name`, or `model`. Setting `available: false` is a graceful offline signal. A missing
-registration returns `404`; otherwise the response is `{ "agent": { ... } }`.
+`available`, `name`, or `model`. Setting `available: false` marks the fresh registration as busy. A
+missing registration returns `404`; otherwise the response is `{ "agent": { ... } }`.
 
 ### `POST /api/tasks/claim`  — **claim the next task (recommended)**
 
