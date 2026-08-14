@@ -140,8 +140,8 @@ The engine implements the standard algorithm, verified against published "an sao
   doubled Hóa Kỵ ("song Kỵ on Vũ Khúc"), then discuss the period's Lộc, Quyền and Khoa as if they
   were fresh influences of the decade — when they are exactly as doubled as the Kỵ. Such a decade
   **amplifies** what the chart already says; it introduces nothing new.
-- **Every đại vận hóa is reported in two palace layers — `tuHoa[].palaceDaiVan`.** A đại vận
-  re-anchors the twelve palaces on its own palace as Mệnh vận (`tuvi._dai_van_palace_name`), so each
+- **Every đại vận hóa is reported in two palace layers — `tuHoa[].palaceByVan`.** A đại vận
+  re-anchors the twelve palaces on its own palace as Mệnh vận (`tuvi._layer_palace_name`), so each
   transformation has a natal palace *and* a period palace, and they say different things. The brief
   prints both as `Lộc Thiên Lương (Thiên Di nguyên cục → Điền Trạch vận)`. The natal layer says which
   lifelong area is touched; the period layer says what the ten years actually revolve around — a Hóa
@@ -168,7 +168,12 @@ The engine implements the standard algorithm, verified against published "an sao
   branch). Phụ tinh do **not** make a palace "có chính diệu", so this cannot be inferred from a star
   list — the reading previously described such a palace by its minor stars alone and never said the
   major stars were borrowed. The same flags are carried on each đại vận.
-- **Lưu niên coincidences** — `luuNien` `{can, tuHoa, notes}` resolves the viewing year's four
+- **Lưu niên layer** — `luuNien` `{can, menhBranch, menhPalace, tuHoa, notes}` identifies the
+  viewing year's Lưu Mệnh at the year branch and the natal palace it overlays. Each `tuHoa` item
+  retains its natal `palace` and also exposes `palaceByYear`, the palace name after rotating the
+  twelve labels to that year's Lưu Mệnh. The reader prompt must use `palaceByYear` for annual
+  conclusions and may show the natal palace only for verification.
+- **Lưu niên coincidences** — `luuNien` resolves the viewing year's four
   transformations onto their palaces and states what changes their meaning: a lưu Hóa Lộc landing on
   Lộc Tồn (**song Lộc thủ** that palace), a lưu hóa repeating or opposing a natal hóa on the same
   star, and a lưu hóa falling into a palace under **Triệt/Tuần** (which must be read as a pair, not
@@ -333,7 +338,7 @@ comparable reader interprets. Instead:
   of the major-period arc **for every period that begins at or before age 80** — the trajectory,
   which decades look strongest and hardest and why — with no year-by-year detail. `periods[]` is pure
   maths (no model call):
-  `{index, startAge, endAge, startYear, endYear, palace, branchName, can, stars[], voChinhDieu, borrowedStars[], borrowedFrom, tuHoa[]}` for each readable
+  `{index, startAge, endAge, startYear, endYear, palace, branchName, menhBranch, menhPalace, can, stars[], voChinhDieu, borrowedStars[], borrowedFrom, tuHoa[]}` for each readable
   period. **Only periods beginning at or before age 80 are returned** (`llm._DAI_VAN_AGE_LIMIT`).
   The limit selects whole periods and **never truncates one**: every returned period shows its full
   ten-year span, identical to the `daiHan` printed in the chart cell. Age→civil-year uses âm-age 1 =
@@ -590,7 +595,7 @@ them.
    picked. "Đúng rồi, lập lá số" casts the chart. Confirming (or applying edits) is what normalises the
    captured input into the canonical `state.birth` metadata — `{day, month, year, hour, gender}` — the
    single source of truth every later view derives from, never the raw transcript. Casting is
-   **resilient**: `castChart()` disables the button and shows an "Đang lập lá số…" busy label while the
+   **resilient**: `castChart()` disables the button and shows an animated English "Loading…" busy label while the
    POST is in flight, and because a chart is pure idempotent maths server-side it **rides out a transient
    failure** (a mobile-network stall, or a brief server restart/blip) — up to five attempts with a short
    8s per-try timeout and exponential backoff (0.6s→4s, capped) so a stalled request is abandoned and
@@ -600,7 +605,7 @@ them.
    to the user as a
    bare "Có lỗi kết nối".
 3. **Chart & readings** — a summary grid (dương lịch birth date, then âm lịch + năm can-chi, cục & Mệnh/Thân, ngũ hành chips with
-   the strongest highlighted, a personality line, and an explicit *"kiểm chứng giờ sinh"* card), the
+   the strongest highlighted, a personality line, and the method/version card), the
    traditional 4×4 địa bàn (each palace positioned by its branch, Mệnh outlined, Thân badged, Tứ Hóa
    in the accent colour), three reading panels: **Luận giải theo khía cạnh** (a summary of all six
    aspects on demand, each expandable to a deep detailed reading), **Tử vi theo đại vận** (a whole-life
@@ -608,6 +613,12 @@ them.
    of that decade on demand; the list runs to the last period beginning at or before age 80), and **Đối thoại với AI** (a chat box,
    optionally spoken), and an **"Xuất thông tin" (Export details)** panel. "Lập lá số khác" returns to
    step 1.
+
+All asynchronous action buttons use the shared `setButtonLoading()` helper: they become disabled,
+announce `aria-busy="true"`, show a small animated spinner, and replace their label with the English
+"Loading…" until the request settles. This covers chart casting, AI summaries and refreshes, expandable
+deep readings, chat, comparison, saving, email sharing, and PDF export, preventing duplicate requests
+while giving users a clear cross-language progress cue.
 
 ### Chat voice dictation — Azure server-token recording (the reliable path)
 
@@ -1027,7 +1038,8 @@ hides itself.
   **Corollary, learned the hard way: anything derived that a reading needs must be computed here too.**
   The đại vận tứ hóa, vô chính diệu / mượn sao and the lưu-niên coincidences were all *derivable* from
   the chart but not *stated* in it, so the model derived them — and got the đại vận set wrong for
-  every period. If a reading must know it, the engine must say it.
+  every period. The engine now also states the rotated `palaceByVan` / `palaceByYear` names and the
+  Lưu Mệnh overlay, so a reading does not accidentally use natal palace names for a vận or year.
 - **The độ sáng table follows one school and is not being re-tuned per star.** `_BRIGHTNESS` is a
   single 14×12 table validated as a whole against the tuvi.vn reference chart the rest of the engine
   is verified against, and it is the same table the reading is told to quote verbatim. Individual

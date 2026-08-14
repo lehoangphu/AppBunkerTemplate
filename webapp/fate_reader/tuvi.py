@@ -634,6 +634,11 @@ def _hoa_placement(ordered: list[Palace], can: int) -> list[dict]:
     return out
 
 
+def _layer_palace_name(ordered: list[Palace], branch: int, menh_branch: int) -> str:
+    """Return the palace name after rotating the twelve-palace labels to a layer's Mệnh."""
+    return PALACE_NAMES[(menh_branch - branch) % 12]
+
+
 def _hoa_overlap_notes(base: list[dict], overlay: list[dict], base_word: str, overlay_word: str) -> list[str]:
     """Notes for a star that carries a hóa in two layers at once — song Lộc, song Kỵ, Lộc-Kỵ.
 
@@ -678,6 +683,8 @@ def _luu_nien(ordered: list[Palace], view_can: int, view_chi: int, year_can: int
     a lưu hóa falling into a palace under Triệt/Tuần has to be read as a pair, not as a plain boost.
     """
     hoa = _hoa_placement(ordered, view_can)
+    for item in hoa:
+        item["palaceByYear"] = _layer_palace_name(ordered, item["branch"], view_chi)
     notes = list(_hoa_overlap_notes(_hoa_placement(ordered, year_can), hoa, "bản mệnh", "lưu niên"))
     loc_ton_branch = _LOC_TON[year_can]
     luu_loc_ton_branch = _LOC_TON[view_can]
@@ -699,7 +706,13 @@ def _luu_nien(ordered: list[Palace], view_can: int, view_chi: int, year_can: int
                 f"Lưu {h['label']} {h['star']} rơi vào {h['palace']} ({h['branchName']}) đang có "
                 f"{cut} — phải luận theo cặp, không chỉ nói tăng/giảm"
             )
-    return {"can": CAN[view_can], "tuHoa": hoa, "notes": notes}
+    return {
+        "can": CAN[view_can],
+        "menhBranch": view_chi,
+        "menhPalace": ordered[view_chi].name,
+        "tuHoa": hoa,
+        "notes": notes,
+    }
 
 
 def _four_pillars(dd: int, mm: int, yy: int, hour: int, year_can: int, year_chi: int) -> list[dict]:
@@ -997,20 +1010,6 @@ def _place_tuan_triet(ordered: list[Palace], year_can: int, year_chi: int) -> No
         _add_star(ordered, b, "Triệt", "triệt")
 
 
-def _dai_van_palace_name(period_branch: int, branch: int) -> str:
-    """The palace name ``branch`` carries **within** the đại vận whose Mệnh sits at ``period_branch``.
-
-    A đại vận re-anchors the twelve palaces: the period's own palace becomes its Mệnh vận and the
-    other eleven follow it counter-clockwise, exactly as the natal layout runs from the natal Mệnh.
-    So one star can be read twice — once by the palace it sits in natally, once by the palace that
-    same branch means for these ten years — and the two layers say different, complementary things.
-    Reporting only the natal layer (which is all the engine used to do) loses half the reading: a Hóa
-    Kỵ in natal Phụ Mẫu that lands on Phu Thê vận is a marriage-finance decade, and nothing in the
-    natal layer says so.
-    """
-    return PALACE_NAMES[(period_branch - branch) % 12]
-
-
 def _build_dai_van(palaces: list[Palace], cuc: int, year_can: int, gender: str) -> list[dict]:
     """Ten-year major periods, starting at Mệnh at age = cục, in the yin/yang + gender direction.
 
@@ -1047,9 +1046,9 @@ def _build_dai_van(palaces: list[Palace], cuc: int, year_can: int, gender: str) 
         borrowed = [s["name"] for s in opposite.stars if s["kind"] == "chính"]
         hoa = _hoa_placement(ordered, palace.can)
         # The second layer: where each hóa lands once the palaces are re-anchored on this period.
-        for h in hoa:
-            h["palaceDaiVan"] = (
-                _dai_van_palace_name(branch, h["branch"]) if h.get("branch", -1) >= 0 else ""
+        for item in hoa:
+            item["palaceByVan"] = (
+                _layer_palace_name(ordered, item["branch"], branch) if item.get("branch", -1) >= 0 else ""
             )
         notes = _hoa_overlap_notes(natal_hoa, hoa, "bản mệnh", "đại vận")
         if palace.can == year_can:
@@ -1077,6 +1076,8 @@ def _build_dai_van(palaces: list[Palace], cuc: int, year_can: int, gender: str) 
                 "borrowedFrom": CHI[opposite.branch] if not chinh_tinh else "",
                 "borrowedStars": borrowed if not chinh_tinh else [],
                 "tuHoa": hoa,
+                "menhBranch": branch,
+                "menhPalace": palace.name,
                 "tuHoaNotes": notes,
                 "sameTuHoaAs": [],
             }
