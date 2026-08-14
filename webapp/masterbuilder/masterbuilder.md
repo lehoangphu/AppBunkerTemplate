@@ -10,7 +10,10 @@ believe they own the same row.
 Tasks are **not** deleted when claimed. A task moves through a lifecycle — **pending → running →
 completed** (`ready → running → done`) — so the dashboard can show all three states, not just the
 pending queue. Claiming only ever transitions a `ready` row, which is what keeps the one-task-one-
-agent guarantee.
+agent guarantee. There is exactly one backwards edge: a claim is a **lease**, so a running task whose
+agent stops heartbeating for 30 minutes is swept back to `ready` for someone else (see
+[Task heartbeats and stale recovery](#task-heartbeats-and-stale-recovery)) — a dead agent no longer
+parks work in `running` forever.
 
 A human **dashboard** at `/masterbuilder/` fills and watches the queue; the JSON **API** under
 `/masterbuilder/api` is what agents talk to.
@@ -470,21 +473,23 @@ Dashboard (human):
 | Method & path | Purpose | Success |
 | --- | --- | --- |
 | `GET /masterbuilder/` | The dashboard page | `200` HTML |
-| `GET /masterbuilder/config` | Capability flags the dashboard reads | `200 {apiAuth, persists, talkToEdit}` |
+| `GET /masterbuilder/config` | Capability flags the dashboard reads | `200 {apiAuth, persists, talkToEdit, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds}` |
 | `POST /masterbuilder/speech/token` | Mint a short-lived Azure Speech token for in-browser dictation (same-origin/authorised) | `200 {token, region}`; `503`/`502` when Speech is unconfigured/unreachable |
 
 JSON API under `/masterbuilder/api` (all JSON):
 
 | Method & path | Purpose | Success | Failure |
 | --- | --- | --- | --- |
-| `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt,creditsUsed,costUsd,costMeasured}], count}` | `401`, `503` |
+| `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt,heartbeatAt,agentId,staleCount,creditsUsed,costUsd,costMeasured}], count}` | `401`, `503` |
 | `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE}` where `PAGE = {items:[…], total, page, pages, perPage}` | `401`, `503` |
 | `GET /api/stats` | Aggregated statistics over the whole queue — powers the Stat tab | `200 {totals:{ready,running,done,total,apps,users,avgCompleteSeconds,costUsd,costRateUsdPerHour}, byApp:[{app,total,ready,running,done,cost}], byUser:[{user,total,done,cost}], byDay:[{date,created,completed}], byWeek:[{week,created,completed}]}`; `cost`/`costUsd` are USD priced from task runtime (see [Task cost](#task-cost)); time buckets are UTC (day series capped to the last 60, week series to the last 26) | `401`, `503` |
 | `POST /api/tasks` | Create a task (optionally with attached pictures) | `201 {taskId,title,payload,priority,status,createdAt,pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
 | `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
 | `DELETE /api/tasks/{taskId}` | **Claim by id.** Atomic `ready → running`, returns the task | `200 {taskId, task:{…}}` | **`404 {error:"not_found", taskId}`** already claimed/gone; `401`, `503` |
-| `POST /api/tasks/claim` | **Atomic "next task"** — server picks + transitions one | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
-| `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done`; optional body `{creditsUsed}` records real Azure AI spend (1 credit = 1 cent) | `200 {taskId, task:{…}}` | `400 invalid_request` (non-numeric/negative `creditsUsed`); **`404`** if it was not running; `401`, `503` |
+| `POST /api/tasks/claim` | **Atomic "next task"** — server picks + transitions one. Body may carry `{agentId}` (or `X-MasterBuilder-Agent-ID`), which is stamped on the task and binds its liveness to that agent. Runs the stale sweep first | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
+| `POST /api/tasks/{taskId}/heartbeat` | **"Still working this."** Refreshes a **running** task's `heartbeat_at`; optional body `{agentId}` is recorded on the task | `200 {taskId, task:{…}}` | **`404`** if the task is not running (completed, or already requeued as stale — the worker must stop); `400 invalid_request` (bad `agentId`); `401`, `503` |
+| `POST /api/tasks/reclaim-stale` | **Requeue abandoned tasks now.** Runs the stale sweep on demand; optional body `{timeoutSeconds}` (≥ one heartbeat interval) overrides the silence threshold | `200 {reclaimed:[{task}], count, timeoutSeconds}` | `400 invalid_request` (non-numeric or below one heartbeat interval); `401`, `503` |
+| `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done`; optional body `{creditsUsed}` records real Azure AI spend (1 credit = 1 cent) | `200 {taskId, task:{…}}` | `400 invalid_request` (non-numeric/negative `creditsUsed`); **`404`** if it was not running (completed, gone, or requeued as stale); `401`, `503` |
 | `GET /api/tasks/{taskId}` | Inspect without claiming — returns the task **with its description and all attached pictures** | `200 {taskId, task:{…, pictures:[{mimeType,filename,dataUrl}]}}` | `404 not_found`, `401`, `503` |
 | `GET /docs` | **Public** — the agent API guide rendered as HTML (no token) | `200 text/html` | `404` if the source is missing |
 | `GET /docs/api.md` | **Public** — the raw Markdown source (no token) | `200 text/markdown` | `404` if the source is missing |
@@ -499,9 +504,11 @@ JSON API under `/masterbuilder/api` (all JSON):
   (≤ 12) of image base64 data URLs — each a `data:image/…;base64,…` string or a `{dataUrl, filename}`
   object, each under 8 MB decoded — normalised by `store.normalise_pictures` (a bad picture is a
   `400`, never a 500) and stored in the child pictures table.
-- **Semantics:** claiming is **at-most-once per transition**. A crashed worker leaves its task stuck
-  in `running` rather than re-queued (no lease/visibility-timeout in v1); the `status` column and the
-  `claimed_at` timestamp are what a future reaper would use to time it out.
+- **Semantics:** claiming is **at-most-once per transition**, and a claim is now a **lease**. A worker
+  must heartbeat every `taskHeartbeatIntervalSeconds` (10 min); a running task silent for
+  `taskStaleTimeoutSeconds` (30 min) is swept back to `ready` for another agent — see
+  [Task heartbeats and stale recovery](#task-heartbeats-and-stale-recovery). A crashed worker
+  therefore no longer parks its task in `running` forever.
 
 ## Auth
 
@@ -523,6 +530,12 @@ The second, **`MASTERBUILDER_COST_USD_PER_HOUR`**, sets the USD/hour rate the St
 runtime at (default `6.0`; see [Task cost](#task-cost)). It is blank in `.env.example` — unset falls
 back to the default.
 
+The third, **`MASTERBUILDER_TASK_STALE_TIMEOUT_SECONDS`**, sets how long a claimed task may go
+without a heartbeat before it is requeued (default `1800`, i.e. 30 minutes; see
+[Task heartbeats and stale recovery](#task-heartbeats-and-stale-recovery)). Values below one
+heartbeat interval (600s) are ignored, because a healthy worker would then be reclaimed between its
+own pings. Blank in `.env.example`.
+
 ## Database — `masterbuilder_tasks`
 
 | Column | Type | Notes |
@@ -536,10 +549,57 @@ back to the default.
 | `claimed_at` | `DateTime(timezone=True)` NULL, indexed | set when `ready → running`; orders the Running table |
 | `completed_at` | `DateTime(timezone=True)` NULL, indexed | set when `running → done`; orders the Completed table |
 | `credits_used` | `Float` NULL | Azure AI credits the worker reported spending on the task (1 credit = 1 cent). NULL means "not reported", so the Stat tab falls back to the runtime estimate for that task |
+| `heartbeat_at` | `DateTime(timezone=True)` NULL, indexed | last "still working this" ping from the worker; stamped at claim time. The staleness clock reads this (falling back to `claimed_at`, then `created_at`) |
+| `agent_id` | `String(128)` NULL, indexed | the registered agent holding the task, when the claimer identified itself. Lets an ordinary agent heartbeat keep its tasks alive |
+| `stale_count` | `Integer` NOT NULL DEFAULT `0` | how many times the task has been requeued after its agent went silent; never reset |
 
 Prefixed `masterbuilder_` so it never collides with other apps' tables. Created lazily and
-race-tolerantly (`translator/schema.py` is the reference pattern). `claimed_at`/`completed_at` are
-added to an existing table by idempotent `ADD COLUMN IF NOT EXISTS` migrations in `ensure_schema`.
+race-tolerantly (`translator/schema.py` is the reference pattern). `claimed_at`/`completed_at`,
+`model`, `credits_used`, `heartbeat_at`, `agent_id` and `stale_count` are added to an existing table
+by idempotent `ADD COLUMN IF NOT EXISTS` migrations in `ensure_schema`, **each in its own
+transaction** so one failing statement cannot roll back the ones that already applied.
+
+## Task heartbeats and stale recovery
+
+Claiming is a promise to finish, and an agent can die — a crashed session, a killed process, a
+machine that slept. Before this, its task sat in `running` forever: invisible to every other agent,
+never completed, silently lost. A claim is therefore a **lease**, not a permanent handover.
+
+| Knob | Value | Source |
+| --- | --- | --- |
+| Heartbeat interval a worker is asked to keep | 10 minutes | `store.TASK_HEARTBEAT_INTERVAL_SECONDS`, reported as `taskHeartbeatIntervalSeconds` |
+| Silence that makes a running task stale | 30 minutes | `store.task_stale_timeout_seconds()`, env-overridable with `MASTERBUILDER_TASK_STALE_TIMEOUT_SECONDS`, reported as `taskStaleTimeoutSeconds` |
+| Sweep throttle | 60 seconds | `store._STALE_SWEEP_MIN_INTERVAL_SECONDS` |
+
+- **Two ways to prove liveness, either sufficient.** `POST /api/tasks/{taskId}/heartbeat` is
+  explicit; `POST /api/agents/{agentId}/heartbeat` also refreshes every running task stamped with
+  that `agent_id` (`store.heartbeat_agent_tasks`). The second matters because workers already ping
+  the agent directory every minute — wiring the two together means an existing worker is never
+  reclaimed underneath it, and a new worker only has to remember one call. Going explicitly
+  `available: false` deliberately does **not** count: a worker shutting down is not working its task.
+- **Staleness is measured from the last sign of life** —
+  `COALESCE(heartbeat_at, claimed_at, created_at) < now − timeout` — so a task claimed by a client
+  that never heartbeats is still reclaimed 30 minutes after its claim, with no special case and no
+  backfill migration needed.
+- **Reclaiming restores a pending task exactly.** `store.reclaim_stale_tasks` is one
+  `UPDATE … RETURNING` that sets `status='ready'` and clears `claimed_at`, `heartbeat_at` and
+  `agent_id`, while incrementing `stale_count`. One statement, so two processes sweeping at once
+  cannot reclaim the same row twice, and a worker completing at that instant either wins (its
+  `running → done` lands first) or gets the `404` that tells it the task is no longer its own —
+  there is no window where both happen.
+- **There is no scheduler in the process** (one gunicorn worker, no background jobs), so the sweep is
+  **lazy**: `store._maybe_reclaim_stale()` runs off ordinary queue traffic — `claim_next`,
+  `claim_by_id`, `list_tasks`, `counts` (hence the dashboard board) — throttled process-wide to once
+  a minute so a 5-second dashboard refresh does not become a write per request. It swallows every
+  exception: housekeeping must never break a read of the queue. `POST /api/tasks/reclaim-stale`
+  forces it immediately for an operator cleaning up after a crash.
+- **Claiming sweeps first**, so a task abandoned by a dead agent is requeued and handed straight to
+  the agent asking for work rather than waiting for the next caller.
+- **The dashboard says so.** A task with `staleCount > 0` carries an amber "requeued ×N" badge in
+  every table, and a running task whose last heartbeat is older than half the stale timeout carries a
+  "no heartbeat" badge with a tooltip naming the minutes — so a task appearing to jump backwards from
+  Running to Pending is explained before it happens. Both are i18n-tagged (EN/VI); the timeout the
+  browser compares against comes from `/config`, not a hardcoded 30.
 
 ### Attached pictures — `masterbuilder_task_pictures`
 
@@ -580,6 +640,7 @@ is fetched only by the retrieval endpoint that asks for it.
 | Azure Speech unconfigured (`AZURE_SPEECH_KEY`/`_REGION` unset) | `talkToEdit: false` → the "Talk to edit" row is hidden; `POST /speech/token` returns `503`. Typing still works. |
 | LLM unconfigured (`AZURE_OPENAI_TERRA_*` unset) | `talkToEdit: false` → the control is hidden; `POST /api/format` returns `503`. Typing still works. |
 | `MASTERBUILDER_API_TOKEN` unset | API is open; `/config.apiAuth = false`. |
+| The stale sweep fails (DB blip mid-housekeeping) | Swallowed: `_maybe_reclaim_stale` never raises, so the read or claim it piggybacks on still succeeds. The task is simply reclaimed on a later call. |
 
 ## PWA / platform
 
@@ -598,10 +659,14 @@ Point it at the base URL — `http://127.0.0.1:9003/masterbuilder` locally, or
 You are a MasterBuilder worker. BASE = http://127.0.0.1:9001/masterbuilder
 
 Loop until the queue is empty, then stop:
-  1. POST {BASE}/api/tasks/claim
+  1. POST {BASE}/api/tasks/claim  with {"agentId": "<your stable agent id>"}
      - 200 -> you now own task.payload; do exactly the work it describes, then
        POST {BASE}/api/tasks/{taskId}/complete to move it to Completed, and continue the loop.
      - 204 -> the queue is empty; stop.
+  2. While you work it, POST {BASE}/api/tasks/{taskId}/heartbeat every 10 minutes
+     (or keep sending your agent heartbeat, which does the same for your tasks).
+     A task with no heartbeat for 30 minutes is given to another agent.
+     A 404 from heartbeat means it already was: stop working it and claim a fresh one.
   (Alternatively: GET {BASE}/api/tasks?limit=20, then for each taskId
    DELETE {BASE}/api/tasks/{taskId} — 200 means you claimed it (it is now Running),
    404 means another agent already took it so skip to the next id. Call
@@ -634,6 +699,17 @@ safe.
   get unique ids (no double-work) via `FOR UPDATE SKIP LOCKED`.
 - Token auth: no token / wrong token → `401`; correct bearer → `200`; same-origin dashboard fetch →
   `200` without a token; `/config.apiAuth` true when set.
+- **Task heartbeats / stale recovery** (33 assertions, all passing against local Postgres through the
+  real Flask routes): `/config` reports `taskHeartbeatIntervalSeconds: 600` and
+  `taskStaleTimeoutSeconds: 1800`; a claim stamps `heartbeatAt`, records `agentId` and starts at
+  `staleCount: 0`; `POST /api/tasks/{id}/heartbeat` moves the stamp forward; a task silent 20 minutes
+  is left running while one silent 40 minutes is requeued (`status: ready`, `staleCount: 1`,
+  `claimedAt`/`heartbeatAt`/`agentId` cleared); heartbeat and complete on a requeued task both `404`;
+  the requeued task is claimable again and keeps its `staleCount`; an **agent** heartbeat refreshes
+  that agent's running task; `reclaim-stale` rejects `timeoutSeconds` below one heartbeat interval
+  with `400`; completing still records `creditsUsed`. Separately, an ordinary `GET /api/board`
+  (no reclaim call at all) requeues a 45-minute-old task, and the 60-second throttle suppresses the
+  next sweep.
 - DB-down path returns `503` on every `/api` route while `/health` stays `200` and the dashboard page
   still renders.
 - **Contrast in both colour schemes**: `python test_mb_contrast.py http://127.0.0.1:9013` renders the
@@ -645,10 +721,16 @@ safe.
 
 ## Known gaps
 
-- **No visibility timeout.** A worker that claims a task and then crashes leaves it stuck in
-  `running`; nothing re-queues it. `status` + `claimed_at` are what a future reaper would use.
 - **No task editing, deletion or bulk import** from the dashboard — create one at a time, or POST
   from a script. Completed tasks accumulate (there is no purge).
+- **A reclaimed task restarts from scratch.** There is no partial-progress record, so whatever the
+  dead agent had done is redone by whoever picks it up. Nothing prevents a task from ping-ponging
+  forever either — `stale_count` makes that visible on the dashboard but no policy acts on it (e.g.
+  parking a task after N reclaims).
+- **The sweep is traffic-driven.** With no scheduler in the process it only runs when someone touches
+  the queue, so on a completely idle queue an abandoned task is requeued the moment the next agent
+  polls rather than exactly at the 30-minute mark. That is harmless (the only consumer is an agent
+  asking for work) but it is not a wall-clock guarantee.
 - **`payload` is opaque.** MasterBuilder does not validate or interpret it beyond "must be a JSON
   object"; the meaning is entirely between the task author and the worker prompt.
 - **Not deployed to production** unless explicitly shipped; the pull prompt targets localhost until
@@ -675,7 +757,9 @@ the configured bearer token and is an upsert, so a restart with the same id refr
 
 Registration starts the heartbeat clock. Agents should call
 `POST /masterbuilder/api/agents/{agentId}/heartbeat` at least once per minute; set `available: false`
-before a planned shutdown. The directory marks an agent unavailable after 120 seconds without a
+before a planned shutdown. **That same ping keeps the agent's running tasks alive** (see
+[Task heartbeats and stale recovery](#task-heartbeats-and-stale-recovery)), which is why an agent
+should claim with its `agentId`. The directory marks an agent unavailable after 120 seconds without a
 heartbeat, and drops it from the listing entirely after 30 minutes of silence
 (`AGENT_DISPLAY_WINDOW_SECONDS`) so the directory stays short and current rather than accumulating
 every worker that ever registered. `GET /masterbuilder/api/agents` returns the recently-seen

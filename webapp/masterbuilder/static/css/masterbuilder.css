@@ -425,6 +425,19 @@
   vertical-align: middle;
 }
 
+/* A task that was requeued after its agent went silent, or a running task whose heartbeat has
+   stopped. Amber rather than red: it is a recoverable state the queue handles by itself. */
+.mb-stalebadge {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  background: #fdf0d9;
+  color: #92500e;
+  vertical-align: middle;
+}
+
 .mb-item-owner {
   font-size: 0.75rem;
   color: var(--muted);
@@ -787,6 +800,11 @@ body.mb-modal-open {
   .mb-newbadge {
     background: #0d2f2b;
     color: #5eead4;
+  }
+
+  .mb-stalebadge {
+    background: #3a2a0d;
+    color: #f0c07a;
   }
 
   /* #8a5a12 is 3.1:1 on --surface in dark mode — legible enough to look intentional and not

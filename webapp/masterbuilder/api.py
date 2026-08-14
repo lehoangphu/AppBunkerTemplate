@@ -135,6 +135,10 @@ def register_api(bp) -> None:
             persists=_db_configured(),
             talkToEdit=speech.is_enabled() and llm.is_enabled(),
             agentHeartbeatTimeoutSeconds=store.HEARTBEAT_TIMEOUT_SECONDS,
+            # How a worker is expected to keep a claimed task alive: ping this often, and a task
+            # silent for longer than the timeout is requeued for someone else.
+            taskHeartbeatIntervalSeconds=store.TASK_HEARTBEAT_INTERVAL_SECONDS,
+            taskStaleTimeoutSeconds=store.task_stale_timeout_seconds(),
         )
 
     @bp.route("/api/agents", methods=["GET"])
@@ -435,8 +439,10 @@ def register_api(bp) -> None:
         """Atomic 'give me the next task' — the server picks and removes one in a single statement."""
         if not _authorised():
             return _error("unauthorized", "A valid bearer token is required.", 401)
+        data = request.get_json(silent=True)
         try:
-            model = _claim_model(request.get_json(silent=True))
+            model = _claim_model(data)
+            agent_id = _claim_agent_id(data)
         except ValueError as exc:
             return _error("invalid_request", str(exc), 400)
         except LookupError as exc:
@@ -446,7 +452,7 @@ def register_api(bp) -> None:
         except RUNTIME_ERRORS:
             return _error("unavailable", "The agent directory is unavailable.", 503)
         try:
-            task = store.claim_next(model=model)
+            task = store.claim_next(model=model, agent_id=agent_id)
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
         if task is None:
@@ -471,8 +477,10 @@ def register_api(bp) -> None:
         already claimed it (it is no longer ready)."""
         if not _authorised():
             return _error("unauthorized", "A valid bearer token is required.", 401)
+        data = request.get_json(silent=True)
         try:
-            model = _claim_model(request.get_json(silent=True))
+            model = _claim_model(data)
+            agent_id = _claim_agent_id(data)
         except ValueError as exc:
             return _error("invalid_request", str(exc), 400)
         except LookupError as exc:
@@ -482,12 +490,92 @@ def register_api(bp) -> None:
         except RUNTIME_ERRORS:
             return _error("unavailable", "The agent directory is unavailable.", 503)
         try:
-            task = store.claim_by_id(task_id, model=model)
+            task = store.claim_by_id(task_id, model=model, agent_id=agent_id)
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
         if task is None:
             return _error("not_found", "That task is already claimed or gone.", 404, taskId=task_id)
         return jsonify(taskId=task_id, task=task)
+
+    @bp.route("/api/tasks/<task_id>/heartbeat", methods=["POST"])
+    def heartbeat_task(task_id):
+        """Keep a claimed task alive — "I am still working this".
+
+        A worker calls this every ``taskHeartbeatIntervalSeconds`` (10 minutes) while it holds a
+        running task. A task that goes ``taskStaleTimeoutSeconds`` (30 minutes) without one is
+        assumed abandoned and swept back to the pending queue for another agent, so a dead agent no
+        longer parks work in ``running`` forever.
+
+        Body (optional): ``{"agentId": "..."}`` — recorded on the task, which also lets the agent's
+        own ``/api/agents/<id>/heartbeat`` keep it alive from then on.
+
+        A ``404`` means the task is not running any more (already completed, or already requeued
+        because this worker went quiet): stop working it.
+        """
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return _error("invalid_request", "A JSON object body is required.", 400)
+        agent_id = data.get("agentId", data.get("id"))
+        if agent_id is None:
+            agent_id = request.headers.get("X-MasterBuilder-Agent-ID")
+        if agent_id is not None and (
+            not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id.strip()) > 128
+        ):
+            return _error(
+                "invalid_request",
+                "'agentId' must be a non-empty string of at most 128 characters.",
+                400,
+            )
+        try:
+            task = store.heartbeat_task(task_id, agent_id.strip() if agent_id else None)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        if task is None:
+            return _error(
+                "not_found",
+                "That task is not running (completed, never claimed, or requeued as stale).",
+                404,
+                taskId=task_id,
+            )
+        return jsonify(taskId=task_id, task=task)
+
+    @bp.route("/api/tasks/reclaim-stale", methods=["POST"])
+    def reclaim_stale():
+        """Requeue every running task whose agent has gone silent, now.
+
+        The same sweep runs automatically off ordinary queue traffic; this is the explicit lever for
+        an operator or a starting worker that wants abandoned work back in the queue immediately.
+        Optional body ``{"timeoutSeconds": <n>}`` overrides how much silence counts as dead (never
+        below one heartbeat interval, so a healthy worker cannot be reclaimed between its pings).
+        """
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return _error("invalid_request", "A JSON object body is required.", 400)
+        timeout = data.get("timeoutSeconds")
+        if timeout is not None:
+            if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+                return _error("invalid_request", "'timeoutSeconds' must be a number.", 400)
+            if timeout < store.TASK_HEARTBEAT_INTERVAL_SECONDS:
+                return _error(
+                    "invalid_request",
+                    "'timeoutSeconds' must be at least "
+                    f"{store.TASK_HEARTBEAT_INTERVAL_SECONDS} seconds.",
+                    400,
+                )
+            timeout = int(timeout)
+        try:
+            reclaimed = store.reclaim_stale_tasks(timeout_seconds=timeout)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        return jsonify(
+            reclaimed=reclaimed,
+            count=len(reclaimed),
+            timeoutSeconds=timeout or store.task_stale_timeout_seconds(),
+        )
 
     @bp.route("/api/tasks/<task_id>/complete", methods=["POST"])
     def complete_task(task_id):
@@ -517,7 +605,9 @@ def register_api(bp) -> None:
             return _error("unavailable", "The task queue is unavailable.", 503)
         if task is None:
             return _error(
-                "not_found", "That task is not running (already completed or gone).", 404,
+                "not_found",
+                "That task is not running (already completed, gone, or requeued as stale).",
+                404,
                 taskId=task_id,
             )
         return jsonify(taskId=task_id, task=task)
@@ -548,16 +638,33 @@ def _model_from_request(data=None) -> str | None:
 def _claim_model(data=None) -> str | None:
     """Resolve a claimer's model, preferring the server-side registration when an agent id is sent."""
     explicit = _model_from_request(data)
-    agent_id = data.get("agentId") if isinstance(data, dict) else None
-    if agent_id is None:
-        agent_id = request.headers.get("X-MasterBuilder-Agent-ID")
+    agent_id = _agent_id_from_request(data)
     if agent_id is None:
         return explicit
-    if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id.strip()) > 128:
-        raise ValueError("'agentId' must be a non-empty string of at most 128 characters.")
-    registered = store.agent_model(agent_id.strip())
+    registered = store.agent_model(agent_id)
     if registered is None:
         raise LookupError("No such registered agent.")
     if explicit is not None and explicit != registered:
         raise PermissionError("The requested model does not match the registered agent.")
     return registered
+
+
+def _agent_id_from_request(data=None) -> str | None:
+    """The caller's registered agent id, from the body or the ``X-MasterBuilder-Agent-ID`` header."""
+    agent_id = data.get("agentId") if isinstance(data, dict) else None
+    if agent_id is None:
+        agent_id = request.headers.get("X-MasterBuilder-Agent-ID")
+    if agent_id is None:
+        return None
+    if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id.strip()) > 128:
+        raise ValueError("'agentId' must be a non-empty string of at most 128 characters.")
+    return agent_id.strip()
+
+
+def _claim_agent_id(data=None) -> str | None:
+    """The agent id to stamp on a claimed task, so its liveness can be tracked to a worker.
+
+    Only a *registered* id is recorded — ``_claim_model`` has already rejected an unknown one — so
+    the task's ``agent_id`` always points at a row in the agent directory.
+    """
+    return _agent_id_from_request(data)
