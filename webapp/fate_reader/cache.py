@@ -127,16 +127,24 @@ def _ensure_schema() -> bool:
 
 # --- key + memory layer ------------------------------------------------------
 
+# Bump a kind's version when the facts or the prompt behind that kind of reading change, so a reading
+# written under the old wording is not served forever afterwards. The chart brief is part of the key,
+# but the đại vận prompts carry age spans and instructions the brief never sees — when the boundary
+# period stopped being truncated at age 80, every stored đại vận reading still said "đến 80 tuổi".
+# Kinds absent from this map are version 1.
+_KIND_VERSION = {"dai_van": 2, "dai_van_detail": 2}
+
 
 def _key(kind: str, lang: str, index, chart: dict) -> str:
     """A stable content hash of everything that determines the reading.
 
     The signature is the chart *brief* the model actually reads — so any two charts that present the
     model with the same facts (and the same kind/index/language) correctly share a cached reading —
-    plus the kind, the period/aspect index and the language.
+    plus the kind, its version, the period/aspect index and the language.
     """
     brief = llm._chart_brief(chart)  # noqa: SLF001 — the brief is the model's exact input.
-    raw = f"{kind}\x1f{llm._norm_lang(lang)}\x1f{index}\x1f{brief}"  # noqa: SLF001
+    version = _KIND_VERSION.get(kind, 1)
+    raw = f"{kind}.v{version}\x1f{llm._norm_lang(lang)}\x1f{index}\x1f{brief}"  # noqa: SLF001
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 

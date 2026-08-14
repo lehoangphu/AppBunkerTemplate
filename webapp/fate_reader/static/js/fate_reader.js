@@ -214,7 +214,7 @@
       "read.refreshHint": "Tạo lại luận giải mới, không dùng bản đã lưu",
       "read.refreshing": "Đang tạo lại luận giải…",
       "read.loadingDaiVanDetail": "Đang luận giải đại vận này…",
-      "daivan.summaryTitle": "Tổng quan đại vận (đến 80 tuổi)",
+      "daivan.summaryTitle": "Tổng quan đại vận",
       "daivan.detailHint": "Chạm vào một đại vận để xem luận giải chi tiết từng năm.",
       "daivan.periodWord": "Đại vận",
       "daivan.ageUnit": "tuổi",
@@ -420,7 +420,7 @@
       "read.refreshHint": "Generate the reading again instead of reusing the saved one",
       "read.refreshing": "Generating a new reading…",
       "read.loadingDaiVanDetail": "Interpreting this period…",
-      "daivan.summaryTitle": "Major periods overview (to age 80)",
+      "daivan.summaryTitle": "Major periods overview",
       "daivan.detailHint": "Tap a period to see its detailed year-by-year reading.",
       "daivan.periodWord": "Period",
       "daivan.ageUnit": "yrs",
@@ -3510,7 +3510,8 @@
       target.appendChild(sum);
     }
 
-    // 2) One expandable button per period (already capped at age 80 server-side).
+    // 2) One expandable button per period (server-side: every period beginning at or before age 80,
+    //    each showing its full ten-year span, matching the đại hạn printed in the chart cells).
     if (!periods || !periods.length) return;
     var hint = document.createElement("p");
     hint.className = "fr-note";
