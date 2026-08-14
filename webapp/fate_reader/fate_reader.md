@@ -26,7 +26,7 @@ webapp/fate_reader/
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries + per-aspect deep detail + đại vận readings, chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup
-  cache.py                          # server-side cache (fate_reader_readings) + background pre-generation of the AI readings
+  cache.py                          # server-side cache (fate_reader_readings) + background pre-generation of the AI readings + "refresh" invalidation
   translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
   speech.py                         # Azure AI Speech token minting for the chat's server-token voice dictation (key stays server-side)
   compare.py                        # deterministic tương hợp / xung khắc between two charts (pure maths)
@@ -167,10 +167,10 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | POST | `/fate_reader/speech/token` | Mint a short-lived Azure Speech token for in-browser chat dictation | 200 `{token, region}` | 502 · 503 `unavailable` |
 | POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
 | POST | `/fate_reader/api/translate` | English translation of a chart's Vietnamese strings | 200 `{translations{}}` (empty for `lang:vi`) | 400 · 502 `llm` |
-| POST | `/fate_reader/api/interpret` | Six-aspect **summaries** (summary-first reading) | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
-| POST | `/fate_reader/api/aspect-detail` | Deep, structured reading of **one** aspect (fetched on expand) | 200 `{aspect, detail}` | 400 · 502 `llm` · 503 `unavailable` |
-| POST | `/fate_reader/api/dai-van` | Đại vận **overview** + readable periods (to age 80) | 200 `{summary, periods[]}` | 400 · 502 · 503 |
-| POST | `/fate_reader/api/dai-van/detail` | One đại vận's year-by-year detail | 200 `{text}` | 400 · 502 · 503 |
+| POST | `/fate_reader/api/interpret` | Six-aspect **summaries** (summary-first reading). `refresh: true` regenerates them and the deep readings behind them | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
+| POST | `/fate_reader/api/aspect-detail` | Deep, structured reading of **one** aspect (fetched on expand). `refresh: true` regenerates just that one | 200 `{aspect, detail}` | 400 · 502 `llm` · 503 `unavailable` |
+| POST | `/fate_reader/api/dai-van` | Đại vận **overview** + readable periods (to age 80). `refresh: true` regenerates the overview and every period detail | 200 `{summary, periods[]}` | 400 · 502 · 503 |
+| POST | `/fate_reader/api/dai-van/detail` | One đại vận's year-by-year detail. `refresh: true` regenerates just that one | 200 `{text}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/voice` | Tidy a dictated chat transcript into one clear question with terra | 200 `{text}` | 400 · 502 `llm` · 503 `unavailable` |
 | POST | `/fate_reader/api/share-email` | Email selected result sections (+ optional chart PNG attachment) to someone | 200 `{ok, id}` | 400 `invalid_request` · 502 `mail` · 503 `unavailable` |
@@ -236,7 +236,9 @@ foundation those build on.
 Each takes `{ "chart": <the chart object from /api/chart>, "lang": "vi"|"en" }`; `/api/aspect-detail`
 also takes `aspect` (one of the six keys); `/api/dai-van/detail` also takes `index` (the đại vận
 number to read); and `/api/chat` also takes `question` and an optional `history[]` of
-`{role, content}`. `lang` (default `vi`) selects the language the model writes in — the aspect labels,
+`{role, content}`. The four reading routes also accept **`refresh`** (see
+[Refreshing a stale reading](#refreshing-a-stale-reading)). `lang` (default `vi`) selects the language
+the model writes in — the aspect labels,
 đại vận readings and chat answers all come back in Vietnamese or English to match the UI. When terra is
 unconfigured they return **503** `unavailable`; on a model/transport failure, **502** `llm`. Error
 messages are localised to `lang`. The client renders the message and leaves the raw chart intact.
@@ -316,6 +318,35 @@ through `cache.py` before touching terra:
   unconfigured the cache silently falls back to the in-memory tier (still instant within a process),
   and failing that to generating on demand — exactly today's behaviour. The `fate_reader_readings`
   table is created lazily and is concurrency-tolerant, like `fate_reader_charts`.
+
+#### Refreshing a stale reading
+
+The cache key is a hash of what the model was *shown*, so a corrected chart already produces a new
+reading by itself. What the key cannot notice is a reading going stale for a reason outside the
+chart — a prompt or model change, or simply a poor answer worth re-rolling — and until now there was
+no way to ask for a new one: the chart was identical, so the cache answered every time. Each reading
+panel therefore carries a **"Làm mới" / "Refresh"** control, and each of the four reading routes
+accepts `refresh` (JSON `true`, or the strings `"1"/"true"/"yes"`, via `api._wants_refresh`).
+
+- **It is invalidation, not a bypass.** `cache.invalidate()` drops the key from the in-process LRU
+  and the `fate_reader_readings` table, and the ordinary `cache.reading()` call that follows then
+  misses and regenerates. `reading()` itself is untouched — the hot path has no refresh branch to get
+  wrong — and the fresh answer is cached in the usual way, so the *next* reader pays nothing.
+- **A panel refreshes whole.** `/api/interpret` with `refresh` drops the summaries **and all six**
+  aspect deep readings (`cache.invalidate_aspects`); `/api/dai-van` drops the overview **and every
+  period's detail** (`cache.invalidate_dai_van`). Refreshing summaries while the deep readings behind
+  them stayed cached would hand back the very text the reader asked to be redone. The two detail
+  routes can also be refreshed individually, for re-rolling exactly one aspect or period.
+  Because the panel re-warms after it reloads, the deep readings are regenerated in the background as
+  usual.
+- **In the UI.** The control appears only once a panel has a reading to redo, hides again when a new
+  chart is cast (nothing to refresh) or when the AI is unconfigured, disables itself while it works,
+  and shows its own "Đang tạo lại luận giải…" status so a refresh is never mistaken for a cache hit.
+  The client also clears `state.aspectDetails`, so an already-expanded card cannot redisplay the text
+  that was just discarded.
+- **Cost.** A refresh is a real terra call (and a panel refresh re-warms every reading behind it), so
+  it is a ghost-styled secondary control next to the panel's own primary button — deliberately not
+  the obvious thing to press.
 
 
 `POST /api/chart` also accepts `lang` — it only affects the language of a validation error message;

@@ -460,6 +460,14 @@
   gap: 0.75rem;
   flex-wrap: wrap;
 }
+/* A panel's controls travel together — "Làm mới" beside the panel's own load button — so on a phone
+   the pair wraps as one group under the heading instead of splitting across two lines. */
+.fr-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
 .fr-aspect {
   border-top: 1px solid var(--line);
   padding-top: 0.85rem;

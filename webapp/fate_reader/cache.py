@@ -39,6 +39,7 @@ from sqlalchemy import (
     String,
     Table,
     Text,
+    delete,
     insert,
     inspect,
     select,
@@ -203,6 +204,16 @@ def _db_put(key: str, payload: str) -> None:
         return
 
 
+def _db_delete(key: str) -> None:
+    if not db.is_configured() or not _ensure_schema():
+        return
+    try:
+        with db.get_engine().begin() as conn:
+            conn.execute(delete(readings).where(readings.c.cache_key == key))
+    except CACHE_ERRORS:
+        return
+
+
 # --- public API --------------------------------------------------------------
 
 
@@ -263,6 +274,52 @@ def _warm_one(kind: str, lang: str, index, chart: dict, produce) -> None:
         _log.warning("fate_reader warm miss kind=%s index=%s lang=%s", kind, index, lang)
     except Exception:  # noqa: BLE001 — a warm thread must never take the process down.
         _log.exception("fate_reader warm crashed kind=%s index=%s", kind, index)
+
+
+# --- invalidation: "generate this again" -------------------------------------
+#
+# The cache key is a hash of what the model was shown, so a *changed* chart already produces a new
+# reading by itself. What it cannot notice is the reading going stale for a reason outside the chart
+# — a prompt or model change, or simply a poor answer the reader wants re-rolled. Dropping the key is
+# what turns the next request back into a real terra call, and it is deliberately the whole mechanism:
+# `reading()` stays untouched, so the hot path has no refresh branch to get wrong.
+
+
+def invalidate(kind: str, lang: str, index, chart: dict) -> None:
+    """Forget one reading, so the next request regenerates it. Never raises."""
+    try:
+        key = _key(kind, lang, index, chart)
+    except (KeyError, TypeError, ValueError):
+        return  # An unkeyable chart has nothing cached under it.
+    with _mem_lock:
+        _mem.pop(key, None)
+    _db_delete(key)
+
+
+def invalidate_aspects(chart: dict, lang: str) -> None:
+    """Forget the six-aspect summaries **and** every aspect's deep reading for this chart+language.
+
+    Both, because the panel is one thing to the reader: refreshing summaries while the deep readings
+    behind them stayed cached would hand back the very text they asked to be redone.
+    """
+    invalidate("aspects", lang, "", chart)
+    for entry in llm.aspects():
+        key = entry.get("key")
+        if key:
+            invalidate("aspect_detail", lang, key, chart)
+
+
+def invalidate_dai_van(chart: dict, lang: str) -> None:
+    """Forget the đại vận overview **and** every period's year-by-year detail, for the same reason."""
+    invalidate("dai_van", lang, "", chart)
+    try:
+        periods = llm.dai_van_periods(chart)
+    except (KeyError, TypeError, ValueError):
+        return
+    for period in periods:
+        idx = period.get("index")
+        if idx is not None:
+            invalidate("dai_van_detail", lang, idx, chart)
 
 
 def warm_dai_van_details(chart: dict, lang: str) -> None:

@@ -210,6 +210,9 @@
       "err.conn": "Có lỗi kết nối. Vui lòng thử lại.",
       "read.loading": "Đang luận giải…",
       "read.loadingDaiVan": "Đang luận giải đại vận…",
+      "read.refresh": "Làm mới",
+      "read.refreshHint": "Tạo lại luận giải mới, không dùng bản đã lưu",
+      "read.refreshing": "Đang tạo lại luận giải…",
       "read.loadingDaiVanDetail": "Đang luận giải đại vận này…",
       "daivan.summaryTitle": "Tổng quan đại vận (đến 80 tuổi)",
       "daivan.detailHint": "Chạm vào một đại vận để xem luận giải chi tiết từng năm.",
@@ -411,6 +414,9 @@
       "err.conn": "Connection error. Please try again.",
       "read.loading": "Interpreting…",
       "read.loadingDaiVan": "Interpreting the major life periods…",
+      "read.refresh": "Refresh",
+      "read.refreshHint": "Generate the reading again instead of reusing the saved one",
+      "read.refreshing": "Generating a new reading…",
       "read.loadingDaiVanDetail": "Interpreting this period…",
       "daivan.summaryTitle": "Major periods overview (to age 80)",
       "daivan.detailHint": "Tap a period to see its detailed year-by-year reading.",
@@ -1292,6 +1298,9 @@
     resetProgress();
     $("fr-load-aspects").disabled = false;
     $("fr-load-daivan").disabled = false;
+    // Nothing to refresh until this chart has been read at least once.
+    hideRefresh("fr-refresh-aspects");
+    hideRefresh("fr-refresh-daivan");
     toggleAiControls();
     updateSaveUI();
     refreshPickers();
@@ -3047,6 +3056,11 @@
       var el = $(id);
       if (el) el.style.display = on ? "" : "none";
     });
+    // With the AI off there is nothing to regenerate, so the refresh controls go with them.
+    if (!on) {
+      hideRefresh("fr-refresh-aspects");
+      hideRefresh("fr-refresh-daivan");
+    }
     var chat = $("fr-chat-form");
     if (chat) chat.style.display = on ? "flex" : "none";
     var intro = document.querySelector(".fr-chat-intro");
@@ -3175,13 +3189,19 @@
   }
 
   // Load the six-aspect summaries (the click handler and progress-restore share this). `cb` runs
-  // after the summaries render (or on failure, so a restore never hangs).
-  function runLoadAspects(cb) {
+  // after the summaries render (or on failure, so a restore never hangs). With `refresh` the server
+  // is told to forget what it cached for this chart and ask the model again — see initReadings().
+  function runLoadAspects(cb, refresh) {
     var btn = $("fr-load-aspects");
     if (btn) btn.disabled = true;
+    setRefreshBusy("fr-refresh-aspects", true);
     var target = $("fr-aspects");
-    target.innerHTML = '<p class="fr-spinner">' + t("read.loading") + "</p>";
-    postJSON("/api/interpret", { chart: state.chart, lang: lang }).then(function (res) {
+    target.innerHTML = '<p class="fr-spinner">' + t(refresh ? "read.refreshing" : "read.loading") + "</p>";
+    // A refreshed panel must not redisplay the deep readings it just asked to be redone; the server
+    // has dropped them too, so the next expand fetches a genuinely new one.
+    if (refresh) state.aspectDetails = {};
+    postJSON("/api/interpret", { chart: state.chart, lang: lang, refresh: !!refresh }).then(function (res) {
+      setRefreshBusy("fr-refresh-aspects", false);
       if (!res.ok) {
         target.innerHTML = '<p class="fr-note"></p>';
         target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
@@ -3191,8 +3211,10 @@
       }
       renderAspects(res.data.aspects);
       markAspectsLoaded();
+      showRefresh("fr-refresh-aspects");
       if (cb) cb(true);
     }).catch(function () {
+      setRefreshBusy("fr-refresh-aspects", false);
       target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
       if (btn) btn.disabled = false;
       if (cb) cb(false);
@@ -3200,12 +3222,14 @@
   }
 
   // Load the đại vận overview + periods (shared by the click handler and progress-restore).
-  function runLoadDaiVan(cb) {
+  function runLoadDaiVan(cb, refresh) {
     var btn = $("fr-load-daivan");
     if (btn) btn.disabled = true;
+    setRefreshBusy("fr-refresh-daivan", true);
     var target = $("fr-daivan");
-    target.innerHTML = '<p class="fr-spinner">' + t("read.loadingDaiVan") + "</p>";
-    postJSON("/api/dai-van", { chart: state.chart, lang: lang }, { timeoutMs: 90000 }).then(function (res) {
+    target.innerHTML = '<p class="fr-spinner">' + t(refresh ? "read.refreshing" : "read.loadingDaiVan") + "</p>";
+    postJSON("/api/dai-van", { chart: state.chart, lang: lang, refresh: !!refresh }, { timeoutMs: 90000 }).then(function (res) {
+      setRefreshBusy("fr-refresh-daivan", false);
       if (!res.ok) {
         target.innerHTML = '<p class="fr-note"></p>';
         target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
@@ -3215,13 +3239,32 @@
       }
       renderDaiVan(res.data.summary, res.data.periods);
       markDaiVanLoaded();
+      showRefresh("fr-refresh-daivan");
       if (btn) btn.disabled = false;
       if (cb) cb(true);
     }).catch(function () {
+      setRefreshBusy("fr-refresh-daivan", false);
       target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
       if (btn) btn.disabled = false;
       if (cb) cb(false);
     });
+  }
+
+  // The refresh control only makes sense once there is a reading on screen to redo, so it appears
+  // with the first successful load and hides again whenever the panel is emptied (a new chart).
+  function showRefresh(id) {
+    var el = $(id);
+    if (el && state.aiEnabled) el.hidden = false;
+  }
+
+  function hideRefresh(id) {
+    var el = $(id);
+    if (el) el.hidden = true;
+  }
+
+  function setRefreshBusy(id, busy) {
+    var el = $(id);
+    if (el) el.disabled = !!busy;
   }
 
   function initReadings() {
@@ -3231,6 +3274,17 @@
 
     $("fr-load-daivan").addEventListener("click", function () {
       runLoadDaiVan();
+    });
+
+    // Refresh: the chart was corrected, or the reading simply came out poorly, and the reader wants
+    // it produced again. Both panels reload themselves whole — summaries *and* the deep readings
+    // behind them — because the cached detail of a stale summary is just as stale.
+    $("fr-refresh-aspects").addEventListener("click", function () {
+      runLoadAspects(null, true);
+    });
+
+    $("fr-refresh-daivan").addEventListener("click", function () {
+      runLoadDaiVan(null, true);
     });
 
     var form = $("fr-chat-form");

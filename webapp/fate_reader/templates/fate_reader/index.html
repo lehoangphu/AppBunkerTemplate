@@ -121,7 +121,10 @@
       <div class="fr-panel">
         <div class="fr-panel-head">
           <h2 class="fr-h2" data-i18n="panel.aspects.title">Luận giải theo khía cạnh</h2>
-          <button type="button" class="fr-btn fr-btn-primary fr-btn-sm" id="fr-load-aspects" data-i18n="panel.aspects.btn">Xem tóm tắt</button>
+          <div class="fr-panel-actions">
+            <button type="button" class="fr-btn fr-btn-ghost fr-btn-sm fr-refresh" id="fr-refresh-aspects" data-i18n="read.refresh" data-i18n-title="read.refreshHint" title="Tạo lại luận giải mới, không dùng bản đã lưu" hidden>Làm mới</button>
+            <button type="button" class="fr-btn fr-btn-primary fr-btn-sm" id="fr-load-aspects" data-i18n="panel.aspects.btn">Xem tóm tắt</button>
+          </div>
         </div>
         <div class="fr-aspects" id="fr-aspects"></div>
       </div>
@@ -129,7 +132,10 @@
       <div class="fr-panel">
         <div class="fr-panel-head">
           <h2 class="fr-h2" data-i18n="panel.daivan.title">Tử vi theo đại vận</h2>
-          <button type="button" class="fr-btn fr-btn-primary fr-btn-sm" id="fr-load-daivan" data-i18n="panel.daivan.btn">Xem đại vận</button>
+          <div class="fr-panel-actions">
+            <button type="button" class="fr-btn fr-btn-ghost fr-btn-sm fr-refresh" id="fr-refresh-daivan" data-i18n="read.refresh" data-i18n-title="read.refreshHint" title="Tạo lại luận giải mới, không dùng bản đã lưu" hidden>Làm mới</button>
+            <button type="button" class="fr-btn fr-btn-primary fr-btn-sm" id="fr-load-daivan" data-i18n="panel.daivan.btn">Xem đại vận</button>
+          </div>
         </div>
         <div class="fr-daivan" id="fr-daivan"></div>
       </div>

@@ -98,6 +98,18 @@ def _lang(data: dict) -> str:
     return "en" if str((data or {}).get("lang", "")).strip().lower().startswith("en") else "vi"
 
 
+def _wants_refresh(data: dict) -> bool:
+    """True when the client asked for the reading to be regenerated rather than served from cache.
+
+    Accepts the JSON ``true`` the app sends and the string forms a hand-made request might, so a
+    ``"refresh": "true"`` never silently returns the cached reading it was meant to replace.
+    """
+    value = (data or {}).get("refresh")
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes"}
+    return bool(value)
+
+
 def _speech_sdk_url() -> str:
     """URL of the vendored Speech SDK bundle the client loads on demand for Azure recognition."""
     from flask import url_for
@@ -223,6 +235,10 @@ def register_api(bp) -> None:
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         if not llm.is_enabled():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
+        # "Làm mới": the reader is telling us this reading is stale (the chart was corrected, or the
+        # answer was poor). Dropping the cached keys is what makes the call below a real terra call.
+        if _wants_refresh(data):
+            cache.invalidate_aspects(chart, lang)
         try:
             aspects = cache.reading(
                 "aspects", lang, "", chart, lambda: llm.interpret_aspects(chart, lang)
@@ -250,6 +266,8 @@ def register_api(bp) -> None:
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         if not llm.is_enabled():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
+        if _wants_refresh(data):
+            cache.invalidate("aspect_detail", lang, key, chart)
         try:
             text = cache.reading(
                 "aspect_detail", lang, key, chart,
@@ -268,6 +286,8 @@ def register_api(bp) -> None:
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         if not llm.is_enabled():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
+        if _wants_refresh(data):
+            cache.invalidate_dai_van(chart, lang)
         try:
             summary = cache.reading(
                 "dai_van", lang, "", chart, lambda: llm.interpret_dai_van(chart, lang)
@@ -292,6 +312,8 @@ def register_api(bp) -> None:
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["bad_period"]}), 400
         if not llm.is_enabled():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
+        if _wants_refresh(data):
+            cache.invalidate("dai_van_detail", lang, index, chart)
         try:
             text = cache.reading(
                 "dai_van_detail", lang, index, chart,
