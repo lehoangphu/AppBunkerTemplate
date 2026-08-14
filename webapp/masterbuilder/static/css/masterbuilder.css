@@ -515,6 +515,19 @@
   text-align: right;
 }
 
+.mb-cost-model {
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 0.72rem;
+  text-align: right;
+}
+
+.mb-cost-value {
+  margin-top: 0.15rem;
+}
+
 .mb-col-cost.is-estimated {
   color: var(--muted);
 }
