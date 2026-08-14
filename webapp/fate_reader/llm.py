@@ -744,6 +744,61 @@ def _is_readable_index(periods: list[dict], index: int) -> bool:
     return any(int(p.get("index", -1)) == int(index) for p in periods)
 
 
+def _variance_lines(items, scope: str, seen: set | None = None) -> list[str]:
+    """State, in the brief, that a hóa placement is a school choice — and what the other one says.
+
+    Only Mậu, Canh and Nhâm can produce these (see ``tuvi._hoa_variance``), so this is silent on
+    seven stems out of ten. When it does fire it is load-bearing twice over: the two candidate stars
+    usually sit in **different palaces**, and a Hóa Khoa that meets its own stem's Hóa Kỵ is *Khoa
+    giải Kỵ* — the palace reads as cushioned rather than strained. A reading that states the harsher
+    of the two without ever mentioning that a table was chosen is not wrong so much as unfalsifiable,
+    and that is exactly the criticism this exists to answer.
+
+    ``seen`` deduplicates across layers. Ngũ Hổ Độn hands the same stem to the natal chart and to two
+    of the twelve periods, so the identical paragraph would otherwise be printed three or four times
+    — which trains the model to skim it. Repeats collapse to a one-line pointer.
+    """
+    lines: list[str] = []
+    for v in items or []:
+        where = f"{v.get('palace', '')} ({v.get('branchName', '')})"
+        alt_where = f"{v.get('altPalace', '')} ({v.get('altBranchName', '')})"
+        key = (v.get("label"), v.get("star"), v.get("altStar"), v.get("branch"), v.get("altBranch"))
+        if seen is not None and key in seen:
+            lines.append(
+                f"    ⚠ KHÁC BIỆT PHÁI ({scope}, can {v.get('can', '')}): giống hệt trường hợp đã nêu "
+                f"— {v.get('label', '')} {v.get('star', '')} {where} / {v.get('altStar', '')} {alt_where}."
+            )
+            continue
+        if seen is not None:
+            seen.add(key)
+        head = (
+            f"    ⚠ KHÁC BIỆT PHÁI ({scope}, can {v.get('can', '')}): {v.get('label', '')} ở đây an "
+            f"vào {v.get('star', '')} tại {where} theo bảng {v.get('tableName', '')}; bảng "
+            f"{v.get('altTableName', '')} an vào {v.get('altStar', '')} tại {alt_where}."
+        )
+        if v.get("samePalace"):
+            head += " Hai phương án rơi cùng một cung nên không đổi cách luận, chỉ đổi tên sao."
+        else:
+            head += (
+                " Khi luận hai cung này PHẢI nói rõ đây là lựa chọn phái, không trình bày như sự "
+                "thật duy nhất."
+            )
+        lines.append(head)
+        if v.get("resolvesKy"):
+            lines.append(
+                f"      • Theo bảng đang dùng, {v.get('label', '')} đồng cung với Hóa Kỵ tại {where} "
+                "— KHOA GIẢI KỴ: đoạn luận cung này phải nhẹ đi đáng kể (được đỡ, có điều kiện gỡ), "
+                "không luận như một cung thuần xấu. Theo bảng kia thì KHÔNG có Khoa giải Kỵ."
+            )
+        elif v.get("altResolvesKy"):
+            lines.append(
+                f"      • Theo bảng kia, {v.get('label', '')} sẽ đồng cung với Hóa Kỵ tại {alt_where} "
+                "— KHOA GIẢI KỴ, tức đoạn luận cung đó sẽ nhẹ đi hẳn so với bản này. Nêu rõ điều "
+                "kiện đó thay vì khẳng định một chiều."
+            )
+    return lines
+
+
 def _tu_hoa_lines(chart: dict) -> list[str]:
     """The tứ hóa of every readable đại vận and of the viewing year, each with its own stem.
 
@@ -760,6 +815,8 @@ def _tu_hoa_lines(chart: dict) -> list[str]:
     outright now.
     """
     lines: list[str] = []
+    seen_variance: set = set()
+    lines.extend(_variance_lines(chart.get("tuHoaVariance"), "tứ hóa nguyên cục", seen_variance))
     periods = [p for p in (chart.get("daiVan") or []) if int(p.get("startAge", 999)) <= _DAI_VAN_AGE_LIMIT]
     if periods:
         lines.append(
@@ -794,6 +851,13 @@ def _tu_hoa_lines(chart: dict) -> list[str]:
                     )
             for note in p.get("tuHoaNotes") or []:
                 lines.append(f"    • {note}")
+            lines.extend(
+                _variance_lines(
+                    p.get("tuHoaVariance"),
+                    f"đại vận {p['index']} ({p['startAge']}-{p['endAge']})",
+                    seen_variance,
+                )
+            )
     luu = chart.get("luuNien") or {}
     if luu.get("tuHoa"):
         view = chart.get("viewYear") or {}
@@ -810,6 +874,7 @@ def _tu_hoa_lines(chart: dict) -> list[str]:
                 )
         for note in luu.get("notes") or []:
             lines.append(f"    • {note}")
+        lines.extend(_variance_lines(luu.get("tuHoaVariance"), "lưu niên", seen_variance))
     return lines
 
 
@@ -993,6 +1058,9 @@ def dai_van_periods(chart: dict) -> list[dict]:
                 # The period's own tứ hóa, so the button can show which stem it is read under and the
                 # reader can check the reading against it.
                 "tuHoa": list(p.get("tuHoa") or []),
+                # The Mậu/Canh/Nhâm school choice behind this period's hóa, when there is one, so the
+                # UI can flag the period as school-dependent without recasting the chart.
+                "tuHoaVariance": list(p.get("tuHoaVariance") or []),
                 "cachCucSatTinh": list(p.get("cachCucSatTinh") or []),
                 # The other period(s) sharing this one's stem, hence its exact tứ hóa set.
                 "sameTuHoaAs": list(p.get("sameTuHoaAs") or []),
@@ -1351,6 +1419,8 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
         )
     for note in period.get("tuHoaNotes") or []:
         header += f"\n  • {note}"
+    for line in _variance_lines(period.get("tuHoaVariance"), f"đại vận {period.get('index', '')}"):
+        header += "\n" + line.strip()
     years_text = "\n".join(f"- {year} ({name}), {age} tuổi" for (year, name, age) in years)
     if lang == "en":
         instructions = (

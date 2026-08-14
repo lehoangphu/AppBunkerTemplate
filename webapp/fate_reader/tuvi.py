@@ -131,6 +131,25 @@ _STAR_TRAIT = {
 }
 
 # Tứ Hóa: which star each year-stem turns into Lộc / Quyền / Khoa / Kỵ.
+#
+# **Seven of the ten stems are identical in every transmitted table. Mậu, Canh and Nhâm are not** —
+# they are the three the schools have argued over for centuries, and in all three the disagreement is
+# about **Hóa Khoa**. (Canh's Hóa Kỵ moves too in some columns — the Bắc phái gives it Thiên Tướng —
+# but not in the one disclosed below, which differs from this table on Khoa alone.) That is not a
+# detail: a Khoa landing in a different palace moves the "được nâng đỡ / có danh" reading wholesale,
+# and a Khoa that lands *with* the same stem's Kỵ reads as **Khoa giải Kỵ** — the Kỵ is cushioned —
+# so the two variants can say opposite things about the same palace.
+#
+# This engine casts under the **Trung Châu — Vương Đình Chi** column, and it must be that column in
+# *all three* rows or it is nobody's table. It previously was not: Mậu (Thái Dương Khoa) and Canh
+# (Thiên Phủ Khoa) followed Vương Đình Chi while Nhâm carried **Tả Phụ** Khoa from the Tử Vi Đẩu Số
+# Toàn Tập / Bắc phái column — a hybrid that no source teaches, declared as "trung_chau" and silently
+# contradicting the engine's own Mậu and Canh rows. Nhâm now reads Thiên Phủ, which is what the
+# Toàn Thư, the Mân phái and Vương Đình Chi all give, and what Vietnamese chart sites cast today.
+#
+# The rejected column is kept in :data:`_TU_HOA_ALT` and *disclosed on the chart* rather than
+# discarded (see :func:`_hoa_variance`): a reader whose teacher uses Tả Phụ must be able to see, in
+# the reading itself, that this one placement is a school choice and exactly what it would change.
 _TU_HOA = {
     0: ("Liêm Trinh", "Phá Quân", "Vũ Khúc", "Thái Dương"),
     1: ("Thiên Cơ", "Thiên Lương", "Tử Vi", "Thái Âm"),
@@ -140,9 +159,25 @@ _TU_HOA = {
     5: ("Vũ Khúc", "Tham Lang", "Thiên Lương", "Văn Khúc"),
     6: ("Thái Dương", "Vũ Khúc", "Thiên Phủ", "Thiên Đồng"),
     7: ("Cự Môn", "Thái Dương", "Văn Khúc", "Văn Xương"),
-    8: ("Thiên Lương", "Tử Vi", "Tả Phụ", "Vũ Khúc"),
+    8: ("Thiên Lương", "Tử Vi", "Thiên Phủ", "Vũ Khúc"),
     9: ("Phá Quân", "Cự Môn", "Thái Âm", "Tham Lang"),
 }
+
+# The contested rows of the other main column — Tử Vi Đẩu Số Toàn Tập / Lục Bân Triệu / Khâm Thiên
+# môn, which the Vietnamese Bắc phái chi lưu follow too. Only these three stems differ from
+# :data:`_TU_HOA`; the other seven are word-for-word identical, which is why a variance note can only
+# ever appear for Mậu, Canh or Nhâm.
+_TU_HOA_ALT = {
+    4: ("Tham Lang", "Thái Âm", "Hữu Bật", "Thiên Cơ"),      # Mậu: Khoa Hữu Bật, not Thái Dương
+    6: ("Thái Dương", "Vũ Khúc", "Thái Âm", "Thiên Đồng"),   # Canh: Khoa Thái Âm, not Thiên Phủ
+    8: ("Thiên Lương", "Tử Vi", "Tả Phụ", "Vũ Khúc"),        # Nhâm: Khoa Tả Phụ, not Thiên Phủ
+}
+
+TU_HOA_TABLE_ID = "trung_chau_vuong_dinh_chi"
+TU_HOA_TABLE_NAME = "Trung Châu — Vương Đình Chi"
+TU_HOA_ALT_TABLE_ID = "toan_tap_bac_phai"
+TU_HOA_ALT_TABLE_NAME = "Tử Vi Đẩu Số Toàn Tập / Bắc phái"
+
 _HOA_LABEL = ("Hóa Lộc", "Hóa Quyền", "Hóa Khoa", "Hóa Kỵ")
 
 # Lộc Tồn position by year stem; Kình Dương = +1, Đà La = -1.
@@ -338,11 +373,11 @@ HOUR_LABELS = [
 # is stamped onto every chart (``Chart.to_dict()["ruleset"]``) and surfaced by ``/config`` so a saved
 # chart stays reproducible and the UI can answer "vì sao an sao ở đây?". The values below describe the
 # engine's *real* behaviour — do not change a formula without bumping ``version`` here.
-RULESET_ID = "FR_VI_CORE_1.1"
+RULESET_ID = "FR_VI_CORE_1.2"
 
 RULESET = {
     "id": RULESET_ID,
-    "version": "1.1",
+    "version": "1.2",
     "school": "CORE / Tam Hợp (phổ thông Việt Nam)",
     # No single printed edition is pinned line-by-line yet; the placements are cross-checked against
     # tuvi.vn reference charts. Pinning a specific edition (e.g. Tử Vi Đẩu Số Tân Biên — Vân Đằng Thái
@@ -360,9 +395,17 @@ RULESET = {
     # Input is a *solar* date, so the lunar month/leap flag is derived astronomically (Hồ Ngọc Đức),
     # not chosen: there is no lunar-input leap-month ambiguity to resolve in this engine.
     "leapMonthMethod": "astronomical (solar input; Hồ Ngọc Đức)",
-    # Canh → Thái Dương Lộc, Vũ Khúc Quyền, Thiên Phủ Khoa, Thiên Đồng Kỵ — the Trung Châu variant.
-    # Mậu/Nhâm follow the same transmitted table. Quan Thư / Quan Ký variants are NOT offered yet.
-    "tuHoaTable": "trung_chau",
+    # Mậu → Thái Dương Khoa, Canh → Thiên Phủ Khoa, Nhâm → Thiên Phủ Khoa: the three contested stems,
+    # all three taken from the Trung Châu — Vương Đình Chi column, which is the only way this is one
+    # school's table rather than a hybrid. Nhâm previously carried Tả Phụ Khoa (the Toàn Tập / Bắc
+    # phái reading) while Mậu and Canh followed Vương Đình Chi, so the engine contradicted its own
+    # declared table on one row in ten. The rejected column is disclosed per chart as
+    # ``tuHoaVariance`` rather than hidden. Quan Thư / Quan Ký variants are NOT offered.
+    "tuHoaTable": TU_HOA_TABLE_ID,
+    "tuHoaTableName": TU_HOA_TABLE_NAME,
+    "tuHoaContestedStems": ["Mậu", "Canh", "Nhâm"],
+    "tuHoaAltTable": TU_HOA_ALT_TABLE_ID,
+    "tuHoaAltTableName": TU_HOA_ALT_TABLE_NAME,
     # The stem a period's tứ hóa is rooted in: the đại vận palace's own stem under Ngũ Hổ Độn — never
     # the stem of the civil year the period opens in, which is a different sequence entirely.
     "daiVanTuHoaRoot": "cung_dai_van_ngu_ho_don",
@@ -392,14 +435,18 @@ RULESET = {
     # Short bilingual notes the UI/export can show verbatim.
     "notes": {
         "vi": (
-            "Bộ quy tắc FR_VI_CORE_1.1: giờ dân sự (chưa hiệu chỉnh giờ mặt trời thật), ranh giới "
-            "ngày 00:00 (giờ Tý 23h vẫn thuộc ngày dương lịch đang xét), bảng Tứ Hóa Trung Châu, "
-            "bảng độ sáng phổ thông Việt Nam, Hỏa/Linh an theo chiều Dương Nam–Âm Nữ, múi giờ UTC+7 "
-            "cố định. Chưa cố định theo một ấn bản in cụ thể."
+            "Bộ quy tắc FR_VI_CORE_1.2: giờ dân sự (chưa hiệu chỉnh giờ mặt trời thật), ranh giới "
+            "ngày 00:00 (giờ Tý 23h vẫn thuộc ngày dương lịch đang xét), bảng Tứ Hóa Trung Châu — "
+            "Vương Đình Chi (Mậu Khoa Thái Dương, Canh Khoa Thiên Phủ, Nhâm Khoa Thiên Phủ; ba can "
+            "này các phái bất đồng nên lá số ghi rõ phương án còn lại), bảng độ sáng phổ thông Việt "
+            "Nam, Hỏa/Linh an theo chiều Dương Nam–Âm Nữ, múi giờ UTC+7 cố định. Chưa cố định theo "
+            "một ấn bản in cụ thể."
         ),
         "en": (
-            "Ruleset FR_VI_CORE_1.1: civil clock time (no true-solar correction), 00:00 day boundary "
-            "(23:00 giờ Tý stays on the current civil day), Trung Châu Tứ Hóa table, common "
+            "Ruleset FR_VI_CORE_1.2: civil clock time (no true-solar correction), 00:00 day boundary "
+            "(23:00 giờ Tý stays on the current civil day), the Trung Châu — Vương Đình Chi Tứ Hóa "
+            "table (Mậu Khoa Thái Dương, Canh Khoa Thiên Phủ, Nhâm Khoa Thiên Phủ; the schools "
+            "disagree on those three stems, so the chart discloses the other reading), common "
             "Vietnamese brightness table, Hỏa/Linh counted in the Dương Nam–Âm Nữ life direction, "
             "fixed UTC+7. Not yet pinned to a specific printed edition."
         ),
@@ -486,6 +533,9 @@ class Chart:
     view_chi: int
     luu_nien: dict
     cach_cuc: list[dict] = field(default_factory=list)
+    # The Mậu/Canh/Nhâm school choice behind this chart's natal tứ hóa, when there is one to disclose
+    # (see :func:`_hoa_variance`). Empty for the other seven stems.
+    tu_hoa_variance: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         dai_van_by_branch = {d["branch"]: d for d in self.dai_van}
@@ -559,6 +609,7 @@ class Chart:
             },
             "luuNien": self.luu_nien,
             "cachCucSatTinh": self.cach_cuc,
+            "tuHoaVariance": self.tu_hoa_variance,
             "ruleset": RULESET,
         }
 
@@ -608,6 +659,7 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str, view_year: in
     than_chu = _THAN_CHU[year_chi]  # sao chủ Thân is by the birth-year branch
     lai_nhan_cung = _lai_nhan_cung(palaces, year_can)
     luu_nien = _luu_nien(ordered, view_can, view_chi, year_can, cach_cuc)
+    tu_hoa_variance = _hoa_variance(ordered, year_can)
 
     return Chart(
         lunar=lunar,
@@ -633,6 +685,7 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str, view_year: in
         view_chi=view_chi,
         luu_nien=luu_nien,
         cach_cuc=cach_cuc,
+        tu_hoa_variance=tu_hoa_variance,
     )
 
 
@@ -644,8 +697,13 @@ def _hoa_placement(ordered: list[Palace], can: int) -> list[dict]:
     drift apart. Returns one entry per hóa in Lộc/Quyền/Khoa/Kỵ order, naming the target star and
     the palace it sits in.
     """
+    return _hoa_for_stars(ordered, _TU_HOA[can])
+
+
+def _hoa_for_stars(ordered: list[Palace], stars: tuple[str, ...]) -> list[dict]:
+    """Resolve one Lộc/Quyền/Khoa/Kỵ star quadruple onto the palaces that hold those stars."""
     out = []
-    for label, star_name in zip(_HOA_LABEL, _TU_HOA[can]):
+    for label, star_name in zip(_HOA_LABEL, stars):
         host = next(
             (p for p in ordered if any(s["name"] == star_name for s in p.stars)),
             None,
@@ -657,6 +715,60 @@ def _hoa_placement(ordered: list[Palace], can: int) -> list[dict]:
                 "palace": host.name if host else "",
                 "branchName": CHI[host.branch] if host else "",
                 "branch": host.branch if host else -1,
+            }
+        )
+    return out
+
+
+def _hoa_variance(ordered: list[Palace], can: int) -> list[dict]:
+    """The school choice behind a hóa, stated instead of assumed — for Mậu, Canh and Nhâm only.
+
+    Seven stems are agreed by every table, so this returns ``[]`` for them. The other three hinge on
+    a choice this engine makes (:data:`_TU_HOA` = Trung Châu / Vương Đình Chi) and a reader's teacher
+    may not make, and the difference is never cosmetic: the two candidate stars sit in *different
+    palaces*, so the whole "được nâng đỡ / có danh vọng" thread of a reading moves with it.
+
+    The load-bearing case is a **Hóa Khoa meeting its own stem's Hóa Kỵ** in one palace — Khoa giải
+    Kỵ, which cushions the Kỵ and can turn a warning into a qualified positive. Under Nhâm that is
+    live in exactly one direction (Thiên Phủ can share a palace with Vũ Khúc Kỵ; Tả Phụ elsewhere
+    cannot), so a reading that never names the choice can state the opposite of what the other table
+    would say and give no hint that a choice was made. ``resolvesKy`` / ``altResolvesKy`` flag it on
+    each side so the brief and the UI can say so without re-deriving anything.
+    """
+    alt_stars = _TU_HOA_ALT.get(can)
+    if not alt_stars:
+        return []
+    active = _hoa_placement(ordered, can)
+    alternative = _hoa_for_stars(ordered, alt_stars)
+    ky_branch = next((h["branch"] for h in active if h["label"] == "Hóa Kỵ"), -1)
+    alt_ky_branch = next((h["branch"] for h in alternative if h["label"] == "Hóa Kỵ"), -1)
+
+    out = []
+    for current, other in zip(active, alternative):
+        if current["star"] == other["star"]:
+            continue
+        is_khoa = current["label"] == "Hóa Khoa"
+        out.append(
+            {
+                "label": current["label"],
+                "can": CAN[can],
+                "table": TU_HOA_TABLE_ID,
+                "tableName": TU_HOA_TABLE_NAME,
+                "altTable": TU_HOA_ALT_TABLE_ID,
+                "altTableName": TU_HOA_ALT_TABLE_NAME,
+                "star": current["star"],
+                "palace": current["palace"],
+                "branchName": current["branchName"],
+                "branch": current["branch"],
+                "altStar": other["star"],
+                "altPalace": other["palace"],
+                "altBranchName": other["branchName"],
+                "altBranch": other["branch"],
+                # Same star in a different palace is impossible here, but the two candidates *can*
+                # happen to sit in one palace, in which case the choice changes nothing to read.
+                "samePalace": current["branch"] >= 0 and current["branch"] == other["branch"],
+                "resolvesKy": bool(is_khoa and current["branch"] >= 0 and current["branch"] == ky_branch),
+                "altResolvesKy": bool(is_khoa and other["branch"] >= 0 and other["branch"] == alt_ky_branch),
             }
         )
     return out
@@ -941,6 +1053,7 @@ def _luu_nien(
         "focus": _luu_focus(ordered, view_chi, cach_cuc),
         "cachCucSatTinh": [c for c in cach_cuc if c["layer"] == _LAYER_ANNUAL],
         "tuHoa": hoa,
+        "tuHoaVariance": _hoa_variance(ordered, view_can),
         "notes": notes,
     }
 
@@ -1324,6 +1437,7 @@ def _build_dai_van(
                 "menhPalace": palace.name,
                 "cachCucSatTinh": van_cach,
                 "tuHoaNotes": notes,
+                "tuHoaVariance": _hoa_variance(ordered, palace.can),
                 "sameTuHoaAs": [],
             }
         )

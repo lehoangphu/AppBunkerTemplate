@@ -99,7 +99,10 @@ The engine implements the standard algorithm, verified against published "an sao
   "correct" a cell against another tradition without changing the declared table.
 - **Auxiliary stars** — Lộc Tồn / Kình Dương / Đà La and Thiên Khôi / Thiên Việt from the year stem,
   Văn Xương / Văn Khúc from the hour, Tả Phụ / Hữu Bật from the month, and the Tứ Hóa (Lộc/Quyền/Khoa/
-  Kỵ) attached to whichever palace holds their target star.
+  Kỵ) attached to whichever palace holds their target star. **The Tứ Hóa table is a school choice for
+  three stems out of ten** (Mậu, Canh, Nhâm) — this engine casts under Trung Châu / Vương Đình Chi
+  throughout and discloses the other column per chart; see
+  [The Tứ Hóa table is a school choice](#the-tứ-hóa-table-is-a-school-choice-and-it-is-now-disclosed).
 - **Lục sát & Thiên Mã** (`kind: "phụ"`) — Địa Kiếp = `(Hợi + hour)` thuận, Địa Không = `(Hợi − hour)`
   nghịch; Hỏa Tinh / Linh Tinh from the year-branch tam hợp, counted by the hour **in the life
   direction**: Dương Nam / Âm Nữ → Hỏa thuận and Linh nghịch, Âm Nam / Dương Nữ → both reverse. Thiên
@@ -267,7 +270,9 @@ because nothing about it looks like a bug from the inside:
   **tháng 9** — a month that appears nowhere in the data — and reported Tả Phụ at Tý and Thiên Hình
   at Tỵ. The chart itself said Ngọ and Hợi, and so did every cross-check derived from them: Tam Thai
   = Tả Phụ + (ngày − 1) and Bát Tọa = Hữu Bật − (ngày − 1) both land on Mùi only if Tả Phụ is at Ngọ
-  and Hữu Bật at Thân, and the chart's own Hóa Khoa mark sits on Tả Phụ at Ngọ.
+  and Hữu Bật at Thân, and the chart's own Hóa Khoa mark sits on Tả Phụ at Ngọ. (That last
+  cross-check is historical: it was a Nhâm chart, and under ruleset `1.2` Nhâm's Hóa Khoa is on Thiên
+  Phủ, not Tả Phụ — the Tam Thai / Bát Tọa arithmetic is unaffected and still pins Tả Phụ to Ngọ.)
 - It then *defended* the recomputed answer by restating the arithmetic, and cited Hữu Bật at Dần — a
   placement that exists on no palace of that chart — as its evidence.
 - Two of the four complaints a careful reader raised about that reading were therefore **one** fault:
@@ -337,7 +342,9 @@ Tứ Trụ, each `{label, can, chi, name, canIndex, chiIndex}`), `banMenh` (`{na
 `canLuong` (`{grams, text}`), `menhChu`, `thanChu`, `laiNhanCung`, `viewYear`
 (`{year, yearName, age}`), `elementBalance` and `highlights`. It also carries `ruleset` — the versioned
 casting configuration and disclosures the chart was produced under (see
-[Ruleset & disclosures](#ruleset--disclosures)).
+[Ruleset & disclosures](#ruleset--disclosures)) — and `tuHoaVariance`, the Mậu/Canh/Nhâm school choice
+behind the natal tứ hóa, empty on the other seven stems (`daiVan[]` and `luuNien` each carry their own
+`tuHoaVariance` for the same reason).
 
 ### Ruleset & disclosures
 
@@ -352,13 +359,15 @@ behaviour, so **do not change a formula without bumping `RULESET["version"]`** �
 
 | Field | Value | Meaning |
 | ----- | ----- | ------- |
-| `id` / `version` | `FR_VI_CORE_1.1` / `1.1` | The ruleset a saved chart was cast under |
+| `id` / `version` | `FR_VI_CORE_1.2` / `1.2` | The ruleset a saved chart was cast under |
 | `school` | CORE / Tam Hợp (phổ thông VN) | The scope implemented today |
 | `primaryEdition` / `editionStatus` | `null` / *unpinned* | No printed edition pinned line-by-line yet — cross-checked against tuvi.vn |
 | `timeBasis` | `civil` | Historical civil clock time; **no** true-solar correction, no birthplace/longitude collected |
 | `dayBoundary` | `00:00` | Day rolls at civil midnight; a 23:00–23:59 birth is giờ Tý but stays on the ending civil day (dạ/vãn Tý). The 23:00 alternative is **not** applied |
 | `leapMonthMethod` | astronomical (Hồ Ngọc Đức) | Input is solar, so the lunar month/leap flag is derived, not chosen |
-| `tuHoaTable` | `trung_chau` | Canh → Thái Dương Lộc / Vũ Khúc Quyền / Thiên Phủ Khoa / Thiên Đồng Kỵ. Quan Thư / Quan Ký variants are **not** offered |
+| `tuHoaTable` / `tuHoaTableName` | `trung_chau_vuong_dinh_chi` / Trung Châu — Vương Đình Chi | Mậu → Thái Dương Khoa · Canh → Thiên Phủ Khoa · Nhâm → **Thiên Phủ** Khoa. Quan Thư / Quan Ký variants are **not** offered |
+| `tuHoaContestedStems` | `["Mậu","Canh","Nhâm"]` | The only three stems any table disagrees on; the other seven are identical everywhere |
+| `tuHoaAltTable` / `tuHoaAltTableName` | `toan_tap_bac_phai` / Tử Vi Đẩu Số Toàn Tập / Bắc phái | The rejected column, disclosed per chart as `tuHoaVariance` rather than hidden |
 | `hoaLinhMethod` | `tam_hop_life_direction` | Hỏa/Linh counted by the hour in the life direction (Dương Nam–Âm Nữ → Hỏa thuận, Linh nghịch; the other pair reverses). The Trung Châu "both thuận" variant is **not** what this engine does |
 | `brightnessTable` | `pho_thong_viet_nam` | The độ sáng grades follow the common Vietnamese table, which differs from the Chinese one in several cells (e.g. Thiên Cơ at Mão: Miếu here, Vượng there) |
 | `timezone` | UTC+7, `source: fixed_assumption` | Reliable for modern VN births; **does not** model historical civil-time changes or DST |
@@ -371,12 +380,62 @@ Hỏa/Linh in the life direction rather than always "Hỏa thuận, Linh nghịc
 the school the độ sáng table already followed, so a disagreement over a grade can be settled as a
 school question instead of relitigated as a bug.
 
+`1.2` fixed the Tứ Hóa table and stopped the remaining school choice from being silent — see
+[The Tứ Hóa table is a school choice, and it is now disclosed](#the-tứ-hóa-table-is-a-school-choice-and-it-is-now-disclosed).
+Because the ruleset id and note are part of `llm._chart_brief`, and `cache._key` hashes that brief,
+the bump invalidates every stored reading by itself; nothing has to be purged by hand.
+
 **Known gaps deliberately not closed here** (they change formulas or need new input, so they are
 future, versioned work — the source guidance itself calls the full rule registry a large artifact to
-build *after* this versioning): a birthplace + IANA-timezone input with true-solar-time; selectable
-Tứ Hóa / Miếu-Vượng / day-boundary tables; per-star provenance ("vì sao an sao ở đây?" at star
-granularity); and a pinned printed edition with page-level citations. The ruleset descriptor is the
-foundation those build on.
+build *after* this versioning): a birthplace + IANA-timezone input with true-solar-time; a
+**user-selectable** Tứ Hóa / Miếu-Vượng / day-boundary table (1.2 discloses the alternative but does
+not let a reader switch to it); per-star provenance ("vì sao an sao ở đây?" at star granularity); and
+a pinned printed edition with page-level citations. The ruleset descriptor is the foundation those
+build on.
+
+### The Tứ Hóa table is a school choice, and it is now disclosed
+
+**Seven of the ten stems are word-for-word identical in every transmitted table. Mậu, Canh and Nhâm
+are not**, and in all three the argument is about **Hóa Khoa**. (Canh's Kỵ moves in some columns too
+— the Bắc phái gives it Thiên Tướng — but not in the one this engine discloses, which differs on Khoa
+alone.) This is the
+single most consequential unstated assumption an engine like this can carry, because a Khoa in a
+different palace moves the whole "được nâng đỡ / có danh" thread of a reading — and a Khoa that lands
+*with* the same stem's Kỵ is read as **Khoa giải Kỵ**, which softens the very palace the other table
+would have you warn about. Two tables can therefore say opposite things about one palace, with
+nothing on the page to show a choice was made.
+
+**The engine was a hybrid, and that was a real defect, not a preference.** Mậu (Thái Dương Khoa) and
+Canh (Thiên Phủ Khoa) follow the **Trung Châu — Vương Đình Chi** column, while Nhâm carried **Tả
+Phụ** Khoa from the *Tử Vi Đẩu Số Toàn Tập* / Bắc phái column — a combination no source teaches,
+declared as `tuHoaTable: "trung_chau"`, contradicting the engine's own Mậu and Canh rows on one row
+in ten. Nhâm now reads **Thiên Phủ**, which the Toàn Thư, the Mân phái and Vương Đình Chi all give
+and which Vietnamese chart sites cast today, so the table is one school's throughout.
+
+**What changes for a reader.** Only Nhâm-stem layers move — the natal set of a Nhâm-year chart, and
+any đại vận or lưu niên whose stem is Nhâm. On such a chart Hóa Khoa leaves whichever palace holds Tả
+Phụ and joins Thiên Phủ; where Thiên Phủ shares a palace with Vũ Khúc (Nhâm's Hóa Kỵ), the reading of
+that palace flips from unqualified strain to **Khoa giải Kỵ**.
+
+**The rejected column is kept and stated, not discarded.** `tuvi._hoa_variance(ordered, can)` resolves
+*both* tables and returns one entry per hóa that differs, naming the star, palace and branch on each
+side plus `samePalace`, `resolvesKy` and `altResolvesKy` (whether that side's Khoa meets its own Kỵ).
+It returns `[]` for the seven agreed stems, so it is silent unless there is genuinely something to
+disclose. It is attached in three places — `chart.tuHoaVariance` (natal stem), `daiVan[].tuHoaVariance`
+and `luuNien.tuHoaVariance` — and surfaced three ways:
+
+- **In the brief** (`llm._variance_lines`), as a `⚠ KHÁC BIỆT PHÁI` block that tells the model to
+  present the placement as a school choice rather than the only truth, and spells out the Khoa giải
+  Kỵ consequence on whichever side has it. Ngũ Hổ Độn hands the same stem to the natal chart and to
+  two of the twelve periods, so repeats collapse to a one-line pointer instead of printing the same
+  paragraph four times.
+- **In the UI**, as a "Điểm các phái bất đồng / Where the schools disagree" summary card, deduplicated
+  and capped at the same age the readings stop at (80) — a disclosure about the decade from 114 is
+  noise, not transparency. Its stars, palaces, branches and hóa labels are added to
+  `translate.collect_terms`, and the bare hóa labels are now in the glossary, so the card resolves to
+  English with no extra model call. The school *names* stay in Vietnamese: they are proper nouns.
+- **In the export text**, so a shared or downloaded chart carries the choice with it.
+
 
 ### `POST /api/interpret` · `/api/aspect-detail` · `/api/dai-van` · `/api/dai-van/detail` · `/api/chat`
 
@@ -1291,6 +1350,12 @@ hides itself.
   inconsistent and no longer matching any one source. The honest fix is the already-declared
   outstanding work of pinning `RULESET.primaryEdition` to a specific printed edition and re-deriving
   the whole table from it; until then `editionStatus` discloses that it is unpinned.
+- **The Tứ Hóa table is disclosed but not selectable.** Ruleset `1.2` makes the three contested stems
+  one school's throughout (Trung Châu / Vương Đình Chi) and returns the other column on the chart as
+  `tuHoaVariance`, so nothing is hidden — but a reader whose teacher uses Tả Phụ for Nhâm still cannot
+  *switch* the engine to that table. Doing so means a table parameter threaded through `build_chart`,
+  the API, saved charts and the cache key, and a saved chart must record which table it was cast
+  under. That is the natural next version, not a patch.
 - Voice parsing is best-effort on the browser transcript; the confirm step exists precisely so the
   user fixes anything misheard.
 - Interpretation quality depends on terra; the app never invents stars — it feeds the model only the

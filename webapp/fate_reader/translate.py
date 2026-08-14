@@ -273,6 +273,10 @@ def _build_glossary() -> dict:
     glossary.update(_BRIGHT_EN)
     glossary.update(_CUC_EN)
     glossary.update(_STAR_EN)
+    # The bare hóa labels. The *compound* form ("Hóa Khoa (Tả Phụ)") is resolved by pattern below and
+    # is unaffected by this, but the school-choice disclosure names a label on its own, and without
+    # this it would be the one Vietnamese word left in an English summary.
+    glossary.update(_HOA_EN)
     for vi, en in zip(CHI, _CHI_EN):
         glossary[vi] = en
     for vi, en in zip(CAN, _CAN_EN):
@@ -395,6 +399,17 @@ def collect_terms(chart: dict) -> list[str]:
 
     ruleset = chart.get("ruleset") or {}
     add(ruleset.get("disclaimer"))
+
+    # The school-choice disclosure (Mậu/Canh/Nhâm tứ hóa) is rendered in the summary, so its stars,
+    # palaces, branches and hóa labels need English too. The school *names* are proper nouns and are
+    # deliberately left in Vietnamese. Every term here resolves from the glossary, so this adds no
+    # model call.
+    variances = list(chart.get("tuHoaVariance") or [])
+    for period in chart.get("daiVan") or []:
+        variances.extend(period.get("tuHoaVariance") or [])
+    for item in variances:
+        for key in ("label", "can", "star", "palace", "branchName", "altStar", "altPalace", "altBranchName"):
+            add(item.get(key))
 
     return list(seen.keys())
 

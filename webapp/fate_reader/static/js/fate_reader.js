@@ -251,6 +251,17 @@
       "sum.namXem": "Năm xem",
       "sum.tuoi": " tuổi",
       "sum.method": "Cơ sở tính toán & phiên bản",
+      "sum.variance": "Điểm các phái bất đồng",
+      "sum.varianceHere": " an vào ",
+      "sum.varianceAlt": "; bảng ",
+      "sum.varianceAlt2": " an vào ",
+      "sum.varianceSame": " Hai phương án cùng rơi một cung nên không đổi cách luận.",
+      "sum.varianceKhoa": " Ở bản này Hóa Khoa đồng cung Hóa Kỵ — Khoa giải Kỵ, cung đó phải luận nhẹ đi.",
+      "sum.varianceKhoaAlt": " Theo bảng kia, Hóa Khoa mới đồng cung Hóa Kỵ (Khoa giải Kỵ), nên cung đó sẽ nhẹ hơn bản này.",
+      "sum.varianceWhy": "Tứ hóa của ba can Mậu · Canh · Nhâm khác nhau giữa các phái. Bản này theo bảng ",
+      "sum.varianceWhy2": ", và ghi rõ phương án còn lại thay vì giấu đi.",
+      "sum.varianceVan": "Đại vận",
+      "sum.canWord": "can",
       "confirm.linePrefix": "Ngày ",
       "confirm.lineSolar": " (dương lịch), giờ ",
       "confirm.lineGender": ", giới tính ",
@@ -453,6 +464,17 @@
       "sum.namXem": "Viewing year",
       "sum.tuoi": " yrs",
       "sum.method": "Method & version",
+      "sum.variance": "Where the schools disagree",
+      "sum.varianceHere": " placed on ",
+      "sum.varianceAlt": "; the ",
+      "sum.varianceAlt2": " table places it on ",
+      "sum.varianceSame": " Both candidates fall in the same palace here, so the choice changes nothing.",
+      "sum.varianceKhoa": " In this table the Transformation of Status shares a palace with the Transformation of Obstruction — Khoa giải Kỵ, so that palace must be read as cushioned.",
+      "sum.varianceKhoaAlt": " In the other table it is the Transformation of Status that meets the Obstruction (Khoa giải Kỵ), so that palace would read more gently than it does here.",
+      "sum.varianceWhy": "The Tứ Hóa of three stems — Mậu · Canh · Nhâm — differ between schools. This chart follows the ",
+      "sum.varianceWhy2": " table and names the other reading rather than hiding it.",
+      "sum.varianceVan": "Major period",
+      "sum.canWord": "stem",
       "confirm.linePrefix": "Date ",
       "confirm.lineSolar": " (solar), hour ",
       "confirm.lineGender": ", gender ",
@@ -1391,6 +1413,58 @@
       if (rs.disclaimer) method += '<span class="fr-el-note">' + tx(rs.disclaimer) + "</span>";
       wrap.innerHTML += card(t("sum.method") + " · " + (rs.id || ""), method);
     }
+
+    // The one placement in this chart that is a *school choice* rather than a fact, spelled out with
+    // what the other table would say. Hiding it is what makes a reading unarguable: a reader whose
+    // teacher uses the other Nhâm Khoa cannot tell whether the app is wrong or merely different.
+    var variance = varianceItems(c);
+    if (variance.length) {
+      var rows = variance.map(function (v) {
+        var line =
+          "<b>" + tx(v.label || "") + " (" + t("sum.canWord") + " " + tx(v.can || "") + ")</b>: " +
+          tx(v.tableName || "") + t("sum.varianceHere") + "<b>" + tx(v.star || "") + "</b> (" +
+          tx(v.palace || "") + " · " + tx(v.branchName || "") + ")" +
+          t("sum.varianceAlt") + tx(v.altTableName || "") + t("sum.varianceAlt2") + "<b>" +
+          tx(v.altStar || "") + "</b> (" + tx(v.altPalace || "") + " · " + tx(v.altBranchName || "") + ").";
+        if (v.samePalace) line += t("sum.varianceSame");
+        else if (v.resolvesKy) line += t("sum.varianceKhoa");
+        else if (v.altResolvesKy) line += t("sum.varianceKhoaAlt");
+        if (v.scope) line = "<i>" + v.scope + "</i> — " + line;
+        return '<span class="fr-variance-row">' + line + "</span>";
+      }).join("");
+      var why =
+        '<span class="fr-el-note">' + t("sum.varianceWhy") +
+        tx((c.ruleset && c.ruleset.tuHoaTableName) || "") + t("sum.varianceWhy2") + "</span>";
+      wrap.innerHTML += card(t("sum.variance"), rows + why);
+    }
+  }
+
+  // Every school-dependent hóa worth showing: the natal set, plus any major period a reader will
+  // actually reach. Deduplicated by content, because Ngũ Hổ Độn repeats a stem across periods and the
+  // same sentence four times teaches nothing, and capped at the same age the readings stop at — a
+  // disclosure about the decade from 114 is noise, not transparency.
+  var VARIANCE_AGE_LIMIT = 80;
+
+  function varianceItems(c) {
+    var out = [];
+    var seen = {};
+    (c.tuHoaVariance || []).forEach(function (v) {
+      seen[v.label + v.star + v.altStar + v.palace] = true;
+      out.push(v);
+    });
+    (c.daiVan || []).forEach(function (p) {
+      if (Number(p.startAge) > VARIANCE_AGE_LIMIT) return;
+      (p.tuHoaVariance || []).forEach(function (v) {
+        var key = v.label + v.star + v.altStar + v.palace;
+        if (seen[key]) return;
+        seen[key] = true;
+        var copy = {};
+        for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k)) copy[k] = v[k];
+        copy.scope = t("sum.varianceVan") + " " + p.index + " (" + p.startAge + "-" + p.endAge + ")";
+        out.push(copy);
+      });
+    });
+    return out;
   }
 
   function card(title, body) {
@@ -1490,6 +1564,19 @@
     if (c && c.ruleset) {
       var rnote = (c.ruleset.notes && (c.ruleset.notes[lang] || c.ruleset.notes.vi)) || "";
       lines.push(t("sum.method") + " (" + (c.ruleset.id || "") + "): " + rnote);
+    }
+    // The school choice travels with the chart. An exported/shared chart that omits it invites
+    // exactly the "your Hóa Khoa is in the wrong palace" argument this disclosure exists to settle.
+    if (c) {
+      varianceItems(c).forEach(function (v) {
+        lines.push(
+          t("sum.variance") + ": " + tx(v.label || "") + " (" + t("sum.canWord") + " " +
+          tx(v.can || "") + ") — " + tx(v.tableName || "") + t("sum.varianceHere") + tx(v.star || "") +
+          " (" + tx(v.palace || "") + " · " + tx(v.branchName || "") + ")" + t("sum.varianceAlt") +
+          tx(v.altTableName || "") + t("sum.varianceAlt2") + tx(v.altStar || "") + " (" +
+          tx(v.altPalace || "") + " · " + tx(v.altBranchName || "") + ")."
+        );
+      });
     }
     return lines.join("\n");
   }
