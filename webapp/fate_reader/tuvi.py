@@ -157,9 +157,14 @@ _KHOI_VIET = {
     8: (3, 5), 9: (3, 5),
 }
 
-# Hỏa Tinh / Linh Tinh khởi points by the year branch's tam hợp. Hỏa counts thuận (forward) and Linh
-# counts nghịch (backward) from these by the birth-hour branch — the pairing tuvi.vn uses. Keyed by
-# year branch.
+# Hỏa Tinh / Linh Tinh khởi points by the year branch's tam hợp. From these two starting branches the
+# pair is counted by the birth-hour branch, and **the direction depends on the person, not just the
+# star**: for Dương Nam / Âm Nữ, Hỏa counts thuận and Linh nghịch; for Âm Nam / Dương Nữ both reverse
+# (Hỏa nghịch, Linh thuận) — the same life direction that already governs vòng Tràng Sinh, vòng Bác
+# Sĩ and the đại vận. This module used to hard-code "Hỏa thuận, Linh nghịch" for everybody, which is
+# right for half of all charts and silently wrong for the other half; the reference chart it was
+# checked against (Đinh Mão, giờ Tỵ, âm nữ) is an Âm Nữ, so it could never expose the missing case.
+# Keyed by year branch.
 _HOA_LINH_START = {}
 for _chi in (8, 0, 4):   # Thân · Tý · Thìn
     _HOA_LINH_START[_chi] = (2, 10)   # Hỏa Dần, Linh Tuất
@@ -176,8 +181,15 @@ _THIEN_MA = {0: 2, 2: 8, 1: 11, 3: 5}  # keyed by (year branch % 4)
 # --- Độ sáng (star brightness) --------------------------------------------------------------------
 #
 # The fourteen chính tinh each shine at one of five grades in each of the twelve branches: Miếu (M) >
-# Vượng (V) > Đắc (Đ) > Bình hòa (B) > Hãm (H). This is the classical "độ sáng" table, cross-checked
-# cell-by-cell against tuvi.vn reference charts. Each string is indexed by branch Tý..Hợi.
+# Vượng (V) > Đắc (Đ) > Bình hòa (B) > Hãm (H). This is the classical "độ sáng" table as the common
+# Vietnamese school gives it, cross-checked cell-by-cell against tuvi.vn reference charts. Each string
+# is indexed by branch Tý..Hợi.
+#
+# **The grades are school-dependent and this table is the Vietnamese one** (declared in ``RULESET``
+# as ``brightnessTable``). The Chinese/Trung Châu table differs in a number of cells — most visibly
+# Thiên Cơ at Mão/Dậu, Miếu here and Vượng there — so a reading checked against a Chinese source will
+# find disagreements that are not errors. Do not "fix" a cell to match another tradition without
+# changing the declared table, or the chart stops being internally consistent.
 #
 # Nhật–Nguyệt at Sửu/Mùi: by the classical doctrine the Sun and Moon are always *opposite* grades on
 # these two nocturnal/diurnal branches — at Sửu (deep night) Thái Âm is Miếu while Thái Dương is Hãm;
@@ -326,11 +338,11 @@ HOUR_LABELS = [
 # is stamped onto every chart (``Chart.to_dict()["ruleset"]``) and surfaced by ``/config`` so a saved
 # chart stays reproducible and the UI can answer "vì sao an sao ở đây?". The values below describe the
 # engine's *real* behaviour — do not change a formula without bumping ``version`` here.
-RULESET_ID = "FR_VI_CORE_1.0"
+RULESET_ID = "FR_VI_CORE_1.1"
 
 RULESET = {
     "id": RULESET_ID,
-    "version": "1.0",
+    "version": "1.1",
     "school": "CORE / Tam Hợp (phổ thông Việt Nam)",
     # No single printed edition is pinned line-by-line yet; the placements are cross-checked against
     # tuvi.vn reference charts. Pinning a specific edition (e.g. Tử Vi Đẩu Số Tân Biên — Vân Đằng Thái
@@ -354,7 +366,17 @@ RULESET = {
     # The stem a period's tứ hóa is rooted in: the đại vận palace's own stem under Ngũ Hổ Độn — never
     # the stem of the civil year the period opens in, which is a different sequence entirely.
     "daiVanTuHoaRoot": "cung_dai_van_ngu_ho_don",
-    "hoaLinhMethod": "tam_hop_tuvivn",
+    # Hỏa Tinh / Linh Tinh: tam-hợp khởi points, counted by the birth hour in the **life direction**
+    # (Dương Nam / Âm Nữ → Hỏa thuận, Linh nghịch; Âm Nam / Dương Nữ → the reverse). The Trung Châu
+    # variant, where both are counted thuận for everyone, is NOT what this engine does — a reading
+    # that quotes it will disagree with these placements for Linh Tinh, and that is a school
+    # difference, not an error on either side.
+    "hoaLinhMethod": "tam_hop_life_direction",
+    # Độ sáng (miếu/vượng/đắc/bình/hãm) follows the common Vietnamese table, which differs from the
+    # Chinese/Trung Châu one in several cells — Thiên Cơ at Mão is Miếu here and Vượng there, and Cự
+    # Môn at Mão is Miếu in both, which is what makes Cự Cơ Mão Dậu the strong cách it is read as.
+    # State the table, so a disagreement over a grade can be settled as a school question.
+    "brightnessTable": "pho_thong_viet_nam",
     "trangSinhMethod": "cuc_fixed_life_direction",
     "enabledModules": ["core"],
     "timezone": {
@@ -370,14 +392,16 @@ RULESET = {
     # Short bilingual notes the UI/export can show verbatim.
     "notes": {
         "vi": (
-            "Bộ quy tắc FR_VI_CORE_1.0: giờ dân sự (chưa hiệu chỉnh giờ mặt trời thật), ranh giới "
-            "ngày 00:00 (giờ Tý 23h vẫn thuộc ngày dương lịch đang xét), bảng Tứ Hóa Trung Châu, múi "
-            "giờ UTC+7 cố định. Chưa cố định theo một ấn bản in cụ thể."
+            "Bộ quy tắc FR_VI_CORE_1.1: giờ dân sự (chưa hiệu chỉnh giờ mặt trời thật), ranh giới "
+            "ngày 00:00 (giờ Tý 23h vẫn thuộc ngày dương lịch đang xét), bảng Tứ Hóa Trung Châu, "
+            "bảng độ sáng phổ thông Việt Nam, Hỏa/Linh an theo chiều Dương Nam–Âm Nữ, múi giờ UTC+7 "
+            "cố định. Chưa cố định theo một ấn bản in cụ thể."
         ),
         "en": (
-            "Ruleset FR_VI_CORE_1.0: civil clock time (no true-solar correction), 00:00 day boundary "
-            "(23:00 giờ Tý stays on the current civil day), Trung Châu Tứ Hóa table, fixed UTC+7. Not "
-            "yet pinned to a specific printed edition."
+            "Ruleset FR_VI_CORE_1.1: civil clock time (no true-solar correction), 00:00 day boundary "
+            "(23:00 giờ Tý stays on the current civil day), Trung Châu Tứ Hóa table, common "
+            "Vietnamese brightness table, Hỏa/Linh counted in the Dương Nam–Âm Nữ life direction, "
+            "fixed UTC+7. Not yet pinned to a specific printed edition."
         ),
     },
 }
@@ -1030,10 +1054,12 @@ def _place_support_stars(
     _add_star(ordered, (11 + hour_branch) % 12, "Địa Kiếp")
     _add_star(ordered, (11 - hour_branch) % 12, "Địa Không")
 
-    # Hỏa Tinh / Linh Tinh: from tam-hợp khởi points, Hỏa thuận and Linh nghịch by the birth hour.
+    # Hỏa Tinh / Linh Tinh: from the tam-hợp khởi points, counted by the birth hour in the life
+    # direction — Dương Nam / Âm Nữ count Hỏa thuận and Linh nghịch, Âm Nam / Dương Nữ the reverse.
     hoa_start, linh_start = _HOA_LINH_START[year_chi]
-    _add_star(ordered, (hoa_start + hour_branch) % 12, "Hỏa Tinh")
-    _add_star(ordered, (linh_start - hour_branch) % 12, "Linh Tinh")
+    hoa_step = 1 if _life_forward(year_can, gender) else -1
+    _add_star(ordered, (hoa_start + hoa_step * hour_branch) % 12, "Hỏa Tinh")
+    _add_star(ordered, (linh_start - hoa_step * hour_branch) % 12, "Linh Tinh")
 
     # Thiên Mã: fixed on a tứ-Sinh branch by the year branch's tam hợp.
     _add_star(ordered, _THIEN_MA[year_chi % 4], "Thiên Mã")

@@ -62,6 +62,47 @@ _ASPECTS = [
     ("gia_dinh", "Gia đình"),
 ]
 
+# --- The grounding rule: the chart is the only source of truth --------------------------------
+#
+# The most damaging failure this app has had was not a wrong formula — the engine's placements were
+# checked and correct — but the model *re-deriving* placements while answering. Challenged on where a
+# star sat, it recomputed an an sao rule from memory, silently used the wrong birth month, and then
+# defended the recomputed answer by restating the arithmetic. It contradicted the very lá số printed
+# above it (asserting Tả Phụ at Tý when the chart, its own tứ hóa mark and the Tam Thai/Bát Tọa pair
+# derived from it all say Ngọ) and even cited a star at a branch that appears nowhere on the chart.
+#
+# A reader cannot tell a recomputed answer from a read one, so the rule has to be absolute: look it
+# up, quote the line, and never reach for the formula. It is appended to both personas, so every
+# reading path — aspects, đại vận, the chat and the comparison — inherits it.
+_GROUNDING_VI = (
+    "QUY TẮC TỐI THƯỢNG — KHÔNG TỰ AN SAO LẠI: lá số dưới đây đã được engine tính sẵn và là NGUỒN "
+    "SỰ THẬT DUY NHẤT về vị trí sao, độ sáng, tuổi/năm của đại vận và tứ hóa. Muốn biết một sao nằm "
+    "ở cung nào, phải TRA trong danh sách cung–sao hoặc trong 'BẢNG TRA SAO → CUNG'; tuyệt đối "
+    "không suy lại bằng công thức an sao (khởi từ cung nào, đếm thuận/nghịch theo tháng, ngày, giờ) "
+    "và không dựa vào trí nhớ về lá số nào khác. Khi nói một sao ở đâu, hãy TRÍCH đúng tên cung kèm "
+    "chi như dữ liệu ghi, để người xem đối chiếu được ngay. Nếu một sao không có trong dữ liệu thì "
+    "nó KHÔNG có trên lá số này — nói thẳng như vậy, không được suy đoán vị trí cho nó. Mọi con số "
+    "về tuổi và năm của đại vận phải lấy nguyên từ dữ liệu, không tự cộng trừ. Nếu người xem nói "
+    "bạn ghi sai vị trí một sao, việc đầu tiên là TRA LẠI dữ liệu: dữ liệu nói gì thì trả lời theo "
+    "đúng như thế, sai thì nhận sai ngay và nêu đúng dòng trong lá số; tuyệt đối không bảo vệ câu "
+    "trả lời cũ bằng cách trình bày lại phép tính an sao."
+)
+
+_GROUNDING_EN = (
+    "OVERRIDING RULE — NEVER RE-DERIVE A PLACEMENT: the chart below is already computed by the "
+    "engine and is the ONLY source of truth for star positions, brightness grades, major-period ages "
+    "and years, and the four transformations. To say where a star sits you must LOOK IT UP in the "
+    "palace–star list or in the 'STAR → PALACE INDEX'; never recompute it from an an sao rule "
+    "(starting palace, counting forwards or backwards by month, day or hour) and never rely on "
+    "memory of some other chart. When you state a position, QUOTE the palace name and branch exactly "
+    "as the data gives them so the reader can check it. If a star is not in the data it is NOT on "
+    "this chart — say so plainly rather than guessing a position for it. Every major-period age and "
+    "year must be taken verbatim from the data, never recalculated. If the reader says you have a "
+    "star in the wrong place, LOOK IT UP again first: answer with whatever the data says, and if you "
+    "were wrong, say so at once and cite the chart line; never defend the earlier answer by "
+    "restating the placement arithmetic."
+)
+
 _BASE_PERSONA = (
     "Bạn là một nhà nghiên cứu Tử Vi Đẩu Số người Việt, uyên bác nhưng thân thiện. "
     "Bạn luận giải dựa CHÍNH XÁC trên dữ liệu lá số được cung cấp (vị trí các cung, chính tinh, "
@@ -112,7 +153,8 @@ _BASE_PERSONA = (
     "Dữ liệu còn liệt kê sẵn các CÁCH CỤC SÁT TINH (khác với cách cục chính tinh dùng để định hướng "
     "nghề nghiệp) — ví dụ Mã đầu đới kiếm, tức Kình Dương cư Ngọ: nếu một cách sát tinh rơi vào cung "
     "đang luận thì phải gọi đúng tên cách đó và nói rõ nó thuộc lớp bản mệnh hay lớp lưu; cách dạng "
-    "lưu chỉ ứng trong năm xem và phải được luận nhẹ hơn cách bản mệnh."
+    "lưu chỉ ứng trong năm xem và phải được luận nhẹ hơn cách bản mệnh. "
+    + _GROUNDING_VI
 )
 
 # The English persona mirrors the Vietnamese one so an English reader gets the same grounded,
@@ -175,7 +217,8 @@ _BASE_PERSONA_EN = (
     "distinct from the chính-tinh cách cục used for career direction), e.g. Mã đầu đới kiếm — Kình "
     "Dương on Ngọ: when one lands on the palace you are reading, name it "
     "explicitly and say whether it is the natal layer or the annual (lưu) layer; an annual formation "
-    "applies only within the viewing year and must be read as lighter than the natal one."
+    "applies only within the viewing year and must be read as lighter than the natal one. "
+    + _GROUNDING_EN
 )
 
 _ASPECT_LABELS_EN = {
@@ -225,6 +268,13 @@ def _chart_brief(chart: dict) -> str:
         f"Giới tính: {chart['gender']}.",
         f"Ngày sinh âm lịch: {lunar['day']}/{lunar['month']}/{lunar['year']} "
         f"(năm {lunar['yearName']}){' - tháng nhuận' if lunar.get('leap') else ''}.",
+        # Spelled out, because the one thing a recomputing model got wrong was the month it counted
+        # from: asked to justify a placement it used "tháng 9" on a chart cast for tháng 3, which
+        # moved every month-counted star and made its answer contradict the lá số above it.
+        f"THÁNG SINH ÂM LỊCH: tháng {lunar['month']} (ngày {lunar['day']}) — mọi sao an theo tháng "
+        f"sinh trên lá số này (Tả Phụ, Hữu Bật, Thiên Hình, Thiên Diêu, Thiên Y, Thiên Giải, Địa "
+        f"Giải, Giải Thần) đã được tính từ tháng {lunar['month']} và ghi sẵn bên dưới; không được "
+        f"đếm lại từ một tháng khác.",
         f"Giờ sinh: {chart['hourName']}.",
         f"Ngũ hành cục: {chart['cucName']}.",
         f"Cung Mệnh tại {chart['menh']['branchName']}, cung Thân tại {chart['than']['branchName']}.",
@@ -280,6 +330,7 @@ def _chart_brief(chart: dict) -> str:
     )
     lines.extend(_structure_lines(chart))
     lines.extend(_tu_hoa_lines(chart))
+    lines.extend(_star_index_lines(chart))
     rules = chart.get("ruleset")
     if isinstance(rules, dict):
         note = (rules.get("notes") or {}).get("vi") or ""
@@ -522,6 +573,33 @@ def _tu_hoa_lines(chart: dict) -> list[str]:
         for note in luu.get("notes") or []:
             lines.append(f"    • {note}")
     return lines
+
+
+def _star_index_lines(chart: dict) -> list[str]:
+    """A star → palace lookup table, so "where is X?" is a lookup and never a calculation.
+
+    The palace list above already contains every placement, but it is keyed the wrong way round for
+    the question a reader actually asks ("where is Tả Phụ?"), which meant answering it involved
+    scanning twelve lines — and the model took the shortcut of re-deriving the position instead, from
+    the wrong birth month. Keyed by star it is one hop, and the answer is impossible to get wrong
+    without visibly contradicting a line that names the star.
+    """
+    index: dict[str, str] = {}
+    for palace in chart.get("palaces") or []:
+        for star in palace.get("stars") or []:
+            name = str(star.get("name") or "").strip()
+            if not name:
+                continue
+            where = f"{palace.get('name', '')} ({palace.get('branchName', '')})"
+            bright = star.get("bright")
+            index[name] = f"{where}{f' [{bright}]' if bright else ''}"
+    if not index:
+        return []
+    entries = "; ".join(f"{name} = {where}" for name, where in sorted(index.items()))
+    return [
+        "BẢNG TRA SAO → CUNG (bắt buộc tra ở đây, không được tính lại; sao nào không có trong bảng "
+        "này thì không có trên lá số): " + entries + "."
+    ]
 
 
 def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
@@ -892,7 +970,11 @@ def answer_question(chart: dict, question: str, history: list[dict], lang: str =
             _BASE_PERSONA_EN
             + " The reader is chatting with you about their chart. Answer directly and clearly; if "
             + "they ask about a term or a star name, explain it plainly and relate it to their "
-            + "chart. Answer in English, 2-6 sentences, no JSON."
+            + "chart. When the question checks or disputes a placement, a brightness grade or an "
+            + "age span, LOOK IT UP in the chart data first and quote the line you found (star = "
+            + "palace + branch) before drawing any conclusion — never answer such a question by "
+            + "recomputing the placement, and if the data shows the reader is right, say so plainly "
+            + "in the first sentence. Answer in English, 2-6 sentences, no JSON."
         )
         user = f"CHART:\n{brief}\n\n"
         if convo:
@@ -903,6 +985,10 @@ def answer_question(chart: dict, question: str, history: list[dict], lang: str =
             _BASE_PERSONA
             + " Người xem đang trò chuyện với bạn về lá số của họ. Trả lời trực tiếp, dễ hiểu; nếu họ "
             + "hỏi về một thuật ngữ hay tên sao, hãy giải thích rõ ràng và liên hệ với lá số của họ. "
+            + "Khi câu hỏi kiểm tra hoặc phản biện một vị trí sao, một độ sáng hay một khoảng tuổi, "
+            + "trước hết hãy TRA trong dữ liệu lá số và trích đúng dòng tìm được (sao = cung + chi) "
+            + "rồi mới kết luận — tuyệt đối không trả lời loại câu hỏi này bằng cách an sao lại; nếu "
+            + "dữ liệu cho thấy người xem đúng thì phải thừa nhận ngay ở câu đầu tiên. "
             + "Trả lời bằng tiếng Việt, 2-6 câu, không dùng JSON."
         )
         user = f"LÁ SỐ:\n{brief}\n\n"

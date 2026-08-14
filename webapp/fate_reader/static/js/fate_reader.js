@@ -1836,35 +1836,69 @@
     // Stars flow across the cell width; a name too wide for a whole line (common in English) wraps at
     // word boundaries onto continuation lines instead of running off the edge, and the cell clip above
     // hides any small residual overrun, so nothing overlaps a neighbouring palace.
-    var stars = (p.stars || []).map(function (s) { return { text: tx(s.name), kind: s.kind }; });
+    //
+    // A crowded palace must still show ALL of its stars. This used to stop drawing the moment it ran
+    // out of vertical room, and because the engine appends the annual (lưu) stars last, the first
+    // things dropped were the lưu tứ hóa — the single most important overlay for reading the current
+    // year. On a real chart the Tỵ palace held fifteen stars and lost its "L.Hóa Khoa (Văn Xương)",
+    // so the exported chart showed three of the year's four transformations and silently hid the
+    // fourth, while the reading below it discussed all four. The layout now measures itself first and
+    // shrinks the type until everything fits, which is what a printed lá số does.
+    var stars = (p.stars || []).map(function (s) {
+      return { text: tx(s.name) + (s.bright ? " " + s.bright.charAt(0) : ""), kind: s.kind };
+    });
     if (!stars.length) stars = [{ text: "—", kind: "phụ" }];
     var contentW = size - pad * 2;
-    var lineH = 26;
     var bottom = y + size - 8;
-    var sx = x + pad;
-    var sy = cursorY + 4;
-    stars.forEach(function (s) {
-      if (sy + lineH > bottom) return; // no vertical room left
-      ctx.font = starFont(s.kind);
-      ctx.fillStyle = starColor(s.kind);
+    var scales = [1, 0.92, 0.84, 0.76, 0.68, 0.6, 0.54, 0.48];
+    var scale = scales[scales.length - 1];
+    for (var si = 0; si < scales.length; si++) {
+      if (layoutStars(ctx, stars, x + pad, cursorY + 4, contentW, bottom, scales[si], false)) {
+        scale = scales[si];
+        break;
+      }
+    }
+    layoutStars(ctx, stars, x + pad, cursorY + 4, contentW, bottom, scale, true);
+    ctx.restore();
+  }
+
+  // Lay a palace's stars out, drawing them only when `draw` is set. Returns whether every star fitted
+  // in the space available, which is what lets drawPalace pick the largest type size that shows the
+  // whole cell rather than quietly discarding the tail of the list.
+  function layoutStars(ctx, stars, left, top, contentW, bottom, scale, draw) {
+    var lineH = Math.max(11, Math.round(26 * scale));
+    var gap = Math.max(6, Math.round(14 * scale));
+    var sx = left;
+    var sy = top;
+    var fitted = true;
+    for (var i = 0; i < stars.length; i++) {
+      var s = stars[i];
+      ctx.font = starFont(s.kind, scale);
       var w = ctx.measureText(s.text).width;
       if (w <= contentW) {
-        if (sx + w > x + size - pad && sx > x + pad) { sx = x + pad; sy += lineH; }
-        if (sy + lineH > bottom) return;
-        ctx.fillText(s.text, sx, sy);
-        sx += w + 14;
+        if (sx + w > left + contentW && sx > left) { sx = left; sy += lineH; }
+        if (sy + lineH > bottom) { fitted = false; break; }
+        if (draw) {
+          ctx.fillStyle = starColor(s.kind);
+          ctx.fillText(s.text, sx, sy);
+        }
+        sx += w + gap;
       } else {
-        if (sx > x + pad) { sx = x + pad; sy += lineH; }
+        if (sx > left) { sx = left; sy += lineH; }
         var wrapped = wrapToken(ctx, s.text, contentW);
         for (var li = 0; li < wrapped.length; li++) {
-          if (sy + lineH > bottom) break;
-          ctx.fillText(wrapped[li], x + pad, sy);
+          if (sy + lineH > bottom) { fitted = false; break; }
+          if (draw) {
+            ctx.fillStyle = starColor(s.kind);
+            ctx.fillText(wrapped[li], left, sy);
+          }
           sy += lineH;
         }
-        sx = x + pad;
+        if (!fitted) break;
+        sx = left;
       }
-    });
-    ctx.restore();
+    }
+    return fitted;
   }
 
   // Break a single label into lines no wider than maxWidth, splitting only at spaces. A word that is
@@ -1888,11 +1922,16 @@
     return lines;
   }
 
-  function starFont(kind) {
-    if (kind === "chính") return "700 21px 'Segoe UI', system-ui, sans-serif";
-    if (kind === "hóa") return "600 20px 'Segoe UI', system-ui, sans-serif";
-    if (kind === "tuần" || kind === "triệt") return "700 17px 'Segoe UI', system-ui, sans-serif";
-    return "18px 'Segoe UI', system-ui, sans-serif";
+  // The star type sizes, scaled by drawPalace so a crowded palace shrinks to fit rather than losing
+  // its last stars. The weight/size ratio between the kinds is preserved at every scale.
+  function starFont(kind, scale) {
+    var k = scale || 1;
+    var px = 18;
+    var weight = "";
+    if (kind === "chính") { px = 21; weight = "700 "; }
+    else if (kind === "hóa") { px = 20; weight = "600 "; }
+    else if (kind === "tuần" || kind === "triệt") { px = 17; weight = "700 "; }
+    return weight + Math.max(9, Math.round(px * k)) + "px 'Segoe UI', system-ui, sans-serif";
   }
   function starColor(kind) {
     if (kind === "chính") return "#1c1b22";

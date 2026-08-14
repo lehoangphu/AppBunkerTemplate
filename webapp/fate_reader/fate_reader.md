@@ -92,14 +92,28 @@ The engine implements the standard algorithm, verified against published "an sao
   is a 14-star × 12-branch table, rendered as a superscript in the board). No other star kind has a
   brightness. Nhật–Nguyệt on the Sửu/Mùi axis are always *opposite* grades: at **Sửu** Thái Âm is
   **Miếu** and Thái Dương is **Hãm** (it reverses at Mùi) — an earlier table had both at Đắc on Sửu,
-  which over-brightened a Sun sitting in a Sửu palace.
+  which over-brightened a Sun sitting in a Sửu palace. **The grades are school-dependent**: this is
+  the common Vietnamese table (`RULESET.brightnessTable = "pho_thong_viet_nam"`), which differs from
+  the Chinese/Trung Châu one in several cells — Thiên Cơ at Mão/Dậu is **Miếu** here and Vượng there,
+  while Cự Môn at Mão is Miếu in both, which is what makes Cự Cơ Mão Dậu read as strong. Do not
+  "correct" a cell against another tradition without changing the declared table.
 - **Auxiliary stars** — Lộc Tồn / Kình Dương / Đà La and Thiên Khôi / Thiên Việt from the year stem,
   Văn Xương / Văn Khúc from the hour, Tả Phụ / Hữu Bật from the month, and the Tứ Hóa (Lộc/Quyền/Khoa/
   Kỵ) attached to whichever palace holds their target star.
 - **Lục sát & Thiên Mã** (`kind: "phụ"`) — Địa Kiếp = `(Hợi + hour)` thuận, Địa Không = `(Hợi − hour)`
-  nghịch; Hỏa Tinh / Linh Tinh from the year-branch tam hợp (Hỏa thuận, Linh nghịch by the hour, the
-  pairing tuvi.vn uses); Thiên Mã fixed on a tứ-Sinh branch by the year-branch tam hợp. All verified
-  against the reference chart Đinh Mão / giờ Tỵ (Kiếp Thìn, Không Ngọ, Hỏa Dần, Linh Tỵ, Mã Tỵ).
+  nghịch; Hỏa Tinh / Linh Tinh from the year-branch tam hợp, counted by the hour **in the life
+  direction**: Dương Nam / Âm Nữ → Hỏa thuận and Linh nghịch, Âm Nam / Dương Nữ → both reverse. Thiên
+  Mã fixed on a tứ-Sinh branch by the year-branch tam hợp. All verified against the reference chart
+  Đinh Mão / giờ Tỵ, nữ (Kiếp Thìn, Không Ngọ, Hỏa Dần, Linh Tỵ, Mã Tỵ).
+
+  The Hỏa/Linh direction used to be hard-coded "Hỏa thuận, Linh nghịch" for everybody. That is right
+  for Dương Nam / Âm Nữ and wrong for the other half of all charts, and the reference chart could
+  never catch it because Đinh Mão nữ *is* an Âm Nữ — so the bug was invisible to the one test that
+  covered the line. The starting branches were already correct (Dần–Ngọ–Tuất → Hỏa Sửu / Linh Mão;
+  Thân–Tý–Thìn → Hỏa Dần / Linh Tuất; Tỵ–Dậu–Sửu → Hỏa Mão / Linh Tuất; Hợi–Mão–Mùi → Hỏa Dậu / Linh
+  Tuất). Note that the **Trung Châu** school counts *both* stars thuận for everyone, so a reading
+  checked against a Chinese source will disagree about Linh Tinh; that is a school difference, and
+  which one this engine follows is declared as `RULESET.hoaLinhMethod = "tam_hop_life_direction"`.
 - **Three twelve-star cycles** (`kind: "vòng"`) — vòng Tràng Sinh (12 life stages from a Cục-fixed
   branch, running in the life direction), vòng Thái Tuế (from the year branch, always thuận) and vòng
   Bác Sĩ / Lộc Tồn (from Lộc Tồn, running in the **life direction** — Dương Nam / Âm Nữ thuận, Âm Nam
@@ -242,6 +256,45 @@ The engine implements the standard algorithm, verified against published "an sao
   `facingStars` / `facingSatTinh`, `menhSatTinh` and `giapMenh` — and the element tally is explicitly
   labelled *background* in the brief so a career reading is never derived from it.
 
+### The reading reads the chart; it never re-derives it
+
+The engine's placements are correct and checked, but a reading is written by a model, and a model
+asked "are you sure Tả Phụ is there?" will happily *recompute* the placement instead of looking it
+up. That is the failure mode behind the worst bug this app has had, and it is worth stating exactly
+because nothing about it looks like a bug from the inside:
+
+- Challenged on a chart cast for **tháng 3 âm**, the model recomputed the month-counted stars from
+  **tháng 9** — a month that appears nowhere in the data — and reported Tả Phụ at Tý and Thiên Hình
+  at Tỵ. The chart itself said Ngọ and Hợi, and so did every cross-check derived from them: Tam Thai
+  = Tả Phụ + (ngày − 1) and Bát Tọa = Hữu Bật − (ngày − 1) both land on Mùi only if Tả Phụ is at Ngọ
+  and Hữu Bật at Thân, and the chart's own Hóa Khoa mark sits on Tả Phụ at Ngọ.
+- It then *defended* the recomputed answer by restating the arithmetic, and cited Hữu Bật at Dần — a
+  placement that exists on no palace of that chart — as its evidence.
+- Two of the four complaints a careful reader raised about that reading were therefore **one** fault:
+  a single wrong input, recomputed, not two independent errors.
+
+Three things now make that hard to do again, all in `llm.py`:
+
+1. **`_GROUNDING_VI` / `_GROUNDING_EN`**, appended to both personas, so every path (aspects, đại vận,
+   chat, comparison) carries it: the chart is the only source of truth for positions, brightness
+   grades and period ages; look them up, never re-derive them from an an sao rule or from memory;
+   quote the palace + branch you found; a star absent from the data is absent from the chart; and if
+   the reader says a placement is wrong, look it up again and concede immediately rather than
+   restating the calculation.
+2. **The birth month is spelled out** in `_chart_brief` as its own line, naming the eight stars that
+   are counted from it, because the month is the input that was silently wrong.
+3. **A `BẢNG TRA SAO → CUNG` index** (`_star_index_lines`) — every star on the chart keyed by name,
+   with its palace, branch and brightness. The palace list alone is keyed the wrong way round for the
+   question a reader actually asks ("where is X?"), and scanning twelve lines is exactly the work the
+   model shortcut by recomputing. Keyed by star it is one hop.
+
+`/api/chat` adds one more rule of its own: when a question **checks or disputes** a placement, a
+grade or an age span, quote the line found in the data *before* concluding, and if the data shows
+the reader is right, say so in the first sentence.
+
+Because the cache key is a hash of the brief (see [Pre-generation](#post-apiinterpret--apiaspect-detail--apidai-van--apidai-vanmedetail--apichat)),
+adding these lines retires every stored reading on its own — no `cache._KIND_VERSION` bump needed.
+
 ## Routes
 
 All under the `fate_reader` blueprint, prefix `/fate_reader`.
@@ -299,16 +352,24 @@ behaviour, so **do not change a formula without bumping `RULESET["version"]`** �
 
 | Field | Value | Meaning |
 | ----- | ----- | ------- |
-| `id` / `version` | `FR_VI_CORE_1.0` / `1.0` | The ruleset a saved chart was cast under |
+| `id` / `version` | `FR_VI_CORE_1.1` / `1.1` | The ruleset a saved chart was cast under |
 | `school` | CORE / Tam Hợp (phổ thông VN) | The scope implemented today |
 | `primaryEdition` / `editionStatus` | `null` / *unpinned* | No printed edition pinned line-by-line yet — cross-checked against tuvi.vn |
 | `timeBasis` | `civil` | Historical civil clock time; **no** true-solar correction, no birthplace/longitude collected |
 | `dayBoundary` | `00:00` | Day rolls at civil midnight; a 23:00–23:59 birth is giờ Tý but stays on the ending civil day (dạ/vãn Tý). The 23:00 alternative is **not** applied |
 | `leapMonthMethod` | astronomical (Hồ Ngọc Đức) | Input is solar, so the lunar month/leap flag is derived, not chosen |
 | `tuHoaTable` | `trung_chau` | Canh → Thái Dương Lộc / Vũ Khúc Quyền / Thiên Phủ Khoa / Thiên Đồng Kỵ. Quan Thư / Quan Ký variants are **not** offered |
+| `hoaLinhMethod` | `tam_hop_life_direction` | Hỏa/Linh counted by the hour in the life direction (Dương Nam–Âm Nữ → Hỏa thuận, Linh nghịch; the other pair reverses). The Trung Châu "both thuận" variant is **not** what this engine does |
+| `brightnessTable` | `pho_thong_viet_nam` | The độ sáng grades follow the common Vietnamese table, which differs from the Chinese one in several cells (e.g. Thiên Cơ at Mão: Miếu here, Vượng there) |
 | `timezone` | UTC+7, `source: fixed_assumption` | Reliable for modern VN births; **does not** model historical civil-time changes or DST |
 | `disclaimer` | — | Cultural/reference, not scientifically proven |
 | `notes` | `{vi, en}` | Short human-readable strings the UI summary card and export text show verbatim |
+
+**Version history.** `1.1` changed two declared things and one formula: `hoaLinhMethod` now counts
+Hỏa/Linh in the life direction rather than always "Hỏa thuận, Linh nghịch" (which moved both stars on
+Âm Nam / Dương Nữ charts and left every other chart untouched), and `brightnessTable` now *states*
+the school the độ sáng table already followed, so a disagreement over a grade can be settled as a
+school question instead of relitigated as a bug.
 
 **Known gaps deliberately not closed here** (they change formulas or need new input, so they are
 future, versioned work — the source guidance itself calls the full rule registry a large artifact to
@@ -543,24 +604,42 @@ English.
 keeping with the platform degradation rule:
 
 1. **A curated anchor glossary** (`_GLOSSARY`) covers the fixed, finite vocabulary — the twelve
-   palaces, ten stems, twelve branches, five elements, five brightness grades, six cục and twelve
-   birth-hours — using the *same* English terms the rest of the app already uses (`compare.py`'s
-   `_CHI_EN`/`_ELEMENT_EN`, the JS hour table; note Mão is the **Cat**). Deterministic, instant and
-   always available. A compound of known tokens (a year/pillar name like `Canh Ngọ`) is translated
-   token-by-token. Module-level `assert`s tie the glossary to `tuvi.py`'s constants so an engine
-   vocabulary change is caught at import rather than silently leaving Vietnamese on the page.
-2. **terra (gpt-5.6-terra)** translates the rest — the ~100 star names (rendered with their canonical
-   Purple Star Astrology / Zi Wei Dou Shu names, e.g. `Tử Vi → Emperor (Tử Vi)`, `Thất Sát → Seven
-   Killings (Thất Sát)`) and the free-text highlights. It is **grounded** by handing it the glossary
-   as reference so its terminology stays consistent, and asked for a plain JSON array in input order.
+   palaces, ten stems, twelve branches, five elements, five brightness grades, six cục, twelve
+   birth-hours **and every star name** — using the *same* English terms the rest of the app already
+   uses (`compare.py`'s `_CHI_EN`/`_ELEMENT_EN`, the JS hour table; note Mão is the **Cat**).
+   Deterministic, instant and always available. A compound of known tokens (a year/pillar name like
+   `Canh Ngọ`) is translated token-by-token. Module-level `assert`s tie the glossary to `tuvi.py`'s
+   constants so an engine vocabulary change is caught at import rather than silently leaving
+   Vietnamese on the page.
+2. **terra (gpt-5.6-terra)** translates only what is left — the free-text highlights (personality
+   seed, element note, bone-weight text, nạp âm bản mệnh, ruleset disclaimer). It is **grounded** by
+   handing it the glossary as reference so its terminology stays consistent, and asked for a plain
+   JSON array in input order.
+
+**Star names are deterministic, and their English names are unique by assertion.** `_STAR_EN` holds
+all ~106 of them as `English name (Vietnamese)` — `Tử Vi → Emperor (Tử Vi)`, `Thất Sát → Seven
+Killings (Thất Sát)` — and the two shapes the engine builds from them are resolved by rule rather
+than looked up whole: the lưu prefix (`L.Lộc Tồn → Annual Wealth Preserver (Lộc Tồn)`) and the tứ hóa
+compound (`L.Hóa Khoa (Văn Xương) → Annual Transformation of Status (Literary Eminence)`).
+
+This used to be the model's job, and it was the wrong job to give it. A star name is a proper noun
+with one right answer, and because terms are translated in independent parallel batches nothing
+carried the names already used from one batch to the next — so distinct stars came back sharing one
+English name: **Heavenly Noble** for both Thiên Việt and Thiên Quý, **Heavenly Void** for both Thiên
+Hư and Thiên Không, **Solitary Star** for both Cô Thần and Quả Tú. On a bilingual chart that is not a
+wording quibble: the two stars in each pair mean different things, and the English reader has no way
+to tell which one a palace holds. `_DUPLICATE_EN` fails the import if two stars ever share a name
+again, `_STAR_ELEMENT` / `_TRANG_SINH` / `_THAI_TUE` / `_BAC_SI` / `_HOA_LABEL` are asserted to be
+covered so a new star cannot quietly fall back to the model, and keeping the transliteration in the
+label lets a reader match the English board against the Vietnamese reading star by star.
 
 Results are cached per Vietnamese term for the life of the process, and the pending terms of one
 chart are translated in **parallel batches** (`_MAX_TERMS_PER_CALL` 40, up to `_MAX_PARALLEL_BATCHES`
-4). Because the star vocabulary is finite and shared across charts, the first English chart of a fresh
-process costs a few seconds (~8s measured, 195 terms) and every chart after it is near-instant
-(~1–2s, only its unique prose reaches the model). When terra is unconfigured, `translate_chart`
-returns the glossary-only map: the English page still shows all its structural terms in English and
-any remaining proper noun falls back to the Vietnamese original — it never 500s.
+4). With the ~106 star names now resolved locally, a chart typically reaches the model for a handful
+of prose lines or not at all, so even the first English chart of a fresh process is fast. When terra
+is unconfigured, `translate_chart` returns the glossary-only map: the English page still shows all its
+structural terms **and every star** in English, and only free-text prose falls back to the Vietnamese
+original — it never 500s.
 
 `POST /api/translate` takes `{ "chart": <chart>, "lang": "vi"|"en" }` and returns
 `{ "translations": { "<vi>": "<en>" } }` (an **empty** map for `lang: "vi"`, since the chart is
@@ -701,14 +780,24 @@ with `MAIL_ERRORS = (AzureError, OSError, ValueError, RuntimeError)`.
   loaded**. All are ticked by default. Section text is extracted from the DOM at send time
   (`cardBodyText` / `aspectsText` / `daiVanText`), so late-expanded aspect/period details are included.
 - **The chart image.** `chartToPng()` draws the 4×4 board on a **1600×1600** `<canvas>` from
-  `state.chart` (palaces via the same `GRID`, stars coloured by kind, the centre summary) and exports
-  a PNG data URL. It is drawn from data, not rasterised from the DOM, so the canvas is never tainted
-  and it works on every browser including iOS Safari. The PNG is attached to the email (`la-so.png`),
-  capped at 8 MB. **Each palace is clipped to its own cell** and every star name that is wider than
-  the cell **wraps at word boundaries onto continuation lines** (`wrapToken`), so a long label — common
-  in English, e.g. "Transformation into Obstruction (Hóa Kỵ)" — is shown in full instead of being
-  clipped at the image edge or overlapping a neighbouring palace. The larger canvas also keeps the
-  text crisp when the recipient opens the attachment.
+  `state.chart` (palaces via the same `GRID`, stars coloured by kind and carrying their độ sáng
+  initial, the centre summary) and exports a PNG data URL. It is drawn from data, not rasterised from
+  the DOM, so the canvas is never tainted and it works on every browser including iOS Safari. The PNG
+  is attached to the email (`la-so.png`), capped at 8 MB. **Each palace is clipped to its own cell**
+  and every star name that is wider than the cell **wraps at word boundaries onto continuation lines**
+  (`wrapToken`), so a long label — common in English, e.g. "Transformation of Obstruction (Liêm
+  Trinh)" — is shown in full instead of being clipped at the image edge or overlapping a neighbouring
+  palace. The larger canvas also keeps the text crisp when the recipient opens the attachment.
+- **A crowded palace shrinks; it never drops a star.** `drawPalace` lays the cell out with
+  `layoutStars(…, draw=false)` first and steps the type down through a scale ladder (1 → 0.48) until
+  everything fits, then draws once at that scale. It used to simply stop drawing when it ran out of
+  vertical room, and because the engine appends the **lưu (annual) stars last**, the first casualties
+  were the lưu tứ hóa — the overlay that matters most for reading the current year. On a real chart
+  the Tỵ palace held fifteen stars and lost its `L.Hóa Khoa (Văn Xương)`, so the exported chart showed
+  three of the year's four transformations, the reader could see Lộc, Quyền and Kỵ marked and no Khoa,
+  and the reading beneath discussed all four. Nothing errored and nothing looked wrong. Any change to
+  cell contents (longer English labels, more stars) must keep the measure-then-draw pass — a silent
+  drop is indistinguishable from a chart that genuinely lacks the star.
 - **The email.** `buildShareEmail()` composes a styled bilingual HTML body (heading, birth line, an
   optional free-text note, one titled block per selected section, a chart-attached note) plus a
   plain-text fallback; the client `POST`s `{to, subject, html, text, chart?, lang}` to

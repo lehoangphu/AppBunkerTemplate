@@ -14,8 +14,17 @@ Two layers, deliberately separated, mirroring the app's degradation rule:
    uses (see ``compare.py``'s ``_CHI_EN`` / ``_ELEMENT_EN`` and the JS hour table). This part is
    instant, deterministic and always available, even when the model is down.
 
-2. **terra (gpt-5.6-terra)** translates everything the glossary cannot: the ~100 star names (rendered
-   with their canonical Purple Star Astrology / Zi Wei Dou Shu names) and the free-text highlights
+   **Every star name is in this layer too** (:data:`_STAR_EN`) — all ~106 of them, plus the lưu
+   ("L.") and tứ hóa compounds built from them. A star name is a proper noun with one right answer,
+   so leaving it to the model was wrong twice over: it cost a model round-trip per cold chart, and
+   because terms are translated in independent batches the model could not see the names it had
+   already used. It duly collided — *Heavenly Noble* for both Thiên Việt and Thiên Quý, *Heavenly
+   Void* for both Thiên Hư and Thiên Không, *Solitary Star* for both Cô Thần and Quả Tú — leaving an
+   English reader with no way to tell two different stars apart on their own chart. The table below
+   is unique by assertion and carries the transliteration in parentheses, so every label on an
+   English chart identifies exactly one star and can be cross-referenced to the Vietnamese reading.
+
+2. **terra (gpt-5.6-terra)** translates only what the glossary cannot: the free-text highlights
    (personality seed, element note, bone-weight text, nạp âm bản mệnh, ruleset disclaimer). The model
    is *grounded* by handing it the glossary as a reference so its terminology stays consistent with
    the deterministic part. Following the platform rule, when terra is unconfigured this layer simply
@@ -23,20 +32,31 @@ Two layers, deliberately separated, mirroring the app's degradation rule:
    with its structural terms in English and the remaining proper nouns fall back to Vietnamese rather
    than 500-ing.
 
-Results are cached per Vietnamese term for the life of the process. The star vocabulary is finite and
-shared across charts, so after warming almost every term is a cache hit and only genuinely novel
-prose reaches the model — keeping the feature fast and cheap.
+Results are cached per Vietnamese term for the life of the process. With the star vocabulary now
+deterministic, a chart typically reaches the model for a handful of free-text lines or not at all.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from . import llm
 from .lunar import CAN, CHI
-from .tuvi import ELEMENTS, HOUR_LABELS, PALACE_NAMES, _BR_WORD, _CUC_NAME
+from .tuvi import (
+    ELEMENTS,
+    HOUR_LABELS,
+    PALACE_NAMES,
+    _BAC_SI,
+    _BR_WORD,
+    _CUC_NAME,
+    _HOA_LABEL,
+    _STAR_ELEMENT,
+    _THAI_TUE,
+    _TRANG_SINH,
+)
 
 # --- The anchor glossary: fixed vocabulary, translated deterministically --------------------------
 
@@ -95,6 +115,156 @@ _HOUR_EN = [
     "Monkey (15:00–17:00)", "Rooster (17:00–19:00)", "Dog (19:00–21:00)", "Pig (21:00–23:00)",
 ]
 
+# --- Star names: one canonical, unique English name per star -------------------------------------
+#
+# Every star the engine can place, with its established Purple Star Astrology name followed by the
+# Vietnamese transliteration. Two rules make this table what it is, and both were paid for:
+#
+# * **The English half must be unique.** Left to the model, several distinct stars came back sharing
+#   one English name (Thiên Việt / Thiên Quý both "Heavenly Noble", Thiên Hư / Thiên Không both
+#   "Heavenly Void", Cô Thần / Quả Tú both "Solitary Star"), because the ~106 terms are translated in
+#   independent batches and nothing carried the names already used from one batch to the next. Two
+#   stars with one name is not a wording quibble on a bilingual chart: the stars mean different
+#   things, and the English reader has no way to tell which one a palace holds. ``_assert_unique``
+#   below fails the import rather than let a duplicate ship.
+# * **The transliteration stays.** Keeping "(Thiên Việt)" in the label lets a reader match the
+#   English board against the Vietnamese reading star by star, which is exactly what someone
+#   checking a chart does.
+_STAR_EN = {
+    # Fourteen chính tinh (major stars).
+    "Tử Vi": "Emperor (Tử Vi)",
+    "Thiên Cơ": "Heavenly Mechanism (Thiên Cơ)",
+    "Thái Dương": "Sun (Thái Dương)",
+    "Vũ Khúc": "Martial Wealth (Vũ Khúc)",
+    "Thiên Đồng": "Heavenly Harmony (Thiên Đồng)",
+    "Liêm Trinh": "Chastity (Liêm Trinh)",
+    "Thiên Phủ": "Heavenly Treasury (Thiên Phủ)",
+    "Thái Âm": "Moon (Thái Âm)",
+    "Tham Lang": "Greedy Wolf (Tham Lang)",
+    "Cự Môn": "Giant Gate (Cự Môn)",
+    "Thiên Tướng": "Heavenly Minister (Thiên Tướng)",
+    "Thiên Lương": "Heavenly Sustainer (Thiên Lương)",
+    "Thất Sát": "Seven Killings (Thất Sát)",
+    "Phá Quân": "Army Breaker (Phá Quân)",
+    # Lục cát tinh and the other headline helpers.
+    "Tả Phụ": "Left Assistant (Tả Phụ)",
+    "Hữu Bật": "Right Assistant (Hữu Bật)",
+    "Văn Xương": "Literary Eminence (Văn Xương)",
+    "Văn Khúc": "Literary Arts (Văn Khúc)",
+    "Thiên Khôi": "Heavenly Chief (Thiên Khôi)",
+    "Thiên Việt": "Heavenly Halberd (Thiên Việt)",
+    "Lộc Tồn": "Wealth Preserver (Lộc Tồn)",
+    "Thiên Mã": "Heavenly Horse (Thiên Mã)",
+    # Lục sát tinh (the six malefics).
+    "Kình Dương": "Goat Blade (Kình Dương)",
+    "Đà La": "Hindrance (Đà La)",
+    "Hỏa Tinh": "Fire Star (Hỏa Tinh)",
+    "Linh Tinh": "Bell Star (Linh Tinh)",
+    "Địa Không": "Earth Void (Địa Không)",
+    "Địa Kiếp": "Earth Robbery (Địa Kiếp)",
+    # Phụ tinh — the wider minor-star set.
+    "Đào Hoa": "Peach Blossom (Đào Hoa)",
+    "Hồng Loan": "Red Matrimony (Hồng Loan)",
+    "Thiên Hỷ": "Heavenly Joy (Thiên Hỷ)",
+    "Thiên Khốc": "Heavenly Weeping (Thiên Khốc)",
+    "Thiên Hư": "Heavenly Emptiness (Thiên Hư)",
+    "Thiên Không": "Sky Void (Thiên Không)",
+    "Cô Thần": "Lonely Star (Cô Thần)",
+    "Quả Tú": "Widowed Star (Quả Tú)",
+    "Long Trì": "Dragon Pond (Long Trì)",
+    "Phượng Các": "Phoenix Pavilion (Phượng Các)",
+    "Hoa Cái": "Imperial Canopy (Hoa Cái)",
+    "Kiếp Sát": "Robbery Killing (Kiếp Sát)",
+    "Phá Toái": "Broken Fragment (Phá Toái)",
+    "Thiên Đức": "Heavenly Virtue (Thiên Đức)",
+    "Nguyệt Đức": "Moon Virtue (Nguyệt Đức)",
+    "Thiên Tài": "Heavenly Talent (Thiên Tài)",
+    "Thiên Thọ": "Heavenly Longevity (Thiên Thọ)",
+    "Thiên Hình": "Heavenly Punishment (Thiên Hình)",
+    "Thiên Diêu": "Heavenly Charm (Thiên Diêu)",
+    "Thiên Y": "Heavenly Physician (Thiên Y)",
+    "Thiên Giải": "Heavenly Resolver (Thiên Giải)",
+    "Địa Giải": "Earthly Resolver (Địa Giải)",
+    "Giải Thần": "Resolving Spirit (Giải Thần)",
+    "Tam Thai": "Three Terraces (Tam Thai)",
+    "Bát Tọa": "Eight Seats (Bát Tọa)",
+    "Ân Quang": "Grace Light (Ân Quang)",
+    "Thiên Quý": "Heavenly Nobility (Thiên Quý)",
+    "Thiên Quan": "Heavenly Official (Thiên Quan)",
+    "Thiên Phúc": "Heavenly Blessing (Thiên Phúc)",
+    "Thiên Trù": "Heavenly Kitchen (Thiên Trù)",
+    "Lưu Hà": "Flowing River (Lưu Hà)",
+    "Thai Phụ": "Terrace Support (Thai Phụ)",
+    "Phong Cáo": "Imperial Edict (Phong Cáo)",
+    "Đẩu Quân": "Dipper Commander (Đẩu Quân)",
+    "Thiên La": "Heaven's Net (Thiên La)",
+    "Địa Võng": "Earth's Net (Địa Võng)",
+    "Thiên Thương": "Heavenly Injury (Thiên Thương)",
+    "Thiên Sứ": "Heavenly Envoy (Thiên Sứ)",
+    "Quốc Ấn": "State Seal (Quốc Ấn)",
+    "Đường Phù": "Hall Talisman (Đường Phù)",
+    # Tuần / Triệt — the two voids that cut a palace.
+    "Tuần": "Decade Void (Tuần)",
+    "Triệt": "Severing Void (Triệt)",
+    # Vòng Tràng Sinh — the twelve life stages.
+    "Trường Sinh": "Birth (Trường Sinh)",
+    "Mộc Dục": "Bathing (Mộc Dục)",
+    "Quan Đới": "Coming of Age (Quan Đới)",
+    "Lâm Quan": "Officialdom (Lâm Quan)",
+    "Đế Vượng": "Prime (Đế Vượng)",
+    "Suy": "Decline (Suy)",
+    "Bệnh": "Illness (Bệnh)",
+    "Tử": "Death (Tử)",
+    "Mộ": "Tomb (Mộ)",
+    "Tuyệt": "Extinction (Tuyệt)",
+    "Thai": "Conception (Thai)",
+    "Dưỡng": "Nurture (Dưỡng)",
+    # Vòng Thái Tuế — the twelve annual-cycle stars.
+    "Thái Tuế": "Grand Duke (Thái Tuế)",
+    "Thiếu Dương": "Lesser Yang (Thiếu Dương)",
+    "Tang Môn": "Mourning Gate (Tang Môn)",
+    "Thiếu Âm": "Lesser Yin (Thiếu Âm)",
+    "Quan Phù": "Official Talisman (Quan Phù)",
+    "Tử Phù": "Death Talisman (Tử Phù)",
+    "Tuế Phá": "Year Breaker (Tuế Phá)",
+    "Long Đức": "Dragon Virtue (Long Đức)",
+    "Bạch Hổ": "White Tiger (Bạch Hổ)",
+    # Named "Phúc Đức (TT)" by the engine so it cannot be confused with the Phúc Đức *palace*; the
+    # English keeps that separation ("Fortune Virtue" vs the palace's "Fortune").
+    "Phúc Đức (TT)": "Fortune Virtue (Phúc Đức)",
+    "Điếu Khách": "Mourning Guest (Điếu Khách)",
+    "Trực Phù": "Attending Talisman (Trực Phù)",
+    # Vòng Bác Sĩ — the twelve Lộc Tồn cycle stars.
+    "Bác Sĩ": "Erudite (Bác Sĩ)",
+    "Lực Sĩ": "Strongman (Lực Sĩ)",
+    "Thanh Long": "Azure Dragon (Thanh Long)",
+    "Tiểu Hao": "Minor Loss (Tiểu Hao)",
+    "Tướng Quân": "General (Tướng Quân)",
+    "Tấu Thư": "Memorial Scribe (Tấu Thư)",
+    "Phi Liêm": "Flying Wind (Phi Liêm)",
+    "Hỷ Thần": "Joy Deity (Hỷ Thần)",
+    "Bệnh Phù": "Illness Talisman (Bệnh Phù)",
+    "Đại Hao": "Major Loss (Đại Hao)",
+    "Phục Binh": "Ambush Soldier (Phục Binh)",
+    "Quan Phủ": "Magistrate (Quan Phủ)",
+}
+
+# The four transformations. They reach the display as a compound — "Hóa Khoa (Tả Phụ)" natally and
+# "L.Hóa Khoa (Văn Xương)" for the viewing year — so they are resolved by pattern, not looked up
+# whole, and the star inside the brackets is translated with the table above.
+_HOA_EN = {
+    "Hóa Lộc": "Transformation of Wealth",
+    "Hóa Quyền": "Transformation of Power",
+    "Hóa Khoa": "Transformation of Status",
+    "Hóa Kỵ": "Transformation of Obstruction",
+}
+
+# A lưu (annual) star carries the engine's "L." prefix; in English it is spelled out, because "L."
+# means nothing to an English reader and the legend is the only thing that would explain it.
+_LUU_PREFIX_EN = "Annual "
+
+_HOA_COMPOUND = re.compile(r"^(Hóa (?:Lộc|Quyền|Khoa|Kỵ)) \((.+)\)$")
+
 
 def _build_glossary() -> dict:
     glossary: dict[str, str] = {}
@@ -102,6 +272,7 @@ def _build_glossary() -> dict:
     glossary.update(_ELEMENT_EN)
     glossary.update(_BRIGHT_EN)
     glossary.update(_CUC_EN)
+    glossary.update(_STAR_EN)
     for vi, en in zip(CHI, _CHI_EN):
         glossary[vi] = en
     for vi, en in zip(CAN, _CAN_EN):
@@ -122,6 +293,22 @@ assert set(PALACE_NAMES) <= set(_PALACE_EN), "palace names drifted from the glos
 assert set(ELEMENTS) <= set(_ELEMENT_EN), "element names drifted from the glossary"
 assert set(_BR_WORD.values()) <= set(_BRIGHT_EN), "brightness words drifted from the glossary"
 assert set(_CUC_NAME.values()) <= set(_CUC_EN), "cục names drifted from the glossary"
+
+# The star vocabulary the engine owns as importable lists — the fourteen chính tinh and the three
+# twelve-star cycles. A star added to any of them without an English name would silently fall back to
+# the model (and to the collisions this table exists to prevent), so it fails the import instead.
+assert set(_STAR_ELEMENT) <= set(_STAR_EN), "major star names drifted from the glossary"
+assert set(_TRANG_SINH) <= set(_STAR_EN), "vòng Tràng Sinh names drifted from the glossary"
+assert set(_THAI_TUE) <= set(_STAR_EN), "vòng Thái Tuế names drifted from the glossary"
+assert set(_BAC_SI) <= set(_STAR_EN), "vòng Bác Sĩ names drifted from the glossary"
+assert set(_HOA_LABEL) <= set(_HOA_EN), "tứ hóa labels drifted from the glossary"
+
+# The point of the table: no two stars may share an English name. A duplicate is invisible on the
+# Vietnamese chart and indistinguishable on the English one, which is precisely the bug it caused.
+_DUPLICATE_EN = sorted(
+    name for name in set(_STAR_EN.values()) if list(_STAR_EN.values()).count(name) > 1
+)
+assert not _DUPLICATE_EN, f"two stars share one English name: {_DUPLICATE_EN}"
 
 # --- Per-term cache of model translations ---------------------------------------------------------
 
@@ -217,13 +404,30 @@ def collect_terms(chart: dict) -> list[str]:
 def _resolve_local(term: str) -> str | None:
     """Translate a term from the glossary or cache alone, tokenising space-separated compounds.
 
-    Returns ``None`` when the term needs the model (an unknown star name or free-text prose).
+    Returns ``None`` when the term needs the model (free-text prose). Star names never do: the two
+    shapes the engine builds from them — the "L." lưu prefix and the "Hóa X (Star)" compound — are
+    resolved here from :data:`_STAR_EN`, so an annual transformation reads "Annual Transformation of
+    Status (Literary Eminence)" deterministically instead of being re-invented per batch.
     """
     if term in _GLOSSARY:
         return _GLOSSARY[term]
     with _CACHE_LOCK:
         if term in _CACHE:
             return _CACHE[term]
+    # A lưu star: the engine's "L." prefix on any other resolvable name.
+    if term.startswith("L."):
+        inner = _resolve_local(term[2:].strip())
+        if inner is not None:
+            return _LUU_PREFIX_EN + inner
+        return None
+    # A tứ hóa compound: "Hóa Khoa (Tả Phụ)". The star inside the brackets is named in English too,
+    # without its transliteration, so the label does not nest two sets of parentheses.
+    match = _HOA_COMPOUND.match(term)
+    if match:
+        label, star = match.group(1), match.group(2)
+        star_en = _STAR_EN.get(star)
+        star_en = star_en.split(" (")[0] if star_en else star
+        return f"{_HOA_EN[label]} ({star_en})"
     # A compound of known tokens, e.g. a year/pillar name "Canh Ngọ" (stem + branch).
     tokens = term.split()
     if len(tokens) > 1 and all(tok in _GLOSSARY for tok in tokens):
@@ -276,11 +480,12 @@ def translate_chart(chart: dict) -> dict:
 _INSTRUCTIONS = (
     "You are a professional translator specialising in Tử Vi Đẩu Số (Zi Wei Dou Shu / Purple Star "
     "Astrology). Translate each Vietnamese item into precise, natural English using the correct "
-    "astrological terminology. For a star name, give its established English/Purple Star name and, "
-    "when helpful, keep the transliteration in parentheses, e.g. \"Tử Vi\" -> \"Emperor (Tử Vi)\", "
-    "\"Thất Sát\" -> \"Seven Killings (Thất Sát)\", \"Vũ Khúc\" -> \"Martial Wealth (Vũ Khúc)\". "
-    "Keep each translation concise. For sentences or phrases, translate the full meaning into fluent "
-    "English. Use this reference glossary for consistency and DO NOT contradict it:\n"
+    "astrological terminology. Star names are already resolved deterministically by the app, so what "
+    "reaches you is prose: translate the full meaning into fluent English, keeping it concise. If an "
+    "item does contain a star name, render it as \"English name (Vietnamese)\" — e.g. \"Tử Vi\" -> "
+    "\"Emperor (Tử Vi)\", \"Thất Sát\" -> \"Seven Killings (Thất Sát)\" — and never give two "
+    "different stars the same English name. Use this reference glossary for consistency and DO NOT "
+    "contradict it:\n"
     "{glossary}\n"
     "Return ONLY a JSON array of strings: the English translation of each input item, in the SAME "
     "order and the SAME length as the input array. No object, no keys, no commentary."
