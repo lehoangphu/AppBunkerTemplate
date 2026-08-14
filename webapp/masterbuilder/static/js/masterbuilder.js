@@ -22,12 +22,12 @@
       "field.model": "Selected LLM Model",
       "advanced.heading": "Advanced",
       "option.anyModel": "Any available model",
-      "model.hint": "Choices come from agents with a fresh heartbeat.",
+      "model.hint": "Choices come from registered agents with a fresh heartbeat.",
       "agents.heading": "Registered agents",
-      "agents.hint": "Agents appear here while they send heartbeats.",
+      "agents.hint": "Online agents appear here while they send heartbeats.",
       "agents.empty": "No agents are registered.",
       "agents.available": "Available",
-      "agents.offline": "Offline",
+      "agents.busy": "Busy",
       "agents.unavailable": "The agent directory is unavailable right now.",
       "option.newApp": "Create a new app…",
       "field.newAppName": "New app name",
@@ -129,12 +129,12 @@
       "field.model": "Mô hình LLM đã chọn",
       "advanced.heading": "Nâng cao",
       "option.anyModel": "Bất kỳ mô hình khả dụng",
-      "model.hint": "Lựa chọn lấy từ các tác nhân còn gửi heartbeat.",
+      "model.hint": "Lựa chọn lấy từ các tác nhân đã đăng ký còn gửi heartbeat.",
       "agents.heading": "Tác nhân đã đăng ký",
-      "agents.hint": "Tác nhân xuất hiện khi vẫn gửi heartbeat.",
+      "agents.hint": "Tác nhân trực tuyến xuất hiện khi vẫn gửi heartbeat.",
       "agents.empty": "Chưa có tác nhân nào được đăng ký.",
       "agents.available": "Đang khả dụng",
-      "agents.offline": "Ngoại tuyến",
+      "agents.busy": "Đang bận",
       "agents.unavailable": "Danh bạ tác nhân hiện không khả dụng.",
       "option.newApp": "Tạo ứng dụng mới…",
       "field.newAppName": "Tên ứng dụng mới",
@@ -466,8 +466,9 @@
         main.appendChild(model);
         item.appendChild(main);
         const state = document.createElement("span");
-        state.className = "mb-agent-state " + (agent.available ? "is-available" : "is-offline");
-        state.textContent = t(agent.available ? "agents.available" : "agents.offline");
+        const available = agent.status ? agent.status === "available" : !!agent.available;
+        state.className = "mb-agent-state " + (available ? "is-available" : "is-busy");
+        state.textContent = t(available ? "agents.available" : "agents.busy");
         item.appendChild(state);
         agentsList.appendChild(item);
       });
@@ -663,12 +664,20 @@
       tdWait.textContent = durationBetween(task.createdAt, task.claimedAt);
       tr.appendChild(tdWait);
 
-      // Per-task cost, priced the same way as the Stat tab total. An estimated cost (runtime, no
-      // reported spend) is prefixed with "~" so it reads as approximate; measured spend is exact.
+      // Per-task cost, priced the same way as the Stat tab total. The model is shown above the
+      // cost so completed work can be audited without opening the task.
       const tdCost = document.createElement("td");
       tdCost.className = "mb-col-cost";
+      const model = task.model || (task.payload && task.payload.model) || t("option.anyModel");
+      const modelLabel = document.createElement("div");
+      modelLabel.className = "mb-cost-model";
+      modelLabel.textContent = model;
+      tdCost.appendChild(modelLabel);
+      const costLabel = document.createElement("div");
+      costLabel.className = "mb-cost-value";
       const costUsd = typeof task.costUsd === "number" ? task.costUsd : 0;
-      tdCost.textContent = (task.costMeasured ? "" : "~") + fmtUsd(costUsd);
+      costLabel.textContent = (task.costMeasured ? "" : "~") + fmtUsd(costUsd);
+      tdCost.appendChild(costLabel);
       if (!task.costMeasured) {
         tdCost.classList.add("is-estimated");
         tdCost.title = t("stat.costEstimated");
