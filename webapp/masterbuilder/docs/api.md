@@ -301,14 +301,19 @@ before it claims.
 
 Atomic `running → done`. Call this after finishing the work.
 
-- **Body (optional):** `{ "creditsUsed": <number> }` — the Azure AI credit spend you measured for
-  this task (**1 credit = 1 cent**). Omit it entirely if you did not measure; the body is optional
-  and a bare POST still completes the task. When reported, it becomes the task's **real** cost on the
-  Stat tab instead of the runtime estimate. See §9.
-- **200** `{ "taskId": "…", "task": { … } }` (with `completedAt` and, if reported, `creditsUsed` set).
-- **400** `invalid_request` — `creditsUsed` is not a number, or is negative.
+- **Body (optional):** `{ "creditsUsed": <number>, "model": "<exact-model>", "agentId": "<registered-agent>" }`
+  — `creditsUsed` is the Azure AI credit spend you measured for this task (**1 credit = 1 cent**).
+  `model` is the exact model that actually finished the task. `agentId` may be sent instead (or in the
+  `X-MasterBuilder-Agent-ID` header); when present, the server uses that registration's exact model and
+  rejects a conflicting explicit `model`. Omit the body entirely if you did not measure cost and do not
+  need to override the model; a bare POST still completes the task. When reported, `creditsUsed`
+  becomes the task's **real** cost on the Stat tab instead of the runtime estimate, and the exact
+  completion model is persisted for the Completed table.
+- **200** `{ "taskId": "…", "task": { … } }` (with `completedAt` and, if reported, `creditsUsed`/`model` set).
+- **400** `invalid_request` — malformed `creditsUsed`, `model`, or `agentId`.
+- **403** `forbidden` — the supplied `model` does not match the registered `agentId`.
 - **404** `{ "error": "not_found", "taskId": "…" }` — the task was not `running` (already completed,
-  never claimed, or gone).
+  never claimed, or gone), or the supplied `agentId` is unknown.
 - **401** · **503**.
 
 ```bash

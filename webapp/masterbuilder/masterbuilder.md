@@ -92,7 +92,10 @@ cost is `credits × 0.01` used verbatim — runtime is ignored entirely for that
 measures it by summing its own `total_nano_aiu` from the local session store between claiming and
 completing (`credits = total_nano_aiu / 1e9`); `docs/api.md` §7 is the agent-facing recipe and
 `Q:\g\tools\task_spend.py` is the helper. The body is **optional**, so a worker that does not measure
-keeps working unchanged and simply leaves `credits_used` NULL.
+keeps working unchanged and simply leaves `credits_used` NULL. That same completion call may also
+carry the concrete model that actually finished the work (or just the agent id, from which the server
+derives the registered model), so a task filed as "any model" still lands in Completed with the exact
+model name that was used.
 
 **2. Runtime estimate (fallback).** With no reported spend there is no per-token billing wired in, so
 a task is priced from its runtime: an agent holds a session for as long as a task runs, and that
@@ -527,7 +530,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 | `POST /api/tasks/claim` | **Atomic "next task"** — server picks + transitions one. Body may carry `{agentId}` (or `X-MasterBuilder-Agent-ID`), which is stamped on the task and binds its liveness to that agent. Runs the stale sweep first | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
 | `POST /api/tasks/{taskId}/heartbeat` | **"Still working this."** Refreshes a **running** task's `heartbeat_at`; optional body `{agentId}` is recorded on the task | `200 {taskId, task:{…}}` | **`404`** if the task is not running (completed, or already requeued as stale — the worker must stop); `400 invalid_request` (bad `agentId`); `401`, `503` |
 | `POST /api/tasks/reclaim-stale` | **Requeue abandoned tasks now.** Runs the stale sweep on demand; optional body `{timeoutSeconds}` (≥ one heartbeat interval) overrides the silence threshold | `200 {reclaimed:[{task}], count, timeoutSeconds}` | `400 invalid_request` (non-numeric or below one heartbeat interval); `401`, `503` |
-| `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done`; optional body `{creditsUsed}` records real Azure AI spend (1 credit = 1 cent) | `200 {taskId, task:{…}}` | `400 invalid_request` (non-numeric/negative `creditsUsed`); **`404`** if it was not running (completed, gone, or requeued as stale); `401`, `503` |
+| `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done`; optional body `{creditsUsed, model, agentId}` records real Azure AI spend and the exact model that completed the task | `200 {taskId, task:{…}}` | `400 invalid_request` (bad `creditsUsed`/`model`/`agentId`); **`403`** if the supplied model disagrees with the registered agent; **`404`** if it was not running (completed, gone, requeued as stale, or an unknown `agentId` was named); `401`, `503` |
 | `GET /api/tasks/{taskId}` | Inspect without claiming — returns the task **with its description and all attached pictures** | `200 {taskId, task:{…, pictures:[{mimeType,filename,dataUrl}]}}` | `404 not_found`, `401`, `503` |
 | `GET /docs` | **Public** — the agent API guide rendered as HTML (no token) | `200 text/html` | `404` if the source is missing |
 | `GET /docs/api.md` | **Public** — the raw Markdown source (no token) | `200 text/markdown` | `404` if the source is missing |

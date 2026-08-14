@@ -584,13 +584,18 @@ def register_api(bp) -> None:
         Optionally accepts ``{"creditsUsed": <number>}``: the Azure AI credit spend the worker
         measured for this task (1 credit = 1 cent). It is optional so an existing worker that sends
         no body keeps working unchanged; when reported it becomes the task's real cost on the Stat
-        tab instead of the runtime estimate.
+        tab instead of the runtime estimate. A worker may also send ``{"model": "..."}``, or identify
+        itself with ``agentId``/``X-MasterBuilder-Agent-ID`` so the exact registered model used to
+        finish the task is recorded even when the task was originally queued as "any model".
         """
         if not _authorised():
             return _error("unauthorized", "A valid bearer token is required.", 401)
 
         credits_used = None
         data = request.get_json(silent=True)
+        completed_model = None
+        if data is not None and not isinstance(data, dict):
+            return _error("invalid_request", "A JSON object body is required.", 400)
         if isinstance(data, dict) and data.get("creditsUsed") is not None:
             raw = data.get("creditsUsed")
             if isinstance(raw, bool) or not isinstance(raw, (int, float)):
@@ -598,9 +603,23 @@ def register_api(bp) -> None:
             if raw < 0:
                 return _error("invalid_request", "'creditsUsed' must not be negative.", 400)
             credits_used = float(raw)
+        try:
+            completed_model = _claim_model(data)
+        except ValueError as exc:
+            return _error("invalid_request", str(exc), 400)
+        except LookupError as exc:
+            return _error("not_found", str(exc), 404)
+        except PermissionError as exc:
+            return _error("forbidden", str(exc), 403)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The agent directory is unavailable.", 503)
 
         try:
-            task = store.complete_task(task_id, credits_used=credits_used)
+            task = store.complete_task(
+                task_id,
+                credits_used=credits_used,
+                completed_model=completed_model,
+            )
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
         if task is None:

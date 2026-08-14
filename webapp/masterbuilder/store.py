@@ -671,17 +671,27 @@ def _maybe_reclaim_stale() -> None:
         pass
 
 
-def complete_task(task_id: str, credits_used: float | None = None) -> dict | None:
+def complete_task(
+    task_id: str,
+    credits_used: float | None = None,
+    completed_model: str | None = None,
+) -> dict | None:
     """Mark a running task done. Atomic UPDATE running->done; ``None`` if it was not running.
 
     ``credits_used`` is the Azure AI credit spend the worker measured for the task (1 credit =
     1 cent). It is optional: a worker that does not measure simply omits it, and the task keeps a
     NULL, which the Stat tab reads as "fall back to the runtime estimate for this one".
+
+    ``completed_model`` is the exact model that actually finished the task. When the task was filed
+    as "any model", completion is where the queue learns which concrete model really did the work,
+    so the Completed table can audit the real model instead of a generic placeholder.
     """
     schema.ensure_schema()
     values = {"status": DONE, "completed_at": _now()}
     if credits_used is not None:
         values["credits_used"] = float(credits_used)
+    if completed_model is not None:
+        values["model"] = str(completed_model).strip()[:200] or None
     with db.get_engine().begin() as conn:
         row = conn.execute(
             update(tasks)

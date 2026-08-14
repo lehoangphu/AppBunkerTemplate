@@ -668,7 +668,7 @@
       // cost so completed work can be audited without opening the task.
       const tdCost = document.createElement("td");
       tdCost.className = "mb-col-cost";
-      const model = task.model || (task.payload && task.payload.model) || t("option.anyModel");
+      const model = task.model || t("option.anyModel");
       const modelLabel = document.createElement("div");
       modelLabel.className = "mb-cost-model";
       modelLabel.textContent = model;
