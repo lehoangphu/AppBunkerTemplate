@@ -62,6 +62,8 @@ formatted compactly (`8s`, `3m 12s`, `1h 5m`, `2d 3h`). The **Cost** column show
 cost (see [Task cost](#task-cost)), priced the same way as the Stat tab total, right-aligned; a cost
 from **measured** spend is shown exactly (`$4.80`) while a **runtime-estimated** cost is prefixed with
 `~` and muted (`~$0.35`), so every completed task carries a cost even when the worker reported none.
+The model used for the task is rendered above the cost in the same cell; legacy any-model tasks show
+the any-model label.
 
 **Stat** (to the right of Queue) is a read-only dashboard over the whole queue, served by one
 `GET /api/stats` call. At the top, eight **summary cards**: total tasks, pending, running, completed,

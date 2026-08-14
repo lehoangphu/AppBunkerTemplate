@@ -656,12 +656,20 @@
       tdWait.textContent = durationBetween(task.createdAt, task.claimedAt);
       tr.appendChild(tdWait);
 
-      // Per-task cost, priced the same way as the Stat tab total. An estimated cost (runtime, no
-      // reported spend) is prefixed with "~" so it reads as approximate; measured spend is exact.
+      // Per-task cost, priced the same way as the Stat tab total. The model is shown above the
+      // cost so completed work can be audited without opening the task.
       const tdCost = document.createElement("td");
       tdCost.className = "mb-col-cost";
+      const model = task.model || (task.payload && task.payload.model) || t("option.anyModel");
+      const modelLabel = document.createElement("div");
+      modelLabel.className = "mb-cost-model";
+      modelLabel.textContent = model;
+      tdCost.appendChild(modelLabel);
+      const costLabel = document.createElement("div");
+      costLabel.className = "mb-cost-value";
       const costUsd = typeof task.costUsd === "number" ? task.costUsd : 0;
-      tdCost.textContent = (task.costMeasured ? "" : "~") + fmtUsd(costUsd);
+      costLabel.textContent = (task.costMeasured ? "" : "~") + fmtUsd(costUsd);
+      tdCost.appendChild(costLabel);
       if (!task.costMeasured) {
         tdCost.classList.add("is-estimated");
         tdCost.title = t("stat.costEstimated");
