@@ -566,6 +566,9 @@
     // the AI reading), so relabelling static chrome can't switch it — recompute it in the new
     // language instead, keeping the whole comparison consistent with the toggle.
     refreshCompareLanguage();
+    // Re-render the export preview so it matches the new language (the export box was displaying
+    // in the old language, causing downloads and emails to mismatch the on-screen preview).
+    renderExport();
   }
 
   // --- Small helpers -----------------------------------------------------
