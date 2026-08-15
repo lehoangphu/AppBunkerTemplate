@@ -986,20 +986,24 @@ def _structure_lines(chart: dict) -> list[str]:
 
     variance = chart.get("brightnessVariance") or []
     if variance:
+        rules = chart.get("ruleset") or {}
         lines.append(
-            "ĐỘ SÁNG LÀ LỰA CHỌN PHÁI Ở CÁC Ô SAU (engine dùng bảng độ sáng phổ thông Việt Nam, "
-            "trong khi tứ hóa dùng bảng Trung Châu — Vương Đình Chi; đây là lai ghép CÓ KHAI BÁO, "
-            "không phải nhầm lẫn): "
+            "ĐỘ SÁNG LÀ LỰA CHỌN PHÁI Ở CÁC Ô SAU. Engine dùng DUY NHẤT bảng độ sáng "
+            f"{rules.get('brightnessTable', '')} — {rules.get('brightnessTableName', '')} — và "
+            "KHÔNG lấy ô nào từ bảng khác; tứ hóa thì dùng "
+            f"{rules.get('tuHoaTable', '')} — {rules.get('tuHoaTableName', '')}. Đây là lai ghép "
+            "CÓ KHAI BÁO giữa hai bộ quy tắc đã khóa, không phải trộn ô: "
             + "; ".join(
                 f"{v.get('star', '')} tại {v.get('palace', '')} ({v.get('branchName', '')}) = "
                 f"{v.get('grade', '')} theo {v.get('tableName', '')}, nhưng "
                 f"{v.get('altGrade', '')} theo {v.get('altTableName', '')}"
                 for v in variance
             )
-            + ". Khi một kết luận dựa vào chính độ sáng của các sao này thì phải nói rõ theo bảng "
-            "nào và nêu cách đọc còn lại — đúng như lá số đã nêu song song hai phương án Nhâm Khoa. "
-            "Danh sách này CHƯA phủ hết bảng, nên không được suy ra rằng mọi ô khác đều trùng nhau "
-            "giữa hai phái."
+            + ". Cấp mà engine dùng là cấp ĐẦU TIÊN trong mỗi vế; cấp sau chỉ để đối chiếu, KHÔNG "
+            "được luận theo nó. Khi một kết luận dựa vào chính độ sáng của các sao này thì phải nói "
+            "rõ theo bảng nào và nêu cách đọc còn lại — đúng như lá số đã nêu song song hai phương "
+            "án Nhâm Khoa. Danh sách này CHƯA phủ hết bảng, nên không được suy ra rằng mọi ô khác "
+            "đều trùng nhau giữa hai phái."
         )
 
     than_palace = h.get("thanPalace") or ""

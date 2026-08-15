@@ -22,6 +22,11 @@ invariant that catches the whole class of error rather than the one instance of 
 5.  **The "this decade amplifies the natal chart" claim is gated on the stem**, and a period is
     twinned only with periods that share its stem.
 6.  **Đẩu Quân follows the declared rule** (nghịch by month from Thái Tuế, then thuận by hour).
+7.  **The độ sáng table is one pinned school, complete and unmixed.** All 14 × 12 cells are filled
+    with a valid grade, every anchor cell matches the declared source (Vân Đằng Thái Thứ Lang), and
+    the comparison column is never used as a source. A shipped chart declared the Vietnamese table
+    while carrying three Trung Châu cells (Thái Dương Sửu, Thái Âm Sửu, Thái Âm Tý), so a reader
+    could not reproduce it from any one book.
 """
 
 from __future__ import annotations
@@ -231,7 +236,119 @@ def check_dau_quan(chart: dict, label: str) -> None:
     )
 
 
+def check_brightness_table() -> None:
+    """(7): the độ sáng table is complete, valid, pinned to one school, and never blended.
+
+    Chart-independent, so it runs once rather than per case. The failure it exists to catch is not a
+    crash — a wrong grade produces a perfectly well-formed chart that simply reads differently — so
+    nothing else in the app can notice it.
+    """
+    table = tuvi.brightness_table()
+
+    # Complete: every chính tinh, every branch, a valid grade. "Điền đủ 14 × 12 ô."
+    check(
+        len(table) == 14,
+        f"độ sáng: phải có đúng 14 chính tinh, đang có {len(table)}",
+    )
+    for star, codes in sorted(table.items()):
+        check(
+            len(codes) == 12,
+            f"độ sáng: {star} có {len(codes)} ô, phải đủ 12 địa chi",
+        )
+        for branch, code in enumerate(codes):
+            check(
+                code in tuvi.BRIGHTNESS_GRADES,
+                f"độ sáng: {star} tại {tuvi.CHI[branch]} = {code!r}, không phải một cấp hợp lệ "
+                f"({'/'.join(tuvi.BRIGHTNESS_GRADES)})",
+            )
+            # No fallback: every cell resolves to a word from this table alone.
+            check(
+                bool(tuvi._brightness(star, branch)),  # noqa: SLF001 — the engine's own lookup
+                f"độ sáng: {star} tại {tuvi.CHI[branch]} không tra ra cấp nào",
+            )
+
+    # Pinned: the cells a future edit must not quietly move back to the Trung Châu column.
+    for (star, branch), expected in sorted(tuvi.BRIGHTNESS_ANCHORS.items()):
+        actual = table.get(star, ())[branch] if star in table else None
+        check(
+            actual == expected,
+            f"độ sáng: {star} tại {tuvi.CHI[branch]} = {actual!r}, bảng đã khóa "
+            f"({tuvi.BRIGHTNESS_TABLE_ID}) quy định {expected!r}",
+        )
+
+    # Declared: the ruleset must name the source, not a nationality, and must forbid the fallback.
+    source = tuvi.RULESET.get("brightnessSource") or {}
+    check(
+        tuvi.RULESET.get("brightnessTable") == tuvi.BRIGHTNESS_TABLE_ID
+        and source.get("rulesetId") == tuvi.BRIGHTNESS_TABLE_ID,
+        "độ sáng: RULESET không khai báo đúng ruleset_id của bảng đã khóa",
+    )
+    check(
+        bool(source.get("author")) and bool(source.get("work")),
+        "độ sáng: nguồn phải nêu rõ tác giả và tác phẩm, không được gọi chung chung theo quốc gia",
+    )
+    check(
+        source.get("fallback") == "none" and tuvi.RULESET.get("brightnessFallback") == "none",
+        "độ sáng: phải khai báo KHÔNG có fallback sang bảng khác",
+    )
+
+    # Unmixed: the comparison column is disclosure only. Any cell listed as a Trung Châu difference
+    # must actually differ from what this engine uses — a "difference" equal to our own grade would
+    # mean a foreign cell had been copied in.
+    for (star, branch), alt in sorted(tuvi._BRIGHTNESS_ALT_CELLS.items()):  # noqa: SLF001
+        check(
+            star in table,
+            f"độ sáng: ô đối chiếu nhắc tới sao lạ {star}",
+        )
+        if star in table:
+            check(
+                table[star][branch] != alt,
+                f"độ sáng: {star} tại {tuvi.CHI[branch]} trùng với cấp {alt!r} của bảng "
+                f"{tuvi.BRIGHTNESS_ALT_TABLE_ID} — bảng đã bị lẫn ô của phái khác",
+            )
+        check(
+            alt in tuvi.BRIGHTNESS_GRADES,
+            f"độ sáng: cấp đối chiếu {alt!r} của {star} không hợp lệ",
+        )
+
+
+def check_brightness_disclosure(chart: dict, label: str) -> None:
+    """(7): every grade a chart publishes comes from the pinned table, and the variance card agrees.
+
+    The chart is what the reading, the PDF and the model all read, so an engine table that is right
+    while the published chart is wrong would be invisible everywhere it matters.
+    """
+    for palace in chart["palaces"]:
+        for star in palace["stars"]:
+            if star.get("kind") != "chính":
+                continue
+            expected = tuvi._brightness(star["name"], palace["branch"])  # noqa: SLF001
+            check(
+                star.get("bright") == expected,
+                f"{label}: {star['name']} tại {palace['branchName']} ghi độ sáng "
+                f"{star.get('bright')!r}, bảng đã khóa cho {expected!r}",
+            )
+
+    for item in chart.get("brightnessVariance") or []:
+        check(
+            item.get("table") == tuvi.BRIGHTNESS_TABLE_ID
+            and item.get("altTable") == tuvi.BRIGHTNESS_ALT_TABLE_ID,
+            f"{label}: ô độ sáng lệch phái ghi sai ruleset_id của hai bảng",
+        )
+        check(
+            item.get("grade") != item.get("altGrade"),
+            f"{label}: {item.get('star')} tại {item.get('branchName')} công bố hai bảng giống nhau — "
+            "không phải một điểm bất đồng",
+        )
+        check(
+            item.get("grade") == tuvi._brightness(item.get("star", ""), item.get("branch", 0)),  # noqa: SLF001
+            f"{label}: {item.get('star')} tại {item.get('branchName')} — thẻ đối chiếu không khớp "
+            "với độ sáng engine đang dùng",
+        )
+
+
 def main() -> int:
+    check_brightness_table()
     for dd, mm, yy, hour, gender, view in CASES:
         chart = tuvi.build_chart(dd, mm, yy, hour, gender, view).to_dict()
         label = f"{dd}/{mm}/{yy} {hour}h {gender} xem {view}"
@@ -240,13 +357,17 @@ def main() -> int:
         check_periods(chart, label)
         check_luu_nien(chart, label)
         check_dau_quan(chart, label)
+        check_brightness_disclosure(chart, label)
 
     if failures:
         print(f"{len(failures)} lỗi:")
         for message in failures:
             print("  -", message)
         return 1
-    print(f"OK — {len(CASES)} lá số, mọi bất biến cung hạn / xung / tam hợp / tứ hóa đều đúng.")
+    print(
+        f"OK — {len(CASES)} lá số, mọi bất biến cung hạn / xung / tam hợp / tứ hóa đều đúng; "
+        f"bảng độ sáng {tuvi.BRIGHTNESS_TABLE_ID} đủ 14×12 ô và không lẫn phái khác."
+    )
     return 0
 
 

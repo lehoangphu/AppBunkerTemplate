@@ -40,7 +40,7 @@ webapp/fate_reader/
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
 
 webapp/tools/
-  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân); exits non-zero on failure
+  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table); exits non-zero on failure
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -93,13 +93,18 @@ The engine implements the standard algorithm, verified against published "an sao
   (`(4 − TửVi) mod 12`); the two series then fan out at their fixed offsets. Each chính tinh carries a
   **độ sáng (brightness)** — `bright` on the star: one of Miếu / Vượng / Đắc / Bình / Hãm (`_BRIGHTNESS`
   is a 14-star × 12-branch table, rendered as a superscript in the board). No other star kind has a
-  brightness. Nhật–Nguyệt on the Sửu/Mùi axis are always *opposite* grades: at **Sửu** Thái Âm is
-  **Miếu** and Thái Dương is **Hãm** (it reverses at Mùi) — an earlier table had both at Đắc on Sửu,
-  which over-brightened a Sun sitting in a Sửu palace. **The grades are school-dependent**: this is
-  the common Vietnamese table (`RULESET.brightnessTable = "pho_thong_viet_nam"`), which differs from
-  the Chinese/Trung Châu one in several cells — Thiên Cơ at Mão/Dậu is **Miếu** here and Vượng there,
-  while Cự Môn at Mão is Miếu in both, which is what makes Cự Cơ Mão Dậu read as strong. Do not
-  "correct" a cell against another tradition without changing the declared table.
+  brightness. **The table is pinned to one named source and is never blended**: it is the Vietnamese
+  column of **Vân Đằng Thái Thứ Lang**, *Tử Vi Đẩu Số Tân Biên*, declared as
+  `RULESET.brightnessTable = "VI_THAI_THU_LANG_v1.0"` with `brightnessFallback: "none"`. Under its
+  old label — "bảng độ sáng phổ thông Việt Nam", which names no author and no book — three
+  Trung Châu cells had drifted in beside genuinely Vietnamese ones (**Thái Dương Sửu** Hãm, **Thái
+  Âm Sửu** Miếu, **Thái Âm Tý** Miếu, against Thiên Cơ Mão = Miếu and Thiên Đồng Hợi = Đắc), so a
+  chart declared one table and used two. Thái Thứ Lang gives Nhật and Nguyệt **both Đắc on the
+  Sửu/Mùi axis** (they sit together there), Thái Âm **Vượng at Tý** and **Miếu at Hợi**; those are
+  the values now, and `BRIGHTNESS_ANCHORS` + `check_fate_reader.py` assert them so the drift cannot
+  recur silently. The Trung Châu column (`ZHONGZHOU_WANG_TINGZHI_v1.0`) is a **comparison column
+  only** — disclosed per chart as `brightnessVariance`, never read from. Do not "correct" a cell
+  against another tradition; build that tradition as a complete second preset instead.
 - **Auxiliary stars** — Lộc Tồn / Kình Dương / Đà La and Thiên Khôi / Thiên Việt from the year stem,
   Văn Xương / Văn Khúc from the hour, Tả Phụ / Hữu Bật from the month, and the Tứ Hóa (Lộc/Quyền/Khoa/
   Kỵ) attached to whichever palace holds their target star. **The Tứ Hóa table is a school choice for
@@ -386,12 +391,17 @@ over finished, with the wrong phrasing forbidden by name.
   position rather than flipping the interpretation, because the polarity is contested enough to want
   a human's confirmation first.
 - **`brightnessVariance` — the độ sáng table is disclosed exactly like the Nhâm Khoa choice.** The
-  engine is a declared hybrid: Trung Châu for tứ hóa, the common Vietnamese table for brightness. A
-  grade decides a reading ("Đắc under Tuần" and "Miếu under Tuần" are different charts), so the
-  cells where the two tables disagree are named per chart, in the brief and as its own summary card
-  in the UI. `_BRIGHTNESS_ALT_CELLS` is **deliberately short and explicitly not exhaustive** — it
-  holds only cells this codebase can point at (Thiên Cơ at Mão/Dậu, Thiên Đồng at Hợi) — and
+  engine is a declared hybrid of **two pinned rulesets**: `ZHONGZHOU_WANG_TINGZHI_v1.0` for tứ hóa
+  and `VI_THAI_THU_LANG_v1.0` for độ sáng. A hybrid of two whole tables is legitimate; a *cell-level*
+  blend is not, and that is what this list exists to prevent. A grade decides a reading ("Đắc under
+  Tuần" and "Miếu under Tuần" are different charts), so the cells where the two tables disagree are
+  named per chart, in the brief and as its own summary card in the UI — **with the engine's own grade
+  first and the other school's second, marked as comparison only**. `_BRIGHTNESS_ALT_CELLS` holds
+  Thiên Cơ at Mão/Dậu, Thiên Đồng at Hợi, and the three Nhật–Nguyệt cells that had actually leaked
+  into the table (Thái Dương Sửu, Thái Âm Sửu, Thái Âm Tý); it is still **not exhaustive**, and
   `RULESET.brightnessVarianceCoverage` says so, so no one reads its silence as agreement.
+  `check_fate_reader.py` asserts that every entry genuinely differs from the grade this engine
+  uses — an "alternative" equal to our own cell means a foreign cell has been copied in.
 - **`highlights.chinhTinhFamilies` — where each chính-tinh family sits on the whole chart.** Distinct
   from `cachCuc`, which asks only what the Mệnh trine assembles. A complete family occupying one tam
   hợp, and whether Tuần/Triệt cuts any of its palaces, is a far stronger statement about where a
@@ -424,7 +434,13 @@ yang and yin years, every cục and two viewing years:
 5. `sameStemAsNatal` matches a stem comparison, twins share a stem, and the note carries the right
    direction;
 6. Đẩu Quân matches the declared rule (nghịch by month from Thái Tuế, then thuận by hour —
-   `RULESET.dauQuanMethod`).
+   `RULESET.dauQuanMethod`);
+7. the **độ sáng table is one pinned school, complete and unmixed** — all 14 × 12 cells filled with a
+   valid grade, every `BRIGHTNESS_ANCHORS` cell matching `VI_THAI_THU_LANG_v1.0`, every `bright` a
+   chart publishes equal to that table, `brightnessFallback` declared `none`, and no entry in the
+   Trung Châu comparison column equal to the grade actually in use (which is what a leaked cell looks
+   like). This is the only check that is chart-*independent*, because a wrong grade produces a
+   perfectly well-formed chart that simply reads differently — nothing else in the app can notice it.
 
 ## Routes
 
@@ -490,20 +506,22 @@ behaviour, so **do not change a formula without bumping `RULESET["version"]`** �
 
 | Field | Value | Meaning |
 | ----- | ----- | ------- |
-| `id` / `version` | `FR_VI_CORE_1.2` / `1.2` | The ruleset a saved chart was cast under |
-| `school` | CORE / Tam Hợp (phổ thông VN) | The scope implemented today |
-| `primaryEdition` / `editionStatus` | `null` / *unpinned* | No printed edition pinned line-by-line yet — cross-checked against tuvi.vn |
+| `id` / `version` | `FR_VI_HYBRID_1.3` / `1.3` | The ruleset a saved chart was cast under. Renamed from `FR_VI_CORE_*`: the engine is a **declared hybrid**, not a pure Vietnamese ruleset, and the old name implied one Vietnamese source end to end |
+| `school` / `sourceFamily` | Lai ghép có chủ đích (Thái Thứ Lang độ sáng + Vương Đình Chi tứ hóa) / `hybrid (vi_thai_thu_lang + zhongzhou_wang_tingzhi)` | Both halves named, so a school disagreement can be settled without reading the source |
+| `primaryEdition` / `editionStatus` | `null` / *độ sáng pinned to author + work; rest unpinned* | The brightness table is pinned to Vân Đằng Thái Thứ Lang, *Tử Vi Đẩu Số Tân Biên*; page-level citation and the rest of the placements are still cross-checked against tuvi.vn only |
 | `timeBasis` | `civil` | Historical civil clock time; **no** true-solar correction, no birthplace/longitude collected |
 | `dayBoundary` | `00:00` | Day rolls at civil midnight; a 23:00–23:59 birth is giờ Tý but stays on the ending civil day (dạ/vãn Tý). The 23:00 alternative is **not** applied |
 | `leapMonthMethod` | astronomical (Hồ Ngọc Đức) | Input is solar, so the lunar month/leap flag is derived, not chosen |
-| `tuHoaTable` / `tuHoaTableName` | `trung_chau_vuong_dinh_chi` / Trung Châu — Vương Đình Chi | Mậu → Thái Dương Khoa · Canh → Thiên Phủ Khoa · Nhâm → **Thiên Phủ** Khoa. Quan Thư / Quan Ký variants are **not** offered |
+| `tuHoaTable` / `tuHoaTableName` | `ZHONGZHOU_WANG_TINGZHI_v1.0` / Trung Châu — Vương Đình Chi | Mậu → Thái Dương Khoa · Canh → Thiên Phủ Khoa · Nhâm → **Thiên Phủ** Khoa. Quan Thư / Quan Ký variants are **not** offered |
 | `tuHoaContestedStems` | `["Mậu","Canh","Nhâm"]` | The only three stems any table disagrees on; the other seven are identical everywhere |
-| `tuHoaAltTable` / `tuHoaAltTableName` | `toan_tap_bac_phai` / Tử Vi Đẩu Số Toàn Tập / Bắc phái | The rejected column, disclosed per chart as `tuHoaVariance` rather than hidden |
+| `tuHoaAltTable` / `tuHoaAltTableName` | `TOAN_TAP_BAC_PHAI_v1.0` / Tử Vi Đẩu Số Toàn Tập / Bắc phái | The rejected column, disclosed per chart as `tuHoaVariance` rather than hidden |
 | `hoaLinhMethod` | `tam_hop_life_direction` | Hỏa/Linh counted by the hour in the life direction (Dương Nam–Âm Nữ → Hỏa thuận, Linh nghịch; the other pair reverses). The Trung Châu "both thuận" variant is **not** what this engine does |
-| `brightnessTable` / `brightnessTableName` | `pho_thong_viet_nam` / Độ sáng phổ thông Việt Nam | The độ sáng grades follow the common Vietnamese table, which differs from the Chinese one in several cells (e.g. Thiên Cơ at Mão: Miếu here, Vượng there) |
-| `brightnessAltTable` / `brightnessAltTableName` | `trung_chau` / Trung Châu (Trung Hoa) | The other table, disclosed per chart as `brightnessVariance` on the cells this chart actually lands on |
+| `brightnessTable` / `brightnessTableName` | `VI_THAI_THU_LANG_v1.0` / Độ sáng Việt Nam — Vân Đằng Thái Thứ Lang (Tử Vi Đẩu Số Tân Biên) | All 14 × 12 = 168 cells come from this one column. A table named by nationality alone is not reproducible, and that vagueness is what let three Trung Châu cells drift in |
+| `brightnessSource` | `{rulesetId, work, author, family, edition, editionStatus, fallback, coverage}` | The provenance block a rebuilder needs: author + work pinned, printed edition declared as *not yet* verified rather than invented |
+| `brightnessFallback` | `none` | The engine **never** reads a grade from another school's table. There is no fallback path to get wrong |
+| `brightnessAltTable` / `brightnessAltTableName` | `ZHONGZHOU_WANG_TINGZHI_v1.0` / Trung Châu — Vương Đình Chi | The comparison column, disclosed per chart as `brightnessVariance` on the cells this chart actually lands on. **Shown, never used** |
 | `brightnessVarianceCoverage` | *một phần* | The divergence list is **not exhaustive** — silence about a cell is not agreement |
-| `tableMix` | tứ hóa Trung Châu + độ sáng phổ thông VN | The hybrid, declared. Mixing tables is a choice, and an undeclared choice is what makes a reading unarguable |
+| `tableMix` | tứ hóa `ZHONGZHOU_WANG_TINGZHI_v1.0` + độ sáng `VI_THAI_THU_LANG_v1.0` | The hybrid, declared — two whole tables side by side, **never** a cell borrowed from one into the other |
 | `palaceOrder` | `nghich_tu_menh_moi_lop` | The twelve labels run nghịch from Mệnh in **every** layer (natal, cung hạn, lưu niên); only the đại vận *progression* is direction-dependent |
 | `dauQuanMethod` | `nghich_thang_thuan_gio` | Đẩu Quân = year branch counted nghịch to the birth month, then thuận to the birth hour |
 | `timezone` | UTC+7, `source: fixed_assumption` | Reliable for modern VN births; **does not** model historical civil-time changes or DST |
@@ -521,13 +539,73 @@ school question instead of relitigated as a bug.
 Because the ruleset id and note are part of `llm._chart_brief`, and `cache._key` hashes that brief,
 the bump invalidates every stored reading by itself; nothing has to be purged by hand.
 
+`1.3` did the same thing to the **độ sáng** table, and renamed the ruleset to admit what it is — see
+[The độ sáng table is pinned to one source](#the-độ-sáng-table-is-pinned-to-one-source). Three cells
+had leaked in from the Trung Châu column, so the engine declared one brightness table and used two;
+they are corrected, the table is pinned to `VI_THAI_THU_LANG_v1.0` with `brightnessFallback: "none"`,
+and `check_fate_reader.py` now asserts all 168 cells plus the anchors. The `_KIND_VERSION` bump in
+`cache.py` is belt-and-braces on top of the automatic brief-hash invalidation, because a stored
+reading that argued from a wrong grade must never be served again.
+
 **Known gaps deliberately not closed here** (they change formulas or need new input, so they are
 future, versioned work — the source guidance itself calls the full rule registry a large artifact to
 build *after* this versioning): a birthplace + IANA-timezone input with true-solar-time; a
-**user-selectable** Tứ Hóa / Miếu-Vượng / day-boundary table (1.2 discloses the alternative but does
-not let a reader switch to it); per-star provenance ("vì sao an sao ở đây?" at star granularity); and
-a pinned printed edition with page-level citations. The ruleset descriptor is the foundation those
-build on.
+**user-selectable** Tứ Hóa / Miếu-Vượng / day-boundary table (1.3 discloses the alternative but does
+not let a reader switch to it, and a complete `ZHONGZHOU_WANG_TINGZHI_v1.0` brightness preset is the
+natural next step); per-star provenance ("vì sao an sao ở đây?" at star granularity); and a pinned
+printed edition with page-level citations for the độ sáng table and everything else. The ruleset
+descriptor is the foundation those build on.
+
+### The độ sáng table is pinned to one source
+
+**The defect was the label, and the label let cells drift.** The brightness table was declared only
+as `pho_thong_viet_nam` — "bảng độ sáng phổ thông Việt Nam" — which names no author, no book and no
+edition, so no cell could be checked against anything. A reviewer holding an exported chart could
+see that Thiên Cơ at Mão (Miếu) and Thiên Đồng at Hợi (Đắc) were Vietnamese readings, while **Thái
+Dương at Sửu (Hãm) and Thái Âm at Sửu (Miếu) were the Trung Châu pair** — the file used two tables
+and declared one, and no reading produced from it was reproducible.
+
+How the wrong pair got in is worth recording, because the reasoning looked sound: an earlier revision
+argued from *doctrine* — the Sun and Moon must be opposite grades on the nocturnal/diurnal Sửu/Mùi
+axis, so at Sửu the Moon is Miếu and the Sun Hãm — and wrote that in, with a comment calling both-Đắc
+"the one impossible combination". Vân Đằng Thái Thứ Lang gives **both Đắc at Sửu and at Mùi** (Nhật
+Nguyệt đồng cung — they share the palace on that axis), Thái Âm **Vượng at Tý** and **Miếu at Hợi**.
+Doctrine is not a source; deriving a cell instead of reading it off the named table is exactly how a
+table stops being one table.
+
+What `1.3` does:
+
+1. **Pin the source.** `BRIGHTNESS_TABLE_ID = "VI_THAI_THU_LANG_v1.0"`, with `brightnessSource`
+   carrying author, work, family, edition status and `fallback: "none"`. The edition and page range
+   are declared **unverified** rather than invented — a fabricated citation is worse than an admitted
+   gap, because it looks checkable.
+2. **Fix every mixed cell**: Thái Dương Sửu → Đắc, Thái Âm Sửu → Đắc, Thái Âm Tý → Vượng.
+3. **Forbid the fallback.** `_brightness()` reads the pinned table or returns `""` for a star that
+   carries no grade. `_BRIGHTNESS_ALT_CELLS` is a comparison column that is displayed and never read.
+4. **Assert the whole table.** `check_fate_reader.py` checks all 14 × 12 cells are present and valid,
+   that every `BRIGHTNESS_ANCHORS` cell matches, that each published `bright` on a chart equals the
+   table, and that no "alternative" grade equals the grade in use (which would mean a foreign cell
+   had been copied in). Reverting any of the three cells fails the run twice over.
+5. **Regenerate the dependent readings.** The ruleset note is inside `llm._chart_brief` and
+   `cache._key` hashes the brief, so every stored reading rotates on its own; `_KIND_VERSION` is
+   bumped as well so the regeneration is explicit rather than incidental.
+6. **Stamp the ruleset onto every PDF.** `pdf.py` writes `FR_VI_HYBRID_1.3 · độ sáng
+   VI_THAI_THU_LANG_v1.0 · tứ hóa ZHONGZHOU_WANG_TINGZHI_v1.0` under the title *and* into the PDF's
+   `/Subject` and `/Keywords` metadata — server-owned, like the confidentiality footer, so a client
+   cannot strip or forge it. This is the step that makes an exported reading auditable at all: the
+   reviewer who found this bug could not tell from the PDF which table its grades came from.
+
+**The ruleset is renamed `FR_VI_HYBRID_1.3`.** Keeping `FR_VI_CORE` while the tứ hóa half is Trung
+Châu would repeat the original sin at a larger scale: a reader told "Vietnamese ruleset" who then
+meets a Vương Đình Chi tứ hóa cannot tell a declared choice from a bug. A hybrid of two *whole*
+pinned tables is a legitimate product decision; a hybrid assembled cell by cell is not, and the name
+now says which one this is.
+
+**If a Trung Châu reading is wanted, it is a second preset, not an edit.** A complete
+`ZHONGZHOU_WANG_TINGZHI_v1.0` brightness table with its own tứ hóa and interpretation family, chosen
+per chart and recorded on the saved chart — the same shape as the user-selectable Tứ Hóa table listed
+under known gaps. Editing single cells of the Vietnamese table toward it is precisely the failure
+this section documents.
 
 ### The Tứ Hóa table is a school choice, and it is now disclosed
 
@@ -1170,18 +1248,21 @@ terra:
   are fed facts the brief never carries — the đại vận age spans, for instance. So a prompt or
   fact change leaves every stored reading of that kind stale under an unchanged key, and it would be
   served forever. Bump that kind's version and the key moves, retiring the old rows without touching
-  the   others. `dai_van` is at **v7** (the age-80 truncation fix, then the shared-stem / two-layer /
+  the   others. `dai_van` is at **v9** (the age-80 truncation fix, then the shared-stem / two-layer /
   structural-facts rewrite, then the just-finished-period anchor, then the arc-not-aspects scope,
-  then the plain-image narrative layer);
-  `dai_van_detail` is at **v6** (the same history minus the arc-not-aspects scope, which is
+  then the plain-image narrative layer, then the thập thần layer, then the độ sáng correction);
+  `dai_van_detail` is at **v8** (the same history minus the arc-not-aspects scope, which is
   overview-only, plus that same narrative layer);
-  `aspects`
-  and `aspect_detail` are at **v6** (the persona change reaches them too, then the lifelong-portrait
+  `aspects`, `aspect_group`
+  and `aspect_detail` are at **v8** (the persona change reaches them too, then the lifelong-portrait
   rule for Tính cách tổng quan, then the whole-life summary scope and the natal-first rule, then the
-  plain-language translation and closing block);
-  `compare` and `compare_detail` are at **v3**; everything absent from the map is v1. The trine block
+  plain-language translation and closing block, then the thập thần layer, then the độ sáng
+  correction);
+  `compare` and `compare_detail` are at **v4**; everything absent from the map is v1. The trine block
   moves every key by itself, since it is part of the brief — the bump is belt and braces for the
-  prompt-only half of the same change.
+  prompt-only half of the same change, and the ruleset `1.3` bump is the same shape: the corrected
+  độ sáng grades and the new ruleset note are both inside the brief, so the keys rotate regardless,
+  and the version bump makes the retirement of every reading that argued from a wrong grade explicit.
 - **Two tiers.** An in-process LRU (`cache._MEM_MAX`, ~1024 entries) for instant hits, backed by the
   `fate_reader_readings` table so a reading survives a restart and is shared across the process's
   threads. A DB miss just costs the original terra call — the cache is never load-bearing.
@@ -1689,6 +1770,16 @@ emailed reading are one document in two skins and a change to how a reading is s
   marking: an old cached page, a translated string or a hand-made request could each quietly drop it.
   The PDF's `/Title` metadata is the reading's own title (what the document *is*), no longer a copy of
   the footer. The **emailed** reading keeps its "sent from" line — only the file is marked.
+- **The ruleset is stamped on every PDF, and it is server-owned for the same reason.**
+  `pdf._ruleset_stamp()` reads `tuvi.ruleset()` and writes `Bộ quy tắc / ruleset: FR_VI_HYBRID_1.3 ·
+  độ sáng VI_THAI_THU_LANG_v1.0 · tứ hóa ZHONGZHOU_WANG_TINGZHI_v1.0` as a small muted line under the
+  title rule **and** into the PDF's `/Subject` and `/Keywords` metadata, so it survives a copy that
+  loses the cover page and is machine-readable. An exported reading is the artefact people argue over
+  months later, and a grade can only be defended if the file says which tables produced it: the
+  brightness-table defect fixed in ruleset `1.3` was found by a reviewer reading an exported PDF who
+  could not tell whether its độ sáng was Vietnamese or Trung Châu — it was, in fact, both. Naming the
+  two pinned ruleset ids (not "the Vietnamese table") is what lets anyone re-cast the same birth data
+  and compare cell by cell.
 - **Bounds and degradation.** The body is untrusted, so it is bounded before it is drawn — at most
   40 sections, 3 000 rows, 6 000 characters a row and an 8 MB chart — and control characters are
   stripped. `pdf.is_available()` (fpdf2 importable **and** both font files on disk) drives
@@ -2005,21 +2096,28 @@ hides itself.
   lưu Kình Dương on Ngọ is textbook *Mã đầu đới kiếm* and went unmentioned on every pass, and the
   year's tensest palace kept being demoted to a health footnote because its natal label said Tật Ách.
   Both are now stated, with the lưu layer marked lighter than the natal one.
-- **The độ sáng table follows one school and is not being re-tuned per star.** `_BRIGHTNESS` is a
-  single 14×12 table validated as a whole against the tuvi.vn reference chart the rest of the engine
-  is verified against, and it is the same table the reading is told to quote verbatim. Individual
-  cells do differ between printed schools — Tham Lang at Dần is Đắc here where several Vietnamese
-  tables print Bình, and Thất Sát at Ngọ is Miếu here where they print Vượng — but these are *school*
-  differences, not errors, and changing single cells piecemeal would leave the table internally
-  inconsistent and no longer matching any one source. The honest fix is the already-declared
-  outstanding work of pinning `RULESET.primaryEdition` to a specific printed edition and re-deriving
-  the whole table from it; until then `editionStatus` discloses that it is unpinned.
+- **The độ sáng table is pinned to one source, and single cells are never re-tuned.** `_BRIGHTNESS` is
+  one 14×12 table taken from **Vân Đằng Thái Thứ Lang, *Tử Vi Đẩu Số Tân Biên*** and declared as
+  `VI_THAI_THU_LANG_v1.0` with `brightnessFallback: "none"`; it is the same table the reading is told
+  to quote verbatim. Individual cells do differ between printed schools — Tham Lang at Dần is Đắc here
+  where several Vietnamese tables print Bình, and Thất Sát at Ngọ is Miếu here where they print Vượng
+  — but these are *school* differences, and changing single cells piecemeal is precisely how the table
+  stopped matching any one source last time: three Trung Châu cells (Thái Dương Sửu, Thái Âm Sửu,
+  Thái Âm Tý) had been reasoned in from doctrine rather than read off the pinned column, so the engine
+  declared one table and used two. They are corrected, `BRIGHTNESS_ANCHORS` locks them, and
+  `check_fate_reader.py` fails the build if any of them moves back.
 
-  What *has* been closed is the silence: the engine now declares the hybrid outright
-  (`tableMix`) and reports, per chart, the cells where the two tables are known to disagree
-  (`brightnessVariance`, shown in the brief and as its own summary card). **That list covers only
-  cells this codebase can point at, not the whole table** — `brightnessVarianceCoverage` says so,
-  and completing it is part of the same edition-pinning work, not a separate task.
+  **A grade that belongs to another school belongs in another preset**, complete and with its own
+  ruleset id — never patched into this one. Remaining work is provenance depth, not content: pinning
+  `brightnessSource.edition` to a specific printed edition and page range, which `editionStatus`
+  discloses is not yet done.
+
+  What is also closed is the silence: the engine declares the hybrid outright (`tableMix`, and the
+  ruleset is now named `FR_VI_HYBRID_1.3` rather than implying a pure Vietnamese ruleset) and reports,
+  per chart, the cells where the two tables are known to disagree (`brightnessVariance`, shown in the
+  brief and as its own summary card, engine grade first and the other school's marked as comparison).
+  **That list covers only cells this codebase can point at, not the whole table** —
+  `brightnessVarianceCoverage` says so, and completing it is part of the same edition-pinning work.
 - **Thiên Lương hóa Lộc is flagged, not yet re-polarised.** Under the declared Trung Châu / Vương
   Đình Chi table it is generally read as unfavourable — an ấm tinh carrying Lộc turns favour into
   duty and thị phi — and the reading used to take it as plain good fortune. The engine now attaches a

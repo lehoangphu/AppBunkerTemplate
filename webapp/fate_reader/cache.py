@@ -186,17 +186,25 @@ def _ensure_schema() -> bool:
 # that no two periods share a tứ hóa set, every stored reading still read the repeats as four
 # separate phases. Kinds absent from this map are version 1.
 #
+# v9/v8: the độ sáng table was pinned to one source (VI_THAI_THU_LANG_v1.0) and three cells that had
+# leaked in from the Trung Châu column were corrected — Thái Dương at Sửu (Hãm → Đắc), Thái Âm at Sửu
+# (Miếu → Đắc) and Thái Âm at Tý (Miếu → Vượng). A grade is load-bearing: every stored reading of a
+# chart with the Sun or the Moon on those branches argued from the wrong brightness, and the sentences
+# it produced are wrong in a way no later chart change would ever clear. The ruleset note in the chart
+# brief changed too, so most keys would rotate anyway — this bump makes the regeneration total and
+# explicit rather than incidental.
+#
 # v8/v7: the thập thần layer. Every reading written before it interpreted the raw element counts as a
 # status table — "Thủy 0" became "you have no groundwater to recover with" — so every stored reading
 # carries that error and must not be served again.
 _KIND_VERSION = {
-    "dai_van": 8,
-    "dai_van_detail": 7,
-    "aspects": 7,
-    "aspect_group": 7,
-    "aspect_detail": 7,
-    "compare": 3,
-    "compare_detail": 3,
+    "dai_van": 9,
+    "dai_van_detail": 8,
+    "aspects": 8,
+    "aspect_group": 8,
+    "aspect_detail": 8,
+    "compare": 4,
+    "compare_detail": 4,
 }
 
 

@@ -290,7 +290,7 @@
       "sum.brightIs": " là ",
       "sum.brightAlt": " theo bảng ",
       "sum.brightBut": ", nhưng ",
-      "sum.brightWhy": "Lá số này dùng tứ hóa Trung Châu nhưng độ sáng theo bảng phổ thông Việt Nam — một lựa chọn lai ghép, nên nêu rõ. Danh sách chưa phủ hết bảng.",
+      "sum.brightWhy": "Lá số này dùng độ sáng VI_THAI_THU_LANG_v1.0 (Vân Đằng Thái Thứ Lang — Tử Vi Đẩu Số Tân Biên) cho cả 14×12 ô, và tứ hóa ZHONGZHOU_WANG_TINGZHI_v1.0 (Trung Châu — Vương Đình Chi). Đây là lai ghép có chủ đích giữa hai bộ quy tắc đã khóa, KHÔNG lấy lẻ ô của bảng này ghép vào bảng kia. Cấp ghi trước là cấp lá số dùng; cấp sau chỉ để đối chiếu. Danh sách chưa phủ hết bảng.",
       "sum.canWord": "can",
       "confirm.linePrefix": "Ngày ",
       "confirm.lineSolar": " (dương lịch), giờ ",
@@ -527,7 +527,7 @@
       "sum.brightIs": " is ",
       "sum.brightAlt": " by the ",
       "sum.brightBut": " table, but ",
-      "sum.brightWhy": "This chart uses the Trung Châu tứ hóa table with the common Vietnamese brightness table — a declared hybrid, so it is named here. The list does not cover the whole table.",
+      "sum.brightWhy": "This chart uses brightness VI_THAI_THU_LANG_v1.0 (Vân Đằng Thái Thứ Lang — Tử Vi Đẩu Số Tân Biên) for all 14×12 cells, with tứ hóa ZHONGZHOU_WANG_TINGZHI_v1.0 (Trung Châu — Vương Đình Chi). A deliberate hybrid of two pinned rulesets — no single cell is ever borrowed from the other table. The first grade is the one this chart uses; the second is for comparison only. The list does not cover the whole table.",
       "sum.canWord": "stem",
       "confirm.linePrefix": "Date ",
       "confirm.lineSolar": " (solar), hour ",
@@ -1596,10 +1596,13 @@
       wrap.innerHTML += card(t("sum.variance"), rows + why);
     }
 
-    // The same disclosure mechanism, applied to độ sáng. The engine mixes tables by design — Trung
-    // Châu for tứ hóa, the common Vietnamese table for brightness — and a grade decides a reading
-    // ("Đắc under Tuần" and "Miếu under Tuần" are different charts), so the cells where the two
-    // tables disagree are named exactly as the Nhâm Khoa choice already is.
+    // The same disclosure mechanism, applied to độ sáng. The engine casts under two *pinned* rulesets
+    // — Trung Châu (Vương Đình Chi) for tứ hóa, Thái Thứ Lang for độ sáng — and a grade decides a
+    // reading ("Đắc under Tuần" and "Miếu under Tuần" are different charts), so the cells where the
+    // two tables disagree are named exactly as the Nhâm Khoa choice already is. The grade shown first
+    // is the one used; the alternative is comparison only, never a source. A previous build blended
+    // three cells from the other column instead of disclosing them, which is what this card exists
+    // to make impossible to do quietly.
     var bright = c.brightnessVariance || [];
     if (bright.length) {
       var brows = bright.map(function (v) {
