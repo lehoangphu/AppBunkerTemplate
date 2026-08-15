@@ -539,9 +539,14 @@ single moment, and a year or a đại vận is welcome *once the reader opens th
 persona pushes the viewing year hard — correctly, for the year's own section — and that pull was
 reaching every summary, so the first thing a reader saw about their health or their work was a report
 on one year. The scope is therefore declared per layer: summaries are natal and lifelong (no year
-framing, no year lists, no `L.` stars, no annual tứ hóa), details may time-stamp freely. `tong_quan`
-keeps its stricter rule (the viewing year must not appear at all) and `suc_khoe` its explicit one
-(describe the baseline constitution from natal Tật Ách, never the year's health).
+framing, no year lists, no `L.` stars, no annual tứ hóa, and **no mention of the viewing year at all,
+not even as a trailing clause**), details may time-stamp freely. `tong_quan` keeps its stricter rule
+and `suc_khoe` its explicit one (describe the baseline constitution from natal Tật Ách, never the
+year's health). The scope note is also where the trine survives the summary's length budget: when the
+brief carries the deficient-trine directive, `tong_quan`, `cong_viec` and `tai_bach` must each spend
+a sentence on it and may run to **3–4 sentences instead of 2–3** to make room — without that licence
+the requirement lost to "2-3 câu" about half the time, which is exactly how it read in production
+before it was added.
 
 For **personality** (`tong_quan`) the rule runs the other way: it is a **lifelong portrait, and the
 viewing year is kept out of it** (`llm._TONG_QUAN_NOTE_VI` / `_EN`, plus an explicit exception in
