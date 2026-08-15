@@ -94,6 +94,56 @@ _inflight: "dict[str, threading.Lock]" = {}
 _WARM_WORKERS = 3
 _executor = ThreadPoolExecutor(max_workers=_WARM_WORKERS, thread_name_prefix="fr-warm")
 
+# --- who goes first ----------------------------------------------------------
+#
+# Warming is a *nice to have* competing with a reader who is waiting. Loading the summaries fires 11
+# background detail generations, and the đại vận panel another 8, all against one terra deployment
+# with a real rate limit — so the reader's own next request queued behind nineteen speculative ones
+# and came back 429, which the page could only report as a connection error. The pool bounds how
+# many run at once; this bounds *when* they run. A warm task waits while any foreground reading is
+# in flight, so the work the reader is actually looking at always goes first, and warming fills the
+# gaps between requests instead of racing them.
+#
+# The wait is bounded: a foreground request that never finishes must not park warming forever, and
+# a warm task holding a pool thread while it waits is exactly the intent — it is how the queue stays
+# behind the reader rather than beside them.
+_WARM_YIELD_SECONDS = 25
+_foreground_lock = threading.Lock()
+_foreground = 0
+_foreground_idle = threading.Event()
+_foreground_idle.set()
+
+
+class _Foreground:
+    """Context manager marking a reading the reader is waiting for, so warming stands aside.
+
+    Deliberately deadlock-free: a warm task waits on the idle event *before* it touches a key lock,
+    and a foreground call never waits on the event at all — so the only thing a foreground request
+    can ever wait for is a key lock held by a warm task already generating the very reading it
+    wants, which is the outcome the cache exists to produce.
+    """
+
+    def __enter__(self):
+        global _foreground
+        with _foreground_lock:
+            _foreground += 1
+            _foreground_idle.clear()
+        return self
+
+    def __exit__(self, *exc):
+        global _foreground
+        with _foreground_lock:
+            _foreground -= 1
+            if _foreground <= 0:
+                _foreground = 0
+                _foreground_idle.set()
+        return False
+
+
+def foreground() -> _Foreground:
+    """Mark the enclosing block as work a reader is waiting for (see :class:`_Foreground`)."""
+    return _Foreground()
+
 _schema_lock = threading.Lock()
 _schema_ready = False
 
@@ -139,6 +189,7 @@ _KIND_VERSION = {
     "dai_van": 6,
     "dai_van_detail": 5,
     "aspects": 6,
+    "aspect_group": 6,
     "aspect_detail": 6,
     "compare": 3,
     "compare_detail": 3,
@@ -291,6 +342,30 @@ def reading(kind: str, lang: str, index, chart: dict, produce):
         return value
 
 
+def peek(kind: str, lang: str, index, chart: dict):
+    """Return a cached reading if one exists, else ``None``. Never generates, never raises.
+
+    The grouped summary route uses it to answer from a whole-panel ``aspects`` reading that an
+    earlier batch call (or a warm) already produced — so switching a reader onto the progressive
+    path never re-asks the model for text the cache is already holding.
+    """
+    try:
+        key = _key(kind, lang, index, chart)
+    except (KeyError, TypeError, ValueError):
+        return None
+    payload = _mem_get(key)
+    if payload is None:
+        payload = _db_get(key)
+        if payload is not None:
+            _mem_put(key, payload)
+    if payload is None:
+        return None
+    try:
+        return json.loads(payload)["v"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 def compare_reading(kind: str, lang: str, chart: dict, other_chart: dict, produce):
     """Return a cached **comparison** reading of ``chart`` against ``other_chart``.
 
@@ -312,8 +387,12 @@ def _warm_one(kind: str, lang: str, index, chart: dict, produce) -> None:
 
     A warm is best-effort: terra can 502 or time out for one period without the panel caring, and the
     reader will simply generate that one on tap. We log so a rising failure rate is visible.
+
+    It stands aside first (see :func:`foreground`): a reader waiting on a summary must never queue
+    behind a speculative one.
     """
     try:
+        _foreground_idle.wait(timeout=_WARM_YIELD_SECONDS)
         reading(kind, lang, index, chart, produce)
     except llm.LLMError:
         _log.warning("fate_reader warm miss kind=%s index=%s lang=%s", kind, index, lang)
@@ -342,12 +421,17 @@ def invalidate(kind: str, lang: str, index, chart: dict) -> None:
 
 
 def invalidate_aspects(chart: dict, lang: str) -> None:
-    """Forget the six-aspect summaries **and** every aspect's deep reading for this chart+language.
+    """Forget the aspect summaries **and** every aspect's deep reading for this chart+language.
 
     Both, because the panel is one thing to the reader: refreshing summaries while the deep readings
-    behind them stayed cached would hand back the very text they asked to be redone.
+    behind them stayed cached would hand back the very text they asked to be redone. The summaries
+    are dropped in both shapes they are stored in — the whole-panel ``aspects`` dict and each
+    ``aspect_group`` the progressive loader fetches — or a refresh would return the same summaries
+    from whichever copy the client happened to ask for.
     """
     invalidate("aspects", lang, "", chart)
+    for index in range(len(llm.summary_groups())):
+        invalidate("aspect_group", lang, index, chart)
     for entry in llm.aspects():
         key = entry.get("key")
         if key:
@@ -435,6 +519,26 @@ def warm_dai_van_details(chart: dict, lang: str) -> None:
         )
 
 
+def warm_aspect_summaries(chart: dict, lang: str) -> None:
+    """Kick off background generation of every summary **group** for this chart+language.
+
+    The progressive panel fetches one group per request, so these are exactly the readings the next
+    visit will ask for first — warming them is what makes re-opening a saved chart show all eleven
+    summaries at once instead of four calls' worth of waiting.
+    """
+    if not llm.is_enabled():
+        return
+    for index, keys in enumerate(llm.summary_groups()):
+        _executor.submit(
+            _warm_one,
+            "aspect_group",
+            lang,
+            index,
+            chart,
+            lambda c=chart, k=list(keys), l=lang: llm.interpret_aspects_subset(c, k, l),
+        )
+
+
 def warm_aspect_details(chart: dict, lang: str) -> None:
     """Kick off background generation of every aspect's deep reading for this chart+language."""
     if not llm.is_enabled():
@@ -465,5 +569,6 @@ def warm_saved_chart(chart: dict, lang: str) -> None:
     _executor.submit(
         _warm_one, "dai_van", lang, "", chart, lambda c=chart, l=lang: llm.interpret_dai_van(c, l)
     )
+    warm_aspect_summaries(chart, lang)
     warm_dai_van_details(chart, lang)
     warm_aspect_details(chart, lang)

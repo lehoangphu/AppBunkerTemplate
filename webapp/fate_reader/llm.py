@@ -16,12 +16,16 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 import os
+import time
 import urllib.error
 import urllib.request
 
 from .lunar import CHI as _CHI_NAMES, year_can_chi, year_can_chi_name
 from .tuvi import layer_palace_name
+
+_log = logging.getLogger(__name__)
 
 
 def tuvi_chi_name(branch: int) -> str:
@@ -49,6 +53,16 @@ _MAX_OUTPUT_TOKENS = 3000
 # ten years plus an opening theme and a closing note simply do not fit. So aspect details and đại
 # vận details share this ceiling; the summary layer, which is 11 short paragraphs, does not need it.
 _MAX_DETAIL_TOKENS = 6000
+
+# Retry policy for a *busy* model, not a wrong request. terra shares one Azure resource with the
+# realtime deployments and FLUX, so a reader opening several sections at once — or two readers at
+# once — can out-run its rate limit and get a 429 that used to reach the page as "Lỗi kết nối". Two
+# short retries convert almost all of those into an answer; the budget is bounded so a request can
+# never sit past gunicorn's own timeout, and a non-429 4xx (our fault) is never retried.
+_MAX_RETRIES = 2
+_BASE_RETRY_DELAY = 1.5
+_MAX_RETRY_DELAY = 8.0
+_RETRY_BUDGET_SECONDS = 20
 
 # The đại vận reading only covers major periods that **begin** at or before this age. Beyond ~80 the
 # interpretation adds little the reader wants (and no comparable app goes further), so periods whose
@@ -1454,20 +1468,80 @@ _SUMMARY_SCOPE_EN = (
 )
 
 
+# --- the summary layer, delivered in groups -----------------------------------
+#
+# All eleven summaries in one call is one 20-40s wait before the reader sees a single word, and one
+# failure mode: if that call times out, the whole panel says "connection error" and nothing was read.
+# So the layer is generated in **groups**, each its own call, and the client renders each group the
+# moment it lands (see ``api.interpret_group`` and ``runLoadAspects`` in the client).
+#
+# The grouping is not arbitrary:
+#   * Mệnh–Tài–Quan (``tong_quan``/``cong_viec``/``tai_bach``) stay in **one** group, because the
+#     deficient-trine directive in the brief requires each of those three to spend a sentence on the
+#     same structure — split across calls they would argue it independently and repeat each other.
+#   * The first group is what a reader looks at first, so it is the one that must arrive fastest.
+#   * A group is 2-3 aspects: small enough to answer in a few seconds, large enough that the brief
+#     (by far the biggest part of the input) is not re-sent eleven times.
+SUMMARY_GROUPS: list[list[str]] = [
+    ["tong_quan", "cong_viec", "tai_bach"],
+    ["suc_khoe", "hon_nhan", "gia_dinh"],
+    ["ban_be", "phuc_duc", "dien_trach"],
+    ["tu_tuc", "huynh_de"],
+]
+
+# An aspect absent from every group would simply never be summarised, and the failure is silent —
+# the panel would just be missing a card. Adding an aspect already means touching several lists
+# (see the rebuild spec), so the groups are reconciled with :data:`_ASPECTS` at import and anything
+# new lands in a trailing group of its own rather than disappearing.
+_grouped_keys = {key for group in SUMMARY_GROUPS for key in group}
+_ungrouped_keys = [key for key, _ in _ASPECTS if key not in _grouped_keys]
+if _ungrouped_keys:
+    SUMMARY_GROUPS.append(_ungrouped_keys)
+
+
+def summary_groups() -> list[list[str]]:
+    """The aspect keys per summary group, in the order they should be requested."""
+    return [list(group) for group in SUMMARY_GROUPS]
+
+
+def summary_group(index: int) -> list[str]:
+    """The keys of one summary group, or ``[]`` when ``index`` is out of range."""
+    if 0 <= index < len(SUMMARY_GROUPS):
+        return list(SUMMARY_GROUPS[index])
+    return []
+
+
 def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
     """Concise summary of every life aspect; returns ``{key: summary}``.
 
     This is the *summary-first* layer: each value is a short 2-3 sentence overview so the reader sees
     every aspect at a glance, then clicks one to fetch the deep reading via
     :func:`interpret_aspect_detail`.
+
+    One call for all eleven. The client asks for :data:`SUMMARY_GROUPS` instead so it can show the
+    first summaries within seconds; this whole-panel form remains for the batch clients (and as the
+    client's fallback when the grouped route is unavailable).
+    """
+    return interpret_aspects_subset(chart, [key for key, _ in _ASPECTS], lang)
+
+
+def interpret_aspects_subset(chart: dict, wanted: list[str], lang: str = "vi") -> dict:
+    """Concise summaries for **some** aspects; returns ``{key: summary}`` for the keys asked for.
+
+    Identical prompt to the whole-panel version, restricted to ``wanted`` — so a group of three is
+    read exactly as it would have been inside the batch of eleven, just sooner. Unknown keys are
+    ignored; an empty selection returns ``{}`` without calling the model.
     """
     lang = _norm_lang(lang)
+    selected = [(k, label) for k, label in _ASPECTS if k in set(wanted or ())]
+    if not selected:
+        return {}
     brief = _brief_for(chart, lang)
-    keys = ", ".join(f'"{k}"' for k, _ in _ASPECTS)
-    count = len(_ASPECTS)
+    keys = ", ".join(f'"{k}"' for k, _ in selected)
+    count = len(selected)
     if lang == "en":
         labels = "; ".join(
-            f"{k} = {_ASPECT_LABELS_EN[k]} (palace {_ASPECT_PALACE[k]})" for k, _ in _ASPECTS
+            f"{k} = {_ASPECT_LABELS_EN[k]} (palace {_ASPECT_PALACE[k]})" for k, _ in selected
         )
         instructions = (
             _BASE_PERSONA_EN
@@ -1490,7 +1564,7 @@ def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
             + "Add nothing outside the JSON object."
         )
     else:
-        labels = "; ".join(f"{k} = {label} (cung {_ASPECT_PALACE[k]})" for k, label in _ASPECTS)
+        labels = "; ".join(f"{k} = {label} (cung {_ASPECT_PALACE[k]})" for k, label in selected)
         instructions = (
             _BASE_PERSONA
             + f" Hãy TÓM TẮT lá số theo {count} khía cạnh. Trả về DUY NHẤT một đối tượng JSON hợp lệ, "
@@ -1512,7 +1586,7 @@ def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
     raw = _respond(instructions, brief, _MAX_OUTPUT_TOKENS)
     data = _parse_json_object(raw)
     result = {}
-    for key, label in _ASPECTS:
+    for key, label in selected:
         value = data.get(key)
         result[key] = value.strip() if isinstance(value, str) and value.strip() else ""
     if not any(result.values()):
@@ -2519,30 +2593,62 @@ def _respond(instructions: str, input_text: str, max_output_tokens: int, timeout
         }
     ).encode("utf-8")
 
-    request = urllib.request.Request(
-        url,
-        data=body,
-        method="POST",
-        headers={"Content-Type": "application/json", "api-key": key},
-    )
-
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        detail = ""
+    deadline = time.monotonic() + timeout + _RETRY_BUDGET_SECONDS
+    attempt = 0
+    while True:
+        request = urllib.request.Request(
+            url,
+            data=body,
+            method="POST",
+            headers={"Content-Type": "application/json", "api-key": key},
+        )
         try:
-            detail = exc.read().decode("utf-8")[:300]
-        except Exception:  # noqa: BLE001 — best-effort diagnostics only.
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                raw = response.read().decode("utf-8")
+            break
+        except urllib.error.HTTPError as exc:
             detail = ""
-        raise LLMError(f"Mô hình trả về HTTP {exc.code}. {detail}".strip()) from exc
-    except (urllib.error.URLError, OSError, TimeoutError) as exc:
-        raise LLMError(f"Không kết nối được tới mô hình: {exc}") from exc
+            try:
+                detail = exc.read().decode("utf-8")[:300]
+            except Exception:  # noqa: BLE001 — best-effort diagnostics only.
+                detail = ""
+            # 429 and 5xx are the shape of "the resource is busy right now", not "your request is
+            # wrong": terra shares one Azure key with realtime and FLUX, and a reader who opens
+            # several sections at once can genuinely out-run its rate limit. Backing off briefly
+            # turns what the reader saw as a connection error into a slightly slower answer. A 4xx
+            # that is not 429 is our fault and is never retried.
+            if not _retryable(exc.code) or attempt >= _MAX_RETRIES:
+                raise LLMError(f"Mô hình trả về HTTP {exc.code}. {detail}".strip()) from exc
+            delay = _retry_delay(attempt, exc.headers.get("Retry-After") if exc.headers else None)
+            if time.monotonic() + delay >= deadline:
+                raise LLMError(f"Mô hình trả về HTTP {exc.code}. {detail}".strip()) from exc
+            _log.info("fate_reader terra %s — retrying in %.1fs", exc.code, delay)
+            time.sleep(delay)
+            attempt += 1
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            raise LLMError(f"Không kết nối được tới mô hình: {exc}") from exc
 
     text = _extract_text(raw)
     if not text:
         raise LLMError(_empty_reason(raw))
     return text
+
+
+def _retryable(status: int) -> bool:
+    """Whether an HTTP status from terra is worth trying again (busy, not wrong)."""
+    return status == 429 or 500 <= status < 600
+
+
+def _retry_delay(attempt: int, retry_after: str | None) -> float:
+    """How long to wait before retry ``attempt``: the service's own advice, else a short backoff."""
+    if retry_after:
+        try:
+            advised = float(retry_after)
+        except (TypeError, ValueError):
+            advised = 0.0
+        if 0 < advised <= _MAX_RETRY_DELAY:
+            return advised
+    return min(_MAX_RETRY_DELAY, _BASE_RETRY_DELAY * (2 ** attempt))
 
 
 def _empty_reason(raw: str) -> str:

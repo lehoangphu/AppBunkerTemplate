@@ -41,6 +41,7 @@ _MSG = {
     "voice_off": "Ghi âm bằng giọng nói chưa được cấu hình.",
     "no_transcript": "Chưa nghe thấy nội dung nào. Hãy thử lại.",
         "bad_period": "Thiếu hoặc sai chỉ số đại vận.",
+        "bad_group": "Thiếu hoặc sai nhóm khía cạnh.",
         "birth_nan": "Ngày, tháng, năm và giờ sinh phải là số.",
         "gender": "Giới tính phải là 'nam' hoặc 'nữ'.",
         "month": "Tháng sinh phải từ 1 đến 12.",
@@ -69,6 +70,7 @@ _MSG = {
     "voice_off": "Voice recording is not configured.",
     "no_transcript": "Nothing was heard. Please try again.",
         "bad_period": "The major-period index is missing or invalid.",
+        "bad_group": "The aspect group is missing or invalid.",
         "birth_nan": "Day, month, year and birth hour must be numbers.",
         "gender": "Gender must be 'male' or 'female'.",
         "month": "Birth month must be between 1 and 12.",
@@ -91,6 +93,12 @@ _MSG = {
         "pdf_fail": "The PDF could not be created. Please try again.",
     },
 }
+
+
+# Everything a malformed chart can throw on its way through the pure-maths helpers. `AttributeError`
+# is in there because a hand-posted `daiVan` of non-dicts reaches `p.get(...)` — and a bare 500 with
+# a traceback is exactly what the platform rule says a bad request must never produce.
+_CHART_ERRORS = (AttributeError, IndexError, KeyError, TypeError, ValueError)
 
 
 def _lang(data: dict) -> str:
@@ -124,6 +132,11 @@ def register_api(bp) -> None:
             {
                 "ai": llm.is_enabled(),
                 "aspects": llm.aspects(),
+                # How the summary layer is split into progressively-loaded groups, in request order.
+                # The client renders one group per response, so it needs to know how many there are
+                # (to show "3/11 sections read") and which keys each holds (to place a card in the
+                # canonical order however the groups arrive) without hardcoding a copy of the plan.
+                "aspectGroups": llm.summary_groups(),
                 # Server-token voice dictation for the chat: needs Azure Speech (to recognise) and
                 # terra (to tidy the transcript). When off the client falls back to the browser's own
                 # recogniser where available, per the platform degradation rule.
@@ -240,15 +253,104 @@ def register_api(bp) -> None:
         if _wants_refresh(data):
             cache.invalidate_aspects(chart, lang)
         try:
-            aspects = cache.reading(
-                "aspects", lang, "", chart, lambda: llm.interpret_aspects(chart, lang)
-            )
+            with cache.foreground():
+                aspects = cache.reading(
+                    "aspects", lang, "", chart, lambda: llm.interpret_aspects(chart, lang)
+                )
         except llm.LLMError as exc:
             return jsonify({"error": "llm", "message": str(exc)}), 502
+        except _CHART_ERRORS:
+            # A chart that is the right shape for JSON but not for the engine reaches the pure
+            # helpers and throws there. That is a bad request, not a server fault, so it must
+            # never be a 500 with a traceback.
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         # The reader is now looking at the summaries; warm each aspect's deep reading in the
         # background so expanding a card is instant.
         cache.warm_aspect_details(chart, lang)
         return jsonify({"aspects": aspects})
+
+    @bp.route("/api/interpret/group", methods=["POST"])
+    def interpret_group():
+        """One **group** of aspect summaries, so the panel fills in as the reading is produced.
+
+        Body: ``{chart, lang, group: <int>, refresh?}``. Returns
+        ``{group, keys[], aspects{key: summary}, groups: <total>, last: bool}``.
+
+        All eleven summaries in one call meant one long wait with nothing on screen, and one way to
+        fail: a slow call timed out and the whole panel said "connection error". A group is 2-3
+        aspects, answered in a few seconds, cached under its own key and rendered on arrival — so
+        the reader reads the first three while the rest are still being written, and a group that
+        fails costs only its own cards, with a retry of its own.
+
+        Groups are served from a whole-panel ``aspects`` reading when one is already cached, so a
+        chart read before this route existed (or warmed as a batch) costs no new model call.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        try:
+            index = int(data.get("group"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["bad_group"]}), 400
+        groups = llm.summary_groups()
+        keys = llm.summary_group(index)
+        if not keys:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["bad_group"]}), 400
+        if not llm.is_enabled():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
+        last = index == len(groups) - 1
+        if _wants_refresh(data):
+            # The first group carries the whole panel's refresh — it drops the batch reading and
+            # every deep reading behind the summaries, exactly like /api/interpret does. Each group
+            # additionally drops its own key, so the order the groups arrive in cannot matter.
+            if index == 0:
+                cache.invalidate_aspects(chart, lang)
+            else:
+                cache.invalidate("aspect_group", lang, index, chart)
+        else:
+            cached = cache.peek("aspects", lang, "", chart)
+            # Only when the batch reading has *every* key of this group: a partial one is a real
+            # state (the model can omit keys, and interpret_aspects_subset stores "" for those and
+            # only raises when all of them are empty), and serving it would blank those cards
+            # permanently — the client drops empty summaries, so nothing would render, nothing
+            # would fail, and every later request would peek the same hole. Falling through
+            # generates this group under its own key instead.
+            if isinstance(cached, dict) and all(cached.get(k) for k in keys):
+                if last:
+                    cache.warm_aspect_details(chart, lang)
+                return jsonify({
+                    "group": index,
+                    "groups": len(groups),
+                    "keys": keys,
+                    "last": last,
+                    "aspects": {k: cached.get(k, "") for k in keys},
+                })
+        try:
+            with cache.foreground():
+                aspects = cache.reading(
+                    "aspect_group", lang, index, chart,
+                    lambda: llm.interpret_aspects_subset(chart, keys, lang),
+                )
+        except llm.LLMError as exc:
+            return jsonify({"error": "llm", "message": str(exc)}), 502
+        except _CHART_ERRORS:
+            # A chart that is the right shape for JSON but not for the engine reaches the pure
+            # helpers and throws there. That is a bad request, not a server fault, so it must
+            # never be a 500 with a traceback.
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        # Only once the reader has every summary do we start speculating on the deep readings — the
+        # warm pool would otherwise be racing the groups still being written for the same quota.
+        if last:
+            cache.warm_aspect_details(chart, lang)
+        return jsonify({
+            "group": index,
+            "groups": len(groups),
+            "keys": keys,
+            "last": last,
+            "aspects": aspects if isinstance(aspects, dict) else {},
+        })
 
     @bp.route("/api/aspect-detail", methods=["POST"])
     def aspect_detail():
@@ -269,13 +371,39 @@ def register_api(bp) -> None:
         if _wants_refresh(data):
             cache.invalidate("aspect_detail", lang, key, chart)
         try:
-            text = cache.reading(
-                "aspect_detail", lang, key, chart,
-                lambda: llm.interpret_aspect_detail(chart, key, lang),
-            )
+            with cache.foreground():
+                text = cache.reading(
+                    "aspect_detail", lang, key, chart,
+                    lambda: llm.interpret_aspect_detail(chart, key, lang),
+                )
         except llm.LLMError as exc:
             return jsonify({"error": "llm", "message": str(exc)}), 502
+        except _CHART_ERRORS:
+            # A chart that is the right shape for JSON but not for the engine reaches the pure
+            # helpers and throws there. That is a bad request, not a server fault, so it must
+            # never be a 500 with a traceback.
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         return jsonify({"aspect": key, "detail": text})
+
+    @bp.route("/api/dai-van/periods", methods=["POST"])
+    def dai_van_periods():
+        """The readable đại vận periods alone — pure chart maths, no model call, instant.
+
+        The overview above them is a 20-40s reading, and rendering nothing until it arrived meant
+        the reader sat in front of an empty panel even though the list of periods (and every label
+        on it) was already computable from the chart they were looking at. The client asks for this
+        first, draws the periods, and slots the overview in when it lands.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        try:
+            periods = llm.dai_van_periods(chart)
+        except _CHART_ERRORS:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        return jsonify({"periods": periods})
 
     @bp.route("/api/dai-van", methods=["POST"])
     def dai_van():
@@ -289,15 +417,25 @@ def register_api(bp) -> None:
         if _wants_refresh(data):
             cache.invalidate_dai_van(chart, lang)
         try:
-            summary = cache.reading(
-                "dai_van", lang, "", chart, lambda: llm.interpret_dai_van(chart, lang)
-            )
+            with cache.foreground():
+                summary = cache.reading(
+                    "dai_van", lang, "", chart, lambda: llm.interpret_dai_van(chart, lang)
+                )
         except llm.LLMError as exc:
             return jsonify({"error": "llm", "message": str(exc)}), 502
+        except _CHART_ERRORS:
+            # A chart that is the right shape for JSON but not for the engine reaches the pure
+            # helpers and throws there. That is a bad request, not a server fault, so it must
+            # never be a 500 with a traceback.
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         # Pre-generate every period's year-by-year detail in the background so tapping a period is
         # instant instead of a fresh 6000-token call.
         cache.warm_dai_van_details(chart, lang)
-        return jsonify({"summary": summary, "periods": llm.dai_van_periods(chart)})
+        try:
+            periods = llm.dai_van_periods(chart)
+        except _CHART_ERRORS:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        return jsonify({"summary": summary, "periods": periods})
 
     @bp.route("/api/dai-van/detail", methods=["POST"])
     def dai_van_detail():
@@ -315,12 +453,18 @@ def register_api(bp) -> None:
         if _wants_refresh(data):
             cache.invalidate("dai_van_detail", lang, index, chart)
         try:
-            text = cache.reading(
-                "dai_van_detail", lang, index, chart,
-                lambda: llm.interpret_dai_van_detail(chart, index, lang),
-            )
+            with cache.foreground():
+                text = cache.reading(
+                    "dai_van_detail", lang, index, chart,
+                    lambda: llm.interpret_dai_van_detail(chart, index, lang),
+                )
         except llm.LLMError as exc:
             return jsonify({"error": "llm", "message": str(exc)}), 502
+        except _CHART_ERRORS:
+            # A chart that is the right shape for JSON but not for the engine reaches the pure
+            # helpers and throws there. That is a bad request, not a server fault, so it must
+            # never be a 500 with a traceback.
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         return jsonify({"text": text})
 
     @bp.route("/api/chat", methods=["POST"])
@@ -338,6 +482,11 @@ def register_api(bp) -> None:
             answer = llm.answer_question(chart, question, history, lang)
         except llm.LLMError as exc:
             return jsonify({"error": "llm", "message": str(exc)}), 502
+        except _CHART_ERRORS:
+            # A chart that is the right shape for JSON but not for the engine reaches the pure
+            # helpers and throws there. That is a bad request, not a server fault, so it must
+            # never be a 500 with a traceback.
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         return jsonify({"answer": answer})
 
     @bp.route("/api/share-email", methods=["POST"])

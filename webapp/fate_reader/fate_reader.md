@@ -20,13 +20,13 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 ```
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
-  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/dai-van, /api/dai-van/detail, /api/chat, /api/voice, /api/share-email, /api/export-pdf, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
+  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/interpret/group, /api/dai-van, /api/dai-van/periods, /api/dai-van/detail, /api/chat, /api/voice, /api/share-email, /api/export-pdf, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
   mailer.py                         # Azure Communication Services email (ACS_EMAIL_*) for the "share by email" panel; separate ACS resource from MeetingApp's chat/calling
   pdf.py                            # the PDF renderer behind /api/export-pdf (fpdf2 + the embedded DejaVu font)
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
-  llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries + per-aspect deep detail + đại vận readings, chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup
-  cache.py                          # server-side cache (fate_reader_readings) + background pre-generation of the AI readings + "refresh" invalidation
+  llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries (whole-panel and per SUMMARY_GROUPS) + per-aspect deep detail + đại vận readings, chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup; retries a busy model (429/5xx)
+  cache.py                          # server-side cache (fate_reader_readings) + background pre-generation of the AI readings (which stands aside for a reader who is waiting) + "refresh" invalidation
   translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
   speech.py                         # Azure AI Speech token minting for the chat's server-token voice dictation (key stays server-side)
   compare.py                        # deterministic tương hợp / xung khắc between two charts (pure maths)
@@ -35,7 +35,7 @@ webapp/fate_reader/
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
   static/css/fate_reader.css        # all styling, prefixed .fr-
-  static/js/fate_reader.js          # client logic: voice, flow, chart render, AI calls, export, save, share-by-email and PDF export (one section picker + canvas-drawn chart PNG)
+  static/js/fate_reader.js          # client logic: voice, flow, chart render, scheduled AI calls (progressive reading panels), export, save, share-by-email and PDF export (one section picker + canvas-drawn chart PNG)
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech SDK (classic browser bundle), loaded on demand for chat dictation
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
 
@@ -429,12 +429,14 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | Method | Path | Purpose | Success | Failure |
 | ------ | ---- | ------- | ------- | ------- |
 | GET  | `/fate_reader/` | The single-page app | 200 HTML | — |
-| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], voice, speechSdk, ruleset{}, auth, save, email, pdf}` | — |
+| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], aspectGroups[][], voice, speechSdk, ruleset{}, auth, save, email, pdf}` | — |
 | POST | `/fate_reader/speech/token` | Mint a short-lived Azure Speech token for in-browser chat dictation | 200 `{token, region}` | 502 · 503 `unavailable` |
 | POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
 | POST | `/fate_reader/api/translate` | English translation of a chart's Vietnamese strings | 200 `{translations{}}` (empty for `lang:vi`) | 400 · 502 `llm` |
-| POST | `/fate_reader/api/interpret` | Six-aspect **summaries** (summary-first reading). `refresh: true` regenerates them and the deep readings behind them | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
+| POST | `/fate_reader/api/interpret` | All eleven aspect **summaries** in one call. `refresh: true` regenerates them and the deep readings behind them. Kept for batch callers and as the client's fallback | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
+| POST | `/fate_reader/api/interpret/group` | **One group** of aspect summaries, so the panel fills in progressively. Body adds `group` (0-based). `refresh: true` regenerates that group (group 0 also drops the batch reading and every deep reading) | 200 `{group, groups, keys[], last, aspects{}}` | 400 `invalid_request` · 502 `llm` · 503 `unavailable` |
 | POST | `/fate_reader/api/aspect-detail` | Deep, structured reading of **one** aspect (fetched on expand). `refresh: true` regenerates just that one | 200 `{aspect, detail}` | 400 · 502 `llm` · 503 `unavailable` |
+| POST | `/fate_reader/api/dai-van/periods` | The readable đại vận periods alone — **pure chart maths, no model call**, so the panel can draw them instantly | 200 `{periods[]}` | 400 `invalid_request` |
 | POST | `/fate_reader/api/dai-van` | Đại vận **overview** + readable periods (those beginning at or before age 80, each with its full ten-year span). `refresh: true` regenerates the overview and every period detail | 200 `{summary, periods[]}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/dai-van/detail` | One đại vận's year-by-year detail. `refresh: true` regenerates just that one | 200 `{text}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
@@ -564,24 +566,111 @@ and `luuNien.tuHoaVariance` — and surfaced three ways:
 - **In the export text**, so a shared or downloaded chart carries the choice with it.
 
 
-### `POST /api/interpret` · `/api/aspect-detail` · `/api/dai-van` · `/api/dai-van/detail` · `/api/chat`
+### `POST /api/interpret` · `/api/interpret/group` · `/api/aspect-detail` · `/api/dai-van` · `/api/dai-van/periods` · `/api/dai-van/detail` · `/api/chat`
 
-Each takes `{ "chart": <the chart object from /api/chart>, "lang": "vi"|"en" }`; `/api/aspect-detail`
+Each takes `{ "chart": <the chart object from /api/chart>, "lang": "vi"|"en" }`; `/api/interpret/group`
+also takes `group` (a 0-based index into `llm.SUMMARY_GROUPS`); `/api/aspect-detail`
 also takes `aspect` (one of the eleven keys); `/api/dai-van/detail` also takes `index` (the đại vận
 number to read); and `/api/chat` also takes `question` and an optional `history[]` of
-`{role, content}`. These four reading routes and the two comparison routes also accept **`refresh`** (see
+`{role, content}`. These reading routes and the two comparison routes also accept **`refresh`** (see
 [Refreshing a stale reading](#refreshing-a-stale-reading)). `lang` (default `vi`) selects the language
 the model writes in — the aspect labels,
 đại vận readings and chat answers all come back in Vietnamese or English to match the UI. When terra is
 unconfigured they return **503** `unavailable`; on a model/transport failure, **502** `llm`. Error
 messages are localised to `lang`. The client renders the message and leaves the raw chart intact.
+`/api/dai-van/periods` is the exception on both counts: it is pure chart maths, so it neither calls the
+model nor has a 502/503 to report.
 
 **The aspect reading is summary-first.** `/api/interpret` returns a *concise 2-3 sentence summary*
-per aspect (`{aspects: {key: summary}}`) in one call, so the reader sees every aspect at a glance. Expanding
+per aspect (`{aspects: {key: summary}}`), so the reader sees every aspect at a glance. Expanding
 a card fetches `/api/aspect-detail` for that single aspect on demand, which returns a **deep, structured
 reading** (`{aspect, detail}`) grounded in that chart's own data: the stars in the relevant palace and
 its trine/opposition, the ngũ hành balance and any excess/deficiency, the branch relationships
 (xung/hình/phá/hại), and the đại vận timeline — with concrete age ranges, đại vận and calendar years.
+
+### Nothing waits for everything — the reading arrives in pieces
+
+All eleven summaries used to come from **one** call. Measured on this deployment that call takes
+**23s**, and the client aborted its own request at 20s: the reader watched a spinner for twenty
+seconds and was then told "Lỗi kết nối", having read nothing. That is the whole complaint — a long
+wait, no sign of progress, and a connection error at the end of it — and it is fixed in three places
+at once.
+
+**1. The summary layer is generated in groups** (`llm.SUMMARY_GROUPS`, served by
+`POST /api/interpret/group`, exposed to the client as `config.aspectGroups`):
+
+| group | aspects | why |
+| ----- | ------- | --- |
+| 0 | `tong_quan`, `cong_viec`, `tai_bach` | The Mệnh–Tài–Quan trine **must** stay in one call: the deficient-trine directive requires each of the three to spend a sentence on the same structure, and split across calls they would argue it three times over. It is also what a reader looks at first, so it is the group that must arrive first. |
+| 1 | `suc_khoe`, `hon_nhan`, `gia_dinh` | |
+| 2 | `ban_be`, `phuc_duc`, `dien_trach` | |
+| 3 | `tu_tuc`, `huynh_de` | |
+
+Each group is its own cached reading (kind `aspect_group`, index = the group number), and the client
+renders each one **the moment it lands**, into its canonical position — so a group that comes back
+out of order still appears in the right place. Measured on a cold chart: **first three sections on
+screen at 7.5s** instead of 23s, all eleven by 20s, with a live "Đã xong 6/11 mục — các mục còn lại
+vẫn đang được luận giải…" footer in between. A group is 2-3 aspects rather than one because the
+chart brief dominates the input: eleven single-aspect calls would re-send it eleven times.
+
+A group missing from `SUMMARY_GROUPS` would simply never be summarised and nothing would say so, so
+`llm.py` reconciles the groups against `_ASPECTS` at import and puts anything new in a trailing
+group of its own. Adding an aspect therefore does not *require* touching the grouping — but put it
+where it belongs.
+
+**The one thing grouping costs.** The prompt tells the model that no two summaries may repeat each
+other's point, and it can only enforce that within a call — across groups it is on its own. The
+trine is the case where that would actually have hurt, and it is why those three are kept together;
+elsewhere each aspect is read from its own palace with its own focus, so the overlap risk is small
+and worth eight seconds of the reader's time. `interpret_aspects_subset` is otherwise the *identical*
+prompt, restricted to the keys asked for, so a group of three is read exactly as it would have been
+inside the batch of eleven.
+
+**A group that fails costs only its own cards.** It renders its message and a "Thử lại phần này"
+button in its own slot; the summaries already on screen stay, the panel counts as loaded, and the
+retry re-fetches just that group at the priority of something the reader is watching. This is the
+difference that matters: a failure used to wipe eleven sections, and now it wipes two or three.
+
+**Groups are also cheap when the panel was already read.** Before generating anything, the route
+peeks at the whole-panel `aspects` reading (`cache.peek`); if a batch call or a warm produced it —
+and it holds **every** key of this group — each group is answered from it in ~10ms with no model
+call at all. It must be every key: the model can omit one, `interpret_aspects_subset` stores `""`
+for those and only raises when all of them are empty, and serving a partial batch would blank those
+cards permanently (the client drops empty summaries, so nothing renders, nothing fails, and every
+later request peeks the same hole).
+
+**2. The đại vận panel is split the same way.** The period list is pure chart maths — 8 periods,
+every label computable from the chart already on screen — but it used to be withheld until the
+20-40s overview reading came back with it. `POST /api/dai-van/periods` returns just the periods
+(measured **0.3s**), so the client draws them (each already expandable) and slots the overview in
+above them when it arrives (measured 22s later). A failed overview now leaves a readable panel
+behind instead of an error page.
+
+**3. Nothing fires everything at once — client and server both queue.**
+
+* **In the client**, no AI call is made directly: they are scheduled (`aiSchedule`/`aiPost` in
+  `fate_reader.js`) and at most **`AI_CONCURRENCY` = 2** run at a time, highest priority first
+  (chat 25 > a card the reader is watching open 20 > compare 15 > the panel they just asked for
+  10-12 > a background progress-restore 4). Restoring a saved chart's progress re-opens the
+  summaries, the đại vận overview and every section the reader had expanded — a dozen calls in one
+  tick — which is exactly the "load nhiều quá rồi bị lỗi" case. They now go two at a time, in the
+  order a reader would want them. `aiPost` also retries once on an aborted/dropped connection or a
+  502/503/504, because a reading is idempotent and cached, so a blip costs 1.5s instead of an error
+  message.
+* **On the server**, warming (11 aspect details + 8 period details) is *speculative* work competing
+  with a reader who is waiting. `cache.foreground()` marks every reading a request is blocked on,
+  and a warm task waits (bounded, 25s) while any of them is in flight — so the reading being looked
+  at always goes first and warming fills the gaps. For the same reason the aspect details are now
+  warmed only once the **last** summary group has been asked for, not the first.
+* **And `llm._respond` retries a busy model**: a 429 or 5xx from terra — which shares one Azure
+  resource with the realtime deployments and FLUX — backs off (`Retry-After` when offered, else
+  1.5s then 3s, capped, inside a bounded budget) instead of surfacing as a connection error. A
+  non-429 4xx is our fault and is never retried.
+
+Client timeouts were wrong in the same way and are now generous enough to cover the call they wait
+on: a summary group 90s, the batch fallback and the đại vận overview 120s, chat 90s, the deep
+readings 180s. The old 20s default on `/api/interpret` was **below** the 23s the call takes.
+
 
 **Eleven aspects, one palace each.** `llm._ASPECTS` lists them and `llm._ASPECT_PALACE` binds each to
 the palace it is read from, which is also handed to the model in the prompt so a section cannot drift
@@ -606,9 +695,11 @@ through seven sections: **Phúc Đức, Tử Tức, Điền Trạch and Huynh Đ
 Phúc Đức is the palace a Vietnamese reader weighs second only to Mệnh, while Điền Trạch was being
 borrowed by the money section without ever being read on its own terms. Adding an aspect is
 additive: `llm._ASPECTS` (+ `_ASPECT_LABELS_EN`, `_ASPECT_PALACE`, `_ASPECT_FOCUS_VI`/`_EN`), the
-allow-list in `store._ASPECT_KEYS` so a saved chart can resume it, and `ASPECT_LABELS` + the render
-order in `fate_reader.js`. Everything else — warming, caching, the share picker, the PDF — is driven
-from those lists.
+allow-list in `store._ASPECT_KEYS` so a saved chart can resume it, and `ASPECT_LABELS` +
+`ASPECT_ORDER` in `fate_reader.js`. Put it in a `llm.SUMMARY_GROUPS` group too — it is not required
+(anything ungrouped is reconciled into a trailing group at import, so it can never silently go
+unread) but the grouping is what decides when the reader sees it. Everything else — warming,
+caching, the share picker, the PDF — is driven from those lists.
 
 For **health** (`suc_khoe`) the detail now **starts at the natal Tật Ách palace** — its chính tinh and
 exact brightness (or what it borrows), any Tuần/Triệt covering it, the malefics there — says what
@@ -937,15 +1028,23 @@ terra:
   period never both call terra: the second waits on the first and gets the cached result. terra is
   called **at most once** per `(chart, kind, index, lang)`.
 - **Pre-generation (warming).** Loading the đại vận overview kicks off background generation of *every*
-  eligible period's detail (`cache.warm_dai_van_details`); loading the aspect summaries warms *every*
-  aspect's deep reading (`cache.warm_aspect_details`); running a comparison warms its **Luận giải chi
-  tiết** (`cache.warm_compare_detail`). By the time the reader taps, it is usually
+  eligible period's detail (`cache.warm_dai_van_details`); asking for the **last** aspect summary group
+  warms *every* aspect's deep reading (`cache.warm_aspect_details`); running a comparison warms its
+  **Luận giải chi tiết** (`cache.warm_compare_detail`). By the time the reader taps, it is usually
   already cached, so the panel opens instantly instead of on a fresh 6000-token call. Saving a chart
-  warms the overview, all period details and all aspect details (`cache.warm_saved_chart`), so
+  warms the overview, all period details, every summary group and all aspect details
+  (`cache.warm_saved_chart`), so
   re-opening a saved chart is immediate. Warming runs on a small **bounded** pool
   (`cache._WARM_WORKERS`, 3) — terra shares one Azure key with realtime/FLUX and has real rate limits,
   so concurrency is capped rather than one-thread-per-period-per-user; a warm task that finds its key
   already cached returns at once.
+- **Warming stands aside for a reader who is waiting.** The pool caps how many warms run at once;
+  `cache.foreground()` decides *when* they run. Every reading a request is blocked on is marked, and
+  a warm task waits on that (bounded at `_WARM_YIELD_SECONDS`, 25s) before it starts — because
+  nineteen speculative calls queued ahead of the reader's own next section is precisely how a panel
+  ends up reporting a connection error. It cannot deadlock: a warm waits *before* it takes a key
+  lock, and a foreground call never waits on the gate at all, so the only thing it can ever wait for
+  is a warm already producing the very reading it wants.
 - **Language strategy.** The cache is keyed by language, and warming only warms the language the reader
   is currently viewing — switching language and re-opening generates that reading once, then caches it,
   so a switch never *re-*generates a reading it has produced before. This bounds terra cost (no eager
@@ -973,8 +1072,11 @@ accepts `refresh` (JSON `true`, or the strings `"1"/"true"/"yes"`, via `api._wan
   and the `fate_reader_readings` table, and the ordinary `cache.reading()` call that follows then
   misses and regenerates. `reading()` itself is untouched — the hot path has no refresh branch to get
   wrong — and the fresh answer is cached in the usual way, so the *next* reader pays nothing.
-- **A panel refreshes whole.** `/api/interpret` with `refresh` drops the summaries **and all six**
-  aspect deep readings (`cache.invalidate_aspects`); `/api/dai-van` drops the overview **and every
+- **A panel refreshes whole.** `/api/interpret` with `refresh` drops the summaries **and all eleven**
+  aspect deep readings (`cache.invalidate_aspects`, which also drops every `aspect_group` key so a
+  refresh cannot be answered from the progressive copy of the same text); `/api/interpret/group`
+  carries the same refresh — group 0 invalidates the whole panel, and every group additionally drops
+  its own key, so the order the groups arrive in cannot change the outcome; `/api/dai-van` drops the overview **and every
   period's detail** (`cache.invalidate_dai_van`); `/api/compare` drops that pair's narrative **and its
   deep reading** (`cache.invalidate_compare`). Refreshing summaries while the deep readings behind
   them stayed cached would hand back the very text the reader asked to be redone. The three detail
@@ -1190,12 +1292,20 @@ them.
 3. **Chart & readings** — a summary grid (dương lịch birth date, then âm lịch + năm can-chi, cục & Mệnh/Thân, ngũ hành chips with
    the strongest highlighted, a personality line, and the method/version card), the
    traditional 4×4 địa bàn (each palace positioned by its branch, Mệnh outlined, Thân badged, Tứ Hóa
-   in the accent colour), three reading panels: **Luận giải theo khía cạnh** (a summary of all six
-   aspects on demand, each expandable to a deep detailed reading), **Tử vi theo đại vận** (a whole-life
-   overview followed by one expandable button per period — each opens a detailed year-by-year reading
+   in the accent colour), three reading panels: **Luận giải theo khía cạnh** (a summary of all eleven
+   aspects, **arriving a few sections at a time** with a live "Đã xong 6/11 mục…" footer that says the
+   rest are still coming, each card expandable to a deep detailed reading), **Tử vi theo đại vận** (the
+   periods appear immediately — they are pure maths — with the whole-life
+   overview slotting in above them when it is written; each period opens a detailed year-by-year reading
    of that decade on demand; the list runs to the last period beginning at or before age 80), and **Đối thoại với AI** (a chat box,
    optionally spoken), and an **"Xuất thông tin" (Export details)** panel. "Lập lá số khác" returns to
    step 1.
+
+Nothing in these panels is all-or-nothing any more, and nothing fires at once: the reading is fetched
+in pieces, each piece renders on arrival, a piece that fails offers its own retry, and every AI
+request goes through a two-at-a-time priority queue. See
+[Nothing waits for everything](#nothing-waits-for-everything--the-reading-arrives-in-pieces) for the
+measurements and the reasoning.
 
 All asynchronous action buttons use the shared `setButtonLoading()` helper: they become disabled,
 announce `aria-busy="true"`, show a small animated spinner, and replace their label with the English
@@ -1466,7 +1576,7 @@ the database are configured (`/config` `auth` and `save`).
 #### Resuming reading progress
 
 A saved chart is a **profile**, so the app remembers **where in the reading the user left off** and
-resumes there next time — the reader never has to re-open the six-aspect summaries, re-expand a
+resumes there next time — the reader never has to re-open the aspect summaries, re-expand a
 particular aspect's deep reading, re-open the đại vận overview or re-expand a period they had already
 read. It works across sessions, devices and **either language**.
 
@@ -1492,7 +1602,10 @@ read. It works across sessions, devices and **either language**.
   aspect summaries and/or đại vận overview the reader had opened, then re-expands exactly the aspect
   and period details they had viewed, by locating each rendered card via its `data-aspect` /
   `data-period` attribute and triggering the same open path a click would. A `state.restoringProgress`
-  guard stops that replay from re-saving what it is replaying.
+  guard stops that replay from re-saving what it is replaying — and also drops every replayed request
+  to the bottom of the AI queue (priority 4), because a dozen restored sections must not out-rank the
+  panel the reader is looking at. The replay is what made "load nhiều quá rồi bị lỗi" reproducible;
+  it is now the case the scheduler is tuned for.
 - **Across a language switch.** Switching Tiếng Việt ↔ English re-renders the board and readings
   (which clears the panels), so `setLang` snapshots the loaded chart's progress and calls
   `restoreProgress` again in the new language — the reader keeps their exact place, now translated.
@@ -1610,9 +1723,16 @@ hides itself.
 
 | Condition | Effect |
 | --------- | ------ |
-| terra unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes (`/api/interpret`, `/api/aspect-detail`, `/api/dai-van`, `/api/chat`) return 503/502, never 500. `/api/translate` returns the glossary-only map, so the English board keeps its structural terms in English and any remaining proper noun falls back to Vietnamese. |
+| terra unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes (`/api/interpret`, `/api/interpret/group`, `/api/aspect-detail`, `/api/dai-van`, `/api/chat`) return 503/502, never 500. `/api/dai-van/periods` is unaffected — it never calls the model. `/api/translate` returns the glossary-only map, so the English board keeps its structural terms in English and any remaining proper noun falls back to Vietnamese. |
 | Reading cache DB down / unconfigured | The `fate_reader_readings` cache falls back to the in-process LRU tier (still instant within a process), and failing that to generating on demand — i.e. exactly the pre-cache behaviour. Warming is best-effort and no-ops when the reading is already cached or terra is off. A cache failure never surfaces to the reader and never 500s. |
-| Aspect summary loaded, detail failing | Each aspect card shows its summary regardless; if expanding one fails to fetch its deep reading the card shows a localised note in place and stays usable, and other aspects are unaffected. Details are fetched only on expand, warmed in the background on summary load, and cached server-side (per chart+aspect+lang) plus per aspect in `state.aspectDetails` for the session. A failed reading is not cached, so a retry can succeed. |
+| Aspect summary loaded, detail failing | Each aspect card shows its summary regardless; if expanding one fails to fetch its deep reading the card shows a localised note in place and stays usable, and other aspects are unaffected. Details are fetched only on expand, warmed in the background once the last summary group has been asked for, and cached server-side (per chart+aspect+lang) plus per aspect in `state.aspectDetails` for the session. A failed reading is not cached, so a retry can succeed. |
+| One summary group fails (slow/busy model, a dropped connection) | Only that group's 2-3 cards are lost: the slot shows a localised message and a **"Thử lại phần này"** button, the summaries already on screen stay, and the panel still counts as loaded (so Làm mới and the section pickers work). Retrying re-fetches just that group at watching-the-screen priority. Verified by breaking the connection mid-load: 6 cards survived, 2 parts offered retries, one retry restored its 3 cards in the right order. |
+| A retry is still in flight when the panel is reloaded | Each run of a panel takes a generation number (`state.aspectsRun` / `daiVanRun`) and every handler drops out if it is no longer the current run — so a held-open retry cannot render pre-refresh text into the panel that replaced it. `insertAspectCard` also replaces a card for the same aspect rather than adding a second one. Verified by holding a retry open across a "Làm mới": 11 cards, no duplicates, no stray failure notes, buttons re-enabled. |
+| A group's request rejects for an unexpected reason | The panel still settles: the completion handler counts a rejection as a settled group, and a non-fallback rejection reaching the top calls `finish()`. Without that the Load/Làm mới buttons stayed disabled for the session and `restoringProgress` stuck true, which silently stops every progress save. |
+| A malformed chart is posted by hand | Every reading route catches `_CHART_ERRORS` (`AttributeError`, `IndexError`, `KeyError`, `TypeError`, `ValueError`) around the model call as well as validating the shape, so a `daiVan` of non-dicts is **400 `invalid_request`**, never a 500 with a traceback. |
+| Model busy (429) or a 5xx from terra | `llm._respond` backs off and retries twice (honouring `Retry-After`, else 1.5s/3s, inside a bounded budget), and the client retries once more on a 502/503/504 or an aborted connection. Only a persistent failure reaches the reader, and then only as that one section's error. |
+| Grouped route missing (an older server) | The client falls back to the whole-panel `/api/interpret` automatically on a 404/405, with a timeout that actually covers the call. The reader loses the progressive fill-in, nothing else. |
+| `/api/dai-van/periods` fails or the overview does | The two are independent: the periods are pure maths (no model), so a failed overview leaves the full, expandable period list on screen with a note where the overview would be, and a failed periods call still gets the list back from the overview response. |
 | English UI, chart just cast | The board renders immediately in Vietnamese, then `/api/translate` fills in English proper nouns/prose in place (a few seconds cold, ~1–2s once the process's star vocabulary is cached). A translate failure leaves the Vietnamese board untouched — never an error to the user. |
 | Browser without `SpeechRecognition` | The **birth-input and save-name** mics hide (a hint tells the user to type). The **chat** mic still works whenever `/config` `voice` is true (the Azure server-token path doesn't need `SpeechRecognition`); it hides only when Azure voice is also off. Everything else works. |
 | Chat voice: Azure Speech or terra unconfigured | `/config` `voice:false`; the chat mic falls back to the browser `SpeechRecognition` where available, else hides. `POST /speech/token` → 502/503 and `POST /api/voice` → 503/502, never 500. |

@@ -39,6 +39,9 @@
     compareDetail: null, // cached đại-vận-based deep comparison reading, cleared when the pair changes
     tr: {},             // {vi: en} translation map for the English chart board (empty in Vietnamese)
     aspectDetails: {},  // {aspectKey: detailText} deep readings fetched lazily when a card is expanded
+    aspectGroups: null, // server-owned grouping of the summary layer (from /config), loaded in groups
+    aspectsRun: 0,      // generation counter for the aspects panel — a response from an older run is
+    daiVanRun: 0,       // dropped rather than rendered into the panel that replaced it (same for đại vận)
     voiceAzure: false,  // Azure Speech server-token dictation available for the chat (config.voice)
     speechSdkUrl: "",   // URL of the vendored Speech SDK bundle, loaded on demand
     // Reading progress for the loaded saved chart: which interpretation sections the reader has
@@ -209,6 +212,9 @@
       "err.casting": "Đang lập lá số…",
       "err.conn": "Có lỗi kết nối. Vui lòng thử lại.",
       "read.loading": "Đang luận giải…",
+      "read.loadingPart": "Đã xong {done}/{total} mục — các mục còn lại vẫn đang được luận giải…",
+      "read.refreshingPart": "Đang tạo lại — đã xong {done}/{total} mục…",
+      "read.retryPart": "Thử lại phần này",
       "read.loadingDaiVan": "Đang luận giải đại vận…",
       "read.refresh": "Làm mới",
       "read.refreshHint": "Tạo lại luận giải mới, không dùng bản đã lưu",
@@ -428,6 +434,9 @@
       "err.casting": "Casting your chart…",
       "err.conn": "Connection error. Please try again.",
       "read.loading": "Interpreting…",
+      "read.loadingPart": "{done} of {total} sections ready — the rest are still being interpreted…",
+      "read.refreshingPart": "Generating again — {done} of {total} sections ready…",
+      "read.retryPart": "Retry this part",
       "read.loadingDaiVan": "Interpreting the major life periods…",
       "read.refresh": "Refresh",
       "read.refreshHint": "Generate the reading again instead of reusing the saved one",
@@ -662,6 +671,80 @@
         return { ok: r.ok, status: r.status, data: data };
       });
     }, function (e) { clear(); throw e; });
+  }
+
+  // --- Scheduling AI requests -------------------------------------------------
+  //
+  // Every reading is a 2-40s call to one shared model deployment, and the page can easily want six
+  // at once: restoring a saved chart re-opens the summaries, the đại vận overview and every section
+  // the reader had expanded, all in the same tick. Fired together they queue behind each other on
+  // the server, out-run the model's rate limit and come back as errors — which is exactly the
+  // "load nhiều quá rồi bị lỗi" the reader reported, and it lands on the *whole* screen at once.
+  //
+  // So no AI call is made directly: they are enqueued here and run at most AI_CONCURRENCY at a time,
+  // highest priority first. A tap the reader is watching (expanding a card) outranks a background
+  // restore, so the thing being looked at is always the thing being fetched.
+  var AI_CONCURRENCY = 2;
+  var aiQueue = [];
+  var aiRunning = 0;
+  var aiSeq = 0;
+
+  // priority: bigger runs first. 0 = background/restore, 10 = the panel the reader just asked for,
+  // 20 = a card they are watching open right now.
+  function aiSchedule(run, priority) {
+    return new Promise(function (resolve, reject) {
+      aiQueue.push({
+        run: run,
+        priority: priority || 0,
+        seq: aiSeq++,
+        resolve: resolve,
+        reject: reject,
+      });
+      aiPump();
+    });
+  }
+
+  function aiPump() {
+    while (aiRunning < AI_CONCURRENCY && aiQueue.length) {
+      // Highest priority, then oldest — a stable order, so nothing can be starved by later work.
+      var best = 0;
+      for (var i = 1; i < aiQueue.length; i++) {
+        if (aiQueue[i].priority > aiQueue[best].priority ||
+          (aiQueue[i].priority === aiQueue[best].priority && aiQueue[i].seq < aiQueue[best].seq)) best = i;
+      }
+      var job = aiQueue.splice(best, 1)[0];
+      aiRunning++;
+      var done = function () { aiRunning--; aiPump(); };
+      try {
+        Promise.resolve(job.run()).then(function (v) { done(); job.resolve(v); },
+          function (e) { done(); job.reject(e); });
+      } catch (e) { done(); job.reject(e); }
+    }
+  }
+
+  // A scheduled POST that also retries once when the *connection* failed (an abort on timeout, a
+  // dropped socket, or a 502/503/504 from a busy backend). A reading is idempotent and cached
+  // server-side, so a second attempt is cheap and usually succeeds — far better than showing a
+  // reader "Lỗi kết nối" for a blip.
+  function aiPost(path, body, opts) {
+    opts = opts || {};
+    var attempts = opts.retries === undefined ? 1 : opts.retries;
+    var attempt = function (left) {
+      return postJSON(path, body, opts).then(function (res) {
+        if (!res.ok && left > 0 && (res.status === 502 || res.status === 503 || res.status === 504)) {
+          return delay(1500).then(function () { return attempt(left - 1); });
+        }
+        return res;
+      }, function (err) {
+        if (left > 0) return delay(1500).then(function () { return attempt(left - 1); });
+        throw err;
+      });
+    };
+    return aiSchedule(function () { return attempt(attempts); }, opts.priority);
+  }
+
+  function delay(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
   }
 
   // Keep async actions visibly in progress and prevent duplicate submissions. The English label is
@@ -2554,6 +2637,11 @@
   function loadConfig() {
     fetch(BASE + "/config").then(function (r) { return r.json(); }).then(function (cfg) {
       state.aiEnabled = !!cfg.ai;
+      // How the summary layer is split into progressively-loaded groups. Server-owned, so adding an
+      // aspect never needs a matching edit here; DEFAULT_ASPECT_GROUPS covers a failed /config.
+      if (Array.isArray(cfg.aspectGroups) && cfg.aspectGroups.length) {
+        state.aspectGroups = cfg.aspectGroups.filter(function (g) { return Array.isArray(g) && g.length; });
+      }
       state.saveEnabled = !!cfg.save;
       state.emailEnabled = !!cfg.email;
       var sharePanel = $("fr-share-panel");
@@ -3049,9 +3137,9 @@
     // server has dropped it too, so the next expand fetches a genuinely new one.
     if (refresh) state.compareDetail = null;
     setCompareStatus(t(refresh ? "read.refreshing" : "compare.comparing"), false);
-    postJSON("/api/compare", {
+    aiPost("/api/compare", {
       chart: state.chart, otherId: otherId, lang: lang, refresh: !!refresh,
-    }, { timeoutMs: 60000 }).then(function (res) {
+    }, { timeoutMs: 120000, priority: 15 }).then(function (res) {
       setButtonLoading(btn, false);
       setRefreshBusy("fr-refresh-compare", false);
       if (!res.ok || !res.data || !res.data.comparison) {
@@ -3205,9 +3293,9 @@
       return;
     }
     detail.innerHTML = '<p class="fr-spinner">' + t("read.detailLoading") + "</p>";
-    postJSON("/api/compare/detail", {
+    aiPost("/api/compare/detail", {
       chart: state.chart, otherId: state.lastCompareId, lang: lang,
-    }, { timeoutMs: 180000 }).then(function (res) {
+    }, { timeoutMs: 180000, priority: 20 }).then(function (res) {
       if (!res.ok || !res.data || !res.data.detail) {
         detail.innerHTML = '<p class="fr-note"></p>';
         detail.querySelector("p").textContent =
@@ -3392,67 +3480,344 @@
     if (btn && body && body.hidden) btn.click();
   }
 
-  // Load the six-aspect summaries (the click handler and progress-restore share this). `cb` runs
-  // after the summaries render (or on failure, so a restore never hangs). With `refresh` the server
-  // is told to forget what it cached for this chart and ask the model again — see initReadings().
+  // Load the aspect summaries — progressively. `cb` runs once every group has settled (or failed,
+  // so a restore never hangs). With `refresh` the server is told to forget what it cached for this
+  // chart and ask the model again — see initReadings().
+  //
+  // Eleven summaries used to arrive as one response, which meant one 20-40s stare at a spinner and
+  // one all-or-nothing failure. They now arrive in groups of two or three: each is rendered the
+  // moment it lands, a footer says how many sections are in and that more are still coming, and a
+  // group that fails offers its own retry instead of wiping the panel. The groups themselves are
+  // scheduled (AI_CONCURRENCY at a time) so the panel never fires eleven aspects' worth of work at
+  // the model in one breath.
   function runLoadAspects(cb, refresh) {
     var btn = $("fr-load-aspects");
     setButtonLoading(btn, true);
     setRefreshBusy("fr-refresh-aspects", true);
     var target = $("fr-aspects");
-    target.innerHTML = '<p class="fr-spinner">' + t(refresh ? "read.refreshing" : "read.loading") + "</p>";
+    target.innerHTML = "";
+    // Which run this is. A "Thử lại phần này" button stays clickable after the panel settles, and
+    // "Làm mới" is enabled at the same moment — so a retry can still be in flight when the panel is
+    // reloaded, and its response would otherwise be rendered into the *new* panel as a duplicate
+    // card holding pre-refresh text. Every handler below checks it is still the current run.
+    state.aspectsRun = (state.aspectsRun || 0) + 1;
+    var runId = state.aspectsRun;
+    var current = function () { return state.aspectsRun === runId; };
     // A refreshed panel must not redisplay the deep readings it just asked to be redone; the server
     // has dropped them too, so the next expand fetches a genuinely new one.
     if (refresh) state.aspectDetails = {};
-    postJSON("/api/interpret", { chart: state.chart, lang: lang, refresh: !!refresh }).then(function (res) {
+
+    var groups = aspectGroups();
+    var total = 0;
+    groups.forEach(function (g) { total += g.length; });
+
+    var hint = document.createElement("p");
+    hint.className = "fr-note fr-aspects-hint";
+    hint.textContent = t("read.summaryHint");
+    target.appendChild(hint);
+
+    var progress = document.createElement("div");
+    progress.className = "fr-progress";
+    progress.setAttribute("role", "status");
+    progress.setAttribute("aria-live", "polite");
+    var spin = document.createElement("span");
+    spin.className = "fr-progress-dot";
+    var msg = document.createElement("span");
+    msg.className = "fr-progress-text";
+    progress.appendChild(spin);
+    progress.appendChild(msg);
+    target.appendChild(progress);
+
+    var done = 0, loaded = 0, failed = 0, settled = false;
+    var setProgress = function () {
+      msg.textContent = t(refresh ? "read.refreshingPart" : "read.loadingPart")
+        .replace("{done}", loaded).replace("{total}", total);
+    };
+    setProgress();
+
+    var finish = function () {
+      if (settled) return;
+      settled = true;
+      progress.remove();
       setRefreshBusy("fr-refresh-aspects", false);
-      if (!res.ok) {
-        target.innerHTML = '<p class="fr-note"></p>';
-        target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
-        setButtonLoading(btn, false);
+      setButtonLoading(btn, false);
+      if (!loaded) {
+        // Every group that failed already shows its own message and its own retry, so the panel
+        // only speaks for itself when nothing failed and nothing came back either.
+        if (!failed) {
+          var note = document.createElement("p");
+          note.className = "fr-note";
+          note.textContent = t("read.empty");
+          target.appendChild(note);
+        }
         if (cb) cb(false);
         return;
       }
-      renderAspects(res.data.aspects);
       markAspectsLoaded();
       showRefresh("fr-refresh-aspects");
-      setButtonLoading(btn, false);
+      refreshPickers();
       if (cb) cb(true);
-    }).catch(function () {
-      setRefreshBusy("fr-refresh-aspects", false);
-      target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
-      setButtonLoading(btn, false);
-      if (cb) cb(false);
+    };
+
+    // `retry` is a re-run of one group after the panel has already settled: it renders into the
+    // same slot but must not re-run the whole-panel bookkeeping (which would double-count, or
+    // report a failure the reader has just fixed).
+    var loadGroup = function (index, retry) {
+      var slot = groupSlot(target, index, progress);
+      slot.innerHTML = "";
+      if (retry) {
+        var wait = document.createElement("p");
+        wait.className = "fr-spinner";
+        wait.textContent = t("read.loading");
+        slot.appendChild(wait);
+      }
+      return aiPost("/api/interpret/group",
+        { chart: state.chart, lang: lang, group: index, refresh: !!refresh },
+        { timeoutMs: 90000, priority: retry ? 20 : (index === 0 ? 12 : 10 - index) }
+      ).then(function (res) {
+        if (!current()) return;
+        if (!res.ok) {
+          // The route is missing (an older server): fall back to the one-shot panel rather than
+          // showing eleven empty cards. Signalled by rejecting with a sentinel the caller catches.
+          // Only the initial run may do that — a retry has no Promise.all above it to catch the
+          // sentinel, so for a retry a 404 is simply this part failing again.
+          if ((res.status === 404 || res.status === 405) && !retry) throw { frFallback: true };
+          groupFailed(slot, index, (res.data && res.data.message) || t("read.fail"), loadGroup);
+          if (!retry) failed++;
+          return;
+        }
+        slot.remove();
+        var got = res.data && res.data.aspects ? res.data.aspects : {};
+        Object.keys(got).forEach(function (key) {
+          if (!got[key]) return;
+          if (insertAspectCard(target, key, got[key], progress)) loaded++;
+        });
+        if (retry) {
+          failed = Math.max(0, failed - 1);
+          markAspectsLoaded();
+          showRefresh("fr-refresh-aspects");
+        } else {
+          setProgress();
+        }
+        refreshPickers();
+      }, function (err) {
+        if (err && err.frFallback) throw err;
+        if (!current()) return;
+        groupFailed(slot, index, t("read.conn"), loadGroup);
+        if (!retry) failed++;
+      }).then(function () {
+        if (retry) return;
+        done++;
+        if (done >= groups.length) finish();
+      }, function (err) {
+        // Only the fallback sentinel may escape: anything else reaching here (an unexpected throw
+        // in a handler above, or a retry that 404s) would otherwise skip `done++` and leave the
+        // panel wedged — buttons disabled for the session, and `restoringProgress` stuck true,
+        // which silently stops every progress save.
+        if (err && err.frFallback) throw err;
+        if (retry) return;
+        done++;
+        if (done >= groups.length) finish();
+      });
+    };
+
+    var runAll = function () {
+      var chain = [];
+      for (var i = 0; i < groups.length; i++) chain.push(loadGroup(i));
+      return Promise.all(chain);
+    };
+
+    runAll().catch(function (err) {
+      if (!current()) return;
+      if (!(err && err.frFallback)) { finish(); return; }
+      settled = true;
+      // One shot, the old way, with a timeout that actually covers the call it is waiting for.
+      progress.remove();
+      target.innerHTML = '<p class="fr-spinner">' + t(refresh ? "read.refreshing" : "read.loading") + "</p>";
+      aiPost("/api/interpret", { chart: state.chart, lang: lang, refresh: !!refresh },
+        { timeoutMs: 120000, priority: 12 }).then(function (res) {
+        if (!current()) return;
+        setRefreshBusy("fr-refresh-aspects", false);
+        setButtonLoading(btn, false);
+        if (!res.ok) {
+          target.innerHTML = '<p class="fr-note"></p>';
+          target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
+          if (cb) cb(false);
+          return;
+        }
+        renderAspects(res.data.aspects);
+        markAspectsLoaded();
+        showRefresh("fr-refresh-aspects");
+        if (cb) cb(true);
+      }).catch(function () {
+        if (!current()) return;
+        setRefreshBusy("fr-refresh-aspects", false);
+        setButtonLoading(btn, false);
+        target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
+        if (cb) cb(false);
+      });
     });
   }
 
-  // Load the đại vận overview + periods (shared by the click handler and progress-restore).
+  // The canonical render order. A group can arrive before an earlier one does, so every card is
+  // placed at its own position rather than appended where it landed.
+  var ASPECT_ORDER = ["tong_quan", "cong_viec", "tai_bach", "suc_khoe", "hon_nhan", "ban_be",
+    "gia_dinh", "phuc_duc", "dien_trach", "tu_tuc", "huynh_de"];
+
+  // The server's grouping (from /config) — the fallback keeps the panel working if /config was
+  // never reached, and matches llm.SUMMARY_GROUPS.
+  var DEFAULT_ASPECT_GROUPS = [
+    ["tong_quan", "cong_viec", "tai_bach"],
+    ["suc_khoe", "hon_nhan", "gia_dinh"],
+    ["ban_be", "phuc_duc", "dien_trach"],
+    ["tu_tuc", "huynh_de"],
+  ];
+
+  function aspectGroups() {
+    var g = state.aspectGroups;
+    return (g && g.length) ? g : DEFAULT_ASPECT_GROUPS;
+  }
+
+  function insertAspectCard(target, key, text, before) {
+    var order = ASPECT_ORDER.indexOf(key);
+    if (order === -1) order = ASPECT_ORDER.length;
+    // One card per aspect, always: a late response must replace its card, never sit beside it.
+    var previous = target.querySelector('.fr-aspect[data-aspect="' + key + '"]');
+    if (previous) previous.remove();
+    var card = buildAspectCard(key, text);
+    card.setAttribute("data-order", order);
+    var existing = target.querySelectorAll(".fr-aspect");
+    var anchor = null;
+    for (var i = 0; i < existing.length; i++) {
+      if (parseInt(existing[i].getAttribute("data-order"), 10) > order) { anchor = existing[i]; break; }
+    }
+    target.insertBefore(card, anchor || childOf(target, before));
+    return !previous; // false when this replaced a card, so a count of cards stays exact
+  }
+
+  // insertBefore throws if the reference node is not a child — and the progress footer these
+  // helpers aim at is removed once the panel settles, which is exactly when a reader retries a
+  // failed part. Resolve it to null instead of letting the whole retry die mid-render.
+  function childOf(parent, node) {
+    return (node && node.parentNode === parent) ? node : null;
+  }
+
+  // A per-group placeholder, so a failure (or a retry) is scoped to the two or three cards it
+  // covers instead of the whole panel.
+  function groupSlot(target, index, before) {
+    var slot = target.querySelector('.fr-group-slot[data-group="' + index + '"]');
+    if (slot) return slot;
+    slot = document.createElement("div");
+    slot.className = "fr-group-slot";
+    slot.setAttribute("data-group", index);
+    target.insertBefore(slot, childOf(target, before));
+    return slot;
+  }
+
+  function groupFailed(slot, index, message, retry) {
+    slot.innerHTML = "";
+    var note = document.createElement("p");
+    note.className = "fr-note fr-group-fail";
+    note.textContent = message;
+    var again = document.createElement("button");
+    again.type = "button";
+    again.className = "fr-btn fr-btn-ghost fr-btn-sm";
+    again.textContent = t("read.retryPart");
+    again.addEventListener("click", function () {
+      again.disabled = true;
+      retry(index, true);
+    });
+    note.appendChild(document.createTextNode(" "));
+    note.appendChild(again);
+    slot.appendChild(note);
+  }
+
+  // Load the đại vận panel (shared by the click handler and progress-restore) — in two steps, so
+  // the reader gets something to read straight away. The period list is pure chart maths and comes
+  // back in milliseconds; the overview above it is a 20-40s reading, and waiting for it meant an
+  // empty panel and, when the wait ran long, a bare "connection error" with nothing to show for it.
+  // So: draw the periods (each already expandable), keep a placeholder where the overview will go,
+  // and slot the reading in when it lands. A failed overview now costs only its own block.
   function runLoadDaiVan(cb, refresh) {
     var btn = $("fr-load-daivan");
     setButtonLoading(btn, true);
     setRefreshBusy("fr-refresh-daivan", true);
     var target = $("fr-daivan");
-    target.innerHTML = '<p class="fr-spinner">' + t(refresh ? "read.refreshing" : "read.loadingDaiVan") + "</p>";
-    postJSON("/api/dai-van", { chart: state.chart, lang: lang, refresh: !!refresh }, { timeoutMs: 90000 }).then(function (res) {
+    target.innerHTML = "";
+    // Same guard as the aspects panel: a reload while the overview is still in flight must not have
+    // the old response rendered into the new panel (see runLoadAspects).
+    state.daiVanRun = (state.daiVanRun || 0) + 1;
+    var runId = state.daiVanRun;
+    var current = function () { return state.daiVanRun === runId; };
+
+    var placeholder = document.createElement("div");
+    placeholder.className = "fr-progress fr-dv-pending";
+    placeholder.setAttribute("role", "status");
+    placeholder.setAttribute("aria-live", "polite");
+    var dot = document.createElement("span");
+    dot.className = "fr-progress-dot";
+    var msg = document.createElement("span");
+    msg.className = "fr-progress-text";
+    msg.textContent = t(refresh ? "read.refreshing" : "read.loadingDaiVan");
+    placeholder.appendChild(dot);
+    placeholder.appendChild(msg);
+    target.appendChild(placeholder);
+
+    var finish = function (ok) {
       setRefreshBusy("fr-refresh-daivan", false);
-      if (!res.ok) {
-        target.innerHTML = '<p class="fr-note"></p>';
-        target.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
-        setButtonLoading(btn, false);
-        if (cb) cb(false);
-        return;
-      }
-      renderDaiVan(res.data.summary, res.data.periods);
-      markDaiVanLoaded();
-      showRefresh("fr-refresh-daivan");
       setButtonLoading(btn, false);
-      if (cb) cb(true);
-    }).catch(function () {
-      setRefreshBusy("fr-refresh-daivan", false);
-      target.innerHTML = '<p class="fr-note">' + t("read.conn") + "</p>";
-      setButtonLoading(btn, false);
-      if (cb) cb(false);
-    });
+      if (cb) cb(ok);
+    };
+
+    // Step 1 — the periods. Deterministic, so it is not scheduled behind the AI queue.
+    postJSON("/api/dai-van/periods", { chart: state.chart, lang: lang }, { timeoutMs: 20000 })
+      .then(function (res) {
+        if (!current()) return;
+        if (res.ok && res.data && res.data.periods && res.data.periods.length) {
+          renderDaiVanPeriods(target, res.data.periods);
+          refreshPickers();
+        }
+      }).catch(function () { /* the overview call below still renders the periods it returns */ })
+      .then(function () {
+        // Step 2 — the overview.
+        return aiPost("/api/dai-van", { chart: state.chart, lang: lang, refresh: !!refresh },
+          { timeoutMs: 120000, priority: 11 });
+      })
+      .then(function (res) {
+        if (!current()) return;
+        placeholder.remove();
+        if (!res.ok) {
+          var note = document.createElement("p");
+          note.className = "fr-note fr-group-fail";
+          note.textContent = (res.data && res.data.message) || t("read.fail");
+          target.insertBefore(note, target.firstChild);
+          // The periods may already be on screen and readable, so this is only a whole-panel
+          // failure when nothing was drawn at all.
+          var drawn = target.querySelector(".fr-dv-period");
+          if (drawn) { markDaiVanLoaded(); showRefresh("fr-refresh-daivan"); }
+          finish(!!drawn);
+          return;
+        }
+        if (!target.querySelector(".fr-dv-period")) {
+          renderDaiVanPeriods(target, res.data.periods);
+        }
+        renderDaiVanSummary(target, res.data.summary);
+        markDaiVanLoaded();
+        showRefresh("fr-refresh-daivan");
+        refreshPickers();
+        finish(true);
+      })
+      .catch(function () {
+        if (!current()) return;
+        placeholder.remove();
+        var note = document.createElement("p");
+        note.className = "fr-note fr-group-fail";
+        note.textContent = t("read.conn");
+        target.insertBefore(note, target.firstChild);
+        var drawn = target.querySelector(".fr-dv-period");
+        if (drawn) { markDaiVanLoaded(); showRefresh("fr-refresh-daivan"); }
+        finish(!!drawn);
+      });
   }
 
   // The refresh control only makes sense once there is a reading on screen to redo, so it appears
@@ -3619,7 +3984,11 @@
     }
     setButtonLoading(btn, true);
     detail.innerHTML = '<p class="fr-spinner">' + t("read.detailLoading") + "</p>";
-    postJSON("/api/aspect-detail", { chart: state.chart, aspect: key, lang: lang }, { timeoutMs: 180000 }).then(function (res) {
+    // Scheduled, and at the priority of something the reader is watching open — unless we are
+    // replaying saved progress, where a dozen of these are queued at once and none is being
+    // watched, so they must not push the panel the reader actually asked for down the queue.
+    aiPost("/api/aspect-detail", { chart: state.chart, aspect: key, lang: lang },
+      { timeoutMs: 180000, priority: state.restoringProgress ? 4 : 20 }).then(function (res) {
       setButtonLoading(btn, false);
       if (!res.ok || !res.data || !res.data.detail) {
         detail.innerHTML = '<p class="fr-note"></p>';
@@ -3723,7 +4092,8 @@
     toggle.dataset.loaded = "1";
     setButtonLoading(toggle, true);
     body.innerHTML = '<p class="fr-spinner">' + t("read.loadingDaiVanDetail") + "</p>";
-    postJSON("/api/dai-van/detail", { chart: state.chart, index: period.index, lang: lang }, { timeoutMs: 180000 })
+    aiPost("/api/dai-van/detail", { chart: state.chart, index: period.index, lang: lang },
+      { timeoutMs: 180000, priority: state.restoringProgress ? 4 : 20 })
       .then(function (res) {
         setButtonLoading(toggle, false);
         if (!res.ok) {
@@ -3740,31 +4110,34 @@
       });
   }
 
-  function renderDaiVan(summary, periods) {
-    var target = $("fr-daivan");
-    target.innerHTML = "";
+  // The overview block, placed above the periods. Replaces whatever placeholder is standing in for
+  // it, so the panel can show the periods first and fill the reading in when it arrives.
+  function renderDaiVanSummary(target, summary) {
+    var old = target.querySelector(".fr-dv-summary");
+    if (old) old.remove();
+    if (!summary || !summary.trim()) return null;
+    var sum = document.createElement("div");
+    sum.className = "fr-dv-summary";
+    var h = document.createElement("h4");
+    h.textContent = t("daivan.summaryTitle");
+    sum.appendChild(h);
+    summary.split(/\n+/).forEach(function (para) {
+      if (!para.trim()) return;
+      var p = document.createElement("p");
+      p.textContent = para.trim();
+      sum.appendChild(p);
+    });
+    target.insertBefore(sum, target.firstChild);
+    return sum;
+  }
 
-    // 1) The overview.
-    if (summary && summary.trim()) {
-      var sum = document.createElement("div");
-      sum.className = "fr-dv-summary";
-      var h = document.createElement("h4");
-      h.textContent = t("daivan.summaryTitle");
-      sum.appendChild(h);
-      summary.split(/\n+/).forEach(function (para) {
-        if (!para.trim()) return;
-        var p = document.createElement("p");
-        p.textContent = para.trim();
-        sum.appendChild(p);
-      });
-      target.appendChild(sum);
-    }
-
-    // 2) One expandable button per period (server-side: every period beginning at or before age 80,
-    //    each showing its full ten-year span, matching the đại hạn printed in the chart cells).
+  // One expandable button per period (server-side: every period beginning at or before age 80, each
+  // showing its full ten-year span, matching the đại hạn printed in the chart cells). This is pure
+  // chart maths — no model call — so it is drawn before the overview is asked for.
+  function renderDaiVanPeriods(target, periods) {
     if (!periods || !periods.length) return;
     var hint = document.createElement("p");
-    hint.className = "fr-note";
+    hint.className = "fr-note fr-dv-hint";
     hint.textContent = t("daivan.detailHint");
     target.appendChild(hint);
 
@@ -3812,7 +4185,6 @@
       wrap.appendChild(body);
       target.appendChild(wrap);
     });
-    refreshPickers();
   }
 
   function sendChat() {
@@ -3826,12 +4198,12 @@
     var thinking = appendMsg("ai", t("chat.thinking"));
     var sendButton = $("fr-chat-send");
     setButtonLoading(sendButton, true);
-    postJSON("/api/chat", {
+    aiPost("/api/chat", {
       chart: state.chart,
       question: q,
       history: state.chatHistory.slice(0, -1),
       lang: lang,
-    }).then(function (res) {
+    }, { timeoutMs: 90000, priority: 25 }).then(function (res) {
       var answer = res.ok ? res.data.answer : ((res.data && res.data.message) || t("chat.fail"));
       thinking.textContent = answer;
       setButtonLoading(sendButton, false);
