@@ -519,13 +519,29 @@ exact brightness (or what it borrows), any Tuần/Triệt covering it, the malef
 Earth→spleen-stomach/joints), explaining each from the chart's imbalances and branch clashes. It used
 to be told to *open with the viewing year*, which is why a reader found the Health section re-telling
 the annual reading and never reading Tật Ách; the year now gets **at most one closing sentence**,
-phrased as pace and routine check-ups. For **money** (`tai_bach`) it reads
+phrased as pace and routine check-ups. That instruction alone was not enough — the same reader came
+back with a section that still had *not one sentence about the natal chart* and was entirely about
+2026 — so the rule is now stated twice over: as a **global** persona rule (natal layer first, time
+layer last, in every aspect section — see [Weight, not a list](#weight-not-a-list--how-a-section-is-allowed-to-argue)),
+and in the health prompt itself, which says outright that a section ending with no sentence about
+natal Tật Ách **has failed**. For **money** (`tai_bach`) it reads
 Tài Bạch first (or the chính tinh it borrows when vô chính diệu), then the Mệnh–Tài–Quan trine and
 Điền Trạch as the store of wealth, and must say where money comes from, whether it accumulates, and
 what drains it — naming the Hóa Lộc/Lộc Tồn that feed it and the Hóa Kỵ, Không/Kiếp, Triệt/Tuần that
 do not. Money is an **aspect of its own**, not a paragraph inside Công việc: the chart has a
 dedicated wealth palace and a reading without it left the reader's most concrete question
 unanswered.
+
+**The summary layer is a whole-life overview, and no summary is framed on a year**
+(`llm._SUMMARY_SCOPE_VI` / `_EN`). The app owner asked for exactly this: the overview part of an
+aspect should speak about the chart as a whole rather than going deep on one year such as 2026 or any
+single moment, and a year or a đại vận is welcome *once the reader opens the detailed reading*. The
+persona pushes the viewing year hard — correctly, for the year's own section — and that pull was
+reaching every summary, so the first thing a reader saw about their health or their work was a report
+on one year. The scope is therefore declared per layer: summaries are natal and lifelong (no year
+framing, no year lists, no `L.` stars, no annual tứ hóa), details may time-stamp freely. `tong_quan`
+keeps its stricter rule (the viewing year must not appear at all) and `suc_khoe` its explicit one
+(describe the baseline constitution from natal Tật Ách, never the year's health).
 
 For **personality** (`tong_quan`) the rule runs the other way: it is a **lifelong portrait, and the
 viewing year is kept out of it** (`llm._TONG_QUAN_NOTE_VI` / `_EN`, plus an explicit exception in
@@ -573,12 +589,24 @@ comparison all inherit it) and, where the engine can simply state the fact, in t
    communicate clearly" — swap the name and they still hold, so they carry no information. Every
    paragraph must be anchored to a star or palace named in *this* chart and must be specific enough
    to be disagreed with; a short section beats a complete-looking one made of generalities.
-5. **No repetition between sections.** Each section reads its own palace; the đại vận overview is
-   about **movement and timing only** and may not restate personality or career (it was reproducing
-   both almost verbatim), and no section may be replaced by the viewing-year reading.
-6. **No alarming, unverifiable warnings** — traffic accidents, blades, machinery, surgery. The same
+5. **No repetition between sections — but reading palaces in isolation is equally a fault.** Each
+   section reads its own palace; the đại vận overview is about **movement and timing only** and may
+   not restate personality or career (it was reproducing both almost verbatim), and no section may be
+   replaced by the viewing-year reading. The mirror-image fault is now forbidden in the same breath,
+   because chasing rule 5 alone produced it: when a feature only exists once palaces are **joined** —
+   the Mệnh–Tài–Quan trine, the facing palace, the giáp formation, Thân, a star in one palace shining
+   into another — the connection must be said outright in the sections it touches. See
+   [The Mệnh–Tài–Quan trine is read as one structure](#the-mệnh–tài–quan-trine-is-read-as-one-structure).
+6. **Natal layer first, time layer last, in every aspect section.** An aspect is a lifelong reading of
+   its palace: it opens and argues from the natal layer (the palace's chính tinh and brightness, any
+   Tuần/Triệt, the **natal** tứ hóa, the facing palace, the trine), and the viewing year, the `L.`
+   stars and the annual tứ hóa may appear only at the end, in at most one sentence, said to be a
+   passing expression. A section written entirely about the viewing year with **not one sentence about
+   its natal palace is wrong even when every placement in it is right** — reported on Health, which
+   read 2026 and never read Tật Ách at all.
+7. **No alarming, unverifiable warnings** — traffic accidents, blades, machinery, surgery. The same
    chart facts are expressed as pace, priorities and routine check-ups.
-7. **A reading may not contradict itself about the same star.** The money section read a
+8. **A reading may not contradict itself about the same star.** The money section read a
    vô-chính-diệu Tài Bạch through the Thái Âm it borrows from the facing palace, and the cách cục
    verdict then called Thái Âm missing — the same star, in the same palace, present in one paragraph
    and absent in the next. Both statements follow the usual rule (a borrowed star reads its palace's
@@ -587,7 +615,7 @@ comparison all inherit it) and, where the engine can simply state the fact, in t
    forbids a bare "thiếu <sao>" for a star that is available on loan, requiring the reading to name
    the borrowing and the rule that excludes it from the cách. The verdict usually lands in the same
    place; it just stops asserting an absence it elsewhere denies.
-8. **A cách cục conclusion is re-weighted by where the results actually arrive.** Cơ Nguyệt Đồng
+9. **A cách cục conclusion is re-weighted by where the results actually arrive.** Cơ Nguyệt Đồng
    Lương read straight recommends a settled place inside a system, which argues against its own chart
    when the natal Hóa Lộc and Hóa Quyền sit in Thiên Di or Nô Bộc — outward-facing palaces, i.e.
    partners and counterparties rather than a promotion ladder. `highlights.outwardHoa` states that
@@ -595,6 +623,42 @@ comparison all inherit it) and, where the engine can simply state the fact, in t
    line pins down "hợp tác" at a Thân in Phu Thê / Nô Bộc / Thiên Di as *partnership* or *colleague*,
    because the risk stars there (`thanSatTinh`, which includes Thiên Không and Phá Toái) matter far
    more in a partnership than among colleagues.
+
+### The Mệnh–Tài–Quan trine is read as one structure
+
+Mệnh, Tài Bạch and Quan Lộc sit 120° apart and are read as **one** thing: whatever is placed in any
+of the three shines into the other two, so the state of the *set* decides what effort turns into far
+more than any single palace does. The app read them as three unrelated sections, and a reader who
+knows the subject reported both halves of what that costs:
+
+* On a chart whose whole trine is impaired — Mệnh vô chính diệu, Tài Bạch under Tuần, Quan Lộc under
+  Triệt — the app held **all three facts, in three different sections, and not one sentence joined
+  them**, though that is the single biggest structural feature of the chart.
+* The same reading credited **Lộc Tồn thủ Mệnh** in the personality section and then wrote the money
+  section as if it did not exist — when shining across this trine is precisely what Lộc Tồn does.
+
+Neither is a placement error, so no amount of grounding fixes it. `llm._tam_hop_lines` therefore
+computes the trine and states it in the brief, right after `_structure_lines`:
+
+```
+TAM HỢP MỆNH – TÀI – QUAN (ba cung đứng chung một thế, phải đọc như MỘT cấu trúc…):
+- Mệnh (Mão): VÔ CHÍNH DIỆU — mượn Thiên Cơ (Miếu), Cự Môn (Miếu) từ cung Dậu; mang Lộc Tồn
+- Tài Bạch (Hợi): chính tinh Thiên Lương (Hãm); bị Tuần đè; mang Hóa Quyền (Thiên Lương)
+- Quan Lộc (Mùi): chính tinh Thái Dương (Đắc), Thái Âm (Đắc); bị Triệt đè; mang Hóa Kỵ (Thái Âm)
+    • ĐẶC ĐIỂM CẤU TRÚC LỚN NHẤT CỦA LÁ SỐ NÀY: 3/3 cung của tam hợp đều khuyết — …
+    • CHIẾU TRONG TAM HỢP: Lộc Tồn tại Mệnh (Mão); … — các sao này KHÔNG chỉ ứng vào cung chúng đóng…
+```
+
+Two conditional directives sit under it, and both are **computed, so they only fire where they are
+true** — a chart with an intact trine gets the three lines and no lecture:
+
+| Directive | Fires when | Requires |
+| --------- | ---------- | -------- |
+| `ĐẶC ĐIỂM CẤU TRÚC LỚN NHẤT` | **≥2 of the 3** are vô chính diệu or covered by Tuần/Triệt | Tính cách tổng quan, Tài chính **and** Công việc each spend at least one sentence naming the whole deficient trine and its shared consequence, before their own palace's part |
+| `CHIẾU TRONG TAM HỢP` | a Lộc Tồn or a natal hóa sits in any of the three | Tài chính and Công việc must name those stars when reading where money and results come from, even though they are placed elsewhere |
+
+Measured on a chart with 3/3 impaired: all three sections now name the trine, and the money summary
+names Lộc Tồn thủ Mệnh — the exact two omissions reported.
 
 **English readings name stars the way the chart board does** (`llm._brief_for`). The engine is
 Vietnamese to the bone, so an English reading described "Thiên Đồng (Đắc)" while the board beside it
@@ -614,7 +678,7 @@ structured lines, reusing `renderReadingLines`); `/api/interpret` still returns 
 single running list of all twelve periods was long and shallow, and covered decades past 80 that no
 comparable reader interprets. Instead:
 
-- `POST /api/dai-van` returns `{summary, periods[]}`. `summary` is a concise 2–4 paragraph overview
+- `POST /api/dai-van` returns `{summary, periods[]}`. `summary` is a concise 3–5 paragraph overview
   of the major-period arc **for every period that begins at or before age 80** — the trajectory,
   which decades look strongest and hardest and why — with no year-by-year detail. `periods[]` is pure
   maths (no model call):
@@ -629,6 +693,24 @@ comparable reader interprets. Instead:
   read from: a chart whose grid printed `ĐH 8 · 74–83` (with đại vận 9 plainly starting at 84) was
   labelled `Đại vận 8 · 74–80 tuổi (2065–2071)` in the text. A đại vận is ten years by construction,
   so the only self-consistent span to show is the real one.
+
+  **The overview says where the reader stands, and anchors on the decade that just ended.** It used
+  to restate 2026 and the personality section and then close with a bare list of the eight periods —
+  so the one stretch a reader can hold against their own life and say *yes, that happened* was left
+  blank, and a reading with nowhere to be checked can never be corrected. Each period line in the
+  prompt is now tagged `[ĐÃ QUA]`, `[ĐANG ĐI — hiện N tuổi, còn M năm]` or `[SẮP TỚI]` from
+  `llm._current_age` (the viewing year's âm-age, else today's), and `llm._verifiable_period_note`
+  names two of them explicitly:
+  * the **just-finished** period — the latest one whose `endAge` is below the current age — which
+    must get a paragraph of its own carrying 2–3 concrete, checkable claims, each traceable to the
+    rotated period palace, its chính tinh and that period's own tứ hóa;
+  * the **running** period, which must say what carried over from the previous one and what the
+    remaining years are about.
+
+  Both are conditional: a chart too young to have finished a period is told about the running one
+  only, and never invents a past decade. The overview is also forbidden from restating the viewing
+  year (it has its own section) and from **ending on a bare list** — a period that is named must come
+  with what it does.
 - `POST /api/dai-van/detail` returns `{text}` — a detailed reading of the single period named by
   `index`: an opening theme paragraph, then one line per civil year (`"2026 Bính Ngọ: …"`, the
   can-chi computed with `lunar.year_can_chi_name`), then a closing `Lưu ý:` with 2–3 things to keep
@@ -662,10 +744,13 @@ terra:
   are fed facts the brief never carries — the đại vận age spans, for instance. So a prompt or
   fact change leaves every stored reading of that kind stale under an unchanged key, and it would be
   served forever. Bump that kind's version and the key moves, retiring the old rows without touching
-  the others. `dai_van` and `dai_van_detail` are at **v3** (the age-80 truncation fix, then the
-  shared-stem / two-layer / structural-facts rewrite); `aspects` and `aspect_detail` are at **v3**
-  (the persona change reaches them too, then the lifelong-portrait rule for Tính cách tổng quan);
-  `compare` and `compare_detail` are at **v1**; everything absent from the map is v1.
+  the   others. `dai_van` and `dai_van_detail` are at **v5** (the age-80 truncation fix, then the
+  shared-stem / two-layer / structural-facts rewrite, then the just-finished-period anchor); `aspects`
+  and `aspect_detail` are at **v5** (the persona change reaches them too, then the lifelong-portrait
+  rule for Tính cách tổng quan, then the whole-life summary scope and the natal-first rule);
+  `compare` and `compare_detail` are at **v3**; everything absent from the map is v1. The trine block
+  moves every key by itself, since it is part of the brief — the bump is belt and braces for the
+  prompt-only half of the same change.
 - **Two tiers.** An in-process LRU (`cache._MEM_MAX`, ~1024 entries) for instant hits, backed by the
   `fate_reader_readings` table so a reading survives a restart and is shared across the process's
   threads. A DB miss just costs the original terra call — the cache is never load-bearing.

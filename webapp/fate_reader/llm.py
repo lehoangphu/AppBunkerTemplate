@@ -175,6 +175,17 @@ _WEIGHTING_VI = (
     "KHÔNG LẶP GIỮA CÁC MỤC: mỗi mục đọc CUNG CỦA CHÍNH NÓ. Không chép lại nội dung mục khác, không "
     "kể lại phần tính cách hay nghề nghiệp trong mục đại vận, và không thay phần luận cung bằng phần "
     "luận năm xem. "
+    "LỚP BẢN MỆNH TRƯỚC, LỚP THỜI GIAN SAU: mọi mục khía cạnh là bản luận TRỌN ĐỜI của cung ấy — "
+    "phải mở đầu và lập luận chủ yếu bằng lớp bản mệnh (chính tinh và độ sáng tại cung, Tuần/Triệt "
+    "đè lên cung, tứ hóa NGUYÊN CỤC, cung xung chiếu, tam hợp). Năm xem, các sao 'L.' và tứ hóa lưu "
+    "niên chỉ được xuất hiện Ở CUỐI và tối đa MỘT câu, nói rõ đó là biểu hiện nhất thời. Một mục nói "
+    "toàn về năm xem mà KHÔNG có lấy một câu về cung bản mệnh là SAI dù mọi vị trí sao đều đúng — "
+    "lỗi này đã xảy ra ở mục Sức khỏe (viết hết về năm xem, không câu nào về Tật Ách bản mệnh). "
+    "ĐỌC RỜI TỪNG CUNG LÀ LỖI: mỗi mục đọc cung của nó, nhưng khi một đặc điểm chỉ hiện ra lúc GHÉP "
+    "nhiều cung lại — tam hợp Mệnh–Tài–Quan, cung xung chiếu, thế giáp, cung Thân, một sao ở cung "
+    "này chiếu sang cung kia — thì phải nói thẳng mối liên hệ đó trong các mục liên quan, bằng câu "
+    "nối cụ thể. Giữ ba mảnh của cùng một cấu trúc ở ba mục khác nhau mà không câu nào nối chúng là "
+    "bỏ sót đặc điểm lớn nhất của lá số, không phải là tránh lặp. "
     "KHÔNG DỌA NGƯỜI ĐỌC: không cảnh báo tai nạn giao thông, dao kéo, máy móc, phẫu thuật, tang sự "
     "hay những rủi ro cụ thể không kiểm chứng được. Cùng một dữ kiện hãy diễn đạt thành lời khuyên về "
     "nhịp độ, thứ tự ưu tiên và việc nên kiểm tra định kỳ."
@@ -207,6 +218,20 @@ _WEIGHTING_EN = (
     "NO REPETITION BETWEEN SECTIONS: each section reads ITS OWN palace. Do not restate another "
     "section, do not retell personality or career inside the major-period reading, and never replace a "
     "palace reading with the viewing year's reading. "
+    "NATAL LAYER FIRST, TIME LAYER LAST: every aspect section is a LIFELONG reading of its palace — "
+    "open with and argue mainly from the natal layer (the palace's major stars and brightness, any "
+    "Tuần/Triệt on it, the NATAL transformations, its facing palace and its trine). The viewing "
+    "year, the 'L.' annual stars and the annual transformations may appear only AT THE END and in AT "
+    "MOST ONE sentence, said plainly to be a passing expression. A section written entirely about "
+    "the viewing year with not one sentence about the natal palace is WRONG even if every placement "
+    "in it is right — this has happened in the Health section, which read the year and never read "
+    "the natal Tật Ách at all. "
+    "READING PALACES IN ISOLATION IS A FAULT: each section reads its own palace, but when a feature "
+    "only appears once palaces are JOINED — the Mệnh–Tài–Quan trine, the facing palace, the giáp "
+    "formation, the Thân palace, a star in one palace shining into another — say that connection "
+    "outright in the sections it touches, in a specific sentence. Leaving three pieces of one "
+    "structure in three different sections with nothing joining them is missing the chart's biggest "
+    "feature, not avoiding repetition. "
     "DO NOT ALARM THE READER: no warnings about traffic accidents, blades, machinery, surgery, "
     "bereavement or other specific, unverifiable hazards. Express the same chart facts as advice about "
     "pace, priorities and routine check-ups."
@@ -473,6 +498,7 @@ def _chart_brief(chart: dict) -> str:
         + " — đây chỉ là bối cảnh, KHÔNG dùng để suy ra nghề nghiệp."
     )
     lines.extend(_structure_lines(chart))
+    lines.extend(_tam_hop_lines(chart))
     lines.extend(_cut_lines(chart))
     lines.extend(_tu_hoa_lines(chart))
     lines.extend(_star_index_lines(chart))
@@ -834,6 +860,104 @@ def _structure_lines(chart: dict) -> list[str]:
     return lines
 
 
+# The trine a Vietnamese reader weighs above every other. Mệnh, Tài Bạch and Quan Lộc sit 120° apart
+# and are read as ONE structure: whatever is placed in any of the three shines into the other two, so
+# the state of the set decides "what does effort turn into here" far more than any single palace does.
+#
+# The app read them as three unrelated sections, and the failure it produced was reported by a reader
+# who knows the subject: on a chart whose whole trine was impaired (Mệnh under Tuần, Quan Lộc under
+# Triệt, Tài Bạch with no major star of its own), the app held all three facts — in three different
+# sections — and not one sentence joined them, though that is the single biggest structural feature of
+# the chart. The same reading credited Lộc Tồn thủ Mệnh in the personality section and then wrote the
+# money section as if it did not exist, when Lộc Tồn's whole point is that it shines across this trine.
+#
+# Neither fault is a placement error, so no amount of grounding fixes it; the synthesis has to be
+# handed over as a fact, with an explicit instruction to state it. This is computed from the palace
+# list, so it fires only on the charts where it is true.
+_MENH_TRINE = ("Mệnh", "Tài Bạch", "Quan Lộc")
+
+
+def _palace_named(chart: dict, name: str) -> dict | None:
+    """The palace whose natal label is ``name``, or ``None`` on a chart that does not carry it."""
+    for palace in chart.get("palaces") or []:
+        if str(palace.get("name") or "") == name:
+            return palace
+    return None
+
+
+def _tam_hop_lines(chart: dict) -> list[str]:
+    """The Mệnh–Tài–Quan trine stated as one structure: what is weak in it, and what feeds it."""
+    entries: list[str] = []
+    impaired: list[str] = []
+    feeders: list[str] = []
+    for name in _MENH_TRINE:
+        palace = _palace_named(chart, name)
+        if palace is None:
+            continue
+        branch = palace.get("branchName", "")
+        stars = palace.get("stars") or []
+        cutters = [str(s.get("name")) for s in stars if str(s.get("name")) in _CUT_STARS]
+        carried = [
+            str(s.get("name"))
+            for s in stars
+            if s.get("kind") == "hóa" or str(s.get("name")) == "Lộc Tồn"
+        ]
+        state: list[str] = []
+        weak: list[str] = []
+        if palace.get("voChinhDieu"):
+            borrowed = ", ".join(palace.get("borrowedStars") or []) or "không có chính tinh đối cung"
+            state.append(
+                f"VÔ CHÍNH DIỆU — mượn {borrowed} từ cung {palace.get('borrowedFrom', '')}"
+            )
+            weak.append("vô chính diệu")
+        else:
+            chinh = [
+                str(s.get("name")) + (f" ({s['bright']})" if s.get("bright") else "")
+                for s in stars
+                if s.get("kind") == "chính"
+            ]
+            state.append("chính tinh " + (", ".join(chinh) or "không có"))
+        if cutters:
+            joined = " và ".join(cutters)
+            state.append(f"bị {joined} đè")
+            weak.append(f"bị {joined}")
+        if carried:
+            state.append("mang " + ", ".join(carried))
+            feeders.append(f"{', '.join(carried)} tại {name} ({branch})")
+        entries.append(f"- {name} ({branch}): " + "; ".join(state))
+        if weak:
+            impaired.append(f"{name} {' và '.join(weak)}")
+    if not entries:
+        return []
+    lines = [
+        "TAM HỢP MỆNH – TÀI – QUAN (ba cung đứng chung một thế, phải đọc như MỘT cấu trúc chứ không "
+        "phải ba cung rời — cái gì đóng ở một cung thì chiếu sang hai cung kia):",
+        *entries,
+    ]
+    if len(impaired) >= 2:
+        lines.append(
+            f"    • ĐẶC ĐIỂM CẤU TRÚC LỚN NHẤT CỦA LÁ SỐ NÀY: {len(impaired)}/3 cung của tam hợp "
+            f"đều khuyết — {'; '.join(impaired)}. Ba mảnh này nằm ở BA MỤC KHÁC NHAU (tính cách, "
+            "tài chính, công việc), nên bản luận rất dễ nêu riêng từng cái mà không bao giờ ráp "
+            "lại. BẮT BUỘC: mục Tính cách tổng quan, mục Tài chính và mục Công việc mỗi mục phải "
+            "có ÍT NHẤT MỘT CÂU gọi tên cả thế tam hợp khuyết này và nói hệ quả CHUNG của nó (kết "
+            "quả đến chậm và phải dựng lại nhiều lần, thành quả khó tụ thành khối, thường được ghi "
+            "nhận về chuyên môn và uy tín hơn là về chức vị hay tài sản), rồi mới nói phần riêng "
+            "của cung mình. Nêu ba cái khuyết ở ba mục mà không câu nào nối chúng là ĐỌC RỜI — "
+            "đúng lỗi mà mục này sinh ra để chặn."
+        )
+    if feeders:
+        lines.append(
+            "    • CHIẾU TRONG TAM HỢP: " + "; ".join(feeders) + " — các sao này KHÔNG chỉ ứng vào "
+            "cung chúng đóng mà chiếu về cả hai cung còn lại của tam hợp. Mục Tài chính và mục "
+            "Công việc BẮT BUỘC phải nhắc chúng khi luận nguồn tiền, khả năng giữ tiền và cách "
+            "làm ra kết quả, dù chúng không đóng tại cung Tài Bạch hay Quan Lộc; khen một sao như "
+            "vậy ở mục tính cách rồi để phần tiền bạc vắng mặt nó là bỏ mất luận cứ mạnh nhất và "
+            "là tự mâu thuẫn."
+        )
+    return lines
+
+
 def _is_readable_index(periods: list[dict], index: int) -> bool:
     """Whether ``index`` is one of the periods actually being reported (twins past 80 are not)."""
     return any(int(p.get("index", -1)) == int(index) for p in periods)
@@ -1044,6 +1168,40 @@ def _brief_for(chart: dict, lang: str) -> str:
     )
 
 
+# --- The summary layer is a whole-life overview, never a report on one year ----------------------
+#
+# The reader asked for this in as many words: in the per-aspect sections the *overview* should speak
+# about the chart as a whole, not go deep on a single year such as 2026 or any one moment; a year or
+# a đại vận is welcome once they open the detailed reading. The persona pushes the viewing year hard
+# — rightly, for the year's own section — and that pull was reaching the summaries, so every glance a
+# reader takes first was being framed on one year. The scope is therefore stated per layer instead of
+# hoping the two instructions balance.
+_SUMMARY_SCOPE_VI = (
+    "PHẠM VI CỦA PHẦN TÓM TẮT: đây là cái nhìn TỔNG QUAN TRỌN ĐỜI cho từng khía cạnh, đọc từ lá số "
+    "gốc — KHÔNG lấy năm xem hay bất kỳ một năm, một đại vận cụ thể nào làm khung, không mở đầu bằng "
+    "năm xem, không liệt kê năm, không dựng câu quanh sao 'L.' hay tứ hóa lưu niên. Hãy nói cái đúng "
+    "cho cả đời người theo cung đó. Diễn biến theo năm và theo vận đã có mục Đại vận, mục Năm xem, và "
+    "phần luận giải chi tiết mà người xem tự mở khi muốn — ở đó nói về một năm hay một đại vận thì "
+    "hoàn toàn hợp lệ. Riêng khóa \"tong_quan\" thì tuyệt đối không nhắc năm xem, dù chỉ một câu. "
+    "Riêng khóa \"suc_khoe\" phải nói về THỂ TRẠNG NỀN theo cung Tật Ách bản mệnh (chính tinh, độ "
+    "sáng, Tuần/Triệt, sát tinh, cung xung chiếu) — không được biến thành bản luận sức khỏe của năm "
+    "xem. "
+)
+
+_SUMMARY_SCOPE_EN = (
+    "SCOPE OF THIS SUMMARY LAYER: each value is a WHOLE-LIFE overview of that aspect, read from the "
+    "natal chart — do NOT frame it on the viewing year or on any single year or major period, do not "
+    "open with the viewing year, do not list years, and do not build sentences around the 'L.' annual "
+    "stars or the annual transformations. Say what holds across the life for that palace. Year and "
+    "period movement have their own Đại vận and viewing-year sections, and the detailed reading the "
+    "reader opens on demand — talking about a specific year or period is perfectly fine there. For "
+    "\"tong_quan\" the viewing year must not appear at all, not even in one sentence. For "
+    "\"suc_khoe\" describe the BASELINE constitution from the natal Tật Ách palace (its major stars "
+    "and brightness, any Tuần/Triệt, the malefics, the facing palace) — never turn it into a reading "
+    "of the viewing year's health. "
+)
+
+
 def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
     """Concise summary of every life aspect; returns ``{key: summary}``.
 
@@ -1070,8 +1228,7 @@ def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
             + "Read each aspect from ITS OWN palace, lead with that palace's major stars and their "
             + "brightness (and any Tuần/Triệt covering it), and make every summary say something "
             + "that could only be said about THIS chart — no two summaries may make the same point. "
-            + "For \"tong_quan\" specifically, describe lifelong character from the natal chart only "
-            + "— do not mention the viewing year, its annual stars or its transformations there. "
+            + _SUMMARY_SCOPE_EN
             + "Add nothing outside the JSON object."
         )
     else:
@@ -1086,8 +1243,7 @@ def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
             + "Mỗi khóa phải đọc ĐÚNG CUNG CỦA NÓ, mở đầu bằng chính tinh và độ sáng tại cung đó "
             + "(kèm Tuần/Triệt nếu có đè lên cung), và phải nói được điều chỉ đúng với lá số NÀY — "
             + "không khóa nào được lặp lại ý của khóa khác. "
-            + "Riêng khóa \"tong_quan\", chỉ mô tả tính cách trọn đời theo lá số gốc — không nhắc "
-            + "đến năm xem, sao lưu hay tứ hóa lưu niên ở mục này. "
+            + _SUMMARY_SCOPE_VI
             + "Không thêm chữ nào ngoài đối tượng JSON."
         )
     raw = _respond(instructions, brief, _MAX_OUTPUT_TOKENS)
@@ -1300,7 +1456,9 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
                 "phá Sửu unsettles Earth). Then say which upcoming đại vận or run of years eases or "
                 "aggravates it. The viewing year has its own section, so give it AT MOST one closing "
                 "sentence here, phrased as pace and routine check-ups — never as a warning about "
-                "accidents, blades, machinery or surgery."
+                "accidents, blades, machinery or surgery. The body of this section must be the "
+                "LIFELONG constitution: if it ends with not one sentence about the natal Tật Ách "
+                "palace, or reads as a health report on the viewing year, the section has failed."
             )
         elif key == "tai_bach":
             aspect_note = (
@@ -1359,7 +1517,9 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
                 "giai đoạn năm sắp tới giúp cải thiện hay làm nặng thêm. Năm xem đã có mục riêng, "
                 "nên ở đây chỉ được nhắc TỐI ĐA MỘT câu ở cuối, diễn đạt thành lời khuyên về nhịp độ "
                 "và việc kiểm tra định kỳ — tuyệt đối không cảnh báo tai nạn giao thông, dao kéo, "
-                "máy móc hay phẫu thuật."
+                "máy móc hay phẫu thuật. Phần thân của mục này phải là thể trạng TRỌN ĐỜI: đọc xong "
+                "mà không có câu nào về cung Tật Ách bản mệnh, hoặc cả mục chỉ nói về năm xem, thì "
+                "mục này coi như hỏng."
             )
         elif key == "tai_bach":
             aspect_note = (
@@ -1408,6 +1568,83 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
     return text.strip()
 
 
+# --- The one decade a reader can check ------------------------------------------------------------
+#
+# The đại vận overview used to restate the viewing year and the personality section, then close with a
+# bare list of the eight periods — so the decade that has *just ended*, the only stretch the reader can
+# hold against their own life and say "yes, that happened" or "no, it didn't", was left blank. A
+# reading with nowhere to be checked cannot be corrected, by the reader or by us; that is the whole
+# argument for this block, and it is why the just-finished period is singled out rather than left to
+# compete with seven others for attention.
+def _current_age(chart: dict) -> int | None:
+    """The person's âm-age now: the viewing year's when the chart carries one, else from today."""
+    view = chart.get("viewYear") or {}
+    try:
+        age = int(view.get("age"))
+        if age > 0:
+            return age
+    except (TypeError, ValueError):
+        pass
+    try:
+        return datetime.date.today().year - _birth_year(chart) + 1
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _verifiable_period_note(
+    chart: dict, just_finished: dict | None, running: dict | None
+) -> tuple[str, str]:
+    """The Vietnamese and English instruction naming the just-finished and current periods."""
+    if not just_finished and not running:
+        return "", ""
+    birth_year = _birth_year(chart)
+
+    def span(p: dict) -> tuple[int, int, int, int]:
+        start, end = int(p["startAge"]), int(p["endAge"])
+        return start, end, birth_year + start - 1, birth_year + end - 1
+
+    vi_parts: list[str] = []
+    en_parts: list[str] = []
+    if just_finished:
+        start, end, y0, y1 = span(just_finished)
+        vi_parts.append(
+            f"ĐẠI VẬN VỪA KẾT THÚC là Đại vận {just_finished['index']} ({start}-{end} tuổi, "
+            f"{y0}-{y1}), cung {just_finished['palace']} tại {just_finished['branchName']}. Đây là "
+            "chỗ DUY NHẤT người xem đối chiếu được với đời thật, nên nó phải có RIÊNG một đoạn — "
+            "không được gộp vào một câu hay bỏ trắng. Trong đoạn đó hãy nêu 2-3 nhận định CỤ THỂ "
+            "về mười năm đó (việc gì được dựng lên, lĩnh vực nào được ghi nhận, chỗ nào tốn sức hay "
+            "vướng), đủ cụ thể để người xem gật hoặc lắc đầu, và mỗi nhận định phải truy được về "
+            "cung theo vận, chính tinh của cung đó và tứ hóa CỦA CHÍNH VẬN ẤY. Một bản luận không "
+            "chừa chỗ kiểm chứng thì không bao giờ tự sửa được."
+        )
+        en_parts.append(
+            f"THE PERIOD THAT HAS JUST ENDED is major period {just_finished['index']} (ages "
+            f"{start}-{end}, {y0}-{y1}), palace {just_finished['palace']} at "
+            f"{just_finished['branchName']}. It is the ONLY stretch the reader can hold against "
+            "their actual life, so give it a paragraph OF ITS OWN — never one clause, never "
+            "nothing. Make 2-3 CONCRETE claims about that decade (what was built, what was "
+            "recognised, where the effort or the friction went), specific enough that the reader "
+            "can agree or disagree, each traceable to the rotated period palace, its major stars "
+            "and THAT period's own transformations. A reading that leaves nowhere to be checked can "
+            "never correct itself."
+        )
+    if running:
+        start, end, y0, y1 = span(running)
+        vi_parts.append(
+            f"ĐẠI VẬN ĐANG ĐI là Đại vận {running['index']} ({start}-{end} tuổi, {y0}-{y1}), cung "
+            f"{running['palace']} tại {running['branchName']}: nói rõ vận này nối tiếp vận trước ở "
+            "chỗ nào — cái gì được mang sang, cái gì đổi — và chủ đề của quãng còn lại. Không luận "
+            "năm xem ở đây; năm xem đã có mục riêng."
+        )
+        en_parts.append(
+            f"THE PERIOD NOW RUNNING is major period {running['index']} (ages {start}-{end}, "
+            f"{y0}-{y1}), palace {running['palace']} at {running['branchName']}: say how it follows "
+            "on from the previous one — what carries over, what changes — and the theme of the "
+            "years left in it. Do not read the viewing year here; it has its own section."
+        )
+    return " " + " ".join(vi_parts) + " ", " " + " ".join(en_parts) + " "
+
+
 def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
     """A concise **overview** of the whole major-period arc, up to the age limit.
 
@@ -1423,33 +1660,56 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             "Không có đại vận nào để luận giải." if lang != "en" else "No major periods to interpret."
         )
     birth_year = _birth_year(chart)
+    age_now = _current_age(chart)
     lines = []
+    just_finished: dict | None = None
+    running: dict | None = None
     for p in periods:
         end_age = int(p["endAge"])
-        y0 = birth_year + int(p["startAge"]) - 1
+        start_age = int(p["startAge"])
+        y0 = birth_year + start_age - 1
         y1 = birth_year + end_age - 1
         twins = [i for i in (p.get("sameTuHoaAs") or []) if _is_readable_index(periods, i)]
         twin_note = (
             " [TRÙNG TỨ HÓA với vận " + ", ".join(str(i) for i in twins) + "]" if twins else ""
         )
+        # Where the reader stands in the run. Without it every period reads as an equal abstraction,
+        # and the one decade they can actually check against their own life gets no more attention
+        # than a decade forty years out.
+        if age_now is None:
+            status = ""
+        elif end_age < age_now:
+            status = " [ĐÃ QUA]"
+            if just_finished is None or end_age > int(just_finished["endAge"]):
+                just_finished = p
+        elif start_age <= age_now <= end_age:
+            status = f" [ĐANG ĐI — hiện {age_now} tuổi, còn {end_age - age_now + 1} năm]"
+            running = p
+        else:
+            status = " [SẮP TỚI]"
         lines.append(
-            f"- Đại vận {p['index']} ({p['startAge']}-{end_age} tuổi, khoảng {y0}-{y1}), "
+            f"- Đại vận {p['index']} ({p['startAge']}-{end_age} tuổi, khoảng {y0}-{y1}){status}, "
             f"cung {p['palace']} tại {p['branchName']} (can {p.get('can', '?')}): "
             f"{', '.join(p['stars']) or 'vô chính diệu, mượn ' + (', '.join(p.get('borrowedStars') or []) or 'đối cung')}"
             f" — tứ hóa vận: {_hoa_text(p.get('tuHoa'), period_branch_known=True)}{twin_note}"
         )
     periods_text = "\n".join(lines)
+    check_vi, check_en = _verifiable_period_note(chart, just_finished, running)
     if lang == "en":
         instructions = (
             _BASE_PERSONA_EN
             + " Write a concise OVERVIEW of the whole run of major periods (đại vận) listed below. "
-            + "In 2-4 short paragraphs, describe the overall arc of the life across the "
+            + "In 3-5 short paragraphs, describe the overall arc of the life across the "
             + "decades: which periods look strongest and which hardest and why (grounded in the "
             + "palaces, stars, tứ hóa and the five-element balance), and the through-line of advice. "
             + "This section is about MOVEMENT and TIMING only: it must not restate the personality or "
             + "career sections, must not re-describe who this person is, and every claim must be tied "
             + "to a named period and the palace it rotates onto. Say where the turns are — which "
             + "period hands over to which, and what changes at the handover. "
+            + check_en
+            + "Do not restate the viewing year: this section covers decades, and the year has its "
+            + "own. Do NOT end on a bare list of the periods — a list is not a reading; every period "
+            + "you name must come with what it does. "
             + "Do NOT go year by year here — that belongs to the per-period detail. No JSON, no "
             + "headings, no bullet list."
         )
@@ -1457,12 +1717,16 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
         instructions = (
             _BASE_PERSONA
             + " Hãy viết phần TỔNG QUAN ngắn gọn cho chuỗi đại vận được liệt kê dưới đây. "
-            + "Trong 2-4 đoạn văn ngắn, mô tả cung đường chung của cuộc đời qua các đại vận: những "
+            + "Trong 3-5 đoạn văn ngắn, mô tả cung đường chung của cuộc đời qua các đại vận: những "
             + "giai đoạn mạnh nhất và khó khăn nhất, vì sao (dựa trên cung, chính tinh, tứ hóa và cân "
             + "bằng ngũ hành), cùng mạch lời khuyên xuyên suốt. Mục này CHỈ nói về SỰ CHUYỂN ĐỘNG và "
             + "THỜI ĐIỂM: không được kể lại mục tính cách hay mục công việc, không mô tả lại con người "
             + "này là ai, và mọi nhận định phải gắn với một đại vận cụ thể cùng cung mà vận đó xoay "
             + "tới. Hãy nói rõ các mốc chuyển: vận nào giao sang vận nào, và cái gì đổi ở chỗ giao đó. "
+            + check_vi
+            + "Không kể lại năm xem: mục này nói theo thập niên, còn năm xem đã có mục riêng. KHÔNG "
+            + "được kết bằng một danh sách trơ các đại vận — liệt kê không phải là luận; vận nào đã "
+            + "gọi tên thì phải kèm việc nó làm. "
             + "KHÔNG luận theo từng năm ở đây — phần "
             + "đó dành cho luận giải chi tiết từng đại vận. Không dùng JSON, không thêm tiêu đề, không "
             + "gạch đầu dòng."
