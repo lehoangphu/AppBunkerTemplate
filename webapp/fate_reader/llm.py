@@ -22,6 +22,7 @@ import time
 import urllib.error
 import urllib.request
 
+from . import bazi
 from .lunar import CHI as _CHI_NAMES, year_can_chi, year_can_chi_name
 from .tuvi import TEN_GOD_MEANING, TEN_GOD_ORDER, layer_palace_name
 
@@ -370,6 +371,54 @@ _TEN_GOD_RULE_EN = (
     "not write a sentence that contradicts them."
 )
 
+# --- Hai đối tượng "đại vận", hai hệ khác nhau ---------------------------------------------------
+#
+# Tử Vi and Bát Tự both call their ten-year period "đại vận", and the reading layer was reading the
+# Tử Vi one — a palace stem from Ngũ Hổ Độn, no branch, tied to the Tử Vi cục for its ages — through
+# Bát Tự machinery (thập thần against the nhật chủ). On a 1987 chart that produced "Can Giáp cùng
+# hành với nhật can Ất" at 43–52 and "Can Ất của vận gặp nhật chủ Ất" at 53–62, while the real Bát Tự
+# pillars there are Kỷ Dậu (Tài + Sát) and Canh Tuất (Quan + Tài) — the part actually worth reading,
+# left blank. The engine now hands over both objects, separately typed and separately labelled; this
+# rule is what stops the model putting them back together.
+_LAYER_RULE_VI = (
+    " HAI HỆ ĐẠI VẬN — KHÔNG ĐƯỢC TRỘN. Dữ liệu có HAI chuỗi mười năm khác nhau và chúng KHÔNG phải "
+    "một: (1) ĐẠI VẬN TỬ VI — mỗi vận là một CUNG, 'can cung đại vận' suy từ can năm qua Ngũ Hổ Độn "
+    "và cố định theo địa chi cung; can đó CHỈ dùng để lấy tứ hóa của vận. (2) ĐẠI VẬN BÁT TỰ — mỗi "
+    "vận là một TRỤ đủ CAN CHI, khởi từ trụ tháng và chạy liên tiếp trong vòng 60, mốc tuổi tính "
+    "theo tiết khí. Vì vậy: "
+    "(a) mọi câu thuộc lớp Bát Tự (thập thần, nhật chủ, sinh khắc ngũ hành, hợp/xung/hình/hại) chỉ "
+    "được đọc TRỤ VẬN BÁT TỰ; TUYỆT ĐỐI không được đem 'can cung đại vận' của Tử Vi so với nhật "
+    "chủ hay quy ra thập thần — đó là hai đại lượng khác nguồn; "
+    "(b) mọi câu thuộc lớp Tử Vi (cung, chính tinh, tứ hóa, cung theo vận) chỉ được đọc can cung đại "
+    "vận, không được lấy can/chi của trụ Bát Tự để an tứ hóa; "
+    "(c) MỐC TUỔI CỦA HAI HỆ KHÁC NHAU và không bao giờ trùng: đại vận Tử Vi bắt đầu theo cục (ví "
+    "dụ 3–12, 13–22), đại vận Bát Tự bắt đầu ở một số lẻ do tiết khí quyết định (ví dụ quãng 10–20, "
+    "20–30). Không được mượn nhãn tuổi của hệ này gắn cho vận của hệ kia; khi nói tới một vận phải "
+    "ghi rõ nó thuộc hệ nào; "
+    "(d) ở lớp BÁT TỰ không tồn tại khái niệm 'trùng bộ/lặp vận': các trụ liên tiếp trong vòng 60 "
+    "không lặp lại trong một đời người. Câu 'vận này trùng vận kia vì cùng can' CHỈ đúng ở lớp Tử "
+    "Vi (Ngũ Hổ Độn gán 10 can cho 12 cung) và là SAI TUYỆT ĐỐI nếu viết cho vận Bát Tự."
+)
+
+_LAYER_RULE_EN = (
+    " TWO 'ĐẠI VẬN' SYSTEMS — NEVER MIX THEM. The data carries two different ten-year runs: (1) the "
+    "TỬ VI major periods, where each period is a PALACE and its stem comes from Ngũ Hổ Độn (year "
+    "stem + palace branch); that stem is used for the period's four transformations and nothing "
+    "else. (2) the BÁT TỰ luck pillars, where each period is a FULL PILLAR (stem AND branch), "
+    "starting from the month pillar and running consecutively through the sexagenary cycle, with "
+    "age boundaries set by the solar terms. Therefore: "
+    "(a) every Bát Tự statement (ten gods, day master, element interaction, clash/combination) may "
+    "read ONLY the Bát Tự luck pillars; never weigh the Tử Vi palace stem against the day master; "
+    "(b) every Tử Vi statement reads only the palace stem, never the Bát Tự pillar; "
+    "(c) THE TWO SYSTEMS' DECADE BOUNDARIES DIFFER and never coincide — Tử Vi starts on the cục "
+    "(e.g. 3–12, 13–22), Bát Tự starts on a fraction decided by the terms (e.g. ~10–20, 20–30). "
+    "Never label a pillar of one system with the ages of the other, and always say which system a "
+    "period belongs to; "
+    "(d) at the Bát Tự layer there is no such thing as a repeated set: consecutive pillars of the "
+    "sexagenary cycle cannot recur within one lifetime. 'This period repeats that one because they "
+    "share a stem' is true only of Tử Vi and is always false of Bát Tự."
+)
+
 _BASE_PERSONA = (
     "Bạn là một nhà nghiên cứu Tử Vi Đẩu Số người Việt, uyên bác nhưng thân thiện. "
     "Bạn luận giải dựa CHÍNH XÁC trên dữ liệu lá số được cung cấp (vị trí các cung, chính tinh, "
@@ -435,6 +484,7 @@ _BASE_PERSONA = (
     + _GROUNDING_VI
     + _WEIGHTING_VI
     + _TEN_GOD_RULE_VI
+    + _LAYER_RULE_VI
 )
 
 # The English persona mirrors the Vietnamese one so an English reader gets the same grounded,
@@ -515,6 +565,7 @@ _BASE_PERSONA_EN = (
     + _GROUNDING_EN
     + _WEIGHTING_EN
     + _TEN_GOD_RULE_EN
+    + _LAYER_RULE_EN
 )
 
 _ASPECT_LABELS_EN = {
@@ -635,6 +686,10 @@ def _chart_brief(chart: dict) -> str:
         "nghề nghiệp."
     )
     lines.extend(_ten_god_lines(balance))
+    # The Bát Tự luck run sits with the thập thần layer it belongs to, not with the Tử Vi periods —
+    # the two are printed apart on purpose, each labelled with its own system, because printing them
+    # together is how a reading came to weigh a Tử Vi palace stem against the nhật chủ.
+    lines.extend(bazi.luck_lines(chart.get("baziLuck")))
     lines.extend(_structure_lines(chart))
     lines.extend(_relation_lines(chart))
     lines.extend(_tam_hop_lines(chart))
@@ -1341,24 +1396,26 @@ def _twin_note(period: dict, periods: list[dict]) -> str:
             for t in twins
         )
         head = (
-            f"• TRÙNG TỨ HÓA với {named} — cùng can {can} nên bộ tứ hóa giống hệt nhau; phải nói rõ "
-            "là trùng, không luận như hai giai đoạn có ảnh hưởng khác nhau. "
+            f"• [LỚP TỬ VI] TRÙNG TỨ HÓA với {named} — cùng can cung {can} nên bộ tứ hóa giống hệt "
+            "nhau; phải nói rõ là trùng, không luận như hai giai đoạn có ảnh hưởng khác nhau. Điều "
+            "này CHỈ đúng ở lớp Tử Vi (Ngũ Hổ Độn gán 10 can cho 12 cung); ở lớp Bát Tự không có "
+            "khái niệm trùng vận. "
         )
     else:
         head = (
-            f"• KHÔNG trùng tứ hóa với bất kỳ đại vận nào khác trong danh sách (can {can} không lặp "
-            "lại) — cấm nói vận này 'cùng bộ' với một vận khác. "
+            f"• [LỚP TỬ VI] KHÔNG trùng tứ hóa với bất kỳ đại vận nào khác trong danh sách (can cung "
+            f"{can} không lặp lại) — cấm nói vận này 'cùng bộ' với một vận khác. "
         )
     if period.get("sameStemAsNatal"):
         head += (
-            f"Can vận {can} TRÙNG can sinh {natal_can}: bộ tứ hóa của vận này đúng bằng bộ nguyên "
-            "cục, nên đây là lúc bản chất sẵn có được khuếch đại."
+            f"Can cung vận {can} TRÙNG can sinh {natal_can} (lớp Tử Vi): bộ tứ hóa của vận này đúng "
+            "bằng bộ nguyên cục, nên đây là lúc bản chất sẵn có được khuếch đại."
         )
     else:
         head += (
-            f"Can vận {can} KHÁC can sinh {natal_can}: bộ tứ hóa của vận này là bộ RIÊNG. CẤM viết "
-            "rằng vận này lặp lại / khuếch đại tứ hóa bản mệnh, và cấm gán cho nó tên can của một "
-            "vận khác."
+            f"Can cung vận {can} KHÁC can sinh {natal_can} (lớp Tử Vi): bộ tứ hóa của vận này là bộ "
+            "RIÊNG. CẤM viết rằng vận này lặp lại / khuếch đại tứ hóa bản mệnh, và cấm gán cho nó "
+            "tên can của một vận khác."
         )
     return head
 
@@ -2189,6 +2246,11 @@ _DAI_VAN_SCOPE_VI = (
     "kê năm, và KHÔNG lấy MỘT năm đơn lẻ làm trọng tâm — kể cả năm xem: một năm cụ thể nhiều nhất "
     "chỉ được nhắc thoáng qua trong một mệnh đề, và cả bài không được xoay quanh một năm nào. Năm "
     "xem đã có mục riêng, còn chi tiết từng năm đã có phần luận giải chi tiết của từng đại vận. "
+    "LỚP BÁT TỰ CỦA CHẶNG ĐÓ LÀ PHẦN BẮT BUỘC, KHÔNG ĐƯỢC BỎ TRẮNG: với mỗi đại vận đã gọi tên, phải "
+    "có ÍT NHẤT MỘT câu đọc TRỤ ĐẠI VẬN BÁT TỰ phủ lên quãng ấy — gọi đủ can chi của trụ, quy can và "
+    "chi ra THẬP THẦN so với nhật chủ, và xét chi của trụ có xung/hợp/hình với các chi trong tứ trụ "
+    "hay không (đây là nửa số sự kiện của lớp này, không được bỏ). Khi làm việc đó phải ghi rõ mốc "
+    "tuổi RIÊNG của vận Bát Tự, không được mượn mốc tuổi của đại vận Tử Vi. "
 )
 
 _DAI_VAN_SCOPE_EN = (
@@ -2205,6 +2267,12 @@ _DAI_VAN_SCOPE_EN = (
     "single year may appear in a passing clause at most, and the piece must not revolve around any "
     "one year. The viewing year has its own section, and each period's year-by-year detail has its "
     "own reading. "
+    "THE BÁT TỰ LAYER OF THAT STRETCH IS REQUIRED, NEVER LEFT BLANK: for every period you name, give "
+    "AT LEAST ONE sentence reading the BÁT TỰ LUCK PILLAR covering it — name the full pillar (stem "
+    "and branch), translate both into TEN GODS against the day master, and weigh whether the "
+    "pillar's branch clashes with or combines with the branches of the four pillars (that is half "
+    "the events at this layer). When you do, use the Bát Tự pillar's OWN age band; never borrow the "
+    "Tử Vi period's ages. "
 )
 
 
@@ -2482,9 +2550,10 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
         # be written where it is true. Stated on every line rather than only the matching ones,
         # because a missing statement is what the model fills in.
         stem_note = (
-            f" [can vận {p.get('can', '?')} TRÙNG can sinh {p.get('natalCan', '')}]"
+            f" [LỚP TỬ VI: can cung vận {p.get('can', '?')} TRÙNG can sinh {p.get('natalCan', '')}]"
             if p.get("sameStemAsNatal")
-            else f" [can vận {p.get('can', '?')} khác can sinh {p.get('natalCan', '')} — bộ tứ hóa riêng]"
+            else f" [LỚP TỬ VI: can cung vận {p.get('can', '?')} khác can sinh "
+            f"{p.get('natalCan', '')} — bộ tứ hóa riêng]"
         )
         # Where the reader stands in the run. Without it every period reads as an equal abstraction,
         # and the one decade they can actually check against their own life gets no more attention
@@ -2502,9 +2571,11 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             status = " [SẮP TỚI]"
         lines.append(
             f"- Đại vận {p['index']} ({p['startAge']}-{end_age} tuổi, khoảng {y0}-{y1}){status}, "
-            f"cung {p['palace']} tại {p['branchName']} (can {p.get('can', '?')}): "
+            f"cung {p['palace']} tại {p['branchName']} (can cung Tử Vi {p.get('can', '?')} — Ngũ Hổ "
+            f"Độn, chỉ dùng lấy tứ hóa): "
             f"{', '.join(p['stars']) or 'vô chính diệu, mượn ' + (', '.join(p.get('borrowedStars') or []) or 'đối cung')}"
             f" — tứ hóa vận: {_hoa_text(p.get('tuHoa'), period_branch_known=True)}{twin_note}{stem_note}"
+            f"{_bazi_overlap_text(chart, start_age, end_age)}"
         )
     periods_text = "\n".join(lines)
     check_vi, check_en = _verifiable_period_note(chart, just_finished, running)
@@ -2588,14 +2659,22 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
         for item in period.get("tuHoa") or []
     )
     header = (
-        f"Đại vận {period['index']}: {period['startAge']}-{end_age} tuổi, "
+        f"Đại vận {period['index']} (LỚP TỬ VI): {period['startAge']}-{end_age} tuổi, "
         f"cung {period['palace']} tại {period['branchName']}, can cung đại vận "
-        f"{period.get('can', '?')} (Ngũ Hổ Độn), các sao: {stars_text}.\n"
+        f"{period.get('can', '?')} (Ngũ Hổ Độn — đây là CAN CUNG TỬ VI, chỉ dùng để lấy tứ hóa của "
+        f"vận; KHÔNG phải trụ đại vận Bát Tự và KHÔNG được đem so với nhật chủ hay quy ra thập "
+        f"thần), các sao: {stars_text}.\n"
         f"Trong mười năm này, chính cung đại vận là MỆNH VẬN — mười một cung còn lại được an lại từ "
         f"đó, nên mỗi hóa dưới đây ghi cả hai lớp: cung theo vận và cung nguyên cục.\n"
         f"Tứ hóa CỦA ĐẠI VẬN NÀY (bắt buộc dùng đúng bộ này và cung theo vận, không chỉ dùng tên "
         f"cung nguyên cục): {van_hoa_text}."
     )
+    # The Bát Tự pillars living under this same stretch of life, with their own ages. A Tử Vi decade
+    # almost always straddles two of them, and that mismatch is the point: it is what makes borrowing
+    # one system's age label for the other system's pillar impossible to do by accident.
+    bazi_overlap = _bazi_overlap_text(chart, int(period["startAge"]), end_age)
+    if bazi_overlap:
+        header += "\n" + bazi_overlap.lstrip(" |").strip()
     # The finished cung hạn of this decade. Both the heading above and the year lines below read it,
     # which is precisely the bug being fixed: the two used to be produced independently and came out
     # in opposite directions inside one section.
@@ -2629,7 +2708,12 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
             + " Interpret in DETAIL the single major period (đại vận) described below. Structure the "
             + "answer in four parts, plain text only: (1) an opening paragraph naming the main theme "
             + "of this period — how the rotated period palace, major stars, tứ hóa and the five elements interact; "
-            + "keep it short, it is evidence, not an essay; "
+            + "keep it short, it is evidence, not an essay. That same paragraph must contain one "
+            + "sentence reading the BÁT TỰ LUCK PILLAR covering this stretch (given at the top of the "
+            + "data): name the full pillar, translate it into ten gods against the day master, and "
+            + "state any clash or combination between its branch and the four pillars' branches — "
+            + "quoting the Bát Tự system's OWN ages, never the Tử Vi ones, and saying plainly that "
+            + "the two systems' decade boundaries do not coincide; "
             + "(2) a year-by-year reading, one line per year, each line beginning with the civil year "
             + "and its can-chi, e.g. '2026 Bính Ngọ:', followed by 2-3 sentences on that year's trend "
             + "from how the year's can-chi meets the chart — each year line MUST use the rotated "
@@ -2648,7 +2732,11 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
             + " Hãy luận giải CHI TIẾT đúng một đại vận được mô tả dưới đây. Trình bày bốn phần, chỉ "
             + "dùng văn bản thuần: (1) một đoạn mở đầu nêu chủ đề chính của đại vận — cung theo vận, chính tinh, "
             + "tứ hóa và ngũ hành tương tác ra sao; giữ đoạn này ngắn, đây là chứng cứ chứ không phải "
-            + "bài văn; (2) luận giải TỪNG NĂM, mỗi năm một dòng, bắt đầu "
+            + "bài văn. Ngay trong đoạn này phải có một câu đọc TRỤ ĐẠI VẬN BÁT TỰ phủ lên quãng tuổi "
+            + "này (đã ghi ở đầu dữ liệu): gọi đủ can chi, quy ra thập thần so với nhật chủ, và nêu "
+            + "xung/hợp giữa chi của trụ với các chi trong tứ trụ — kèm mốc tuổi RIÊNG của hệ Bát Tự, "
+            + "không mượn mốc tuổi Tử Vi, và nói rõ hai hệ không trùng mốc; "
+            + "(2) luận giải TỪNG NĂM, mỗi năm một dòng, bắt đầu "
             + "bằng năm dương lịch và can chi, ví dụ '2026 Bính Ngọ:', rồi 2-3 câu về xu hướng năm đó "
             + "từ cách can chi của năm gặp lá số — mỗi dòng năm PHẢI dùng đúng tên 'cung theo vận' đã "
             + "ghi sẵn trên chính dòng đó (và trong bảng mười hai cung hạn ở trên), tuyệt đối không "
@@ -2795,11 +2883,41 @@ def _dai_van_brief(chart: dict, lang: str) -> str:
     branch = p.get("branchName", "")
     if lang == "en":
         return (f"major period {p.get('index', '?')}, ages {start}-{end} (~{y0}-{y1}), "
-                f"palace {palace} ({branch}), stem {p.get('can', '?')}, stars: {stars}"
-                f"; period transformations: {_hoa_text(p.get('tuHoa'), period_branch_known=True)}")
+                f"palace {palace} ({branch}), Tử Vi palace stem {p.get('can', '?')} (Ngũ Hổ Độn — "
+                f"for this period's transformations only, NOT a Bát Tự luck pillar), stars: {stars}"
+                f"; period transformations: {_hoa_text(p.get('tuHoa'), period_branch_known=True)}"
+                f"{_bazi_overlap_text(chart, start, end, lang)}")
     return (f"đại vận {p.get('index', '?')}, {start}-{end} tuổi (~{y0}-{y1}), "
-            f"cung {palace} ({branch}), can {p.get('can', '?')}, sao: {stars}"
-            f"; tứ hóa vận: {_hoa_text(p.get('tuHoa'), period_branch_known=True)}")
+            f"cung {palace} ({branch}), can cung Tử Vi {p.get('can', '?')} (Ngũ Hổ Độn — chỉ để lấy "
+            f"tứ hóa vận, KHÔNG phải trụ vận Bát Tự), sao: {stars}"
+            f"; tứ hóa vận: {_hoa_text(p.get('tuHoa'), period_branch_known=True)}"
+            f"{_bazi_overlap_text(chart, start, end, lang)}")
+
+
+def _bazi_overlap_text(chart: dict, start_age: float, end_age: float, lang: str = "vi") -> str:
+    """The Bát Tự luck pillars covering a Tử Vi age band, with **their own** ages.
+
+    Attached wherever a Tử Vi period is described, because the two grids do not line up: a Tử Vi
+    decade normally straddles two Bát Tự pillars, and saying which — with the Bát Tự ages, never the
+    Tử Vi ones — is what keeps a reading from captioning a pillar with the wrong decade.
+    """
+    pillars = bazi.pillars_overlapping(chart.get("baziLuck"), float(start_age), float(end_age))
+    if not pillars:
+        return ""
+    listed = ", ".join(
+        f"{p['name']} ({bazi.format_age(p['startAge'])}-{bazi.format_age(p['endAge'])}"
+        + (" tuổi)" if lang != "en" else ")")
+        for p in pillars
+    )
+    if lang == "en":
+        return (
+            f" | Bát Tự luck pillars overlapping this stretch (SEPARATE SYSTEM, its own ages): "
+            f"{listed} — read the ten gods from these pillars, never from the palace stem"
+        )
+    return (
+        f" | Trụ đại vận BÁT TỰ phủ lên quãng này (HỆ RIÊNG, mốc tuổi riêng): {listed} — mọi câu "
+        "thập thần/nhật chủ phải đọc từ các trụ này, không đọc can cung Tử Vi"
+    )
 
 
 def compare_charts(chart_a: dict, chart_b: dict, deterministic: dict, lang: str = "vi") -> str:

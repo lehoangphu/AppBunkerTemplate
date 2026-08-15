@@ -187,3 +187,15 @@ def sun_longitude_deg(dd: int, mm: int, yy: int, hour: float = 12.0, tz: float =
     over mid-morning — as 6/5/1987 does, right at Lập Hạ (45°)."""
     jd_ut = _jd_from_date(dd, mm, yy) + (hour - 12.0) / 24.0 - tz / 24.0
     return math.degrees(_sun_longitude(jd_ut)) % 360.0
+
+
+def sun_longitude_at(jd: float) -> float:
+    """The Sun's ecliptic longitude in degrees (0–360) at a Julian date (UT).
+
+    The same quantity as :func:`sun_longitude_deg`, addressed by Julian date instead of a calendar
+    date, so a caller can *solve* for the instant a solar term turns over rather than only sample it
+    at a birth. The Bát Tự khởi vận is a count of days to the bounding tiết, and it is read to the
+    hour — see :mod:`fate_reader.bazi`.
+    """
+    return math.degrees(_sun_longitude(jd)) % 360.0
+

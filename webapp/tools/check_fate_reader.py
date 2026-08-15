@@ -27,6 +27,12 @@ invariant that catches the whole class of error rather than the one instance of 
     the comparison column is never used as a source. A shipped chart declared the Vietnamese table
     while carrying three Trung Châu cells (Thái Dương Sửu, Thái Âm Sửu, Thái Âm Tý), so a reader
     could not reproduce it from any one book.
+8.  **The Bát Tự luck run is a continuous sexagenary run off the month pillar**, on solar-term ages,
+    with a branch on every pillar. The reading layer had been quoting the Tử Vi palace stems in its
+    place; those pass a spot check on the first two decades of a 1987 chart and break at the third.
+9.  **The Tử Vi palace stem and the Bát Tự luck pillar are separate types**, and the Bát Tự layer
+    refuses the Tử Vi one — no Bát Tự line may claim one vận repeats another, because consecutive
+    cells of the cycle cannot recur within a lifetime.
 """
 
 from __future__ import annotations
@@ -36,7 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fate_reader import tuvi  # noqa: E402
+from fate_reader import bazi, layers, tuvi  # noqa: E402
 from fate_reader.llm import _period_years, _twin_note  # noqa: E402
 from fate_reader.lunar import year_can_chi  # noqa: E402
 
@@ -347,6 +353,127 @@ def check_brightness_disclosure(chart: dict, label: str) -> None:
         )
 
 
+def check_bazi_luck(chart: dict, label: str) -> None:
+    """(8): the Bát Tự luck run is its own system — a continuous sexagenary run off the month pillar.
+
+    Test A of the report that raised this: the app's decade chain must be consecutive cells of the
+    lục thập hoa giáp. Substituting the Tử Vi palace stems passed for the first two elements of the
+    1987 chart (Nhâm Tý, Quý Sửu) and broke at the third (Nhâm Dần where the cycle requires Giáp
+    Dần), which is why "it looks right" was never evidence.
+    """
+    run = chart.get("baziLuck") or {}
+    pillars = run.get("pillars") or []
+    check(bool(pillars), f"{label}: thiếu đại vận Bát Tự (baziLuck)")
+    if not pillars:
+        return
+
+    names = [p["name"] for p in pillars]
+    check(len(set(names)) == len(names), f"{label}: đại vận Bát Tự lặp trong một đời: {names}")
+
+    step = 1 if pillars[1]["cell"] == (pillars[0]["cell"] + 1) % 60 else -1
+    for prev, cur in zip(pillars, pillars[1:]):
+        expected = (prev["cell"] + step) % 60
+        check(
+            cur["cell"] == expected,
+            f"{label}: chuỗi đại vận Bát Tự gãy sau {prev['name']} — phải là "
+            f"{tuvi.CAN[expected % 10]} {tuvi.CHI[expected % 12]}, đang là {cur['name']}",
+        )
+
+    # The run is seeded from the month pillar, one step in the life direction — never from a palace.
+    month = chart["pillars"][1]
+    first = pillars[0]
+    seeded = (bazi._sexagenary_index(month["canIndex"], month["chiIndex"]) + step) % 60  # noqa: SLF001
+    check(
+        first["cell"] == seeded,
+        f"{label}: vận Bát Tự đầu tiên phải liền kề trụ tháng {month['name']}, đang là "
+        f"{first['name']}",
+    )
+
+    # Every pillar carries its branch. Storing the stem alone is what made the Tử Vi palace stem look
+    # like an acceptable substitute in the first place.
+    for pillar in pillars:
+        check(
+            bool(pillar.get("chi")) and pillar.get("chiIndex") is not None,
+            f"{label}: vận Bát Tự {pillar.get('index')} thiếu địa chi — cấm lưu chỉ can",
+        )
+        check(
+            pillar.get("layer") == layers.BAZI_LAYER,
+            f"{label}: vận Bát Tự {pillar.get('index')} không khai báo lớp {layers.BAZI_LAYER}",
+        )
+
+    # The two systems' decade boundaries are different quantities and must not coincide by accident:
+    # Tử Vi opens on the cục (a whole number), Bát Tự on a solar-term count.
+    check(
+        run.get("startAge") is not None and float(run["startAge"]) > 0,
+        f"{label}: khởi vận Bát Tự phải tính từ tiết khí, đang là {run.get('startAge')!r}",
+    )
+    check(
+        abs(float(run["startAge"]) - float(chart["daiVan"][0]["startAge"])) > 1e-9,
+        f"{label}: khởi vận Bát Tự trùng khít mốc đại vận Tử Vi ({run.get('startAge')}) — hai hệ "
+        "khác nguồn, mốc trùng nghĩa là một hệ đang mượn số của hệ kia",
+    )
+    check(
+        abs(float(run.get("startDays", 0)) / bazi.DAYS_PER_YEAR_OF_LUCK - float(run["startAge"]))
+        < 0.02,  # both fields are published rounded to 2 decimals
+        f"{label}: khởi vận không khớp quy đổi {bazi.DAYS_PER_YEAR_OF_LUCK} ngày = 1 năm",
+    )
+    check(
+        run.get("termName") in [n for _, n in bazi.SECTIONAL_TERMS],
+        f"{label}: khởi vận đếm tới {run.get('termName')!r}, không phải một tiết (sectional term)",
+    )
+
+
+def check_layer_separation(chart: dict, label: str) -> None:
+    """(9): the Tử Vi palace stem cannot reach the Bát Tự layer, and no Bát Tự line claims a repeat.
+
+    Test B of the same report: the đại vận stem the reading was interpreting came from Ngũ Hổ Độn —
+    a Tử Vi quantity — and was being weighed against the nhật chủ. The block is a type, not a naming
+    convention, so this check asserts the type actually refuses.
+    """
+    for period in chart["daiVan"]:
+        check(
+            period.get("stemLayer") == layers.ZIWEI_LAYER,
+            f"{label}: đại vận {period.get('index')} không khai báo lớp {layers.ZIWEI_LAYER}",
+        )
+        check(
+            isinstance(period.get("can"), layers.ZiWeiPalaceStem),
+            f"{label}: can cung đại vận {period.get('index')} không phải ZiWeiPalaceStem — lớp Bát "
+            "Tự sẽ không chặn được nó",
+        )
+        try:
+            layers.reject_ziwei_stem(period.get("can"), "check")
+            check(False, f"{label}: lớp Bát Tự không chặn can cung Tử Vi {period.get('can')!r}")
+        except TypeError:
+            pass
+
+    # A luck pillar may not be constructed from a Tử Vi stem, whatever it is spelled.
+    try:
+        layers.BaziLuckPillar(
+            index=1,
+            can_index=layers.ZiWeiPalaceStem("Giáp"),
+            chi_index=0,
+            start_age=0.0,
+            end_age=10.0,
+            birth_year=2000,
+        )
+        check(False, f"{label}: BaziLuckPillar nhận được ziwei_palace_stem")
+    except (TypeError, ValueError):
+        pass
+
+    # Every Bát Tự prompt line is free of the "this vận repeats that one" claim, which is a Tử Vi
+    # fact and always false here.
+    for line in bazi.luck_lines(chart.get("baziLuck")):
+        try:
+            bazi.assert_no_repeat_claim(line)
+        except bazi.BaziLayerError as exc:
+            check(False, f"{label}: dòng Bát Tự chứa phát biểu lặp — {exc}")
+    try:
+        bazi.assert_no_repeat_claim("vận này trùng tứ hóa với vận kia")
+        check(False, f"{label}: assert cấm phát biểu lặp ở lớp Bát Tự không hoạt động")
+    except bazi.BaziLayerError:
+        pass
+
+
 def main() -> int:
     check_brightness_table()
     for dd, mm, yy, hour, gender, view in CASES:
@@ -358,6 +485,32 @@ def main() -> int:
         check_luu_nien(chart, label)
         check_dau_quan(chart, label)
         check_brightness_disclosure(chart, label)
+        check_bazi_luck(chart, label)
+        check_layer_separation(chart, label)
+
+    # The chart that raised the bug, pinned: its Bát Tự run is Bính Ngọ onwards from the month pillar
+    # Ất Tỵ, and its 43-52 Tử Vi decade sits on Kỷ Dậu / Canh Tuất — not on the Giáp / Ất palace stems
+    # the reading was quoting.
+    zyzy = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    expected_run = [
+        "Bính Ngọ", "Đinh Mùi", "Mậu Thân", "Kỷ Dậu",
+        "Canh Tuất", "Tân Hợi", "Nhâm Tý", "Quý Sửu",
+    ]
+    actual_run = [p["name"] for p in (zyzy["baziLuck"]["pillars"] or [])][:8]
+    check(
+        actual_run == expected_run,
+        f"6/5/1987 nữ: chuỗi đại vận Bát Tự phải là {expected_run}, đang là {actual_run}",
+    )
+    start_age = float(zyzy["baziLuck"]["startAge"])
+    check(
+        9.5 <= start_age <= 11.5,
+        f"6/5/1987 nữ: khởi vận Bát Tự phải quanh 10 tuổi rưỡi (tiết Mang Chủng), đang là {start_age}",
+    )
+    overlap = [p["name"] for p in bazi.pillars_overlapping(zyzy["baziLuck"], 43, 52)]
+    check(
+        overlap == ["Kỷ Dậu", "Canh Tuất"],
+        f"6/5/1987 nữ: quãng 43-52 tuổi phải rơi vào Kỷ Dậu rồi Canh Tuất, đang là {overlap}",
+    )
 
     if failures:
         print(f"{len(failures)} lỗi:")
@@ -366,7 +519,9 @@ def main() -> int:
         return 1
     print(
         f"OK — {len(CASES)} lá số, mọi bất biến cung hạn / xung / tam hợp / tứ hóa đều đúng; "
-        f"bảng độ sáng {tuvi.BRIGHTNESS_TABLE_ID} đủ 14×12 ô và không lẫn phái khác."
+        f"bảng độ sáng {tuvi.BRIGHTNESS_TABLE_ID} đủ 14×12 ô và không lẫn phái khác; "
+        "đại vận Bát Tự liên tục trong vòng 60, khởi vận theo tiết khí, và lớp Bát Tự chặn được "
+        "ziwei_palace_stem."
     )
     return 0
 

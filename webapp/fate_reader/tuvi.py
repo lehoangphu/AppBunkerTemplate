@@ -16,6 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 
+from .bazi import build_luck_run
+from .layers import ZIWEI_LAYER, ZiWeiPalaceStem
 from .lunar import (
     CAN,
     CHI,
@@ -681,8 +683,15 @@ class Palace:
         return CHI[self.branch]
 
     @property
-    def can_name(self) -> str:
-        return CAN[self.can]
+    def can_name(self) -> ZiWeiPalaceStem:
+        """This palace's stem, **typed** as a Tử Vi quantity.
+
+        It reads as the plain string it always was, so the chart JSON, the grid and the PDF are
+        unchanged — but it is now a :class:`~fate_reader.layers.ZiWeiPalaceStem`, and the Bát Tự
+        layer raises on one. That is the whole repair for a stem that was being interpreted against
+        the nhật chủ as though it were a Bát Tự luck pillar.
+        """
+        return ZiWeiPalaceStem(CAN[self.can], branch=self.branch, year_can=-1)
 
 
 def hour_branch_from_time(hour: int) -> int:
@@ -742,6 +751,10 @@ class Chart:
     view_can: int
     view_chi: int
     luu_nien: dict
+    # The Bát Tự luck run (``bazi_luck_pillar``) — a system of its own, computed from the month
+    # pillar and the solar terms. It is NOT the đại vận above: those are Tử Vi palaces whose stems
+    # come from Ngũ Hổ Độn. See :mod:`fate_reader.bazi` for why the two must never be read as one.
+    bazi_luck: dict = field(default_factory=dict)
     cach_cuc: list[dict] = field(default_factory=list)
     # The Mậu/Canh/Nhâm school choice behind this chart's natal tứ hóa, when there is one to disclose
     # (see :func:`_hoa_variance`). Empty for the other seven stems.
@@ -837,6 +850,10 @@ class Chart:
                 "age": self.view_year - self.lunar.year + 1,
             },
             "luuNien": self.luu_nien,
+            # The Bát Tự luck pillars. Deliberately NOT nested under "daiVan": a consumer that
+            # reaches for chart["daiVan"] gets the Tử Vi periods and nothing else, and a consumer
+            # that wants the Bát Tự run has to name it.
+            "baziLuck": self.bazi_luck,
             "cachCucSatTinh": self.cach_cuc,
             "tuHoa": self.tu_hoa,
             "tuHoaCaveats": self.tu_hoa_caveats,
@@ -885,6 +902,18 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str, view_year: in
     ban_menh = _ban_menh(year_can, year_chi)
     cach_cuc = _sat_cach_cuc(ordered, menh, view_chi)
     dai_van = _build_dai_van(palaces, cuc, year_can, gender, cach_cuc)
+    # The Bát Tự luck run, seeded from the MONTH PILLAR only. The Tử Vi objects above are not passed
+    # in and cannot be: ``bazi`` refuses a ZiWeiPalaceStem at every entry point.
+    bazi_luck = build_luck_run(
+        dd,
+        mm,
+        yy,
+        hour,
+        year_can,
+        pillars[1]["canIndex"],
+        pillars[1]["chiIndex"],
+        gender,
+    ).to_dict()
     element_balance = _element_balance(pillars, cuc)
     highlights = _highlights(ordered, menh, than, cuc, element_balance)
     can_luong = _cân_lượng(_sexagenary_index(year_can, year_chi), lunar.month, lunar.day, hour_branch)
@@ -921,6 +950,7 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str, view_year: in
         view_can=view_can,
         view_chi=view_chi,
         luu_nien=luu_nien,
+        bazi_luck=bazi_luck,
         cach_cuc=cach_cuc,
         tu_hoa_variance=tu_hoa_variance,
         tu_hoa=tu_hoa,
@@ -1756,6 +1786,11 @@ def _build_dai_van(
                 "branchName": CHI[branch],
                 "can": palace.can_name,
                 "canIndex": palace.can,
+                # The stem is a **Tử Vi** quantity: Ngũ Hổ Độn from the year stem, fixed by the
+                # branch, and the root of this period's tứ hóa. It is not a Bát Tự luck pillar and
+                # must never be read against the nhật chủ — the layer is named on the object, and
+                # the value itself is a typed ZiWeiPalaceStem that the Bát Tự layer refuses.
+                "stemLayer": ZIWEI_LAYER,
                 "palace": palace.name,
                 "startAge": start,
                 "endAge": start + 9,

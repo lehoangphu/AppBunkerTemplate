@@ -23,8 +23,10 @@ webapp/fate_reader/
   api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/interpret/group, /api/dai-van, /api/dai-van/periods, /api/dai-van/detail, /api/chat, /api/voice, /api/share-email, /api/export-pdf, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
   mailer.py                         # Azure Communication Services email (ACS_EMAIL_*) for the "share by email" panel; separate ACS resource from MeetingApp's chat/calling
   pdf.py                            # the PDF renderer behind /api/export-pdf (fpdf2 + the embedded DejaVu font)
-  lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude
+  lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude (by date, and by Julian date for solving term instants)
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
+  layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
+  bazi.py                           # the Bát Tự luck run: pillars from the month pillar, khởi vận from the solar terms, the prompt block, and the asserts (continuity in the 60 cycle, no repeated pillar, no "repeat" claim at this layer)
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries (whole-panel and per SUMMARY_GROUPS) + per-aspect deep detail + đại vận readings, chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup; retries a busy model (429/5xx)
   cache.py                          # server-side cache (fate_reader_readings) + background pre-generation of the AI readings (which stands aside for a reader who is waiting) + "refresh" invalidation
   translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
@@ -40,7 +42,7 @@ webapp/fate_reader/
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
 
 webapp/tools/
-  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table); exits non-zero on failure
+  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity and the Tử Vi/Bát Tự type separation); exits non-zero on failure
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -481,7 +483,13 @@ lưu tinh are placed and defaults to the current civil year. Returns the full ch
 `cuc`/`cucName`, `menh`, `than`, `palaces[]` (each with `name`, `branchName`, `can`, `daiHan`
 `{index, startAge, endAge}`, `stars[]` of `{name, kind, bright?}` where `kind` ∈
 `chính`/`phụ`/`hóa`/`vòng`/`tuần`/`triệt`/`lưu` and `bright` is present only on chính tinh, and
-`isThan`), `daiVan[]`, `pillars[]` (the four
+`isThan`), `daiVan[]` (each period also declaring `stemLayer: "ziwei_palace_stem"`, because its `can`
+is a **Tử Vi palace stem** and not a Bát Tự luck pillar), `baziLuck` (the Bát Tự luck run:
+`direction`, `startAge`, `startDays`, `termName`, `termDate`, `monthPillar`, `daysPerYear` and
+`pillars[]` of `{layer, index, can, chi, name, canIndex, chiIndex, cell, startAge, endAge, startYear,
+endYear}` — see
+[Two "đại vận", two systems](#two-đại-vận-two-systems--the-tử-vi-palace-stem-and-the-bát-tự-luck-pillar)),
+`pillars[]` (the four
 Tứ Trụ, each `{label, can, chi, name, canIndex, chiIndex}`), `banMenh` (`{name, element}`),
 `canLuong` (`{grams, text}`), `menhChu`, `thanChu`, `laiNhanCung`, `viewYear`
 (`{year, yearName, age}`), `elementBalance` (the element tally **and** the thập thần layer over it —
@@ -984,6 +992,78 @@ bars a pruning close on a stretch the technical layer argued is favourable.
 
 `cache._KIND_VERSION` moves to `dai_van` **v8**, `dai_van_detail` **v7** and the three aspect kinds
 **v7**, so nothing written under the old reading is served again.
+
+### Two "đại vận", two systems — the Tử Vi palace stem and the Bát Tự luck pillar
+
+Vietnamese calls both ten-year runs **đại vận**, and the app stored both as a bare stem string. At
+that point nothing in the code could tell them apart, and the Bát Tự reasoning layer read the Tử Vi
+one for as long as the app has existed.
+
+| | `ziwei_palace_stem` (Tử Vi) | `bazi_luck_pillar` (Bát Tự) |
+| - | --------------------------- | --------------------------- |
+| What a period is | a **palace** | a **full pillar**, can + chi |
+| Where the stem comes from | Ngũ Hổ Độn: birth-year stem + the palace's branch | the **month pillar**, one cell along the sexagenary cycle per decade |
+| What it is for | the root of that period's tứ hóa, nothing else | thập thần against the nhật chủ, and branch events (xung / hợp / hình) |
+| Where the ages come from | the Ngũ Hành Cục — a whole number (3–12, 13–22, …) | counting to the bounding **tiết** and converting 3 days to 1 year — a fraction (≈10.4–20.4, …) |
+| Can two periods repeat? | **yes** — ten stems for twelve palaces, so exactly two pairs share a tứ hóa set | **never** — consecutive cells of the 60-cycle cannot recur inside one lifetime |
+| Type | `layers.ZiWeiPalaceStem` (a `str` subclass) | `layers.BaziLuckPillar` (frozen dataclass) |
+
+**What it produced.** On the 1987 chart (Đinh Mão · Ất Tỵ · Ất Mão · Tân Tỵ, nữ) the reading wrote
+*"Can Giáp cùng hành với nhật can Ất"* for the 43–52 decade and *"Can Ất của vận gặp nhật chủ Ất"*
+for 53–62 — weighing a Ngũ Hổ Độn **palace** stem against the day master, which is a Bát Tự
+operation on a Tử Vi quantity. The genuine luck pillars over that stretch are **Kỷ Dậu** (Tài + Sát)
+then **Canh Tuất** (Quan + Tài): on a chart the app itself reads as Tỷ Kiếp 4 against Tài 2, the
+Tài/Quan decades are the part most worth reading, and they were blank.
+
+**Why it survived so long.** Ngũ Hổ Độn on year stem Đinh gives Tý = Nhâm and Sửu = Quý, so the first
+two decades of that chart coincidentally matched a real run — Nhâm Tý, Quý Sửu. The chain only breaks
+at the third element, where the app had **Nhâm Dần** and the cycle requires **Giáp Dần**. "It looks
+right" was never evidence, so the continuity test is now an invariant.
+
+**The two tests, run before anything was changed** (`tools/check_fate_reader.py` keeps both):
+
+- **Test A — continuity in the 60-cycle.** Each period must be the next cell after the one before it.
+  The substituted chain failed at element 3, exactly as predicted.
+- **Test B — provenance.** `daiVan[].can` traced to `tuvi._build_dai_van → palace.can →
+  _palace_can(branch, year_can)`, i.e. Ngũ Hổ Độn, and the same field was being read inside the
+  thập thần layer of the prompt. The 43–52 period carried `Giáp`, the 53–62 period `Ất` — the two
+  stems in the two sentences above.
+
+**The repair, in four parts:**
+
+1. **Two types, not two names** (`layers.py`). `ZiWeiPalaceStem` is a `str` subclass, so the chart
+   JSON, the grid and the PDF are byte-identical, but `bazi.reject_ziwei_stem` raises `TypeError` on
+   it at every Bát Tự entry point, and `BaziLuckPillar` refuses to be constructed from one. A naming
+   convention would have been undone by the next edit; a `TypeError` cannot be. Each object also
+   declares its own `layer` in the chart JSON (`daiVan[].stemLayer`, `baziLuck.pillars[].layer`).
+2. **A real luck run** (`bazi.build_luck_run`). Direction is dương-năm nam / âm-năm nữ → thuận, else
+   nghịch — the only rule the two systems share. The run starts on the pillar **adjacent to the month
+   pillar** in that direction and walks the cycle; every element carries can **and** chi, because
+   half the events on that chart are branch events (vận Dậu xung both Mão roots of the Ất day master;
+   vận Canh Tuất has Canh hợp Ất in the stem and Tuất hợp Mão in the branch).
+3. **Khởi vận from the solar terms** (`bazi.bounding_term`, `lunar.sun_longitude_at`). Count from the
+   birth instant to the next tiết (thuận) or the previous one (nghịch) and convert 3 days to 1 year.
+   Solved by bisection on the Sun's longitude rather than a table, so it holds for any birth: for
+   6/5/1987 10h it is **31.1 days to Mang Chủng → khởi vận 10.37**, against a Tử Vi start of 3.
+   Nothing is hard-coded; the number is recomputed per chart and published with its evidence
+   (`termName`, `termDate`, `startDays`, `daysPerYear`).
+4. **The prompt can no longer merge them.** `llm._LAYER_RULE_VI` / `_EN` are appended to both
+   personas: Bát Tự sentences may read only the luck pillars, Tử Vi sentences only the palace stem,
+   the two age grids may never be swapped, and "this vận repeats that one" is a Tử Vi statement that
+   is always false at the Bát Tự layer. `bazi.luck_lines` puts the run in the brief beside the thập
+   thần block it belongs to, and `llm._bazi_overlap_text` captions every Tử Vi period with the Bát Tự
+   pillars covering it **in Bát Tự ages** — a Tử Vi decade normally straddles two, which is the
+   clearest possible demonstration that the grids do not line up.
+
+**The asserts.** `bazi.assert_sexagenary_run` and `assert_no_repeat` run on every chart build, so a
+broken chain raises instead of shipping. `bazi.assert_no_repeat_claim` scans every Bát Tự prompt line
+for the repeat vocabulary (`trùng bộ`, `trùng tứ hóa`, `lặp bộ`, `giống hệt vận`, …) and raises
+`BaziLayerError`; the Tử Vi twin note keeps its wording but is now prefixed `[LỚP TỬ VI]`.
+
+**This flips conclusions rather than nudging them.** The 43–52 stretch was read as a Tỷ Kiếp decade
+(self to the fore); it is a Tài + Sát one. `cache._KIND_VERSION` therefore moves to `dai_van` **v10**,
+`dai_van_detail` **v9**, the three aspect kinds **v9** and both compare kinds **v5**, so no stored
+reading written under the substituted stem is ever served again.
 
 ### The reading says it twice: once technically, once in plain words
 

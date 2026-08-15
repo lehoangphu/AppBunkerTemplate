@@ -186,6 +186,12 @@ def _ensure_schema() -> bool:
 # that no two periods share a tứ hóa set, every stored reading still read the repeats as four
 # separate phases. Kinds absent from this map are version 1.
 #
+# v10/v9: the Bát Tự đại vận were being read off the Tử Vi palace stem. Every stored reading that
+# touched a decade weighed a Ngũ Hổ Độn palace stem against the nhật chủ — a different quantity from
+# a different source — and the genuine luck pillars (a full can-chi run from the month pillar, on
+# solar-term ages) were absent, so the Tài/Quan stretch a reader most wants was left blank. The
+# conclusions flip rather than shift, so every stored reading of every chart must be regenerated.
+#
 # v9/v8: the độ sáng table was pinned to one source (VI_THAI_THU_LANG_v1.0) and three cells that had
 # leaked in from the Trung Châu column were corrected — Thái Dương at Sửu (Hãm → Đắc), Thái Âm at Sửu
 # (Miếu → Đắc) and Thái Âm at Tý (Miếu → Vượng). A grade is load-bearing: every stored reading of a
@@ -198,13 +204,13 @@ def _ensure_schema() -> bool:
 # status table — "Thủy 0" became "you have no groundwater to recover with" — so every stored reading
 # carries that error and must not be served again.
 _KIND_VERSION = {
-    "dai_van": 9,
-    "dai_van_detail": 8,
-    "aspects": 8,
-    "aspect_group": 8,
-    "aspect_detail": 8,
-    "compare": 4,
-    "compare_detail": 4,
+    "dai_van": 10,
+    "dai_van_detail": 9,
+    "aspects": 9,
+    "aspect_group": 9,
+    "aspect_detail": 9,
+    "compare": 5,
+    "compare_detail": 5,
 }
 
 
