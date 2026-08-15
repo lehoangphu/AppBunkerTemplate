@@ -236,10 +236,13 @@ dynamic, DB-backed directory.
   → `.app-frame` (`flex:1`) → `iframe` (`flex:1`, `min-height:32rem`). Keep it intact or the framed
   app collapses.
 - **Powerful browser features must be delegated to the frame or they are denied outright.**
-  `#app-iframe` carries `allow="geolocation; screen-wake-lock; microphone; autoplay"`. Permissions
+  `#app-iframe` carries `allow="geolocation; screen-wake-lock; microphone; autoplay; web-share"`.
+  Permissions
   Policy defaults to `self` for the top document only, so a framed app asking for geolocation gets a
   silent denial with no prompt and no error worth reading. Add to that list when an app needs a new
-  capability; there is no per-app opt-in.
+  capability; there is no per-app opt-in. `web-share` is on the list because Fate Reader hands the
+  native share sheet a generated PDF **file** — sharing a `blob:` URL instead gives a messaging app a
+  dead link, which is the whole reason a file-sharing app must never fall back to one.
 - **Install prompts and OAuth navigations only work top-level.** That is what the "Full view" button
   (`#app-open`) is for — a PWA cannot be installed from inside the frame, and Google's sign-in page
   refuses to render in one (hence `target="_top"` on the auth control).

@@ -35,7 +35,7 @@ webapp/fate_reader/
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
   static/css/fate_reader.css        # all styling, prefixed .fr-
-  static/js/fate_reader.js          # client logic: voice, flow, chart render, scheduled AI calls (progressive reading panels), export, save, share-by-email and PDF export (one section picker + canvas-drawn chart PNG)
+  static/js/fate_reader.js          # client logic: voice, flow, chart render, scheduled AI calls (progressive reading panels), export, save, share-by-email and PDF export (one section picker + canvas-drawn chart PNG, shared as a File via Web Share)
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech SDK (classic browser bundle), loaded on demand for chat dictation
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
 
@@ -1571,7 +1571,7 @@ emailed reading are one document in two skins and a change to how a reading is s
   bullet. **Those markers are read as structure and
   never drawn**, and the response is the file itself (`application/pdf`, `Content-Disposition:
   attachment`), which is why this one call bypasses `postJSON()` — an error still arrives as JSON,
-  which is what the `r.ok` check separates. The client saves the blob as
+  which is what the `r.ok` check separates. The client wraps the returned bytes in a `File` named
   `fate-reader-<yyyy>-<mm>-<dd>.pdf`. A legacy **`footer`** field is still accepted and **ignored**
   (see below), so an older cached client cannot put a credit line back on the file.
 - **The document.** A4 with 16 mm margins and a running footer reading
@@ -1606,6 +1606,44 @@ emailed reading are one document in two skins and a change to how a reading is s
   `config.pdf`; false hides the panel and answers 503. Nothing selected is a 400, a render failure is
   a 502, and a chart image that cannot be decoded costs **the picture, not the document**. This is
   independent of ACS, so losing email leaves PDF export working and vice versa.
+
+#### Sharing the file, never a link to it
+
+On a phone the file is the point: a reader wants it in WhatsApp, Slack, Zalo or Messages, not in a
+Downloads folder. The original client only ever did `a.download` on a `URL.createObjectURL(blob)`
+link, and **that is a bug on iOS, not a limitation**. `a.download` is ignored by iOS Safari, so the
+reader is left holding a *URL* — `blob:https://appbunker.org/<uuid>` — and the system share sheet
+duly shares that string as text. A `blob:` URL is an opaque handle that only resolves inside the
+document that minted it, so the messaging app on the other end fetches it, gets the app shell (or
+nothing) instead of a PDF, and the recipient opens a few-hundred-byte blank page. That is exactly
+what was reported: an 827-byte blank "PDF" in Slack, and a stray link in the message.
+
+The fix is **Web Share Level 2**, which hands over bytes rather than a reference:
+
+- `makePdfFile(blob, name)` wraps the response in a real `File` (`application/pdf`), and
+  `canSharePdf(file)` asks `navigator.canShare({files:[file]})` — true on iOS Safari 15+ and Android
+  Chrome, false on most desktops, which is right because there the download was always the better
+  answer.
+- **`sharePdf()` calls `navigator.share({ files: [file] })` and passes nothing else.** No `title`,
+  no `text`, no `url`. Any of those is what puts a line of text — and on iOS the blob link — into
+  the message beside the attachment, so their absence is the feature, not an omission. **Do not add
+  them back.**
+- **Generating and sharing are two taps, and deliberately so.** iOS only allows `share()` from a
+  fresh user gesture, and building the file costs a round trip, so the automatic attempt made right
+  after the export can be refused. `sharePdf(true)` therefore treats a rejected *automatic* attempt
+  (and an `AbortError` from a closed sheet) as a non-event: the file is already in `state.pdfFile`
+  and the **Chia sẻ file PDF / Share the PDF** button (`#fr-pdf-share`) is on screen, where one
+  deliberate tap always works. A failed *deliberate* share falls back to the download and says so.
+- `#fr-pdf-download` sits beside it so the file can still be saved without going through the sheet,
+  and both buttons stay hidden until a file exists. `state.pdfFile` is keyed by `currentShareKey()`,
+  so a file belonging to a chart that is no longer on screen is dropped rather than shared as if it
+  were the reading being looked at — and saving/deleting the chart re-keys it instead of discarding
+  it, since the reading itself did not change.
+- **The launcher must delegate the capability.** `webapp/templates/index.html` frames apps, and a
+  framed document needs `web-share` in the iframe's `allow` list; without it the share sheet never
+  opens for anyone using the home page rather than `/fate_reader` directly.
+- Where Web Share (or the `File` constructor) is missing, `exportPdf()` behaves exactly as before —
+  `saveBlob()` and "Đã tải file PDF về máy." — so no desktop browser regressed.
 
 ### Accounts & saved charts
 
@@ -1843,6 +1881,7 @@ hides itself.
 | ACS email unconfigured / send fails | `/config` `email:false`; the **share-by-email** panel is hidden entirely. `/api/share-email` → 503 `unavailable` when unconfigured, 400 `invalid_request` on a bad recipient address, 502 `mail` on an ACS failure — never 500. A malformed or oversize chart attachment is dropped silently and the text still sends. Everything else is unaffected. |
 | terra off but comparing | The comparison still returns its deterministic qualitative breakdown (verdict + harmonies/conflicts); only the AI `analysis` narrative and the expandable **Luận giải chi tiết** are omitted (empty / `/api/compare/detail` → 503), so the compare panel drops just those AI blocks. |
 | PDF renderer unavailable (fpdf2 or a font file missing) | `/config` `pdf:false`; the **Xuất file PDF** panel is hidden entirely. `/api/export-pdf` → 503 `unavailable`, 400 `invalid_request` when nothing was picked, 502 `pdf` on a render failure — never 500. A chart image that cannot be decoded is dropped and the text pages still render. Independent of ACS, so email sharing is unaffected either way. |
+| Web Share unavailable (most desktop browsers, an old WebView, or a frame denied `web-share`) | `canSharePdf()` is false, so the **Chia sẻ file PDF** and **Tải về máy** buttons never appear and `exportPdf()` downloads the file exactly as it always did ("Đã tải file PDF về máy."). A share that is *offered* and then fails on a deliberate tap also falls back to the download and says so ("Không mở được bảng chia sẻ…"); a sheet the reader simply closes (`AbortError`) is not an error and leaves the button ready. |
 | Database down or unconfigured, or Google OAuth unconfigured | `/config` `save:false` (and `auth:false` if OAuth is off); the save panel, saved-charts list **and the compare panel** hide entirely. Saving and comparison routes return 401/503, never 500. Everything else — casting, reading, export — is unaffected. |
 | Reading-progress save fails, or chart isn't a saved profile | Progress is auto-saved only for a signed-in user's **saved** chart (`loadedSavedId` set); an unsaved cast tracks nothing. A failed `PUT /api/saved/<id>/progress` (503/404) is swallowed and never disturbs the reading — the reader just opens sections by hand. A NULL/legacy/corrupt `progress` value loads as empty, so pre-feature charts resume cleanly and start recording on first open. |
 

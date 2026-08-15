@@ -88,13 +88,15 @@
 
   <section class="app-frame" id="app-frame" hidden>
     <!-- Permissions must be delegated explicitly: a framed page is denied geolocation and the wake
-         lock even on the same origin, which LegalRally needs. Install prompts are top-level only,
-         so drivers are still nudged to the "Full view" button. -->
+         lock even on the same origin, which LegalRally needs. `web-share` is spelled out for the
+         same reason — Fate Reader hands the native share sheet a generated PDF file, and a frame
+         that is refused the feature falls back to a download the reader then cannot attach.
+         Install prompts are top-level only, so drivers are still nudged to the "Full view" button. -->
     <iframe
       id="app-iframe"
       title="Application"
       src="about:blank"
-      allow="geolocation; screen-wake-lock; microphone; autoplay"
+      allow="geolocation; screen-wake-lock; microphone; autoplay; web-share"
     ></iframe>
   </section>
 </main>

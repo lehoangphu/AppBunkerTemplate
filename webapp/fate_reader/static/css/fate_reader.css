@@ -893,6 +893,18 @@
 .fr-share-send {
   align-self: flex-start;
 }
+/* The PDF panel's post-generation actions. Hidden until a file exists, and only where the platform
+   can share a file at all — on a desktop browser the export button downloads and this row never
+   appears. */
+.fr-pdf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.fr-pdf-actions:not(:has(button:not([hidden]))) {
+  display: none;
+}
 .fr-share-status {
   margin: 0.2rem 0 0;
   font-size: 0.9rem;

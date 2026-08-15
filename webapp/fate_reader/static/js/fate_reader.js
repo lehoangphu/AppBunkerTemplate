@@ -35,6 +35,9 @@
     shareStatusKey: null, // identity of the chart the share-email status message belongs to, so a
                           // "sent" (or error) note never lingers when a different chart is shown
     pdfStatusKey: null,   // the same, for the PDF export panel's status line
+    pdfFile: null,        // the last generated PDF, kept as a File so the native share sheet can send
+                          // the *file* itself. { file, key } — key is currentShareKey(), so a file
+                          // belonging to a chart that is no longer on screen is dropped, never shared.
     lastCompareId: null, // otherId of the comparison currently shown, so a language switch can redo it
     compareDetail: null, // cached đại-vận-based deep comparison reading, cleared when the pair changes
     tr: {},             // {vi: en} translation map for the English chart board (empty in Vietnamese)
@@ -134,7 +137,7 @@
       "share.emailChartNote": "Hình lá số được đính kèm trong email này.",
       "share.emailFrom": "Gửi từ Fate Reader",
       "panel.pdf.title": "Xuất file PDF",
-      "pdf.intro": "Chọn những phần bạn muốn đưa vào file PDF, rồi tải về.",
+      "pdf.intro": "Chọn những phần bạn muốn đưa vào file PDF, rồi tải về hoặc chia sẻ thẳng vào WhatsApp, Slack…",
       "pdf.noteLabel": "Lời nhắn trong file (không bắt buộc)",
       "pdf.notePh": "Vài dòng ghi chú in kèm trong file PDF…",
       "pdf.export": "Tạo file PDF",
@@ -142,6 +145,11 @@
       "pdf.saved": "Đã tải file PDF về máy.",
       "pdf.noSection": "Hãy chọn ít nhất một phần để xuất.",
       "pdf.fail": "Không tạo được file PDF. Vui lòng thử lại.",
+      "pdf.share": "Chia sẻ file PDF",
+      "pdf.download": "Tải về máy",
+      "pdf.ready": "Đã tạo xong file PDF. Nhấn “Chia sẻ file PDF” để gửi thẳng vào WhatsApp, Slack, Zalo…",
+      "pdf.shared": "Đã chia sẻ file PDF.",
+      "pdf.shareFail": "Không mở được bảng chia sẻ, nên file PDF đã được tải về máy.",
       "panel.save.title": "Lưu vào tài khoản",
       "save.currentTitle": "Lá số đã lưu",
       "save.currentLabel": "Tên đã lưu",
@@ -356,7 +364,7 @@
       "share.emailChartNote": "The chart image is attached to this email.",
       "share.emailFrom": "Sent from Fate Reader",
       "panel.pdf.title": "Export as PDF",
-      "pdf.intro": "Tick the parts you want in the PDF file, then download it.",
+      "pdf.intro": "Tick the parts you want in the PDF file, then download it or share it straight into WhatsApp, Slack…",
       "pdf.noteLabel": "A note inside the file (optional)",
       "pdf.notePh": "A few lines printed at the top of the PDF…",
       "pdf.export": "Create PDF file",
@@ -364,6 +372,11 @@
       "pdf.saved": "The PDF has been downloaded.",
       "pdf.noSection": "Please pick at least one section to export.",
       "pdf.fail": "The PDF could not be created. Please try again.",
+      "pdf.share": "Share the PDF",
+      "pdf.download": "Download",
+      "pdf.ready": "The PDF is ready. Tap “Share the PDF” to send the file straight to WhatsApp, Slack, Messages…",
+      "pdf.shared": "The PDF was shared.",
+      "pdf.shareFail": "The share sheet could not be opened, so the PDF was downloaded instead.",
       "panel.save.title": "Save to your account",
       "save.currentTitle": "Saved chart",
       "save.currentLabel": "Saved name",
@@ -2612,6 +2625,7 @@
 
   function refreshPdfSections() {
     if (state.pdfStatusKey !== null && state.pdfStatusKey !== currentShareKey()) clearPdfStatus();
+    dropStalePdfFile();
     fillSectionPicker($("fr-pdf-sections"));
     syncPdfSelectAll();
   }
@@ -2696,6 +2710,86 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
+  // --- Sharing the file itself, not a link to it -------------------------
+  //
+  // The download path above is the wrong one on a phone. `a.download` on a `blob:` URL leaves iOS
+  // holding a *URL*, so tapping its share button shares `blob:https://appbunker.org/<uuid>` as text
+  // — an identifier that only means anything inside the tab that minted it. Slack and WhatsApp
+  // dutifully fetch it, get the app shell back instead of a PDF, and the recipient opens a
+  // few-hundred-byte blank page. Web Share Level 2 hands over the *bytes*: `navigator.share({files})`
+  // gives the messaging app a real attachment, and passing no `text`/`url` alongside it means no
+  // stray link travels with the file.
+
+  function makePdfFile(blob, name) {
+    try {
+      return new File([blob], name, { type: "application/pdf" });
+    } catch (err) {
+      return null; // no File constructor — the download fallback still works
+    }
+  }
+
+  // True only where the platform will actually take a PDF: iOS Safari 15+, Android Chrome. Desktop
+  // browsers mostly refuse, and there the download was always the better answer anyway.
+  function canSharePdf(file) {
+    if (!file || !navigator.share || !navigator.canShare) return false;
+    try {
+      return !!navigator.canShare({ files: [file] });
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function showPdfActions(on) {
+    var share = $("fr-pdf-share");
+    var dl = $("fr-pdf-download");
+    if (share) share.hidden = !on;
+    if (dl) dl.hidden = !on;
+  }
+
+  // A generated file belongs to the chart it was made from. Once a different chart is on screen it
+  // is stale, so it is dropped rather than shared as if it were the reading being looked at.
+  function dropStalePdfFile() {
+    if (state.pdfFile && state.pdfFile.key !== currentShareKey()) {
+      state.pdfFile = null;
+      showPdfActions(false);
+    }
+  }
+
+  // `auto` marks the attempt made straight after generating, which iOS may refuse because the tap
+  // that started it is several seconds and one round trip ago. That is not a failure worth showing:
+  // the Share button is on screen by then, and one deliberate tap always works.
+  function sharePdf(auto) {
+    dropStalePdfFile();
+    var entry = state.pdfFile;
+    if (!entry || !entry.file) return;
+    var attempt;
+    try {
+      attempt = navigator.share({ files: [entry.file] });
+    } catch (err) {
+      attempt = Promise.reject(err);
+    }
+    attempt.then(function () {
+      setPdfStatus(t("pdf.shared"), false);
+    }).catch(function (err) {
+      if (auto || (err && err.name === "AbortError")) {
+        // Refused for want of a fresh gesture, or the reader closed the sheet. Either way the file
+        // is ready and the button is waiting.
+        setPdfStatus(t("pdf.ready"), false);
+        return;
+      }
+      saveBlob(entry.file, entry.file.name || pdfFileName());
+      setPdfStatus(t("pdf.shareFail"), true);
+    });
+  }
+
+  function downloadPdf() {
+    dropStalePdfFile();
+    var entry = state.pdfFile;
+    if (!entry || !entry.file) return;
+    saveBlob(entry.file, entry.file.name || pdfFileName());
+    setPdfStatus(t("pdf.saved"), false);
+  }
+
   function exportPdf() {
     var picked = pickedSections("fr-pdf-sections");
     if (!picked.selected.length) { setPdfStatus(t("pdf.noSection"), true); return; }
@@ -2707,6 +2801,8 @@
     var btn = $("fr-pdf-export");
     setButtonLoading(btn, true);
     setPdfStatus(t("pdf.making"), false);
+    state.pdfFile = null;
+    showPdfActions(false);
 
     // A binary response, so this cannot go through postJSON: the body is the file itself, and an
     // error still arrives as JSON, which is what the ok check separates.
@@ -2724,7 +2820,16 @@
       return r.blob();
     }).then(function (blob) {
       setButtonLoading(btn, false);
-      saveBlob(blob, pdfFileName());
+      var name = pdfFileName();
+      var file = makePdfFile(blob, name);
+      if (canSharePdf(file)) {
+        state.pdfFile = { file: file, key: currentShareKey() };
+        showPdfActions(true);
+        setPdfStatus(t("pdf.ready"), false);
+        sharePdf(true); // one tap where the browser still counts the export tap as the gesture
+        return;
+      }
+      saveBlob(blob, name);
       setPdfStatus(t("pdf.saved"), false);
     }).catch(function (err) {
       setButtonLoading(btn, false);
@@ -2735,6 +2840,10 @@
   function initPdf() {
     var btn = $("fr-pdf-export");
     if (btn) btn.addEventListener("click", exportPdf);
+    var share = $("fr-pdf-share");
+    if (share) share.addEventListener("click", function () { sharePdf(false); });
+    var dl = $("fr-pdf-download");
+    if (dl) dl.addEventListener("click", downloadPdf);
     var all = $("fr-pdf-all");
     if (all) all.addEventListener("change", togglePdfAll);
     var host = $("fr-pdf-sections");
@@ -3016,6 +3125,8 @@
         state.loadedSavedName = null;
         // Same chart on screen — keep any share status attached to it across the id change.
         if (state.shareStatusKey !== null) state.shareStatusKey = currentShareKey();
+        if (state.pdfStatusKey !== null) state.pdfStatusKey = currentShareKey();
+        if (state.pdfFile) state.pdfFile.key = currentShareKey();
         updateSaveUI();
       }
       loadSavedList();
@@ -3108,6 +3219,8 @@
         // The chart on screen is unchanged, only its identity became a saved id. Keep any share
         // status attached to it (rather than letting the id flip look like a chart switch).
         if (state.shareStatusKey !== null) state.shareStatusKey = currentShareKey();
+        if (state.pdfStatusKey !== null) state.pdfStatusKey = currentShareKey();
+        if (state.pdfFile) state.pdfFile.key = currentShareKey();
         updateSaveUI();
         saveProgressNow();
       }
