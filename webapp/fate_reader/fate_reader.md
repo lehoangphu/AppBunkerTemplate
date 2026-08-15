@@ -38,6 +38,9 @@ webapp/fate_reader/
   static/js/fate_reader.js          # client logic: voice, flow, chart render, AI calls, export, save, share-by-email and PDF export (one section picker + canvas-drawn chart PNG)
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech SDK (classic browser bundle), loaded on demand for chat dictation
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
+
+webapp/tools/
+  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân); exits non-zero on failure
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -329,6 +332,96 @@ the reader is right, say so in the first sentence.
 Because the cache key is a hash of the brief (see [Pre-generation](#post-apiinterpret--apiaspect-detail--apidai-van--apidai-vanmedetail--apichat)),
 adding these lines retires every stored reading on its own — no `cache._KIND_VERSION` bump needed.
 
+### Naming a palace, a relationship and a transformation — one source each
+
+The reading is written by a model, so anything it has to *work out* it will eventually work out
+wrongly, and the four faults below were all found by a reader in one shipped reading. None of them
+was a placement error — the chart was right every time — so none of them could be fixed by checking
+the engine. Each is fixed the same way: the engine computes the answer once and the brief hands it
+over finished, with the wrong phrasing forbidden by name.
+
+- **One function names a palace, in every layer — `tuvi.layer_palace_name(branch, menhBranch)`.**
+  The twelve labels always run **nghịch** from that layer's Mệnh (Huynh Đệ = Mệnh branch − 1), for
+  the natal chart, for a đại vận's cung hạn and for a lưu niên alike. The direction does **not**
+  depend on âm/dương or gender; only the *progression* of the đại vận themselves does. The reported
+  failure was a single section whose heading was labelled nghịch and whose year lines were labelled
+  thuận — ten of that decade's twelve palaces under the wrong name, inside one page — because the
+  heading came from the engine and the year lines were left to the model. Each period now carries
+  its finished `hanPalaces` table (all twelve branches → cung hạn + natal palace) and every year
+  line arrives pre-labelled from it (`llm._period_years`).
+- **`palaceRelations` — xung is six branches away, tam hợp is four, and the words are pinned.** The
+  Health section called Điền Trạch at Dần "the facing palace" of Tật Ách at Ngọ; Dần·Ngọ·Tuất is a
+  trine and the palace facing Ngọ is Tý. That is not a wording slip but a different claim, and every
+  conclusion drawn from it was unsupported. `tuvi.opposite_branch` / `tuvi.tam_hop_branches` /
+  `tuvi.branch_relation` are the only definitions, each palace carries `xungPalace` and
+  `tamHopPalaces`, and `llm._relation_lines` prints the whole twelve-row table with a rule that
+  every "đối cung / xung chiếu / facing" must come from the xung column.
+- **`tuHoa` is one object per layer, and every sentence renders from it.** Natal, đại vận and lưu
+  niên each resolve to `{label, star, palace, branchName, palaceByVan|palaceByYear, relMenh,
+  relQuan, shapesCore}` and `llm._hoa_object_line` is the only renderer. The reading this replaces
+  put the annual Hóa Khoa and Hóa Kỵ in one palace on page 9 and in two different palaces (correctly)
+  on page 10, because the two pages were written from prose rather than from one object.
+- **`relMenh` / `relQuan` / `shapesCore` gate what a hóa is allowed to be called.** A transformation
+  landing in a palace that neither holds, trines nor faces Mệnh (or Quan Lộc, for career) reaches
+  them through nothing, so the brief forbids "định hình tính cách / định hình sự nghiệp" for it and
+  requires "ảnh hưởng gián tiếp qua cung X". The reading criticised for this built a central thesis
+  half on a Hóa Quyền in Nô Bộc at Thìn while Mệnh sat at Hợi and Quan Lộc at Mão — Thìn relates to
+  neither. `highlights.outwardHoa` carries the same two relations, so the "results arrive from
+  outside" axis now names which of its legs actually stands up.
+- **`sameTuHoaAsDetail` and `sameStemAsNatal` — the amplification claim is gated on the stem.** A
+  reading listed a Giáp period's four transformations correctly and then wrote that they were "the
+  same Nhâm set as the 14–23 period": a stem that period does not have, and a decade it is not
+  twinned with. The twin link now carries the twin's **stem and age span**, not a bare index, and
+  every period states in words whether its stem equals the birth stem — with the false direction
+  forbidden outright (`llm._twin_note`, used by both the overview and the per-period detail).
+- **`tuHoaCaveats` — Thiên Lương hóa Lộc is not read as plain good fortune.** Thiên Lương is an *ấm
+  tinh* (shelter, oversight, responsibility), not a tài tinh, and Trung Châu / Vương Đình Chi — the
+  very table this engine declares — reads its Hóa Lộc as favour that arrives attached to duty,
+  scrutiny and thị phi. The caveat fires on every layer the hóa appears in and carries the chart's
+  own context (its brightness there, the sát tinh sharing the palace). It **states** the school's
+  position rather than flipping the interpretation, because the polarity is contested enough to want
+  a human's confirmation first.
+- **`brightnessVariance` — the độ sáng table is disclosed exactly like the Nhâm Khoa choice.** The
+  engine is a declared hybrid: Trung Châu for tứ hóa, the common Vietnamese table for brightness. A
+  grade decides a reading ("Đắc under Tuần" and "Miếu under Tuần" are different charts), so the
+  cells where the two tables disagree are named per chart, in the brief and as its own summary card
+  in the UI. `_BRIGHTNESS_ALT_CELLS` is **deliberately short and explicitly not exhaustive** — it
+  holds only cells this codebase can point at (Thiên Cơ at Mão/Dậu, Thiên Đồng at Hợi) — and
+  `RULESET.brightnessVarianceCoverage` says so, so no one reads its silence as agreement.
+- **`highlights.chinhTinhFamilies` — where each chính-tinh family sits on the whole chart.** Distinct
+  from `cachCuc`, which asks only what the Mệnh trine assembles. A complete family occupying one tam
+  hợp, and whether Tuần/Triệt cuts any of its palaces, is a far stronger statement about where a
+  life's results form than any single hóa: one chart had Sát Phá Tham complete with two of its three
+  palaces cut and Tử Phủ Vũ Tướng Liêm complete and entirely clear, and no section joined either
+  fact up.
+- **Lai nhân cung must be used, not just declared.** It was printed on page 1 and never referred to
+  again, though Trung Châu treats it as the starting point of a reading; the brief now requires at
+  least one use.
+- **Terminology is canonical, and mechanical rules are stated once.** One name per star and per
+  transformation (layer prefixes, never renames), because a reading that calls one hóa five things
+  is a reading in which nobody can notice it was placed in two palaces. Tuần/Triệt has **one**
+  quantified rule — a cut palace still shines into its trine and opposite at roughly half strength,
+  later and needing a second attempt — applied identically everywhere instead of "blocked" in one
+  section and "shining" in the next. The borrowed-star rule is stated once and referred to
+  thereafter.
+
+**`webapp/tools/check_fate_reader.py` is the regression net for all of this.** There is no test
+framework in this repo, so the invariants live in one dev-only script (`python
+tools\check_fate_reader.py`, exits non-zero on failure) run over eight charts spanning both genders,
+yang and yin years, every cục and two viewing years:
+
+1. the palace **opposite Mệnh hạn is always Thiên Di hạn**, in every layer, for every period and
+   every year — one comparison that catches a reversed ring instantly, since a thuận ring puts Huynh
+   Đệ there;
+2. a palace label is **identical wherever it is produced** — the period's `hanPalaces` table, the
+   hóa lines and the year lines must agree;
+3. xung is six away and tam hợp four, and no palace is ever both;
+4. each transformation resolves to **exactly one palace per layer**;
+5. `sameStemAsNatal` matches a stem comparison, twins share a stem, and the note carries the right
+   direction;
+6. Đẩu Quân matches the declared rule (nghịch by month from Thái Tuế, then thuận by hour —
+   `RULESET.dauQuanMethod`).
+
 ## Routes
 
 All under the `fate_reader` blueprint, prefix `/fate_reader`.
@@ -398,7 +491,12 @@ behaviour, so **do not change a formula without bumping `RULESET["version"]`** �
 | `tuHoaContestedStems` | `["Mậu","Canh","Nhâm"]` | The only three stems any table disagrees on; the other seven are identical everywhere |
 | `tuHoaAltTable` / `tuHoaAltTableName` | `toan_tap_bac_phai` / Tử Vi Đẩu Số Toàn Tập / Bắc phái | The rejected column, disclosed per chart as `tuHoaVariance` rather than hidden |
 | `hoaLinhMethod` | `tam_hop_life_direction` | Hỏa/Linh counted by the hour in the life direction (Dương Nam–Âm Nữ → Hỏa thuận, Linh nghịch; the other pair reverses). The Trung Châu "both thuận" variant is **not** what this engine does |
-| `brightnessTable` | `pho_thong_viet_nam` | The độ sáng grades follow the common Vietnamese table, which differs from the Chinese one in several cells (e.g. Thiên Cơ at Mão: Miếu here, Vượng there) |
+| `brightnessTable` / `brightnessTableName` | `pho_thong_viet_nam` / Độ sáng phổ thông Việt Nam | The độ sáng grades follow the common Vietnamese table, which differs from the Chinese one in several cells (e.g. Thiên Cơ at Mão: Miếu here, Vượng there) |
+| `brightnessAltTable` / `brightnessAltTableName` | `trung_chau` / Trung Châu (Trung Hoa) | The other table, disclosed per chart as `brightnessVariance` on the cells this chart actually lands on |
+| `brightnessVarianceCoverage` | *một phần* | The divergence list is **not exhaustive** — silence about a cell is not agreement |
+| `tableMix` | tứ hóa Trung Châu + độ sáng phổ thông VN | The hybrid, declared. Mixing tables is a choice, and an undeclared choice is what makes a reading unarguable |
+| `palaceOrder` | `nghich_tu_menh_moi_lop` | The twelve labels run nghịch from Mệnh in **every** layer (natal, cung hạn, lưu niên); only the đại vận *progression* is direction-dependent |
+| `dauQuanMethod` | `nghich_thang_thuan_gio` | Đẩu Quân = year branch counted nghịch to the birth month, then thuận to the birth hour |
 | `timezone` | UTC+7, `source: fixed_assumption` | Reliable for modern VN births; **does not** model historical civil-time changes or DST |
 | `disclaimer` | — | Cultural/reference, not scientifically proven |
 | `notes` | `{vi, en}` | Short human-readable strings the UI summary card and export text show verbatim |
@@ -1512,6 +1610,18 @@ hides itself.
   inconsistent and no longer matching any one source. The honest fix is the already-declared
   outstanding work of pinning `RULESET.primaryEdition` to a specific printed edition and re-deriving
   the whole table from it; until then `editionStatus` discloses that it is unpinned.
+
+  What *has* been closed is the silence: the engine now declares the hybrid outright
+  (`tableMix`) and reports, per chart, the cells where the two tables are known to disagree
+  (`brightnessVariance`, shown in the brief and as its own summary card). **That list covers only
+  cells this codebase can point at, not the whole table** — `brightnessVarianceCoverage` says so,
+  and completing it is part of the same edition-pinning work, not a separate task.
+- **Thiên Lương hóa Lộc is flagged, not yet re-polarised.** Under the declared Trung Châu / Vương
+  Đình Chi table it is generally read as unfavourable — an ấm tinh carrying Lộc turns favour into
+  duty and thị phi — and the reading used to take it as plain good fortune. The engine now attaches a
+  caveat on every layer it appears in, with the chart's own context. Going further and inverting the
+  interpretation would move a load-bearing conclusion on any chart that has it, so it is left as a
+  disclosed caveat until someone who knows VĐC confirms the polarity.
 - **The Tứ Hóa table is disclosed but not selectable.** Ruleset `1.2` makes the three contested stems
   one school's throughout (Trung Châu / Vương Đình Chi) and returns the other column on the chart as
   `tuHoaVariance`, so nothing is hidden — but a reader whose teacher uses Tả Phụ for Nhâm still cannot

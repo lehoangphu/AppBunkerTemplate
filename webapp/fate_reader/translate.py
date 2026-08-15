@@ -411,6 +411,12 @@ def collect_terms(chart: dict) -> list[str]:
         for key in ("label", "can", "star", "palace", "branchName", "altStar", "altPalace", "altBranchName"):
             add(item.get(key))
 
+    # The brightness disclosure is rendered in the summary the same way, so its stars, palaces,
+    # branches and both grades need English too. Table names are proper nouns and stay Vietnamese.
+    for item in chart.get("brightnessVariance") or []:
+        for key in ("star", "palace", "branchName", "grade", "altGrade"):
+            add(item.get(key))
+
     return list(seen.keys())
 
 

@@ -261,6 +261,12 @@
       "sum.varianceWhy": "Tứ hóa của ba can Mậu · Canh · Nhâm khác nhau giữa các phái. Bản này theo bảng ",
       "sum.varianceWhy2": ", và ghi rõ phương án còn lại thay vì giấu đi.",
       "sum.varianceVan": "Đại vận",
+      "sum.bright": "Độ sáng — chỗ hai bảng lệch nhau",
+      "sum.brightAt": " tại ",
+      "sum.brightIs": " là ",
+      "sum.brightAlt": " theo bảng ",
+      "sum.brightBut": ", nhưng ",
+      "sum.brightWhy": "Lá số này dùng tứ hóa Trung Châu nhưng độ sáng theo bảng phổ thông Việt Nam — một lựa chọn lai ghép, nên nêu rõ. Danh sách chưa phủ hết bảng.",
       "sum.canWord": "can",
       "confirm.linePrefix": "Ngày ",
       "confirm.lineSolar": " (dương lịch), giờ ",
@@ -474,6 +480,12 @@
       "sum.varianceWhy": "The Tứ Hóa of three stems — Mậu · Canh · Nhâm — differ between schools. This chart follows the ",
       "sum.varianceWhy2": " table and names the other reading rather than hiding it.",
       "sum.varianceVan": "Major period",
+      "sum.bright": "Brightness — where the two tables differ",
+      "sum.brightAt": " in ",
+      "sum.brightIs": " is ",
+      "sum.brightAlt": " by the ",
+      "sum.brightBut": " table, but ",
+      "sum.brightWhy": "This chart uses the Trung Châu tứ hóa table with the common Vietnamese brightness table — a declared hybrid, so it is named here. The list does not cover the whole table.",
       "sum.canWord": "stem",
       "confirm.linePrefix": "Date ",
       "confirm.lineSolar": " (solar), hour ",
@@ -1436,6 +1448,25 @@
         '<span class="fr-el-note">' + t("sum.varianceWhy") +
         tx((c.ruleset && c.ruleset.tuHoaTableName) || "") + t("sum.varianceWhy2") + "</span>";
       wrap.innerHTML += card(t("sum.variance"), rows + why);
+    }
+
+    // The same disclosure mechanism, applied to độ sáng. The engine mixes tables by design — Trung
+    // Châu for tứ hóa, the common Vietnamese table for brightness — and a grade decides a reading
+    // ("Đắc under Tuần" and "Miếu under Tuần" are different charts), so the cells where the two
+    // tables disagree are named exactly as the Nhâm Khoa choice already is.
+    var bright = c.brightnessVariance || [];
+    if (bright.length) {
+      var brows = bright.map(function (v) {
+        return '<span class="fr-variance-row"><b>' + tx(v.star || "") + "</b>" + t("sum.brightAt") +
+          tx(v.palace || "") + " · " + tx(v.branchName || "") + t("sum.brightIs") + "<b>" +
+          tx(v.grade || "") + "</b>" + t("sum.brightAlt") + tx(v.tableName || "") +
+          t("sum.brightBut") + "<b>" + tx(v.altGrade || "") + "</b>" + t("sum.brightAlt") +
+          tx(v.altTableName || "") + ".</span>";
+      }).join("");
+      wrap.innerHTML += card(
+        t("sum.bright"),
+        brows + '<span class="fr-el-note">' + t("sum.brightWhy") + "</span>"
+      );
     }
   }
 

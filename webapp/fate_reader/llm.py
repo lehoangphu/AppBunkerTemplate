@@ -20,7 +20,13 @@ import os
 import urllib.error
 import urllib.request
 
-from .lunar import year_can_chi_name
+from .lunar import CHI as _CHI_NAMES, year_can_chi, year_can_chi_name
+from .tuvi import layer_palace_name
+
+
+def tuvi_chi_name(branch: int) -> str:
+    """The earthly-branch name for an index — so a year line can print the branch it was labelled by."""
+    return _CHI_NAMES[int(branch) % 12]
 
 _ENDPOINT_VAR = "AZURE_OPENAI_TERRA_ENDPOINT"
 _KEY_VAR = "AZURE_OPENAI_TERRA_KEY"
@@ -188,7 +194,25 @@ _WEIGHTING_VI = (
     "bỏ sót đặc điểm lớn nhất của lá số, không phải là tránh lặp. "
     "KHÔNG DỌA NGƯỜI ĐỌC: không cảnh báo tai nạn giao thông, dao kéo, máy móc, phẫu thuật, tang sự "
     "hay những rủi ro cụ thể không kiểm chứng được. Cùng một dữ kiện hãy diễn đạt thành lời khuyên về "
-    "nhịp độ, thứ tự ưu tiên và việc nên kiểm tra định kỳ."
+    "nhịp độ, thứ tự ưu tiên và việc nên kiểm tra định kỳ. "
+    "MỘT SAO — MỘT TÊN (bắt buộc, vì đây chính là chỗ các lỗi đối chiếu lọt lưới): trong toàn bản "
+    "luận, mỗi sao và mỗi hóa chỉ được gọi bằng ĐÚNG một tên, đúng như lá số ghi — 'Hóa Lộc', 'Hóa "
+    "Quyền', 'Hóa Khoa', 'Hóa Kỵ', 'Thiên Đồng', 'Thiên Lương'… Không dùng biến thể ('sao Khoa', "
+    "'Khoa tinh', 'hóa Khoa của năm', 'Lộc của vận', 'Đồng tinh'), không dịch, không viết tắt, không "
+    "đặt tên mới. Khi cần phân biệt lớp thì thêm tiền tố lớp chứ không đổi tên sao: 'Hóa Khoa (bản "
+    "mệnh)', 'Hóa Khoa (đại vận)', 'Hóa Khoa (lưu niên)'. Một bản luận gọi cùng một hóa bằng năm cái "
+    "tên thì người đọc không thể phát hiện nó đã được gán vào hai cung khác nhau ở hai trang. "
+    "QUY TẮC XUNG / TAM HỢP: 'đối cung', 'xung chiếu', 'cung đối diện' CHỈ được dùng cho cung cách 6 "
+    "chi ghi trong bảng QUAN HỆ CUNG; cung cách 4 chi là TAM HỢP và phải gọi là tam hợp / hội chiếu. "
+    "Gọi nhầm không phải chuyện chữ nghĩa — nó biến một luận cứ đúng thành một luận cứ không có cơ sở. "
+    "TUẦN/TRIỆT — MỘT QUY TẮC DUY NHẤT, ÁP DỤNG ĐỒNG NHẤT: cung bị Tuần hoặc Triệt VẪN chiếu sang "
+    "tam hợp và cung xung của nó, nhưng chiếu ở mức GIẢM — muộn hơn, mờ hơn, phải làm hai lần mới "
+    "thành, và tác dụng thực nhận chỉ còn khoảng một nửa. Đã chọn quy tắc này thì dùng y như vậy ở "
+    "MỌI mục: không được chỗ này viết 'bị chặn hoàn toàn' rồi chỗ kia vẫn luận sao đó chiếu đủ sức. "
+    "Nêu cường độ giảm ĐÚNG MỘT LẦN cho mỗi cung bị cắt, không lặp lại ở từng mục. "
+    "SAO MƯỢN: quy tắc 'sao mượn đọc được cung nhưng không kết thành cách' chỉ được phát biểu ĐÚNG "
+    "MỘT LẦN trong toàn bản luận (ở chỗ đầu tiên cần đến nó); những chỗ sau chỉ nói kết quả ('bán "
+    "phần theo quy tắc đã nêu'), không nhắc lại cả quy tắc."
 )
 
 _WEIGHTING_EN = (
@@ -234,7 +258,26 @@ _WEIGHTING_EN = (
     "feature, not avoiding repetition. "
     "DO NOT ALARM THE READER: no warnings about traffic accidents, blades, machinery, surgery, "
     "bereavement or other specific, unverifiable hazards. Express the same chart facts as advice about "
-    "pace, priorities and routine check-ups."
+    "pace, priorities and routine check-ups. "
+    "ONE STAR, ONE NAME (required — this is exactly where cross-checking failures slip through): "
+    "each star and each transformation is called by ONE name in the whole reading, exactly as the "
+    "chart writes it. No variants ('the Khoa star', 'that year's Khoa', 'the period's Lộc'), no "
+    "renaming, no abbreviations. To distinguish layers, prefix the layer and keep the name: 'Hóa Khoa "
+    "(natal)', 'Hóa Khoa (period)', 'Hóa Khoa (annual)'. A reading that calls one transformation five "
+    "different things leaves the reader no way to notice it was placed in two different palaces on "
+    "two different pages. "
+    "FACING VERSUS TRINE: 'facing', 'opposite palace', 'xung chiếu' may ONLY be used for the palace "
+    "six branches away as given in the PALACE RELATIONS table; a palace four branches away is a TAM "
+    "HỢP and must be called a trine. Confusing them is not a wording choice — it turns a sound "
+    "argument into an unsupported one. "
+    "TUẦN/TRIỆT — ONE RULE, APPLIED UNIFORMLY: a palace under Tuần or Triệt STILL shines into its "
+    "trine and its facing palace, but at REDUCED strength — later, dimmer, needing two attempts, "
+    "roughly half of what is delivered. Having chosen that rule, use it everywhere: never write "
+    "'blocked outright' in one section and then argue the same star aspects at full strength in "
+    "another. State the reduction ONCE per cut palace, not in every section. "
+    "BORROWED STARS: the rule that a borrowed star reads the palace but does not assemble a cách is "
+    "stated exactly ONCE in the whole reading, where it is first needed; later mentions state only "
+    "the outcome ('partial by the rule already given'), never the rule again."
 )
 
 _BASE_PERSONA = (
@@ -498,6 +541,7 @@ def _chart_brief(chart: dict) -> str:
         + " — đây chỉ là bối cảnh, KHÔNG dùng để suy ra nghề nghiệp."
     )
     lines.extend(_structure_lines(chart))
+    lines.extend(_relation_lines(chart))
     lines.extend(_tam_hop_lines(chart))
     lines.extend(_cut_lines(chart))
     lines.extend(_tu_hoa_lines(chart))
@@ -760,6 +804,64 @@ def _structure_lines(chart: dict) -> list[str]:
             "chính tinh cung Mệnh và cung Quan Lộc."
         )
 
+    # The two big chính-tinh families, chart-wide. A complete family occupying one tam hợp — and
+    # whether Tuần/Triệt cuts any of its palaces — is a structural statement about where the life's
+    # results come from, and it is far stronger evidence than a single hóa. A reader reported this
+    # exact gap: Sát Phá Tham complete but two of its three palaces cut, Tử Phủ Vũ Tướng Liêm
+    # complete and entirely clear, and no sentence anywhere in the reading joined either fact up.
+    families = [f for f in (h.get("chinhTinhFamilies") or []) if f.get("complete")]
+    if families:
+        parts = []
+        for f in families:
+            where = ", ".join(
+                f"{m['star']} tại {m['palace']} ({m['branchName']}"
+                + (f", {m['bright']}" if m.get("bright") else "")
+                + ")"
+                for m in f.get("members") or []
+            )
+            trine = " — ĐỦ BỘ và nằm trọn trong MỘT tam hợp" if f.get("sameTrine") else " — đủ bộ"
+            blocked = f.get("blockedPalaces") or []
+            block_text = (
+                "; cung bị án ngữ: " + ", ".join(blocked)
+                if blocked
+                else "; KHÔNG cung nào bị Tuần/Triệt án ngữ"
+            )
+            parts.append(f"{f['name']}{trine}: {where}{block_text}")
+        lines.append(
+            "BỘ CHÍNH TINH TOÀN LÁ SỐ (khác với cách cục tam hợp Mệnh ở trên — đây là vị trí của cả "
+            "bộ trên toàn lá số): " + ". ".join(parts)
+            + ". Một bộ đủ và KHÔNG bị Tuần/Triệt cắt là luận cứ mạnh hơn hẳn một hóa đơn lẻ khi "
+            "nói về nơi kết quả của đời người thành hình; bộ nào bị cắt ở hai trong ba cung thì "
+            "phải nói rõ, thay vì luận bộ ấy như đang chạy trơn tru."
+        )
+
+    lai_nhan = chart.get("laiNhanCung") or ""
+    if lai_nhan:
+        lines.append(
+            f"LAI NHÂN CUNG: {lai_nhan} — cung có can trùng can sinh (Ngũ Hổ Độn). Trung Châu coi "
+            "đây là điểm khởi luận: nó nói đời người này 'đến từ' đâu, chỗ nào là gốc rễ của các "
+            "việc lớn. Đã khai báo thì PHẢI dùng ít nhất một lần trong bản luận (nối vào mục của "
+            "chính cung đó, hoặc vào phần tổng quan), không được nêu ở đầu rồi bỏ trắng."
+        )
+
+    variance = chart.get("brightnessVariance") or []
+    if variance:
+        lines.append(
+            "ĐỘ SÁNG LÀ LỰA CHỌN PHÁI Ở CÁC Ô SAU (engine dùng bảng độ sáng phổ thông Việt Nam, "
+            "trong khi tứ hóa dùng bảng Trung Châu — Vương Đình Chi; đây là lai ghép CÓ KHAI BÁO, "
+            "không phải nhầm lẫn): "
+            + "; ".join(
+                f"{v.get('star', '')} tại {v.get('palace', '')} ({v.get('branchName', '')}) = "
+                f"{v.get('grade', '')} theo {v.get('tableName', '')}, nhưng "
+                f"{v.get('altGrade', '')} theo {v.get('altTableName', '')}"
+                for v in variance
+            )
+            + ". Khi một kết luận dựa vào chính độ sáng của các sao này thì phải nói rõ theo bảng "
+            "nào và nêu cách đọc còn lại — đúng như lá số đã nêu song song hai phương án Nhâm Khoa. "
+            "Danh sách này CHƯA phủ hết bảng, nên không được suy ra rằng mọi ô khác đều trùng nhau "
+            "giữa hai phái."
+        )
+
     than_palace = h.get("thanPalace") or ""
     if than_palace:
         than_line = (
@@ -790,8 +892,12 @@ def _structure_lines(chart: dict) -> list[str]:
         # the cách's stock advice (fit in, climb the ladder) while the chart's benefits sit outside
         # the organisation is arguing against its own data. Also decides what "hợp tác" means at Thân.
         placed = "; ".join(
-            f"{o['hoa']} tại {o['palace']} ({o.get('branchName', '')})" for o in outward
+            f"{o['hoa']} tại {o['palace']} ({o.get('branchName', '')}) [quan hệ với Mệnh: "
+            f"{o.get('relMenh', '?')}; với Quan Lộc: {o.get('relQuan', '?')}]"
+            for o in outward
         )
+        strong = [o for o in outward if o.get("relMenh") != "không liên hệ" or o.get("relQuan") != "không liên hệ"]
+        weak = [o for o in outward if o not in strong]
         line = (
             f"TRỤC KẾT QUẢ — Lộc/Quyền BẢN MỆNH nằm ở cung đối ngoại: {placed}. Lộc hay Quyền an "
             "tại Thiên Di / Nô Bộc đẩy kết quả ra BÊN NGOÀI bộ máy: đối tác, liên kết, thỏa thuận, "
@@ -800,6 +906,25 @@ def _structure_lines(chart: dict) -> list[str]:
             "lại theo hướng chủ động đối ngoại này và nói rõ đã cân, không được chép nguyên lời "
             "khuyên mặc định của cách."
         )
+        # The two legs are not equal, and saying so is the whole point: the reading criticised for
+        # this built its central claim half on a hóa that reaches neither anchor.
+        if weak:
+            names = ", ".join(f"{o['hoa']} tại {o['palace']}" for o in weak)
+            line += (
+                f" NHƯNG PHẢI CÂN ĐÚNG TRỌNG SỐ: {names} KHÔNG có quan hệ đồng cung / tam hợp / xung "
+                "chiếu với Mệnh lẫn Quan Lộc, nên chỉ được dùng như ảnh hưởng GIÁN TIẾP qua chính "
+                "cung đó — không được lấy làm nửa luận cứ cho một luận đề trung tâm."
+            )
+        if strong:
+            names = ", ".join(
+                f"{o['hoa']} tại {o['palace']} ({o.get('relMenh')} với Mệnh)" for o in strong
+            )
+            line += f" Vế đứng vững của trục này là: {names}."
+        else:
+            line += (
+                " Trên lá số này KHÔNG vế nào của trục nối thẳng vào Mệnh hay Quan Lộc, nên trục "
+                "đối ngoại chỉ được nêu như một xu hướng, không phải luận đề trung tâm."
+            )
         if h.get("thanPalace"):
             than_name = h["thanPalace"]
             if than_name in ("Phu Thê", "Nô Bộc", "Thiên Di"):
@@ -857,6 +982,37 @@ def _structure_lines(chart: dict) -> list[str]:
                 "cơ học, không dùng làm luận cứ riêng và không mô tả như gánh nặng riêng của người này."
             )
         lines.append(line)
+    return lines
+
+
+def _relation_lines(chart: dict) -> list[str]:
+    """The finished xung / tam hợp table, and the rule that no other sentence may re-derive one.
+
+    Two palaces are either the same palace, in **tam hợp** (four branches apart), in **xung chiếu**
+    (six apart, exactly one such palace each) or unrelated. A shipped Health section called Điền
+    Trạch at Dần "the facing palace" of Tật Ách at Ngọ — Dần·Ngọ·Tuất is a trine and the palace
+    facing Ngọ is Tý — which is not a wording slip but a different claim, and everything argued from
+    it was unsupported. The table below is computed by ``tuvi._palace_relations``; printing it costs
+    twelve lines and leaves nothing to count.
+    """
+    relations = chart.get("palaceRelations") or []
+    if not relations:
+        return []
+    lines = [
+        "QUAN HỆ CUNG (bảng đã tính sẵn — MỌI chữ 'đối cung / xung chiếu / cung đối diện / facing' "
+        "BẮT BUỘC lấy từ cột xung của bảng này, mọi chữ 'tam hợp / chiếu về / hội chiếu' lấy từ cột "
+        "tam hợp; tuyệt đối không tự đếm địa chi). Mỗi cung có ĐÚNG MỘT cung xung (cách 6 chi) và "
+        "ĐÚNG HAI cung tam hợp (cách 4 chi) — gọi một cung tam hợp là 'cung xung chiếu' là SAI về "
+        "hình học, không phải khác cách diễn đạt:"
+    ]
+    for r in relations:
+        trine = ", ".join(
+            f"{t.get('palace', '')} ({t.get('branchName', '')})" for t in r.get("tamHopPalaces") or []
+        )
+        lines.append(
+            f"- {r.get('palace', '')} ({r.get('branchName', '')}): xung chiếu = "
+            f"{r.get('xungPalace', '')} ({r.get('xungBranchName', '')}); tam hợp = {trine}"
+        )
     return lines
 
 
@@ -1018,8 +1174,79 @@ def _variance_lines(items, scope: str, seen: set | None = None) -> list[str]:
     return lines
 
 
+def _twin_note(period: dict, periods: list[dict]) -> str:
+    """Whether a period repeats another period's (or the natal) tứ hóa — stated, never inferred.
+
+    One line, used by both the đại vận overview and the per-period detail, so the two can never
+    disagree. It names the twin's **stem and age span**, not just its index, and it states the
+    natal comparison in both directions. The reading this answers listed a Giáp period's four
+    transformations correctly and then wrote that they were "the same Nhâm transformation set as the
+    14-23 period": a stem it does not have, and a decade it is not twinned with.
+    """
+    can = period.get("can", "?")
+    natal_can = period.get("natalCan", "")
+    twins = [
+        t
+        for t in (period.get("sameTuHoaAsDetail") or [])
+        if _is_readable_index(periods, t.get("index", -1))
+    ]
+    if twins:
+        named = "; ".join(
+            f"đại vận {t['index']} ({t['startAge']}-{t['endAge']} tuổi, cung {t.get('palace', '')} "
+            f"tại {t.get('branchName', '')}, can {t.get('can', '?')})"
+            for t in twins
+        )
+        head = (
+            f"• TRÙNG TỨ HÓA với {named} — cùng can {can} nên bộ tứ hóa giống hệt nhau; phải nói rõ "
+            "là trùng, không luận như hai giai đoạn có ảnh hưởng khác nhau. "
+        )
+    else:
+        head = (
+            f"• KHÔNG trùng tứ hóa với bất kỳ đại vận nào khác trong danh sách (can {can} không lặp "
+            "lại) — cấm nói vận này 'cùng bộ' với một vận khác. "
+        )
+    if period.get("sameStemAsNatal"):
+        head += (
+            f"Can vận {can} TRÙNG can sinh {natal_can}: bộ tứ hóa của vận này đúng bằng bộ nguyên "
+            "cục, nên đây là lúc bản chất sẵn có được khuếch đại."
+        )
+    else:
+        head += (
+            f"Can vận {can} KHÁC can sinh {natal_can}: bộ tứ hóa của vận này là bộ RIÊNG. CẤM viết "
+            "rằng vận này lặp lại / khuếch đại tứ hóa bản mệnh, và cấm gán cho nó tên can của một "
+            "vận khác."
+        )
+    return head
+
+
+def _hoa_object_line(item: dict, layer_palace_key: str = "", layer_word: str = "") -> str:
+    """One hóa rendered from the single resolved object — star, palaces, and its two relations.
+
+    Every sentence about a transformation must come from here. The reading this replaces described
+    the *same* annual Hóa Khoa two different ways on two consecutive pages (one page put it and the
+    Hóa Kỵ both in Phúc Đức lưu; the next put it in Huynh Đệ lưu, correctly), because the two pages
+    were written from prose rather than from one object.
+    """
+    natal = f"{item.get('palace', '')} ({item.get('branchName', '')})"
+    layer = item.get(layer_palace_key, "") if layer_palace_key else ""
+    where = f"cung gốc {natal}"
+    if layer:
+        where += f" → cung theo {layer_word} {layer}"
+    rel = (
+        f"quan hệ với Mệnh: {item.get('relMenh', '?')}; với Quan Lộc: {item.get('relQuan', '?')}"
+    )
+    gate = (
+        ""
+        if item.get("shapesCore", True)
+        else " — KHÔNG liên hệ với Mệnh lẫn Quan Lộc: chỉ được nói là ẢNH HƯỞNG GIÁN TIẾP qua chính "
+        f"cung {item.get('palace', '')}, CẤM viết rằng nó 'định hình tính cách' hay 'định hình sự "
+        "nghiệp'"
+    )
+    return f"{item.get('label', '')} {item.get('star', '')}: {where}; {rel}{gate}"
+
+
 def _tu_hoa_lines(chart: dict) -> list[str]:
-    """The tứ hóa of every readable đại vận and of the viewing year, each with its own stem.
+    """The tứ hóa of every layer — natal, each readable đại vận and the viewing year — as objects.
 
     This is engine-computed, not model-inferred, and it is the single most error-prone thing in a
     reading: a period's four transformations follow the **stem of its own palace** (Ngũ Hổ Độn), so
@@ -1027,14 +1254,36 @@ def _tu_hoa_lines(chart: dict) -> list[str]:
     plus the coincidences the engine detected (song Lộc, song Kỵ, Triệt/Tuần on the period palace) —
     removes the guesswork that produced wrong readings.
 
-    Two facts here were previously left for the model to notice, and it did not. Ngũ Hổ Độn gives
-    twelve palaces ten stems, so **two pairs of periods carry an identical set** — presented as four
-    separate phases, that is simply wrong. And each hóa lands in two palace layers at once (natal and
-    đại vận); reporting only the natal one hides what the decade is actually about. Both are stated
-    outright now.
+    Three faults were reported here and each one is answered by *stating* something rather than
+    hoping. Ngũ Hổ Độn gives twelve palaces ten stems, so **two pairs of periods carry an identical
+    set**, and the twin is now named with its stem and its age span rather than a bare index — a
+    reading told only the index announced that a Giáp decade repeated "the same Nhâm set" as a
+    decade forty years earlier. Each hóa lands in two palace layers at once and both are printed.
+    And a hóa whose palace neither holds, trines nor faces Mệnh or Quan Lộc reaches them through
+    nothing, so its relation is printed and the strong language is forbidden outright.
     """
     lines: list[str] = []
     seen_variance: set = set()
+
+    natal_hoa = chart.get("tuHoa") or []
+    if natal_hoa:
+        lines.append(
+            "TỨ HÓA NGUYÊN CỤC (đối tượng đã tính sẵn — mọi câu nói về tứ hóa PHẢI render từ đây; "
+            "TUYỆT ĐỐI không mô tả tứ hóa bằng trí nhớ hay bằng câu tự viết, và không được nói hai "
+            "hóa cùng vào một cung nếu bảng này ghi hai cung khác nhau):"
+        )
+        for item in natal_hoa:
+            lines.append("    " + _hoa_object_line(item))
+        lines.append(
+            "    QUY TẮC PHÁT NGÔN THEO QUAN HỆ CUNG: chỉ được dùng ngôn ngữ 'định hình tính cách' / "
+            "'định hình sự nghiệp' / 'trục chính của lá số' cho hóa nào có quan hệ đồng cung, tam "
+            "hợp hoặc xung chiếu với Mệnh (hoặc với Quan Lộc khi nói về sự nghiệp). Hóa nào ghi "
+            "'không liên hệ' thì phải hạ giọng thành 'ảnh hưởng gián tiếp qua cung <tên cung>' — "
+            "lập luận trung tâm dựng trên một hóa không liên hệ là trộn tam hợp với phi tinh, và đó "
+            "là lỗi đã bị bắt trên bản luận trước."
+        )
+    for caveat in chart.get("tuHoaCaveats") or []:
+        lines.append("    ⚠ " + caveat)
     lines.extend(_variance_lines(chart.get("tuHoaVariance"), "tứ hóa nguyên cục", seen_variance))
     periods = [p for p in (chart.get("daiVan") or []) if int(p.get("startAge", 999)) <= _DAI_VAN_AGE_LIMIT]
     if periods:
@@ -1054,20 +1303,10 @@ def _tu_hoa_lines(chart: dict) -> list[str]:
                 borrowed = ", ".join(p.get("borrowedStars") or []) or "không có"
                 head += f" [vô chính diệu — mượn {borrowed} từ {p.get('borrowedFrom', '')}]"
             lines.append(head)
-            twins = [i for i in (p.get("sameTuHoaAs") or []) if _is_readable_index(periods, i)]
-            if twins:
-                lines.append(
-                    "    • TRÙNG TỨ HÓA với đại vận "
-                    + ", ".join(str(i) for i in twins)
-                    + f" (cùng can {p.get('can', '?')}) — bộ tứ hóa giống hệt nhau, phải nói rõ là "
-                    "trùng, không luận như hai giai đoạn khác nhau"
-                )
+            lines.append("    " + _twin_note(p, periods))
             for item in p.get("tuHoa") or []:
                 if item.get("palaceByVan"):
-                    lines.append(
-                        f"    {item.get('label', '')} {item.get('star', '')}: cung theo vận "
-                        f"{item['palaceByVan']} (cung gốc {item.get('palace', '')})"
-                    )
+                    lines.append("    " + _hoa_object_line(item, "palaceByVan", "vận"))
             for note in p.get("tuHoaNotes") or []:
                 lines.append(f"    • {note}")
             lines.extend(
@@ -1082,15 +1321,11 @@ def _tu_hoa_lines(chart: dict) -> list[str]:
         view = chart.get("viewYear") or {}
         lines.append(
             f"Tứ hóa LƯU NIÊN năm xem ({view.get('yearName', '')}, can {luu.get('can', '')}), "
-            f"Lưu Mệnh tại chi {luu.get('menhBranch', '')} (cung gốc {luu.get('menhPalace', '')}): "
-            + _hoa_text(luu.get("tuHoa"))
+            f"Lưu Mệnh tại chi {luu.get('menhBranch', '')} (cung gốc {luu.get('menhPalace', '')}) — "
+            "cũng là đối tượng đã tính sẵn, mỗi hóa CHỈ có một cung theo năm, không được gán hai lần:"
         )
         for item in luu.get("tuHoa") or []:
-            if item.get("palaceByYear"):
-                lines.append(
-                    f"    {item.get('label', '')} {item.get('star', '')}: cung theo năm "
-                    f"{item['palaceByYear']} (cung gốc {item.get('palace', '')})"
-                )
+            lines.append("    " + _hoa_object_line(item, "palaceByYear", "năm"))
         for note in luu.get("notes") or []:
             lines.append(f"    • {note}")
         lines.extend(_variance_lines(luu.get("tuHoaVariance"), "lưu niên", seen_variance))
@@ -1280,13 +1515,38 @@ def _eligible_dai_van(chart: dict) -> list[dict]:
     return [p for p in periods if int(p.get("startAge", 999)) <= _DAI_VAN_AGE_LIMIT]
 
 
-def _period_years(chart: dict, period: dict) -> list[tuple[int, str, int]]:
-    """``(civilYear, canChiName, age)`` for every year of a period — the whole ten, never truncated."""
+def _period_years(chart: dict, period: dict) -> list[dict]:
+    """Every year of a period with its **cung hạn already named** — never truncated, never derived.
+
+    A year's palace inside a đại vận is the year branch read against that period's Mệnh vận, and the
+    labels always run nghịch (``tuvi.layer_palace_name``). Left to write the year lines itself, a
+    reading laid them out thuận while the same section's heading was nghịch — ten of the twelve
+    palaces of that decade under the wrong name, inside one page. So each year arrives with its
+    branch, its cung hạn and its natal palace already resolved.
+    """
     birth_year = _birth_year(chart)
+    menh_branch = int(period.get("menhBranch", period.get("branch", 0)))
     out = []
     for age in range(int(period["startAge"]), int(period["endAge"]) + 1):
         year = birth_year + age - 1
-        out.append((year, year_can_chi_name(year), age))
+        _, chi = year_can_chi(year)
+        out.append(
+            {
+                "year": year,
+                "name": year_can_chi_name(year),
+                "age": age,
+                "branch": chi,
+                "hanPalace": layer_palace_name(chi, menh_branch),
+                "natalPalace": next(
+                    (
+                        h.get("natalPalace", "")
+                        for h in period.get("hanPalaces") or []
+                        if int(h.get("branch", -1)) == chi
+                    ),
+                    "",
+                ),
+            }
+        )
     return out
 
 
@@ -1730,7 +1990,23 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
         y1 = birth_year + end_age - 1
         twins = [i for i in (p.get("sameTuHoaAs") or []) if _is_readable_index(periods, i)]
         twin_note = (
-            " [TRÙNG TỨ HÓA với vận " + ", ".join(str(i) for i in twins) + "]" if twins else ""
+            " [TRÙNG TỨ HÓA với vận "
+            + ", ".join(
+                f"{t['index']} ({t['startAge']}-{t['endAge']} tuổi, can {t.get('can', '?')})"
+                for t in (p.get("sameTuHoaAsDetail") or [])
+                if _is_readable_index(periods, t.get("index", -1))
+            )
+            + "]"
+            if twins
+            else ""
+        )
+        # The natal comparison, per period, so the "this decade doubles the chart" sentence can only
+        # be written where it is true. Stated on every line rather than only the matching ones,
+        # because a missing statement is what the model fills in.
+        stem_note = (
+            f" [can vận {p.get('can', '?')} TRÙNG can sinh {p.get('natalCan', '')}]"
+            if p.get("sameStemAsNatal")
+            else f" [can vận {p.get('can', '?')} khác can sinh {p.get('natalCan', '')} — bộ tứ hóa riêng]"
         )
         # Where the reader stands in the run. Without it every period reads as an equal abstraction,
         # and the one decade they can actually check against their own life gets no more attention
@@ -1750,7 +2026,7 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             f"- Đại vận {p['index']} ({p['startAge']}-{end_age} tuổi, khoảng {y0}-{y1}){status}, "
             f"cung {p['palace']} tại {p['branchName']} (can {p.get('can', '?')}): "
             f"{', '.join(p['stars']) or 'vô chính diệu, mượn ' + (', '.join(p.get('borrowedStars') or []) or 'đối cung')}"
-            f" — tứ hóa vận: {_hoa_text(p.get('tuHoa'), period_branch_known=True)}{twin_note}"
+            f" — tứ hóa vận: {_hoa_text(p.get('tuHoa'), period_branch_known=True)}{twin_note}{stem_note}"
         )
     periods_text = "\n".join(lines)
     check_vi, check_en = _verifiable_period_note(chart, just_finished, running)
@@ -1822,20 +2098,33 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
         f"Tứ hóa CỦA ĐẠI VẬN NÀY (bắt buộc dùng đúng bộ này và cung theo vận, không chỉ dùng tên "
         f"cung nguyên cục): {van_hoa_text}."
     )
-    twins = [
-        i for i in (period.get("sameTuHoaAs") or []) if _is_readable_index(_eligible_dai_van(chart), i)
-    ]
-    if twins:
+    # The finished cung hạn of this decade. Both the heading above and the year lines below read it,
+    # which is precisely the bug being fixed: the two used to be produced independently and came out
+    # in opposite directions inside one section.
+    han_rows = period.get("hanPalaces") or []
+    if han_rows:
         header += (
-            "\n  • TRÙNG TỨ HÓA với đại vận " + ", ".join(str(i) for i in twins)
-            + f" (cùng can {period.get('can', '?')}): bộ tứ hóa của hai vận giống hệt nhau. Hãy nói "
-            "rõ điều này thay vì trình bày như hai giai đoạn có ảnh hưởng khác nhau."
+            "\nMƯỜI HAI CUNG HẠN CỦA ĐẠI VẬN NÀY (bảng đã an sẵn, chiều nghịch từ Mệnh vận — "
+            "Huynh Đệ hạn là chi Mệnh vận trừ 1; BẮT BUỘC tra bảng này cho mọi tên cung theo vận, "
+            "ở cả phần mở đầu lẫn từng dòng năm, TUYỆT ĐỐI không tự an lại và không được an theo "
+            "chiều thuận): "
+            + "; ".join(
+                f"{r.get('branchName', '')} = {r.get('hanPalace', '')} hạn (cung gốc "
+                f"{r.get('natalPalace', '')})"
+                for r in han_rows
+            )
+            + "."
         )
+    header += "\n  " + _twin_note(period, _eligible_dai_van(chart))
     for note in period.get("tuHoaNotes") or []:
         header += f"\n  • {note}"
     for line in _variance_lines(period.get("tuHoaVariance"), f"đại vận {period.get('index', '')}"):
         header += "\n" + line.strip()
-    years_text = "\n".join(f"- {year} ({name}), {age} tuổi" for (year, name, age) in years)
+    years_text = "\n".join(
+        f"- {y['year']} ({y['name']}), {y['age']} tuổi — chi năm {tuvi_chi_name(y['branch'])}, "
+        f"cung theo vận: {y['hanPalace']} hạn (cung gốc {y['natalPalace']})"
+        for y in years
+    )
     if lang == "en":
         instructions = (
             _BASE_PERSONA_EN
@@ -1844,7 +2133,9 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
             + "of this period — how the rotated period palace, major stars, tứ hóa and the five elements interact; "
             + "(2) a year-by-year reading, one line per year, each line beginning with the civil year "
             + "and its can-chi, e.g. '2026 Bính Ngọ:', followed by 2-3 sentences on that year's trend "
-            + "from how the year's can-chi meets the chart; (3) a final part beginning 'Notes:' with "
+            + "from how the year's can-chi meets the chart — each year line MUST use the rotated "
+            + "period palace already given on that line (and in the twelve cung hạn table above), "
+            + "never a palace you worked out yourself and never the opposite direction; (3) a final part beginning 'Notes:' with "
             + "2-3 things to keep across the whole period (health, key relationships, how to relieve "
             + "the pressure). Interpret only the years listed. Write in English, no "
             + "JSON, no Markdown headings."
@@ -1856,7 +2147,9 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
             + "dùng văn bản thuần: (1) một đoạn mở đầu nêu chủ đề chính của đại vận — cung theo vận, chính tinh, "
             + "tứ hóa và ngũ hành tương tác ra sao; (2) luận giải TỪNG NĂM, mỗi năm một dòng, bắt đầu "
             + "bằng năm dương lịch và can chi, ví dụ '2026 Bính Ngọ:', rồi 2-3 câu về xu hướng năm đó "
-            + "từ cách can chi của năm gặp lá số; (3) phần cuối bắt đầu bằng 'Lưu ý:' gồm 2-3 điều cần "
+            + "từ cách can chi của năm gặp lá số — mỗi dòng năm PHẢI dùng đúng tên 'cung theo vận' đã "
+            + "ghi sẵn trên chính dòng đó (và trong bảng mười hai cung hạn ở trên), tuyệt đối không "
+            + "tự an lại cung và không đổi chiều an; (3) phần cuối bắt đầu bằng 'Lưu ý:' gồm 2-3 điều cần "
             + "giữ suốt đại vận (sức khỏe, quan hệ thân cận, cách hóa giải áp lực). Chỉ luận các năm "
             + "được liệt kê. Viết bằng tiếng Việt, không dùng JSON, không thêm tiêu đề "
             + "Markdown."

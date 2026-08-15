@@ -49,6 +49,68 @@ PALACE_NAMES = [
     "Phụ Mẫu",
 ]
 
+# --- Quan hệ địa chi: one definition, used everywhere ---------------------------------------------
+#
+# Two relationships carry almost all of the reasoning in a reading, and they are *different*: a palace
+# is **xung chiếu** (facing, opposite) to exactly one other palace — six branches away — and **tam
+# hợp** with exactly two, four branches either side. Every chart has exactly six xung pairs and four
+# tam hợp triads, no more.
+#
+# A reading that calls a tam-hợp palace "the facing palace" has not made a wording slip; it has used
+# the wrong geometry and every conclusion drawn from it is unsupported. That happened in a shipped
+# reading (Điền Trạch at Dần called "the facing palace" of Tật Ách at Ngọ — Dần·Ngọ·Tuất is a trine,
+# and the palace facing Ngọ is Tý), so the words are pinned to these two functions and the brief hands
+# the model the finished table instead of the arithmetic.
+def opposite_branch(branch: int) -> int:
+    """The branch **xung chiếu** (facing) ``branch`` — always six away, never four."""
+    return (branch + 6) % 12
+
+
+def tam_hop_branches(branch: int) -> tuple[int, int]:
+    """The two branches in **tam hợp** with ``branch`` — four either side, never six."""
+    return (branch + 4) % 12, (branch + 8) % 12
+
+
+#: The four relationships a reading is allowed to name between two palaces.
+REL_SAME = "đồng cung"
+REL_TAM_HOP = "tam hợp"
+REL_XUNG = "xung chiếu"
+REL_NONE = "không liên hệ"
+
+
+def branch_relation(a: int, b: int) -> str:
+    """How branch ``a`` stands to branch ``b``: same palace, tam hợp, xung chiếu, or unrelated.
+
+    "Unrelated" is a real answer and the important one. A tứ hóa landing in a palace that neither
+    holds, trines nor faces Mệnh does **not** shape the person, and a reading that says it does is
+    reasoning by association; :func:`hoa_relations` gates that language on this function.
+    """
+    if a < 0 or b < 0:
+        return REL_NONE
+    if a % 12 == b % 12:
+        return REL_SAME
+    if b % 12 == opposite_branch(a):
+        return REL_XUNG
+    if b % 12 in tam_hop_branches(a):
+        return REL_TAM_HOP
+    return REL_NONE
+
+
+def layer_palace_name(branch: int, menh_branch: int) -> str:
+    """The palace label ``branch`` carries when ``menh_branch`` is that layer's Mệnh.
+
+    **The one function that names a palace, in every layer.** Natal, đại vận (cung hạn) and lưu niên
+    all rotate the same twelve labels onto a different Mệnh; the direction is *always* nghịch — Huynh
+    Đệ is the Mệnh branch minus one — and it does **not** depend on âm/dương, on gender, or on which
+    way the đại vận themselves progress (only that progression is direction-dependent).
+
+    A shipped reading labelled the đại vận heading nghịch and the year lines inside the same section
+    thuận, which put ten of the twelve palaces of that decade under the wrong name. Nothing may
+    re-derive a palace label; call this.
+    """
+    return PALACE_NAMES[(menh_branch - branch) % 12]
+
+
 ELEMENTS = ["Kim", "Mộc", "Thủy", "Hỏa", "Thổ"]
 
 # Element of each of the 60 can-chi pairs (nạp âm), indexed by pair number (0..29). Used to read the
@@ -256,6 +318,54 @@ def _brightness(name: str, branch: int) -> str:
     return _BR_WORD[code[branch]] if code else ""
 
 
+# The brightness table is the **Vietnamese** one while the tứ hóa table is **Trung Châu**, and that is
+# a deliberate hybrid, not an oversight: the placements were checked cell-by-cell against Vietnamese
+# reference charts, which is the tradition a Vietnamese reader will hold this chart against. But a
+# hybrid has to be *declared* the same way the contested tứ hóa stems are, because a grade decides a
+# whole reading: "Đắc cộng Tuần" and "Miếu cộng Tuần" are different charts to read.
+#
+# These are the cells where the two tables are known to disagree. **The list is deliberately short and
+# is not exhaustive** — only differences this codebase can point at are listed, and each one is
+# reported per chart when a star actually sits there, so the reader is told a grade is school-
+# dependent instead of discovering it from a teacher. Keyed (star, branch) → the Trung Châu grade.
+BRIGHTNESS_TABLE_ID = "pho_thong_viet_nam"
+BRIGHTNESS_TABLE_NAME = "Độ sáng phổ thông Việt Nam"
+BRIGHTNESS_ALT_TABLE_ID = "trung_chau"
+BRIGHTNESS_ALT_TABLE_NAME = "Trung Châu (Trung Hoa)"
+_BRIGHTNESS_ALT_CELLS: dict[tuple[str, int], str] = {
+    ("Thiên Cơ", 3): "V",    # Mão: Miếu ở bảng Việt, Vượng ở bảng Trung Châu
+    ("Thiên Cơ", 9): "V",    # Dậu: đối xứng với Mão
+    ("Thiên Đồng", 11): "M",  # Hợi: Đắc ở bảng Việt, Miếu ở bảng Trung Châu
+}
+
+
+def brightness_variance(ordered: list[Palace]) -> list[dict]:
+    """Chính tinh on *this* chart whose độ sáng is a school choice, with both grades named."""
+    out: list[dict] = []
+    for palace in ordered:
+        for star in palace.stars:
+            if star.get("kind") != "chính":
+                continue
+            alt = _BRIGHTNESS_ALT_CELLS.get((star["name"], palace.branch))
+            if not alt:
+                continue
+            out.append(
+                {
+                    "star": star["name"],
+                    "palace": palace.name,
+                    "branchName": CHI[palace.branch],
+                    "branch": palace.branch,
+                    "grade": _brightness(star["name"], palace.branch),
+                    "table": BRIGHTNESS_TABLE_ID,
+                    "tableName": BRIGHTNESS_TABLE_NAME,
+                    "altGrade": _BR_WORD[alt],
+                    "altTable": BRIGHTNESS_ALT_TABLE_ID,
+                    "altTableName": BRIGHTNESS_ALT_TABLE_NAME,
+                }
+            )
+    return out
+
+
 # --- Phụ tinh (minor / auxiliary stars) -----------------------------------------------------------
 #
 # The dozens of secondary stars a full chart carries. Each formula below is the classical rule,
@@ -419,7 +529,25 @@ RULESET = {
     # Chinese/Trung Châu one in several cells — Thiên Cơ at Mão is Miếu here and Vượng there, and Cự
     # Môn at Mão is Miếu in both, which is what makes Cự Cơ Mão Dậu the strong cách it is read as.
     # State the table, so a disagreement over a grade can be settled as a school question.
-    "brightnessTable": "pho_thong_viet_nam",
+    #
+    # **This is deliberately a hybrid**: Trung Châu for tứ hóa, Vietnamese for độ sáng. Both halves
+    # are declared rather than blended silently, and the cells where the two brightness tables are
+    # known to disagree are reported per chart as ``brightnessVariance`` (that list is short and
+    # explicitly not exhaustive) so a grade that carries a reading is never presented as a fact when
+    # it is a choice.
+    "brightnessTable": BRIGHTNESS_TABLE_ID,
+    "brightnessTableName": BRIGHTNESS_TABLE_NAME,
+    "brightnessAltTable": BRIGHTNESS_ALT_TABLE_ID,
+    "brightnessAltTableName": BRIGHTNESS_ALT_TABLE_NAME,
+    "brightnessVarianceCoverage": "một phần — chỉ các ô đã đối chiếu được, chưa phải toàn bảng",
+    "tableMix": "tứ hóa Trung Châu + độ sáng phổ thông Việt Nam (lai ghép có khai báo)",
+    # The twelve palace labels always run nghịch from Mệnh (Huynh Đệ = Mệnh − 1), in every layer:
+    # natal, cung hạn of a đại vận and cung of a lưu niên. Only the *progression* of the đại vận
+    # themselves is direction-dependent (âm/dương × nam/nữ). See :func:`layer_palace_name`.
+    "palaceOrder": "nghich_tu_menh_moi_lop",
+    # Đẩu Quân: from the year branch (Thái Tuế), count NGHỊCH to the birth month, then THUẬN to the
+    # birth hour — the common Vietnamese rule, i.e. branch = year_chi − (month − 1) + hour_branch.
+    "dauQuanMethod": "nghich_thang_thuan_gio",
     "trangSinhMethod": "cuc_fixed_life_direction",
     "enabledModules": ["core"],
     "timezone": {
@@ -536,6 +664,15 @@ class Chart:
     # The Mậu/Canh/Nhâm school choice behind this chart's natal tứ hóa, when there is one to disclose
     # (see :func:`_hoa_variance`). Empty for the other seven stems.
     tu_hoa_variance: list[dict] = field(default_factory=list)
+    # The natal four transformations as ONE resolved object — star, natal palace, and how that palace
+    # stands to Mệnh and to Quan Lộc. Every sentence about a natal hóa must render from this; the
+    # reading that prompted it described the same annual hóa two different ways on two pages because
+    # nothing handed it a single source.
+    tu_hoa: list[dict] = field(default_factory=list)
+    # Caveats where a hóa's plain reading is not its reading under the declared table.
+    tu_hoa_caveats: list[str] = field(default_factory=list)
+    # Cells where this chart's độ sáng is a school choice rather than a fact.
+    brightness_variance: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         dai_van_by_branch = {d["branch"]: d for d in self.dai_van}
@@ -572,6 +709,16 @@ class Chart:
                         if any(s["kind"] == "chính" for s in p.stars)
                         else CHI[(p.branch + 6) % 12]
                     ),
+                    # The finished relationships, so no consumer ever counts branches itself: exactly
+                    # one palace faces this one (xung chiếu, six away) and exactly two trine it (tam
+                    # hợp, four either side). Calling a trine palace "the facing palace" is a
+                    # different claim, not a synonym — see :func:`branch_relation`.
+                    "xungPalace": by_branch[opposite_branch(p.branch)].name,
+                    "xungBranchName": CHI[opposite_branch(p.branch)],
+                    "tamHopPalaces": [
+                        {"palace": by_branch[b].name, "branchName": CHI[b]}
+                        for b in tam_hop_branches(p.branch)
+                    ],
                     "borrowedStars": (
                         []
                         if any(s["kind"] == "chính" for s in p.stars)
@@ -609,7 +756,11 @@ class Chart:
             },
             "luuNien": self.luu_nien,
             "cachCucSatTinh": self.cach_cuc,
+            "tuHoa": self.tu_hoa,
+            "tuHoaCaveats": self.tu_hoa_caveats,
             "tuHoaVariance": self.tu_hoa_variance,
+            "brightnessVariance": self.brightness_variance,
+            "palaceRelations": _palace_relations([by_branch[b] for b in range(12)]),
             "ruleset": RULESET,
         }
 
@@ -658,8 +809,12 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str, view_year: in
     menh_chu = _MENH_CHU[menh]  # sao chủ Mệnh is by the Mệnh palace branch, not the year branch
     than_chu = _THAN_CHU[year_chi]  # sao chủ Thân is by the birth-year branch
     lai_nhan_cung = _lai_nhan_cung(palaces, year_can)
-    luu_nien = _luu_nien(ordered, view_can, view_chi, year_can, cach_cuc)
+    luu_nien = _luu_nien(ordered, view_can, view_chi, year_can, cach_cuc, menh)
     tu_hoa_variance = _hoa_variance(ordered, year_can)
+    # The natal tứ hóa, resolved once and annotated with how each landing palace stands to Mệnh and
+    # to Quan Lộc, so no consumer has to re-resolve or re-relate it.
+    tu_hoa = hoa_relations(_hoa_placement(ordered, year_can), menh)
+    tu_hoa_caveats = _hoa_polarity_notes(ordered, tu_hoa, "bản mệnh")
 
     return Chart(
         lunar=lunar,
@@ -686,6 +841,9 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str, view_year: in
         luu_nien=luu_nien,
         cach_cuc=cach_cuc,
         tu_hoa_variance=tu_hoa_variance,
+        tu_hoa=tu_hoa,
+        tu_hoa_caveats=tu_hoa_caveats,
+        brightness_variance=brightness_variance(ordered),
     )
 
 
@@ -775,8 +933,79 @@ def _hoa_variance(ordered: list[Palace], can: int) -> list[dict]:
 
 
 def _layer_palace_name(ordered: list[Palace], branch: int, menh_branch: int) -> str:
-    """Return the palace name after rotating the twelve-palace labels to a layer's Mệnh."""
-    return PALACE_NAMES[(menh_branch - branch) % 12]
+    """Return the palace name after rotating the twelve-palace labels to a layer's Mệnh.
+
+    Thin wrapper over :func:`layer_palace_name` so every caller — natal, đại vận, lưu niên — goes
+    through one rule. ``ordered`` is unused and kept only for call-site symmetry.
+    """
+    return layer_palace_name(branch, menh_branch)
+
+
+#: Palaces whose branch a natal hóa must touch before a reading may say it *shapes* the person.
+_HOA_ANCHORS = ("Mệnh", "Quan Lộc")
+
+
+def hoa_relations(hoa: list[dict], menh_branch: int) -> list[dict]:
+    """Stamp each hóa with how its palace stands to Mệnh and to Quan Lộc, and gate the big claims.
+
+    A tứ hóa only *shapes* a person or a career if its palace is the one being read, trines it, or
+    faces it. A reading built a central thesis on a Hóa Quyền sitting in Nô Bộc at Thìn while Mệnh
+    was at Hợi and Quan Lộc at Mão — Thìn neither trines nor faces either, so the hóa reaches them
+    through nothing at all. The relationship is pure geometry, so the engine states it and marks
+    ``shapesCore`` false when the answer is "không liên hệ"; the brief then forbids "định hình tính
+    cách / định hình sự nghiệp" language for those and requires the weaker, true phrasing.
+    """
+    quan_branch = (menh_branch - PALACE_NAMES.index("Quan Lộc")) % 12
+    for item in hoa:
+        branch = int(item.get("branch", -1))
+        rel_menh = branch_relation(branch, menh_branch)
+        rel_quan = branch_relation(branch, quan_branch)
+        item["relMenh"] = rel_menh
+        item["relQuan"] = rel_quan
+        item["shapesCore"] = rel_menh != REL_NONE or rel_quan != REL_NONE
+    return hoa
+
+
+# Thiên Lương is an *ấm tinh* — shelter, oversight, the star of the person who is given the
+# responsibility — not a tài tinh. Trung Châu / Vương Đình Chi therefore reads Thiên Lương hóa Lộc as
+# a burden rather than a gift: money and favour arrive attached to duty, scrutiny and thị phi. The
+# engine declares that table (``TU_HOA_TABLE_ID``), so reading this hóa as plainly fortunate is
+# reading it against the very school it says it is using. This does not flip the interpretation on
+# its own — the polarity is contested enough to deserve a human's confirmation — but the caveat is
+# stated on every layer it appears in, which is the minimum a disclosed school choice requires.
+_HOA_POLARITY_CAVEATS: dict[tuple[str, str], str] = {
+    ("Hóa Lộc", "Thiên Lương"): (
+        "Thiên Lương là ấm tinh (che chở, giám sát, gánh trách nhiệm) chứ không phải tài tinh. Theo "
+        "chính bảng đang dùng (Trung Châu — Vương Đình Chi), Thiên Lương hóa Lộc KHÔNG được đọc "
+        "thuần may mắn: lộc thường đến kèm trách nhiệm phải gánh, dễ sinh thị phi, mang tiếng, hoặc "
+        "được giao việc mà không được trả công tương xứng. Bắt buộc phải nêu caveat này khi luận, "
+        "không được trình bày một chiều tích cực; đây là điểm các phái còn tranh luận nên hãy nói rõ "
+        "là cách đọc theo phái đang dùng."
+    ),
+}
+
+
+def _hoa_polarity_notes(ordered: list[Palace], hoa: list[dict], layer_word: str) -> list[str]:
+    """The 'this hóa is not what it looks like' caveats for one layer's four transformations."""
+    notes: list[str] = []
+    for item in hoa:
+        caveat = _HOA_POLARITY_CAVEATS.get((item.get("label", ""), item.get("star", "")))
+        if not caveat:
+            continue
+        branch = int(item.get("branch", -1))
+        context = ""
+        if branch >= 0:
+            bright = _brightness(item.get("star", ""), branch)
+            sat = _sat_tinh_at(ordered, branch)
+            bits = []
+            if bright:
+                bits.append(f"{item['star']} tại {CHI[branch]} là {bright}")
+            if sat:
+                bits.append("cùng cung có " + ", ".join(sat))
+            if bits:
+                context = " Trên lá số này: " + "; ".join(bits) + "."
+        notes.append(f"CỰC TÍNH TỨ HÓA ({layer_word}): {caveat}{context}")
+    return notes
 
 
 def _hoa_overlap_notes(base: list[dict], overlay: list[dict], base_word: str, overlay_word: str) -> list[str]:
@@ -1015,6 +1244,7 @@ def _luu_nien(
     view_chi: int,
     year_can: int,
     cach_cuc: list[dict],
+    menh_branch: int,
 ) -> dict:
     """The viewing year's own tứ hóa placement plus the coincidences that change its meaning.
 
@@ -1025,7 +1255,12 @@ def _luu_nien(
     hoa = _hoa_placement(ordered, view_can)
     for item in hoa:
         item["palaceByYear"] = _layer_palace_name(ordered, item["branch"], view_chi)
+        item["relLuuMenh"] = branch_relation(int(item.get("branch", -1)), view_chi)
+    # Related to the NATAL Mệnh/Quan: the gate on "this shapes who you are / your career" is about
+    # the natal anchors, not the year's rotated ones. ``relLuuMenh`` above carries the year's own.
+    hoa_relations(hoa, menh_branch)
     notes = list(_hoa_overlap_notes(_hoa_placement(ordered, year_can), hoa, "bản mệnh", "lưu niên"))
+    notes.extend(_hoa_polarity_notes(ordered, hoa, "lưu niên"))
     loc_ton_branch = _LOC_TON[year_can]
     luu_loc_ton_branch = _LOC_TON[view_can]
     for h in hoa:
@@ -1397,13 +1632,27 @@ def _build_dai_van(
             item["palaceByVan"] = (
                 _layer_palace_name(ordered, item["branch"], branch) if item.get("branch", -1) >= 0 else ""
             )
+        hoa_relations(hoa, menh_branch)
         notes = _hoa_overlap_notes(natal_hoa, hoa, "bản mệnh", "đại vận")
-        if palace.can == year_can:
+        notes.extend(_hoa_polarity_notes(ordered, hoa, f"đại vận {i + 1}"))
+        # Whether this decade repeats the natal set is a *stem* comparison and nothing else. A
+        # reading claimed a Giáp period carried "the same Nhâm set as the 14-23 period" — two
+        # different stems, two different sets — because it was told the twin's index and left to
+        # infer the rest. State the answer, both ways, so there is nothing to infer.
+        same_as_natal = palace.can == year_can
+        if same_as_natal:
             notes.insert(
                 0,
-                f"Can cung đại vận ({palace.can_name}) trùng can sinh — TOÀN BỘ tứ hóa của vận này "
-                "trùng khít tứ hóa nguyên cục (cả Lộc, Quyền, Khoa lẫn Kỵ đều nhân đôi). Đây không "
-                "phải một bộ ảnh hưởng mới, mà là bản chất sẵn có của lá số được khuếch đại.",
+                f"Can cung đại vận ({palace.can_name}) trùng can sinh ({CAN[year_can]}) — TOÀN BỘ tứ "
+                "hóa của vận này trùng khít tứ hóa nguyên cục (cả Lộc, Quyền, Khoa lẫn Kỵ đều nhân "
+                "đôi). Đây không phải một bộ ảnh hưởng mới, mà là bản chất sẵn có của lá số được "
+                "khuếch đại.",
+            )
+        else:
+            notes.insert(
+                0,
+                f"Can cung đại vận là {palace.can_name}, KHÁC can sinh ({CAN[year_can]}) — bộ tứ hóa "
+                "của vận này là một bộ RIÊNG, không trùng bộ nguyên cục.",
             )
         cut = _blocked_by(ordered, branch)
         if cut:
@@ -1435,6 +1684,22 @@ def _build_dai_van(
                 "tuHoa": hoa,
                 "menhBranch": branch,
                 "menhPalace": palace.name,
+                "sameStemAsNatal": same_as_natal,
+                "natalCan": CAN[year_can],
+                # The finished twelve cung hạn of this decade, in branch order. One table, computed
+                # by :func:`layer_palace_name`, used by every sentence that names a palace inside the
+                # period — heading, hóa lines and the year-by-year lines alike. A reading once
+                # labelled the heading nghịch and the year lines thuận inside a single section; with
+                # the table handed over there is nothing left to derive in either place.
+                "hanPalaces": [
+                    {
+                        "branch": b,
+                        "branchName": CHI[b],
+                        "hanPalace": layer_palace_name(b, branch),
+                        "natalPalace": ordered[b].name,
+                    }
+                    for b in range(12)
+                ],
                 "cachCucSatTinh": van_cach,
                 "tuHoaNotes": notes,
                 "tuHoaVariance": _hoa_variance(ordered, palace.can),
@@ -1443,10 +1708,22 @@ def _build_dai_van(
         )
 
     # Two palaces out of twelve always share a stem under Ngũ Hổ Độn, so two pairs of periods share a
-    # tứ hóa set exactly. Link them both ways.
+    # tứ hóa set exactly. Link them both ways, and carry the twin's stem and age span with the link:
+    # an index on its own is what let a reading name the wrong decade and the wrong stem in one
+    # sentence.
     for a in periods:
-        a["sameTuHoaAs"] = [
-            b["index"] for b in periods if b is not a and b["canIndex"] == a["canIndex"]
+        twins = [b for b in periods if b is not a and b["canIndex"] == a["canIndex"]]
+        a["sameTuHoaAs"] = [b["index"] for b in twins]
+        a["sameTuHoaAsDetail"] = [
+            {
+                "index": b["index"],
+                "can": b["can"],
+                "startAge": b["startAge"],
+                "endAge": b["endAge"],
+                "palace": b["palace"],
+                "branchName": b["branchName"],
+            }
+            for b in twins
         ]
     return periods
 
@@ -1596,6 +1873,86 @@ def _cach_cuc(ordered: list[Palace], menh: int) -> list[dict]:
     return out
 
 
+# The four families the fourteen chính tinh fall into. Unlike ``_CACH_CUC``, which asks what the
+# *Mệnh trine* assembles, this asks where each family sits **anywhere on the chart** — because a
+# complete family occupying one tam hợp is a structural fact about the whole life, and which of the
+# two big families is blocked by Tuần/Triệt and which runs clear says more about where results come
+# from than any single hóa does.
+#
+# This was a reported gap: a chart had Sát Phá Tham complete across Tật Ách, Điền Trạch and Huynh Đệ
+# with two of those three palaces cut (Triệt on one, Tuần on the other), and Tử Phủ Vũ Tướng Liêm
+# complete across Nô Bộc, Tử Tức and Phụ Mẫu with nothing cutting any of them — and no section of the
+# reading said so, though it is a far stronger argument for "results arrive through other people"
+# than the single hóa the reading actually leaned on.
+_CHINH_TINH_FAMILIES = {
+    "Sát Phá Tham": ("Thất Sát", "Phá Quân", "Tham Lang"),
+    "Tử Phủ Vũ Tướng Liêm": ("Tử Vi", "Thiên Phủ", "Vũ Khúc", "Thiên Tướng", "Liêm Trinh"),
+    "Cơ Nguyệt Đồng Lương": ("Thiên Cơ", "Thái Âm", "Thiên Đồng", "Thiên Lương"),
+    "Cự Nhật": ("Cự Môn", "Thái Dương"),
+}
+
+
+def _chinh_tinh_families(ordered: list[Palace], menh: int) -> list[dict]:
+    """Where each chính-tinh family sits chart-wide, whether it is complete and what cuts it."""
+    out: list[dict] = []
+    for name, members in _CHINH_TINH_FAMILIES.items():
+        found: list[dict] = []
+        for star in members:
+            host = next((p for p in ordered if any(s["name"] == star for s in p.stars)), None)
+            if host is None:
+                continue
+            found.append(
+                {
+                    "star": star,
+                    "palace": host.name,
+                    "branchName": CHI[host.branch],
+                    "branch": host.branch,
+                    "bright": _brightness(star, host.branch),
+                    "blockedBy": _blocked_by(ordered, host.branch),
+                    "relMenh": branch_relation(host.branch, menh),
+                }
+            )
+        if not found:
+            continue
+        branches = sorted({f["branch"] for f in found})
+        # Tam hợp triads are exactly the branches sharing a remainder mod 4 (Thân·Tý·Thìn, …).
+        same_trine = len({b % 4 for b in branches}) == 1
+        out.append(
+            {
+                "name": name,
+                "members": found,
+                "complete": len(found) == len(members),
+                "missing": [m for m in members if all(f["star"] != m for f in found)],
+                "sameTrine": same_trine,
+                "branchNames": [CHI[b] for b in branches],
+                "blockedPalaces": [
+                    f"{f['palace']} ({f['branchName']}) — {f['blockedBy']}"
+                    for f in found
+                    if f["blockedBy"]
+                ],
+            }
+        )
+    return out
+
+
+def _palace_relations(ordered: list[Palace]) -> list[dict]:
+    """The finished xung / tam hợp table for all twelve palaces — computed once, never re-derived."""
+    return [
+        {
+            "palace": p.name,
+            "branchName": CHI[p.branch],
+            "branch": p.branch,
+            "xungPalace": ordered[opposite_branch(p.branch)].name,
+            "xungBranchName": CHI[opposite_branch(p.branch)],
+            "tamHopPalaces": [
+                {"palace": ordered[b].name, "branchName": CHI[b]}
+                for b in tam_hop_branches(p.branch)
+            ],
+        }
+        for p in ordered
+    ]
+
+
 def _giap_notes(ordered: list[Palace], branch: int) -> list[str]:
     """'giáp Kình Đà', … for whatever flanks the palace at ``branch`` on both sides."""
     before = {s["name"] for s in ordered[(branch - 1) % 12].stars}
@@ -1631,12 +1988,18 @@ def _highlights(ordered: list[Palace], menh: int, than: int, cuc: int, balance: 
     facing_sat = [s["name"] for s in facing.stars if s["name"] in _SAT_TINH]
     menh_sat = [s["name"] for s in menh_palace.stars if s["name"] in _SAT_TINH]
 
-    # Natal Lộc/Quyền sitting in an outward-facing palace — see _OUTWARD_PALACES.
+    # Natal Lộc/Quyền sitting in an outward-facing palace — see _OUTWARD_PALACES. Each carries how
+    # its palace stands to Mệnh, because the two legs of this argument are not equal: a hóa in Thiên
+    # Di faces Mệnh and genuinely shapes the person, while one in Nô Bộc touches neither Mệnh nor
+    # Quan Lộc and can only be an indirect route. A reading that leaned on both as if they were the
+    # same claim was mixing tam hợp reasoning with phi tinh reasoning.
     outward_hoa = [
         {
             "hoa": s["name"],
             "palace": p.name,
             "branchName": CHI[p.branch],
+            "relMenh": branch_relation(p.branch, menh),
+            "relQuan": branch_relation(p.branch, (menh - PALACE_NAMES.index("Quan Lộc")) % 12),
         }
         for p in ordered
         if p.name in _OUTWARD_PALACES
@@ -1657,6 +2020,7 @@ def _highlights(ordered: list[Palace], menh: int, than: int, cuc: int, balance: 
         "elementNote": ", ".join(balance["notes"]) if balance["notes"] else "ngũ hành khá cân bằng",
         "personality": summary,
         "cachCuc": _cach_cuc(ordered, menh),
+        "chinhTinhFamilies": _chinh_tinh_families(ordered, menh),
         "outwardHoa": outward_hoa,
         "giapMenh": _giap_notes(ordered, menh),
         "menhSatTinh": menh_sat,
