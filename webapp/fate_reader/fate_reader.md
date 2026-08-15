@@ -290,6 +290,10 @@ The engine implements the standard algorithm, verified against published "an sao
   carries the structural facts described above — `cachCuc`, `thanPalace`, `facingPalace` /
   `facingStars` / `facingSatTinh`, `menhSatTinh` and `giapMenh` — and the element tally is explicitly
   labelled *background* in the brief so a career reading is never derived from it.
+- **Thập thần & day-master state** — the interpretive column over that tally: each element as its
+  relation to the day master, the day master's standing in the nguyệt lệnh, its thông căn, and the
+  reading locks those imply. Parameter-free and therefore reproducible, unlike weighting tàng can.
+  See [The element tally is an inventory](#the-element-tally-is-an-inventory-the-thập-thần-layer-is-the-status).
 
 ### The reading reads the chart; it never re-derives it
 
@@ -464,7 +468,10 @@ lưu tinh are placed and defaults to the current civil year. Returns the full ch
 `isThan`), `daiVan[]`, `pillars[]` (the four
 Tứ Trụ, each `{label, can, chi, name, canIndex, chiIndex}`), `banMenh` (`{name, element}`),
 `canLuong` (`{grams, text}`), `menhChu`, `thanChu`, `laiNhanCung`, `viewYear`
-(`{year, yearName, age}`), `elementBalance` and `highlights`. It also carries `ruleset` — the versioned
+(`{year, yearName, age}`), `elementBalance` (the element tally **and** the thập thần layer over it —
+`counts`, `tenGods`, `tenGodCounts`, `dayMaster`, `locks`; see
+[The element tally is an inventory](#the-element-tally-is-an-inventory-the-thập-thần-layer-is-the-status))
+and `highlights`. It also carries `ruleset` — the versioned
 casting configuration and disclosures the chart was produced under (see
 [Ruleset & disclosures](#ruleset--disclosures)) — and `tuHoaVariance`, the Mậu/Canh/Nhâm school choice
 behind the natal tứ hóa, empty on the other seven stems (`daiVan[]` and `luuNien` each carry their own
@@ -585,7 +592,7 @@ model nor has a 502/503 to report.
 per aspect (`{aspects: {key: summary}}`), so the reader sees every aspect at a glance. Expanding
 a card fetches `/api/aspect-detail` for that single aspect on demand, which returns a **deep, structured
 reading** (`{aspect, detail}`) grounded in that chart's own data: the stars in the relevant palace and
-its trine/opposition, the ngũ hành balance and any excess/deficiency, the branch relationships
+its trine/opposition, the ngũ hành balance read through its thập thần column, the branch relationships
 (xung/hình/phá/hại), and the đại vận timeline — with concrete age ranges, đại vận and calendar years.
 
 ### Nothing waits for everything — the reading arrives in pieces
@@ -821,6 +828,84 @@ comparison all inherit it) and, where the engine can simply state the fact, in t
 10. **Every technical claim is translated into plain words, and every aspect reading ends with a
     plain-language conclusion.** See
     [The reading says it twice](#the-reading-says-it-twice-once-technically-once-in-plain-words).
+11. **The element tally may not be interpreted directly — every layer reads it through the thập thần
+    column and the day-master state.** See
+    [The element tally is an inventory](#the-element-tally-is-an-inventory-the-thập-thần-layer-is-the-status).
+
+### The element tally is an inventory; the thập thần layer is the status
+
+`elementBalance.counts` answers exactly one question: **how many characters of each element the tứ
+trụ holds**. It does not say which element is strong or weak, and it does not say what any of it
+means for this person. The interpretation layers — above all the picture layer, the one a reader
+believes because it has no terminology to argue with — were reading it as though it were a status
+table, and that produced a specific, reproducible error.
+
+On the chart that raised it (6/5/1987, giờ Tỵ → Đinh Mão · Ất Tỵ · Ất Mão · Tân Tỵ; Mộc 4, Hỏa 3,
+Kim 3, Thổ 2, Thủy 0) the reading said, in several variations across the whole picture layer:
+
+> Bạn không có sẵn mạch nước ngầm để tự hồi lại.
+
+The number is right and the sentence is wrong twice over:
+
+1. **Thủy 0 means no Ấn** — no source that nourishes, hands down, supports. It does **not** mean no
+   capacity to recover. That day master is rooted twice at Lâm Quan (two Mão, at the year and day
+   branches), so its recovery is real; it simply comes from its own root and its peers rather than
+   from anything handed down.
+2. **It took half of one fact.** Mộc strong is *Tỷ Kiếp* and Thổ weak is *Tài*, and abundant Tỷ Kiếp
+   beside scarce Tài is a formation with its own warning — shared money, partnerships, dividing the
+   take with equals. The reading kept the flattering half and dropped the half that carries the cost.
+
+**Weighting the tàng can and the pillar positions was considered and rejected.** It needs at least
+four contested parameters, and on this very chart Kim and Thổ both come out of the same two Tỵ, so
+their ratio swings from **5.5× to 2.07×** on the residual-khí weight alone. The output would track
+the parameter set rather than the chart.
+
+**Thập thần needs no parameter.** Given the day stem, each element's relation to the day master is
+fixed and determinate — and that relation is the thing a reader can actually use. One extra column
+turns the table from meaningless-to-the-reader into readable, which is the highest value-for-cost
+change available here.
+
+| Layer | Where it lives | What it is |
+| ----- | -------------- | ---------- |
+| `counts` | `tuvi._element_balance` | the inventory, unchanged |
+| `tenGods` / `tenGodCounts` | `tuvi._ten_gods` | each element as its relation to the day master — `Tỷ Kiếp`, `Thực Thương`, `Tài`, `Quan Sát`, `Ấn` — and the totals per relation. Grouped rather than split into Chính/Thiên (or Tỷ Kiên/Kiếp Tài) because the tally carries no polarity, so splitting would invent precision the number does not have. |
+| `dayMaster` | `tuvi._day_master_state` | three parameter-free facts: the day stem; what the **nguyệt lệnh** does to it (its stage in the twelve-stage cycle, e.g. *Ất tại Tỵ → Mộc Dục*, and whether that lifts it); and its **thông căn** — every branch holding a hidden stem of its element, with the stage there, e.g. *Ất gặp Mão → Lâm Quan*. |
+| `locks` | `tuvi._reading_locks` | the deterministic constraints **this** chart's reading may not break. |
+
+The stages come from `tuvi._CAN_TRUONG_SINH`, the vòng trường sinh of the ten **thiên can** (yang
+stems thuận from their Trường Sinh branch, yin stems nghịch) — deliberately distinct from
+`_TRANG_SINH_START`, which is keyed on the Cục for the tử vi board and answers a different question.
+
+**The locks are written by the engine, not left to the prompt**, because what failed was never a
+missing instruction — it was the reading taking the half of a fact that sounded good. Both halves
+come out of one tally, so the engine emits them joined:
+
+| Lock | Fires when | What it forbids |
+| ---- | ---------- | --------------- |
+| `no_an` | `Ấn == 0` | rendering it as "no capacity to recover"; it must be read as no inherited source, with recovery attributed to the root and to Tỷ Kiếp when the day master is rooted |
+| `peers_over_wealth` | `Tỷ Kiếp ≥ 2× Tài` and ≥ 25% of the tally | using either half without the other |
+| `rooted_not_seasonal` | rooted, but the month does not lift the day master | reading "the season does not help" as "weak" |
+
+**The reading rule is locked in three places**, because one would not hold:
+
+- `llm._TEN_GOD_RULE_VI` / `_EN` are appended to both personas, so it applies to *every* call —
+  aspects, đại vận, chat, compare.
+- `llm._ten_god_lines` puts the column, the day-master state and the locks into the brief itself,
+  under headings the prompt refers to by name; the tally line now says out loud that it is a
+  `BẢNG KIỂM KÊ` and not a status table.
+- `llm._DAI_VAN_STORY_CORE_*` (the picture layer) and `_PLAIN_CLOSE_*` (the `Nói gọn` block) each
+  carry the constraint again in their own vocabulary, since they are the two layers barred from using
+  terminology and therefore the two that cannot quote the data to justify themselves.
+
+**Tone follows the correction.** Once the picture is right, the advice changes: a tree with a firm
+root that loses water faster than it takes it in should be told to *open more channels*, not to keep
+pruning. The old layer closed almost every stretch on a limiting verb — tỉa bớt, bỏ bớt, đừng ôm,
+thu lại — including the decade the technical pass itself calls the brightest. The picture prompt now
+requires **at least half** the closing verbs to be additive whenever the day master is rooted, and
+bars a pruning close on a stretch the technical layer argued is favourable.
+
+`cache._KIND_VERSION` moves to `dai_van` **v8**, `dai_van_detail` **v7** and the three aspect kinds
+**v7**, so nothing written under the old reading is served again.
 
 ### The reading says it twice: once technically, once in plain words
 
@@ -892,8 +977,10 @@ Two rules are what make the picture work rather than decorate:
   genuinely *is* a tree that needs water and fears metal, which is why the owner's sample reads as a
   translation of her chart rather than a metaphor draped over it. The prompt spells the mapping out
   for all five day masters (tree / flame / field / blade / stream) so it holds on any chart, not just
-  hers, and an element the tally marks as **missing** is the thing "you do not have" while one in
-  **excess** is the thing there is "too much of".
+  hers. **What it may read is constrained**: an element the tally marks as missing is not simply "the
+  thing you do not have" — it is the *relation* that is missing, taken from the thập thần layer, and
+  the picture layer is barred from reading the raw counts at all (see
+  [The element tally is an inventory](#the-element-tally-is-an-inventory-the-thập-thần-layer-is-the-status)).
 - **One picture, held to the end.** Asked to be vivid, a model swaps images every paragraph — a tree,
   then a boat, then a mountain — which destroys the only thing the reader gained. The decades change
   what happens to the same object, never the object.
@@ -909,8 +996,8 @@ an age or a calendar year.
 
 | Section | The picture is |
 | ------- | -------------- |
-| `/api/dai-van` (overview) | (a) 3–5 very short lines setting the scene — what you are, what you have, what you *lack*, what presses on you, how you have coped; (b) one small block per period opening `39 đến 48 tuổi — <name of the stretch>` with 2–4 short lines; (c) a closing `Nếu chỉ nhớ ba câu:` and exactly three sentences, one of which names the single biggest turn by age or year. |
-| `/api/dai-van/detail` (one period) | a fourth part after `Lưu ý:` — 5–9 short lines on that decade alone: what stands there at its start, where it turns, what is left, what it adds, what it takes, what you have to make up yourself. |
+| `/api/dai-van` (overview) | (a) 3–5 very short lines setting the scene — what you are, what you have, what *relation* you lack (named from the thập thần layer, never turned into a missing general capacity), where your strength actually comes from, what presses on you, how you have coped; (b) one small block per period opening `39 đến 48 tuổi — <name of the stretch>` with 2–4 short lines; (c) a closing `Nếu chỉ nhớ ba câu:` and exactly three sentences, one of which names the single biggest turn by age or year. |
+| `/api/dai-van/detail` (one period) | a fourth part after `Lưu ý:` — 5–9 short lines on that decade alone: what stands there at its start, where it turns, what is left, what it adds, what it takes, what you have to make up yourself. Its closing line must be something to **actively add** when the decade is structurally favourable. |
 
 **It is rendered as a panel, like `Nói gọn`, and for the same reason** — a reader who bounced off the
 technical pass must be able to drop straight to it. `renderReadingLines` (the detail) and
@@ -925,8 +1012,9 @@ the longer prose came back `incomplete` — and an empty answer raises rather th
 would have cost the reader the whole section instead of its last block. The overview uses
 `llm._MAX_DAI_VAN_TOKENS` (7000) with a `llm._DAI_VAN_TIMEOUT_SECONDS` (150s) wire timeout and a
 180s client `timeoutMs`; the detail uses `llm._MAX_DAI_VAN_DETAIL_TOKENS` (8000) on the existing 180s
-budget. `cache._KIND_VERSION` moves to `dai_van` **v7** and `dai_van_detail` **v6**, so no stored
-reading is served in the old single-layer shape.
+budget. `cache._KIND_VERSION` moved to `dai_van` **v7** and `dai_van_detail` **v6** at the time, so no
+stored reading was served in the old single-layer shape (both have since moved again — see
+[The element tally is an inventory](#the-element-tally-is-an-inventory-the-thập-thần-layer-is-the-status)).
 
 ### The Mệnh–Tài–Quan trine is read as one structure
 
@@ -1363,7 +1451,8 @@ them.
    to the user as a
    bare "Có lỗi kết nối".
 3. **Chart & readings** — a summary grid (dương lịch birth date, then âm lịch + năm can-chi, cục & Mệnh/Thân, ngũ hành chips with
-   the strongest highlighted, a personality line, and the method/version card), the
+   the strongest highlighted and each carrying its **thập thần** relation, a day-master line stating the
+   nguyệt lệnh and thông căn, a personality line, and the method/version card), the
    traditional 4×4 địa bàn (each palace positioned by its branch, Mệnh outlined, Thân badged, Tứ Hóa
    in the accent colour), three reading panels: **Luận giải theo khía cạnh** (a summary of all eleven
    aspects, **arriving a few sections at a time** with a live "Đã xong 6/11 mục…" footer that says the

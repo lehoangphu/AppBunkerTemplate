@@ -334,6 +334,17 @@
   background: var(--fr-accent);
   color: #fff;
 }
+/* The thập thần relation riding along with each element count. The count alone is an inventory —
+   this is what it means for this person — so it is shown inside the same pill rather than as a
+   separate table the eye has to join up. */
+.fr-el-god {
+  font-style: normal;
+  font-weight: 500;
+  margin-left: 0.35rem;
+  padding-left: 0.35rem;
+  border-left: 1px solid currentColor;
+  opacity: 0.75;
+}
 .fr-el-note {
   display: block;
   margin-top: 0.5rem;

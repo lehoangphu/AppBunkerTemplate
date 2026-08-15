@@ -185,12 +185,16 @@ def _ensure_schema() -> bool:
 # 80, every stored đại vận reading still said "đến 80 tuổi", and when the persona stopped claiming
 # that no two periods share a tứ hóa set, every stored reading still read the repeats as four
 # separate phases. Kinds absent from this map are version 1.
+#
+# v8/v7: the thập thần layer. Every reading written before it interpreted the raw element counts as a
+# status table — "Thủy 0" became "you have no groundwater to recover with" — so every stored reading
+# carries that error and must not be served again.
 _KIND_VERSION = {
-    "dai_van": 7,
-    "dai_van_detail": 6,
-    "aspects": 6,
-    "aspect_group": 6,
-    "aspect_detail": 6,
+    "dai_van": 8,
+    "dai_van_detail": 7,
+    "aspects": 7,
+    "aspect_group": 7,
+    "aspect_detail": 7,
     "compare": 3,
     "compare_detail": 3,
 }

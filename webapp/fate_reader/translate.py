@@ -49,6 +49,7 @@ from .tuvi import (
     ELEMENTS,
     HOUR_LABELS,
     PALACE_NAMES,
+    TEN_GOD_ORDER,
     _BAC_SI,
     _BR_WORD,
     _CUC_NAME,
@@ -105,6 +106,18 @@ _CUC_EN = {
     "Kim Tứ Cục": "Metal 4 Bureau",
     "Thổ Ngũ Cục": "Earth 5 Bureau",
     "Hỏa Lục Cục": "Fire 6 Bureau",
+}
+
+# The five thập thần relations, grouped exactly as the engine groups them (tuvi.TEN_GOD_ORDER). They
+# ride along with the element chips on the summary card, so they need the same deterministic
+# treatment a palace or a brightness grade gets — the transliteration is kept in parentheses because
+# these are the terms a reader will meet again in any other Ten Gods material.
+_TEN_GOD_EN = {
+    "Tỷ Kiếp": "Peers (Tỷ Kiếp)",
+    "Thực Thương": "Output (Thực Thương)",
+    "Tài": "Wealth (Tài)",
+    "Quan Sát": "Authority (Quan Sát)",
+    "Ấn": "Resource (Ấn)",
 }
 
 # The twelve birth-hour labels, matching the JS `HOURS_BY_LANG.en` table verbatim so the chart and
@@ -272,6 +285,7 @@ def _build_glossary() -> dict:
     glossary.update(_ELEMENT_EN)
     glossary.update(_BRIGHT_EN)
     glossary.update(_CUC_EN)
+    glossary.update(_TEN_GOD_EN)
     glossary.update(_STAR_EN)
     # The bare hóa labels. The *compound* form ("Hóa Khoa (Tả Phụ)") is resolved by pattern below and
     # is unaffected by this, but the school-choice disclosure names a label on its own, and without
@@ -297,6 +311,7 @@ assert set(PALACE_NAMES) <= set(_PALACE_EN), "palace names drifted from the glos
 assert set(ELEMENTS) <= set(_ELEMENT_EN), "element names drifted from the glossary"
 assert set(_BR_WORD.values()) <= set(_BRIGHT_EN), "brightness words drifted from the glossary"
 assert set(_CUC_NAME.values()) <= set(_CUC_EN), "cục names drifted from the glossary"
+assert set(TEN_GOD_ORDER) <= set(_TEN_GOD_EN), "thập thần names drifted from the glossary"
 
 # The star vocabulary the engine owns as importable lists — the fourteen chính tinh and the three
 # twelve-star cycles. A star added to any of them without an English name would silently fall back to
@@ -373,6 +388,22 @@ def collect_terms(chart: dict) -> list[str]:
     add(balance.get("weakest"))
     for note in balance.get("notes") or []:
         add(note)
+    # The thập thần column and the day master's state are shown on the summary card, so they need an
+    # English rendering exactly like the star names do — otherwise an English reader gets a card that
+    # is half translated. Only the TOKENS are collected: the card composes its own sentence from
+    # them, because handing the model the whole sentence let it render Mão as "Rabbit" while the
+    # chips beside it said "Cat". The engine's monthNote/rootNote prose stays server-side, for the
+    # model brief, where it is read in Vietnamese anyway.
+    for god in (balance.get("tenGods") or {}).values():
+        add(god)
+    day_master = balance.get("dayMaster") or {}
+    add(day_master.get("can"))
+    add(day_master.get("element"))
+    add(day_master.get("monthBranch"))
+    add(day_master.get("monthStage"))
+    for root in day_master.get("roots") or []:
+        add(root.get("branch"))
+        add(root.get("stage"))
 
     highlights = chart.get("highlights") or {}
     add(highlights.get("elementNote"))
@@ -519,6 +550,7 @@ _GLOSSARY_HINT = "; ".join(
     + list(_ELEMENT_EN.items())
     + list(_BRIGHT_EN.items())
     + list(_CUC_EN.items())
+    + list(_TEN_GOD_EN.items())
 )
 
 

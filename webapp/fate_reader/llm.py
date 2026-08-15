@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 
 from .lunar import CHI as _CHI_NAMES, year_can_chi, year_can_chi_name
-from .tuvi import layer_palace_name
+from .tuvi import TEN_GOD_MEANING, TEN_GOD_ORDER, layer_palace_name
 
 _log = logging.getLogger(__name__)
 
@@ -310,6 +310,66 @@ _WEIGHTING_EN = (
     "the outcome ('partial by the rule already given'), never the rule again."
 )
 
+# --- Reading the ngũ hành table: inventory vs status ---------------------------------------------
+#
+# The element tally is a **count of characters**, and every reading layer was treating it as a status
+# table. That produced a specific, repeatable error: "Thủy 0" was rendered as "you have no
+# groundwater to draw on, no way to restore yourself" — a claim about recovery, from a number that
+# only says there is no Ấn. The same chart's day master is rooted twice at Lâm Quan, so its recovery
+# is real; it simply comes from its own root and its peers rather than from anything handed down.
+#
+# The engine now computes the interpretive layer (see tuvi._ten_gods and tuvi._reading_locks) and
+# hands it over as data. This rule is what forces every layer through it — including, above all, the
+# picture layer, which is the one a reader believes because it has no terminology to argue with.
+#
+# The pairing clause is the other half of the same fix. Strong Tỷ Kiếp and weak Tài come out of one
+# tally, and the reading was taking the flattering half ("you are self-reliant") and dropping the
+# half that carries the warning (shared money, partnerships, splitting the take). Both or neither.
+_TEN_GOD_RULE_VI = (
+    " ĐỌC NGŨ HÀNH — QUY TẮC BẮT BUỘC. Bảng ngũ hành trong dữ liệu là BẢNG KIỂM KÊ: nó chỉ trả lời "
+    "trong tứ trụ có bao nhiêu chữ thuộc mỗi hành. Nó KHÔNG trả lời hành nào mạnh yếu, và KHÔNG trả "
+    "lời điều đó có ý nghĩa gì với người này. Vì vậy: "
+    "(1) Mọi câu diễn giải liên quan tới ngũ hành phải đi qua LỚP THẬP THẦN và TRẠNG THÁI NHẬT CHỦ "
+    "ghi trong dữ liệu, không được đọc thẳng con số đếm rồi diễn dịch. Một con số như 'Thổ 2' không "
+    "mang thông tin nào cho tới khi biết Thổ ở lá số này là Tài. "
+    "(2) Một hành bằng 0 nghĩa là THIẾU ĐÚNG QUAN HỆ ĐÓ, không phải thiếu một năng lực chung. Không "
+    "có Ấn là không có nguồn được nuôi, được truyền lại, được nâng đỡ — TUYỆT ĐỐI không được viết "
+    "thành 'không có sức phục hồi' hay 'không tự hồi lại được'. Sức tự hồi đọc ở thông căn và ở Tỷ "
+    "Kiếp, cả hai đã ghi sẵn trong dữ liệu. "
+    "(3) Mạnh yếu của nhật chủ đọc theo nguyệt lệnh và thông căn đã ghi sẵn, không suy ra từ số "
+    "đếm; không được nguyệt lệnh nâng mà vẫn thông căn thì là gốc chắc trong mùa không thuận, không "
+    "phải là yếu. "
+    "(4) LUẬT CẶP: khi hai vế đến từ CÙNG MỘT dữ kiện — điển hình là Tỷ Kiếp vượng đi liền với Tài "
+    "nhược — thì phải lấy CẢ HAI hoặc không lấy vế nào. Không được lấy vế nghe thuận ('sức tự thân "
+    "mạnh') rồi bỏ vế mang cảnh báo (tiền chung, hùn hạp, phần chia với người ngang hàng). "
+    "(5) Các dòng 'KHÓA ĐỌC BẮT BUỘC' trong dữ liệu là ràng buộc cứng: mọi lớp — kể cả lớp hình ảnh "
+    "và khối 'Nói gọn' — phải tuân theo và không được viết câu nào trái với chúng."
+)
+
+_TEN_GOD_RULE_EN = (
+    " READING THE ELEMENT TABLE — MANDATORY RULE. The element tally in the data is an INVENTORY: it "
+    "answers only how many characters of each element the four pillars hold. It does NOT say which "
+    "element is strong or weak, and it does NOT say what that means for this person. Therefore: "
+    "(1) Every statement that touches the elements must go through the TEN GODS layer (thập thần) "
+    "and the DAY MASTER STATE given in the data; never read a raw count and interpret it directly. "
+    "A number like 'Thổ 2' carries no information until you know that here Thổ is Tài (what this "
+    "person holds and manages). "
+    "(2) An element at 0 means that RELATION is missing, not that some general capacity is missing. "
+    "No Ấn means no source that nourishes, hands down or supports — it must NEVER be written as 'no "
+    "capacity to recover' or 'nothing to restore yourself with'. Self-recovery is read from the day "
+    "master's root (thông căn) and from Tỷ Kiếp, both already stated in the data. "
+    "(3) The day master's strength is read from the month branch and the root as given, never "
+    "inferred from the counts; a day master the month does not lift but which is still rooted is a "
+    "firm root in an unhelpful season, not a weak one. "
+    "(4) THE PAIR RULE: when two halves come from the SAME fact — typically abundant Tỷ Kiếp "
+    "alongside scarce Tài — you must take BOTH or neither. Never take the flattering half ('strongly "
+    "self-reliant') and drop the half that carries the warning (shared money, partnerships, dividing "
+    "the take with equals). "
+    "(5) The 'KHÓA ĐỌC BẮT BUỘC' (mandatory reading locks) lines in the data are hard constraints: "
+    "every layer — including the picture layer and the plain-words block — must obey them and may "
+    "not write a sentence that contradicts them."
+)
+
 _BASE_PERSONA = (
     "Bạn là một nhà nghiên cứu Tử Vi Đẩu Số người Việt, uyên bác nhưng thân thiện. "
     "Bạn luận giải dựa CHÍNH XÁC trên dữ liệu lá số được cung cấp (vị trí các cung, chính tinh, "
@@ -374,6 +434,7 @@ _BASE_PERSONA = (
     "không mở đầu bằng năm xem, và không được biến nó thành bản luận của một năm. "
     + _GROUNDING_VI
     + _WEIGHTING_VI
+    + _TEN_GOD_RULE_VI
 )
 
 # The English persona mirrors the Vietnamese one so an English reader gets the same grounded,
@@ -453,6 +514,7 @@ _BASE_PERSONA_EN = (
     "reading of a single year. "
     + _GROUNDING_EN
     + _WEIGHTING_EN
+    + _TEN_GOD_RULE_EN
 )
 
 _ASPECT_LABELS_EN = {
@@ -566,10 +628,13 @@ def _chart_brief(chart: dict) -> str:
 
     balance = chart["elementBalance"]
     lines.append(
-        "Ngũ hành (từ bát tự): " + ", ".join(f"{k} {v}" for k, v in balance["counts"].items())
+        "Ngũ hành (BẢNG KIỂM KÊ, từ bát tự): "
+        + ", ".join(f"{k} {v}" for k, v in balance["counts"].items())
         + (". Đặc điểm: " + ", ".join(balance["notes"]) if balance["notes"] else "")
-        + " — đây chỉ là bối cảnh, KHÔNG dùng để suy ra nghề nghiệp."
+        + " — đây CHỈ là bảng đếm chữ, KHÔNG phải bảng trạng thái mạnh yếu, và KHÔNG dùng để suy ra "
+        "nghề nghiệp."
     )
+    lines.extend(_ten_god_lines(balance))
     lines.extend(_structure_lines(chart))
     lines.extend(_relation_lines(chart))
     lines.extend(_tam_hop_lines(chart))
@@ -584,6 +649,51 @@ def _chart_brief(chart: dict) -> str:
             # rules and does not silently reconcile a conflicting tradition (per the source guidance).
             lines.append(f"Bộ quy tắc an sao: {rules.get('id', '')} — {note}")
     return "\n".join(lines)
+
+
+def _ten_god_lines(balance: dict) -> list[str]:
+    """The thập thần column, the day master's state, and this chart's reading locks.
+
+    The element tally on its own is an inventory, and the reading layers were interpreting it as a
+    status table — "Thủy 0" became "you have no groundwater to recover with", which is a claim the
+    number does not support. These lines are what the number actually means: each element as its
+    relation to the day master (parameter-free, fixed by the day stem), whether the month supports
+    the day master, whether it is rooted, and the pairs of facts this chart may not be read without.
+    """
+    gods = balance.get("tenGods") or {}
+    if not gods:
+        return []
+    counts = balance.get("counts") or {}
+    god_counts = balance.get("tenGodCounts") or {}
+    by_god = {god: element for element, god in gods.items()}
+
+    lines = [
+        "THẬP THẦN (LỚP DIỄN GIẢI — quy đổi từ nhật can, không có tham số nào): "
+        + "; ".join(
+            f"{by_god[g]} {counts.get(by_god[g], 0)} = {g} ({TEN_GOD_MEANING[g]})"
+            for g in TEN_GOD_ORDER
+            if g in by_god
+        )
+        + ". Tổng theo thập thần: "
+        + ", ".join(f"{g} {god_counts.get(g, 0)}" for g in TEN_GOD_ORDER)
+        + "."
+    ]
+
+    day_master = balance.get("dayMaster") or {}
+    if day_master:
+        lines.append(
+            f"TRẠNG THÁI NHẬT CHỦ: nhật can {day_master.get('can', '')} "
+            f"(hành {day_master.get('element', '')}). {day_master.get('monthNote', '')} "
+            f"{day_master.get('rootNote', '')}"
+        )
+
+    locks = balance.get("locks") or []
+    if locks:
+        lines.append(
+            "KHÓA ĐỌC BẮT BUỘC CỦA LÁ SỐ NÀY (do engine chốt, không được diễn giải khác): "
+            + " ".join(f"({i + 1}) {lock['vi']}" for i, lock in enumerate(locks))
+        )
+    return lines
 
 
 # The stars that cut a palace, and the malefics — tier 3 of the weighting order. They outrank every
@@ -1838,8 +1948,10 @@ _PLAIN_CLOSE_VI = (
     "cái gì hợp, cái gì không hợp, chuyện gì lặp lại, nên chọn thế nào — cụ thể đến mức người đọc "
     "có thể gật đầu hoặc phản đối. Chỉ được chốt lại những gì đã luận ở trên, không thêm luận cứ "
     "mới, không chép lại nguyên văn câu nào ở trên, không dọa, và không khuyên sáo rỗng kiểu 'nên "
-    "cân bằng công việc và nghỉ ngơi'. Nếu cần nêu thời điểm thì dùng tuổi hoặc năm dương lịch, "
-    "không gọi tên vận."
+    "cân bằng công việc và nghỉ ngơi'. Khối này cũng phải tuân các KHÓA ĐỌC BẮT BUỘC của lá số: "
+    "không được nói người này không có sức tự hồi nếu nhật chủ thông căn, và nếu đã nói về sức tự "
+    "thân mạnh thì phải nói cả vế phần chia với người ngang hàng. Nếu cần nêu thời điểm thì dùng "
+    "tuổi hoặc năm dương lịch, không gọi tên vận."
 )
 
 _PLAIN_BODY_EN = (
@@ -1863,8 +1975,10 @@ _PLAIN_CLOSE_EN = (
     "— what suits them, what does not, what keeps recurring, how to choose — specific enough that "
     "the reader could agree or disagree with it. Conclude only what the reading above argued: add "
     "no new evidence, repeat no sentence from above verbatim, do not alarm, and no empty advice of "
-    "the 'balance work and rest' kind. If you need to place something in time, use an age or a "
-    "calendar year, never a period's name."
+    "the 'balance work and rest' kind. This block must also obey the chart's mandatory reading "
+    "locks: never say this person cannot restore themselves when the day master is rooted, and if "
+    "you say their own strength is considerable, say the dividing-with-equals half as well. If you "
+    "need to place something in time, use an age or a calendar year, never a period's name."
 )
 
 
@@ -2141,7 +2255,22 @@ _DAI_VAN_STORY_CORE_VI = (
     "nhật chủ Thủy → một dòng nước (mạch nguồn = Kim, bờ chặn và làm đục = Thổ, cây hút cạn = Mộc, "
     "nắng làm khô = Hỏa). "
     "Hành nào lá số THIẾU thì trong truyện là thứ 'bạn không có', hành nào THỪA là thứ 'quá nhiều' "
-    "— đọc đúng bảng ngũ hành và các ghi chú thiếu/thừa trong dữ liệu, không tự đoán. Giữ NGUYÊN "
+    "— nhưng KHÔNG ĐƯỢC ĐỌC THẲNG TỪ BẢNG ĐẾM. Lớp hình ảnh chỉ được đọc từ LỚP THẬP THẦN, TRẠNG "
+    "THÁI NHẬT CHỦ và các KHÓA ĐỌC BẮT BUỘC ghi trong dữ liệu. Một hành bằng 0 là thiếu ĐÚNG QUAN "
+    "HỆ ĐÓ chứ không phải thiếu một năng lực chung: không có Ấn nghĩa là không có mạch nước từ trên "
+    "nguồn chảy xuống, không có ai truyền lại, không có sẵn chỗ dựa — TUYỆT ĐỐI không được viết "
+    "thành 'bạn không có sức tự hồi lại' hay 'không có gì để tự phục hồi'. Nếu dữ liệu ghi nhật chủ "
+    "THÔNG CĂN thì trong truyện phải nói rõ vật ấy hồi lại BẰNG GỐC của chính nó, không bằng nước "
+    "mưa. Nếu dữ liệu ghi Tỷ Kiếp vượng đi kèm Tài nhược thì ngay trong cùng đoạn phải có cả vế "
+    "thứ hai — quanh gốc có nhiều thân cùng loài, nên phần đất và phần nắng luôn phải chia cho rõ — "
+    "vì hai vế đến từ cùng một dữ kiện. "
+    "TÔNG VÀ ĐỘNG TỪ: vẽ đúng bức tranh mà dữ liệu cho, không vẽ một vật sắp cạn nếu gốc nó chắc. "
+    "Khi nhật chủ có gốc chắc, ÍT NHẤT MỘT NỬA số câu kết đoạn phải dùng động từ BỔ SUNG (tự đào "
+    "lấy mạch, mở thêm đường dẫn nước, trồng thêm, nối thêm, chủ động tạo nguồn), chứ không được "
+    "gần như toàn bộ là động từ HẠN CHẾ (tỉa bớt, bỏ bớt, đừng ôm, thu lại, bớt tranh phần nắng). "
+    "Riêng những chặng mà phần kĩ thuật ở trên gọi là thuận nhất hoặc sáng nhất về cấu trúc thì "
+    "TUYỆT ĐỐI không được kết bằng một câu tỉa bớt. "
+    "Giữ NGUYÊN "
     "một hình ảnh đó từ đầu đến cuối: các giai đoạn chỉ thay đổi chuyện xảy ra với vật ấy, không "
     "được đổi sang vật khác giữa chừng. "
     "CÁCH VIẾT: câu ngắn, mỗi câu một ý, xuống dòng nhiều, gọi người xem là 'bạn', nói thẳng và "
@@ -2173,8 +2302,23 @@ _DAI_VAN_STORY_CORE_EN = (
     "a Water day master → a stream (its source = Kim, banks that hem and muddy it = Thổ, trees "
     "drinking it = Mộc, sun drying it = Hỏa). "
     "An element the chart LACKS is the thing 'you do not have' in the story; one in EXCESS is the "
-    "thing there is 'too much of' — read the element tally and its surplus/shortage notes from the "
-    "data, never guess. HOLD THAT ONE PICTURE to the end: the decades change what happens to the "
+    "thing there is 'too much of' — but NEVER READ THAT STRAIGHT OFF THE TALLY. The picture layer "
+    "may read only from the TEN GODS layer, the DAY MASTER STATE and the mandatory reading locks "
+    "given in the data. An element at 0 means exactly THAT RELATION is missing, not some general "
+    "capacity: no Ấn means no water coming down from an upstream source, nobody handing anything "
+    "down, no ready-made support — it must NEVER become 'you have no way to restore yourself'. If "
+    "the data says the day master is ROOTED, the story must say the thing recovers THROUGH ITS OWN "
+    "ROOT rather than through rain. If the data pairs abundant Tỷ Kiếp with scarce Tài, the same "
+    "passage must carry the second half too — many trunks of the same species around the base, so "
+    "the soil and the light always have to be divided explicitly — because both halves come from "
+    "one fact. "
+    "TONE AND VERBS: paint the picture the data actually gives; do not paint something about to run "
+    "dry when its root is firm. When the day master is firmly rooted, AT LEAST HALF the closing "
+    "verbs must be ADDITIVE (dig your own channel, open another line of supply, plant more, connect "
+    "more, build the source deliberately) rather than almost all LIMITING (prune, drop, do not take "
+    "on, pull back, stop competing for the light). In the stretches the technical layer itself "
+    "calls the most favourable or structurally brightest, NEVER close on a pruning sentence. "
+    "HOLD THAT ONE PICTURE to the end: the decades change what happens to the "
     "same object, never the object itself. "
     "HOW TO WRITE IT: short sentences, one idea each, broken across many lines; address the reader "
     "as 'you'; plain and level, never ornate. Use NO terminology at all here: no star names, no "
@@ -2187,8 +2331,10 @@ _DAI_VAN_STORY_CORE_EN = (
 
 _DAI_VAN_STORY_OVERVIEW_VI = (
     f"Trong khối '{DAI_VAN_STORY_LABEL_VI}' hãy viết theo đúng ba phần sau. "
-    "(a) 3-5 dòng rất ngắn dựng hình ảnh: bạn là gì, cái gì bạn sẵn có, cái gì bạn không có (đây là "
-    "điều quan trọng nhất của cả lá số), cái gì đè lên bạn, và xưa nay bạn chống đỡ bằng cách nào. "
+    "(a) 3-5 dòng rất ngắn dựng hình ảnh: bạn là gì, cái gì bạn sẵn có, cái gì bạn không có (nói "
+    "đúng thứ quan hệ bị thiếu theo lớp thập thần, không nói thành thiếu một năng lực chung), sức "
+    "của bạn thực ra đến từ đâu (gốc của chính bạn hay nguồn được truyền lại — đọc ở trạng thái "
+    "nhật chủ), cái gì đè lên bạn, và xưa nay bạn chống đỡ bằng cách nào. "
     "(b) Mỗi đại vận một khối nhỏ, mở bằng một dòng riêng đúng dạng '<tuổi đầu> đến <tuổi cuối> "
     "tuổi — <tên chặng>', trong đó tên chặng là một hình ảnh ngắn (ví dụ kiểu 'Cây non, nắng "
     "nhiều'), rồi 2-4 dòng rất ngắn kể mười năm đó trong cùng một hình ảnh: cái gì xuất hiện, cái "
@@ -2202,7 +2348,9 @@ _DAI_VAN_STORY_OVERVIEW_VI = (
 _DAI_VAN_STORY_OVERVIEW_EN = (
     f"Inside the '{DAI_VAN_STORY_LABEL_EN}' block, write these three parts in order. "
     "(a) 3-5 very short lines setting the picture: what you are, what you already have, what you do "
-    "not have (this is the most important thing in the whole chart), what presses on you, and how "
+    "not have (name the exact relation that is missing, per the ten gods layer — never turn it into "
+    "a missing general capacity), where your strength actually comes from (your own root, or "
+    "something handed down — read it from the day master state), what presses on you, and how "
     "you have coped so far. "
     "(b) One small block per major period, opening with a line of its own in exactly the form "
     "'<first age> to <last age> — <name of the stretch>', where the name is a short image (in the "
@@ -2218,15 +2366,19 @@ _DAI_VAN_STORY_DETAIL_VI = (
     f"phần cuối cùng: một dòng riêng đúng bằng '{DAI_VAN_STORY_LABEL_VI}:' rồi 5-9 dòng rất ngắn kể "
     "riêng mười năm này trong một hình ảnh duy nhất — đầu vận có gì, giữa vận đổi ở chỗ nào, cuối "
     "vận còn lại gì, mười năm này cho bạn thêm cái gì, lấy đi cái gì, và bạn phải tự bù bằng cái "
-    "gì. Năm nào hoặc quãng vài năm nào là bản lề thì gọi thẳng bằng năm dương lịch. "
+    "gì. Câu chốt của khối này phải là một việc CHỦ ĐỘNG LÀM THÊM nếu mười năm này thuận theo cấu "
+    "trúc, chỉ dùng câu tỉa bớt khi chính phần kĩ thuật ở trên đã luận là phải bớt. "
+    "Năm nào hoặc quãng vài năm nào là bản lề thì gọi thẳng bằng năm dương lịch. "
 )
 
 _DAI_VAN_STORY_DETAIL_EN = (
     f"a final part: a line of its own reading exactly '{DAI_VAN_STORY_LABEL_EN}:' and then 5-9 very "
     "short lines telling this decade alone through one single picture — what stands there at its "
     "start, where it turns in the middle, what is left at its close, what these ten years add, what "
-    "they take, and what you have to make up yourself. Name the hinge year, or run of years, as "
-    "calendar years. "
+    "they take, and what you have to make up yourself. If the decade is structurally favourable, "
+    "its closing line must be something to ACTIVELY ADD; use a pruning line only where the "
+    "technical layer above actually argued for cutting back. Name the hinge year, or run of years, "
+    "as calendar years. "
 )
 
 

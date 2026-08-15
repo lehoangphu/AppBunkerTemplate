@@ -253,6 +253,16 @@
       "sum.cucBody1": ". Mệnh tại ",
       "sum.cucBody2": ", Thân tại ",
       "sum.nguhanh": "Ngũ hành",
+      "sum.thapThan": "Thập thần",
+      "sum.nhatChu": "Nhật chủ",
+      "sum.nguyetLenh": "Nguyệt lệnh",
+      "sum.thongCan": "Thông căn",
+      "sum.monthLifts": "có nâng nhật chủ",
+      "sum.monthNoLift": "không nâng nhật chủ",
+      "sum.rootFirm": "gốc chắc",
+      "sum.rootSome": "có gốc nhưng không phải gốc mạnh",
+      "sum.rootNone": "không có gốc trong bốn địa chi",
+      "sum.nguhanhNote": "Cột đếm là bảng kiểm kê; cột thập thần là quan hệ với nhật can — phần luận đọc theo cột này.",
       "sum.banMenh": "Bản mệnh",
       "sum.tuTru": "Tứ trụ (bát tự)",
       "sum.tuTruNote": "Bảng ngũ hành trên được tính từ tứ trụ này.",
@@ -480,6 +490,16 @@
       "sum.cucBody1": ". Life palace in ",
       "sum.cucBody2": ", Body palace in ",
       "sum.nguhanh": "Five elements",
+      "sum.thapThan": "Ten Gods",
+      "sum.nhatChu": "Day master",
+      "sum.nguyetLenh": "Month command",
+      "sum.thongCan": "Root",
+      "sum.monthLifts": "lifts the day master",
+      "sum.monthNoLift": "does not lift the day master",
+      "sum.rootFirm": "firm root",
+      "sum.rootSome": "rooted, but not strongly",
+      "sum.rootNone": "no root in the four branches",
+      "sum.nguhanhNote": "The counts are an inventory; the Ten Gods column is each element's relation to the day master — the reading is written from that column.",
       "sum.banMenh": "Fated element",
       "sum.tuTru": "Four Pillars (bát tự)",
       "sum.tuTruNote": "The five-element balance above is tallied from these pillars.",
@@ -1470,16 +1490,44 @@
     var wrap = $("fr-summary");
     var elCounts = c.elementBalance.counts;
     var strong = c.elementBalance.strongest;
+    // The count on its own is an inventory — "Thổ 2" means nothing until the reader knows Thổ is
+    // Tài on this chart. The thập thần column is that relation, fixed by the day stem with no
+    // parameter to argue over, and it is the column the reading layers are required to read from.
+    var gods = c.elementBalance.tenGods || {};
     var els = Object.keys(elCounts).map(function (k) {
+      var god = gods[k];
       return '<span class="fr-el" data-strong="' + (k === strong ? 1 : 0) + '">' +
-        tx(k) + " " + elCounts[k] + "</span>";
+        tx(k) + " " + elCounts[k] +
+        (god ? '<i class="fr-el-god">' + tx(god) + "</i>" : "") + "</span>";
     }).join("");
+
+    var pillarLabels = { "Năm": t("edit.year"), "Tháng": t("edit.month"), "Ngày": t("edit.day"), "Giờ": t("edit.hour") };
+
+    var dm = c.elementBalance.dayMaster || {};
+    // Composed from the structured fields rather than from the engine's Vietnamese sentence, so the
+    // English card stays consistent with its own chips: every token here goes through the same
+    // deterministic glossary the branches and stems use (the model, handed the whole sentence, once
+    // rendered Mão as "Rabbit" while the chips beside it said "Cat").
+    var dayMasterLine = "";
+    if (dm.can) {
+      var roots = (dm.roots || []).map(function (r) {
+        return tx(r.branch) + " " + (pillarLabels[r.pillar] || r.pillar) + " (" + tx(r.stage) + ")";
+      });
+      var rootWord = !roots.length
+        ? t("sum.rootNone")
+        : (dm.stronglyRooted ? t("sum.rootFirm") : t("sum.rootSome"));
+      dayMasterLine = '<span class="fr-el-note">' +
+        t("sum.nhatChu") + ": <b>" + tx(dm.can) + "</b> (" + tx(dm.element || "") + "). " +
+        t("sum.nguyetLenh") + " " + tx(dm.monthBranch || "") + ": " + tx(dm.monthStage || "") +
+        " — " + (dm.monthSupports ? t("sum.monthLifts") : t("sum.monthNoLift")) + ". " +
+        t("sum.thongCan") + ": " + (roots.length ? roots.join(", ") + " — " : "") + rootWord +
+        ".</span>";
+    }
 
     var banMenh = c.banMenh
       ? '<span>' + t("sum.banMenh") + ": <b>" + tx(c.banMenh.name) + " (" + tx(c.banMenh.element) + ")</b></span>"
       : "";
 
-    var pillarLabels = { "Năm": t("edit.year"), "Tháng": t("edit.month"), "Ngày": t("edit.day"), "Giờ": t("edit.hour") };
     var tuTru = (c.pillars || []).map(function (p) {
       return '<span class="fr-el">' + (pillarLabels[p.label] || p.label) + " " + tx(p.name) + "</span>";
     }).join("");
@@ -1499,6 +1547,8 @@
         : "") +
       card(t("sum.nguhanh"),
         '<span>' + tx(h.elementNote || "") + '</span><div class="fr-elements">' + els + "</div>" +
+        dayMasterLine +
+        '<span class="fr-el-note">' + t("sum.nguhanhNote") + "</span>" +
         '<span class="fr-el-note">' + t("sum.tuTruNote") + "</span>") +
       card(t("sum.personality"), tx(h.personality || "")) +
       card(t("sum.chuSao"),

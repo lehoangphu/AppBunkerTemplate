@@ -1733,6 +1733,11 @@ def _element_balance(pillars: list[dict], cuc: int) -> dict:
     (tàng can) inside their branches. This is the person's real ngũ hành, unlike the old star-nature
     count which was identical on every chart. The cục element is reported alongside for context but is
     deliberately kept out of the tally, which is pure Tứ Trụ.
+
+    The tally alone is an **inventory**: it says how many characters of each element the chart holds
+    and nothing else. Everything a reader can use — which relation each element is to them, whether
+    the day master is actually strong, and which pairs of facts may not be split — comes from the
+    thập thần layer added below (``tenGods``, ``tenGodCounts``, ``dayMaster``, ``locks``).
     """
     counts = {e: 0 for e in ELEMENTS}
     for pillar in pillars:
@@ -1753,13 +1758,227 @@ def _element_balance(pillars: list[dict], cuc: int) -> dict:
             notes.append(f"nhiều {element}")
         elif share <= 0.10:
             notes.append(f"thiếu {element}")
+    day_can = pillars[2]["canIndex"] if len(pillars) > 2 else 0
+    ten_gods = _ten_gods(day_can)
+    god_counts: dict[str, int] = {god: 0 for god in TEN_GOD_ORDER}
+    for element, n in counts.items():
+        god_counts[ten_gods[element]] += n
+    day_master = _day_master_state(pillars, ten_gods)
     return {
         "counts": counts,
         "strongest": strongest,
         "weakest": weakest,
         "notes": notes,
         "cucElement": {2: "Thủy", 3: "Mộc", 4: "Kim", 5: "Thổ", 6: "Hỏa"}[cuc],
+        # The interpretive column. Everything above is an inventory; these are what the counts MEAN
+        # for this person, and the reading layers are required to go through them — see _ten_gods.
+        "tenGods": ten_gods,
+        "tenGodCounts": god_counts,
+        "dayMaster": day_master,
+        "locks": _reading_locks(counts, ten_gods, god_counts, day_master),
     }
+
+
+# --- Thập thần: turning the inventory into a status ----------------------------------------------
+#
+# The element tally above answers exactly one question — how many characters of each element the tứ
+# trụ holds — and the interpretation layers were reading it as though it answered a different one:
+# which elements are strong, and what that means for this person. "Thủy 0" was rendered as "you have
+# no groundwater to recover from", which is a claim about *recovery*; the number only says there is
+# no Ấn, i.e. no source that feeds and hands down to you. A person can have no Ấn at all and still
+# recover perfectly well, through their own root — which is precisely the chart that exposed this.
+#
+# The obvious repair — weighting tàng can and pillar position — was considered and **rejected**: it
+# needs at least four contested parameters, and on the chart that raised this, Kim and Thổ both come
+# from the same two Tỵ, so their ratio swings from 5.5× to 2.07× on the residual-khí weight alone.
+# The result would track the parameter set, not the chart.
+#
+# Thập thần needs no parameter. Given the day stem, each element's relation to it is fixed and
+# determinate, and that relation is the thing a reader can actually use. One extra column turns the
+# table from meaningless-to-the-reader into readable, which is the highest value-for-cost change
+# available here.
+TEN_GOD_ORDER = ["Tỷ Kiếp", "Thực Thương", "Tài", "Quan Sát", "Ấn"]
+
+# What each relation is, in one plain line — carried into the prompt so the reading layers describe
+# the relation rather than re-inventing it (and so "no Ấn" can never again become "no recovery").
+TEN_GOD_MEANING = {
+    "Tỷ Kiếp": "chính mình và người ngang hàng — sức tự thân, anh em, đồng nghiệp, người cùng chia phần",
+    "Thực Thương": "cái mình làm ra — diễn đạt, sáng tạo, sản phẩm, sức bung ra ngoài",
+    "Tài": "cái mình nắm được — tiền bạc, tài sản, thứ mình quản lý",
+    "Quan Sát": "cái quản mình — kỷ luật, trách nhiệm, áp lực, khuôn khổ bên ngoài",
+    "Ấn": "cái nuôi mình — được truyền lại, được nâng đỡ, học hành, chỗ dựa",
+}
+
+# Sinh (generating) and khắc (controlling) cycles, as element → element.
+_SINH = {"Mộc": "Hỏa", "Hỏa": "Thổ", "Thổ": "Kim", "Kim": "Thủy", "Thủy": "Mộc"}
+_KHAC = {"Mộc": "Thổ", "Thổ": "Thủy", "Thủy": "Hỏa", "Hỏa": "Kim", "Kim": "Mộc"}
+
+# Vòng trường sinh of the ten THIÊN CAN (distinct from _TRANG_SINH_START above, which is keyed on the
+# Cục for the tử vi board). Yang stems run thuận from their Trường Sinh branch, yin stems nghịch —
+# the classic table. It is used for two parameter-free facts only: what stage the day stem stands at
+# in the month branch (nguyệt lệnh), and what stage it stands at in each branch it is rooted in.
+_CAN_TRUONG_SINH = {
+    0: (11, 1), 1: (6, -1),    # Giáp → Hợi thuận · Ất → Ngọ nghịch
+    2: (2, 1), 3: (9, -1),     # Bính → Dần thuận · Đinh → Dậu nghịch
+    4: (2, 1), 5: (9, -1),     # Mậu → Dần thuận · Kỷ → Dậu nghịch
+    6: (5, 1), 7: (0, -1),     # Canh → Tỵ thuận · Tân → Tý nghịch
+    8: (8, 1), 9: (3, -1),     # Nhâm → Thân thuận · Quý → Mão nghịch
+}
+
+# The stages at which a stem is being held up by the branch it stands on. Used only to say whether
+# the month branch supports the day master, which is a statement about the table, not a score.
+_STRONG_STAGES = ("Trường Sinh", "Quan Đới", "Lâm Quan", "Đế Vượng")
+
+
+def _ten_gods(day_can: int) -> dict:
+    """Each of the five elements as its relation to the day master — the thập thần column.
+
+    Grouped (Tỷ Kiếp rather than Tỷ Kiên/Kiếp Tài, Tài rather than Chính Tài/Thiên Tài) because the
+    element tally does not carry polarity: a count of "Thổ 2" is two Thổ characters, some yin and
+    some yang, so splitting the label would be inventing precision the number does not have.
+    """
+    self_element = _CAN_ELEMENT[day_can]
+    return {
+        self_element: "Tỷ Kiếp",
+        _SINH[self_element]: "Thực Thương",
+        _KHAC[self_element]: "Tài",
+        # what controls me, and what generates me
+        next(e for e, t in _KHAC.items() if t == self_element): "Quan Sát",
+        next(e for e, t in _SINH.items() if t == self_element): "Ấn",
+    }
+
+
+def _can_stage(can: int, branch: int) -> str:
+    """Where a thiên can stands in the vòng trường sinh of a địa chi (e.g. Ất tại Tỵ → Mộc Dục)."""
+    start, direction = _CAN_TRUONG_SINH[can % 10]
+    return _TRANG_SINH[((branch - start) * direction) % 12]
+
+
+def _day_master_state(pillars: list[dict], ten_gods: dict) -> dict:
+    """The three parameter-free facts about the day master: who it is, what the month does to it, and
+    whether it is rooted.
+
+    All three are read straight off standard tables — no weights, no thresholds — so two readers of
+    the same chart get the same answer. Together they are what the counts alone cannot say: whether
+    this person's strength is real, and where it comes from when there is no Ấn to supply it.
+    """
+    if len(pillars) < 3:
+        return {}
+    day = pillars[2]
+    day_can = day["canIndex"]
+    element = _CAN_ELEMENT[day_can]
+    month_branch = pillars[1]["chiIndex"]
+    month_stage = _can_stage(day_can, month_branch)
+    month_god = ten_gods[_CHI_ELEMENT[month_branch]]
+    month_supports = month_stage in _STRONG_STAGES or month_god in ("Tỷ Kiếp", "Ấn")
+
+    roots = []
+    for pillar in pillars:
+        if any(_CAN_ELEMENT[hidden] == element for hidden in _TANG_CAN[pillar["chiIndex"]]):
+            roots.append(
+                {
+                    "pillar": pillar["label"],
+                    "branch": CHI[pillar["chiIndex"]],
+                    "stage": _can_stage(day_can, pillar["chiIndex"]),
+                }
+            )
+    strong_roots = [r for r in roots if r["stage"] in _STRONG_STAGES]
+
+    if roots:
+        where = ", ".join(f"{r['branch']} ({r['pillar']}, {r['stage']})" for r in roots)
+        root_note = (
+            f"Thông căn: {CAN[day_can]} có gốc tại {where} — "
+            + ("gốc chắc" if strong_roots else "có gốc nhưng không phải gốc mạnh")
+            + "."
+        )
+        root_short = (
+            ("gốc chắc tại " if strong_roots else "có gốc tại ")
+            + ", ".join(sorted({r["branch"] for r in roots}))
+        )
+    else:
+        root_note = f"Không thông căn: {CAN[day_can]} không có gốc trong bốn địa chi."
+        root_short = "không có gốc trong bốn địa chi"
+
+    return {
+        "can": CAN[day_can],
+        "element": element,
+        "monthBranch": CHI[month_branch],
+        "monthStage": month_stage,
+        "monthGod": month_god,
+        "monthSupports": month_supports,
+        "monthNote": (
+            f"Nguyệt lệnh {CHI[month_branch]}, {CAN[day_can]} tại đó là {month_stage} — nguyệt lệnh "
+            + ("có nâng nhật chủ" if month_supports else "không nâng nhật chủ")
+            + "."
+        ),
+        "roots": roots,
+        "rooted": bool(roots),
+        "stronglyRooted": bool(strong_roots),
+        "rootNote": root_note,
+        "rootShort": root_short,
+    }
+
+
+def _reading_locks(counts: dict, ten_gods: dict, god_counts: dict, day_master: dict) -> list[dict]:
+    """The deterministic constraints the interpretation layers must obey on THIS chart.
+
+    Written by the engine rather than left to the prompt, because the failure being fixed was not a
+    missing instruction — it was the reading taking the half of a fact that sounded good and dropping
+    the other half. Both halves come out of the same tally, so the engine emits them together and the
+    reading layers may not use one without the other.
+    """
+    locks: list[dict] = []
+    if not day_master:
+        return locks
+    element_of = {god: element for element, god in ten_gods.items()}
+
+    if god_counts.get("Ấn", 0) == 0:
+        recovery = (
+            f"nhật chủ {day_master['can']} thông căn ({day_master['rootShort']}) nên sức hồi có "
+            "thật, nhưng đến từ chính mình và người ngang hàng, không đến từ nguồn được truyền lại"
+            if day_master.get("rooted")
+            else "và nhật chủ cũng không thông căn, nên sức hồi phải tự dựng chứ không có sẵn"
+        )
+        locks.append(
+            {
+                "code": "no_an",
+                "vi": (
+                    f"Không có Ấn ({element_of.get('Ấn', '')} = 0): nghĩa là KHÔNG có nguồn được "
+                    f"nuôi, được truyền lại, được nâng đỡ — {recovery}. TUYỆT ĐỐI không được dịch "
+                    "thành 'không có sức phục hồi', 'không tự hồi lại được' hay bất kỳ biến thể nào "
+                    "của ý đó."
+                ),
+            }
+        )
+
+    peers, wealth = god_counts.get("Tỷ Kiếp", 0), god_counts.get("Tài", 0)
+    total = sum(god_counts.values()) or 1
+    if peers >= wealth * 2 and peers / total >= 0.25:
+        locks.append(
+            {
+                "code": "peers_over_wealth",
+                "vi": (
+                    f"Tỷ Kiếp vượng ({element_of.get('Tỷ Kiếp', '')} = {peers}) đi kèm Tài nhược "
+                    f"({element_of.get('Tài', '')} = {wealth}): đây là một cách cục có cảnh báo "
+                    "riêng về tiền chung, hùn hạp và phần chia với người ngang hàng. HAI VẾ NÀY ĐẾN "
+                    "TỪ CÙNG MỘT DỮ KIỆN — lấy cả hai hoặc không lấy vế nào; không được lấy vế "
+                    "'sức tự thân mạnh' nghe thuận rồi bỏ vế còn lại."
+                ),
+            }
+        )
+
+    if day_master.get("rooted") and not day_master.get("monthSupports"):
+        locks.append(
+            {
+                "code": "rooted_not_seasonal",
+                "vi": (
+                    f"{day_master['monthNote']} {day_master['rootNote']} Hai điều đó cùng đúng: "
+                    "không được nguyệt lệnh nâng KHÔNG phải là yếu, vì gốc vẫn còn. Đọc là một gốc "
+                    "chắc trong một mùa không thuận, không phải một thân sắp cạn."
+                ),
+            }
+        )
+    return locks
 
 
 # The classic tam-hợp groupings. A chart's working style is read off which of these the Mệnh's own
