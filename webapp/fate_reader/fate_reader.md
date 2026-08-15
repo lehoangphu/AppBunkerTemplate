@@ -595,8 +595,9 @@ comparison all inherit it) and, where the engine can simply state the fact, in t
    paragraph must be anchored to a star or palace named in *this* chart and must be specific enough
    to be disagreed with; a short section beats a complete-looking one made of generalities.
 5. **No repetition between sections — but reading palaces in isolation is equally a fault.** Each
-   section reads its own palace; the đại vận overview is about **movement and timing only** and may
-   not restate personality or career (it was reproducing both almost verbatim), and no section may be
+   section reads its own palace; the đại vận overview is about **movement and timing only** — it may
+   not restate personality or career (it was reproducing both almost verbatim) and may not be
+   organised by life aspect at all (`llm._DAI_VAN_SCOPE_VI` / `_EN`), and no section may be
    replaced by the viewing-year reading. The mirror-image fault is now forbidden in the same breath,
    because chasing rule 5 alone produced it: when a feature only exists once palaces are **joined** —
    the Mệnh–Tài–Quan trine, the facing palace, the giáp formation, Thân, a star in one palace shining
@@ -685,7 +686,8 @@ comparable reader interprets. Instead:
 
 - `POST /api/dai-van` returns `{summary, periods[]}`. `summary` is a concise 3–5 paragraph overview
   of the major-period arc **for every period that begins at or before age 80** — the trajectory,
-  which decades look strongest and hardest and why — with no year-by-year detail. `periods[]` is pure
+  which decades look strongest and hardest and why — travelling the years only as spans, never one
+  year at a time (see the scope rules below). `periods[]` is pure
   maths (no model call):
   `{index, startAge, endAge, startYear, endYear, palace, branchName, menhBranch, menhPalace, can, stars[], voChinhDieu, borrowedStars[], borrowedFrom, tuHoa[], cachCucSatTinh[]}` for each readable
   period. **Only periods beginning at or before age 80 are returned** (`llm._DAI_VAN_AGE_LIMIT`).
@@ -713,9 +715,31 @@ comparable reader interprets. Instead:
     remaining years are about.
 
   Both are conditional: a chart too young to have finished a period is told about the running one
-  only, and never invents a past decade. The overview is also forbidden from restating the viewing
-  year (it has its own section) and from **ending on a bare list** — a period that is named must come
-  with what it does.
+  only, and never invents a past decade. The overview is also forbidden from **ending on a bare
+  list** — a period that is named must come with what it does.
+
+  **The overview is an arc, not a second pass over the seven aspects** (`llm._DAI_VAN_SCOPE_VI` /
+  `_EN`, appended to both language prompts). The app owner reported the overview reading like a
+  compressed re-run of the aspect sections — each period broken into work, money, health, family and
+  relationships, the same seven headings already read above, only shallower — and, at the same time,
+  settling on one calendar year (the viewing year, 2026) and analysing it. So the scope is pinned
+  from both ends:
+  * **No life-aspect breakdown.** The overview may not organise a period by công việc / tài chính /
+    sức khỏe / hôn nhân / gia đình / bạn bè, nor open clauses with "về công việc…". It answers only
+    what stretch of the life each period is, strong or slack against the others, and where it hands
+    over.
+  * **Years as spans, never one at a time.** It *does* travel the timeline, naming the run of years
+    inside a period where the tempo changes (`"khoảng 2031-2034"`), but never year by year, never a
+    list of years, and never centred on a single year — the viewing year included, which gets a
+    passing clause at most and has its own section anyway.
+
+  The earlier prompt banned years outright, which is why the overview had nothing left to say about
+  timing and drifted into aspects to fill the space; naming stretches of years is what replaces
+  that. For the same reason `llm._verifiable_period_note` asks the just-finished decade for
+  movement-shaped claims (what the stretch built and left behind, around which years the tempo
+  lifted, where its biggest turn falls) rather than the aspect-shaped "which field was recognised".
+  Changing this wording bumped `cache._KIND_VERSION["dai_van"]` to **6**, so readings written under
+  the old prompt are not served forever.
 - `POST /api/dai-van/detail` returns `{text}` — a detailed reading of the single period named by
   `index`: an opening theme paragraph, then one line per civil year (`"2026 Bính Ngọ: …"`, the
   can-chi computed with `lunar.year_can_chi_name`), then a closing `Lưu ý:` with 2–3 things to keep
@@ -749,8 +773,10 @@ terra:
   are fed facts the brief never carries — the đại vận age spans, for instance. So a prompt or
   fact change leaves every stored reading of that kind stale under an unchanged key, and it would be
   served forever. Bump that kind's version and the key moves, retiring the old rows without touching
-  the   others. `dai_van` and `dai_van_detail` are at **v5** (the age-80 truncation fix, then the
-  shared-stem / two-layer / structural-facts rewrite, then the just-finished-period anchor); `aspects`
+  the   others. `dai_van` is at **v6** (the age-80 truncation fix, then the shared-stem / two-layer /
+  structural-facts rewrite, then the just-finished-period anchor, then the arc-not-aspects scope);
+  `dai_van_detail` is at **v5** (the same history minus that last one, which is overview-only);
+  `aspects`
   and `aspect_detail` are at **v5** (the persona change reaches them too, then the lifelong-portrait
   rule for Tính cách tổng quan, then the whole-life summary scope and the natal-first rule);
   `compare` and `compare_detail` are at **v3**; everything absent from the map is v1. The trine block

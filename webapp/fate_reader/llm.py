@@ -1603,6 +1603,51 @@ def _current_age(chart: dict) -> int | None:
         return None
 
 
+# --- The overview is an arc, not a second pass over the seven aspects -----------------------------
+#
+# The app owner reported the overview reading like a compressed re-run of the aspect sections: each
+# period broken down into work, money, health, family and relationships — the same seven headings the
+# reader has already read above, only shallower. The other half of the same report: it kept settling
+# on a single calendar year (the viewing year, 2026) and analysing it, when the viewing year has its
+# own section and each period has a year-by-year detail behind its own button.
+#
+# So the overview is scoped from both ends. It may not be organised by life aspect at all, and it
+# *does* travel through the years — but only as runs of years inside a period ("khoảng 2031-2034"),
+# never one year at a time and never dwelling on any single year. The earlier prompt banned years
+# outright, which is why the overview had nothing left to say about timing and drifted into aspects
+# to fill the space; naming stretches of years is what replaces that.
+_DAI_VAN_SCOPE_VI = (
+    "KHÔNG CHIA THEO KHÍA CẠNH ĐỜI SỐNG: tuyệt đối không bẻ một đại vận thành các mảng công việc / "
+    "sự nghiệp, tài chính / thu nhập, sức khỏe, tình cảm / hôn nhân, gia đình / con cái, bạn bè — "
+    "bảy khía cạnh đó đã có mục luận riêng ở phía trên, nhắc lại ở đây chỉ là trùng lặp và làm loãng "
+    "bản luận. Không mở câu bằng 'về công việc...', 'về sức khỏe...', 'về tài chính...' và không "
+    "điểm danh lần lượt các mảng ấy trong từng vận. Ở mục này chỉ trả lời: vận ấy là CHẶNG GÌ trong "
+    "cả cuộc đời, mạnh hay chùng so với các vận khác, và nó giao sang vận kế tiếp ở chỗ nào. "
+    "ĐI QUA CÁC NĂM Ở MỨC TỔNG QUAN: trong mỗi đại vận hãy chỉ ra CHẶNG NĂM mà nhịp đổi — đầu vận, "
+    "giữa vận, cuối vận, hay một khúc vài năm — và ghi bằng KHOẢNG năm dương lịch (ví dụ 'khoảng "
+    "2031-2034'), để người xem thấy được dòng thời gian. Nhưng KHÔNG luận từng năm một, không liệt "
+    "kê năm, và KHÔNG lấy MỘT năm đơn lẻ làm trọng tâm — kể cả năm xem: một năm cụ thể nhiều nhất "
+    "chỉ được nhắc thoáng qua trong một mệnh đề, và cả bài không được xoay quanh một năm nào. Năm "
+    "xem đã có mục riêng, còn chi tiết từng năm đã có phần luận giải chi tiết của từng đại vận. "
+)
+
+_DAI_VAN_SCOPE_EN = (
+    "DO NOT ORGANISE THIS BY LIFE ASPECT: never break a period down into work / career, money / "
+    "income, health, love / marriage, family / children or friends — those seven aspects each have "
+    "their own section above, so repeating them here is pure duplication. Do not open clauses with "
+    "'as for work...', 'health-wise...', 'financially...', and do not run through those areas period "
+    "by period. Answer only this: what STRETCH of the life each period is, strong or slack against "
+    "the others, and where it hands over to the next. "
+    "TRAVEL THE YEARS AT OVERVIEW LEVEL: inside each period name the RUN OF YEARS where the tempo "
+    "changes — its opening years, its middle, its close, or a few-year stretch — written as a span "
+    "of civil years (e.g. 'around 2031-2034'), so the reader can see the timeline. But never read "
+    "year by year, never list years, and never centre on ONE year — the viewing year included: a "
+    "single year may appear in a passing clause at most, and the piece must not revolve around any "
+    "one year. The viewing year has its own section, and each period's year-by-year detail has its "
+    "own reading. "
+)
+
+
 def _verifiable_period_note(
     chart: dict, just_finished: dict | None, running: dict | None
 ) -> tuple[str, str]:
@@ -1624,8 +1669,9 @@ def _verifiable_period_note(
             f"{y0}-{y1}), cung {just_finished['palace']} tại {just_finished['branchName']}. Đây là "
             "chỗ DUY NHẤT người xem đối chiếu được với đời thật, nên nó phải có RIÊNG một đoạn — "
             "không được gộp vào một câu hay bỏ trắng. Trong đoạn đó hãy nêu 2-3 nhận định CỤ THỂ "
-            "về mười năm đó (việc gì được dựng lên, lĩnh vực nào được ghi nhận, chỗ nào tốn sức hay "
-            "vướng), đủ cụ thể để người xem gật hoặc lắc đầu, và mỗi nhận định phải truy được về "
+            "về mười năm đó (chặng ấy dựng lên cái gì và bỏ lại cái gì, nhịp mạnh lên hay chùng "
+            "xuống vào khoảng năm nào, mốc chuyển lớn nhất của mười năm nằm ở quãng nào), đủ cụ thể "
+            "để người xem gật hoặc lắc đầu, và mỗi nhận định phải truy được về "
             "cung theo vận, chính tinh của cung đó và tứ hóa CỦA CHÍNH VẬN ẤY. Một bản luận không "
             "chừa chỗ kiểm chứng thì không bao giờ tự sửa được."
         )
@@ -1634,8 +1680,9 @@ def _verifiable_period_note(
             f"{start}-{end}, {y0}-{y1}), palace {just_finished['palace']} at "
             f"{just_finished['branchName']}. It is the ONLY stretch the reader can hold against "
             "their actual life, so give it a paragraph OF ITS OWN — never one clause, never "
-            "nothing. Make 2-3 CONCRETE claims about that decade (what was built, what was "
-            "recognised, where the effort or the friction went), specific enough that the reader "
+            "nothing. Make 2-3 CONCRETE claims about that decade (what the stretch built and what "
+            "it left behind, around which run of years the tempo lifted or slackened, where the "
+            "decade's biggest turn falls), specific enough that the reader "
             "can agree or disagree, each traceable to the rotated period palace, its major stars "
             "and THAT period's own transformations. A reading that leaves nowhere to be checked can "
             "never correct itself."
@@ -1718,12 +1765,10 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             + "career sections, must not re-describe who this person is, and every claim must be tied "
             + "to a named period and the palace it rotates onto. Say where the turns are — which "
             + "period hands over to which, and what changes at the handover. "
+            + _DAI_VAN_SCOPE_EN
             + check_en
-            + "Do not restate the viewing year: this section covers decades, and the year has its "
-            + "own. Do NOT end on a bare list of the periods — a list is not a reading; every period "
-            + "you name must come with what it does. "
-            + "Do NOT go year by year here — that belongs to the per-period detail. No JSON, no "
-            + "headings, no bullet list."
+            + "Do NOT end on a bare list of the periods — a list is not a reading; every period "
+            + "you name must come with what it does. No JSON, no headings, no bullet list."
         )
     else:
         instructions = (
@@ -1735,12 +1780,10 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             + "THỜI ĐIỂM: không được kể lại mục tính cách hay mục công việc, không mô tả lại con người "
             + "này là ai, và mọi nhận định phải gắn với một đại vận cụ thể cùng cung mà vận đó xoay "
             + "tới. Hãy nói rõ các mốc chuyển: vận nào giao sang vận nào, và cái gì đổi ở chỗ giao đó. "
+            + _DAI_VAN_SCOPE_VI
             + check_vi
-            + "Không kể lại năm xem: mục này nói theo thập niên, còn năm xem đã có mục riêng. KHÔNG "
-            + "được kết bằng một danh sách trơ các đại vận — liệt kê không phải là luận; vận nào đã "
-            + "gọi tên thì phải kèm việc nó làm. "
-            + "KHÔNG luận theo từng năm ở đây — phần "
-            + "đó dành cho luận giải chi tiết từng đại vận. Không dùng JSON, không thêm tiêu đề, không "
+            + "KHÔNG được kết bằng một danh sách trơ các đại vận — liệt kê không phải là luận; vận nào "
+            + "đã gọi tên thì phải kèm việc nó làm. Không dùng JSON, không thêm tiêu đề, không "
             + "gạch đầu dòng."
         )
     return _respond(instructions, brief + "\n\nCác đại vận:\n" + periods_text, _MAX_OUTPUT_TOKENS)
