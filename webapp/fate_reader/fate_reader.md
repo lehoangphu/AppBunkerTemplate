@@ -1511,10 +1511,28 @@ with `MAIL_ERRORS = (AzureError, OSError, ValueError, RuntimeError)`.
   block elements, so reading the container's `textContent` glued them into a run-on
   (`"…ổn định.Nói gọn:– Bạn hợp…"`) and left the seam detectors above to guess where the line breaks
   had been — the very defect they exist to repair, manufactured on the way in. `readingText()` walks
-  the rendered rows instead (`.fr-daivan-item`, `.fr-plain-title`, `.fr-plain-item`) and joins them
-  with newlines, restoring the takeaway's `– ` so the plain-language block survives into the email
-  and the PDF as its own labelled list. `sectionLines()` then strips that dash, because the renderer
-  below already draws a bullet and two markers would print.
+  the rendered rows instead (`.fr-daivan-item`, `.fr-plain-title`, `.fr-plain-item`,
+  `.fr-dv-story-*`) and joins them with newlines, tagging each with the marker its class implies
+  (`markRow` / `ROW_MARKS`) so the closing panels survive into the email and the PDF as panels.
+- **The closing summary panels stay panels — a box, not more bullets.** A reading ends with the
+  `Nói gọn:` / `In plain words:` takeaways or the `Nói bằng hình ảnh:` / `In plain images:`
+  retelling, and on screen each sits in a tinted box with the accent rule down its left edge
+  (`.fr-plain`, `.fr-dv-story`) precisely so a reader can see it **restates the section above**
+  rather than adding to it. Flattened into the same bullets as the technical argument, the emailed
+  and exported reading lost exactly that, and the conclusion read as further analysis. Four markers
+  carry the panel through the shared pipeline — **`◆`** opens it and carries its label, **`◈`** is a
+  heading inside it, **`◇`** a prose row and **`◊`** a dashed takeaway:
+  - `sectionLines()` / `splitBlock()` keep the marker on every row, and re-apply it to each piece
+    when a long `◇` paragraph is split, so no tail can fall out of the box it belongs to.
+  - `renderSectionHtml()` renders the run as one `<div>` on `#faf3e0` with a `3px solid #b8860b`
+    left border and `border-radius:0 8px 8px 0` — the app's box, in inline styles an inbox honours —
+    with the label bold in the accent colour and takeaways led by an accent `–`.
+  - `renderSectionText()` marks every row of the run with a `▌` left bar, which is as close as plain
+    text gets to a tinted box, and upper-cases the label.
+  - `pdf._panel_row` paints the same box in the file (`PANEL_BG`, an accent bar `PANEL_BAR` wide).
+  - The panel closes at the next `▸`/`▹` heading or at the end of the section, and **a panel row
+    with no panel open** — a marker from an older cached page — falls through to an ordinary bullet
+    rather than being dropped. **The markers are read as structure and never drawn.**
 - **Status is per chart.** The “sent to …” confirmation (and any send error) is tied to the chart it
   was shown for, keyed by the loaded saved-chart id or, for a fresh cast, its birth inputs
   (`currentShareKey()` / `state.shareStatusKey`). `refreshShareSections()` — which runs on every chart
@@ -1549,7 +1567,8 @@ emailed reading are one document in two skins and a change to how a reading is s
 - **The request.** `POST /api/export-pdf` with `{title, subtitle, note?, noteLabel?,
   chartCaption?, sections: [{title, lines: [...]}], chart?, lang}` — `lines` are exactly the rows
   `sectionLines()` produces, so a `▸` row becomes a bold sub-heading, a `▹` row an indented detail
-  sub-heading, and everything else a hanging-indent bullet. **Those markers are read as structure and
+  sub-heading, a `◆ ◈ ◇ ◊` run the tinted closing-summary box, and everything else a hanging-indent
+  bullet. **Those markers are read as structure and
   never drawn**, and the response is the file itself (`application/pdf`, `Content-Disposition:
   attachment`), which is why this one call bypasses `postJSON()` — an error still arrives as JSON,
   which is what the `r.ok` check separates. The client saves the blob as
@@ -1560,6 +1579,12 @@ emailed reading are one document in two skins and a change to how a reading is s
   reading paginates by itself: accent title, birth line, the optional note in a tinted box, then one
   accent band per section with its rows beneath. The chart travels as the same canvas-drawn PNG the
   email attaches and gets **a page of its own** (it is square and unreadable at half width).
+- **The summary box is painted row by row, not as one rectangle.** `pdf._panel_row` measures each
+  row, paints a full-width band of `PANEL_BG` with the accent rule at its left edge, then draws the
+  text on top; `pdf._panel_close` adds the closing strip of padding. Consecutive bands abut, so the
+  run reads as one box — and because each row owns its band, a closing summary of several paragraphs
+  **breaks across a page and is still in the box on the next one**. Measuring the whole panel as a
+  single rectangle would instead have forced it onto a fresh page or overflowed the tint.
 - **A paragraph is never split across a page.** A running footer plus a paragraph that straddles the
   break reads, in the *extracted* text, as the confidentiality marking shoved into the middle of a
   sentence — which is exactly what a reader reported on pages 1 and 2, and what an AI asked to review

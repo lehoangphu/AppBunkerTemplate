@@ -46,6 +46,17 @@ FONT = "DejaVu"
 HEADING = "\u25b8"
 SUBHEADING = "\u25b9"
 
+# The closing summary panel a reading ends with — the "Nói gọn" takeaways or the "Nói bằng hình ảnh"
+# retelling. On screen it sits in a tinted box with an accent rule down its left edge, precisely so a
+# reader can see it restates the section above rather than adding to it; drawn as more bullets it
+# would read as further analysis. "◆" opens the panel and carries its label, and the rows inside it
+# are a heading (◈), a prose line (◇) or a dashed takeaway (◊).
+PANEL = "\u25c6"
+PANEL_HEAD = "\u25c8"
+PANEL_LINE = "\u25c7"
+PANEL_ITEM = "\u25ca"
+PANEL_MARKS = (PANEL_HEAD, PANEL_LINE, PANEL_ITEM)
+
 # Bounds on an untrusted body. Generous enough for the longest full reading (every life aspect + ten
 # đại vận periods, each several hundred words) and small enough that no request can exhaust the worker.
 MAX_SECTIONS = 40
@@ -59,6 +70,7 @@ MUTED = (107, 102, 88)
 RULE = (236, 229, 211)
 BAND = (250, 246, 236)
 NOTE_BG = (250, 243, 224)
+PANEL_BG = (250, 243, 224)
 
 # The running footer on every page. It is **owned by the server and fixed**, not taken from the
 # request: it is a confidentiality marking, and a marking a client can choose is not a marking. The
@@ -263,8 +275,38 @@ def _section(pdf, section: dict) -> None:
         pdf.line(pdf.l_margin + 0.5, y + 0.6, pdf.l_margin + 0.5, pdf.get_y() - 0.6)
         pdf.ln(2.5)
 
+    in_panel = False  # inside the tinted closing-summary box opened by a "◆" row
     for line in section["lines"]:
-        if line.startswith(HEADING):
+        mark = line[:1]
+        text = line[1:].strip()
+        if mark == PANEL:
+            if not text:
+                continue
+            if in_panel:
+                pdf.ln(2.5)
+            else:
+                pdf.ln(2)
+            # A label alone at the foot of a page would advertise a box that starts overleaf.
+            _keep_together(pdf, 20)
+            _panel_row(pdf, text, size=11.5, bold=True, color=ACCENT, top=2.4, bottom=1.4)
+            in_panel = True
+            continue
+        if in_panel and mark in PANEL_MARKS:
+            if mark == PANEL_HEAD:
+                _panel_row(pdf, text, size=10.5, bold=True, color=INK, top=2.6, bottom=0.9)
+            elif mark == PANEL_ITEM:
+                _panel_row(pdf, text, size=10.5, bold=False, color=INK, top=0.6, bottom=1.4, dash=True)
+            else:
+                _panel_row(pdf, text, size=10.5, bold=False, color=INK, top=0.6, bottom=1.4)
+            continue
+        if in_panel:
+            _panel_close(pdf)
+            in_panel = False
+        # A panel row that arrived with no panel open (a marker from an older cached page) is still
+        # content: it falls through to an ordinary bullet rather than being dropped.
+        if mark in PANEL_MARKS:
+            _bullet(pdf, text)
+        elif line.startswith(HEADING):
             pdf.ln(1.5)
             pdf.set_font(FONT, "B", 11.5)
             pdf.set_text_color(*INK)
@@ -289,7 +331,59 @@ def _section(pdf, section: dict) -> None:
             )
         else:
             _bullet(pdf, line)
+    if in_panel:
+        _panel_close(pdf)
     pdf.ln(1.5)
+
+
+# The tinted closing-summary box: inner padding, and the accent rule down its left edge.
+PANEL_PAD = 5.0
+PANEL_BAR = 1.4
+
+
+def _panel_row(pdf, text: str, *, size: float, bold: bool, color, top: float, bottom: float,
+               dash: bool = False) -> None:
+    """One row of the summary panel, drawn as a full-width tinted band with an accent left rule.
+
+    Each row paints its own band rather than the box being one rectangle, because a closing summary
+    can be several paragraphs and must be free to break across a page — a single measured rectangle
+    would either overflow the page or force the whole panel onto the next one.
+    """
+    if not text:
+        return
+    line_height = size * 0.52
+    left = pdf.l_margin + PANEL_PAD
+    indent = 4.0 if dash else 0.0
+    width = pdf.w - pdf.r_margin - PANEL_PAD - left - indent
+    pdf.set_font(FONT, "B" if bold else "", size)
+    pdf.set_x(left + indent)
+    height = _measure(pdf, width, line_height, text) + top + bottom
+    _keep_together(pdf, height)
+    y = pdf.get_y()
+    pdf.set_fill_color(*PANEL_BG)
+    pdf.rect(pdf.l_margin, y, pdf.w - pdf.l_margin - pdf.r_margin, height, style="F")
+    pdf.set_fill_color(*ACCENT)
+    pdf.rect(pdf.l_margin, y, PANEL_BAR, height, style="F")
+    if dash:
+        pdf.set_xy(left, y + top)
+        pdf.set_text_color(*ACCENT)
+        pdf.cell(indent, line_height, "\u2013")
+    pdf.set_text_color(*color)
+    pdf.set_xy(left + indent, y + top)
+    pdf.multi_cell(width, line_height, text, align="L", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_y(y + height)
+
+
+def _panel_close(pdf) -> None:
+    """Close the tinted box: a last strip of padding, then ordinary spacing after it."""
+    y = pdf.get_y()
+    if _fits(pdf, 2.0):
+        pdf.set_fill_color(*PANEL_BG)
+        pdf.rect(pdf.l_margin, y, pdf.w - pdf.l_margin - pdf.r_margin, 2.0, style="F")
+        pdf.set_fill_color(*ACCENT)
+        pdf.rect(pdf.l_margin, y, PANEL_BAR, 2.0, style="F")
+        pdf.set_y(y + 2.0)
+    pdf.ln(2.5)
 
 
 def _bullet(pdf, text: str) -> None:

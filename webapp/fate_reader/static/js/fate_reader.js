@@ -1865,10 +1865,37 @@
     if (fallback) lines.push(fallback);
   }
 
+  // The markers a collected row can carry into the email/PDF renderers. "▸"/"▹" are the two heading
+  // levels; the "◆ ◈ ◇ ◊" family marks the two closing panels a reading ends with — the "Nói gọn"
+  // takeaways and the "Nói bằng hình ảnh" retelling. On screen those sit in a tinted box of their
+  // own precisely so a reader can see they restate what came above; flattened into the same bullets
+  // as the technical argument they lose that, and an emailed or exported reading reads as if the
+  // conclusion were simply more analysis. The markers are what let both renderers rebuild the box.
+  var MARK_PANEL = "\u25C6";      // ◆ opens a summary panel; the rest of the row is its label
+  var MARK_PANEL_HEAD = "\u25C8"; // ◈ a heading inside the panel
+  var MARK_PANEL_LINE = "\u25C7"; // ◇ a prose row inside the panel
+  var MARK_PANEL_ITEM = "\u25CA"; // ◊ a dashed takeaway inside the panel
+  var PANEL_MARKS = MARK_PANEL + MARK_PANEL_HEAD + MARK_PANEL_LINE + MARK_PANEL_ITEM;
+
+  // Which marker a rendered row maps to, keyed by the class the renderer gave it.
+  var ROW_MARKS = {
+    "fr-plain-title": MARK_PANEL,
+    "fr-plain-item": MARK_PANEL_ITEM,
+    "fr-dv-story-title": MARK_PANEL,
+    "fr-dv-story-head": MARK_PANEL_HEAD,
+    "fr-dv-story-line": MARK_PANEL_LINE,
+  };
+
+  function markRow(className, text) {
+    var mark = ROW_MARKS[className];
+    return mark ? mark + " " + text : text;
+  }
+
   // Copy a rendered reading back out as text, one rendered row per line. The rows are block
   // elements, so textContent alone glues them into a run-on ("…ổn định.Nói gọn:– Bạn hợp…") and
   // leaves the email/PDF collectors guessing where the seams were — which is exactly the defect
-  // their glued-sentence heuristics exist to repair. Reading the rows directly removes the guess.
+  // their glued-sentence heuristics exist to repair. Reading the rows directly removes the guess,
+  // and lets each row keep the panel marker its class implies.
   function readingText(el) {
     if (!el) return "";
     var rows = el.querySelectorAll(
@@ -1878,7 +1905,7 @@
     var out = [];
     for (var i = 0; i < rows.length; i++) {
       var line = rows[i].textContent.replace(/\s+/g, " ").trim();
-      if (line) out.push(rows[i].className === "fr-plain-item" ? "– " + line : line);
+      if (line) out.push(markRow(rows[i].className, line));
     }
     return out.join("\n");
   }
@@ -1915,7 +1942,7 @@
         var lines = [];
         for (var r = 0; r < rows.length; r++) {
           var row = rows[r].textContent.replace(/\s+/g, " ").trim();
-          if (row) lines.push(row);
+          if (row) lines.push(markRow(rows[r].className, row));
         }
         out.push(lines.join("\n"));
       } else {
@@ -2286,6 +2313,17 @@
   // as-is.
   function splitBlock(line) {
     if (line.charAt(0) === "\u25B8" || line.charAt(0) === "\u25B9") return [line];
+    // A panel row keeps its marker, so the renderers can rebuild the tinted box the app shows. Its
+    // heading and takeaway rows are already short and deliberately shaped, so only a prose row is
+    // split — and every piece carries the marker forward, or the tail of a long paragraph would
+    // fall out of the box it belongs to.
+    var panelMark = line.charAt(0);
+    if (PANEL_MARKS.indexOf(panelMark) >= 0) {
+      var rest = line.slice(1).trim();
+      if (!rest) return [];
+      if (panelMark !== MARK_PANEL_LINE) return [panelMark + " " + rest];
+      return splitLongParagraph(rest).map(function (p) { return panelMark + " " + p; });
+    }
     // A sentence-ending mark glued straight onto the next capitalised word is a copied-text defect
     // ("…writing.Inner…"); restore the space so heading and sentence detection can see the seam.
     // An abbreviation's dot is left glued ("L.Hóa Lộc" is one star name, not two sentences) —
@@ -2336,11 +2374,16 @@
   // either become a bulleted list — indented, with a left rule, when they sit under a "▹" detail —
   // so a long copied reading reads as a scannable, correctly-nested outline instead of one dense
   // block of text.
+  //
+  // A "◆" row opens the closing summary panel ("Nói gọn" / "Nói bằng hình ảnh") in a tinted box
+  // with the accent rule down its left edge — the same shape the app shows — so a reader can see at
+  // a glance that it restates the section above rather than adding to it.
   function renderSectionHtml(body) {
     var lines = sectionLines(body);
     if (!lines.length) return "";
     var parts = [];
     var bullets = [];
+    var panel = null; // the rows of the open summary panel, once its "◆" label has been seen
     var deep = false; // are the pending bullets under a "▹" detail sub-heading?
     function flush() {
       if (!bullets.length) return;
@@ -2354,40 +2397,89 @@
         }).join("") + "</ul>");
       bullets = [];
     }
+    function flushPanel() {
+      if (!panel) return;
+      parts.push('<div style="margin:10px 0 16px;padding:11px 15px 13px;background:#faf3e0;' +
+        'border-left:3px solid #b8860b;border-radius:0 8px 8px 0;">' + panel.join("") + "</div>");
+      panel = null;
+    }
+    function openPanel(label) {
+      flush();
+      flushPanel();
+      panel = ['<p style="margin:0 0 7px;font-size:15px;font-weight:700;color:#b8860b;">' +
+        escapeHtml(label) + "</p>"];
+    }
     lines.forEach(function (line) {
-      if (line.charAt(0) === "\u25B8") { // ▸ section sub-heading
+      var mark = line.charAt(0);
+      var text = line.slice(1).trim();
+      if (mark === MARK_PANEL) {
+        openPanel(text);
+      } else if (panel && mark === MARK_PANEL_HEAD) {
+        panel.push('<p style="margin:12px 0 4px;font-size:15px;font-weight:600;color:#4a4636;line-height:1.55;">' +
+          escapeHtml(text) + "</p>");
+      } else if (panel && mark === MARK_PANEL_LINE) {
+        panel.push('<p style="margin:0 0 6px;font-size:15px;line-height:1.65;color:#2a2833;">' +
+          escapeHtml(text) + "</p>");
+      } else if (panel && mark === MARK_PANEL_ITEM) {
+        panel.push('<p style="margin:0 0 6px;font-size:15px;line-height:1.65;color:#2a2833;">' +
+          '<span style="color:#b8860b;">–</span> ' + escapeHtml(text) + "</p>");
+      } else if (mark === "\u25B8") { // ▸ section sub-heading
         flush();
+        flushPanel();
         deep = false;
         parts.push('<p style="font-size:15px;font-weight:600;color:#4a4636;margin:16px 0 4px;">' +
-          escapeHtml(line.replace(/^\u25B8\s*/, "")) + "</p>");
-      } else if (line.charAt(0) === "\u25B9") { // ▹ detail sub-heading, nested one level deeper
+          escapeHtml(text) + "</p>");
+      } else if (mark === "\u25B9") { // ▹ detail sub-heading, nested one level deeper
         flush();
+        flushPanel();
         deep = true;
         parts.push('<p style="font-size:14px;font-weight:600;color:#6b6658;margin:10px 0 3px 22px;">' +
-          escapeHtml(line.replace(/^\u25B9\s*/, "")) + "</p>");
+          escapeHtml(text) + "</p>");
       } else {
-        bullets.push(line);
+        // A stray panel row with no panel open (a marker that survived an older cached page) is
+        // still content: it falls through to an ordinary bullet rather than being dropped.
+        flushPanel();
+        bullets.push(PANEL_MARKS.indexOf(mark) >= 0 ? text : line);
       }
     });
     flush();
+    flushPanel();
     return parts.join("\n");
   }
 
   // The plain-text twin of the above: "▸" sub-headings upper-cased, "▹" detail sub-headings indented
   // (not upper-cased) to read as nested, and paragraphs as "• " bullets — indented further under a
-  // detail sub-heading.
+  // detail sub-heading. The summary panel keeps a left bar down every one of its rows, which is as
+  // close as plain text gets to the tinted box, so the block still reads as a restatement.
   function renderSectionText(body) {
     var out = [];
     var deep = false;
+    var panel = false;
     sectionLines(body).forEach(function (line) {
-      if (line.charAt(0) === "\u25B8") {
+      var mark = line.charAt(0);
+      var text = line.slice(1).trim();
+      if (mark === MARK_PANEL) {
+        panel = true;
+        out.push("\n\u258C " + text.toUpperCase());
+      } else if (panel && mark === MARK_PANEL_HEAD) {
+        out.push("\u258C");
+        out.push("\u258C " + text);
+      } else if (panel && mark === MARK_PANEL_LINE) {
+        out.push("\u258C " + text);
+      } else if (panel && mark === MARK_PANEL_ITEM) {
+        out.push("\u258C \u2013 " + text);
+      } else if (mark === "\u25B8") {
+        panel = false;
         deep = false;
-        out.push("\n" + line.replace(/^\u25B8\s*/, "").toUpperCase());
-      } else if (line.charAt(0) === "\u25B9") {
+        out.push("\n" + text.toUpperCase());
+      } else if (mark === "\u25B9") {
+        panel = false;
         deep = true;
-        out.push("\n  " + line.replace(/^\u25B9\s*/, ""));
+        out.push("\n  " + text);
       } else {
-        out.push((deep ? "    \u2022 " : "\u2022 ") + line);
+        panel = false;
+        out.push((deep ? "    \u2022 " : "\u2022 ") +
+          (PANEL_MARKS.indexOf(mark) >= 0 ? text : line));
       }
     });
     return out.join("\n");
