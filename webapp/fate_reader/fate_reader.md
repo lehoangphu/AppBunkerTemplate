@@ -864,6 +864,70 @@ uses `llm._MAX_DETAIL_TOKENS` (6000), the same ceiling the đại vận detail a
 `llm._empty_reason` now reports an exhausted budget as exactly that instead of "the model returned
 nothing".
 
+### The đại vận sections say it twice too — the second time as one picture
+
+The plain-language layer above fixed the *aspect* readings. The đại vận sections had the same defect
+and needed a different cure, because what a reader wants from a decade is not a takeaway list but a
+sense of what those ten years will feel like. The app owner sent a reading of her own periods that
+she wanted this section to sound like, and what made it land was that every technical fact had been
+turned into **one physical picture, held for a whole life**: a tree with firm roots and no water; a
+knife that arrives in some decades and not others; fire she makes herself to blunt the knife, which
+works and burns her to do it. Ten sentences of that and a reader who has never opened a Tử Vi book
+knows exactly what forty years felt like.
+
+Her instruction was precise about the ratio, and it is the whole design: *keep the technical
+analysis — but keep it short, because it is there for credibility and it cannot be felt — and always
+follow it with the plain retelling.* So both đại vận readings are two layers in a fixed order.
+
+| Layer | Where | Rule |
+| ----- | ----- | ---- |
+| **Short technical pass** | first | the overview is now **2–3** short paragraphs (it was 3–5); the per-period detail's opening theme paragraph is explicitly "evidence, not an essay". Everything the section already had to be — an arc not a re-run of the aspects, years as spans, the just-finished decade anchored — is unchanged. |
+| **The picture** (`llm._DAI_VAN_STORY_CORE_VI` / `_EN`) | last | a line reading exactly `Nói bằng hình ảnh:` / `In plain images:`, then the same argument retold with **no terminology at all**. |
+
+Two rules are what make the picture work rather than decorate:
+
+- **It is derived from the chart, not chosen.** The **day master** — the stem of the day pillar,
+  already in the brief as `Tứ trụ (bát tự)` — is the thing in the picture, and the other four
+  elements are what feeds it, cuts it, dries it and grounds it through sinh khắc. A Wood day master
+  genuinely *is* a tree that needs water and fears metal, which is why the owner's sample reads as a
+  translation of her chart rather than a metaphor draped over it. The prompt spells the mapping out
+  for all five day masters (tree / flame / field / blade / stream) so it holds on any chart, not just
+  hers, and an element the tally marks as **missing** is the thing "you do not have" while one in
+  **excess** is the thing there is "too much of".
+- **One picture, held to the end.** Asked to be vivid, a model swaps images every paragraph — a tree,
+  then a boat, then a mountain — which destroys the only thing the reader gained. The decades change
+  what happens to the same object, never the object.
+
+The ban on vocabulary is again spelled out by name (no star or palace names, no Tuần/Triệt, no
+Lộc/Quyền/Khoa/Kỵ, no brightness grades, no trine/facing/cách cục, not even the element names), and
+the narrative may introduce nothing the technical pass did not argue — an easier sentence is still a
+claim, and an unsourced claim in plain words is the most persuasive kind of wrong. Timing is given as
+an age or a calendar year.
+
+**The two sections shape the picture differently** (`llm._DAI_VAN_STORY_OVERVIEW_*` /
+`_DAI_VAN_STORY_DETAIL_*`), because they answer different questions:
+
+| Section | The picture is |
+| ------- | -------------- |
+| `/api/dai-van` (overview) | (a) 3–5 very short lines setting the scene — what you are, what you have, what you *lack*, what presses on you, how you have coped; (b) one small block per period opening `39 đến 48 tuổi — <name of the stretch>` with 2–4 short lines; (c) a closing `Nếu chỉ nhớ ba câu:` and exactly three sentences, one of which names the single biggest turn by age or year. |
+| `/api/dai-van/detail` (one period) | a fourth part after `Lưu ý:` — 5–9 short lines on that decade alone: what stands there at its start, where it turns, what is left, what it adds, what it takes, what you have to make up yourself. |
+
+**It is rendered as a panel, like `Nói gọn`, and for the same reason** — a reader who bounced off the
+technical pass must be able to drop straight to it. `renderReadingLines` (the detail) and
+`renderDaiVanSummary` (the overview) both watch for the label line and lift everything after it into
+`.fr-dv-story`; lines that title a stretch, or end in a colon, are set as headings (`isStoryHead`),
+the rest as short paragraphs. Both export collectors read those rows individually rather than through
+`textContent`, or the email and PDF would glue the layers into one run-on sentence.
+
+**Both readings therefore moved to bigger budgets.** The overview now walks every decade twice, and
+the detail adds a narrative under its ten year lines, so at the old ceilings terra's reasoning plus
+the longer prose came back `incomplete` — and an empty answer raises rather than rendering, which
+would have cost the reader the whole section instead of its last block. The overview uses
+`llm._MAX_DAI_VAN_TOKENS` (7000) with a `llm._DAI_VAN_TIMEOUT_SECONDS` (150s) wire timeout and a
+180s client `timeoutMs`; the detail uses `llm._MAX_DAI_VAN_DETAIL_TOKENS` (8000) on the existing 180s
+budget. `cache._KIND_VERSION` moves to `dai_van` **v7** and `dai_van_detail` **v6**, so no stored
+reading is served in the old single-layer shape.
+
 ### The Mệnh–Tài–Quan trine is read as one structure
 
 Mệnh, Tài Bạch and Quan Lộc sit 120° apart and are read as **one** thing: whatever is placed in any
@@ -976,14 +1040,21 @@ comparable reader interprets. Instead:
   movement-shaped claims (what the stretch built and left behind, around which years the tempo
   lifted, where its biggest turn falls) rather than the aspect-shaped "which field was recognised".
   Changing this wording bumped `cache._KIND_VERSION["dai_van"]` to **6**, so readings written under
-  the old prompt are not served forever.
+  the old prompt are not served forever; the plain-image layer below took it to **7**.
+
+  **The overview closes in one sustained picture.** Its technical pass is now 2–3 paragraphs, and
+  everything after a `Nói bằng hình ảnh:` line retells the same arc with no terminology in it at
+  all — see [The đại vận sections say it twice too](#the-đại-vận-sections-say-it-twice-too--the-second-time-as-one-picture).
+  That is why it uses `llm._MAX_DAI_VAN_TOKENS` (7000) and `llm._DAI_VAN_TIMEOUT_SECONDS` (150s)
+  rather than the summary budgets.
 - `POST /api/dai-van/detail` returns `{text}` — a detailed reading of the single period named by
   `index`: an opening theme paragraph, then one line per civil year (`"2026 Bính Ngọ: …"`, the
-  can-chi computed with `lunar.year_can_chi_name`), then a closing `Lưu ý:` with 2–3 things to keep
-  across the period. All ten years of the period are read, including any past age 80 — the limit
+  can-chi computed with `lunar.year_can_chi_name`), then a `Lưu ý:` with 2–3 things to keep
+  across the period, then the `Nói bằng hình ảnh:` retelling of that decade. All ten years of the period are read, including any past age 80 — the limit
   decides *which periods* are readable, not where one stops. It uses a larger token budget
-  (`llm._MAX_DETAIL_TOKENS`) than the summary readings because ten detailed years plus the note would
-  otherwise be truncated; the aspect detail shares that ceiling for the same reason (its reasoning
+  (`llm._MAX_DAI_VAN_DETAIL_TOKENS`, 8000) than the summary readings because ten detailed years plus the note and
+  the picture would
+  otherwise be truncated; the aspect detail uses `llm._MAX_DETAIL_TOKENS` (6000) for the same reason (its reasoning
   plus its closing plain-language block do not fit in 3000). An `index` for a period beginning past 80 (or unknown) returns **502**
   `llm`; a missing/non-integer
   `index` returns **400** `invalid_request`. The client only ever posts an `index` drawn from the
@@ -991,7 +1062,7 @@ comparable reader interprets. Instead:
   runs on a far larger wire timeout than the summary calls — `llm._DETAIL_TIMEOUT_SECONDS` (180s)
   server-side, matched by a 180s client `timeoutMs` — so it no longer trips the default 45s/20s
   timeouts and surfaces a spurious "Có lỗi kết nối"; the `/api/aspect-detail` deep reading uses the
-  same 180s budget, and the đại vận overview uses 90s.
+  same 180s budget, and the đại vận overview uses 150s (180s in the client).
 
 **Every AI reading is cached and pre-generated, so "view more" is instant.** All six reading
 endpoints (`/api/interpret`, `/api/aspect-detail`, `/api/dai-van`, `/api/dai-van/detail`, and the two
@@ -1011,9 +1082,11 @@ terra:
   are fed facts the brief never carries — the đại vận age spans, for instance. So a prompt or
   fact change leaves every stored reading of that kind stale under an unchanged key, and it would be
   served forever. Bump that kind's version and the key moves, retiring the old rows without touching
-  the   others. `dai_van` is at **v6** (the age-80 truncation fix, then the shared-stem / two-layer /
-  structural-facts rewrite, then the just-finished-period anchor, then the arc-not-aspects scope);
-  `dai_van_detail` is at **v5** (the same history minus that last one, which is overview-only);
+  the   others. `dai_van` is at **v7** (the age-80 truncation fix, then the shared-stem / two-layer /
+  structural-facts rewrite, then the just-finished-period anchor, then the arc-not-aspects scope,
+  then the plain-image narrative layer);
+  `dai_van_detail` is at **v6** (the same history minus the arc-not-aspects scope, which is
+  overview-only, plus that same narrative layer);
   `aspects`
   and `aspect_detail` are at **v6** (the persona change reaches them too, then the lifelong-portrait
   rule for Tính cách tổng quan, then the whole-life summary scope and the natal-first rule, then the

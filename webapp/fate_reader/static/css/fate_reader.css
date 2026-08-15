@@ -612,6 +612,33 @@
 .fr-dv-summary p:last-child {
   margin-bottom: 0;
 }
+/* The second layer of a đại vận reading: the same argument retold as one picture, with no
+   terminology in it. It is set apart from the technical prose above because a reader who could not
+   follow that prose is meant to be able to drop straight here. */
+.fr-dv-story {
+  margin-top: 0.9rem;
+  padding: 0.8rem 0.9rem 0.9rem;
+  border-left: 3px solid var(--fr-accent);
+  border-radius: 0 10px 10px 0;
+  background: var(--fr-accent-soft);
+}
+.fr-dv-story-title {
+  font-weight: 700;
+  color: var(--fr-accent);
+  margin-bottom: 0.45rem;
+}
+.fr-dv-story-head {
+  font-weight: 600;
+  margin-top: 0.75rem;
+  line-height: 1.6;
+}
+.fr-dv-story-title + .fr-dv-story-head {
+  margin-top: 0;
+}
+.fr-dv-story-line {
+  line-height: 1.7;
+  margin-top: 0.3rem;
+}
 .fr-dv-period {
   border: 1px solid var(--line);
   border-radius: 0.6rem;

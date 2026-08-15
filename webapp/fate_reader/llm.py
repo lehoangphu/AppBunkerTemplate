@@ -54,6 +54,17 @@ _MAX_OUTPUT_TOKENS = 3000
 # vận details share this ceiling; the summary layer, which is 11 short paragraphs, does not need it.
 _MAX_DETAIL_TOKENS = 6000
 
+# The đại vận readings carry a second layer — a plain-image narrative retelling the technical
+# argument as something the reader can feel — so both outgrew the budgets above. The overview walks
+# every decade twice (once as evidence, once as story) and the per-decade detail adds a narrative
+# under its ten year lines. At the old ceilings the reasoning tokens plus the longer prose came back
+# ``incomplete``, and an empty answer raises rather than rendering, so the reader would have lost the
+# whole section instead of getting a short one. The overview needs a matching wire timeout: with the
+# second layer it is no longer a 20-40s answer, and the browser waits 180s for it.
+_MAX_DAI_VAN_TOKENS = 7000
+_MAX_DAI_VAN_DETAIL_TOKENS = 8000
+_DAI_VAN_TIMEOUT_SECONDS = 150
+
 # Retry policy for a *busy* model, not a wrong request. terra shares one Azure resource with the
 # realtime deployments and FLUX, so a reader opening several sections at once — or two readers at
 # once — can out-run its rate limit and get a 429 that used to reach the page as "Lỗi kết nối". Two
@@ -2079,6 +2090,146 @@ _DAI_VAN_SCOPE_EN = (
 )
 
 
+# --- The đại vận section's second layer: saying it in one sustained picture -----------------------
+#
+# The app owner sent a reading of her own decades that she wants this section to sound like, and what
+# made it land was not more accuracy — it was that every technical fact had been turned into one
+# physical picture and then held for a whole life. A tree with firm roots and no water; a knife that
+# arrives in some decades and not others; fire she makes herself to soften the knife, which works and
+# burns her to do it. Ten sentences of that and a reader who has never opened a Tử Vi book knows
+# exactly what forty years felt like.
+#
+# The technical argument is not dropped — it is what makes the reading credible, and it is the only
+# part a reader can check. But it is unfeelable on its own, which is why the owner's note is precise
+# about the ratio: keep the terminology, keep it SHORT, and always follow it with the plain retelling.
+# So the section is two layers in a fixed order, and the layers are not interchangeable.
+#
+# Two rules are what make the picture work rather than decorate:
+#
+# * **It is derived from the chart, not chosen.** The day-master stem is the thing that grows; the
+#   other four elements are what feeds it, cuts it, dries it and grounds it, following sinh khắc.
+#   A wood day master genuinely is a tree that needs water and fears metal — which is why the sample
+#   reads as a translation of the chart rather than a metaphor draped over it. The mapping is spelled
+#   out for all five day masters so it holds on any chart, not just the one it came from.
+# * **One picture, held to the end.** Asked to be vivid, a model swaps images every paragraph — a
+#   tree, then a boat, then a mountain — and that destroys the only thing the reader gained, which is
+#   continuity. The decades change what happens to the same object, never the object.
+#
+# The narrative may not introduce anything the technical pass did not argue, for exactly the reason
+# the "Nói gọn" block may not: an easier sentence is still a claim, and an unsourced claim in plain
+# words is the most persuasive kind of wrong.
+DAI_VAN_STORY_LABEL_VI = "Nói bằng hình ảnh"
+DAI_VAN_STORY_LABEL_EN = "In plain images"
+
+_DAI_VAN_STORY_CORE_VI = (
+    " HAI LỚP, ĐÚNG THỨ TỰ NÀY. Phần luận kĩ thuật ở trên là để tạo độ tin cậy cho người đọc, nhưng "
+    "nó khó cảm, nên phải NGẮN — vừa đủ nêu chứng cứ rồi dừng, không kéo dài, không tăng thêm thuật "
+    "ngữ. Sau đó BẮT BUỘC phải có phần diễn giải dễ hiểu, kể như một câu chuyện, để người đọc thấm "
+    "được. Thiếu phần này thì bản luận coi như chưa xong. "
+    f"Viết một dòng riêng đúng bằng '{DAI_VAN_STORY_LABEL_VI}:' rồi mới viết phần đó. "
+    "MỘT HÌNH ẢNH DUY NHẤT, RÚT RA TỪ CHÍNH LÁ SỐ — không được bịa một ẩn dụ tùy hứng. Lấy NHẬT CHỦ "
+    "(can của trụ NGÀY trong tứ trụ đã ghi trong dữ liệu) làm vật chính, bốn hành còn lại là những "
+    "gì tác động lên nó theo quan hệ sinh khắc: "
+    "nhật chủ Mộc → một cái cây (nước tưới = Thủy, đất bám rễ = Thổ, con dao chặt vào = Kim, nắng "
+    "và ngọn lửa cây tự đốt lên để chống dao = Hỏa); "
+    "nhật chủ Hỏa → một ngọn lửa hay ngọn đèn (củi = Mộc, tro phủ làm lụi dần = Thổ, nước dội vào = "
+    "Thủy, thứ mà lửa phải nung cho thành hình = Kim); "
+    "nhật chủ Thổ → một thửa đất (nắng hun = Hỏa, nước tưới nhưng cũng là lũ xói = Thủy, rễ cây rút "
+    "màu = Mộc, quặng nằm dưới phải đào lên = Kim); "
+    "nhật chủ Kim → một lưỡi thép chưa mài (quặng vùi = Thổ, lò nung = Hỏa, nước tôi cho sáng = "
+    "Thủy, việc phải chặt = Mộc); "
+    "nhật chủ Thủy → một dòng nước (mạch nguồn = Kim, bờ chặn và làm đục = Thổ, cây hút cạn = Mộc, "
+    "nắng làm khô = Hỏa). "
+    "Hành nào lá số THIẾU thì trong truyện là thứ 'bạn không có', hành nào THỪA là thứ 'quá nhiều' "
+    "— đọc đúng bảng ngũ hành và các ghi chú thiếu/thừa trong dữ liệu, không tự đoán. Giữ NGUYÊN "
+    "một hình ảnh đó từ đầu đến cuối: các giai đoạn chỉ thay đổi chuyện xảy ra với vật ấy, không "
+    "được đổi sang vật khác giữa chừng. "
+    "CÁCH VIẾT: câu ngắn, mỗi câu một ý, xuống dòng nhiều, gọi người xem là 'bạn', nói thẳng và "
+    "bình thản, không văn hoa. TUYỆT ĐỐI KHÔNG dùng thuật ngữ trong phần này: không tên sao, không "
+    "tên cung, không Tuần/Triệt, không Lộc/Quyền/Khoa/Kỵ, không miếu/vượng/đắc/bình/hãm, không tam "
+    "hợp/xung chiếu/cách cục, không nói 'đại vận' hay 'lưu niên', và không gọi thẳng tên hành (Kim, "
+    "Mộc, Thủy, Hỏa, Thổ) — chỉ còn hình ảnh và đời sống thật. Mốc thời gian ghi bằng TUỔI hoặc NĂM "
+    "DƯƠNG LỊCH. Chỉ được kể lại những gì phần kĩ thuật ở trên đã luận: đây là dịch lại cho dễ "
+    "hiểu, không phải luận thêm; không thêm chứng cứ mới, không dọa, không hứa hão. "
+)
+
+_DAI_VAN_STORY_CORE_EN = (
+    " TWO LAYERS, IN THIS ORDER. The technical reading above is what earns the reader's trust, but "
+    "it is hard to feel, so keep it SHORT — enough to show the evidence, then stop; no padding and "
+    "no extra jargon. It MUST then be followed by a plain retelling, written as a story, so the "
+    "reader can actually absorb it. Without that part the reading is unfinished. "
+    f"Write a line of its own reading exactly '{DAI_VAN_STORY_LABEL_EN}:' before that part. "
+    "ONE SINGLE PICTURE, DRAWN FROM THE CHART ITSELF — never an arbitrary metaphor. Take the DAY "
+    "MASTER (the stem of the DAY pillar given in the chart data) as the thing in the picture, and "
+    "the other four elements as what acts on it through the generating/controlling cycle: "
+    "a Wood day master → a tree (water = Thủy, soil to root in = Thổ, the blade cutting at it = "
+    "Kim, the sun and the fire it makes itself to blunt that blade = Hỏa); "
+    "a Fire day master → a flame or lamp (firewood = Mộc, ash smothering it = Thổ, water thrown on "
+    "it = Thủy, the thing it must forge = Kim); "
+    "an Earth day master → a field (baking sun = Hỏa, water that irrigates and also floods = Thủy, "
+    "roots draining it = Mộc, ore beneath that must be dug out = Kim); "
+    "a Metal day master → an unhoned blade (ore burying it = Thổ, the furnace = Hỏa, the water that "
+    "tempers and brightens it = Thủy, the work it must cut = Mộc); "
+    "a Water day master → a stream (its source = Kim, banks that hem and muddy it = Thổ, trees "
+    "drinking it = Mộc, sun drying it = Hỏa). "
+    "An element the chart LACKS is the thing 'you do not have' in the story; one in EXCESS is the "
+    "thing there is 'too much of' — read the element tally and its surplus/shortage notes from the "
+    "data, never guess. HOLD THAT ONE PICTURE to the end: the decades change what happens to the "
+    "same object, never the object itself. "
+    "HOW TO WRITE IT: short sentences, one idea each, broken across many lines; address the reader "
+    "as 'you'; plain and level, never ornate. Use NO terminology at all here: no star names, no "
+    "palace names, no Tuần/Triệt, no Lộc/Quyền/Khoa/Kỵ, no brightness grades, no trines or facing "
+    "palaces or cách cục, do not say 'major period' or 'annual', and do not name the elements "
+    "outright (metal, wood, water, fire, earth) — only the image and real life. Place things in "
+    "time with AGES or CALENDAR YEARS. Retell only what the technical layer argued: this is a "
+    "translation, not more interpretation — no new evidence, no alarm, no empty promises. "
+)
+
+_DAI_VAN_STORY_OVERVIEW_VI = (
+    f"Trong khối '{DAI_VAN_STORY_LABEL_VI}' hãy viết theo đúng ba phần sau. "
+    "(a) 3-5 dòng rất ngắn dựng hình ảnh: bạn là gì, cái gì bạn sẵn có, cái gì bạn không có (đây là "
+    "điều quan trọng nhất của cả lá số), cái gì đè lên bạn, và xưa nay bạn chống đỡ bằng cách nào. "
+    "(b) Mỗi đại vận một khối nhỏ, mở bằng một dòng riêng đúng dạng '<tuổi đầu> đến <tuổi cuối> "
+    "tuổi — <tên chặng>', trong đó tên chặng là một hình ảnh ngắn (ví dụ kiểu 'Cây non, nắng "
+    "nhiều'), rồi 2-4 dòng rất ngắn kể mười năm đó trong cùng một hình ảnh: cái gì xuất hiện, cái "
+    "gì mất đi, bạn phải trả bằng gì, và nếu trong vận có một quãng vài năm đổi nhịp thì ghi rõ "
+    "quãng năm dương lịch đó. "
+    "(c) Kết bằng một dòng riêng đúng bằng 'Nếu chỉ nhớ ba câu:' rồi ĐÚNG BA dòng, mỗi dòng một "
+    "câu chốt cho cả cuộc đời, trong đó phải có một dòng nói rõ mốc chuyển lớn nhất rơi vào tuổi "
+    "nào hoặc năm nào. "
+)
+
+_DAI_VAN_STORY_OVERVIEW_EN = (
+    f"Inside the '{DAI_VAN_STORY_LABEL_EN}' block, write these three parts in order. "
+    "(a) 3-5 very short lines setting the picture: what you are, what you already have, what you do "
+    "not have (this is the most important thing in the whole chart), what presses on you, and how "
+    "you have coped so far. "
+    "(b) One small block per major period, opening with a line of its own in exactly the form "
+    "'<first age> to <last age> — <name of the stretch>', where the name is a short image (in the "
+    "manner of 'A young tree, plenty of sun'), then 2-4 very short lines telling that decade in the "
+    "same picture: what arrives, what disappears, what it costs you, and — if a run of years inside "
+    "it changes the tempo — that span of calendar years. "
+    "(c) Close with a line of its own reading exactly 'If you remember only three things:' and then "
+    "EXACTLY THREE lines, one sentence each, summing up the whole life, one of which must say which "
+    "age or year holds the single biggest turn. "
+)
+
+_DAI_VAN_STORY_DETAIL_VI = (
+    f"phần cuối cùng: một dòng riêng đúng bằng '{DAI_VAN_STORY_LABEL_VI}:' rồi 5-9 dòng rất ngắn kể "
+    "riêng mười năm này trong một hình ảnh duy nhất — đầu vận có gì, giữa vận đổi ở chỗ nào, cuối "
+    "vận còn lại gì, mười năm này cho bạn thêm cái gì, lấy đi cái gì, và bạn phải tự bù bằng cái "
+    "gì. Năm nào hoặc quãng vài năm nào là bản lề thì gọi thẳng bằng năm dương lịch. "
+)
+
+_DAI_VAN_STORY_DETAIL_EN = (
+    f"a final part: a line of its own reading exactly '{DAI_VAN_STORY_LABEL_EN}:' and then 5-9 very "
+    "short lines telling this decade alone through one single picture — what stands there at its "
+    "start, where it turns in the middle, what is left at its close, what these ten years add, what "
+    "they take, and what you have to make up yourself. Name the hinge year, or run of years, as "
+    "calendar years. "
+)
+
+
 def _verifiable_period_note(
     chart: dict, just_finished: dict | None, running: dict | None
 ) -> tuple[str, str]:
@@ -2205,9 +2356,15 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
         instructions = (
             _BASE_PERSONA_EN
             + " Write a concise OVERVIEW of the whole run of major periods (đại vận) listed below. "
-            + "In 3-5 short paragraphs, describe the overall arc of the life across the "
-            + "decades: which periods look strongest and which hardest and why (grounded in the "
+            + "Open with a SHORT technical pass — 2-3 short paragraphs, no more — describing the "
+            + "overall arc of the life across the decades: which periods look strongest and which "
+            + "hardest and why (grounded in the "
             + "palaces, stars, tứ hóa and the five-element balance), and the through-line of advice. "
+            + "That technical pass is capped at FOUR short paragraphs and about 400 words in "
+            + "total, the required paragraph on the just-finished period included: when it is "
+            + "done, move straight to the plain-image block below — do not keep going. Do not open "
+            + "with a portrait of the person and never tour the chart palace by palace; start from "
+            + "the periods themselves. "
             + "This section is about MOVEMENT and TIMING only: it must not restate the personality or "
             + "career sections, must not re-describe who this person is, and every claim must be tied "
             + "to a named period and the palace it rotates onto. Say where the turns are — which "
@@ -2216,14 +2373,21 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             + check_en
             + "Do NOT end on a bare list of the periods — a list is not a reading; every period "
             + "you name must come with what it does. No JSON, no headings, no bullet list."
+            + _DAI_VAN_STORY_CORE_EN
+            + _DAI_VAN_STORY_OVERVIEW_EN
         )
     else:
         instructions = (
             _BASE_PERSONA
             + " Hãy viết phần TỔNG QUAN ngắn gọn cho chuỗi đại vận được liệt kê dưới đây. "
-            + "Trong 3-5 đoạn văn ngắn, mô tả cung đường chung của cuộc đời qua các đại vận: những "
+            + "Mở đầu bằng phần luận kĩ thuật NGẮN — chỉ 2-3 đoạn văn ngắn — mô tả cung đường chung "
+            + "của cuộc đời qua các đại vận: những "
             + "giai đoạn mạnh nhất và khó khăn nhất, vì sao (dựa trên cung, chính tinh, tứ hóa và cân "
-            + "bằng ngũ hành), cùng mạch lời khuyên xuyên suốt. Mục này CHỈ nói về SỰ CHUYỂN ĐỘNG và "
+            + "bằng ngũ hành), cùng mạch lời khuyên xuyên suốt. Phần kĩ thuật này TỐI ĐA BỐN đoạn "
+            + "ngắn và khoảng 400 chữ, tính cả đoạn bắt buộc dành cho đại vận vừa kết thúc: viết "
+            + "xong là chuyển thẳng sang khối hình ảnh ở dưới, không viết "
+            + "thêm. Không mở đầu bằng chân dung con người và không đi lần lượt từng cung của lá số "
+            + "— bắt đầu ngay từ các đại vận. Mục này CHỈ nói về SỰ CHUYỂN ĐỘNG và "
             + "THỜI ĐIỂM: không được kể lại mục tính cách hay mục công việc, không mô tả lại con người "
             + "này là ai, và mọi nhận định phải gắn với một đại vận cụ thể cùng cung mà vận đó xoay "
             + "tới. Hãy nói rõ các mốc chuyển: vận nào giao sang vận nào, và cái gì đổi ở chỗ giao đó. "
@@ -2232,8 +2396,15 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             + "KHÔNG được kết bằng một danh sách trơ các đại vận — liệt kê không phải là luận; vận nào "
             + "đã gọi tên thì phải kèm việc nó làm. Không dùng JSON, không thêm tiêu đề, không "
             + "gạch đầu dòng."
+            + _DAI_VAN_STORY_CORE_VI
+            + _DAI_VAN_STORY_OVERVIEW_VI
         )
-    return _respond(instructions, brief + "\n\nCác đại vận:\n" + periods_text, _MAX_OUTPUT_TOKENS)
+    return _respond(
+        instructions,
+        brief + "\n\nCác đại vận:\n" + periods_text,
+        _MAX_DAI_VAN_TOKENS,
+        timeout=_DAI_VAN_TIMEOUT_SECONDS,
+    )
 
 
 def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
@@ -2300,33 +2471,43 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
         instructions = (
             _BASE_PERSONA_EN
             + " Interpret in DETAIL the single major period (đại vận) described below. Structure the "
-            + "answer in three parts, plain text only: (1) an opening paragraph naming the main theme "
+            + "answer in four parts, plain text only: (1) an opening paragraph naming the main theme "
             + "of this period — how the rotated period palace, major stars, tứ hóa and the five elements interact; "
+            + "keep it short, it is evidence, not an essay; "
             + "(2) a year-by-year reading, one line per year, each line beginning with the civil year "
             + "and its can-chi, e.g. '2026 Bính Ngọ:', followed by 2-3 sentences on that year's trend "
             + "from how the year's can-chi meets the chart — each year line MUST use the rotated "
             + "period palace already given on that line (and in the twelve cung hạn table above), "
-            + "never a palace you worked out yourself and never the opposite direction; (3) a final part beginning 'Notes:' with "
+            + "never a palace you worked out yourself and never the opposite direction; (3) a part beginning 'Notes:' with "
             + "2-3 things to keep across the whole period (health, key relationships, how to relieve "
-            + "the pressure). Interpret only the years listed. Write in English, no "
+            + "the pressure); (4) "
+            + _DAI_VAN_STORY_DETAIL_EN
+            + "Interpret only the years listed. Write in English, no "
             + "JSON, no Markdown headings."
+            + _DAI_VAN_STORY_CORE_EN
         )
     else:
         instructions = (
             _BASE_PERSONA
-            + " Hãy luận giải CHI TIẾT đúng một đại vận được mô tả dưới đây. Trình bày ba phần, chỉ "
+            + " Hãy luận giải CHI TIẾT đúng một đại vận được mô tả dưới đây. Trình bày bốn phần, chỉ "
             + "dùng văn bản thuần: (1) một đoạn mở đầu nêu chủ đề chính của đại vận — cung theo vận, chính tinh, "
-            + "tứ hóa và ngũ hành tương tác ra sao; (2) luận giải TỪNG NĂM, mỗi năm một dòng, bắt đầu "
+            + "tứ hóa và ngũ hành tương tác ra sao; giữ đoạn này ngắn, đây là chứng cứ chứ không phải "
+            + "bài văn; (2) luận giải TỪNG NĂM, mỗi năm một dòng, bắt đầu "
             + "bằng năm dương lịch và can chi, ví dụ '2026 Bính Ngọ:', rồi 2-3 câu về xu hướng năm đó "
             + "từ cách can chi của năm gặp lá số — mỗi dòng năm PHẢI dùng đúng tên 'cung theo vận' đã "
             + "ghi sẵn trên chính dòng đó (và trong bảng mười hai cung hạn ở trên), tuyệt đối không "
-            + "tự an lại cung và không đổi chiều an; (3) phần cuối bắt đầu bằng 'Lưu ý:' gồm 2-3 điều cần "
-            + "giữ suốt đại vận (sức khỏe, quan hệ thân cận, cách hóa giải áp lực). Chỉ luận các năm "
+            + "tự an lại cung và không đổi chiều an; (3) phần bắt đầu bằng 'Lưu ý:' gồm 2-3 điều cần "
+            + "giữ suốt đại vận (sức khỏe, quan hệ thân cận, cách hóa giải áp lực); (4) "
+            + _DAI_VAN_STORY_DETAIL_VI
+            + "Chỉ luận các năm "
             + "được liệt kê. Viết bằng tiếng Việt, không dùng JSON, không thêm tiêu đề "
             + "Markdown."
+            + _DAI_VAN_STORY_CORE_VI
         )
     body = brief + "\n\n" + header + "\n\nCác năm trong đại vận này:\n" + years_text
-    return _respond(instructions, body, _MAX_DETAIL_TOKENS, timeout=_DETAIL_TIMEOUT_SECONDS)
+    return _respond(
+        instructions, body, _MAX_DAI_VAN_DETAIL_TOKENS, timeout=_DETAIL_TIMEOUT_SECONDS
+    )
 
 
 def answer_question(chart: dict, question: str, history: list[dict], lang: str = "vi") -> str:

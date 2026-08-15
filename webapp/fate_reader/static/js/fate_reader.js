@@ -1871,7 +1871,9 @@
   // their glued-sentence heuristics exist to repair. Reading the rows directly removes the guess.
   function readingText(el) {
     if (!el) return "";
-    var rows = el.querySelectorAll(".fr-daivan-item, .fr-plain-title, .fr-plain-item");
+    var rows = el.querySelectorAll(
+      ".fr-daivan-item, .fr-plain-title, .fr-plain-item, .fr-dv-story-title, .fr-dv-story-head, .fr-dv-story-line"
+    );
     if (!rows.length) return el.textContent.replace(/\n{2,}/g, "\n").trim();
     var out = [];
     for (var i = 0; i < rows.length; i++) {
@@ -1904,7 +1906,22 @@
     var out = [];
     var root = $("fr-daivan");
     var sum = root.querySelector(".fr-dv-summary");
-    if (sum) out.push(sum.textContent.replace(/\n{2,}/g, "\n").trim());
+    // The overview is now paragraphs plus a picture panel of block rows, so textContent alone would
+    // glue "…giao sang vận sau.Nói bằng hình ảnh:Bạn là một cái cây." into one run-on sentence for
+    // the email and PDF exports. Read the rows instead, exactly as readingText does.
+    if (sum) {
+      var rows = sum.querySelectorAll("h4, p, .fr-dv-story-title, .fr-dv-story-head, .fr-dv-story-line");
+      if (rows.length) {
+        var lines = [];
+        for (var r = 0; r < rows.length; r++) {
+          var row = rows[r].textContent.replace(/\s+/g, " ").trim();
+          if (row) lines.push(row);
+        }
+        out.push(lines.join("\n"));
+      } else {
+        out.push(sum.textContent.replace(/\n{2,}/g, "\n").trim());
+      }
+    }
     var periods = root.querySelectorAll(".fr-dv-period");
     for (var i = 0; i < periods.length; i++) {
       var label = periods[i].querySelector(".fr-dv-label");
@@ -3779,9 +3796,11 @@
         }
       }).catch(function () { /* the overview call below still renders the periods it returns */ })
       .then(function () {
-        // Step 2 — the overview.
+        // Step 2 — the overview. It now carries a second, plain-image layer under the technical
+        // pass, so it is a longer answer than the 20-40s one this wait was set for; the server
+        // gives it 150s, and giving up before it does would throw away a reading that arrived.
         return aiPost("/api/dai-van", { chart: state.chart, lang: lang, refresh: !!refresh },
-          { timeoutMs: 120000, priority: 11 });
+          { timeoutMs: 180000, priority: 11 });
       })
       .then(function (res) {
         if (!current()) return;
@@ -4017,6 +4036,39 @@
   var PLAIN_LABEL = /^\s*[-–—•*]?\s*(Nói gọn|In plain words)\s*[:：]\s*(.*)$/i;
   var PLAIN_BULLET = /^\s*[-–—•*]\s*/;
 
+  // The đại vận sections close with a second layer: the same argument retold as one sustained
+  // picture, in words carrying no terminology at all. Like the "Nói gọn" block it is lifted into a
+  // panel of its own — a reader who bounced off the technical pass is meant to be able to drop
+  // straight to it — but it is prose, not takeaways, so it keeps its own shape: the lines that title
+  // a stretch ("39-48 tuổi — Mười năm dao") or open the closing summary are set as headings and the
+  // rest read as short paragraphs.
+  var STORY_LABEL = /^\s*[-–—•*]?\s*(Nói bằng hình ảnh|In plain images)\s*[:：]\s*(.*)$/i;
+
+  function isStoryHead(text) {
+    if (/^[^:：]{1,60}[:：]$/.test(text)) return true;
+    return /^\s*\d{1,3}\s*(?:[-–—]|đến|to)\s*\d{1,3}\b.*[—–-]\s*\S/i.test(text);
+  }
+
+  function makeStoryPanel(target, labelText) {
+    var panel = document.createElement("div");
+    panel.className = "fr-dv-story";
+    var title = document.createElement("div");
+    title.className = "fr-dv-story-title";
+    title.textContent = labelText + ":";
+    panel.appendChild(title);
+    target.appendChild(panel);
+    return panel;
+  }
+
+  function addStoryLine(panel, line) {
+    var text = line.replace(PLAIN_BULLET, "").trim();
+    if (!text) return;
+    var row = document.createElement("div");
+    row.className = isStoryHead(text) ? "fr-dv-story-head" : "fr-dv-story-line";
+    row.textContent = text;
+    panel.appendChild(row);
+  }
+
   function addPlainItem(panel, line) {
     var text = line.replace(PLAIN_BULLET, "").trim();
     if (!text) return;
@@ -4030,10 +4082,22 @@
     target.innerHTML = "";
     var lines = text.split(/\n+/).filter(function (l) { return l.trim(); });
     var plain = null; // the conclusion panel, once its label line has been seen
+    var story = null; // the plain-image panel, once its label line has been seen
     lines.forEach(function (line) {
+      // Either label opens its own panel and takes everything after it. They never co-occur today
+      // — the aspect readings end in "Nói gọn", the đại vận readings in the picture — but a later
+      // label simply hands over, so a reading that grew both cannot glue one into the other.
+      var told = line.match(STORY_LABEL);
+      if (told) {
+        plain = null;
+        story = makeStoryPanel(target, told[1]);
+        addStoryLine(story, told[2] || "");
+        return;
+      }
       if (!plain) {
         var label = line.match(PLAIN_LABEL);
         if (label) {
+          story = null;
           plain = document.createElement("div");
           plain.className = "fr-plain";
           var title = document.createElement("div");
@@ -4044,6 +4108,10 @@
           addPlainItem(plain, label[2] || "");
           return;
         }
+      }
+      if (story) {
+        addStoryLine(story, line);
+        return;
       }
       // The block closes the reading, so everything after the label belongs to it.
       if (plain) {
@@ -4112,6 +4180,11 @@
 
   // The overview block, placed above the periods. Replaces whatever placeholder is standing in for
   // it, so the panel can show the periods first and fill the reading in when it arrives.
+  //
+  // The reading is two layers: a short technical pass, then the same life retold as one picture
+  // behind a "Nói bằng hình ảnh:" label. Everything from that label on is lifted into its own panel,
+  // because the whole point of the second layer is that a reader can skip to it — rendered as more
+  // identical <p>s it would be invisible.
   function renderDaiVanSummary(target, summary) {
     var old = target.querySelector(".fr-dv-summary");
     if (old) old.remove();
@@ -4121,10 +4194,24 @@
     var h = document.createElement("h4");
     h.textContent = t("daivan.summaryTitle");
     sum.appendChild(h);
+    var story = null;
     summary.split(/\n+/).forEach(function (para) {
-      if (!para.trim()) return;
+      var line = para.trim();
+      if (!line) return;
+      if (!story) {
+        var told = line.match(STORY_LABEL);
+        if (told) {
+          story = makeStoryPanel(sum, told[1]);
+          addStoryLine(story, told[2] || "");
+          return;
+        }
+      }
+      if (story) {
+        addStoryLine(story, line);
+        return;
+      }
       var p = document.createElement("p");
-      p.textContent = para.trim();
+      p.textContent = line;
       sum.appendChild(p);
     });
     target.insertBefore(sum, target.firstChild);

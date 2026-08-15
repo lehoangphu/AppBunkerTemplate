@@ -186,8 +186,8 @@ def _ensure_schema() -> bool:
 # that no two periods share a tứ hóa set, every stored reading still read the repeats as four
 # separate phases. Kinds absent from this map are version 1.
 _KIND_VERSION = {
-    "dai_van": 6,
-    "dai_van_detail": 5,
+    "dai_van": 7,
+    "dai_van_detail": 6,
     "aspects": 6,
     "aspect_group": 6,
     "aspect_detail": 6,
