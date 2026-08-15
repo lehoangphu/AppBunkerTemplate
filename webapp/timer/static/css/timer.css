@@ -257,11 +257,11 @@
 
 /* --- The finger-adjustable dials ------------------------------------------ */
 
-/* Hours, minutes and seconds are three identical dials. Each is dragged vertically with a finger
-   to change its value — dragging *up* increases it, the way a physical wheel would turn — and also
-   carries +/- buttons, because a drag is undiscoverable on a desktop and impossible with a
-   keyboard. `touch-action: none` is what stops the browser scrolling the page instead of giving us
-   the drag; without it the gesture is stolen before the first pointermove arrives. */
+/* Hours, minutes and seconds are three identical dials. Each is changed with its own `+` / `−`
+   buttons — a tap for one unit, a press-and-hold to repeat — and with the arrow keys when it has
+   focus (`role="spinbutton"`). There is deliberately **no** finger drag on the dial body: it
+   required `touch-action: none` on a control that fills most of a timer row, which swallowed the
+   page scroll and any press-and-hold starting on it. */
 .tm-dials {
   display: flex;
   align-items: stretch;
@@ -277,15 +277,8 @@
   background: var(--bg);
   padding: 0.3rem 0.2rem 0.35rem;
   text-align: center;
-  touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  cursor: ns-resize;
-}
-
-.tm-dial.is-dragging {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
 }
 
 .tm-dial-value {
@@ -320,6 +313,17 @@
   height: 2rem;
   border-radius: 50%;
   cursor: pointer;
+  /* A held button must not double as a double-tap-to-zoom target, and the long press must not
+     raise the phone's text-selection callout mid-hold. */
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.tm-dial-step:active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
 }
 
 .tm-item-total {

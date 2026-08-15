@@ -1,9 +1,9 @@
 # Timer — how it works
 
 A chain of countdowns that run one after another. You build a list of timers, adjust each one with
-your finger, press **Start** once, and the app walks the chain: when a timer reaches zero it sounds
-and the next one begins. Chains can be saved by purpose — yoga, meditation, a workout — and
-reopened later.
+its `+` / `−` buttons, press **Start** once, and the app walks the chain: when a timer reaches zero
+it sounds, the next one begins and is **announced out loud**. Chains can be saved by purpose — yoga,
+meditation, a workout — and reopened later.
 
 Built for the phone: the run controls stick to the top, the **add timer** button is pinned to the
 bottom of the screen, and the whole interface is bilingual (Vietnamese by default, English on a
@@ -64,24 +64,30 @@ advance sets `endsAt += next.seconds * 1000` — carried from the previous deadl
 On `visibilitychange` back to visible, `tick()` runs immediately and the wake lock is re-acquired
 (the system drops it when the page is hidden).
 
-### The finger dials
+### The dials
 
 Hours, minutes and seconds are three identical `.tm-dial` controls per timer.
 
-* **Vertical drag** changes the value, up for more, at `PIXELS_PER_UNIT` = **12 px per unit**. The
-  drag is tracked against the value it *started* from, not accumulated per event, so dragging back
-  to where the finger began lands exactly on the original number.
-* `touch-action: none` on the dial is load-bearing: without it the browser claims the gesture as a
-  page scroll and the first `pointermove` never arrives.
-* **`+` / `−` buttons** sit inside each dial, and arrow keys work on it (`role="spinbutton"`),
-  because a drag is undiscoverable with a mouse and impossible with a keyboard.
-* **A press that starts on one of those buttons must not start a drag.** `pointerdown` bubbles from
-  the button to the dial, and if the dial captures the pointer there, `pointerup` is retargeted to
-  the dial — so the browser dispatches the `click` to the dial and **the buttons silently stop
-  working**. The handler therefore returns early for a `pointerdown` inside `.tm-dial-step`. This
-  was a real bug, and its symptom is exactly "nothing happens", with no error anywhere.
+* **`+` / `−` buttons are the only pointer way to change a value**, one unit per tap. Arrow keys
+  work on the dial itself (`role="spinbutton"`, `tabIndex = 0`).
+* **Press and hold either button to repeat**: `HOLD_DELAY_MS` = **450 ms** before the repeat starts
+  (long enough that an ordinary tap is never read as a hold), then one unit every `HOLD_REPEAT_MS`
+  = **90 ms**. Without it a 45-minute step would cost 45 separate taps. The repeat passes
+  `skipPersist` to `afterEdit`, and the chain is written to `localStorage` once, when the finger
+  lifts — not eleven times a second.
+* **The trailing `click` after a hold is swallowed.** `pointerup` fires before `click`, so a hold
+  that already applied its own units would otherwise add one more.
+* `contextmenu` is prevented on the buttons, or a long press on a phone raises the text-selection
+  callout mid-hold; the buttons also carry `touch-action: manipulation` and
+  `-webkit-touch-callout: none`.
+* **There is deliberately no finger drag on the dial body, and it must not come back.** A vertical
+  drag used to set the value, but it required `touch-action: none` on a control that fills most of a
+  timer row: that swallows the page scroll over the whole chain and steals any press-and-hold that
+  starts on a dial. Removing it is what this app was explicitly asked for, and the CSS no longer
+  sets `touch-action` or `cursor: ns-resize` on `.tm-dial`.
 * The chain is **read-only while running** (`isLocked()`), because editing a step mid-countdown
-  would move the finish line under the user and change what Reset restores.
+  would move the finish line under the user and change what Reset restores. The hold checks
+  `isLocked()` on every tick, not just at `pointerdown`.
 
 ### Layout
 
@@ -106,6 +112,36 @@ supported. The `AudioContext` is created on the **Start click**, never at load: 
 let a page make noise before a gesture, and a context built at load time stays `suspended`, giving a
 chain that runs in complete silence. A screen wake lock is requested while running and released on
 pause, finish or reset.
+
+### Saying the start of every timer
+
+A chain is watched from a mat, a kitchen or a treadmill, where the screen is usually not being
+looked at, so **the start of every timer is also spoken** — the first one on the Start click, and
+each later one as the chain advances to it.
+
+* **What is said** is `speak.start`, built from three things the listener needs: the timer's name,
+  its length in hours/minutes/seconds, and that it is starting.
+  * Vietnamese: `"{name}, {duration} bắt đầu."` → *"Timer 1, 7 phút bắt đầu."*
+  * English: `"{name}, {duration}, starting."` → *"Timer 1, 1 hour 1 minute 5 seconds, starting."*
+  * The name is the step's own label, falling back to `step.default` (*"Hẹn giờ 3"* / *"Timer 3"*).
+  * `spokenDuration()` omits empty units — 90 s is *"1 phút 30 giây"*, not *"0 giờ 1 phút 30 giây"* —
+    and always says something, so a 0-second step is still *"0 giây"*. English pluralises
+    (`speak.hour` vs `speak.hours`).
+* **The language is the interface language**, not the browser's or the device's: `SPEECH_LANG` maps
+  `vi → vi-VN` and `en → en-US`. A voice is only forced when the engine actually has one for that
+  language; assigning a wrong-language voice makes it read Vietnamese with English phonetics, which
+  is worse than letting `utterance.lang` steer the default.
+* **Web Speech, not a server voice.** It needs no network, no key and no latency. `getVoices()` is
+  asked for once at load and again on `voiceschanged`, because most engines return an empty list
+  until they have loaded and the *first* announcement is the one that matters most.
+* **The first utterance is spoken from inside the Start click**, which is what unlocks speech on a
+  phone; every later announcement comes from a timer with no gesture behind it and would be blocked
+  had the engine never been used.
+* A `cancel()` immediately followed by `speak()` is dropped by Chrome, so when something is already
+  talking the new utterance is queued **80 ms** later. Pause and Reset call `stopSpeech()`, so a
+  step that has been abandoned does not keep talking.
+* Speech is a nicety and never load-bearing: every call is wrapped, and a browser with no
+  `speechSynthesis` runs exactly as before.
 
 ---
 
@@ -204,6 +240,7 @@ the App Service for this app.
 | Database | `persists` | Saving and the saved list are unavailable and say so. **Every timer, the built-in chains, and the whole run engine still work** — they never touch the database. |
 | Google sign-in | `signIn` / `signedIn` | Saving is closed ("sign in to save a chain"); the library still offers the built-in chains. Nothing else changes. |
 | Web Audio | — | No beeps; the chain still advances and the display still updates. |
+| Web Speech | — | No spoken announcement when a timer starts; the beeps, the display and the run are unchanged. Also the case on a browser that has voices but none for the interface language — it then reads the announcement in whatever the default voice is. |
 | Screen Wake Lock | — | The screen may sleep during a run; the deadline-based clock is still correct when it wakes. |
 | `localStorage` | — | The working chain and the language choice are not remembered between visits; everything else is unaffected. |
 
@@ -230,6 +267,10 @@ should still be able to pick "Meditation" and press Start.
 
 * **No reordering.** Timers can be added, edited and removed, but not dragged into a different
   order; rebuilding a step is the workaround.
+* **No spoken announcement on resume.** Only a *start* is announced — the first step on Start and
+  each later step as the chain reaches it. Resuming after a pause is not a start, so it is silent.
+* **Nothing is spoken when the chain finishes.** The end is three beeps and the done state; only
+  starts are said aloud.
 * **No repeat/loop step.** Interval chains are expanded into flat steps, so a 30-round chain is 60
   rows.
 * **No notification when the tab is closed.** The clock is in the page; if the browser evicts it

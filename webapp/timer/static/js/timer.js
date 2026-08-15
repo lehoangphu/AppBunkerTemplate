@@ -39,6 +39,13 @@
       "unit.hours": "Giờ",
       "unit.minutes": "Phút",
       "unit.seconds": "Giây",
+      "speak.start": "{name}, {duration} bắt đầu.",
+      "speak.hour": "{n} giờ",
+      "speak.hours": "{n} giờ",
+      "speak.minute": "{n} phút",
+      "speak.minutes": "{n} phút",
+      "speak.second": "{n} giây",
+      "speak.seconds": "{n} giây",
       "save.heading": "Lưu chuỗi này",
       "save.name": "Tên",
       "save.purpose": "Mục đích",
@@ -88,6 +95,13 @@
       "unit.hours": "Hours",
       "unit.minutes": "Minutes",
       "unit.seconds": "Seconds",
+      "speak.start": "{name}, {duration}, starting.",
+      "speak.hour": "{n} hour",
+      "speak.hours": "{n} hours",
+      "speak.minute": "{n} minute",
+      "speak.minutes": "{n} minutes",
+      "speak.second": "{n} second",
+      "speak.seconds": "{n} seconds",
       "save.heading": "Save this chain",
       "save.name": "Name",
       "save.purpose": "Purpose",
@@ -181,6 +195,10 @@
 
   // --- State -----------------------------------------------------------------
   const MAX_SECONDS = 24 * 3600 - 1;
+  // Hold-to-repeat on the +/- buttons: long enough that an ordinary tap is never read as a hold,
+  // fast enough that a whole hour is a couple of seconds of holding.
+  const HOLD_DELAY_MS = 450;
+  const HOLD_REPEAT_MS = 90;
   let seq = 0;
   let chain = [];
   let capabilities = { persists: false, signIn: false, signedIn: false };
@@ -326,6 +344,109 @@
     }
   }
 
+  // --- Speaking the start of a timer -----------------------------------------
+  // A chain is watched from a mat, a kitchen or a treadmill, where the screen is often not being
+  // looked at, so the start of every timer is also *said* — in whichever language the interface is
+  // in, with the timer's own name and its length. Web Speech is used rather than a server voice
+  // because it needs no network, no key and no latency, and it is absent on some browsers, in
+  // which case the app is exactly as it was before.
+  const SPEECH_LANG = { vi: "vi-VN", en: "en-US" };
+
+  function speechSynth() {
+    try {
+      return (window.speechSynthesis && window.SpeechSynthesisUtterance) ? window.speechSynthesis : null;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function pickVoice(tag) {
+    const synth = speechSynth();
+    if (!synth) {
+      return null;
+    }
+    let voices = [];
+    try { voices = synth.getVoices() || []; } catch (_e) { return null; }
+    const wanted = tag.toLowerCase();
+    const base = wanted.split("-")[0];
+    let exact = null;
+    let loose = null;
+    voices.forEach(function (voice) {
+      const code = (voice.lang || "").toLowerCase().replace("_", "-");
+      if (!exact && code === wanted) { exact = voice; }
+      if (!loose && code.split("-")[0] === base) { loose = voice; }
+    });
+    return exact || loose;
+  }
+
+  function say(text) {
+    const synth = speechSynth();
+    if (!synth || !text) {
+      return;
+    }
+    const tag = SPEECH_LANG[lang] || SPEECH_LANG.vi;
+
+    function utter() {
+      try {
+        const u = new window.SpeechSynthesisUtterance(text);
+        u.lang = tag;
+        // A voice is only forced when one for the right language exists; assigning a wrong-language
+        // voice makes the engine read Vietnamese with English phonetics, which is worse than the
+        // default. With no match at all, `lang` alone still steers most engines.
+        const voice = pickVoice(tag);
+        if (voice) {
+          u.voice = voice;
+        }
+        synth.speak(u);
+      } catch (_e) {
+        /* speech is a nicety: never let it break the run */
+      }
+    }
+
+    try {
+      // A step that has already been superseded must not still be talking over the current one.
+      if (synth.speaking || synth.pending) {
+        synth.cancel();
+        // Chrome drops an utterance queued in the same tick as a cancel; a beat later it speaks.
+        window.setTimeout(utter, 80);
+        return;
+      }
+    } catch (_e) {
+      /* fall through and just try to speak */
+    }
+    utter();
+  }
+
+  function spokenDuration(totalSeconds) {
+    const s = Math.max(0, Math.round(totalSeconds));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const parts = [];
+    if (h) { parts.push(t(h === 1 ? "speak.hour" : "speak.hours", { n: h })); }
+    if (m) { parts.push(t(m === 1 ? "speak.minute" : "speak.minutes", { n: m })); }
+    // Seconds are spoken when there are any, and when the whole thing is zero there has to be
+    // something to say.
+    if (sec || !parts.length) { parts.push(t(sec === 1 ? "speak.second" : "speak.seconds", { n: sec })); }
+    return parts.join(" ");
+  }
+
+  function stopSpeech() {
+    const synth = speechSynth();
+    if (!synth) {
+      return;
+    }
+    try { synth.cancel(); } catch (_e) { /* ignore */ }
+  }
+
+  function announceStart(index) {    const step = chain[index];
+    if (!step) {
+      return;
+    }
+    const name = (step.label && step.label.trim()) || defaultLabel(index);
+    say(t("speak.start", { name: name, duration: spokenDuration(step.seconds) }));
+  }
+
   let wakeLock = null;
 
   async function acquireWakeLock() {
@@ -388,17 +509,71 @@
       dial.setAttribute("aria-valuenow", String(current));
     }
 
-    function nudge(delta) {
+    function nudge(delta, skipPersist) {
       if (isLocked()) {
         return;
       }
       set(Math.max(0, Math.min(max, get() + delta)));
       paint();
-      afterEdit(step);
+      afterEdit(step, skipPersist);
     }
 
-    minus.addEventListener("click", function (e) { e.stopPropagation(); nudge(-1); });
-    plus.addEventListener("click", function (e) { e.stopPropagation(); nudge(1); });
+    // The +/- buttons are the only pointer way to change a value, so holding one repeats: reaching
+    // 45 minutes must not cost 45 separate taps now that the finger drag is gone.
+    function holdToRepeat(button, delta) {
+      let delayId = 0;
+      let repeatId = 0;
+      let repeated = false;
+
+      function stop() {
+        if (delayId) { clearTimeout(delayId); delayId = 0; }
+        if (repeatId) {
+          clearInterval(repeatId);
+          repeatId = 0;
+          // The repeat writes nothing per tick; the chain is stored once, when the finger lifts.
+          persistChain();
+        }
+      }
+
+      button.addEventListener("pointerdown", function (event) {
+        if (event.button !== 0 || isLocked()) {
+          return;
+        }
+        repeated = false;
+        stop();
+        delayId = setTimeout(function () {
+          delayId = 0;
+          repeatId = setInterval(function () {
+            if (isLocked()) {
+              stop();
+              return;
+            }
+            repeated = true;
+            nudge(delta, true);
+          }, HOLD_REPEAT_MS);
+        }, HOLD_DELAY_MS);
+      });
+
+      ["pointerup", "pointercancel", "pointerleave"].forEach(function (name) {
+        button.addEventListener(name, stop);
+      });
+      // A long press on a phone otherwise raises the text-selection/context menu mid-hold.
+      button.addEventListener("contextmenu", function (event) { event.preventDefault(); });
+
+      button.addEventListener("click", function (event) {
+        event.stopPropagation();
+        stop();
+        // A hold has already applied its own units; the trailing click must not add one more.
+        if (repeated) {
+          repeated = false;
+          return;
+        }
+        nudge(delta);
+      });
+    }
+
+    holdToRepeat(minus, -1);
+    holdToRepeat(plus, 1);
 
     dial.addEventListener("keydown", function (event) {
       if (event.key === "ArrowUp" || event.key === "ArrowRight") {
@@ -410,59 +585,10 @@
       }
     });
 
-    // Vertical finger drag. One unit per ~12px of travel, tracked against the value the drag
-    // started from rather than accumulated per event, so a slow drag back to where it began lands
-    // exactly on the original number instead of somewhere near it.
-    const PIXELS_PER_UNIT = 12;
-    let dragging = null;
-
-    dial.addEventListener("pointerdown", function (event) {
-      if (isLocked() || event.button !== 0) {
-        return;
-      }
-      // A press that starts on the +/- buttons is a tap, not a drag. Capturing the pointer here
-      // would retarget the pointerup to the dial, and the browser then dispatches the click to the
-      // dial rather than to the button — which silently disables both buttons, and with them the
-      // only way to adjust a timer without a drag (desktop, and any assistive pointer).
-      if (event.target && event.target.closest && event.target.closest(".tm-dial-step")) {
-        return;
-      }
-      dragging = { y: event.clientY, from: get(), moved: false, pointerId: event.pointerId };
-      dial.setPointerCapture(event.pointerId);
-      dial.classList.add("is-dragging");
-    });
-
-    dial.addEventListener("pointermove", function (event) {
-      if (!dragging) {
-        return;
-      }
-      // Up is more, the way a wheel would turn under the finger.
-      const delta = Math.round((dragging.y - event.clientY) / PIXELS_PER_UNIT);
-      const next = Math.max(0, Math.min(max, dragging.from + delta));
-      if (next !== get()) {
-        dragging.moved = true;
-        set(next);
-        paint();
-        afterEdit(step, true);
-      }
-      event.preventDefault();
-    });
-
-    function endDrag(event) {
-      if (!dragging) {
-        return;
-      }
-      try { dial.releasePointerCapture(dragging.pointerId); } catch (_e) { /* ignore */ }
-      dragging = null;
-      dial.classList.remove("is-dragging");
-      persistChain();
-      if (event) {
-        event.preventDefault();
-      }
-    }
-
-    dial.addEventListener("pointerup", endDrag);
-    dial.addEventListener("pointercancel", endDrag);
+    // No pointer handling on the dial body itself. A vertical finger drag used to change the value
+    // here, but it needed `touch-action: none` on a control that fills most of a timer row, which
+    // swallowed the page scroll and any press-and-hold that started on it. The +/- buttons (with
+    // hold-to-repeat, above) and the arrow keys are now the only ways to change a value.
 
     paint();
     dial.__paint = paint;
@@ -677,6 +803,7 @@
       }
       run.endsAt += chain[run.index].seconds * 1000;
       beep(2, 660);
+      announceStart(run.index);
     }
     renderRun();
     syncItemStates();
@@ -691,6 +818,7 @@
       run.remainingMs = remainingMs();
       run.status = "paused";
       stopTicking();
+      stopSpeech();
       releaseWakeLock();
     } else if (run.status === "paused") {
       run.endsAt = Date.now() + run.remainingMs;
@@ -703,6 +831,9 @@
       run.endsAt = Date.now() + chain[0].seconds * 1000;
       startTicking();
       acquireWakeLock();
+      // Spoken from inside the Start click, which is what unlocks speech on a phone; every later
+      // announcement in the chain then comes from a timer with no gesture behind it.
+      announceStart(0);
     }
     renderRun();
     syncItemStates();
@@ -711,6 +842,7 @@
 
   function resetRun() {
     stopTicking();
+    stopSpeech();
     releaseWakeLock();
     run.status = "idle";
     run.index = 0;
@@ -1027,6 +1159,20 @@
 
   applyStaticI18n();
   reflectLangButtons();
+  // Most engines fill the voice list asynchronously and return an empty array until they do, so it
+  // is asked for once at load — otherwise the very first announcement has no voice to choose from.
+  (function warmVoices() {
+    const synth = speechSynth();
+    if (!synth) {
+      return;
+    }
+    try { synth.getVoices(); } catch (_e) { /* ignore */ }
+    if (typeof synth.addEventListener === "function") {
+      synth.addEventListener("voiceschanged", function () {
+        try { synth.getVoices(); } catch (_e) { /* ignore */ }
+      });
+    }
+  })();
   if (!restoreChain()) {
     // A first visit gets a usable chain rather than an empty screen: two timers is the smallest
     // thing that demonstrates what "run one after another" means.
