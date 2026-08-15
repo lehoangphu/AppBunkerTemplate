@@ -727,6 +727,51 @@ comparison all inherit it) and, where the engine can simply state the fact, in t
    line pins down "hợp tác" at a Thân in Phu Thê / Nô Bộc / Thiên Di as *partnership* or *colleague*,
    because the risk stars there (`thanSatTinh`, which includes Thiên Không and Phá Toái) matter far
    more in a partnership than among colleagues.
+10. **Every technical claim is translated into plain words, and every aspect reading ends with a
+    plain-language conclusion.** See
+    [The reading says it twice](#the-reading-says-it-twice-once-technically-once-in-plain-words).
+
+### The reading says it twice: once technically, once in plain words
+
+The aspect reading was correct and unreadable at the same time. It named the stars, their
+brightness, the Tuần/Triệt and the tứ hóa — and stopped there, leaving the reader to work out for
+themselves what *"Tử Vi (Vượng), Thiên Tướng (Vượng), Địa Kiếp tại Quan Lộc"* is supposed to mean
+for a career. The app owner reported it plainly: the commentary is too technical and has no
+easy-to-understand interpretation. The fix is **not** to delete the technical argument — that is
+what makes a claim checkable — but to say the same thing a second time, in words the reader uses.
+
+So an aspect reading now has two layers, and they are not interchangeable:
+
+| Layer | Where | Rule |
+| ----- | ----- | ---- |
+| **Translate as you go** (`llm._PLAIN_BODY_VI` / `_EN`) | inside the technical body | every paragraph carries at least one sentence turning its evidence into ordinary life, written as `technical fact → what that means`. The arrow is required, because it is what stops the model restating jargon in longer jargon. |
+| **The closing block** (`llm._PLAIN_CLOSE_VI` / `_EN`) | last thing in the reading | a line reading exactly `Nói gọn:` / `In plain words:`, then **3–5** one-line takeaways, each opening `– `, each making one concrete point about the person's life. |
+
+**The closing block bans the vocabulary explicitly, by name.** Told only to "avoid jargon", the model
+keeps every star name and merely adds adjectives — so the ban lists the words: no star names, no
+palace names, and none of *Tuần, Triệt, hóa, Lộc, Quyền, Khoa, Kỵ, miếu, vượng, đắc, bình, hãm, tam
+hợp, xung chiếu, cách cục, ngũ hành, đại vận, lưu niên* (and the English equivalents). It is also
+barred from introducing anything the body did not argue: a plain summary that says something new is
+not a summary, it is an unsourced claim in easier words. Timing is allowed as an age or a calendar
+year (`"Từ 43 đến 52 tuổi…"`), never as a period's name.
+
+**The summary layer closes the same way, in one sentence.** Each of the eleven `/api/interpret`
+summaries must end with a plain-language sentence under the same ban, so the reader gets the point
+of an aspect without expanding it.
+
+**The block is rendered as a panel, not as three more paragraphs** (`renderReadingLines`,
+`.fr-plain`). The whole purpose is that a reader who does not read tử vi can skip straight to it, so
+the client detects the label line, lifts the takeaways out of the prose into a tinted block with an
+accent rule, and strips the leading dash (the CSS supplies the marker). Everything after the label
+belongs to the block, since it closes the reading by construction.
+
+**This is why the aspect detail moved to the larger token budget.** terra is a reasoning model and
+charges its thinking against the same ceiling as its prose: measured on one aspect reading, 2588 of
+the 3000 tokens went on reasoning, leaving 412 for the answer, which came back `incomplete` — cut
+off before its conclusion, and an empty one raises instead of rendering. The aspect detail therefore
+uses `llm._MAX_DETAIL_TOKENS` (6000), the same ceiling the đại vận detail already had, and
+`llm._empty_reason` now reports an exhausted budget as exactly that instead of "the model returned
+nothing".
 
 ### The Mệnh–Tài–Quan trine is read as one structure
 
@@ -776,7 +821,10 @@ Splitting summary from detail keeps each
 model call within its token budget and means only the aspects a reader opens cost a call; details are
 cached per aspect in `state.aspectDetails` for the session and cleared when a new chart is cast or the
 language switches. The detail is plain text (blank-line-separated paragraphs the client renders as
-structured lines, reusing `renderReadingLines`); `/api/interpret` still returns strict JSON.
+structured lines, reusing `renderReadingLines`), and it **ends with the `Nói gọn:` /
+`In plain words:` block** the client lifts into its own panel — see
+[The reading says it twice](#the-reading-says-it-twice-once-technically-once-in-plain-words);
+`/api/interpret` still returns strict JSON.
 
 **The đại vận reading is split into an overview and per-period detail so it stays readable.** A
 single running list of all twelve periods was long and shallow, and covered decades past 80 that no
@@ -843,8 +891,9 @@ comparable reader interprets. Instead:
   can-chi computed with `lunar.year_can_chi_name`), then a closing `Lưu ý:` with 2–3 things to keep
   across the period. All ten years of the period are read, including any past age 80 — the limit
   decides *which periods* are readable, not where one stops. It uses a larger token budget
-  (`llm._MAX_DETAIL_TOKENS`) than the other readings because ten detailed years plus the note would
-  otherwise be truncated. An `index` for a period beginning past 80 (or unknown) returns **502**
+  (`llm._MAX_DETAIL_TOKENS`) than the summary readings because ten detailed years plus the note would
+  otherwise be truncated; the aspect detail shares that ceiling for the same reason (its reasoning
+  plus its closing plain-language block do not fit in 3000). An `index` for a period beginning past 80 (or unknown) returns **502**
   `llm`; a missing/non-integer
   `index` returns **400** `invalid_request`. The client only ever posts an `index` drawn from the
   `periods[]` it was given. Because this is the heaviest model call in the app (measured ~20–30s), it
@@ -875,8 +924,9 @@ terra:
   structural-facts rewrite, then the just-finished-period anchor, then the arc-not-aspects scope);
   `dai_van_detail` is at **v5** (the same history minus that last one, which is overview-only);
   `aspects`
-  and `aspect_detail` are at **v5** (the persona change reaches them too, then the lifelong-portrait
-  rule for Tính cách tổng quan, then the whole-life summary scope and the natal-first rule);
+  and `aspect_detail` are at **v6** (the persona change reaches them too, then the lifelong-portrait
+  rule for Tính cách tổng quan, then the whole-life summary scope and the natal-first rule, then the
+  plain-language translation and closing block);
   `compare` and `compare_detail` are at **v3**; everything absent from the map is v1. The trine block
   moves every key by itself, since it is part of the brief — the bump is belt and braces for the
   prompt-only half of the same change.
@@ -1274,6 +1324,14 @@ with `MAIL_ERRORS = (AzureError, OSError, ValueError, RuntimeError)`.
   of spacing it into a false sentence end, and `INLINE_HEADING` will not promote a "Label:" that sits
   behind an initial. This is prose-shaping in the **email only** — the on-screen reading
   (`renderReadingLines`) splits on newlines and was never affected.
+- **A rendered reading is copied out row by row, not as one `textContent`.** The rendered rows are
+  block elements, so reading the container's `textContent` glued them into a run-on
+  (`"…ổn định.Nói gọn:– Bạn hợp…"`) and left the seam detectors above to guess where the line breaks
+  had been — the very defect they exist to repair, manufactured on the way in. `readingText()` walks
+  the rendered rows instead (`.fr-daivan-item`, `.fr-plain-title`, `.fr-plain-item`) and joins them
+  with newlines, restoring the takeaway's `– ` so the plain-language block survives into the email
+  and the PDF as its own labelled list. `sectionLines()` then strips that dash, because the renderer
+  below already draws a bullet and two markers would print.
 - **Status is per chart.** The “sent to …” confirmation (and any send error) is tied to the chart it
   was shown for, keyed by the loaded saved-chart id or, for a fresh cast, its birth inputs
   (`currentShareKey()` / `state.shareStatusKey`). `refreshShareSections()` — which runs on every chart

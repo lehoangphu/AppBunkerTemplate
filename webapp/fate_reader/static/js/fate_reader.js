@@ -1782,6 +1782,22 @@
     if (fallback) lines.push(fallback);
   }
 
+  // Copy a rendered reading back out as text, one rendered row per line. The rows are block
+  // elements, so textContent alone glues them into a run-on ("…ổn định.Nói gọn:– Bạn hợp…") and
+  // leaves the email/PDF collectors guessing where the seams were — which is exactly the defect
+  // their glued-sentence heuristics exist to repair. Reading the rows directly removes the guess.
+  function readingText(el) {
+    if (!el) return "";
+    var rows = el.querySelectorAll(".fr-daivan-item, .fr-plain-title, .fr-plain-item");
+    if (!rows.length) return el.textContent.replace(/\n{2,}/g, "\n").trim();
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+      var line = rows[i].textContent.replace(/\s+/g, " ").trim();
+      if (line) out.push(rows[i].className === "fr-plain-item" ? "– " + line : line);
+    }
+    return out.join("\n");
+  }
+
   function aspectsText() {
     var out = [];
     var cards = $("fr-aspects").querySelectorAll(".fr-aspect");
@@ -1794,7 +1810,7 @@
       if (h4) block.push("▸ " + h4.textContent.trim());
       if (sum) block.push(sum.textContent.trim());
       if (detail && !detail.hidden && detail.textContent.trim()) {
-        block.push(detail.textContent.replace(/\n{2,}/g, "\n").trim());
+        block.push(readingText(detail));
       }
       out.push(block.join("\n"));
     }
@@ -1813,7 +1829,7 @@
       var block = [];
       if (label) block.push("▸ " + label.textContent.trim());
       if (body && !body.hidden && body.textContent.trim()) {
-        block.push(body.textContent.replace(/\n{2,}/g, "\n").trim());
+        block.push(readingText(body));
       }
       out.push(block.join("\n"));
     }
@@ -2205,6 +2221,9 @@
     var out = [];
     String(body).split(/\n+/)
       .map(function (l) { return l.replace(/\s+/g, " ").trim(); })
+      // A takeaway from the plain-language block arrives as "– Bạn hợp…"; the renderer below turns
+      // every paragraph into a bullet already, so keeping the dash would print two markers.
+      .map(function (l) { return l.replace(/^[–—-]\s+/, ""); })
       .filter(function (l) { return l.length; })
       .forEach(function (line) {
         splitBlock(line).forEach(function (piece) { out.push(piece); });
@@ -3620,10 +3639,48 @@
   // Split an AI reading into structured lines: a leading marker (an age range, a civil year +
   // can-chi, or a "Lưu ý:" / "Notes:" label) is bolded, the rest is body text. Used by both the
   // per-decade detail and any list-style reading.
+  //
+  // An aspect reading ends with a plain-language conclusion — a "Nói gọn:" / "In plain words:"
+  // label followed by short one-line takeaways written without a single term of the subject. That
+  // block is the part a reader who does not read Tử Vi is meant to be able to jump straight to, so
+  // it is lifted out of the prose into a panel of its own rather than rendered as three more
+  // paragraphs carrying the same visual weight as the technical argument above them.
+  var PLAIN_LABEL = /^\s*[-–—•*]?\s*(Nói gọn|In plain words)\s*[:：]\s*(.*)$/i;
+  var PLAIN_BULLET = /^\s*[-–—•*]\s*/;
+
+  function addPlainItem(panel, line) {
+    var text = line.replace(PLAIN_BULLET, "").trim();
+    if (!text) return;
+    var item = document.createElement("div");
+    item.className = "fr-plain-item";
+    item.textContent = text;
+    panel.appendChild(item);
+  }
+
   function renderReadingLines(target, text) {
     target.innerHTML = "";
     var lines = text.split(/\n+/).filter(function (l) { return l.trim(); });
+    var plain = null; // the conclusion panel, once its label line has been seen
     lines.forEach(function (line) {
+      if (!plain) {
+        var label = line.match(PLAIN_LABEL);
+        if (label) {
+          plain = document.createElement("div");
+          plain.className = "fr-plain";
+          var title = document.createElement("div");
+          title.className = "fr-plain-title";
+          title.textContent = label[1] + ":";
+          plain.appendChild(title);
+          target.appendChild(plain);
+          addPlainItem(plain, label[2] || "");
+          return;
+        }
+      }
+      // The block closes the reading, so everything after the label belongs to it.
+      if (plain) {
+        addPlainItem(plain, line);
+        return;
+      }
       var item = document.createElement("div");
       item.className = "fr-daivan-item";
       // A civil year + can-chi marker ("2026 Bính Ngọ:"), an age range ("5-14 tuổi:"),

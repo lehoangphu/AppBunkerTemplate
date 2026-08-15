@@ -138,8 +138,8 @@ def _ensure_schema() -> bool:
 _KIND_VERSION = {
     "dai_van": 6,
     "dai_van_detail": 5,
-    "aspects": 5,
-    "aspect_detail": 5,
+    "aspects": 6,
+    "aspect_detail": 6,
     "compare": 3,
     "compare_detail": 3,
 }

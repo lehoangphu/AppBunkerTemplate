@@ -41,8 +41,13 @@ _TIMEOUT_SECONDS = 45
 # happy path and only turns a spurious timeout into a real answer.
 _DETAIL_TIMEOUT_SECONDS = 180
 _MAX_OUTPUT_TOKENS = 3000
-# A single đại vận detail covers up to ten years plus an opening theme and a closing note, so it needs
-# a larger budget than the aspect/overview readings or the final "Lưu ý" section is truncated.
+# Both on-demand detail readings need a larger budget than the summary layer, and for the same
+# reason: this is a reasoning model, and the reasoning is charged against the same ceiling as the
+# prose. Measured on one aspect reading, 2588 of 3000 tokens went on reasoning, leaving 412 for the
+# answer — which came back "incomplete", cut off before its closing plain-language block, and an
+# empty one raises rather than rendering. A đại vận detail has the same problem from the other end:
+# ten years plus an opening theme and a closing note simply do not fit. So aspect details and đại
+# vận details share this ceiling; the summary layer, which is 11 short paragraphs, does not need it.
 _MAX_DETAIL_TOKENS = 6000
 
 # The đại vận reading only covers major periods that **begin** at or before this age. Beyond ~80 the
@@ -1475,6 +1480,12 @@ def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
             + "Read each aspect from ITS OWN palace, lead with that palace's major stars and their "
             + "brightness (and any Tuần/Triệt covering it), and make every summary say something "
             + "that could only be said about THIS chart — no two summaries may make the same point. "
+            + "THE LAST SENTENCE OF EVERY KEY MUST BE PLAIN LANGUAGE: close by saying what that "
+            + "aspect means for the person's life in words a reader who has never read Tử Vi will "
+            + "understand — no star names, no palace names, and none of the words Tuần, Triệt, hóa, "
+            + "miếu, vượng, hãm, tam hợp, xung chiếu, cách cục, transformation, trine, facing "
+            + "palace. It must be specific enough that the reader could agree or disagree with it, "
+            + "never a sentence that stays true when you swap the subject. "
             + _SUMMARY_SCOPE_EN
             + "Add nothing outside the JSON object."
         )
@@ -1490,6 +1501,11 @@ def interpret_aspects(chart: dict, lang: str = "vi") -> dict:
             + "Mỗi khóa phải đọc ĐÚNG CUNG CỦA NÓ, mở đầu bằng chính tinh và độ sáng tại cung đó "
             + "(kèm Tuần/Triệt nếu có đè lên cung), và phải nói được điều chỉ đúng với lá số NÀY — "
             + "không khóa nào được lặp lại ý của khóa khác. "
+            + "CÂU CUỐI CỦA MỖI KHÓA PHẢI LÀ MỘT CÂU LỜI THƯỜNG: chốt lại ý nghĩa đời sống của khía "
+            + "cạnh đó bằng từ ngữ người chưa từng đọc Tử Vi vẫn hiểu — không tên sao, không tên "
+            + "cung, không dùng các chữ Tuần, Triệt, hóa, miếu, vượng, hãm, tam hợp, xung chiếu, "
+            + "cách cục. Câu đó phải cụ thể đến mức người đọc có thể gật đầu hoặc phản đối, không "
+            + "được là câu đổi tên ai cũng đúng. "
             + _SUMMARY_SCOPE_VI
             + "Không thêm chữ nào ngoài đối tượng JSON."
         )
@@ -1693,6 +1709,81 @@ _TONG_QUAN_NOTE_EN = (
 )
 
 
+# --- Saying it in words the reader actually uses --------------------------------------------------
+#
+# The deep aspect reading was correct and unreadable at the same time. Every paragraph named the
+# stars, their brightness, the Tuần/Triệt and the tứ hóa — and then stopped, leaving the reader to
+# work out for themselves what "Tử Vi (Vượng), Thiên Tướng (Vượng), Địa Kiếp tại Quan Lộc" is
+# supposed to mean for a career. The app owner put it plainly: the reading is too technical and has
+# no plain-language interpretation, so keep the technical argument but end with a conclusion an
+# ordinary reader can act on.
+#
+# So the shape is deliberately two-layer, and the layers are not interchangeable:
+#
+# * **Inside the body** the technical claim stays exactly as it was, but each paragraph must carry
+#   at least one sentence translating it into ordinary life — written as "fact → what that means",
+#   because the arrow is what stops the model from simply restating the jargon in longer jargon.
+# * **At the end**, a "Nói gọn" block of 3-5 one-line takeaways with NO terminology at all. It is a
+#   separate block rather than a final paragraph so the reader can skip straight to it, and so the
+#   renderer can lift it out of the prose and show it as the conclusion it is.
+#
+# The banned-vocabulary list is spelled out rather than left to "avoid jargon": asked only to be
+# accessible, a model keeps the star names and merely adds adjectives, which is the failure this
+# replaces. The block is also barred from introducing anything the body did not argue — a plain
+# summary that says something new is not a summary, it is an unsourced claim in easier words.
+PLAIN_LABEL_VI = "Nói gọn"
+PLAIN_LABEL_EN = "In plain words"
+
+_PLAIN_BODY_VI = (
+    " DỊCH NGAY SANG LỜI THƯỜNG (áp dụng cho toàn bộ phần luận): giữ nguyên phần kĩ thuật — tên "
+    "sao, độ sáng, Tuần/Triệt, tứ hóa, tên cung — nhưng MỖI đoạn phải có ít nhất MỘT câu dịch dữ "
+    "kiện kĩ thuật đó sang đời sống thật, bằng từ ngữ người chưa từng đọc Tử Vi vẫn hiểu. Viết "
+    "theo lối 'dữ kiện kĩ thuật → điều đó nghĩa là gì trong đời sống', dùng đúng dấu '→' để nối. "
+    "Câu lời thường phải ngắn và dứt khoát, nói về việc người này hợp gì, không hợp gì, thường gặp "
+    "chuyện gì, nên chọn thế nào — không được là câu đổi tên ai cũng đúng."
+)
+
+_PLAIN_CLOSE_VI = (
+    f" BẮT BUỘC KẾT THÚC BẰNG KHỐI '{PLAIN_LABEL_VI}': sau phần luận kĩ thuật, viết một dòng riêng "
+    f"đúng bằng '{PLAIN_LABEL_VI}:' rồi 3-5 dòng, mỗi dòng bắt đầu bằng '– ' và chỉ gồm MỘT câu "
+    "(nhiều nhất hai câu rất ngắn). Đây là phần kết luận dành cho người chưa từng đọc Tử Vi: "
+    "TUYỆT ĐỐI không có tên sao, không tên cung, không dùng các chữ Tuần, Triệt, hóa, Lộc, Quyền, "
+    "Khoa, Kỵ, miếu, vượng, đắc, bình, hãm, tam hợp, xung chiếu, cách cục, ngũ hành, đại vận, lưu "
+    "niên hay bất kỳ thuật ngữ nào khác của môn này. Mỗi dòng nói MỘT điều cụ thể về đời sống — "
+    "cái gì hợp, cái gì không hợp, chuyện gì lặp lại, nên chọn thế nào — cụ thể đến mức người đọc "
+    "có thể gật đầu hoặc phản đối. Chỉ được chốt lại những gì đã luận ở trên, không thêm luận cứ "
+    "mới, không chép lại nguyên văn câu nào ở trên, không dọa, và không khuyên sáo rỗng kiểu 'nên "
+    "cân bằng công việc và nghỉ ngơi'. Nếu cần nêu thời điểm thì dùng tuổi hoặc năm dương lịch, "
+    "không gọi tên vận."
+)
+
+_PLAIN_BODY_EN = (
+    " TRANSLATE AS YOU GO (applies to the whole reading): keep the technical argument — star names, "
+    "brightness, Tuần/Triệt, the transformations, palace names — but EVERY paragraph must carry at "
+    "least ONE sentence turning that evidence into ordinary life, in words a reader who has never "
+    "read Tử Vi will understand. Write it as 'technical fact → what that means in real life', using "
+    "the '→' arrow to join the two. The plain sentence must be short and definite — what this "
+    "person suits, what they do not, what keeps recurring, how they should choose — never a "
+    "sentence that stays true when you swap the subject."
+)
+
+_PLAIN_CLOSE_EN = (
+    f" YOU MUST END WITH AN '{PLAIN_LABEL_EN}' BLOCK: after the technical reading, write a line of "
+    f"its own reading exactly '{PLAIN_LABEL_EN}:', then 3-5 lines, each starting with '– ' and "
+    "holding ONE sentence (at most two very short ones). This is the conclusion for a reader who "
+    "has never read Tử Vi: it may contain NO star names, NO palace names, and none of the words "
+    "Tuần, Triệt, hóa, Lộc, Quyền, Khoa, Kỵ, miếu, vượng, đắc, bình, hãm, tam hợp, xung chiếu, cách "
+    "cục, ngũ hành, đại vận, lưu niên, transformation, trine, facing palace, major period — no "
+    "terminology of this subject at all. Each line makes ONE concrete point about the person's life "
+    "— what suits them, what does not, what keeps recurring, how to choose — specific enough that "
+    "the reader could agree or disagree with it. Conclude only what the reading above argued: add "
+    "no new evidence, repeat no sentence from above verbatim, do not alarm, and no empty advice of "
+    "the 'balance work and rest' kind. If you need to place something in time, use an age or a "
+    "calendar year, never a period's name."
+)
+
+
+
 def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
     """A deep, structured reading of ONE life aspect, fetched on demand when the reader expands it.
 
@@ -1766,9 +1857,12 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
             + "đại vận timeline; give concrete age ranges, đại vận and calendar years where the chart "
             + "supports it."
             + aspect_note
+            + _PLAIN_BODY_EN
             + " Write 6-12 sentences in natural English. Do not use JSON or Markdown headers; write plain "
-            + "paragraphs separated by a single blank line. Do not break a paragraph mid-sentence or mid-thought. "
+            + "paragraphs separated by a single blank line (the closing block below is the one exception, "
+            + "and is written line by line as specified). Do not break a paragraph mid-sentence or mid-thought. "
             + "Do not invent stars that are not in the chart."
+            + _PLAIN_CLOSE_EN
         )
         user = f"CHART:\n{brief}\n\nASPECT TO INTERPRET IN DEPTH: {label}"
     else:
@@ -1826,11 +1920,14 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
             + "hưởng, thế ngũ hành, các quan hệ địa chi, và dòng đại vận; đưa ra khoảng tuổi, đại vận "
             + "và năm dương lịch cụ thể khi lá số cho phép."
             + aspect_note
+            + _PLAIN_BODY_VI
             + " Viết 6-12 câu tiếng Việt tự nhiên. Không dùng JSON hay tiêu đề Markdown; chỉ các đoạn "
-            + "văn thường cách nhau bằng một dòng trống. Không cắt ngang một đoạn văn hoặc ý tưởng. Không bịa thêm sao không có trong lá số."
+            + "văn thường cách nhau bằng một dòng trống (riêng khối kết luận nói dưới đây là ngoại lệ, "
+            + "viết theo từng dòng đúng như quy định). Không cắt ngang một đoạn văn hoặc ý tưởng. Không bịa thêm sao không có trong lá số."
+            + _PLAIN_CLOSE_VI
         )
         user = f"LÁ SỐ:\n{brief}\n\nKHÍA CẠNH CẦN LUẬN GIẢI SÂU: {label}"
-    text = _respond(instructions, user, _MAX_OUTPUT_TOKENS, timeout=_DETAIL_TIMEOUT_SECONDS)
+    text = _respond(instructions, user, _MAX_DETAIL_TOKENS, timeout=_DETAIL_TIMEOUT_SECONDS)
     if not text.strip():
         raise LLMError(
             "Mô hình không trả về nội dung luận giải hợp lệ."
@@ -2444,8 +2541,26 @@ def _respond(instructions: str, input_text: str, max_output_tokens: int, timeout
 
     text = _extract_text(raw)
     if not text:
-        raise LLMError("Mô hình không trả về nội dung nào.")
+        raise LLMError(_empty_reason(raw))
     return text
+
+
+def _empty_reason(raw: str) -> str:
+    """Why a reply carried no text — so an exhausted token budget is not reported as a blank model.
+
+    A reasoning model spends the same ceiling on thinking and on prose, so a budget that is too small
+    comes back ``status: incomplete`` with the whole allowance burnt on reasoning. That is a
+    configuration fault with an obvious fix, and it used to reach the log as "the model returned
+    nothing", which points at the wrong thing entirely.
+    """
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return "Mô hình không trả về nội dung nào."
+    if isinstance(data, dict) and data.get("status") == "incomplete":
+        reason = (data.get("incomplete_details") or {}).get("reason") or "incomplete"
+        return f"Mô hình dừng giữa chừng ({reason}) nên không có nội dung để hiển thị."
+    return "Mô hình không trả về nội dung nào."
 
 
 def _extract_text(raw: str) -> str:
