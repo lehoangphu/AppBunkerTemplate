@@ -113,6 +113,24 @@ invariant that catches the whole class of error rather than the one instance of 
     `TAM_HOP_COMPLETE`. And a formation is evaluated against **occurrences**, not a set of branches,
     so tự hình requires the chi in two real places: an anchor is one cell however many things make
     it interesting, which is what had the engine publishing a tự hình on a board with one Ngọ.
+27. **The zyzy audit (A1–A10): the canonical layer was right and its consumers were not.** Ten defects
+    were filed against the 6/5/1987 reading, and every one survived because the seam between a
+    correct fact and the sentence quoting it had nothing checking it. So: branch ids are unique and
+    `Tỵ` never resolves to `Tý` (the tone-stripped lookup that "repaired" *Nô Bộc gốc tại Tỵ* into
+    the shipped *Mệnh gốc tại Tỵ*); the four Bát Tự pillars are canonical anchors, so a chi's
+    relation to the tứ trụ is an *answer* and "không có quan hệ" is checkable; group completion is
+    decided on **distinct** members, so Hợi + Mão + Mão is a PARTIAL Mộc cục missing Mùi rather than
+    a complete trine; every relation fact carries the boards its participants came from, so
+    [NATAL, ANNUAL, NATAL] is marked mixed and refused by `mixed_layer_synthesis = DENY`; a flanking
+    claim scoped to the annual board may not name the chi the *natal* pair flanks; a hóa and a star
+    are joined only by `canon.transformation_label`, so "Hóa Khoa Cự Môn" cannot be written for a Cự
+    Môn carrying Quyền and Kỵ; every age span comes from one `PeriodRef` (23–32 tuổi is 2009–2018,
+    ten ages and ten years, with the Bát Tự pillar on its own clock); the appendix keeps the rule
+    *definition* (all six lục hợp, Thìn–Dậu included) apart from what this chart matched; a report is
+    one content-addressed snapshot whose cache key carries the registry hash; and `AUDITED` requires
+    `SOURCE_PENDING == 0`. Ten mutations — one per filed defect — each have to break at least one of
+    these, and a synthetic corpus covers all twelve branches, all six codes and all three completion
+    states so none of it is true only for one birth date.
 """
 
 from __future__ import annotations
@@ -125,8 +143,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fate_reader import (  # noqa: E402
-    bazi, canon, compare, layers, llm, pdf, provenance, relations, render, strength, synthesis,
-    ten_gods, tuvi,
+    bazi, canon, compare, layers, llm, pdf, periods, provenance, relations, render, strength,
+    synthesis, ten_gods, tuvi,
 )
 from fate_reader.llm import (  # noqa: E402
     _chart_brief,
@@ -3075,6 +3093,679 @@ def check_render_structure(chart: dict) -> None:
     )
 
 
+# ---------------------------------------------------------------------------------------------------
+# 26. The zyzy audit — canonical facts, layer scope, group completion, timeline and the release gate.
+#
+# The 2026 audit of the 6/5/1987 profile filed ten defects (A1–A10). Every one of them turned out to
+# be a *consumer* fault sitting on top of a correct canonical layer: the arithmetic was right and the
+# thing reading it was not. So these checks are deliberately written against the seams rather than
+# against the tables — the branch ids, the pillar-context relation answer, the layer signature, the
+# PeriodRef, the appendix split and the release gate — plus the ten mutations of §C4, each of which
+# must break at least one of them.
+# ---------------------------------------------------------------------------------------------------
+
+
+def check_branch_identity() -> None:
+    """A1/A2 — twelve branches, twelve ids, and Tý never answers for Tỵ."""
+    codes = list(relations._BRANCH_CODES)
+    check(len(set(codes)) == 12, f"internal id địa chi phải đôi một khác nhau, đang là {codes}")
+    check(
+        relations.branch_code(0) != relations.branch_code(5),
+        "Tý và Tỵ đang dùng chung một internal id — đúng lỗi A2",
+    )
+    for index in range(12):
+        name = relations.branch_vi(index)
+        check(
+            synthesis.branch_from_text(name) == index,
+            f"branch_from_text('{name}') phải trả về {index}, đang là "
+            f"{synthesis.branch_from_text(name)}",
+        )
+    # The tone-stripped form is genuinely ambiguous, so the resolver must refuse rather than pick.
+    check(
+        synthesis.branch_from_text("Ty") == -1,
+        "'Ty' không dấu là nhập nhằng giữa Tý và Tỵ; resolver phải từ chối chứ không được đoán",
+    )
+    check(
+        synthesis._strip_tones("Tý") == synthesis._strip_tones("Tỵ"),
+        "giả định của test sai: Tý và Tỵ phải trùng nhau khi bỏ dấu",
+    )
+
+
+def check_relation_registry_contract() -> None:
+    """A7 — the registry declares its own shape, and the shape is the classical one."""
+    for code, expected in relations.GROUP_COUNTS.items():
+        actual = len(relations.groups_for(code))
+        check(actual == expected, f"{code} phải có {expected} nhóm, đang có {actual}")
+    check(
+        len(relations.GROUPS) == relations.GROUP_TOTAL,
+        f"registry phải có {relations.GROUP_TOTAL} nhóm, đang có {len(relations.GROUPS)}",
+    )
+    liu_he = {
+        tuple(sorted(group.participants)) for group in relations.groups_for(relations.REL_LIU_HE)
+    }
+    check(
+        (4, 9) in liu_he,
+        "lục hợp thiếu cặp Thìn–Dậu — đúng lỗi A7",
+    )
+    check(len(relations.registry_hash()) == 16, "registry_hash phải là một chuỗi hash ổn định")
+    manifest = relations.registry_manifest()
+    check(
+        len(manifest) == len(relations.GROUPS),
+        "registry_manifest phải liệt kê TOÀN BỘ nhóm, không phải nhóm đã khớp",
+    )
+    # 12 × 12, total and symmetric — and every answer re-derived from GROUPS rather than trusted.
+    # Re-derivation is what catches a consumer (or a monkeypatch) answering from its own table: a
+    # second implementation can be well-formed and still disagree, and "well-formed" is all a check
+    # on the shape of the value can ever prove.
+    for a in range(12):
+        for b in range(12):
+            code = relations.relation(a, b)
+            check(
+                code in relations.BRANCH_RELATIONS,
+                f"quan hệ {a}-{b} trả về mã lạ: {code}",
+            )
+            check(
+                code == relations.relation(b, a),
+                f"quan hệ {a}-{b} không đối xứng",
+            )
+            covering = [
+                group.code for group in relations.GROUPS
+                if group.covers(a, b) and group.kind != relations.KIND_SELF
+            ]
+            if a == b:
+                expected = relations.REL_SAME_BRANCH
+            else:
+                expected = next(
+                    (c for c in relations.PRECEDENCE if c in covering),
+                    relations.REL_NO_RELATION,
+                )
+            check(
+                code == expected,
+                f"quan hệ {relations.branch_vi(a)}–{relations.branch_vi(b)} phải là {expected} "
+                f"theo bảng chuẩn + PRECEDENCE, đang là {code}",
+            )
+    # The four pinned regressions of the precedence declaration.
+    for a, b, expected in (
+        (5, 8, relations.REL_LIU_HE),        # Tỵ – Thân: binding beats breaking
+        (3, 10, relations.REL_LIU_HE),       # Mão – Tuất
+        (0, 3, relations.REL_TUONG_HINH),    # Tý – Mão, vô lễ
+        (3, 6, relations.REL_TUONG_PHA),     # Mão – Ngọ
+    ):
+        check(
+            relations.relation(a, b) == expected,
+            f"{relations.branch_vi(a)}–{relations.branch_vi(b)} phải là {expected}, đang là "
+            f"{relations.relation(a, b)}",
+        )
+
+
+def check_group_completion() -> None:
+    """A4 — completion is decided on distinct members; a repeated chi only raises multiplicity."""
+    partial = relations.resolve_group_status("TAM_HOP:MAO_MUI_HOI", [11, 3, 3])
+    check(partial is not None, "không tra được nhóm TAM_HOP:MAO_MUI_HOI")
+    check(
+        partial.completion_status == relations.COMPLETION_PARTIAL,
+        f"Hợi + Mão + Mão phải là PARTIAL, đang là {partial.completion_status} — đúng lỗi A4",
+    )
+    check(list(partial.missing) == [7], f"phải thiếu Mùi, đang thiếu {list(partial.missing)}")
+    check(
+        partial.multiplicity.get(3) == 2,
+        f"Mão phải có multiplicity 2, đang là {partial.multiplicity.get(3)}",
+    )
+    complete = relations.resolve_group_status("TAM_HOP:MAO_MUI_HOI", [11, 3, 7])
+    check(
+        complete.completion_status == relations.COMPLETION_COMPLETE,
+        "Hợi + Mão + Mùi phải là COMPLETE",
+    )
+    none = relations.resolve_group_status("TAM_HOP:MAO_MUI_HOI", [0, 5])
+    check(none.completion_status == relations.COMPLETION_NONE, "Tý + Tỵ không chạm nhóm Mộc cục")
+    check(
+        relations.resolve_group_status("TAM_HOP:MAO_MUI_HOI", []) is not None,
+        "resolve_group_status phải trả lời được cả trên board rỗng",
+    )
+    check(
+        relations.group_by_id("NO_SUCH_GROUP") is None
+        and relations.resolve_group_status("NO_SUCH_GROUP", [0]) is None,
+        "group id lạ phải trả None, không được đoán",
+    )
+
+
+def check_pillar_relations(chart: dict) -> None:
+    """A3 — every vận chi has a canonical answer against the tứ trụ, and none of them is empty."""
+    pillars = canon.pillar_branches(chart)
+    check(
+        pillars == [3, 5, 3, 5],
+        f"tứ trụ của lá số này phải là Mão·Tỵ·Mão·Tỵ, đang là {pillars}",
+    )
+    # Exactly the table the audit filed under A3.
+    expected = {
+        7: {3: relations.REL_TAM_HOP},                     # Mùi – Mão
+        8: {5: relations.REL_LIU_HE},                      # Thân – Tỵ
+        9: {3: relations.REL_LUC_XUNG, 5: relations.REL_TAM_HOP},   # Dậu – Mão / Dậu – Tỵ
+        10: {3: relations.REL_LIU_HE},                     # Tuất – Mão
+        11: {3: relations.REL_TAM_HOP, 5: relations.REL_LUC_XUNG},  # Hợi – Mão / Hợi – Tỵ
+        0: {3: relations.REL_TUONG_HINH},                  # Tý – Mão
+        1: {5: relations.REL_TAM_HOP},                     # Sửu – Tỵ
+    }
+    for branch, wanted in expected.items():
+        answer = canon.pillar_relations(chart, branch)
+        check(
+            not answer["isEmpty"],
+            f"{relations.branch_vi(branch)} bị báo là không có quan hệ với tứ trụ — đúng lỗi A3",
+        )
+        got = {pair["pillarBranch"]: pair["dominant"] for pair in answer["pairs"]}
+        for pillar_branch, code in wanted.items():
+            check(
+                got.get(pillar_branch) == code,
+                f"{relations.branch_vi(branch)}–{relations.branch_vi(pillar_branch)} phải là "
+                f"{code}, đang là {got.get(pillar_branch)}",
+            )
+    # A4 in its filed form: Hợi against Mão·Tỵ·Mão·Tỵ is a partial Mộc cục missing Mùi.
+    hoi = canon.pillar_relations(chart, 11)
+    moc = next(g for g in hoi["groups"] if g["groupId"] == "TAM_HOP:MAO_MUI_HOI")
+    check(
+        moc["completionStatus"] == relations.COMPLETION_PARTIAL and moc["missingVi"] == ["Mùi"],
+        f"Hợi + Mão + Mão phải là PARTIAL thiếu Mùi, đang là {moc['completionStatus']} "
+        f"thiếu {moc['missingVi']} — đúng lỗi A4",
+    )
+    check(
+        moc["multiplicity"].get("MAO") == 2,
+        "hai Mão phải hiện ra là multiplicity 2, không phải hai thành viên phân biệt",
+    )
+
+
+def check_relation_layers(chart: dict) -> None:
+    """A6 — a relation fact carries the boards its participants came from, and mixed is marked."""
+    facts = canon.branch_relation_facts(chart)
+    for fact in facts:
+        check(
+            "layerSignature" in fact.detail and "mixedLayer" in fact.detail,
+            f"dữ kiện quan hệ {fact.subject} thiếu layer signature",
+        )
+        # Completion reaches a consumer in exactly one of the two canonical shapes: a pair fact
+        # carries ``groupStatus`` (how complete each group it belongs to is), a formation fact
+        # carries ``status`` + ``missing`` directly. Demanding both would be a second representation
+        # of one thing, which is the defect, not the fix.
+        check(
+            "groupStatus" in fact.detail
+            or (
+                fact.detail.get("status") in relations.FORMATION_STATUSES
+                and "missing" in fact.detail
+            ),
+            f"dữ kiện quan hệ {fact.subject} không nói được nhóm của nó đã đủ bộ hay chưa",
+        )
+    hoa_cuc = [f for f in facts if f.subject == "DAN_NGO_TUAT"]
+    check(bool(hoa_cuc), "không tìm thấy dữ kiện Dần–Ngọ–Tuất trên lá số này")
+    if hoa_cuc:
+        fact = hoa_cuc[0]
+        check(
+            fact.detail["mixedLayer"] is True,
+            "Dần(NATAL) – Ngọ(ANNUAL 2026) – Tuất(NATAL) phải bị đánh dấu mixedLayer — đúng lỗi A6",
+        )
+        check(
+            fact.detail.get("diagnosticOnly") is True,
+            "nhóm trộn lớp chỉ được giữ làm geometric diagnostic, không được dùng để tổng hợp",
+        )
+    check(
+        synthesis.MIXED_LAYER_SYNTHESIS == synthesis.POLICY_DENY,
+        "chính sách mặc định phải là mixed_layer_synthesis = DENY",
+    )
+    check(
+        not synthesis.layer_signature_allows(["NATAL", "NATAL", "NATAL"], []),
+        "rule khai same-layer không được phép khớp trên tập dữ kiện trộn lớp",
+    )
+    check(
+        synthesis.layer_signature_allows(["NATAL"], ["NATAL", "ANNUAL"]),
+        "rule khai NATAL phải khớp được khi các bên cùng có lớp NATAL",
+    )
+    check(
+        synthesis.layer_signature_allows(["NATAL", "ANNUAL"], []),
+        "một cross-layer rule khai rõ hai lớp thì mới được phép chạy trên dữ kiện trộn lớp",
+    )
+
+
+def check_period_refs(chart: dict) -> None:
+    """A9 — one canonical period per đại vận, ten ages and ten years, two systems kept apart."""
+    decades = periods.tuvi_decades(chart)
+    check(len(decades) == 12, f"phải có 12 đại vận, đang có {len(decades)}")
+    for period in decades:
+        span = period.end_year_inclusive - period.start_year_inclusive + 1
+        check(
+            span == periods.TUVI_DECADE_LENGTH,
+            f"{period.period_id} phủ {span} năm, phải là {periods.TUVI_DECADE_LENGTH}",
+        )
+        check(period.age_system == periods.AGE_TUOI_MU, f"{period.period_id} phải dùng tuổi mụ")
+    target = periods.decade_for_ages(chart, 23, 32)
+    check(target is not None, "không tra được đại vận 23–32 tuổi")
+    check(
+        (target.start_year_inclusive, target.end_year_inclusive) == (2009, 2018),
+        f"23–32 tuổi phải là 2009–2018, đang là {target.start_year_inclusive}–"
+        f"{target.end_year_inclusive} — đúng lỗi A9",
+    )
+    check(
+        target.year_for_age(23) == 2009 and target.year_for_age(32) == 2018,
+        "year_for_age phải khớp với hai đầu của khoảng",
+    )
+    # An eleven-year decade may not be constructed at all.
+    try:
+        periods.PeriodRef(
+            system=periods.SYSTEM_TUVI_DECADE,
+            age_system=periods.AGE_TUOI_MU,
+            birth_year=1987,
+            start_age=23,
+            end_age=33,
+        )
+    except periods.PeriodError:
+        pass
+    else:
+        check(False, "PeriodRef phải từ chối một đại vận Tử Vi dài 11 tuổi")
+    # And the Bát Tự pillar is a different object on a different clock.
+    pillars = (chart.get("baziLuck") or {}).get("pillars") or []
+    if pillars:
+        luck = periods.bazi_luck(chart, pillars[0])
+        check(
+            luck.system == periods.SYSTEM_BAZI_LUCK_PILLAR
+            and luck.age_system == periods.AGE_DECIMAL,
+            "trụ đại vận Bát Tự phải mang hệ và thang tuổi riêng",
+        )
+        check(
+            luck.label_vi != target.label_vi,
+            "hai hệ phải có nhãn khác nhau để không bị nhập vào cùng một khoảng năm",
+        )
+    try:
+        periods.PeriodRef(
+            system=periods.SYSTEM_TUVI_DECADE,
+            age_system=periods.AGE_DECIMAL,
+            birth_year=1987,
+            start_age=23,
+            end_age=32,
+        )
+    except periods.PeriodError:
+        pass
+    else:
+        check(False, "đại vận Tử Vi không được mang thang tuổi thập phân của Bát Tự")
+
+
+def check_release_gate() -> None:
+    """A10 — AUDITED requires zero SOURCE_PENDING, and nothing may override that."""
+    status = synthesis.report_status()
+    pending = synthesis.source_pending_modules()
+    check(
+        status["sourcePendingCount"] == len(pending),
+        "số module chưa khóa nguồn phải khớp với danh sách",
+    )
+    if pending:
+        check(
+            status["status"] == synthesis.REPORT_STATUS_DRAFT_UNVERIFIED_SOURCE,
+            f"còn {len(pending)} module SOURCE_PENDING thì trạng thái phải là "
+            f"{synthesis.REPORT_STATUS_DRAFT_UNVERIFIED_SOURCE}, đang là {status['status']} — "
+            "đúng lỗi A10",
+        )
+    else:
+        check(
+            status["status"] == synthesis.REPORT_STATUS_AUDITED,
+            "đã khóa đủ nguồn thì trạng thái phải là AUDITED",
+        )
+    check(
+        relations.SOURCE_ID in set(canon.FACT_SOURCES.values()),
+        f"{relations.SOURCE_ID} phải có mặt trong source inventory của lớp dữ kiện "
+        f"({sorted(set(canon.FACT_SOURCES.values()))})",
+    )
+
+
+def check_basis_split(chart: dict) -> None:
+    """A7/A8 — the appendix keeps rule definitions and actual matches apart, and both are derived."""
+    basis = synthesis.reading_basis(chart)
+    check("ruleDefinitions" in basis, "appendix thiếu phần định nghĩa quy tắc (full applicability)")
+    check("relationMatches" in basis, "appendix thiếu phần đối chiếu thực tế trên lá số")
+    check("reportStatus" in basis, "appendix thiếu trạng thái phát hành (AUDITED / DRAFT)")
+    definitions = {item["code"]: item for item in basis["ruleDefinitions"]}
+    for code, expected in relations.GROUP_COUNTS.items():
+        entry = definitions.get(code)
+        check(entry is not None, f"phần định nghĩa thiếu hẳn mã {code}")
+        if entry is not None:
+            check(
+                entry["actualCount"] == expected,
+                f"{code} phải khai đủ {expected} nhóm trong phần định nghĩa, đang là "
+                f"{entry['actualCount']}",
+            )
+    liu_he = definitions.get(relations.REL_LIU_HE) or {"groups": []}
+    pairs = {tuple(group["participantsVi"]) for group in liu_he["groups"]}
+    check(
+        ("Thìn", "Dậu") in pairs,
+        "phần định nghĩa Lục Hợp vẫn thiếu Thìn–Dậu — đúng lỗi A7",
+    )
+    # Every match must be traceable to a fact id, and none may be a hand-written entry.
+    fact_ids = set(canon.canonical_facts(chart)["index"])
+    for match in basis["relationMatches"]:
+        check(
+            match["factId"] in fact_ids,
+            f"đối chiếu quan hệ {match['factId']} không truy được về dữ kiện chuẩn — appendix phải "
+            "sinh từ execution trace, không viết tay",
+        )
+    check(
+        len(basis["relationMatches"]) < len(relations.GROUPS) * 2,
+        "phần đối chiếu đang liệt kê nhiều hơn số khớp thật, nhiều khả năng đã trộn với định nghĩa",
+    )
+
+
+def check_snapshot(chart: dict) -> None:
+    """B1/B9 — one immutable snapshot, content-addressed, with the registry hash in its cache key."""
+    first = canon.report_snapshot(chart)
+    second = canon.report_snapshot(chart)
+    check(
+        first["snapshotId"] == second["snapshotId"],
+        "hai lần tính cùng một lá số phải cho cùng snapshot_id",
+    )
+    for key in (
+        "snapshotId", "inputHash", "rulesetId", "rulesetVersion",
+        "relationRegistryVersion", "relationRegistryHash", "sourceRegistryHash",
+        "canonicalFacts", "reportStatus",
+    ):
+        check(key in first, f"snapshot thiếu trường bắt buộc {key}")
+    other = canon.report_snapshot(tuvi.build_chart(5, 2, 1992, 5, "nam", 2026).to_dict())
+    check(
+        other["snapshotId"] != first["snapshotId"],
+        "hai lá số khác nhau không được ra cùng một snapshot_id",
+    )
+    key = canon.snapshot_cache_key(chart)
+    check(
+        relations.registry_hash() in key and relations.REGISTRY_VERSION in key,
+        f"cache key phải chứa relation registry version và hash, đang là {key}",
+    )
+
+
+def check_zyzy_prose(chart: dict) -> None:
+    """C3 — the sentences the audit filed are rejected, and the corrected ones pass untouched."""
+    filed = [
+        ("A1", "Đại vận này có Hóa Khoa Cự Môn – Hóa Kỵ Cự Môn cùng đóng tại Mão.",
+         synthesis.VIOLATION_TRANSFORMATION_PAIR),
+        ("A2", "Mệnh gốc tại Tỵ nên bạn hay phải xoay xở một mình.",
+         synthesis.VIOLATION_ANCHOR_BRANCH),
+        ("A2", "Giai đoạn này rời khỏi Mệnh gốc tại Tỵ.",
+         synthesis.VIOLATION_ANCHOR_BRANCH),
+        ("A3", "Mùi không có quan hệ với Mão, Tỵ trong tứ trụ.",
+         synthesis.VIOLATION_FALSE_NO_RELATION),
+        ("A3", "Thân không có quan hệ với Mão, Tỵ.",
+         synthesis.VIOLATION_FALSE_NO_RELATION),
+        ("A3", "Tuất không có quan hệ với tứ trụ.",
+         synthesis.VIOLATION_FALSE_NO_RELATION),
+        ("A3", "Hợi không có quan hệ với bốn chi gốc.",
+         synthesis.VIOLATION_FALSE_NO_RELATION),
+        ("A4", "Hợi cùng Mão năm và Mão ngày làm thành thế hội ba chi.",
+         synthesis.VIOLATION_GROUP_NOT_COMPLETE),
+        ("A5", "Lưu Mệnh năm 2026 tại Ngọ bị L.Kình – L.Đà giáp.",
+         synthesis.VIOLATION_GIAP_LAYER),
+        ("A9", "Đại vận 23–32 tuổi, khoảng 2010–2020, là quãng bạn lập nghiệp.",
+         synthesis.VIOLATION_PERIOD_SPAN),
+    ]
+    for issue, sentence, expected in filed:
+        codes = {v["code"] for v in synthesis.validate_narrative(sentence, chart)}
+        check(
+            expected in codes,
+            f"{issue}: câu đã ship '{sentence}' phải bị chặn bằng {expected}, đang là "
+            f"{sorted(codes) or 'không bị chặn gì cả'}",
+        )
+
+    corrected = [
+        "Hóa Quyền Cự Môn của đại vận và Hóa Kỵ Cự Môn của nguyên cục được đọc độc lập.",
+        "Mệnh của bàn đại vận 53–62 tại Tỵ, đóng trên Nô Bộc gốc tại Tỵ.",
+        "Hợi và Mão cùng thuộc nhóm Tam Hợp Hợi–Mão–Mùi, nhưng chưa đủ bộ vì thiếu Mùi.",
+        "Kình Dương và Đà La nguyên cục giáp Thiên Di gốc tại Ngọ.",
+        "Đại vận Tử Vi 23–32 tuổi: 2009–2018.",
+        "Bạn thường tự xoay xở khi gặp việc khó, và điều đó khiến bạn vững hơn.",
+    ]
+    for sentence in corrected:
+        violations = synthesis.validate_narrative(sentence, chart)
+        check(
+            not violations,
+            f"câu đã sửa đúng lại bị chặn: '{sentence}' → "
+            f"{[v['code'] for v in violations]}",
+        )
+
+    # The deterministic renderer is the only thing allowed to join a hóa to a star.
+    facts = [
+        f for f in canon.transformation_facts(chart)
+        if f.detail.get("starCode") == "CU_MON"
+    ]
+    labels = {canon.transformation_label(f) for f in facts}
+    check(
+        "Hóa Khoa Cự Môn" not in labels,
+        f"renderer sinh ra nhãn sai: {sorted(labels)} — đúng lỗi A1",
+    )
+    check(
+        "Hóa Quyền Cự Môn" in labels and "Hóa Kỵ Cự Môn" in labels,
+        f"renderer phải sinh đủ Hóa Quyền và Hóa Kỵ cho Cự Môn, đang là {sorted(labels)}",
+    )
+    qualified = {canon.transformation_label_with_layer(f) for f in facts}
+    check(
+        "Hóa Quyền Cự Môn của đại vận" in qualified,
+        f"nhãn phải mang được lớp của chu kỳ sinh ra nó, đang là {sorted(qualified)}",
+    )
+
+
+def check_zyzy_mutations(chart: dict) -> None:
+    """C4 — ten deliberate mutations, each of which at least one check above must catch.
+
+    A mutation that still passes means the suite is decorative. Each block below breaks exactly one
+    invariant, asserts that something fails, and restores the module state before the next one.
+    """
+    def fails(fn, *args) -> bool:
+        before = len(failures)
+        fn(*args)
+        broke = len(failures) > before
+        del failures[before:]
+        return broke
+
+    # 1. Hóa Quyền Cự Môn → Hóa Khoa Cự Môn.
+    check(
+        synthesis.VIOLATION_TRANSFORMATION_PAIR
+        in {
+            v["code"]
+            for v in synthesis.validate_narrative("Hóa Khoa Cự Môn của đại vận.", chart)
+        },
+        "mutation 1 (Quyền→Khoa cho Cự Môn) không bị bắt",
+    )
+
+    # 2. Tý and Tỵ sharing one internal id.
+    original_codes = relations._BRANCH_CODES
+    try:
+        relations._BRANCH_CODES = tuple(
+            "TY" if index in (0, 5) else code for index, code in enumerate(original_codes)
+        )
+        check(fails(check_branch_identity), "mutation 2 (Tý và Tỵ dùng chung id) không bị bắt")
+    finally:
+        relations._BRANCH_CODES = original_codes
+
+    # 3. Thìn–Dậu removed from lục hợp.
+    original_groups = relations.GROUPS
+    original_by_code = relations._GROUPS_BY_CODE
+    try:
+        relations.GROUPS = tuple(
+            group for group in original_groups
+            if not (group.code == relations.REL_LIU_HE and set(group.participants) == {4, 9})
+        )
+        relations._GROUPS_BY_CODE = {
+            code: tuple(g for g in relations.GROUPS if g.code == code)
+            for code in relations.PRECEDENCE
+        }
+        check(
+            fails(check_relation_registry_contract),
+            "mutation 3 (xóa Thìn–Dậu khỏi lục hợp) không bị bắt",
+        )
+    finally:
+        relations.GROUPS = original_groups
+        relations._GROUPS_BY_CODE = original_by_code
+
+    # 4. Hợi + Mão + Mão counted as a complete trine.
+    original_resolve = relations.resolve_group_status
+    try:
+        def lenient(group_id, context_branches):
+            match = original_resolve(group_id, context_branches)
+            if match is None:
+                return None
+            occurrences = [b for b in context_branches if b in set(match.group.participants)]
+            if len(occurrences) >= 3:
+                return relations.RelationGroupMatch(
+                    group=match.group,
+                    present_distinct=match.present_distinct,
+                    multiplicity=match.multiplicity,
+                    missing=(),
+                    completion_status=relations.COMPLETION_COMPLETE,
+                )
+            return match
+
+        relations.resolve_group_status = lenient
+        check(fails(check_group_completion), "mutation 4 (đếm trùng Mão thành đủ bộ) không bị bắt")
+    finally:
+        relations.resolve_group_status = original_resolve
+
+    # 5. The annual Kình–Đà pair allowed to flank Ngọ.
+    check(
+        synthesis.VIOLATION_GIAP_LAYER
+        in {
+            v["code"]
+            for v in synthesis.validate_narrative(
+                "Năm 2026, L.Kình Dương và L.Đà La giáp cung tại Ngọ.", chart
+            )
+        },
+        "mutation 5 (cho cặp lưu giáp Ngọ) không bị bắt",
+    )
+
+    # 6. Mixed-layer synthesis allowed.
+    original_policy = synthesis.MIXED_LAYER_SYNTHESIS
+    try:
+        synthesis.MIXED_LAYER_SYNTHESIS = synthesis.POLICY_ALLOW
+        check(
+            fails(check_relation_layers, chart),
+            "mutation 6 (cho phép tổng hợp [NATAL, ANNUAL, NATAL]) không bị bắt",
+        )
+    finally:
+        synthesis.MIXED_LAYER_SYNTHESIS = original_policy
+
+    # 7. A consumer answering from its own relation table.
+    original_relation = relations.relation
+    try:
+        relations.relation = lambda a, b: relations.REL_NO_RELATION
+        check(
+            fails(check_relation_registry_contract),
+            "mutation 7 (consumer dùng bảng quan hệ riêng) không bị bắt",
+        )
+    finally:
+        relations.relation = original_relation
+
+    # 8. A cache key that ignores the registry hash.
+    original_key = canon.snapshot_cache_key
+    try:
+        canon.snapshot_cache_key = lambda chart, period_index=None: "static-key"
+        check(fails(check_snapshot, chart), "mutation 8 (cache bỏ qua registry hash) không bị bắt")
+    finally:
+        canon.snapshot_cache_key = original_key
+
+    # 9. 2009–2018 rewritten as 2010–2020.
+    check(
+        synthesis.VIOLATION_PERIOD_SPAN
+        in {
+            v["code"]
+            for v in synthesis.validate_narrative("Đại vận 23–32 tuổi là 2010–2020.", chart)
+        },
+        "mutation 9 (đổi 2009–2018 thành 2010–2020) không bị bắt",
+    )
+
+    # 10. An AUDITED build while a module is still SOURCE_PENDING.
+    original_status = synthesis.report_status
+    try:
+        synthesis.report_status = lambda: {
+            "status": synthesis.REPORT_STATUS_AUDITED,
+            "sourcePendingCount": len(synthesis.source_pending_modules()),
+            "sourcePending": synthesis.source_pending_modules(),
+        }
+        check(
+            fails(check_release_gate),
+            "mutation 10 (build AUDITED dù còn SOURCE_PENDING) không bị bắt",
+        )
+    finally:
+        synthesis.report_status = original_status
+
+
+def check_relation_corpus() -> None:
+    """C5 — a synthetic corpus, so nothing above can be true only for 6/5/1987.
+
+    Every branch, every code, every completion state, one/two/three occurrences, and both charts in
+    which Tý and Tỵ appear together. No fixture here is keyed on a birth date, a name or a filename.
+    """
+    seen_codes: set[str] = set()
+    for a in range(12):
+        for b in range(12):
+            seen_codes.update(relations.relation_codes(a, b))
+            seen_codes.add(relations.relation(a, b))
+    for code in relations.PRECEDENCE:
+        check(code in seen_codes, f"corpus 12×12 không phủ được mã {code}")
+    check(
+        relations.REL_SAME_BRANCH in seen_codes,
+        "corpus phải phủ cả SAME_BRANCH",
+    )
+
+    # Completion in all three states, for every tam hợp group.
+    for group in relations.groups_for(relations.REL_TAM_HOP):
+        members = list(group.participants)
+        none = relations.resolve_group_status(group.group_id, [])
+        partial = relations.resolve_group_status(group.group_id, members[:1] * 3)
+        complete = relations.resolve_group_status(group.group_id, members)
+        check(none.completion_status == relations.COMPLETION_NONE, f"{group.group_id}: NONE sai")
+        check(
+            partial.completion_status == relations.COMPLETION_PARTIAL,
+            f"{group.group_id}: một chi lặp ba lần vẫn phải là PARTIAL",
+        )
+        check(
+            complete.completion_status == relations.COMPLETION_COMPLETE,
+            f"{group.group_id}: đủ ba chi phân biệt phải là COMPLETE",
+        )
+
+    # Tự hình needs the branch twice, and nothing else does.
+    for group in relations.groups_for(relations.REL_TUONG_HINH):
+        if group.kind != relations.KIND_SELF:
+            continue
+        one = relations.resolve_group_status(group.group_id, list(group.participants))
+        two = relations.resolve_group_status(group.group_id, list(group.participants) * 2)
+        check(
+            one.completion_status == relations.COMPLETION_PARTIAL,
+            f"{group.group_id}: một lần xuất hiện chưa thành tự hình",
+        )
+        check(
+            two.completion_status == relations.COMPLETION_COMPLETE,
+            f"{group.group_id}: hai lần xuất hiện phải thành tự hình",
+        )
+
+    # Charts across genders, yang and yin years, and a chart carrying both Tý and Tỵ.
+    for dd, mm, yy, hour, gender, view in CASES:
+        chart = tuvi.build_chart(dd, mm, yy, hour, gender, view).to_dict()
+        label = f"{dd}/{mm}/{yy} {hour}h {gender}"
+        for period in periods.tuvi_decades(chart):
+            span = period.end_year_inclusive - period.start_year_inclusive + 1
+            check(
+                span == periods.TUVI_DECADE_LENGTH,
+                f"{label}: {period.period_id} phủ {span} năm",
+            )
+        pillars = canon.pillar_branches(chart)
+        check(len(pillars) == 4, f"{label}: phải có đủ bốn trụ, đang có {len(pillars)}")
+        for branch in range(12):
+            answer = canon.pillar_relations(chart, branch)
+            check(
+                isinstance(answer["isEmpty"], bool),
+                f"{label}: pillar_relations({branch}) phải trả lời dứt khoát",
+            )
+            if answer["pairs"]:
+                check(
+                    not answer["isEmpty"],
+                    f"{label}: {relations.branch_vi(branch)} có cặp quan hệ mà vẫn báo isEmpty",
+                )
+        for fact in canon.branch_relation_facts(chart):
+            check(
+                "mixedLayer" in fact.detail,
+                f"{label}: dữ kiện {fact.subject} thiếu layer signature",
+            )
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -3084,6 +3775,11 @@ def main() -> int:
     check_branch_relation_sources()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
+    check_branch_identity()
+    check_relation_registry_contract()
+    check_group_completion()
+    check_release_gate()
+    check_relation_corpus()
     for dd, mm, yy, hour, gender, view in CASES:
         chart = tuvi.build_chart(dd, mm, yy, hour, gender, view).to_dict()
         label = f"{dd}/{mm}/{yy} {hour}h {gender} xem {view}"
@@ -3144,6 +3840,14 @@ def main() -> int:
     check_branch_relation_facts(zyzy)
     check_branch_relation_formation_sweep(zyzy, "6/5/1987 10h nữ xem 2026")
     check_rule_layer(zyzy)
+    # The 2026 audit of this same profile — A1..A10, then the ten mutations that must break them.
+    check_pillar_relations(zyzy)
+    check_relation_layers(zyzy)
+    check_period_refs(zyzy)
+    check_basis_split(zyzy)
+    check_snapshot(zyzy)
+    check_zyzy_prose(zyzy)
+    check_zyzy_mutations(zyzy)
 
     if failures:
         print(f"{len(failures)} lỗi:")
@@ -3195,7 +3899,20 @@ def main() -> int:
         "TUONG_PHA, lint cấm mọi consumer tính toán từ mã đại diện, ba mức MEMBERSHIP / PARTIAL / "
         "COMPLETE được phân biệt (Hợi–Mão = TAM_HOP_PARTIAL, Hợi–Mão–Mùi = TAM_HOP_COMPLETE, "
         "Dần–Tỵ–Thân = TAM_HINH_COMPLETE), tương hình khai đủ hướng quan hệ, và tự hình chỉ thành "
-        "khi một chi có ít nhất hai occurrence độc lập (một Thìn thì không, hai Thìn ở hai trụ thì có)."
+        "khi một chi có ít nhất hai occurrence độc lập (một Thìn thì không, hai Thìn ở hai trụ thì "
+        "có); "
+        "và đợt audit zyzy (A1–A10) đã khóa các mối nối: 12 internal id địa chi đôi một khác nhau "
+        "nên Tỵ không còn bị đọc thành Tý, tứ trụ Bát Tự là anchor chuẩn nên 'không có quan hệ' là "
+        "một câu kiểm chứng được, đủ bộ tính trên thành viên PHÂN BIỆT (Hợi + Mão + Mão là PARTIAL "
+        "thiếu Mùi), mọi dữ kiện quan hệ mang layer signature nên [NATAL, ANNUAL, NATAL] bị đánh "
+        f"dấu trộn lớp và bị chặn bởi mixed_layer_synthesis = {synthesis.MIXED_LAYER_SYNTHESIS}, "
+        "thế giáp lưu niên không được mượn chi bị cặp nguyên cục giáp, nhãn 'Hóa + tên sao' chỉ do "
+        "renderer sinh từ chính dữ kiện, mọi mốc năm đọc từ một PeriodRef duy nhất (23–32 tuổi = "
+        f"2009–2018, đúng {periods.TUVI_DECADE_LENGTH} tuổi / {periods.TUVI_DECADE_LENGTH} năm), "
+        f"appendix tách hẳn định nghĩa quy tắc (đủ {relations.GROUP_COUNTS[relations.REL_LIU_HE]} "
+        "cặp lục hợp, có Thìn–Dậu) khỏi phần đã khớp, báo cáo là một snapshot content-addressed có "
+        "registry hash trong cache key, trạng thái phát hành hiện là "
+        f"{synthesis.report_status()['status']} — và 10 mutation của §C4 đều bị bắt."
     )
     return 0
 

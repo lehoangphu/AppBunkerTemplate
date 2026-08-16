@@ -98,6 +98,8 @@ without a cycle. :mod:`fate_reader.canon` re-exports it as the canonical fact la
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 
 from .lunar import CHI
@@ -662,3 +664,216 @@ def liu_he_partner(branch: int) -> int:
             other = [b for b in group.participants if b != index]
             return other[0]
     return -1
+
+
+# --- The registry contract ------------------------------------------------------------------------
+#
+# The table above is the doctrine; this part is the *contract* over it. An appendix that lists five
+# lục hợp pairs and a registry that holds six cannot both be right, and the way that shipped was a
+# report which printed the groups it had **matched** under a heading promising the whole rule. So the
+# registry now states its own shape, versions it, and hashes it — a consumer can assert the count it
+# expects, and a cache keyed on the hash cannot survive a doctrine edit.
+
+#: The declared size of every code in :data:`GROUPS`. Asserted by the audit; a change here is a
+#: doctrine change and must come with a :data:`REGISTRY_VERSION` bump and a note saying why.
+GROUP_COUNTS = {
+    REL_LIU_HE: 6,
+    REL_LUC_XUNG: 6,
+    REL_TAM_HOP: 4,
+    REL_LUC_HAI: 6,
+    REL_TUONG_HINH: 7,
+    REL_TUONG_PHA: 6,
+}
+
+#: 6 + 6 + 4 + 6 + 7 + 6. Stated once so a missing group is a failed assertion, not a short list.
+GROUP_TOTAL = 35
+
+#: Bumped whenever a group is added, removed or re-coded. Caches and snapshots carry it.
+REGISTRY_VERSION = "1.0"
+
+#: The registry's identity string — what a cache key and a snapshot record.
+REGISTRY_ID = f"{SOURCE_ID}@{REGISTRY_VERSION}"
+
+
+def registry_manifest() -> list[dict]:
+    """**Every** canonical group, whether or not it is on any board — the rule *definition*.
+
+    This is the half of the appendix that must never be filtered by what a particular chart matched.
+    :func:`fate_reader.synthesis.reading_basis` publishes it beside the matches, and the two are
+    labelled differently on purpose.
+    """
+    return [group.to_dict() for group in GROUPS]
+
+
+def registry_hash() -> str:
+    """A content hash over the whole table — codes, participants, kinds and variants.
+
+    Any edit to the doctrine changes this string, which is what makes a stale cache detectable
+    instead of merely unlikely.
+    """
+    payload = json.dumps(
+        [
+            [group.code, list(group.participants), group.kind, group.variant]
+            for group in GROUPS
+        ],
+        ensure_ascii=False,
+        sort_keys=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def registry_fingerprint() -> dict:
+    """Version + hash + counts, the block a snapshot or a cache key embeds."""
+    return {
+        "sourceId": SOURCE_ID,
+        "registryId": REGISTRY_ID,
+        "version": REGISTRY_VERSION,
+        "hash": registry_hash(),
+        "total": len(GROUPS),
+        "counts": {code: len(groups_for(code)) for code in PRECEDENCE},
+    }
+
+
+# --- Pair membership vs group completion ------------------------------------------------------------
+#
+# These are two different questions and conflating them is what let "Hợi + Mão + Mão" be read as a
+# complete Hợi–Mão–Mùi trine. A *pair* asks whether two branches share a group; *completion* asks
+# whether a group's members are all on a given board. A duplicated branch raises multiplicity and
+# nothing else — two Mão do not stand in for Mùi — so completion is decided on the **distinct** set.
+
+#: A group whose members are all present.
+COMPLETION_COMPLETE = "COMPLETE"
+#: At least one member present, at least one missing.
+COMPLETION_PARTIAL = "PARTIAL"
+#: No member present.
+COMPLETION_NONE = "NONE"
+
+
+@dataclass(frozen=True)
+class RelationGroupMatch:
+    """How much of one canonical group is standing on a board.
+
+    ``multiplicity`` counts occurrences (a branch listed twice counts twice) and is reporting only —
+    :attr:`completion_status` is decided by ``set(group_members) <= set(present_distinct)`` and by
+    nothing else. ``participant_occurrences >= 3`` is the test this type exists to make unwritable.
+    """
+
+    group: BranchRelation
+    present_distinct: tuple[int, ...]
+    multiplicity: dict[int, int]
+    missing: tuple[int, ...]
+    completion_status: str
+
+    @property
+    def relation_code(self) -> str:
+        return self.group.code
+
+    @property
+    def group_id(self) -> str:
+        return self.group.group_id
+
+    @property
+    def is_complete(self) -> bool:
+        return self.completion_status == COMPLETION_COMPLETE
+
+    def to_dict(self) -> dict:
+        return {
+            "relationCode": self.group.code,
+            "groupId": self.group.group_id,
+            "variant": self.group.variant,
+            "kind": self.group.kind,
+            "groupMembers": list(self.group.participants),
+            "groupMembersVi": [branch_vi(b) for b in self.group.participants],
+            "presentDistinct": list(self.present_distinct),
+            "presentDistinctVi": [branch_vi(b) for b in self.present_distinct],
+            "multiplicity": {branch_code(b): n for b, n in sorted(self.multiplicity.items())},
+            "missing": list(self.missing),
+            "missingVi": [branch_vi(b) for b in self.missing],
+            "completionStatus": self.completion_status,
+            "sourceId": SOURCE_ID,
+            "registryVersion": REGISTRY_VERSION,
+        }
+
+
+def _occurrences(context_branches) -> dict[int, int]:
+    counts: dict[int, int] = {}
+    for branch in context_branches or ():
+        index = branch_index(branch)
+        if index is not None:
+            counts[index] = counts.get(index, 0) + 1
+    return counts
+
+
+def group_by_id(group_id: str) -> BranchRelation | None:
+    """One canonical group by its :attr:`BranchRelation.group_id`."""
+    for group in GROUPS:
+        if group.group_id == group_id:
+            return group
+    return None
+
+
+def resolve_group_status(group_id: str, context_branches) -> RelationGroupMatch | None:
+    """How complete ``group_id`` is over ``context_branches`` — the group-level question, **total**.
+
+    Returns ``None`` for an unknown group id rather than guessing.
+
+    The COMPLETE/PARTIAL decision is :func:`formation_for`'s, not a second implementation of it —
+    there is one completion algorithm in this module and this delegates to it. What this adds is
+    *totality*: ``formation_for`` deliberately reports nothing for a group with fewer than two
+    members on the board, because "nothing is forming here" is the right answer for a fact layer,
+    whereas a consumer asking "may I write đủ bộ?" needs an answer for **every** group — including
+    ``NONE`` and the one-member ``PARTIAL``. Multiplicity is carried for reporting only; it never
+    decides completion.
+    """
+    group = group_by_id(group_id)
+    if group is None:
+        return None
+    counts = _occurrences(context_branches)
+    members = tuple(group.participants)
+    formed = formation_for(group, list(context_branches or ()))
+    if formed is not None:
+        status, present, missing = formed.status, formed.present, formed.missing
+    else:
+        # Below the threshold a formation reports: nothing here, or a single member.
+        present = tuple(b for b in members if counts.get(b, 0) > 0)
+        if group.kind == KIND_SELF:
+            missing = () if counts.get(members[0], 0) >= 2 else members
+        else:
+            missing = tuple(b for b in members if counts.get(b, 0) == 0)
+        status = COMPLETION_PARTIAL if present else COMPLETION_NONE
+    return RelationGroupMatch(
+        group=group,
+        present_distinct=tuple(present),
+        multiplicity={b: counts.get(b, 0) for b in members},
+        missing=tuple(missing),
+        completion_status=status,
+    )
+
+
+def resolve_pair_relations(a: int, b: int) -> tuple[BranchRelation, ...]:
+    """Every group covering ``a`` and ``b`` — the pair-level question, lossless.
+
+    The named half of :func:`relations_between`; both exist so a caller has to say which of the two
+    questions it is asking. ``resolve_pair_relations`` never says anything about whether a trine is
+    complete — that is :func:`resolve_group_status`.
+    """
+    return relations_between(a, b)
+
+
+def group_matches(context_branches, codes=None) -> tuple[RelationGroupMatch, ...]:
+    """Every group with at least one member on the board, each with its completion status.
+
+    This is what a report shows when it wants to say "Hợi và Mão cùng thuộc nhóm Tam Hợp
+    Hợi–Mão–Mùi, nhưng chưa đủ bộ vì thiếu Mùi" — the pair membership and the missing member come
+    from one object, so the two halves of the sentence cannot disagree.
+    """
+    wanted = set(codes) if codes else None
+    out: list[RelationGroupMatch] = []
+    for group in GROUPS:
+        if wanted is not None and group.code not in wanted:
+            continue
+        match = resolve_group_status(group.group_id, context_branches)
+        if match is not None and match.completion_status != COMPLETION_NONE:
+            out.append(match)
+    return tuple(out)

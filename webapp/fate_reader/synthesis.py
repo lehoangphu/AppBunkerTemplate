@@ -93,6 +93,104 @@ NO_SYNTHESIS_RULE = "NO_SYNTHESIS_RULE"
 #: What a module emits when its source has not been verified (§1).
 SOURCE_PENDING = "SOURCE_PENDING"
 
+# --- §16 Mixed-layer synthesis is denied by default -------------------------------------------------
+#
+# Dần–Ngọ–Tuất is a valid trine wherever you find it. It is *not* a valid conclusion when Dần is a
+# natal cell, Ngọ is the 2026 annual Mệnh and Tuất is natal again — that is three boards read as one,
+# and a shipped reading drew a marriage conclusion from exactly that. Nothing refused it because
+# nothing was asking: the geometry was true, so the sentence looked supported.
+#
+# The policy is therefore stated, defaulted to DENY, and every rule declares the layer signatures it
+# will fire on. A cross-layer reading is still possible — but only through a rule that names itself,
+# cites a source and carries its own tests, never as a side effect of geometry being true.
+
+POLICY_DENY = "DENY"
+POLICY_ALLOW = "ALLOW"
+
+#: The default, and the only value in this ruleset. A rule that wants otherwise says so by declaring
+#: a mixed ``allowed_layer_signature``.
+MIXED_LAYER_SYNTHESIS = POLICY_DENY
+
+#: The layer vocabulary a rule's ``allowed_layer_signature`` is written in — the same codes
+#: :func:`fate_reader.canon.anchor_layer` publishes, so a signature and a fact are comparable
+#: without a translation table.
+LAYER_SIGNATURE_NATAL = "NATAL"
+LAYER_SIGNATURE_DECADE = "DECADE"
+LAYER_SIGNATURE_ANNUAL = "ANNUAL"
+LAYER_SIGNATURE_BAZI = "BAZI"
+LAYER_SIGNATURE_ANY = "ANY"
+
+#: What a rule matcher returns when the facts are right and the boards are not. Distinct from
+#: ``NO_SYNTHESIS_RULE``: there *is* a rule, and it refused.
+LAYER_MISMATCH = "LAYER_MISMATCH"
+
+
+def layer_signature_allows(signature, common_layers) -> bool:
+    """Whether a rule declaring ``signature`` may fire on facts whose common layers are given.
+
+    ``common_layers`` is empty exactly when no single board covers every participant — the mixed
+    case — so the default policy is expressed as "a rule with no explicit mixed signature needs a
+    non-empty intersection".
+    """
+    declared = [str(item) for item in signature or ()]
+    if LAYER_SIGNATURE_ANY in declared:
+        return True
+    if not common_layers:
+        # Mixed facts. Only a rule that explicitly declares more than one distinct layer in its
+        # signature is a cross-layer rule; anything else is refused by MIXED_LAYER_SYNTHESIS.
+        return MIXED_LAYER_SYNTHESIS == POLICY_ALLOW or len(set(declared)) > 1
+    if not declared:
+        return True
+    return bool(set(declared) & set(common_layers))
+
+
+# --- §17 The release gate: AUDITED requires every source locked ------------------------------------
+
+#: A build whose canonical sources are all locked. The only status that may claim an audit is done.
+REPORT_STATUS_AUDITED = "AUDITED"
+#: A build that is correct as far as it goes but still carries a module with no verified source.
+REPORT_STATUS_DRAFT_UNVERIFIED_SOURCE = "DRAFT_UNVERIFIED_SOURCE"
+
+
+def source_pending_modules() -> list[dict]:
+    """Every module whose source is still ``SOURCE_PENDING``, with why.
+
+    Named rather than counted, because "2 pending" tells an operator nothing about what to go and
+    verify — and because inventing an author and a page number to clear the count is the failure
+    this gate exists to make visible instead of tempting.
+    """
+    return [
+        {"key": key, "id": value["id"], "name": value["name"], "note": value.get("note", "")}
+        for key, value in MODULES.items()
+        if value.get("status") == AUTHORITY_SOURCE_PENDING
+    ]
+
+
+def report_status() -> dict:
+    """The build's release status, and the reason when it is not ``AUDITED``.
+
+    ``AUDITED`` iff ``SOURCE_PENDING.count == 0``. There is no override: a reading may still be
+    generated and read while sources are open — it simply may not call itself audited.
+    """
+    pending = source_pending_modules()
+    return {
+        "status": REPORT_STATUS_AUDITED if not pending else REPORT_STATUS_DRAFT_UNVERIFIED_SOURCE,
+        "sourcePendingCount": len(pending),
+        "sourcePending": pending,
+        "rulesetId": RULESET_ID,
+        "rulesetVersion": RULESET_VERSION,
+        "mixedLayerSynthesis": MIXED_LAYER_SYNTHESIS,
+        "noteVi": (
+            "Bản luận đã khóa đủ nguồn cho mọi module."
+            if not pending
+            else (
+                "Còn module chưa khóa được nguồn, nên bản luận mang trạng thái "
+                f"{REPORT_STATUS_DRAFT_UNVERIFIED_SOURCE} và KHÔNG được tuyên bố là đã audit xong: "
+                + ", ".join(item["id"] for item in pending)
+            )
+        ),
+    }
+
 # --- §1 Ruleset identity: a declared hybrid preset, module by module -------------------------------
 
 RULESET_ID = "FR_VI_HYBRID_VDC_TTL_2.1"
@@ -2320,6 +2418,401 @@ def _giap_violations(
     return []
 
 
+# --- §18 A flanking pair belongs to one board, and so does what it flanks ---------------------------
+#
+# This chart carries **two** Kình–Đà flanks and they are not the same fact:
+#
+#   NATAL   Đà La tại Tỵ, Kình Dương tại Mùi  → flanks Ngọ  → natal Thiên Di
+#   ANNUAL  L.Đà La tại Thìn, L.Kình tại Ngọ  → flanks Tỵ   → the 2026 annual cell at Tỵ
+#
+# Ngọ *is* the 2026 Lưu Mệnh, so "Lưu Mệnh 2026 bị Kình–Đà giáp" reads as true and passed the frame
+# check above — which allows any palace name the resolver returns for the flanked chi **on any
+# layer**. That is the hole: it never asked whether the flanking stars and the palace being named
+# were on the same board. They are not. The annual pair flanks Tỵ, not Ngọ, and borrowing the natal
+# pair to complete the annual one is the mixed-layer synthesis the ruleset denies.
+#
+# The invariant is the one the audit states: left_star.layer == target_palace.layer == right_star.layer.
+
+VIOLATION_GIAP_LAYER = "GIAP_LAYER_MISMATCH"
+
+#: A sentence that ties a flank to the annual board — "lưu", "năm 2026", "Lưu Mệnh".
+_GIAP_ANNUAL_RE = re.compile(r"(l[ưu]u\s|\bn[ăa]m\s+\d{4}|\bL\.)", re.I)
+
+
+def giap_facts_by_layer(chart: dict) -> dict[str, list[dict]]:
+    """The flanking facts of ``chart``, split by the board their two stars stand on.
+
+    ``natal`` and ``luu`` are the two keys ``tuvi._giap_facts`` already distinguishes with its
+    ``kind``; this is that distinction promoted to the thing a rule matches on.
+    """
+    out: dict[str, list[dict]] = {"natal": [], "luu": []}
+    for fact in giap_branches(chart):
+        kind = "luu" if str(fact.get("layer") or "").strip() in ("lưu niên", "luu") else "natal"
+        if str(fact.get("kind") or "") in ("natal", "luu"):
+            kind = str(fact["kind"])
+        out.setdefault(kind, []).append(fact)
+    return out
+
+
+def _giap_layer_violations(sentence: str, position: int, chart: dict) -> list[dict]:
+    """A flanking claim scoped to the annual board must name the chi the **annual** pair flanks."""
+    if not _GIAP_CLAIM_RE.search(sentence) or not _GIAP_ANNUAL_RE.search(sentence):
+        return []
+    by_layer = giap_facts_by_layer(chart)
+    annual = by_layer.get("luu") or []
+    natal = by_layer.get("natal") or []
+    if not annual and not natal:
+        return []
+    annual_branches = {int(f["branch"]) for f in annual if "branch" in f}
+    natal_only = {int(f["branch"]) for f in natal if "branch" in f} - annual_branches
+    if not natal_only:
+        return []
+    named = {
+        index
+        for index, name in enumerate(BRANCH_NAMES_VI)
+        if re.search(rf"\b{name}\b", sentence)
+    }
+    wrong = named & natal_only
+    if not wrong:
+        return []
+    return [
+        {
+            "code": VIOLATION_GIAP_LAYER,
+            "sentenceIndex": position,
+            "sentence": sentence,
+            "message": (
+                "Câu này nói về thế giáp của lớp lưu niên nhưng gán vào chi "
+                + ", ".join(BRANCH_NAMES_VI[b] for b in sorted(wrong))
+                + " — đó là chi bị cặp NGUYÊN CỤC giáp. Cặp lưu giáp chi "
+                + (", ".join(BRANCH_NAMES_VI[b] for b in sorted(annual_branches)) or "(không có)")
+                + ". Sao trái, cung đích và sao phải phải cùng một lớp; không được mượn sao nguyên "
+                "cục để hoàn thành cặp lưu niên hay ngược lại (LAYER_MISMATCH)."
+            ),
+        }
+    ]
+
+
+# --- §19 A relation the engine holds may not be denied, and a group may not be completed early ------
+#
+# Two sentences shipped that no fact supported: "Mùi hoặc Thân không có quan hệ với Mão, Tỵ" — when
+# Mùi–Mão is a tam hợp member and Thân–Tỵ is a lục hợp — and "thế hội ba chi" for a board carrying
+# Hợi + Mão + Mão, where the trine is two distinct members out of three. Both are now answerable
+# from ``canon.pillar_relations``, so both are checkable.
+
+VIOLATION_FALSE_NO_RELATION = "FALSE_NO_RELATION"
+VIOLATION_GROUP_NOT_COMPLETE = "RELATION_GROUP_NOT_COMPLETE"
+
+#: "không có quan hệ", "không liên hệ gì", "chẳng có quan hệ" — a denial of relation.
+_NO_RELATION_RE = re.compile(
+    r"kh[ôo]ng\s+(?:c[óo]\s+)?(?:quan\s+h[ệe]|li[êe]n\s+h[ệe]|t[ưu][ơo]ng\s+t[áa]c)", re.I
+)
+#: "đủ bộ", "hội đủ", "thế hội ba chi", "tam hợp đầy đủ" — a claim that a group is complete.
+_GROUP_COMPLETE_RE = re.compile(
+    r"(đ[ủu]\s+b[ộo]|h[ộo]i\s+đ[ủu]|th[ếe]\s+h[ộo]i\s+ba\s+chi|"
+    r"tam\s+h[ợo]p\s+(?:đ[ầa]y\s+đ[ủu]|tr[ọo]n\s+b[ộo]))",
+    re.I,
+)
+
+
+def _branches_named(sentence: str) -> set[int]:
+    return {
+        index
+        for index, name in enumerate(BRANCH_NAMES_VI)
+        if re.search(rf"\b{name}\b", sentence)
+    }
+
+
+def _relation_violations(sentence: str, position: int, chart: dict) -> list[dict]:
+    """§19 — a denied relation that exists, and a completed group that is not."""
+    from . import canon  # noqa: PLC0415  (the fact layer depends on this module)
+
+    out: list[dict] = []
+    named = _branches_named(sentence)
+    if not named:
+        return out
+
+    if _NO_RELATION_RE.search(sentence):
+        pillars = set(canon.pillar_branches(chart))
+        for branch in sorted(named - pillars):
+            answer = canon.pillar_relations(chart, branch)
+            if answer["isEmpty"]:
+                continue
+            how = "; ".join(
+                f"{p['branchVi']}–{p['pillarBranchVi']}: {', '.join(p['labelsVi'])}"
+                for p in answer["pairs"]
+            )
+            out.append(
+                {
+                    "code": VIOLATION_FALSE_NO_RELATION,
+                    "sentenceIndex": position,
+                    "sentence": sentence,
+                    "branch": branch,
+                    "message": (
+                        f"Câu này nói {BRANCH_NAMES_VI[branch]} không có quan hệ với tứ trụ, nhưng "
+                        f"bộ quan hệ chuẩn không rỗng: {how}. Chỉ được nói 'không có quan hệ' khi "
+                        "resolver trả về tập rỗng, không được suy ra từ việc một mã cụ thể không khớp."
+                    ),
+                }
+            )
+
+    if _GROUP_COMPLETE_RE.search(sentence):
+        pillars = canon.pillar_branches(chart)
+        context = list(pillars) + sorted(named)
+        for match in _relation_module().group_matches(context, codes=(_relation_module().REL_TAM_HOP,)):
+            members = set(match.group.participants)
+            if not members & named:
+                continue
+            if match.is_complete:
+                continue
+            out.append(
+                {
+                    "code": VIOLATION_GROUP_NOT_COMPLETE,
+                    "sentenceIndex": position,
+                    "sentence": sentence,
+                    "groupId": match.group_id,
+                    "message": (
+                        f"Câu này tuyên bố đủ bộ, nhưng nhóm {match.group_id} mới ở trạng thái "
+                        f"{match.completion_status}: có "
+                        + ", ".join(BRANCH_NAMES_VI[b] for b in match.present_distinct)
+                        + ", thiếu "
+                        + ", ".join(BRANCH_NAMES_VI[b] for b in match.missing)
+                        + ". Chi lặp chỉ làm tăng multiplicity, không thay thế thành viên còn thiếu; "
+                        "chỉ dùng cụm 'đủ bộ' khi completion_status == COMPLETE."
+                    ),
+                }
+            )
+    return out
+
+
+def _relation_module():
+    from . import relations as _relations  # noqa: PLC0415
+
+    return _relations
+
+
+# --- §20 A hóa is a pair the snapshot holds, and a period's years come from its PeriodRef -----------
+#
+# "Hóa Khoa Cự Môn" is not a typo of "Hóa Quyền Cự Môn": it is what you get when a sentence pairs a
+# transformation code with a star by proximity rather than by fact. This board carries Hóa Khoa
+# Thiên Cơ, Hóa Kỵ Cự Môn (nguyên cục) and Hóa Quyền Cự Môn (đại vận Quý), all three at Mão — so
+# every word in "Hóa Khoa Cự Môn" is present on the chart and only the *pairing* is invented. The
+# check is therefore on the pair, against the transformation facts of the snapshot.
+
+VIOLATION_TRANSFORMATION_PAIR = "TRANSFORMATION_PAIR_NOT_A_FACT"
+VIOLATION_PERIOD_SPAN = "PERIOD_SPAN_MISMATCH"
+
+_HOA_PAIR_RE = re.compile(
+    r"H[óo]a\s+(L[ộo]c|Quy[ềe]n|Khoa|K[ỵy])\s+([A-ZĐ][^\s,;.:]*(?:\s+[A-ZĐ][^\s,;.:]*){0,2})"
+)
+
+
+def transformation_pairs(chart: dict, period_index: int | None = None) -> set[tuple[str, str]]:
+    """Every ``(hóa, star)`` pair the chart actually holds, across every cycle.
+
+    ``all_periods=True`` on purpose: a sentence about the 33–42 đại vận is entitled to name that
+    decade's hóa even when the reading is scoped elsewhere. What it is never entitled to do is name
+    a pair no cycle produced.
+    """
+    out: set[tuple[str, str]] = set()
+    for record in transformation_records(chart, period_index, all_periods=True):
+        hoa = HOA_NAMES.get(str(record.get("transformation") or ""), "")
+        star = str(record.get("targetStar") or "")
+        if hoa and star:
+            out.add((_strip_tones(hoa), _strip_tones(star)))
+    return out
+
+
+def _transformation_pair_violations(
+    sentence: str, position: int, chart: dict, period_index: int | None = None
+) -> list[dict]:
+    """§20 — a "Hóa X <sao>" phrase that is not a transformation fact of this chart."""
+    pairs = transformation_pairs(chart, period_index)
+    if not pairs:
+        return []
+    stars = {_strip_tones(name) for name in STAR_CODES}
+    out: list[dict] = []
+    for hoa, tail in _HOA_PAIR_RE.findall(sentence):
+        flat_tail = _strip_tones(tail)
+        # The star is the longest known star name the phrase starts with, so "Hóa Quyền Cự Môn của
+        # đại vận" resolves to Cự Môn and "Hóa Lộc tại Sửu" resolves to nothing at all.
+        star = ""
+        for candidate in sorted(stars, key=len, reverse=True):
+            if flat_tail.startswith(candidate):
+                star = candidate
+                break
+        if not star:
+            continue
+        key = (_strip_tones(f"Hóa {hoa}"), star)
+        if key in pairs:
+            continue
+        held = sorted(
+            f"{h} {s}" for h, s in pairs if s == star
+        )
+        out.append(
+            {
+                "code": VIOLATION_TRANSFORMATION_PAIR,
+                "sentenceIndex": position,
+                "sentence": sentence,
+                "message": (
+                    f"'Hóa {hoa} {tail.strip()}' không phải là một dữ kiện tứ hóa của lá số này. "
+                    + (
+                        f"Sao đó chỉ mang: {', '.join(held)}. "
+                        if held
+                        else "Sao đó không mang hóa nào trên lá số này. "
+                    )
+                    + "Nhãn hiển thị phải do renderer sinh từ transformation_code + star_id của "
+                    "chính dữ kiện, không được ghép lại từ hai danh sách."
+                ),
+            }
+        )
+    return out
+
+
+# --- §21 A labelled palace sits on the branch its own board gives it -------------------------------
+#
+# "Mệnh gốc tại Tỵ" and "rời khỏi Mệnh gốc tại Tỵ" both shipped on a chart whose natal Mệnh is at
+# **Tý**. Tỵ is the natal Nô Bộc, and it is also the Mệnh of the 53–62 đại vận — so the sentence is
+# a layer error wearing the right words, and the thing that makes it plausible is that Tý and Tỵ
+# differ by one diacritic and collapse to the same ASCII letters. (They do not collapse in the
+# engine: ``relations._BRANCH_CODES`` gives Tý = ``TY`` and Tỵ = ``TI``, which is asserted by the
+# audit.)
+#
+# So a sentence that pins a labelled palace to a named chi is checked against that layer's own
+# anchor: natal palaces against the natal ring, decade palaces against that decade's ring.
+
+VIOLATION_ANCHOR_BRANCH = "ANCHOR_BRANCH_MISMATCH"
+
+#: "<cung> gốc tại <chi>", "<cung> nguyên cục tại <chi>" — a natal palace pinned to a branch.
+_NATAL_AT_BRANCH_RE = re.compile(
+    r"(" + "|".join(re.escape(name) for name in PALACE_CODES) + r")"
+    r"\s+(?:g[ốo]c|nguy[êe]n\s+c[ụu]c)\s+(?:t[ạa]i|[ởo])\s+"
+    r"(" + "|".join(BRANCH_NAMES_VI) + r")\b"
+)
+#: "Mệnh (của bàn) đại vận [<a>–<b> tuổi] tại <chi>". The age span is captured, because a sentence
+#: about the 53–62 đại vận must be checked against *that* board and not against whichever decade the
+#: reader is currently living.
+_DECADE_AT_BRANCH_RE = re.compile(
+    r"(" + "|".join(re.escape(name) for name in PALACE_CODES) + r")"
+    r"\s+(?:c[ủu]a\s+b[àa]n\s+)?đ[ạa]i\s+v[ậa]n\s*(?:(\d{1,3})\s*[–\-—]\s*(\d{1,3})(?:\s*tu[ổo]i)?)?\s*"
+    r"(?:t[ạa]i|[ởo])\s+(" + "|".join(BRANCH_NAMES_VI) + r")\b"
+)
+
+
+def natal_palace_branches(chart: dict) -> dict[str, int]:
+    """``{palace name: branch}`` for the natal ring — read off the chart, never recomputed."""
+    out: dict[str, int] = {}
+    for palace in (chart or {}).get("palaces") or []:
+        name = str(palace.get("name") or "")
+        try:
+            branch = int(palace.get("branch"))
+        except (TypeError, ValueError):
+            continue
+        if name and name not in out:
+            out[name] = branch
+    return out
+
+
+def _anchor_branch_violations(
+    sentence: str, position: int, chart: dict, period_index: int | None = None
+) -> list[dict]:
+    """§21 — a natal or decade palace named with a chi that layer does not put it on."""
+    out: list[dict] = []
+    natal = natal_palace_branches(chart)
+    for palace, branch_name in _NATAL_AT_BRANCH_RE.findall(sentence):
+        expected = natal.get(palace)
+        if expected is None:
+            continue
+        actual = branch_from_text(branch_name)
+        if actual < 0 or actual == expected:
+            continue
+        holder = next((name for name, b in natal.items() if b == actual), "")
+        out.append(
+            {
+                "code": VIOLATION_ANCHOR_BRANCH,
+                "sentenceIndex": position,
+                "sentence": sentence,
+                "message": (
+                    f"{palace} gốc của lá số này ở {BRANCH_NAMES_VI[expected]}, không phải "
+                    f"{branch_name}."
+                    + (f" {branch_name} là {holder} gốc." if holder else "")
+                    + " Cung phải đi kèm lớp của nó (PalaceRef: layer + palace + branch); không "
+                    "được truyền riêng tên cung, địa chi và lớp rồi ghép lại."
+                ),
+            }
+        )
+
+    for palace, start_age, end_age, branch_name in _DECADE_AT_BRANCH_RE.findall(sentence):
+        if palace != "Mệnh":
+            continue
+        actual = branch_from_text(branch_name)
+        if actual < 0:
+            continue
+        expected_branch = None
+        expected_label = ""
+        if start_age and end_age:
+            # The sentence names its own decade, so resolve that one rather than the current one.
+            for cycle in decade_cycles(chart):
+                if int(cycle.start_age) == int(start_age) and int(cycle.end_age) == int(end_age):
+                    expected_branch = int(cycle.menh_branch)
+                    expected_label = f"{start_age}–{end_age} tuổi"
+                    break
+            if expected_branch is None:
+                continue
+        else:
+            decade = current_decade_cycle(chart, period_index)
+            if decade is None:
+                continue
+            expected_branch = int(decade.menh_branch)
+            expected_label = str(decade.index)
+        if actual == expected_branch:
+            continue
+        out.append(
+            {
+                "code": VIOLATION_ANCHOR_BRANCH,
+                "sentenceIndex": position,
+                "sentence": sentence,
+                "message": (
+                    f"Mệnh của bàn đại vận {expected_label} ở "
+                    f"{BRANCH_NAMES_VI[expected_branch]}, không phải {branch_name}."
+                ),
+            }
+        )
+    return out
+
+
+def _period_span_violations(sentence: str, position: int, chart: dict) -> list[dict]:
+    """§20 — an age span printed with civil years that its :class:`PeriodRef` does not have."""
+    from . import periods as _periods  # noqa: PLC0415
+
+    ages = re.search(r"\b(\d{1,3})\s*[–\-—]\s*(\d{1,3})\s*tu[ổo]i", sentence)
+    if not ages:
+        return []
+    span = re.search(r"\b((?:19|20|21)\d{2})\s*[–\-—]\s*((?:19|20|21)\d{2})\b", sentence)
+    if not span:
+        return []
+    period = _periods.decade_for_ages(chart, int(ages.group(1)), int(ages.group(2)))
+    if period is None:
+        return []
+    start, end = int(span.group(1)), int(span.group(2))
+    if (start, end) == (period.start_year_inclusive, period.end_year_inclusive):
+        return []
+    return [
+        {
+            "code": VIOLATION_PERIOD_SPAN,
+            "sentenceIndex": position,
+            "sentence": sentence,
+            "periodId": period.period_id,
+            "message": (
+                f"{ages.group(1)}–{ages.group(2)} tuổi của {period.label_vi} là "
+                f"{period.start_year_inclusive}–{period.end_year_inclusive}, không phải "
+                f"{start}–{end}. Mốc năm phải đọc từ PeriodRef, không được template tự tính "
+                "birth_year + age, và không được trộn thang tuổi mụ với thang tuổi thập phân của "
+                "trụ đại vận Bát Tự."
+            ),
+        }
+    ]
+
+
 #: §6 (annual half) — a year written as a complete lưu niên when the engine holds no lưu niên for it.
 VIOLATION_ANNUAL_PROVENANCE = "ANNUAL_PROVENANCE_UPGRADE"
 
@@ -2740,6 +3233,41 @@ def _frame_violation(
     return record
 
 
+#: Tý and Tỵ both strip to ``ty``. Every tone-insensitive lookup of a branch name is therefore
+#: ambiguous between two *different cells six apart*, and resolving one by scanning
+#: :data:`BRANCH_NAMES_VI` for the first tone-equal entry silently answers "Tý" for every Tỵ. That
+#: is not hypothetical: it is why a correct "Nô Bộc gốc tại Tỵ" was checked against the palace at
+#: **Tý**, found to be Mệnh, and reported as a frame error whose suggested repair was the sentence
+#: that shipped — "Mệnh gốc tại Tỵ".
+_TONE_AMBIGUOUS_BRANCHES = frozenset(
+    {
+        flat
+        for flat in (_strip_tones(name) for name in BRANCH_NAMES_VI)
+        if [_strip_tones(n) for n in BRANCH_NAMES_VI].count(flat) > 1
+    }
+)
+
+
+def branch_from_text(text: str) -> int:
+    """The branch index a written chi denotes — exact spelling first, and never a guess.
+
+    An exact match always wins. A tone-stripped match is accepted only when it is *unambiguous*;
+    for the Tý/Tỵ pair it is not, so this returns ``-1`` rather than picking one. A caller that
+    cannot tell which cell is meant must do nothing, because acting on the wrong cell here rewrites
+    a correct sentence into a wrong one.
+    """
+    value = (text or "").strip()
+    if value in BRANCH_NAMES_VI:
+        return BRANCH_NAMES_VI.index(value)
+    flat = _strip_tones(value)
+    if flat in _TONE_AMBIGUOUS_BRANCHES:
+        return -1
+    for index, name in enumerate(BRANCH_NAMES_VI):
+        if _strip_tones(name) == flat:
+            return index
+    return -1
+
+
 def _palace_frame_violations(
     sentence: str,
     position: int,
@@ -2767,11 +3295,9 @@ def _palace_frame_violations(
 
     anchors: list[tuple[int, int, int]] = []  # (branch, start, end)
     for match in _BRANCH_ANCHOR_RE.finditer(sentence):
-        name = next(
-            (b for b in BRANCH_NAMES_VI if _strip_tones(b) == _strip_tones(match.group(1))), ""
-        )
-        if name:
-            anchors.append((BRANCH_NAMES_VI.index(name), match.start(), match.end()))
+        index = branch_from_text(match.group(1))
+        if index >= 0:
+            anchors.append((index, match.start(), match.end()))
 
     borrow = _BORROW_RE.search(sentence)
     if borrow:
@@ -2951,7 +3477,12 @@ def validate_narrative(
 
         violations.extend(_ten_god_violations(sentence, position, ten_gods))
         violations.extend(_giap_violations(sentence, position, chart, scope))
+        violations.extend(_giap_layer_violations(sentence, position, chart))
         violations.extend(_annual_provenance_violations(sentence, position, chart))
+        violations.extend(_relation_violations(sentence, position, chart))
+        violations.extend(_anchor_branch_violations(sentence, position, chart, scope))
+        violations.extend(_transformation_pair_violations(sentence, position, chart, period_index))
+        violations.extend(_period_span_violations(sentence, position, chart))
         violations.extend(
             _palace_frame_violations(sentence, position, chart, claims, borrow_sources, scope)
         )
@@ -3977,6 +4508,53 @@ def reading_basis(chart: dict, period_index: int | None = None) -> dict:
         }
     )
 
+    # --- The two halves, kept apart on purpose ---------------------------------------------------
+    #
+    # An appendix that lists "Lục Hợp: Tý–Sửu, Dần–Hợi, Mão–Tuất, Tỵ–Thân, Ngọ–Mùi" under a heading
+    # promising the rule is not missing Thìn–Dậu from the registry — the registry has all six. It is
+    # printing the pairs this chart happened to **match** under a caption that reads like a
+    # definition. One list cannot be both, so there are now two, and each says which it is:
+    #
+    #   ruleDefinitions   — full applicability, chart-independent, every group in the registry.
+    #   relationMatches   — what is actually on this board, each with its fact id and completion.
+    from . import relations as _relations  # noqa: PLC0415
+
+    matched_relations = [
+        {
+            "factId": fact["factId"],
+            "code": fact["value"],
+            "groupId": fact["detail"].get("groupId", ""),
+            "participantsVi": fact["detail"].get("participantsVi", []),
+            "labelVi": fact["detail"].get("labelVi", ""),
+            "mixedLayer": bool(fact["detail"].get("mixedLayer")),
+            "commonLayers": fact["detail"].get("commonLayers", []),
+            "diagnosticOnly": bool(fact["detail"].get("diagnosticOnly")),
+            "groupStatus": fact["detail"].get("groupStatus", []),
+        }
+        for fact in facts["families"][canon.FAMILY_BRANCH_RELATION]
+    ]
+    by_code: dict[str, list[dict]] = {}
+    for group in _relations.registry_manifest():
+        by_code.setdefault(group["code"], []).append(group)
+    rule_definitions = [
+        {
+            "code": code,
+            "labelVi": _relations.relation_label_vi(code),
+            "declaredCount": _relations.GROUP_COUNTS.get(code, len(groups)),
+            "actualCount": len(groups),
+            "groups": [
+                {
+                    "groupId": item["groupId"],
+                    "participantsVi": item["participantsVi"],
+                    "variant": item["variant"],
+                    "kind": item["kind"],
+                }
+                for item in groups
+            ],
+        }
+        for code, groups in by_code.items()
+    ]
+
     return {
         "titleVi": BASIS_TITLE_VI,
         "titleEn": BASIS_TITLE_EN,
@@ -3990,6 +4568,14 @@ def reading_basis(chart: dict, period_index: int | None = None) -> dict:
         ],
         "factSources": dict(canon.FACT_SOURCES),
         "factCounts": dict(facts["counts"]),
+        # A — the registry, in full, whatever this chart matched.
+        "relationRegistry": _relations.registry_fingerprint(),
+        "ruleDefinitions": rule_definitions,
+        # B — what this snapshot actually used, each traceable to a fact id.
+        "relationMatches": matched_relations,
+        # C — the release gate. A reading may ship while a source is open; it may not call itself
+        # audited while one is.
+        "reportStatus": report_status(),
         "combinations": [
             combination_state(key)
             for key in sorted(COMBINATIONS)
@@ -4001,7 +4587,9 @@ def reading_basis(chart: dict, period_index: int | None = None) -> dict:
         "noteVi": (
             "Bản luận chỉ diễn đạt những kết luận đã được engine cấp phép. Mỗi quy tắc dưới đây có "
             "mã, phiên bản và nguồn; tổ hợp nào chưa có quy tắc được dẫn nguồn thì các dữ kiện được "
-            "đọc riêng chứ không ghép lại."
+            "đọc riêng chứ không ghép lại. Phần định nghĩa quy tắc liệt kê TOÀN BỘ phạm vi áp dụng "
+            "của quy tắc, còn phần đối chiếu chỉ liệt kê những gì thực sự khớp trên lá số này — hai "
+            "danh sách không được trộn vào nhau."
         ),
     }
 

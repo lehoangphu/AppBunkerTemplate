@@ -25,8 +25,9 @@ webapp/fate_reader/
   pdf.py                            # the PDF renderer behind /api/export-pdf (fpdf2 + the embedded DejaVu font)
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude (by date, and by Julian date for solving term instants)
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
-  relations.py                      # CANONICAL EARTHLY BRANCH RELATIONS: the one table for quan hệ địa chi — lục hợp / lục xung / tam hợp / lục hại / tương hình (tam hình, vô lễ, tự hình) / tương phá — with a declared precedence, a participants[] group model (1–3 branches, so tự hình and tam hình are expressible), directed edges where the doctrine has them, and MEMBERSHIP / PARTIAL / COMPLETE formations evaluated against named occurrences. Consumers read view()/relation_codes(), never the headline alone. Imports nothing but the branch names, so every layer can read it
-  canon.py                          # the CANONICAL FACT LAYER: locked, structured facts with stable fact_ids — star_position, flanked_branch (geometry only, refuses a palace name at construction), palace_mapping (the only family that names a palace, one per layer, via the one resolver), branch_relation (re-exports relations.py as the canonical API), void_position, transformation
+  relations.py                      # CANONICAL EARTHLY BRANCH RELATIONS: the one table for quan hệ địa chi — lục hợp / lục xung / tam hợp / lục hại / tương hình (tam hình, vô lễ, tự hình) / tương phá — with a declared precedence, a participants[] group model (1–3 branches, so tự hình and tam hình are expressible), directed edges where the doctrine has them, MEMBERSHIP / PARTIAL / COMPLETE formations evaluated against named occurrences, a versioned + content-hashed registry contract (35 groups, counts asserted), and the two questions kept apart: resolve_pair_relations (membership) vs resolve_group_status → RelationGroupMatch (completion on DISTINCT members, delegating to formation_for so there is one completion algorithm). Consumers read view()/relation_codes(), never the headline alone. Imports nothing but the branch names, so every layer can read it
+  periods.py                        # the CANONICAL PERIOD: PeriodRef, the one source of every age→year span. TUVI_DECADE runs on tuổi mụ (birth_year + age − 1) and is refused at construction unless it covers exactly 10 ages and 10 years; BAZI_LUCK_PILLAR runs on decimal solar-term age and is a different type, so the two clocks can never be printed into one range
+  canon.py                          # the CANONICAL FACT LAYER: locked, structured facts with stable fact_ids — star_position, flanked_branch (geometry only, refuses a palace name at construction), palace_mapping (the only family that names a palace, one per layer, via the one resolver), branch_relation (re-exports relations.py as the canonical API; every fact carries its layerSignature/mixedLayer and its groups' completion status), void_position, transformation — plus pillar_relations (what a chi is to the tứ trụ, the answer that did not exist), transformation_label (the only thing allowed to join a hóa to a star) and report_snapshot (one immutable, content-addressed ReportCalculationSnapshot per report)
   synthesis.py                      # the ruleset layer: module source table, cycles and palace maps (a palace name is DERIVED, never stored), machine-readable propositions, the whitelist of named interaction rules (each with output_type, allowed_conclusions and exceptions), the canonical state of every contested combination, the synthesis licence that enforces "two facts need a rule" in code, transformation records keyed by source_cycle_id, the provenance trace, the three palace tokens, the reader-facing basis appendix, and the narrative validator
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
   bazi.py                           # the Bát Tự luck run: pillars from the month pillar, khởi vận from the solar terms, the prompt block, and the asserts (continuity in the 60 cycle, no repeated pillar, no "repeat" claim at this layer)
@@ -49,8 +50,9 @@ webapp/fate_reader/
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
 
 webapp/tools/
-  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity, the Tử Vi/Bát Tự type separation, the six cases every named rule owes, Rule 0, the five golden ruleset fixtures, the locked thập thần table, §3 over every i18n string the app ships, the locked strength ruleset — counts separated from verdicts, and no vượng/nhược without a strength_rule_id — the render gate (no block may conclude without a premise), the canonical fact layer's geometry/naming separation, and the rule contract + combination states + synthesis licence); exits non-zero on failure
+  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity, the Tử Vi/Bát Tự type separation, the six cases every named rule owes, Rule 0, the five golden ruleset fixtures, the locked thập thần table, §3 over every i18n string the app ships, the locked strength ruleset — counts separated from verdicts, and no vượng/nhược without a strength_rule_id — the render gate (no block may conclude without a premise), the canonical fact layer's geometry/naming separation, the rule contract + combination states + synthesis licence, and §26 the zyzy audit: branch id uniqueness (Tỵ ≠ Tý), pillar-context relations, distinct-member group completion, layer signatures + mixed-layer DENY, PeriodRef spans, the appendix's definition/matches split, snapshot determinism, the ten filed sentences, ten mutations and a synthetic anti-overfit corpus); exits non-zero on failure
   fate_reader_dependency_report.py  # dev-only: the §1 provenance trace (--trace), what the ruleset refactor removed, what replaced it, every synthesis record for a chart, and every combination still returning NO_SYNTHESIS_RULE (--json for the machine-readable form)
+  fate_reader_audit_artifacts.py    # dev-only: writes canonical_facts.json / approved_claims.json / execution_trace.json / snapshot.json for the audit fixture, so two builds are diffed as facts rather than as PDFs
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -3373,3 +3375,104 @@ hides itself.
   user fixes anything misheard.
 - Interpretation quality depends on terra; the app never invents stars — it feeds the model only the
   computed chart.
+
+---
+
+## The zyzy audit — A1–A10, and the seam the whole class of defect lived in
+
+An external AI audit of the reading for **nữ, 06/05/1987, giờ Tỵ, viewed 2026** (ruleset
+`FR_VI_HYBRID_VDC_TTL_2.1`) filed ten technical defects. Regenerating the fixture and dumping the
+canonical layer settled the important question immediately, and it is worth stating first because it
+determined the whole shape of the fix:
+
+> **Every canonical table was already correct. Every defect was a consumer.**
+
+The 33–42 đại vận under can Quý really does produce Lộc Phá Quân / Quyền Cự Môn / Khoa Thái Âm / Kỵ
+Tham Lang; natal Mệnh really is at Tý and Nô Bộc at Tỵ; the lục hợp registry really does hold all six
+pairs including Thìn–Dậu; `relations_among([Hợi, Mão, Mão])` really does refuse to complete the Mộc
+cục. What was missing was anything checking the **seam** between a correct fact and the sentence
+quoting it — so patching sentences would have fixed nothing, and the refactor went into the seams.
+
+### The findings
+
+| # | Issue | Status | Root cause |
+| - | ----- | ------ | ---------- |
+| A1 | Hóa Quyền Cự Môn read as Hóa Khoa Cự Môn | **CONFIRMED** (consumer) | The chart carries Hóa Khoa Thiên Cơ, Hóa Kỵ Cự Môn and Hóa Quyền Cự Môn **all at Mão**, so every word of "Hóa Khoa Cự Môn" is on the board and only the *pairing* is invented. Nothing owned the join, so prose could make it |
+| A2 | "Mệnh gốc tại Tỵ" | **CONFIRMED** | `_strip_tones("Tý") == _strip_tones("Tỵ") == "ty"`, and `_palace_frame_violations` resolved a written chi by scanning `BRANCH_NAMES_VI` for the first tone-equal entry — which is **always Tý**. A correct "Nô Bộc gốc tại Tỵ" was therefore checked against the palace at Tý, found to be Mệnh, and reported as a frame error whose suggested repair is the sentence that shipped |
+| A3 | Branch relations inconsistent between consumers | **CONFIRMED** | The four Bát Tự pillar branches were **not canonical anchors**, so no fact existed for "what is Mùi to the tứ trụ?". With no canonical answer the narrative supplied one, and "Mùi không có quan hệ với Mão, Tỵ" is what it supplied |
+| A4 | Duplicate Mão counted as a complete tam hợp | **CONFIRMED** (as a missing API) | `relations_among` was already right, but nothing exposed *group completion over a given context*, so a consumer asking the pair-level question had no way to ask the group-level one |
+| A5 | Natal and annual Kình–Đà mixed | **CONFIRMED** | Both flank facts were correct (natal flanks Ngọ, annual flanks Tỵ). `_giap_violations` allowed any palace name the resolver returns for the flanked chi **on any layer**, and Ngọ *is* the 2026 Lưu Mệnh — so the sentence passed. The invariant `left_star.layer == target.layer == right_star.layer` was nowhere |
+| A6 | Dần–Ngọ–Tuất mixing NATAL and ANNUAL | **CONFIRMED** | The triad fact was emitted with no record of which board each participant came from, so a true geometry became a synthesis licence by default |
+| A7 | Lục Hợp manifest missing Thìn–Dậu | **CONFIRMED** (report, not registry) | `reading_basis` built its rule list purely from `appliedTo` — i.e. **matches** — and printed it under a caption that reads like a definition. Thìn–Dậu is absent from this board, not from the table |
+| A8 | Rule ledger incomplete | **CONFIRMED** | Same cause as A7: one hybrid list, no separation between applicability and use |
+| A9 | 23–32 tuổi given as both 2010–2020 and 2009–2018 | **CONFIRMED** | Three consumers, three arithmetics — `birth_year + age − 1`, `birth_year + age`, and the Bát Tự decimal-age floor — with no type that could be asked which was right |
+| A10 | Provenance still `SOURCE_PENDING` | **CONFIRMED** | Two modules are legitimately pending, and there was **no release gate at all**: nothing distinguished a build entitled to call itself audited from one that was not |
+
+### What the fix added
+
+- **`periods.py` — `PeriodRef`.** One source for every age→year span. `TUVI_DECADE` is tuổi mụ
+  (`birth_year + age − 1`); `BAZI_LUCK_PILLAR` is decimal solar-term age; **an eleven-year Tử Vi
+  decade cannot be constructed**, which is the only way to stop it being rendered. 23–32 tuổi is
+  `2009–2018`, ten ages and ten years, everywhere.
+- **The relation registry states its own contract.** `GROUP_COUNTS` (6/6/4/6/7/6 = 35),
+  `REGISTRY_VERSION`, `registry_hash()` and `registry_manifest()`. A cache key that omits the hash
+  cannot survive a doctrine edit; the audit asserts the counts, so a missing group is a failure
+  rather than a short list.
+- **Pair membership and group completion are two APIs.** `resolve_pair_relations(a, b)` answers
+  membership; `resolve_group_status(group_id, context)` returns a `RelationGroupMatch` with
+  `present_distinct`, `multiplicity`, `missing` and `completion_status`. **`COMPLETE` iff
+  `set(members) ⊆ set(present_distinct)`** — multiplicity is reporting only, so Hợi + Mão + Mão is
+  `PARTIAL, missing [Mùi]` and `participant_occurrences >= 3` is unwritable.
+- **The Bát Tự pillars are canonical anchors, and `canon.pillar_relations(chart, branch)` is the
+  answer that did not exist.** It returns every code covering each pillar pair plus each group's
+  completion over *the tứ trụ context*, and `isEmpty` — the only thing that licenses the words
+  "không có quan hệ".
+- **Every relation fact carries its layers.** `layerSignature`, `commonLayers`, `mixedLayer`; a
+  mixed triad is kept as a **geometric diagnostic** (`diagnosticOnly: true`) and
+  `MIXED_LAYER_SYNTHESIS = DENY` refuses it for synthesis unless a rule declares a genuinely
+  cross-layer `allowed_layer_signature`.
+- **`canon.transformation_label(fact)` is the only thing allowed to join a hóa to a star**, built
+  from `transformation_code + star_id`; `transformation_label_with_layer` adds the cycle, which this
+  chart needs because Cự Môn carries Kỵ natally and Quyền in the decade.
+- **`canon.report_snapshot(chart)`** — one immutable, content-addressed
+  `ReportCalculationSnapshot` (`snapshotId`, `inputHash`, ruleset + relation + source registry
+  hashes, all facts, the release status). `snapshot_cache_key` embeds the registry version and hash.
+- **The appendix is two lists, labelled.** `ruleDefinitions` is full applicability (all six lục hợp,
+  Thìn–Dậu included) and is chart-independent; `relationMatches` is what this board matched, each
+  entry carrying its `factId`. They may not be merged.
+- **`report_status()` is the release gate.** `AUDITED` **iff** `SOURCE_PENDING.count == 0`, with no
+  override; this build is `DRAFT_UNVERIFIED_SOURCE` because `FR_AN_SAO_CLASSICAL_v1.0` and
+  `FR_TUAN_TRIET_MODIFIER_v2.0` are not yet locked to an edition and page. Inventing an author to
+  clear the count is the failure the gate exists to make visible.
+- **Seven new narrative violations**, each keyed to a filed defect:
+  `TRANSFORMATION_PAIR_NOT_A_FACT` (A1), `ANCHOR_BRANCH_MISMATCH` (A2), `FALSE_NO_RELATION` (A3),
+  `RELATION_GROUP_NOT_COMPLETE` (A4), `GIAP_LAYER_MISMATCH` (A5), `PERIOD_SPAN_MISMATCH` (A9) — plus
+  `synthesis.branch_from_text`, which **refuses** an ambiguous tone-stripped chi rather than
+  guessing, and is what closed A2 at its root.
+
+### Evidence
+
+`tools/check_fate_reader.py` §26 holds the whole of Part C: every named unit test, the ten filed
+sentences (each must be rejected with its own code) and the six corrected ones (each must pass
+byte-clean), the **ten mutations** of §C4 — each of which must break at least one check — and a
+synthetic corpus covering all twelve branches, all six codes, all three completion states, and
+one/two/three occurrences, so nothing above is true only for one birth date. No check is keyed on a
+birth date, a name or a filename.
+
+`tools/fate_reader_audit_artifacts.py` writes `canonical_facts.json`, `approved_claims.json`,
+`execution_trace.json` and `snapshot.json` for the fixture, so two builds are compared as facts
+rather than as PDFs — which is what the original audit had to do, and why it took ten findings to
+describe two underlying causes.
+
+### Still open
+
+- **A10 is not closed and cannot be closed in code.** Two modules need a real edition and page
+  number. The gate now reports it honestly instead of the build claiming an audit it has not had.
+- Mixed-layer *reading* remains unavailable rather than merely unlicensed: no named cross-layer rule
+  exists yet, so `NO_SYNTHESIS_RULE` is the answer for combinations like natal Dần + annual Ngọ +
+  natal Tuất. That is the intended default, but a school that wants those readings needs a rule with
+  a source, tests and its own conclusion scope.
+- The narrative model still receives rendered fact lines rather than protected tokens
+  (`[[TRANSFORMATION:tf_502]]`, B6's stricter form). The validators above make a wrong label a build
+  failure, which closes the defect; token substitution would make it unexpressible, and is the next
+  step rather than a completed one.

@@ -61,6 +61,8 @@ back into this module only inside functions.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 
 from . import relations, synthesis
@@ -508,7 +510,50 @@ def _anchor_branches(chart: dict, period_index: int | None = None) -> dict[int, 
     for record in synthesis.transformation_records(chart, period_index, all_periods=False):
         star = ALL_STAR_CODES.get(str(record.get("targetStar") or ""), "")
         add(record.get("targetBranch"), f"TRANSFORMATION:{record.get('transformation')}@{star}")
+    # The Bát Tự four pillars are anchors too — and leaving them out is what produced "Mùi không có
+    # quan hệ với Mão, Tỵ" in a shipped reading. A chi that carries a pillar of the natal Bát Tự is
+    # every bit as singled out as a palace's Mệnh, and the branch relation section talks about it by
+    # name; with no canonical fact covering the pair, the only thing left to answer the question was
+    # the narrative model, which answered it wrongly. Note the same chi may appear on two pillars
+    # (this fixture is Mão · Tỵ · Mão · Tỵ) — the *reason codes* are per pillar, and the duplication
+    # is preserved separately in :func:`pillar_branches` for group completion.
+    for pillar in chart.get("pillars") or []:
+        if not isinstance(pillar, dict):
+            continue
+        label = str(pillar.get("label") or "").strip()
+        add(pillar.get("chiIndex"), f"PILLAR:{PILLAR_CODES.get(label, label or '?')}")
     return anchors
+
+
+#: The four pillars, as codes. Vietnamese labels are display; the fact stores the code.
+PILLAR_CODES = {
+    "Năm": "YEAR",
+    "Tháng": "MONTH",
+    "Ngày": "DAY",
+    "Giờ": "HOUR",
+}
+
+PILLAR_LABELS_VI = {code: label for label, code in PILLAR_CODES.items()}
+
+
+def pillar_branches(chart: dict) -> list[int]:
+    """The four pillar branches **with duplicates kept**, in year/month/day/hour order.
+
+    Multiplicity is the whole point: this fixture is Mão · Tỵ · Mão · Tỵ, and a tam hợp group is
+    complete on *distinct* members, so the list a completion check reads must still show that the
+    second Mão is a second Mão and not a Mùi.
+    """
+    out: list[int] = []
+    for pillar in (chart or {}).get("pillars") or []:
+        if not isinstance(pillar, dict):
+            continue
+        try:
+            value = int(pillar.get("chiIndex"))
+        except (TypeError, ValueError):
+            continue
+        if 0 <= value <= 11:
+            out.append(value)
+    return out
 
 
 #: How an anchor code is *shown*. Rendering happens here, at display time, so the fact itself stays
@@ -527,6 +572,8 @@ def anchor_label(code: str) -> str:
         return f"Mệnh của bàn đại vận {code.split('#', 1)[1]}"
     if code.startswith("ANNUAL_ANCHOR:"):
         return f"Lưu Mệnh năm {code.split(':', 1)[1]}"
+    if code.startswith("PILLAR:"):
+        return f"trụ {PILLAR_LABELS_VI.get(code.split(':', 1)[1], code.split(':', 1)[1])} (Bát Tự)"
     if code.startswith("FLANKED_BY:"):
         pair = code.split(":", 1)[1]
         luu = pair.startswith("LUU_")
@@ -537,6 +584,98 @@ def anchor_label(code: str) -> str:
         hoa, _, star = body.partition("@")
         return f"{synthesis.HOA_NAMES.get(hoa, hoa)} {ALL_STAR_NAMES.get(star, star)}"
     return code
+
+
+# --- Layers, on every geometric fact ---------------------------------------------------------------
+#
+# A branch relation is geometry over *anchors*, and an anchor belongs to a board. Dần–Ngọ–Tuất is a
+# valid trine at any time; it is not a valid **conclusion** when Dần is a natal cell, Ngọ is the 2026
+# annual Mệnh and Tuất is natal again, because no named rule in this ruleset licenses reading three
+# boards as one. That was being decided nowhere, so it was decided by whoever wrote the sentence.
+# Now every relation fact carries the layers its participants came from, and a mixed signature is a
+# published property of the fact rather than something a reader has to reconstruct.
+
+# The layer codes themselves are ``synthesis``'s, imported above — a second spelling of "NATAL"
+# would be exactly the duplicate-source-of-truth this module exists to remove. Only the two the
+# relation layer adds are new here.
+LAYER_BAZI = "BAZI"
+#: A branch singled out by geometry alone (a flanked cell, a transformation target) belongs to the
+#: layer of the cycle that put it there; ``UNSCOPED`` is the honest answer when it belongs to none.
+LAYER_UNSCOPED = "UNSCOPED"
+LAYER_LABELS_VI = {
+    LAYER_NATAL: "nguyên cục",
+    LAYER_DECADE: "đại vận",
+    LAYER_ANNUAL: "lưu niên",
+    LAYER_BAZI: "Bát Tự",
+    LAYER_UNSCOPED: "không thuộc lớp nào",
+}
+
+
+def anchor_layer(code: str) -> str:
+    """Which board an anchor reason code belongs to.
+
+    Deliberately total: an unrecognised code is ``UNSCOPED`` rather than silently natal, because a
+    default of "natal" is precisely how a mixed-layer group passes for a same-layer one.
+    """
+    if code in ("NATAL_ANCHOR", "THAN_BRANCH"):
+        return LAYER_NATAL
+    if code.startswith("DECADE_ANCHOR#"):
+        return LAYER_DECADE
+    if code.startswith("ANNUAL_ANCHOR:"):
+        return LAYER_ANNUAL
+    if code.startswith("PILLAR:"):
+        return LAYER_BAZI
+    if code.startswith("FLANKED_BY:"):
+        return LAYER_ANNUAL if code.split(":", 1)[1].startswith("LUU_") else LAYER_NATAL
+    if code.startswith("TRANSFORMATION:"):
+        # A transformation's layer is the cycle that produced it, which the reason code does not
+        # carry; the fact family for transformations does. Geometry alone cannot scope it.
+        return LAYER_UNSCOPED
+    return LAYER_UNSCOPED
+
+
+def _layers_of(reasons) -> list[str]:
+    seen: list[str] = []
+    for code in reasons or ():
+        layer = anchor_layer(code)
+        if layer not in seen:
+            seen.append(layer)
+    return seen or [LAYER_UNSCOPED]
+
+
+def _layer_signature(reason_sets) -> dict:
+    """The layer signature of a relation over several participants.
+
+    ``signature`` is one entry per participant (the layers that participant could be read on);
+    ``mixed`` is true when no single layer covers **all** of them. A participant on two boards does
+    not make a group mixed — Ngọ being both a natal Thiên Di and the 2026 Lưu Mệnh is what a
+    same-layer reading of it relies on.
+    """
+    per_participant = [_layers_of(reasons) for reasons in reason_sets]
+    common = set(per_participant[0]) if per_participant else set()
+    for layers in per_participant[1:]:
+        common &= set(layers)
+    common.discard(LAYER_UNSCOPED)
+    return {
+        "signature": per_participant,
+        "commonLayers": sorted(common),
+        "mixed": not common,
+    }
+
+
+def _group_status(groups, context_branches) -> list[dict]:
+    """Completion status for every group in ``groups``, over ``context_branches``.
+
+    Pair membership and group completion are two questions (``relations.resolve_pair_relations`` vs
+    ``relations.resolve_group_status``); this is how a pair fact carries the answer to the second
+    without any consumer being tempted to infer it from the first.
+    """
+    out: list[dict] = []
+    for group in groups:
+        match = relations.resolve_group_status(group.group_id, context_branches)
+        if match is not None:
+            out.append(match.to_dict())
+    return out
 
 
 def branch_relation_facts(chart: dict, period_index: int | None = None) -> list[CanonicalFact]:
@@ -553,10 +692,19 @@ def branch_relation_facts(chart: dict, period_index: int | None = None) -> list[
     fact carrying ``formationStatus`` (``PARTIAL`` / ``COMPLETE``), the ``occurrenceIds`` that formed
     it, how many times it forms, and its directed edges where the doctrine has them. That is what
     separates "Hợi and Mão are both in the Mộc trine" from "this board forms the Mộc trine".
+
+    Every fact additionally carries ``layerSignature`` / ``commonLayers`` / ``mixedLayer`` — which
+    boards its participants came from — so the question a consumer used to answer for itself, "are
+    these the same board?", is answered here. A group whose members come from three different boards
+    is real geometry and is kept, marked ``diagnosticOnly``, and refused for synthesis by
+    ``synthesis.MIXED_LAYER_SYNTHESIS``.
     """
     anchors = _anchor_branches(chart, period_index)
     out: list[CanonicalFact] = []
     ordered = sorted(anchors)
+    # Occurrences, not the anchor set: a group is complete on distinct members, but the board a
+    # completion is measured against must still carry the duplicated pillar chi.
+    context = list(ordered) + pillar_branches(chart)
 
     def _why(branch: int) -> list[str]:
         return list(anchors.get(branch, ()))
@@ -567,6 +715,7 @@ def branch_relation_facts(chart: dict, period_index: int | None = None) -> list[
             if pair.primary == REL_NO_RELATION:
                 continue
             dominant = next((g for g in pair.groups if g.code == pair.primary), None)
+            layers = _layer_signature([_why(a), _why(b)])
             out.append(
                 CanonicalFact(
                     family=FAMILY_BRANCH_RELATION,
@@ -587,6 +736,7 @@ def branch_relation_facts(chart: dict, period_index: int | None = None) -> list[
                         "tableId": relations.RELATION_TABLE_IDS.get(pair.primary, ""),
                         "sourceId": relations.SOURCE_ID,
                         "labelVi": branch_relation_label_vi(pair.primary),
+                        "registryVersion": relations.REGISTRY_VERSION,
                         # The lossless part. ``codes`` is what a calculation reads; ``value`` is only
                         # the headline, and for an overlapping pair the two are different.
                         "codes": list(pair.codes),
@@ -596,6 +746,14 @@ def branch_relation_facts(chart: dict, period_index: int | None = None) -> list[
                         "groups": [g.to_dict() for g in pair.groups],
                         "directed": bool(dominant and dominant.directed),
                         "directedEdges": [list(e) for e in (dominant.directed_edges if dominant else ())],
+                        # How complete each group the pair belongs to actually is, on the board.
+                        # This is what lets a sentence say "cùng thuộc nhóm Tam Hợp Hợi–Mão–Mùi,
+                        # nhưng chưa đủ bộ vì thiếu Mùi" without a second lookup — and what stops
+                        # "đủ bộ" being inferred from pair membership alone.
+                        "groupStatus": _group_status(pair.groups, context),
+                        "layerSignature": layers["signature"],
+                        "commonLayers": layers["commonLayers"],
+                        "mixedLayer": layers["mixed"],
                     },
                 )
             )
@@ -626,8 +784,18 @@ def branch_relation_facts(chart: dict, period_index: int | None = None) -> list[
         # multi-branch and partial formations say something a pair cannot.
         if group.kind == relations.KIND_PAIR and formed.status == relations.FORMATION_COMPLETE:
             continue
+        layers = _layer_signature([_why(b) for b in formed.present])
         detail = formed.to_dict()
         detail["why"] = {_branch_code(b): _why(b) for b in formed.present}
+        detail["registryVersion"] = relations.REGISTRY_VERSION
+        detail["layerSignature"] = layers["signature"]
+        detail["commonLayers"] = layers["commonLayers"]
+        # A group whose members come from three different boards is **geometry only**. It is kept,
+        # because the geometry is real and an auditor should see it, but it is marked so the
+        # synthesis layer refuses it by default (mixed_layer_synthesis = DENY) instead of a sentence
+        # quietly reading three boards as one.
+        detail["mixedLayer"] = layers["mixed"]
+        detail["diagnosticOnly"] = layers["mixed"]
         out.append(
             CanonicalFact(
                 family=FAMILY_BRANCH_RELATION,
@@ -636,6 +804,92 @@ def branch_relation_facts(chart: dict, period_index: int | None = None) -> list[
                 detail=detail,
             )
         )
+    return out
+
+
+# --- The Bát Tự pillar context ----------------------------------------------------------------------
+#
+# The relation facts above are computed between *anchors*, and the four pillars of the natal Bát Tự
+# are now among them. But the question a reading actually asks in its Bát Tự section is narrower and
+# has its own board: "what is this vận chi to the tứ trụ?" — where the tứ trụ is Mão · Tỵ · Mão · Tỵ
+# and the answer must be measured over **those four cells plus the vận chi**, not over every anchor
+# on the chart. Ask it over the whole board and Hợi–Mão comes back as a complete Hợi–Mão–Mùi trine
+# because a Mùi exists somewhere else entirely; ask it over the pillar context and it is PARTIAL,
+# missing Mùi, which is the true statement.
+#
+# So this is the one API for that question, and the reason "Mùi không có quan hệ với Mão, Tỵ" could
+# ship at all is that it did not exist: there was no canonical answer, so the sentence was written
+# by whoever was writing sentences.
+
+
+def pillar_relations(chart: dict, branch: int) -> dict:
+    """What one branch is to the four natal pillars — the whole answer, never a single code.
+
+    Returns ``pairs`` (one entry per *distinct* pillar branch, with every code covering it) and
+    ``groups`` (each canonical group with a member on this board, with its completion status over
+    the tứ trụ **plus** ``branch``). ``isEmpty`` is true only when there is genuinely nothing: it is
+    the only thing that licenses the words "không có quan hệ", and it is computed rather than
+    inferred from one code failing to match.
+    """
+    index = relations.branch_index(branch)
+    pillars = pillar_branches(chart)
+    labels: dict[int, list[str]] = {}
+    for pillar in (chart or {}).get("pillars") or []:
+        if not isinstance(pillar, dict):
+            continue
+        value = relations.branch_index(pillar.get("chiIndex"))
+        if value is None:
+            continue
+        label = str(pillar.get("label") or "")
+        labels.setdefault(value, []).append(label)
+
+    pairs: list[dict] = []
+    if index is not None:
+        for other in sorted(set(pillars)):
+            groups = relations.resolve_pair_relations(index, other)
+            if not groups:
+                continue
+            codes: list[str] = []
+            for group in groups:
+                if group.code not in codes:
+                    codes.append(group.code)
+            pairs.append(
+                {
+                    "branch": index,
+                    "branchVi": _branch_vi(index),
+                    "pillarBranch": other,
+                    "pillarBranchVi": _branch_vi(other),
+                    "pillarLabels": list(labels.get(other, ())),
+                    "codes": codes,
+                    "dominant": relations.relation(index, other),
+                    "groupIds": [g.group_id for g in groups],
+                    "labelsVi": [branch_relation_label_vi(code) for code in codes],
+                }
+            )
+
+    context = pillars + ([index] if index is not None else [])
+    groups = [match.to_dict() for match in relations.group_matches(context)]
+    return {
+        "branch": index,
+        "branchVi": _branch_vi(index) if index is not None else "",
+        "pillarBranches": pillars,
+        "pillarBranchesVi": [_branch_vi(b) for b in pillars],
+        "pairs": pairs,
+        "groups": groups,
+        "isEmpty": not pairs,
+        "sourceId": relations.SOURCE_ID,
+        "registryVersion": relations.REGISTRY_VERSION,
+        "registryHash": relations.registry_hash(),
+    }
+
+
+def pillar_relation_summary(chart: dict, branches) -> dict[int, dict]:
+    """:func:`pillar_relations` for several branches at once, keyed by branch index."""
+    out: dict[int, dict] = {}
+    for branch in branches or ():
+        index = relations.branch_index(branch)
+        if index is not None and index not in out:
+            out[index] = pillar_relations(chart, index)
     return out
 
 
@@ -699,7 +953,46 @@ def transformation_facts(chart: dict, period_index: int | None = None) -> list[C
     return out
 
 
-# --- The whole layer ------------------------------------------------------------------------------
+# --- The deterministic transformation renderer ------------------------------------------------------
+#
+# "Hóa Khoa Cự Môn" was written by pairing a transformation word with a star name that happened to be
+# nearby. The pairing is not a writing decision: it is a property of a fact, and this is the only
+# function allowed to turn one into words. A narrative that needs the phrase asks for it by fact id
+# and gets back exactly what the fact holds — transformation_code + star_id, rendered — so a hóa and
+# a star can never be joined by anything other than the fact that joins them.
+
+
+def transformation_label(fact) -> str:
+    """The display name of one transformation fact — ``Hóa Quyền Cự Môn``.
+
+    Takes a :class:`CanonicalFact` or its ``to_dict()``. Built from ``transformation`` and
+    ``starCode``, never from ``detail``'s pre-rendered words, so a wrong label in the detail cannot
+    survive rendering.
+    """
+    detail = fact.detail if isinstance(fact, CanonicalFact) else (fact or {}).get("detail") or {}
+    hoa = synthesis.HOA_NAMES.get(str(detail.get("transformation") or ""), "")
+    star = ALL_STAR_NAMES.get(str(detail.get("starCode") or ""), "")
+    return f"{hoa} {star}".strip()
+
+
+def transformation_label_with_layer(fact) -> str:
+    """:func:`transformation_label` plus the cycle it belongs to — ``Hóa Quyền Cự Môn của đại vận``.
+
+    The layer is never optional in prose that names two cycles' hóa in one breath, which is the case
+    this fixture is: Cự Môn carries Hóa Kỵ from the natal stem and Hóa Quyền from the 33–42 decade
+    stem, so an unqualified "Hóa Quyền Cự Môn" is ambiguous even when it is correct.
+    """
+    detail = fact.detail if isinstance(fact, CanonicalFact) else (fact or {}).get("detail") or {}
+    cycle = str(detail.get("sourceCycleId") or "")
+    label = transformation_label(fact)
+    if cycle.startswith("NATAL"):
+        return f"{label} của nguyên cục"
+    if cycle.startswith("DECADE"):
+        return f"{label} của đại vận"
+    if cycle.startswith("ANNUAL"):
+        year = cycle.split(":")[1] if ":" in cycle else ""
+        return f"{label} của lưu niên {year}".strip()
+    return label
 
 
 def canonical_facts(chart: dict, period_index: int | None = None) -> dict:
@@ -836,3 +1129,97 @@ def fact_lines(chart: dict, period_index: int | None = None, limit: int = 14) ->
         "phần BẢN GHI TỔNG HỢP không cấp phép."
     )
     return lines
+
+
+# --- The immutable calculation snapshot -------------------------------------------------------------
+#
+# The deepest cause of a report contradicting itself is that its sections were never reading the same
+# arithmetic. Each one called the calculator again, on its own scope, and any difference between two
+# of those calls — a different period index, a different registry version, a cache filled before a
+# doctrine edit — became a difference between two paragraphs that no reviewer could attribute to
+# anything. So a report computes **once** and every section reads the result.
+#
+# The snapshot is content-addressed: ``input_hash`` over the birth data, ``snapshot_id`` over the
+# whole computed body plus the registry fingerprints. Two sections holding different ``snapshot_id``
+# are, by construction, not looking at the same reading — which is a thing a test can assert and a
+# reviewer cannot.
+
+
+SNAPSHOT_VERSION = "FR_SNAPSHOT_v1.0"
+
+
+def _chart_input_hash(chart: dict) -> str:
+    """A stable hash of the birth data a chart was built from — the report's identity of its input."""
+    lunar = (chart or {}).get("lunar") or {}
+    payload = json.dumps(
+        {
+            "gender": (chart or {}).get("gender"),
+            "viewYear": (chart or {}).get("viewYear"),
+            "hourBranch": (chart or {}).get("hourBranch"),
+            "lunar": {key: lunar.get(key) for key in sorted(lunar)},
+            "pillars": [
+                {"label": p.get("label"), "name": p.get("name")}
+                for p in (chart or {}).get("pillars") or []
+                if isinstance(p, dict)
+            ],
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def report_snapshot(chart: dict, period_index: int | None = None) -> dict:
+    """One immutable ``ReportCalculationSnapshot`` for a whole report.
+
+    Every section — summary, aspect readings, decade overview, year details, appendix, the PDF chart
+    — must be handed **this** object rather than calling the calculator again. ``snapshotId`` is
+    derived from the content, so a section built from a different calculation carries a different id
+    and the mismatch is detectable rather than merely likely.
+    """
+    facts = canonical_facts(chart, period_index)
+    status = synthesis.report_status()
+    body = {
+        "version": SNAPSHOT_VERSION,
+        "inputHash": _chart_input_hash(chart),
+        "rulesetId": synthesis.RULESET_ID,
+        "rulesetVersion": synthesis.RULESET_VERSION,
+        "periodIndex": period_index,
+        "relationRegistry": relations.registry_fingerprint(),
+        "sourceRegistry": dict(FACT_SOURCES),
+        "factCounts": facts["counts"],
+        "factIds": sorted(facts["index"]),
+    }
+    payload = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    snapshot_id = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+    return {
+        **body,
+        "snapshotId": snapshot_id,
+        "sourceRegistryHash": hashlib.sha256(
+            json.dumps(FACT_SOURCES, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        ).hexdigest()[:16],
+        "relationRegistryVersion": relations.REGISTRY_VERSION,
+        "relationRegistryHash": relations.registry_hash(),
+        "canonicalFacts": facts,
+        "reportStatus": status,
+    }
+
+
+def snapshot_cache_key(chart: dict, period_index: int | None = None) -> str:
+    """The only legitimate cache key for anything derived from a snapshot.
+
+    It embeds the relation registry version **and** hash, so an entry written before a doctrine edit
+    cannot be served after one — the requirement that a stale cache be *impossible* rather than
+    unlikely.
+    """
+    return ":".join(
+        [
+            SNAPSHOT_VERSION,
+            _chart_input_hash(chart),
+            str(period_index),
+            synthesis.RULESET_VERSION,
+            relations.REGISTRY_VERSION,
+            relations.registry_hash(),
+        ]
+    )
