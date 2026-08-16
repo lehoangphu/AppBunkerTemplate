@@ -921,35 +921,50 @@ def void_facts(chart: dict) -> list[CanonicalFact]:
     return sorted(out, key=lambda f: f.fact_id)
 
 
-def transformation_facts(chart: dict, period_index: int | None = None) -> list[CanonicalFact]:
-    """Each tứ hóa as a fact, keyed by its source cycle so two cycles never collapse into one."""
+def transformation_facts(chart: dict, period_index: int | None = None,
+                         all_periods: bool = False) -> list[CanonicalFact]:
+    """Each tứ hóa as a fact, keyed by its source cycle so two cycles never collapse into one.
+
+    ``all_periods`` is what makes the fact layer cover **the report** rather than one decade. The
+    exported document renders every đại vận, and each carries its own tứ hóa off its own palace
+    stem; with a single ``period_index`` the layer knew 12 transformations while the PDF printed 48,
+    so 32 of them appeared in the document with no canonical fact and therefore no approved claim
+    behind them. A fact layer that covers less than what is rendered is not a fact layer.
+    """
     out: list[CanonicalFact] = []
-    for record in synthesis.transformation_records(chart, period_index, all_periods=False):
+    seen: set[str] = set()
+    for record in synthesis.transformation_records(chart, period_index, all_periods=all_periods):
         star = str(record.get("targetStar") or "")
         code = ALL_STAR_CODES.get(star, star)
         hoa = str(record.get("transformation") or "")
         branch = record.get("targetBranch")
         if branch is None or int(branch) < 0 or not hoa:
             continue
-        out.append(
-            CanonicalFact(
-                family=FAMILY_TRANSFORMATION,
-                subject=f"{hoa}@{code}",
-                value=_branch_code(int(branch)),
-                layer=str(record.get("sourceLayer") or ""),
-                detail={
-                    "star": star,
-                    "starCode": code,
-                    "transformation": hoa,
-                    "transformationVi": record.get("transformationVi"),
-                    "branch": int(branch),
-                    "branchVi": _branch_vi(int(branch)),
-                    "sourceCycleId": record.get("sourceCycleId"),
-                    "sourceStem": record.get("transformationSourceStem"),
-                    "palaceStemAtBranch": record.get("palaceStemAtBranch"),
-                },
-            )
+        fact = CanonicalFact(
+            family=FAMILY_TRANSFORMATION,
+            subject=f"{hoa}@{code}",
+            value=_branch_code(int(branch)),
+            layer=str(record.get("sourceLayer") or ""),
+            detail={
+                "star": star,
+                "starCode": code,
+                "transformation": hoa,
+                "transformationVi": record.get("transformationVi"),
+                "branch": int(branch),
+                "branchVi": _branch_vi(int(branch)),
+                "sourceCycleId": record.get("sourceCycleId"),
+                "sourceStem": record.get("transformationSourceStem"),
+                "palaceStemAtBranch": record.get("palaceStemAtBranch"),
+                "periodIndex": record.get("periodIndex"),
+            },
         )
+        # Two decades can share a palace stem and therefore produce the same tứ hóa. The fact is the
+        # same fact; emitting it twice would make the claim layer disagree with itself about how many
+        # there are.
+        if fact.fact_id in seen:
+            continue
+        seen.add(fact.fact_id)
+        out.append(fact)
     return out
 
 
@@ -995,27 +1010,54 @@ def transformation_label_with_layer(fact) -> str:
     return label
 
 
-def canonical_facts(chart: dict, period_index: int | None = None) -> dict:
+def canonical_facts(chart: dict, period_index: int | None = None,
+                    all_periods: bool = False) -> dict:
     """Every canonical fact for one chart, grouped by family and indexed by ``fact_id``.
 
     This is the value the rule layer matches against and the appendix cites. It is deliberately the
     *only* way downstream code should learn where a star is or what a branch is to another branch —
     a caller that recomputes either has reintroduced the second source of truth.
+
+    ``all_periods`` widens it from one decade to **the whole report**. Palace mappings and branch
+    relations are resolved per period as well, because a document that prints twelve đại vận states
+    twelve boards' worth of palace names and anchor relations, and a fact layer that only knows one
+    of them leaves the other eleven with nothing behind them.
     """
-    families = {
-        FAMILY_STAR_POSITION: star_position_facts(chart),
-        FAMILY_FLANKED_BRANCH: flank_facts(chart),
-        FAMILY_PALACE_MAPPING: palace_mapping_facts(chart, period_index),
-        FAMILY_BRANCH_RELATION: branch_relation_facts(chart, period_index),
-        FAMILY_VOID_POSITION: void_facts(chart),
-        FAMILY_TRANSFORMATION: transformation_facts(chart, period_index),
-    }
+    if not all_periods:
+        families = {
+            FAMILY_STAR_POSITION: star_position_facts(chart),
+            FAMILY_FLANKED_BRANCH: flank_facts(chart),
+            FAMILY_PALACE_MAPPING: palace_mapping_facts(chart, period_index),
+            FAMILY_BRANCH_RELATION: branch_relation_facts(chart, period_index),
+            FAMILY_VOID_POSITION: void_facts(chart),
+            FAMILY_TRANSFORMATION: transformation_facts(chart, period_index),
+        }
+    else:
+        scopes = [period_index] + [int(p.get("index")) for p in (chart.get("daiVan") or [])
+                                   if p.get("index") is not None]
+        per_family: dict[str, dict[str, CanonicalFact]] = {
+            name: {} for name in (FAMILY_PALACE_MAPPING, FAMILY_BRANCH_RELATION)
+        }
+        for scope in scopes:
+            for name, builder in ((FAMILY_PALACE_MAPPING, palace_mapping_facts),
+                                  (FAMILY_BRANCH_RELATION, branch_relation_facts)):
+                for fact in builder(chart, scope):
+                    per_family[name].setdefault(fact.fact_id, fact)
+        families = {
+            FAMILY_STAR_POSITION: star_position_facts(chart),
+            FAMILY_FLANKED_BRANCH: flank_facts(chart),
+            FAMILY_PALACE_MAPPING: list(per_family[FAMILY_PALACE_MAPPING].values()),
+            FAMILY_BRANCH_RELATION: list(per_family[FAMILY_BRANCH_RELATION].values()),
+            FAMILY_VOID_POSITION: void_facts(chart),
+            FAMILY_TRANSFORMATION: transformation_facts(chart, period_index, all_periods=True),
+        }
     index: dict[str, dict] = {}
     for facts in families.values():
         for fact in facts:
             index[fact.fact_id] = fact.to_dict()
     return {
         "rulesetId": RULESET_ID,
+        "scope": "REPORT" if all_periods else "PERIOD",
         "families": {name: [f.to_dict() for f in facts] for name, facts in families.items()},
         "index": index,
         "counts": {name: len(facts) for name, facts in families.items()},
@@ -1177,8 +1219,14 @@ def report_snapshot(chart: dict, period_index: int | None = None) -> dict:
     — must be handed **this** object rather than calling the calculator again. ``snapshotId`` is
     derived from the content, so a section built from a different calculation carries a different id
     and the mismatch is detectable rather than merely likely.
+
+    **It is a snapshot of the report, so it covers every period the report renders.** Scoping it to
+    one decade was the seam behind the first defect of this round: the document printed 48 tứ hóa and
+    the snapshot knew 12, which left 32 technical clauses in the PDF with no canonical fact and
+    therefore no approved claim behind them. Pass an explicit ``period_index`` for the narrower
+    per-period identity; the default is the whole report.
     """
-    facts = canonical_facts(chart, period_index)
+    facts = canonical_facts(chart, period_index, all_periods=period_index is None)
     status = synthesis.report_status()
     body = {
         "version": SNAPSHOT_VERSION,
@@ -1186,6 +1234,7 @@ def report_snapshot(chart: dict, period_index: int | None = None) -> dict:
         "rulesetId": synthesis.RULESET_ID,
         "rulesetVersion": synthesis.RULESET_VERSION,
         "periodIndex": period_index,
+        "scope": facts["scope"],
         "relationRegistry": relations.registry_fingerprint(),
         "sourceRegistry": dict(FACT_SOURCES),
         "factCounts": facts["counts"],

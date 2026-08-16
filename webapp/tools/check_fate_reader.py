@@ -4267,6 +4267,132 @@ def check_release_gate_policy() -> None:
     )
 
 
+def check_claim_pipeline_closed() -> None:
+    """(28) The chain is closed: PDF technical facts ⊆ approved claims ⊆ canonical facts.
+
+    Five defects were filed against this pipeline and every one of them was a *seam*, not a wrong
+    sentence — a place where something true could reach the reader without anything behind it:
+
+    1. the snapshot covered one decade while the document rendered twelve, so 32 of 48 tứ hóa
+       appeared in the PDF with no canonical fact and therefore no approved claim;
+    2. the PDF renderer cut a paragraph mid-word to enforce a character bound;
+    3. claim ids were hashed from too little payload, so seven distinct refusals collided;
+    4. cross-layer refusals cited fact ids composed in the claim layer that resolved to nothing;
+    5. claims carried empty ``sourceIds`` although the snapshot's registry knew every family's source.
+    """
+    chart = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    snapshot = canon.report_snapshot(chart)
+    index = snapshot["canonicalFacts"]["index"]
+    claim_set = claims.build(chart)
+
+    # (1) the snapshot is a snapshot of the *report*: every rendered period's facts are in it.
+    check(snapshot["scope"] == "REPORT", f"chain: snapshot scope là {snapshot['scope']}, phải là REPORT")
+    licensed = claims.approved_transformations(claim_set)
+    rendered = {(hoa["label"], hoa["star"])
+                for period in (chart.get("daiVan") or [])
+                for hoa in (period.get("tuHoa") or [])}
+    rendered |= {(hoa["label"], hoa["star"])
+                 for hoa in ((chart.get("luuNien") or {}).get("tuHoa") or [])}
+    rendered |= {(hoa["label"], hoa["star"]) for hoa in (chart.get("tuHoa") or [])}
+    missing = sorted(rendered - licensed)
+    check(
+        not missing,
+        f"chain: {len(missing)} tứ hóa được render nhưng không có approved claim: {missing[:4]}",
+    )
+
+    # …and the containment in the other direction: no claim rests on a fact the snapshot lacks.
+    problems = claims.audit_chain(claim_set, index)
+    check(not problems, f"chain: {len(problems)} claim trỏ ra ngoài canonical snapshot: {problems[:2]}")
+
+    # A document that states a licensed pair passes; one that invents a pair is a BUILD FAIL.
+    good = {"sections": [{"title": "Đại vận", "lines": [
+        "Giai đoạn này có " + ", ".join(f"{h} {s}" for h, s in sorted(licensed)[:4]) + "."]}]}
+    check(not claims.audit_document(good, claim_set),
+          "chain: tài liệu chỉ nêu các mệnh đề đã duyệt mà vẫn bị báo lỗi")
+    invented = {"sections": [{"title": "x", "lines": ["Năm nay Hóa Kỵ Tử Vi rất nặng."]}]}
+    found = claims.audit_document(invented, claim_set)
+    check(
+        [f["code"] for f in found] == [claims.VIOLATION_UNCLAIMED_FACT],
+        f"chain: mệnh đề kỹ thuật bịa ra không bị bắt: {found}",
+    )
+
+    # (3) ids are unique in both lists, and a differing payload under one id is a hard failure.
+    for label, records in (("approved", list(claim_set.approved.values())),
+                           ("rejected", claim_set.rejected)):
+        ids = [r.claim_id for r in records]
+        duplicates = {i for i in ids if ids.count(i) > 1}
+        check(not duplicates, f"chain: {label}_claims có claimId trùng: {sorted(duplicates)[:4]}")
+    sample = sorted(claim_set.approved.values(), key=lambda c: c.claim_id)[0]
+    twin = claims.ApprovedClaim(claim_id=sample.claim_id, kind=sample.kind,
+                                text_vi=sample.text_vi + " (khác)", fact_ids=sample.fact_ids,
+                                snapshot_id=sample.snapshot_id)
+    try:
+        claims._dedupe([sample, twin])  # noqa: SLF001 — the gate is the contract.
+        check(False, "chain: hai payload khác nhau dùng chung claimId mà không HARD FAIL")
+    except claims.ClaimIdCollision:
+        pass
+    # …while the *same* payload twice is one claim, not two.
+    check(
+        len(claims._dedupe([sample, sample])) == 1,  # noqa: SLF001
+        "chain: cùng một claim xuất hiện hai lần lại không được gộp",
+    )
+
+    # (5) provenance reaches every technical claim that has a fact with a source.
+    sourceless = [c for c in claim_set.approved.values()
+                  if not c.source_ids and any(not f.startswith("period:") for f in c.fact_ids)]
+    check(
+        not sourceless,
+        f"chain: {len(sourceless)} claim kỹ thuật có sourceIds rỗng dù fact có nguồn: "
+        f"{[c.claim_id for c in sourceless[:3]]}",
+    )
+    for claim in claim_set.approved.values():
+        for source in claim.source_ids:
+            check(bool(source), f"chain: {claim.claim_id} khai nguồn rỗng")
+
+
+def check_pdf_never_truncates() -> None:
+    """(28b) The renderer splits a long paragraph; it does not cut one, and it never loses a section.
+
+    The filed symptom was a bullet ending "… còn Hóa Kỵ Li" at the foot of page 7 followed by a new
+    section. The cause was one expression — ``text[:MAX_LINE_CHARS]`` in ``_clean`` — enforcing a
+    bound by destroying the middle of a sentence, with no error and no ellipsis.
+    """
+    tail = "còn Hóa Kỵ Liêm Trinh ở cuối câu."
+    long_paragraph = "Đại vận 33–42 có Cự Môn " + ("nội dung dài " * 700) + tail
+    check(len(long_paragraph) > pdf.MAX_LINE_CHARS,
+          "pdf: fixture không đủ dài để chạm giới hạn — test vô nghĩa")
+
+    doc = {"title": "t", "sections": [{"title": "s", "lines": [long_paragraph]}]}
+    data = pdf._normalise(doc)  # noqa: SLF001 — normalisation is where content was lost.
+    lines = data["sections"][0]["lines"]
+    check(len(lines) > 1, "pdf: đoạn văn quá dài không được tách thành nhiều đoạn")
+    check(
+        lines[-1].endswith(tail),
+        f"pdf: phần đuôi của đoạn văn bị mất, đang kết thúc bằng {lines[-1][-40:]!r}",
+    )
+    joined = " ".join(lines)
+    check(
+        all(word in joined for word in ("Cự Môn", "Hóa Kỵ", "Liêm Trinh")),
+        "pdf: nội dung kỹ thuật biến mất khi tách đoạn",
+    )
+    check(not data["dropped"], f"pdf: nội dung bị bỏ mà không báo: {data['dropped']}")
+
+    if pdf.is_available():
+        rendered = pdf.build(doc)
+        check(bool(rendered), "pdf: không dựng được tài liệu hợp lệ")
+        check(not pdf.verify_complete(data, rendered),
+              "pdf: hậu kiểm báo mất nội dung trên một tài liệu hợp lệ")
+
+        # …and hitting a cap is a BUILD FAIL, not a silent deletion.
+        oversize = {"title": "t", "sections": [{"title": f"s{i}", "lines": ["x"]}
+                                               for i in range(pdf.MAX_SECTIONS + 3)]}
+        try:
+            pdf.build(oversize)
+            check(False, "pdf: vượt MAX_SECTIONS mà vẫn dựng được — nội dung bị xóa im lặng")
+        except pdf.PdfError:
+            pass
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -4279,6 +4405,8 @@ def main() -> int:
     check_frozen_oracles()
     check_release_gate_policy()
     check_snapshot_consumers()
+    check_claim_pipeline_closed()
+    check_pdf_never_truncates()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()

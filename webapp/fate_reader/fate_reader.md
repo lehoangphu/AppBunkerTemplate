@@ -3714,3 +3714,97 @@ the engine had nothing to say about, and this is the artefact someone argues ove
 The zyzy build is 42 pages over 23 sections. Its audit appendix carries the snapshot id, the registry
 hashes, the approved-claim counts and **every** rejected claim with its reason and its sanctioned
 replacement, so the document can be checked against the five JSON artefacts without opening them.
+
+## Closing the chain — five seams between the facts and the reader
+
+A second audit filed five defects against the claim pipeline. None was a wrong sentence; every one
+was a **seam** — a place where something true could reach the reader with nothing behind it, which is
+the only failure this architecture is supposed to make impossible. All five were reproduced before
+being fixed, and all five fixes are mutation-tested (`check_fate_reader` §28).
+
+### 1. The snapshot covered one decade; the document rendered twelve
+
+`canon.report_snapshot` called `canonical_facts(chart, period_index)`, and `transformation_facts`
+resolved the tứ hóa of **one** cycle. The exported PDF renders every đại vận, each carrying its own
+tứ hóa off its own palace stem — so the layer knew 12 transformations while the document printed 48.
+Measured on the fixture: **32 of 48 rendered hóa pairs had no canonical fact and therefore no approved
+claim.** `Hóa Lộc Liêm Trinh`, `Hóa Khoa Vũ Khúc`, `Hóa Quyền Phá Quân` and `Hóa Kỵ Thái Dương` were
+all correct and all unbacked.
+
+The fix is at the schema, not the text: `canonical_facts(..., all_periods=True)` resolves palace
+mappings, branch relations and transformations **per rendered period** and merges them by fact id,
+and `report_snapshot` uses it whenever no explicit period is asked for. The snapshot now carries
+`scope: "REPORT"`, and the fixture goes from 12 transformation claims to 47. Pass an explicit
+`period_index` for the narrower per-period identity.
+
+### 2. The renderer cut a paragraph in half to enforce a bound
+
+The filed symptom was a bullet ending `… còn Hóa Kỵ Li` at the foot of page 7, followed by a new
+section. The cause was one expression: `return text[:limit]` in `pdf._clean`. A bound on untrusted
+input is right; enforcing it by destroying the middle of a sentence — with no ellipsis, no error and
+no record — is not.
+
+`_clean` no longer truncates. `_split_long` splits an over-long paragraph at a sentence boundary
+(`. ` → `; ` → `, ` → space), so the bound holds and the content survives; splitting a paragraph in
+two is a rendering decision nobody notices, cutting one in half is a loss the reader cannot even see.
+Hitting `MAX_SECTIONS` or `MAX_LINES` is now reported in `dropped` and `pdf.verify_complete` turns it
+into a **BUILD FAIL** rather than a silent deletion.
+
+### 3. Claim ids were hashed from too little payload
+
+`_claim_id(kind, key)` hashed a short key, and cross-layer refusals keyed on `star|hóa|hóa` alone —
+so the same star carrying the same pair of transformations in two different palaces produced **the
+same id**. Seven collisions in one fixture, each hiding a distinct refusal from an auditor counting
+them.
+
+The identity is now the payload an auditor would use to tell two claims apart: **claim type + sorted
+factIds + layerSignature + section + rule/violationCode**. And `_dedupe` closes the loop from the
+other side: two records with the same id and the *same* payload are one claim and collapse; two with
+the same id and a **different** payload raise `ClaimIdCollision` — a hard failure, because that means
+the identity is derived from too little again.
+
+### 4. Refusals cited fact ids that existed nowhere
+
+The cross-layer refusals composed their own fact ids —
+`f"transformation:{value}@{starCode}@{layer}"` — strings the claim layer invented and no snapshot
+contained. Eighteen of them, so `rejected_claims.json` read as eighteen refusals about facts this
+chart does not hold, which an auditor cannot tell from a synthetic negative test.
+
+Now every refusal resolves its facts against the snapshot's canonical index and is **dropped if it
+cannot**; the containment is asserted by `claims.audit_chain`. Synthetic cases moved to their own
+artefact, `negative_test_cases.json`, with an explicit `hypothetical: true` and a note saying they are
+not claims about the chart. The two files answer different questions and must not be one file.
+
+### 5. Provenance stopped at the fact
+
+119 of 151 approved claims carried `sourceIds: []` while `canon.FACT_SOURCES` knew the source of
+every family. The claim was reading only `detail["sourceId"]`, which most families never set.
+`_fact_source_ids` now derives it from the family registry plus the fact's own entry, and a synthesis
+claim takes the **union of its facts' sources plus its rule's**. Zero empty `sourceIds` on the
+fixture, and a technical claim with an empty one is a build failure.
+
+### The invariant
+
+```
+PDF_TECHNICAL_FACTS  ⊆  APPROVED_CLAIMS  ⊆  CANONICAL_FACTS
+```
+
+`claims.audit_document(sections, claim_set)` walks the **document that is actually rendered** and
+reports every `(hóa, star)` assertion with no approved claim behind it — a non-empty result is a
+BUILD FAIL. `claims.audit_chain(claim_set, index)` asserts the other containment for both approved
+and rejected claims. Verified against the real 40-page zyzy export: **0 unmapped assertions, 0 claims
+outside the snapshot, 0 content lost.**
+
+This is deliberately not a return to reading prose for meaning. `document_transformations` does not
+ask what a sentence claims; it asks which members of two closed vocabularies appear adjacent, which
+is the one assertion a reader can check against `approved_claims.json` by eye.
+
+### Mutation results — 5/5 caught
+
+| Mutation | Caught by |
+| -------- | --------- |
+| snapshot narrowed back to one period | `scope là PERIOD, phải là REPORT` + unmapped tứ hóa |
+| `_clean` truncates again | paragraph not split; tail missing |
+| claim id derived from `kind` alone | `ClaimIdCollision` raised |
+| refusal cites a phantom fact | `audit_chain` reports it outside the snapshot |
+| `sourceIds` stripped | 5 technical claims with empty provenance |

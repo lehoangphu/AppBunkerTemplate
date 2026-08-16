@@ -60,6 +60,7 @@ appears outside a token, which is a question about set membership, not about Vie
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -111,6 +112,7 @@ VIOLATION_GROUP_NOT_COMPLETE = synthesis.VIOLATION_GROUP_NOT_COMPLETE
 VIOLATION_SEPARATE_READ = "MERGE_REFUSED_SEPARATE_READ"
 VIOLATION_UNKNOWN_CLAIM = "UNKNOWN_CLAIM_TOKEN"
 VIOLATION_UNTOKENISED_TERM = "UNTOKENISED_TECHNICAL_TERM"
+VIOLATION_UNCLAIMED_FACT = "TECHNICAL_FACT_WITHOUT_CLAIM"
 VIOLATION_UNVERIFIED_SOURCE = "SOURCE_NOT_EDITION_LOCKED"
 
 VIOLATION_CODES = (
@@ -120,6 +122,7 @@ VIOLATION_CODES = (
     VIOLATION_SEPARATE_READ,
     VIOLATION_UNKNOWN_CLAIM,
     VIOLATION_UNTOKENISED_TERM,
+    VIOLATION_UNCLAIMED_FACT,
     VIOLATION_UNVERIFIED_SOURCE,
 )
 
@@ -197,15 +200,51 @@ class RejectedClaim:
 # --- Building the set -----------------------------------------------------------------------------
 
 
-def _claim_id(kind: str, key: str) -> str:
-    """A content-addressed id: the same fact in two builds gets the same claim id.
+def _claim_id(kind: str, key: str = "", *, fact_ids=(), layer_signature=None,
+              section: str = "", rule: str = "") -> str:
+    """A content-addressed id over the claim's **whole semantic payload**.
 
-    Sequential ids (``claim_0001``) would renumber the whole document when one fact appears, which
-    makes two builds impossible to diff — and diffing two builds is the entire point of the artefacts
-    this feeds.
+    Sequential ids (``claim_0001``) renumber the document when one fact appears, which makes two
+    builds impossible to diff. But hashing a short key is not enough either, and that was the third
+    defect of this round: cross-layer refusals were keyed on ``star|hóa|hóa`` alone, so the same star
+    carrying the same pair of transformations in two different palaces produced **the same id** —
+    seven collisions in one fixture, each hiding a distinct refusal from an auditor counting them.
+
+    The identity is therefore the payload an auditor would use to tell two claims apart: type,
+    sorted fact ids, layer signature, section, and the rule or violation code. Two claims with the
+    same id must be the same claim; two claims that differ anywhere must differ here.
     """
-    digest = hashlib.sha256(f"{kind}|{key}".encode("utf-8")).hexdigest()[:10]
-    return f"c_{digest}"
+    payload = json.dumps(
+        {
+            "kind": kind,
+            "key": key,
+            "factIds": sorted(str(f) for f in (fact_ids or ())),
+            "layerSignature": layer_signature or {},
+            "section": section,
+            "rule": rule,
+        },
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    )
+    return f"c_{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:12]}"
+
+
+def _fact_source_ids(family: str, detail: dict) -> tuple[str, ...]:
+    """Where a fact's authority comes from — the family's registry entry, plus its own if it has one.
+
+    The fifth defect: 119 of 151 approved claims carried ``sourceIds: []`` while
+    ``canon.FACT_SOURCES`` knew the source for every family. The claim was reading only
+    ``detail["sourceId"]``, which most families never set, so the provenance the snapshot already
+    had never reached the claim that needed it. A source is a property of the fact, so it is derived
+    here rather than filled in by anyone downstream — least of all a narrative model.
+    """
+    out: list[str] = []
+    registry = canon.FACT_SOURCES.get(family)
+    if registry:
+        out.append(registry)
+    own = detail.get("sourceId")
+    if own and own not in out:
+        out.append(str(own))
+    return tuple(out)
 
 
 def _fact_claim(fact: dict, snapshot_id: str) -> ApprovedClaim | None:
@@ -251,15 +290,16 @@ def _fact_claim(fact: dict, snapshot_id: str) -> ApprovedClaim | None:
     text = (text or "").strip()
     if not text:
         return None
+    signature = (_layer_signature_of(detail) if detail.get("layerSignature") is not None
+                 else {"layers": [fact.get("layer") or canon.LAYER_UNSCOPED], "mixed": False})
     return ApprovedClaim(
-        claim_id=_claim_id(kind, fact_id),
+        claim_id=_claim_id(kind, fact_id, fact_ids=(fact_id,), layer_signature=signature,
+                           section=str(fact.get("layer") or ""), rule=family),
         kind=kind,
         text_vi=text,
         fact_ids=(fact_id,),
-        layer_signature=(_layer_signature_of(detail) if detail.get("layerSignature") is not None
-                         else {"layers": [fact.get("layer") or canon.LAYER_UNSCOPED],
-                               "mixed": False}),
-        source_ids=tuple(x for x in [detail.get("sourceId")] if x),
+        layer_signature=signature,
+        source_ids=_fact_source_ids(family, detail),
         snapshot_id=snapshot_id,
     )
 
@@ -274,11 +314,14 @@ def _period_claims(chart: dict, snapshot_id: str) -> list[ApprovedClaim]:
         key = f"{record.get('index')}:{record.get('startAge')}-{record.get('endAge')}"
         out.append(
             ApprovedClaim(
-                claim_id=_claim_id(KIND_PERIOD, key),
+                claim_id=_claim_id(KIND_PERIOD, key, fact_ids=(f"period:{key}",),
+                                   layer_signature={"layers": [synthesis.LAYER_DECADE]},
+                                   rule="period_boundary"),
                 kind=KIND_PERIOD,
                 text_vi=(f"đại vận {record.get('index')} ({record.get('startAge')}–"
                          f"{record.get('endAge')} tuổi)"),
                 fact_ids=(f"period:{key}",),
+                source_ids=(canon.FACT_SOURCES.get(canon.FAMILY_PALACE_MAPPING, ""),),
                 layer_signature={"layers": [synthesis.LAYER_DECADE]},
                 snapshot_id=snapshot_id,
             )
@@ -286,32 +329,63 @@ def _period_claims(chart: dict, snapshot_id: str) -> list[ApprovedClaim]:
     return out
 
 
-def _synthesis_claims(chart: dict, period_index: int | None,
-                      snapshot_id: str) -> tuple[list[ApprovedClaim], list[RejectedClaim]]:
-    """Licensed conclusions become claims; refused ones become rejections with a code and a reason."""
+def _synthesis_claims(chart: dict, period_index: int | None, snapshot_id: str,
+                      fact_index: dict) -> tuple[list[ApprovedClaim], list[RejectedClaim]]:
+    """Licensed conclusions become claims; refused ones become rejections with a code and a reason.
+
+    ``fact_index`` is the snapshot's canonical index. Every fact id a refusal cites is resolved
+    against it — the fourth defect of this round was refusals citing ``transformation:HOA_KY@CU_MON@
+    NATAL`` strings that were *composed here* and existed in no snapshot, so an auditor reading
+    ``rejected_claims.json`` saw eighteen refusals resting on facts the chart does not contain.
+    """
     layer = synthesis.synthesize_chart(chart, period_index)
     approved: list[ApprovedClaim] = []
     rejected: list[RejectedClaim] = []
 
+    def _resolve_transformation(star_code: str, hoa: str, layer_name: str) -> str:
+        """The real canonical fact id for one transformation, or ``""`` when the snapshot has none."""
+        for fact_id, fact in fact_index.items():
+            if fact.get("family") != canon.FAMILY_TRANSFORMATION:
+                continue
+            detail = fact.get("detail") or {}
+            if (str(detail.get("starCode")) == str(star_code)
+                    and str(detail.get("transformation")) == str(hoa)
+                    and str(fact.get("layer") or "") == str(layer_name)):
+                return fact_id
+        return ""
+
     for record in layer["records"]:
-        facts = tuple(record.get("factIds") or record.get("inputFacts") or ())
+        facts = tuple(f for f in (record.get("factIds") or record.get("inputFacts") or ())
+                      if f in fact_index)
         signature = {"layers": [record.get("activeLayer") or canon.LAYER_UNSCOPED],
                      "mixed": False}
         section = str(record.get("activePalace") or "")
         stars = ", ".join(record.get("stars") or [])
         key = f"{record.get('branchCode')}|{record.get('combinationKey') or stars}"
         status = record.get("combinationStatus")
+        # A synthesis rests on its facts, so its provenance is theirs plus the rule's own source.
+        sources: list[str] = []
+        for fact_id in facts:
+            entry = fact_index.get(fact_id) or {}
+            for source in _fact_source_ids(entry.get("family", ""), entry.get("detail") or {}):
+                if source not in sources:
+                    sources.append(source)
+        own_source = str(record.get("sourceId") or "")
+        if own_source and own_source not in sources:
+            sources.append(own_source)
 
         if status == synthesis.STATUS_SUPPORTED_SYNTHESIS and record.get("narrativeVi"):
             approved.append(
                 ApprovedClaim(
-                    claim_id=_claim_id(KIND_SYNTHESIS, key),
+                    claim_id=_claim_id(KIND_SYNTHESIS, key, fact_ids=facts,
+                                       layer_signature=signature, section=section,
+                                       rule=str(record.get("ruleId") or "")),
                     kind=KIND_SYNTHESIS,
                     text_vi=str(record["narrativeVi"]).strip(),
                     fact_ids=facts,
                     rule_id=str(record.get("ruleId") or ""),
                     rule_version=str(record.get("ruleVersion") or ""),
-                    source_ids=tuple(x for x in [record.get("sourceId")] if x),
+                    source_ids=tuple(sources),
                     layer_signature=signature,
                     section=section,
                     snapshot_id=snapshot_id,
@@ -322,13 +396,16 @@ def _synthesis_claims(chart: dict, period_index: int | None,
         # Everything else is a conclusion the engine will not license. It is *rejected*, not merely
         # absent, and the replacement is the separate reading of the same facts.
         replacement = ApprovedClaim(
-            claim_id=_claim_id(KIND_SYNTHESIS, key + "|apart"),
+            claim_id=_claim_id(KIND_SYNTHESIS, key + "|apart", fact_ids=facts,
+                               layer_signature=signature, section=section,
+                               rule=synthesis.NO_SYNTHESIS_RULE),
             kind=KIND_SYNTHESIS,
             text_vi=" ".join(
                 str(line).strip() for line in (record.get("separateReadings") or [])
             ).strip() or f"{stars} tại {section}: đọc rời từng dữ kiện, chưa có quy tắc tổng hợp.",
             fact_ids=facts,
             rule_id=synthesis.NO_SYNTHESIS_RULE,
+            source_ids=tuple(sources),
             layer_signature=signature,
             section=section,
             snapshot_id=snapshot_id,
@@ -338,7 +415,8 @@ def _synthesis_claims(chart: dict, period_index: int | None,
                 else VIOLATION_UNLICENSED_SYNTHESIS)
         rejected.append(
             RejectedClaim(
-                claim_id=_claim_id(KIND_SYNTHESIS, key + "|merged"),
+                claim_id=_claim_id(KIND_SYNTHESIS, key + "|merged", fact_ids=facts,
+                                   layer_signature=signature, section=section, rule=code),
                 violation_code=code,
                 fact_ids=facts,
                 layer_signature=signature,
@@ -359,17 +437,33 @@ def _synthesis_claims(chart: dict, period_index: int | None,
         natal = pair.get("natal") or {}
         other = pair.get("other") or {}
         star = str(pair.get("star") or "")
-        key = f"{pair.get('starCode') or star}|{natal.get('value')}|{other.get('value')}"
+        star_code = str(pair.get("starCode") or star)
+        # Resolve the two transformations to their **real** canonical fact ids. A refusal that cites
+        # a fact id it composed itself is unauditable: the id resolves to nothing, and an auditor
+        # cannot tell a refusal about this chart from a synthetic negative test case.
+        fact_ids = tuple(
+            fid for fid in (
+                _resolve_transformation(star_code, natal.get("value"), natal.get("layer")),
+                _resolve_transformation(star_code, other.get("value"), other.get("layer")),
+            ) if fid
+        )
+        if len(fact_ids) < 2:
+            # Not a refusal about this snapshot. Dropping it is correct: the pair the engine is
+            # describing has no canonical transformation behind at least one of its halves, so
+            # publishing it would put a claim about facts this chart does not hold into the
+            # artefact an auditor reads as the chart's own.
+            continue
         layers = [str(natal.get("layer") or ""), str(other.get("layer") or "")]
+        signature = {"layers": sorted({x for x in layers if x}), "mixed": True}
+        section = str(natal.get("palace") or other.get("palace") or "")
         rejected.append(
             RejectedClaim(
-                claim_id=_claim_id(KIND_SYNTHESIS, key + "|cross"),
+                claim_id=_claim_id(KIND_SYNTHESIS, star_code + "|cross", fact_ids=fact_ids,
+                                   layer_signature=signature, section=section,
+                                   rule=VIOLATION_CROSS_LAYER),
                 violation_code=VIOLATION_CROSS_LAYER,
-                fact_ids=(
-                    f"transformation:{natal.get('value')}@{pair.get('starCode')}@{natal.get('layer')}",
-                    f"transformation:{other.get('value')}@{pair.get('starCode')}@{other.get('layer')}",
-                ),
-                layer_signature={"layers": sorted({x for x in layers if x}), "mixed": True},
+                fact_ids=fact_ids,
+                layer_signature=signature,
                 reason=(
                     f"{star} mang {synthesis.HOA_NAMES.get(str(natal.get('value')), natal.get('value'))} "
                     f"ở lớp {natal.get('layer')} và "
@@ -378,7 +472,7 @@ def _synthesis_claims(chart: dict, period_index: int | None,
                     f"nhau; mixedLayerSynthesis="
                     f"{synthesis.report_status()['mixedLayerSynthesis']}. Đọc rời từng lớp."
                 ),
-                section=str(natal.get("palace") or other.get("palace") or ""),
+                section=section,
                 refused_text_vi=(
                     f"{star} có {synthesis.HOA_NAMES.get(str(other.get('value')), '')} nên hóa giải "
                     f"{synthesis.HOA_NAMES.get(str(natal.get('value')), '')}"
@@ -423,7 +517,10 @@ def _relation_rejections(facts: dict, snapshot_id: str,
         missing = ", ".join(detail.get("missingVi") or [])
         out.append(
             RejectedClaim(
-                claim_id=_claim_id(KIND_RELATION, fact["factId"] + "|complete"),
+                claim_id=_claim_id(KIND_RELATION, fact["factId"] + "|complete",
+                                   fact_ids=(fact["factId"],),
+                                   layer_signature=_layer_signature_of(detail),
+                                   rule=VIOLATION_GROUP_NOT_COMPLETE),
                 violation_code=VIOLATION_GROUP_NOT_COMPLETE,
                 fact_ids=(fact["factId"],),
                 layer_signature=_layer_signature_of(detail),
@@ -452,7 +549,9 @@ def _source_rejections(snapshot_id: str) -> list[RejectedClaim]:
     for pending in status.get("sourcePending") or ():
         out.append(
             RejectedClaim(
-                claim_id=_claim_id("SOURCE", str(pending.get("id"))),
+                claim_id=_claim_id("SOURCE", str(pending.get("id")),
+                                   section=str(pending.get("key") or ""),
+                                   rule=VIOLATION_UNVERIFIED_SOURCE),
                 violation_code=VIOLATION_UNVERIFIED_SOURCE,
                 fact_ids=(),
                 layer_signature={"layers": [], "mixed": False},
@@ -464,6 +563,55 @@ def _source_rejections(snapshot_id: str) -> list[RejectedClaim]:
                 snapshot_id=snapshot_id,
             )
         )
+    return out
+
+
+class ClaimIdCollision(RuntimeError):
+    """Two different claims minted the same id — the identity is not derived from enough payload."""
+
+
+def _semantic_payload(record) -> str:
+    """The payload two claims must share to be the same claim, as a canonical string."""
+    if isinstance(record, ApprovedClaim):
+        body = {
+            "kind": record.kind, "textVi": record.text_vi,
+            "factIds": sorted(record.fact_ids), "ruleId": record.rule_id,
+            "layerSignature": record.layer_signature, "section": record.section,
+            "sourceIds": sorted(record.source_ids),
+        }
+    else:
+        body = {
+            "violationCode": record.violation_code, "factIds": sorted(record.fact_ids),
+            "layerSignature": record.layer_signature, "section": record.section,
+            "reason": record.reason, "replacedBy": record.replaced_by,
+        }
+    return json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _dedupe(records: list) -> list:
+    """Collapse records that are the same claim; raise when two differ under one id.
+
+    The engine can legitimately describe the same refusal twice — a cross-layer pair reached from
+    either end is one refusal, not two — and publishing it twice inflates the count an auditor
+    reads. But an id shared by two *different* payloads is the opposite problem and must never be
+    collapsed quietly: it means the identity is derived from too little, which is exactly the defect
+    :func:`_claim_id` was rewritten for. So the same payload de-duplicates and a different one is a
+    hard failure.
+    """
+    seen: dict[str, tuple[str, object]] = {}
+    out: list = []
+    for record in records:
+        payload = _semantic_payload(record)
+        previous = seen.get(record.claim_id)
+        if previous is None:
+            seen[record.claim_id] = (payload, record)
+            out.append(record)
+            continue
+        if previous[0] != payload:
+            raise ClaimIdCollision(
+                f"claim id {record.claim_id} carries two different payloads:\n"
+                f"  {previous[0][:200]}\n  {payload[:200]}"
+            )
     return out
 
 
@@ -553,32 +701,33 @@ def build(chart: dict, period_index: int | None = None) -> ClaimSet:
     snapshot_id = snapshot["snapshotId"]
     facts = snapshot["canonicalFacts"]
 
-    approved: dict[str, ApprovedClaim] = {}
+    approved_list: list[ApprovedClaim] = []
     by_fact: dict[str, str] = {}
     for family in canon.FAMILIES:
         for fact in facts["families"].get(family) or ():
             claim = _fact_claim(fact, snapshot_id)
             if claim is None:
                 continue
-            approved[claim.claim_id] = claim
+            approved_list.append(claim)
             for fact_id in claim.fact_ids:
                 by_fact.setdefault(fact_id, claim.claim_id)
 
-    for claim in _period_claims(chart, snapshot_id):
-        approved[claim.claim_id] = claim
+    approved_list.extend(_period_claims(chart, snapshot_id))
 
-    synth_ok, synth_no = _synthesis_claims(chart, period_index, snapshot_id)
-    for claim in synth_ok:
-        approved[claim.claim_id] = claim
+    synth_ok, synth_no = _synthesis_claims(chart, period_index, snapshot_id, facts["index"])
+    approved_list.extend(synth_ok)
 
     rejected = list(synth_no)
     rejected.extend(_relation_rejections(facts, snapshot_id, by_fact))
     rejected.extend(_source_rejections(snapshot_id))
 
+    # Both lists go through the same gate: identical payloads collapse, differing ones raise.
+    approved = {claim.claim_id: claim for claim in _dedupe(approved_list)}
+
     return ClaimSet(
         snapshot_id=snapshot_id,
         approved=approved,
-        rejected=rejected,
+        rejected=_dedupe(rejected),
         ruleset_id=snapshot["rulesetId"],
         ruleset_version=snapshot["rulesetVersion"],
     )
@@ -636,3 +785,113 @@ def unclaimed_technical_terms(text: str, claim_set: ClaimSet, chart: dict) -> li
                 }
             )
     return out
+
+
+# --- The closed chain: PDF ⊆ APPROVED ⊆ CANONICAL -------------------------------------------------
+#
+# The first defect of this round was not a wrong sentence — it was a *true* one with nothing behind
+# it. The PDF named Hóa Lộc Liêm Trinh, Hóa Khoa Vũ Khúc, Hóa Quyền Phá Quân and Hóa Kỵ Thái Dương
+# for future decades, all correct, none of them an approved claim, because the snapshot covered one
+# period and the document rendered twelve. A technical clause with no claim behind it is
+# indistinguishable from one the model invented, and that is the property the whole pipeline exists
+# to provide. So the containment is asserted rather than assumed, over the document that is actually
+# rendered.
+
+#: A transformation assertion in prose: a hóa word next to a star name, in either order.
+_HOA_ALT = "|".join(re.escape(name) for name in sorted(synthesis.HOA_NAMES.values(), key=len,
+                                                       reverse=True))
+
+
+def _star_alternation() -> str:
+    names = sorted(canon.ALL_STAR_NAMES.values(), key=len, reverse=True)
+    return "|".join(re.escape(name) for name in names if name)
+
+
+def document_transformations(text: str) -> set[tuple[str, str]]:
+    """Every ``(hóa, star)`` pair a document asserts, as display names.
+
+    Deliberately narrow. This is not a return to reading prose for meaning — it does not ask what a
+    sentence *claims*, only which of two closed vocabularies appear adjacent, which is the one
+    assertion a reader can check against ``approved_claims.json`` by eye.
+    """
+    pattern = re.compile(rf"({_HOA_ALT})\s+({_star_alternation()})")
+    reverse = re.compile(rf"({_star_alternation()})\s+({_HOA_ALT})")
+    body = unicodedata.normalize("NFC", text or "")
+    found = {(m.group(1), m.group(2)) for m in pattern.finditer(body)}
+    found |= {(m.group(2), m.group(1)) for m in reverse.finditer(body)}
+    return found
+
+
+def approved_transformations(claim_set: ClaimSet) -> set[tuple[str, str]]:
+    """The ``(hóa, star)`` pairs the claim set licenses a document to state."""
+    out: set[tuple[str, str]] = set()
+    for claim in claim_set.by_kind(KIND_TRANSFORMATION):
+        for hoa in synthesis.HOA_NAMES.values():
+            if hoa in claim.text_vi:
+                tail = claim.text_vi.split(hoa, 1)[1].strip()
+                star = tail.split(" của ")[0].strip()
+                if star:
+                    out.add((hoa, star))
+    return out
+
+
+def audit_document(sections, claim_set: ClaimSet) -> list[dict]:
+    """Every technical assertion in a rendered document with no approved claim behind it.
+
+    ``sections`` is the export document's ``sections`` list (or any iterable of strings). A non-empty
+    result is a **BUILD FAIL**: the document is stating a technical fact the claim layer never
+    licensed, which is the exact shape of the defect this check was written for.
+    """
+    if isinstance(sections, dict):
+        sections = sections.get("sections") or []
+    body: list[str] = []
+    for item in sections or ():
+        if isinstance(item, dict):
+            body.extend(str(line) for line in (item.get("lines") or []))
+            body.append(str(item.get("title") or ""))
+        else:
+            body.append(str(item))
+    text = "\n".join(body)
+
+    licensed = approved_transformations(claim_set)
+    out: list[dict] = []
+    for hoa, star in sorted(document_transformations(text)):
+        if (hoa, star) not in licensed:
+            out.append({
+                "code": VIOLATION_UNCLAIMED_FACT,
+                "assertion": f"{hoa} {star}",
+                "message": (
+                    f"Tài liệu nêu {hoa} {star} nhưng không có approved claim nào tương ứng — "
+                    f"mọi mệnh đề kỹ thuật phải sinh từ canonical fact đã có."
+                ),
+            })
+    return out
+
+
+def audit_chain(claim_set: ClaimSet, canonical_index: dict) -> list[str]:
+    """``APPROVED_CLAIMS ⊆ CANONICAL_FACTS`` — every claim rests on facts the snapshot holds.
+
+    ``period:`` ids are the one sanctioned exception and are checked separately: a đại vận boundary
+    is a canonical calculation that has no fact family of its own, so it is named with a reserved
+    prefix rather than allowed to look like a missing fact.
+    """
+    problems: list[str] = []
+    for claim in claim_set.approved.values():
+        for fact_id in claim.fact_ids:
+            if fact_id.startswith("period:"):
+                continue
+            if fact_id not in canonical_index:
+                problems.append(
+                    f"approved claim {claim.claim_id} ({claim.kind}) cites {fact_id}, which is not "
+                    f"in the canonical snapshot"
+                )
+    for record in claim_set.rejected:
+        for fact_id in record.fact_ids:
+            if fact_id.startswith("period:"):
+                continue
+            if fact_id not in canonical_index:
+                problems.append(
+                    f"rejected claim {record.claim_id} ({record.violation_code}) cites {fact_id}, "
+                    f"which is not in the canonical snapshot"
+                )
+    return problems

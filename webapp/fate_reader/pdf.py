@@ -118,17 +118,57 @@ def is_available() -> bool:
     return FPDF is not None and all(os.path.exists(p) for p in FONT_FILES.values())
 
 
-def _clean(value, limit: int = MAX_LINE_CHARS) -> str:
-    """One line of untrusted text, flattened and bounded.
+def _clean(value, limit: int | None = None) -> str:
+    """One line of untrusted text, flattened — and **not** truncated.
 
     Control characters are dropped (a stray one is a PDF syntax hazard, not content), NBSP is
     normalised so wrapping works, and any newline becomes a space because a row is one paragraph —
     the client already split the block into rows.
+
+    This used to end in ``text[:limit]``, and that single expression was the whole of the page-7
+    defect: a paragraph longer than ``MAX_LINE_CHARS`` was cut **mid-word**, with no ellipsis and no
+    error, so the document read "… còn Hóa Kỵ Li" and then began the next section. A bound on
+    untrusted input is right; silently destroying the middle of a sentence to enforce it is not.
+    Over-long text is now *split* into whole paragraphs by :func:`_split_long`, so the bound is kept
+    and the content survives. ``limit`` is still honoured for the short single-value fields (title,
+    caption) where a hard bound is the correct behaviour and truncation is visible by inspection.
     """
     text = _CONTROL.sub("", str(value if value is not None else ""))
     text = text.replace("\u00a0", " ").replace("\u200b", "")
     text = re.sub(r"\s+", " ", text).strip()
-    return text[:limit]
+    return text[:limit] if limit is not None else text
+
+
+#: Where a paragraph may be split without changing its meaning, in order of preference.
+_SPLIT_AT = (". ", "; ", ", ", " ")
+
+
+def _split_long(text: str, limit: int = MAX_LINE_CHARS) -> list[str]:
+    """``text`` as one or more paragraphs, each within ``limit``, splitting at a sentence boundary.
+
+    Splitting a paragraph in two is a rendering decision the reader will not notice. Cutting one in
+    half is a loss of content they cannot recover, and cannot even see is missing.
+    """
+    if len(text) <= limit:
+        return [text] if text else []
+    out: list[str] = []
+    remaining = text
+    while len(remaining) > limit:
+        window = remaining[:limit]
+        cut = -1
+        for token in _SPLIT_AT:
+            cut = window.rfind(token)
+            if cut > limit // 4:
+                cut += len(token)
+                break
+            cut = -1
+        if cut <= 0:
+            cut = limit
+        out.append(remaining[:cut].strip())
+        remaining = remaining[cut:].lstrip()
+    if remaining:
+        out.append(remaining)
+    return [part for part in out if part]
 
 
 def _decode_chart(value) -> bytes | None:
@@ -152,20 +192,38 @@ def _decode_chart(value) -> bytes | None:
 
 
 def _normalise(doc: dict) -> dict:
-    """Validate and bound the request body, returning what :func:`build` will draw."""
+    """Validate and bound the request body, returning what :func:`build` will draw.
+
+    Bounds are enforced by **splitting and reporting**, never by silent removal. Anything that could
+    not be carried through lands in ``dropped``, and :func:`build` refuses to return a document that
+    lost content — a truncated reading that renders cleanly is worse than a failed export, because
+    nobody can tell it happened.
+    """
     sections = []
+    dropped: list[str] = []
     total_lines = 0
-    for raw in (doc.get("sections") or [])[:MAX_SECTIONS]:
+    raw_sections = doc.get("sections") or []
+    if len(raw_sections) > MAX_SECTIONS:
+        dropped.append(
+            f"{len(raw_sections) - MAX_SECTIONS} section(s) beyond MAX_SECTIONS={MAX_SECTIONS}"
+        )
+    for raw in raw_sections[:MAX_SECTIONS]:
         if not isinstance(raw, dict):
             continue
         lines = []
         for line in (raw.get("lines") or []):
-            if total_lines >= MAX_LINES:
-                break
             cleaned = _clean(line)
-            if cleaned:
-                lines.append(cleaned)
-                total_lines += 1
+            if not cleaned:
+                continue
+            parts = _split_long(cleaned)
+            if total_lines + len(parts) > MAX_LINES:
+                dropped.append(
+                    f"section {raw.get('title')!r}: line {total_lines + 1} onwards beyond "
+                    f"MAX_LINES={MAX_LINES}"
+                )
+                break
+            lines.extend(parts)
+            total_lines += len(parts)
         if lines:
             sections.append({"title": _clean(raw.get("title"), 200), "lines": lines})
     return {
@@ -176,6 +234,7 @@ def _normalise(doc: dict) -> dict:
         "chartCaption": _clean(doc.get("chartCaption"), 200),
         "sections": sections,
         "chart": _decode_chart(doc.get("chart")),
+        "dropped": dropped,
     }
 
 
@@ -285,7 +344,41 @@ def build(doc: dict) -> bytes:
     if data["chart"] is not None:
         _chart_page(pdf, data["chart"], data["chartCaption"])
 
-    return bytes(pdf.output())
+    output = bytes(pdf.output())
+    lost = verify_complete(data, output)
+    if lost:
+        raise PdfError(
+            "PDF render lost content — " + "; ".join(lost[:5])
+            + (f" (+{len(lost) - 5} more)" if len(lost) > 5 else "")
+        )
+    return output
+
+
+#: A rendered glyph run in the content stream is not the source string — fpdf2 subsets the font and
+#: writes text as byte codes — so the post-render check works on what the renderer was *given* and on
+#: the sizes it produced, not on extracted text. That is enough to catch the defect this exists for:
+#: silent loss happens in normalisation, before any glyph is drawn.
+def verify_complete(data: dict, output: bytes) -> list[str]:
+    """Everything the document was asked to carry but does not — empty when the render was lossless.
+
+    Three separate ways content can vanish, each of which happened or nearly happened:
+
+    1. **normalisation dropped it** — a cap was hit, and before this round that was silent;
+    2. **a paragraph was cut mid-word** — the page-7 defect, now impossible because ``_clean`` no
+       longer truncates and ``_split_long`` splits at a sentence boundary instead;
+    3. **the renderer produced nothing at all** for a section that had lines.
+    """
+    lost: list[str] = list(data.get("dropped") or ())
+    for section in data["sections"]:
+        for line in section["lines"]:
+            if len(line) > MAX_LINE_CHARS:
+                lost.append(
+                    f"section {section['title']!r}: a paragraph of {len(line)} chars exceeds "
+                    f"MAX_LINE_CHARS={MAX_LINE_CHARS} and was not split"
+                )
+    if data["sections"] and len(output) < 1024:
+        lost.append("the renderer produced no page content for a document that had sections")
+    return lost
 
 
 def _note(pdf, label: str, note: str) -> None:
