@@ -64,10 +64,19 @@ invariant that catches the whole class of error rather than the one instance of 
     the Huynh Đệ and Phụ Mẫu sections need ("chị gái", "anh em", "bà con") survive untouched.
 18. **A reading lock is scoped.** Each lock names the sections that may state it; every other section
     receives it as a silent constraint, so one warning cannot reappear in fifteen places.
+19. **Every fact reaches the reader as a token** — thập thần label, chi–frame pair, joined sentence.
+20. **The thập thần table is locked, materialised and independently re-derived**, 100/100 cells.
+21. **The copy the engine ships is held to §3 too.** `validate_narrative` only ever saw what the
+    *model* wrote, so one document carried the summary card's hard-coded "Khoa giải Kỵ, cung đó phải
+    luận nhẹ đi" on page 2 and the validated reading's `NO_SYNTHESIS_RULE` for that same pair on
+    page 21. Every i18n string in `fate_reader.js` now goes through `synthesis.validate_static_copy`,
+    in Vietnamese and English, so a UI string that joins two hóa with a conclusion verb fails here.
 """
 
 from __future__ import annotations
 
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -806,6 +815,85 @@ def check_removed_rules(chart: dict) -> None:
         check(expected_id in ids, f"removed rules: {expected_id} không còn được khai báo là đã gỡ")
 
 
+def check_shipped_copy(chart: dict) -> None:
+    """21. The copy the *engine* ships is held to §3, in both languages.
+
+    The defect this pins shipped: `validate_narrative` guards what the model writes, and nothing at
+    all guarded what the app writes. So one document carried the summary card's "Hóa Khoa đồng cung
+    Hóa Kỵ — Khoa giải Kỵ, cung đó phải luận nhẹ đi" on page 2 and the validated reading's
+    `NO_SYNTHESIS_RULE` for that same Hóa Khoa Thiên Phủ + Hóa Kỵ Vũ Khúc pair on page 21. The
+    stricter rule was enforced on the layer that could be regenerated and not on the hard-coded one.
+
+    This walks **every** i18n string in `static/js/fate_reader.js`, so it is not a patch on the two
+    sentences that were found — any future UI string that joins two hóa with a conclusion verb, in
+    Vietnamese or English, fails here before a reader ever sees it.
+    """
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "fate_reader" / "static" / "js" / "fate_reader.js"
+    ).read_text(encoding="utf-8")
+    strings = [
+        json.loads(f'"{raw}"')
+        for raw in re.findall(r'"[A-Za-z0-9_.]+"\s*:\s*"((?:[^"\\]|\\.)*)"', source)
+    ]
+    check(len(strings) > 200, f"copy đã ship: chỉ đọc được {len(strings)} chuỗi i18n, nhiều khả năng regex hỏng")
+    for text in strings:
+        offences = synthesis.validate_static_copy(text)
+        check(
+            not offences,
+            "copy đã ship: chuỗi UI vi phạm §3 "
+            f"({', '.join(sorted({o['code'] for o in offences}))}): {text.strip()!r}",
+        )
+
+    # The two sentences that actually shipped, pinned as regressions in both languages — and the
+    # replacements, which must pass. A guarantee nobody has watched fire is not a guarantee.
+    for shipped in (
+        " Ở bản này Hóa Khoa đồng cung Hóa Kỵ — Khoa giải Kỵ, cung đó phải luận nhẹ đi.",
+        " Theo bảng kia, Hóa Khoa mới đồng cung Hóa Kỵ (Khoa giải Kỵ), nên cung đó sẽ nhẹ hơn bản này.",
+        " In this table the Transformation of Status shares a palace with the Transformation of "
+        "Obstruction — Khoa giải Kỵ, so that palace must be read as cushioned.",
+        # A paraphrase that never names the phrase, which is how this class of defect comes back.
+        " In this table the Transformation of Status shares a palace with the Transformation of "
+        "Obstruction, so that palace is cushioned.",
+        " Hóa Khoa đồng cung nên Hóa Kỵ được làm nhẹ đi.",
+    ):
+        check(
+            bool(synthesis.validate_static_copy(shipped)),
+            f"copy đã ship: câu khẳng định tổng hợp không có rule vẫn lọt: {shipped.strip()!r}",
+        )
+    for allowed in (
+        " Ở bản này Hóa Khoa rơi đồng cung với Hóa Kỵ. Đó là một dữ kiện về vị trí, không phải kết "
+        "luận: bộ quy tắc chưa có quy tắc có tên cho tổ hợp này, nên hai hóa được đọc thành hai lớp "
+        "độc lập.",
+        " In this table the Transformation of Status shares a palace with the Transformation of "
+        "Obstruction. That co-location is a fact about placement, not a verdict: this ruleset has no "
+        "named rule for the pair, so the two are read as separate layers.",
+        # Stating the policy is not breaking it.
+        "Bộ quy tắc này không có quy tắc có tên cho 'Khoa giải Kỵ'.",
+    ):
+        check(
+            not synthesis.validate_static_copy(allowed),
+            f"copy đã ship: câu nêu đúng dữ kiện + trạng thái no-rule lại bị từ chối: {allowed.strip()!r}",
+        )
+
+    # And the acceptance criterion as the reporter wrote it: with no named rule for the pair, none of
+    # these verdicts may be produced — by the model or by the app.
+    for banned in (
+        "Hóa Khoa giải Kỵ tại cung này.",
+        "Hóa Khoa làm nhẹ Hóa Kỵ ở đây.",
+        "Hóa Khoa triệt tiêu Hóa Kỵ.",
+        "Hóa Khoa bù lại cho Hóa Kỵ.",
+        "Hóa Khoa hóa giải Hóa Kỵ.",
+        "Hóa Kỵ khuếch đại Hóa Lộc.",
+    ):
+        check(
+            bool(synthesis.validate_static_copy(banned)) and bool(
+                synthesis.validate_narrative(banned, chart)
+            ),
+            f"synthesis_rule_id == null mà vẫn cho phép kết luận ghép: {banned!r}",
+        )
+
+
 def check_ruleset_declaration() -> None:
     """(14) Every module of the preset names a source and an authority level, and the id says hybrid."""
     check(
@@ -1537,6 +1625,7 @@ def main() -> int:
     check_lock_scope(zyzy)
     check_fact_tokens(zyzy)
     check_ten_god_canonical(zyzy)
+    check_shipped_copy(zyzy)
 
     if failures:
         print(f"{len(failures)} lỗi:")
@@ -1556,7 +1645,9 @@ def main() -> int:
         "một nhãn thì bị bắt, sửa được thì sửa, và cùng một dữ kiện không được ghi hai kiểu trong "
         f"một bản đọc; bảng thập thần {ten_gods.RULESET_VERSION} ({ten_gods.RULESET_STATUS}) khớp "
         "100/100 tổ hợp với suy dẫn độc lập, cùng một cặp cho cùng một nhãn ở tứ trụ / tàng can / "
-        "đại vận Bát Tự / lưu niên, không có đường fallback, và sai một ô là fail."
+        "đại vận Bát Tự / lưu niên, không có đường fallback, và sai một ô là fail; và toàn bộ copy "
+        "do engine ship (mọi chuỗi i18n của fate_reader.js, cả tiếng Việt lẫn tiếng Anh) đều qua "
+        "§3 — không có quy tắc có tên thì không câu nào, kể cả nhãn UI, được kết luận Khoa giải Kỵ."
     )
     return 0
 

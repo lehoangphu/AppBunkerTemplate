@@ -290,8 +290,13 @@
       "sum.varianceAlt": "; bảng ",
       "sum.varianceAlt2": " an vào ",
       "sum.varianceSame": " Hai phương án cùng rơi một cung nên không đổi cách luận.",
-      "sum.varianceKhoa": " Ở bản này Hóa Khoa đồng cung Hóa Kỵ — Khoa giải Kỵ, cung đó phải luận nhẹ đi.",
-      "sum.varianceKhoaAlt": " Theo bảng kia, Hóa Khoa mới đồng cung Hóa Kỵ (Khoa giải Kỵ), nên cung đó sẽ nhẹ hơn bản này.",
+      // A Hóa Khoa sharing a palace with its own stem's Hóa Kỵ is a *fact about where the two land*
+      // and nothing more. It used to be shipped here as the verdict "Khoa giải Kỵ, cung đó phải luận
+      // nhẹ đi" — which is a synthesis this ruleset has no named rule for, so the validated reading
+      // reported NO_SYNTHESIS_RULE for the very same pair a few pages later. One document said both.
+      // The card now states the co-location and the no-rule status, which is what the engine holds.
+      "sum.varianceKhoa": " Ở bản này Hóa Khoa rơi đồng cung với Hóa Kỵ. Đó là một dữ kiện về vị trí, không phải kết luận: bộ quy tắc chưa có quy tắc có tên cho tổ hợp này, nên hai hóa được đọc thành hai lớp độc lập.",
+      "sum.varianceKhoaAlt": " Theo bảng kia, Hóa Khoa mới rơi đồng cung với Hóa Kỵ; bảng đang dùng thì không. Đó chỉ là khác biệt vị trí — bộ quy tắc chưa có quy tắc có tên cho tổ hợp này.",
       "sum.varianceWhy": "Tứ hóa của ba can Mậu · Canh · Nhâm khác nhau giữa các phái. Bản này theo bảng ",
       "sum.varianceWhy2": ", và ghi rõ phương án còn lại thay vì giấu đi.",
       "sum.varianceVan": "Đại vận",
@@ -537,8 +542,10 @@
       "sum.varianceAlt": "; the ",
       "sum.varianceAlt2": " table places it on ",
       "sum.varianceSame": " Both candidates fall in the same palace here, so the choice changes nothing.",
-      "sum.varianceKhoa": " In this table the Transformation of Status shares a palace with the Transformation of Obstruction — Khoa giải Kỵ, so that palace must be read as cushioned.",
-      "sum.varianceKhoaAlt": " In the other table it is the Transformation of Status that meets the Obstruction (Khoa giải Kỵ), so that palace would read more gently than it does here.",
+      // See the Vietnamese pair above: the co-location is the fact, the cushioning was a verdict no
+      // named rule licenses, and the reading a few pages later reported exactly that.
+      "sum.varianceKhoa": " In this table the Transformation of Status shares a palace with the Transformation of Obstruction. That co-location is a fact about placement, not a verdict: this ruleset has no named rule for the pair, so the two are read as separate layers.",
+      "sum.varianceKhoaAlt": " In the other table it is the Transformation of Status that would share a palace with the Transformation of Obstruction; in the table used here it does not. That is a difference of placement only — this ruleset has no named rule for the pair.",
       "sum.varianceWhy": "The Tứ Hóa of three stems — Mậu · Canh · Nhâm — differ between schools. This chart follows the ",
       "sum.varianceWhy2": " table and names the other reading rather than hiding it.",
       "sum.varianceVan": "Major period",
@@ -1775,15 +1782,20 @@
     }
     // The school choice travels with the chart. An exported/shared chart that omits it invites
     // exactly the "your Hóa Khoa is in the wrong palace" argument this disclosure exists to settle.
+    // The co-location clause travels with it too, from the same strings the card uses: the export
+    // and the card must not be able to say different things about one placement.
     if (c) {
       varianceItems(c).forEach(function (v) {
-        lines.push(
+        var line =
           t("sum.variance") + ": " + tx(v.label || "") + " (" + t("sum.canWord") + " " +
           tx(v.can || "") + ") — " + tx(v.tableName || "") + t("sum.varianceHere") + tx(v.star || "") +
           " (" + tx(v.palace || "") + " · " + tx(v.branchName || "") + ")" + t("sum.varianceAlt") +
           tx(v.altTableName || "") + t("sum.varianceAlt2") + tx(v.altStar || "") + " (" +
-          tx(v.altPalace || "") + " · " + tx(v.altBranchName || "") + ")."
-        );
+          tx(v.altPalace || "") + " · " + tx(v.altBranchName || "") + ").";
+        if (v.samePalace) line += t("sum.varianceSame");
+        else if (v.resolvesKy) line += t("sum.varianceKhoa");
+        else if (v.altResolvesKy) line += t("sum.varianceKhoaAlt");
+        lines.push(line);
       });
     }
     return lines.join("\n");

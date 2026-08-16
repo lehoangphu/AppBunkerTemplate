@@ -2502,6 +2502,132 @@ def _khoa_giai_ky_allowed(chart: dict) -> bool:
     return False
 
 
+#: The English half of §3, for copy the engine ships in English. The Vietnamese
+#: :data:`_SYNTHESIS_VERB_RE` never matched an English sentence, so an English UI string could assert
+#: in plain words ("cushioned", "cancels out") exactly what the Vietnamese one is refused for.
+_SYNTHESIS_VERB_EN_RE = re.compile(
+    r"\b(resolv\w*|cancel\w*|neutralis\w*|neutraliz\w*|offset\w*|cushion\w*|soften\w*|"
+    r"mitigat\w*|amplif\w*|counteract\w*|compensat\w*|lighten\w*|temper(?:s|ed|ing)?|"
+    r"outweigh\w*|undo(?:es|ne)?)\b",
+    re.I,
+)
+#: A hóa named in the English board's vocabulary, which is what the English UI strings use.
+_HOA_MENTION_EN_RE = re.compile(
+    r"Transformation\s+of\s+(Status|Obstruction|Wealth|Power|Prosperity|Authority)", re.I
+)
+#: A negation **in the same clause** as the claim. Wider than :data:`_NEGATION_RE`, which is anchored
+#: to the word immediately before the verb: static copy states the policy at a distance ("this
+#: ruleset has no named rule for Khoa giải Kỵ"), and that sentence is the policy, not a breach of it.
+#: Clause-scoped rather than sentence-scoped on purpose — "Hóa Khoa không đứng ở đó, nhưng Hóa Kỵ
+#: được làm nhẹ đi" negates the first clause and asserts the synthesis in the second.
+_STATIC_NEGATION_RE = re.compile(
+    r"\b(kh[ôo]ng|ch[ưu]a|ch[ẳa]ng|no|not|never|without|refus\w*|forbid\w*)\b", re.I
+)
+_CLAUSE_SPLIT_RE = re.compile(r"[,;:—–]| nh[ưu]ng | song | tuy nhi[êe]n |\bbut\b|\bwhile\b", re.I)
+
+
+def _clause_around(sentence: str, position: int) -> str:
+    """The clause ``position`` falls in, so a negation is only read as negating its own claim."""
+    start, end = 0, len(sentence)
+    for match in _CLAUSE_SPLIT_RE.finditer(sentence):
+        if match.end() <= position:
+            start = match.end()
+        elif match.start() > position:
+            end = match.start()
+            break
+    return sentence[start:end]
+
+
+def validate_static_copy(text: str, chart: dict | None = None) -> list[dict]:
+    """Every unlicensed synthesis claim in copy the **engine itself** writes.
+
+    :func:`validate_narrative` guards what the *model* writes. It never sees a UI label, a summary
+    card, a card's export line or any other string shipped in the app — and that is where the
+    contradiction this exists to stop actually shipped: the summary card asserted "Hóa Khoa đồng
+    cung Hóa Kỵ — Khoa giải Kỵ, cung đó phải luận nhẹ đi" on page 2 of a reader's document while the
+    validated reading, on the same pair of hóa in the same palace, correctly reported
+    ``NO_SYNTHESIS_RULE`` on page 21. Both statements came from this app; only one of them was ever
+    checked, so the stricter rule was enforced on the layer that could be regenerated and not on the
+    layer that was hard-coded.
+
+    The rule is the same one, applied to a different author: a conclusion verb joining two hóa needs
+    a fired named rule. Static copy is held to it with **nothing licensed by default** (``chart``
+    omitted means no rule has fired, which is the only honest assumption for a string that is
+    written before any chart exists), and in both languages, since the engine ships English copy that
+    the Vietnamese verb list cannot see. A clause that *negates* the doctrine — "this ruleset has no
+    named rule for Khoa giải Kỵ" — is the policy being stated, not broken, and passes.
+
+    It is also deliberately **stricter than the narrative check on word order**. There, a verb counts
+    as joining two hóa only when one is named on each side of it, which keeps a legitimate piece of
+    advice ("Hóa Lộc ở Tài Bạch, Hóa Kỵ ở Điền Trạch — cần cân bằng chi tiêu") out of the results.
+    Static copy has no such excuse: it is written by us, there are a few hundred strings of it, and
+    the passive order — "Hóa Khoa đồng cung nên Hóa Kỵ **được làm nhẹ đi**" — is the natural
+    Vietnamese phrasing of exactly the claim being refused. Here two mentions anywhere in the clause
+    plus an un-negated conclusion verb is enough.
+    """
+    licensed = licensed_hoa_pairs(chart) if chart else set()
+    violations: list[dict] = []
+    for position, sentence in enumerate(_sentences(text)):
+        flat = _strip_tones(sentence)
+        literal = flat.find("khoa giai ky")
+        if literal >= 0 and not (chart and _khoa_giai_ky_allowed(chart)):
+            if not _STATIC_NEGATION_RE.search(_clause_around(sentence, literal)):
+                violations.append(
+                    {
+                        "code": VIOLATION_AUTO_KHOA_GIAI_KY,
+                        "sentenceIndex": position,
+                        "sentence": sentence,
+                        "message": (
+                            "Copy do engine viết (nhãn UI, thẻ tóm tắt, dòng xuất bản) cũng là một "
+                            "khẳng định trong tài liệu của người đọc, nên chịu đúng §3: không có "
+                            "named rule KHOA_GIAI_KY_* thì không được dùng cụm 'Khoa giải Kỵ'. Chỉ "
+                            f"được nêu dữ kiện đồng cung và trạng thái {NO_SYNTHESIS_RULE} "
+                            f"({NO_RULE_FALLBACK_VI})."
+                        ),
+                    }
+                )
+                continue
+        for verb_re, mention_re, message in (
+            (
+                _SYNTHESIS_VERB_RE,
+                _HOA_MENTION_RE,
+                "Copy do engine viết nối hai hóa bằng động từ kết luận “{verb}” mà không có quy tắc "
+                f"có tên nào trong ruleset {RULESET_ID} cho phép. Chỉ được nêu dữ kiện đồng cung và "
+                f"trạng thái {NO_SYNTHESIS_RULE} ({NO_RULE_FALLBACK_VI}).",
+            ),
+            (
+                _SYNTHESIS_VERB_EN_RE,
+                _HOA_MENTION_EN_RE,
+                "English copy joins two transformations with “{verb}” and no named rule in ruleset "
+                f"{RULESET_ID} licenses it. State the co-location as a fact and the "
+                f"{NO_SYNTHESIS_RULE} status instead.",
+            ),
+        ):
+            hit = None
+            for verb in verb_re.finditer(sentence):
+                if _STATIC_NEGATION_RE.search(_clause_around(sentence, verb.start())):
+                    continue
+                # The two hóa are counted across the whole sentence, not the verb's clause: "…shares
+                # a palace with the Transformation of Obstruction, so that palace is cushioned" puts
+                # the subject in one clause and the verdict in the next, which is ordinary prose.
+                # Only the *negation* is clause-scoped, because that is what it must attach to.
+                if len({m.group(0).lower() for m in mention_re.finditer(sentence)}) >= 2:
+                    hit = verb
+                    break
+            if hit is None:
+                continue
+            violations.append(
+                {
+                    "code": VIOLATION_UNLICENSED_SYNTHESIS,
+                    "sentenceIndex": position,
+                    "sentence": sentence,
+                    "verb": hit.group(0),
+                    "message": message.format(verb=hit.group(0)),
+                }
+            )
+    return violations
+
+
 def correction_prompt(violations: list[dict]) -> str:
     """The exact violations, quoted back to the model as a hard correction instruction.
 

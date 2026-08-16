@@ -44,7 +44,7 @@ webapp/fate_reader/
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
 
 webapp/tools/
-  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity, the Tử Vi/Bát Tự type separation, the six cases every named rule owes, Rule 0, and the five golden ruleset fixtures); exits non-zero on failure
+  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity, the Tử Vi/Bát Tự type separation, the six cases every named rule owes, Rule 0, the five golden ruleset fixtures, and §3 over every i18n string the app ships); exits non-zero on failure
   fate_reader_dependency_report.py  # dev-only: the §1 provenance trace (--trace), what the ruleset refactor removed, what replaced it, every synthesis record for a chart, and every combination still returning NO_SYNTHESIS_RULE (--json for the machine-readable form)
 ```
 
@@ -885,7 +885,54 @@ and `luuNien.tuHoaVariance` — and surfaced three ways:
   noise, not transparency. Its stars, palaces, branches and hóa labels are added to
   `translate.collect_terms`, and the bare hóa labels are now in the glossary, so the card resolves to
   English with no extra model call. The school *names* stay in Vietnamese: they are proper nouns.
-- **In the export text**, so a shared or downloaded chart carries the choice with it.
+- **In the export text**, so a shared or downloaded chart carries the choice with it — and, since the
+  fix below, the same co-location sentence the card shows, from the same i18n key, so the two
+  surfaces cannot say different things about one placement.
+
+#### The copy the engine ships is held to the synthesis rule too
+
+`2.0` forbade "Khoa giải Kỵ" without a named rule, and the brief, the validator and the reading all
+honoured it. The **summary card did not**, because nothing ever checked it. `validate_narrative`
+guards what the *model* writes; a hard-coded i18n string is written by us, months earlier, and goes
+to the reader unread by any check.
+
+So one shipped document said both things about one pair of hóa:
+
+| Where | What it said | Author |
+| ----- | ------------ | ------ |
+| Page 2 — "Điểm các phái bất đồng" card (`sum.varianceKhoa`) | "Hóa Khoa đồng cung Hóa Kỵ — **Khoa giải Kỵ, cung đó phải luận nhẹ đi**" | the app, hard-coded |
+| Page 21 — the đại vận 1 reading, same Hóa Khoa Thiên Phủ + Hóa Kỵ Vũ Khúc at Tý | "đọc là hai lớp độc lập, chưa có quy tắc tổng hợp" | the model, validated |
+
+Both sentences describe `resolvesKy` on **đại vận 1 of the 6/5/1987 nữ profile** — one flag, two
+opposite verdicts, in one file. It is not a narrative defect and no prompt could have fixed it: the
+stricter rule was being enforced on the layer that can be regenerated and not on the layer that
+cannot.
+
+- **`synthesis.validate_static_copy(text, chart=None)`** applies §3 to engine-authored copy, with
+  **nothing licensed by default** — a string written before any chart exists cannot have had a rule
+  fire for it. It runs in **both languages** (`_SYNTHESIS_VERB_EN_RE`, `_HOA_MENTION_EN_RE`), because
+  the English card asserted the same thing in words the Vietnamese verb list cannot see
+  ("so that palace must be read as cushioned"), and it is **stricter on word order** than the
+  narrative check: there a verb must have a hóa named on each side, which protects a legitimate piece
+  of advice ("Hóa Lộc ở Tài Bạch, Hóa Kỵ ở Điền Trạch — cần cân bằng chi tiêu"); static copy gets no
+  such licence, because "Hóa Khoa đồng cung nên Hóa Kỵ **được làm nhẹ đi**" is the natural
+  Vietnamese phrasing of the claim being refused.
+- **Negation is clause-scoped** (`_clause_around`), not sentence-scoped. "Bộ quy tắc này không có
+  quy tắc có tên cho 'Khoa giải Kỵ'" is the policy being stated and passes; "Hóa Khoa không đứng ở
+  đó, nhưng Hóa Kỵ được làm nhẹ đi" negates the first clause and asserts the synthesis in the second,
+  and is caught.
+- **The four strings were rewritten** to what the engine actually holds: the co-location as a fact
+  about placement, plus the no-rule status. No verdict, in either language, on the card or in the
+  export.
+- **Check 21 (`check_shipped_copy`) walks every i18n string in `fate_reader.js`**, not the two that
+  were found, so any future UI string that joins two hóa with a conclusion verb fails before a reader
+  sees it. It pins the shipped sentences and an unnamed paraphrase as regressions, pins the
+  replacements as passing, and asserts the reporter's acceptance criterion directly: with
+  `synthesis_rule_id == null`, none of *giải · làm nhẹ · triệt tiêu · bù lại · hóa giải · khuếch đại*
+  may be produced — by the model **or** by the app.
+
+The doctrine itself is untouched: a named `KHOA_GIAI_KY_*` rule may still be added later, and then it
+applies on page 2 and page 21 alike, which was always the point.
 
 
 ### `POST /api/synthesis` · `POST /api/validate`
@@ -1640,6 +1687,12 @@ claim — it licenses a conclusion *about* the pair, not a conclusion that one r
 `licensed_hoa_pairs` is empty today, and that is the correct answer. Negation is left alone: "Khoa
 không giải được Kỵ" is the policy being stated, not broken. A named `KHOA_GIAI_KY_*` rule may be added
 later — the doctrine is real — but then it applies on page 21 and page 9 too, which is the whole point.
+
+**This fixed the sentence on page 21 and not the one on page 2.** `_synthesis_violations` runs inside
+`validate_narrative`, which only ever sees model output, and the page-2 sentence was a hard-coded UI
+string. The same reader reported the same contradiction again for that reason. `validate_static_copy`
+closes it — see
+[The copy the engine ships is held to the synthesis rule too](#the-copy-the-engine-ships-is-held-to-the-synthesis-rule-too).
 
 **Repair before rejection.** All three defects are one wrong *token* inside a sound sentence, so
 `synthesis.repair_facts` fixes the two with a single provable right answer — a thập thần label that
