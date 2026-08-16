@@ -19,6 +19,7 @@ from datetime import date
 from .bazi import build_luck_run
 from .layers import ZIWEI_LAYER, ZiWeiPalaceStem
 from . import ten_gods as _ten_gods_table
+from . import strength as _strength_rules
 from .lunar import (
     CAN,
     CHI,
@@ -1888,6 +1889,14 @@ def _element_balance(pillars: list[dict], cuc: int) -> dict:
     and nothing else. Everything a reader can use — which relation each element is to them, whether
     the day master is actually strong, and which pairs of facts may not be split — comes from the
     thập thần layer added below (``tenGods``, ``tenGodCounts``, ``dayMaster``, ``locks``).
+
+    **The counts and the strengths are separate columns and are named so.** ``counts`` /
+    ``elementOccurrenceCount`` and ``tenGodCounts`` / ``tenGodOccurrenceCount`` are tallies;
+    ``dayMasterStrength`` and ``tenGodStrength`` are verdicts from
+    :mod:`fate_reader.strength`, each stamped with the rule id that produced it. The engine used to
+    hold only the first pair and print the second pair's vocabulary — "Tỷ Kiếp vượng … Tài nhược"
+    computed from ``4 >= 2 * 2`` — which is a count wearing the clothes of a calculation. It is no
+    longer possible to obtain those words from this function without a verdict behind them.
     """
     counts = {e: 0 for e in ELEMENTS}
     for pillar in pillars:
@@ -1914,8 +1923,19 @@ def _element_balance(pillars: list[dict], cuc: int) -> dict:
     for element, n in counts.items():
         god_counts[ten_gods[element]] += n
     day_master = _day_master_state(pillars, ten_gods)
+    # The strength layer. Separate from every count above, computed from the seasonal table and the
+    # tàng can rather than from the tally, and stamped with the rule id that produced it — see
+    # fate_reader.strength for why the two columns may never be collapsed into one.
+    day_master_strength = _strength_rules.day_master_strength(
+        pillars, counts.get(_CAN_ELEMENT[day_can], 0)
+    )
+    ten_god_strength = _strength_rules.ten_god_strength(pillars, ten_gods, counts)
     return {
         "counts": counts,
+        # The same numbers under the name that says what they are. ``counts`` is kept because the
+        # browser, the PDF and the compare view all read it; the explicit name is what new code
+        # should use, so no future reader has to guess whether a "count" is a strength.
+        "elementOccurrenceCount": dict(counts),
         "strongest": strongest,
         "weakest": weakest,
         "notes": notes,
@@ -1924,6 +1944,7 @@ def _element_balance(pillars: list[dict], cuc: int) -> dict:
         # for this person, and the reading layers are required to go through them — see _ten_gods.
         "tenGods": ten_gods,
         "tenGodCounts": god_counts,
+        "tenGodOccurrenceCount": dict(god_counts),
         # The stem-level column: every thiên can as its precise label seen from this day master.
         # Rendered by the engine so no layer has to derive it, and so the same stem can never be
         # labelled two ways in one document — see ``stem_ten_god``. Each entry carries the
@@ -1937,7 +1958,15 @@ def _element_balance(pillars: list[dict], cuc: int) -> dict:
             "combinations": _ten_gods_table.RULESET_SOURCE["combinations"],
         },
         "dayMaster": day_master,
-        "locks": _reading_locks(counts, ten_gods, god_counts, day_master),
+        # **The strength column — the only source of the words vượng/nhược.** Each verdict carries
+        # its gates, its evidence and its ``strengthRuleId``; ``strength.word()`` refuses to render
+        # the word for anything that does not.
+        "dayMasterStrength": day_master_strength,
+        "tenGodStrength": ten_god_strength,
+        "strengthRuleset": _strength_rules.ruleset_dict(),
+        "locks": _reading_locks(
+            counts, ten_gods, god_counts, day_master, ten_god_strength, day_master_strength
+        ),
     }
 
 
@@ -2141,7 +2170,14 @@ def _day_master_state(pillars: list[dict], ten_gods: dict) -> dict:
     }
 
 
-def _reading_locks(counts: dict, ten_gods: dict, god_counts: dict, day_master: dict) -> list[dict]:
+def _reading_locks(
+    counts: dict,
+    ten_gods: dict,
+    god_counts: dict,
+    day_master: dict,
+    ten_god_strength: dict | None = None,
+    day_master_strength: dict | None = None,
+) -> list[dict]:
     """The deterministic constraints the interpretation layers must obey on THIS chart.
 
     Written by the engine rather than left to the prompt, because the failure being fixed was not a
@@ -2157,11 +2193,18 @@ def _reading_locks(counts: dict, ten_gods: dict, god_counts: dict, day_master: d
     sections where the lock is the subject; ``topic`` is what a *different* section must actually be
     discussing before it may raise it anyway. ``"bazi"`` stands for the element/thập thần layer,
     which is not one of the eleven aspects.
+
+    **A lock that uses a strength word carries the rule id that produced it.** The pair lock below
+    used to read ``peers >= wealth * 2``, i.e. it compared two tallies and printed the verdict
+    vocabulary — the exact confusion :mod:`fate_reader.strength` exists to end. It now fires off the
+    strength verdicts, quotes their gates, and is stamped with ``strengthRuleId``; the assertion at
+    the end of this function makes that structural rather than a convention.
     """
     locks: list[dict] = []
     if not day_master:
         return locks
     element_of = {god: element for element, god in ten_gods.items()}
+    strengths = ten_god_strength or {}
 
     if god_counts.get("Ấn", 0) == 0:
         recovery = (
@@ -2184,23 +2227,42 @@ def _reading_locks(counts: dict, ten_gods: dict, god_counts: dict, day_master: d
             }
         )
 
-    peers, wealth = god_counts.get("Tỷ Kiếp", 0), god_counts.get("Tài", 0)
-    total = sum(god_counts.values()) or 1
-    if peers >= wealth * 2 and peers / total >= 0.25:
-        locks.append(
-            {
-                "code": "peers_over_wealth",
-                "say": ("bazi", "tai_bach"),
-                "topic": "tiền chung, hùn hạp, phần chia với người ngang hàng",
-                "vi": (
-                    f"Tỷ Kiếp vượng ({element_of.get('Tỷ Kiếp', '')} = {peers}) đi kèm Tài nhược "
-                    f"({element_of.get('Tài', '')} = {wealth}): đây là một cách cục có cảnh báo "
-                    "riêng về tiền chung, hùn hạp và phần chia với người ngang hàng. HAI VẾ NÀY ĐẾN "
-                    "TỪ CÙNG MỘT DỮ KIỆN — lấy cả hai hoặc không lấy vế nào; không được lấy vế "
-                    "'sức tự thân mạnh' nghe thuận rồi bỏ vế còn lại."
-                ),
-            }
-        )
+    # The pair lock. Its condition is now a comparison of two **verdicts**, each with three gates
+    # behind it, and it declines to fire at all when the strength layer is unavailable — silence is
+    # the correct output when the rule cannot be run, where the old code would still have compared
+    # the counts and still have printed the words.
+    peers_verdict = strengths.get("Tỷ Kiếp")
+    wealth_verdict = strengths.get("Tài")
+    if peers_verdict and wealth_verdict:
+        gap = peers_verdict["rank"] - wealth_verdict["rank"]
+        if peers_verdict["rank"] >= 2 and gap >= 2:
+            peers_word = _strength_rules.word(peers_verdict)
+            wealth_word = _strength_rules.word(wealth_verdict)
+            locks.append(
+                {
+                    "code": "peers_over_wealth",
+                    "say": ("bazi", "tai_bach"),
+                    "topic": "tiền chung, hùn hạp, phần chia với người ngang hàng",
+                    # The rule id travels with the lock, so a sentence in a shipped reading can be
+                    # traced back to the ruleset that licensed its adjective.
+                    "strengthRuleId": peers_verdict["strengthRuleId"],
+                    "vi": (
+                        f"Tỷ Kiếp {peers_word} đi kèm Tài {wealth_word} — phán định của bộ quy tắc "
+                        f"{peers_verdict['strengthRuleId']}, KHÔNG suy từ số đếm. "
+                        f"Tỷ Kiếp ({element_of.get('Tỷ Kiếp', '')}): "
+                        f"{_strength_rules.summary_text(peers_verdict)}. "
+                        f"Tài ({element_of.get('Tài', '')}): "
+                        f"{_strength_rules.summary_text(wealth_verdict)}. "
+                        f"Số đếm chữ đi kèm để tham chiếu, không phải căn cứ: "
+                        f"{element_of.get('Tỷ Kiếp', '')} = {god_counts.get('Tỷ Kiếp', 0)}, "
+                        f"{element_of.get('Tài', '')} = {god_counts.get('Tài', 0)}. "
+                        "Đây là một cách cục có cảnh báo riêng về tiền chung, hùn hạp và phần chia "
+                        "với người ngang hàng. HAI VẾ NÀY ĐẾN TỪ CÙNG MỘT DỮ KIỆN — lấy cả hai hoặc "
+                        "không lấy vế nào; không được lấy vế 'sức tự thân mạnh' nghe thuận rồi bỏ "
+                        "vế còn lại."
+                    ),
+                }
+            )
 
     if day_master.get("rooted") and not day_master.get("monthSupports"):
         locks.append(
@@ -2215,7 +2277,40 @@ def _reading_locks(counts: dict, ten_gods: dict, god_counts: dict, day_master: d
                 ),
             }
         )
+
+    # The structural half of the fix: a lock may not use the strength vocabulary unless it names the
+    # rule that produced it. Checked here, on the way out, so a future edit that writes "vượng" into
+    # a lock string fails immediately instead of shipping another untraceable verdict.
+    for lock in locks:
+        _assert_strength_traceable(lock["vi"], lock.get("strengthRuleId"), lock["code"])
     return locks
+
+
+#: The controlled vocabulary. A sentence the engine emits may contain one of these words only when it
+#: also names a strength rule id — see :func:`_assert_strength_traceable`.
+_STRENGTH_WORDS = ("vượng", "nhược")
+
+#: Words that merely *contain* a strength word without being one. ``Đế Vượng`` is a stage of the vòng
+#: trường sinh — the name of a cell in a standard table, not a verdict about anything — and it turns
+#: up inside ``monthNote``/``rootNote`` on perfectly ordinary charts. Masked before the scan so the
+#: guard fires on the claim and not on the noun.
+_STRENGTH_WORD_EXEMPT = ("đế vượng",)
+
+
+def _assert_strength_traceable(text: str, rule_id: str | None, where: str) -> None:
+    """Raise unless a sentence using a strength word also carries the rule that licensed it."""
+    lowered = (text or "").lower()
+    for exempt in _STRENGTH_WORD_EXEMPT:
+        lowered = lowered.replace(exempt, "")
+    used = [w for w in _STRENGTH_WORDS if w in lowered]
+    if not used:
+        return
+    if rule_id in _strength_rules.RULE_IDS and str(rule_id) in text:
+        return
+    raise _strength_rules.StrengthRuleError(
+        f"STRENGTH_RULE_ERROR: {where} dùng chữ {'/'.join(used)} mà không kèm strength_rule_id — "
+        f"chữ mạnh yếu chỉ được sinh từ {_strength_rules.RULESET_VERSION}, không suy từ số đếm"
+    )
 
 
 # The classic tam-hợp groupings. A chart's working style is read off which of these the Mệnh's own

@@ -273,6 +273,13 @@
       "sum.rootSome": "có gốc nhưng không phải gốc mạnh",
       "sum.rootNone": "không có gốc trong bốn địa chi",
       "sum.nguhanhNote": "Cột đếm là bảng kiểm kê; cột thập thần là quan hệ với nhật can — phần luận đọc theo cột này.",
+      "sum.strength": "Mạnh yếu",
+      "sum.strengthNote": "Cột đếm ở trên KHÔNG quyết định mạnh yếu. Mỗi phán định dưới đây do bộ quy tắc bên dưới sinh ra, xét ba cửa: đắc lệnh (nguyệt lệnh), thông căn (tàng can), thấu can (thiên can).",
+      "sum.strengthRule": "Quy tắc",
+      "sum.strengthSeason": "Trạng thái mùa",
+      "sum.strengthCount": "số đếm (tham chiếu)",
+      "sum.gatePass": "đạt",
+      "sum.gateFail": "không đạt",
       "sum.banMenh": "Bản mệnh",
       "sum.tuTru": "Tứ trụ (bát tự)",
       "sum.tuTruNote": "Bảng ngũ hành trên được tính từ tứ trụ này.",
@@ -525,6 +532,13 @@
       "sum.rootSome": "rooted, but not strongly",
       "sum.rootNone": "no root in the four branches",
       "sum.nguhanhNote": "The counts are an inventory; the Ten Gods column is each element's relation to the day master — the reading is written from that column.",
+      "sum.strength": "Strength",
+      "sum.strengthNote": "The counts above do NOT decide strength. Each verdict below comes from the ruleset named underneath and weighs three gates: season (month branch), root (hidden stems), stems (heavenly stems).",
+      "sum.strengthRule": "Rule",
+      "sum.strengthSeason": "Seasonal state",
+      "sum.strengthCount": "count (for reference)",
+      "sum.gatePass": "met",
+      "sum.gateFail": "not met",
       "sum.banMenh": "Fated element",
       "sum.tuTru": "Four Pillars (bát tự)",
       "sum.tuTruNote": "The five-element balance above is tallied from these pillars.",
@@ -1585,6 +1599,7 @@
         dayMasterLine +
         '<span class="fr-el-note">' + t("sum.nguhanhNote") + "</span>" +
         '<span class="fr-el-note">' + t("sum.tuTruNote") + "</span>") +
+      strengthCard(c) +
       card(t("sum.personality"), tx(h.personality || "")) +
       card(t("sum.chuSao"),
         "<span>" + t("sum.canLuong") + ": <b>" + (c.canLuong ? tx(c.canLuong.text) : "") + "</b></span>" +
@@ -1685,6 +1700,89 @@
   function card(title, body) {
     return '<div class="fr-sum-card"><h3>' + title + "</h3><p>" + body + "</p></div>";
   }
+
+  // --- The strength card ---------------------------------------------------------------------
+  //
+  // The counts card above is an inventory and says so. This card is the other quantity, and it
+  // exists because the two were being printed in one another's vocabulary: the app told the reader
+  // "cột đếm là bảng kiểm kê" and then, further down the same report, asserted "Tỷ Kiếp vượng … Tài
+  // nhược" — words the engine had reached by comparing two of those very counts.
+  //
+  // Computing the real rule was only half the repair. A derivation the reader never sees is, from
+  // their side, the same as no derivation: they are handed a verdict and no way to check it. So this
+  // card prints the verdict, the three gates behind it, which of them the chart passed, the exact
+  // evidence for each, and the id of the ruleset that graded them — with the occurrence count shown
+  // beside the verdict precisely so the reader can see it is not the basis for it.
+  function strengthGates(v) {
+    return (v.gates || []).map(function (g) {
+      return '<span class="fr-gate" data-pass="' + (g.passed ? 1 : 0) + '">' +
+        escapeHtml(lang === "en" ? (g.labelEn || g.id) : (g.label || g.id)) + " " +
+        (g.passed ? "✓" : "✕") + "</span>";
+    }).join("");
+  }
+
+  function strengthEvidence(v, g) {
+    // Composed from tokens, never from the engine's Vietnamese sentence — the same rule the day
+    // master line follows, and for the same reason: the glossary translates a star or a branch
+    // reliably and a whole sentence unreliably.
+    if (g.kind === "SEASON") {
+      return tx(v.monthBranch || "") + " (" + tx(v.monthElement || "") + ") → " +
+        tx(v.element || "") + " " +
+        escapeHtml(lang === "en" ? (v.seasonalStateEn || "") : (v.seasonalStateVi || ""));
+    }
+    if (!(g.items || []).length) return g.passed ? "" : "—";
+    if (g.kind === "ROOT") {
+      return g.items.map(function (r) {
+        return tx(r.branch) + " (" + tx(r.pillar) + ") · " +
+          (r.stems || []).map(tx).join("/");
+      }).join(", ");
+    }
+    return g.items.map(function (s) {
+      return tx(s.can) + " (" + tx(s.pillar) + ")" + (s.relation ? " · " + tx(s.relation) : "");
+    }).join(", ");
+  }
+
+  function strengthRow(name, v) {
+    if (!v || !v.strengthRuleId) return "";
+    var word = lang === "en" ? (v.verdictEn || v.verdict) : (v.verdictVi || v.verdict);
+    var evidence = (v.gates || []).map(function (g) {
+      return escapeHtml(lang === "en" ? (g.labelEn || g.id) : (g.label || g.id)) + " — " +
+        (g.passed ? t("sum.gatePass") : t("sum.gateFail")) +
+        (strengthEvidence(v, g) ? ": " + strengthEvidence(v, g) : "");
+    }).join(" · ");
+    return '<span class="fr-strength">' +
+      "<b>" + escapeHtml(name) + "</b> " + tx(v.element || "") +
+      ' <i class="fr-strength-word" data-rank="' + (v.rank == null ? 0 : v.rank) + '">' +
+        escapeHtml(word) + "</i> " +
+      '<span class="fr-strength-gates">' + strengthGates(v) + "</span>" +
+      '<span class="fr-strength-why">' + evidence +
+        " · " + t("sum.strengthCount") + ": " + (v.occurrenceCount == null ? 0 : v.occurrenceCount) +
+      "</span>" +
+    "</span>";
+  }
+
+  function strengthCard(c) {
+    var b = c.elementBalance || {};
+    var dm = b.dayMasterStrength || {};
+    var gods = b.tenGodStrength || {};
+    var rules = b.strengthRuleset || {};
+    if (!dm.strengthRuleId && !Object.keys(gods).length) return "";
+    var rows = "";
+    if (dm.strengthRuleId) rows += strengthRow(t("sum.nhatChu") + " " + tx(dm.can || ""), dm);
+    TEN_GOD_ORDER.forEach(function (g) {
+      if (gods[g]) rows += strengthRow(tx(g), gods[g]);
+    });
+    return card(t("sum.strength"),
+      '<span class="fr-el-note">' + t("sum.strengthNote") + "</span>" +
+      '<div class="fr-strengths">' + rows + "</div>" +
+      '<span class="fr-el-note">' + t("sum.strengthRule") + ": " +
+        escapeHtml(rules.version || "") + (rules.status ? " (" + escapeHtml(rules.status) + ")" : "") +
+      "</span>");
+  }
+
+  // The five thập thần groups in the engine's canonical order, so the card lists them the same way
+  // the brief does rather than in whatever order the JSON happened to serialise.
+  var TEN_GOD_ORDER = ["Tỷ Kiếp", "Thực Thương", "Tài", "Quan Sát", "Ấn"];
 
   function renderBoard(c) {
     var board = $("fr-chart");

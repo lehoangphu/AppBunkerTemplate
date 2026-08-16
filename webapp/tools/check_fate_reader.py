@@ -89,7 +89,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fate_reader import bazi, layers, pdf, synthesis, ten_gods, tuvi  # noqa: E402
+from fate_reader import bazi, layers, pdf, strength, synthesis, ten_gods, tuvi  # noqa: E402
 from fate_reader.llm import (  # noqa: E402
     _chart_brief,
     _clean_output,
@@ -1345,6 +1345,25 @@ def check_lock_scope(chart: dict) -> None:
 
     voiced_head = "MỤC NÀY LÀ NƠI ĐƯỢC NÓI RÕ"
     silent_head = "KHÓA ĐỌC NGẦM"
+    # Which section owns a lock, and which owns none, are read off the locks rather than hard-coded.
+    # This used to name ``tai_bach`` outright, which was only true while the ``peers_over_wealth``
+    # lock fired on this fixture. It no longer does: that lock now requires a two-rank gap between
+    # two *strength verdicts*, and on this chart Tỷ Kiếp and Tài both come out thiên vượng — so the
+    # claim the old count comparison made ("Tỷ Kiếp vượng, Tài nhược", from 4 >= 2 × 2) is exactly
+    # the claim the rule declines to make. A pinned section name would have turned that correct
+    # silence into a failing check.
+    owning = next(
+        (s for lock in locks for s in (lock.get("say") or ()) if s and s != "bazi"),
+        "tong_quan",
+    )
+    unowned = next(
+        (
+            section
+            for section in ("hon_nhan", "tai_bach", "quan_loc", "di_chuyen")
+            if not any(section in (lock.get("say") or ()) for lock in locks)
+        ),
+        "hon_nhan",
+    )
     for lock in locks:
         own = (lock.get("say") or ("bazi",))[0]
         spoken = "\n".join(_ten_god_lines(balance, (own,)))
@@ -1352,20 +1371,20 @@ def check_lock_scope(chart: dict) -> None:
             voiced_head in spoken and lock["vi"] in spoken,
             f"khóa {lock.get('code')} không được nói ở mục {own} của chính nó",
         )
-    # Hôn nhân owns none of them, so every lock must reach it as a constraint, not as content.
-    quiet = "\n".join(_ten_god_lines(balance, ("hon_nhan",)))
-    check(voiced_head not in quiet, "mục hôn nhân vẫn được lệnh nêu lại khóa đọc")
-    check(silent_head in quiet, "mục hôn nhân không nhận được khóa đọc dưới dạng ràng buộc ngầm")
+    # A section that owns none of them must receive every lock as a constraint, not as content.
+    quiet = "\n".join(_ten_god_lines(balance, (unowned,)))
+    check(voiced_head not in quiet, f"mục {unowned} vẫn được lệnh nêu lại khóa đọc")
+    check(silent_head in quiet, f"mục {unowned} không nhận được khóa đọc dưới dạng ràng buộc ngầm")
     for lock in locks:
         check(
             lock.get("topic", "") in quiet,
             f"khóa {lock.get('code')} không kèm điều kiện chủ đề khi ở dạng ngầm",
         )
     # And the same must be visible in the brief the section actually receives.
-    money = _chart_brief(chart, lock_scope=("tai_bach",))
-    marriage = _chart_brief(chart, lock_scope=("hon_nhan",))
-    check(voiced_head in money, "brief của mục tài chính không nêu rõ khóa đọc")
-    check(voiced_head not in marriage, "brief của mục hôn nhân vẫn nêu lại khóa đọc")
+    voiced_brief = _chart_brief(chart, lock_scope=(owning,))
+    silent_brief = _chart_brief(chart, lock_scope=(unowned,))
+    check(voiced_head in voiced_brief, f"brief của mục {owning} không nêu rõ khóa đọc")
+    check(voiced_head not in silent_brief, f"brief của mục {unowned} vẫn nêu lại khóa đọc")
 
 
 def check_fact_tokens(chart: dict) -> None:
@@ -1696,6 +1715,202 @@ def check_ten_god_canonical(chart: dict) -> None:
     )
 
 
+def check_strength_traceability(chart: dict) -> None:
+    """21. No strength word without a rule id — counts and strengths are separate quantities.
+
+    The engine told the reader, on the summary card, that the element column is an inventory ("Cột
+    đếm là bảng kiểm kê") and then asserted further down the same reading::
+
+        Tỷ Kiếp vượng (Mộc = 4) đi kèm Tài nhược (Thổ = 2)
+
+    That sentence was produced by ``peers >= wealth * 2``. A count, compared with another count,
+    printed in the vocabulary of a strength calculation — with no nguyệt lệnh, no thông căn, no tàng
+    can and nothing to trace. The complaint was precise about which failure that is: not necessarily
+    a wrong verdict, but a verdict the pipeline never proved.
+
+    So this check asserts the separation itself, in both directions:
+
+    * the two quantities are **named apart** on the chart — ``elementOccurrenceCount`` /
+      ``tenGodOccurrenceCount`` against ``dayMasterStrength`` / ``tenGodStrength``;
+    * the strength ruleset is versioned, locked, and its 25 seasonal cells match an **independent**
+      re-derivation — and a single mutated cell fails, checked by mutating one;
+    * its element/tàng-can tables agree with ``tuvi``'s, since they are a deliberate second copy;
+    * **every** verdict on a real chart carries ``strengthRuleId``, its gates and its evidence;
+    * ``strength.word()`` refuses anything that does not — a bare dict, a count, a hand-made label;
+    * no lock may use "vượng"/"nhược" unless it names the rule that licensed it;
+    * a count and a verdict genuinely disagree somewhere in the fixtures, so the check would notice
+      if the strength layer quietly collapsed back into a count comparison;
+    * and the brief prints the derivation, not just the conclusion.
+    """
+    # (a) the ruleset is versioned, locked and declares what it does not do.
+    check(
+        strength.RULESET_VERSION == "BAZI_STRENGTH_CANONICAL_v1.0",
+        f"bộ quy tắc mạnh yếu phải có version, đang là {strength.RULESET_VERSION!r}",
+    )
+    check(strength.RULESET_STATUS == "LOCKED", "bộ quy tắc mạnh yếu phải ở trạng thái LOCKED")
+    for field in ("rule", "seasonal", "grading", "notCounted", "notImplemented", "verification"):
+        check(
+            bool(strength.RULESET_SOURCE.get(field)),
+            f"metadata bộ quy tắc mạnh yếu thiếu trường {field}",
+        )
+
+    # (b) 25 cells, all of them equal to an independent derivation, and a wrong one is caught.
+    problems = strength.verify_tables()
+    check(not problems, "bảng mùa không tự kiểm được: " + "; ".join(problems[:5]))
+    cells = sum(len(row) for row in strength.SEASONAL_TABLE.values())
+    check(cells == 25, f"bảng mùa phải có đúng 25 ô, đang có {cells}")
+    for month_element in strength.ELEMENTS:
+        for element in strength.ELEMENTS:
+            expected = strength.derive_seasonal_state(month_element, element)
+            got = strength.SEASONAL_TABLE[month_element][element]
+            check(got == expected, f"mùa {month_element}/{element}: bảng {got}, quy tắc {expected}")
+    # The classical spring row, named so a regression says which cell broke.
+    for element, want in (
+        ("Mộc", "PROSPEROUS"), ("Hỏa", "SUPPORTED"), ("Thủy", "RESTING"),
+        ("Kim", "TRAPPED"), ("Thổ", "DEAD"),
+    ):
+        got = strength.seasonal_state("Mộc", element)
+        check(got == want, f"tháng Mộc: {element} phải là {want}, đang là {got}")
+
+    original = strength.SEASONAL_TABLE["Mộc"]["Hỏa"]
+    strength.SEASONAL_TABLE["Mộc"]["Hỏa"] = "DEAD"
+    try:
+        mutated = strength.verify_tables()
+        check(
+            any("Mộc/Hỏa" in problem for problem in mutated),
+            "sửa sai một ô bảng mùa mà verify_tables() không phát hiện",
+        )
+    finally:
+        strength.SEASONAL_TABLE["Mộc"]["Hỏa"] = original
+    check(not strength.verify_tables(), "bảng mùa không được khôi phục sau mutation test")
+
+    # (c) the deliberate second copy of the element tables must agree with tuvi's, or the module is
+    #     verifying itself against a chart the engine does not have.
+    check(
+        list(strength.CAN_ELEMENT) == list(tuvi._CAN_ELEMENT),
+        "bảng hành của thiên can trong strength.py đã lệch khỏi tuvi.py",
+    )
+    check(
+        list(strength.CHI_ELEMENT) == list(tuvi._CHI_ELEMENT),
+        "bảng hành của địa chi trong strength.py đã lệch khỏi tuvi.py",
+    )
+    for chi, hidden in strength.TANG_CAN.items():
+        check(
+            list(hidden) == list(tuvi._TANG_CAN[chi]),
+            f"tàng can của chi {chi} trong strength.py đã lệch khỏi tuvi.py",
+        )
+    check(
+        sorted(strength.ELEMENTS) == sorted(tuvi.ELEMENTS),
+        "danh sách ngũ hành trong strength.py đã lệch khỏi tuvi.py",
+    )
+
+    # (d) the two quantities are separate keys with separate names on every fixture chart.
+    seen_disagreement = False
+    for dd, mm, yy, hour, gender, view in CASES:
+        one = tuvi.build_chart(dd, mm, yy, hour, gender, view).to_dict()
+        label = f"{dd}/{mm}/{yy} {hour}h {gender}"
+        balance = one["elementBalance"]
+        for key in (
+            "elementOccurrenceCount", "tenGodOccurrenceCount",
+            "dayMasterStrength", "tenGodStrength", "strengthRuleset",
+        ):
+            check(key in balance, f"{label}: elementBalance thiếu khóa {key}")
+        check(
+            balance["elementOccurrenceCount"] == balance["counts"],
+            f"{label}: element_occurrence_count phải bằng bảng đếm",
+        )
+        check(
+            balance["tenGodOccurrenceCount"] == balance["tenGodCounts"],
+            f"{label}: ten_god_occurrence_count phải bằng bảng đếm thập thần",
+        )
+
+        verdicts = [balance["dayMasterStrength"]] + list(balance["tenGodStrength"].values())
+        for verdict in verdicts:
+            check(
+                verdict.get("strengthRuleId") in strength.RULE_IDS,
+                f"{label}: một phán định mạnh yếu không có strength_rule_id",
+            )
+            check(
+                len(verdict.get("gates") or []) == 3,
+                f"{label}: phán định {verdict.get('verdict')} phải kèm đủ 3 cửa",
+            )
+            for gate in verdict["gates"]:
+                check(bool(gate.get("evidence")), f"{label}: cửa {gate.get('id')} không có dẫn chứng")
+                check(
+                    gate.get("id") in strength.GATE_QUESTION,
+                    f"{label}: cửa lạ {gate.get('id')}",
+                )
+            # The word must still be obtainable, and must equal what the verdict says.
+            check(
+                strength.word(verdict) == verdict["verdictVi"],
+                f"{label}: strength.word() không khớp phán định",
+            )
+            # And the grading must be exactly the gates, never anything else.
+            if verdict["verdict"] != "ABSENT":
+                check(
+                    verdict["verdict"] == strength.VERDICT_BY_GATES[verdict["gatesPassed"]],
+                    f"{label}: phán định không khớp số cửa đạt",
+                )
+
+        # (e) the count and the verdict must be capable of disagreeing — the whole point. A chart
+        #     where the most-counted ten god is not the strongest one, or the least-counted is not
+        #     the weakest, proves the verdict is not the tally in disguise.
+        counts = balance["tenGodOccurrenceCount"]
+        ranks = {g: v["rank"] for g, v in balance["tenGodStrength"].items()}
+        if counts and ranks:
+            by_count = sorted(counts, key=lambda g: counts[g], reverse=True)
+            by_rank = sorted(ranks, key=lambda g: ranks[g], reverse=True)
+            if by_count[0] != by_rank[0]:
+                seen_disagreement = True
+
+        # (f) no lock may spend the strength vocabulary without naming its rule.
+        for lock in balance.get("locks") or []:
+            text = lock["vi"].lower().replace("đế vượng", "")
+            if "vượng" in text or "nhược" in text:
+                check(
+                    lock.get("strengthRuleId") in strength.RULE_IDS
+                    and str(lock["strengthRuleId"]) in lock["vi"],
+                    f"{label}: khóa {lock['code']} dùng chữ mạnh yếu mà không nêu strength_rule_id",
+                )
+    check(
+        seen_disagreement,
+        "trong toàn bộ ca kiểm thử, thập thần nhiều chữ nhất luôn trùng thập thần mạnh nhất — "
+        "phán định mạnh yếu có nguy cơ vẫn chỉ là bảng đếm đội lốt",
+    )
+
+    # (g) the word cannot be obtained without a verdict. This is the guarantee, so it is fired.
+    for bad in (None, {}, {"verdict": "STRONG"}, {"strengthRuleId": "made-up", "verdict": "STRONG"}):
+        try:
+            strength.word(bad)
+        except strength.StrengthRuleError:
+            pass
+        else:
+            check(False, f"strength.word() phải ném StrengthRuleError với {bad!r}")
+
+    # (h) and the brief must print the derivation, not just the conclusion — a verdict computed and
+    #     then dropped before rendering is the traceability half of the defect.
+    brief = _chart_brief(chart)
+    check("TRẠNG THÁI MẠNH YẾU" in brief, "brief thiếu khối trạng thái mạnh yếu")
+    check("STRENGTH_RULE_LOCK" in brief, "brief thiếu khóa STRENGTH_RULE_LOCK")
+    check(
+        strength.RULESET_VERSION in brief,
+        "brief không nêu version bộ quy tắc mạnh yếu đang khóa",
+    )
+    check(
+        strength.DAY_MASTER_RULE_ID in brief and strength.TEN_GOD_RULE_ID in brief,
+        "brief không in mã quy tắc bên cạnh phán định mạnh yếu",
+    )
+    check("DAC_LENH" in brief and "THONG_CAN" in brief, "brief không in các cửa của phán định")
+    check(
+        "element_occurrence_count" in brief and "ten_god_occurrence_count" in brief,
+        "brief không gọi tên hai bảng đếm tách khỏi lớp mạnh yếu",
+    )
+    check(
+        "KHÔNG được suy mạnh yếu từ số đếm" in brief,
+        "brief không cấm narrative suy mạnh yếu từ số đếm",
+    )
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -1751,6 +1966,7 @@ def main() -> int:
     check_ten_god_canonical(zyzy)
     check_shipped_copy(zyzy)
     check_giap_layers(zyzy)
+    check_strength_traceability(zyzy)
 
     if failures:
         print(f"{len(failures)} lỗi:")
@@ -1770,12 +1986,16 @@ def main() -> int:
         "một nhãn thì bị bắt, sửa được thì sửa, và cùng một dữ kiện không được ghi hai kiểu trong "
         f"một bản đọc; bảng thập thần {ten_gods.RULESET_VERSION} ({ten_gods.RULESET_STATUS}) khớp "
         "100/100 tổ hợp với suy dẫn độc lập, cùng một cặp cho cùng một nhãn ở tứ trụ / tàng can / "
-        "đại vận Bát Tự / lưu niên, không có đường fallback, và sai một ô là fail; và toàn bộ copy "
+        "đại vận Bát Tự / lưu niên, không có đường fallback, và sai một ô là fail; toàn bộ copy "
         "do engine ship (mọi chuỗi i18n của fate_reader.js, cả tiếng Việt lẫn tiếng Anh) đều qua "
         "§3 — không có quy tắc có tên thì không câu nào, kể cả nhãn UI, được kết luận Khoa giải Kỵ; "
         "và thế giáp là hình học theo CHI — dữ kiện không mang tên cung, tên cung do palace-layer "
         "resolver trả về theo từng lớp, nên 'Kình Đà giáp bản mệnh' bị từ chối trên lá số mà "
-        "Kình–Đà giáp chi Ngọ còn Mệnh nguyên cục ở Tý."
+        "Kình–Đà giáp chi Ngọ còn Mệnh nguyên cục ở Tý; "
+        f"và bộ quy tắc mạnh yếu {strength.RULESET_VERSION} ({strength.RULESET_STATUS}) khớp 25/25 "
+        "ô bảng mùa với suy dẫn độc lập, mọi phán định đều kèm strength_rule_id, ba cửa và dẫn "
+        "chứng, số đếm tách hẳn khỏi mạnh yếu, và không lấy được chữ vượng/nhược nếu không có "
+        "phán định."
     )
     return 0
 

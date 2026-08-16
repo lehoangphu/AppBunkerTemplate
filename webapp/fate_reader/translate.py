@@ -405,6 +405,29 @@ def collect_terms(chart: dict) -> list[str]:
         add(root.get("branch"))
         add(root.get("stage"))
 
+    # The strength card renders each verdict's gates, and it composes its own sentence from these
+    # tokens for exactly the reason stated above. The verdict word and the seasonal state are not
+    # collected: ``strength.py`` already ships an English label for both, so translating them here
+    # would be a second, competing source for a word whose whole point is having one.
+    strength_verdicts = [balance.get("dayMasterStrength") or {}]
+    strength_verdicts.extend((balance.get("tenGodStrength") or {}).values())
+    for verdict in strength_verdicts:
+        if not verdict:
+            continue
+        add(verdict.get("element"))
+        add(verdict.get("can"))
+        add(verdict.get("tenGod"))
+        add(verdict.get("monthBranch"))
+        add(verdict.get("monthElement"))
+        for gate in verdict.get("gates") or []:
+            for item in gate.get("items") or []:
+                add(item.get("branch"))
+                add(item.get("can"))
+                add(item.get("pillar"))
+                add(item.get("relation"))
+                for stem in item.get("stems") or []:
+                    add(stem)
+
     highlights = chart.get("highlights") or {}
     add(highlights.get("elementNote"))
     add(highlights.get("personality"))

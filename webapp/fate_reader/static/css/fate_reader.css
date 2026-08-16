@@ -352,6 +352,69 @@
   opacity: 0.7;
 }
 
+/* The strength card ------------------------------------------------------
+   Deliberately verbose where the element pills are terse. A pill can carry a count because a count
+   is self-explanatory; a verdict cannot, and the defect this card fixes was exactly a verdict shown
+   without its derivation ("Tỷ Kiếp vượng") beside an inventory that said counts mean nothing. So
+   every row shows the word, the three gates as pass/fail chips, and the evidence sentence for each
+   gate underneath. The row stays readable on a phone because the "why" line is allowed to wrap. */
+.fr-strengths {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-top: 0.5rem;
+}
+.fr-strength {
+  display: block;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+.fr-strength-word {
+  font-style: normal;
+  font-weight: 700;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: var(--fr-accent-soft);
+  color: var(--fr-accent);
+}
+/* Rank 3 is vượng, 0 is nhược/khuyết. Colour follows the verdict so the eye can scan the column,
+   but the word is always present in text — colour alone would carry the meaning for nobody. */
+.fr-strength-word[data-rank="3"] {
+  background: var(--fr-accent);
+  color: #fff;
+}
+.fr-strength-word[data-rank="0"] {
+  background: transparent;
+  border: 1px solid currentColor;
+  opacity: 0.75;
+}
+.fr-strength-gates {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-left: 0.35rem;
+  vertical-align: middle;
+}
+.fr-gate {
+  font-size: 0.72rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  opacity: 0.55;
+}
+.fr-gate[data-pass="1"] {
+  opacity: 1;
+  background: var(--fr-accent-soft);
+  color: var(--fr-accent);
+  border-color: transparent;
+}
+.fr-strength-why {
+  display: block;
+  font-size: 0.74rem;
+  opacity: 0.72;
+  margin-top: 0.15rem;
+}
+
 /* The 12-palace địa bàn ------------------------------------------------- */
 
 .fr-chart-wrap {

@@ -29,6 +29,7 @@ webapp/fate_reader/
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
   bazi.py                           # the Bát Tự luck run: pillars from the month pillar, khởi vận from the solar terms, the prompt block, and the asserts (continuity in the 60 cycle, no repeated pillar, no "repeat" claim at this layer)
   ten_gods.py                       # BAZI_TEN_GODS_CANONICAL_v1.0 (LOCKED): all 100 (nhật can, thiên can) combinations materialised, keyed on a language-independent id, re-derived and verified at import, with no fallback — the only source of a thập thần label
+  strength.py                       # BAZI_STRENGTH_CANONICAL_v1.0 (LOCKED): the 25-cell seasonal table (vượng/tướng/hưu/tù/tử) plus the three gates that grade a day master and a thập thần — the only source of the words vượng/nhược, and it refuses to hand one out without a strength_rule_id
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries (whole-panel and per SUMMARY_GROUPS) + per-aspect deep detail + đại vận readings (whole-section, and per dai_van_overview_parts), chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup; retries a busy model (429/5xx)
   cache.py                          # server-side cache (fate_reader_readings) + background pre-generation of the AI readings (which stands aside for a reader who is waiting) + "refresh" invalidation
   translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
@@ -44,7 +45,7 @@ webapp/fate_reader/
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
 
 webapp/tools/
-  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity, the Tử Vi/Bát Tự type separation, the six cases every named rule owes, Rule 0, the five golden ruleset fixtures, and §3 over every i18n string the app ships); exits non-zero on failure
+  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity, the Tử Vi/Bát Tự type separation, the six cases every named rule owes, Rule 0, the five golden ruleset fixtures, the locked thập thần table, §3 over every i18n string the app ships, and the locked strength ruleset — counts separated from verdicts, and no vượng/nhược without a strength_rule_id); exits non-zero on failure
   fate_reader_dependency_report.py  # dev-only: the §1 provenance trace (--trace), what the ruleset refactor removed, what replaced it, every synthesis record for a chart, and every combination still returning NO_SYNTHESIS_RULE (--json for the machine-readable form)
 ```
 
@@ -502,9 +503,12 @@ endYear}` — see
 `pillars[]` (the four
 Tứ Trụ, each `{label, can, chi, name, canIndex, chiIndex}`), `banMenh` (`{name, element}`),
 `canLuong` (`{grams, text}`), `menhChu`, `thanChu`, `laiNhanCung`, `viewYear`
-(`{year, yearName, age}`), `elementBalance` (the element tally **and** the thập thần layer over it —
-`counts`, `tenGods`, `tenGodCounts`, `dayMaster`, `locks`; see
-[The element tally is an inventory](#the-element-tally-is-an-inventory-the-thập-thần-layer-is-the-status))
+(`{year, yearName, age}`), `elementBalance` (the element tally, the thập thần layer over it **and**
+the strength verdicts, which are a separate quantity — `counts` / `elementOccurrenceCount`,
+`tenGods`, `tenGodCounts` / `tenGodOccurrenceCount`, `dayMaster`, `dayMasterStrength`,
+`tenGodStrength`, `strengthRuleset`, `locks`; see
+[The element tally is an inventory](#the-element-tally-is-an-inventory-the-thập-thần-layer-is-the-status)
+and [Counts are not strengths](#counts-are-not-strengths--the-strength-ruleset))
 and `highlights`. It also carries `ruleset` — the versioned
 casting configuration and disclosures the chart was produced under (see
 [Ruleset & disclosures](#ruleset--disclosures)) — and `tuHoaVariance`, the Mậu/Canh/Nhâm school choice
@@ -1341,9 +1345,10 @@ change available here.
 
 | Layer | Where it lives | What it is |
 | ----- | -------------- | ---------- |
-| `counts` | `tuvi._element_balance` | the inventory, unchanged |
-| `tenGods` / `tenGodCounts` | `tuvi._ten_gods` | each element as its relation to the day master — `Tỷ Kiếp`, `Thực Thương`, `Tài`, `Quan Sát`, `Ấn` — and the totals per relation. Grouped rather than split into Chính/Thiên (or Tỷ Kiên/Kiếp Tài) because the tally carries no polarity, so splitting would invent precision the number does not have. |
+| `counts` / `elementOccurrenceCount` | `tuvi._element_balance` | the inventory, unchanged. Two names for one dict: the short one because the browser, the PDF and the compare view already read it, the explicit one because a future reader must never have to guess whether a "count" is a strength. |
+| `tenGods` / `tenGodCounts` / `tenGodOccurrenceCount` | `tuvi._ten_gods` | each element as its relation to the day master — `Tỷ Kiếp`, `Thực Thương`, `Tài`, `Quan Sát`, `Ấn` — and the totals per relation. Grouped rather than split into Chính/Thiên (or Tỷ Kiên/Kiếp Tài) because the tally carries no polarity, so splitting would invent precision the number does not have. **Still a count.** |
 | `dayMaster` | `tuvi._day_master_state` | three parameter-free facts: the day stem; what the **nguyệt lệnh** does to it (its stage in the twelve-stage cycle, e.g. *Ất tại Tỵ → Mộc Dục*, and whether that lifts it); and its **thông căn** — every branch holding a hidden stem of its element, with the stage there, e.g. *Ất gặp Mão → Lâm Quan*. |
+| `dayMasterStrength` / `tenGodStrength` / `strengthRuleset` | `strength.py` | **the verdicts** — a different quantity from every row above, each stamped with the `strengthRuleId` that produced it. See [Counts are not strengths](#counts-are-not-strengths--the-strength-ruleset). |
 | `locks` | `tuvi._reading_locks` | the deterministic constraints **this** chart's reading may not break. |
 
 The stages come from `tuvi._CAN_TRUONG_SINH`, the vòng trường sinh of the ten **thiên can** (yang
@@ -1357,8 +1362,12 @@ come out of one tally, so the engine emits them joined:
 | Lock | Fires when | What it forbids |
 | ---- | ---------- | --------------- |
 | `no_an` | `Ấn == 0` | rendering it as "no capacity to recover"; it must be read as no inherited source, with recovery attributed to the root and to Tỷ Kiếp when the day master is rooted |
-| `peers_over_wealth` | `Tỷ Kiếp ≥ 2× Tài` and ≥ 25% of the tally | using either half without the other |
+| `peers_over_wealth` | the **Tỷ Kiếp verdict** is `STRONG`/`LEANING_STRONG` and outranks the **Tài verdict** by two ranks — never a count comparison; carries `strengthRuleId` and quotes both derivations | using either half without the other |
 | `rooted_not_seasonal` | rooted, but the month does not lift the day master | reading "the season does not help" as "weak" |
+
+A lock that spends the words *vượng* or *nhược* must name the rule that licensed it:
+`tuvi._assert_strength_traceable` runs over every lock on the way out and raises otherwise, so a
+future edit cannot reintroduce an untraceable verdict by writing one into a string.
 
 **The reading rule is locked in three places**, because one would not hold:
 
@@ -1380,6 +1389,105 @@ bars a pruning close on a stretch the technical layer argued is favourable.
 
 `cache._KIND_VERSION` moves to `dai_van` **v8**, `dai_van_detail` **v7** and the three aspect kinds
 **v7**, so nothing written under the old reading is served again.
+
+### Counts are not strengths — the strength ruleset
+
+The section above fixed *what the counts mean*. It did not fix the fact that the engine was still
+printing **strength** vocabulary over the output of a **count**. On the same 6/5/1987 chart the
+summary card said, correctly, that the element column is a `BẢNG KIỂM KÊ` — an inventory — and then,
+further down the same reading, the engine emitted:
+
+> Tỷ Kiếp vượng (Mộc = 4) đi kèm Tài nhược (Thổ = 2)
+
+That sentence was produced by `peers >= wealth * 2`. Nothing else. No nguyệt lệnh, no thông căn, no
+tàng can, no seasonal state — two tallies compared, rendered in the vocabulary of a calculation that
+was never run. The reader cannot tell the difference, and neither could anything downstream.
+
+The complaint that produced this layer was precise about which failure that is, and the distinction
+is worth keeping: it does **not** assert that "Tỷ Kiếp vượng / Tài nhược" is the wrong answer on that
+chart. It asserts that **the pipeline never proved it**. Either the engine had computed seasonal
+strength, rooting and hidden stems and then dropped the derivation before rendering — a
+*traceability* gap — or it had never computed them at all — a *calculation* error. It was the
+second. So four quantities are now four quantities:
+
+```
+element_occurrence_count      ≠     ten_god_strength
+ten_god_occurrence_count      ≠     day_master_strength
+        (evidence)                        (verdict)
+```
+
+**`webapp/fate_reader/strength.py` is the whole ruleset** — `BAZI_STRENGTH_CANONICAL_v1.0`, status
+`LOCKED`, with two rule ids: `…/DAY_MASTER` and `…/TEN_GOD`. It is built like `ten_gods.py`, for the
+same reason and with the same four properties: materialised tables, an independent re-derivation,
+language-independent ids, and no fallback.
+
+**Two layers, both parameter-free.**
+
+1. **Seasonal state** — the classical vượng · tướng · hưu · tù · tử of every element under the month
+   branch's element. Twenty-five cells written out in `SEASONAL_TABLE`, re-derived by
+   `derive_seasonal_state()` from sinh/khắc alone, and checked cell-by-cell at import.
+
+2. **Three gates**, each a boolean fact rather than a weight:
+
+   | Subject | Gates |
+   | ------- | ----- |
+   | Day master | `DAC_LENH` seasonal state is vượng/tướng · `DAC_DIA` thông căn — the day stem's element is in the tàng can of some branch · `DAC_THE` another thiên can of the tứ trụ is Tỷ Kiếp or Ấn to it |
+   | Ten god | `DAC_LENH` as above for that relation's element · `THAU_CAN` the element is in the thiên can, the day stem excluded (a thập thần is a relation *to* the day master, so the day master is not a Tỷ Kiên of itself) · `THONG_CAN` the element is in the tàng can |
+
+   3 gates → `STRONG` (vượng) · 2 → `LEANING_STRONG` (thiên vượng) · 1 → `LEANING_WEAK` (thiên
+   nhược) · 0 → `WEAK` (nhược). An element that never occurs is `ABSENT` (khuyết), which is a
+   different statement from weak and may not be softened into one.
+
+**Why booleans and not a score.** The weighting repair was already rejected once, above, and for a
+measured reason: on this very chart Kim and Thổ come from the same two Tỵ, so their ratio swings from
+5.5× to 2.07× on the residual-khí weight alone. A score would track the parameter set. Gates over
+standard tables cannot: two readers of the same chart get the same three answers, and each answer is
+printable as a sentence the reader can check. Four gradings rather than two, because "vượng or
+nhược" forces a coin-flip on the 2-gate and 1-gate charts, which are the majority.
+
+**No strength word without a rule id.** `strength.word()` is the only way to obtain "vượng" or
+"nhược", and it refuses any object that is not a verdict this module built — one carrying a known
+`strengthRuleId`, its three gates and its seasonal state. A caller holding only a count cannot get
+the word at all. That is the enforcement, not the documentation of it.
+
+**The derivation is rendered, not merely carried.** A verdict computed and then dropped before the
+page is, from the reader's side, indistinguishable from one that was never computed — that is the
+traceability half, and it needs its own fix in each surface:
+
+| Surface | What it shows |
+| ------- | ------------- |
+| `llm._strength_lines` | a `TRẠNG THÁI MẠNH YẾU` block: every verdict, its three gates with pass/fail and exact evidence, its rule id, and the occurrence count beside it labelled *tham chiếu* so the reader can see it is not the basis. Followed by `STRENGTH_RULE_LOCK`, which forbids inferring strength from any count and requires the model to name a gate whenever it calls something strong or weak. |
+| `llm._TEN_GOD_RULE_VI` / `_EN` rule (3) | rewritten from "read the month branch and the root" to "the words come only from the strength block, and you must cite a gate". |
+| The summary card (`strengthCard` in `fate_reader.js`) | a row per subject: the word, three pass/fail chips, the evidence for each gate, the seasonal state, the rule id and version. Composed from **tokens**, not from the engine's Vietnamese sentence, so the English UI renders it through the same glossary as the branches and stems. |
+| `tuvi._reading_locks` | the pair lock quotes both derivations and carries `strengthRuleId`; `_assert_strength_traceable` raises if any lock uses the vocabulary without one. |
+
+**The reported chart is the regression fixture, and the fix is visible as silence.** On 6/5/1987 the
+counts are Tỷ Kiếp 4 and Tài 2, so the old rule fired and printed "Tỷ Kiếp vượng … Tài nhược". Under
+the ruleset both come out **thiên vượng** — Tỷ Kiếp passes `THAU_CAN` and `THONG_CAN` but not
+`DAC_LENH`; Tài passes `DAC_LENH` and `THONG_CAN` but not `THAU_CAN` — so there is no two-rank gap
+and the lock does not fire at all. The claim the pipeline could not prove is no longer made.
+`check_lock_scope` used to hard-code `tai_bach` as a lock-owning section on this fixture and now
+derives it from the data, precisely so that correct silence does not read as a failure.
+
+**Check 21, `check_strength_traceability`**, asserts the separation in both directions: the two
+quantities are separate keys; the 25 seasonal cells match an independent derivation and one mutated
+cell fails; `strength.py`'s deliberate second copy of the element and tàng-can tables agrees with
+`tuvi`'s; every verdict on every fixture chart carries a rule id, three gates and evidence;
+`strength.word()` raises for a bare dict, a made-up rule id and `None`; no lock spends the vocabulary
+without naming its rule; the brief prints the gates and both rule ids; **and** the most-counted ten
+god is not always the strongest one somewhere in the fixtures — which is what would catch the
+strength layer quietly collapsing back into a count comparison.
+
+**What the ruleset does not claim**, written into `RULESET_SOURCE` rather than left unstated: the
+month branch's element is taken as the season's ruler, so the four Thổ months put Thổ at vượng; the
+tứ-quý school is not implemented; tàng can are not weighted by bản khí / trung khí / dư khí; pillar
+position is not weighted; and branch hợp/xung/hóa are not considered. A correction ships as
+`BAZI_STRENGTH_CANONICAL_v1.1`, never as an edit to the locked tables.
+
+`cache._KIND_VERSION` moves to `dai_van` **v14**, `dai_van_part` **v2**, `dai_van_detail` **v13**,
+the three aspect kinds **v13** and both compare kinds **v9**. The brief carries the strength block on
+every chart, so every key rotates on its own — the bump makes the regeneration explicit, because a
+stored reading that argued from an adjective the pipeline never proved must not be served again.
 
 ### Two "đại vận", two systems — the Tử Vi palace stem and the Bát Tự luck pillar
 
@@ -1951,18 +2059,21 @@ terra:
   are fed facts the brief never carries — the đại vận age spans, for instance. So a prompt or
   fact change leaves every stored reading of that kind stale under an unchanged key, and it would be
   served forever. Bump that kind's version and the key moves, retiring the old rows without touching
-  the   others. `dai_van` is at **v9** (the age-80 truncation fix, then the shared-stem / two-layer /
+  the   others. The map is the source of truth and this list is its history: `dai_van` is at **v14**
+  (the age-80 truncation fix, then the shared-stem / two-layer /
   structural-facts rewrite, then the just-finished-period anchor, then the arc-not-aspects scope,
-  then the plain-image narrative layer, then the thập thần layer, then the độ sáng correction);
-  `dai_van_detail` is at **v8** (the same history minus the arc-not-aspects scope, which is
+  then the plain-image narrative layer, then the thập thần layer, then the độ sáng correction, then
+  the Bát Tự luck pillars, then the ruleset refactor, then the layered-palace audit, then the
+  readability pass, then the strength ruleset);
+  `dai_van_detail` is at **v13** (the same history minus the arc-not-aspects scope, which is
   overview-only, plus that same narrative layer);
   `aspects`, `aspect_group`
-  and `aspect_detail` are at **v8** (the persona change reaches them too, then the lifelong-portrait
+  and `aspect_detail` are at **v13** (the persona change reaches them too, then the lifelong-portrait
   rule for Tính cách tổng quan, then the whole-life summary scope and the natal-first rule, then the
   plain-language translation and closing block, then the thập thần layer, then the độ sáng
-  correction);
-  `compare` and `compare_detail` are at **v4**; everything absent from the map is v1 — including
-  `dai_van_part`, which is new and has no stored readings to retire. The trine block
+  correction, and the same four passes since);
+  `compare` and `compare_detail` are at **v9**; `dai_van_part` is at **v2** and everything absent
+  from the map is v1. The trine block
   moves every key by itself, since it is part of the brief — the bump is belt and braces for the
   prompt-only half of the same change, and the ruleset `1.3` bump is the same shape: the corrected
   độ sáng grades and the new ruleset note are both inside the brief, so the keys rotate regardless,
@@ -2858,6 +2969,21 @@ hides itself.
   *switch* the engine to that table. Doing so means a table parameter threaded through `build_chart`,
   the API, saved charts and the cache key, and a saved chart must record which table it was cast
   under. That is the natural next version, not a patch.
+- **The strength ruleset takes the month branch's element as the season's ruler, so the four Thổ
+  months put Thổ at vượng.** The tứ-quý reading — treating Sửu, Thìn, Mùi and Tuất as the tail of the
+  preceding season rather than as Thổ's own — is a real school and `BAZI_STRENGTH_CANONICAL_v1.0`
+  does not implement it. Nor does it weight tàng can by bản khí / trung khí / dư khí, weight pillar
+  position, or consider branch hợp/xung/hóa. All four are written into `RULESET_SOURCE` rather than
+  left as unstated assumptions, because the point of the layer is that a verdict can be traced to a
+  rule and argued with. Changing any of them means shipping `v1.1` with its own review, not editing
+  the locked tables — and the gates are deliberately boolean rather than a weighted score, since a
+  score would track whichever parameter set was chosen (measured: Kim and Thổ on the reference chart
+  swing 5.5× to 2.07× on the residual-khí weight alone).
+- **The strength layer will decline to make a claim rather than guess.** Two subjects two ranks apart
+  produce the pair lock; anything closer produces silence, and silence is the correct output when the
+  evidence does not separate them. On the chart that raised this, that means the reading no longer
+  says "Tỷ Kiếp vượng, Tài nhược" at all — both are thiên vượng. A reader used to seeing that line
+  will notice it is gone; it was never proven.
 - Voice parsing is best-effort on the browser transcript; the confirm step exists precisely so the
   user fixes anything misheard.
 - Interpretation quality depends on terra; the app never invents stars — it feeds the model only the

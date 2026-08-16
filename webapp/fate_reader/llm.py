@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 
 from . import bazi
+from . import strength as _strength_rules
 from . import synthesis
 from .lunar import CHI as _CHI_NAMES, year_can_chi, year_can_chi_name
 from .tuvi import TEN_GOD_MEANING, TEN_GOD_ORDER, layer_palace_name
@@ -335,6 +336,13 @@ _WEIGHTING_EN = (
 # The pairing clause is the other half of the same fix. Strong Tỷ Kiếp and weak Tài come out of one
 # tally, and the reading was taking the flattering half ("you are self-reliant") and dropping the
 # half that carries the warning (shared money, partnerships, splitting the take). Both or neither.
+#
+# **And the words themselves now have a rule behind them.** The pair above used to be *decided* by
+# the tally too — `peers >= wealth * 2` — so the engine printed the vocabulary of a strength
+# calculation over the output of a count. `fate_reader.strength` runs the real rule (seasonal state,
+# thông căn, thấu can), stamps every verdict with a `strength_rule_id`, and `_strength_lines` prints
+# the gates that produced it. Rule (3) below is what forces the model onto that block instead of the
+# numbers next to it.
 _TEN_GOD_RULE_VI = (
     " ĐỌC NGŨ HÀNH — QUY TẮC BẮT BUỘC. Bảng ngũ hành trong dữ liệu là BẢNG KIỂM KÊ: nó chỉ trả lời "
     "trong tứ trụ có bao nhiêu chữ thuộc mỗi hành. Nó KHÔNG trả lời hành nào mạnh yếu, và KHÔNG trả "
@@ -346,9 +354,13 @@ _TEN_GOD_RULE_VI = (
     "có Ấn là không có nguồn được nuôi, được truyền lại, được nâng đỡ — TUYỆT ĐỐI không được viết "
     "thành 'không có sức phục hồi' hay 'không tự hồi lại được'. Sức tự hồi đọc ở thông căn và ở Tỷ "
     "Kiếp, cả hai đã ghi sẵn trong dữ liệu. "
-    "(3) Mạnh yếu của nhật chủ đọc theo nguyệt lệnh và thông căn đã ghi sẵn, không suy ra từ số "
-    "đếm; không được nguyệt lệnh nâng mà vẫn thông căn thì là gốc chắc trong mùa không thuận, không "
-    "phải là yếu. "
+    "(3) Mạnh yếu KHÔNG được suy từ số đếm. Chữ vượng / thiên vượng / thiên nhược / nhược / khuyết "
+    "chỉ được lấy đúng như khối TRẠNG THÁI MẠNH YẾU trong dữ liệu, khối đó có mã quy tắc riêng "
+    "(strength_rule_id) và ghi rõ từng cửa: đắc lệnh (trạng thái mùa theo nguyệt lệnh), thông căn "
+    "(tàng can trong địa chi), thấu can (thiên can). Khi nói một hành mạnh hay yếu phải nêu được ít "
+    "nhất một cửa làm căn cứ. Một hành nhiều chữ vẫn có thể nhược; một hành ít chữ vẫn có thể "
+    "vượng. Không được nguyệt lệnh nâng mà vẫn thông căn thì là gốc chắc trong mùa không thuận, "
+    "không phải là yếu. "
     "(4) LUẬT CẶP: khi hai vế đến từ CÙNG MỘT dữ kiện — điển hình là Tỷ Kiếp vượng đi liền với Tài "
     "nhược — thì phải lấy CẢ HAI hoặc không lấy vế nào. Không được lấy vế nghe thuận ('sức tự thân "
     "mạnh') rồi bỏ vế mang cảnh báo (tiền chung, hùn hạp, phần chia với người ngang hàng). Đây là "
@@ -370,9 +382,15 @@ _TEN_GOD_RULE_EN = (
     "No Ấn means no source that nourishes, hands down or supports — it must NEVER be written as 'no "
     "capacity to recover' or 'nothing to restore yourself with'. Self-recovery is read from the day "
     "master's root (thông căn) and from Tỷ Kiếp, both already stated in the data. "
-    "(3) The day master's strength is read from the month branch and the root as given, never "
-    "inferred from the counts; a day master the month does not lift but which is still rooted is a "
-    "firm root in an unhelpful season, not a weak one. "
+    "(3) STRENGTH IS NEVER INFERRED FROM A COUNT. The words vượng (strong), thiên vượng (leaning "
+    "strong), thiên nhược (leaning weak), nhược (weak) and khuyết (absent) may only be taken exactly "
+    "as the STRENGTH block in the data states them; that block carries its own rule id "
+    "(strength_rule_id) and spells out each gate: đắc lệnh (the seasonal state under the month "
+    "branch), thông căn (rooting in the hidden stems), thấu can (presence in the heavenly stems). "
+    "Whenever you call something strong or weak, name at least one gate as your grounds. An element "
+    "with many characters can still be weak; one with few can still be strong. A day master the "
+    "month does not lift but which is still rooted is a firm root in an unhelpful season, not a weak "
+    "one. "
     "(4) THE PAIR RULE: when two halves come from the SAME fact — typically abundant Tỷ Kiếp "
     "alongside scarce Tài — you must take BOTH or neither. Never take the flattering half ('strongly "
     "self-reliant') and drop the half that carries the warning (shared money, partnerships, dividing "
@@ -767,11 +785,12 @@ def _chart_brief(chart: dict, period_index: int | None = None,
 
     balance = chart["elementBalance"]
     lines.append(
-        "Ngũ hành (BẢNG KIỂM KÊ, từ bát tự): "
+        "Ngũ hành (BẢNG KIỂM KÊ — element_occurrence_count, từ bát tự): "
         + ", ".join(f"{k} {v}" for k, v in balance["counts"].items())
         + (". Đặc điểm: " + ", ".join(balance["notes"]) if balance["notes"] else "")
         + " — đây CHỈ là bảng đếm chữ, KHÔNG phải bảng trạng thái mạnh yếu, và KHÔNG dùng để suy ra "
-        "nghề nghiệp."
+        "nghề nghiệp. Mạnh yếu nằm ở khối TRẠNG THÁI MẠNH YẾU bên dưới, có quy tắc và mã quy tắc "
+        "riêng."
     )
     lines.extend(_ten_god_lines(balance, lock_scope))
     # The Bát Tự luck run sits with the thập thần layer it belongs to, not with the Tử Vi periods —
@@ -844,7 +863,8 @@ def _ten_god_lines(balance: dict, scope: tuple[str, ...] = ()) -> list[str]:
     by_god = {god: element for element, god in gods.items()}
 
     lines = [
-        "THẬP THẦN (LỚP DIỄN GIẢI — quy đổi từ nhật can, không có tham số nào): "
+        "THẬP THẦN (LỚP DIỄN GIẢI — quy đổi từ nhật can, không có tham số nào). "
+        "ten_god_occurrence_count — ĐÂY VẪN LÀ SỐ ĐẾM, KHÔNG PHẢI MẠNH YẾU: "
         + "; ".join(
             f"{by_god[g]} {counts.get(by_god[g], 0)} = {g} ({TEN_GOD_MEANING[g]})"
             for g in TEN_GOD_ORDER
@@ -899,6 +919,8 @@ def _ten_god_lines(balance: dict, scope: tuple[str, ...] = ()) -> list[str]:
             f"{day_master.get('rootNote', '')}"
         )
 
+    lines.extend(_strength_lines(balance))
+
     locks = balance.get("locks") or []
     if locks:
         wanted = {s for s in (scope or ()) if s}
@@ -922,6 +944,73 @@ def _ten_god_lines(balance: dict, scope: tuple[str, ...] = ()) -> list[str]:
                     for i, lock in enumerate(silent)
                 )
             )
+    return lines
+
+
+def _strength_lines(balance: dict) -> list[str]:
+    """The strength verdicts **with their working shown** — the block that licenses vượng/nhược.
+
+    Two separate failures are being fixed here and they need different halves of this block.
+
+    *The calculation failure*: the engine used to reach the words "Tỷ Kiếp vượng … Tài nhược" by
+    comparing two tallies (``peers >= wealth * 2``). No nguyệt lệnh, no thông căn, no tàng can — a
+    count rendered in the vocabulary of a calculation. ``fate_reader.strength`` now runs the actual
+    rule, and these lines are where its verdicts enter the prompt.
+
+    *The traceability failure*: a verdict computed and then dropped before rendering is, from the
+    reader's side, indistinguishable from one that was never computed. So every gate is printed with
+    its answer and its evidence, and the ``strengthRuleId`` is printed beside the verdict. A reader
+    who disagrees can now point at the gate they disagree with.
+
+    The instruction that follows is the reason the block is worth its tokens: the model is told, in
+    the same breath, that these words exist **only** here — it may quote them and explain them, and
+    it may not derive them from any count, including the two counts printed above.
+    """
+    day_master = balance.get("dayMasterStrength") or {}
+    ten_god = balance.get("tenGodStrength") or {}
+    if not day_master and not ten_god:
+        return []
+    ruleset = balance.get("strengthRuleset") or {}
+    version = ruleset.get("version") or _strength_rules.RULESET_VERSION
+
+    lines = [
+        f"TRẠNG THÁI MẠNH YẾU (LỚP RIÊNG — bộ quy tắc {version} đã KHÓA; đây là NGUỒN DUY NHẤT của "
+        "các chữ vượng / thiên vượng / thiên nhược / nhược / khuyết). Mỗi phán định là số cửa đạt "
+        "được trong ba cửa, mỗi cửa là một dữ kiện đúng/sai đọc thẳng từ bảng chuẩn — "
+        f"{ruleset.get('grading', '')}"
+    ]
+
+    if day_master:
+        lines.append(
+            f"NHẬT CHỦ {day_master.get('can', '')} (hành {day_master.get('element', '')}) — "
+            + _strength_rules.summary_text(day_master)
+            + f". Số đếm chữ cùng hành đi kèm để tham chiếu: {day_master.get('occurrenceCount', 0)} "
+            "— KHÔNG phải căn cứ của phán định."
+        )
+    if ten_god:
+        for group in TEN_GOD_ORDER:
+            verdict = ten_god.get(group)
+            if not verdict:
+                continue
+            lines.append(
+                f"- {group} (hành {verdict.get('element', '')}): "
+                + _strength_rules.summary_text(verdict)
+                + f". ten_god_occurrence_count = {verdict.get('occurrenceCount', 0)} (tham chiếu)."
+            )
+
+    lines.append(
+        "QUY TẮC DÙNG KHỐI NÀY (STRENGTH_RULE_LOCK): (a) chỉ được gọi một hành hay một thập thần là "
+        "vượng / thiên vượng / thiên nhược / nhược / khuyết ĐÚNG NHƯ phán định ghi ở trên, và khi "
+        "nói phải nói được vì sao — nêu ít nhất MỘT cửa cụ thể (đắc lệnh, thông căn, thấu can) làm "
+        "căn cứ; (b) TUYỆT ĐỐI KHÔNG được suy mạnh yếu từ số đếm: 'Mộc 4' không phải là 'Tỷ Kiếp "
+        "vượng', 'Thổ 2' không phải là 'Tài nhược', và một hành nhiều chữ vẫn có thể nhược nếu "
+        "không đắc lệnh và không thông căn; (c) 'khuyết' (hành không xuất hiện lần nào) KHÁC "
+        "'nhược' — không được viết một hành khuyết thành yếu, cũng không được viết một hành nhược "
+        "thành không có; (d) không được tự tính lại, tự nâng hay tự hạ một phán định, kể cả khi "
+        "cách đọc riêng của bạn ra kết quả khác; (e) nếu một ý cần một phán định mà khối này không "
+        "có, thì KHÔNG được đặt tên mạnh yếu cho nó — hãy mô tả bằng dữ kiện (nguyệt lệnh, gốc, "
+        "thấu can) thay vì gán nhãn."
+    )
     return lines
 
 

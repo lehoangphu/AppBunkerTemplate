@@ -186,6 +186,14 @@ def _ensure_schema() -> bool:
 # that no two periods share a tứ hóa set, every stored reading still read the repeats as four
 # separate phases. Kinds absent from this map are version 1.
 #
+# v14/v13: the strength ruleset, BAZI_STRENGTH_CANONICAL_v1.0. Every stored reading was written while
+# the engine reached the words "Tỷ Kiếp vượng … Tài nhược" by comparing two *counts*
+# (``peers >= wealth * 2``), with no nguyệt lệnh, no thông căn and nothing to trace. Those readings
+# argued from an adjective the pipeline never proved, and on some charts the rule now declines to make
+# the claim at all — a conclusion that disappears, not one that shifts. The brief carries the new
+# TRẠNG THÁI MẠNH YẾU block on every chart, so the keys would rotate anyway; the bump makes it total
+# and explicit.
+#
 # v13/v12: the readability pass. A reader reviewing a whole shipped profile found three defects in
 # the prose itself: one warning repeated more than fifteen times (every section was handed the
 # chart's reading locks as mandatory content — they are now scoped, see ``tuvi._reading_locks``), the
@@ -225,14 +233,14 @@ def _ensure_schema() -> bool:
 # status table — "Thủy 0" became "you have no groundwater to recover with" — so every stored reading
 # carries that error and must not be served again.
 _KIND_VERSION = {
-    "dai_van": 13,
-    "dai_van_part": 1,
-    "dai_van_detail": 12,
-    "aspects": 12,
-    "aspect_group": 12,
-    "aspect_detail": 12,
-    "compare": 8,
-    "compare_detail": 8,
+    "dai_van": 14,
+    "dai_van_part": 2,
+    "dai_van_detail": 13,
+    "aspects": 13,
+    "aspect_group": 13,
+    "aspect_detail": 13,
+    "compare": 9,
+    "compare_detail": 9,
 }
 
 
