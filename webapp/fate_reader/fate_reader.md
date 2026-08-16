@@ -31,6 +31,7 @@ webapp/fate_reader/
   ten_gods.py                       # BAZI_TEN_GODS_CANONICAL_v1.0 (LOCKED): all 100 (nhật can, thiên can) combinations materialised, keyed on a language-independent id, re-derived and verified at import, with no fallback — the only source of a thập thần label
   strength.py                       # BAZI_STRENGTH_CANONICAL_v1.0 (LOCKED): the 25-cell seasonal table (vượng/tướng/hưu/tù/tử) plus the three gates that grade a day master and a thập thần — the only source of the words vượng/nhược, and it refuses to hand one out without a strength_rule_id
   provenance.py                     # ANNUAL_PROVENANCE_CANONICAL_v1.0 (LOCKED): which data layer a conclusion about a YEAR was built from — FULL_ANNUAL_TUVI / PARTIAL_ANNUAL / DECADE_CONTEXT / BAZI_YEAR — as traceable claim records, and the refusal to promote one level to another
+  render.py                         # the render gate: a document AST (blocks and clauses, each clause a premise, a conclusion or neither) plus the four structural faults a reading may not ship with — a conclusion with no premise, a dangling "nhưng", a heading with no body, a "cả bốn" with no antecedent. validate() is BUILD_FAIL; repair() is the deterministic runtime removal, and never writes a premise it does not have
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries (whole-panel and per SUMMARY_GROUPS) + per-aspect deep detail + đại vận readings (whole-section, and per dai_van_overview_parts), chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup; retries a busy model (429/5xx)
   cache.py                          # server-side cache (fate_reader_readings) + background pre-generation of the AI readings (which stands aside for a reader who is waiting) + "refresh" invalidation
   translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
@@ -46,7 +47,7 @@ webapp/fate_reader/
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
 
 webapp/tools/
-  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity, the Tử Vi/Bát Tự type separation, the six cases every named rule owes, Rule 0, the five golden ruleset fixtures, the locked thập thần table, §3 over every i18n string the app ships, and the locked strength ruleset — counts separated from verdicts, and no vượng/nhược without a strength_rule_id); exits non-zero on failure
+  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity, the Tử Vi/Bát Tự type separation, the six cases every named rule owes, Rule 0, the five golden ruleset fixtures, the locked thập thần table, §3 over every i18n string the app ships, and the locked strength ruleset — counts separated from verdicts, and no vượng/nhược without a strength_rule_id, and the render gate: no block may conclude without a premise); exits non-zero on failure
   fate_reader_dependency_report.py  # dev-only: the §1 provenance trace (--trace), what the ruleset refactor removed, what replaced it, every synthesis record for a chart, and every combination still returning NO_SYNTHESIS_RULE (--json for the machine-readable form)
 ```
 
@@ -1489,6 +1490,78 @@ position is not weighted; and branch hợp/xung/hóa are not considered. A corre
 the three aspect kinds **v13** and both compare kinds **v9**. The brief carries the strength block on
 every chart, so every key rotates on its own — the bump makes the regeneration explicit, because a
 stored reading that argued from an adjective the pipeline never proved must not be served again.
+(The render gate below moves them all once more.)
+
+### The render gate: a block may not conclude without a premise
+
+Everything above guards what a sentence may *claim*. Nothing guarded whether the paragraph around it
+still made an argument — and a reviewer reading a whole shipped profile found four blocks that did
+not:
+
+| Where | What shipped | What is missing |
+| ----- | ------------ | --------------- |
+| page 4, opening line | "cả bốn chỉ ảnh hưởng gián tiếp…" | the sentence that said what the four were |
+| Bạn bè | "Trục giao tiếp: • nhưng Huynh Đệ gốc…" | the half the "nhưng" contrasts with |
+| Gia đình | heading "Tứ hóa:", body only "chưa có quy tắc tổng hợp…", then on to Phụ Mẫu | anything about tứ hóa |
+| Con cái | "Thế chiếu: → <kết luận>" | the premise the arrow points from |
+
+**The reviewer was right that this is render validation, not prompt engineering — and the reason is
+stronger than the one given.** In three of those four cases the model *did* write the premise, and a
+later pass removed it:
+
+- `synthesis.strip_violations` drops a rejected sentence, and the next sentence opened on "nhưng";
+- `synthesis.strip_internal_ids` removes a bracketed aside that held nothing but an internal id, and
+  the clause it lived in goes with it;
+- a repair narrows a line until the no-rule disclaimer is all that is left under its heading.
+
+No prompt can reach that. A check that ran *before* those passes would have seen four sound
+paragraphs. So the gate runs **after the last thing that edits prose**, and the two rules are
+implemented as the report wrote them:
+
+```
+section.premises.length == 0 && section.conclusions.length > 0   => BUILD_FAIL
+sentence startsWith("nhưng" | "đồng thời" | "tuy vậy")
+    && no previous clause in same block                          => BUILD_FAIL
+```
+
+plus the two its own examples imply: a label with no body, and a back-reference whose antecedent is
+nowhere in the document.
+
+**`webapp/fate_reader/render.py`** holds the AST and both gates. A *block* is the unit the reader
+sees — the client promotes an inline `Label:` to its own row, and a bullet is its own line — so a
+block is a labelled run, a bullet, or a paragraph. Each clause is classified `PREMISE`,
+`CONCLUSION` or `NEITHER`; `NEITHER` exists so the no-rule disclaimer cannot be counted as support
+for anything, which is precisely how the "Tứ hóa:" block passed for a block with content.
+
+| Consumer | What it does |
+| -------- | ------------ |
+| `render.validate(text)` | the **BUILD_FAIL**. Check 23 in `check_fate_reader.py` runs it over all four reported shapes, over every i18n string the app ships, and over the chart brief. |
+| `render.repair(text)` | the runtime, wired into `llm._clean_output`, i.e. the last pass on every path that returns prose to a person. It deletes the unsupported claim or drops a connective with nothing to connect, logs a warning, and runs to a fixed point. **It never invents a premise** — an invented premise is a fabricated fact, which is worse than the shorter section it would paper over. |
+
+**Two false-positive classes were found by pointing the gate at the app's own words, and both are
+now pinned:**
+
+- **"song" is a false friend.** As a conjunction it means *but*; in this app it is almost always the
+  numeral prefix of a Tử Vi term — *song Lộc*, *song Quyền* — and two lines of the engine's own brief
+  open on exactly that. It is out of the connective list, and any opener added later must be checked
+  the same way.
+- **A bare `Label:` is a UI string, not a broken block.** "Đã nghe:", "So với:", "Heard:" and
+  "Compared with:" have their body supplied at render time. `RENDER_LABEL_WITHOUT_BODY` therefore
+  fires only when a label *has* clauses and none of them is a premise, or when an empty heading
+  appears inside a document that is more than that heading.
+
+A third trap is pinned in the check rather than the code: **Vietnamese bare "nên" is the modal
+*should* far more often than *therefore***, so it is deliberately absent from the conclusion openers.
+Counting it would make every advice block premise-less and the runtime repair would then delete real
+advice — "Lời khuyên: nên giữ nhịp đều" is a fixture for exactly that.
+
+`Nói gọn` and `Nói bằng hình ảnh` are conclusion-only **by design** — their premises are the whole
+section above them — so they are exempt by name in `render.CONCLUSION_ONLY_LABELS`, not by a
+heuristic that would have excused the real defect too.
+
+`cache._KIND_VERSION` moves again (`dai_van` **v15**, and one each for the rest): the broken shapes
+are on disk in stored readings, produced by post-processing rather than by a weaker prompt, so
+nothing but regeneration clears them.
 
 ### Two "đại vận", two systems — the Tử Vi palace stem and the Bát Tự luck pillar
 
@@ -2126,20 +2199,20 @@ terra:
   are fed facts the brief never carries — the đại vận age spans, for instance. So a prompt or
   fact change leaves every stored reading of that kind stale under an unchanged key, and it would be
   served forever. Bump that kind's version and the key moves, retiring the old rows without touching
-  the   others. The map is the source of truth and this list is its history: `dai_van` is at **v14**
+  the   others. The map is the source of truth and this list is its history: `dai_van` is at **v15**
   (the age-80 truncation fix, then the shared-stem / two-layer /
   structural-facts rewrite, then the just-finished-period anchor, then the arc-not-aspects scope,
   then the plain-image narrative layer, then the thập thần layer, then the độ sáng correction, then
   the Bát Tự luck pillars, then the ruleset refactor, then the layered-palace audit, then the
-  readability pass, then the strength ruleset);
-  `dai_van_detail` is at **v13** (the same history minus the arc-not-aspects scope, which is
+  readability pass, then the strength ruleset, then the render gate);
+  `dai_van_detail` is at **v14** (the same history minus the arc-not-aspects scope, which is
   overview-only, plus that same narrative layer);
   `aspects`, `aspect_group`
-  and `aspect_detail` are at **v13** (the persona change reaches them too, then the lifelong-portrait
+  and `aspect_detail` are at **v14** (the persona change reaches them too, then the lifelong-portrait
   rule for Tính cách tổng quan, then the whole-life summary scope and the natal-first rule, then the
   plain-language translation and closing block, then the thập thần layer, then the độ sáng
-  correction, and the same four passes since);
-  `compare` and `compare_detail` are at **v9**; `dai_van_part` is at **v2** and everything absent
+  correction, and the same five passes since);
+  `compare` and `compare_detail` are at **v10**; `dai_van_part` is at **v3** and everything absent
   from the map is v1. The trine block
   moves every key by itself, since it is part of the brief — the bump is belt and braces for the
   prompt-only half of the same change, and the ruleset `1.3` bump is the same shape: the corrected

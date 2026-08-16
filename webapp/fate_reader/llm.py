@@ -25,6 +25,7 @@ import urllib.request
 
 from . import bazi
 from . import provenance
+from . import render
 from . import strength as _strength_rules
 from . import synthesis
 from .lunar import CHI as _CHI_NAMES, year_can_chi, year_can_chi_name
@@ -3776,10 +3777,20 @@ _ADDRESS_OPENER_VI = re.compile(
 
 
 def _clean_output(text: str, lang: str = "vi", address: bool = True) -> str:
-    """Strip the engine's identifiers, and settle the reading on one way of addressing the reader.
+    """Strip the engine's identifiers, settle on one way of addressing the reader, and make sure no
+    block reaches the page asserting something it never argued.
 
     ``address`` is off for the comparison readings: they are about two people, so "người này" is a
     genuine third person there and rewriting it to "bạn" would change who the sentence is about.
+
+    **The render pass has to be last, and that is the point.** Three of the four broken blocks a
+    reviewer found were not written broken — they were *made* broken by a later pass: a rejected
+    sentence dropped out from under the "nhưng" that answered it, an internal-id scrub took the
+    clause its aside lived in, a repair narrowed a line until only the no-rule disclaimer was left
+    under its heading. A check that ran before those passes would have seen four sound paragraphs.
+    So it runs here, after the last thing that edits prose, and it is deterministic: it deletes the
+    unsupported claim or the connective with nothing to connect, and never writes a premise it does
+    not have.
     """
     if not text:
         return text
@@ -3788,13 +3799,34 @@ def _clean_output(text: str, lang: str = "vi", address: bool = True) -> str:
     except Exception:  # pragma: no cover — a reading must never fail because the scrubber did.
         _log.exception("fate_reader: internal-id scrub failed")
         cleaned = text
-    if not address or _norm_lang(lang) == "en":
-        return cleaned
-    for pattern, word in _ADDRESS_SWAPS_VI:
-        cleaned = pattern.sub(
-            lambda m, w=word: (w[:1].upper() + w[1:]) if m.group(0)[:1].isupper() else w, cleaned
+    if address and _norm_lang(lang) != "en":
+        for pattern, word in _ADDRESS_SWAPS_VI:
+            cleaned = pattern.sub(
+                lambda m, w=word: (w[:1].upper() + w[1:]) if m.group(0)[:1].isupper() else w, cleaned
+            )
+        cleaned = _ADDRESS_OPENER_VI.sub("Bạn ", cleaned)
+    return _render_repair(cleaned)
+
+
+def _render_repair(text: str) -> str:
+    """``render.repair`` with the logging, and never fatal.
+
+    The log line is half the value. Every one of these is a *pipeline* fault rather than a model
+    fault, so a rising count is the signal that some earlier pass has started eating premises — the
+    thing that made this defect invisible for as long as it was.
+    """
+    try:
+        fixed, repairs = render.repair(text)
+    except Exception:  # pragma: no cover — a reading must not fail because the render gate did.
+        _log.exception("fate_reader: render validation failed")
+        return text
+    if repairs:
+        _log.warning(
+            "fate_reader: %d render fault(s) repaired %s — a later pass is removing premises",
+            len(repairs),
+            [f"{r.get('code')}/{r.get('action')}: {str(r.get('sentence', ''))[:60]}" for r in repairs],
         )
-    return _ADDRESS_OPENER_VI.sub("Bạn ", cleaned)
+    return fixed
 
 
 def _respond(instructions: str, input_text: str, max_output_tokens: int, timeout: int = _TIMEOUT_SECONDS) -> str:

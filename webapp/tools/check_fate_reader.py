@@ -89,7 +89,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fate_reader import bazi, layers, llm, pdf, provenance, strength, synthesis, ten_gods, tuvi  # noqa: E402
+from fate_reader import (  # noqa: E402
+    bazi, layers, llm, pdf, provenance, render, strength, synthesis, ten_gods, tuvi,
+)
 from fate_reader.llm import (  # noqa: E402
     _chart_brief,
     _clean_output,
@@ -2023,6 +2025,153 @@ def check_strength_traceability(chart: dict) -> None:
     )
 
 
+def check_render_structure(chart: dict) -> None:
+    """23. A block may not conclude without a premise — BUILD_FAIL on four structural shapes.
+
+    A reviewer reading a shipped profile found blocks that assert something without ever having said
+    the thing they assert it from. Four concrete shapes, none of them a matter of taste::
+
+        page 4 opens   "cả bốn chỉ ảnh hưởng gián tiếp…"       the sentence defining "cả bốn" is gone
+        Bạn bè         "Trục giao tiếp: • nhưng Huynh Đệ gốc…"  a contrast with nothing to contrast
+        Gia đình       "Tứ hóa:" → "chưa có quy tắc tổng hợp…"  a heading whose subject never arrives
+        Con cái        "Thế chiếu: → <kết luận>"                a conclusion whose premise is missing
+
+    The report was right that this is render validation rather than prompt engineering, and the
+    reason is stronger than it needed to be: in three of those four cases the model *did* write the
+    premise and a later pass removed it — `strip_violations` dropping the sentence a "nhưng"
+    answered, `strip_internal_ids` taking the clause its aside lived in, a repair narrowing a line
+    until only the disclaimer was left. No prompt can reach that. A structural check catches it every
+    time, which is why the two rules it specified are implemented as written::
+
+        section.premises.length == 0 && section.conclusions.length > 0  => BUILD_FAIL
+        sentence startsWith("nhưng"|"đồng thời"|"tuy vậy")
+            && no previous clause in same block                         => BUILD_FAIL
+
+    What this asserts, in both directions:
+
+    * each of the four reported shapes fails, under its own code — a regression names the shape;
+    * sound prose of the same surface form does **not** fail, which is the half that matters most:
+      a false positive here deletes a real paragraph from a real reading;
+    * the ambiguity trap is pinned. Vietnamese bare "nên" is the modal *should* far more often than
+      *therefore*, so "Lời khuyên: nên giữ nhịp đều" must survive, and does;
+    * the runtime repair leaves good text **byte-identical**, is idempotent, and never invents;
+    * the two conclusion-only blocks this app ships by design (`Nói gọn`, `Nói bằng hình ảnh`) are
+      exempt by name and keep their shape;
+    * every i18n string the app ships, and the chart brief the model reads, parse clean — so the
+      gate is not going to start eating engine-authored copy;
+    * and the whole pipeline is checked end to end through ``llm._clean_output``, because the render
+      gate is only worth anything if it runs *after* the passes that cause the fault.
+    """
+    # (a) the four reported shapes, each under its own code.
+    reported = (
+        (
+            "Bạn bè — liên từ đối lập không có vế trước",
+            "Trục giao tiếp: nhưng Huynh Đệ gốc lại nằm ở thế khác.",
+            render.VIOLATION_DANGLING_CONNECTIVE,
+        ),
+        (
+            "Bạn bè — cùng lỗi ở dạng gạch đầu dòng",
+            "• đồng thời Huynh Đệ gốc lại nằm ở thế khác.",
+            render.VIOLATION_DANGLING_CONNECTIVE,
+        ),
+        (
+            "Con cái — kết luận không có tiền đề",
+            "Thế chiếu:\n→ nên bạn thường phải tự xoay xở một mình.",
+            render.VIOLATION_CONCLUSION_WITHOUT_PREMISE,
+        ),
+        (
+            "Gia đình — tiêu đề không có nội dung",
+            "Tứ hóa: hai lớp được đọc độc lập, chưa có quy tắc tổng hợp cho tổ hợp này.",
+            render.VIOLATION_LABEL_WITHOUT_BODY,
+        ),
+        (
+            "Trang 4 — quy chiếu về tập hợp chưa từng nêu",
+            "Cả bốn chỉ ảnh hưởng gián tiếp tới cung này.",
+            render.VIOLATION_DANGLING_ANAPHOR,
+        ),
+    )
+    for label, text, expected in reported:
+        codes = {v["code"] for v in render.validate(text)}
+        check(expected in codes, f"{label}: phải BUILD_FAIL với {expected}, đang là {sorted(codes)}")
+        fixed, repairs = render.repair(text)
+        check(bool(repairs), f"{label}: repair không xử lý gì")
+        check(
+            not render.validate(fixed),
+            f"{label}: sau khi sửa vẫn còn lỗi cấu trúc: {render.validate(fixed)}",
+        )
+
+    # (b) the same surface forms, sound — none of these may fail, because a false positive here
+    #     deletes a real paragraph from a real reading.
+    sound = (
+        "Thiên Phủ đóng tại Dậu và giữ độ sáng Miếu. Vì vậy giai đoạn này đi lên đều.",
+        "Trục giao tiếp: Thiên Cơ ở Mão sáng. Nhưng Huynh Đệ gốc lại nằm ở thế khác.",
+        "Bốn hóa của vận này đều rơi ra ngoài. Cả bốn chỉ ảnh hưởng gián tiếp tới cung này.",
+        "Tứ hóa: Hóa Khoa vào Thiên Phủ tại Tý. Hóa Kỵ vào Vũ Khúc cùng cung.",
+        # The ambiguity trap: bare "nên" is the modal "should", not "therefore".
+        "Lời khuyên: nên giữ nhịp đều và không dồn việc.",
+        "Nói gọn:\n– Bạn hợp với việc tự quyết.\n– Nên giữ nhịp đều, đừng dồn một lúc.",
+        f"{llm.PLAIN_LABEL_VI}:\n– Bạn hợp với việc tự quyết.",
+        f"{llm.DAI_VAN_STORY_LABEL_VI}:\n– Một cái cây có gốc chắc trong mùa khô.",
+        f"{llm.PLAIN_LABEL_EN}:\n– You do better when you decide for yourself.",
+    )
+    for text in sound:
+        offences = render.validate(text)
+        check(not offences, f"đoạn văn hợp lệ bị báo lỗi cấu trúc {offences}: {text!r}")
+        fixed, repairs = render.repair(text)
+        check(fixed == text and not repairs, f"đoạn văn hợp lệ bị sửa: {text!r} → {fixed!r}")
+
+    # (c) idempotence — a second pass over repaired text must be a no-op.
+    once, _ = render.repair(
+        "Thiên Phủ tại Dậu.\n\nThế chiếu:\n→ nên bạn tự xoay xở.\n\n"
+        f"{llm.PLAIN_LABEL_VI}:\n– Bạn hợp việc tự quyết."
+    )
+    twice, again = render.repair(once)
+    check(twice == once and not again, "repair không idempotent")
+    check(llm.PLAIN_LABEL_VI in once, "repair đã xóa mất khối kết luận hợp lệ 'Nói gọn'")
+    check("Thiên Phủ tại Dậu." in once, "repair đã xóa mất đoạn văn hợp lệ")
+
+    # (d) the end-to-end path. The gate is only worth anything if it runs after the passes that
+    #     cause the fault, so this goes through the real last-mile function with the real scrubber.
+    raw = (
+        "Thế chiếu: (NO_SYNTHESIS_RULE)\n→ nên bạn thường phải tự xoay xở.\n\n"
+        f"{llm.PLAIN_LABEL_VI}:\n– Bạn hợp việc tự quyết."
+    )
+    scrubbed = synthesis.strip_internal_ids(raw)
+    check(
+        bool(render.validate(scrubbed)),
+        "bộ scrub id không còn tạo ra khối gãy — fixture này đã hết tác dụng, cần cập nhật",
+    )
+    shipped = llm._clean_output(raw, "vi")
+    check(
+        not render.validate(shipped),
+        f"_clean_output vẫn trả về khối gãy: {render.validate(shipped)}",
+    )
+    check(llm.PLAIN_LABEL_VI in shipped, "_clean_output đã xóa mất khối 'Nói gọn' hợp lệ")
+
+    # (e) engine-authored copy must parse clean, or the gate would start eating the app's own words.
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "fate_reader" / "static" / "js" / "fate_reader.js"
+    ).read_text(encoding="utf-8")
+    strings = [
+        json.loads(f'"{raw_string}"')
+        for raw_string in re.findall(r'"[A-Za-z0-9_.]+"\s*:\s*"((?:[^"\\]|\\.)*)"', source)
+    ]
+    check(len(strings) > 200, f"chỉ đọc được {len(strings)} chuỗi i18n, nhiều khả năng regex hỏng")
+    for text in strings:
+        offences = render.validate(text)
+        check(
+            not offences,
+            "copy đã ship bị render gate từ chối "
+            f"({', '.join(sorted({o['code'] for o in offences}))}): {text.strip()!r}",
+        )
+    brief_offences = render.validate(_chart_brief(chart))
+    check(
+        not brief_offences,
+        f"brief của engine bị render gate từ chối: {brief_offences[:2]}",
+    )
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -2080,6 +2229,7 @@ def main() -> int:
     check_giap_layers(zyzy)
     check_strength_traceability(zyzy)
     check_annual_provenance(zyzy)
+    check_render_structure(zyzy)
 
     if failures:
         print(f"{len(failures)} lỗi:")
@@ -2111,7 +2261,10 @@ def main() -> int:
         "phán định; và mọi kết luận về một NĂM đều mang provenance "
         f"({provenance.RULESET_ID}, {provenance.RULESET_STATUS}) — chỉ năm đã an đủ lưu niên mới "
         "được đọc như kết luận lưu niên đầy đủ, các năm còn lại là can chi năm + bàn đại vận, "
-        "không được nâng cấp và không được xếp hạng với nhau."
+        "không được nâng cấp và không được xếp hạng với nhau; "
+        "và render gate chặn khối gãy — kết luận không tiền đề, liên từ đối lập không "
+        "vế trước, tiêu đề không nội dung, quy chiếu không tiền ngữ đều BUILD_FAIL, văn hợp lệ "
+        "không bị đụng tới, và _clean_output không trả về khối gãy nào."
     )
     return 0
 

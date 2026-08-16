@@ -186,6 +186,13 @@ def _ensure_schema() -> bool:
 # that no two periods share a tứ hóa set, every stored reading still read the repeats as four
 # separate phases. Kinds absent from this map are version 1.
 #
+# v15/v14: the render gate. Every stored reading was written and post-processed before any structural
+# check existed, so any of them can be carrying the four broken shapes a reviewer found — a block
+# concluding with no premise, a "nhưng" with nothing before it, a heading whose subject never
+# arrives, a "cả bốn" whose defining sentence was deleted. Three of the four are caused by *later*
+# passes eating a premise, which means the stored text is broken on disk rather than merely
+# generated from a weaker prompt: it cannot be fixed by anything except regenerating it.
+#
 # v14/v13: the strength ruleset, BAZI_STRENGTH_CANONICAL_v1.0. Every stored reading was written while
 # the engine reached the words "Tỷ Kiếp vượng … Tài nhược" by comparing two *counts*
 # (``peers >= wealth * 2``), with no nguyệt lệnh, no thông căn and nothing to trace. Those readings
@@ -233,14 +240,14 @@ def _ensure_schema() -> bool:
 # status table — "Thủy 0" became "you have no groundwater to recover with" — so every stored reading
 # carries that error and must not be served again.
 _KIND_VERSION = {
-    "dai_van": 14,
-    "dai_van_part": 2,
-    "dai_van_detail": 13,
-    "aspects": 13,
-    "aspect_group": 13,
-    "aspect_detail": 13,
-    "compare": 9,
-    "compare_detail": 9,
+    "dai_van": 15,
+    "dai_van_part": 3,
+    "dai_van_detail": 14,
+    "aspects": 14,
+    "aspect_group": 14,
+    "aspect_detail": 14,
+    "compare": 10,
+    "compare_detail": 10,
 }
 
 
