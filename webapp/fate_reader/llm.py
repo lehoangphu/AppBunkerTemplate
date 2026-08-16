@@ -68,6 +68,13 @@ _MAX_DAI_VAN_TOKENS = 7000
 _MAX_DAI_VAN_DETAIL_TOKENS = 8000
 _DAI_VAN_TIMEOUT_SECONDS = 150
 
+# One *part* of the overview is two decades' paragraphs, or the picture block on its own — a
+# fraction of the whole section, so it gets a fraction of the budget and a wait the reader will
+# actually sit through. The ceiling still has to clear the reasoning tokens before any prose is
+# emitted, which is why it is not simply the whole budget divided by the number of parts.
+_MAX_DAI_VAN_PART_TOKENS = 4000
+_DAI_VAN_PART_TIMEOUT_SECONDS = 90
+
 # Retry policy for a *busy* model, not a wrong request. terra shares one Azure resource with the
 # realtime deployments and FLUX, so a reader opening several sections at once — or two readers at
 # once — can out-run its rate limit and get a 429 that used to reach the page as "Lỗi kết nối". Two
@@ -2704,28 +2711,26 @@ def _verifiable_period_note(
     return " " + " ".join(vi_parts) + " ", " " + " ".join(en_parts) + " "
 
 
-def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
-    """A concise **overview** of the whole major-period arc, up to the age limit.
+def _dai_van_period_lines(
+    chart: dict, only: list[int] | None = None
+) -> tuple[str, dict | None, dict | None]:
+    """The token table for the đại vận the overview is about, plus which one just ended / is running.
 
-    This is deliberately a summary, not a year-by-year list: the year-by-year detail lives behind a
-    per-period button and is produced by :func:`interpret_dai_van_detail`. Keeping the overview short
-    lets the reader see the shape of the life first, then drill into any one đại vận.
+    ``only`` restricts the *table* to a subset of period indexes — used by the part-at-a-time
+    overview (:func:`interpret_dai_van_part`), where each call writes about two decades and must not
+    be handed the other six to wander into. ``just_finished``/``running`` are still reported for
+    whatever the caller was given, so the paragraph the reader can actually check against their own
+    life is required exactly once, on the part that covers it.
     """
-    lang = _norm_lang(lang)
-    # The overview spans every đại vận, so the token table covers all of them. No single focus layer
-    # is imposed here — the section moves between the natal board and each decade by design — but
-    # every palace it names still has to wear that layer's label, which the validator enforces.
-    brief = _brief_for(chart, lang, all_periods=True, lock_scope=("bazi",))
     periods = _eligible_dai_van(chart)
     if not periods:
-        raise LLMError(
-            "Không có đại vận nào để luận giải." if lang != "en" else "No major periods to interpret."
-        )
+        raise LLMError("Không có đại vận nào để luận giải.")
     birth_year = _birth_year(chart)
     age_now = _current_age(chart)
     lines = []
     just_finished: dict | None = None
     running: dict | None = None
+    wanted = None if only is None else {int(i) for i in only}
     for p in periods:
         end_age = int(p["endAge"])
         start_age = int(p["startAge"])
@@ -2766,6 +2771,8 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             running = p
         else:
             status = " [SẮP TỚI]"
+        if wanted is not None and int(p["index"]) not in wanted:
+            continue
         lines.append(
             f"- Đại vận {p['index']} ({p['startAge']}-{end_age} tuổi, khoảng {y0}-{y1}){status}, "
             f"cung {p['palace']} tại {p['branchName']} (can cung Tử Vi {p.get('can', '?')} — Ngũ Hổ "
@@ -2774,7 +2781,39 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             f" — tứ hóa vận: {_hoa_text(p.get('tuHoa'), period_branch_known=True)}{twin_note}{stem_note}"
             f"{_bazi_overlap_text(chart, start_age, end_age)}"
         )
-    periods_text = "\n".join(lines)
+    if wanted is not None:
+        # The check-me-against-my-life paragraph belongs to the part that actually covers that
+        # decade. Asked for on a part that does not, it would be a paragraph about a period whose
+        # facts were withheld — the exact shape of an invented reading.
+        if just_finished is not None and int(just_finished["index"]) not in wanted:
+            just_finished = None
+        if running is not None and int(running["index"]) not in wanted:
+            running = None
+    return "\n".join(lines), just_finished, running
+
+
+def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
+    """A concise **overview** of the whole major-period arc, up to the age limit.
+
+    This is deliberately a summary, not a year-by-year list: the year-by-year detail lives behind a
+    per-period button and is produced by :func:`interpret_dai_van_detail`. Keeping the overview short
+    lets the reader see the shape of the life first, then drill into any one đại vận.
+
+    One call for the whole run. The panel asks for :func:`dai_van_overview_parts` instead, so the
+    first decade appears within seconds; this whole-section form remains for the batch warmers and
+    as the client's fallback when the part route is unavailable.
+    """
+    lang = _norm_lang(lang)
+    # The overview spans every đại vận, so the token table covers all of them. No single focus layer
+    # is imposed here — the section moves between the natal board and each decade by design — but
+    # every palace it names still has to wear that layer's label, which the validator enforces.
+    brief = _brief_for(chart, lang, all_periods=True, lock_scope=("bazi",))
+    try:
+        periods_text, just_finished, running = _dai_van_period_lines(chart)
+    except LLMError:
+        raise LLMError(
+            "Không có đại vận nào để luận giải." if lang != "en" else "No major periods to interpret."
+        ) from None
     check_vi, check_en = _verifiable_period_note(chart, just_finished, running)
     if lang == "en":
         instructions = (
@@ -2839,6 +2878,199 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
         instructions,
         brief + "\n\nCác đại vận:\n" + periods_text,
         _MAX_DAI_VAN_TOKENS,
+        chart,
+        timeout=_DAI_VAN_TIMEOUT_SECONDS,
+        lang=lang,
+    )
+
+
+# --- The overview, a decade at a time ------------------------------------------------------------
+#
+# The whole overview is one 60-150s answer covering eight decades and then retelling all of them as
+# a picture, and until it landed the reader had a spinner and nothing else — the app owner's words
+# were "chờ load hết từ đại vận 1 đến 7 thì mới hiện ra một thể". Nothing about the reading needs to
+# arrive together: each decade is its own paragraph, and the picture is its own block behind its own
+# label. So the section is generated in parts and each part is rendered the moment it lands, exactly
+# as the aspect summaries already are (:func:`interpret_aspects_subset`).
+#
+# Every part reads the SAME full brief — all eight decades, every fact — and is only told which of
+# them to write about, so a paragraph is argued from what the whole-section call would have seen.
+# What changes is when the reader sees it: the first two decades are on screen in ~20s instead of
+# ~120s, and a part that fails costs its own two paragraphs and offers its own retry instead of
+# taking the section down.
+#
+# Two decades per part is the deliberate trade. One period per call would show đại vận 1 soonest but
+# multiplies a large brief by eight; four would barely beat the single call. Two puts the first
+# paragraphs up almost immediately and keeps the section to five calls.
+DAI_VAN_OVERVIEW_CHUNK = 2
+
+#: The part id of the plain-image block, which is written last and retells what the others argued.
+DAI_VAN_STORY_PART = "story"
+
+
+def dai_van_overview_parts(chart: dict) -> list[dict]:
+    """How the đại vận overview is split for progressive loading.
+
+    Returns ``[{id, kind, periods: [index, …]}, …]`` in the order the client should ask for them:
+    ``kind="periods"`` parts covering :data:`DAI_VAN_OVERVIEW_CHUNK` decades each, then the single
+    ``kind="story"`` part. The client labels each part from the period list it already has, so the
+    step titles it shows are the real contents of the calls being made.
+    """
+    periods = _eligible_dai_van(chart)
+    if not periods:
+        return []
+    indexes = [int(p["index"]) for p in periods]
+    parts: list[dict] = []
+    for start in range(0, len(indexes), DAI_VAN_OVERVIEW_CHUNK):
+        chunk = indexes[start : start + DAI_VAN_OVERVIEW_CHUNK]
+        parts.append({
+            "id": f"periods:{start // DAI_VAN_OVERVIEW_CHUNK}",
+            "kind": "periods",
+            "periods": chunk,
+        })
+    parts.append({"id": DAI_VAN_STORY_PART, "kind": "story", "periods": list(indexes)})
+    return parts
+
+
+def dai_van_overview_part(chart: dict, part_id: str) -> dict | None:
+    """One entry of :func:`dai_van_overview_parts` by id, or ``None`` when there is no such part."""
+    for part in dai_van_overview_parts(chart):
+        if part["id"] == str(part_id):
+            return part
+    return None
+
+
+def interpret_dai_van_part(
+    chart: dict, part_id: str, lang: str = "vi", context: str = ""
+) -> str:
+    """One part of the đại vận overview — a couple of decades, or the closing picture.
+
+    ``context`` is the technical prose already produced for the earlier parts. The picture layer is
+    a *retelling* and may not introduce evidence of its own, so it is shown what it is retelling;
+    when the earlier parts are not to hand it falls back to the chart brief alone, which is the same
+    evidence in a less digested form.
+    """
+    lang = _norm_lang(lang)
+    part = dai_van_overview_part(chart, part_id)
+    if part is None:
+        raise LLMError(
+            "Không có phần luận giải này." if lang != "en" else "No such part of the reading."
+        )
+    brief = _brief_for(chart, lang, all_periods=True, lock_scope=("bazi",))
+    if part["kind"] == "story":
+        return _interpret_dai_van_story(chart, brief, context, lang)
+    return _interpret_dai_van_periods(chart, brief, part, lang)
+
+
+def _interpret_dai_van_periods(chart: dict, brief: str, part: dict, lang: str) -> str:
+    """The technical paragraphs for the decades of one part — no picture block, no closing list."""
+    periods_text, just_finished, running = _dai_van_period_lines(chart, part["periods"])
+    if not periods_text:
+        raise LLMError(
+            "Không có đại vận nào để luận giải." if lang != "en" else "No major periods to interpret."
+        )
+    check_vi, check_en = _verifiable_period_note(chart, just_finished, running)
+    first = part["id"].endswith(":0")
+    names = ", ".join(str(i) for i in part["periods"])
+    if lang == "en":
+        opening = (
+            "Open with ONE short paragraph — three or four sentences, no more — on the overall arc "
+            "of the life across all the decades in the chart data: which stretches look strongest "
+            "and which hardest, and why. Then move to the periods below. "
+            if first
+            else "Do not write a general opening and do not summarise the life as a whole — another "
+            "part of this section already does that. Start straight at the first period below. "
+        )
+        instructions = (
+            _BASE_PERSONA_EN
+            + " You are writing PART of an overview of a life's major periods (đại vận). "
+            + opening
+            + f"WRITE ABOUT THESE MAJOR PERIODS ONLY: {names}. Not one word about any other period "
+            + "— they are covered by the other parts and repeating them would duplicate the "
+            + "section. "
+            + "ONE PARAGRAPH PER MAJOR PERIOD, WITH A LINE BREAK BETWEEN THEM, each opening in "
+            + "exactly the form 'Đại vận <number> · <first age>–<last age> tuổi (<first year>–<last "
+            + "year>): ' before the content. Three to five sentences each. Never cover two periods "
+            + "in one paragraph. "
+            + "This section is about MOVEMENT and TIMING only: it must not restate the personality "
+            + "or career sections, must not re-describe who this person is, and every claim must be "
+            + "tied to a named period and the palace it rotates onto. Say where the turns are — "
+            + "what the period hands on to the next, and what changes at the handover. "
+            + _DAI_VAN_SCOPE_EN
+            + check_en
+            + "No JSON, no headings, no bullet list, no closing summary and no list of the periods. "
+            + "Do NOT write the plain-image block here: it is a separate part, so never write the "
+            + f"line '{DAI_VAN_STORY_LABEL_EN}:' and never retell any of this as a picture."
+        )
+    else:
+        opening = (
+            "Mở đầu bằng ĐÚNG MỘT đoạn ngắn — ba bốn câu, không hơn — về cung đường chung của cả "
+            "cuộc đời qua các đại vận trong dữ liệu: chặng nào mạnh nhất, chặng nào khó nhất, vì "
+            "sao. Rồi chuyển ngay sang các đại vận ở dưới. "
+            if first
+            else "Không viết đoạn mở đầu chung và không tóm tắt lại cả cuộc đời — phần khác của mục "
+            "này đã làm việc đó. Vào thẳng đại vận đầu tiên ở dưới. "
+        )
+        instructions = (
+            _BASE_PERSONA
+            + " Bạn đang viết MỘT PHẦN của mục tổng quan chuỗi đại vận. "
+            + opening
+            + f"CHỈ VIẾT VỀ CÁC ĐẠI VẬN SAU: {names}. Không nói một chữ nào về đại vận khác — "
+            + "những vận đó do các phần khác viết, nhắc lại ở đây là trùng lặp. "
+            + "MỖI ĐẠI VẬN MỘT ĐOẠN RIÊNG, XUỐNG DÒNG GIỮA CÁC ĐOẠN, mỗi đoạn mở đầu bằng đúng dạng "
+            + "'Đại vận <số> · <tuổi đầu>–<tuổi cuối> tuổi (<năm đầu>–<năm cuối>): ' rồi mới tới "
+            + "nội dung. Mỗi đoạn ba đến năm câu. Không gộp hai đại vận vào cùng một đoạn. "
+            + "Mục này CHỈ nói về SỰ CHUYỂN ĐỘNG và THỜI ĐIỂM: không kể lại mục tính cách hay mục "
+            + "công việc, không mô tả lại con người này là ai, và mọi nhận định phải gắn với một đại "
+            + "vận cụ thể cùng cung mà vận đó xoay tới. Hãy nói rõ mốc chuyển: vận này giao sang vận "
+            + "sau ở chỗ nào, và cái gì đổi ở chỗ giao đó. "
+            + _DAI_VAN_SCOPE_VI
+            + check_vi
+            + "Không dùng JSON, không thêm tiêu đề, không gạch đầu dòng, không viết đoạn kết chung "
+            + "và không liệt kê lại các đại vận. "
+            + "TUYỆT ĐỐI KHÔNG viết khối hình ảnh ở phần này: đó là một phần riêng, nên không được "
+            + f"viết dòng '{DAI_VAN_STORY_LABEL_VI}:' và không được kể lại bằng hình ảnh."
+        )
+    return _respond_checked(
+        instructions,
+        brief + "\n\nCác đại vận cần luận lần này:\n" + periods_text,
+        _MAX_DAI_VAN_PART_TOKENS,
+        chart,
+        timeout=_DAI_VAN_PART_TIMEOUT_SECONDS,
+        lang=lang,
+    )
+
+
+def _interpret_dai_van_story(chart: dict, brief: str, context: str, lang: str) -> str:
+    """The plain-image block alone — the same second layer the whole-section reading closes on."""
+    periods_text, _, _ = _dai_van_period_lines(chart)
+    if lang == "en":
+        instructions = (
+            _BASE_PERSONA_EN
+            + " The technical reading of this life's major periods is already written and is quoted "
+            + "below. Your whole job now is the plain retelling that closes the section: write "
+            + "ONLY that block and nothing before it — no technical paragraphs, no recap, no "
+            + "period-by-period argument."
+            + _DAI_VAN_STORY_CORE_EN
+            + _DAI_VAN_STORY_OVERVIEW_EN
+        )
+    else:
+        instructions = (
+            _BASE_PERSONA
+            + " Phần luận kĩ thuật của chuỗi đại vận đã viết xong và được trích ở dưới. Việc của bạn "
+            + "lúc này CHỈ là phần kể lại dễ hiểu để khép lại mục: chỉ viết khối đó, không viết gì "
+            + "trước nó — không đoạn kĩ thuật, không tóm tắt lại, không luận từng vận nữa."
+            + _DAI_VAN_STORY_CORE_VI
+            + _DAI_VAN_STORY_OVERVIEW_VI
+        )
+    quoted = (context or "").strip()
+    body = brief + "\n\nCác đại vận:\n" + periods_text
+    if quoted:
+        body += "\n\nPhần luận kĩ thuật đã viết (chỉ được kể lại những gì có ở đây):\n" + quoted
+    return _respond_checked(
+        instructions,
+        body,
+        _MAX_DAI_VAN_PART_TOKENS,
         chart,
         timeout=_DAI_VAN_TIMEOUT_SECONDS,
         lang=lang,

@@ -228,6 +228,16 @@
       "read.refreshHint": "Tạo lại luận giải mới, không dùng bản đã lưu",
       "read.refreshing": "Đang tạo lại luận giải…",
       "read.loadingDaiVanDetail": "Đang luận giải đại vận này…",
+      "step.queued": "Đang chờ tới lượt…",
+      "step.aspects": "Luận {names}",
+      "step.daivanPeriods": "Lập bảng đại vận",
+      "step.daivanPeriod": "Luận đại vận {names}",
+      "step.daivanStory": "Kể lại bằng hình ảnh",
+      "step.detail": "Luận chi tiết {name}",
+      "step.detailPlain": "Viết phần nói gọn",
+      "step.daivanDetailYears": "Luận từng năm trong vận",
+      "step.failed": "{label} — chưa xong",
+      "steps.title": "Đang thực hiện",
       "daivan.summaryTitle": "Tổng quan đại vận",
       "daivan.detailHint": "Chạm vào một đại vận để xem luận giải chi tiết từng năm.",
       "daivan.periodWord": "Đại vận",
@@ -465,6 +475,16 @@
       "read.refreshHint": "Generate the reading again instead of reusing the saved one",
       "read.refreshing": "Generating a new reading…",
       "read.loadingDaiVanDetail": "Interpreting this period…",
+      "step.queued": "Waiting its turn…",
+      "step.aspects": "Reading {names}",
+      "step.daivanPeriods": "Working out the major periods",
+      "step.daivanPeriod": "Reading major period {names}",
+      "step.daivanStory": "Retelling it in plain images",
+      "step.detail": "Reading {name} in depth",
+      "step.detailPlain": "Writing the plain summary",
+      "step.daivanDetailYears": "Reading the years of this period",
+      "step.failed": "{label} — not finished",
+      "steps.title": "Working on it",
       "daivan.summaryTitle": "Major periods overview",
       "daivan.detailHint": "Tap a period to see its detailed year-by-year reading.",
       "daivan.periodWord": "Period",
@@ -724,12 +744,18 @@
 
   // priority: bigger runs first. 0 = background/restore, 10 = the panel the reader just asked for,
   // 20 = a card they are watching open right now.
-  function aiSchedule(run, priority) {
+  //
+  // `onStart` fires when the job actually leaves the queue. It is what lets a steps list say
+  // "waiting its turn" and mean it: with AI_CONCURRENCY at 2 and a panel asking for five parts, a
+  // step can sit queued for a minute, and a spinner that claims it is being written the whole time
+  // is simply lying to the reader.
+  function aiSchedule(run, priority, onStart) {
     return new Promise(function (resolve, reject) {
       aiQueue.push({
         run: run,
         priority: priority || 0,
         seq: aiSeq++,
+        onStart: onStart,
         resolve: resolve,
         reject: reject,
       });
@@ -748,6 +774,8 @@
       var job = aiQueue.splice(best, 1)[0];
       aiRunning++;
       var done = function () { aiRunning--; aiPump(); };
+      // A broken listener must not cost the job it was watching, nor wedge the pump.
+      if (job.onStart) { try { job.onStart(); } catch (e) { /* not worth a reading */ } }
       try {
         Promise.resolve(job.run()).then(function (v) { done(); job.resolve(v); },
           function (e) { done(); job.reject(e); });
@@ -773,7 +801,7 @@
         throw err;
       });
     };
-    return aiSchedule(function () { return attempt(attempts); }, opts.priority);
+    return aiSchedule(function () { return attempt(attempts); }, opts.priority, opts.onStart);
   }
 
   function delay(ms) {
@@ -3571,16 +3599,24 @@
       detail.querySelector("p").textContent = t("read.detailFail");
       return;
     }
-    detail.innerHTML = '<p class="fr-spinner">' + t("read.detailLoading") + "</p>";
+    detail.innerHTML = "";
+    var steps = makeSteps(detail);
+    steps.add("compare", t("read.detailLoading"));
+    steps.note(t("step.queued"));
     aiPost("/api/compare/detail", {
       chart: state.chart, otherId: state.lastCompareId, lang: lang,
-    }, { timeoutMs: 180000, priority: 20 }).then(function (res) {
+    }, {
+      timeoutMs: 180000,
+      priority: 20,
+      onStart: function () { stepRunning(steps, "compare"); steps.note(""); },
+    }).then(function (res) {
       if (!res.ok || !res.data || !res.data.detail) {
         detail.innerHTML = '<p class="fr-note"></p>';
         detail.querySelector("p").textContent =
           (res.data && res.data.message) || t("read.detailFail");
         return;
       }
+      stepDone(steps, "compare");
       state.compareDetail = res.data.detail;
       renderReadingLines(detail, res.data.detail);
       detail.setAttribute("data-loaded", "1");
@@ -3759,6 +3795,93 @@
     if (btn && body && body.hidden) btn.click();
   }
 
+  // --- The loading steps list --------------------------------------------------
+  //
+  // A reading is not one wait, it is several: eleven summaries arrive in four groups, the đại vận
+  // section in five parts, and each of those is a separate call that can sit queued behind another.
+  // A single spinner collapses all of that into "something is happening", which is exactly what the
+  // app owner objected to — you cannot tell a section that is nearly done from one that has not
+  // started, and a 90s wait with no visible movement reads as a hang.
+  //
+  // So every multi-call panel now shows its steps by name, in the order they run, and each step
+  // says which of four states it is in: waiting its turn, being written, done, or failed. The names
+  // are the actual contents being generated ("Luận đại vận 3, 4", "Kể lại bằng hình ảnh"), never a
+  // generic phase, so the list doubles as a table of contents for what is about to appear.
+  //
+  // Nothing here invents progress: a step only moves because the request it stands for moved. That
+  // is why `aiPost` gained `onStart` — "đang chờ tới lượt" is a real state of the client queue, and
+  // showing a spinner during it would be a lie the reader can catch by timing it.
+  function makeSteps(target, before) {
+    var box = document.createElement("div");
+    box.className = "fr-steps";
+    box.setAttribute("role", "status");
+    box.setAttribute("aria-live", "polite");
+    var list = document.createElement("ol");
+    list.className = "fr-steps-list";
+    box.appendChild(list);
+    var note = document.createElement("p");
+    note.className = "fr-steps-note";
+    note.hidden = true;
+    box.appendChild(note);
+    if (before && before.parentNode === target) target.insertBefore(box, before);
+    else target.appendChild(box);
+
+    var api = {
+      el: box,
+      // Declare a step up front, so the reader can see what is coming as well as what is done.
+      add: function (id, label) {
+        var li = document.createElement("li");
+        li.className = "fr-step is-waiting";
+        li.setAttribute("data-step", id);
+        var icon = document.createElement("span");
+        icon.className = "fr-step-icon";
+        icon.setAttribute("aria-hidden", "true");
+        var text = document.createElement("span");
+        text.className = "fr-step-label";
+        text.textContent = label;
+        li.appendChild(icon);
+        li.appendChild(text);
+        list.appendChild(li);
+        return li;
+      },
+      find: function (id) {
+        return list.querySelector('.fr-step[data-step="' + cssEscape(id) + '"]');
+      },
+      set: function (id, state, label) {
+        var li = api.find(id);
+        if (!li) return null;
+        li.className = "fr-step is-" + state;
+        if (label) li.querySelector(".fr-step-label").textContent = label;
+        return li;
+      },
+      // A one-line count under the steps: how much of the panel is already readable.
+      note: function (text) {
+        note.textContent = text || "";
+        note.hidden = !text;
+      },
+      // Done steps stay on screen while the panel is still working — the list is the record of what
+      // has been produced — but the whole box goes when there is nothing left to wait for.
+      remove: function () {
+        if (box.parentNode) box.parentNode.removeChild(box);
+      },
+    };
+    return api;
+  }
+
+  // Attribute-selector-safe ids. Ours are ASCII ("periods:0", an aspect key), so the escape only
+  // has to survive the colon, but doing it properly costs one line and cannot be got wrong later.
+  function cssEscape(value) {
+    var s = String(value);
+    if (window.CSS && CSS.escape) return CSS.escape(s);
+    return s.replace(/[^a-zA-Z0-9_-]/g, function (c) { return "\\" + c; });
+  }
+
+  // The four state transitions every caller uses, so a panel never hand-rolls a class name.
+  function stepWaiting(steps, id) { if (steps) steps.set(id, "waiting"); }
+  function stepRunning(steps, id) { if (steps) steps.set(id, "running"); }
+  function stepDone(steps, id) { if (steps) steps.set(id, "done"); }
+  function stepFailed(steps, id) { if (steps) steps.set(id, "failed"); }
+
   // Load the aspect summaries — progressively. `cb` runs once every group has settled (or failed,
   // so a restore never hangs). With `refresh` the server is told to forget what it cached for this
   // chart and ask the model again — see initReadings().
@@ -3795,22 +3918,15 @@
     hint.textContent = t("read.summaryHint");
     target.appendChild(hint);
 
-    var progress = document.createElement("div");
-    progress.className = "fr-progress";
-    progress.setAttribute("role", "status");
-    progress.setAttribute("aria-live", "polite");
-    var spin = document.createElement("span");
-    spin.className = "fr-progress-dot";
-    var msg = document.createElement("span");
-    msg.className = "fr-progress-text";
-    progress.appendChild(spin);
-    progress.appendChild(msg);
-    target.appendChild(progress);
+    var progress = makeSteps(target);
+    groups.forEach(function (g, i) {
+      progress.add("g" + i, t("step.aspects").replace("{names}", groupLabel(g)));
+    });
 
     var done = 0, loaded = 0, failed = 0, settled = false;
     var setProgress = function () {
-      msg.textContent = t(refresh ? "read.refreshingPart" : "read.loadingPart")
-        .replace("{done}", loaded).replace("{total}", total);
+      progress.note(t(refresh ? "read.refreshingPart" : "read.loadingPart")
+        .replace("{done}", loaded).replace("{total}", total));
     };
     setProgress();
 
@@ -3842,7 +3958,7 @@
     // same slot but must not re-run the whole-panel bookkeeping (which would double-count, or
     // report a failure the reader has just fixed).
     var loadGroup = function (index, retry) {
-      var slot = groupSlot(target, index, progress);
+      var slot = groupSlot(target, index, progress.el);
       slot.innerHTML = "";
       if (retry) {
         var wait = document.createElement("p");
@@ -3852,7 +3968,11 @@
       }
       return aiPost("/api/interpret/group",
         { chart: state.chart, lang: lang, group: index, refresh: !!refresh },
-        { timeoutMs: 90000, priority: retry ? 20 : (index === 0 ? 12 : 10 - index) }
+        {
+          timeoutMs: 90000,
+          priority: retry ? 20 : (index === 0 ? 12 : 10 - index),
+          onStart: function () { if (current()) stepRunning(progress, "g" + index); },
+        }
       ).then(function (res) {
         if (!current()) return;
         if (!res.ok) {
@@ -3861,15 +3981,17 @@
           // Only the initial run may do that — a retry has no Promise.all above it to catch the
           // sentinel, so for a retry a 404 is simply this part failing again.
           if ((res.status === 404 || res.status === 405) && !retry) throw { frFallback: true };
+          stepFailed(progress, "g" + index);
           groupFailed(slot, index, (res.data && res.data.message) || t("read.fail"), loadGroup);
           if (!retry) failed++;
           return;
         }
         slot.remove();
+        stepDone(progress, "g" + index);
         var got = res.data && res.data.aspects ? res.data.aspects : {};
         Object.keys(got).forEach(function (key) {
           if (!got[key]) return;
-          if (insertAspectCard(target, key, got[key], progress)) loaded++;
+          if (insertAspectCard(target, key, got[key], progress.el)) loaded++;
         });
         if (retry) {
           failed = Math.max(0, failed - 1);
@@ -3882,6 +4004,7 @@
       }, function (err) {
         if (err && err.frFallback) throw err;
         if (!current()) return;
+        stepFailed(progress, "g" + index);
         groupFailed(slot, index, t("read.conn"), loadGroup);
         if (!retry) failed++;
       }).then(function () {
@@ -4011,76 +4134,183 @@
     slot.appendChild(note);
   }
 
-  // Load the đại vận panel (shared by the click handler and progress-restore) — in two steps, so
-  // the reader gets something to read straight away. The period list is pure chart maths and comes
-  // back in milliseconds; the overview above it is a 20-40s reading, and waiting for it meant an
-  // empty panel and, when the wait ran long, a bare "connection error" with nothing to show for it.
-  // So: draw the periods (each already expandable), keep a placeholder where the overview will go,
-  // and slot the reading in when it lands. A failed overview now costs only its own block.
+  // Load the đại vận panel (shared by the click handler and progress-restore) — in steps, so the
+  // reader gets something to read straight away and can see what is still coming.
+  //
+  // The period list is pure chart maths and comes back in milliseconds; the overview above it used
+  // to be ONE 60-150s reading covering every decade and then retelling all of them as a picture, so
+  // nothing appeared until all of it had been written — "chờ load hết từ đại vận 1 đến 7 thì mới
+  // hiện ra một thể", in the app owner's words. It is now generated in parts (see
+  // llm.dai_van_overview_parts): a couple of decades each, then the closing picture. Each part is
+  // rendered the moment it lands, the steps list names the part being written, and a part that
+  // fails costs only its own paragraphs and offers its own retry.
   function runLoadDaiVan(cb, refresh) {
     var btn = $("fr-load-daivan");
     setButtonLoading(btn, true);
     setRefreshBusy("fr-refresh-daivan", true);
     var target = $("fr-daivan");
     target.innerHTML = "";
-    // Same guard as the aspects panel: a reload while the overview is still in flight must not have
-    // the old response rendered into the new panel (see runLoadAspects).
+    // Same guard as the aspects panel: a reload while a part is still in flight must not have the
+    // old response rendered into the new panel (see runLoadAspects).
     state.daiVanRun = (state.daiVanRun || 0) + 1;
     var runId = state.daiVanRun;
     var current = function () { return state.daiVanRun === runId; };
 
-    var placeholder = document.createElement("div");
-    placeholder.className = "fr-progress fr-dv-pending";
-    placeholder.setAttribute("role", "status");
-    placeholder.setAttribute("aria-live", "polite");
-    var dot = document.createElement("span");
-    dot.className = "fr-progress-dot";
-    var msg = document.createElement("span");
-    msg.className = "fr-progress-text";
-    msg.textContent = t(refresh ? "read.refreshing" : "read.loadingDaiVan");
-    placeholder.appendChild(dot);
-    placeholder.appendChild(msg);
-    target.appendChild(placeholder);
+    var steps = makeSteps(target);
+    steps.add("periods", t("step.daivanPeriods"));
+    stepRunning(steps, "periods");
 
+    var settled = false;
     var finish = function (ok) {
+      if (settled) return;
+      settled = true;
+      steps.remove();
       setRefreshBusy("fr-refresh-daivan", false);
       setButtonLoading(btn, false);
       if (cb) cb(ok);
+    };
+    var panelFailed = function (message) {
+      if (!current() || settled) return;
+      var note = document.createElement("p");
+      note.className = "fr-note fr-group-fail";
+      note.textContent = message;
+      target.insertBefore(note, target.firstChild);
+      // The periods may already be on screen and readable, so this is only a whole-panel failure
+      // when nothing was drawn at all.
+      var drawn = target.querySelector(".fr-dv-period");
+      if (drawn) { markDaiVanLoaded(); showRefresh("fr-refresh-daivan"); }
+      finish(!!drawn);
     };
 
     // Step 1 — the periods. Deterministic, so it is not scheduled behind the AI queue.
     postJSON("/api/dai-van/periods", { chart: state.chart, lang: lang }, { timeoutMs: 20000 })
       .then(function (res) {
-        if (!current()) return;
-        if (res.ok && res.data && res.data.periods && res.data.periods.length) {
-          renderDaiVanPeriods(target, res.data.periods);
+        if (!current()) return null;
+        var periods = (res.ok && res.data && res.data.periods) || [];
+        if (periods.length) {
+          renderDaiVanPeriods(target, periods, steps.el);
           refreshPickers();
+          stepDone(steps, "periods");
+        } else {
+          stepFailed(steps, "periods");
         }
-      }).catch(function () { /* the overview call below still renders the periods it returns */ })
+        // The plan comes back with the periods, so the whole list of steps can be shown before the
+        // first one has even started — the reader sees what the section will contain, not just that
+        // it is busy.
+        return (res.ok && res.data && res.data.parts) || null;
+      }, function () { return null; })
+      .then(function (parts) {
+        if (!current()) return;
+        if (parts && parts.length) return loadDaiVanParts(parts, steps, target, current, refresh, finish, panelFailed);
+        return loadDaiVanWhole(steps, target, current, refresh, finish, panelFailed);
+      })
+      .catch(function () { panelFailed(t("read.conn")); });
+  }
+
+  // The overview, part by part. Technical parts run concurrently (the AI queue caps how many are
+  // actually in flight); the closing picture is deliberately last and sequential, because the
+  // server hands it the technical paragraphs to retell and they have to exist first.
+  function loadDaiVanParts(parts, steps, target, current, refresh, finish, panelFailed) {
+    parts.forEach(function (part, index) {
+      steps.add("part:" + part.id, daiVanPartLabel(part));
+      part.order = index;
+    });
+
+    var box = daiVanSummaryBox(target);
+    var loaded = 0, failed = 0;
+
+    var loadPart = function (part, retry) {
+      var slotId = "part:" + part.id;
+      var slot = daiVanPartSlot(box, part);
+      slot.innerHTML = "";
+      if (retry) {
+        var wait = document.createElement("p");
+        wait.className = "fr-spinner";
+        wait.textContent = t("read.loading");
+        slot.appendChild(wait);
+      }
+      return aiPost("/api/dai-van/part",
+        { chart: state.chart, lang: lang, part: part.id, refresh: !!refresh },
+        {
+          timeoutMs: 150000,
+          priority: retry ? 20 : 11 - part.order,
+          onStart: function () { if (current()) stepRunning(steps, slotId); },
+        }
+      ).then(function (res) {
+        if (!current()) return;
+        if (!res.ok) {
+          // An older server without the part route: fall back to the one-shot overview rather
+          // than leaving the section empty. Only the initial run may do that.
+          if ((res.status === 404 || res.status === 405) && !retry) throw { frFallback: true };
+          stepFailed(steps, slotId);
+          daiVanPartFailed(slot, part, (res.data && res.data.message) || t("read.fail"), loadPart);
+          if (!retry) failed++;
+          return;
+        }
+        stepDone(steps, slotId);
+        fillReadingBlock(slot, res.data.text || "");
+        if (retry) failed = Math.max(0, failed - 1);
+        loaded++;
+        markDaiVanLoaded();
+        showRefresh("fr-refresh-daivan");
+        refreshPickers();
+      }, function (err) {
+        if (err && err.frFallback) throw err;
+        if (!current()) return;
+        stepFailed(steps, slotId);
+        daiVanPartFailed(slot, part, t("read.conn"), loadPart);
+        if (!retry) failed++;
+      });
+    };
+
+    var technical = parts.filter(function (p) { return p.kind !== "story"; });
+    var story = parts.filter(function (p) { return p.kind === "story"; });
+    return Promise.all(technical.map(function (p) { return loadPart(p); }))
       .then(function () {
-        // Step 2 — the overview. It now carries a second, plain-image layer under the technical
-        // pass, so it is a longer answer than the 20-40s one this wait was set for; the server
-        // gives it 150s, and giving up before it does would throw away a reading that arrived.
-        return aiPost("/api/dai-van", { chart: state.chart, lang: lang, refresh: !!refresh },
-          { timeoutMs: 180000, priority: 11 });
+        if (!current()) return null;
+        // Nothing to retell: skip the picture rather than asking for one built on nothing.
+        if (!loaded || !story.length) {
+          story.forEach(function (p) { steps.set("part:" + p.id, "skipped"); });
+          return null;
+        }
+        return Promise.all(story.map(function (p) { return loadPart(p); }));
+      })
+      .then(function () {
+        if (!current()) return;
+        if (!loaded) { panelFailed(t("read.fail")); return; }
+        markDaiVanLoaded();
+        showRefresh("fr-refresh-daivan");
+        refreshPickers();
+        finish(true);
+      })
+      .catch(function (err) {
+        if (!current()) return;
+        if (!(err && err.frFallback)) { panelFailed(t("read.conn")); return; }
+        box.remove();
+        return loadDaiVanWhole(steps, target, current, refresh, finish, panelFailed);
+      });
+  }
+
+  // The pre-parts path: one call for the whole overview. Kept for a server that does not serve
+  // parts, and reached only through the fallback above.
+  function loadDaiVanWhole(steps, target, current, refresh, finish, panelFailed) {
+    steps.add("whole", t("read.loadingDaiVan"));
+    return aiPost("/api/dai-van", { chart: state.chart, lang: lang, refresh: !!refresh },
+      {
+        timeoutMs: 180000,
+        priority: 11,
+        onStart: function () { if (current()) stepRunning(steps, "whole"); },
       })
       .then(function (res) {
         if (!current()) return;
-        placeholder.remove();
         if (!res.ok) {
-          var note = document.createElement("p");
-          note.className = "fr-note fr-group-fail";
-          note.textContent = (res.data && res.data.message) || t("read.fail");
-          target.insertBefore(note, target.firstChild);
-          // The periods may already be on screen and readable, so this is only a whole-panel
-          // failure when nothing was drawn at all.
-          var drawn = target.querySelector(".fr-dv-period");
-          if (drawn) { markDaiVanLoaded(); showRefresh("fr-refresh-daivan"); }
-          finish(!!drawn);
+          stepFailed(steps, "whole");
+          panelFailed((res.data && res.data.message) || t("read.fail"));
           return;
         }
+        stepDone(steps, "whole");
         if (!target.querySelector(".fr-dv-period")) {
-          renderDaiVanPeriods(target, res.data.periods);
+          renderDaiVanPeriods(target, res.data.periods, steps.el);
         }
         renderDaiVanSummary(target, res.data.summary);
         markDaiVanLoaded();
@@ -4090,15 +4320,33 @@
       })
       .catch(function () {
         if (!current()) return;
-        placeholder.remove();
-        var note = document.createElement("p");
-        note.className = "fr-note fr-group-fail";
-        note.textContent = t("read.conn");
-        target.insertBefore(note, target.firstChild);
-        var drawn = target.querySelector(".fr-dv-period");
-        if (drawn) { markDaiVanLoaded(); showRefresh("fr-refresh-daivan"); }
-        finish(!!drawn);
+        stepFailed(steps, "whole");
+        panelFailed(t("read.conn"));
       });
+  }
+
+  // The step title of one overview part — the decades it covers, or the closing picture.
+  function daiVanPartLabel(part) {
+    if (part.kind === "story") return t("step.daivanStory");
+    return t("step.daivanPeriod").replace("{names}", (part.periods || []).join(", "));
+  }
+
+  function daiVanPartFailed(slot, part, message, retry) {
+    slot.innerHTML = "";
+    var note = document.createElement("p");
+    note.className = "fr-note fr-group-fail";
+    note.textContent = message;
+    var again = document.createElement("button");
+    again.type = "button";
+    again.className = "fr-btn fr-btn-ghost fr-btn-sm";
+    again.textContent = t("read.retryPart");
+    again.addEventListener("click", function () {
+      again.disabled = true;
+      retry(part, true);
+    });
+    note.appendChild(document.createTextNode(" "));
+    note.appendChild(again);
+    slot.appendChild(note);
   }
 
   // The refresh control only makes sense once there is a reading on screen to redo, so it appears
@@ -4193,6 +4441,16 @@
     return table[key] || ASPECT_LABELS.vi[key] || key;
   }
 
+  // The step title for one summary group: the aspects it is about, in the order they will appear.
+  // Naming the contents rather than the group number is the point — "Luận tổng quan · công việc ·
+  // tài chính" tells the reader what is being written and therefore what is about to show up.
+  function groupLabel(keys) {
+    return (keys || []).map(function (k) {
+      var label = aspectLabel(k);
+      return label ? label.charAt(0).toLowerCase() + label.slice(1) : k;
+    }).join(" · ");
+  }
+
   function renderAspects(aspects) {
     var target = $("fr-aspects");
     target.innerHTML = "";
@@ -4264,12 +4522,19 @@
       return;
     }
     setButtonLoading(btn, true);
-    detail.innerHTML = '<p class="fr-spinner">' + t("read.detailLoading") + "</p>";
+    detail.innerHTML = "";
+    var steps = makeSteps(detail);
+    steps.add("detail", t("step.detail").replace("{name}", aspectLabel(key)));
+    steps.note(t("step.queued"));
     // Scheduled, and at the priority of something the reader is watching open — unless we are
     // replaying saved progress, where a dozen of these are queued at once and none is being
     // watched, so they must not push the panel the reader actually asked for down the queue.
     aiPost("/api/aspect-detail", { chart: state.chart, aspect: key, lang: lang },
-      { timeoutMs: 180000, priority: state.restoringProgress ? 4 : 20 }).then(function (res) {
+      {
+        timeoutMs: 180000,
+        priority: state.restoringProgress ? 4 : 20,
+        onStart: function () { stepRunning(steps, "detail"); steps.note(""); },
+      }).then(function (res) {
       setButtonLoading(btn, false);
       if (!res.ok || !res.data || !res.data.detail) {
         detail.innerHTML = '<p class="fr-note"></p>';
@@ -4277,6 +4542,7 @@
           (res.data && res.data.message) || t("read.detailFail");
         return;
       }
+      stepDone(steps, "detail");
       state.aspectDetails[key] = res.data.detail;
       renderReadingLines(detail, res.data.detail);
       detail.setAttribute("data-loaded", "1");
@@ -4422,13 +4688,25 @@
       ": " + parts.join(", ");
   }
 
+  // A detail reading is one long call, and a bare spinner said nothing about which of the two waits
+  // the reader was in: sitting in the client's AI queue behind two other sections, or actually being
+  // written. Both are named here, and the step title is the content being produced, so the panel
+  // reads the same way the summary panels do.
   function loadDaiVanDetail(period, body, toggle) {
     if (toggle.dataset.loaded === "1") return;
     toggle.dataset.loaded = "1";
     setButtonLoading(toggle, true);
-    body.innerHTML = '<p class="fr-spinner">' + t("read.loadingDaiVanDetail") + "</p>";
+    body.innerHTML = "";
+    var steps = makeSteps(body);
+    var stepId = "dv-detail";
+    steps.add(stepId, t("step.daivanDetailYears"));
+    steps.note(t("step.queued"));
     aiPost("/api/dai-van/detail", { chart: state.chart, index: period.index, lang: lang },
-      { timeoutMs: 180000, priority: state.restoringProgress ? 4 : 20 })
+      {
+        timeoutMs: 180000,
+        priority: state.restoringProgress ? 4 : 20,
+        onStart: function () { stepRunning(steps, stepId); steps.note(""); },
+      })
       .then(function (res) {
         setButtonLoading(toggle, false);
         if (!res.ok) {
@@ -4437,6 +4715,7 @@
           body.querySelector("p").textContent = (res.data && res.data.message) || t("read.fail");
           return;
         }
+        stepDone(steps, stepId);
         renderReadingLines(body, res.data.text);
       }).catch(function () {
         setButtonLoading(toggle, false);
@@ -4461,14 +4740,59 @@
     var h = document.createElement("h4");
     h.textContent = t("daivan.summaryTitle");
     sum.appendChild(h);
+    fillReadingBlock(sum, summary);
+    target.insertBefore(sum, target.firstChild);
+    return sum;
+  }
+
+  // The overview container, created once and then filled part by part. It is the same block
+  // renderDaiVanSummary builds in one go — the parts path just writes into it as each call lands.
+  function daiVanSummaryBox(target) {
+    var box = target.querySelector(".fr-dv-summary");
+    if (box) return box;
+    box = document.createElement("div");
+    box.className = "fr-dv-summary";
+    var h = document.createElement("h4");
+    h.textContent = t("daivan.summaryTitle");
+    box.appendChild(h);
+    target.insertBefore(box, target.firstChild);
+    return box;
+  }
+
+  // One part's place inside that container. A part can land before an earlier one does, so each
+  // keeps its own position rather than being appended where it arrived — the decades must read in
+  // order however the calls come back.
+  function daiVanPartSlot(box, part) {
+    var slot = box.querySelector('.fr-dv-part[data-part="' + cssEscape(part.id) + '"]');
+    if (slot) return slot;
+    slot = document.createElement("div");
+    slot.className = "fr-dv-part";
+    slot.setAttribute("data-part", part.id);
+    slot.setAttribute("data-order", part.order);
+    var existing = box.querySelectorAll(".fr-dv-part");
+    var anchor = null;
+    for (var i = 0; i < existing.length; i++) {
+      if (parseInt(existing[i].getAttribute("data-order"), 10) > part.order) {
+        anchor = existing[i];
+        break;
+      }
+    }
+    box.insertBefore(slot, anchor);
+    return slot;
+  }
+
+  // Render one block of overview prose: paragraphs, each đại vận's lead marked up, and everything
+  // from a "Nói bằng hình ảnh:" label lifted into its own panel — the whole point of that second
+  // layer is that a reader can skip to it, and as more identical <p>s it would be invisible.
+  function fillReadingBlock(container, text) {
     var story = null;
-    summary.split(/\n+/).forEach(function (para) {
+    String(text || "").split(/\n+/).forEach(function (para) {
       var line = para.trim();
       if (!line) return;
       if (!story) {
         var told = line.match(STORY_LABEL);
         if (told) {
-          story = makeStoryPanel(sum, told[1]);
+          story = makeStoryPanel(container, told[1]);
           addStoryLine(story, told[2] || "");
           return;
         }
@@ -4488,21 +4812,24 @@
       } else {
         p.textContent = line;
       }
-      sum.appendChild(p);
+      container.appendChild(p);
     });
-    target.insertBefore(sum, target.firstChild);
-    return sum;
+    return container;
   }
 
   // One expandable button per period (server-side: every period beginning at or before age 80, each
   // showing its full ten-year span, matching the đại hạn printed in the chart cells). This is pure
   // chart maths — no model call — so it is drawn before the overview is asked for.
-  function renderDaiVanPeriods(target, periods) {
+  function renderDaiVanPeriods(target, periods, before) {
     if (!periods || !periods.length) return;
+    var place = function (node) {
+      if (before && before.parentNode === target) target.insertBefore(node, before);
+      else target.appendChild(node);
+    };
     var hint = document.createElement("p");
     hint.className = "fr-note fr-dv-hint";
     hint.textContent = t("daivan.detailHint");
-    target.appendChild(hint);
+    place(hint);
 
     periods.forEach(function (period) {
       var wrap = document.createElement("div");
@@ -4546,7 +4873,7 @@
       wrap.appendChild(toggle);
       if (hoa) wrap.appendChild(hoa);
       wrap.appendChild(body);
-      target.appendChild(wrap);
+      place(wrap);
     });
   }
 

@@ -226,6 +226,7 @@ def _ensure_schema() -> bool:
 # carries that error and must not be served again.
 _KIND_VERSION = {
     "dai_van": 13,
+    "dai_van_part": 1,
     "dai_van_detail": 12,
     "aspects": 12,
     "aspect_group": 12,
@@ -478,8 +479,19 @@ def invalidate_aspects(chart: dict, lang: str) -> None:
 
 
 def invalidate_dai_van(chart: dict, lang: str) -> None:
-    """Forget the đại vận overview **and** every period's year-by-year detail, for the same reason."""
+    """Forget the đại vận overview **and** every period's year-by-year detail, for the same reason.
+
+    The overview is dropped in both shapes it is stored in — the whole-section ``dai_van`` reading
+    and each ``dai_van_part`` the progressive panel fetches — or a refresh would hand back the very
+    text the reader asked to be redone, from whichever copy the client happened to ask for.
+    """
     invalidate("dai_van", lang, "", chart)
+    try:
+        parts = llm.dai_van_overview_parts(chart)
+    except (KeyError, TypeError, ValueError):
+        parts = []
+    for part in parts:
+        invalidate("dai_van_part", lang, part["id"], chart)
     try:
         periods = llm.dai_van_periods(chart)
     except (KeyError, TypeError, ValueError):
@@ -534,6 +546,45 @@ def warm_compare_detail(chart: dict, other_chart: dict, deterministic: dict, lan
         chart,
         lambda a=chart, b=other_chart, d=deterministic, l=lang: llm.compare_charts_detail(a, b, d, l),
     )
+
+
+def warm_dai_van_overview(chart: dict, lang: str) -> None:
+    """Pre-generate the đại vận overview **part by part**, in order, as one background task.
+
+    The panel now asks for parts, so these — not the whole-section reading — are what a returning
+    reader waits on. They are warmed in a single task rather than one per part because the closing
+    picture is a retelling of the technical paragraphs: generated alongside them it would have
+    nothing to retell, so it has to come last and be handed what the earlier parts produced.
+    """
+    if not llm.is_enabled():
+        return
+    try:
+        parts = llm.dai_van_overview_parts(chart)
+    except (KeyError, TypeError, ValueError):
+        return
+    if not parts:
+        return
+
+    def run() -> None:
+        context: list[str] = []
+        for part in parts:
+            text = None
+            try:
+                _foreground_idle.wait(timeout=_WARM_YIELD_SECONDS)
+                text = reading(
+                    "dai_van_part", lang, part["id"], chart,
+                    lambda c=chart, p=part["id"], l=lang, ctx="\n\n".join(context):
+                        llm.interpret_dai_van_part(c, p, l, ctx),
+                )
+            except llm.LLMError:
+                _log.warning("fate_reader warm miss kind=dai_van_part index=%s lang=%s",
+                             part["id"], lang)
+            except Exception:  # noqa: BLE001 — a warm thread must never take the process down.
+                _log.exception("fate_reader warm crashed kind=dai_van_part index=%s", part["id"])
+            if isinstance(text, str) and text.strip() and part["kind"] != "story":
+                context.append(text)
+
+    _executor.submit(run)
 
 
 def warm_dai_van_details(chart: dict, lang: str) -> None:
@@ -605,9 +656,7 @@ def warm_saved_chart(chart: dict, lang: str) -> None:
     """
     if not llm.is_enabled():
         return
-    _executor.submit(
-        _warm_one, "dai_van", lang, "", chart, lambda c=chart, l=lang: llm.interpret_dai_van(c, l)
-    )
+    warm_dai_van_overview(chart, lang)
     warm_aspect_summaries(chart, lang)
     warm_dai_van_details(chart, lang)
     warm_aspect_details(chart, lang)

@@ -721,29 +721,108 @@
    quiet pulsing dot plus "3/11 sections ready". It is the difference between a
    page that looks finished-but-short and one that is visibly still working. */
 
-.fr-progress {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0.9rem 0 0.25rem;
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-.fr-progress-dot {
-  flex: none;
-  width: 0.55rem;
-  height: 0.55rem;
-  border-radius: 50%;
-  background: var(--accent, #b8860b);
-  animation: fr-pulse 1.2s ease-in-out infinite;
-}
+/* The pulsing dot that marks the step being written right now. */
 @keyframes fr-pulse {
   0%, 100% { opacity: 0.25; transform: scale(0.85); }
   50%      { opacity: 1;    transform: scale(1.15); }
 }
-@media (prefers-reduced-motion: reduce) {
-  .fr-progress-dot { animation: none; opacity: 0.8; }
+/* The loading steps list -------------------------------------------------
+   A reading arrives in several calls, so the panel names them and shows which one it is on. Four
+   states, each visually distinct at a glance on a phone: waiting (a hollow ring, dimmed), running
+   (the pulsing dot the panel has always used), done (a tick, dimmed back down so the eye lands on
+   what is still moving) and failed (a cross). */
+.fr-steps {
+  margin: 0.9rem 0 0.25rem;
 }
+.fr-steps-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.fr-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.fr-step-icon {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  margin-top: 0.18rem;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  opacity: 0.45;
+  position: relative;
+}
+.fr-step-label {
+  min-width: 0;
+}
+.fr-step.is-running {
+  color: var(--text);
+}
+.fr-step.is-running .fr-step-icon {
+  border-color: transparent;
+  background: var(--fr-accent, #b8860b);
+  opacity: 1;
+  animation: fr-pulse 1.2s ease-in-out infinite;
+}
+.fr-step.is-done .fr-step-icon,
+.fr-step.is-failed .fr-step-icon {
+  border-color: transparent;
+  opacity: 1;
+}
+/* A tick and a cross drawn from the box itself, so the list needs no icon font and no SVG. */
+.fr-step.is-done .fr-step-icon::before {
+  content: "";
+  position: absolute;
+  left: 0.28rem;
+  top: 0.02rem;
+  width: 0.3rem;
+  height: 0.62rem;
+  border: solid var(--fr-accent, #b8860b);
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(45deg);
+}
+.fr-step.is-failed {
+  color: #c22;
+}
+.fr-step.is-failed .fr-step-icon::before,
+.fr-step.is-failed .fr-step-icon::after {
+  content: "";
+  position: absolute;
+  left: 0.44rem;
+  top: 0.05rem;
+  width: 1.6px;
+  height: 0.9rem;
+  background: currentColor;
+}
+.fr-step.is-failed .fr-step-icon::before { transform: rotate(45deg); }
+.fr-step.is-failed .fr-step-icon::after { transform: rotate(-45deg); }
+/* A part that was never needed — the picture block when there was nothing to retell. */
+.fr-step.is-skipped {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+.fr-steps-note {
+  margin: 0.5rem 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fr-step.is-running .fr-step-icon { animation: none; opacity: 0.85; }
+}
+/* Each part of the đại vận overview lands in its own block, in its own place, whatever order the
+   calls come back in. */
+.fr-dv-part + .fr-dv-part {
+  margin-top: 0.15rem;
+}
+
 /* A part that failed on its own, with its own retry — never the whole panel. */
 .fr-group-fail {
   display: flex;

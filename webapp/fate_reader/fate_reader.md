@@ -20,7 +20,7 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 ```
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
-  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/interpret/group, /api/dai-van, /api/dai-van/periods, /api/dai-van/detail, /api/synthesis, /api/validate, /api/chat, /api/voice, /api/share-email, /api/export-pdf, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
+  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/interpret/group, /api/dai-van, /api/dai-van/periods, /api/dai-van/part, /api/dai-van/detail, /api/synthesis, /api/validate, /api/chat, /api/voice, /api/share-email, /api/export-pdf, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
   mailer.py                         # Azure Communication Services email (ACS_EMAIL_*) for the "share by email" panel; separate ACS resource from MeetingApp's chat/calling
   pdf.py                            # the PDF renderer behind /api/export-pdf (fpdf2 + the embedded DejaVu font)
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude (by date, and by Julian date for solving term instants)
@@ -28,7 +28,7 @@ webapp/fate_reader/
   synthesis.py                      # the ruleset layer: module source table, cycles and palace maps (a palace name is DERIVED, never stored), machine-readable propositions, the whitelist of named interaction rules, transformation records keyed by source_cycle_id, the provenance trace, the three palace tokens, and the narrative validator
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
   bazi.py                           # the Bát Tự luck run: pillars from the month pillar, khởi vận from the solar terms, the prompt block, and the asserts (continuity in the 60 cycle, no repeated pillar, no "repeat" claim at this layer)
-  llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries (whole-panel and per SUMMARY_GROUPS) + per-aspect deep detail + đại vận readings, chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup; retries a busy model (429/5xx)
+  llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries (whole-panel and per SUMMARY_GROUPS) + per-aspect deep detail + đại vận readings (whole-section, and per dai_van_overview_parts), chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup; retries a busy model (429/5xx)
   cache.py                          # server-side cache (fate_reader_readings) + background pre-generation of the AI readings (which stands aside for a reader who is waiting) + "refresh" invalidation
   translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
   speech.py                         # Azure AI Speech token minting for the chat's server-token voice dictation (key stays server-side)
@@ -38,7 +38,7 @@ webapp/fate_reader/
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
   static/css/fate_reader.css        # all styling, prefixed .fr-
-  static/js/fate_reader.js          # client logic: voice, flow, chart render, scheduled AI calls (progressive reading panels), export, save, share-by-email and PDF export (one section picker + canvas-drawn chart PNG, shared as a File via Web Share)
+  static/js/fate_reader.js          # client logic: voice, flow, chart render, scheduled AI calls (progressive reading panels with a named loading-steps list), export, save, share-by-email and PDF export (one section picker + canvas-drawn chart PNG, shared as a File via Web Share)
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech SDK (classic browser bundle), loaded on demand for chat dictation
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
 
@@ -913,11 +913,13 @@ rendered the same way everywhere. That last check is what catches "Kỷ là Thi�
 "Kỷ là Chính Tài" on page 29, two sentences that are each perfectly well-formed. See
 [Every fact reaches the reader as a token](#every-fact-reaches-the-reader-as-a-token-not-as-prose-the-model-typed).
 
-### `POST /api/interpret` · `/api/interpret/group` · `/api/aspect-detail` · `/api/dai-van` · `/api/dai-van/periods` · `/api/dai-van/detail` · `/api/chat`
+### `POST /api/interpret` · `/api/interpret/group` · `/api/aspect-detail` · `/api/dai-van` · `/api/dai-van/periods` · `/api/dai-van/part` · `/api/dai-van/detail` · `/api/chat`
 
 Each takes `{ "chart": <the chart object from /api/chart>, "lang": "vi"|"en" }`; `/api/interpret/group`
 also takes `group` (a 0-based index into `llm.SUMMARY_GROUPS`); `/api/aspect-detail`
-also takes `aspect` (one of the eleven keys); `/api/dai-van/detail` also takes `index` (the đại vận
+also takes `aspect` (one of the eleven keys); `/api/dai-van/part` also takes `part` (a part id from
+`llm.dai_van_overview_parts` — `"periods:<n>"` or `"story"`); `/api/dai-van/detail` also takes
+`index` (the đại vận
 number to read); and `/api/chat` also takes `question` and an optional `history[]` of
 `{role, content}`. These reading routes and the two comparison routes also accept **`refresh`** (see
 [Refreshing a stale reading](#refreshing-a-stale-reading)). `lang` (default `vi`) selects the language
@@ -926,7 +928,9 @@ the model writes in — the aspect labels,
 unconfigured they return **503** `unavailable`; on a model/transport failure, **502** `llm`. Error
 messages are localised to `lang`. The client renders the message and leaves the raw chart intact.
 `/api/dai-van/periods` is the exception on both counts: it is pure chart maths, so it neither calls the
-model nor has a 502/503 to report.
+model nor has a 502/503 to report — and it returns the overview's **part plan** alongside the periods
+(`{periods[], parts[]}`), so the client can name every step before the first one starts.
+An unknown `part` is **400** `invalid_request`.
 
 **The aspect reading is summary-first.** `/api/interpret` returns a *concise 2-3 sentence summary*
 per aspect (`{aspects: {key: summary}}`), so the reader sees every aspect at a glance. Expanding
@@ -986,12 +990,59 @@ for those and only raises when all of them are empty, and serving a partial batc
 cards permanently (the client drops empty summaries, so nothing renders, nothing fails, and every
 later request peeks the same hole).
 
-**2. The đại vận panel is split the same way.** The period list is pure chart maths — 8 periods,
-every label computable from the chart already on screen — but it used to be withheld until the
-20-40s overview reading came back with it. `POST /api/dai-van/periods` returns just the periods
-(measured **0.3s**), so the client draws them (each already expandable) and slots the overview in
-above them when it arrives (measured 22s later). A failed overview now leaves a readable panel
-behind instead of an error page.
+**2. The đại vận panel is split the same way — and now decade by decade.** The period list is pure
+chart maths — 8 periods, every label computable from the chart already on screen — but it used to be
+withheld until the overview reading came back with it. `POST /api/dai-van/periods` returns just the
+periods (measured **0.3s**), so the client draws them (each already expandable) straight away.
+
+The overview above them was still **one** call, and by the time it carried its second, plain-image
+layer it had grown to a 60-150s answer covering every decade twice. Nothing appeared until all of it
+had been written — "chờ load hết từ đại vận 1 đến 7 thì mới hiện ra một thể", in the app owner's
+words. It is now generated **in parts**, exactly as the summary layer is:
+
+| part id | what it writes | why |
+| ------- | -------------- | --- |
+| `periods:0` | one short paragraph on the arc of the whole life, then đại vận 1 and 2 | The opening has to come with the first decades or the section starts mid-sentence. |
+| `periods:1` … | đại vận 3 and 4, 5 and 6, 7 and 8 | `llm.DAI_VAN_OVERVIEW_CHUNK` = **2**. One period per call would show đại vận 1 soonest but re-sends a large brief eight times; four would barely beat the single call. |
+| `story` | the closing "Nói bằng hình ảnh:" block | It **retells** the technical paragraphs, so it must come last. The route hands it the earlier parts (`cache.peek`) as its input; missing, it retells from the chart brief instead. |
+
+Each part is its own cached reading (kind `dai_van_part`, index = the part id), rendered into its own
+slot the moment it lands and always in its own position, so a part that comes back out of order still
+reads in the right place. Measured on a cold chart: the first two decades on screen at **~20s**
+against ~120s for the whole section, with the rest filling in behind them. Every part reads the
+**same full brief** — all eight decades, every fact — and is only told which of them to write about,
+so a paragraph is argued from what the whole-section call would have seen; what changed is when the
+reader sees it. The `just_finished` / `running` paragraph the reader can actually check against their
+own life is required on the part that covers that decade and nowhere else, because asking for it on a
+part whose facts were withheld is the exact shape of an invented reading.
+
+A part that fails costs only its own paragraphs and gets its own "Thử lại phần này", like a summary
+group. `refresh` on the first part drops the whole section (`cache.invalidate_dai_van`, which now
+drops the whole-section `dai_van` reading, every `dai_van_part` **and** every period detail); each
+part additionally drops its own key, so the order they arrive in cannot matter.
+`POST /api/dai-van` still serves the whole overview in one call — it is the client's fallback when
+the part route is unavailable, and nothing else depends on it. `cache.warm_dai_van_overview` warms
+the parts **in order, in one task**, because the picture part needs the technical ones to exist.
+
+**2b. Every multi-call panel says what it is doing, by name.** A single spinner collapsed four
+summary calls, or five overview parts, into "something is happening": you could not tell a section
+that was nearly done from one that had not started, and a 90s wait with no visible movement reads as
+a hang. Each panel now renders a **steps list** (`makeSteps` in `fate_reader.js`, `.fr-steps` in the
+stylesheet) naming the calls it will make, in order, each in one of four states — waiting its turn,
+being written, done, failed — plus `skipped` for the picture part when there was nothing to retell.
+
+The titles are the **contents being generated**, never a generic phase: "Luận tổng quan · công việc ·
+tài chính", "Luận đại vận 3, 4", "Kể lại bằng hình ảnh". So the list doubles as a table of contents
+for what is about to appear, which is what the app owner asked for after seeing the same pattern in
+another tool. The whole list is shown before the first call starts (the part plan arrives with the
+periods), and the box is removed once the panel settles.
+
+**Nothing in it is invented.** A step only moves because the request it stands for moved, which is
+why `aiPost` gained an **`onStart`** callback: with `AI_CONCURRENCY` = 2 and a panel asking for five
+parts, a step genuinely sits queued for a minute, and "đang chờ tới lượt" is a real state of the
+client queue that a spinner would have lied about. The single-call readings (an aspect's deep
+reading, a period's year-by-year detail, the compare deep-dive) use the same list with one named
+step, so a reader waiting on one of those is told which of the two waits they are in.
 
 **3. Nothing fires everything at once — client and server both queue.**
 
@@ -1379,7 +1430,7 @@ follow it with the plain retelling.* So both đại vận readings are two layer
 | Layer | Where | Rule |
 | ----- | ----- | ---- |
 | **Short technical pass** | first | the overview is now **2–3** short paragraphs (it was 3–5), **one paragraph per đại vận**, each opening `Đại vận <n> · <ages> tuổi (<years>):` on its own line; the per-period detail's opening theme paragraph is explicitly "evidence, not an essay". Everything the section already had to be — an arc not a re-run of the aspects, years as spans, the just-finished decade anchored — is unchanged. |
-| **The picture** (`llm._DAI_VAN_STORY_CORE_VI` / `_EN`) | last | a line reading exactly `Nói bằng hình ảnh:` / `In plain images:`, then the same argument retold with **no terminology at all**. |
+| **The picture** (`llm._DAI_VAN_STORY_CORE_VI` / `_EN`) | last | a line reading exactly `Nói bằng hình ảnh:` / `In plain images:`, then the same argument retold with **no terminology at all**. In the overview it is now its **own call** — the `story` part (see [Nothing waits for everything](#nothing-waits-for-everything--the-reading-arrives-in-pieces)) — and it is handed the technical paragraphs that preceded it, because it is a retelling and may not introduce evidence of its own. The per-period detail still writes both layers in one call. |
 
 Two rules are what make the picture work rather than decorate:
 
@@ -1706,7 +1757,8 @@ terra:
   rule for Tính cách tổng quan, then the whole-life summary scope and the natal-first rule, then the
   plain-language translation and closing block, then the thập thần layer, then the độ sáng
   correction);
-  `compare` and `compare_detail` are at **v4**; everything absent from the map is v1. The trine block
+  `compare` and `compare_detail` are at **v4**; everything absent from the map is v1 — including
+  `dai_van_part`, which is new and has no stored readings to retire. The trine block
   moves every key by itself, since it is part of the brief — the bump is belt and braces for the
   prompt-only half of the same change, and the ruleset `1.3` bump is the same shape: the corrected
   độ sáng grades and the new ruleset note are both inside the brief, so the keys rotate regardless,
@@ -1718,13 +1770,17 @@ terra:
   period never both call terra: the second waits on the first and gets the cached result. terra is
   called **at most once** per `(chart, kind, index, lang)`.
 - **Pre-generation (warming).** Loading the đại vận overview kicks off background generation of *every*
-  eligible period's detail (`cache.warm_dai_van_details`); asking for the **last** aspect summary group
+  eligible period's detail (`cache.warm_dai_van_details`), once its **last** part has landed; asking
+  for the **last** aspect summary group
   warms *every* aspect's deep reading (`cache.warm_aspect_details`); running a comparison warms its
   **Luận giải chi tiết** (`cache.warm_compare_detail`). By the time the reader taps, it is usually
   already cached, so the panel opens instantly instead of on a fresh 6000-token call. Saving a chart
-  warms the overview, all period details, every summary group and all aspect details
+  warms the overview **parts**, all period details, every summary group and all aspect details
   (`cache.warm_saved_chart`), so
-  re-opening a saved chart is immediate. Warming runs on a small **bounded** pool
+  re-opening a saved chart is immediate. The overview parts are warmed by
+  `cache.warm_dai_van_overview` as **one** task walking them in order, not one task per part, because
+  the closing picture is a retelling and has to be handed the technical paragraphs — warmed alongside
+  them it would have nothing to retell. Warming runs on a small **bounded** pool
   (`cache._WARM_WORKERS`, 3) — terra shares one Azure key with realtime/FLUX and has real rate limits,
   so concurrency is capped rather than one-thread-per-period-per-user; a warm task that finds its key
   already cached returns at once.
@@ -1767,7 +1823,10 @@ accepts `refresh` (JSON `true`, or the strings `"1"/"true"/"yes"`, via `api._wan
   refresh cannot be answered from the progressive copy of the same text); `/api/interpret/group`
   carries the same refresh — group 0 invalidates the whole panel, and every group additionally drops
   its own key, so the order the groups arrive in cannot change the outcome; `/api/dai-van` drops the overview **and every
-  period's detail** (`cache.invalidate_dai_van`); `/api/compare` drops that pair's narrative **and its
+  period's detail** (`cache.invalidate_dai_van`, which drops the whole-section `dai_van` reading and
+  every `dai_van_part` key, for the same reason the aspects panel drops both of its shapes);
+  `/api/dai-van/part` carries the same refresh — the first part invalidates the whole section, and
+  every part additionally drops its own key; `/api/compare` drops that pair's narrative **and its
   deep reading** (`cache.invalidate_compare`). Refreshing summaries while the deep readings behind
   them stayed cached would hand back the very text the reader asked to be redone. The three detail
   routes can also be refreshed individually (`cache.invalidate_compare_detail` for the comparison),

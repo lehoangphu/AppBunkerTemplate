@@ -45,6 +45,7 @@ _MSG = {
     "no_transcript": "Chưa nghe thấy nội dung nào. Hãy thử lại.",
         "bad_period": "Thiếu hoặc sai chỉ số đại vận.",
         "bad_group": "Thiếu hoặc sai nhóm khía cạnh.",
+        "bad_part": "Thiếu hoặc sai phần luận giải đại vận.",
         "birth_nan": "Ngày, tháng, năm và giờ sinh phải là số.",
         "gender": "Giới tính phải là 'nam' hoặc 'nữ'.",
         "month": "Tháng sinh phải từ 1 đến 12.",
@@ -74,6 +75,7 @@ _MSG = {
     "no_transcript": "Nothing was heard. Please try again.",
         "bad_period": "The major-period index is missing or invalid.",
         "bad_group": "The aspect group is missing or invalid.",
+        "bad_part": "That part of the major-period reading is missing or invalid.",
         "birth_nan": "Day, month, year and birth hour must be numbers.",
         "gender": "Gender must be 'male' or 'female'.",
         "month": "Birth month must be between 1 and 12.",
@@ -550,9 +552,10 @@ def register_api(bp) -> None:
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         try:
             periods = llm.dai_van_periods(chart)
+            parts = llm.dai_van_overview_parts(chart)
         except _CHART_ERRORS:
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
-        return jsonify({"periods": periods})
+        return jsonify({"periods": periods, "parts": parts})
 
     @bp.route("/api/dai-van", methods=["POST"])
     def dai_van():
@@ -585,6 +588,82 @@ def register_api(bp) -> None:
         except _CHART_ERRORS:
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         return jsonify({"summary": summary, "periods": periods})
+
+    @bp.route("/api/dai-van/part", methods=["POST"])
+    def dai_van_part():
+        """ONE part of the đại vận overview, so the section fills in decade by decade.
+
+        Body: ``{chart, lang, part: "<id>", refresh?}``. Returns
+        ``{part, kind, periods[], text, parts[], last}``, where ``parts`` is the whole plan — the
+        client asks for ``/api/dai-van/periods`` first, draws the decade buttons, then walks this
+        list showing each part's title as it goes.
+
+        The whole overview is one 60-150s answer and until it landed the reader had a spinner. Each
+        part is two decades' paragraphs (or the closing picture), answered in a fraction of the
+        time, cached under its own key and rendered on arrival — so đại vận 1 is on screen while 7
+        is still being written, and a part that fails costs only its own paragraphs.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        part_id = str(data.get("part") or "").strip()
+        try:
+            parts = llm.dai_van_overview_parts(chart)
+        except _CHART_ERRORS:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        part = next((p for p in parts if p["id"] == part_id), None)
+        if part is None:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["bad_part"]}), 400
+        if not llm.is_enabled():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
+        last = part is parts[-1]
+        if _wants_refresh(data):
+            # The first part carries the whole section's refresh — it drops the whole-section
+            # reading and every period's detail, exactly like /api/dai-van does. Each part
+            # additionally drops its own key, so the order the parts arrive in cannot matter.
+            if part is parts[0]:
+                cache.invalidate_dai_van(chart, lang)
+            else:
+                cache.invalidate("dai_van_part", lang, part["id"], chart)
+        # The closing picture retells the technical paragraphs, so it is shown the ones already
+        # written. They are cached by the time it is asked for (the client walks the parts in
+        # order); if one is missing it simply retells from the chart brief instead.
+        context = ""
+        if part["kind"] == "story":
+            earlier = [
+                cache.peek("dai_van_part", lang, p["id"], chart)
+                for p in parts
+                if p["kind"] != "story"
+            ]
+            context = "\n\n".join(t for t in earlier if isinstance(t, str) and t.strip())
+        try:
+            with cache.foreground():
+                text = cache.reading(
+                    "dai_van_part", lang, part["id"], chart,
+                    lambda: llm.interpret_dai_van_part(chart, part["id"], lang, context),
+                )
+        except llm.LLMError as exc:
+            return jsonify({"error": "llm", "message": str(exc)}), 502
+        except _CHART_ERRORS:
+            # A chart that is the right shape for JSON but not for the engine reaches the pure
+            # helpers and throws there. That is a bad request, not a server fault, so it must
+            # never be a 500 with a traceback.
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        # The reader has the whole section once the last part lands; only then do we start
+        # speculating on the per-decade details, which would otherwise race the parts still being
+        # written for the same quota.
+        if last:
+            cache.warm_dai_van_details(chart, lang)
+        return jsonify({
+            "part": part["id"],
+            "kind": part["kind"],
+            "periods": part["periods"],
+            "parts": parts,
+            "last": last,
+            "text": text,
+        })
 
     @bp.route("/api/dai-van/detail", methods=["POST"])
     def dai_van_detail():
