@@ -3831,13 +3831,13 @@
       // Declare a step up front, so the reader can see what is coming as well as what is done.
       add: function (id, label) {
         var li = document.createElement("li");
-        li.className = "fr-step is-waiting";
+        li.className = "fr-steps-item is-waiting";
         li.setAttribute("data-step", id);
         var icon = document.createElement("span");
-        icon.className = "fr-step-icon";
+        icon.className = "fr-steps-icon";
         icon.setAttribute("aria-hidden", "true");
         var text = document.createElement("span");
-        text.className = "fr-step-label";
+        text.className = "fr-steps-label";
         text.textContent = label;
         li.appendChild(icon);
         li.appendChild(text);
@@ -3845,13 +3845,13 @@
         return li;
       },
       find: function (id) {
-        return list.querySelector('.fr-step[data-step="' + cssEscape(id) + '"]');
+        return list.querySelector('.fr-steps-item[data-step="' + cssEscape(id) + '"]');
       },
       set: function (id, state, label) {
         var li = api.find(id);
         if (!li) return null;
-        li.className = "fr-step is-" + state;
-        if (label) li.querySelector(".fr-step-label").textContent = label;
+        li.className = "fr-steps-item is-" + state;
+        if (label) li.querySelector(".fr-steps-label").textContent = label;
         return li;
       },
       // A one-line count under the steps: how much of the panel is already readable.

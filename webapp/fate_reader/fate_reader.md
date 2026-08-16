@@ -1031,6 +1031,16 @@ a hang. Each panel now renders a **steps list** (`makeSteps` in `fate_reader.js`
 stylesheet) naming the calls it will make, in order, each in one of four states — waiting its turn,
 being written, done, failed — plus `skipped` for the picture part when there was nothing to retell.
 
+**Its item class is `fr-steps-item`, not `fr-step`, and that is load-bearing.** The wizard's own
+three screens are `<section class="fr-step" data-step="input|confirm|chart">` (see
+[The UI (three steps)](#the-ui-three-steps)), so a bare `.fr-step { display: flex }` rule for the
+progress list silently applied to every screen as well: the intake card and the saved-charts card
+stopped stacking and stood side by side in a row that overflowed a phone horizontally, and the chart
+screen split its summary, chart and readings the same way. Nothing errored — the page simply came
+back in two columns. Keep everything in this block namespaced `fr-steps-*` (`fr-steps-item`,
+`fr-steps-icon`, `fr-steps-label`), which is what `makeSteps` emits, and never reuse `.fr-step` for
+anything but the three screens.
+
 The titles are the **contents being generated**, never a generic phase: "Luận tổng quan · công việc ·
 tài chính", "Luận đại vận 3, 4", "Kể lại bằng hình ảnh". So the list doubles as a table of contents
 for what is about to appear, which is what the app owner asked for after seeing the same pattern in
@@ -2011,7 +2021,9 @@ ASCII word characters and silently failed to detect `nữ` (female).
 ## The UI (three steps)
 
 `index.html` is one page with three `.fr-step` sections toggled by `hidden`; `fate_reader.js` drives
-them.
+them. **They carry no layout rule of their own** — each is a plain block, so its cards stack down the
+page in one column on every width. That class name belongs to these three sections alone; the
+loading-progress list uses `fr-steps-item` for exactly this reason (see 2b above).
 
 1. **Input** — a date picker, an hour `<select>` (twelve giờ với khung thời gian), a gender select, and
    a **"Nói thông tin"** voice button. Voice uses the browser `SpeechRecognition` (`vi-VN` or `en-US`
