@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fate_reader import canon, periods, relations, synthesis, tuvi  # noqa: E402
+from fate_reader import canon, claims, periods, relations, synthesis, tuvi  # noqa: E402
 
 #: The profile the audit was filed against: nữ, 06/05/1987, giờ Tỵ (10h), viewed in 2026.
 FIXTURE = (6, 5, 1987, 10, "nữ", 2026)
@@ -30,25 +30,18 @@ def build(fixture=FIXTURE) -> dict:
     snapshot = canon.report_snapshot(chart)
     layer = synthesis.synthesize_chart(chart)
     basis = synthesis.reading_basis(chart)
+    claim_set = claims.build(chart)
+    claim_payload = claim_set.to_dict()
 
-    approved = [
-        {
-            "claimId": f"claim_{index:04d}",
-            "factIds": record.get("factIds") or [],
-            "ruleId": record.get("ruleId"),
-            "ruleVersion": record.get("ruleVersion"),
-            "sourceIds": [record.get("sourceId")] if record.get("sourceId") else [],
-            "layerRefs": [record.get("activeLayer")],
-            "authority": record.get("authorityType"),
-            "synthesisStatus": record.get("combinationStatus"),
-            "narrativeSpanId": record.get("spanId"),
-            "snapshotId": snapshot["snapshotId"],
-        }
-        for index, record in enumerate(layer["records"])
-    ]
+    # The approved list is the claim layer's, not a re-derivation of it: a second shape for the same
+    # thing is a second thing to keep in step, and the artefact an auditor diffs must be the artefact
+    # the renderer actually uses.
+    approved = claim_payload["approved"]
+    rejected = claim_payload["rejected"]
 
     trace = {
         "snapshotId": snapshot["snapshotId"],
+        "provenance": canon.provenance(chart),
         "inputHash": snapshot["inputHash"],
         "rulesetId": snapshot["rulesetId"],
         "rulesetVersion": snapshot["rulesetVersion"],
@@ -56,6 +49,7 @@ def build(fixture=FIXTURE) -> dict:
         "relationRegistryHash": snapshot["relationRegistryHash"],
         "sourceRegistryHash": snapshot["sourceRegistryHash"],
         "reportStatus": snapshot["reportStatus"],
+        "claimCounts": claim_payload["counts"],
         "periods": [period.to_dict() for period in periods.tuvi_decades(chart)],
         "pillarBranches": canon.pillar_branches(chart),
         "pillarRelations": {
@@ -70,6 +64,7 @@ def build(fixture=FIXTURE) -> dict:
     return {
         "canonical_facts": snapshot["canonicalFacts"],
         "approved_claims": approved,
+        "rejected_claims": rejected,
         "execution_trace": trace,
         "snapshot": {key: value for key, value in snapshot.items() if key != "canonicalFacts"},
     }

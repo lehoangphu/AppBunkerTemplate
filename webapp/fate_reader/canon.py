@@ -1206,6 +1206,42 @@ def report_snapshot(chart: dict, period_index: int | None = None) -> dict:
     }
 
 
+def provenance(chart: dict, period_index: int | None = None) -> dict:
+    """The one provenance block every consumer publishes — snapshot, ruleset, registry hashes.
+
+    §4 of the audit asks that ``/api/chart``, the page, the PDF narrative, the chart image, the
+    appendix and the audit artefacts all demonstrably come from the **same** computed body. Before
+    this they could only be checked for HTTP 200, because nothing published the snapshot at all: it
+    was computed in :func:`report_snapshot` and read by no consumer. Two consumers built from two
+    different snapshots would have looked identical from outside and disagreed in the document.
+
+    Deliberately small and free of the facts themselves: it is an identity, not a payload, so
+    stamping it on every response costs nothing and a mismatch is one comparison.
+    """
+    snapshot = report_snapshot(chart, period_index)
+    return {
+        "snapshotId": snapshot["snapshotId"],
+        "inputHash": snapshot["inputHash"],
+        "rulesetId": snapshot["rulesetId"],
+        "rulesetVersion": snapshot["rulesetVersion"],
+        "relationRegistryVersion": snapshot["relationRegistryVersion"],
+        "relationRegistryHash": snapshot["relationRegistryHash"],
+        "sourceRegistryHash": snapshot["sourceRegistryHash"],
+        "reportStatus": snapshot["reportStatus"]["status"],
+        "mixedLayerSynthesis": snapshot["reportStatus"]["mixedLayerSynthesis"],
+    }
+
+
+#: The keys that must be identical across every consumer of one chart. ``reportStatus`` is in the
+#: list on purpose: a consumer that quietly rendered an AUDITED badge from a DRAFT body would be a
+#: release-gate failure, not a cosmetic one.
+PROVENANCE_KEYS = (
+    "snapshotId", "inputHash", "rulesetId", "rulesetVersion",
+    "relationRegistryVersion", "relationRegistryHash", "sourceRegistryHash",
+    "reportStatus", "mixedLayerSynthesis",
+)
+
+
 def snapshot_cache_key(chart: dict, period_index: int | None = None) -> str:
     """The only legitimate cache key for anything derived from a snapshot.
 

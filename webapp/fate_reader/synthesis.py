@@ -4558,6 +4558,9 @@ def reading_basis(chart: dict, period_index: int | None = None) -> dict:
     return {
         "titleVi": BASIS_TITLE_VI,
         "titleEn": BASIS_TITLE_EN,
+        # §4 — the appendix is a consumer too, and the loudest one: it is what a reader quotes back
+        # months later. It must name the snapshot it was built from, not just the ruleset.
+        "provenance": canon.provenance(chart, period_index),
         "rulesetId": RULESET_ID,
         "rulesetVersion": RULESET_VERSION,
         "pipeline": list(PIPELINE),

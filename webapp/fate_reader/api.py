@@ -249,6 +249,15 @@ def _basis_section(doc: dict, lang: str) -> dict | None:
         )
     lines.append(f"{pdf.HEADING}{label['ruleset']}")
     lines.append(f"{basis['rulesetId']} v{basis['rulesetVersion']}")
+    # §4 — the exported PDF's appendix names the snapshot it was rendered from, so a printed reading
+    # and a live page can be shown to be the same body rather than assumed to be.
+    stamp = basis.get("provenance") or {}
+    if stamp:
+        lines.append(
+            f"snapshot {stamp.get('snapshotId')} · registry "
+            f"{stamp.get('relationRegistryVersion')}/{stamp.get('relationRegistryHash')} · "
+            f"sources {stamp.get('sourceRegistryHash')} · {stamp.get('reportStatus')}"
+        )
     lines.append(f"{label['pipeline']}: " + " → ".join(basis["pipeline"]))
     for module in basis["modules"]:
         lines.append(f"{module['name']} — {module['id']} [{module['status']}]")
@@ -357,7 +366,15 @@ def register_api(bp) -> None:
             )
         except (ValueError, KeyError) as exc:
             return jsonify({"error": "invalid_request", "message": str(exc)}), 400
-        return jsonify({"birth": birth, "chart": result.to_dict()})
+        chart_dict = result.to_dict()
+        # §4: every consumer of this chart must be demonstrably reading the same computed body, so
+        # the identity of that body travels with it. Degrades to an absent key rather than a 500 —
+        # a provenance stamp must never be able to cost a reader their chart.
+        try:
+            chart_dict["provenance"] = canon.provenance(chart_dict)
+        except _CHART_ERRORS + (AttributeError, KeyError):
+            _log.exception("fate_reader: provenance stamp failed")
+        return jsonify({"birth": birth, "chart": chart_dict})
 
     @bp.route("/api/translate", methods=["POST"])
     def translate_chart():

@@ -143,8 +143,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fate_reader import (  # noqa: E402
-    bazi, canon, compare, layers, llm, pdf, periods, provenance, relations, render, strength,
-    synthesis, ten_gods, tuvi,
+    bazi, canon, claims, compare, layers, llm, pdf, periods, provenance, relations, render,
+    strength, synthesis, ten_gods, tuvi,
 )
 from fate_reader.llm import (  # noqa: E402
     _chart_brief,
@@ -3766,6 +3766,428 @@ def check_relation_corpus() -> None:
             )
 
 
+#: Reverse parsing that survives, and why. §1 asks for the list explicitly, and a list that lives in
+#: a commit message is a list nobody reads — so it is here, next to the check that enforces it.
+#:
+#: The claim path has none: a technical clause is engine-authored, carried by ``[[CLAIM:id]]`` and
+#: substituted by :meth:`claims.ClaimSet.render`, so there is nothing to read back. What remains is
+#: **defence in depth over model-authored connective prose**, which no token layer can remove: the
+#: model can still type a technical word of its own accord, and only an inspection of the text will
+#: notice. The difference is that these no longer *decide* what a claim is — they only report that
+#: something outside the claim layer said something it should not.
+_REVERSE_PARSING_KEPT = {
+    "synthesis.branch_from_text": (
+        "kept — refuses the ambiguous Tý/Tỵ pair rather than guessing, and is now only reached by "
+        "the prose validator, never by the claim path"
+    ),
+    "synthesis.validate_narrative": (
+        "kept — a backstop over model-authored prose; the claim renderer is what produces technical "
+        "clauses, so this can no longer be the only thing standing between a wrong claim and a reader"
+    ),
+    "claims.unclaimed_technical_terms": (
+        "new, and the only prose inspection this layer owns — set membership over protected terms, "
+        "not an attempt to understand a sentence"
+    ),
+}
+
+
+def check_claim_layer() -> None:
+    """(27) The claim token layer: one clause, one claim_id, and a deterministic renderer.
+
+    §1 of the audit. The pipeline must run one way — canonical facts → approved claims → tokens →
+    renderer — so a technical clause in the finished document traces back through a single hop
+    rather than through a regex's opinion of the sentence it appears in.
+    """
+    chart = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    claim_set = claims.build(chart)
+
+    check(bool(claim_set.approved), "claims: lá số không sinh ra mệnh đề nào")
+    check(
+        claim_set.snapshot_id == canon.report_snapshot(chart)["snapshotId"],
+        "claims: tập mệnh đề không gắn với snapshot của chính lá số",
+    )
+
+    # Every claim is traceable and well formed: an id, a kind, text, and something to trace it to.
+    for claim in claim_set.approved.values():
+        check(claim.kind in claims.KINDS, f"claims: {claim.claim_id} mang kind lạ {claim.kind}")
+        check(bool(claim.text_vi.strip()), f"claims: {claim.claim_id} không có nội dung")
+        check(
+            bool(claim.fact_ids) or claim.kind == claims.KIND_SYNTHESIS,
+            f"claims: {claim.claim_id} không truy được về dữ kiện nào",
+        )
+        check(
+            claim.snapshot_id == claim_set.snapshot_id,
+            f"claims: {claim.claim_id} gắn snapshot khác với tập",
+        )
+        check(
+            claim.token == f"[[CLAIM:{claim.claim_id}]]",
+            f"claims: {claim.claim_id} sinh token sai dạng",
+        )
+
+    # The six things the model may not write must each have at least one claim to write them for it.
+    for kind in (claims.KIND_STAR, claims.KIND_TRANSFORMATION, claims.KIND_PALACE,
+                 claims.KIND_RELATION, claims.KIND_PERIOD, claims.KIND_FLANK):
+        check(
+            bool(claim_set.by_kind(kind)),
+            f"claims: không có mệnh đề nào thuộc loại {kind} — model sẽ phải tự viết",
+        )
+
+    # One clause, one claim_id: a token expands to exactly one approved claim, deterministically.
+    sample = sorted(claim_set.approved.values(), key=lambda c: c.claim_id)[:3]
+    draft = "Năm 2026, " + ", ".join(c.token for c in sample) + ", nên cần thận trọng."
+    first, problems = claim_set.render(draft)
+    second, _ = claim_set.render(draft)
+    check(not problems, f"claims: bản nháp hợp lệ vẫn bị từ chối: {problems}")
+    check(first == second, "claims: renderer không tất định — hai lần render cho hai kết quả")
+    for claim in sample:
+        check(claim.text_vi in first, f"claims: token {claim.claim_id} không được thay bằng nội dung")
+    check("[[CLAIM:" not in first, "claims: renderer để sót token trong bản đã render")
+
+    # An unknown token is reported, not shipped. Leaving it in place would print "[[CLAIM:…]]" to a
+    # reader; leaving it silent would let a claim vanish with no record.
+    rendered, problems = claim_set.render("Câu này [[CLAIM:c_khong_ton_tai]] có vấn đề.")
+    check(
+        [p.violation_code for p in problems] == [claims.VIOLATION_UNKNOWN_CLAIM],
+        f"claims: token lạ không bị bắt: {problems}",
+    )
+    check("[[CLAIM:" not in rendered, "claims: token lạ vẫn lọt vào bản đã render")
+
+    # A protected term written by the model itself — outside any token — is caught.
+    loose = "Cự Môn Hóa Kỵ tại Mệnh gốc nên năm nay khó khăn."
+    found = claims.unclaimed_technical_terms(loose, claim_set, chart)
+    check(
+        any(item["code"] == claims.VIOLATION_UNTOKENISED_TERM for item in found),
+        "claims: cụm kỹ thuật do model tự viết không bị phát hiện",
+    )
+    # …and the same words *inside* a token are not, because there they are the engine's own.
+    hoa = claim_set.by_kind(claims.KIND_TRANSFORMATION)[0]
+    check(
+        not claims.unclaimed_technical_terms(f"Năm nay {hoa.token} là điểm đáng chú ý.",
+                                             claim_set, chart),
+        "claims: nội dung trong token bị coi là do model tự viết",
+    )
+
+    # The kept reverse-parsing sites are the declared ones, and the claim layer itself has none.
+    source = (Path(__file__).resolve().parents[1] / "fate_reader" / "claims.py").read_text(
+        encoding="utf-8"
+    )
+    for banned in ("branch_from_text", "_strip_tones("):
+        check(
+            banned not in source.split('"""', 2)[-1],
+            f"claims: lớp mệnh đề vẫn đọc ngược văn bản qua {banned}",
+        )
+    check(
+        "synthesis.branch_from_text" in _REVERSE_PARSING_KEPT,
+        "claims: danh sách reverse parsing được giữ lại chưa khai báo",
+    )
+    # Each kept site must still exist and still carry a reason — a stale entry is worse than none,
+    # because it claims a decision was reviewed when the code it describes has gone.
+    engine = Path(__file__).resolve().parents[1] / "fate_reader"
+    for site, reason in _REVERSE_PARSING_KEPT.items():
+        module, _, symbol = site.partition(".")
+        path = engine / f"{module}.py"
+        check(path.is_file(), f"claims: site reverse parsing {site} trỏ tới module không có thật")
+        if path.is_file():
+            check(
+                symbol in path.read_text(encoding="utf-8"),
+                f"claims: {site} đã biến mất nhưng vẫn nằm trong danh sách giữ lại",
+            )
+        check(bool(reason.strip()), f"claims: {site} không nêu lý do được giữ lại")
+
+
+def check_rejected_claims() -> None:
+    """(27b) A refused claim is a record, not an absence — and it names its replacement.
+
+    §2. "No bad sentences" and "no sentences" look identical from outside, so every refusal carries
+    ``claim_id``, ``violation_code``, ``fact_ids``, ``layer_signature``, ``reason`` and ``section``,
+    and the two-way test is possible: the refused wording must be gone **and** the sanctioned
+    replacement must be present.
+    """
+    chart = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    claim_set = claims.build(chart)
+    rejected = claim_set.rejected
+    check(bool(rejected), "claims: không có mệnh đề nào bị từ chối — cổng chặn có đang chạy không?")
+
+    required = ("claimId", "violationCode", "factIds", "layerSignature", "reason", "section")
+    for record in (r.to_dict() for r in rejected):
+        for key in required:
+            check(key in record, f"claims: bản ghi từ chối thiếu trường {key}")
+        check(
+            record["violationCode"] in claims.VIOLATION_CODES,
+            f"claims: mã vi phạm lạ {record['violationCode']}",
+        )
+        check(bool(str(record["reason"]).strip()), f"claims: {record['claimId']} không nêu lý do")
+        check(
+            isinstance(record["layerSignature"], dict),
+            f"claims: {record['claimId']} không khai layer_signature",
+        )
+
+    # Every family of refusal the engine can produce is actually produced by the fixture, so the
+    # artefact is exercised rather than merely possible.
+    codes = {r.violation_code for r in rejected}
+    for code in (claims.VIOLATION_UNLICENSED_SYNTHESIS, claims.VIOLATION_CROSS_LAYER,
+                 claims.VIOLATION_UNVERIFIED_SOURCE):
+        check(code in codes, f"claims: fixture không sinh ra bản ghi từ chối loại {code}")
+
+    # The two-way test. A refusal that names a replacement must name one that exists and is
+    # approved — otherwise "the bad sentence is gone" is satisfied by deleting the paragraph.
+    replaced = [r for r in rejected if r.replaced_by]
+    check(bool(replaced), "claims: không refusal nào nêu mệnh đề thay thế")
+    for record in replaced:
+        replacement = claim_set.get(record.replaced_by)
+        check(
+            replacement is not None,
+            f"claims: {record.claim_id} trỏ tới mệnh đề thay thế {record.replaced_by} không tồn tại",
+        )
+        if replacement is not None:
+            check(
+                bool(replacement.text_vi.strip()),
+                f"claims: mệnh đề thay thế {replacement.claim_id} rỗng — xóa nội dung không phải là sửa",
+            )
+            rendered, _ = claim_set.render(replacement.token)
+            check(
+                rendered.strip() == replacement.text_vi.strip(),
+                f"claims: mệnh đề thay thế {replacement.claim_id} không render đúng nội dung",
+            )
+
+    # A refused claim must not also be approved: the two lists are exclusive by construction.
+    approved_ids = set(claim_set.approved)
+    for record in rejected:
+        check(
+            record.claim_id not in approved_ids,
+            f"claims: {record.claim_id} vừa bị từ chối vừa được duyệt",
+        )
+
+
+def check_snapshot_consumers() -> None:
+    """(27c) Every consumer of one chart reads the same snapshot — checked, not assumed.
+
+    §4, and the reason it is worth a check of its own: before this, nothing published the snapshot
+    at all. It was computed and read by no consumer, so "they all use the same body" could only be
+    tested as "they all return 200", which is exactly what the audit says is not enough.
+    """
+    try:
+        import app as flask_app  # noqa: PLC0415 — importing the app is the point of this check.
+    except TypeError as exc:
+        # The deployment target is Python 3.14. On an older interpreter an unrelated blueprint's
+        # PEP 604 annotations fail at import, which would turn this into a failure about the wrong
+        # thing. Say so loudly rather than skipping quietly — an unexercised gate that prints
+        # nothing is indistinguishable from a passing one.
+        if sys.version_info < (3, 10):
+            print(
+                f"  [skipped] check_snapshot_consumers: app import needs Python ≥3.10 "
+                f"(running {sys.version_info.major}.{sys.version_info.minor}): {exc}"
+            )
+            return
+        raise
+
+    client = flask_app.app.test_client()
+    payload = {"day": 6, "month": 5, "year": 1987, "hour": 10, "gender": "nữ", "viewYear": 2026}
+
+    response = client.post("/fate_reader/api/chart", json=payload)
+    check(response.status_code == 200, f"snapshot: /api/chart trả {response.status_code}")
+    body = response.get_json() or {}
+    chart = body.get("chart") or {}
+    api_stamp = chart.get("provenance")
+    check(isinstance(api_stamp, dict), "snapshot: /api/chart không công bố provenance")
+    if not isinstance(api_stamp, dict):
+        return
+
+    expected = canon.provenance(tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict())
+    consumers = {"/api/chart": api_stamp, "canon.provenance": expected}
+
+    basis = synthesis.reading_basis(chart)
+    consumers["appendix (reading_basis)"] = basis.get("provenance") or {}
+
+    from tools import fate_reader_audit_artifacts as artifacts  # noqa: PLC0415
+
+    consumers["audit artifacts"] = artifacts.build()["execution_trace"]["provenance"]
+
+    for name, stamp in consumers.items():
+        check(isinstance(stamp, dict) and bool(stamp), f"snapshot: {name} không công bố provenance")
+        for key in canon.PROVENANCE_KEYS:
+            check(key in (stamp or {}), f"snapshot: {name} thiếu {key}")
+            if key in (stamp or {}) and key in expected:
+                check(
+                    stamp[key] == expected[key],
+                    f"snapshot: {name} khai {key}={stamp[key]!r}, snapshot chuẩn là "
+                    f"{expected[key]!r}",
+                )
+
+    # The PDF is a consumer too: its appendix must carry the same snapshot id in its rendered text.
+    section = None
+    try:
+        section = flask_app.app.view_functions and None
+    except Exception:  # pragma: no cover
+        section = None
+    from fate_reader import api as fr_api  # noqa: PLC0415
+
+    doc = {"chartData": chart, "sections": []}
+    rendered = fr_api._basis_section(doc, "vi")  # noqa: SLF001 — the appendix is the contract.
+    check(rendered is not None, "snapshot: PDF appendix không dựng được")
+    if rendered is not None:
+        blob = "\n".join(rendered["lines"])
+        check(
+            expected["snapshotId"] in blob,
+            "snapshot: phụ lục PDF không in snapshot id — bản in và bản web không đối chiếu được",
+        )
+        check(
+            expected["relationRegistryHash"] in blob,
+            "snapshot: phụ lục PDF không in registry hash",
+        )
+
+
+def check_frozen_oracles() -> None:
+    """(27d) Independent oracles: the expectation is hand-written, never read from the registry.
+
+    §5. A test that builds its expectation from ``relations.GROUPS`` proves that ``relations.GROUPS``
+    equals itself. Every table in ``tools/fate_reader_oracles.py`` was typed from the doctrine, so a
+    wrong edit to the engine fails there rather than quietly redefining "correct". Comparisons are
+    exact **sets**, because a count still matches when two rows are swapped.
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import fate_reader_oracles as oracle  # noqa: PLC0415
+
+    # …and the oracle really is independent: it must not import the engine at all.
+    source = (Path(__file__).resolve().parent / "fate_reader_oracles.py").read_text(
+        encoding="utf-8"
+    )
+    check(
+        "from fate_reader" not in source and "import fate_reader" not in source,
+        "oracle: bảng đối chiếu lại import chính engine mà nó kiểm — không còn độc lập",
+    )
+
+    # 1. The twelve branches, exactly.
+    for index, name, code in oracle.BRANCHES:
+        check(relations.branch_vi(index) == name,
+              f"oracle: chi {index} phải là {name}, engine trả {relations.branch_vi(index)}")
+        check(relations.branch_code(index) == code,
+              f"oracle: mã chi {index} phải là {code}, engine trả {relations.branch_code(index)}")
+    check(len(oracle.BRANCHES) == 12, "oracle: bảng địa chi không đủ 12 dòng")
+
+    # 2. All 35 relation groups, as an exact set.
+    engine_groups = {group.group_id for group in relations.GROUPS}
+    check(
+        engine_groups == set(oracle.RELATION_GROUPS),
+        f"oracle: nhóm quan hệ lệch — thiếu {sorted(set(oracle.RELATION_GROUPS) - engine_groups)}, "
+        f"thừa {sorted(engine_groups - set(oracle.RELATION_GROUPS))}",
+    )
+    directed = {g.group_id: tuple(g.directed_edges) for g in relations.GROUPS if g.directed}
+    check(
+        directed == {k: tuple(v) for k, v in oracle.DIRECTED_GROUPS.items()},
+        "oracle: tập nhóm có hướng lệch với bảng đóng băng",
+    )
+
+    # 3. The tứ hóa table, all ten stems — and its school, because three cells are contested and a
+    # table that does not name its school will "fail" a correct engine.
+    check(
+        tuvi.TU_HOA_TABLE_ID == oracle.TU_HOA_SCHOOL,
+        f"oracle: bảng tứ hóa engine khai {tuvi.TU_HOA_TABLE_ID}, bảng đóng băng theo "
+        f"{oracle.TU_HOA_SCHOOL}",
+    )
+    check(
+        tuvi.TU_HOA_ALT_TABLE_ID == oracle.TU_HOA_ALT_SCHOOL,
+        f"oracle: trường phái thay thế engine khai {tuvi.TU_HOA_ALT_TABLE_ID}, bảng đóng băng theo "
+        f"{oracle.TU_HOA_ALT_SCHOOL}",
+    )
+    engine_table = tuvi._TU_HOA  # noqa: SLF001 — the table is the contract.
+    stems = list(oracle.TU_HOA)
+    check(len(stems) == 10, "oracle: bảng tứ hóa không đủ 10 can")
+    for index, stem in enumerate(stems):
+        check(
+            tuple(engine_table[index]) == oracle.TU_HOA[stem],
+            f"oracle: tứ hóa can {stem} phải là {oracle.TU_HOA[stem]}, engine trả "
+            f"{tuple(engine_table[index])}",
+        )
+    engine_alt = tuvi._TU_HOA_ALT  # noqa: SLF001
+    alt_by_stem = {stems[index]: tuple(row) for index, row in engine_alt.items()}
+    check(
+        alt_by_stem == {k: tuple(v) for k, v in oracle.TU_HOA_ALT.items()},
+        f"oracle: các ô tứ hóa tranh chấp lệch bảng đóng băng: engine {alt_by_stem}",
+    )
+
+    # 4. Palace rotation — nghịch from Mệnh, in every one of the twelve possible Mệnh positions.
+    for menh in range(12):
+        got = tuple(tuvi.layer_palace_name((menh - i) % 12, menh) for i in range(12))
+        check(
+            got == oracle.PALACE_ROTATION,
+            f"oracle: vòng cung với Mệnh tại chi {menh} lệch bảng đóng băng: {got}",
+        )
+
+    # 5. Period boundaries of the audit's own fixture.
+    chart = tuvi.build_chart(*oracle.PERIOD_FIXTURE).to_dict()
+    check(
+        chart["cuc"] == oracle.PERIOD_CUC,
+        f"oracle: cục của lá số mẫu phải là {oracle.PERIOD_CUC}, engine trả {chart['cuc']}",
+    )
+    spans = tuple((period["startAge"], period["endAge"]) for period in chart["daiVan"])
+    check(
+        spans == oracle.PERIOD_BOUNDARIES,
+        f"oracle: mốc đại vận lệch bảng đóng băng: {spans}",
+    )
+
+
+def check_release_gate_policy() -> None:
+    """(27e) The gate stays shut until every source is edition-and-page locked.
+
+    §6. Two invariants, both of which are policy rather than arithmetic and so can be changed by
+    accident: the report may not call itself audited while a source is open, and mixed-layer
+    synthesis stays ``DENY``.
+    """
+    status = synthesis.report_status()
+    pending = status.get("sourcePending") or []
+    if pending:
+        check(
+            status["status"] == synthesis.REPORT_STATUS_DRAFT_UNVERIFIED_SOURCE,
+            f"gate: còn {len(pending)} nguồn chưa khóa nhưng trạng thái là {status['status']}",
+        )
+    check(
+        status.get("mixedLayerSynthesis") == "DENY",
+        f"gate: mixedLayerSynthesis phải là DENY, đang là {status.get('mixedLayerSynthesis')}",
+    )
+    # Every pending source must say what it is missing, or "pending" is not actionable.
+    for item in pending:
+        for key in ("key", "id", "name", "note"):
+            check(bool(item.get(key)), f"gate: nguồn chưa khóa thiếu trường {key}: {item}")
+
+    # No rule may be licensed across two layers while the policy is DENY — the gate is on the data,
+    # not only on the status string.
+    # No cross-layer pair may be licensed while the policy is DENY. This is the invariant on the
+    # *data* rather than on the status string: a rule could be added tomorrow that merges a natal
+    # hóa with a decade one, and the policy string would still read DENY.
+    for fixture in ((6, 5, 1987, 10, "nữ", 2026), (12, 4, 1983, 9, "nam", 2026)):
+        chart = tuvi.build_chart(*fixture).to_dict()
+        layer = synthesis.synthesize_chart(chart)
+        for pair in layer.get("crossLayer") or ():
+            check(
+                pair.get("ruleId") == synthesis.NO_SYNTHESIS_RULE,
+                f"gate: cặp chéo lớp {pair.get('star')} được cấp phép bởi {pair.get('ruleId')} "
+                f"trong khi mixedLayerSynthesis=DENY",
+            )
+            check(
+                "cross_layer_cancellation" in (pair.get("forbiddenClaims") or ()),
+                f"gate: cặp chéo lớp {pair.get('star')} không cấm kết luận triệt tiêu chéo lớp",
+            )
+
+    # …and no named rule may license a merge across layers.
+    for rule in synthesis.RULES.values():
+        if rule.combination_status != synthesis.STATUS_SUPPORTED_SYNTHESIS:
+            continue
+        check(
+            "cross_layer_cancellation" not in rule.allowed_conclusions,
+            f"gate: {rule.rule_id} cho phép kết luận triệt tiêu chéo lớp",
+        )
+
+    # And the claim layer publishes the block, so an auditor sees which claims hold the gate shut.
+    chart = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    blockers = [r for r in claims.build(chart).rejected
+                if r.violation_code == claims.VIOLATION_UNVERIFIED_SOURCE]
+    check(
+        len(blockers) == len(pending),
+        f"gate: {len(pending)} nguồn chưa khóa nhưng chỉ {len(blockers)} bản ghi chặn phát hành",
+    )
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -3773,6 +4195,11 @@ def main() -> int:
     check_ruleset_declaration()
     check_branch_relation_layer()
     check_branch_relation_sources()
+    check_claim_layer()
+    check_rejected_claims()
+    check_frozen_oracles()
+    check_release_gate_policy()
+    check_snapshot_consumers()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()

@@ -9,3 +9,7 @@ env/
 !.env.example
 .pytest_cache/
 antenv/
+
+# Fate Reader audit artefacts — regenerate with tools/fate_reader_audit_artifacts.py and
+# tools/fate_reader_cleanroom.py; they are build output, not source.
+webapp/audit-artifacts/

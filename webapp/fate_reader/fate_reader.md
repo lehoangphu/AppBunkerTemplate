@@ -28,6 +28,7 @@ webapp/fate_reader/
   relations.py                      # CANONICAL EARTHLY BRANCH RELATIONS: the one table for quan hệ địa chi — lục hợp / lục xung / tam hợp / lục hại / tương hình (tam hình, vô lễ, tự hình) / tương phá — with a declared precedence, a participants[] group model (1–3 branches, so tự hình and tam hình are expressible), directed edges where the doctrine has them, MEMBERSHIP / PARTIAL / COMPLETE formations evaluated against named occurrences, a versioned + content-hashed registry contract (35 groups, counts asserted), and the two questions kept apart: resolve_pair_relations (membership) vs resolve_group_status → RelationGroupMatch (completion on DISTINCT members, delegating to formation_for so there is one completion algorithm). Consumers read view()/relation_codes(), never the headline alone. Imports nothing but the branch names, so every layer can read it
   periods.py                        # the CANONICAL PERIOD: PeriodRef, the one source of every age→year span. TUVI_DECADE runs on tuổi mụ (birth_year + age − 1) and is refused at construction unless it covers exactly 10 ages and 10 years; BAZI_LUCK_PILLAR runs on decimal solar-term age and is a different type, so the two clocks can never be printed into one range
   canon.py                          # the CANONICAL FACT LAYER: locked, structured facts with stable fact_ids — star_position, flanked_branch (geometry only, refuses a palace name at construction), palace_mapping (the only family that names a palace, one per layer, via the one resolver), branch_relation (re-exports relations.py as the canonical API; every fact carries its layerSignature/mixedLayer and its groups' completion status), void_position, transformation — plus pillar_relations (what a chi is to the tứ trụ, the answer that did not exist), transformation_label (the only thing allowed to join a hóa to a star) and report_snapshot (one immutable, content-addressed ReportCalculationSnapshot per report)
+  claims.py                         # APPROVED + REJECTED CLAIMS and the [[CLAIM:id]] token layer: a technical clause is engine-authored and substituted by a deterministic renderer, so it is never parsed back out of prose. Every clause traces to exactly one claim_id with its fact_ids, rule_id, layer_signature and snapshot_id; every refusal carries violation_code, reason, section and (where one exists) the approved replacement that must appear instead
   synthesis.py                      # the ruleset layer: module source table, cycles and palace maps (a palace name is DERIVED, never stored), machine-readable propositions, the whitelist of named interaction rules (each with output_type, allowed_conclusions and exceptions), the canonical state of every contested combination, the synthesis licence that enforces "two facts need a rule" in code, transformation records keyed by source_cycle_id, the provenance trace, the three palace tokens, the reader-facing basis appendix, and the narrative validator
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
   bazi.py                           # the Bát Tự luck run: pillars from the month pillar, khởi vận from the solar terms, the prompt block, and the asserts (continuity in the 60 cycle, no repeated pillar, no "repeat" claim at this layer)
@@ -3476,3 +3477,174 @@ describe two underlying causes.
   (`[[TRANSFORMATION:tf_502]]`, B6's stricter form). The validators above make a wrong label a build
   failure, which closes the defect; token substitution would make it unexpressible, and is the next
   step rather than a completed one.
+
+## The release audit — claim tokens, clean room, oracles and the gate
+
+The round after A1–A10 asked six things of the pipeline. The last item of the previous section said
+token substitution "is the next step rather than a completed one"; this is that step, plus the
+acceptance machinery around it. Everything below is checked by `tools/check_fate_reader.py` §27 and
+reproducible from `tools/fate_reader_cleanroom.py` and `tools/fate_reader_audit_artifacts.py`.
+
+### 1. Reverse parsing: what went, what stayed, and why
+
+**The claim path has none.** A technical clause is now engine-authored, carried by a
+`[[CLAIM:claim_id]]` token and substituted by `claims.ClaimSet.render`, so there is nothing to read
+back. `claims.py` is asserted to contain no `branch_from_text` and no `_strip_tones(` outside its
+docstring.
+
+What was a *loop* — engine → brief → model prose → `validate_narrative` **reads the prose back** to
+work out which claims were made — is now one-directional. That loop was the defect, not its regexes:
+it could only ever be as good as its ability to re-derive intent from Vietnamese, it deletes a correct
+sentence when it guesses wrong (which is exactly why `branch_from_text` refuses the Tý/Tỵ pair rather
+than picking one), and every clause it failed to recognise shipped unchecked.
+
+| Site | Verdict | Why |
+| ---- | ------- | --- |
+| `synthesis.branch_from_text` (4 call sites) | **kept** | No longer on the claim path. It backs the prose validator only, and it already refuses the ambiguous Tý/Tỵ pair instead of guessing. |
+| `synthesis.validate_narrative` and its 32 tone-strip / 32 prose-regex sites | **kept** | Defence in depth over *model-authored connective prose*. A token layer cannot stop the model typing a technical word of its own accord — only detect it. What changed is that this is no longer the only thing between a wrong claim and a reader. |
+| `synthesis._palace_frame_violations`, `_PALACE_ALT` (7 sites) | **kept** | Same reason. Deliberately conservative: it trusts only two anchors, because a wrong flag deletes a correct sentence. |
+| `render.py` (4 sites) | **kept** | Structural, not semantic — it asks whether a block has a premise, never what the block *claims*. |
+| `claims.unclaimed_technical_terms` | **new, and the only prose inspection this layer owns** | Set membership over protected terms, run on the **unrendered** text. It does not try to understand a sentence; it asks whether a protected term stands outside a token. |
+
+The list is not prose in a commit message: it is `_REVERSE_PARSING_KEPT` in the check suite, and a
+check asserts every named site still exists and still carries a reason. A stale entry fails, because
+an entry that describes deleted code claims a decision was reviewed when it was not.
+
+### 2. The claim layer — `webapp/fate_reader/claims.py`
+
+```
+canonical facts ─┐
+                 ├─► approved claims ─► [[CLAIM:id]] ─► ClaimSet.render ─► narrative
+synthesis records┘        │
+                          └─► rejected claims (violation_code, fact_ids, layer_signature, reason, section)
+```
+
+- **One clause, one `claim_id`.** A token expands to exactly one `ApprovedClaim`, which carries its
+  `fact_ids`, `rule_id`, `source_ids`, `layer_signature`, `section` and `snapshot_id`. A technical
+  clause traces back through a single hop rather than through a regex's opinion of it.
+- **Content-addressed ids** (`c_<sha256[:10]>` over kind + key), not sequential. Sequential ids
+  renumber the whole document when one fact appears, which makes two builds impossible to diff — and
+  diffing two builds is the entire point of the artefacts.
+- **Eight kinds**, covering the six things the audit says the model may not write plus voids and
+  synthesis: `STAR_POSITION`, `TRANSFORMATION`, `PALACE_LAYER`, `BRANCH_RELATION`, `PERIOD_SPAN`,
+  `FLANKED_BRANCH`, `VOID_POSITION`, `SYNTHESIS`. The fixture yields 151 approved claims.
+- **The renderer is deterministic and total.** An unknown id is not left in place — a stray token
+  would print `[[CLAIM:…]]` to a reader — it is removed and reported as
+  `UNKNOWN_CLAIM_TOKEN`.
+
+### 3. `rejected_claims.json` — a refusal is a record, not an absence
+
+"No bad sentences" and "no sentences" look identical from outside, so every refusal carries all six
+required fields and, where one exists, `replacedBy`. The fixture produces **32** refusals:
+
+| `violationCode` | n | What it refuses |
+| --------------- | - | --------------- |
+| `CROSS_LAYER_CANCELLATION` | 18 | a natal hóa and a decade/annual one cancelling each other |
+| `UNLICENSED_SYNTHESIS` | 8 | a conclusion joining two or more facts with no named rule |
+| `MERGE_REFUSED_SEPARATE_READ` | 2 | a contested combination whose canonical state is "read apart" |
+| `RELATION_GROUP_NOT_COMPLETE` | 2 | "the trine is formed" when only two of three branches are present |
+| `SOURCE_NOT_EDITION_LOCKED` | 2 | the release gate, as claims — see §6 |
+
+**The two-way test.** 12 of the 32 name a `replacedBy`, and the check asserts that replacement exists,
+is approved, is **non-empty** and renders to its own text. Deleting the paragraph satisfies "the bad
+sentence is gone" and fails this.
+
+### 4. Clean-room acceptance
+
+`tools/fate_reader_cleanroom.py` wipes every module-level cache and the output directory, then
+regenerates twice **in two fresh interpreters** — clearing caches in one process cannot prove that an
+import-time computation is not carrying state — and compares thirteen semantic keys:
+
+```
+ok  snapshot_id             09cf33d8d79427dc
+ok  input_hash              da465c49146b2a67
+ok  canonical_facts_hash    f9b9164aa3d3acc7
+ok  approved_claims_hash    8a850d4d486acc08
+ok  rejected_claims_hash    3ceea136c299abf0
+ok  relation_registry_hash  5989e7e007eb6519
+ok  source_registry_hash    86bf7db827e3a6fb
+ok  ruleset / version       FR_VI_HYBRID_VDC_TTL_2.1 / 2.1
+ok  report_status           DRAFT_UNVERIFIED_SOURCE
+ok  claim counts            151 approved / 32 rejected
+ok  pdf_doc_hash            e624ffcd593df9e2
+CLEAN-ROOM: identical
+```
+
+`rejected_claims_hash` is in the gate on purpose: a refusal set that drifts between builds is a gate
+that lies. **The PDF is compared semantically, not by bytes** — `fpdf2` stamps a creation date, so two
+identical readings produce two different files; the gate is on the document handed to `pdf.build`,
+of which the PDF is a pure function, and the binary hashes are reported as information.
+
+### 5. One snapshot, every consumer
+
+Before this round **nothing published the snapshot at all**: `canon.report_snapshot` computed it and
+no consumer read it, so "they all use the same body" could only be tested as "they all return 200",
+which is what the audit says is not enough. `canon.provenance(chart)` is now the one block —
+`snapshotId`, `inputHash`, ruleset id and version, relation registry version and hash, source registry
+hash, report status, mixed-layer policy — and it is published by `/api/chart` (`chart.provenance`),
+the appendix (`reading_basis.provenance`), the exported PDF's appendix (printed in its ruleset block)
+and the audit artefacts. §27c asserts all four agree with `canon.provenance` field by field, and a
+mutation that drifts one consumer's snapshot id is caught.
+
+### 6. Independent oracles — `tools/fate_reader_oracles.py`
+
+A test that builds its expectation from `relations.GROUPS` proves that `relations.GROUPS` equals
+itself. Every table here was typed from the doctrine and reviewed by eye, the file is asserted to
+import nothing from `fate_reader`, and every comparison is an **exact set** — a count still matches
+when two rows are swapped.
+
+| Oracle | Content |
+| ------ | ------- |
+| `BRANCHES` | the twelve địa chi with their ASCII codes, including the Tý/Tỵ → `TY`/`TI` collision |
+| `RELATION_GROUPS` | all 35 group ids, plus `DIRECTED_GROUPS` for the seven tương hình cycles |
+| `TU_HOA` / `TU_HOA_ALT` | all ten stems, **school-scoped** |
+| `PALACE_ROTATION` | the twelve palaces nghịch from Mệnh, checked for all twelve Mệnh positions |
+| `PERIOD_BOUNDARIES` | the fixture's đại vận spans, derived from its cục rather than copied |
+
+**Writing the oracle by hand found two of my own errors, which is the point.** The period boundaries
+were written as 3–12 only after the first draft said 2–11 from mis-remembering the chart as Thủy Nhị
+Cục; and the tứ hóa table was first written with Canh Khoa = Thái Âm (the Bắc phái reading) next to
+Nhâm Khoa = Thiên Phủ (the Trung Châu reading) — two schools in one table, which would have failed a
+correct engine and might have been "fixed" by changing the engine to match a table agreeing with
+nobody. **A tứ hóa oracle that does not name its school is not an oracle**, so the frozen table now
+carries `TU_HOA_SCHOOL` and the three contested Khoa cells (Mậu, Canh, Nhâm) are checked against
+`TU_HOA_ALT` separately.
+
+### 7. The release gate
+
+`DRAFT_UNVERIFIED_SOURCE` holds. Two modules — `FR_AN_SAO_CLASSICAL_v1.0` and
+`FR_TUAN_TRIET_MODIFIER_v2.0` — still lack an edition and page, and the gate is now checked on the
+**data** as well as the status string: every cross-layer pair the engine finds must come back
+`NO_SYNTHESIS_RULE` and must forbid `cross_layer_cancellation`, no named rule may allow that
+conclusion, and the two pending sources appear as `SOURCE_NOT_EDITION_LOCKED` refusals so an auditor
+can see which claims hold the gate shut. **No new cross-layer synthesis was added this round.**
+
+### Artefacts
+
+`webapp/audit-artifacts/` is git-ignored build output; regenerate with:
+
+```powershell
+cd webapp
+python tools\fate_reader_cleanroom.py audit-artifacts        # cleanroom.json
+python tools\fate_reader_audit_artifacts.py audit-artifacts  # the five JSON artefacts
+python tools\check_fate_reader.py > audit-artifacts\test_log.txt
+```
+
+### Still open after this round
+
+- **The shipped narrative path does not yet emit claim tokens to the model.** `claims.py` is built,
+  enforced and tested end to end, but `llm.py`'s brief still hands the model rendered fact lines, and
+  the old prose validator is still what gates the generated text. The pipeline exists and is proven;
+  routing production narration through it is the remaining work, and until that lands the claim layer
+  is a parallel guarantee rather than the only path.
+- **Claims carry Vietnamese text only.** `ApprovedClaim.text_vi` has no English sibling, so the
+  English board would still need the model to render technical clauses itself.
+- **`unclaimed_technical_terms` covers hóa names, layer-qualified palace tokens and relation labels.**
+  Star names are excluded deliberately (a reading names its stars constantly and correctly); period
+  spans and flank phrasings are **not** covered yet and should be.
+- **A10 is still not closable in code.** Two sources need a real edition and page number.
+- **The brightness table has no frozen oracle.** Five of the app's tables do; that one still checks
+  against itself.
+- **`rejected_claims.json` is generated for the one fixture chart.** A corpus-wide refusal diff —
+  every fixture, every build — would catch a gate that silently stops firing for a whole class of
+  chart, and does not exist yet.
