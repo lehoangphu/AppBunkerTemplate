@@ -179,3 +179,57 @@ PERIOD_CUC = 3
 PERIOD_BOUNDARIES = tuple(
     (PERIOD_CUC + 10 * i, PERIOD_CUC + 10 * i + 9) for i in range(12)
 )
+
+
+# --- 6. Mệnh–Cục elemental relation (Phase 1) ---------------------------------------------------
+#
+# The full 25-pair matrix, written out rather than generated from the two cycles, so a wrong edit to
+# either cycle in the engine fails here. Read as MENH_CUC_MATRIX[menh_element][cuc_element].
+#
+# Derivation, stated so a reviewer can check the table rather than trust it:
+#   sinh: Mộc→Hỏa→Thổ→Kim→Thủy→Mộc      khắc: Mộc→Thổ→Thủy→Hỏa→Kim→Mộc
+#   cục sinh mệnh  = cuc is the generator of menh
+#   mệnh sinh cục  = menh is the generator of cuc
+#   mệnh khắc cục  = menh overcomes cuc
+#   cục khắc mệnh  = cuc overcomes menh
+#   tương hòa      = same element
+
+MENH_CUC_MATRIX = {
+    "Kim": {"Kim": "TUONG_HOA",      "Mộc": "MENH_KHAC_CUC",  "Thủy": "MENH_SINH_CUC",
+            "Hỏa": "CUC_KHAC_MENH",  "Thổ": "CUC_SINH_MENH"},
+    "Mộc": {"Kim": "CUC_KHAC_MENH",  "Mộc": "TUONG_HOA",      "Thủy": "CUC_SINH_MENH",
+            "Hỏa": "MENH_SINH_CUC",  "Thổ": "MENH_KHAC_CUC"},
+    "Thủy": {"Kim": "CUC_SINH_MENH", "Mộc": "MENH_SINH_CUC",  "Thủy": "TUONG_HOA",
+             "Hỏa": "MENH_KHAC_CUC", "Thổ": "CUC_KHAC_MENH"},
+    "Hỏa": {"Kim": "MENH_KHAC_CUC",  "Mộc": "CUC_SINH_MENH",  "Thủy": "CUC_KHAC_MENH",
+            "Hỏa": "TUONG_HOA",      "Thổ": "MENH_SINH_CUC"},
+    "Thổ": {"Kim": "MENH_SINH_CUC",  "Mộc": "CUC_KHAC_MENH",  "Thủy": "MENH_KHAC_CUC",
+            "Hỏa": "CUC_SINH_MENH",  "Thổ": "TUONG_HOA"},
+}
+
+# --- 7. Đại vận direction (Phase 1) -------------------------------------------------------------
+#
+# Dương Nam and Âm Nữ go thuận; Âm Nam and Dương Nữ go nghịch. Four rows, written out because the
+# rule is short enough that a table is clearer than a formula and harder to get subtly wrong.
+
+DECADE_DIRECTION = {
+    ("DUONG", "NAM"): "THUAN",
+    ("AM", "NU"): "THUAN",
+    ("AM", "NAM"): "NGHICH",
+    ("DUONG", "NU"): "NGHICH",
+}
+
+# --- 8. Tử Vi Tràng Sinh start branch, by cục (Phase 1) -----------------------------------------
+#
+# Where Trường Sinh sits for each cục; the remaining eleven stages follow forward from it.
+# Thủy Nhị Cục and Thổ Ngũ Cục both start at Thân; Mộc Tam at Hợi; Kim Tứ at Tỵ; Hỏa Lục at Dần.
+#
+# NOTE: this is the CỤC-keyed Tử Vi ring. The Bát Tự twelve-stage cycle is keyed on the day stem and
+# is a different ring with the same stage names; the two must never be compared.
+
+TRANG_SINH_START_BY_CUC = {2: 8, 3: 11, 4: 5, 5: 8, 6: 2}
+
+TRANG_SINH_STAGES = (
+    "TRANG_SINH", "MOC_DUC", "QUAN_DOI", "LAM_QUAN", "DE_VUONG", "SUY",
+    "BENH", "TU", "MO", "TUYET", "THAI", "DUONG",
+)

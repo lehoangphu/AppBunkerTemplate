@@ -4393,6 +4393,245 @@ def check_pdf_never_truncates() -> None:
             pass
 
 
+def check_phase1_foundation() -> None:
+    """(29) Phase 1: foundation facts, Section 2, and the guarantees that make them safe.
+
+    Additive round. The tests below are arranged around the four things that could go wrong: a fact
+    that is not deterministic, a Tử Vi stage that can be confused with a Bát Tự one, a technical
+    clause with no claim, and a plain summary that invents.
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import fate_reader_oracles as oracle  # noqa: PLC0415
+
+    from fate_reader import foundation, section2  # noqa: PLC0415
+
+    chart = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+
+    # --- B. Yin/Yang → decade direction, over every combination, from enums not strings ---------
+    for polarity, gender_code in oracle.DECADE_DIRECTION:
+        code = foundation.YinYangProfileCode[f"{polarity}_{gender_code}"]
+        got = foundation._DIRECTION[code]  # noqa: SLF001 — the table is the contract.
+        check(
+            got.value == oracle.DECADE_DIRECTION[(polarity, gender_code)],
+            f"phase1: {polarity} {gender_code} phải đi "
+            f"{oracle.DECADE_DIRECTION[(polarity, gender_code)]}, đang là {got.value}",
+        )
+    check(len(foundation._DIRECTION) == 4, "phase1: bảng chiều đại vận phải có đủ 4 tổ hợp")  # noqa: SLF001
+
+    profile = foundation.yin_yang_profile(chart)
+    check(profile is not None, "phase1: không dựng được YinYangProfile cho lá số mẫu")
+    if profile is not None:
+        check(isinstance(profile.year_stem_polarity, foundation.Polarity),
+              "phase1: polarity phải là enum, không phải chuỗi")
+        check(isinstance(profile.decade_direction, foundation.Direction),
+              "phase1: direction phải là enum")
+        # …and it must agree with the direction the existing đại vận ordering already used, on every
+        # fixture chart and both genders. This is what makes it a publication, not a second opinion.
+        for day, month, year, hour, gender, view in CASES:
+            other = tuvi.build_chart(day, month, year, hour, gender, view).to_dict()
+            got = foundation.yin_yang_profile(other)
+            check(got is not None, f"phase1: {day}/{month}/{year} {gender} không có profile")
+            if got is None:
+                continue
+            periods_list = other.get("daiVan") or []
+            if len(periods_list) >= 2:
+                first, second = periods_list[0]["menhBranch"], periods_list[1]["menhBranch"]
+                forward = (second - first) % 12 == 1
+                expected = (foundation.Direction.THUAN if forward
+                            else foundation.Direction.NGHICH)
+                check(
+                    got.decade_direction == expected,
+                    f"phase1: {day}/{month}/{year} {gender} — profile nói "
+                    f"{got.decade_direction.value} nhưng đại vận đang đi "
+                    f"{expected.value}",
+                )
+
+    # --- C. Mệnh–Cục, the whole 25-pair matrix, against a hand-written oracle -------------------
+    for menh_element, row in oracle.MENH_CUC_MATRIX.items():
+        for cuc_element, expected in row.items():
+            got = foundation.element_relation(menh_element, cuc_element)
+            check(
+                got == expected,
+                f"phase1: {menh_element}/{cuc_element} phải là {expected}, đang là {got}",
+            )
+    check(
+        foundation.element_relation("Kim", "Không phải hành") is None,
+        "phase1: hành không hợp lệ phải trả None, không đoán",
+    )
+    relation = foundation.menh_cuc_relation(chart)
+    check(relation is not None and relation.relation in foundation.MENH_CUC_RELATIONS,
+          "phase1: MenhCucRelationFact của lá số mẫu không hợp lệ")
+
+    # --- D. Tràng Sinh: placement, and the type split that stops a Bát Tự stage getting in ------
+    check(
+        foundation.TRANG_SINH_START == oracle.TRANG_SINH_START_BY_CUC,
+        f"phase1: bảng khởi Trường Sinh lệch oracle: {foundation.TRANG_SINH_START}",
+    )
+    check(
+        tuple(stage.value for stage in foundation.TUVI_STAGE_ORDER) == oracle.TRANG_SINH_STAGES,
+        "phase1: thứ tự 12 trạng thái lệch oracle",
+    )
+    stages = foundation.trang_sinh_facts(chart)
+    check(len(stages) == 12, f"phase1: phải có đủ 12 trạng thái, đang có {len(stages)}")
+    check(len({fact.branch for fact in stages}) == 12,
+          "phase1: 12 trạng thái phải nằm trên 12 địa chi khác nhau")
+
+    # The placement must equal the stage stars the chart engine already placed — Phase 1 publishes
+    # existing behaviour and must not become a second opinion about it.
+    for day, month, year, hour, gender, view in CASES:
+        other = tuvi.build_chart(day, month, year, hour, gender, view).to_dict()
+        placed = {}
+        for palace in other["palaces"]:
+            for star in palace["stars"]:
+                if star["name"] in foundation.TUVI_STAGE_VI.values():
+                    placed[star["name"]] = palace["branch"]
+        mine = {fact.stage_vi: fact.branch for fact in foundation.trang_sinh_facts(other)}
+        check(
+            placed == mine,
+            f"phase1: {day}/{month}/{year} {gender} — vòng Tràng Sinh lệch với sao engine đã an",
+        )
+
+    # **The type split.** Two enums, no common base, not equal, and not coercible.
+    check(
+        foundation.TuViTrangSinhStage is not foundation.BaziChangShengStage,
+        "phase1: hai vòng 12 trạng thái đang dùng chung một type",
+    )
+    check(
+        foundation.TuViTrangSinhStage.LAM_QUAN != foundation.BaziChangShengStage.LAM_QUAN,
+        "phase1: stage Tử Vi và stage Bát Tự so sánh bằng nhau — type split không có tác dụng",
+    )
+    check(
+        not issubclass(foundation.TuViTrangSinhStage, foundation.BaziChangShengStage.__class__.__mro__[1])
+        or foundation.TuViTrangSinhStage.__mro__[1] is foundation.BaziChangShengStage.__mro__[1],
+        "phase1: quan hệ kế thừa giữa hai enum không như khai báo",
+    )
+    for fact in stages:
+        check(
+            isinstance(fact.stage, foundation.TuViTrangSinhStage),
+            f"phase1: {fact.fact_id} mang stage không phải TuViTrangSinhStage",
+        )
+        check(fact.to_dict()["ring"] == "TUVI_CUC",
+              f"phase1: {fact.fact_id} không khai rõ vòng nào")
+
+    # --- E. Foundation context: every facet checked, no ambiguity -------------------------------
+    context = foundation.natal_foundation_context(chart)
+    check(len(context.facets) == 4, "phase1: NatalFoundationContext phải có đủ 4 facet")
+    for facet in context.facets:
+        check(facet.status in foundation.FACET_STATUSES,
+              f"phase1: facet {facet.name} mang status lạ {facet.status}")
+        check(
+            facet.status != foundation.STATUS_PRESENT or bool(facet.fact_ids),
+            f"phase1: facet {facet.name} khai PRESENT nhưng không có fact nào",
+        )
+        check(
+            facet.status not in (foundation.STATUS_ABSENT, foundation.STATUS_SOURCE_PENDING)
+            or bool(facet.note),
+            f"phase1: facet {facet.name} khai {facet.status} nhưng không nói vì sao",
+        )
+    check(context.completeness in foundation.COMPLETENESS_STATES,
+          f"phase1: completeness lạ {context.completeness}")
+    # The context references facts; it must not copy canonical values into a second table.
+    blob = json.dumps(context.to_dict(), ensure_ascii=False)
+    check("stageVi" not in blob and "menhElement" not in blob,
+          "phase1: context đang sao chép giá trị chuẩn thay vì tham chiếu fact id")
+
+    # --- G. Claims: every Section 2 technical clause has one, and it resolves --------------------
+    section = section2.build_section(chart)
+    catalogue = section["_claimObjects"]
+    foundation_index = foundation.foundation_facts(chart)
+    seen_ids: set = set()
+    for claim in catalogue.values():
+        check(bool(claim.fact_ids), f"phase1: claim {claim.claim_id} không truy về fact nào")
+        for fact_id in claim.fact_ids:
+            check(
+                fact_id in foundation_index,
+                f"phase1: claim {claim.claim_id} trỏ tới fact {fact_id} không có trong lớp nền tảng",
+            )
+        check(bool(claim.source_ids) and all(claim.source_ids),
+              f"phase1: claim {claim.claim_id} có sourceIds rỗng dù fact có nguồn")
+        check(bool(claim.rule_id), f"phase1: claim {claim.claim_id} không khai rule_id")
+        check(bool(claim.rule_version), f"phase1: claim {claim.claim_id} không khai rule_version")
+        check(claim.snapshot_id == section["snapshotId"],
+              f"phase1: claim {claim.claim_id} gắn snapshot khác section")
+        check(claim.claim_id not in seen_ids, f"phase1: claimId trùng {claim.claim_id}")
+        seen_ids.add(claim.claim_id)
+
+    # Every technical line rendered in Section 2 is a claim's own text — not formatted by the section.
+    for sub in section["subsections"]:
+        allowed = {catalogue[cid].text_vi for cid in sub["technicalClaimIds"] if cid in catalogue}
+        allowed |= {c.text_vi for c in section["_transformationClaims"].values()}
+        for line in sub["technicalLinesVi"]:
+            check(
+                line in allowed,
+                f"phase1: mục {sub['number']} in một mệnh đề kỹ thuật không thuộc claim nào: "
+                f"{line[:60]!r}",
+            )
+
+    # --- H. Plain summary: paraphrase only, no new facts, no stronger certainty ------------------
+    for subsection in section["_subsectionObjects"]:
+        records = [catalogue[cid] for cid in subsection.technical_claim_ids if cid in catalogue]
+        if subsection.number == section2.SUBSECTION_TU_HOA:
+            records = list(section["_transformationClaims"].values())
+        problems = section2.summary_violations(subsection.summary, records)
+        check(not problems, f"phase1: tóm tắt mục {subsection.number} vi phạm: {problems[:2]}")
+        check(
+            set(subsection.summary.claim_ids) <= set(subsection.approved_claim_ids),
+            f"phase1: tóm tắt mục {subsection.number} viện dẫn claim ngoài mục",
+        )
+
+    # …and the mutations the audit names, each of which must be caught.
+    base = section["_subsectionObjects"][1]          # 2.2, a single-claim subsection
+    records = [catalogue[cid] for cid in base.technical_claim_ids]
+
+    def mutated(text: str) -> list[str]:
+        return section2.summary_violations(
+            section2.PlainLanguageSummary(subsection=base.number,
+                                          claim_ids=base.summary.claim_ids, text_vi=text),
+            records)
+
+    check(bool(mutated(base.summary.text_vi + " Tử Vi cũng nằm ở đây.")),
+          "phase1: tóm tắt thêm một sao không có trong claim mà không bị bắt")
+    check(bool(mutated(base.summary.text_vi + " Hóa Kỵ ở cung này.")),
+          "phase1: tóm tắt thêm một Hóa mà không bị bắt")
+    check(bool(mutated(base.summary.text_vi + " Điều này chắc chắn đúng.")),
+          "phase1: tóm tắt tăng mức chắc chắn mà không bị bắt")
+    check(bool(mutated(base.summary.text_vi + " Năm nay sẽ xảy ra biến động lớn.")),
+          "phase1: tóm tắt thêm dự đoán sự kiện mà không bị bắt")
+    check(
+        bool(section2.summary_violations(
+            section2.PlainLanguageSummary(subsection=base.number, claim_ids=("c_khong_co",),
+                                          text_vi=base.summary.text_vi), records)),
+        "phase1: tóm tắt viện dẫn claim lạ mà không bị bắt",
+    )
+
+    # --- I. Bát Tự cross-check: present, canonical, and unlicensed by default --------------------
+    for sub in section["subsections"]:
+        cross = sub["crossCheck"]
+        check(cross["verdict"] in section2.CROSSCHECK_VERDICTS,
+              f"phase1: verdict lạ {cross['verdict']}")
+        check(
+            cross["verdict"] == section2.CROSSCHECK_NO_DIRECT_CORRESPONDENCE
+            or bool(cross["ruleId"]),
+            f"phase1: mục {sub['number']} kết luận {cross['verdict']} mà không có quy tắc có tên",
+        )
+        check(bool(cross["baziLinesVi"]),
+              f"phase1: mục {sub['number']} không hiển thị đối chiếu Bát Tự")
+    check(
+        not section2.CORRESPONDENCE_RULES,
+        "phase1: đã có quy tắc tương ứng Tử Vi–Bát Tự, nhưng Phase 1 chưa được phép thêm",
+    )
+
+    # --- Section shape --------------------------------------------------------------------------
+    numbers = [sub["number"] for sub in section["subsections"]]
+    check(numbers == ["2.1", "2.2", "2.3", "2.4"],
+          f"phase1: Section 2 phải có đúng bốn mục theo thứ tự, đang là {numbers}")
+    rendered = section2.render_lines(section)
+    for label in ("A. Dữ kiện kỹ thuật", "B. Luận giải Tử Vi", "C. Đối chiếu Bát Tự",
+                  "D. Tóm tắt dễ hiểu"):
+        check(sum(1 for line in rendered if line.startswith(label)) == 4,
+              f"phase1: lớp {label!r} phải xuất hiện ở cả bốn mục")
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -4407,6 +4646,7 @@ def main() -> int:
     check_snapshot_consumers()
     check_claim_pipeline_closed()
     check_pdf_never_truncates()
+    check_phase1_foundation()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()
