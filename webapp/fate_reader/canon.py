@@ -45,8 +45,10 @@ The families
                         **Branch only** — no palace name, in any layer.
 ``palace_mapping``      What one layer calls one branch, from that layer's cycle. The only
                         place a palace *name* is allowed to appear.
-``branch_relation``     LIU_HE / LUC_XUNG / TAM_HOP / LUC_HAI / SAME_BRANCH / NO_RELATION
-                        between two branches. Named by the engine, never by the model.
+``branch_relation``     LIU_HE / LUC_XUNG / TAM_HOP / LUC_HAI / TUONG_HINH / TUONG_PHA /
+                        SAME_BRANCH / NO_RELATION between branches, with ``participants`` so a
+                        three-branch tam hình is expressible. Named by the engine, never by the
+                        model; the one table lives in :mod:`fate_reader.relations`.
 ``void_position``       Tuần / Triệt on a branch — position only; meaning needs a named rule.
 ``transformation``      One tứ hóa, with the cycle that produced it, from
                         :func:`fate_reader.synthesis.transformation_records`.
@@ -61,7 +63,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from . import synthesis
+from . import relations, synthesis
 from .synthesis import (
     BRANCH_CODES,
     BRANCH_NAMES_VI,
@@ -95,59 +97,51 @@ FAMILIES = (
 #: is the geometry/naming fusion this layer exists to prevent, so it is refused at construction.
 GEOMETRY_FAMILIES = (FAMILY_STAR_POSITION, FAMILY_FLANKED_BRANCH, FAMILY_BRANCH_RELATION)
 
-# --- Branch relations: canonical codes, computed here and nowhere else -----------------------------
+# --- Branch relations: one table, re-exported here as the canonical API ----------------------------
 #
-# ``tuvi.branch_relation`` answers a different, narrower question in Vietnamese display words ("tam
-# hợp", "xung chiếu") and is what the chart grid uses. A rule cannot be written against a display
-# word, and lục hợp / lục hại had no code at all — which is why a reading that wanted to mention them
-# had no engine answer to copy and produced its own.
+# The table itself lives in :mod:`fate_reader.relations`, which imports nothing but the branch names
+# so *every* layer can read it without a cycle — that is the whole point: ``tuvi``'s chart grid,
+# ``compare``'s con giáp comparison and this fact layer were each carrying their own copy, and only
+# this one knew lục hợp and lục hại at all. None of the three knew tương hình or tương phá, which is
+# how a reading that wanted to mention a hình had no engine answer to quote and made one up.
+#
+# ``canon.branch_relation`` stays the name the rules and the appendix cite, so nothing downstream
+# has to learn a new import; it is now a re-export rather than a second implementation.
 
-REL_SAME_BRANCH = "SAME_BRANCH"
-REL_LIU_HE = "LIU_HE"          # lục hợp — the six binding pairs
-REL_LUC_XUNG = "LUC_XUNG"      # lục xung — six apart, the facing cell
-REL_TAM_HOP = "TAM_HOP"        # tam hợp — the trine, four either side
-REL_LUC_HAI = "LUC_HAI"        # lục hại
-REL_NO_RELATION = "NO_RELATION"
+BRANCH_RELATIONS = relations.BRANCH_RELATIONS
+BRANCH_RELATION_PRECEDENCE = relations.PRECEDENCE
 
-BRANCH_RELATIONS = (
-    REL_SAME_BRANCH,
-    REL_LIU_HE,
-    REL_LUC_XUNG,
-    REL_TAM_HOP,
-    REL_LUC_HAI,
-    REL_NO_RELATION,
+REL_SAME_BRANCH = relations.REL_SAME_BRANCH
+REL_LIU_HE = relations.REL_LIU_HE          # lục hợp — the six binding pairs
+REL_LUC_XUNG = relations.REL_LUC_XUNG      # lục xung — six apart, the facing cell
+REL_TAM_HOP = relations.REL_TAM_HOP        # tam hợp — the trine, four either side
+REL_LUC_HAI = relations.REL_LUC_HAI        # lục hại
+REL_TUONG_HINH = relations.REL_TUONG_HINH  # tương hình — tam hình, vô lễ, tự hình
+REL_TUONG_PHA = relations.REL_TUONG_PHA    # tương phá
+REL_NO_RELATION = relations.REL_NO_RELATION
+
+#: The codes a reading is handed in the locked-fact block. ``SAME_BRANCH`` and ``NO_RELATION`` are
+#: true and uninteresting — a table of them would crowd out the relations that carry a claim.
+NAMED_BRANCH_RELATIONS = (
+    REL_LIU_HE, REL_LUC_XUNG, REL_TAM_HOP, REL_LUC_HAI, REL_TUONG_HINH, REL_TUONG_PHA,
 )
 
-#: Tý–Sửu, Dần–Hợi, Mão–Tuất, Thìn–Dậu, Tỵ–Thân, Ngọ–Mùi.
-_LIU_HE_PAIRS = frozenset({frozenset((0, 1)), frozenset((2, 11)), frozenset((3, 10)),
-                           frozenset((4, 9)), frozenset((5, 8)), frozenset((6, 7))})
-#: Tý–Mùi, Sửu–Ngọ, Dần–Tỵ, Mão–Thìn, Thân–Hợi, Dậu–Tuất.
-_LUC_HAI_PAIRS = frozenset({frozenset((0, 7)), frozenset((1, 6)), frozenset((2, 5)),
-                            frozenset((3, 4)), frozenset((8, 11)), frozenset((9, 10))})
+#: The canonical relation code between two branches — the engine's only answer. Deterministic,
+#: symmetric and total; ``NO_RELATION`` is a real answer rather than an invitation to find something.
+#: A reading may name a relation only by quoting a fact built from this.
+branch_relation = relations.relation
+#: Every group covering two branches, in precedence order — the lossless form.
+branch_relations_between = relations.relations_between
+#: Every group fully present among a set of branches, including the three-branch tam hình / tam hợp
+#: and the tự hình that only exists when one branch appears twice.
+branch_relations_among = relations.relations_among
+branch_relation_codes = relations.relation_codes
+branch_relation_label_vi = relations.relation_label_vi
 
-
-def branch_relation(a: int, b: int) -> str:
-    """The canonical relation code between two branches — the engine's only answer.
-
-    Deterministic and total: every pair of branches has exactly one code, and ``NO_RELATION`` is a
-    real answer rather than an invitation to find something. A reading may name a relation only by
-    quoting a fact built from this.
-    """
-    if a is None or b is None or a < 0 or b < 0:
-        return REL_NO_RELATION
-    a, b = int(a) % 12, int(b) % 12
-    if a == b:
-        return REL_SAME_BRANCH
-    pair = frozenset((a, b))
-    if (a - b) % 12 == 6:
-        return REL_LUC_XUNG
-    if pair in _LIU_HE_PAIRS:
-        return REL_LIU_HE
-    if (a - b) % 12 in (4, 8):
-        return REL_TAM_HOP
-    if pair in _LUC_HAI_PAIRS:
-        return REL_LUC_HAI
-    return REL_NO_RELATION
+#: The two geometry generators, re-exported for the same reason as the table: "the branch facing x"
+#: and "the two branches trining x" are relation questions, so they are answered in one place.
+opposite_branch = relations.opposite
+tam_hop_branches = relations.trine_partners
 
 
 # --- Star vocabulary ------------------------------------------------------------------------------
@@ -536,15 +530,29 @@ def anchor_label(code: str) -> str:
 
 
 def branch_relation_facts(chart: dict, period_index: int | None = None) -> list[CanonicalFact]:
-    """Every relation the engine asserts between two anchor branches, as codes."""
+    """Every relation the engine asserts between anchor branches, as codes.
+
+    Two shapes, because a relation is not always a pair. Each pair of anchors yields one fact whose
+    ``value`` is the dominant code by :data:`BRANCH_RELATION_PRECEDENCE`, with every *other* code
+    covering that pair kept in ``detail["alsoCodes"]`` — Tỵ–Thân is published as lục hợp without
+    losing that it is also a tương hình and a tương phá. On top of that, any three-branch group whose
+    members are **all** on the board (a tam hình, a tam hợp cục) yields its own fact with three
+    ``participants``, which no pairwise fact can express.
+    """
     anchors = _anchor_branches(chart, period_index)
     out: list[CanonicalFact] = []
     ordered = sorted(anchors)
+
+    def _why(branch: int) -> list[str]:
+        return list(anchors.get(branch, ()))
+
     for i, a in enumerate(ordered):
         for b in ordered[i + 1:]:
             code = branch_relation(a, b)
             if code == REL_NO_RELATION:
                 continue
+            groups = branch_relations_between(a, b)
+            dominant = next((g for g in groups if g.code == code), None)
             out.append(
                 CanonicalFact(
                     family=FAMILY_BRANCH_RELATION,
@@ -555,11 +563,43 @@ def branch_relation_facts(chart: dict, period_index: int | None = None) -> list[
                         "b": b,
                         "aVi": _branch_vi(a),
                         "bVi": _branch_vi(b),
-                        "aWhy": list(anchors[a]),
-                        "bWhy": list(anchors[b]),
+                        "aWhy": _why(a),
+                        "bWhy": _why(b),
+                        "participants": [a, b],
+                        "participantsVi": [_branch_vi(a), _branch_vi(b)],
+                        "kind": relations.KIND_PAIR,
+                        "groupId": dominant.group_id if dominant else "",
+                        "variant": dominant.variant if dominant else "",
+                        "tableId": relations.RELATION_TABLE_IDS.get(code, ""),
+                        "sourceId": relations.SOURCE_ID,
+                        "labelVi": branch_relation_label_vi(code),
+                        "alsoCodes": [g.code for g in groups if g.code != code],
                     },
                 )
             )
+
+    for group in branch_relations_among(ordered):
+        if len(group.participants) < 3:
+            continue
+        members = list(group.participants)
+        out.append(
+            CanonicalFact(
+                family=FAMILY_BRANCH_RELATION,
+                subject="_".join(_branch_code(b) for b in members),
+                value=group.code,
+                detail={
+                    "participants": members,
+                    "participantsVi": [_branch_vi(b) for b in members],
+                    "kind": group.kind,
+                    "groupId": group.group_id,
+                    "variant": group.variant,
+                    "tableId": group.table_id,
+                    "sourceId": relations.SOURCE_ID,
+                    "labelVi": group.label_vi,
+                    "why": {_branch_code(b): _why(b) for b in members},
+                },
+            )
+        )
     return out
 
 
@@ -692,27 +732,44 @@ def fact_lines(chart: dict, period_index: int | None = None, limit: int = 14) ->
                 f"lớp là: {frames}"
             )
 
-    relations = [
+    # ``relations`` is the module; the local list is named apart from it deliberately.
+    relation_facts = [
         f for f in layer["families"][FAMILY_BRANCH_RELATION]
-        if f["value"] in (REL_LIU_HE, REL_LUC_HAI, REL_LUC_XUNG, REL_TAM_HOP)
+        if f["value"] in NAMED_BRANCH_RELATIONS
     ]
     # Every anchor pair has a relation and most of them are noise. A relation earns a line when at
     # least one end is a layer's Mệnh or the Thân palace — otherwise the table grows faster than the
-    # reading uses it, and a fact block nobody reads is the same as no fact block.
+    # reading uses it, and a fact block nobody reads is the same as no fact block. A three-branch
+    # group (tam hình, tam hợp cục) is load-bearing whenever any of its members is.
+    def _why_codes(fact: dict) -> list[str]:
+        detail = fact["detail"]
+        if "why" in detail:
+            return [code for codes in detail["why"].values() for code in codes]
+        return list(detail.get("aWhy") or []) + list(detail.get("bWhy") or [])
+
     def _load_bearing(fact: dict) -> bool:
-        why = " ".join(fact["detail"]["aWhy"] + fact["detail"]["bWhy"])
+        why = " ".join(_why_codes(fact))
         return "ANCHOR" in why or "THAN_BRANCH" in why
 
-    relations.sort(key=lambda f: (not _load_bearing(f), f["subject"]))
-    if relations:
-        for fact in relations[:limit]:
+    relation_facts.sort(key=lambda f: (not _load_bearing(f), f["subject"]))
+    if relation_facts:
+        for fact in relation_facts[:limit]:
             if not _load_bearing(fact):
                 break
             detail = fact["detail"]
+            names = " – ".join(detail["participantsVi"])
+            also = detail.get("alsoCodes") or []
+            tail = f" [đồng thời: {', '.join(also)}]" if also else ""
+            if "why" in detail:
+                why = "; ".join(
+                    ", ".join(anchor_label(code) for code in codes)
+                    for codes in detail["why"].values() if codes
+                )
+            else:
+                why = (f"{', '.join(anchor_label(code) for code in detail['aWhy'])} / "
+                       f"{', '.join(anchor_label(code) for code in detail['bWhy'])}")
             lines.append(
-                f"    • quan hệ địa chi: {detail['aVi']} – {detail['bVi']} = {fact['value']} "
-                f"({', '.join(anchor_label(code) for code in detail['aWhy'])} / "
-                f"{', '.join(anchor_label(code) for code in detail['bWhy'])})"
+                f"    • quan hệ địa chi: {names} = {fact['value']}{tail} ({why})"
             )
 
     lines.append(

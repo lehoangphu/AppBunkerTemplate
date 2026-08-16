@@ -14,6 +14,8 @@ rest of the app returns user-facing text, so the client just renders it.
 
 from __future__ import annotations
 
+from . import relations as _relations
+
 # Earthly branches (địa chi), index 0 = Tý … 11 = Hợi.
 _CHI = ["Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi", "Thân", "Dậu", "Tuất", "Hợi"]
 _CHI_EN = ["Rat", "Ox", "Tiger", "Cat", "Dragon", "Snake",
@@ -27,23 +29,19 @@ _SINH = {"Mộc": "Hỏa", "Hỏa": "Thổ", "Thổ": "Kim", "Kim": "Thủy", "T
 # X khắc Y (X overcomes Y).
 _KHAC = {"Mộc": "Thổ", "Thổ": "Thủy", "Thủy": "Hỏa", "Hỏa": "Kim", "Kim": "Mộc"}
 
-# Tam hợp — the four three-branch harmony triangles.
-_TAM_HOP = [
-    frozenset({8, 0, 4}),   # Thân – Tý – Thìn (Thủy cục)
-    frozenset({2, 6, 10}),  # Dần – Ngọ – Tuất (Hỏa cục)
-    frozenset({5, 9, 1}),   # Tỵ – Dậu – Sửu (Kim cục)
-    frozenset({11, 3, 7}),  # Hợi – Mão – Mùi (Mộc cục)
-]
-# Lục hợp — the six harmony pairs.
-_LUC_HOP = [
-    frozenset({0, 1}), frozenset({2, 11}), frozenset({3, 10}),
-    frozenset({4, 9}), frozenset({5, 8}), frozenset({6, 7}),
-]
-# Lục hại — the six harm pairs.
-_LUC_HAI = [
-    frozenset({0, 7}), frozenset({1, 6}), frozenset({2, 5}),
-    frozenset({3, 4}), frozenset({8, 11}), frozenset({9, 10}),
-]
+# Tam hợp, lục hợp and lục hại used to be three frozenset tables right here — a third copy of the
+# same doctrine, alongside ``canon``'s and ``tuvi``'s. They now come from the one canonical relation
+# layer, which is also the only place that knows tương hình and tương phá exist.
+#
+# **That copy was also wrong, and had been since it was written.** The tam hợp table held the four
+# *three*-branch triangles (``frozenset({8, 0, 4})``), and the test was ``frozenset({ba, bb}) in
+# _TAM_HOP`` — a two-element set can never equal a three-element one, so the branch went unreached
+# on every chart ever compared. ``SIGNAL_BRANCH_TAM_HOP`` is the first member of
+# :data:`_STRONG_HARMONY`, so the strongest harmony this module declares was unreachable and a
+# trine pairing read as *no branch relation at all*. Nothing pointed at it: the comparison still
+# rendered, still produced a verdict, and the only symptom was a verdict one band lower than it
+# should have been. Reading the answer from the canonical layer removes the copy and the bug
+# together; ``check_fate_reader`` pins one pair per signal so it cannot come back.
 
 
 def _t(vi: str, en: str, lang: str) -> str:
@@ -132,6 +130,36 @@ _HARD_CONFLICT = frozenset({SIGNAL_BRANCH_LUC_XUNG, SIGNAL_ELEMENT_OVERCOMING})
 #: Friction that is real but does not, on its own, define the pairing.
 _SOFT_CONFLICT = frozenset({SIGNAL_BRANCH_LUC_HAI, SIGNAL_MENH_XUNG})
 
+#: The **declared projection** from a canonical relation code to this module's con giáp signal.
+#: Tương hình and tương phá are canonical relations that this comparison deliberately does **not**
+#: turn into a signal: the signal set and the precedence in :func:`_verdict` are a published contract
+#: about what decides a verdict, and quietly adding two new conflict classes would move verdicts on
+#: charts nobody re-read. The projection is a table so that omission is visible and revisitable
+#: rather than an accident of where the ``if`` chain stopped.
+_BRANCH_SIGNALS = {
+    _relations.REL_SAME_BRANCH: SIGNAL_BRANCH_SAME,
+    _relations.REL_TAM_HOP: SIGNAL_BRANCH_TAM_HOP,
+    _relations.REL_LIU_HE: SIGNAL_BRANCH_LUC_HOP,
+    _relations.REL_LUC_XUNG: SIGNAL_BRANCH_LUC_XUNG,
+    _relations.REL_LUC_HAI: SIGNAL_BRANCH_LUC_HAI,
+    _relations.REL_TUONG_HINH: SIGNAL_NONE,
+    _relations.REL_TUONG_PHA: SIGNAL_NONE,
+    _relations.REL_NO_RELATION: SIGNAL_NONE,
+}
+
+#: The same projection for the two Mệnh palaces, which read harmony more coarsely: a trine and a lục
+#: hợp are one signal there, because a palace position is a weaker claim than a birth year.
+_MENH_SIGNALS = {
+    _relations.REL_SAME_BRANCH: SIGNAL_MENH_SAME,
+    _relations.REL_TAM_HOP: SIGNAL_MENH_HARMONY,
+    _relations.REL_LIU_HE: SIGNAL_MENH_HARMONY,
+    _relations.REL_LUC_XUNG: SIGNAL_MENH_XUNG,
+    _relations.REL_LUC_HAI: SIGNAL_NONE,
+    _relations.REL_TUONG_HINH: SIGNAL_NONE,
+    _relations.REL_TUONG_PHA: SIGNAL_NONE,
+    _relations.REL_NO_RELATION: SIGNAL_NONE,
+}
+
 
 def _element_points(ea: str | None, eb: str | None, lang: str,
                     harmonies: list, conflicts: list) -> str:
@@ -168,42 +196,41 @@ def _element_points(ea: str | None, eb: str | None, lang: str,
 
 def _branch_points(ba: int | None, bb: int | None, lang: str,
                    harmonies: list, conflicts: list, neutral: list) -> str:
-    """Name and describe the year-branch (con giáp) relationship."""
+    """Name and describe the year-branch (con giáp) relationship.
+
+    The relationship itself is *read*, never computed here — :func:`_relations.relation` is the one
+    answer, and :data:`_BRANCH_SIGNALS` says which signal each code becomes.
+    """
     if ba is None or bb is None:
         return SIGNAL_NONE
-    pair = frozenset({ba, bb})
     na, nb = _chi_name(ba, lang), _chi_name(bb, lang)
-    if ba == bb:
+    signal = _BRANCH_SIGNALS.get(_relations.relation(ba, bb), SIGNAL_NONE)
+    if signal == SIGNAL_BRANCH_SAME:
         neutral.append(_t(
             f"Cùng tuổi {na}: chung nhịp sống và cách nhìn, nhưng cũng dễ giống nhau ở điểm yếu.",
             f"Same {na} sign: a shared rhythm and outlook, though they can share the same blind spots too.",
             lang))
-        return SIGNAL_BRANCH_SAME
-    if pair in _TAM_HOP:
+    elif signal == SIGNAL_BRANCH_TAM_HOP:
         harmonies.append(_t(
             f"Tam hợp ({na} – {nb}): một trong những bộ hợp mạnh nhất, dễ tin tưởng và hỗ trợ nhau lâu dài.",
             f"Tam hợp trine ({na} – {nb}): one of the strongest harmonies — lasting trust and mutual support.",
             lang))
-        return SIGNAL_BRANCH_TAM_HOP
-    if pair in _LUC_HOP:
+    elif signal == SIGNAL_BRANCH_LUC_HOP:
         harmonies.append(_t(
             f"Lục hợp ({na} – {nb}): hai con giáp hợp nhau, phối hợp ăn ý trong đời thường.",
             f"Lục hợp harmony ({na} – {nb}): a compatible pair that works well together day to day.",
             lang))
-        return SIGNAL_BRANCH_LUC_HOP
-    if abs(ba - bb) == 6:
+    elif signal == SIGNAL_BRANCH_LUC_XUNG:
         conflicts.append(_t(
             f"Lục xung ({na} – {nb}): hai tuổi xung nhau, quan điểm dễ trái chiều, cần kiên nhẫn dung hoà.",
             f"Lục xung clash ({na} – {nb}): opposing signs whose views often differ — patience and balance are needed.",
             lang))
-        return SIGNAL_BRANCH_LUC_XUNG
-    if pair in _LUC_HAI:
+    elif signal == SIGNAL_BRANCH_LUC_HAI:
         conflicts.append(_t(
             f"Lục hại ({na} – {nb}): dễ có hiểu lầm ngấm ngầm, nên thẳng thắn để tránh tổn thương.",
             f"Lục hại harm ({na} – {nb}): prone to quiet misunderstandings — candour helps avoid hurt.",
             lang))
-        return SIGNAL_BRANCH_LUC_HAI
-    return SIGNAL_NONE
+    return signal
 
 
 def _balance_points(ca: dict, cb: dict, lang: str, harmonies: list) -> str:
@@ -232,30 +259,27 @@ def _balance_points(ca: dict, cb: dict, lang: str, harmonies: list) -> str:
 
 def _menh_points(ma: int | None, mb: int | None, lang: str,
                  harmonies: list, conflicts: list) -> str:
-    """The two Mệnh palaces' branch relationship, as a signal."""
+    """The two Mệnh palaces' branch relationship, as a signal — read from the canonical layer."""
     if ma is None or mb is None:
         return SIGNAL_NONE
-    pair = frozenset({ma, mb})
     na, nb = _chi_name(ma, lang), _chi_name(mb, lang)
-    if ma == mb:
+    signal = _MENH_SIGNALS.get(_relations.relation(ma, mb), SIGNAL_NONE)
+    if signal == SIGNAL_MENH_SAME:
         harmonies.append(_t(
             f"Cung Mệnh đồng vị ({na}): cách an thân lập mệnh gần gũi, dễ chia sẻ giá trị sống.",
             f"Mệnh palaces align ({na}): similar core dispositions and shared values.",
             lang))
-        return SIGNAL_MENH_SAME
-    if pair in _LUC_HOP or pair in _TAM_HOP:
+    elif signal == SIGNAL_MENH_HARMONY:
         harmonies.append(_t(
             f"Cung Mệnh hợp vị ({na} – {nb}): hướng đi trong đời của hai người bổ trợ cho nhau.",
             f"Mệnh palaces in harmony ({na} – {nb}): life directions that reinforce one another.",
             lang))
-        return SIGNAL_MENH_HARMONY
-    if abs(ma - mb) == 6:
+    elif signal == SIGNAL_MENH_XUNG:
         conflicts.append(_t(
             f"Cung Mệnh xung vị ({na} – {nb}): mục tiêu sống đôi khi ngược chiều, cần tôn trọng khác biệt.",
             f"Mệnh palaces oppose ({na} – {nb}): life goals may pull in different directions — respect the difference.",
             lang))
-        return SIGNAL_MENH_XUNG
-    return SIGNAL_NONE
+    return signal
 
 
 def _verdict(signals: set[str], lang: str) -> str:

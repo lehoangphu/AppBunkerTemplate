@@ -21,6 +21,7 @@ from .layers import ZIWEI_LAYER, ZiWeiPalaceStem
 from . import ten_gods as _ten_gods_table
 from . import strength as _strength_rules
 from . import provenance as _annual_provenance
+from . import relations as _relations
 from .lunar import (
     CAN,
     CHI,
@@ -69,14 +70,20 @@ PALACE_NAMES = [
 # reading (Điền Trạch at Dần called "the facing palace" of Tật Ách at Ngọ — Dần·Ngọ·Tuất is a trine,
 # and the palace facing Ngọ is Tý), so the words are pinned to these two functions and the brief hands
 # the model the finished table instead of the arithmetic.
+#
+# **The arithmetic itself no longer lives here.** It lives once, in :mod:`fate_reader.relations`, and
+# these three functions are the tử vi board's *projection* of it. Keeping a second copy here was not
+# a duplication anyone would notice going wrong — both said the same thing about xung and tam hợp —
+# but it meant this layer could never see lục hợp, lục hại, tương hình or tương phá at all, and a
+# relation the engine cannot name is one the narrative names for itself.
 def opposite_branch(branch: int) -> int:
     """The branch **xung chiếu** (facing) ``branch`` — always six away, never four."""
-    return (branch + 6) % 12
+    return _relations.opposite(branch)
 
 
 def tam_hop_branches(branch: int) -> tuple[int, int]:
     """The two branches in **tam hợp** with ``branch`` — four either side, never six."""
-    return (branch + 4) % 12, (branch + 8) % 12
+    return _relations.trine_partners(branch)
 
 
 #: The four relationships a reading is allowed to name between two palaces.
@@ -85,6 +92,23 @@ REL_TAM_HOP = "tam hợp"
 REL_XUNG = "xung chiếu"
 REL_NONE = "không liên hệ"
 
+#: The **declared projection** from the canonical code to this board's vocabulary. It is deliberately
+#: lossy: a palace only *reaches* another by holding it, trining it or facing it, so lục hợp, lục
+#: hại, tương hình and tương phá are real relations that do not put a tứ hóa in touch with Mệnh, and
+#: they project to "không liên hệ" here. Lossy is fine; **silent** is not, which is why the mapping
+#: is a table rather than a chain of ``if``\ s that quietly omits four codes. The full answer is
+#: always available from ``canon.branch_relations_between``.
+_REL_FROM_CANONICAL = {
+    _relations.REL_SAME_BRANCH: REL_SAME,
+    _relations.REL_TAM_HOP: REL_TAM_HOP,
+    _relations.REL_LUC_XUNG: REL_XUNG,
+    _relations.REL_LIU_HE: REL_NONE,
+    _relations.REL_LUC_HAI: REL_NONE,
+    _relations.REL_TUONG_HINH: REL_NONE,
+    _relations.REL_TUONG_PHA: REL_NONE,
+    _relations.REL_NO_RELATION: REL_NONE,
+}
+
 
 def branch_relation(a: int, b: int) -> str:
     """How branch ``a`` stands to branch ``b``: same palace, tam hợp, xung chiếu, or unrelated.
@@ -92,16 +116,13 @@ def branch_relation(a: int, b: int) -> str:
     "Unrelated" is a real answer and the important one. A tứ hóa landing in a palace that neither
     holds, trines nor faces Mệnh does **not** shape the person, and a reading that says it does is
     reasoning by association; :func:`hoa_relations` gates that language on this function.
+
+    The geometry comes from the canonical relation layer and is only *named* here — see
+    :data:`_REL_FROM_CANONICAL` for why this board answers with four words and not seven.
     """
-    if a < 0 or b < 0:
+    if a is None or b is None or a < 0 or b < 0:
         return REL_NONE
-    if a % 12 == b % 12:
-        return REL_SAME
-    if b % 12 == opposite_branch(a):
-        return REL_XUNG
-    if b % 12 in tam_hop_branches(a):
-        return REL_TAM_HOP
-    return REL_NONE
+    return _REL_FROM_CANONICAL.get(_relations.relation(a, b), REL_NONE)
 
 
 def layer_palace_name(branch: int, menh_branch: int) -> str:
@@ -827,7 +848,7 @@ class Chart:
                     "borrowedFrom": (
                         ""
                         if any(s["kind"] == "chính" for s in p.stars)
-                        else CHI[(p.branch + 6) % 12]
+                        else CHI[opposite_branch(p.branch)]
                     ),
                     # The finished relationships, so no consumer ever counts branches itself: exactly
                     # one palace faces this one (xung chiếu, six away) and exactly two trine it (tam
@@ -844,7 +865,7 @@ class Chart:
                         if any(s["kind"] == "chính" for s in p.stars)
                         else [
                             s["name"] + (f" ({s['bright']})" if s.get("bright") else "")
-                            for s in by_branch[(p.branch + 6) % 12].stars
+                            for s in by_branch[opposite_branch(p.branch)].stars
                             if s["kind"] == "chính"
                         ]
                     ),
@@ -1334,7 +1355,7 @@ def _luu_focus(ordered: list[Palace], view_chi: int, cach_cuc: list[dict]) -> di
         for s in palace.stars
         if s["kind"] == "chính"
     ]
-    opposite = ordered[(view_chi + 6) % 12]
+    opposite = ordered[opposite_branch(view_chi)]
     natal_sat = _sat_tinh_at(ordered, view_chi)
     luu_sat = _sat_tinh_at(ordered, view_chi, "L.")
     # The other flowing stars, with the sát tinh already listed above filtered out so the two lines
@@ -1781,7 +1802,7 @@ def _build_dai_van(
         palace = ordered[branch]
         start = cuc + i * 10
         chinh_tinh = [s["name"] for s in palace.stars if s["kind"] == "chính"]
-        opposite = ordered[(branch + 6) % 12]
+        opposite = ordered[opposite_branch(branch)]
         borrowed = [s["name"] for s in opposite.stars if s["kind"] == "chính"]
         hoa = _hoa_placement(ordered, palace.can)
         # The second layer: where each hóa lands once the palaces are re-anchored on this period.
@@ -2391,7 +2412,7 @@ def _cach_cuc(ordered: list[Palace], menh: int) -> list[dict]:
     ``completeWithBorrowed`` records the other reading. Keeping both lets the brief require the
     reading to *say* which rule it is applying, instead of asserting an absence it elsewhere denies.
     """
-    branches = [menh, (menh + 4) % 12, (menh + 8) % 12, (menh + 6) % 12]
+    branches = [menh, *tam_hop_branches(menh), opposite_branch(menh)]
     placed = {
         s["name"]
         for b in branches
@@ -2402,7 +2423,7 @@ def _cach_cuc(ordered: list[Palace], menh: int) -> list[dict]:
     for b in branches:
         if any(s["kind"] == "chính" for s in ordered[b].stars):
             continue
-        source = (b + 6) % 12
+        source = opposite_branch(b)
         for s in ordered[source].stars:
             if s["kind"] != "chính" or s["name"] in placed:
                 continue
@@ -2577,7 +2598,7 @@ def _highlights(ordered: list[Palace], menh: int, than: int, cuc: int, balance: 
 
     # Thiên Di faces Mệnh for life, so its stars colour the personality as much as Mệnh's own do —
     # a fallen star or a sát tinh there is why an outwardly easy-going Mệnh reads harder inside.
-    facing = ordered[(menh + 6) % 12]
+    facing = ordered[opposite_branch(menh)]
     facing_chinh = [
         s["name"] + (f" ({s['bright']})" if s.get("bright") else "")
         for s in facing.stars
@@ -2595,6 +2616,9 @@ def _highlights(ordered: list[Palace], menh: int, than: int, cuc: int, balance: 
         {
             "hoa": s["name"],
             "palace": p.name,
+            # The chi as well as its name: a published relation that does not say which branch it
+            # was measured from cannot be re-derived, and the timeline audit refuses that.
+            "branch": p.branch,
             "branchName": CHI[p.branch],
             "relMenh": branch_relation(p.branch, menh),
             "relQuan": branch_relation(p.branch, (menh - PALACE_NAMES.index("Quan Lộc")) % 12),

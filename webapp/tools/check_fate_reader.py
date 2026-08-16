@@ -92,6 +92,17 @@ invariant that catches the whole class of error rather than the one instance of 
     refused by the synthesis licence unless a named rule supports it — with the audit catching a
     record that claims a licence it was not given, and a geometry rule unable to be fired by a
     palace's star list at all.
+25. **Quan hệ địa chi is computed in exactly one place, covers the whole doctrine, and is not a
+    pair.** `fate_reader.relations` is the single table — lục hợp, lục xung, tam hợp, lục hại,
+    tương hình (tam hình, vô lễ, tự hình) and tương phá — with a declared precedence, a
+    ``participants`` tuple of one, two or three branches, and a lossless
+    ``relations_between``. The audit has three parts: the table's own shape and the pinned
+    regressions (Tỵ–Thân = LIU_HE, Mão–Tuất = LIU_HE, Tý–Mão = TUONG_HINH, Mão–Ngọ = TUONG_PHA);
+    a **source lint** that fails if branch-relation arithmetic (`(x ± 6) % 12`, `abs(...) == 6`,
+    a frozenset pair table) reappears anywhere outside that module; and a **timeline sweep** that
+    re-derives every relation the engine published — on every palace, every đại vận and the lưu
+    niên of every fixture chart — from the canonical answer, so a second implementation cannot be
+    right by luck.
 """
 
 from __future__ import annotations
@@ -104,7 +115,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fate_reader import (  # noqa: E402
-    bazi, canon, layers, llm, pdf, provenance, render, strength, synthesis, ten_gods, tuvi,
+    bazi, canon, compare, layers, llm, pdf, provenance, relations, render, strength, synthesis,
+    ten_gods, tuvi,
 )
 from fate_reader.llm import (  # noqa: E402
     _chart_brief,
@@ -1942,6 +1954,373 @@ def check_canonical_facts(chart: dict) -> None:
                 )
 
 
+def check_branch_relation_layer() -> None:
+    """(25a) The canonical relation table itself: shape, coverage, precedence and the pins.
+
+    The table is small enough to state completely, so it is asserted completely rather than sampled.
+    """
+    # Coverage — every code the doctrine names has at least one group, and the two that were missing
+    # entirely before this check existed are named explicitly so they cannot quietly go away again.
+    for code in (relations.REL_LIU_HE, relations.REL_LUC_XUNG, relations.REL_TAM_HOP,
+                 relations.REL_LUC_HAI, relations.REL_TUONG_HINH, relations.REL_TUONG_PHA):
+        check(code in relations.BRANCH_RELATIONS, f"relations: thiếu mã quan hệ {code}")
+        check(bool(relations.groups_for(code)), f"relations: mã {code} không có nhóm nào")
+
+    expected_counts = {
+        relations.REL_LUC_XUNG: 6,
+        relations.REL_LIU_HE: 6,
+        relations.REL_TAM_HOP: 4,
+        relations.REL_LUC_HAI: 6,
+        relations.REL_TUONG_HINH: 7,   # 2 tam hình + 1 vô lễ + 4 tự hình
+        relations.REL_TUONG_PHA: 6,
+    }
+    for code, want in expected_counts.items():
+        got = len(relations.groups_for(code))
+        check(got == want, f"relations: {code} phải có {want} nhóm, đang có {got}")
+
+    # The data model: participants, not "the pair". A group is sorted, unique, 1–3 members, and its
+    # kind agrees with its size — which is what lets tự hình (one) and tam hình (three) exist at all.
+    ids: set[str] = set()
+    for group in relations.GROUPS:
+        members = group.participants
+        check(
+            list(members) == sorted(set(members)) and 1 <= len(members) <= 3,
+            f"relations: nhóm {group.group_id} có participants bất thường {members}",
+        )
+        check(all(0 <= b <= 11 for b in members), f"relations: {group.group_id} có chi ngoài 0–11")
+        expected_kind = {1: relations.KIND_SELF, 2: relations.KIND_PAIR, 3: relations.KIND_TRIAD}
+        check(
+            group.kind == expected_kind[len(members)],
+            f"relations: {group.group_id} khai kind={group.kind} nhưng có {len(members)} chi",
+        )
+        check(group.group_id not in ids, f"relations: trùng group_id {group.group_id}")
+        check(bool(group.table_id), f"relations: {group.group_id} không khai bảng nguồn")
+        ids.add(group.group_id)
+
+    # Total, symmetric, and inside the declared vocabulary — on all 144 ordered pairs.
+    for a in range(12):
+        for b in range(12):
+            code = relations.relation(a, b)
+            check(code in relations.BRANCH_RELATIONS, f"relations: mã lạ {code} cho {a}-{b}")
+            check(code == relations.relation(b, a), f"relations: {a}-{b} không đối xứng")
+            check(
+                relations.relation(a, b) == canon.branch_relation(a, b),
+                f"relations: canon và relations trả lời khác nhau cho {a}-{b}",
+            )
+            if a != b:
+                codes = relations.relation_codes(a, b)
+                check(
+                    (codes[0] if codes else relations.REL_NO_RELATION) == code,
+                    f"relations: mã công bố cho {a}-{b} không phải mã đầu theo thứ tự ưu tiên",
+                )
+                # Lossless: nothing a group knows about the pair is dropped by the precedence.
+                for group in relations.relations_between(a, b):
+                    check(
+                        group.code in codes,
+                        f"relations: nhóm {group.group_id} phủ {a}-{b} nhưng không có trong codes",
+                    )
+
+    # Every branch has exactly one facing, one lục hợp and two trine partners — the generators and
+    # the tables are two views of one doctrine and may not disagree.
+    for b in range(12):
+        check(relations.opposite(b) == (b + 6) % 12, f"relations: xung của {b} sai")
+        check(
+            relations.relation(b, relations.opposite(b)) == relations.REL_LUC_XUNG,
+            f"relations: {b} và chi đối diện không phải lục xung",
+        )
+        partner = relations.liu_he_partner(b)
+        check(
+            relations.relation(b, partner) == relations.REL_LIU_HE,
+            f"relations: lục hợp của {b} là {partner} nhưng bảng không xác nhận",
+        )
+        for trine in relations.trine_partners(b):
+            check(
+                relations.relation(b, trine) == relations.REL_TAM_HOP,
+                f"relations: {b}-{trine} phải là tam hợp",
+            )
+
+    # (3) The pinned regressions from the task — the four that were wrong or unanswerable before.
+    pins = (
+        (5, 8, relations.REL_LIU_HE, "Tỵ – Thân"),
+        (3, 10, relations.REL_LIU_HE, "Mão – Tuất"),
+        (0, 3, relations.REL_TUONG_HINH, "Tý – Mão"),
+        (3, 6, relations.REL_TUONG_PHA, "Mão – Ngọ"),
+    )
+    for a, b, want, label in pins:
+        got = relations.relation(a, b)
+        check(got == want, f"relations: {label} phải là {want}, đang là {got}")
+
+    # …and the precedence that makes two of those pins non-obvious, stated as its own assertion.
+    # Tỵ–Thân is a lục hợp *and* a tương hình *and* a tương phá; the pin above is only meaningful
+    # alongside the fact that the engine still knows about the other two.
+    ty_than = {g.code for g in relations.relations_between(5, 8)}
+    check(
+        ty_than == {relations.REL_LIU_HE, relations.REL_TUONG_HINH, relations.REL_TUONG_PHA},
+        f"relations: Tỵ – Thân phải đồng thời là lục hợp / tương hình / tương phá, đang là {ty_than}",
+    )
+    check(
+        relations.relation(2, 11) == relations.REL_LIU_HE,
+        "relations: Dần – Hợi là lục hợp (thắng tương phá) theo thứ tự ưu tiên",
+    )
+    check(
+        relations.relation(2, 5) == relations.REL_LUC_HAI,
+        "relations: Dần – Tỵ là lục hại (thắng tương hình) theo thứ tự ưu tiên",
+    )
+    check(
+        relations.relation(7, 10) == relations.REL_TUONG_HINH,
+        "relations: Mùi – Tuất là tương hình (thắng tương phá) theo thứ tự ưu tiên",
+    )
+
+    # (4) Multi-branch groups: a tam hình only exists when all three are on the board, and a tự hình
+    # only when the branch is there twice. Neither can be asked of a pair, which is the point.
+    vo_an = [g.group_id for g in relations.relations_among([2, 5, 8])
+             if g.code == relations.REL_TUONG_HINH]
+    check(vo_an == ["TUONG_HINH:DAN_TI_THAN"], f"relations: tam hình Dần–Tỵ–Thân không thành: {vo_an}")
+    check(
+        not [g for g in relations.relations_among([2, 5]) if g.kind == relations.KIND_TRIAD],
+        "relations: tam hình thành lập khi mới có hai chi",
+    )
+    tri_the = [g.group_id for g in relations.relations_among([1, 7, 10])
+               if g.code == relations.REL_TUONG_HINH]
+    check(tri_the == ["TUONG_HINH:SUU_MUI_TUAT"], f"relations: tam hình Sửu–Mùi–Tuất không thành: {tri_the}")
+    for branch in (4, 6, 9, 11):
+        selves = [g.group_id for g in relations.relations_among([branch, branch])]
+        check(
+            selves == [f"TUONG_HINH:{relations.branch_code(branch)}"],
+            f"relations: tự hình của chi {branch} không thành: {selves}",
+        )
+        check(
+            not relations.relations_among([branch]),
+            f"relations: chi {branch} một mình đã thành tự hình",
+        )
+        check(
+            relations.relation(branch, branch) == relations.REL_SAME_BRANCH,
+            f"relations: {branch}-{branch} phải công bố SAME_BRANCH theo thứ tự ưu tiên",
+        )
+
+    # Bad input is a real answer, not an exception.
+    for bad in (None, -1, "x"):
+        check(
+            relations.relation(bad, 0) == relations.REL_NO_RELATION,
+            f"relations: đầu vào {bad!r} phải trả NO_RELATION",
+        )
+
+    # The consumers' projections, pinned one pair per code. ``compare`` used to test a two-branch
+    # ``frozenset`` for membership of a list of **three**-branch tam hợp frozensets, which can never
+    # be true — so the strongest harmony it declares was silently unreachable and a trine pairing
+    # read as "no branch relation at all". Reading the answer from the canonical layer fixed it, and
+    # this pins the fix rather than leaving it to be re-broken.
+    projections = (
+        (0, 4, compare.SIGNAL_BRANCH_TAM_HOP, compare.SIGNAL_MENH_HARMONY, "Tý – Thìn"),
+        (0, 1, compare.SIGNAL_BRANCH_LUC_HOP, compare.SIGNAL_MENH_HARMONY, "Tý – Sửu"),
+        (0, 6, compare.SIGNAL_BRANCH_LUC_XUNG, compare.SIGNAL_MENH_XUNG, "Tý – Ngọ"),
+        (0, 7, compare.SIGNAL_BRANCH_LUC_HAI, compare.SIGNAL_NONE, "Tý – Mùi"),
+        (0, 0, compare.SIGNAL_BRANCH_SAME, compare.SIGNAL_MENH_SAME, "Tý – Tý"),
+        (0, 3, compare.SIGNAL_NONE, compare.SIGNAL_NONE, "Tý – Mão (tương hình)"),
+        (3, 6, compare.SIGNAL_NONE, compare.SIGNAL_NONE, "Mão – Ngọ (tương phá)"),
+    )
+    for a, b, branch_signal, menh_signal, name in projections:
+        bins: list[list] = [[], [], []]
+        got = compare._branch_points(a, b, "vi", *bins)  # noqa: SLF001 — the projection is the contract.
+        check(got == branch_signal, f"compare: con giáp {name} phải cho {branch_signal}, đang cho {got}")
+        bins = [[], []]
+        got = compare._menh_points(a, b, "vi", *bins)  # noqa: SLF001
+        check(got == menh_signal, f"compare: cung Mệnh {name} phải cho {menh_signal}, đang cho {got}")
+
+    # ``tuvi``'s four display words are a declared projection of the seven codes, and it must stay a
+    # projection: a code with no entry would silently read as "không liên hệ".
+    for code in relations.BRANCH_RELATIONS:
+        check(
+            code in tuvi._REL_FROM_CANONICAL,  # noqa: SLF001 — the table is the contract.
+            f"tuvi: mã {code} không có trong bảng chiếu sang từ hiển thị",
+        )
+
+
+#: Branch-relation arithmetic, as it looks in source. Six is only ever xung chiếu and the trine test
+#: is only ever tam hợp, so either one appearing outside the canonical module is a second
+#: implementation by definition — which is exactly how three of them accumulated.
+_RELATION_ARITHMETIC = {
+    "chi đối diện (x ± 6) % 12": re.compile(r"[+\-]\s*6\s*\)\s*%\s*12"),
+    "phép thử xung % 12 == 6": re.compile(r"%\s*12\s*==\s*6\b"),
+    "phép thử xung abs(...) == 6": re.compile(r"abs\s*\([^()]*\)\s*==\s*6\b"),
+    "phép thử tam hợp % 12 in (4, 8)": re.compile(r"%\s*12\s+in\s*\(\s*4\s*,\s*8\s*\)"),
+    "sinh tam hợp (x+4, x+8) % 12": re.compile(r"\+\s*4\s*\)\s*%\s*12.*\+\s*8\s*\)\s*%\s*12"),
+    "bảng cặp chi frozenset": re.compile(r"frozenset\s*\(\s*[({]\s*\d+\s*,\s*\d+\s*[)}]"),
+}
+
+#: The only file allowed to contain it.
+_RELATION_SOURCE = "relations.py"
+
+
+def check_branch_relation_sources() -> None:
+    """(25b) The source lint: no branch-relation logic outside the canonical layer.
+
+    A behavioural check can only prove that the copies currently *agree*; it cannot stop a fourth one
+    being added tomorrow. This walks the engine's own source and fails on the arithmetic itself, which
+    is the only form of "there is exactly one implementation" that survives the next change.
+    """
+    package = Path(__file__).resolve().parents[1] / "fate_reader"
+    scanned = 0
+    for path in sorted(package.glob("*.py")):
+        if path.name == _RELATION_SOURCE:
+            continue
+        scanned += 1
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            for label, pattern in _RELATION_ARITHMETIC.items():
+                if pattern.search(line):
+                    check(
+                        False,
+                        f"relations: {path.name}:{number} tự tính quan hệ địa chi ({label}) — "
+                        f"phải gọi fate_reader.relations: {line.strip()[:90]}",
+                    )
+    check(scanned >= 10, f"relations: lint chỉ quét được {scanned} module — đường dẫn sai?")
+    check(
+        (package / _RELATION_SOURCE).is_file(),
+        "relations: không tìm thấy lớp quan hệ địa chi chuẩn",
+    )
+
+
+#: Which anchor each published relation field is measured against. Stated here so the sweep below
+#: re-derives the answer from the canonical layer instead of trusting the field it is checking.
+_RELATION_FIELD_ANCHORS = ("relMenh", "relQuan", "relLuuMenh")
+
+
+def check_branch_relation_timeline(chart: dict, label: str) -> None:
+    """(25c) The timeline sweep: every relation the engine published, re-derived.
+
+    Natal palaces, every đại vận and the lưu niên — including the tứ hóa rows, which are where the
+    relation decides whether a claim may be made at all (``shapesCore``). One walk over the finished
+    chart, so a field that is added later is covered the day it appears.
+    """
+    menh = int((chart.get("menh") or {}).get("branch", -1))
+    quan = (menh - tuvi.PALACE_NAMES.index("Quan Lộc")) % 12 if menh >= 0 else -1
+    luu_menh = int((chart.get("luuNien") or {}).get("menhBranch", -1))
+    anchors = {"relMenh": menh, "relQuan": quan, "relLuuMenh": luu_menh}
+    allowed = {tuvi.REL_SAME, tuvi.REL_TAM_HOP, tuvi.REL_XUNG, tuvi.REL_NONE}
+
+    seen = 0
+
+    def visit(node, path: str) -> None:
+        nonlocal seen
+        if isinstance(node, dict):
+            fields = [key for key in _RELATION_FIELD_ANCHORS if key in node]
+            if fields:
+                branch = node.get("branch")
+                check(
+                    isinstance(branch, int),
+                    f"{label}: {path} công bố quan hệ nhưng không kèm chi để kiểm chứng",
+                )
+                for key in fields:
+                    value = node.get(key)
+                    anchor = anchors.get(key, -1)
+                    check(value in allowed, f"{label}: {path}.{key} dùng từ lạ {value!r}")
+                    if isinstance(branch, int) and anchor >= 0:
+                        seen += 1
+                        expected = tuvi.branch_relation(branch, anchor)
+                        check(
+                            value == expected,
+                            f"{label}: {path}.{key} = {value!r}, lớp chuẩn trả {expected!r} "
+                            f"(chi {branch} so với {anchor})",
+                        )
+                if "shapesCore" in node:
+                    reaches = (node.get("relMenh") != tuvi.REL_NONE
+                               or node.get("relQuan") != tuvi.REL_NONE)
+                    check(
+                        bool(node.get("shapesCore")) == reaches,
+                        f"{label}: {path}.shapesCore không khớp quan hệ đã công bố",
+                    )
+            for key, value in node.items():
+                visit(value, f"{path}.{key}")
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                visit(value, f"{path}[{index}]")
+
+    visit(chart, "chart")
+    check(seen > 0, f"{label}: không tìm thấy trường quan hệ nào để kiểm — sweep đã hỏng?")
+
+    # The published per-palace table, on every layer that publishes one: the facing palace and the
+    # two trines must be the canonical answer, and the two sets may never intersect.
+    tables = [("nguyên cục", chart.get("palaceRelations") or [])]
+    for period in chart.get("daiVan") or []:
+        rows = period.get("palaceRelations")
+        if rows:
+            tables.append((f"đại vận {period.get('index')}", rows))
+    for layer_label, rows in tables:
+        by_branch = {row.get("branch"): row for row in rows if isinstance(row.get("branch"), int)}
+        for branch, row in by_branch.items():
+            facing = by_branch.get(relations.opposite(branch))
+            if facing:
+                check(
+                    row.get("xungPalace") == facing.get("palace"),
+                    f"{label}/{layer_label}: chi {branch} ghi xung = {row.get('xungPalace')}, "
+                    f"lớp chuẩn trả {facing.get('palace')}",
+                )
+            trine_names = {t.get("palace") for t in row.get("tamHopPalaces") or []}
+            expected = {by_branch[b].get("palace") for b in relations.trine_partners(branch)
+                        if b in by_branch}
+            check(
+                trine_names == expected,
+                f"{label}/{layer_label}: chi {branch} ghi tam hợp {trine_names}, "
+                f"lớp chuẩn trả {expected}",
+            )
+            check(
+                row.get("xungPalace") not in trine_names,
+                f"{label}/{layer_label}: chi {branch} có cung vừa xung vừa tam hợp — bất khả",
+            )
+
+
+def check_branch_relation_facts(chart: dict) -> None:
+    """(25d) The fact layer speaks the same table, and a three-branch group survives into it."""
+    layer = canon.canonical_facts(chart, 3)
+    facts = layer["families"][canon.FAMILY_BRANCH_RELATION]
+    check(bool(facts), "canon: lá số không sinh ra dữ kiện quan hệ địa chi nào")
+    for fact in facts:
+        detail = fact["detail"]
+        members = detail.get("participants") or []
+        check(
+            1 <= len(members) <= 3 and list(members) == sorted(set(members)),
+            f"canon: {fact['factId']} có participants bất thường {members}",
+        )
+        check(
+            fact["value"] in canon.BRANCH_RELATIONS,
+            f"canon: {fact['factId']} mang mã lạ {fact['value']}",
+        )
+        check(
+            detail.get("sourceId") == relations.SOURCE_ID,
+            f"canon: {fact['factId']} không khai nguồn bảng quan hệ",
+        )
+        if len(members) == 2:
+            a, b = members
+            check(
+                fact["value"] == relations.relation(a, b),
+                f"canon: {fact['factId']} = {fact['value']}, lớp chuẩn trả "
+                f"{relations.relation(a, b)}",
+            )
+            also = set(detail.get("alsoCodes") or [])
+            expected_also = set(relations.relation_codes(a, b)) - {fact["value"]}
+            check(
+                also == expected_also,
+                f"canon: {fact['factId']} bỏ mất quan hệ đồng thời {expected_also - also}",
+            )
+        else:
+            group_ids = {g.group_id for g in relations.relations_among(members)}
+            check(
+                detail.get("groupId") in group_ids,
+                f"canon: {fact['factId']} khai nhóm {detail.get('groupId')} không có thật",
+            )
+
+    # A synthetic board that really does hold a tam hình produces a three-branch fact, so the shape
+    # is proven rather than merely available: the fixtures need not happen to contain one.
+    trio = canon.branch_relations_among([2, 5, 8, 0])
+    triads = [g for g in trio if g.kind == relations.KIND_TRIAD]
+    check(
+        any(g.code == relations.REL_TUONG_HINH for g in triads),
+        "canon: bàn có đủ Dần–Tỵ–Thân nhưng không sinh nhóm tam hình",
+    )
+
+
 def check_rule_layer(chart: dict) -> None:
     """(20) The redesigned rule layer: every rule owes its contract, every combination one state.
 
@@ -2440,6 +2819,8 @@ def main() -> int:
     check_named_rule_cases()
     check_no_scalars()
     check_ruleset_declaration()
+    check_branch_relation_layer()
+    check_branch_relation_sources()
     for dd, mm, yy, hour, gender, view in CASES:
         chart = tuvi.build_chart(dd, mm, yy, hour, gender, view).to_dict()
         label = f"{dd}/{mm}/{yy} {hour}h {gender} xem {view}"
@@ -2451,6 +2832,7 @@ def main() -> int:
         check_brightness_disclosure(chart, label)
         check_bazi_luck(chart, label)
         check_layer_separation(chart, label)
+        check_branch_relation_timeline(chart, label)
 
     # The chart that raised the bug, pinned: its Bát Tự run is Bính Ngọ onwards from the month pillar
     # Ất Tỵ, and its 43-52 Tử Vi decade sits on Kỷ Dậu / Canh Tuất — not on the Giáp / Ất palace stems
@@ -2494,6 +2876,8 @@ def main() -> int:
     check_annual_provenance(zyzy)
     check_render_structure(zyzy)
     check_canonical_facts(zyzy)
+    check_branch_relation_timeline(zyzy, "6/5/1987 10h nữ xem 2026")
+    check_branch_relation_facts(zyzy)
     check_rule_layer(zyzy)
 
     if failures:
@@ -2535,7 +2919,13 @@ def main() -> int:
         f"và lớp dữ kiện chuẩn ({len(canon.FAMILIES)} họ) khóa sẵn vị trí sao, thế giáp, "
         "quan hệ địa chi và tên cung theo từng lớp — hình học không dựng được nếu mang tên cung, và "
         "mọi kết luận ghép từ hai dữ kiện trở lên đều phải có giấy phép tổng hợp, tổ hợp gây tranh "
-        "cãi thì chốt một trạng thái duy nhất."
+        "cãi thì chốt một trạng thái duy nhất; "
+        f"và quan hệ địa chi chỉ được tính ở một nơi — {len(relations.GROUPS)} nhóm chuẩn phủ đủ "
+        "lục hợp / lục xung / tam hợp / lục hại / tương hình (tam hình, vô lễ, tự hình) / tương phá, "
+        "mỗi nhóm mang participants 1–3 chi, thứ tự ưu tiên được khai rõ (Tỵ–Thân = LIU_HE, "
+        "Mão–Tuất = LIU_HE, Tý–Mão = TUONG_HINH, Mão–Ngọ = TUONG_PHA), lint mã nguồn chặn mọi phép "
+        "tính quan hệ nằm ngoài fate_reader.relations, và toàn bộ trường quan hệ mà engine công bố "
+        "trên 9 lá số (nguyên cục, đại vận, lưu niên, tứ hóa) đều được suy lại từ lớp chuẩn."
     )
     return 0
 

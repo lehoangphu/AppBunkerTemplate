@@ -845,7 +845,7 @@ def _borrow_source_text(chart: dict, palace: dict, period_index: int | None = No
     if branch < 0:
         return str(palace.get("borrowedFrom", ""))
     try:
-        return synthesis.branch_frames_text(chart, (branch + 6) % 12, period_index)
+        return synthesis.branch_frames_text(chart, canon.opposite_branch(branch), period_index)
     except Exception:  # pragma: no cover — a brief must never fail to build.
         _log.exception("fate_reader: borrow frame text failed")
         return str(palace.get("borrowedFrom", ""))
@@ -1937,8 +1937,8 @@ _PIPELINE_RULE_VI = (
     " DÂY CHUYỀN XỬ LÝ — BẠN LÀ KHÂU CUỐI CÙNG: dữ liệu gốc → tính toán chuẩn → DỮ KIỆN CHUẨN → "
     "khớp quy tắc → tổng hợp đã được cấp phép → BẢN LUẬN (phần của bạn). Bạn KHÔNG được làm bốn "
     "việc của các khâu trước: (1) không tự an sao hay tính lại vị trí; (2) không tự gọi tên quan hệ "
-    "giữa hai địa chi — lục hợp, lục xung, tam hợp, lục hại chỉ được nói khi bảng DỮ KIỆN CHUẨN đã "
-    "ghi đúng tên đó; (3) không tự quyết định một thế sao rơi vào cung nào — một địa chi mang tên "
+    "giữa hai địa chi — lục hợp, lục xung, tam hợp, lục hại, tương hình, tương phá chỉ được nói khi "
+    "bảng DỮ KIỆN CHUẨN đã ghi đúng tên đó; (3) không tự quyết định một thế sao rơi vào cung nào — một địa chi mang tên "
     "cung khác nhau ở mỗi lớp, hãy chép đúng nhãn engine đã render; (4) không tự ghép hai dữ kiện "
     "thành một kết luận: chỉ những bản ghi tổng hợp ĐÃ ĐƯỢC CẤP PHÉP mới được diễn đạt thành câu "
     "kết luận, còn lại phải đọc rời từng dữ kiện. Cũng không được tự chọn trường phái hay tự đặt ra "
@@ -1952,7 +1952,8 @@ _PIPELINE_RULE_EN = (
     " PROCESSING PIPELINE — YOU ARE THE LAST STAGE: raw birth data → canonical calculations → "
     "CANONICAL FACTS → rule matching → approved synthesis → NARRATIVE (your part). You may not do "
     "the earlier stages' work: (1) never recompute a placement; (2) never name a relation between "
-    "two branches yourself — lục hợp, lục xung, tam hợp and lục hại may be stated only when the "
+    "two branches yourself — lục hợp, lục xung, tam hợp, lục hại, tương hình and tương phá may be "
+    "stated only when the "
     "CANONICAL FACTS table already names them; (3) never decide which palace a configuration lands "
     "in — one branch carries a different palace name in each layer, so copy the engine's rendered "
     "label; (4) never join two facts into one conclusion: only an APPROVED synthesis record may be "

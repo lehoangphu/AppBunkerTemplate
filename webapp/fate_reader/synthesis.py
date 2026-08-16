@@ -60,6 +60,7 @@ import re
 import unicodedata
 
 from . import provenance
+from . import relations
 from dataclasses import dataclass, field
 
 # --- §11 Authority levels -------------------------------------------------------------------------
@@ -861,7 +862,7 @@ def vo_chinh_dieu_sources(chart: dict) -> dict[int, int]:
         except (TypeError, ValueError):
             continue
         if 0 <= branch <= 11:
-            out[branch] = (branch + 6) % 12
+            out[branch] = relations.opposite(branch)
     return out
 
 
@@ -3960,7 +3961,8 @@ def reading_basis(chart: dict, period_index: int | None = None) -> dict:
             note("RULE_KINH_DA_FLANK_PALACE_v1", f"địa chi {fact['detail']['branchVi']}")
     for fact in facts["families"][canon.FAMILY_BRANCH_RELATION]:
         if fact["value"] == canon.REL_LIU_HE:
-            note("RULE_BRANCH_LIU_HE_v1", f"{fact['detail']['aVi']} – {fact['detail']['bVi']}")
+            # ``participantsVi`` rather than a/b: a relation may have one, two or three members.
+            note("RULE_BRANCH_LIU_HE_v1", " – ".join(fact["detail"]["participantsVi"]))
     if facts["families"][canon.FAMILY_PALACE_MAPPING]:
         note("RULE_PALACE_LAYER_RESOLUTION_v1", "mọi tên cung trong bản luận")
 
