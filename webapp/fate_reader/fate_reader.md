@@ -3691,3 +3691,26 @@ python tools\check_fate_reader.py > audit-artifacts\test_log.txt
 - **`rejected_claims.json` is generated for the one fixture chart.** A corpus-wide refusal diff —
   every fixture, every build — would catch a gate that silently stops firing for a whole class of
   chart, and does not exist yet.
+
+### Generating the whole reading as a document
+
+`tools/fate_reader_full_report.py` regenerates one profile end to end — the chart, the eleven aspect
+summaries and deep details, the đại vận overview in its declared parts, a detail per readable period,
+the audit appendix and the engine's own basis appendix — and renders it through the same `pdf.build`
+the export route uses:
+
+```powershell
+cd webapp
+python tools\fate_reader_full_report.py audit-artifacts
+```
+
+Two things about it are deliberate. **The reading is cached to disk per section**, keyed on the
+snapshot id: the report is roughly thirty realtime-billed model calls, and a crash on section 28 must
+not re-pay for the first 27 — while a chart or ruleset change invalidates the cache rather than
+silently serving a reading of a different body. And **a section that fails is written into the
+document as a failure**, not dropped: a missing section in a PDF is indistinguishable from a section
+the engine had nothing to say about, and this is the artefact someone argues over months later.
+
+The zyzy build is 42 pages over 23 sections. Its audit appendix carries the snapshot id, the registry
+hashes, the approved-claim counts and **every** rejected claim with its reason and its sanctioned
+replacement, so the document can be checked against the five JSON artefacts without opening them.
