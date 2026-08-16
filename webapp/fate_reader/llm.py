@@ -18,6 +18,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -343,7 +344,9 @@ _TEN_GOD_RULE_VI = (
     "phải là yếu. "
     "(4) LUẬT CẶP: khi hai vế đến từ CÙNG MỘT dữ kiện — điển hình là Tỷ Kiếp vượng đi liền với Tài "
     "nhược — thì phải lấy CẢ HAI hoặc không lấy vế nào. Không được lấy vế nghe thuận ('sức tự thân "
-    "mạnh') rồi bỏ vế mang cảnh báo (tiền chung, hùn hạp, phần chia với người ngang hàng). "
+    "mạnh') rồi bỏ vế mang cảnh báo (tiền chung, hùn hạp, phần chia với người ngang hàng). Đây là "
+    "luật CÓ ĐIỀU KIỆN, không phải lệnh phải nêu: nếu mục đang viết không nói vế nào thì không phải "
+    "nêu vế nào — chỉ khi đã nói một vế mới bắt buộc nói nốt vế kia, và chỉ MỘT LẦN trong mục. "
     "(5) Các dòng 'KHÓA ĐỌC BẮT BUỘC' trong dữ liệu là ràng buộc cứng: mọi lớp — kể cả lớp hình ảnh "
     "và khối 'Nói gọn' — phải tuân theo và không được viết câu nào trái với chúng."
 )
@@ -366,7 +369,9 @@ _TEN_GOD_RULE_EN = (
     "(4) THE PAIR RULE: when two halves come from the SAME fact — typically abundant Tỷ Kiếp "
     "alongside scarce Tài — you must take BOTH or neither. Never take the flattering half ('strongly "
     "self-reliant') and drop the half that carries the warning (shared money, partnerships, dividing "
-    "the take with equals). "
+    "the take with equals). This is CONDITIONAL, not an instruction to raise it: if the section you "
+    "are writing states neither half, it owes neither — only once you have stated one must you state "
+    "the other, and only ONCE in the section. "
     "(5) The 'KHÓA ĐỌC BẮT BUỘC' (mandatory reading locks) lines in the data are hard constraints: "
     "every layer — including the picture layer and the plain-words block — must obey them and may "
     "not write a sentence that contradicts them."
@@ -418,6 +423,63 @@ _LAYER_RULE_EN = (
     "(d) at the Bát Tự layer there is no such thing as a repeated set: consecutive pillars of the "
     "sexagenary cycle cannot recur within one lifetime. 'This period repeats that one because they "
     "share a stem' is true only of Tử Vi and is always false of Bát Tự."
+)
+
+
+# --- One voice, one mention, no internal vocabulary ----------------------------------------------
+#
+# Three defects a reader found reviewing a whole shipped profile in one pass. None of them is an
+# astrology error, which is exactly why nothing caught them: the synthesis validator checks whether a
+# claim is licensed, not whether the prose is readable.
+#
+# * **The pronoun drifted inside a single section** — "bạn", then "chị", then "bà", then "người
+#   này". A reading that cannot decide who it is talking to reads as several drafts stapled
+#   together, and on a personal reading it lands as carelessness.
+# * **One message was repeated more than fifteen times** — the shared-money warning appeared in
+#   nearly every section, because every section was handed the chart's reading locks as mandatory
+#   content. See ``tuvi._reading_locks``: the locks are now scoped, and this rule is the general
+#   form of the same idea.
+# * **The terminology was never translated where it was used.** The plain-words block at the end
+#   does that job for the section as a whole, but a paragraph that opens on "Hóa Kỵ Vũ Khúc tại
+#   Điền Trạch, Triệt án ngữ" has already lost the reader by the time it arrives.
+_STYLE_RULE_VI = (
+    " XƯNG HÔ — CHỐT MỘT NGÔI DUY NHẤT: luôn gọi người xem là 'bạn', ngôi thứ hai, từ câu đầu đến "
+    "câu cuối và ở MỌI lớp (phần kĩ thuật, khối 'Nói gọn', khối hình ảnh). TUYỆT ĐỐI không dùng "
+    "'chị', 'anh', 'cô', 'chú', 'bà', 'ông', 'em', 'quý vị', và không được chuyển sang ngôi thứ ba "
+    "('người này', 'đương số', 'chủ lá số', 'cô ấy', 'anh ấy'). Giới tính trong dữ liệu chỉ dùng để "
+    "an sao và để luận, KHÔNG dùng để chọn đại từ. "
+    " MỘT Ý — MỘT LẦN: không lặp lại cùng một thông điệp, cùng một cảnh báo hay cùng một câu chốt ở "
+    "nhiều đoạn hoặc nhiều mục. Mỗi mục chỉ nói cái mà CHÍNH cung của nó nói; điều gì đã có mục "
+    "chuyên trách thì để mục đó nói. Nếu một ý buộc phải xuất hiện lại thì phải nói từ góc của cung "
+    "đang luận, bằng câu khác, và tuyệt đối không chép lại nguyên văn. "
+    " DÙNG THUẬT NGỮ THÌ DỊCH NGAY TẠI CHỖ: lần ĐẦU mỗi thuật ngữ chuyên môn xuất hiện trong mục "
+    "(tên sao, tên cung, Tuần/Triệt, tứ hóa, miếu/vượng/đắc/bình/hãm, tam hợp, xung chiếu, cách cục, "
+    "thập thần, nhật chủ, thông căn, nguyệt lệnh…) phải kèm NGAY một cụm giải thích ngắn bằng lời "
+    "thường, đặt trong ngoặc hoặc sau dấu '—', để người chưa từng đọc Tử Vi vẫn theo được câu đó. "
+    "Không dồn toàn bộ phần giải thích xuống cuối mục. "
+    " MÃ NỘI BỘ: dữ liệu chứa các mã truy vết viết HOA_CÓ_GẠCH_DƯỚI, mã span_… và tên bộ quy tắc. "
+    "Chúng TUYỆT ĐỐI không được xuất hiện trong bản luận — không trong ngoặc, không sau dấu gạch, "
+    "không viết tắt, không dù chỉ một lần. Muốn nói ý của một mã thì viết bằng lời thường."
+)
+
+_STYLE_RULE_EN = (
+    " ADDRESS — FIX ONE PERSON: always call the reader 'you', in the second person, from the first "
+    "sentence to the last and in EVERY layer (the technical pass, the plain-words block, the picture "
+    "block). Never switch to the third person ('this person', 'the native', 'the chart holder', "
+    "'she', 'he'). The gender in the data is for placing stars and reading them, never for choosing "
+    "a pronoun. "
+    " ONE POINT — ONE MENTION: never repeat the same message, the same warning or the same closing "
+    "line across paragraphs or sections. Each section says what ITS OWN palace says; anything that "
+    "has a section of its own is left to that section. If a point genuinely must reappear, it must "
+    "be said from the angle of the palace being read, in different words, never copied. "
+    " TRANSLATE THE JARGON WHERE YOU USE IT: the FIRST time each technical term appears in a section "
+    "(a star name, a palace name, Tuần/Triệt, the transformations, brightness grades, trines, facing "
+    "palaces, cách cục, the ten gods, the day master, rooting, the month command…), follow it "
+    "IMMEDIATELY with a short plain-language gloss in brackets or after an '—', so a reader who has "
+    "never read Tử Vi can follow that sentence. Do not save all the explaining for the end. "
+    " INTERNAL CODES: the data carries traceability codes written in CAPS_WITH_UNDERSCORES, span_… "
+    "ids and a ruleset id. They must NEVER appear in the reading — not in brackets, not after a "
+    "dash, not abbreviated, not once. Say what the code means in ordinary words instead."
 )
 
 _BASE_PERSONA = (
@@ -486,6 +548,7 @@ _BASE_PERSONA = (
     + _WEIGHTING_VI
     + _TEN_GOD_RULE_VI
     + _LAYER_RULE_VI
+    + _STYLE_RULE_VI
 )
 
 # The English persona mirrors the Vietnamese one so an English reader gets the same grounded,
@@ -567,6 +630,7 @@ _BASE_PERSONA_EN = (
     + _WEIGHTING_EN
     + _TEN_GOD_RULE_EN
     + _LAYER_RULE_EN
+    + _STYLE_RULE_EN
 )
 
 _ASPECT_LABELS_EN = {
@@ -614,13 +678,17 @@ def aspects() -> list[dict]:
 
 
 def _chart_brief(chart: dict, period_index: int | None = None,
-                 focus_layer: str | None = None, all_periods: bool = False) -> str:
+                 focus_layer: str | None = None, all_periods: bool = False,
+                 lock_scope: tuple[str, ...] = ()) -> str:
     """A compact textual snapshot of the chart for the model to reason over.
 
     ``period_index`` and ``focus_layer`` are the **section controller's** choices, never the model's:
     which đại vận this section reports, and which layer its palace names must be labelled with. They
     reach the brief so palace tokens are rendered here, finished, instead of being assembled in prose
     out of a palace name and a layer word — which is how "Mệnh vận" came to exist.
+
+    ``lock_scope`` is the same kind of choice for the chart's reading locks: which of them this
+    section is the place to *state*, and which are constraints it must merely not contradict.
     """
     lunar = chart["lunar"]
     lines = [
@@ -693,7 +761,7 @@ def _chart_brief(chart: dict, period_index: int | None = None,
         + " — đây CHỈ là bảng đếm chữ, KHÔNG phải bảng trạng thái mạnh yếu, và KHÔNG dùng để suy ra "
         "nghề nghiệp."
     )
-    lines.extend(_ten_god_lines(balance))
+    lines.extend(_ten_god_lines(balance, lock_scope))
     # The Bát Tự luck run sits with the thập thần layer it belongs to, not with the Tử Vi periods —
     # the two are printed apart on purpose, each labelled with its own system, because printing them
     # together is how a reading came to weigh a Tử Vi palace stem against the nhật chủ.
@@ -722,7 +790,7 @@ def _chart_brief(chart: dict, period_index: int | None = None,
     return "\n".join(lines)
 
 
-def _ten_god_lines(balance: dict) -> list[str]:
+def _ten_god_lines(balance: dict, scope: tuple[str, ...] = ()) -> list[str]:
     """The thập thần column, the day master's state, and this chart's reading locks.
 
     The element tally on its own is an inventory, and the reading layers were interpreting it as a
@@ -730,6 +798,12 @@ def _ten_god_lines(balance: dict) -> list[str]:
     number does not support. These lines are what the number actually means: each element as its
     relation to the day master (parameter-free, fixed by the day stem), whether the month supports
     the day master, whether it is rooted, and the pairs of facts this chart may not be read without.
+
+    ``scope`` is the section the brief is being built for (aspect keys, or ``"bazi"`` for the
+    element layer). A lock is printed as something to **say** only in the sections that own it, and
+    everywhere else as a **silent** constraint. Printing every lock as mandatory content in every
+    section is what put one sentence about shared money into fifteen different places of a single
+    reading, crowding out the observations that were actually about that palace.
     """
     gods = balance.get("tenGods") or {}
     if not gods:
@@ -760,10 +834,27 @@ def _ten_god_lines(balance: dict) -> list[str]:
 
     locks = balance.get("locks") or []
     if locks:
-        lines.append(
-            "KHÓA ĐỌC BẮT BUỘC CỦA LÁ SỐ NÀY (do engine chốt, không được diễn giải khác): "
-            + " ".join(f"({i + 1}) {lock['vi']}" for i, lock in enumerate(locks))
-        )
+        wanted = {s for s in (scope or ()) if s}
+        voiced = [lock for lock in locks if wanted & set(lock.get("say") or ())]
+        silent = [lock for lock in locks if lock not in voiced]
+        if voiced:
+            lines.append(
+                "KHÓA ĐỌC BẮT BUỘC CỦA LÁ SỐ NÀY (do engine chốt, không được diễn giải khác) — "
+                "MỤC NÀY LÀ NƠI ĐƯỢC NÓI RÕ, nhưng mỗi khóa chỉ nói MỘT LẦN trong cả mục: "
+                + " ".join(f"({i + 1}) {lock['vi']}" for i, lock in enumerate(voiced))
+            )
+        if silent:
+            lines.append(
+                "KHÓA ĐỌC NGẦM (ràng buộc, KHÔNG phải nội dung của mục này): không được viết câu "
+                "nào TRÁI với các khóa dưới đây, nhưng TUYỆT ĐỐI KHÔNG nhắc lại nội dung của chúng "
+                "ở mục này — mỗi khóa đã có mục chuyên trách riêng, nhắc lại ở đây chỉ là lặp và "
+                "làm loãng phần luận của chính cung này. Chỉ được nêu nếu mục này THỰC SỰ đang bàn "
+                "đúng chủ đề ghi kèm, và khi đó tối đa MỘT câu: "
+                + " ".join(
+                    f"({i + 1}) [chỉ nói khi mục đang bàn về: {lock.get('topic', '')}] {lock['vi']}"
+                    for i, lock in enumerate(silent)
+                )
+            )
     return lines
 
 
@@ -1583,7 +1674,8 @@ def _star_index_lines(chart: dict) -> list[str]:
 
 
 def _brief_for(chart: dict, lang: str, period_index: int | None = None,
-               focus_layer: str | None = None, all_periods: bool = False) -> str:
+               focus_layer: str | None = None, all_periods: bool = False,
+               lock_scope: tuple[str, ...] = ()) -> str:
     """The chart brief the model reads, plus — in English — the star names the chart board shows.
 
     The engine is Vietnamese to the bone, so an English reading used to describe "Thiên Đồng (Đắc)"
@@ -1594,7 +1686,7 @@ def _brief_for(chart: dict, lang: str, period_index: int | None = None,
 
     Imported lazily because ``translate`` imports this module.
     """
-    brief = _chart_brief(chart, period_index, focus_layer, all_periods)
+    brief = _chart_brief(chart, period_index, focus_layer, all_periods, lock_scope)
     if _norm_lang(lang) != "en":
         return brief
     try:
@@ -1743,7 +1835,10 @@ def interpret_aspects_subset(chart: dict, wanted: list[str], lang: str = "vi") -
         return {}
     # The aspect summaries read the chart itself, so the natal board is this section's layer. The
     # controller says so; the model is never left to infer which layer a palace name belongs to.
-    brief = _brief_for(chart, lang, focus_layer=synthesis.LAYER_NATAL)
+    brief = _brief_for(
+        chart, lang, focus_layer=synthesis.LAYER_NATAL,
+        lock_scope=tuple(k for k, _ in selected),
+    )
     keys = ", ".join(f'"{k}"' for k, _ in selected)
     count = len(selected)
     if lang == "en":
@@ -1804,6 +1899,8 @@ def interpret_aspects_subset(chart: dict, wanted: list[str], lang: str = "vi") -
     for key, text in list(result.items()):
         if not text:
             continue
+        result[key] = _clean_output(text, lang)
+        text = result[key]
         try:
             violations = synthesis.validate_narrative(text, chart)
         except Exception:  # pragma: no cover — a reading must not fail because the validator did.
@@ -2105,7 +2202,7 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
         raise LLMError(
             "Khía cạnh không hợp lệ." if lang != "en" else "That aspect is not recognised."
         )
-    brief = _brief_for(chart, lang, focus_layer=synthesis.LAYER_NATAL)
+    brief = _brief_for(chart, lang, focus_layer=synthesis.LAYER_NATAL, lock_scope=(key,))
     if lang == "en":
         label = _ASPECT_LABELS_EN[key]
         if key == "suc_khoe":
@@ -2239,6 +2336,7 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
         chart,
         timeout=_DETAIL_TIMEOUT_SECONDS,
         focus_layer=synthesis.LAYER_NATAL,
+        lang=lang,
     )
     if not text.strip():
         raise LLMError(
@@ -2385,9 +2483,9 @@ _DAI_VAN_STORY_CORE_VI = (
     "nguồn chảy xuống, không có ai truyền lại, không có sẵn chỗ dựa — TUYỆT ĐỐI không được viết "
     "thành 'bạn không có sức tự hồi lại' hay 'không có gì để tự phục hồi'. Nếu dữ liệu ghi nhật chủ "
     "THÔNG CĂN thì trong truyện phải nói rõ vật ấy hồi lại BẰNG GỐC của chính nó, không bằng nước "
-    "mưa. Nếu dữ liệu ghi Tỷ Kiếp vượng đi kèm Tài nhược thì ngay trong cùng đoạn phải có cả vế "
-    "thứ hai — quanh gốc có nhiều thân cùng loài, nên phần đất và phần nắng luôn phải chia cho rõ — "
-    "vì hai vế đến từ cùng một dữ kiện. "
+    "mưa. Nếu bạn CÓ NÓI tới sức tự thân (nhiều thân cùng loài quanh gốc) thì ngay trong cùng đoạn "
+    "phải có cả vế thứ hai — phần đất và phần nắng luôn phải chia cho rõ — vì hai vế đến từ cùng "
+    "một dữ kiện; nhưng chỉ nói MỘT LẦN trong cả khối, không lặp lại ở từng chặng. "
     "TÔNG VÀ ĐỘNG TỪ: vẽ đúng bức tranh mà dữ liệu cho, không vẽ một vật sắp cạn nếu gốc nó chắc. "
     "Khi nhật chủ có gốc chắc, ÍT NHẤT MỘT NỬA số câu kết đoạn phải dùng động từ BỔ SUNG (tự đào "
     "lấy mạch, mở thêm đường dẫn nước, trồng thêm, nối thêm, chủ động tạo nguồn), chứ không được "
@@ -2432,10 +2530,10 @@ _DAI_VAN_STORY_CORE_EN = (
     "capacity: no Ấn means no water coming down from an upstream source, nobody handing anything "
     "down, no ready-made support — it must NEVER become 'you have no way to restore yourself'. If "
     "the data says the day master is ROOTED, the story must say the thing recovers THROUGH ITS OWN "
-    "ROOT rather than through rain. If the data pairs abundant Tỷ Kiếp with scarce Tài, the same "
-    "passage must carry the second half too — many trunks of the same species around the base, so "
-    "the soil and the light always have to be divided explicitly — because both halves come from "
-    "one fact. "
+    "ROOT rather than through rain. If you DO speak of self-reliance (many trunks of the same "
+    "species around the base), the same passage must carry the second half too — the soil and the "
+    "light always have to be divided explicitly — because both halves come from one fact; say it "
+    "ONCE in the whole block, never once per stretch. "
     "TONE AND VERBS: paint the picture the data actually gives; do not paint something about to run "
     "dry when its root is firm. When the day master is firmly rooted, AT LEAST HALF the closing "
     "verbs must be ADDITIVE (dig your own channel, open another line of supply, plant more, connect "
@@ -2573,7 +2671,7 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
     # The overview spans every đại vận, so the token table covers all of them. No single focus layer
     # is imposed here — the section moves between the natal board and each decade by design — but
     # every palace it names still has to wear that layer's label, which the validator enforces.
-    brief = _brief_for(chart, lang, all_periods=True)
+    brief = _brief_for(chart, lang, all_periods=True, lock_scope=("bazi",))
     periods = _eligible_dai_van(chart)
     if not periods:
         raise LLMError(
@@ -2642,7 +2740,7 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             + "overall arc of the life across the decades: which periods look strongest and which "
             + "hardest and why (grounded in the "
             + "palaces, stars, tứ hóa and the five-element balance), and the through-line of advice. "
-            + "That technical pass is capped at FOUR short paragraphs and about 400 words in "
+            + "That technical pass is capped at about 400-500 words in "
             + "total, the required paragraph on the just-finished period included: when it is "
             + "done, move straight to the plain-image block below — do not keep going. Do not open "
             + "with a portrait of the person and never tour the chart palace by palace; start from "
@@ -2651,6 +2749,11 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             + "career sections, must not re-describe who this person is, and every claim must be tied "
             + "to a named period and the palace it rotates onto. Say where the turns are — which "
             + "period hands over to which, and what changes at the handover. "
+            + "ONE PARAGRAPH PER MAJOR PERIOD, WITH A LINE BREAK BETWEEN THEM: when you move to a "
+            + "different đại vận, START A NEW PARAGRAPH opening in exactly the form 'Đại vận "
+            + "<number> · <first age>–<last age> tuổi (<first year>–<last year>): ' before the "
+            + "content. Never cover two periods in one paragraph and never write the technical pass "
+            + "as one unbroken block. "
             + _DAI_VAN_SCOPE_EN
             + check_en
             + "Do NOT end on a bare list of the periods — a list is not a reading; every period "
@@ -2665,14 +2768,21 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             + "Mở đầu bằng phần luận kĩ thuật NGẮN — chỉ 2-3 đoạn văn ngắn — mô tả cung đường chung "
             + "của cuộc đời qua các đại vận: những "
             + "giai đoạn mạnh nhất và khó khăn nhất, vì sao (dựa trên cung, chính tinh, tứ hóa và cân "
-            + "bằng ngũ hành), cùng mạch lời khuyên xuyên suốt. Phần kĩ thuật này TỐI ĐA BỐN đoạn "
-            + "ngắn và khoảng 400 chữ, tính cả đoạn bắt buộc dành cho đại vận vừa kết thúc: viết "
+            + "bằng ngũ hành), cùng mạch lời khuyên xuyên suốt. Phần kĩ thuật này khoảng 400-500 chữ, "
+            + "tính cả đoạn bắt buộc dành cho đại vận vừa kết thúc: viết "
             + "xong là chuyển thẳng sang khối hình ảnh ở dưới, không viết "
             + "thêm. Không mở đầu bằng chân dung con người và không đi lần lượt từng cung của lá số "
             + "— bắt đầu ngay từ các đại vận. Mục này CHỈ nói về SỰ CHUYỂN ĐỘNG và "
             + "THỜI ĐIỂM: không được kể lại mục tính cách hay mục công việc, không mô tả lại con người "
             + "này là ai, và mọi nhận định phải gắn với một đại vận cụ thể cùng cung mà vận đó xoay "
             + "tới. Hãy nói rõ các mốc chuyển: vận nào giao sang vận nào, và cái gì đổi ở chỗ giao đó. "
+            # A wall of prose covering eight decades is unreadable on a phone, and the reader said so:
+            # each đại vận must start on its own line with its own label, so the section can be
+            # skimmed decade by decade instead of read end to end to find one of them.
+            + "MỖI ĐẠI VẬN MỘT ĐOẠN RIÊNG, XUỐNG DÒNG GIỮA CÁC ĐOẠN: khi chuyển sang nói về một đại "
+            + "vận khác thì phải XUỐNG DÒNG và mở đoạn mới bằng đúng dạng 'Đại vận <số> · <tuổi "
+            + "đầu>–<tuổi cuối> tuổi (<năm đầu>–<năm cuối>): ' rồi mới tới nội dung. Không gộp hai "
+            + "đại vận vào cùng một đoạn và không viết cả phần kĩ thuật thành một khối liền. "
             + _DAI_VAN_SCOPE_VI
             + check_vi
             + "KHÔNG được kết bằng một danh sách trơ các đại vận — liệt kê không phải là luận; vận nào "
@@ -2687,6 +2797,7 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
         _MAX_DAI_VAN_TOKENS,
         chart,
         timeout=_DAI_VAN_TIMEOUT_SECONDS,
+        lang=lang,
     )
 
 
@@ -2704,7 +2815,8 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
     # This section reports ONE đại vận, so the controller pins both the period and the layer: every
     # palace it names is a đại vận palace unless it explicitly wears the natal or lưu niên label.
     brief = _brief_for(
-        chart, lang, period_index=int(period["index"]), focus_layer=synthesis.LAYER_DECADE
+        chart, lang, period_index=int(period["index"]), focus_layer=synthesis.LAYER_DECADE,
+        lock_scope=("bazi",),
     )
     years = _period_years(chart, period)
     end_age = int(period["endAge"])
@@ -2817,6 +2929,7 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
         timeout=_DETAIL_TIMEOUT_SECONDS,
         period_index=int(period["index"]),
         focus_layer=synthesis.LAYER_DECADE,
+        lang=lang,
     )
 
 
@@ -2866,7 +2979,7 @@ def answer_question(chart: dict, question: str, history: list[dict], lang: str =
         if convo:
             user += f"HỘI THOẠI TRƯỚC ĐÓ:\n{convo}\n"
         user += f"CÂU HỎI: {question}"
-    return _respond_checked(instructions, user, 1500, chart)
+    return _respond_checked(instructions, user, 1500, chart, lang=lang)
 
 
 # The voice dictation cleaner needs very little room — it returns one tidy question, not a reading.
@@ -3037,7 +3150,9 @@ def compare_charts(chart_a: dict, chart_b: dict, deterministic: dict, lang: str 
             f"LÁ SỐ B (người kia):\n{brief_b}\nĐại vận hiện tại của B: {dv_b}\n\n"
             f"NHẬN ĐỊNH TỔNG QUAN: {verdict}.\nĐIỂM TƯƠNG HỢP: {harmonies}\nĐIỂM XUNG KHẮC: {conflicts}"
         )
-    return _respond(instructions, user, _MAX_OUTPUT_TOKENS)
+    return _clean_output(
+        _respond(instructions, user, _MAX_OUTPUT_TOKENS), lang, address=False
+    )
 
 
 def compare_charts_detail(chart_a: dict, chart_b: dict, deterministic: dict, lang: str = "vi") -> str:
@@ -3095,7 +3210,11 @@ def compare_charts_detail(chart_a: dict, chart_b: dict, deterministic: dict, lan
             f"LÁ SỐ B (người kia):\n{brief_b}\nĐại vận hiện tại của B: {dv_b}\n\n"
             f"NHẬN ĐỊNH TỔNG QUAN: {verdict}.\nĐIỂM TƯƠNG HỢP: {harmonies}\nĐIỂM XUNG KHẮC: {conflicts}"
         )
-    return _respond(instructions, user, _MAX_DETAIL_TOKENS, timeout=_DETAIL_TIMEOUT_SECONDS)
+    return _clean_output(
+        _respond(instructions, user, _MAX_DETAIL_TOKENS, timeout=_DETAIL_TIMEOUT_SECONDS),
+        lang,
+        address=False,
+    )
 
 
 def _respond_checked(
@@ -3106,6 +3225,7 @@ def _respond_checked(
     timeout: int = _TIMEOUT_SECONDS,
     period_index: int | None = None,
     focus_layer: str | None = None,
+    lang: str = "vi",
 ) -> str:
     """``_respond`` plus the synthesis validator — the gate every prose reading now goes through.
 
@@ -3118,15 +3238,19 @@ def _respond_checked(
     Dropping a sentence is deliberately the last resort and deliberately not silent — it is logged —
     because a reading missing a sentence is recoverable, while a reading that names the wrong palace
     of the wrong layer is the specific defect that made this work necessary.
+
+    Whatever survives that gate then goes through :func:`_clean_output`, which is the *presentation*
+    gate: no internal id and no third-person pronoun reaches the reader, whichever branch above
+    produced the text.
     """
     text = _respond(instructions, input_text, max_output_tokens, timeout=timeout)
     try:
         violations = synthesis.validate_narrative(text, chart, period_index, focus_layer)
     except Exception:  # pragma: no cover — never fail a reading because the validator did.
         _log.exception("fate_reader: synthesis validator failed")
-        return text
+        return _clean_output(text, lang)
     if not violations:
-        return text
+        return _clean_output(text, lang)
     _log.warning(
         "fate_reader: %d synthesis violation(s) %s — regenerating",
         len(violations),
@@ -3140,15 +3264,67 @@ def _respond_checked(
             timeout=timeout,
         )
     except LLMError:
-        return synthesis.strip_violations(text, violations)
+        return _clean_output(synthesis.strip_violations(text, violations), lang)
     remaining = synthesis.validate_narrative(retry, chart, period_index, focus_layer)
     if not remaining:
-        return retry
+        return _clean_output(retry, lang)
     _log.warning(
         "fate_reader: %d synthesis violation(s) survived the retry — dropping those sentences",
         len(remaining),
     )
-    return synthesis.strip_violations(retry, remaining)
+    return _clean_output(synthesis.strip_violations(retry, remaining), lang)
+
+
+# --- The reader's copy: one voice, and none of the engine's vocabulary ----------------------------
+#
+# The prompt asks for both of these, and the prompt is a request. This pass is the guarantee, and it
+# is cheap: two regex families over the finished text, applied on every path that returns prose to a
+# human. The synthesis records, the dependency report and ``/api/synthesis`` keep their ids — the
+# scrub is on the reading, not on the data.
+
+#: Third-person ways a reading referred to the reader. Each is unambiguous, so the swap is safe:
+#: "người này thường…" and "bạn thường…" are the same sentence with the same grammar.
+_ADDRESS_SWAPS_VI: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bđương\s+số\b", re.I), "bạn"),
+    (re.compile(r"\bchủ\s+(?:của\s+)?lá\s+số(?:\s+này)?\b", re.I), "bạn"),
+    (re.compile(r"\bngười\s+(?:có\s+)?lá\s+số\s+này\b", re.I), "bạn"),
+    (re.compile(r"\bngười\s+này\b", re.I), "bạn"),
+    (re.compile(r"\b(?:chị|cô|bà|anh|ông)\s+ấy\b", re.I), "bạn"),
+)
+
+#: An address term opening a sentence — "Chị nên…", "Bà đã…". Only the opening position is rewritten
+#: and only when what follows is not a compound: "Chị gái", "Anh em", "Bà con" and "Ông bà" are
+#: ordinary nouns of the reading (the Huynh Đệ and Phụ Mẫu sections are full of them), not the
+#: reader. Mid-sentence occurrences are left alone rather than risked; the persona forbids them and
+#: this pass exists to catch the ones that open a paragraph, which is where the drift was visible.
+_ADDRESS_OPENER_VI = re.compile(
+    r"(?:^|(?<=[.!?;:–—]\s)|(?<=\n))(?:Chị|Cô|Bà|Anh|Ông)\s+"
+    r"(?!em\b|gái\b|trai\b|ruột\b|họ\b|rể\b|dâu\b|chồng\b|vợ\b|con\b|nội\b|ngoại\b|bà\b|ông\b"
+    r"|ấy\b|cả\b|hai\b|ba\b|chú\b|dì\b|bác\b|xã\b)",
+    re.M,
+)
+
+
+def _clean_output(text: str, lang: str = "vi", address: bool = True) -> str:
+    """Strip the engine's identifiers, and settle the reading on one way of addressing the reader.
+
+    ``address`` is off for the comparison readings: they are about two people, so "người này" is a
+    genuine third person there and rewriting it to "bạn" would change who the sentence is about.
+    """
+    if not text:
+        return text
+    try:
+        cleaned = synthesis.strip_internal_ids(text)
+    except Exception:  # pragma: no cover — a reading must never fail because the scrubber did.
+        _log.exception("fate_reader: internal-id scrub failed")
+        cleaned = text
+    if not address or _norm_lang(lang) == "en":
+        return cleaned
+    for pattern, word in _ADDRESS_SWAPS_VI:
+        cleaned = pattern.sub(
+            lambda m, w=word: (w[:1].upper() + w[1:]) if m.group(0)[:1].isupper() else w, cleaned
+        )
+    return _ADDRESS_OPENER_VI.sub("Bạn ", cleaned)
 
 
 def _respond(instructions: str, input_text: str, max_output_tokens: int, timeout: int = _TIMEOUT_SECONDS) -> str:

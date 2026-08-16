@@ -186,6 +186,14 @@ def _ensure_schema() -> bool:
 # that no two periods share a tứ hóa set, every stored reading still read the repeats as four
 # separate phases. Kinds absent from this map are version 1.
 #
+# v13/v12: the readability pass. A reader reviewing a whole shipped profile found three defects in
+# the prose itself: one warning repeated more than fifteen times (every section was handed the
+# chart's reading locks as mandatory content — they are now scoped, see ``tuvi._reading_locks``), the
+# pronoun drifting between "bạn", "chị", "bà" and "người này" inside a single section, and internal
+# ids leaking into the text, one of them mistyped. Every stored reading was written before the
+# scoping, the address rule, the jargon-gloss rule and the per-period paragraphing existed, and the
+# repetition is the defect a reader notices first, so every kind rotates.
+#
 # v12/v11 (and one more for every other kind): the layered-palace audit. The brief now hands over
 # pre-rendered palace tokens and the section's focus layer, and prose may no longer name a palace
 # bare or fuse it with a layer ("Mệnh vận"). Every stored reading was written before that grammar
@@ -217,13 +225,13 @@ def _ensure_schema() -> bool:
 # status table — "Thủy 0" became "you have no groundwater to recover with" — so every stored reading
 # carries that error and must not be served again.
 _KIND_VERSION = {
-    "dai_van": 12,
-    "dai_van_detail": 11,
-    "aspects": 11,
-    "aspect_group": 11,
-    "aspect_detail": 11,
-    "compare": 7,
-    "compare_detail": 7,
+    "dai_van": 13,
+    "dai_van_detail": 12,
+    "aspects": 12,
+    "aspect_group": 12,
+    "aspect_detail": 12,
+    "compare": 8,
+    "compare_detail": 8,
 }
 
 

@@ -58,6 +58,12 @@ invariant that catches the whole class of error rather than the one instance of 
     palace's own stem and the transformation's source stem are separate fields; and seven mutation
     tests cover the label grammar, the layer mapping, the unresolved annual year and the focus
     layer.
+17. **The reader's copy carries no engine vocabulary and one pronoun.** Rule ids, span ids and the
+    ruleset id are scrubbed from prose (including a mistyped one, which is what shipped), ordinary
+    prose is left byte-identical, the reader is addressed as "bạn" throughout, and the kinship nouns
+    the Huynh Đệ and Phụ Mẫu sections need ("chị gái", "anh em", "bà con") survive untouched.
+18. **A reading lock is scoped.** Each lock names the sections that may state it; every other section
+    receives it as a silent constraint, so one warning cannot reappear in fifteen places.
 """
 
 from __future__ import annotations
@@ -68,7 +74,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fate_reader import bazi, layers, pdf, synthesis, tuvi  # noqa: E402
-from fate_reader.llm import _period_years, _twin_note  # noqa: E402
+from fate_reader.llm import (  # noqa: E402
+    _chart_brief,
+    _clean_output,
+    _period_years,
+    _ten_god_lines,
+    _twin_note,
+)
 from fate_reader.lunar import year_can_chi  # noqa: E402
 
 # A spread of charts: both genders, yang and yin birth years (which flips the đại vận direction),
@@ -1035,6 +1047,115 @@ def check_provenance_and_labels(chart: dict) -> None:
     )
 
 
+def check_reader_copy() -> None:
+    """17. The prose a reader receives: no engine ids, one pronoun, kinship nouns intact."""
+    cases = [
+        (
+            "Cơ–Cự tại Mão (CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN) cho thấy một thế đối thoại.",
+            ("CO_CU_MAO", "()"),
+        ),
+        # The typo that shipped. A mistyped id is worse than the id: nothing marks it as internal.
+        ("Triệt đóng tại đây [CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIÊN].", ("TRIET_DI", "[]")),
+        ("Chưa có quy tắc tổng hợp: NO_SYNTHESIS_RULE.", ("NO_SYNTHESIS_RULE",)),
+        ("Bản ghi span_9fa10c3b77de nói điều đó.", ("span_",)),
+        ("Bộ quy tắc FR_VI_HYBRID_VDC_TTL_2.0 chốt việc này.", ("FR_VI_HYBRID",)),
+        ("Thẩm quyền: CROSS_SOURCE_SYNTHESIS.", ("CROSS_SOURCE_SYNTHESIS",)),
+    ]
+    for text, banned in cases:
+        cleaned = synthesis.strip_internal_ids(text)
+        for token in banned:
+            check(token not in cleaned, f"mã nội bộ {token!r} còn sót lại: {cleaned!r}")
+        check(bool(cleaned.strip()), f"scrub xoá sạch cả câu: {text!r}")
+
+    # Ordinary prose — including the all-caps Vietnamese the reading legitimately uses — must come
+    # back byte-identical, or the scrubber is editing readings rather than cleaning them.
+    for untouched in (
+        "Hóa Kỵ Vũ Khúc tại Điền Trạch gốc, Triệt án ngữ — tiền tụ chậm.",
+        "KHÓA ĐỌC BẮT BUỘC của lá số này vẫn được tôn trọng.",
+        "Đại vận 3 · 23–32 tuổi (2009–2018): cung Phúc Đức của bàn đại vận.",
+    ):
+        check(
+            synthesis.strip_internal_ids(untouched) == untouched,
+            f"scrub sửa cả câu bình thường: {untouched!r} → {synthesis.strip_internal_ids(untouched)!r}",
+        )
+
+    swaps = [
+        ("Người này nên chọn nghề tự chủ.", "Bạn nên chọn nghề tự chủ."),
+        ("Đương số hợp với việc nói.", "Bạn hợp với việc nói."),
+        ("Chị nên giữ phần chia cho rõ.", "Bạn nên giữ phần chia cho rõ."),
+        ("Bà đã đi qua mười năm đó.", "Bạn đã đi qua mười năm đó."),
+    ]
+    for before, after in swaps:
+        check(
+            _clean_output(before) == after,
+            f"xưng hô chưa chốt về 'bạn': {before!r} → {_clean_output(before)!r}",
+        )
+    # Kinship nouns are what the Huynh Đệ and Phụ Mẫu sections are *about*; rewriting them would
+    # turn "your elder sister" into "you" and change who the sentence is describing.
+    for kept in (
+        "Chị gái của bạn là chỗ dựa.",
+        "Anh em trong nhà ít khi tranh phần.",
+        "Bà con hai bên giữ liên lạc thưa.",
+        "Ông bà để lại một nếp nhà.",
+    ):
+        check(_clean_output(kept) == kept, f"đổi nhầm danh từ thân tộc: {kept!r} → {_clean_output(kept)!r}")
+    # A comparison reading is about two people, so the third person there is real.
+    check(
+        _clean_output("Người này hợp với người kia.", address=False)
+        == "Người này hợp với người kia.",
+        "bản so sánh không được đổi ngôi",
+    )
+
+    # Dropping a rejected sentence must not cost the section its shape: the client finds the tinted
+    # conclusion panel by its label at the START of a line, so a flattened reading loses the box.
+    shaped = "Câu sai.\nCâu đúng.\n\nNói gọn:\n– Một điều.\n– Hai điều."
+    trimmed = synthesis.strip_violations(shaped, [{"sentenceIndex": 0}])
+    check("Câu sai." not in trimmed, "câu bị từ chối vẫn còn sau khi lọc")
+    check("Câu đúng." in trimmed, "lọc vi phạm xoá nhầm câu hợp lệ")
+    check(
+        any(line.startswith("Nói gọn:") for line in trimmed.split("\n")),
+        f"khối 'Nói gọn' mất vị trí đầu dòng nên không còn dựng được box: {trimmed!r}",
+    )
+    check(
+        trimmed.count("\n") >= 3,
+        f"lọc vi phạm làm mất xuống dòng của cả mục: {trimmed!r}",
+    )
+
+
+def check_lock_scope(chart: dict) -> None:
+    """18. A reading lock is stated in the sections that own it and silent everywhere else."""
+    balance = chart["elementBalance"]
+    locks = balance.get("locks") or []
+    check(bool(locks), "lá số mẫu không sinh ra khóa đọc nào để kiểm tra phạm vi")
+    for lock in locks:
+        check(bool(lock.get("say")), f"khóa {lock.get('code')} thiếu phạm vi 'say'")
+        check(bool(lock.get("topic")), f"khóa {lock.get('code')} thiếu 'topic'")
+
+    voiced_head = "MỤC NÀY LÀ NƠI ĐƯỢC NÓI RÕ"
+    silent_head = "KHÓA ĐỌC NGẦM"
+    for lock in locks:
+        own = (lock.get("say") or ("bazi",))[0]
+        spoken = "\n".join(_ten_god_lines(balance, (own,)))
+        check(
+            voiced_head in spoken and lock["vi"] in spoken,
+            f"khóa {lock.get('code')} không được nói ở mục {own} của chính nó",
+        )
+    # Hôn nhân owns none of them, so every lock must reach it as a constraint, not as content.
+    quiet = "\n".join(_ten_god_lines(balance, ("hon_nhan",)))
+    check(voiced_head not in quiet, "mục hôn nhân vẫn được lệnh nêu lại khóa đọc")
+    check(silent_head in quiet, "mục hôn nhân không nhận được khóa đọc dưới dạng ràng buộc ngầm")
+    for lock in locks:
+        check(
+            lock.get("topic", "") in quiet,
+            f"khóa {lock.get('code')} không kèm điều kiện chủ đề khi ở dạng ngầm",
+        )
+    # And the same must be visible in the brief the section actually receives.
+    money = _chart_brief(chart, lock_scope=("tai_bach",))
+    marriage = _chart_brief(chart, lock_scope=("hon_nhan",))
+    check(voiced_head in money, "brief của mục tài chính không nêu rõ khóa đọc")
+    check(voiced_head not in marriage, "brief của mục hôn nhân vẫn nêu lại khóa đọc")
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -1084,6 +1205,8 @@ def main() -> int:
     check_removed_rules(zyzy)
     check_layer_palace_fields(zyzy)
     check_provenance_and_labels(zyzy)
+    check_reader_copy()
+    check_lock_scope(zyzy)
 
     if failures:
         print(f"{len(failures)} lỗi:")
@@ -1096,8 +1219,9 @@ def main() -> int:
         "đại vận Bát Tự liên tục trong vòng 60, khởi vận theo tiết khí, và lớp Bát Tự chặn được "
         f"ziwei_palace_stem; ruleset {synthesis.RULESET_ID} khai đủ 6 module nguồn, "
         f"{len(synthesis.RULES)} quy tắc có tên qua đủ 6 ca kiểm thử, {len(synthesis.REMOVED_RULES)} "
-        "quy tắc đã gỡ vẫn bị validator chặn, 5 golden fixture đều đúng, và lớp provenance "
-        "(cycle id, palace map, nhãn cung, 7 mutation test) đã được kiểm."
+        "quy tắc đã gỡ vẫn bị validator chặn, 5 golden fixture đều đúng, lớp provenance "
+        "(cycle id, palace map, nhãn cung, 7 mutation test) đã được kiểm, bản đọc của người dùng "
+        "sạch mã nội bộ và chốt một ngôi xưng hô, và khóa đọc chỉ nói ở mục của chính nó."
     )
     return 0
 

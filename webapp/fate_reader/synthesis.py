@@ -2010,17 +2010,146 @@ def correction_prompt(violations: list[dict]) -> str:
 
 
 def strip_violations(text: str, violations: list[dict]) -> str:
-    """Drop the offending sentences, keeping the rest of the reading.
+    """Drop the offending sentences, keeping the rest of the reading **and its shape**.
 
     Used as the last resort after a regeneration attempt: a reading that quietly keeps a rejected
     sentence is exactly what this refactor exists to prevent, and a missing sentence is recoverable
     while a wrong palace name is not.
+
+    The line breaks are part of what survives. Joining the kept sentences with a space — which is
+    what this did — flattened the whole reading into one paragraph, and the client renders the
+    closing "Nói gọn" / "Nói bằng hình ảnh" panel by finding its label *at the start of a line*. So a
+    single dropped sentence silently cost the section its paragraphs and its tinted conclusion box,
+    the two things a reader navigates by.
     """
     if not violations:
         return text
     drop = {int(v.get("sentenceIndex", -1)) for v in violations}
-    kept = [s for index, s in enumerate(_sentences(text)) if index not in drop]
-    return " ".join(kept)
+    out: list[str] = []
+    index = 0
+    pos = 0
+    for match in _SENTENCE_SPLIT.finditer(text):
+        sentence = text[pos:match.start()]
+        separator = match.group(0)
+        pos = match.end()
+        if not sentence.strip():
+            out.append(separator)
+            continue
+        if index not in drop:
+            out.append(sentence)
+            out.append(separator)
+        elif "\n" in separator:
+            # The sentence goes; the paragraph break it ended does not.
+            out.append(separator)
+        index += 1
+    tail = text[pos:]
+    if tail.strip() and index not in drop:
+        out.append(tail)
+    kept = "".join(out)
+    kept = re.sub(r"[ \t]{2,}", " ", kept)
+    kept = re.sub(r"\n{3,}", "\n\n", kept)
+    return kept.strip()
+
+
+# --- Internal ids never reach the reader ----------------------------------------------------------
+#
+# The brief hands the model this layer's own vocabulary — rule ids, span ids, authority types, the
+# ruleset id — because a record that cannot be named cannot be traced. The model then quotes them
+# back: shipped readings carried "(NO_SYNTHESIS_RULE)" and "CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN" in
+# the middle of ordinary prose, and one page carried a *mistyped* one ("TRIET_DIÊN") — which is
+# worse than the id itself, because a reader has no way to tell a typo'd internal code from a term
+# of the subject and will assume the fault is theirs.
+#
+# The ids are not removed from the data: ``/api/synthesis``, the records above and the dependency
+# report all keep them, which is where a QA reader wants them. This scrubber is the last thing that
+# touches *prose* on its way to a human, and it is deliberately deterministic — a prompt asking the
+# model not to quote an id it has just been shown is a request, not a guarantee.
+
+#: A span id as :func:`_span_id` mints it.
+_SPAN_ID_RE = re.compile(r"^span_[0-9a-fA-F]{6,}$")
+
+#: A candidate identifier: two or more word-ish parts joined by underscores. The underscore is
+#: required, so ordinary prose ("vận 3.Sau") can never match, and the trailing ``.0`` of the ruleset
+#: id is allowed to ride along.
+_ID_TOKEN_RE = re.compile(r"[0-9A-Za-zÀ-ỹ]+(?:_[0-9A-Za-zÀ-ỹ.]+)+")
+
+#: Lower-case field names from the record schema. They are not all-caps, so they need naming.
+_INTERNAL_FIELD_NAMES = frozenset(
+    {
+        "rule_id", "ruleset_id", "rule_version", "span_id", "narrative_span_id", "authority_type",
+        "result_tags", "forbidden_claims", "input_facts", "relation_type", "active_layer",
+        "source_id", "source_location", "unresolved_conflicts", "star_systems", "source_cycle_id",
+    }
+)
+
+#: Words left dangling once the id they introduced is gone ("theo quy tắc X" → "theo quy tắc").
+_DANGLING_LEAD_RE = re.compile(
+    r"(?:\b(?:theo|per|under)\s+)?\b(?:quy\s+tắc|mã(?:\s+quy\s+tắc)?|bản\s+ghi|rule|record|span)\b"
+    r"\s*(?=[,.;:)\]]|$)",
+    re.I,
+)
+
+_BRACKET_RE = re.compile(r"\s*[(\[]([^()\[\]]*)[)\]]")
+
+
+def _is_internal_id(token: str) -> bool:
+    """Whether ``token`` is one of this layer's identifiers rather than a word of the reading."""
+    core = token.strip(".")
+    if not core:
+        return False
+    if _SPAN_ID_RE.match(core):
+        return True
+    if core.lower() in _INTERNAL_FIELD_NAMES:
+        return True
+    letters = [c for c in core if c.isalpha()]
+    return bool(letters) and all(c.isupper() for c in letters)
+
+
+def _drop_ids(fragment: str) -> str:
+    return _ID_TOKEN_RE.sub(lambda m: "" if _is_internal_id(m.group(0)) else m.group(0), fragment)
+
+
+def _has_content(fragment: str) -> bool:
+    return any(c.isalnum() for c in fragment)
+
+
+def _tidy(text: str) -> str:
+    """Close the holes a removed id leaves — orphan brackets, doubled punctuation, empty lines."""
+    out_lines: list[str] = []
+    for line in text.split("\n"):
+        line = _DANGLING_LEAD_RE.sub("", line)
+        line = re.sub(r"[(\[]\s*[)\]]", "", line)
+        line = re.sub(r"[ \t]{2,}", " ", line)
+        line = re.sub(r"\s+([,.;:!?%])", r"\1", line)
+        line = re.sub(r"([,;:])\s*(?=[,.;:])", "", line)
+        line = re.sub(r"[—–-]\s*(?=[,.;:]|$)", "", line)
+        line = re.sub(r"^\s*[—–,;:]\s*", "", line)
+        line = re.sub(r"\s+$", "", line)
+        if line.strip() and not _has_content(line):
+            continue
+        out_lines.append(line)
+    # A line the scrubber emptied is dropped, but a blank line the model wrote is a paragraph break
+    # and must survive, so only *newly* empty lines go.
+    return "\n".join(out_lines).strip()
+
+
+def strip_internal_ids(text: str) -> str:
+    """Remove this layer's identifiers from prose meant for a reader.
+
+    A bracketed aside that held nothing but an id ("(NO_SYNTHESIS_RULE)") is removed whole, because
+    the empty brackets it would otherwise leave read as a rendering fault. An id in running prose is
+    removed in place and the punctuation closed up around it.
+    """
+    if not text or "_" not in text:
+        return text
+
+    def _bracket(match: re.Match) -> str:
+        inner = _drop_ids(match.group(1))
+        if not _has_content(inner):
+            return ""
+        return " (" + inner.strip(" ,;:—–") + ")"
+
+    return _tidy(_drop_ids(_BRACKET_RE.sub(_bracket, text)))
 
 
 # --- Public composition ---------------------------------------------------------------------------
@@ -2162,6 +2291,15 @@ def brief_lines(
         "tên lớp và KHÔNG tự an lại cung.",
         "CẤM khẳng định cung lưu niên của một năm mà lá số này chưa an (lá số chỉ an một năm xem). "
         "Muốn nói về năm khác thì phải an lại lá số cho năm đó.",
+        # The ids below exist so a claim can be traced back to the record that licensed it. They are
+        # engine vocabulary, not reading vocabulary: a reader who meets "NO_SYNTHESIS_RULE" mid
+        # sentence — or worse, a mistyped one — cannot tell it from a term of the subject.
+        "MÃ NỘI BỘ — TUYỆT ĐỐI KHÔNG XUẤT HIỆN TRONG BẢN LUẬN: mọi mã trong ngoặc vuông dưới đây "
+        "(rule_id kiểu " + NO_SYNTHESIS_RULE + ", tên quy tắc viết HOA_CÓ_GẠCH_DƯỚI, mã span_…, "
+        "authority_type, tên lớp NATAL/DECADE/ANNUAL, mã bộ quy tắc " + RULESET_ID + ") chỉ dùng để "
+        "truy vết trong dữ liệu. Không được chép, không được nhắc, không được để trong ngoặc, kể cả "
+        "khi muốn nói là chưa có quy tắc — khi đó hãy viết bằng lời thường: “chưa có quy tắc tổng "
+        "hợp được dẫn nguồn cho tổ hợp này, nên các lớp được đọc riêng”.",
     ]
     if focus_layer:
         lines.append(

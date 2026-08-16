@@ -2075,6 +2075,15 @@ def _reading_locks(counts: dict, ten_gods: dict, god_counts: dict, day_master: d
     missing instruction — it was the reading taking the half of a fact that sounded good and dropping
     the other half. Both halves come out of the same tally, so the engine emits them together and the
     reading layers may not use one without the other.
+
+    Each lock also carries **where it may be spoken**. A lock is a constraint on what a section may
+    *contradict*, not a line every section must recite — and read as the latter it wrecked a
+    reading: "Tỷ Kiếp vượng, Tài nhược, tiền chung phải ghi rõ phần chia" came back more than
+    fifteen times, in the health section, the children section and the property section alike, until
+    the genuinely per-palace observations were drowned by one repeated sentence. ``say`` names the
+    sections where the lock is the subject; ``topic`` is what a *different* section must actually be
+    discussing before it may raise it anyway. ``"bazi"`` stands for the element/thập thần layer,
+    which is not one of the eleven aspects.
     """
     locks: list[dict] = []
     if not day_master:
@@ -2091,6 +2100,8 @@ def _reading_locks(counts: dict, ten_gods: dict, god_counts: dict, day_master: d
         locks.append(
             {
                 "code": "no_an",
+                "say": ("bazi", "tong_quan", "phuc_duc", "gia_dinh"),
+                "topic": "chỗ dựa, nguồn được truyền lại, sức tự hồi",
                 "vi": (
                     f"Không có Ấn ({element_of.get('Ấn', '')} = 0): nghĩa là KHÔNG có nguồn được "
                     f"nuôi, được truyền lại, được nâng đỡ — {recovery}. TUYỆT ĐỐI không được dịch "
@@ -2106,6 +2117,8 @@ def _reading_locks(counts: dict, ten_gods: dict, god_counts: dict, day_master: d
         locks.append(
             {
                 "code": "peers_over_wealth",
+                "say": ("bazi", "tai_bach"),
+                "topic": "tiền chung, hùn hạp, phần chia với người ngang hàng",
                 "vi": (
                     f"Tỷ Kiếp vượng ({element_of.get('Tỷ Kiếp', '')} = {peers}) đi kèm Tài nhược "
                     f"({element_of.get('Tài', '')} = {wealth}): đây là một cách cục có cảnh báo "
@@ -2120,6 +2133,8 @@ def _reading_locks(counts: dict, ten_gods: dict, god_counts: dict, day_master: d
         locks.append(
             {
                 "code": "rooted_not_seasonal",
+                "say": ("bazi", "tong_quan", "suc_khoe"),
+                "topic": "sức bền, mùa thuận hay không thuận, sức tự hồi",
                 "vi": (
                     f"{day_master['monthNote']} {day_master['rootNote']} Hai điều đó cùng đúng: "
                     "không được nguyệt lệnh nâng KHÔNG phải là yếu, vì gốc vẫn còn. Đọc là một gốc "

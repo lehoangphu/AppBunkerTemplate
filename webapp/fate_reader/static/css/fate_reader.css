@@ -623,6 +623,12 @@
 .fr-dv-summary p:last-child {
   margin-bottom: 0;
 }
+/* One đại vận per paragraph, its label set in the accent so the overview can be skimmed decade by
+   decade instead of read end to end to find one of them. */
+.fr-dv-lead {
+  font-weight: 700;
+  color: var(--fr-accent);
+}
 /* The second layer of a đại vận reading: the same argument retold as one picture, with no
    terminology in it. It is set apart from the technical prose above because a reader who could not
    follow that prose is meant to be able to drop straight here. */

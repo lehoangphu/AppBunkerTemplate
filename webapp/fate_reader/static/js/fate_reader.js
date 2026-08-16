@@ -4302,6 +4302,11 @@
   // rest read as short paragraphs.
   var STORY_LABEL = /^\s*[-–—•*]?\s*(Nói bằng hình ảnh|In plain images)\s*[:：]\s*(.*)$/i;
 
+  // The đại vận overview writes one paragraph per period, each opening with its own label
+  // ("Đại vận 3 · 23–32 tuổi (2009–2018):"). Eight decades run together as one block is unreadable
+  // on a phone, so the label is set apart and the paragraph can be found at a glance.
+  var PERIOD_LEAD = /^\s*((?:Đại vận|Major period|Period)\s*\d{1,2}\b[^:：]{0,80})[:：]\s*(.*)$/i;
+
   function isStoryHead(text) {
     if (/^[^:：]{1,60}[:：]$/.test(text)) return true;
     return /^\s*\d{1,3}\s*(?:[-–—]|đến|to)\s*\d{1,3}\b.*[—–-]\s*\S/i.test(text);
@@ -4469,7 +4474,16 @@
         return;
       }
       var p = document.createElement("p");
-      p.textContent = line;
+      var lead = line.match(PERIOD_LEAD);
+      if (lead) {
+        var mark = document.createElement("span");
+        mark.className = "fr-dv-lead";
+        mark.textContent = lead[1].trim() + ":";
+        p.appendChild(mark);
+        if (lead[2]) p.appendChild(document.createTextNode(" " + lead[2]));
+      } else {
+        p.textContent = line;
+      }
       sum.appendChild(p);
     });
     target.insertBefore(sum, target.firstChild);

@@ -1369,7 +1369,7 @@ follow it with the plain retelling.* So both đại vận readings are two layer
 
 | Layer | Where | Rule |
 | ----- | ----- | ---- |
-| **Short technical pass** | first | the overview is now **2–3** short paragraphs (it was 3–5); the per-period detail's opening theme paragraph is explicitly "evidence, not an essay". Everything the section already had to be — an arc not a re-run of the aspects, years as spans, the just-finished decade anchored — is unchanged. |
+| **Short technical pass** | first | the overview is now **2–3** short paragraphs (it was 3–5), **one paragraph per đại vận**, each opening `Đại vận <n> · <ages> tuổi (<years>):` on its own line; the per-period detail's opening theme paragraph is explicitly "evidence, not an essay". Everything the section already had to be — an arc not a re-run of the aspects, years as spans, the just-finished decade anchored — is unchanged. |
 | **The picture** (`llm._DAI_VAN_STORY_CORE_VI` / `_EN`) | last | a line reading exactly `Nói bằng hình ảnh:` / `In plain images:`, then the same argument retold with **no terminology at all**. |
 
 Two rules are what make the picture work rather than decorate:
@@ -1418,6 +1418,41 @@ would have cost the reader the whole section instead of its last block. The over
 budget. `cache._KIND_VERSION` moved to `dai_van` **v7** and `dai_van_detail` **v6** at the time, so no
 stored reading was served in the old single-layer shape (both have since moved again — see
 [The element tally is an inventory](#the-element-tally-is-an-inventory-the-thập-thần-layer-is-the-status)).
+
+### One voice, one mention, glossed jargon — and none of the engine's vocabulary
+
+A reader reviewed a **whole** shipped profile in one pass — the first time anyone had — and found
+four defects that no check could see, because none of them is an astrology error. The synthesis
+validator asks whether a claim is *licensed*; nothing asked whether the reading was *readable*.
+
+| What she found | Why it happened | What now stops it |
+| -------------- | --------------- | ----------------- |
+| One warning repeated **more than fifteen times** — "Tỷ Kiếp vượng, Tài nhược, tiền chung phải ghi rõ phần chia" — in nearly every section, drowning what each palace actually had to say | Every section's brief printed the chart's reading locks under one mandatory header, and the persona's pair rule read as *raise it*, not *finish it* | Locks are **scoped** (`tuvi._reading_locks`): each carries `say` (the sections that own it) and `topic`. `llm._ten_god_lines(balance, scope)` prints a lock as content only in its own sections and everywhere else under **KHÓA ĐỌC NGẦM** — a constraint not to contradict, raisable only if that section genuinely turns to `topic`, and then once. The pair rule is explicitly conditional |
+| The pronoun drifted inside a single section — "bạn", "chị", "bà", "người này" | Nothing fixed the person; the picture layer alone asked for "bạn" | `_STYLE_RULE_VI`/`_EN` fixes the second person for every layer, and `llm._clean_output` rewrites the unambiguous third persons ("người này", "đương số", "chủ lá số", "cô ấy") plus an address term **opening** a sentence. Kinship nouns are excluded by name, so "chị gái", "anh em", "bà con", "ông bà" survive — the Huynh Đệ and Phụ Mẫu sections are about them. The comparison readings pass `address=False`, since their third person is real |
+| Internal ids in the prose — `NO_SYNTHESIS_RULE`, `CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN`, and on page 26 a **mistyped** one (`TRIET_DIÊN`) | The brief hands the model those ids so a claim can be traced, and the model quoted them back | `synthesis.strip_internal_ids` — an all-caps-with-underscores token, a `span_…` id or the ruleset id is removed from prose; a bracketed aside holding nothing else is removed whole, so no empty `()` is left behind. The brief now also names the codes as internal and forbids them. **The data keeps them**: `/api/synthesis`, the records and the dependency report are unchanged, which is where a QA reader wants them |
+| Terminology never translated where it was used | The plain-words block does that for the section as a whole, but a paragraph opening on "Hóa Kỵ Vũ Khúc tại Điền Trạch, Triệt án ngữ" has already lost the reader | `_STYLE_RULE_*` requires the **first** use of each term in a section to carry a short plain gloss immediately after it, in brackets or after an em dash |
+
+Two structural fixes came with them, both about the reader being able to *find* things:
+
+- **The đại vận overview breaks per period.** One block covering eight decades is unreadable on a
+  phone. The prompt requires a new paragraph opening `Đại vận <n> · <ages> tuổi (<years>):`, and
+  `renderDaiVanSummary` sets that label in the accent (`.fr-dv-lead`). The word budget replaced the
+  old four-paragraph cap (400–500 words), since eight labelled paragraphs cannot fit in four.
+- **A dropped sentence no longer costs the section its shape.** `synthesis.strip_violations` joined
+  the kept sentences with a space, flattening the reading into one paragraph — and the client finds
+  the tinted conclusion panel by its label **at the start of a line**, so one rejected sentence
+  silently cost that section its paragraphs *and* its `Nói gọn` / `Nói bằng hình ảnh` box. It now
+  drops the sentence and keeps the break that followed it.
+
+`llm._clean_output` is where the last two guarantees live, and it runs on **every** path that returns
+prose to a human: `_respond_checked` (all four of its exits, including the two that drop sentences),
+each value of the aspect-summary JSON, and both comparison readings. A prompt is a request; this pass
+is the guarantee. Checks 17 and 18 in `tools/check_fate_reader.py` pin all of it, including that
+ordinary prose comes back byte-identical.
+
+All seven `cache._KIND_VERSION` entries rotate (`dai_van` **v13**, the other readings one each):
+every stored reading was written before any of this existed, and the repetition is the first thing a
+reader notices.
 
 ### The Mệnh–Tài–Quan trine is read as one structure
 
