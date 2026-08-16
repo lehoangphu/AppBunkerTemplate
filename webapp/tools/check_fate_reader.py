@@ -89,7 +89,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fate_reader import bazi, layers, pdf, strength, synthesis, ten_gods, tuvi  # noqa: E402
+from fate_reader import bazi, layers, llm, pdf, provenance, strength, synthesis, ten_gods, tuvi  # noqa: E402
 from fate_reader.llm import (  # noqa: E402
     _chart_brief,
     _clean_output,
@@ -1016,6 +1016,118 @@ def check_giap_layers(chart: dict) -> None:
             f"giáp validator: câu {sentence!r} đáng lẽ "
             + ("bị từ chối" if expected else "được chấp nhận"),
         )
+
+
+def check_annual_provenance(chart: dict) -> None:
+    """23. A year knows which data layer produced it, and cannot be promoted to a lưu niên.
+
+    This engine casts a lưu niên for exactly **one** year — the one the chart was cast for. A đại vận
+    detail nonetheless writes a line for every year of the decade, in the same voice, so a reader
+    cannot tell the fully cast year from the seventy-nine that are a year pillar plus a decade board.
+    The report was careful about which failure that is and so is this: those lines are not wrong,
+    they are not annual readings, and presenting them as one is the defect.
+    """
+    check(
+        provenance.RULESET_STATUS == "LOCKED" and provenance.RULESET_ID.endswith("v1.0"),
+        f"provenance: ruleset phải LOCKED và có phiên bản, đang là {provenance.RULESET_ID}",
+    )
+    check(
+        set(provenance.TYPES) == {
+            provenance.FULL_ANNUAL_TUVI, provenance.PARTIAL_ANNUAL,
+            provenance.DECADE_CONTEXT, provenance.BAZI_YEAR,
+        },
+        "provenance: phải có đúng bốn loại provenance",
+    )
+    # The ranks must order the way the rule needs them, or assert_no_upgrade means nothing.
+    check(
+        provenance.RANK[provenance.FULL_ANNUAL_TUVI] > provenance.RANK[provenance.PARTIAL_ANNUAL]
+        > provenance.RANK[provenance.DECADE_CONTEXT] == provenance.RANK[provenance.BAZI_YEAR],
+        "provenance: thứ hạng bốn loại không đúng thứ tự",
+    )
+
+    view_year = int((chart.get("viewYear") or {}).get("year"))
+    records = provenance.timeline(chart, 80)
+    check(bool(records), "provenance: timeline rỗng")
+    for record in records:
+        for field in ("claimId", "year", "provenanceType", "factIds", "ruleIds", "sourceIds"):
+            check(field in record, f"provenance: claim thiếu trường {field}")
+        check(
+            record["provenanceType"] in provenance.TYPES,
+            f"provenance: loại lạ {record['provenanceType']}",
+        )
+        check(record["claimId"].startswith("claim_"), "provenance: claimId phải truy ngược được")
+        check(bool(record["ruleIds"]) and bool(record["sourceIds"]),
+              f"provenance: năm {record['year']} không có rule/source id")
+
+    # The whole point, stated as an assertion: exactly the viewing year is full, and nothing else.
+    full = provenance.full_years(records)
+    check(full == [view_year], f"provenance: chỉ năm xem được là FULL, đang là {full}")
+    others = [r for r in records if r["year"] != view_year]
+    check(
+        all(r["provenanceType"] != provenance.FULL_ANNUAL_TUVI for r in others),
+        "provenance: một năm chưa an lưu niên vẫn được xếp FULL_ANNUAL_TUVI",
+    )
+    check(
+        all("annual_tu_hoa" in r["missingFacts"] for r in others),
+        "provenance: năm không phải năm xem vẫn tưởng là có lưu tứ hóa",
+    )
+
+    # No upgrade — the specific promotion the report named, and the reverse test beside it.
+    weak = next(r for r in others)
+    try:
+        provenance.assert_no_upgrade(weak, provenance.FULL_ANNUAL_TUVI)
+        check(False, f"provenance: nâng cấp {weak['year']} lên FULL mà không bị chặn")
+    except provenance.ProvenanceError:
+        pass
+    for same_or_lower in (provenance.PARTIAL_ANNUAL, provenance.DECADE_CONTEXT, provenance.BAZI_YEAR):
+        try:
+            provenance.assert_no_upgrade(weak, same_or_lower)
+        except provenance.ProvenanceError:
+            check(False, f"provenance: phát biểu ở mức {same_or_lower} lại bị chặn")
+    try:
+        provenance.assert_no_upgrade(provenance.annual_claim(chart, view_year),
+                                     provenance.FULL_ANNUAL_TUVI)
+    except provenance.ProvenanceError:
+        check(False, "provenance: năm xem đã đủ dữ kiện mà vẫn bị chặn ở mức FULL")
+
+    # The chart payload carries the summary, so the reader-facing scope card is rendered from data.
+    payload = chart.get("annualProvenance") or {}
+    check(payload.get("counts", {}).get(provenance.FULL_ANNUAL_TUVI) == 1,
+          "provenance: chart payload phải ghi đúng một năm FULL")
+    check(payload.get("fullYears") == [view_year], "provenance: payload.fullYears sai")
+    check((payload.get("ruleset") or {}).get("status") == "LOCKED",
+          "provenance: payload phải mang ruleset đã khoá")
+
+    # The brief tells the model the level of every year line and forbids the upgrade.
+    rule = llm._provenance_rule_vi(chart)
+    for needle in (provenance.FULL_ANNUAL_TUVI, provenance.PARTIAL_ANNUAL, "KHÔNG NÂNG CẤP", str(view_year)):
+        check(needle in rule, f"provenance: brief thiếu {needle!r}")
+
+    # And prose is held to it. The last three must pass: the viewing year may say all of it, a
+    # partial year written honestly is fine, and a sentence with no year is not this check's business.
+    for sentence, expected in (
+        ("Năm 2030, lưu Mệnh vào Quan Lộc nên công việc đổi nhịp.", True),
+        ("2033 có lưu Hóa Kỵ chiếu về Tài Bạch.", True),
+        ("2031 là năm tốt nhất của đại vận này.", True),
+        (f"Năm {view_year}, lưu Mệnh tại Ngọ nên nhịp năm quyết liệt hơn.", False),
+        ("2030 Đinh Dậu: xu hướng điều chỉnh cách hợp tác, xét trong bối cảnh đại vận.", False),
+        ("Lưu Mệnh năm xem đang ở Thiên Di gốc.", False),
+    ):
+        codes = {
+            v["code"] for v in synthesis.validate_narrative(sentence, chart)
+            if v["code"] == synthesis.VIOLATION_ANNUAL_PROVENANCE
+        }
+        check(
+            bool(codes) == expected,
+            f"provenance validator: câu {sentence!r} đáng lẽ "
+            + ("bị từ chối" if expected else "được chấp nhận"),
+        )
+
+    # The reader-facing note names the full year and the count of the rest, in both languages.
+    for lang, needle in (("vi", "lưu niên"), ("en", "annual")):
+        note = provenance.scope_note(chart, 80, lang)
+        check(str(view_year) in note and needle in note,
+              f"provenance: scope note ({lang}) không nêu năm đầy đủ: {note!r}")
 
 
 def check_ruleset_declaration() -> None:
@@ -1967,6 +2079,7 @@ def main() -> int:
     check_shipped_copy(zyzy)
     check_giap_layers(zyzy)
     check_strength_traceability(zyzy)
+    check_annual_provenance(zyzy)
 
     if failures:
         print(f"{len(failures)} lỗi:")
@@ -1995,7 +2108,10 @@ def main() -> int:
         f"và bộ quy tắc mạnh yếu {strength.RULESET_VERSION} ({strength.RULESET_STATUS}) khớp 25/25 "
         "ô bảng mùa với suy dẫn độc lập, mọi phán định đều kèm strength_rule_id, ba cửa và dẫn "
         "chứng, số đếm tách hẳn khỏi mạnh yếu, và không lấy được chữ vượng/nhược nếu không có "
-        "phán định."
+        "phán định; và mọi kết luận về một NĂM đều mang provenance "
+        f"({provenance.RULESET_ID}, {provenance.RULESET_STATUS}) — chỉ năm đã an đủ lưu niên mới "
+        "được đọc như kết luận lưu niên đầy đủ, các năm còn lại là can chi năm + bàn đại vận, "
+        "không được nâng cấp và không được xếp hạng với nhau."
     )
     return 0
 

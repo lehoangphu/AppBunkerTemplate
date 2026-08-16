@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 
 from . import bazi
+from . import provenance
 from . import strength as _strength_rules
 from . import synthesis
 from .lunar import CHI as _CHI_NAMES, year_can_chi, year_can_chi_name
@@ -2843,6 +2844,33 @@ def _verifiable_period_note(
     return " " + " ".join(vi_parts) + " ", " " + " ".join(en_parts) + " "
 
 
+def _provenance_rule_vi(chart: dict) -> str:
+    """The rule that turns each year line's provenance tag into something the model must obey.
+
+    The tags themselves are engine vocabulary and `synthesis.strip_internal_ids` scrubs them out of
+    the prose, so the reader never meets them — which is the point: the constraint reaches the
+    writing, the jargon does not.
+    """
+    summary = provenance.scope_summary(chart, _DAI_VAN_AGE_LIMIT)
+    full = ", ".join(str(y) for y in summary["fullYears"]) or "không có năm nào"
+    return (
+        "PHẠM VI DỮ LIỆU CỦA TỪNG NĂM (bắt buộc): mỗi dòng năm ở trên có một mã trong ngoặc vuông "
+        "cho biết kết luận về năm đó được dựng từ lớp dữ liệu nào. "
+        f"{provenance.FULL_ANNUAL_TUVI} = đã an đủ lưu niên (chỉ: {full}). "
+        f"{provenance.PARTIAL_ANNUAL} = chỉ có can chi năm và cung hạn của năm trên bàn đại vận, "
+        "CHƯA an lưu tứ hóa và chưa có lưu Mệnh riêng. "
+        f"{provenance.DECADE_CONTEXT} = kết luận của bàn đại vận, không phải của năm. "
+        f"{provenance.BAZI_YEAR} = chỉ đối chiếu can chi năm với tứ trụ. "
+        "TUYỆT ĐỐI KHÔNG NÂNG CẤP: một năm không phải FULL thì không được viết như một lá lưu niên "
+        "đầy đủ — không nói 'lưu Mệnh năm đó', không gán tứ hóa lưu niên cho nó, không xếp hạng "
+        "năm nào tốt nhất / xấu nhất trong vận, và không kết luận chắc chắn về sự kiện của năm đó. "
+        "Có nhiều dữ kiện đại vận và Bát Tự cộng lại VẪN KHÔNG thành lưu niên; thiếu vẫn là thiếu. "
+        "Với năm không phải FULL, hãy viết tự nhiên về xu hướng và, khi cần, ghi nhẹ một lần rằng "
+        "đang xét trong bối cảnh đại vận và Bát Tự của năm. Không in các mã trong ngoặc vuông ra "
+        "bản luận — đó là từ vựng nội bộ."
+    )
+
+
 def _dai_van_period_lines(
     chart: dict, only: list[int] | None = None
 ) -> tuple[str, dict | None, dict | None]:
@@ -3280,8 +3308,14 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
     years_text = "\n".join(
         f"- {y['year']} ({y['name']}), {y['age']} tuổi — chi năm {tuvi_chi_name(y['branch'])}, "
         f"cung theo vận: {y['hanPalace']} hạn (cung gốc {y['natalPalace']})"
+        f" [{provenance.annual_claim(chart, int(y['year']))['provenanceType']}]"
         for y in years
     )
+    # Every one of these lines is written in the same voice, and until this block existed nothing on
+    # the page said that exactly one of them — the viewing year — has a lưu niên behind it. The rest
+    # are the year pillar plus this decade's board, which is real evidence and is not an annual
+    # chart. The tag on each line is the engine's answer; the rule below is what may be done with it.
+    years_text += "\n" + _provenance_rule_vi(chart)
     if lang == "en":
         instructions = (
             _BASE_PERSONA_EN

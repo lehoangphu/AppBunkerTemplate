@@ -30,6 +30,7 @@ webapp/fate_reader/
   bazi.py                           # the Bát Tự luck run: pillars from the month pillar, khởi vận from the solar terms, the prompt block, and the asserts (continuity in the 60 cycle, no repeated pillar, no "repeat" claim at this layer)
   ten_gods.py                       # BAZI_TEN_GODS_CANONICAL_v1.0 (LOCKED): all 100 (nhật can, thiên can) combinations materialised, keyed on a language-independent id, re-derived and verified at import, with no fallback — the only source of a thập thần label
   strength.py                       # BAZI_STRENGTH_CANONICAL_v1.0 (LOCKED): the 25-cell seasonal table (vượng/tướng/hưu/tù/tử) plus the three gates that grade a day master and a thập thần — the only source of the words vượng/nhược, and it refuses to hand one out without a strength_rule_id
+  provenance.py                     # ANNUAL_PROVENANCE_CANONICAL_v1.0 (LOCKED): which data layer a conclusion about a YEAR was built from — FULL_ANNUAL_TUVI / PARTIAL_ANNUAL / DECADE_CONTEXT / BAZI_YEAR — as traceable claim records, and the refusal to promote one level to another
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries (whole-panel and per SUMMARY_GROUPS) + per-aspect deep detail + đại vận readings (whole-section, and per dai_van_overview_parts), chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup; retries a busy model (429/5xx)
   cache.py                          # server-side cache (fate_reader_readings) + background pre-generation of the AI readings (which stands aside for a reader who is waiting) + "refresh" invalidation
   translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
@@ -1842,7 +1843,73 @@ own. Check 19 in `tools/check_fate_reader.py` pins all of it — the table's ten
 master, the three reported sentences, the correct forms that must **not** be flagged, the ambiguity
 guard, and the document-level check with and without a repair.
 
+### A year knows which data layer produced it
+
+A đại vận detail writes **one line per year** — ten years a decade, eight decades of them. Exactly
+**one** of those years is a real lưu niên: only the viewing year has `chart["luuNien"]`, and only it
+carries the annual stem, the lưu Mệnh branch and palace, the four annual transformations and the
+annual sát tinh. Every other year has precisely two things behind it: its own can chi, and the cung
+hạn its branch takes on that decade's board.
+
+Both are real data and both are worth writing. What is not defensible is writing all eighty in one
+voice, so a sentence built from a year pillar and a decade board reads exactly like the one built
+from a fully cast lưu niên. On the reference chart the split is **1 full year against 119 partial**,
+and until this existed nothing on the page — or in the engine — said so.
+
+`webapp/fate_reader/provenance.py` is the ruleset, `ANNUAL_PROVENANCE_CANONICAL_v1.0`, status
+`LOCKED`, built like `ten_gods.py` and `strength.py`: materialised requirements, no fallback, no
+"close enough".
+
+| Type | What it means | Rank |
+| ---- | ------------- | ---- |
+| `FULL_ANNUAL_TUVI` | every fact in `REQUIRED_FULL_FACTS` is present — annual stem, lưu Mệnh branch and palace, annual tứ hóa | 2 |
+| `PARTIAL_ANNUAL` | some genuine year data (the year pillar, and the year's branch resolved on the decade board) but not all of it | 1 |
+| `DECADE_CONTEXT` | a conclusion of the đại vận board — never to be called an annual conclusion | 0 |
+| `BAZI_YEAR` | the year's can chi against the four pillars, and nothing else | 0 |
+
+`DECADE_CONTEXT` and `BAZI_YEAR` share the floor on purpose: neither is an annual conclusion, they
+are simply two different things that are not one.
+
+**Every claim is machine-readable and traceable.** `annual_claim(chart, year)` returns `claimId`
+(derived, stable, `claim_…`), `year`, `provenanceType`, `factIds[]`, `ruleIds[]`, `sourceIds[]`,
+plus `missingFacts` — which the report did not ask for and every reader of a partial year wants,
+because *what* is missing is the difference between a caveat and an excuse.
+
+**The refusal is a function, not a prompt line.** `assert_no_upgrade(record, claimed)` raises
+`ProvenanceError` when a claim is stated above the level its facts support. The specific promotion
+the report named — `BAZI_YEAR` + `DECADE_CONTEXT` → `FULL_ANNUAL_TUVI` — is exactly what a model does
+when it has two rich paragraphs of evidence and no way to know a third is missing. Two rich
+paragraphs are still not a lưu niên; the missing facts are missing.
+
+**Three surfaces carry it.**
+
+- **The brief.** Each year line ends in its type (`… cung theo vận: Phúc Đức hạn [PARTIAL_ANNUAL]`),
+  and `llm._provenance_rule_vi` states what may be done with it: no upgrading, no "lưu Mệnh của năm
+  đó", no annual tứ hóa, **no ranking one year against another**, and a light "xét trong bối cảnh
+  đại vận và Bát Tự của năm" when a caveat is warranted. The tags are engine vocabulary, so
+  `synthesis.strip_internal_ids` already scrubs them from prose — the constraint reaches the writing,
+  the jargon does not reach the reader.
+- **The validator.** `synthesis._annual_provenance_violations` (`ANNUAL_PROVENANCE_UPGRADE`) rejects
+  a sentence that names a year and then makes a claim only a lưu niên supports — the annual Mệnh, an
+  annual transformation, an annual malefic — or ranks years against each other, unless every year it
+  names is `FULL_ANNUAL_TUVI`. Ranking is included deliberately: "the best year of this decade" is a
+  comparative annual verdict over boards that were never cast.
+- **The reader.** `chart.annualProvenance` carries the ruleset, the counts, the years per type and
+  the span, and the summary renders a **"Cơ sở luận giải & phạm vi dữ liệu"** card from it —
+  composed from data, so it cannot promise a coverage the engine does not have, which is the failure
+  it exists to answer. Full years are named; the partial ones are shown as a range.
+
+**What is checked** (`check_annual_provenance`, check 23): the ruleset is locked and versioned with
+exactly four types in the right rank order; every claim carries all six required fields with a
+traceable `claimId`; **exactly the viewing year is `FULL_ANNUAL_TUVI` and every other year reports
+`annual_tu_hoa` as missing**; the upgrade is refused and stating the same-or-lower level is not; the
+viewing year is *not* refused at full; the payload the card reads is correct; the brief names both
+levels and forbids the upgrade; and six validator sentences, three that must be rejected (annual
+Mệnh, annual Hóa Kỵ, "best year of the decade") and three that must pass (the same claim about the
+viewing year, an honestly-written partial year, and a sentence with no year in it).
+
 ### A flanking structure is geometry, and its palace name comes from the resolver
+
 
 `#86` derived every palace name from its cycle and made it wear its layer, and `#87` pinned a palace
 reference to a pair `(chi, frame)`. **A flanking structure obeyed neither**, because it never

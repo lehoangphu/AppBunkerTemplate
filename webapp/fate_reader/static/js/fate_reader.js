@@ -292,6 +292,9 @@
       "sum.namXem": "Năm xem",
       "sum.tuoi": " tuổi",
       "sum.method": "Cơ sở tính toán & phiên bản",
+      "sum.prov": "Cơ sở luận giải & phạm vi dữ liệu",
+      "sum.provYears": "năm",
+      "sum.provRule": "Chỉ năm đã an đủ lưu niên mới được đọc như một kết luận lưu niên đầy đủ. Các năm còn lại đọc theo can chi năm và bàn đại vận, và không xếp hạng hơn kém với nhau.",
       "sum.variance": "Điểm các phái bất đồng",
       "sum.varianceHere": " an vào ",
       "sum.varianceAlt": "; bảng ",
@@ -551,6 +554,9 @@
       "sum.namXem": "Viewing year",
       "sum.tuoi": " yrs",
       "sum.method": "Method & version",
+      "sum.prov": "Basis and data coverage",
+      "sum.provYears": "years",
+      "sum.provRule": "Only a year with a fully cast annual chart may be read as a complete annual conclusion. The rest are read from the year pillar and the decade board, and are not ranked against each other.",
       "sum.variance": "Where the schools disagree",
       "sum.varianceHere": " placed on ",
       "sum.varianceAlt": "; the ",
@@ -1620,6 +1626,41 @@
       var method = '<span>' + note + "</span>";
       if (rs.disclaimer) method += '<span class="fr-el-note">' + tx(rs.disclaimer) + "</span>";
       wrap.innerHTML += card(t("sum.method") + " · " + (rs.id || ""), method);
+    }
+
+    // "Cơ sở luận giải & phạm vi dữ liệu" — which years this chart can actually support an annual
+    // conclusion for. Exactly one year is cast as a lưu niên (the viewing year); every other year of
+    // every đại vận is the year pillar plus that decade's board. The readings write a line for all of
+    // them in one voice, so without this card a reader cannot tell the cast year from the rest.
+    // Rendered from chart.annualProvenance, never written, so it cannot promise coverage the engine
+    // does not have.
+    var prov = c.annualProvenance;
+    if (prov && prov.counts) {
+      var order = ["FULL_ANNUAL_TUVI", "PARTIAL_ANNUAL", "DECADE_CONTEXT", "BAZI_YEAR"];
+      var rows = "";
+      for (var pi = 0; pi < order.length; pi++) {
+        var key = order[pi];
+        var n = prov.counts[key] || 0;
+        if (!n) continue;
+        var lab = (prov.ruleset && prov.ruleset.labels && prov.ruleset.labels[key]) || {};
+        var years = (prov.years && prov.years[key]) || [];
+        // The full years are few and worth naming; the partial ones are eighty and are a range.
+        var shown = years.length <= 8
+          ? years.join(", ")
+          : years[0] + "–" + years[years.length - 1];
+        rows +=
+          '<span class="fr-variance-row"><b>' + (lab[lang] || lab.vi || key) + "</b> (" + n +
+          " " + t("sum.provYears") + "): " + shown +
+          ' <span class="fr-el-note">— ' + (lab["note_" + lang] || lab.note_vi || "") +
+          "</span></span>";
+      }
+      if (rows) {
+        rows += '<span class="fr-el-note">' + t("sum.provRule") + "</span>";
+        wrap.innerHTML += card(
+          t("sum.prov") + (prov.span && prov.span.length ? " · " + prov.span[0] + "–" + prov.span[1] : ""),
+          rows
+        );
+      }
     }
 
     // The one placement in this chart that is a *school choice* rather than a fact, spelled out with

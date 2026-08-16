@@ -20,6 +20,7 @@ from .bazi import build_luck_run
 from .layers import ZIWEI_LAYER, ZiWeiPalaceStem
 from . import ten_gods as _ten_gods_table
 from . import strength as _strength_rules
+from . import provenance as _annual_provenance
 from .lunar import (
     CAN,
     CHI,
@@ -796,7 +797,7 @@ class Chart:
     def to_dict(self) -> dict:
         dai_van_by_branch = {d["branch"]: d for d in self.dai_van}
         by_branch = {p.branch: p for p in self.palaces}
-        return {
+        data = {
             "lunar": {
                 "day": self.lunar.day,
                 "month": self.lunar.month,
@@ -886,6 +887,16 @@ class Chart:
             "palaceRelations": _palace_relations([by_branch[b] for b in range(12)]),
             "ruleset": RULESET,
         }
+        # Which years this chart can actually support an annual conclusion for. Only the viewing year
+        # has a lưu niên cast, so every other year of every đại vận is decade board plus year pillar
+        # — true before this field existed, and known to nothing downstream. The records themselves
+        # are recomputed on demand (``provenance.timeline``); the payload carries the summary so the
+        # client can render the scope section without a second call.
+        summary = _annual_provenance.scope_summary(data)
+        data["annualProvenance"] = {
+            key: summary[key] for key in ("ruleset", "counts", "years", "fullYears", "span")
+        }
+        return data
 
 
 def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str, view_year: int | None = None) -> Chart:

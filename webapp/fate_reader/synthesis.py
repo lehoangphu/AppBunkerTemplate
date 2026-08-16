@@ -58,6 +58,8 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
+
+from . import provenance
 from dataclasses import dataclass, field
 
 # --- §11 Authority levels -------------------------------------------------------------------------
@@ -1681,7 +1683,72 @@ def _giap_violations(
     return []
 
 
-#: Rule 0 — scalars standing in for cát–hung, intensity, resolution or probability.
+#: §6 (annual half) — a year written as a complete lưu niên when the engine holds no lưu niên for it.
+VIOLATION_ANNUAL_PROVENANCE = "ANNUAL_PROVENANCE_UPGRADE"
+
+#: A four-digit year in prose, and the claims that only a fully cast lưu niên may carry: the annual
+#: board's own Mệnh, an annual transformation, or a ranking of one year against the others.
+_YEAR_IN_TEXT_RE = re.compile(r"\b(19|20|21)\d{2}\b")
+_FULL_ANNUAL_CLAIM_RE = re.compile(
+    r"(l[ưu]u\s+m[ệe]nh|l[ưu]u\s+t[ứu]\s+h[óo]a|t[ứu]\s+h[óo]a\s+l[ưu]u\s+ni[êe]n|"
+    r"l[ưu]u\s+(?:L[ộo]c|Quy[ềe]n|Khoa|K[ỵy])|h[óo]a\s+(?:L[ộo]c|Quy[ềe]n|Khoa|K[ỵy])\s+l[ưu]u|"
+    r"l[ưu]u\s+h[óo]a\s+(?:L[ộo]c|Quy[ềe]n|Khoa|K[ỵy])|"
+    r"l[ưu]u\s+(?:K[ìi]nh|Đ[àa]|Th[áa]i\s+Tu[ếe])|"
+    r"n[ăa]m\s+(?:t[ốo]t|x[ấa]u)\s+nh[ấa]t|"
+    r"n[ăa]m\s+(?:đ[ẹe]p|n[ặa]ng)\s+nh[ấa]t|"
+    r"annual\s+m[ệe]nh|annual\s+transformation)",
+    re.I,
+)
+
+
+def _annual_provenance_violations(sentence: str, position: int, chart: dict) -> list[dict]:
+    """§6 — a year may only be written as a complete lưu niên if the engine actually cast one.
+
+    This engine casts a lưu niên for **one** year: the year the chart was cast for. A đại vận detail
+    nonetheless writes a line for every year of the decade, in the same voice, and a reader cannot
+    tell the fully cast year from the seventy-nine that are a year pillar plus a decade board. The
+    report that raised it was careful about which failure that is, and so is this: those lines are
+    not wrong, they are *not annual readings*, and presenting them as one is the defect.
+
+    So a sentence that names a year and then makes a claim only a lưu niên can support — the annual
+    Mệnh, an annual transformation, an annual malefic, or a ranking of years against each other — is
+    rejected unless every year it names is ``FULL_ANNUAL_TUVI``. Ranking is included deliberately:
+    "the best year of this decade" is a comparative annual verdict, and it is exactly what cannot be
+    supported by boards that were never cast.
+    """
+    if not _FULL_ANNUAL_CLAIM_RE.search(sentence):
+        return []
+    years = {int(m.group(0)) for m in _YEAR_IN_TEXT_RE.finditer(sentence)}
+    if not years:
+        return []
+    weak = []
+    for year in sorted(years):
+        record = provenance.annual_claim(chart, year)
+        if not provenance.may_present_as_full(record):
+            weak.append((year, record))
+    if not weak:
+        return []
+    year, record = weak[0]
+    missing = ", ".join(record.get("missingFacts") or []) or "không rõ"
+    return [
+        {
+            "code": VIOLATION_ANNUAL_PROVENANCE,
+            "sentenceIndex": position,
+            "sentence": sentence,
+            "year": year,
+            "provenanceType": record.get("provenanceType"),
+            "claimId": record.get("claimId"),
+            "message": (
+                f"Năm {year} chỉ đạt {record.get('provenanceType')} — engine chưa an lưu niên cho "
+                f"năm này (thiếu: {missing}), nên không được viết như một kết luận lưu niên đầy đủ "
+                "và không được xếp hạng với các năm khác. Chỉ được đọc theo can chi năm và bàn đại "
+                f"vận, và nói rõ đang xét trong bối cảnh đó. Ruleset {provenance.RULESET_ID} không "
+                "cho phép nâng cấp provenance."
+            ),
+        }
+    ]
+
+
 _SCALAR_PATTERNS = (
     (re.compile(r"\b\d{1,3}\s*/\s*100\b"), "tổng điểm dạng x/100"),
     (re.compile(r"\bnet\s*score\b", re.I), "net score"),
@@ -2247,6 +2314,7 @@ def validate_narrative(
 
         violations.extend(_ten_god_violations(sentence, position, ten_gods))
         violations.extend(_giap_violations(sentence, position, chart, scope))
+        violations.extend(_annual_provenance_violations(sentence, position, chart))
         violations.extend(
             _palace_frame_violations(sentence, position, chart, claims, borrow_sources, scope)
         )
