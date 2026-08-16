@@ -2,7 +2,11 @@
    is prefixed .mb- so styles cannot leak between apps. */
 
 .mb {
-  max-width: 44rem;
+  /* `.shell` is a flex column that does not stretch its children, so `main` is shrink-to-fit: it
+     takes its *max-content* width and clamps it at 44rem. On a 360px phone that meant a 596px main
+     inside a 360px shell — the whole app, not just one control, hanging off the right of the screen.
+     `min(44rem, 100%)` keeps the desktop measure identical and lets the phone case collapse. */
+  max-width: min(44rem, 100%);
   margin: 0 auto;
 
   /* One step off --surface, for the hover state of a bordered control. The shared palette has no
@@ -720,11 +724,27 @@
   text-align: center;
 }
 
+/* A flex item's automatic minimum size is its content's, so without `min-width: 0` a wrapper is
+   allowed to grow wider than the card that holds it — which is exactly how a long pager pushed the
+   whole table wrapper past the card border in mobile landscape. */
+.mb-tablewrap {
+  min-width: 0;
+}
+
 .mb-pager {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  align-items: center;
   gap: 0.3rem;
   margin-top: 0.5rem;
+}
+
+.mb-page-gap {
+  padding: 0.25rem 0.15rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  user-select: none;
 }
 
 .mb-page {

@@ -716,25 +716,65 @@
     return tr;
   }
 
+  // Which page buttons to draw. A pager that draws one button per page is fine at three pages and
+  // breaks the layout at twenty-eight: `.mb-pager` is a flex row, `.mb-tablewrap` is a flex item
+  // whose automatic min-width is its content's, so an unbounded row of buttons widens the wrapper
+  // past the card and — because the row is right-aligned — spills off the *left* edge, straight
+  // across the card border. That is what mobile landscape showed at 28 pages.
+  //
+  // So the count is bounded at the source instead of being left to the stylesheet to absorb: first
+  // page, last page, the current page and its immediate neighbours, with a gap marker standing in
+  // for each run that is skipped. Never more than seven controls, whatever the page count.
+  function pageWindow(page, pages) {
+    const wanted = new Set([1, pages, page - 1, page, page + 1]);
+    const shown = [];
+    for (let n = 1; n <= pages; n++) {
+      if (wanted.has(n)) {
+        shown.push(n);
+      }
+    }
+    const out = [];
+    shown.forEach(function (n, i) {
+      // A run of exactly one skipped page costs the same width as the gap marker, so draw the page.
+      if (i > 0 && n - shown[i - 1] === 2) {
+        out.push(shown[i - 1] + 1);
+      } else if (i > 0 && n - shown[i - 1] > 2) {
+        out.push(null);
+      }
+      out.push(n);
+    });
+    return out;
+  }
+
   function renderPager(board, page, pages) {
     const pager = document.querySelector('[data-pager="' + board + '"]');
     pager.innerHTML = "";
     if (pages <= 1) {
       return;
     }
-    for (let n = 1; n <= pages; n++) {
+    pageWindow(page, pages).forEach(function (n) {
+      if (n === null) {
+        const gap = document.createElement("span");
+        gap.className = "mb-page-gap";
+        gap.setAttribute("aria-hidden", "true");
+        gap.textContent = "…";
+        pager.appendChild(gap);
+        return;
+      }
       const b = document.createElement("button");
       b.type = "button";
       b.className = "mb-page" + (n === page ? " is-current" : "");
       b.textContent = String(n);
-      if (n !== page) {
+      if (n === page) {
+        b.setAttribute("aria-current", "page");
+      } else {
         b.addEventListener("click", function () {
           pageState[board] = n;
           refresh();
         });
       }
       pager.appendChild(b);
-    }
+    });
   }
 
   function renderTable(board, data) {

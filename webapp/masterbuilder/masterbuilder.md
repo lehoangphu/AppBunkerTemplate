@@ -44,8 +44,12 @@ title** summarising the instruction (see [Auto-generated task titles](#auto-gene
 final confirmation button disables itself and shows an animated spinner immediately while the task
 POST is pending.
 **Queue** shows **three tables — Pending, Running and Completed** — each
-listing the latest 5 tasks with a numbered pager (1, 2, …) at the bottom right; the Chat-style **tab
-badge counts the pending tasks**. The tables are **read-only in the UI** — there are no per-row
+listing the latest 5 tasks with a **windowed** numbered pager at the bottom right; the Chat-style **tab
+badge counts the pending tasks**. The pager shows the first page, the last page, the current page and
+its immediate neighbours, with `…` standing in for each skipped run — **never more than seven
+controls**, at any page count (see
+[The pager is windowed because a flex row will not tell you it overflowed](#the-pager-is-windowed-because-a-flex-row-will-not-tell-you-it-overflowed)).
+The tables are **read-only in the UI** — there are no per-row
 action buttons. Claiming a pending task (→ running) and marking a running task done (→ completed) are
 done by **agents calling the API programmatically** (`POST /api/tasks/claim`, `DELETE
 /api/tasks/{taskId}`, `POST /api/tasks/{taskId}/complete`); the dashboard only files and displays
@@ -455,9 +459,11 @@ webapp/masterbuilder/
   templates/masterbuilder/docs.html  # public API guide, rendered from docs/api.md (extends base.html)
   docs/api.md                        # agent-facing API guide, published at /masterbuilder/docs (see below)
   static/css/masterbuilder.css       # app-specific styles only (.mb- prefix), incl. talk button + confirm overlay + language toggle (.mb-lang) + Stat cards/bars/segmented control
-  static/js/masterbuilder.js         # EN/VI i18n dictionary + toggle, tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), board tables + pager + live refresh, Stat tab fetch + render
+  static/js/masterbuilder.js         # EN/VI i18n dictionary + toggle, tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), board tables + windowed pager + live refresh, Stat tab fetch + render
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech browser SDK (window.SpeechSDK) for "Talk to edit" — avoids a flaky CDN import
   masterbuilder.md                   # this file, mirrored to %OneDrive%\Phu\g\copilot\docs\masterbuilder.md
+
+../tools/check_masterbuilder_layout.py  # dev-only Playwright check: the queue pager stays inside its card at every phone viewport and page count
 ```
 
 ## Public API documentation
@@ -583,6 +589,42 @@ rendered result rather than reading the stylesheet, which is the only way to cat
 onto a hardcoded background", because the CSS reads fine either way. It also forces the states a
 reviewer never sees — `.is-active` on the language toggle, `.is-listening` on the dictation button,
 and the confirm overlay unhidden — since those are exactly where pinned colours survive.
+
+### The pager is windowed because a flex row will not tell you it overflowed
+
+`renderPager` drew **one button per page**. At three pages that is right; at twenty-eight it is a
+row roughly 980px wide, and it was reported from an iPhone 15 Pro in landscape as the page numbers
+running clean across the card border and off the left of the screen.
+
+Two independent things made it possible, and both are the *same* CSS trap — **a flex item's
+automatic minimum size is its content's**:
+
+| Where | What it did |
+| ----- | ----------- |
+| `.mb-tablewrap` (flex item of `.mb-board`) | could not shrink below the pager's width, so the wrapper grew past the card |
+| `.mb` (shrink-to-fit flex item of `.shell`) | took its **max-content** width, so on a 360px phone the whole app laid out at 596px and the page scrolled sideways at *any* page count |
+
+**What makes this class of bug survive review is that the element you would measure looks fine.** A
+flex container keeps its parent's width and lets its children spill out of it, so at 28 pages
+`.mb-pager` measured a tidy **662px inside a 704px card** while its buttons ran to **x = −223px**.
+Anything asserting on the container — or eyeballing the DOM inspector's box — sees no overflow at
+all.
+
+The fix is at the source, not in the stylesheet's ability to absorb it: `pageWindow(page, pages)`
+returns first, last, current ± 1 and a `null` gap marker for each skipped run — at most **seven**
+controls however many pages exist, and every page shown when there are few. A run of exactly one
+skipped page is drawn rather than replaced, because `…` costs the same width as the number it hides.
+The CSS then carries three safety nets so no future control can escape again: `flex-wrap: wrap` on
+`.mb-pager`, `min-width: 0` on `.mb-tablewrap`, and `max-width: min(44rem, 100%)` on `.mb` — the
+desktop measure is byte-identical (44rem), only the phone case collapses.
+
+`tools/check_masterbuilder_layout.py` is the check, and it is **dev-only** — Playwright is
+deliberately not in `requirements.txt`, the same rule as Pillow and `tools/generate_pwa_icons.py`.
+It drives a real Chromium at three phone viewports × four page counts (1 / 3 / 28 / 400) × all three
+boards, stubs `/api/board` so the count is chosen rather than whatever the dev database holds, and
+asserts on the **controls' union rect**: inside the card's content box, no wrapper overflow, no
+sideways document scroll, and the control count bounded. Reverting either fix fails it, naming the
+−223px.
 
 ### The API guide at `/masterbuilder/docs` follows the same rule
 
