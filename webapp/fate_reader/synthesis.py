@@ -1570,6 +1570,116 @@ VIOLATION_PALACE_FRAME = "PALACE_FRAME_MISMATCH"
 VIOLATION_UNLICENSED_SYNTHESIS = "UNLICENSED_SYNTHESIS"
 #: §8 — the same fact rendered two different ways in one document.
 VIOLATION_INTERNAL_INCONSISTENCY = "INTERNAL_INCONSISTENCY"
+#: §7 (geometry half) — a flanking structure given a palace the layer resolver does not give for the
+#: flanked chi, or given "Mệnh" with no frame at all.
+VIOLATION_GIAP_FRAME = "GIAP_PALACE_FRAME_MISMATCH"
+
+#: The stars that make up a named giáp pair. A sentence only counts as a flanking claim when "giáp"
+#: is followed by one of them (or by the word "cách"), which is what keeps the heavenly stem **Giáp**
+#: — "đại vận can Giáp", "năm Giáp Tý" — out of this check entirely.
+_GIAP_STARS = (
+    "K[ìi]nh D[ưu][ơo]ng", "K[ìi]nh", "Đ[àa] La", "Đ[àa]", "Đ[ịi]a Kh[ôo]ng", "Kh[ôo]ng Ki[ếe]p",
+    "Đ[ịi]a Ki[ếe]p", "H[ỏo]a Linh", "H[ỏo]a Tinh", "Linh Tinh", "T[ảa] H[ữu]u", "T[ảa] Ph[ụu]",
+    "H[ữu]u B[ậa]t", "X[ưu][ơo]ng Kh[úu]c", "V[ăa]n X[ưu][ơo]ng", "V[ăa]n Kh[úu]c",
+    "Kh[ôo]i Vi[ệe]t", "Thi[êe]n Kh[ôo]i", "Thi[êe]n Vi[ệe]t",
+)
+_GIAP_CLAIM_RE = re.compile(
+    r"(?:gi[áa]p\s+(?:c[áa]ch|" + "|".join(_GIAP_STARS) + r")\b)"
+    r"|(?:\b(?:" + "|".join(_GIAP_STARS) + r")\s+(?:v[àa]\s+\S+\s+)?gi[áa]p\b)",
+    re.I,
+)
+#: "giáp bản mệnh" / "giáp bổn mạng" — a claim about **Mệnh nguyên cục** specifically.
+_GIAP_NATAL_MENH_RE = re.compile(r"\b(b[ảa]n\s+m[ệe]nh|b[ổo]n\s+m[ệe]nh|b[ổo]n\s+m[ạa]ng)\b", re.I)
+#: A layer word that qualifies a bare "Mệnh".
+_GIAP_LAYER_WORD_RE = re.compile(
+    r"\b(g[ốo]c|nguy[êe]n c[ụu]c|đ[ạa]i v[ậa]n|ti[ểe]u v[ậa]n|l[ưu]u|n[ăa]m\s+\d{4})\b", re.I
+)
+
+
+def giap_branches(chart: dict) -> list[dict]:
+    """The flanking geometry the engine computed: ``highlights.giapCach``, or ``[]``.
+
+    Read through here rather than reached into, so a caller cannot start treating a flanking fact as
+    though it named a palace — it deliberately does not (see ``tuvi._giap_facts``).
+    """
+    facts = ((chart or {}).get("highlights") or {}).get("giapCach")
+    return [f for f in facts or [] if isinstance(f, dict) and "branch" in f]
+
+
+def _giap_violations(
+    sentence: str, position: int, chart: dict, period_index: int | None = None
+) -> list[dict]:
+    """§7 for flanking structures: the palace comes from the resolver, and it wears its layer.
+
+    "Kình Đà giáp bản mệnh" was written by a reading of a chart whose Mệnh nguyên cục is at Tý while
+    the pair flanks Ngọ. Ngọ genuinely *is* a Mệnh — Lưu Mệnh in 2026, and Mệnh của bàn đại vận at
+    63-72 — so the sentence is not a hallucination, it is a **frame** error, and the only thing that
+    can settle it is the layer resolver. The rule is therefore not "do not say Mệnh": it is that
+    whatever palace the sentence gives the flanked chi must be a name `branch_frames` returns for
+    that chi **in the frames this section is entitled to**, and a bare "Mệnh" must say which board it
+    is the Mệnh of.
+
+    ``period_index`` is the decade the section is reporting, exactly as for every other check here.
+    Widening it to all twelve decades would put all twelve palace names in the allowed set — which
+    is every palace there is, and no check at all.
+    """
+    facts = giap_branches(chart)
+    if not facts or not _GIAP_CLAIM_RE.search(sentence):
+        return []
+    allowed: set[str] = set()
+    natal_menh = False
+    for fact in facts:
+        for frame in branch_frames(chart, int(fact["branch"]), period_index):
+            allowed.add(frame["palace"])
+            if frame["layer"] == LAYER_NATAL and frame["palace"] == "Mệnh":
+                natal_menh = True
+
+    if _GIAP_NATAL_MENH_RE.search(sentence) and not natal_menh:
+        where = ", ".join(
+            f"{f['branchName']} → " + branch_frames_text(chart, int(f["branch"])) for f in facts
+        )
+        return [
+            {
+                "code": VIOLATION_GIAP_FRAME,
+                "sentenceIndex": position,
+                "sentence": sentence,
+                "message": (
+                    "Thế giáp trên lá số này KHÔNG kẹp Mệnh nguyên cục. Hình học là theo CHI, tên "
+                    f"cung phải lấy từ palace-layer resolver: {where}. Nếu muốn nói Mệnh thì phải "
+                    "ghi rõ là Mệnh đại vận hay Lưu Mệnh của đúng lớp đang luận."
+                ),
+            }
+        ]
+
+    named = {name for name in PALACE_CODES if name in sentence}
+    unknown = {name for name in named if name not in allowed}
+    if unknown:
+        return [
+            {
+                "code": VIOLATION_GIAP_FRAME,
+                "sentenceIndex": position,
+                "sentence": sentence,
+                "message": (
+                    f"Câu nói về thế giáp gán cung {', '.join(sorted(unknown))}, nhưng palace-layer "
+                    "resolver không trả tên đó cho chi bị giáp ở bất kỳ lớp nào "
+                    f"({', '.join(sorted(allowed))}). Chỉ được dùng tên cung do resolver trả về."
+                ),
+            }
+        ]
+    if "Mệnh" in named and not _GIAP_LAYER_WORD_RE.search(sentence):
+        return [
+            {
+                "code": VIOLATION_GIAP_FRAME,
+                "sentenceIndex": position,
+                "sentence": sentence,
+                "message": (
+                    "Chi bị giáp là Mệnh ở ít nhất một lớp, nhưng câu này không nói lớp nào. Phải "
+                    "ghi rõ Mệnh nguyên cục / Mệnh đại vận / Lưu Mệnh năm <năm>."
+                ),
+            }
+        ]
+    return []
+
 
 #: Rule 0 — scalars standing in for cát–hung, intensity, resolution or probability.
 _SCALAR_PATTERNS = (
@@ -2136,6 +2246,7 @@ def validate_narrative(
         ]
 
         violations.extend(_ten_god_violations(sentence, position, ten_gods))
+        violations.extend(_giap_violations(sentence, position, chart, scope))
         violations.extend(
             _palace_frame_violations(sentence, position, chart, claims, borrow_sources, scope)
         )

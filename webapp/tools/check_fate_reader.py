@@ -71,6 +71,13 @@ invariant that catches the whole class of error rather than the one instance of 
     luận nhẹ đi" on page 2 and the validated reading's `NO_SYNTHESIS_RULE` for that same pair on
     page 21. Every i18n string in `fate_reader.js` now goes through `synthesis.validate_static_copy`,
     in Vietnamese and English, so a UI string that joins two hóa with a conclusion verb fails here.
+22. **A flanking structure is geometry on a chi, and its palace name comes from the resolver.**
+    `giapMenh` stored a conclusion about the *natal Mệnh branch*, so on a chart whose Kình–Đà flank
+    Ngọ (Thiên Di natally, Lưu Mệnh in 2026, Mệnh đại vận at 63-72) while Mệnh nguyên cục is at Tý,
+    it came back **empty** and the reading wrote "Kình Đà giáp bản mệnh" from its own inference. The
+    fact now carries no palace at all, every branch is scanned, the brief resolves each through
+    `branch_frames`, and prose that gives the flanked chi a name the resolver does not return — or a
+    bare "Mệnh" with no board — is rejected.
 """
 
 from __future__ import annotations
@@ -894,6 +901,123 @@ def check_shipped_copy(chart: dict) -> None:
         )
 
 
+def check_giap_layers(chart: dict) -> None:
+    """22. A flanking structure is geometry on a chi, and its palace name comes from the resolver.
+
+    The reported defect: `highlights.giapMenh` was a list of labels computed for the **natal Mệnh
+    branch only**. On the profile it was filed against, Kình Dương sits at Mùi and Đà La at Tỵ, so
+    the pair flanks **Ngọ** — Thiên Di natally, Lưu Mệnh in 2026, Mệnh của bàn đại vận at 63-72 —
+    while Mệnh nguyên cục is at Tý. The field therefore came back **empty**, the engine stated
+    nothing, and the reading wrote "Kình Đà giáp bản mệnh" from its own inference: right geometry,
+    wrong frame, and no way for any check to see it.
+
+    So this pins the shape rather than the sentence — no stored palace name, every branch scanned,
+    and the same chi resolving to a *different* name in each layer through `branch_frames`.
+    """
+    highlights = chart.get("highlights") or {}
+    check("giapMenh" not in highlights, "giáp: trường giapMenh (kết luận theo Mệnh gốc) vẫn còn")
+    facts = highlights.get("giapCach")
+    check(isinstance(facts, list), "giáp: highlights.giapCach phải là danh sách hình học")
+
+    palace_names = set(tuvi.PALACE_NAMES)
+    for fact in facts or []:
+        for key, value in fact.items():
+            check(
+                not (isinstance(value, str) and value in palace_names),
+                f"giáp: dữ kiện hình học không được chứa tên cung ({key}={value!r})",
+            )
+        branch = int(fact["branch"])
+        check(
+            tuvi.CHI[branch] == fact["branchName"],
+            f"giáp: chi và tên chi không khớp ({branch} vs {fact['branchName']})",
+        )
+        # The flanking is real on the board: one star each side of the flanked branch.
+        for star, side in ((fact["beforeStar"], (branch - 1) % 12), (fact["afterStar"], (branch + 1) % 12)):
+            here = {s["name"] for p in chart["palaces"] if p["branchName"] == tuvi.CHI[side]
+                    for s in p["stars"]}
+            check(star in here, f"giáp: {star} phải nằm ở {tuvi.CHI[side]}, không thấy trên lá số")
+
+        frames = synthesis.branch_frames(chart, branch)
+        check(len(frames) >= 2, f"giáp: chi {fact['branchName']} phải có tên cung ở từng lớp")
+        layers_seen = {f["layer"] for f in frames}
+        check(
+            synthesis.LAYER_NATAL in layers_seen and synthesis.LAYER_ANNUAL in layers_seen,
+            f"giáp: chi {fact['branchName']} thiếu lớp nguyên cục hoặc lưu niên",
+        )
+        for frame in frames:
+            check(
+                frame["palace"] == synthesis.palace_map(
+                    chart, frame["layer"],
+                    None if frame["layer"] != synthesis.LAYER_DECADE
+                    else synthesis.current_decade_cycle(chart).cycle_id,
+                )[branch],
+                f"giáp: tên cung lớp {frame['layer']} của chi {fact['branchName']} không bằng "
+                "palace_map của chính lớp đó",
+            )
+
+    # The reported fixture, pinned exactly as it was reported: the geometry, and the three names.
+    kinh = next(p["branchName"] for p in chart["palaces"]
+                for s in p["stars"] if s["name"] == "Kình Dương")
+    da = next(p["branchName"] for p in chart["palaces"]
+              for s in p["stars"] if s["name"] == "Đà La")
+    check((kinh, da) == ("Mùi", "Tỵ"), f"giáp fixture: Kình Dương/Đà La phải ở Mùi/Tỵ, đang là {kinh}/{da}")
+    flanked = [f for f in facts or [] if f["pair"] == "giáp Kình Đà"]
+    check(len(flanked) == 1 and flanked[0]["branchName"] == "Ngọ",
+          f"giáp fixture: Kình–Đà phải giáp chi Ngọ, đang là {[f['branchName'] for f in flanked]}")
+    names = {f["layer"]: f["palace"] for f in synthesis.branch_frames(chart, flanked[0]["branch"])}
+    check(names.get(synthesis.LAYER_NATAL) == "Thiên Di",
+          f"giáp fixture: Ngọ nguyên cục phải là Thiên Di, đang là {names.get(synthesis.LAYER_NATAL)}")
+    check(names.get(synthesis.LAYER_ANNUAL) == "Mệnh",
+          f"giáp fixture: Ngọ lưu niên 2026 phải là Lưu Mệnh, đang là {names.get(synthesis.LAYER_ANNUAL)}")
+    # The same chi, read in the 63-72 decade, is Mệnh của bàn đại vận — the third name of one branch.
+    decade = next(c for c in synthesis.decade_cycles(chart) if c.start_age == 63)
+    check(
+        synthesis.palace_map(chart, synthesis.LAYER_DECADE, decade.cycle_id)[flanked[0]["branch"]]
+        == "Mệnh",
+        "giáp fixture: Ngọ ở đại vận 63-72 phải là Mệnh đại vận",
+    )
+    # …and it is NOT Mệnh nguyên cục, which is the sentence that shipped.
+    check(
+        names.get(synthesis.LAYER_NATAL) != "Mệnh",
+        "giáp fixture: 'Kình Đà giáp bản mệnh' phải sai trên lá số này — Mệnh gốc ở Tý",
+    )
+
+    # And the brief says all of it, without ever asserting a bare palace.
+    brief = _chart_brief(chart)
+    giap_lines = [ln for ln in brief.splitlines() if ln.startswith("- giáp ")]
+    check(len(giap_lines) == len(facts or []), "giáp: brief phải in đúng mỗi dữ kiện một dòng")
+    for line in giap_lines:
+        check("(" in line and ";" in line, f"giáp: dòng brief thiếu tên cung theo từng lớp: {line}")
+    check(
+        any("Thiên Di gốc" in ln and "Lưu Mệnh năm" in ln for ln in giap_lines),
+        "giáp: brief phải nêu cả tên nguyên cục lẫn tên lưu niên của chi bị giáp",
+    )
+
+    # The validator half of the same rule: prose may only give the flanked chi a name the resolver
+    # returns, and a bare "Mệnh" must say which board's Mệnh it is. The last two cases are the reason
+    # the claim pattern is anchored on a giáp *star*: "can Giáp" is a heavenly stem this app names
+    # constantly, and a check that fired on it would reject correct sentences all day.
+    for sentence, expected in (
+        ("Kình Đà giáp bản mệnh nên áp lực hai bên.", True),
+        ("Kình Dương và Đà La giáp Tài Bạch gốc.", True),
+        ("Thế giáp Kình Đà đè lên Mệnh.", True),
+        ("Thế giáp Kình Đà đè lên Lưu Mệnh năm 2026.", False),
+        ("Thế giáp Kình Đà ở chi Ngọ, tức Thiên Di gốc.", False),
+        ("Đại vận can Giáp Tý mở ra một nhịp khác.", False),
+        ("Năm Giáp Thìn có nhiều việc phải quyết.", False),
+        ("Chỉ có Thiên Di gốc là đáng chú ý.", False),
+    ):
+        codes = {
+            v["code"] for v in synthesis.validate_narrative(sentence, chart)
+            if v["code"] == synthesis.VIOLATION_GIAP_FRAME
+        }
+        check(
+            bool(codes) == expected,
+            f"giáp validator: câu {sentence!r} đáng lẽ "
+            + ("bị từ chối" if expected else "được chấp nhận"),
+        )
+
+
 def check_ruleset_declaration() -> None:
     """(14) Every module of the preset names a source and an authority level, and the id says hybrid."""
     check(
@@ -1626,6 +1750,7 @@ def main() -> int:
     check_fact_tokens(zyzy)
     check_ten_god_canonical(zyzy)
     check_shipped_copy(zyzy)
+    check_giap_layers(zyzy)
 
     if failures:
         print(f"{len(failures)} lỗi:")
@@ -1647,7 +1772,10 @@ def main() -> int:
         "100/100 tổ hợp với suy dẫn độc lập, cùng một cặp cho cùng một nhãn ở tứ trụ / tàng can / "
         "đại vận Bát Tự / lưu niên, không có đường fallback, và sai một ô là fail; và toàn bộ copy "
         "do engine ship (mọi chuỗi i18n của fate_reader.js, cả tiếng Việt lẫn tiếng Anh) đều qua "
-        "§3 — không có quy tắc có tên thì không câu nào, kể cả nhãn UI, được kết luận Khoa giải Kỵ."
+        "§3 — không có quy tắc có tên thì không câu nào, kể cả nhãn UI, được kết luận Khoa giải Kỵ; "
+        "và thế giáp là hình học theo CHI — dữ kiện không mang tên cung, tên cung do palace-layer "
+        "resolver trả về theo từng lớp, nên 'Kình Đà giáp bản mệnh' bị từ chối trên lá số mà "
+        "Kình–Đà giáp chi Ngọ còn Mệnh nguyên cục ở Tý."
     )
     return 0
 

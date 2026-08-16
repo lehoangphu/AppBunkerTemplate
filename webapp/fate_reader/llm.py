@@ -1338,26 +1338,53 @@ def _structure_lines(chart: dict) -> list[str]:
             "Sát tinh ngay tại Mệnh: " + ", ".join(h["menhSatTinh"])
             + " — nội tâm có thể khác hẳn vẻ ngoài của chính tinh thủ Mệnh."
         )
-    if h.get("giapMenh"):
-        giap = ", ".join(h["giapMenh"])
-        line = "Mệnh bị kẹp (giáp cách): " + giap + " — hai cung liền kề kẹp Mệnh hai bên."
-        # Kình Dương and Đà La sit either side of Lộc Tồn in every chart that has it, so "Mệnh giáp
-        # Kình Đà" on a Lộc Tồn Mệnh carries no information about *this* person. A reading that
-        # presented it as a personal burden was reasoning from a definition; say so in the data
-        # rather than hoping the model remembers.
-        menh_stars = {
-            str(s.get("name"))
-            for p in chart.get("palaces") or []
-            if p.get("branchName") == (chart.get("menh") or {}).get("branchName")
-            for s in p.get("stars") or []
-        }
-        if "Lộc Tồn" in menh_stars and "Kình Dương" in giap and "Đà La" in giap:
+    # Giáp cách, as geometry resolved per layer. The old field was `giapMenh`: labels computed for
+    # the natal Mệnh branch only, which on the reported chart produced nothing at all (Kình–Đà flank
+    # Ngọ; Mệnh nguyên cục is at Tý) and left the model to write "Kình Đà giáp bản mệnh" from its
+    # own inference. The engine now states which chi is flanked and hands over every frame's name
+    # for that chi, so no section has to choose one — and none may invent one. The rule is stated
+    # once for the whole block rather than per fact: a rule repeated three times is one the model
+    # learns to skim.
+    giap = h.get("giapCach") or []
+    if giap:
+        lines.append(
+            "THẾ GIÁP (hình học theo CHI, không phải kết luận về một cung): mỗi dòng dưới đây cho "
+            "biết hai sao nào kẹp hai bên MỘT CHI, kèm tên cung của chi đó theo TỪNG LỚP. BẮT BUỘC: "
+            "chỉ được dùng đúng tên cung mà lớp đang luận trả về ở đây; TUYỆT ĐỐI không tự suy tên "
+            "cung, và không viết 'giáp bản mệnh' / 'giáp Mệnh' trừ khi lớp đang luận thực sự đặt chi "
+            "đó là Mệnh — khi đó phải ghi rõ là Mệnh nguyên cục, Mệnh đại vận hay Lưu Mệnh."
+        )
+    for fact in giap:
+        branch = int(fact.get("branch", -1))
+        line = (
+            f"- {fact.get('pair', '')}: {fact.get('beforeStar', '')} tại "
+            f"{fact.get('beforeBranchName', '')} và {fact.get('afterStar', '')} tại "
+            f"{fact.get('afterBranchName', '')} kẹp hai bên chi {fact.get('branchName', '')} → "
+            f"{synthesis.branch_frames_text(chart, branch)}"
+        )
+        decades = [
+            f"đại vận {p.get('index')} ({p.get('startAge')}-{p.get('endAge')} tuổi)"
+            for p in chart.get("daiVan") or []
+            if p.get("branchName") == fact.get("branchName")
+            and int(p.get("startAge", 999)) <= _DAI_VAN_AGE_LIMIT
+        ]
+        if decades:
             line += (
-                " LƯU Ý CƠ HỌC: Lộc Tồn thủ Mệnh thì LUÔN bị Kình Dương và Đà La giáp — đúng với mọi "
-                "lá số có Lộc Tồn, không có ngoại lệ. Chỉ được nêu tối đa MỘT lần như một đặc điểm "
-                "cơ học, không dùng làm luận cứ riêng và không mô tả như gánh nặng riêng của người này."
+                "; chi này là MỆNH của bàn đại vận ở " + ", ".join(decades)
+                + " — chỉ ở (các) vận đó mới được gọi là giáp Mệnh đại vận"
             )
-        lines.append(line)
+        if fact.get("mechanical"):
+            # Kình Dương and Đà La sit either side of Lộc Tồn in every chart that has it, so this
+            # pair carries no information about *this* person. A reading that presented it as a
+            # personal burden was reasoning from a definition; say so in the data rather than
+            # hoping the model remembers.
+            line += (
+                ". LƯU Ý CƠ HỌC: chi này có Lộc Tồn, mà Lộc Tồn thì LUÔN bị Kình Dương và Đà La giáp "
+                "— đúng với mọi lá số có Lộc Tồn, không có ngoại lệ. Chỉ được nêu tối đa MỘT lần như "
+                "một đặc điểm cơ học, không dùng làm luận cứ riêng và không mô tả như gánh nặng riêng "
+                "của người này"
+            )
+        lines.append(line + ".")
     return lines
 
 

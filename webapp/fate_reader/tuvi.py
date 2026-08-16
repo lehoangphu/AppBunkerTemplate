@@ -2409,15 +2409,51 @@ def _palace_relations(ordered: list[Palace]) -> list[dict]:
     ]
 
 
-def _giap_notes(ordered: list[Palace], branch: int) -> list[str]:
-    """'giáp Kình Đà', … for whatever flanks the palace at ``branch`` on both sides."""
-    before = {s["name"] for s in ordered[(branch - 1) % 12].stars}
-    after = {s["name"] for s in ordered[(branch + 1) % 12].stars}
-    notes = []
-    for a, b, label in _GIAP_PAIRS:
-        if (a in before and b in after) or (b in before and a in after):
-            notes.append(label)
-    return notes
+def _giap_facts(ordered: list[Palace]) -> list[dict]:
+    """Every branch a named pair flanks — **geometry only, with no palace name anywhere in it**.
+
+    This used to be ``_giap_notes(ordered, menh)``: a list of labels computed for the natal Mệnh
+    branch alone, stored under ``giapMenh``. Both halves of that were wrong in the same way. It
+    baked a *palace* into a fact that is about a *chi*, and it could only ever see one layer.
+
+    The chart that reported it shows exactly what that costs. Kình Dương sits at Mùi and Đà La at
+    Tỵ, so the pair flanks **Ngọ** — which is Thiên Di on the natal board, **Lưu Mệnh in 2026**, and
+    Mệnh của bàn đại vận for the 63-72 period. Mệnh nguyên cục is at Tý, so ``giapMenh`` came back
+    empty and the engine stated *nothing at all* about the single hardest structure on that chart.
+    The reading then supplied "Kình Đà giáp bản mệnh" on its own — the right geometry under the
+    wrong frame, which is the one thing the narrative layer must never be left to decide.
+
+    So the fact is stored as what it is: which two stars, in which two branches, flank which branch.
+    Naming that branch is :func:`synthesis.branch_frames`' job, per layer, at the point of writing.
+    Every branch is scanned, not just Mệnh's — a pair flanking Tài Bạch is the same kind of fact and
+    was previously invisible.
+    """
+    out: list[dict] = []
+    for branch in range(12):
+        before_branch, after_branch = (branch - 1) % 12, (branch + 1) % 12
+        before = {s["name"] for s in ordered[before_branch].stars}
+        after = {s["name"] for s in ordered[after_branch].stars}
+        for first, second, label in _GIAP_PAIRS:
+            if not ((first in before and second in after) or (second in before and first in after)):
+                continue
+            out.append(
+                {
+                    "pair": label,
+                    "stars": [first, second],
+                    "branch": branch,
+                    "branchName": CHI[branch],
+                    "beforeStar": first if first in before else second,
+                    "beforeBranchName": CHI[before_branch],
+                    "afterStar": second if first in before else first,
+                    "afterBranchName": CHI[after_branch],
+                    # Lộc Tồn is always flanked by Kình Dương and Đà La, in every chart with no
+                    # exception, so this pair on this branch is mechanics rather than a feature of
+                    # the person. Stated here so the reading cannot present it as a private burden.
+                    "mechanical": "Lộc Tồn" in {s["name"] for s in ordered[branch].stars}
+                    and label == "giáp Kình Đà",
+                }
+            )
+    return out
 
 
 def _highlights(ordered: list[Palace], menh: int, than: int, cuc: int, balance: dict) -> dict:
@@ -2478,7 +2514,7 @@ def _highlights(ordered: list[Palace], menh: int, than: int, cuc: int, balance: 
         "cachCuc": _cach_cuc(ordered, menh),
         "chinhTinhFamilies": _chinh_tinh_families(ordered, menh),
         "outwardHoa": outward_hoa,
-        "giapMenh": _giap_notes(ordered, menh),
+        "giapCach": _giap_facts(ordered),
         "menhSatTinh": menh_sat,
         "facingPalace": facing.name,
         "facingBranch": CHI[facing.branch],

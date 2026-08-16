@@ -219,9 +219,14 @@ The engine implements the standard algorithm, verified against published "an sao
   - `facingPalace` / `facingStars` / `facingSatTinh` — Thiên Di shines on Mệnh for life, so the
     personality description has to weigh it; `menhSatTinh` does the same for malefics sitting *in*
     Mệnh. An outwardly easy-going Mệnh can be very different inside.
-  - `giapMenh` — giáp cách: which pairs flank Mệnh on both sides (giáp Kình Đà, giáp Không Kiếp,
-    giáp Hỏa Linh, giáp Tả Hữu, giáp Xương Khúc, giáp Khôi Việt). Kình Dương and Đà La always flank
-    Lộc Tồn, so a Mệnh beside Lộc Tồn is squeezed by both — load-bearing, and invisible in a star list.
+  - `giapCach` — giáp cách as **geometry on a chi**, one entry per flanked branch, for all twelve
+    branches and all six pairs (giáp Kình Đà, giáp Không Kiếp, giáp Hỏa Linh, giáp Tả Hữu, giáp
+    Xương Khúc, giáp Khôi Việt): the two stars, the two branches they sit in, the branch they flank,
+    and `mechanical` for the Kình–Đà case, which flanks Lộc Tồn in **every** chart and therefore says
+    nothing about this person. **It deliberately contains no palace name** — naming the flanked chi
+    is `synthesis.branch_frames`' job, per layer, at the point of writing. It replaces `giapMenh`,
+    which stored the conclusion instead of the fact; see
+    [A flanking structure is geometry](#a-flanking-structure-is-geometry-and-its-palace-name-comes-from-the-resolver).
 - **Vô chính diệu & mượn sao** — a palace with no chính tinh is flagged `voChinhDieu`, with
   `borrowedStars` (the facing palace's chính tinh, with their brightness) and `borrowedFrom` (that
   branch). Phụ tinh do **not** make a palace "có chính diệu", so this cannot be inferred from a star
@@ -300,7 +305,7 @@ The engine implements the standard algorithm, verified against published "an sao
   like me?" check that most often exposes a **wrong birth hour**. The Cục element is reported alongside
   (`cucElement`) but deliberately kept out of the tally, which is pure Tứ Trụ. `highlights` also
   carries the structural facts described above — `cachCuc`, `thanPalace`, `facingPalace` /
-  `facingStars` / `facingSatTinh`, `menhSatTinh` and `giapMenh` — and the element tally is explicitly
+  `facingStars` / `facingSatTinh`, `menhSatTinh` and `giapCach` — and the element tally is explicitly
   labelled *background* in the brief so a career reading is never derived from it.
 - **Thập thần & day-master state** — the interpretive column over that tally: each element as its
   relation to the day master, the day master's standing in the nguyệt lệnh, its thông căn, and the
@@ -1729,7 +1734,70 @@ own. Check 19 in `tools/check_fate_reader.py` pins all of it — the table's ten
 master, the three reported sentences, the correct forms that must **not** be flagged, the ambiguity
 guard, and the document-level check with and without a repair.
 
+### A flanking structure is geometry, and its palace name comes from the resolver
+
+`#86` derived every palace name from its cycle and made it wear its layer, and `#87` pinned a palace
+reference to a pair `(chi, frame)`. **A flanking structure obeyed neither**, because it never
+travelled as a chi at all: `highlights.giapMenh` was a list of labels — `["giáp Kình Đà"]` — computed
+for the **natal Mệnh branch alone**. The palace was baked into the field name, so there was nothing
+for a resolver to resolve.
+
+The profile it was reported on shows what that costs, and the answer is worse than a wrong name:
+
+| | |
+| - | - |
+| Kình Dương | Mùi |
+| Đà La | Tỵ |
+| Flanked branch | **Ngọ** |
+| Ngọ, natal | Thiên Di |
+| Ngọ, đại vận 7 (63-72) | **Mệnh của bàn đại vận** |
+| Ngọ, lưu niên 2026 | **Lưu Mệnh** |
+| Mệnh nguyên cục | Tý |
+
+Because Mệnh nguyên cục is at Tý and the pair flanks Ngọ, `giapMenh` came back **empty**. The engine
+stated *nothing at all* about the hardest structure on that chart, and the reading supplied
+"Kình Đà giáp bản mệnh" on its own — the right geometry under the wrong frame. It is not a
+hallucination and no grounding rule catches it: Ngọ really is a Mệnh, on two of the three boards.
+
+**The fact is now what it is.** `tuvi._giap_facts` scans **all twelve branches** for **all six**
+named pairs and stores `{pair, stars, branch, branchName, beforeStar/beforeBranchName,
+afterStar/afterBranchName, mechanical}` — and **no palace name anywhere in it**. `mechanical` is true
+for giáp Kình Đà, which flanks the Lộc Tồn branch in every chart that has one, so the reading can say
+so once as mechanics instead of presenting it as this person's burden. (That note used to fire only
+when Mệnh happened to sit there; it is now unconditional, because the geometry is.)
+
+**The brief resolves it per layer and forbids inventing one.** `llm._highlights_lines` prints one
+`THẾ GIÁP` header carrying the rule, then one line per fact:
+
+```
+- giáp Kình Đà: Đà La tại Tỵ và Kình Dương tại Mùi kẹp hai bên chi Ngọ → Ngọ (Thiên Di gốc;
+  Điền Trạch của bàn đại vận; Lưu Mệnh năm 2026); chi này là MỆNH của bàn đại vận ở đại vận 7
+  (63-72 tuổi) — chỉ ở (các) vận đó mới được gọi là giáp Mệnh đại vận. LƯU Ý CƠ HỌC: …
+```
+
+The names come from `synthesis.branch_frames_text`, so they cannot disagree with any other line of
+the brief, and the decade list is filtered to the readable ages — a disclosure about the decade from
+103 is noise, not transparency.
+
+**And prose is held to it.** `synthesis._giap_violations` (`GIAP_PALACE_FRAME_MISMATCH`) rejects a
+flanking sentence that gives the flanked chi a palace the resolver does not return **for the frames
+that section is entitled to**, rejects "giáp bản mệnh" when the pair does not flank Mệnh nguyên cục,
+and rejects a bare "Mệnh" that never says which board's Mệnh it is. Two details are load-bearing:
+the allowed set is `branch_frames(chart, branch, period_index)` and **not** all twelve decades, since
+across twelve cycles every palace name appears and the check would allow everything; and the claim
+pattern is anchored on a giáp *star* (`giáp Kình Đà`, `Kình Dương … giáp`) rather than the bare word,
+because **Giáp is also a heavenly stem** this app names constantly — "đại vận can Giáp Tý" must not
+be read as a flanking claim.
+
+**What is checked** (`check_giap_layers`, check 22): no `giapMenh` field survives; no value in a
+`giapCach` entry is a palace name; each entry's two stars really sit either side of the flanked
+branch on the board; every frame's name equals `palace_map` for that layer's own cycle; the reported
+fixture is pinned exactly as reported (Mùi/Tỵ → Ngọ; Thiên Di natally, Lưu Mệnh in 2026, Mệnh đại
+vận at 63-72, and **not** Mệnh nguyên cục); the brief prints one line per fact with all three names;
+and the eight validator cases above, including the two `can Giáp` sentences that must pass.
+
 ### The Mệnh–Tài–Quan trine is read as one structure
+
 
 Mệnh, Tài Bạch and Quan Lộc sit 120° apart and are read as **one** thing: whatever is placed in any
 of the three shines into the other two, so the state of the *set* decides what effort turns into far
