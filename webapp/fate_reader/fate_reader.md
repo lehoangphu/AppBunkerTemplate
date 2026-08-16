@@ -20,11 +20,12 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 ```
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
-  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/interpret/group, /api/dai-van, /api/dai-van/periods, /api/dai-van/detail, /api/chat, /api/voice, /api/share-email, /api/export-pdf, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
+  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/interpret/group, /api/dai-van, /api/dai-van/periods, /api/dai-van/detail, /api/synthesis, /api/validate, /api/chat, /api/voice, /api/share-email, /api/export-pdf, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
   mailer.py                         # Azure Communication Services email (ACS_EMAIL_*) for the "share by email" panel; separate ACS resource from MeetingApp's chat/calling
   pdf.py                            # the PDF renderer behind /api/export-pdf (fpdf2 + the embedded DejaVu font)
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude (by date, and by Julian date for solving term instants)
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
+  synthesis.py                      # the ruleset layer: module source table, machine-readable propositions (one palace field PER LAYER), the whitelist of named interaction rules, the synthesis records with narrative_span_id, the cross-layer relation types, and the narrative validator
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
   bazi.py                           # the Bát Tự luck run: pillars from the month pillar, khởi vận from the solar terms, the prompt block, and the asserts (continuity in the 60 cycle, no repeated pillar, no "repeat" claim at this layer)
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries (whole-panel and per SUMMARY_GROUPS) + per-aspect deep detail + đại vận readings, chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup; retries a busy model (429/5xx)
@@ -42,7 +43,8 @@ webapp/fate_reader/
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
 
 webapp/tools/
-  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity and the Tử Vi/Bát Tự type separation); exits non-zero on failure
+  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity, the Tử Vi/Bát Tự type separation, the six cases every named rule owes, Rule 0, and the five golden ruleset fixtures); exits non-zero on failure
+  fate_reader_dependency_report.py  # dev-only: what the ruleset refactor removed, what replaced it, every synthesis record for a chart, and every combination still returning NO_SYNTHESIS_RULE (--json for the machine-readable form)
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -152,7 +154,9 @@ The engine implements the standard algorithm, verified against published "an sao
   Quyền Cự Môn, Khoa Thái Âm, Kỵ Tham Lang), Dần = Nhâm, Mão = Quý, Thìn = Giáp, Tỵ = Ất — a different
   set almost every decade. `tuHoaNotes` states the coincidences a reader would otherwise miss: the
   period stem equalling the birth stem, **song Lộc / song Quyền / song Khoa / song Kỵ** where a natal
-  and a period hóa land on the same star, **Lộc-Kỵ trùng phùng** (chiết Lộc) where they conflict, and
+  and a period hóa land on the same star, a natal **Lộc met by a period Kỵ** on one star — reported
+  as a `CROSS_LAYER_SAME_STAR` relation with `benefit_theme_present` + `constraint_theme_activated` +
+  `interaction_unresolved`, never as the old "chiết Lộc — được rồi lại mất" verdict — and
   Triệt/Tuần sitting on the period's own palace. `RULESET.daiVanTuHoaRoot` records the rule as
   `cung_dai_van_ngu_ho_don`.
 - **Two periods always share a tứ hóa set — `sameTuHoaAs`.** Ngũ Hổ Độn hands **twelve** palaces only
@@ -514,7 +518,12 @@ behaviour, so **do not change a formula without bumping `RULESET["version"]`** �
 
 | Field | Value | Meaning |
 | ----- | ----- | ------- |
-| `id` / `version` | `FR_VI_HYBRID_1.3` / `1.3` | The ruleset a saved chart was cast under. Renamed from `FR_VI_CORE_*`: the engine is a **declared hybrid**, not a pure Vietnamese ruleset, and the old name implied one Vietnamese source end to end |
+| `id` / `version` | `FR_VI_HYBRID_VDC_TTL_2.0` / `2.0` | The ruleset a saved chart was cast under — **casting and interpretation carry one id**, because "which rules produced this sentence?" has to have a single answer. Renamed from `FR_VI_CORE_*` → `FR_VI_HYBRID_1.3` → this: the engine is a **declared hybrid preset**, not a pure Vietnamese ruleset |
+| `modules` | 6 modules, each `{id, name, status, note}` | §1 of the ruleset refactor: `star_placement_source`, `brightness_source`, `transformation_mapping_source`, `void_rule_source`, `palace_rotation_source`, `synthesis_policy`. `status` is one of the authority levels below; an unverified module says `SOURCE_PENDING` rather than borrowing another school's answer |
+| `synthesisPolicy` | `FR_CROSS_SOURCE_SYNTHESIS_2.0` | Which policy combined the modules. A combination is a **product decision**, never doctrine |
+| `processingOrder` / `processingOrderAuthority` | star → brightness → transformation → layer relation → co-star → void → synthesis / `PRODUCT_POLICY` | The pipeline order is declared as policy. It is *not* presented as a classical rule, because no source gives it |
+| `scalarPolicy` | `RULE_0_NO_TU_VI_SCALARS` | No coefficient, total, percentage or probability may stand for cát–hung, intensity, resolution or event likelihood |
+| `noRuleBehaviour` | `NO_SYNTHESIS_RULE` | What the engine returns when a combination has no named rule: the layers are read apart and the gap is stated |
 | `school` / `sourceFamily` | Lai ghép có chủ đích (Thái Thứ Lang độ sáng + Vương Đình Chi tứ hóa) / `hybrid (vi_thai_thu_lang + zhongzhou_wang_tingzhi)` | Both halves named, so a school disagreement can be settled without reading the source |
 | `primaryEdition` / `editionStatus` | `null` / *độ sáng pinned to author + work; rest unpinned* | The brightness table is pinned to Vân Đằng Thái Thứ Lang, *Tử Vi Đẩu Số Tân Biên*; page-level citation and the rest of the placements are still cross-checked against tuvi.vn only |
 | `timeBasis` | `civil` | Historical civil clock time; **no** true-solar correction, no birthplace/longitude collected |
@@ -564,6 +573,140 @@ natural next step); per-star provenance ("vì sao an sao ở đây?" at star gra
 printed edition with page-level citations for the độ sáng table and everything else. The ruleset
 descriptor is the foundation those build on.
 
+`2.0` is the **interpretation** half of the same work and is described in full in
+[The synthesis layer](#the-synthesis-layer-facts-named-rules-records-validator). In one line: the
+tables were pinned, and then the *reasoning over* them was still an untraceable prose template, so
+`synthesis.py` replaces it with propositions, a whitelist of named rules, traceable records and a
+validator — and the casting id and the interpretation id become one id.
+
+### The synthesis layer: facts, named rules, records, validator
+
+`synthesis.py` exists because pinning the tables was only half the problem. A reading still combined
+độ sáng, tứ hóa, Tuần/Triệt and three palace layers inside a prose template, so its conclusions could
+not be traced, tested or reproduced — and several of them had no source at all. The layer separates
+**data**, **school rules**, **synthesis rules** and **output text**, and makes the seams checkable.
+
+**1 — The preset declares itself, module by module.** `MODULES` names a source and an authority level
+for star placement, độ sáng, tứ hóa, Tuần/Triệt, palace rotation and the synthesis policy itself. A
+module with no verified source is `SOURCE_PENDING`; it is never filled in from another table, and
+never by the model. The engine is `FR_VI_HYBRID_VDC_TTL_2.0` — a **hybrid preset with a policy**, not
+a school. Statements like "Vương Đình Chi decides where a hóa flies and Thái Thứ Lang decides how far
+a star can carry it" are module boundaries chosen by this product, and are labelled as such.
+
+**2 — Facts before prose.** `palace_facts(chart, layer, period)` emits machine-readable
+[`Facts`](#) per palace and `Proposition` per star: `star`, `branch`, `natal_palace`,
+`decade_palace` (+ `decade_index`), `annual_palace`, `active_palace`, `active_layer`, `brightness`
+with its source, `transformation` with its layer and source, `co_stars`, `other_transformations` and
+`void_modifiers`. **Four palace fields, never one `palace_name`** — see
+[the palace-per-layer bug](#the-regression-that-named-the-refactor) below.
+
+**3 — Rule 0: no Tử Vi scalars.** Nothing emits a coefficient, total, percentage or probability for
+cát–hung, intensity, resolution or event likelihood. Results are a finite semantic vocabulary
+(`RESULT_TAGS`: `initiative`, `visibility`, `authority`, `friction`, `obstruction`, `delay`, `rework`,
+`instability`, `retention`, `loss_risk`, `resolution_path`, `non_linear_manifestation`,
+`undetermined`, plus rule-specific tags). Dates, ages, versions and ids stay numbers. `compare.py`
+was refactored under the same rule: its hidden 5–98 tally is gone and the verdict band is chosen by a
+declared precedence over **named signals** (`ELEMENT_GENERATING`, `BRANCH_LUC_XUNG`, …), returned as
+`signals` so the headline is checkable against the reasons.
+
+**4 — Named rules are a whitelist, and a miss is an answer.** Each `NamedRule` carries `rule_id`,
+`rule_version`, `trigger_conditions`, `excluded_conditions`, `input_facts`, `result_tags`,
+`forbidden_claims`, `authority_type`, `source_id` and `source_location`. There is **no generic
+"4 Hóa × 4 độ sáng" matrix**, and no assumption that only Hóa Kỵ interacts with độ sáng. A
+combination with no rule returns `NO_SYNTHESIS_RULE` with a fallback narrative that reads each layer
+apart and says so outright — deliberately preferred to a smooth sentence nobody can check.
+
+Today the whitelist holds exactly one rule, `CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN` (Thiên Cơ Miếu Hóa
+Khoa + Cự Môn Miếu Hóa Kỵ at Mão, Điền Trạch, natal layer, with Triệt and without Tuần). Its
+authority is `CROSS_SOURCE_PRODUCT_SYNTHESIS`, **not** `TEXTUAL_DOCTRINE`, because combining a
+Vietnamese brightness table with a Trung Châu tứ hóa is this product's decision.
+
+**5 — Tuần/Triệt are modifiers, not owners.** No module "owns" a palace, so the old rule "a palace
+with Tuần or Triệt is read the Vietnamese way" is gone, and so is the default that they only ever
+mean "slow". They emit an independent record whose effect must come from `VOID_EFFECTS` (`delay`,
+`obstruction`, `attenuation`, `reversal`, `non_linear_manifestation`, `pattern_invalidation`) and
+only via a named rule. The pipeline order is `PROCESSING_ORDER`, declared `PRODUCT_POLICY`.
+
+**6 — No automatic "Khoa giải Kỵ".** A Khoa sharing a palace with its own stem's Kỵ is a *fact* that
+is stated; the conclusion needs a named `KHOA_GIAI_KY_*` rule naming both stars, the palace, the
+layer and the contact type. There is none, so the two hóa are read as independent layers, and the
+phrase is rejected in prose. "Giải" never means erased, reversed, or a guarantee of no loss.
+
+**7 — Cross-layer interaction is typed, not vetoed.** `relation_between()` /
+`cross_layer_records()` classify contact as `SAME_LAYER_SAME_STAR`, `SAME_LAYER_SAME_PALACE`,
+`CROSS_LAYER_SAME_STAR`, `CROSS_LAYER_SAME_PALACE`, `CROSS_LAYER_OPPOSITION`, `CROSS_LAYER_TRINE` or
+`NO_CONTACT`. A natal Hóa Lộc meeting a đại vận Hóa Kỵ on one star emits
+`benefit_theme_present` + `constraint_theme_activated` + `interaction_unresolved` — **not** the old
+"chiết Lộc — được rồi lại mất", which was a verdict with no rule behind it.
+
+**8 — Every synthesised sentence is traceable.** `SynthesisRecord` carries the whole chain:
+`ruleId`, `ruleVersion`, `rulesetId`, stars and star systems, branch, all three palace names plus
+`decadeIndex`, brightness values + source, transformations + layer + source, co-stars, void
+modifiers, relation type, input facts, result tags, forbidden claims, unresolved conflicts, authority
+type, source id, source location and a deterministic `narrativeSpanId`. Same chart, same span ids —
+so changing a rule finds every span that depended on it.
+
+**9 — Authority levels are declared, never implied.** `TEXTUAL_DOCTRINE`,
+`SOURCE_SPECIFIC_INFERENCE`, `CROSS_SOURCE_SYNTHESIS`, `CROSS_SOURCE_PRODUCT_SYNTHESIS`,
+`PRODUCT_POLICY`, `NARRATIVE_TEMPLATE`, `SOURCE_PENDING`, `UNSUPPORTED`. No edition, page or doctrine
+label is invented to fill a gap.
+
+#### The regression that named the refactor
+
+On the profile this work was filed against, the 23–32 đại vận sits at Dần and its Tử Vi Hóa Quyền is
+at **Thìn** — `natal_palace: Quan Lộc`, `decade_palace: Phúc Đức`. A shipped sentence read *"Khoảng
+2012–2015, Hóa Quyền Tử Vi vào Mệnh vận…"*, which is a different palace of a different layer. The fix
+is **not** a word swap: the facts now carry one palace per layer, and `validate_narrative()` rejects
+the sentence, naming the right answer — *"Tử Vi Hóa Quyền nằm tại cung Phúc Đức của bàn đại vận ở
+Thìn, chồng lên cung gốc Quan Lộc"*. The validator resolves which đại vận a sentence means from its
+age span or the years it names; when that is ambiguous it rejects only a palace that is wrong for
+every candidate period, so it never guesses.
+
+#### The validator, and what happens when a reading breaks a rule
+
+`validate_narrative(text, chart, period_index=None)` returns one record per violation
+(`LAYER_PALACE_MISMATCH`, `TU_VI_SCALAR`, `AUTOMATIC_KHOA_GIAI_KY`, `ABSOLUTE_CLAIM`,
+`AUTOMATIC_CAREER_CLAIM`, `CROSS_LAYER_CANCELLATION`), each with the sentence, its index and the
+correct answer. Every prose path in `llm.py` runs through `_respond_checked()`: on a violation the
+reading is **regenerated once** with the violations quoted back (`correction_prompt`), and if it
+still violates, the offending sentences are dropped (`strip_violations`) and the drop is logged. The
+aspect-summary path validates each aspect's prose inside the JSON envelope the same way. A missing
+sentence is recoverable; a sentence naming the wrong palace of the wrong layer is what caused this.
+
+Two failures it is built to catch by name: a Cự Môn Hóa Kỵ turned into "hợp nghề nói / tư vấn / pháp
+lý / bán hàng" (a career conclusion may only come from the career palace with a rule behind it), and
+"chắc chắn hao hụt" / "chắc chắn không hao hụt" read off độ sáng.
+
+#### Where it surfaces
+
+- `llm._chart_brief` prints the ruleset, module sources, Rule 0, the removed rules and **every
+  synthesis record** with its rule id, tags, forbidden claims and span id. The model's job is to say
+  those records in Vietnamese, not to combine facts itself.
+- `POST /api/synthesis` returns `{ruleset, records, crossLayer, noSynthesisRule, counts}` for a
+  chart (`periodIndex` to include one đại vận; `report: true` for the dependency report).
+- `POST /api/validate` checks arbitrary reading text against a chart — paste a paragraph from an old
+  PDF and be told which rule it breaks.
+- `pdf.py` stamps the ruleset id + version, the six module sources with their authority levels, and
+  the synthesis policy onto the export and into the PDF metadata.
+- `tools/fate_reader_dependency_report.py` prints (or `--json` emits) the dependency report: removed
+  rules and their replacements, every record and span, cross-layer relations, and every combination
+  still answering `NO_SYNTHESIS_RULE`.
+
+#### What was removed, and must not come back
+
+`REMOVED_RULES` is the machine-readable list, and `check_fate_reader.py` asserts each one stays
+rejected: the 4 Hóa × 4 độ sáng matrix; "only Hóa Kỵ meets độ sáng"; Tuần/Triệt owning a palace's
+school; Tuần/Triệt meaning only "slow"; automatic Khoa giải Kỵ; the cross-layer "được rồi lại mất"
+verdict; the Cự Môn Hóa Kỵ career conclusion; and the single shared `palace_name` field.
+
+#### Tests
+
+`check_fate_reader.py` gained the six cases every named rule owes — positive, near-miss, different
+palace, different layer, conflict, no-rule — each also a reverse test (drop a condition, the rule
+must go dark), built from **minimal synthetic fixtures** so an unrelated star on a real chart cannot
+fire the rule for the wrong reason. On top of that sit the five golden fixtures (A–E) on the real
+profile, the Rule 0 checks, the module-declaration checks and the palace-per-layer checks.
+
 ### The độ sáng table is pinned to one source
 
 **The defect was the label, and the label let cells drift.** The brightness table was declared only
@@ -597,13 +740,15 @@ What `1.3` does:
 5. **Regenerate the dependent readings.** The ruleset note is inside `llm._chart_brief` and
    `cache._key` hashes the brief, so every stored reading rotates on its own; `_KIND_VERSION` is
    bumped as well so the regeneration is explicit rather than incidental.
-6. **Stamp the ruleset onto every PDF.** `pdf.py` writes `FR_VI_HYBRID_1.3 · độ sáng
+6. **Stamp the ruleset onto every PDF.** `pdf.py` writes the ruleset id (`FR_VI_HYBRID_1.3` at the
+   time, `FR_VI_HYBRID_VDC_TTL_2.0` today) with `độ sáng
    VI_THAI_THU_LANG_v1.0 · tứ hóa ZHONGZHOU_WANG_TINGZHI_v1.0` under the title *and* into the PDF's
    `/Subject` and `/Keywords` metadata — server-owned, like the confidentiality footer, so a client
    cannot strip or forge it. This is the step that makes an exported reading auditable at all: the
    reviewer who found this bug could not tell from the PDF which table its grades came from.
 
-**The ruleset is renamed `FR_VI_HYBRID_1.3`.** Keeping `FR_VI_CORE` while the tứ hóa half is Trung
+**The ruleset was renamed `FR_VI_HYBRID_1.3`** (and, at `2.0`, `FR_VI_HYBRID_VDC_TTL_2.0`). Keeping
+`FR_VI_CORE` while the tứ hóa half is Trung
 Châu would repeat the original sin at a larger scale: a reader told "Vietnamese ruleset" who then
 meets a Vương Đình Chi tứ hóa cannot tell a declared choice from a bug. A hybrid of two *whole*
 pinned tables is a legitimate product decision; a hybrid assembled cell by cell is not, and the name
@@ -623,9 +768,10 @@ are not**, and in all three the argument is about **Hóa Khoa**. (Canh's Kỵ mo
 alone.) This is the
 single most consequential unstated assumption an engine like this can carry, because a Khoa in a
 different palace moves the whole "được nâng đỡ / có danh" thread of a reading — and a Khoa that lands
-*with* the same stem's Kỵ is read as **Khoa giải Kỵ**, which softens the very palace the other table
-would have you warn about. Two tables can therefore say opposite things about one palace, with
-nothing on the page to show a choice was made.
+*with* the same stem's Kỵ changes which two hóa share one palace, which is a fact the reading must
+state (and, since `2.0`, must **not** turn into "Khoa giải Kỵ" without a named rule — see
+[The synthesis layer](#the-synthesis-layer-facts-named-rules-records-validator)). Two tables can
+therefore describe different palaces, with nothing on the page to show a choice was made.
 
 **The engine was a hybrid, and that was a real defect, not a preference.** Mậu (Thái Dương Khoa) and
 Canh (Thiên Phủ Khoa) follow the **Trung Châu — Vương Đình Chi** column, while Nhâm carried **Tả
@@ -636,19 +782,23 @@ and which Vietnamese chart sites cast today, so the table is one school's throug
 
 **What changes for a reader.** Only Nhâm-stem layers move — the natal set of a Nhâm-year chart, and
 any đại vận or lưu niên whose stem is Nhâm. On such a chart Hóa Khoa leaves whichever palace holds Tả
-Phụ and joins Thiên Phủ; where Thiên Phủ shares a palace with Vũ Khúc (Nhâm's Hóa Kỵ), the reading of
-that palace flips from unqualified strain to **Khoa giải Kỵ**.
+Phụ and joins Thiên Phủ; where Thiên Phủ shares a palace with Vũ Khúc (Nhâm's Hóa Kỵ), the two hóa
+now share one palace instead of sitting apart. Since `2.0` that co-location is reported as a fact and
+nothing more: without a named rule it is **not** "Khoa giải Kỵ", and the two hóa are read as
+independent layers.
 
 **The rejected column is kept and stated, not discarded.** `tuvi._hoa_variance(ordered, can)` resolves
 *both* tables and returns one entry per hóa that differs, naming the star, palace and branch on each
-side plus `samePalace`, `resolvesKy` and `altResolvesKy` (whether that side's Khoa meets its own Kỵ).
+side plus `samePalace`, `resolvesKy` and `altResolvesKy` (whether that side's Khoa shares a palace
+with its own Kỵ — a placement flag, not a conclusion).
 It returns `[]` for the seven agreed stems, so it is silent unless there is genuinely something to
 disclose. It is attached in three places — `chart.tuHoaVariance` (natal stem), `daiVan[].tuHoaVariance`
 and `luuNien.tuHoaVariance` — and surfaced three ways:
 
 - **In the brief** (`llm._variance_lines`), as a `⚠ KHÁC BIỆT PHÁI` block that tells the model to
-  present the placement as a school choice rather than the only truth, and spells out the Khoa giải
-  Kỵ consequence on whichever side has it. Ngũ Hổ Độn hands the same stem to the natal chart and to
+  present the placement as a school choice rather than the only truth, and states the co-location as
+  a fact while forbidding the "Khoa giải Kỵ" conclusion outright. Ngũ Hổ Độn hands the same stem to
+  the natal chart and to
   two of the twelve periods, so repeats collapse to a one-line pointer instead of printing the same
   paragraph four times.
 - **In the UI**, as a "Điểm các phái bất đồng / Where the schools disagree" summary card, deduplicated
@@ -658,6 +808,25 @@ and `luuNien.tuHoaVariance` — and surfaced three ways:
   English with no extra model call. The school *names* stay in Vietnamese: they are proper nouns.
 - **In the export text**, so a shared or downloaded chart carries the choice with it.
 
+
+### `POST /api/synthesis` · `POST /api/validate`
+
+The traceability layer, and the gate over it. Neither calls the model, so both answer instantly and
+work with the AI off.
+
+`POST /api/synthesis` takes `{chart, periodIndex?, report?}` and returns
+`{ruleset, records, crossLayer, noSynthesisRule, counts}` — the synthesis records for the natal and
+lưu niên layers plus, when `periodIndex` is given, that đại vận. Each record carries its `ruleId`
+(or `NO_SYNTHESIS_RULE`), the facts it was built from, all three palace names, its result tags,
+forbidden claims, authority type, source and `narrativeSpanId`. With `report: true` it returns the
+**dependency report** instead: the removed rules with their replacements, every span, the cross-layer
+relations and every combination still without a rule. `400 invalid_request` for a chart that is not
+a chart.
+
+`POST /api/validate` takes `{chart, text}` and returns `{ok, violations[], count}` — the same
+validator the generation path runs, so a reviewer can paste a paragraph from an old reading and be
+told exactly which rule it breaks and what the correct answer is. Every violation names the
+sentence, its index and the fix.
 
 ### `POST /api/interpret` · `/api/interpret/group` · `/api/aspect-detail` · `/api/dai-van` · `/api/dai-van/periods` · `/api/dai-van/detail` · `/api/chat`
 
@@ -1851,8 +2020,11 @@ emailed reading are one document in two skins and a change to how a reading is s
   The PDF's `/Title` metadata is the reading's own title (what the document *is*), no longer a copy of
   the footer. The **emailed** reading keeps its "sent from" line — only the file is marked.
 - **The ruleset is stamped on every PDF, and it is server-owned for the same reason.**
-  `pdf._ruleset_stamp()` reads `tuvi.ruleset()` and writes `Bộ quy tắc / ruleset: FR_VI_HYBRID_1.3 ·
-  độ sáng VI_THAI_THU_LANG_v1.0 · tứ hóa ZHONGZHOU_WANG_TINGZHI_v1.0` as a small muted line under the
+  `pdf._ruleset_stamp()` reads `tuvi.ruleset()` and writes `Bộ quy tắc / ruleset:
+  FR_VI_HYBRID_VDC_TTL_2.0 v2.0 · độ sáng VI_THAI_THU_LANG_v1.0 · tứ hóa
+  ZHONGZHOU_WANG_TINGZHI_v1.0`, followed by the six module sources with their authority levels and
+  the synthesis policy (`FR_CROSS_SOURCE_SYNTHESIS_2.0` — no named rule means `NO_SYNTHESIS_RULE`,
+  and no cát–hung scalars), as a small muted block under the
   title rule **and** into the PDF's `/Subject` and `/Keywords` metadata, so it survives a copy that
   loses the cover page and is machine-readable. An exported reading is the artefact people argue over
   months later, and a grade can only be defended if the file says which tables produced it: the
@@ -2029,26 +2201,29 @@ degrades the same way — it appears only when `save` is on and the visitor is s
   exactly as the readings are. So a comparison always renders its reasoned breakdown; the prose is a
   bonus. A deeper, đại-vận-based **detailed interpretation** (`llm.compare_charts_detail`, served by
   `POST /api/compare/detail`) sits behind a click-to-expand toggle under the AI narrative.
-- **No compatibility percentage — by design.** Earlier versions headlined a 5–98 “Mức độ hợp %”.
-  That number was an *ungrounded* weighting of the relationships (there is no defensible reason a tam
-  hợp is worth exactly `+20` and a lục hại `−12`), so it read as false precision. The owner asked
-  what the % was based on and to drop it if it had no solid basis — so the numeric percentage is
-  **gone** from the API and the UI. `compare.compare` still keeps the internal tally, but uses it
-  **only** to pick a qualitative verdict band; the reasons themselves are the answer.
-- **What it measures (`compare.compare`).** An internal tally seeded at a neutral **50** and moved by
-  each relationship, clamped to **5–98**, used solely to choose the verdict band — never surfaced —
-  plus the concrete reasons behind it:
-  - **Ngũ hành of the two bản mệnh** (year nạp âm element): tương sinh `+18`, cùng hành `+8`,
-    tương khắc `−18`.
-  - **Year branch (con giáp) relationship** off the bát tự year pillar: tam hợp `+20`, lục hợp
-    `+16`, cùng tuổi `+4`, lục hại `−12`, lục xung `−20`.
-  - **Ngũ hành complementarity (bổ khuyết)**: each person supplying the element the other most
-    lacks scores `+8` (capped `+12`), read from each chart's `elementBalance.counts`.
-  - **The two Mệnh palaces' branches**: hợp/đồng vị `+6`, xung vị `−8`.
-  The tally maps to a verdict band (Rất hợp ≥80, Khá hợp ≥65, Tương đối hài hoà ≥50, Cần dung hoà
-  ≥35, else Nhiều thử thách). The result is **already localised** to `lang` (vi/en), like every
-  other user-facing string, so the client just renders `{verdict, harmonies[], conflicts[],
-  neutral[], summary}` — no `score`.
+- **No compatibility percentage, and no hidden tally either — by design.** Earlier versions
+  headlined a 5–98 “Mức độ hợp %”. That number was an *ungrounded* weighting of the relationships
+  (there is no defensible reason a tam hợp is worth exactly `+20` and a lục hại `−12`), so it read as
+  false precision. The owner asked what the % was based on and to drop it if it had no solid basis —
+  so the percentage went. The tally itself **survived**, hidden, still choosing the headline; the
+  ruleset refactor's Rule 0 (no invented scalar may stand for cát–hung) removed it too.
+- **What it measures (`compare.compare`).** Each relationship emits a **named signal**, and the
+  verdict is chosen by a declared precedence over which *classes* of signal are present. Nothing is
+  summed and nothing is weighted:
+  - **Ngũ hành of the two bản mệnh** (year nạp âm element): `ELEMENT_GENERATING`, `ELEMENT_SAME`,
+    `ELEMENT_OVERCOMING`.
+  - **Year branch (con giáp) relationship** off the bát tự year pillar: `BRANCH_TAM_HOP`,
+    `BRANCH_LUC_HOP`, `BRANCH_SAME`, `BRANCH_LUC_HAI`, `BRANCH_LUC_XUNG`.
+  - **Ngũ hành complementarity (bổ khuyết)**: `ELEMENT_COMPLEMENT` when either person supplies the
+    element the other most lacks, read from each chart's `elementBalance.counts`. Both directions are
+    the same *kind* of support, so the second adds a reason, not a bigger number.
+  - **The two Mệnh palaces' branches**: `MENH_SAME`, `MENH_HARMONY`, `MENH_XUNG`.
+  The bands, first rule wins: a hard conflict (lục xung, tương khắc) with no harmony at all → Nhiều
+  thử thách; a hard conflict alongside harmony → Cần dung hoà; a strong harmony (tam hợp, lục hợp,
+  tương sinh) with no soft friction → Rất hợp; a strong harmony with friction, or supporting harmony
+  alone → Khá hợp; otherwise Tương đối hài hoà. The result is **already localised** to `lang`
+  (vi/en), like every other user-facing string, so the client just renders `{verdict, harmonies[],
+  conflicts[], neutral[], summary, signals[]}` — no `score`.
 - **Đại-vận-grounded narrative.** Both `llm.compare_charts` (the short overview) and
   `llm.compare_charts_detail` (the deep reading) are handed each person's **current đại vận**
   (`llm._current_dai_van` finds the period covering today's âm-age) so the AI anchors the fit in the
@@ -2193,7 +2368,8 @@ hides itself.
   discloses is not yet done.
 
   What is also closed is the silence: the engine declares the hybrid outright (`tableMix`, and the
-  ruleset is now named `FR_VI_HYBRID_1.3` rather than implying a pure Vietnamese ruleset) and reports,
+  ruleset is now named `FR_VI_HYBRID_VDC_TTL_2.0` rather than implying a pure Vietnamese ruleset) and
+  reports,
   per chart, the cells where the two tables are known to disagree (`brightnessVariance`, shown in the
   brief and as its own summary card, engine grade first and the other school's marked as comparison).
   **That list covers only cells this codebase can point at, not the whole table** —

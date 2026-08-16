@@ -33,6 +33,25 @@ invariant that catches the whole class of error rather than the one instance of 
 9.  **The Tử Vi palace stem and the Bát Tự luck pillar are separate types**, and the Bát Tự layer
     refuses the Tử Vi one — no Bát Tự line may claim one vận repeats another, because consecutive
     cells of the cycle cannot recur within a lifetime.
+10. **Every named interaction rule owes six cases** (§13 of the ruleset refactor): positive,
+    near-miss, different palace, different layer, conflict, and no-rule. Each is a reverse test too:
+    drop one condition and the rule must go dark, because a rule that fires on a superset of its
+    conditions is the over-generalisation the refactor removed.
+11. **Rule 0 — no Tử Vi scalars.** No result tag, rule or emitted claim may express cát–hung,
+    intensity, resolution or probability as a number, and the validator rejects one in prose.
+12. **The five golden fixtures** of the refactor, on the profile it was filed against: Cơ–Cự at Mão
+    with Khoa/Kỵ/Triệt in Điền Trạch (fires the one named rule), Thiên Đồng at Hợi with Quyền and
+    Tuần in Huynh Đệ (no rule, read apart), a cross-layer star (typed relation, never a verdict),
+    the 23-32 đại vận whose Tử Vi Hóa Quyền is Phúc Đức **vận** over natal Quan Lộc — the sentence
+    "Hóa Quyền Tử Vi vào Mệnh vận" must be rejected — and an unmatched combination returning
+    ``NO_SYNTHESIS_RULE``.
+13. **The deleted rules stay deleted.** Automatic "Khoa giải Kỵ", the Cự Môn Hóa Kỵ career
+    conclusion, absolute loss / no-loss claims, cross-layer cancellation and invented coefficients
+    are each caught in prose — and ordinary, correctly-hedged prose still passes untouched.
+14. **The preset declares itself module by module**, each with a source id and an authority level,
+    and the PDF stamp carries the ruleset id and the synthesis policy.
+15. **Facts carry one palace field per layer** — natal, đại vận and lưu niên — never one shared
+    ``palace_name``, which is what produced "vào Mệnh vận" for a Phúc Đức vận palace.
 """
 
 from __future__ import annotations
@@ -42,7 +61,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fate_reader import bazi, layers, tuvi  # noqa: E402
+from fate_reader import bazi, layers, pdf, synthesis, tuvi  # noqa: E402
 from fate_reader.llm import _period_years, _twin_note  # noqa: E402
 from fate_reader.lunar import year_can_chi  # noqa: E402
 
@@ -474,8 +493,350 @@ def check_layer_separation(chart: dict, label: str) -> None:
         pass
 
 
+def _facts(
+    *,
+    layer: str = synthesis.LAYER_NATAL,
+    branch: int = 3,
+    palace: str = "Điền Trạch",
+    stars: dict | None = None,
+    voids: tuple[str, ...] = (),
+) -> synthesis.Facts:
+    """A **minimal synthetic** fact set — one palace, only the fields a rule looks at.
+
+    §13 asks for these deliberately: a full chart can fire a rule for a reason other than the one
+    under test (some other star in the palace, some other layer), so a near-miss case built from a
+    real chart can pass while the rule is broken. These carry nothing but the facts named.
+    """
+    built: dict[str, dict] = {}
+    for code, (brightness, transformation) in (stars or {}).items():
+        built[code] = {
+            "name": synthesis.STAR_NAMES.get(code, code),
+            "system": "chính tinh",
+            "brightness": brightness,
+            "transformation": transformation,
+            "transformation_layer": layer if transformation else "",
+        }
+    return synthesis.Facts(
+        branch=branch,
+        branch_code=synthesis.BRANCH_CODES[branch],
+        natal_palace=palace if layer == synthesis.LAYER_NATAL else "Quan Lộc",
+        decade_palace=palace if layer == synthesis.LAYER_DECADE else "Phúc Đức",
+        annual_palace=palace if layer == synthesis.LAYER_ANNUAL else "Phu Thê",
+        active_palace=palace,
+        active_layer=layer,
+        stars=built,
+        void_modifiers=list(voids),
+    )
+
+
+_CO_CU_STARS = {"THIEN_CO": ("MIEU", "HOA_KHOA"), "CU_MON": ("MIEU", "HOA_KY")}
+
+
+def check_named_rule_cases() -> None:
+    """(10) The six cases every named interaction rule owes, on ``CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN``.
+
+    Positive, near-miss, different palace, different layer, conflict and no-rule. Each one is a
+    *reverse* test as well: drop a condition and the rule must go dark, because a rule that fires on
+    a superset of its conditions is exactly the over-generalisation this refactor removed.
+    """
+    rule_id = "CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN"
+
+    # 1. Positive — every condition met, the rule fires and carries its declared authority.
+    positive = _facts(stars=_CO_CU_STARS, voids=("TRIET",))
+    record = synthesis.synthesize(positive)
+    check(record.rule_id == rule_id, f"named rule: positive case không bật {rule_id}")
+    check(
+        record.authority_type == synthesis.AUTHORITY_CROSS_SOURCE_PRODUCT_SYNTHESIS,
+        "named rule: tổng hợp chéo nguồn phải khai CROSS_SOURCE_PRODUCT_SYNTHESIS, không phải doctrine",
+    )
+    check(
+        "automatic_legal_or_sales_career" in record.forbidden_claims,
+        "named rule: rule Cơ–Cự phải cấm kết luận nghề nói/pháp lý/bán hàng",
+    )
+
+    # 2. Near-miss — one condition missing (no Triệt) and the rule must go dark.
+    near_miss = _facts(stars=_CO_CU_STARS)
+    check(
+        synthesis.synthesize(near_miss).rule_id == synthesis.NO_SYNTHESIS_RULE,
+        "named rule: thiếu Triệt mà rule vẫn bật — điều kiện không được kiểm đủ",
+    )
+    # …and a wrong brightness is a near miss too.
+    check(
+        synthesis.match_rule(
+            _facts(stars={"THIEN_CO": ("MIEU", "HOA_KHOA"), "CU_MON": ("HAM", "HOA_KY")},
+                   voids=("TRIET",))
+        )
+        is None,
+        "named rule: độ sáng khác mà rule vẫn bật",
+    )
+
+    # 3. Different palace — same stars, same branch, another palace: no reuse of the narrative.
+    other_palace = _facts(palace="Quan Lộc", stars=_CO_CU_STARS, voids=("TRIET",))
+    other_record = synthesis.synthesize(other_palace)
+    check(
+        other_record.rule_id == synthesis.NO_SYNTHESIS_RULE,
+        "named rule: cùng sao khác cung mà vẫn dùng lại rule của Điền Trạch",
+    )
+    check(
+        synthesis.RULES[rule_id].narrative_vi not in other_record.narrative_vi,
+        "named rule: narrative của cung khác bị tái sử dụng",
+    )
+
+    # 4. Different layer — the same combination in the đại vận layer is a different case.
+    check(
+        synthesis.match_rule(
+            _facts(layer=synthesis.LAYER_DECADE, stars=_CO_CU_STARS, voids=("TRIET",))
+        )
+        is None,
+        "named rule: rule lớp NATAL bật cả ở lớp DECADE",
+    )
+
+    # 5. Conflict — an excluded condition present (Tuần as well as Triệt) blocks the rule outright.
+    check(
+        synthesis.match_rule(_facts(stars=_CO_CU_STARS, voids=("TRIET", "TUAN"))) is None,
+        "named rule: excluded_conditions (Tuần) không chặn được rule",
+    )
+
+    # 6. No-rule — an ordinary combination returns NO_SYNTHESIS_RULE and reads the layers apart.
+    plain = _facts(palace="Huynh Đệ", branch=11, stars={"THIEN_DONG": ("DAC", "HOA_QUYEN")},
+                   voids=("TUAN",))
+    plain_record = synthesis.synthesize(plain)
+    check(
+        plain_record.rule_id == synthesis.NO_SYNTHESIS_RULE,
+        "named rule: tổ hợp không có rule mà không trả NO_SYNTHESIS_RULE",
+    )
+    check(
+        "chưa có quy tắc tổng hợp" in plain_record.narrative_vi,
+        "named rule: narrative fallback không nói rõ là chưa có quy tắc tổng hợp",
+    )
+    check(
+        plain_record.result_tags == ["undetermined"],
+        "named rule: tổ hợp không có rule phải để nhãn undetermined",
+    )
+
+
+def check_no_scalars() -> None:
+    """(11) Rule 0: nothing in the synthesis layer may express cát–hung as a number."""
+    for tag in synthesis.RESULT_TAGS:
+        check(
+            isinstance(tag, str) and not any(ch.isdigit() for ch in tag),
+            f"Rule 0: nhãn kết quả {tag!r} chứa số",
+        )
+    for rule in synthesis.RULES.values():
+        for tag in rule.result_tags:
+            check(tag in synthesis.RESULT_TAGS, f"Rule 0: {rule.rule_id} dùng nhãn ngoài từ vựng: {tag}")
+        for claim in rule.forbidden_claims:
+            check(
+                claim in synthesis.FORBIDDEN_CLAIMS,
+                f"{rule.rule_id}: forbidden claim ngoài từ vựng: {claim}",
+            )
+        check(
+            rule.authority_type in synthesis.AUTHORITY_TYPES,
+            f"{rule.rule_id}: authority_type không hợp lệ: {rule.authority_type}",
+        )
+        for field_name in ("rule_id", "rule_version", "source_id", "source_location"):
+            check(bool(getattr(rule, field_name)), f"{rule.rule_id}: thiếu {field_name}")
+    # And the validator must actually reject a scalar verdict in prose.
+    scored = "Tổng điểm vận hạn 72/100 nên đại vận này tốt."
+    codes = {v["code"] for v in synthesis.validate_narrative(scored, {})}
+    check(synthesis.VIOLATION_SCALAR in codes, "Rule 0: validator không bắt được tổng điểm x/100")
+
+
+def check_golden_fixtures(chart: dict) -> None:
+    """(12) The five golden fixtures of the ruleset refactor, on the chart that raised it.
+
+    A — Cơ–Cự at Mão with Khoa, Kỵ and Triệt in Điền Trạch fires the one named rule.
+    B — Thiên Đồng at Hợi, Đắc, Hóa Quyền, Tuần, Huynh Đệ has no rule and must stay unsynthesised.
+    C — Thái Âm/star carrying a hóa in two layers is a typed relation, never a verdict.
+    D — Tử Vi Hóa Quyền at Thìn is Phúc Đức of the 23-32 đại vận over natal Quan Lộc, and the old
+        sentence naming "Mệnh vận" must be rejected.
+    E — a combination with no named rule returns NO_SYNTHESIS_RULE and the narrative reads apart.
+    """
+    natal = {f.branch: f for f in synthesis.palace_facts(chart, synthesis.LAYER_NATAL)}
+
+    # A — positive, on the real chart rather than a synthetic one.
+    mao = natal.get(3)
+    check(mao is not None, "golden A: không tìm thấy cung tại Mão")
+    if mao is not None:
+        record = synthesis.synthesize(mao)
+        check(
+            record.rule_id == "CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN",
+            f"golden A: Cơ–Cự Mão + Khoa/Kỵ + Triệt tại Điền Trạch không bật rule (đang là {record.rule_id})",
+        )
+        check(
+            "resolution_through_records_and_evidence" in record.result_tags,
+            "golden A: thiếu nhãn resolution_through_records_and_evidence",
+        )
+        check(
+            record.narrative_span_id.startswith("span_"),
+            "golden A: bản ghi không có narrative_span_id để truy ngược",
+        )
+
+    # B — Thiên Đồng Hợi, Đắc, Hóa Quyền, Tuần, Huynh Đệ: three independent facts, no synthesis.
+    hoi = natal.get(11)
+    check(hoi is not None, "golden B: không tìm thấy cung tại Hợi")
+    if hoi is not None:
+        record = synthesis.synthesize(hoi)
+        check(
+            record.rule_id == synthesis.NO_SYNTHESIS_RULE,
+            "golden B: Thiên Đồng Hợi + Quyền + Tuần bị tổng hợp dù không có rule",
+        )
+        check("TUAN" in record.void_modifiers, "golden B: modifier Tuần không được ghi lại")
+        check(
+            "Đắc" in record.narrative_vi and "Hóa Quyền" in record.narrative_vi,
+            "golden B: narrative không đọc rời từng lớp (độ sáng, hóa, modifier)",
+        )
+
+    # C — cross-layer: relation typed, themes named, interaction left unresolved.
+    cross = synthesis.cross_layer_records(chart, 3)
+    check(bool(cross), "golden C: không phát hiện quan hệ chéo lớp nào trên lá số này")
+    for item in cross:
+        check(
+            item["relationType"] in synthesis.RELATION_TYPES,
+            f"golden C: relation type không hợp lệ: {item['relationType']}",
+        )
+        check(
+            "interaction_unresolved" in item["resultTags"],
+            "golden C: tương tác chéo lớp không được đánh dấu là chưa giải quyết",
+        )
+        check(
+            "cross_layer_cancellation" in item["forbiddenClaims"],
+            "golden C: chéo lớp không cấm phát biểu 'hóa này xóa hóa kia'",
+        )
+
+    # D — the regression the acceptance criteria name outright.
+    period = next((p for p in chart["daiVan"] if p["startAge"] == 23), None)
+    check(period is not None, "golden D: không tìm thấy đại vận 23-32 tuổi")
+    if period is not None:
+        quyen = next((h for h in period["tuHoa"] if h["label"] == "Hóa Quyền"), None)
+        check(quyen is not None and quyen["star"] == "Tử Vi", "golden D: Hóa Quyền đại vận không phải Tử Vi")
+        if quyen is not None:
+            check(
+                quyen["palaceByVan"] == "Phúc Đức" and quyen["palace"] == "Quan Lộc",
+                f"golden D: Tử Vi Hóa Quyền phải là Phúc Đức vận / Quan Lộc gốc, đang là "
+                f"{quyen.get('palaceByVan')} / {quyen.get('palace')}",
+            )
+        wrong = "Khoảng 2012–2015, Hóa Quyền Tử Vi vào Mệnh vận nên vị thế được kích hoạt."
+        codes = {v["code"] for v in synthesis.validate_narrative(wrong, chart)}
+        check(
+            synthesis.VIOLATION_LAYER_PALACE in codes,
+            "golden D: validator KHÔNG từ chối câu 'Hóa Quyền Tử Vi vào Mệnh vận'",
+        )
+        right = (
+            "Trong đại vận 23–32 tuổi, Tử Vi Hóa Quyền nằm tại cung Phúc Đức của bàn đại vận ở "
+            "Thìn, chồng lên cung gốc Quan Lộc."
+        )
+        check(
+            not synthesis.validate_narrative(right, chart),
+            "golden D: câu đúng lại bị validator từ chối",
+        )
+
+    # E — every unresolved combination is reported rather than quietly synthesised.
+    layer = synthesis.synthesize_chart(chart, 3)
+    check(
+        layer["counts"]["noSynthesisRule"] == len(layer["noSynthesisRule"]),
+        "golden E: số tổ hợp NO_SYNTHESIS_RULE không khớp danh sách báo cáo",
+    )
+    check(
+        layer["counts"]["named"] >= 1,
+        "golden E: không có bản ghi nào từ quy tắc có tên trên lá số này",
+    )
+
+
+def check_removed_rules(chart: dict) -> None:
+    """(13) The five deleted rules stay deleted, and the validator catches each one in prose."""
+    cases = [
+        ("Khoa giải Kỵ nên cung này nhẹ hẳn đi.", synthesis.VIOLATION_AUTO_KHOA_GIAI_KY),
+        ("Cự Môn Hóa Kỵ miếu địa nên hợp nghề nói, tư vấn, bán hàng.", synthesis.VIOLATION_AUTO_CAREER),
+        ("Điền Trạch chắc chắn hao hụt trong giai đoạn này.", synthesis.VIOLATION_ABSOLUTE_CLAIM),
+        ("Hóa Khoa đã hóa giải hoàn toàn Kỵ.", synthesis.VIOLATION_CROSS_LAYER_CANCELLATION),
+        ("Hệ số Miếu 1.5 nên tổng điểm cao hơn.", synthesis.VIOLATION_SCALAR),
+    ]
+    for sentence, expected in cases:
+        codes = {v["code"] for v in synthesis.validate_narrative(sentence, chart)}
+        check(expected in codes, f"removed rules: validator không bắt được {expected} trong: {sentence}")
+
+    # The reverse test: ordinary, correctly-hedged prose must pass untouched, or the validator would
+    # be quietly deleting good sentences instead of bad ones.
+    clean = (
+        "Cung Điền Trạch có Triệt, nên tiến trình giấy tờ khó đi thẳng ngay lần đầu; hồ sơ rõ ràng "
+        "là đường xử lý."
+    )
+    check(not synthesis.validate_narrative(clean, chart), "removed rules: câu hợp lệ bị từ chối")
+
+    ids = {item["rule_id"] for item in synthesis.REMOVED_RULES}
+    for expected_id in (
+        "LEGACY_HOA_X_BRIGHTNESS_MATRIX",
+        "LEGACY_ONLY_KY_MEETS_BRIGHTNESS",
+        "LEGACY_VOID_OWNS_SCHOOL",
+        "LEGACY_VOID_MEANS_DELAY",
+        "LEGACY_AUTO_KHOA_GIAI_KY",
+        "LEGACY_CROSS_LAYER_VERDICT",
+        "LEGACY_CU_MON_KY_CAREER",
+        "LEGACY_SINGLE_PALACE_FIELD",
+    ):
+        check(expected_id in ids, f"removed rules: {expected_id} không còn được khai báo là đã gỡ")
+
+
+def check_ruleset_declaration() -> None:
+    """(14) Every module of the preset names a source and an authority level, and the id says hybrid."""
+    check(
+        tuvi.RULESET_ID == synthesis.RULESET_ID == "FR_VI_HYBRID_VDC_TTL_2.0",
+        f"ruleset: id phải là FR_VI_HYBRID_VDC_TTL_2.0, đang là {tuvi.RULESET_ID}",
+    )
+    for key in (
+        "star_placement_source",
+        "brightness_source",
+        "transformation_mapping_source",
+        "void_rule_source",
+        "palace_rotation_source",
+        "synthesis_policy",
+    ):
+        module = synthesis.MODULES.get(key) or {}
+        check(bool(module.get("id")), f"ruleset: module {key} không khai nguồn")
+        check(
+            module.get("status") in synthesis.AUTHORITY_TYPES,
+            f"ruleset: module {key} có authority không hợp lệ: {module.get('status')}",
+        )
+    check(
+        synthesis.PROCESSING_ORDER_AUTHORITY == synthesis.AUTHORITY_PRODUCT_POLICY,
+        "ruleset: thứ tự xử lý phải được khai là PRODUCT_POLICY, không phải quy tắc kinh điển",
+    )
+    check(
+        "modules" in tuvi.ruleset() and tuvi.ruleset()["noRuleBehaviour"] == synthesis.NO_SYNTHESIS_RULE,
+        "ruleset: lá số không mang bảng module nguồn / hành vi khi không có rule",
+    )
+    stamp = pdf._ruleset_stamp()
+    check(
+        synthesis.RULESET_ID in stamp and "FR_CROSS_SOURCE_SYNTHESIS_2.0" in stamp,
+        "ruleset: dấu ruleset trên PDF không nêu đủ id và chính sách tổng hợp",
+    )
+
+
+def check_layer_palace_fields(chart: dict) -> None:
+    """(15) Facts carry one palace field per layer — never one shared ``palace_name``."""
+    for layer in (synthesis.LAYER_NATAL, synthesis.LAYER_DECADE, synthesis.LAYER_ANNUAL):
+        for facts in synthesis.palace_facts(chart, layer, 3 if layer == synthesis.LAYER_DECADE else None):
+            check(bool(facts.natal_palace), f"{layer}: thiếu natal_palace")
+            check(bool(facts.decade_palace), f"{layer}: thiếu decade_palace")
+            check(bool(facts.annual_palace), f"{layer}: thiếu annual_palace")
+            check(facts.active_layer == layer, f"{layer}: active_layer sai")
+            expected = {
+                synthesis.LAYER_NATAL: facts.natal_palace,
+                synthesis.LAYER_DECADE: facts.decade_palace,
+                synthesis.LAYER_ANNUAL: facts.annual_palace,
+            }[layer]
+            check(
+                facts.active_palace == expected,
+                f"{layer}: active_palace không phải cung của chính lớp đó",
+            )
+
+
 def main() -> int:
     check_brightness_table()
+    check_named_rule_cases()
+    check_no_scalars()
+    check_ruleset_declaration()
     for dd, mm, yy, hour, gender, view in CASES:
         chart = tuvi.build_chart(dd, mm, yy, hour, gender, view).to_dict()
         label = f"{dd}/{mm}/{yy} {hour}h {gender} xem {view}"
@@ -512,6 +873,14 @@ def main() -> int:
         f"6/5/1987 nữ: quãng 43-52 tuổi phải rơi vào Kỷ Dậu rồi Canh Tuất, đang là {overlap}",
     )
 
+    # The ruleset refactor's own fixtures, on that same chart — it is the profile the refactor was
+    # filed against, and it carries all five golden cases (Cơ–Cự Mão with Khoa/Kỵ/Triệt in Điền
+    # Trạch, Thiên Đồng Hợi with Quyền and Tuần in Huynh Đệ, a cross-layer star, and the 23-32 đại
+    # vận whose Tử Vi Hóa Quyền is Phúc Đức vận over natal Quan Lộc).
+    check_golden_fixtures(zyzy)
+    check_removed_rules(zyzy)
+    check_layer_palace_fields(zyzy)
+
     if failures:
         print(f"{len(failures)} lỗi:")
         for message in failures:
@@ -521,7 +890,9 @@ def main() -> int:
         f"OK — {len(CASES)} lá số, mọi bất biến cung hạn / xung / tam hợp / tứ hóa đều đúng; "
         f"bảng độ sáng {tuvi.BRIGHTNESS_TABLE_ID} đủ 14×12 ô và không lẫn phái khác; "
         "đại vận Bát Tự liên tục trong vòng 60, khởi vận theo tiết khí, và lớp Bát Tự chặn được "
-        "ziwei_palace_stem."
+        f"ziwei_palace_stem; ruleset {synthesis.RULESET_ID} khai đủ 6 module nguồn, "
+        f"{len(synthesis.RULES)} quy tắc có tên qua đủ 6 ca kiểm thử, {len(synthesis.REMOVED_RULES)} "
+        "quy tắc đã gỡ vẫn bị validator chặn, và 5 golden fixture đều đúng."
     )
     return 0
 

@@ -186,6 +186,13 @@ def _ensure_schema() -> bool:
 # that no two periods share a tứ hóa set, every stored reading still read the repeats as four
 # separate phases. Kinds absent from this map are version 1.
 #
+# v11/v10 (and v10/v9 for the rest): the ruleset refactor, FR_VI_HYBRID_VDC_TTL_2.0. Every stored
+# reading was written under a prompt that let the model combine độ sáng, tứ hóa and Tuần/Triệt into
+# conclusions with no rule behind them — automatic "Khoa giải Kỵ", "chiết Lộc — được rồi lại mất",
+# Tuần/Triệt meaning only "slow", a Cự Môn Hóa Kỵ turned into a career, and a hóa named with the
+# palace of the wrong layer. Those sentences are wrong in a way no later chart change would clear, and
+# the new brief carries the synthesis records that replace them, so every kind rotates.
+#
 # v10/v9: the Bát Tự đại vận were being read off the Tử Vi palace stem. Every stored reading that
 # touched a decade weighed a Ngũ Hổ Độn palace stem against the nhật chủ — a different quantity from
 # a different source — and the genuine luck pillars (a full can-chi run from the month pillar, on
@@ -204,13 +211,13 @@ def _ensure_schema() -> bool:
 # status table — "Thủy 0" became "you have no groundwater to recover with" — so every stored reading
 # carries that error and must not be served again.
 _KIND_VERSION = {
-    "dai_van": 10,
-    "dai_van_detail": 9,
-    "aspects": 9,
-    "aspect_group": 9,
-    "aspect_detail": 9,
-    "compare": 5,
-    "compare_detail": 5,
+    "dai_van": 11,
+    "dai_van_detail": 10,
+    "aspects": 10,
+    "aspect_group": 10,
+    "aspect_detail": 10,
+    "compare": 6,
+    "compare_detail": 6,
 }
 
 

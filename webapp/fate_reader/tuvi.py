@@ -27,6 +27,9 @@ from .lunar import (
     sun_longitude_deg,
     year_can_chi,
 )
+# The synthesis layer owns the ruleset identity and the module source table. It imports *this*
+# module only lazily (inside functions), so this import cannot become a cycle.
+from . import synthesis
 
 # --- Fixed vocabulary -----------------------------------------------------------------------------
 
@@ -201,8 +204,8 @@ _STAR_TRAIT = {
 # about **Hóa Khoa**. (Canh's Hóa Kỵ moves too in some columns — the Bắc phái gives it Thiên Tướng —
 # but not in the one disclosed below, which differs from this table on Khoa alone.) That is not a
 # detail: a Khoa landing in a different palace moves the "được nâng đỡ / có danh" reading wholesale,
-# and a Khoa that lands *with* the same stem's Kỵ reads as **Khoa giải Kỵ** — the Kỵ is cushioned —
-# so the two variants can say opposite things about the same palace.
+# and a Khoa that lands *with* the same stem's Kỵ changes which two hóa share one palace — a fact to
+# be stated, never a licence to write "Khoa giải Kỵ" (that needs a named rule; there is none).
 #
 # This engine casts under the **Trung Châu — Vương Đình Chi** column, and it must be that column in
 # *all three* rows or it is nobody's table. It previously was not: Mậu (Thái Dương Khoa) and Canh
@@ -544,11 +547,25 @@ HOUR_LABELS = [
 # is stamped onto every chart (``Chart.to_dict()["ruleset"]``) and surfaced by ``/config`` so a saved
 # chart stays reproducible and the UI can answer "vì sao an sao ở đây?". The values below describe the
 # engine's *real* behaviour — do not change a formula without bumping ``version`` here.
-RULESET_ID = "FR_VI_HYBRID_1.3"
+#
+# **The id is the synthesis ruleset's id, and that is deliberate.** An "an sao" version and an
+# interpretation version that drift apart are two half-answers to "which rules produced this
+# reading?", and a reader arguing about a sentence needs one string that fixes both. See
+# :mod:`fate_reader.synthesis` for the module-by-module source table this id now stands for.
+RULESET_ID = synthesis.RULESET_ID
 
 RULESET = {
     "id": RULESET_ID,
-    "version": "1.3",
+    "version": synthesis.RULESET_VERSION,
+    # §1 of the refactor: the preset is declared module by module, each with its own source and its
+    # own authority level, instead of one prose sentence about "the Vietnamese ruleset". Read from
+    # the synthesis module so there is exactly one declaration in the codebase.
+    "modules": synthesis.MODULES,
+    "synthesisPolicy": synthesis.MODULES["synthesis_policy"]["id"],
+    "processingOrder": list(synthesis.PROCESSING_ORDER),
+    "processingOrderAuthority": synthesis.PROCESSING_ORDER_AUTHORITY,
+    "scalarPolicy": "RULE_0_NO_TU_VI_SCALARS",
+    "noRuleBehaviour": synthesis.NO_SYNTHESIS_RULE,
     # Named for what it is. Calling this "phổ thông Việt Nam" implied one Vietnamese source end to
     # end, which it is not: the tứ hóa half is Trung Châu — Vương Đình Chi. A reader who is told
     # "Vietnamese ruleset" and then finds a Trung Châu tứ hóa cannot tell a school choice from a bug.
@@ -641,7 +658,7 @@ RULESET = {
     # Short bilingual notes the UI/export can show verbatim.
     "notes": {
         "vi": (
-            "Bộ quy tắc FR_VI_HYBRID_1.3 (lai ghép CÓ CHỦ ĐÍCH, không phải bộ quy tắc Việt Nam "
+            "Bộ quy tắc FR_VI_HYBRID_VDC_TTL_2.0 (lai ghép CÓ CHỦ ĐÍCH, không phải bộ quy tắc Việt Nam "
             "thuần túy): giờ dân sự (chưa hiệu chỉnh giờ mặt trời thật), ranh giới ngày 00:00 (giờ "
             "Tý 23h vẫn thuộc ngày dương lịch đang xét), tứ hóa ZHONGZHOU_WANG_TINGZHI_v1.0 — Trung "
             "Châu, Vương Đình Chi (Mậu Khoa Thái Dương, Canh Khoa Thiên Phủ, Nhâm Khoa Thiên Phủ; ba "
@@ -649,10 +666,12 @@ RULESET = {
             "VI_THAI_THU_LANG_v1.0 — Vân Đằng Thái Thứ Lang, Tử Vi Đẩu Số Tân Biên (đủ 14×12 ô, "
             "KHÔNG lấy ô từ bảng khác), Hỏa/Linh an theo chiều Dương Nam–Âm Nữ, múi giờ UTC+7 cố "
             "định. Bảng độ sáng đã khóa theo tác giả và tác phẩm, chưa tới số trang của một ấn bản "
-            "in cụ thể."
+            "in cụ thể. Lớp luận giải chạy theo chính sách tổng hợp FR_CROSS_SOURCE_SYNTHESIS_2.0: "
+            "mọi kết luận ghép dữ kiện phải có quy tắc có tên, không có thì trả NO_SYNTHESIS_RULE và "
+            "đọc rời từng lớp; tuyệt đối không dùng hệ số hay tổng điểm cát–hung."
         ),
         "en": (
-            "Ruleset FR_VI_HYBRID_1.3 (a DECLARED hybrid, not a pure Vietnamese ruleset): civil "
+            "Ruleset FR_VI_HYBRID_VDC_TTL_2.0 (a DECLARED hybrid, not a pure Vietnamese ruleset): civil "
             "clock time (no true-solar correction), 00:00 day boundary (23:00 giờ Tý stays on the "
             "current civil day), tứ hóa ZHONGZHOU_WANG_TINGZHI_v1.0 — Trung Châu / Vương Đình Chi "
             "(Mậu Khoa Thái Dương, Canh Khoa Thiên Phủ, Nhâm Khoa Thiên Phủ; the schools disagree on "
@@ -660,7 +679,10 @@ RULESET = {
             "VI_THAI_THU_LANG_v1.0 — Vân Đằng Thái Thứ Lang, Tử Vi Đẩu Số Tân Biên (all 14×12 cells, "
             "with NO cell taken from another table), Hỏa/Linh counted in the Dương Nam–Âm Nữ life "
             "direction, fixed UTC+7. The brightness table is pinned to an author and a work, not yet "
-            "to a printed edition and page range."
+            "to a printed edition and page range. Interpretation runs under synthesis policy "
+            "FR_CROSS_SOURCE_SYNTHESIS_2.0: every combined conclusion needs a named rule, an "
+            "unmatched combination returns NO_SYNTHESIS_RULE and is read layer by layer, and no "
+            "coefficient or total score for cát–hung is ever produced."
         ),
     },
 }
@@ -998,12 +1020,14 @@ def _hoa_variance(ordered: list[Palace], can: int) -> list[dict]:
     may not make, and the difference is never cosmetic: the two candidate stars sit in *different
     palaces*, so the whole "được nâng đỡ / có danh vọng" thread of a reading moves with it.
 
-    The load-bearing case is a **Hóa Khoa meeting its own stem's Hóa Kỵ** in one palace — Khoa giải
-    Kỵ, which cushions the Kỵ and can turn a warning into a qualified positive. Under Nhâm that is
-    live in exactly one direction (Thiên Phủ can share a palace with Vũ Khúc Kỵ; Tả Phụ elsewhere
-    cannot), so a reading that never names the choice can state the opposite of what the other table
-    would say and give no hint that a choice was made. ``resolvesKy`` / ``altResolvesKy`` flag it on
-    each side so the brief and the UI can say so without re-deriving anything.
+    The load-bearing case is a **Hóa Khoa landing in the same palace as its own stem's Hóa Kỵ**.
+    Under Nhâm that is live in exactly one direction (Thiên Phủ can share a palace with Vũ Khúc Kỵ;
+    Tả Phụ elsewhere cannot), so a reading that never names the choice describes a different palace
+    layout from the other table and gives no hint that a choice was made. ``resolvesKy`` /
+    ``altResolvesKy`` flag *the co-location*, and nothing more: there is **no automatic "Khoa giải
+    Kỵ"** in this engine — that conclusion needs a named rule naming both stars, the palace, the
+    layer and the contact type, and :mod:`fate_reader.synthesis` ships none, so the two hóa are read
+    as independent layers.
     """
     alt_stars = _TU_HOA_ALT.get(can)
     if not alt_stars:
@@ -1123,9 +1147,10 @@ def _hoa_polarity_notes(ordered: list[Palace], hoa: list[dict], layer_word: str)
 def _hoa_overlap_notes(base: list[dict], overlay: list[dict], base_word: str, overlay_word: str) -> list[str]:
     """Notes for a star that carries a hóa in two layers at once — song Lộc, song Kỵ, Lộc-Kỵ.
 
-    Two Lộc (or two Kỵ) on the same star compound it; a Lộc met by a Kỵ is the classic "chiết Lộc"
-    where the benefit is taken back. These are the readings a model most often misses, so the engine
-    states them rather than hoping the model spots the coincidence.
+    These are *coincidences the model would otherwise miss*, so the engine states them. What it must
+    not do — and used to — is state the **verdict** that follows from one ("chiết Lộc, được rồi lại
+    mất"). A cross-layer interaction is reported as a relation type plus the themes present, and is
+    left explicitly unresolved until a named cross-layer rule with a source exists.
     """
     notes = []
     by_star = {h["star"]: h["label"] for h in base if h["star"]}
@@ -1139,9 +1164,16 @@ def _hoa_overlap_notes(base: list[dict], overlay: list[dict], base_word: str, ov
                     "Hóa Khoa": "song Khoa", "Hóa Kỵ": "song Kỵ"}[h["label"]]
             notes.append(f"{kind} trên {h['star']}{where} ({base_word} và {overlay_word} cùng hóa)")
         elif {other, h["label"]} == {"Hóa Lộc", "Hóa Kỵ"}:
+            # Two transformations on one star across two layers is a **relation**, not a verdict.
+            # This used to read "chiết Lộc, được rồi lại mất" — a cross-layer conclusion with no
+            # named rule and no source behind it, and one that the acceptance criteria name outright.
+            # What is defensible is the relation type plus the two themes; see
+            # :func:`synthesis.cross_layer_records`.
             notes.append(
-                f"Lộc-Kỵ trùng phùng trên {h['star']}{where} "
-                f"({base_word} {other}, {overlay_word} {h['label']}) — chiết Lộc, được rồi lại mất"
+                f"{h['star']}{where}: {base_word} {other} gặp {overlay_word} {h['label']} — quan hệ "
+                "CROSS_LAYER_SAME_STAR, nhãn: benefit_theme_present + constraint_theme_activated + "
+                "interaction_unresolved. Chưa có quy tắc chéo lớp có tên: KHÔNG được nói hóa này xóa "
+                "hóa kia, không nói 'được rồi lại mất'."
             )
         else:
             notes.append(

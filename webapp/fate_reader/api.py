@@ -19,7 +19,7 @@ from flask import Response, jsonify, request
 
 import auth
 
-from . import cache, compare, llm, mailer, pdf, speech, store, translate, tuvi
+from . import cache, compare, llm, mailer, pdf, speech, store, synthesis, translate, tuvi
 
 _MIN_YEAR = 1900
 _MAX_YEAR = 2100
@@ -384,6 +384,52 @@ def register_api(bp) -> None:
             # never be a 500 with a traceback.
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         return jsonify({"aspect": key, "detail": text})
+
+    @bp.route("/api/synthesis", methods=["POST"])
+    def synthesis_records():
+        """The traceability layer for a cast chart: ruleset, records, cross-layer links, open gaps.
+
+        Pure chart maths — no model call. It exists because a reading is only defensible if the
+        record behind each sentence can be fetched and read: rule id, facts, source, authority level
+        and the ``narrative_span_id`` the sentence belongs to. ``report=1`` returns the dependency
+        report shape instead (what the old ruleset would have said, what was removed and why, and
+        every combination still answering ``NO_SYNTHESIS_RULE``).
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        period = data.get("periodIndex")
+        try:
+            index = int(period) if period is not None else None
+        except (TypeError, ValueError):
+            index = None
+        try:
+            if data.get("report"):
+                return jsonify(synthesis.dependency_report(chart, index))
+            return jsonify(synthesis.synthesize_chart(chart, index))
+        except _CHART_ERRORS:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+
+    @bp.route("/api/validate", methods=["POST"])
+    def validate_reading():
+        """Check a piece of reading text against the ruleset, without generating anything.
+
+        The same validator the generation path runs, exposed so a reviewer can paste a paragraph
+        from an old PDF and be told exactly which rule it breaks and what the right answer is.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        text = data.get("text")
+        if not isinstance(chart, dict) or not isinstance(text, str):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        try:
+            violations = synthesis.validate_narrative(text, chart)
+        except _CHART_ERRORS:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        return jsonify({"ok": not violations, "violations": violations, "count": len(violations)})
 
     @bp.route("/api/dai-van/periods", methods=["POST"])
     def dai_van_periods():

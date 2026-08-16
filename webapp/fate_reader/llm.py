@@ -23,6 +23,7 @@ import urllib.error
 import urllib.request
 
 from . import bazi
+from . import synthesis
 from .lunar import CHI as _CHI_NAMES, year_can_chi, year_can_chi_name
 from .tuvi import TEN_GOD_MEANING, TEN_GOD_ORDER, layer_palace_name
 
@@ -696,6 +697,14 @@ def _chart_brief(chart: dict) -> str:
     lines.extend(_cut_lines(chart))
     lines.extend(_tu_hoa_lines(chart))
     lines.extend(_star_index_lines(chart))
+    # The synthesis layer: named rules, their result tags and their forbidden claims, plus every
+    # combination the ruleset has no rule for. This is what a conclusion must be rendered *from* —
+    # before it existed the model was handed raw facts and asked to combine them, which is precisely
+    # how untraceable verdicts ("Khoa giải Kỵ", "chiết Lộc — được rồi lại mất") got into readings.
+    try:
+        lines.extend(synthesis.brief_lines(chart))
+    except Exception:  # pragma: no cover — a brief must never fail to build.
+        _log.exception("fate_reader: synthesis brief failed")
     rules = chart.get("ruleset")
     if isinstance(rules, dict):
         note = (rules.get("notes") or {}).get("vi") or ""
@@ -837,10 +846,13 @@ def _cut_lines(chart: dict) -> list[str]:
     if not covered:
         return []
     return [
-        "TUẦN / TRIỆT — sao CẮT, phải luận NGAY SAU chính tinh của cung bị đè và trước mọi phụ tinh. "
-        "Sao tốt nằm dưới Tuần/Triệt thì chậm, mờ, đến muộn hoặc khó thành khối; tuyệt đối không được "
-        "vừa bỏ qua Tuần/Triệt vừa ca ngợi tác dụng của sao bị đè (Tuần và Triệt luôn đóng theo cặp "
-        "hai cung liền nhau — đó là đặc điểm cơ học, chỉ nêu một lần):",
+        "TUẦN / TRIỆT — MODIFIER của cung, phải luận NGAY SAU chính tinh của cung bị đè và trước mọi "
+        "phụ tinh. Chúng là một BẢN GHI ĐỘC LẬP, KHÔNG mặc định nghĩa là 'chậm', và KHÔNG quyết định "
+        "cung này phải đọc theo phái nào — không module nào 'sở hữu' một cung. Hiệu ứng chỉ được chọn "
+        "trong danh sách: " + ", ".join(synthesis.VOID_EFFECTS) + " — và chỉ khi có quy tắc có tên "
+        "cho phép; không có thì nêu riêng 'cung có Tuần/Triệt' rồi đọc các lớp còn lại độc lập. Vẫn "
+        "tuyệt đối không được vừa bỏ qua Tuần/Triệt vừa ca ngợi tác dụng của sao bị đè (Tuần và Triệt "
+        "luôn đóng theo cặp hai cung liền nhau — đó là đặc điểm cơ học, chỉ nêu một lần):",
         *covered,
     ]
 
@@ -1323,10 +1335,11 @@ def _variance_lines(items, scope: str, seen: set | None = None) -> list[str]:
 
     Only Mậu, Canh and Nhâm can produce these (see ``tuvi._hoa_variance``), so this is silent on
     seven stems out of ten. When it does fire it is load-bearing twice over: the two candidate stars
-    usually sit in **different palaces**, and a Hóa Khoa that meets its own stem's Hóa Kỵ is *Khoa
-    giải Kỵ* — the palace reads as cushioned rather than strained. A reading that states the harsher
-    of the two without ever mentioning that a table was chosen is not wrong so much as unfalsifiable,
-    and that is exactly the criticism this exists to answer.
+    usually sit in **different palaces**, and one of the two tables may put a Hóa Khoa in the same
+    palace as its own stem's Hóa Kỵ. That co-location is a *fact* to state — not a licence to write
+    "Khoa giải Kỵ", which needs a named rule this ruleset does not have. A reading that states the
+    harsher of the two tables without ever mentioning that a table was chosen is not wrong so much as
+    unfalsifiable, and that is exactly the criticism this exists to answer.
 
     ``seen`` deduplicates across layers. Ngũ Hổ Độn hands the same stem to the natal chart and to two
     of the twelve periods, so the identical paragraph would otherwise be printed three or four times
@@ -1360,15 +1373,17 @@ def _variance_lines(items, scope: str, seen: set | None = None) -> list[str]:
         lines.append(head)
         if v.get("resolvesKy"):
             lines.append(
-                f"      • Theo bảng đang dùng, {v.get('label', '')} đồng cung với Hóa Kỵ tại {where} "
-                "— KHOA GIẢI KỴ: đoạn luận cung này phải nhẹ đi đáng kể (được đỡ, có điều kiện gỡ), "
-                "không luận như một cung thuần xấu. Theo bảng kia thì KHÔNG có Khoa giải Kỵ."
+                f"      • Theo bảng đang dùng, {v.get('label', '')} rơi ĐỒNG CUNG với Hóa Kỵ tại {where}. "
+                "Đây chỉ là một DỮ KIỆN đồng cung, KHÔNG phải kết luận: ruleset hiện KHÔNG có quy tắc "
+                "có tên nào cho 'Khoa giải Kỵ', nên tuyệt đối không dùng cụm đó, không nói Khoa xóa "
+                "hoặc hóa giải Kỵ, và không bảo đảm không tổn thất. Hãy nêu Khoa và Kỵ như hai lớp "
+                "độc lập trong cùng một cung, và nói rõ bảng kia không đặt hai hóa này cùng cung."
             )
         elif v.get("altResolvesKy"):
             lines.append(
-                f"      • Theo bảng kia, {v.get('label', '')} sẽ đồng cung với Hóa Kỵ tại {alt_where} "
-                "— KHOA GIẢI KỴ, tức đoạn luận cung đó sẽ nhẹ đi hẳn so với bản này. Nêu rõ điều "
-                "kiện đó thay vì khẳng định một chiều."
+                f"      • Theo bảng kia, {v.get('label', '')} sẽ đồng cung với Hóa Kỵ tại {alt_where}; "
+                "theo bảng đang dùng thì không. Chỉ nêu đúng khác biệt vị trí đó — không suy ra cung "
+                "kia 'nhẹ hơn', vì chưa có quy tắc có tên nào cho tương tác Khoa–Kỵ."
             )
     return lines
 
@@ -1771,6 +1786,23 @@ def interpret_aspects_subset(chart: dict, wanted: list[str], lang: str = "vi") -
     for key, label in selected:
         value = data.get(key)
         result[key] = value.strip() if isinstance(value, str) and value.strip() else ""
+    # The JSON envelope cannot be regenerated per aspect cheaply, so each aspect's prose is validated
+    # on its own and offending sentences are dropped. Silent survival is the one outcome ruled out.
+    for key, text in list(result.items()):
+        if not text:
+            continue
+        try:
+            violations = synthesis.validate_narrative(text, chart)
+        except Exception:  # pragma: no cover — a reading must not fail because the validator did.
+            _log.exception("fate_reader: synthesis validator failed on aspect %s", key)
+            continue
+        if violations:
+            _log.warning(
+                "fate_reader: aspect %s violated %s — dropping those sentences",
+                key,
+                sorted({v.get("code", "") for v in violations}),
+            )
+            result[key] = synthesis.strip_violations(text, violations)
     if not any(result.values()):
         raise LLMError("Mô hình không trả về nội dung luận giải hợp lệ.")
     return result
@@ -2187,7 +2219,7 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
             + _PLAIN_CLOSE_VI
         )
         user = f"LÁ SỐ:\n{brief}\n\nKHÍA CẠNH CẦN LUẬN GIẢI SÂU: {label}"
-    text = _respond(instructions, user, _MAX_DETAIL_TOKENS, timeout=_DETAIL_TIMEOUT_SECONDS)
+    text = _respond_checked(instructions, user, _MAX_DETAIL_TOKENS, chart, timeout=_DETAIL_TIMEOUT_SECONDS)
     if not text.strip():
         raise LLMError(
             "Mô hình không trả về nội dung luận giải hợp lệ."
@@ -2626,10 +2658,11 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
             + _DAI_VAN_STORY_CORE_VI
             + _DAI_VAN_STORY_OVERVIEW_VI
         )
-    return _respond(
+    return _respond_checked(
         instructions,
         brief + "\n\nCác đại vận:\n" + periods_text,
         _MAX_DAI_VAN_TOKENS,
+        chart,
         timeout=_DAI_VAN_TIMEOUT_SECONDS,
     )
 
@@ -2749,8 +2782,13 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
             + _DAI_VAN_STORY_CORE_VI
         )
     body = brief + "\n\n" + header + "\n\nCác năm trong đại vận này:\n" + years_text
-    return _respond(
-        instructions, body, _MAX_DAI_VAN_DETAIL_TOKENS, timeout=_DETAIL_TIMEOUT_SECONDS
+    return _respond_checked(
+        instructions,
+        body,
+        _MAX_DAI_VAN_DETAIL_TOKENS,
+        chart,
+        timeout=_DETAIL_TIMEOUT_SECONDS,
+        period_index=int(period["index"]),
     )
 
 
@@ -2800,7 +2838,7 @@ def answer_question(chart: dict, question: str, history: list[dict], lang: str =
         if convo:
             user += f"HỘI THOẠI TRƯỚC ĐÓ:\n{convo}\n"
         user += f"CÂU HỎI: {question}"
-    return _respond(instructions, user, 1500)
+    return _respond_checked(instructions, user, 1500, chart)
 
 
 # The voice dictation cleaner needs very little room — it returns one tidy question, not a reading.
@@ -3030,6 +3068,58 @@ def compare_charts_detail(chart_a: dict, chart_b: dict, deterministic: dict, lan
             f"NHẬN ĐỊNH TỔNG QUAN: {verdict}.\nĐIỂM TƯƠNG HỢP: {harmonies}\nĐIỂM XUNG KHẮC: {conflicts}"
         )
     return _respond(instructions, user, _MAX_DETAIL_TOKENS, timeout=_DETAIL_TIMEOUT_SECONDS)
+
+
+def _respond_checked(
+    instructions: str,
+    input_text: str,
+    max_output_tokens: int,
+    chart: dict,
+    timeout: int = _TIMEOUT_SECONDS,
+    period_index: int | None = None,
+) -> str:
+    """``_respond`` plus the synthesis validator — the gate every prose reading now goes through.
+
+    The validator (:func:`synthesis.validate_narrative`) rejects the failures this ruleset refactor
+    exists to stop: a hóa attributed to the wrong palace of the wrong layer, an invented cát–hung
+    scalar, an automatic "Khoa giải Kỵ", an automatic career conclusion from Cự Môn Hóa Kỵ, and
+    absolute loss / no-loss claims. A rejected reading is **regenerated once** with the exact
+    violations quoted back; if it still violates, the offending sentences are dropped.
+
+    Dropping a sentence is deliberately the last resort and deliberately not silent — it is logged —
+    because a reading missing a sentence is recoverable, while a reading that names the wrong palace
+    of the wrong layer is the specific defect that made this work necessary.
+    """
+    text = _respond(instructions, input_text, max_output_tokens, timeout=timeout)
+    try:
+        violations = synthesis.validate_narrative(text, chart, period_index)
+    except Exception:  # pragma: no cover — never fail a reading because the validator did.
+        _log.exception("fate_reader: synthesis validator failed")
+        return text
+    if not violations:
+        return text
+    _log.warning(
+        "fate_reader: %d synthesis violation(s) %s — regenerating",
+        len(violations),
+        sorted({v.get("code", "") for v in violations}),
+    )
+    try:
+        retry = _respond(
+            instructions + synthesis.correction_prompt(violations),
+            input_text,
+            max_output_tokens,
+            timeout=timeout,
+        )
+    except LLMError:
+        return synthesis.strip_violations(text, violations)
+    remaining = synthesis.validate_narrative(retry, chart, period_index)
+    if not remaining:
+        return retry
+    _log.warning(
+        "fate_reader: %d synthesis violation(s) survived the retry — dropping those sentences",
+        len(remaining),
+    )
+    return synthesis.strip_violations(retry, remaining)
 
 
 def _respond(instructions: str, input_text: str, max_output_tokens: int, timeout: int = _TIMEOUT_SECONDS) -> str:
