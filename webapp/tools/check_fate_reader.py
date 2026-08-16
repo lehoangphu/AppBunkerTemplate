@@ -103,6 +103,16 @@ invariant that catches the whole class of error rather than the one instance of 
     re-derives every relation the engine published — on every palace, every đại vận and the lưu
     niên of every fixture chart — from the canonical answer, so a second implementation cannot be
     right by luck.
+26. **An overlapping relation reaches the consumer whole, a partial combination is not a whole one,
+    and a tự hình needs two real occurrences.** Tỵ–Thân is a lục hợp *and* a tương hình *and* a
+    tương phá, so the pair fact carries `codes[]` and every consumer acts on all of them — a lint
+    forbids the narrow `relation()` call outside the canonical layer, because calculating from the
+    headline discards two thirds of the answer and cannot fail a test that does not know to look.
+    Belonging to a group (`MEMBERSHIP`), forming part of it (`PARTIAL`) and forming all of it
+    (`COMPLETE`) are three different claims with three different tokens — `TAM_HOP_PARTIAL` is not
+    `TAM_HOP_COMPLETE`. And a formation is evaluated against **occurrences**, not a set of branches,
+    so tự hình requires the chi in two real places: an anchor is one cell however many things make
+    it interesting, which is what had the engine publishing a tự hình on a board with one Ngọ.
 """
 
 from __future__ import annotations
@@ -2109,23 +2119,40 @@ def check_branch_relation_layer() -> None:
     # ``frozenset`` for membership of a list of **three**-branch tam hợp frozensets, which can never
     # be true — so the strongest harmony it declares was silently unreachable and a trine pairing
     # read as "no branch relation at all". Reading the answer from the canonical layer fixed it, and
-    # this pins the fix rather than leaving it to be re-broken.
+    # this pins the fix rather than leaving it to be re-broken. Both projections return a **list**,
+    # because an overlapping pair is more than one thing at once.
     projections = (
-        (0, 4, compare.SIGNAL_BRANCH_TAM_HOP, compare.SIGNAL_MENH_HARMONY, "Tý – Thìn"),
-        (0, 1, compare.SIGNAL_BRANCH_LUC_HOP, compare.SIGNAL_MENH_HARMONY, "Tý – Sửu"),
-        (0, 6, compare.SIGNAL_BRANCH_LUC_XUNG, compare.SIGNAL_MENH_XUNG, "Tý – Ngọ"),
-        (0, 7, compare.SIGNAL_BRANCH_LUC_HAI, compare.SIGNAL_NONE, "Tý – Mùi"),
-        (0, 0, compare.SIGNAL_BRANCH_SAME, compare.SIGNAL_MENH_SAME, "Tý – Tý"),
-        (0, 3, compare.SIGNAL_NONE, compare.SIGNAL_NONE, "Tý – Mão (tương hình)"),
-        (3, 6, compare.SIGNAL_NONE, compare.SIGNAL_NONE, "Mão – Ngọ (tương phá)"),
+        (0, 4, [compare.SIGNAL_BRANCH_TAM_HOP], [compare.SIGNAL_MENH_HARMONY], "Tý – Thìn"),
+        (0, 1, [compare.SIGNAL_BRANCH_LUC_HOP], [compare.SIGNAL_MENH_HARMONY], "Tý – Sửu"),
+        (0, 6, [compare.SIGNAL_BRANCH_LUC_XUNG], [compare.SIGNAL_MENH_XUNG], "Tý – Ngọ"),
+        (0, 7, [compare.SIGNAL_BRANCH_LUC_HAI], [], "Tý – Mùi"),
+        (0, 0, [compare.SIGNAL_BRANCH_SAME], [compare.SIGNAL_MENH_SAME], "Tý – Tý"),
+        (0, 3, [compare.SIGNAL_BRANCH_TUONG_HINH], [], "Tý – Mão (tương hình)"),
+        (3, 6, [compare.SIGNAL_BRANCH_TUONG_PHA], [], "Mão – Ngọ (tương phá)"),
+        # The overlapping pair: the harmony *and* both frictions, never the headline alone.
+        (5, 8, [compare.SIGNAL_BRANCH_LUC_HOP, compare.SIGNAL_BRANCH_TUONG_HINH,
+                compare.SIGNAL_BRANCH_TUONG_PHA], [compare.SIGNAL_MENH_HARMONY], "Tỵ – Thân"),
     )
-    for a, b, branch_signal, menh_signal, name in projections:
+    for a, b, branch_signals, menh_signals, name in projections:
         bins: list[list] = [[], [], []]
         got = compare._branch_points(a, b, "vi", *bins)  # noqa: SLF001 — the projection is the contract.
-        check(got == branch_signal, f"compare: con giáp {name} phải cho {branch_signal}, đang cho {got}")
+        check(list(got) == branch_signals,
+              f"compare: con giáp {name} phải cho {branch_signals}, đang cho {list(got)}")
         bins = [[], []]
         got = compare._menh_points(a, b, "vi", *bins)  # noqa: SLF001
-        check(got == menh_signal, f"compare: cung Mệnh {name} phải cho {menh_signal}, đang cho {got}")
+        check(list(got) == menh_signals,
+              f"compare: cung Mệnh {name} phải cho {menh_signals}, đang cho {list(got)}")
+
+    # …and the overlapping pair must actually put both frictions in front of the reader, not merely
+    # return their signal codes.
+    harmonies: list = []
+    conflicts: list = []
+    compare._branch_points(5, 8, "vi", harmonies, conflicts, [])  # noqa: SLF001
+    check(
+        len(harmonies) == 1 and len(conflicts) == 2,
+        f"compare: Tỵ – Thân phải nêu 1 điểm hợp và 2 điểm khắc, đang nêu "
+        f"{len(harmonies)}/{len(conflicts)}",
+    )
 
     # ``tuvi``'s four display words are a declared projection of the seven codes, and it must stay a
     # projection: a code with no entry would silently read as "không liên hệ".
@@ -2272,7 +2299,7 @@ def check_branch_relation_timeline(chart: dict, label: str) -> None:
 
 
 def check_branch_relation_facts(chart: dict) -> None:
-    """(25d) The fact layer speaks the same table, and a three-branch group survives into it."""
+    """(25d) The fact layer speaks the same table, carries every code, and states what is formed."""
     layer = canon.canonical_facts(chart, 3)
     facts = layer["families"][canon.FAMILY_BRANCH_RELATION]
     check(bool(facts), "canon: lá số không sinh ra dữ kiện quan hệ địa chi nào")
@@ -2291,25 +2318,47 @@ def check_branch_relation_facts(chart: dict) -> None:
             detail.get("sourceId") == relations.SOURCE_ID,
             f"canon: {fact['factId']} không khai nguồn bảng quan hệ",
         )
-        if len(members) == 2:
+        status = detail.get("formationStatus") or detail.get("status")
+        check(
+            status in relations.FORMATION_STATUSES,
+            f"canon: {fact['factId']} khai trạng thái tổ hợp lạ {status!r}",
+        )
+        if status == relations.FORMATION_MEMBERSHIP:
             a, b = members
+            expected = relations.view(a, b)
             check(
-                fact["value"] == relations.relation(a, b),
-                f"canon: {fact['factId']} = {fact['value']}, lớp chuẩn trả "
-                f"{relations.relation(a, b)}",
+                fact["value"] == expected.primary,
+                f"canon: {fact['factId']} = {fact['value']}, lớp chuẩn trả {expected.primary}",
             )
-            also = set(detail.get("alsoCodes") or [])
-            expected_also = set(relations.relation_codes(a, b)) - {fact["value"]}
+            # The lossless contract: the fact must carry every code, not only the headline.
             check(
-                also == expected_also,
-                f"canon: {fact['factId']} bỏ mất quan hệ đồng thời {expected_also - also}",
+                tuple(detail.get("codes") or ()) == expected.codes,
+                f"canon: {fact['factId']} khai codes {detail.get('codes')}, phải là "
+                f"{list(expected.codes)}",
+            )
+            check(
+                tuple(detail.get("alsoCodes") or ()) == expected.also_codes,
+                f"canon: {fact['factId']} bỏ mất quan hệ đồng thời {list(expected.also_codes)}",
             )
         else:
-            group_ids = {g.group_id for g in relations.relations_among(members)}
             check(
-                detail.get("groupId") in group_ids,
-                f"canon: {fact['factId']} khai nhóm {detail.get('groupId')} không có thật",
+                bool(detail.get("token")) and detail["token"].endswith(status),
+                f"canon: {fact['factId']} thiếu token tổ hợp",
             )
+            check(
+                isinstance(detail.get("occurrenceIds"), list) and detail["occurrenceIds"],
+                f"canon: {fact['factId']} không nói tổ hợp được hình thành từ đâu",
+            )
+            if status == relations.FORMATION_PARTIAL:
+                check(
+                    bool(detail.get("missing")),
+                    f"canon: {fact['factId']} khai PARTIAL nhưng không thiếu chi nào",
+                )
+            else:
+                check(
+                    not detail.get("missing"),
+                    f"canon: {fact['factId']} khai COMPLETE nhưng còn thiếu chi",
+                )
 
     # A synthetic board that really does hold a tam hình produces a three-branch fact, so the shape
     # is proven rather than merely available: the fixtures need not happen to contain one.
@@ -2319,6 +2368,218 @@ def check_branch_relation_facts(chart: dict) -> None:
         any(g.code == relations.REL_TUONG_HINH for g in triads),
         "canon: bàn có đủ Dần–Tỵ–Thân nhưng không sinh nhóm tam hình",
     )
+
+    # An anchor is one cell however many things make it interesting. Reading its reason set as a
+    # multiset published a tự hình on a board that has one Ngọ, so no fact may claim a tự hình
+    # unless the chi really occurs twice.
+    for fact in facts:
+        detail = fact["detail"]
+        if detail.get("formationName") != "TU_HINH":
+            continue
+        check(
+            len(detail.get("occurrenceIds") or []) >= 2,
+            f"canon: {fact['factId']} khai tự hình từ {detail.get('occurrenceIds')} — "
+            "một chi xuất hiện một lần không phải tự hình",
+        )
+
+
+def check_branch_relation_formations() -> None:
+    """(26) The three risks an overlapping, partial or repeated relation raises.
+
+    (1) An overlapping pair must reach a consumer whole. (2) Belonging to a group, forming part of
+    it and forming all of it are three different claims. (3) Tự hình needs two *independent*
+    occurrences, and tương hình has a direction the symmetric codes do not.
+    """
+    # (1) Overlap — every code, and a consumer contract that cannot silently read only the headline.
+    ty_than = relations.view(5, 8)
+    check(
+        list(ty_than.codes) == [relations.REL_LIU_HE, relations.REL_TUONG_HINH,
+                                relations.REL_TUONG_PHA],
+        f"relations: Tỵ–Thân phải trả đủ ba mã, đang trả {list(ty_than.codes)}",
+    )
+    check(ty_than.overlapping, "relations: Tỵ–Thân phải được đánh dấu là quan hệ chồng lấn")
+    check(
+        list(ty_than.also_codes) == [relations.REL_TUONG_HINH, relations.REL_TUONG_PHA],
+        "relations: alsoCodes của Tỵ–Thân phải giữ đủ tương hình và tương phá",
+    )
+    for a, b in ((0, 6), (0, 4), (0, 7)):
+        view = relations.view(a, b)
+        check(
+            view.primary == view.codes[0] and not view.overlapping,
+            f"relations: cặp {a}-{b} không chồng lấn nhưng view khai khác",
+        )
+
+    # (2) Membership / partial / complete, with the tokens the pins name.
+    def tokens(occurrences) -> list[str]:
+        return [f.token for f in relations.formations(occurrences)]
+
+    check(
+        relations.REL_TAM_HOP in relations.relation_codes(11, 3),
+        "relations: Hợi–Mão phải thuộc cùng nhóm tam hợp (MEMBERSHIP)",
+    )
+    hoi_mao = tokens([11, 3])
+    check(
+        hoi_mao == ["TAM_HOP_PARTIAL"],
+        f"relations: Hợi–Mão phải là TAM_HOP_PARTIAL, đang là {hoi_mao}",
+    )
+    check(
+        "TAM_HOP_COMPLETE" not in hoi_mao,
+        "relations: Hợi–Mão không được là tam hợp đầy đủ",
+    )
+    hoi_mao_mui = tokens([11, 3, 7])
+    check(
+        "TAM_HOP_COMPLETE" in hoi_mao_mui,
+        f"relations: Hợi–Mão–Mùi phải là TAM_HOP_COMPLETE, đang là {hoi_mao_mui}",
+    )
+    dan_ty_than = tokens([2, 5, 8])
+    check(
+        "TAM_HINH_COMPLETE" in dan_ty_than,
+        f"relations: Dần–Tỵ–Thân phải là TAM_HINH_COMPLETE, đang là {dan_ty_than}",
+    )
+    check(
+        tokens([2, 5]) and all(not t.startswith("TAM_HINH_COMPLETE") for t in tokens([2, 5])),
+        "relations: Dần–Tỵ mới hai chi không được là tam hình đầy đủ",
+    )
+    # A two-branch group is all or nothing — PARTIAL can only ever describe a triad.
+    for formation in relations.formations([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]):
+        if formation.status == relations.FORMATION_PARTIAL:
+            check(
+                formation.group.kind == relations.KIND_TRIAD,
+                f"relations: {formation.group.group_id} khai PARTIAL nhưng không phải bộ ba",
+            )
+
+    # (3) Tự hình: two independent occurrences, counted, and never from one.
+    check(not tokens([4]), "relations: một Thìn không được thành tự hình")
+    check(
+        not tokens([relations.Occurrence(4, "PILLAR:Năm")]),
+        "relations: một occurrence Thìn không được thành tự hình",
+    )
+    two_thin = relations.formations([
+        relations.Occurrence(4, "PILLAR:Năm"), relations.Occurrence(4, "PILLAR:Giờ"),
+    ])
+    check(
+        [f.token for f in two_thin] == ["TU_HINH_COMPLETE"],
+        f"relations: hai Thìn ở hai trụ phải là TU_HINH_COMPLETE, đang là "
+        f"{[f.token for f in two_thin]}",
+    )
+    check(two_thin[0].count == 1, f"relations: hai Thìn phải đếm 1 lần tự hình, đang {two_thin[0].count}")
+    check(
+        sorted(two_thin[0].occurrence_ids) == ["PILLAR:Giờ", "PILLAR:Năm"],
+        f"relations: tự hình không truy được nguồn, đang {two_thin[0].occurrence_ids}",
+    )
+    four_thin = relations.formations([relations.Occurrence(4, f"PILLAR:{i}") for i in range(4)])
+    check(four_thin[0].count == 2, f"relations: bốn Thìn phải đếm 2 lần, đang {four_thin[0].count}")
+    for branch in (0, 1, 2, 3, 5, 7, 8, 10):
+        check(
+            not relations.formations([relations.Occurrence(branch, "A"),
+                                      relations.Occurrence(branch, "B")]),
+            f"relations: chi {branch} không có tự hình nhưng lại thành tổ hợp khi lặp",
+        )
+
+    # …and the earlier bug this exposed: a pairwise question about one branch must not answer with
+    # the pair groups that branch merely belongs to.
+    check(
+        [g.group_id for g in relations.relations_between(4, 4)] == ["TUONG_HINH:THIN"],
+        f"relations: relations_between(4,4) trả {[g.group_id for g in relations.relations_between(4, 4)]}",
+    )
+
+    # Direction: tương hình carries the classical cycle, the symmetric codes carry none.
+    directions = {
+        "TUONG_HINH:DAN_TI_THAN": ((2, 5), (5, 8), (8, 2)),
+        "TUONG_HINH:SUU_MUI_TUAT": ((1, 10), (10, 7), (7, 1)),
+        "TUONG_HINH:TY_MAO": ((0, 3), (3, 0)),
+    }
+    by_id = {g.group_id: g for g in relations.GROUPS}
+    for group_id, edges in directions.items():
+        group = by_id.get(group_id)
+        check(group is not None, f"relations: thiếu nhóm {group_id}")
+        if group is not None:
+            check(
+                group.directed_edges == edges,
+                f"relations: {group_id} khai hướng {group.directed_edges}, phải là {edges}",
+            )
+    for group in relations.GROUPS:
+        if group.code != relations.REL_TUONG_HINH:
+            check(
+                not group.directed,
+                f"relations: {group.group_id} là quan hệ đối xứng nhưng lại khai hướng",
+            )
+        else:
+            check(group.directed, f"relations: {group.group_id} là tương hình nhưng không khai hướng")
+            for start, end in group.directed_edges:
+                check(
+                    start in group.participants and end in group.participants,
+                    f"relations: {group.group_id} có cạnh {start}->{end} ngoài nhóm",
+                )
+
+
+#: Reading only the headline code is the defect this audit exists to prevent, so the narrow call is
+#: allowed in exactly two places: the canonical layer itself, and ``canon``, which uses it to choose
+#: the headline a fact publishes (and publishes the full ``codes`` list beside it).
+_HEADLINE_ONLY_CALLS = re.compile(r"(?:_?relations|canon)\.(?:relation|branch_relation)\s*\(")
+_HEADLINE_CALLERS_ALLOWED = {"relations.py", "canon.py"}
+
+
+def check_branch_relation_consumer_contract() -> None:
+    """(26b) No consumer may calculate from the headline code alone.
+
+    The behavioural pins above prove today's consumers read every code. This is what stops the next
+    one quietly going back to :func:`relations.relation`, which for an overlapping pair discards two
+    thirds of the answer and cannot fail a test that does not know to look.
+    """
+    package = Path(__file__).resolve().parents[1] / "fate_reader"
+    for path in sorted(package.glob("*.py")):
+        if path.name in _HEADLINE_CALLERS_ALLOWED:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            if _HEADLINE_ONLY_CALLS.search(line):
+                check(
+                    False,
+                    f"relations: {path.name}:{number} tính toán từ mã đại diện — phải đọc đủ "
+                    f"codes[] qua view()/relation_codes(): {line.strip()[:90]}",
+                )
+
+
+def check_branch_relation_formation_sweep(chart: dict, label: str) -> None:
+    """(26c) The timeline sweep for formations: what the board publishes is what it forms."""
+    layer = canon.canonical_facts(chart, 3)
+    facts = layer["families"][canon.FAMILY_BRANCH_RELATION]
+    pairs = [f for f in facts
+             if (f["detail"].get("formationStatus") == relations.FORMATION_MEMBERSHIP)]
+    formed = [f for f in facts if f not in pairs]
+
+    for fact in pairs:
+        detail = fact["detail"]
+        a, b = detail["participants"]
+        expected = relations.view(a, b)
+        check(
+            tuple(detail["codes"]) == expected.codes,
+            f"{label}: {fact['factId']} khai codes {detail['codes']}, lớp chuẩn trả "
+            f"{list(expected.codes)}",
+        )
+
+    for fact in formed:
+        detail = fact["detail"]
+        group = next((g for g in relations.GROUPS if g.group_id == detail["groupId"]), None)
+        check(group is not None, f"{label}: {fact['factId']} khai nhóm không có thật")
+        if group is None:
+            continue
+        present = set(detail.get("present") or [])
+        check(
+            present <= set(group.participants) and len(present) >= 2 or group.kind == relations.KIND_SELF,
+            f"{label}: {fact['factId']} khai present {sorted(present)} ngoài nhóm",
+        )
+        if detail["status"] == relations.FORMATION_COMPLETE and group.kind != relations.KIND_SELF:
+            check(
+                present == set(group.participants),
+                f"{label}: {fact['factId']} khai COMPLETE nhưng chỉ có {sorted(present)}",
+            )
+        check(
+            detail["token"] == group.token(detail["status"]),
+            f"{label}: {fact['factId']} token {detail['token']} không khớp nhóm",
+        )
 
 
 def check_rule_layer(chart: dict) -> None:
@@ -2821,6 +3082,8 @@ def main() -> int:
     check_ruleset_declaration()
     check_branch_relation_layer()
     check_branch_relation_sources()
+    check_branch_relation_formations()
+    check_branch_relation_consumer_contract()
     for dd, mm, yy, hour, gender, view in CASES:
         chart = tuvi.build_chart(dd, mm, yy, hour, gender, view).to_dict()
         label = f"{dd}/{mm}/{yy} {hour}h {gender} xem {view}"
@@ -2833,6 +3096,7 @@ def main() -> int:
         check_bazi_luck(chart, label)
         check_layer_separation(chart, label)
         check_branch_relation_timeline(chart, label)
+        check_branch_relation_formation_sweep(chart, label)
 
     # The chart that raised the bug, pinned: its Bát Tự run is Bính Ngọ onwards from the month pillar
     # Ất Tỵ, and its 43-52 Tử Vi decade sits on Kỷ Dậu / Canh Tuất — not on the Giáp / Ất palace stems
@@ -2878,6 +3142,7 @@ def main() -> int:
     check_canonical_facts(zyzy)
     check_branch_relation_timeline(zyzy, "6/5/1987 10h nữ xem 2026")
     check_branch_relation_facts(zyzy)
+    check_branch_relation_formation_sweep(zyzy, "6/5/1987 10h nữ xem 2026")
     check_rule_layer(zyzy)
 
     if failures:
@@ -2925,7 +3190,12 @@ def main() -> int:
         "mỗi nhóm mang participants 1–3 chi, thứ tự ưu tiên được khai rõ (Tỵ–Thân = LIU_HE, "
         "Mão–Tuất = LIU_HE, Tý–Mão = TUONG_HINH, Mão–Ngọ = TUONG_PHA), lint mã nguồn chặn mọi phép "
         "tính quan hệ nằm ngoài fate_reader.relations, và toàn bộ trường quan hệ mà engine công bố "
-        "trên 9 lá số (nguyên cục, đại vận, lưu niên, tứ hóa) đều được suy lại từ lớp chuẩn."
+        "trên 9 lá số (nguyên cục, đại vận, lưu niên, tứ hóa) đều được suy lại từ lớp chuẩn; "
+        "và quan hệ chồng lấn đến tay consumer nguyên vẹn — Tỵ–Thân trả đủ LIU_HE + TUONG_HINH + "
+        "TUONG_PHA, lint cấm mọi consumer tính toán từ mã đại diện, ba mức MEMBERSHIP / PARTIAL / "
+        "COMPLETE được phân biệt (Hợi–Mão = TAM_HOP_PARTIAL, Hợi–Mão–Mùi = TAM_HOP_COMPLETE, "
+        "Dần–Tỵ–Thân = TAM_HINH_COMPLETE), tương hình khai đủ hướng quan hệ, và tự hình chỉ thành "
+        "khi một chi có ít nhất hai occurrence độc lập (một Thìn thì không, hai Thìn ở hai trụ thì có)."
     )
     return 0
 

@@ -3960,7 +3960,10 @@ def reading_basis(chart: dict, period_index: int | None = None) -> dict:
         if fact["detail"]["pair"] == "KINH_DA":
             note("RULE_KINH_DA_FLANK_PALACE_v1", f"địa chi {fact['detail']['branchVi']}")
     for fact in facts["families"][canon.FAMILY_BRANCH_RELATION]:
-        if fact["value"] == canon.REL_LIU_HE:
+        # ``codes``, not ``value``: for an overlapping pair the headline is one of several answers,
+        # and a rule that matched only the headline would never fire on a lục hợp published under a
+        # code that outranks it.
+        if canon.REL_LIU_HE in (fact["detail"].get("codes") or [fact["value"]]):
             # ``participantsVi`` rather than a/b: a relation may have one, two or three members.
             note("RULE_BRANCH_LIU_HE_v1", " – ".join(fact["detail"]["participantsVi"]))
     if facts["families"][canon.FAMILY_PALACE_MAPPING]:

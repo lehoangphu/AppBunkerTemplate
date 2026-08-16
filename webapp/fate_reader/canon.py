@@ -126,17 +126,27 @@ NAMED_BRANCH_RELATIONS = (
     REL_LIU_HE, REL_LUC_XUNG, REL_TAM_HOP, REL_LUC_HAI, REL_TUONG_HINH, REL_TUONG_PHA,
 )
 
-#: The canonical relation code between two branches — the engine's only answer. Deterministic,
-#: symmetric and total; ``NO_RELATION`` is a real answer rather than an invitation to find something.
-#: A reading may name a relation only by quoting a fact built from this.
+#: The canonical relation code between two branches — the **headline**, one name for the pair.
+#: Deterministic, symmetric and total. It is a label, not an input: calculating from it discards
+#: every other code an overlapping pair carries, so consumers use ``branch_relation_view`` or
+#: ``branch_relation_codes`` and act on all of them. This module is the only one allowed the narrow
+#: call, because it is what chooses the headline a fact publishes.
 branch_relation = relations.relation
+#: The whole pairwise answer — headline plus every applicable code and group.
+branch_relation_view = relations.view
 #: Every group covering two branches, in precedence order — the lossless form.
 branch_relations_between = relations.relations_between
-#: Every group fully present among a set of branches, including the three-branch tam hình / tam hợp
-#: and the tự hình that only exists when one branch appears twice.
+#: Every group fully present among a set of branches.
 branch_relations_among = relations.relations_among
+#: Every group these occurrences form, whole (``COMPLETE``) or in part (``PARTIAL``).
+branch_relation_formations = relations.formations
 branch_relation_codes = relations.relation_codes
 branch_relation_label_vi = relations.relation_label_vi
+
+FORMATION_MEMBERSHIP = relations.FORMATION_MEMBERSHIP
+FORMATION_PARTIAL = relations.FORMATION_PARTIAL
+FORMATION_COMPLETE = relations.FORMATION_COMPLETE
+FORMATION_STATUSES = relations.FORMATION_STATUSES
 
 #: The two geometry generators, re-exported for the same reason as the table: "the branch facing x"
 #: and "the two branches trining x" are relation questions, so they are answered in one place.
@@ -532,12 +542,17 @@ def anchor_label(code: str) -> str:
 def branch_relation_facts(chart: dict, period_index: int | None = None) -> list[CanonicalFact]:
     """Every relation the engine asserts between anchor branches, as codes.
 
-    Two shapes, because a relation is not always a pair. Each pair of anchors yields one fact whose
-    ``value`` is the dominant code by :data:`BRANCH_RELATION_PRECEDENCE`, with every *other* code
-    covering that pair kept in ``detail["alsoCodes"]`` — Tỵ–Thân is published as lục hợp without
-    losing that it is also a tương hình and a tương phá. On top of that, any three-branch group whose
-    members are **all** on the board (a tam hình, a tam hợp cục) yields its own fact with three
-    ``participants``, which no pairwise fact can express.
+    Two shapes, because a relation is not always a pair, and both carry **every** applicable code
+    rather than only the headline. Each pair of anchors yields one fact whose ``value`` is the
+    dominant code by :data:`BRANCH_RELATION_PRECEDENCE`, with the full list in ``detail["codes"]``
+    and the dropped ones in ``detail["alsoCodes"]`` — Tỵ–Thân is published as lục hợp without losing
+    that it is also a tương hình and a tương phá, and a consumer that calculates from ``value``
+    alone is the defect this shape exists to make visible.
+
+    On top of that, every group the board actually **forms** — whole or in part — yields its own
+    fact carrying ``formationStatus`` (``PARTIAL`` / ``COMPLETE``), the ``occurrenceIds`` that formed
+    it, how many times it forms, and its directed edges where the doctrine has them. That is what
+    separates "Hợi and Mão are both in the Mộc trine" from "this board forms the Mộc trine".
     """
     anchors = _anchor_branches(chart, period_index)
     out: list[CanonicalFact] = []
@@ -548,16 +563,15 @@ def branch_relation_facts(chart: dict, period_index: int | None = None) -> list[
 
     for i, a in enumerate(ordered):
         for b in ordered[i + 1:]:
-            code = branch_relation(a, b)
-            if code == REL_NO_RELATION:
+            pair = branch_relation_view(a, b)
+            if pair.primary == REL_NO_RELATION:
                 continue
-            groups = branch_relations_between(a, b)
-            dominant = next((g for g in groups if g.code == code), None)
+            dominant = next((g for g in pair.groups if g.code == pair.primary), None)
             out.append(
                 CanonicalFact(
                     family=FAMILY_BRANCH_RELATION,
                     subject=f"{_branch_code(a)}_{_branch_code(b)}",
-                    value=code,
+                    value=pair.primary,
                     detail={
                         "a": a,
                         "b": b,
@@ -570,34 +584,56 @@ def branch_relation_facts(chart: dict, period_index: int | None = None) -> list[
                         "kind": relations.KIND_PAIR,
                         "groupId": dominant.group_id if dominant else "",
                         "variant": dominant.variant if dominant else "",
-                        "tableId": relations.RELATION_TABLE_IDS.get(code, ""),
+                        "tableId": relations.RELATION_TABLE_IDS.get(pair.primary, ""),
                         "sourceId": relations.SOURCE_ID,
-                        "labelVi": branch_relation_label_vi(code),
-                        "alsoCodes": [g.code for g in groups if g.code != code],
+                        "labelVi": branch_relation_label_vi(pair.primary),
+                        # The lossless part. ``codes`` is what a calculation reads; ``value`` is only
+                        # the headline, and for an overlapping pair the two are different.
+                        "codes": list(pair.codes),
+                        "alsoCodes": list(pair.also_codes),
+                        "overlapping": pair.overlapping,
+                        "formationStatus": relations.FORMATION_MEMBERSHIP,
+                        "groups": [g.to_dict() for g in pair.groups],
+                        "directed": bool(dominant and dominant.directed),
+                        "directedEdges": [list(e) for e in (dominant.directed_edges if dominant else ())],
                     },
                 )
             )
 
-    for group in branch_relations_among(ordered):
-        if len(group.participants) < 3:
+    # An occurrence is a *place a chi actually appears*, which is not the same as a reason it is
+    # interesting. ``_anchor_branches`` maps a branch to the several things that make it an anchor —
+    # natal Mệnh, a flank, a transformation — and reading that set as a multiset made Ngọ "occur
+    # twice" because it was notable twice, publishing a tự hình no classic would recognise. One cell
+    # is one occurrence. A chi genuinely repeats across the **bát tự pillars**, so those are the
+    # other source, one occurrence per pillar; tự hình therefore needs the chi in two real places.
+    occurrences = [
+        relations.Occurrence(branch=branch, occurrence_id=f"ANCHOR:{_branch_code(branch)}")
+        for branch in ordered
+    ]
+    for pillar in chart.get("pillars") or []:
+        if not isinstance(pillar, dict):
             continue
-        members = list(group.participants)
+        chi = pillar.get("chiIndex")
+        if isinstance(chi, int) and 0 <= chi < 12:
+            label = str(pillar.get("label") or "?")
+            occurrences.append(
+                relations.Occurrence(branch=chi, occurrence_id=f"PILLAR:{label}")
+            )
+
+    for formed in branch_relation_formations(occurrences):
+        group = formed.group
+        # A completed two-branch group is already published as the pair fact above; only the
+        # multi-branch and partial formations say something a pair cannot.
+        if group.kind == relations.KIND_PAIR and formed.status == relations.FORMATION_COMPLETE:
+            continue
+        detail = formed.to_dict()
+        detail["why"] = {_branch_code(b): _why(b) for b in formed.present}
         out.append(
             CanonicalFact(
                 family=FAMILY_BRANCH_RELATION,
-                subject="_".join(_branch_code(b) for b in members),
+                subject="_".join(_branch_code(b) for b in group.participants),
                 value=group.code,
-                detail={
-                    "participants": members,
-                    "participantsVi": [_branch_vi(b) for b in members],
-                    "kind": group.kind,
-                    "groupId": group.group_id,
-                    "variant": group.variant,
-                    "tableId": group.table_id,
-                    "sourceId": relations.SOURCE_ID,
-                    "labelVi": group.label_vi,
-                    "why": {_branch_code(b): _why(b) for b in members},
-                },
+                detail=detail,
             )
         )
     return out
@@ -751,7 +787,20 @@ def fact_lines(chart: dict, period_index: int | None = None, limit: int = 14) ->
         why = " ".join(_why_codes(fact))
         return "ANCHOR" in why or "THAN_BRANCH" in why
 
-    relation_facts.sort(key=lambda f: (not _load_bearing(f), f["subject"]))
+    # A formation outranks a bare membership: "this board forms a tam hình" is a stronger and rarer
+    # statement than "these two branches are in the same trine", and the block is capped, so the
+    # order decides what survives the cap.
+    _RANK = {
+        relations.FORMATION_COMPLETE: 0,
+        relations.FORMATION_PARTIAL: 1,
+        relations.FORMATION_MEMBERSHIP: 2,
+    }
+
+    def _rank(fact: dict) -> int:
+        detail = fact["detail"]
+        return _RANK.get(detail.get("formationStatus") or detail.get("status") or "", 3)
+
+    relation_facts.sort(key=lambda f: (not _load_bearing(f), _rank(f), f["subject"]))
     if relation_facts:
         for fact in relation_facts[:limit]:
             if not _load_bearing(fact):
@@ -760,6 +809,15 @@ def fact_lines(chart: dict, period_index: int | None = None, limit: int = 14) ->
             names = " – ".join(detail["participantsVi"])
             also = detail.get("alsoCodes") or []
             tail = f" [đồng thời: {', '.join(also)}]" if also else ""
+            # A formation says how much of the group is really there; a pair fact is membership.
+            token = detail.get("token") or ""
+            status = detail.get("formationStatus") or detail.get("status") or ""
+            if token and status != relations.FORMATION_MEMBERSHIP:
+                shown = token
+                if detail.get("missingVi"):
+                    shown += f" (thiếu {', '.join(detail['missingVi'])})"
+            else:
+                shown = fact["value"]
             if "why" in detail:
                 why = "; ".join(
                     ", ".join(anchor_label(code) for code in codes)
@@ -769,7 +827,7 @@ def fact_lines(chart: dict, period_index: int | None = None, limit: int = 14) ->
                 why = (f"{', '.join(anchor_label(code) for code in detail['aWhy'])} / "
                        f"{', '.join(anchor_label(code) for code in detail['bWhy'])}")
             lines.append(
-                f"    • quan hệ địa chi: {names} = {fact['value']}{tail} ({why})"
+                f"    • quan hệ địa chi: {names} = {shown}{tail} ({why})"
             )
 
     lines.append(

@@ -117,12 +117,21 @@ def branch_relation(a: int, b: int) -> str:
     holds, trines nor faces Mệnh does **not** shape the person, and a reading that says it does is
     reasoning by association; :func:`hoa_relations` gates that language on this function.
 
-    The geometry comes from the canonical relation layer and is only *named* here — see
-    :data:`_REL_FROM_CANONICAL` for why this board answers with four words and not seven.
+    The geometry comes from the canonical relation layer and is only *named* here. It reads the
+    **whole** code list rather than the headline: for an overlapping pair the headline is one of
+    several answers, and a projection that consulted only it would be deciding from two thirds less
+    than the engine knows. See :data:`_REL_FROM_CANONICAL` for why this board answers with four words
+    and not seven.
     """
     if a is None or b is None or a < 0 or b < 0:
         return REL_NONE
-    return _REL_FROM_CANONICAL.get(_relations.relation(a, b), REL_NONE)
+    if int(a) % 12 == int(b) % 12:
+        return REL_SAME
+    for code in _relations.relation_codes(a, b):
+        word = _REL_FROM_CANONICAL.get(code, REL_NONE)
+        if word != REL_NONE:
+            return word
+    return REL_NONE
 
 
 def layer_palace_name(branch: int, menh_branch: int) -> str:

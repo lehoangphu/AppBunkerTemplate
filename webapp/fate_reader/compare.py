@@ -115,6 +115,8 @@ SIGNAL_BRANCH_TAM_HOP = "BRANCH_TAM_HOP"
 SIGNAL_BRANCH_LUC_HOP = "BRANCH_LUC_HOP"
 SIGNAL_BRANCH_LUC_XUNG = "BRANCH_LUC_XUNG"
 SIGNAL_BRANCH_LUC_HAI = "BRANCH_LUC_HAI"
+SIGNAL_BRANCH_TUONG_HINH = "BRANCH_TUONG_HINH"
+SIGNAL_BRANCH_TUONG_PHA = "BRANCH_TUONG_PHA"
 SIGNAL_MENH_SAME = "MENH_SAME"
 SIGNAL_MENH_HARMONY = "MENH_HARMONY"
 SIGNAL_MENH_XUNG = "MENH_XUNG"
@@ -127,23 +129,25 @@ _SUPPORTING_HARMONY = frozenset(
 )
 #: A direct clash of the two charts' cores.
 _HARD_CONFLICT = frozenset({SIGNAL_BRANCH_LUC_XUNG, SIGNAL_ELEMENT_OVERCOMING})
-#: Friction that is real but does not, on its own, define the pairing.
-_SOFT_CONFLICT = frozenset({SIGNAL_BRANCH_LUC_HAI, SIGNAL_MENH_XUNG})
+#: Friction that is real but does not, on its own, define the pairing. Tương hình and tương phá join
+#: it rather than ``_HARD_CONFLICT``: they are genuine frictions the classics name, but neither
+#: overrides a lục hợp or a trine the way a lục xung does — a hợp-with-hình pairing is close *and*
+#: bruising, which is a "cần dung hoà", not a clash.
+_SOFT_CONFLICT = frozenset({
+    SIGNAL_BRANCH_LUC_HAI, SIGNAL_MENH_XUNG,
+    SIGNAL_BRANCH_TUONG_HINH, SIGNAL_BRANCH_TUONG_PHA,
+})
 
 #: The **declared projection** from a canonical relation code to this module's con giáp signal.
-#: Tương hình and tương phá are canonical relations that this comparison deliberately does **not**
-#: turn into a signal: the signal set and the precedence in :func:`_verdict` are a published contract
-#: about what decides a verdict, and quietly adding two new conflict classes would move verdicts on
-#: charts nobody re-read. The projection is a table so that omission is visible and revisitable
-#: rather than an accident of where the ``if`` chain stopped.
+#: Every code has an entry, so a code can never be dropped by falling off the end of a chain.
 _BRANCH_SIGNALS = {
     _relations.REL_SAME_BRANCH: SIGNAL_BRANCH_SAME,
     _relations.REL_TAM_HOP: SIGNAL_BRANCH_TAM_HOP,
     _relations.REL_LIU_HE: SIGNAL_BRANCH_LUC_HOP,
     _relations.REL_LUC_XUNG: SIGNAL_BRANCH_LUC_XUNG,
     _relations.REL_LUC_HAI: SIGNAL_BRANCH_LUC_HAI,
-    _relations.REL_TUONG_HINH: SIGNAL_NONE,
-    _relations.REL_TUONG_PHA: SIGNAL_NONE,
+    _relations.REL_TUONG_HINH: SIGNAL_BRANCH_TUONG_HINH,
+    _relations.REL_TUONG_PHA: SIGNAL_BRANCH_TUONG_PHA,
     _relations.REL_NO_RELATION: SIGNAL_NONE,
 }
 
@@ -195,42 +199,68 @@ def _element_points(ea: str | None, eb: str | None, lang: str,
 
 
 def _branch_points(ba: int | None, bb: int | None, lang: str,
-                   harmonies: list, conflicts: list, neutral: list) -> str:
-    """Name and describe the year-branch (con giáp) relationship.
+                   harmonies: list, conflicts: list, neutral: list) -> list:
+    """Name and describe the year-branch (con giáp) relationship — **every** applicable one.
 
-    The relationship itself is *read*, never computed here — :func:`_relations.relation` is the one
-    answer, and :data:`_BRANCH_SIGNALS` says which signal each code becomes.
+    The relationship is *read*, never computed here: :func:`_relations.view` is the one answer, and
+    :data:`_BRANCH_SIGNALS` says which signal each code becomes.
+
+    **It returns a list, because a pair can be more than one thing at once.** Tỵ–Thân is a lục hợp
+    *and* a tương hình *and* a tương phá, and reading only the headline code — which is what this did
+    — published the harmony and silently dropped both frictions. A comparison that says "you are a
+    compatible pair" about a pairing the classics call hợp-with-hình is not a rounding error; it is
+    the wrong answer, and it is the exact failure mode of calculating from ``relation()``.
     """
     if ba is None or bb is None:
-        return SIGNAL_NONE
+        return []
     na, nb = _chi_name(ba, lang), _chi_name(bb, lang)
-    signal = _BRANCH_SIGNALS.get(_relations.relation(ba, bb), SIGNAL_NONE)
-    if signal == SIGNAL_BRANCH_SAME:
+    signals: list = []
+    for code in _relations.view(ba, bb).codes or (_relations.relation_codes(ba, bb)):
+        signal = _BRANCH_SIGNALS.get(code, SIGNAL_NONE)
+        if signal == SIGNAL_NONE:
+            continue
+        signals.append(signal)
+        if signal == SIGNAL_BRANCH_TAM_HOP:
+            harmonies.append(_t(
+                f"Tam hợp ({na} – {nb}): một trong những bộ hợp mạnh nhất, dễ tin tưởng và hỗ trợ nhau lâu dài.",
+                f"Tam hợp trine ({na} – {nb}): one of the strongest harmonies — lasting trust and mutual support.",
+                lang))
+        elif signal == SIGNAL_BRANCH_LUC_HOP:
+            harmonies.append(_t(
+                f"Lục hợp ({na} – {nb}): hai con giáp hợp nhau, phối hợp ăn ý trong đời thường.",
+                f"Lục hợp harmony ({na} – {nb}): a compatible pair that works well together day to day.",
+                lang))
+        elif signal == SIGNAL_BRANCH_LUC_XUNG:
+            conflicts.append(_t(
+                f"Lục xung ({na} – {nb}): hai tuổi xung nhau, quan điểm dễ trái chiều, cần kiên nhẫn dung hoà.",
+                f"Lục xung clash ({na} – {nb}): opposing signs whose views often differ — patience and balance are needed.",
+                lang))
+        elif signal == SIGNAL_BRANCH_LUC_HAI:
+            conflicts.append(_t(
+                f"Lục hại ({na} – {nb}): dễ có hiểu lầm ngấm ngầm, nên thẳng thắn để tránh tổn thương.",
+                f"Lục hại harm ({na} – {nb}): prone to quiet misunderstandings — candour helps avoid hurt.",
+                lang))
+        elif signal == SIGNAL_BRANCH_TUONG_HINH:
+            conflicts.append(_t(
+                f"Tương hình ({na} – {nb}): thân nhau nhưng dễ làm tổn thương nhau, nhất là khi ranh giới "
+                f"và trách nhiệm không rõ ràng.",
+                f"Tương hình punishment ({na} – {nb}): closeness that can wound — keep boundaries and "
+                f"responsibilities explicit.",
+                lang))
+        elif signal == SIGNAL_BRANCH_TUONG_PHA:
+            conflicts.append(_t(
+                f"Tương phá ({na} – {nb}): hay có chuyện dở dang, cam kết dễ bị phá ngang nếu không chốt rõ.",
+                f"Tương phá destruction ({na} – {nb}): things left unfinished — commitments need to be "
+                f"pinned down or they come apart.",
+                lang))
+
+    if not signals and ba == bb:
         neutral.append(_t(
             f"Cùng tuổi {na}: chung nhịp sống và cách nhìn, nhưng cũng dễ giống nhau ở điểm yếu.",
             f"Same {na} sign: a shared rhythm and outlook, though they can share the same blind spots too.",
             lang))
-    elif signal == SIGNAL_BRANCH_TAM_HOP:
-        harmonies.append(_t(
-            f"Tam hợp ({na} – {nb}): một trong những bộ hợp mạnh nhất, dễ tin tưởng và hỗ trợ nhau lâu dài.",
-            f"Tam hợp trine ({na} – {nb}): one of the strongest harmonies — lasting trust and mutual support.",
-            lang))
-    elif signal == SIGNAL_BRANCH_LUC_HOP:
-        harmonies.append(_t(
-            f"Lục hợp ({na} – {nb}): hai con giáp hợp nhau, phối hợp ăn ý trong đời thường.",
-            f"Lục hợp harmony ({na} – {nb}): a compatible pair that works well together day to day.",
-            lang))
-    elif signal == SIGNAL_BRANCH_LUC_XUNG:
-        conflicts.append(_t(
-            f"Lục xung ({na} – {nb}): hai tuổi xung nhau, quan điểm dễ trái chiều, cần kiên nhẫn dung hoà.",
-            f"Lục xung clash ({na} – {nb}): opposing signs whose views often differ — patience and balance are needed.",
-            lang))
-    elif signal == SIGNAL_BRANCH_LUC_HAI:
-        conflicts.append(_t(
-            f"Lục hại ({na} – {nb}): dễ có hiểu lầm ngấm ngầm, nên thẳng thắn để tránh tổn thương.",
-            f"Lục hại harm ({na} – {nb}): prone to quiet misunderstandings — candour helps avoid hurt.",
-            lang))
-    return signal
+        signals.append(SIGNAL_BRANCH_SAME)
+    return signals
 
 
 def _balance_points(ca: dict, cb: dict, lang: str, harmonies: list) -> str:
@@ -258,28 +288,41 @@ def _balance_points(ca: dict, cb: dict, lang: str, harmonies: list) -> str:
 
 
 def _menh_points(ma: int | None, mb: int | None, lang: str,
-                 harmonies: list, conflicts: list) -> str:
-    """The two Mệnh palaces' branch relationship, as a signal — read from the canonical layer."""
+                 harmonies: list, conflicts: list) -> list:
+    """The two Mệnh palaces' branch relationship, as signals — read from the canonical layer.
+
+    A list for the same reason as :func:`_branch_points`: an overlapping pair is more than one
+    thing, and the headline alone is not a calculation input.
+    """
     if ma is None or mb is None:
-        return SIGNAL_NONE
+        return []
     na, nb = _chi_name(ma, lang), _chi_name(mb, lang)
-    signal = _MENH_SIGNALS.get(_relations.relation(ma, mb), SIGNAL_NONE)
-    if signal == SIGNAL_MENH_SAME:
+    signals: list = []
+    seen: set = set()
+    for code in _relations.view(ma, mb).codes:
+        signal = _MENH_SIGNALS.get(code, SIGNAL_NONE)
+        if signal == SIGNAL_NONE or signal in seen:
+            continue
+        seen.add(signal)
+        signals.append(signal)
+        if signal == SIGNAL_MENH_HARMONY:
+            harmonies.append(_t(
+                f"Cung Mệnh hợp vị ({na} – {nb}): hướng đi trong đời của hai người bổ trợ cho nhau.",
+                f"Mệnh palaces in harmony ({na} – {nb}): life directions that reinforce one another.",
+                lang))
+        elif signal == SIGNAL_MENH_XUNG:
+            conflicts.append(_t(
+                f"Cung Mệnh xung vị ({na} – {nb}): mục tiêu sống đôi khi ngược chiều, cần tôn trọng khác biệt.",
+                f"Mệnh palaces oppose ({na} – {nb}): life goals may pull in different directions — respect the difference.",
+                lang))
+
+    if not signals and ma == mb:
         harmonies.append(_t(
             f"Cung Mệnh đồng vị ({na}): cách an thân lập mệnh gần gũi, dễ chia sẻ giá trị sống.",
             f"Mệnh palaces align ({na}): similar core dispositions and shared values.",
             lang))
-    elif signal == SIGNAL_MENH_HARMONY:
-        harmonies.append(_t(
-            f"Cung Mệnh hợp vị ({na} – {nb}): hướng đi trong đời của hai người bổ trợ cho nhau.",
-            f"Mệnh palaces in harmony ({na} – {nb}): life directions that reinforce one another.",
-            lang))
-    elif signal == SIGNAL_MENH_XUNG:
-        conflicts.append(_t(
-            f"Cung Mệnh xung vị ({na} – {nb}): mục tiêu sống đôi khi ngược chiều, cần tôn trọng khác biệt.",
-            f"Mệnh palaces oppose ({na} – {nb}): life goals may pull in different directions — respect the difference.",
-            lang))
-    return signal
+        signals.append(SIGNAL_MENH_SAME)
+    return signals
 
 
 def _verdict(signals: set[str], lang: str) -> str:
@@ -329,13 +372,16 @@ def compare(chart_a: dict, chart_b: dict, lang: str = "vi") -> dict:
     conflicts: list[str] = []
     neutral: list[str] = []
 
+    # Two of these now return a *list* of signals, because an overlapping pair carries more than one
+    # relation and a set literal would have quietly stored the list object instead.
     signals = {
         _element_points(_element(chart_a), _element(chart_b), lang, harmonies, conflicts),
-        _branch_points(_year_branch(chart_a), _year_branch(chart_b), lang,
-                       harmonies, conflicts, neutral),
         _balance_points(_counts(chart_a), _counts(chart_b), lang, harmonies),
-        _menh_points(_menh_branch(chart_a), _menh_branch(chart_b), lang, harmonies, conflicts),
     }
+    signals.update(_branch_points(_year_branch(chart_a), _year_branch(chart_b), lang,
+                                  harmonies, conflicts, neutral))
+    signals.update(_menh_points(_menh_branch(chart_a), _menh_branch(chart_b), lang,
+                                harmonies, conflicts))
     signals.discard(SIGNAL_NONE)
 
     verdict = _verdict(signals, lang)

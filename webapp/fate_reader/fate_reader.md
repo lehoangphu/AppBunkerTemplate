@@ -25,7 +25,7 @@ webapp/fate_reader/
   pdf.py                            # the PDF renderer behind /api/export-pdf (fpdf2 + the embedded DejaVu font)
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude (by date, and by Julian date for solving term instants)
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
-  relations.py                      # CANONICAL EARTHLY BRANCH RELATIONS: the one table for quan hệ địa chi — lục hợp / lục xung / tam hợp / lục hại / tương hình (tam hình, vô lễ, tự hình) / tương phá — with a declared precedence, a participants[] group model (1–3 branches, so tự hình and tam hình are expressible), and the lossless relations_between / relations_among. Imports nothing but the branch names, so every layer can read it
+  relations.py                      # CANONICAL EARTHLY BRANCH RELATIONS: the one table for quan hệ địa chi — lục hợp / lục xung / tam hợp / lục hại / tương hình (tam hình, vô lễ, tự hình) / tương phá — with a declared precedence, a participants[] group model (1–3 branches, so tự hình and tam hình are expressible), directed edges where the doctrine has them, and MEMBERSHIP / PARTIAL / COMPLETE formations evaluated against named occurrences. Consumers read view()/relation_codes(), never the headline alone. Imports nothing but the branch names, so every layer can read it
   canon.py                          # the CANONICAL FACT LAYER: locked, structured facts with stable fact_ids — star_position, flanked_branch (geometry only, refuses a palace name at construction), palace_mapping (the only family that names a palace, one per layer, via the one resolver), branch_relation (re-exports relations.py as the canonical API), void_position, transformation
   synthesis.py                      # the ruleset layer: module source table, cycles and palace maps (a palace name is DERIVED, never stored), machine-readable propositions, the whitelist of named interaction rules (each with output_type, allowed_conclusions and exceptions), the canonical state of every contested combination, the synthesis licence that enforces "two facts need a rule" in code, transformation records keyed by source_cycle_id, the provenance trace, the three palace tokens, the reader-facing basis appendix, and the narrative validator
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
@@ -705,7 +705,7 @@ given a stable `fact_id` (`family:subject[@layer]=value`). Six families:
 | `star_position` | `star_position:KINH_DUONG=MUI` | which branch a star occupies; lưu stars are separate facts (`LUU_` prefix) |
 | `flanked_branch` | `flanked_branch:KINH_DA=NGO` | a branch pinched by a known pair, **branch only** |
 | `palace_mapping` | `palace_mapping:NGO@DECADE#3=Nô Bộc` | what one layer calls one branch |
-| `branch_relation` | `branch_relation:TI_THAN=LIU_HE` | `LIU_HE` / `LUC_XUNG` / `TAM_HOP` / `LUC_HAI` / `TUONG_HINH` / `TUONG_PHA` / `SAME_BRANCH` / `NO_RELATION`, with `participants` (1–3 branches) and `alsoCodes` |
+| `branch_relation` | `branch_relation:TI_THAN=LIU_HE` | `LIU_HE` / `LUC_XUNG` / `TAM_HOP` / `LUC_HAI` / `TUONG_HINH` / `TUONG_PHA` / `SAME_BRANCH` / `NO_RELATION`, with `participants` (1–3 branches), the full `codes[]` + `alsoCodes[]`, and `formationStatus` (`MEMBERSHIP` / `PARTIAL` / `COMPLETE`) with `occurrenceIds` and `directedEdges` |
 | `void_position` | `void_position:TRIET=MAO` | where Tuần/Triệt sit; meaning still needs a rule |
 | `transformation` | `transformation:HOA_KY@CU_MON@NATAL=MAO` | one tứ hóa with its source cycle |
 
@@ -743,30 +743,65 @@ mention a hình had no engine answer to quote.
 
 **A relation is not a pair.** Every group is a `BranchRelation` with a sorted `participants` tuple of
 one, two or three branches plus a `kind` (`SELF` / `PAIR` / `TRIAD`), a `variant` (`VO_AN`,
-`TU_HINH`, `KIM_CUC`…) and a stable `group_id` such as `TUONG_HINH:DAN_TI_THAN`. Modelling a
-relation as a symmetric pair is precisely what kept tương hình out of the engine — tam hình has
-three members and tự hình has one — so a school that later reads a four-branch cục needs a row in
-`GROUPS`, not a refactor.
+`TU_HINH`, `KIM_CUC`…), a stable `group_id` such as `TUONG_HINH:DAN_TI_THAN`, and `directed_edges`
+where the doctrine gives the relation a direction — vô ân runs Dần → Tỵ → Thân → Dần rather than as
+three symmetric pairs, trì thế runs Sửu → Tuất → Mùi → Sửu, and vô lễ is the mutual Tý ↔ Mão.
+Modelling a relation as a symmetric pair is precisely what kept tương hình out of the engine — tam
+hình has three members and tự hình has one — so a school that later reads a four-branch cục needs a
+row in `GROUPS`, not a refactor.
+
+**Membership, partial and complete are three different claims.** "Hợi and Mão are both in the Mộc
+trine" and "this chart forms the Mộc trine" are not the same statement, and collapsing them is how a
+two-of-three becomes a full tam hợp in prose:
+
+| Status | Question | Answered by |
+| ------ | -------- | ----------- |
+| `MEMBERSHIP` | do these two branches belong to this group? | `relations_between` / `view` |
+| `PARTIAL` | some but not all of the group is on the board | `formations` |
+| `COMPLETE` | every member is (for tự hình: two independent occurrences) | `formations` |
+
+`RelationFormation.token` is the name the pinned tests use — `TAM_HOP_PARTIAL`, `TAM_HOP_COMPLETE`,
+`TAM_HINH_COMPLETE`, `TU_HINH_COMPLETE`. Because `PARTIAL` needs at least two present members it can
+only ever describe a triad; a two-branch group is all or nothing.
+
+**Formations are evaluated against occurrences, not branches.** An `Occurrence` is a branch plus an
+`occurrence_id` saying which pillar or anchor put it there, so a formation reports what it was formed
+from (`occurrenceIds`) and how many times it forms (`count`). That is the whole of the tự hình rule:
+one Thìn is not a tự hình, two Thìn in two pillars is. It caught a real defect immediately — `canon`
+first passed each anchor's *reason set* as occurrences, so a Ngọ that was both the natal anchor and a
+flanked branch "occurred twice" and published a tự hình no classic would recognise. An anchor is
+**one cell however many things make it interesting**; the repeat has to come from a second real
+place, which on this engine means the bát tự pillars.
 
 **One dominant code, by declared precedence.** Several groups can cover the same two branches (Tỵ–
 Thân is lục hợp **and** tương hình **and** tương phá), so `relation(a, b)` resolves through one
 declared order: `SAME_BRANCH → LUC_XUNG → LIU_HE → TAM_HOP → LUC_HAI → TUONG_HINH → TUONG_PHA →
-NO_RELATION`. Binding beats breaking. Nothing is lost by it — `relations_between(a, b)` returns
-**every** covering group, and the fact layer keeps the rest in `detail["alsoCodes"]`.
+NO_RELATION`. Binding beats breaking.
+
+**But a consumer must never calculate from that headline.** `relation()` answers "what is this pair
+called"; for an overlapping pair it discards two thirds of the truth. Consumers call `view()` or
+`relation_codes()` and act on **every** applicable code, and `check_fate_reader` lints for the narrow
+call outside `relations.py` and `canon.py` (which uses it only to choose the headline it publishes,
+with the full `codes[]` beside it). Not hypothetical: reading only the headline had `compare.py`
+publishing Tỵ–Thân as a plain compatible pairing and dropping both the hình and the phá in silence.
 
 | Question | Function |
 | -------- | -------- |
-| the one code between two branches | `relation(a, b)` (re-exported as `canon.branch_relation`) |
+| the headline code — a label, never a calculation input | `relation(a, b)` |
+| the whole pairwise answer: headline + `codes[]` + `alsoCodes[]` + groups | `view(a, b)` |
+| every code covering two branches | `relation_codes(a, b)` |
 | every group covering two branches | `relations_between(a, b)` |
-| every group **fully present** on a board (tam hình, tam hợp cục, tự hình when a branch repeats) | `relations_among(branches)` |
+| what a board **forms**, whole or in part, from named occurrences | `formations(occurrences)` |
+| the completed formations only | `relations_among(branches)` |
 | the facing branch / the two trine partners / the lục hợp partner | `opposite`, `trine_partners`, `liu_he_partner` |
 
-**Consumers project, they do not compute.** `tuvi.branch_relation` maps the seven codes onto its
-four display words through a declared table (`_REL_FROM_CANONICAL`) — deliberately lossy, because a
-palace only *reaches* another by holding, trining or facing it, so lục hợp / lục hại / hình / phá
-read as "không liên hệ" **there** and nowhere else. `compare.py` maps them onto its con giáp signals
-the same way, and states in the table that tương hình and tương phá are deliberately not verdict
-signals.
+**Consumers project, they do not compute.** `tuvi.branch_relation` maps the codes onto its four
+display words through a declared table (`_REL_FROM_CANONICAL`), scanning the whole code list in
+precedence order — deliberately lossy, because a palace only *reaches* another by holding, trining or
+facing it, so lục hợp / lục hại / hình / phá read as "không liên hệ" **there** and nowhere else.
+`compare.py` maps them onto its con giáp signals the same way and returns a **list**, because an
+overlapping pair really is more than one thing: Tỵ–Thân now yields one harmony line and two friction
+lines (tương hình, tương phá as soft conflicts) instead of one harmony line and silence.
 
 > **A bug this removed.** `compare.py` tested `frozenset({ba, bb}) in _TAM_HOP` against a list of
 > *three*-branch triads. A two-element set can never equal a three-element one, so
@@ -775,8 +810,8 @@ signals.
 > was simply one band low. Reading the answer from the canonical layer deleted the copy and the bug
 > together.
 
-**The audit is three-part** (`tools/check_fate_reader.py` §25), because a behavioural check can only
-prove the copies currently agree, not that a fourth is never added:
+**The audit is five-part** (`tools/check_fate_reader.py` §25 and §26), because a behavioural check can
+only prove the copies currently agree, not that a fourth is never added:
 
 1. **The table** — coverage, group counts, `participants` shape, totality and symmetry over all 144
    ordered pairs, and the pinned regressions **Tỵ–Thân = `LIU_HE`**, **Mão–Tuất = `LIU_HE`**,
@@ -791,6 +826,16 @@ prove the copies currently agree, not that a fourth is never added:
    `xungPalace` / `tamHopPalaces` table on the natal board and every đại vận. It immediately caught
    `highlights.outwardHoa`, which published a relation with only a `branchName` and no `branch`, so
    its claim could not be re-derived at all; the rows now carry the chi.
+4. **The formation pins** — Tỵ–Thân → all three codes; Hợi–Mão → `TAM_HOP_PARTIAL` and *not*
+   `COMPLETE`; Hợi–Mão–Mùi → `TAM_HOP_COMPLETE`; Dần–Tỵ–Thân → `TAM_HINH_COMPLETE`; one Thìn → no tự
+   hình; two Thìn in two pillars → `TU_HINH_COMPLETE` with both `occurrenceIds` and `count == 1`;
+   four Thìn → `count == 2`; every tương hình group carries its directed cycle and no symmetric code
+   carries one. It also pins the fix to `relations_between(4, 4)`, which used to answer with the pair
+   groups Thìn merely belongs to (lục xung with Tuất, and four more).
+5. **A consumer-contract lint** forbidding `relation()` / `canon.branch_relation()` outside the
+   canonical layer, plus a per-chart sweep asserting every pair fact's `codes[]` equals the canonical
+   answer and every formation fact's `token`, `present`/`missing` and status are consistent with its
+   group.
 
 **3 — A rule declares its contract.** Beyond conditions and prose, every `NamedRule` states
 `output_type` (`PALACE_GEOMETRY_EFFECT`, `TRANSFORMATION_EFFECT`, `BRANCH_RELATION_EFFECT`,

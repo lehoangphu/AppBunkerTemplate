@@ -38,6 +38,34 @@ a :class:`BranchRelation` with a ``participants`` tuple of one, two or three bra
 pairwise question (:func:`relation`) is answered *from* those groups rather than the other way round.
 Adding a school that reads, say, a four-branch cục needs a row in :data:`GROUPS`, not a refactor.
 
+Membership, partial, complete — three different claims
+------------------------------------------------------
+
+"Hợi and Mão are both in the Mộc trine" and "this chart forms the Mộc trine" are **not the same
+statement**, and collapsing them is how a two-of-three becomes a full tam hợp in prose. The layer
+therefore answers at two levels:
+
+``MEMBERSHIP``  A pairwise fact about the table: these two branches belong to this group.
+                :func:`relations_between` / :func:`view`.
+``PARTIAL``     Some but not all of a group's branches are actually on the board.
+``COMPLETE``    Every one of them is. For **tự hình** that means two *independent occurrences* of the
+                same branch — one Thìn is not a tự hình, two Thìn in two pillars is.
+
+The last two are :func:`formations`, which is evaluated against **occurrences** rather than a set of
+branches, because "how many times" and "from which pillar" are real questions: an occurrence carries
+an ``occurrence_id`` (which pillar, which anchor, which palace produced it), so a formation can say
+what it was formed from and how many times it forms. :meth:`RelationFormation.token` is the name the
+pins use — ``TAM_HOP_PARTIAL``, ``TAM_HOP_COMPLETE``, ``TAM_HINH_COMPLETE``, ``TU_HINH_COMPLETE``.
+
+Direction
+---------
+
+Most of the table is symmetric, but tương hình is not: the classical vô ân cycle runs Dần → Tỵ →
+Thân → Dần, trì thế runs Sửu → Tuất → Mùi → Sửu, and vô lễ is the mutual Tý ↔ Mão. A group therefore
+carries :attr:`BranchRelation.directed_edges`, empty where the doctrine has no direction, so a
+ruleset that reads "Dần hình Tỵ" differently from "Tỵ hình Dần" has the edge to read and one that
+does not can ignore it.
+
 One dominant code, by declared precedence
 -----------------------------------------
 
@@ -52,6 +80,14 @@ of ``if``\\ s:
 Binding beats breaking: a pair that binds *and* damages is read as the binding, with the damage still
 recoverable from :func:`relations_between`, which returns **every** group covering the two. Nothing is
 lost by the precedence; it only decides which single code the fact layer publishes as the headline.
+
+**A consumer must not calculate from that headline alone.** :func:`relation` answers "what is this
+pair called"; it is not the input to a decision, because for an overlapping pair it discards two
+thirds of the truth — reading Tỵ–Thân as a plain lục hợp loses the hình and the phá entirely, which
+is exactly the bug this note exists to prevent. Consumers call :func:`view` or
+:func:`relation_codes` and act on **all** applicable codes; ``check_fate_reader`` lints for the
+narrow call outside this module and :mod:`fate_reader.canon`, which uses it only to choose the
+headline it publishes.
 
 ``SAME_BRANCH`` outranks tự hình for the same reason: two things on one cell is the geometry a
 reading needs first, and the self-punishment is still there in :func:`relations_between`.
@@ -146,6 +182,25 @@ KIND_SELF = "SELF"
 KIND_PAIR = "PAIR"
 KIND_TRIAD = "TRIAD"
 
+#: How much of a group is actually on the board. ``MEMBERSHIP`` is a fact about the *table* — these
+#: branches belong to this group — and is what a pairwise question answers. ``PARTIAL`` and
+#: ``COMPLETE`` are facts about a *chart*, and only :func:`formations` can decide them, because they
+#: depend on which branches (and how many times) actually occur.
+FORMATION_MEMBERSHIP = "MEMBERSHIP"
+FORMATION_PARTIAL = "PARTIAL"
+FORMATION_COMPLETE = "COMPLETE"
+
+FORMATION_STATUSES = (FORMATION_MEMBERSHIP, FORMATION_PARTIAL, FORMATION_COMPLETE)
+
+#: The doctrine's own name for a formation, which is not always the code: a three-branch tương hình
+#: is a **tam hình** and a one-branch one is a **tự hình**, and a reading that calls either of them
+#: plain "tương hình" has lost the distinction the classics draw. Used to build the formation token
+#: (``TAM_HOP_PARTIAL``, ``TAM_HINH_COMPLETE``, ``TU_HINH_COMPLETE``).
+FORMATION_NAMES = {
+    (REL_TUONG_HINH, KIND_TRIAD): "TAM_HINH",
+    (REL_TUONG_HINH, KIND_SELF): "TU_HINH",
+}
+
 #: ASCII spellings, matching ``synthesis.BRANCH_CODES`` (Tý → ``TY``, Tỵ → ``TI``: the two collapse
 #: to the same letters, so the collision is broken here rather than silently).
 _BRANCH_CODES = ("TY", "SUU", "DAN", "MAO", "THIN", "TI", "NGO", "MUI", "THAN", "DAU", "TUAT", "HOI")
@@ -192,6 +247,8 @@ class BranchRelation:
     """One canonical relation group: a code over one, two or three branches.
 
     ``participants`` is always sorted, so a group has exactly one identity however it was reached.
+    ``directed_edges`` is empty for the symmetric codes and carries the classical cycle for tương
+    hình, so a ruleset that distinguishes "Dần hình Tỵ" from "Tỵ hình Dần" has an edge to read.
     """
 
     code: str
@@ -200,6 +257,8 @@ class BranchRelation:
     #: Which sub-doctrine inside the code this group is — ``VO_AN``, ``TU_HINH``, … Empty when the
     #: code has only one form. Never a palace name: this layer is geometry, not naming.
     variant: str = ""
+    #: ``(from, to)`` branch pairs where the doctrine gives the relation a direction.
+    directed_edges: tuple[tuple[int, int], ...] = ()
 
     @property
     def group_id(self) -> str:
@@ -214,16 +273,35 @@ class BranchRelation:
     def label_vi(self) -> str:
         return relation_label_vi(self.code)
 
+    @property
+    def directed(self) -> bool:
+        return bool(self.directed_edges)
+
+    @property
+    def formation_name(self) -> str:
+        """The doctrine's name for this group's formation — ``TAM_HINH``, ``TU_HINH``, ``TAM_HOP``…"""
+        return FORMATION_NAMES.get((self.code, self.kind), self.code)
+
+    def token(self, status: str) -> str:
+        """``TAM_HOP_PARTIAL``, ``TAM_HINH_COMPLETE``, … — the name a pinned test uses."""
+        return f"{self.formation_name}_{status}"
+
     def covers(self, *branches: int) -> bool:
-        """Whether every one of ``branches`` takes part in this group."""
-        members = set(self.participants)
+        """Whether these branch **positions** all take part in this group.
+
+        Two positions on the same branch are two occurrences of it, so ``covers(4, 4)`` is asking
+        about tự hình and must not answer with the pair groups Thìn merely belongs to — that is what
+        made ``relations_between(4, 4)`` report Thìn as lục xung with Tuất.
+        """
         wanted = {branch_index(b) for b in branches}
-        if None in wanted:
+        if None in wanted or not wanted:
             return False
-        if self.kind == KIND_SELF:
-            # Tự hình is one branch standing on itself, so it answers only for that branch alone.
-            return wanted == members
-        return wanted <= members
+        members = set(self.participants)
+        if len(wanted) == 1:
+            # One distinct branch across every position: only a self-group can be meant, and only
+            # when at least two positions were given.
+            return self.kind == KIND_SELF and wanted == members and len(branches) > 1
+        return self.kind != KIND_SELF and wanted <= members
 
     def to_dict(self) -> dict:
         return {
@@ -237,13 +315,18 @@ class BranchRelation:
             "participantsVi": [branch_vi(b) for b in self.participants],
             "participantsCode": [branch_code(b) for b in self.participants],
             "labelVi": self.label_vi,
+            "formationName": self.formation_name,
+            "directed": self.directed,
+            "directedEdges": [list(edge) for edge in self.directed_edges],
         }
 
 
-def _group(code: str, participants: tuple[int, ...], variant: str = "") -> BranchRelation:
+def _group(code: str, participants: tuple[int, ...], variant: str = "",
+           directed_edges: tuple[tuple[int, int], ...] = ()) -> BranchRelation:
     ordered = tuple(sorted({b % 12 for b in participants}))
     kind = KIND_SELF if len(ordered) == 1 else (KIND_PAIR if len(ordered) == 2 else KIND_TRIAD)
-    return BranchRelation(code=code, participants=ordered, kind=kind, variant=variant)
+    return BranchRelation(code=code, participants=ordered, kind=kind, variant=variant,
+                          directed_edges=directed_edges)
 
 
 #: Tý–Sửu, Dần–Hợi, Mão–Tuất, Thìn–Dậu, Tỵ–Thân, Ngọ–Mùi.
@@ -266,15 +349,21 @@ _LUC_HAI = tuple(_group(REL_LUC_HAI, pair) for pair in
                  ((0, 7), (1, 6), (2, 5), (3, 4), (8, 11), (9, 10)))
 
 #: Tương hình in its three classical forms. Note this is the one code with a ``TRIAD`` *and* a
-#: ``SELF`` form, which is exactly why ``participants`` is a tuple rather than a pair.
+#: ``SELF`` form, which is exactly why ``participants`` is a tuple rather than a pair — and the one
+#: code with a **direction**: the classics run vô ân as a cycle Dần → Tỵ → Thân → Dần rather than as
+#: three symmetric pairs, and trì thế likewise. Vô lễ is mutual, and is written as both edges so a
+#: caller never has to know which codes are cycles and which are not.
 _TUONG_HINH = (
-    _group(REL_TUONG_HINH, (2, 5, 8), "VO_AN"),     # Dần – Tỵ – Thân, vô ân chi hình
-    _group(REL_TUONG_HINH, (1, 10, 7), "TRI_THE"),  # Sửu – Tuất – Mùi, trì thế chi hình
-    _group(REL_TUONG_HINH, (0, 3), "VO_LE"),        # Tý – Mão, vô lễ chi hình
-    _group(REL_TUONG_HINH, (4,), "TU_HINH"),        # Thìn tự hình
-    _group(REL_TUONG_HINH, (6,), "TU_HINH"),        # Ngọ tự hình
-    _group(REL_TUONG_HINH, (9,), "TU_HINH"),        # Dậu tự hình
-    _group(REL_TUONG_HINH, (11,), "TU_HINH"),       # Hợi tự hình
+    _group(REL_TUONG_HINH, (2, 5, 8), "VO_AN",      # Dần – Tỵ – Thân, vô ân chi hình
+           ((2, 5), (5, 8), (8, 2))),
+    _group(REL_TUONG_HINH, (1, 10, 7), "TRI_THE",   # Sửu – Tuất – Mùi, trì thế chi hình
+           ((1, 10), (10, 7), (7, 1))),
+    _group(REL_TUONG_HINH, (0, 3), "VO_LE",         # Tý – Mão, vô lễ chi hình (mutual)
+           ((0, 3), (3, 0))),
+    _group(REL_TUONG_HINH, (4,), "TU_HINH", ((4, 4),)),    # Thìn tự hình
+    _group(REL_TUONG_HINH, (6,), "TU_HINH", ((6, 6),)),    # Ngọ tự hình
+    _group(REL_TUONG_HINH, (9,), "TU_HINH", ((9, 9),)),    # Dậu tự hình
+    _group(REL_TUONG_HINH, (11,), "TU_HINH", ((11, 11),)),  # Hợi tự hình
 )
 
 #: Tý–Dậu, Mão–Ngọ, Tỵ–Thân, Dần–Hợi, Sửu–Thìn, Mùi–Tuất.
@@ -300,7 +389,7 @@ def groups_for(code: str) -> tuple[BranchRelation, ...]:
 
 
 def relations_between(a: int, b: int) -> tuple[BranchRelation, ...]:
-    """**Every** canonical group covering both branches, in precedence order.
+    """**Every** canonical group covering both branch positions, in precedence order.
 
     This is the lossless answer: Tỵ–Thân comes back as lục hợp *and* tương hình *and* tương phá, so a
     caller that needs the whole picture never has to consult a second table to find the rest.
@@ -312,7 +401,10 @@ def relations_between(a: int, b: int) -> tuple[BranchRelation, ...]:
 
 
 def relation_codes(a: int, b: int) -> tuple[str, ...]:
-    """Every code covering the two branches, in precedence order, de-duplicated."""
+    """Every code covering the two branches, in precedence order, de-duplicated.
+
+    **This, not :func:`relation`, is what a calculation reads.**
+    """
     seen: list[str] = []
     for group in relations_between(a, b):
         if group.code not in seen:
@@ -321,11 +413,15 @@ def relation_codes(a: int, b: int) -> tuple[str, ...]:
 
 
 def relation(a: int, b: int) -> str:
-    """The canonical relation code between two branches — the engine's single answer.
+    """The **headline** relation code between two branches — one name for the pair.
 
     Deterministic, symmetric and total: every pair has exactly one code and ``NO_RELATION`` is a real
-    answer. When several groups cover the pair, :data:`PRECEDENCE` decides which one is published;
-    the others stay available through :func:`relations_between`.
+    answer. When several groups cover the pair, :data:`PRECEDENCE` decides which one is published.
+
+    It is a *label*, not an input. Calculating from it silently discards every other code the pair
+    carries — Tỵ–Thân reads as a plain lục hợp and the hình and the phá vanish — so a consumer uses
+    :func:`view` or :func:`relation_codes` instead, and the check suite lints for calls to this from
+    outside the canonical layer.
     """
     ia, ib = branch_index(a), branch_index(b)
     if ia is None or ib is None:
@@ -336,29 +432,204 @@ def relation(a: int, b: int) -> str:
     return codes[0] if codes else REL_NO_RELATION
 
 
-def relations_among(branches) -> tuple[BranchRelation, ...]:
-    """Every group **fully present** in ``branches`` — the multi-branch question.
+@dataclass(frozen=True)
+class RelationView:
+    """The whole pairwise answer: the headline **and** everything it does not say."""
 
-    A tam hình or a tam hợp cục is only formed when all three of its branches are on the board, which
-    a pairwise call can never tell you. Tự hình fires when the same branch appears twice, so this
-    takes an iterable rather than a set.
+    a: int
+    b: int
+    primary: str
+    codes: tuple[str, ...]
+    groups: tuple[BranchRelation, ...]
+
+    @property
+    def also_codes(self) -> tuple[str, ...]:
+        """The codes the headline drops — empty for an ordinary pair, two long for Tỵ–Thân."""
+        return tuple(code for code in self.codes if code != self.primary)
+
+    @property
+    def overlapping(self) -> bool:
+        return len(self.codes) > 1
+
+    def to_dict(self) -> dict:
+        return {
+            "a": self.a,
+            "b": self.b,
+            "aVi": branch_vi(self.a),
+            "bVi": branch_vi(self.b),
+            "primary": self.primary,
+            "codes": list(self.codes),
+            "alsoCodes": list(self.also_codes),
+            "groups": [g.to_dict() for g in self.groups],
+        }
+
+
+def view(a: int, b: int) -> RelationView:
+    """The consumer-facing pairwise API — the headline plus every applicable code and group."""
+    ia, ib = branch_index(a), branch_index(b)
+    if ia is None or ib is None:
+        return RelationView(a=-1, b=-1, primary=REL_NO_RELATION, codes=(), groups=())
+    groups = relations_between(ia, ib)
+    codes = relation_codes(ia, ib)
+    primary = REL_SAME_BRANCH if ia == ib else (codes[0] if codes else REL_NO_RELATION)
+    return RelationView(a=ia, b=ib, primary=primary, codes=codes, groups=groups)
+
+
+# --- Occurrences and formations -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Occurrence:
+    """One branch, once, from somewhere nameable.
+
+    ``occurrence_id`` says *which* pillar / anchor / palace put the branch on the board. It is what
+    makes "two Thìn" distinguishable from "one Thìn counted twice", which is the whole of the tự hình
+    rule, and what lets a formation report what it was formed from.
     """
-    seen: list[int] = []
-    for branch in branches or ():
-        index = branch_index(branch)
-        if index is not None:
-            seen.append(index)
-    present = set(seen)
-    repeated = {b for b in present if seen.count(b) > 1}
-    out: list[BranchRelation] = []
-    for group in GROUPS:
-        members = set(group.participants)
-        if group.kind == KIND_SELF:
-            if members <= repeated:
-                out.append(group)
-        elif members <= present:
-            out.append(group)
+
+    branch: int
+    occurrence_id: str = ""
+
+    def to_dict(self) -> dict:
+        return {"branch": self.branch, "branchVi": branch_vi(self.branch),
+                "occurrenceId": self.occurrence_id}
+
+
+def normalise_occurrences(items) -> tuple[Occurrence, ...]:
+    """Accept branches, ``(branch, id)`` pairs, dicts or :class:`Occurrence` — return occurrences.
+
+    A bare branch still works, so the simple question ("these branches are on the board") needs no
+    ceremony; it just gets an anonymous occurrence id.
+    """
+    out: list[Occurrence] = []
+    for index, item in enumerate(items or ()):
+        if isinstance(item, Occurrence):
+            branch, identity = item.branch, item.occurrence_id
+        elif isinstance(item, dict):
+            branch, identity = item.get("branch"), str(item.get("occurrenceId")
+                                                       or item.get("occurrence_id") or "")
+        elif isinstance(item, (tuple, list)) and len(item) == 2:
+            branch, identity = item[0], str(item[1])
+        else:
+            branch, identity = item, ""
+        normalised = branch_index(branch)
+        if normalised is None:
+            continue
+        out.append(Occurrence(branch=normalised, occurrence_id=identity or f"#{index}"))
     return tuple(out)
+
+
+@dataclass(frozen=True)
+class RelationFormation:
+    """One group evaluated against a chart: how much of it is there, and from where."""
+
+    group: BranchRelation
+    status: str
+    present: tuple[int, ...]
+    missing: tuple[int, ...]
+    #: branch → the occurrence ids that put it on the board.
+    occurrences: tuple[tuple[int, tuple[str, ...]], ...] = ()
+    #: How many times the whole formation forms — two Thìn form one tự hình, four form two.
+    count: int = 0
+
+    @property
+    def token(self) -> str:
+        """``TAM_HOP_PARTIAL`` / ``TAM_HOP_COMPLETE`` / ``TAM_HINH_COMPLETE`` / ``TU_HINH_COMPLETE``."""
+        return self.group.token(self.status)
+
+    @property
+    def occurrence_ids(self) -> tuple[str, ...]:
+        return tuple(identity for _, ids in self.occurrences for identity in ids)
+
+    def to_dict(self) -> dict:
+        return {
+            "code": self.group.code,
+            "groupId": self.group.group_id,
+            "variant": self.group.variant,
+            "kind": self.group.kind,
+            "formationName": self.group.formation_name,
+            "status": self.status,
+            "token": self.token,
+            "participants": list(self.group.participants),
+            "participantsVi": [branch_vi(b) for b in self.group.participants],
+            "present": list(self.present),
+            "presentVi": [branch_vi(b) for b in self.present],
+            "missing": list(self.missing),
+            "missingVi": [branch_vi(b) for b in self.missing],
+            "occurrences": {branch_code(b): list(ids) for b, ids in self.occurrences},
+            "occurrenceIds": list(self.occurrence_ids),
+            "count": self.count,
+            "directed": self.group.directed,
+            "directedEdges": [list(edge) for edge in self.group.directed_edges],
+            "tableId": self.group.table_id,
+            "sourceId": SOURCE_ID,
+        }
+
+
+def formation_for(group: BranchRelation, occurrences) -> RelationFormation | None:
+    """How much of ``group`` the given occurrences form, or ``None`` when they form none of it.
+
+    ``COMPLETE`` needs every participant present. ``PARTIAL`` needs at least two of them, which is
+    why it can only ever apply to a triad — a two-branch group is all or nothing. A self-group needs
+    **two independent occurrences** of its branch, so one Thìn reports nothing at all.
+    """
+    items = normalise_occurrences(occurrences)
+    by_branch: dict[int, list[str]] = {}
+    for item in items:
+        by_branch.setdefault(item.branch, []).append(item.occurrence_id)
+
+    members = group.participants
+    if group.kind == KIND_SELF:
+        ids = tuple(by_branch.get(members[0], ()))
+        if len(ids) < 2:
+            return None
+        return RelationFormation(
+            group=group,
+            status=FORMATION_COMPLETE,
+            present=members,
+            missing=(),
+            occurrences=((members[0], ids),),
+            count=len(ids) // 2,
+        )
+
+    present = tuple(b for b in members if by_branch.get(b))
+    if len(present) < 2:
+        return None
+    status = FORMATION_COMPLETE if len(present) == len(members) else FORMATION_PARTIAL
+    occurrences_out = tuple((b, tuple(by_branch[b])) for b in present)
+    count = min(len(by_branch[b]) for b in present) if status == FORMATION_COMPLETE else 0
+    return RelationFormation(
+        group=group,
+        status=status,
+        present=present,
+        missing=tuple(b for b in members if b not in present),
+        occurrences=occurrences_out,
+        count=count,
+    )
+
+
+def formations(occurrences) -> tuple[RelationFormation, ...]:
+    """Every group these occurrences form, whole or in part, in precedence order.
+
+    This is the board-level question, and the only one that can tell a two-of-three from a trine:
+    ``formations([Hợi, Mão])`` is ``TAM_HOP_PARTIAL`` and ``formations([Hợi, Mão, Mùi])`` is
+    ``TAM_HOP_COMPLETE``.
+    """
+    items = normalise_occurrences(occurrences)
+    out: list[RelationFormation] = []
+    for group in GROUPS:
+        formed = formation_for(group, items)
+        if formed is not None:
+            out.append(formed)
+    return tuple(out)
+
+
+def relations_among(branches) -> tuple[BranchRelation, ...]:
+    """Every group **fully present** in ``branches`` — the completed formations only.
+
+    Kept as the narrow form of :func:`formations` for callers that only want "what is formed here".
+    """
+    return tuple(f.group for f in formations(branches) if f.status == FORMATION_COMPLETE)
 
 
 # --- Geometry generators --------------------------------------------------------------------------
