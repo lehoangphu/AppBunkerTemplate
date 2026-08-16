@@ -1,10 +1,11 @@
 """Database helpers for the MasterBuilder queue.
 
 The one thing that matters here is that **claiming a task is atomic**. A claim is a conditional
-delete of the task's row: whoever's ``DELETE`` returns the row owns the task, and everyone else's
-returns nothing. Two agents can therefore race on the same task and exactly one wins — the database,
-not the application, arbitrates. Both claim paths use ``DELETE … RETURNING`` so there is no
-list-then-delete window in which two callers could both believe they own the same row.
+status transition: whoever's ``UPDATE … WHERE status = 'ready' … RETURNING`` moves the row owns the
+task, and everyone else's matches nothing and returns nothing. Two agents can therefore race on the
+same task and exactly one wins — the database, not the application, arbitrates. Both claim paths use
+``UPDATE … RETURNING`` so there is no list-then-claim window in which two callers could both believe
+they own the same row.
 
 Everything degrades: :func:`db.get_engine` raises ``RuntimeError`` when nothing is configured, and
 connectivity failures surface as ``SQLAlchemyError``/``OSError``. Callers in ``api.py`` translate
@@ -18,6 +19,7 @@ import json
 import os
 import re
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -60,6 +62,29 @@ _DEFAULT_TASK_STALE_TIMEOUT_SECONDS = 30 * 60  # when we give up on it: 30 minut
 # (claiming, listing, the dashboard board). This throttle keeps that to one write attempt a minute
 # however busy the dashboard is.
 _STALE_SWEEP_MIN_INTERVAL_SECONDS = 60
+
+# --- Long poll ------------------------------------------------------------------------------------
+#
+# An agent asks for work with a single blocking call that the server holds open until a task exists.
+# That replaces a client-side poll loop, and with it the failure that motivated all of this: a poll
+# loop lives in a background process, and when that process dies the agent goes deaf **silently** —
+# it keeps reporting "no work" forever while tasks pile up. A blocking call cannot fail quietly,
+# because failing *is* returning, and the agent is sitting on the result.
+#
+# WAIT_MAX_SECONDS is bounded by infrastructure, not preference: Azure App Service's front end drops
+# an idle connection at ~230s, and a response that never arrives looks identical to a hung agent.
+# Staying well under it means a wait always ends in a real answer the agent can act on.
+WAIT_MAX_SECONDS = 170
+WAIT_DEFAULT_SECONDS = 120
+# Safety net. The wakeup below is an in-process signal; this re-check bounds the damage if one is
+# ever missed, degrading the design to ordinary polling instead of a hang. It doubles as the cadence
+# for stamping liveness while parked.
+_WAIT_RECHECK_SECONDS = 30
+# A parked wait holds a gunicorn thread, and those 32 threads serve **every app in the process** —
+# meeting rooms included (see AGENTS.md). Capping waiters keeps an agent fleet from starving the
+# platform; over the cap the call answers immediately and the agent short-polls instead, which is
+# slower but never wedged.
+MAX_WAITERS = 6
 
 
 def task_stale_timeout_seconds() -> int:
@@ -251,14 +276,52 @@ def _row_to_task(row) -> dict:
     }
 
 
+def _normalise_model(value: str | None) -> str | None:
+    """Fold a model name to a comparison key: ``"Claude Opus 4.5"`` -> ``"claude-opus-4.5"``.
+
+    Model strings reach the queue from two independent places — the agent's registration and the
+    model recorded on a task — and nothing forces them to be spelled the same way. Comparing them
+    raw made a difference in punctuation or case an unclaimable task: the claim matched nothing and
+    returned the same ``204`` as an empty queue, so a task could sit ``ready`` forever while the
+    agent politely reported "no work". That is silent, permanent, and indistinguishable from
+    success, which is the worst failure shape a queue can have. Folding both sides removes the
+    class of bug rather than asking people to spell carefully.
+    """
+    if not value:
+        return None
+    folded = re.sub(r"[\s_]+", "-", value.strip().lower())
+    folded = re.sub(r"-{2,}", "-", folded).strip("-")
+    return folded or None
+
+
+# SQL that applies :func:`_normalise_model` to the stored column, so matching is symmetric. Kept
+# beside the Python version deliberately: if one changes and the other does not, tasks stop being
+# claimable, so they must be read together.
+_MODEL_KEY_SQL = "nullif(regexp_replace(lower(btrim(model)), '[[:space:]_]+', '-', 'g'), '')"
+
+
 def _model_clause(model: str | None):
     """Match legacy any-model tasks only when no agent model is supplied.
 
     A missing model on a task means any registered model may claim it. A missing model on a caller
     is kept compatible with old clients by allowing only those legacy tasks, never model-targeted work.
+
+    Comparison is on the *normalised* key (see :func:`_normalise_model`), so a task filed against
+    ``Claude Opus 4.5`` is claimable by an agent registered as ``claude-opus-4.5``.
     """
     if model:
-        return or_(tasks.c.model.is_(None), tasks.c.model == model)
+        key = _normalise_model(model)
+        return or_(
+            tasks.c.model.is_(None),
+            tasks.c.model == model,
+            func.nullif(
+                func.regexp_replace(
+                    func.lower(func.btrim(tasks.c.model)), r"[[:space:]_]+", "-", "g"
+                ),
+                "",
+            )
+            == key,
+        )
     return tasks.c.model.is_(None)
 
 
@@ -336,9 +399,102 @@ def register_agent(agent_id: str, name: str, model: str, available: bool = True)
     return _agent_dict(row, now)
 
 
+def touch_agent(agent_id: str) -> None:
+    """Stamp ``last_seen_at`` and nothing else — the cheapest possible proof of life.
+
+    Used by the long poll to keep a *parked* agent fresh. An agent blocked in
+    :func:`wait_for_task` is demonstrably alive — the server is holding its connection open — so it
+    should never need a second process to say so. This is what lets the agent protocol drop the
+    background heartbeat daemon while idle, and with it every way that daemon could die unnoticed.
+    """
+    if not agent_id:
+        return
+    try:
+        with db.get_engine().begin() as conn:
+            conn.execute(
+                update(agents).where(agents.c.agent_id == agent_id).values(last_seen_at=_now())
+            )
+    except Exception:  # noqa: BLE001 — liveness upkeep must never break the wait it serves.
+        pass
+
+
+def queue_snapshot(model: str | None = None) -> dict:
+    """How much work is ready, and how much of it *this* caller could actually claim.
+
+    The two numbers exist to separate states a bare "no task for you" cannot: an empty queue, and a
+    queue full of work targeted at a different model. Those demand opposite responses — wait
+    patiently, versus fix your registration — and for a long time they were the same ``204``, which
+    is how tasks sat unclaimed while an agent reported that it had nothing to do.
+    """
+    schema.ensure_schema()
+    with db.get_engine().connect() as conn:
+        total = conn.execute(
+            select(func.count()).select_from(tasks).where(tasks.c.status == READY)
+        ).scalar_one()
+        claimable = conn.execute(
+            select(func.count())
+            .select_from(tasks)
+            .where(tasks.c.status == READY, _model_clause(model))
+        ).scalar_one()
+        models = [
+            row.model
+            for row in conn.execute(
+                select(tasks.c.model)
+                .where(tasks.c.status == READY, tasks.c.model.isnot(None))
+                .distinct()
+            ).all()
+        ]
+    return {"ready": int(total), "claimable": int(claimable), "readyModels": sorted(models)}
+
+
+# --- Dispatch wakeup ------------------------------------------------------------------------------
+#
+# A parked long poll must learn about a new task *now*, not on its next scan. `add_task` bumps this
+# generation counter and notifies, so every waiter wakes the instant work is filed. The counter
+# matters as much as the notify: a waiter reads it *before* its first claim attempt, so a task filed
+# during that attempt still leaves the counter changed and the waiter re-checks instead of sleeping
+# through it. A plain Event has no such memory and loses exactly that race.
+#
+# This is an in-process signal, and it is reliable here because the platform runs **one gunicorn
+# worker on one instance** (see AGENTS.md — live meeting rooms depend on the same invariant). The
+# periodic re-check below is the safety net that keeps the design correct anyway: even with the
+# signal lost entirely, a waiter degrades to polling every _WAIT_RECHECK_SECONDS rather than hanging.
+_dispatch = threading.Condition()
+_dispatch_generation = 0
+
+
+def _announce_task() -> None:
+    global _dispatch_generation
+    with _dispatch:
+        _dispatch_generation += 1
+        _dispatch.notify_all()
+
+
+def _dispatch_mark() -> int:
+    with _dispatch:
+        return _dispatch_generation
+
+
+def _await_dispatch(mark: int, timeout: float) -> int:
+    """Sleep until the dispatch counter moves past ``mark`` or ``timeout`` expires."""
+    with _dispatch:
+        if _dispatch_generation != mark:
+            return _dispatch_generation
+        _dispatch.wait(timeout)
+        return _dispatch_generation
+
+
 def heartbeat_agent(agent_id: str, available: bool | None = None, name: str | None = None,
                     model: str | None = None) -> dict | None:
-    """Refresh an existing registration. ``available=false`` is an explicit graceful offline state."""
+    """Refresh an existing registration. ``available=false`` is an explicit graceful offline state.
+
+    When the registration has been dropped (an agent silent past the display window is forgotten)
+    **and** the caller supplied enough to rebuild it, this re-registers instead of failing. That
+    closes a genuinely nasty trap: the old behaviour returned ``None`` -> ``404``, and since the
+    only cure was a call the agent was not making, one late heartbeat meant every subsequent
+    heartbeat failed forever. The agent stayed running, kept pinging, and was invisible the entire
+    time. A heartbeat that carries its own identity can always heal itself.
+    """
     schema.ensure_schema()
     values = {"last_seen_at": _now()}
     if available is not None:
@@ -350,9 +506,19 @@ def heartbeat_agent(agent_id: str, available: bool | None = None, name: str | No
     with db.get_engine().begin() as conn:
         row = conn.execute(select(agents).where(agents.c.agent_id == agent_id)).first()
         if row is None:
-            return None
-        conn.execute(update(agents).where(agents.c.agent_id == agent_id).values(**values))
-        row = conn.execute(select(agents).where(agents.c.agent_id == agent_id)).first()
+            if not (name and model):
+                return None
+            revived = True
+        else:
+            revived = False
+            conn.execute(update(agents).where(agents.c.agent_id == agent_id).values(**values))
+            row = conn.execute(select(agents).where(agents.c.agent_id == agent_id)).first()
+    if revived:
+        agent = register_agent(
+            agent_id, name, model, True if available is None else bool(available)
+        )
+    else:
+        agent = _agent_dict(row)
     # An agent that is alive keeps its work alive: the same ping refreshes every running task this
     # agent holds, so a worker that only talks to the agent directory is never reclaimed as stale.
     # Going explicitly offline is not a sign of life for its tasks, so those are left to age out.
@@ -361,7 +527,7 @@ def heartbeat_agent(agent_id: str, available: bool | None = None, name: str | No
             heartbeat_agent_tasks(agent_id)
         except Exception:  # noqa: BLE001 — the agent's own heartbeat must still succeed.
             pass
-    return _agent_dict(row)
+    return agent
 
 
 def agent_model(agent_id: str) -> str | None:
@@ -484,6 +650,11 @@ def add_task(
                     for index, pic in enumerate(pictures)
                 ],
             )
+    # Wake every parked agent now, so dispatch latency is the round trip rather than a poll
+    # interval. Deliberately after the transaction commits: a waiter that woke early would claim
+    # against a row that is not visible yet, find nothing, and go back to sleep having spent its
+    # wakeup.
+    _announce_task()
     return {
         "taskId": task_id,
         "title": (title or "")[:200],
@@ -552,6 +723,10 @@ def claim_next(model: str | None = None, agent_id: str | None = None) -> dict | 
     ``FOR UPDATE SKIP LOCKED`` and flips it to ``running`` in place. ``SKIP LOCKED`` lets concurrent
     callers each grab a *different* row instead of contending on the same one, so N agents draining
     the queue never collide and never double-work.
+
+    Model matching folds both sides (see :func:`_normalise_model`) so a difference in case or
+    punctuation between the agent's registration and the task's target cannot make a task
+    permanently unclaimable while reporting an empty queue.
     """
     schema.ensure_schema()
     # Sweep first, so a task abandoned by a dead agent is back in the queue and claimable by this
@@ -565,7 +740,7 @@ def claim_next(model: str | None = None, agent_id: str | None = None) -> dict | 
         WHERE task_id = (
             SELECT task_id FROM {table}
             WHERE status = 'ready'
-              AND (model IS NULL OR model = :model)
+              AND (model IS NULL OR model = :model OR {_MODEL_KEY_SQL} = :model_key)
             ORDER BY priority DESC, created_at ASC
             LIMIT 1
             FOR UPDATE SKIP LOCKED
@@ -576,9 +751,84 @@ def claim_next(model: str | None = None, agent_id: str | None = None) -> dict | 
     )
     with db.get_engine().begin() as conn:
         row = conn.execute(
-            statement, {"now": _now(), "model": model, "agent_id": agent_id}
+            statement,
+            {
+                "now": _now(),
+                "model": model,
+                "model_key": _normalise_model(model),
+                "agent_id": agent_id,
+            },
         ).first()
     return _row_to_task(row) if row else None
+
+
+_waiters_lock = threading.Lock()
+_waiters = 0
+
+
+def waiting_count() -> int:
+    """How many agents are currently parked in a long poll (for /config and diagnostics)."""
+    with _waiters_lock:
+        return _waiters
+
+
+def wait_for_task(
+    model: str | None = None,
+    agent_id: str | None = None,
+    wait_seconds: float = WAIT_DEFAULT_SECONDS,
+) -> tuple[dict | None, str]:
+    """Claim the next task for this caller, blocking until one exists or the wait expires.
+
+    Returns ``(task, reason)``. ``reason`` is the whole point: an empty answer must say *why* it is
+    empty, because "the queue is empty" and "the queue is full of work you are not eligible for"
+    look identical from the client and demand opposite responses.
+
+    =============== ===========================================================================
+    ``claimed``     A task is returned. Nothing else to interpret.
+    ``timeout``     Waited the full window, queue had nothing claimable. Normal idling.
+    ``busy``        Too many agents already parked; answered immediately so a thread was not
+                    held. Ask again — this is backpressure, not an error.
+    ``no-wait``     Caller asked for a zero wait, i.e. an ordinary non-blocking claim.
+    =============== ===========================================================================
+
+    The dispatch mark is read **before** the first claim attempt, so a task filed during that
+    attempt still moves the counter and the waiter re-checks rather than sleeping through the very
+    task it was waiting for. Getting that order wrong reintroduces exactly the missed-wakeup the
+    long poll exists to remove.
+
+    No database connection is held while parked: each cycle is a short claim transaction, then a
+    sleep on the condition variable. Holding one across a 170-second sleep would exhaust the pool
+    and take the rest of the site with it.
+    """
+    global _waiters
+
+    mark = _dispatch_mark()
+    task = claim_next(model=model, agent_id=agent_id)
+    if task is not None:
+        return task, "claimed"
+    if wait_seconds <= 0:
+        return None, "no-wait"
+
+    with _waiters_lock:
+        if _waiters >= MAX_WAITERS:
+            return None, "busy"
+        _waiters += 1
+    try:
+        deadline = time.monotonic() + wait_seconds
+        touch_agent(agent_id)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None, "timeout"
+            mark = _await_dispatch(mark, min(remaining, _WAIT_RECHECK_SECONDS))
+            task = claim_next(model=model, agent_id=agent_id)
+            if task is not None:
+                return task, "claimed"
+            # Parked and still alive: say so. This is why a waiting agent needs no heartbeat daemon.
+            touch_agent(agent_id)
+    finally:
+        with _waiters_lock:
+            _waiters -= 1
 
 
 def heartbeat_task(task_id: str, agent_id: str | None = None) -> dict | None:
@@ -654,6 +904,10 @@ def reclaim_stale_tasks(timeout_seconds: int | None = None) -> list[dict]:
             )
             .returning(*tasks.c)
         ).all()
+    if rows:
+        # A requeued task is new work as far as an idle agent is concerned, so wake the parked ones
+        # rather than making the abandoned task wait for someone's next scan.
+        _announce_task()
     return [_row_to_task(row) for row in rows]
 
 

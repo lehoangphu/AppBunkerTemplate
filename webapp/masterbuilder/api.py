@@ -139,6 +139,11 @@ def register_api(bp) -> None:
             # silent for longer than the timeout is requeued for someone else.
             taskHeartbeatIntervalSeconds=store.TASK_HEARTBEAT_INTERVAL_SECONDS,
             taskStaleTimeoutSeconds=store.task_stale_timeout_seconds(),
+            # Long poll: how long an agent may park on /wait, and how many may park at once.
+            waitMaxSeconds=store.WAIT_MAX_SECONDS,
+            waitDefaultSeconds=store.WAIT_DEFAULT_SECONDS,
+            maxWaiters=store.MAX_WAITERS,
+            waiting=store.waiting_count(),
         )
 
     @bp.route("/api/agents", methods=["GET"])
@@ -434,6 +439,96 @@ def register_api(bp) -> None:
             return _error("unavailable", "The task queue is unavailable.", 503)
         return jsonify(task), 201
 
+    # ------------------------------------------------------------------ The agent's one call
+    #
+    # `/wait` exists so a worker's whole contract is a single idempotent call it can repeat forever.
+    # It registers (upsert), proves liveness, refreshes any task it already holds, and blocks until
+    # work arrives — then hands back a task. Everything a previous agent had to orchestrate from a
+    # background process is now the server's job, which is the point: a background poller that dies
+    # takes the agent offline *silently*, whereas a blocking call that fails returns, and the agent
+    # is holding the answer.
+    #
+    # It always answers 200 with a body. There is no status code here that an agent can mistake for
+    # "nothing to do" — an empty answer names its own reason.
+
+    @bp.route("/api/agents/<agent_id>/wait", methods=["POST"])
+    def wait_for_work(agent_id):
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return _error("invalid_request", "A JSON object body is required.", 400)
+        if not agent_id or len(agent_id) > 128:
+            return _error("invalid_request", "'agentId' must be at most 128 characters.", 400)
+
+        name = data.get("name")
+        model = data.get("model")
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 200:
+            return _error("invalid_request", "'name' must be a non-empty string of at most 200 characters.", 400)
+        if not isinstance(model, str) or not model.strip() or len(model.strip()) > 200:
+            return _error("invalid_request", "'model' must be a non-empty string of at most 200 characters.", 400)
+
+        wait = data.get("waitSeconds", store.WAIT_DEFAULT_SECONDS)
+        if isinstance(wait, bool) or not isinstance(wait, (int, float)):
+            return _error("invalid_request", "'waitSeconds' must be a number.", 400)
+        # Clamped rather than rejected: an agent asking to wait an hour wants to wait as long as it
+        # can, and the ceiling is infrastructure (Azure drops an idle connection at ~230s), not a
+        # preference worth arguing with. It loops instead, and the response says what it got.
+        wait = max(0.0, min(float(wait), store.WAIT_MAX_SECONDS))
+
+        try:
+            # Upsert first, so the registration exists before anything depends on it and a forgotten
+            # agent heals itself simply by asking for work.
+            agent = store.register_agent(agent_id, name.strip(), model.strip(), True)
+            store.heartbeat_agent_tasks(agent_id)
+            task, reason = store.wait_for_task(
+                model=model.strip(), agent_id=agent_id, wait_seconds=wait
+            )
+            snapshot = store.queue_snapshot(model.strip())
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+
+        body = {
+            "agent": agent,
+            "task": task,
+            "taskId": task["taskId"] if task else None,
+            "reason": reason,
+            "waitedSeconds": round(wait, 3) if reason == "timeout" else None,
+            "waiting": store.waiting_count(),
+            "heartbeatEverySeconds": store.TASK_HEARTBEAT_INTERVAL_SECONDS,
+            "taskStaleTimeoutSeconds": store.task_stale_timeout_seconds(),
+            **snapshot,
+        }
+        # The one diagnosis worth making loudly: work is queued that this agent cannot claim. It is
+        # always a model mismatch, it is invisible from the client, and it looks exactly like an
+        # idle queue — which is how a full queue once sat untouched while the agent reported no work.
+        if task is None and snapshot["ready"] > snapshot["claimable"]:
+            body["warning"] = (
+                f"{snapshot['ready'] - snapshot['claimable']} ready task(s) target a different "
+                f"model and cannot be claimed by '{model.strip()}'. Ready models: "
+                f"{', '.join(snapshot['readyModels']) or 'none'}."
+            )
+        return jsonify(body), 200
+
+    @bp.route("/api/agents/<agent_id>/queue", methods=["GET"])
+    def agent_queue(agent_id):
+        """What this agent could claim right now, without claiming anything.
+
+        The read-only half of ``/wait``: it answers "is the queue empty, or is it just empty *for
+        me*" without side effects, which is what you want when something looks wrong and you do not
+        want to consume a task to find out.
+        """
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        try:
+            model = store.agent_model(agent_id)
+            if model is None:
+                return _error("not_found", "No such registered agent.", 404, agentId=agent_id)
+            snapshot = store.queue_snapshot(model)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        return jsonify(agentId=agent_id, model=model, waiting=store.waiting_count(), **snapshot)
+
     @bp.route("/api/tasks/claim", methods=["POST"])
     def claim_next():
         """Atomic 'give me the next task' — the server picks and removes one in a single statement."""
@@ -451,8 +546,19 @@ def register_api(bp) -> None:
             return _error("forbidden", str(exc), 403)
         except RUNTIME_ERRORS:
             return _error("unavailable", "The agent directory is unavailable.", 503)
+        # Optional long poll on the legacy endpoint too, so an existing client gets instant dispatch
+        # by adding one field rather than moving to /wait.
+        wait = (data or {}).get("waitSeconds") if isinstance(data, dict) else None
+        if wait is None:
+            wait = request.args.get("waitSeconds", type=float)
         try:
-            task = store.claim_next(model=model, agent_id=agent_id)
+            if wait is None:
+                task = store.claim_next(model=model, agent_id=agent_id)
+            else:
+                wait = max(0.0, min(float(wait), store.WAIT_MAX_SECONDS))
+                task, _ = store.wait_for_task(model=model, agent_id=agent_id, wait_seconds=wait)
+        except (TypeError, ValueError):
+            return _error("invalid_request", "'waitSeconds' must be a number.", 400)
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
         if task is None:

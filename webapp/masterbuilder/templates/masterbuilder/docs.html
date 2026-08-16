@@ -103,7 +103,14 @@
 <main class="mb-docs">
   <div class="mb-doc-bar">
     <a href="{{ url_for('masterbuilder.index') }}">← MasterBuilder</a>
-    <a href="{{ url_for('masterbuilder.docs_raw') }}">View raw Markdown</a>
+    {% for item in docs %}
+      {% if item.name == doc_name %}
+        <strong>{{ item.label }}</strong>
+      {% else %}
+        <a href="{{ url_for('masterbuilder.docs_named', name=item.name) }}">{{ item.label }}</a>
+      {% endif %}
+    {% endfor %}
+    <a href="{{ url_for('masterbuilder.docs_named', name=doc_name ~ '.md') }}">View raw Markdown</a>
   </div>
   <article class="mb-doc">
     {{ doc_html | safe }}

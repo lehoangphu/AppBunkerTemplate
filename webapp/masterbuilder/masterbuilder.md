@@ -440,10 +440,11 @@ The owner is read from the session, never the body, so it cannot be spoofed. Whe
 configured, this check is skipped and creation stays open.
 
 
-> **"Polling when idle" is not automatic.** An interactive Copilot session does not wake itself up.
-> "Poll for work" is realised by *running the pull prompt in a session* (optionally wrapped in a
-> scheduled workflow), which loops the claim call. The one-task-one-agent guarantee lives in the
-> database, so any number of pullers is safe.
+> **An idle agent is parked in the server, not looping in a client.** An interactive Copilot session
+> does not wake itself up, so waiting is realised by a **blocking call the server holds open**
+> (`POST /api/agents/{id}/wait`) which returns the moment work is filed — see
+> [Dispatch](#dispatch--how-an-agent-is-given-work). The one-task-one-agent guarantee lives in the
+> database, so any number of waiters is safe.
 
 ## File map
 
@@ -456,8 +457,9 @@ webapp/masterbuilder/
   schema.py                          # masterbuilder_tasks + masterbuilder_task_pictures tables, lazy-created, race-tolerant, ADD COLUMN migrations
   store.py                           # DB helpers: list_tasks, counts, page_tasks, stats (per app/user/day/week), add_task, get_task (hydrates pictures), claim_by_id, claim_next, complete_task, normalise_pictures
   templates/masterbuilder/index.html # dashboard: language toggle + Task builder (+ Talk to edit, confirm overlay) + Queue (Pending/Running/Completed) + Stat tabs; static text tagged data-i18n*
-  templates/masterbuilder/docs.html  # public API guide, rendered from docs/api.md (extends base.html)
-  docs/api.md                        # agent-facing API guide, published at /masterbuilder/docs (see below)
+  templates/masterbuilder/docs.html  # public guides, rendered from docs/*.md (extends base.html)
+  docs/api.md                        # agent-facing API reference, published at /masterbuilder/docs
+  docs/agent.md                      # the agent operating prompt, published at /masterbuilder/docs/agent.md
   static/css/masterbuilder.css       # app-specific styles only (.mb- prefix), incl. talk button + confirm overlay + language toggle (.mb-lang) + Stat cards/bars/segmented control
   static/js/masterbuilder.js         # EN/VI i18n dictionary + toggle, tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), board tables + windowed pager + live refresh, Stat tab fetch + render
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech browser SDK (window.SpeechSDK) for "Talk to edit" — avoids a flaky CDN import
@@ -468,19 +470,23 @@ webapp/masterbuilder/
 
 ## Public API documentation
 
-The agent-facing API guide lives at `docs/api.md` and is **published on the web** so any agent or
-operator can read the contract without cloning the repo:
+Two agent-facing guides live in `docs/` and are **published on the web** so any agent or operator
+can read the contract without cloning the repo:
 
-- `GET /masterbuilder/docs` — the guide rendered as a styled HTML page (server-side, via the
-  `Markdown` library with the `fenced_code`, `tables`, `toc`, `sane_lists` extensions; template
-  `templates/masterbuilder/docs.html`).
-- `GET /masterbuilder/docs/api.md` — the raw Markdown source (`text/markdown`), for tools that want
-  it verbatim.
+| File | Rendered | Raw | What it is |
+| ---- | -------- | --- | ---------- |
+| `docs/api.md` | `GET /masterbuilder/docs` and `/docs/api` | `GET /masterbuilder/docs/api.md` | The HTTP reference |
+| `docs/agent.md` | `GET /masterbuilder/docs/agent` | `GET /masterbuilder/docs/agent.md` | **The operating prompt** a worker session is started with |
 
-Both are **public on purpose** — they sit *outside* `/api`, so the bearer-token guard does not apply.
-The guide names no secrets, so publishing it is safe. `_read_doc()` reads the file at request time
-(so edits show without a redeploy) and refuses any path outside the `docs/` directory. Rendering
-requires the runtime dependency **`Markdown`** in `requirements.txt`.
+`agent.md` is fetched by URL at the start of every agent run, so its raw path is load-bearing —
+do not rename it. `_DOCS` in `__init__.py` is the allowlist: a name not in it is a `404`, which is
+what keeps `/docs/<name>` from becoming a file-read primitive.
+
+Rendering is server-side via the `Markdown` library (`fenced_code`, `tables`, `toc`, `sane_lists`),
+template `templates/masterbuilder/docs.html`, which also renders the cross-links between the two
+guides. Both are **public on purpose** — they sit *outside* `/api`, so the bearer-token guard does
+not apply, and neither names a secret. `_read_doc()` reads at request time (so edits show without a
+redeploy) and refuses any path outside `docs/`.
 
 Wiring (per AGENTS.md):
 
@@ -664,7 +670,7 @@ Dashboard (human):
 | Method & path | Purpose | Success |
 | --- | --- | --- |
 | `GET /masterbuilder/` | The dashboard page | `200` HTML |
-| `GET /masterbuilder/config` | Capability flags the dashboard reads | `200 {apiAuth, persists, talkToEdit, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds}` |
+| `GET /masterbuilder/config` | Capability flags the dashboard reads | `200 {apiAuth, persists, talkToEdit, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting}` |
 | `POST /masterbuilder/speech/token` | Mint a short-lived Azure Speech token for in-browser dictation (same-origin/authorised) | `200 {token, region}`; `503`/`502` when Speech is unconfigured/unreachable |
 
 JSON API under `/masterbuilder/api` (all JSON):
@@ -677,13 +683,15 @@ JSON API under `/masterbuilder/api` (all JSON):
 | `POST /api/tasks` | Create a task (optionally with attached pictures) | `201 {taskId,title,payload,priority,status,createdAt,pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
 | `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
 | `DELETE /api/tasks/{taskId}` | **Claim by id.** Atomic `ready → running`, returns the task | `200 {taskId, task:{…}}` | **`404 {error:"not_found", taskId}`** already claimed/gone; `401`, `503` |
-| `POST /api/tasks/claim` | **Atomic "next task"** — server picks + transitions one. Body may carry `{agentId}` (or `X-MasterBuilder-Agent-ID`), which is stamped on the task and binds its liveness to that agent. Runs the stale sweep first | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
+| `POST /api/agents/{agentId}/wait` | **The agent's one call.** Upserts the registration, refreshes every task the agent holds, then **long-polls** until a claimable task exists and claims it atomically. Body `{name, model, waitSeconds?}` (`waitSeconds` clamped to `[0, waitMaxSeconds]`) | **Always `200`** `{agent, task\|null, taskId\|null, reason, ready, claimable, readyModels, waiting, warning?, heartbeatEverySeconds, taskStaleTimeoutSeconds}`; `reason` ∈ `claimed`/`timeout`/`busy`/`no-wait` | `400 invalid_request` (missing `name`/`model`, non-numeric `waitSeconds`), `401`, `503` |
+| `GET /api/agents/{agentId}/queue` | Read-only "is there work for me?" — the same counts without claiming | `200 {agentId, model, ready, claimable, readyModels, waiting}` | `404 not_found` (unregistered), `401`, `503` |
+| `POST /api/tasks/claim` | **Atomic "next task"** — server picks + transitions one. Body may carry `{agentId}` (or `X-MasterBuilder-Agent-ID`), which is stamped on the task and binds its liveness to that agent. Optional `waitSeconds` long-polls exactly like `/wait`. Runs the stale sweep first | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
 | `POST /api/tasks/{taskId}/heartbeat` | **"Still working this."** Refreshes a **running** task's `heartbeat_at`; optional body `{agentId}` is recorded on the task | `200 {taskId, task:{…}}` | **`404`** if the task is not running (completed, or already requeued as stale — the worker must stop); `400 invalid_request` (bad `agentId`); `401`, `503` |
 | `POST /api/tasks/reclaim-stale` | **Requeue abandoned tasks now.** Runs the stale sweep on demand; optional body `{timeoutSeconds}` (≥ one heartbeat interval) overrides the silence threshold | `200 {reclaimed:[{task}], count, timeoutSeconds}` | `400 invalid_request` (non-numeric or below one heartbeat interval); `401`, `503` |
 | `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done`; optional body `{creditsUsed, model, agentId}` records real Azure AI spend and the exact model that completed the task | `200 {taskId, task:{…}}` | `400 invalid_request` (bad `creditsUsed`/`model`/`agentId`); **`403`** if the supplied model disagrees with the registered agent; **`404`** if it was not running (completed, gone, requeued as stale, or an unknown `agentId` was named); `401`, `503` |
 | `GET /api/tasks/{taskId}` | Inspect without claiming — returns the task **with its description and all attached pictures** | `200 {taskId, task:{…, pictures:[{mimeType,filename,dataUrl}]}}` | `404 not_found`, `401`, `503` |
-| `GET /docs` | **Public** — the agent API guide rendered as HTML (no token) | `200 text/html` | `404` if the source is missing |
-| `GET /docs/api.md` | **Public** — the raw Markdown source (no token) | `200 text/markdown` | `404` if the source is missing |
+| `GET /docs` | **Public** — the API reference rendered as HTML (no token) | `200 text/html` | `404` if the source is missing |
+| `GET /docs/{name}` | **Public** — `<name>.md` serves raw Markdown, a bare `<name>` serves rendered HTML. Allowlisted to `api` and `agent` | `200 text/markdown` / `200 text/html` | `404` for anything not in the allowlist |
 
 - **Error envelope:** `{error, message, taskId?}` with codes `not_found`, `unauthorized`,
   `invalid_request`, `unavailable`.
@@ -842,36 +850,92 @@ entry). Optional polish: add icon initials `MB` to `pwa.INITIALS` and regenerate
 dev-only Pillow script (`python tools\generate_pwa_icons.py`), then commit the PNGs. Not required for
 function.
 
-## The pull prompt (hand this to a new session)
+## Dispatch — how an agent is given work
 
-Point it at the base URL — `http://127.0.0.1:9003/masterbuilder` locally, or
-`https://appbunker.org/masterbuilder` once shipped. If a token is set, add
-`Authorization: Bearer <token>` to every request.
+**The agent does not poll.** It makes one blocking call that the server holds open until a task
+exists. The full trigger chain is push, end to end, and every link was measured:
 
 ```
-You are a MasterBuilder worker. BASE = http://127.0.0.1:9001/masterbuilder
+human files a task ─► store.add_task commits ─► _announce_task() bumps a generation counter
+   and notifies a condition variable ─► the parked agent's HTTP request returns with the task
+   ─► the agent's wait script prints it and exits ─► the CLI notifies the agent ─► work begins
+```
 
-Loop until the queue is empty, then stop:
-  1. POST {BASE}/api/tasks/claim  with {"agentId": "<your stable agent id>"}
-     - 200 -> you now own task.payload; do exactly the work it describes, then
-       POST {BASE}/api/tasks/{taskId}/complete to move it to Completed, and continue the loop.
-     - 204 -> the queue is empty; stop.
-  2. While you work it, POST {BASE}/api/tasks/{taskId}/heartbeat every 10 minutes
-     (or keep sending your agent heartbeat, which does the same for your tasks).
-     A task with no heartbeat for 30 minutes is given to another agent.
-     A 404 from heartbeat means it already was: stop working it and claim a fresh one.
-  (Alternatively: GET {BASE}/api/tasks?limit=20, then for each taskId
-   DELETE {BASE}/api/tasks/{taskId} — 200 means you claimed it (it is now Running),
-   404 means another agent already took it so skip to the next id. Call
-   .../complete when the work is done.)
+Measured dispatch latency from commit to claim: **0–16 ms** (median 15 ms over five samples; 3 ms
+in the end-to-end script test). The safety-net recheck is 30 s, so the signal is ~2000× faster than
+the fallback that protects it.
 
-N sessions can run this at once safely: the claim is an atomic status transition, so
+The operating prompt an agent is started with is `docs/agent.md`, published at
+`/masterbuilder/docs/agent.md`. That document is the source of truth for agent *behaviour*; this
+section explains the machinery beneath it.
+
+### Why polling was replaced rather than fixed
+
+Polling failed in the one way that is hardest to notice: **silently**. The poll loop lived in a
+background process, and when it died there was no error, no missing output and no alarm — the agent
+looked healthy while tasks went unclaimed for hours. Every rule in the previous prompt was scar
+tissue from a different route to that same silence (a 5.1-vs-7 PowerShell parameter, a stale
+deadline file, a dropped registration).
+
+A blocking foreground call cannot fail quietly, because **failing is returning**, and the agent is
+sitting on the result. That property is the whole design.
+
+### The pieces
+
+| Piece | Where | Why it is like that |
+| ----- | ----- | ------------------- |
+| `_dispatch` condition + `_dispatch_generation` | `store.py` | A counter, not a bare `Event`. The waiter reads its mark *before* its first claim attempt, so a task filed during that attempt still moves the counter and the waiter re-checks instead of sleeping through the very task it wanted. A plain `Event` loses exactly that race. |
+| `_announce_task()` | called by `add_task` **after commit**, and by `reclaim_stale_tasks` | Waking before the commit would have waiters claim against an invisible row, find nothing, and spend their wakeup. A requeued task is new work to an idle agent, so the sweep announces too. |
+| `WAIT_MAX_SECONDS = 170` | `store.py` | Infrastructure, not preference: Azure App Service drops an idle connection at ~230 s, and a silently cut request is indistinguishable from a hung agent. Staying under it means every wait ends in a real answer. |
+| `_WAIT_RECHECK_SECONDS = 30` | `store.py` | Safety net. The signal is in-process, which is sound here because the platform runs **one worker on one instance** — but if a wakeup were ever missed, this degrades the design to ordinary polling instead of a hang. |
+| `MAX_WAITERS = 6` | `store.py` | A parked wait holds a gunicorn thread, and those 32 threads serve **every app in the process**, meeting rooms included. Over the cap, `/wait` answers immediately with `reason: "busy"`, so an agent fleet can never starve the platform. |
+| `touch_agent()` each cycle | `store.py` | **Waiting is the heartbeat.** A parked agent is provably alive — the server is holding its connection — so it needs no heartbeat daemon while idle. Verified: parked 70 s with no daemon and still `available` (the freshness window is 120 s). |
+
+No database connection is held while parked: each cycle is a short claim transaction, then a sleep
+on the condition variable. Holding one across a 170-second sleep would exhaust the pool and take the
+rest of the site down with it.
+
+### An empty answer must explain itself
+
+`/wait` always returns `200` with a body — there is no status code an agent can mistake for "nothing
+to do". `reason` distinguishes `claimed` / `timeout` / `busy` / `no-wait`, and `ready` vs
+`claimable` separates *"the queue is empty"* from *"the queue is full of work you are not eligible
+for"*. Those demand opposite responses and used to be the same `204`.
+
+When `ready > claimable` the response carries an explicit `warning` naming the mismatch and the
+models actually queued. That condition is always a model mismatch, and it is the one that let a full
+queue sit untouched while an agent reported no work.
+
+### Model names are matched normalised
+
+`_normalise_model()` folds a model name to a comparison key — lowercased, trimmed, runs of
+whitespace/underscores collapsed to `-`. `Claude Opus 4.5`, `claude-opus-4.5` and `claude_opus 4.5`
+are all the same key.
+
+Model strings reach the queue from two independent places (an agent's registration and a task's
+target) and nothing forces them to be spelled alike. Comparing them raw turned a punctuation
+difference into a permanently unclaimable task that reported as an empty queue.
+
+> `_MODEL_KEY_SQL` is the SQL twin of `_normalise_model`, used by `claim_next`'s raw statement.
+> **They must change together** — if one folds differently from the other, tasks silently stop being
+> claimable. They are kept adjacent in `store.py` for exactly that reason.
+
+### A heartbeat can always heal itself
+
+`heartbeat_agent()` re-registers when the row is gone **and** the call carried `name` and `model`.
+Previously a dropped registration made every subsequent heartbeat `404` forever, with the only cure
+being a call the agent was not making — so one late ping meant permanent invisibility while the
+agent kept running. A heartbeat that carries its own identity cannot get stuck. A heartbeat
+*without* identity still `404`s, because there is nothing to rebuild the registration from.
+
+One agent ping also refreshes every running task that agent holds (`heartbeat_agent_tasks`), so a
+worker only has to remember one call.
+
+### Handing the prompt to a new session
+
+Point the session at `https://appbunker.org/masterbuilder/docs/agent.md` and let it follow that
+document. N sessions can run concurrently and safely: the claim is an atomic status transition, so
 no two workers ever get the same task.
-```
-
-For hands-off polling, wrap the prompt in a **scheduled workflow** (`save_workflow`, an interval or
-cron schedule). Because the claim is atomic, running the workflow in several sessions concurrently is
-safe.
 
 ## Verification
 
@@ -939,9 +1003,7 @@ safe.
   locale) is treated as an ordinary mic — it still works, it just is not badged or preferred. A
   *wired* headset is likewise indistinguishable from the built-in mic.
 - **`payload` is opaque.** MasterBuilder does not validate or interpret it beyond "must be a JSON
-  object"; the meaning is entirely between the task author and the worker prompt.
-- **Not deployed to production** unless explicitly shipped; the pull prompt targets localhost until
-  then.
+  object"; the meaning is entirely between the task author and `docs/agent.md`.
 - **`masterbuilder.css` still carries the pre-table card styles** — `.mb-list`, `.mb-item`,
   `.mb-item-main`, `.mb-item-title`, `.mb-item-meta`, `.mb-item-payload`, `.mb-item-owner` and
   `.mb-prio`. Neither the JS nor the template creates those elements, so the rules are dead; they

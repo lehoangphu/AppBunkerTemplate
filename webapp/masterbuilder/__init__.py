@@ -1,14 +1,15 @@
 """MasterBuilder — a task queue that agent sessions pull work from.
 
 The dashboard is for a human to fill and watch the queue; the JSON API under ``/masterbuilder/api``
-is what an agent session in another window talks to. An agent lists ready tasks, claims one by
-**deleting** it, and works it — and because the claim is an atomic conditional delete, two agents
-pulling at once never get handed the same task.
+is what an agent session in another window talks to. An agent registers, waits for work on a call
+the server holds open, and is handed a task — and because the claim is an atomic conditional
+``UPDATE ready -> running``, two agents waiting at once never get the same task.
 
-A note on "polling when idle": an interactive Copilot session does not wake itself up. "Poll for
-work" is realised by *running the pull prompt in a session* (optionally wrapped in a scheduled
-workflow), which loops the claim call. The correctness guarantee — one task, one agent — lives in
-the database, so any number of pullers is safe.
+A note on "polling when idle": an interactive Copilot session does not wake itself up, so an idle
+agent is **parked inside the server** rather than looping in a client. ``POST
+/api/agents/<id>/wait`` blocks until work is filed and returns it — see the Dispatch section of
+``masterbuilder.md``, and ``docs/agent.md`` for the operating prompt itself. The correctness
+guarantee — one task, one agent — lives in the database, so any number of waiters is safe.
 """
 
 from flask import Blueprint, abort, render_template, send_from_directory
@@ -29,6 +30,13 @@ bp = Blueprint(
 )
 
 _DOCS_DIR = os.path.join(os.path.dirname(__file__), "docs")
+
+# The published guides, in nav order. api.md is the HTTP reference; agent.md is the operating
+# prompt a worker session is started with.
+_DOCS = {
+    "api.md": "API reference",
+    "agent.md": "Agent instructions",
+}
 
 
 @bp.route("/", strict_slashes=False)
@@ -70,17 +78,36 @@ register_api(bp)
 
 
 # --- Public API documentation --------------------------------------------------------------------
-# The agent API guide (docs/api.md) is published on the web so any agent or operator can read the
+# The agent guides (docs/*.md) are published on the web so any agent or operator can read the
 # contract without cloning the repo. These routes are deliberately *outside* /api, so the bearer
-# token guard does not apply — the docs are public. The guide names no secrets, so this is safe.
+# token guard does not apply — the docs are public. The guides name no secrets, so this is safe.
+#
+# agent.md is fetched by URL at the start of every agent run, so it must stay reachable as raw
+# Markdown at a stable path.
 
 
 @bp.route("/docs", strict_slashes=False)
 def docs():
-    """Render the agent API guide as a styled HTML page."""
+    """Render the API reference — the default doc."""
+    return _render_doc("api.md")
+
+
+@bp.route("/docs/<name>")
+def docs_named(name):
+    """Serve a published doc: raw Markdown for ``<name>.md``, rendered HTML for a bare name."""
+    if name.endswith(".md"):
+        if name not in _DOCS or _read_doc(name) is None:
+            abort(404)
+        return send_from_directory(_DOCS_DIR, name, mimetype="text/markdown")
+    return _render_doc(f"{name}.md")
+
+
+def _render_doc(name: str):
     import markdown as md
 
-    source = _read_doc("api.md")
+    if name not in _DOCS:
+        abort(404)
+    source = _read_doc(name)
     if source is None:
         abort(404)
     html = md.markdown(
@@ -88,15 +115,12 @@ def docs():
         extensions=["fenced_code", "tables", "toc", "sane_lists"],
         output_format="html5",
     )
-    return render_template("masterbuilder/docs.html", doc_html=html)
-
-
-@bp.route("/docs/api.md")
-def docs_raw():
-    """Serve the raw Markdown source, so tools can fetch it verbatim."""
-    if _read_doc("api.md") is None:
-        abort(404)
-    return send_from_directory(_DOCS_DIR, "api.md", mimetype="text/markdown")
+    return render_template(
+        "masterbuilder/docs.html",
+        doc_html=html,
+        doc_name=name[: -len(".md")],
+        docs=[{"name": key[: -len(".md")], "label": label} for key, label in _DOCS.items()],
+    )
 
 
 def _read_doc(name: str) -> str | None:

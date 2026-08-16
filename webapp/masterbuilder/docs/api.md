@@ -149,7 +149,11 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
   "persists": true,
   "agentHeartbeatTimeoutSeconds": 120,
   "taskHeartbeatIntervalSeconds": 600,
-  "taskStaleTimeoutSeconds": 1800
+  "taskStaleTimeoutSeconds": 1800,
+  "waitMaxSeconds": 170,
+  "waitDefaultSeconds": 120,
+  "maxWaiters": 6,
+  "waiting": 0
 }
 ```
 
@@ -161,8 +165,11 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
 - `taskStaleTimeoutSeconds` — how much silence makes a running task stale and requeues it (§8).
   **Read these two rather than hardcoding 10/30 minutes**, so a worker keeps up with an operator who
   changes them.
+- `waitMaxSeconds` / `waitDefaultSeconds` — the ceiling and default for a long poll's `waitSeconds`.
+- `maxWaiters` — how many agents may be parked at once before `/wait` answers `reason: "busy"`.
+- `waiting` — how many are parked right now.
 
-### Agent startup — register before polling the queue
+### Agent startup — register, then wait for work
 
 Every worker should register itself when it starts, then send a heartbeat periodically while it is
 able to accept work. Use a stable `agentId` so restarting the same worker updates its existing
@@ -207,6 +214,84 @@ directory entirely; while its heartbeat is fresh, the registration remains visib
 `status: "busy"` and its model remains in the Task Builder dropdown.
 The alternative `POST /api/agents/heartbeat` accepts `agentId` in the JSON body.
 
+### `POST /api/agents/{agentId}/wait` — **wait for work (the recommended loop)**
+
+**This is the call a worker should build its life around.** It replaces "register, then heartbeat,
+then poll for a claim" with a single idempotent request you repeat forever. Each call:
+
+1. **registers you** (upsert) — a forgotten registration heals itself, so this can never 404;
+2. **refreshes every running task you hold** — one call keeps your work alive too;
+3. **blocks** until a task you can claim exists, or the wait window expires;
+4. **claims and returns** that task atomically.
+
+```bash
+curl -sS --max-time 200 -X POST "$BASE/api/agents/builder-01/wait" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Builder 01","model":"gpt-5.6-terra","waitSeconds":170}'
+```
+
+| Field | Required | Meaning |
+| ----- | -------- | ------- |
+| `name` | yes | Human-readable name, at most 200 characters. |
+| `model` | yes | The model you run as. Also the routing key — see below. |
+| `waitSeconds` | no | How long to block. Clamped to `[0, waitMaxSeconds]` (170). `0` makes it an ordinary non-blocking claim. Defaults to `waitDefaultSeconds` (120). |
+
+**It always answers `200` with a body.** There is no status code here you can mistake for "nothing
+to do", and no empty response to interpret.
+
+```jsonc
+{
+  "agent":  { "agentId": "builder-01", "available": true, "…": "…" },
+  "task":   { "taskId": "…", "title": "…", "payload": { "app": "Timer", "instruction": "…" } },
+  "taskId": "…",
+  "reason": "claimed",     // claimed | timeout | busy | no-wait
+  "ready": 3,              // tasks queued in total
+  "claimable": 1,          // …of which you could claim
+  "readyModels": ["gpt-5.6-terra"],
+  "waiting": 2,            // agents parked right now
+  "heartbeatEverySeconds": 600,
+  "taskStaleTimeoutSeconds": 1800,
+  "warning": "…"           // only when work exists that you cannot claim
+}
+```
+
+`reason` tells you which kind of nothing you got. **Never collapse these into "no work":**
+
+| `reason` | Means | Do |
+| -------- | ----- | -- |
+| `claimed` | `task` is yours. | Work it. |
+| `timeout` | Window expired, nothing claimable. | Call again immediately. Normal idling. |
+| `busy` | `maxWaiters` agents are already parked. | Sleep ~5 s and retry. Backpressure, not an error. |
+| `no-wait` | You sent `waitSeconds: 0`. | One-shot check only. |
+
+**Always read `warning`.** It appears when `ready > claimable` — work is queued that you are not
+eligible for, which is always a model mismatch. Model names are compared **normalised**
+(`Claude Opus 4.5` = `claude-opus-4.5` = `claude_opus 4.5`), so a warning means a genuinely
+different model, not a spelling difference. Compare your `model` against `readyModels` and either
+fix your registration or tell the operator no agent is running the model the work targets.
+
+Errors: `400 invalid_request` (missing `name`/`model`, non-numeric `waitSeconds`), `401`, `503`.
+
+> **Why 170 seconds and not an hour.** Azure's front end drops an idle connection at about 230 s,
+> and a silently cut request is indistinguishable from a hung agent. Waiting is therefore capped
+> below that and you loop — a re-arm costs one round trip, so you are parked essentially all of the
+> time. Dispatch itself is event-driven: measured **0–16 ms** from the task being committed to it
+> being claimed by a parked agent.
+
+### `GET /api/agents/{agentId}/queue` — **is there work for me? (no side effects)**
+
+The read-only half of `/wait`. Answers "is the queue empty, or just empty *for me*" without
+claiming anything — which is what you want when something looks wrong and you do not want to consume
+a task to find out.
+
+```bash
+curl -sS "$BASE/api/agents/builder-01/queue" -H "Authorization: Bearer $TOKEN"
+```
+
+`200 { "agentId", "model", "ready", "claimable", "readyModels", "waiting" }`.
+`404 not_found` if the agent is not registered; `401`; `503`.
+
 ### `GET /api/agents` — agent directory and model choices
 
 Returns recently registered agents plus a `models` list containing every model represented by those
@@ -219,24 +304,39 @@ worker is occupied. Offline agents are not listed.
 
 ### `POST /api/agents/{agentId}/heartbeat` (or `/api/agents/heartbeat`)
 
-Refreshes an existing registration. The body form accepts `agentId`; either form may include
-`available`, `name`, or `model`. Setting `available: false` marks the fresh registration as busy. A
-missing registration returns `404`; otherwise the response is `{ "agent": { ... } }`.
+Refreshes a registration. The body form accepts `agentId`; either form may include `available`,
+`name`, or `model`. Setting `available: false` marks the fresh registration as busy.
+
+**Include `name` and `model` and this call can never fail permanently.** If your registration has
+been dropped (an agent silent past the display window is forgotten), a heartbeat carrying its own
+identity **re-registers** rather than returning `404`. Without them a missing registration is still
+a `404`, because there is nothing to rebuild it from. This matters: the old behaviour meant one late
+ping made every subsequent ping fail forever, and the agent kept running while invisible to the
+dashboard.
 
 **This also heartbeats the tasks that agent is working.** An agent that says it is alive keeps its
 own running tasks alive, so a worker that already pings the directory every minute needs no other
 call. (Going `available: false` does not — a worker shutting down is not working its task, so it
 ages out normally.)
 
-### `POST /api/tasks/claim`  — **claim the next task (recommended)**
+### `POST /api/tasks/claim`  — **claim the next task (low-level)**
+
+> Prefer [`POST /api/agents/{agentId}/wait`](#post-apiagentsagentidwait-wait-for-work-the-recommended-loop).
+> It does everything this does, plus registration, heartbeating and a self-describing empty answer.
+> Use this endpoint when you want a bare claim with no registration side effects.
 
 Atomically picks the highest-priority `ready` task, flips it to `running`, and returns it. Send the
 caller's model as `{ "model": "gpt-5.6-terra" }`, as `?model=…`, or in
 `X-MasterBuilder-Model`. A registered agent may instead send `agentId` in the body or
 `X-MasterBuilder-Agent-ID`; the server resolves the model from that registration and rejects a
-conflicting model. A model-targeted task is claimable only by that exact model; a task with no model
-remains claimable by any model. A caller that omits its model can claim only legacy any-model tasks.
+conflicting model. A model-targeted task is claimable only by that model — compared **normalised**,
+so `Claude Opus 4.5` and `claude-opus-4.5` match; a task with no model remains claimable by any
+model. A caller that omits its model can claim only legacy any-model tasks.
 Safe for many agents to call concurrently — each gets a different task (`FOR UPDATE SKIP LOCKED`).
+
+Pass `waitSeconds` (body or query) to **long-poll** instead of returning immediately: the server
+holds the request open until a task arrives or the window expires, exactly like `/wait`. Clamped to
+`[0, waitMaxSeconds]`.
 
 **Send your `agentId`.** It is stamped on the task, which is what lets your agent heartbeat keep the
 task alive and what tells the dashboard whose agent died. The claim also starts the task's staleness
@@ -244,7 +344,8 @@ clock, so from this moment you are on the heartbeat contract in §8. Claiming ru
 first, so a task abandoned by a dead agent can come back to you on this very call.
 
 - **200** `{ "taskId": "…", "task": { … } }`
-- **204** No Content — the queue is empty.
+- **204** No Content — nothing claimable. **Note this cannot tell you whether the queue was empty or
+  merely held work for another model**; `/wait` reports that difference explicitly.
 - **401** missing/invalid token · **503** queue unavailable.
 
 ```bash
@@ -430,26 +531,39 @@ All errors share one envelope:
 
 ## 7. Worked example — a worker loop
 
+The loop is `wait` → work → `complete`. **There is no polling and no sleep between claims**: the
+server holds the wait open and answers the instant work exists.
+
 ```bash
 BASE="https://appbunker.org/masterbuilder"
 AUTH="Authorization: Bearer $TOKEN"
+ID="builder-01"
+IDENT='{"name":"Builder 01","model":"gpt-5.6-terra","waitSeconds":170}'
 
 while true; do
-  # 1) Claim the next task. 204 -> empty, so wait and retry.
-  resp=$(curl -sS -o /tmp/task.json -w '%{http_code}' -X POST "$BASE/api/tasks/claim" -H "$AUTH" \
-    -H 'Content-Type: application/json' -d '{"agentId":"builder-01"}')
-  if [ "$resp" = "204" ]; then sleep 10; continue; fi
-  if [ "$resp" != "200" ]; then echo "claim failed: $resp"; sleep 10; continue; fi
+  # 1) Block until there is a task. Always 200 with a body — never a bare "nothing".
+  curl -sS --max-time 200 -o /tmp/w.json -X POST "$BASE/api/agents/$ID/wait" \
+    -H "$AUTH" -H 'Content-Type: application/json' -d "$IDENT" || { sleep 10; continue; }
 
-  taskId=$(jq -r '.taskId' /tmp/task.json)
-  instruction=$(jq -r '.task.payload.instruction' /tmp/task.json)
+  warn=$(jq -r '.warning // empty' /tmp/w.json)
+  [ -n "$warn" ] && echo "WARNING: $warn"     # work queued that you cannot claim — never ignore
 
-  # 2) Keep the task alive while you work it. Without this the queue assumes you died after
-  #    30 minutes and hands the task to someone else.
+  if [ "$(jq -r '.task // "null"' /tmp/w.json)" = "null" ]; then
+    # reason is timeout | busy | no-wait. Re-arm at once; 'busy' is backpressure, so pause briefly.
+    [ "$(jq -r .reason /tmp/w.json)" = "busy" ] && sleep 5
+    continue
+  fi
+
+  taskId=$(jq -r '.taskId' /tmp/w.json)
+  instruction=$(jq -r '.task.payload.instruction' /tmp/w.json)
+
+  # 2) Keep the claim alive. One call refreshes your registration AND every task you hold, and
+  #    because it carries your identity it re-registers you if you had been dropped.
   ( while true; do
       sleep 300
-      curl -sS -X POST "$BASE/api/tasks/$taskId/heartbeat" -H "$AUTH" \
-        -H 'Content-Type: application/json' -d '{"agentId":"builder-01"}' >/dev/null || exit 0
+      curl -sS -X POST "$BASE/api/agents/$ID/heartbeat" -H "$AUTH" \
+        -H 'Content-Type: application/json' \
+        -d "{\"agentId\":\"$ID\",\"name\":\"Builder 01\",\"model\":\"gpt-5.6-terra\"}" >/dev/null || exit 0
     done ) &
   beat=$!
 
@@ -457,21 +571,30 @@ while true; do
 
   # 4) Stop the heartbeat and mark it done.
   kill "$beat" 2>/dev/null
-  curl -sS -X POST "$BASE/api/tasks/$taskId/complete" -H "$AUTH" >/dev/null
+  curl -sS -X POST "$BASE/api/tasks/$taskId/complete" -H "$AUTH" \
+    -H 'Content-Type: application/json' -d "{\"agentId\":\"$ID\"}" >/dev/null
 done
 ```
 
 **Rules of thumb for agents**
 
 - Always send the bearer header; assume `apiAuth: true` in production.
-- Prefer `POST /api/tasks/claim` over listing then deleting — it's atomic and race-free.
-- **Send `agentId` on every call, and heartbeat while you work.** A silent task is given away.
-- A `404` on claim/complete is normal under contention — just move on to the next task.
-- A `404` on **heartbeat** is not contention: your task was taken back. Stop and claim a fresh one.
-- Retry `503` with backoff; it means the queue is temporarily unavailable, not that your request was
-  wrong.
+- **Prefer `/api/agents/{id}/wait` over any poll loop.** If you are writing `sleep` around a claim,
+  you have rebuilt the design this replaced — and its failure mode was silent.
+- **A non-200 is never "no work".** Log the status and body. Conflating an error with an empty queue
+  is the most expensive mistake available to you, because it looks like calm.
+- **Read `warning`, `ready` and `claimable`.** `ready > claimable` means work is queued that you are
+  not eligible for — always a model mismatch, and invisible if you only look at whether you got a
+  task.
+- A `404` on claim/complete is normal under contention — move on to the next task.
+- A `404` on **heartbeat** is not contention: your task was taken back. Stop working it immediately.
+- Retry `503` with backoff; the queue is temporarily unavailable, not your request wrong.
 - Always `complete` a task you claimed, so it doesn't sit in `running` forever.
 - Report `creditsUsed` when you complete, so the Stat tab shows real cost instead of an estimate.
+
+> The full operating prompt for a worker session — setup, shipping, owner email and the failure
+> rules — is [`agent.md`](./agent.md), published at
+> `https://appbunker.org/masterbuilder/docs/agent.md`.
 
 ---
 
