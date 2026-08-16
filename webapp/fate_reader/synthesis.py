@@ -3023,9 +3023,12 @@ _TEN_GOD_CLAIM_RE = re.compile(
 
 #: A chi named as the *place* something sits — the anchor a palace claim in the same sentence is
 #: about. "Thân" is excluded on purpose: "cung Thân" is the Body palace as often as it is the branch
-#: Thân, and a validator that guesses between them would delete correct sentences.
+#: Thân, and a validator that guesses between them would delete correct sentences. ``chi`` is
+#: accepted as an introducer as well as ``cung`` so the self-evidencing borrow form — "mượn … từ chi
+#: Sửu, tức Phụ Mẫu gốc" — anchors like any other; it cannot collide with ``chiếu`` or ``chi phối``,
+#: which are not a whitespace-then-branch away.
 _BRANCH_ANCHOR_RE = re.compile(
-    r"\b(?:t[ạa]i|[ởo]|t[ừu]|c[ủu]a|cung)\s+(?:cung\s+)?"
+    r"\b(?:t[ạa]i|[ởo]|t[ừu]|c[ủu]a|cung|chi)\s+(?:(?:cung|chi)\s+)?"
     r"(T[ýy]|S[ửu]u|D[ầa]n|M[ãa]o|Th[ìi]n|T[ỵy]|Ng[ọo]|M[ùu]i|D[ậa]u|Tu[ấa]t|H[ợo]i)\b",
     re.I,
 )
@@ -3268,6 +3271,70 @@ def branch_from_text(text: str) -> int:
     return -1
 
 
+def _claim_branch(chart: dict, claim: dict, scope: int | None) -> int:
+    """The chi a palace token denotes — :func:`derive_palace` run backwards, and never a guess.
+
+    A palace token carries its own frame, so the cell it names is derivable: rotate that frame's
+    board and find the branch wearing the name. Returns ``-1`` whenever the answer is not unique —
+    a composite token with no layer, an annual token for a year this chart cannot resolve, or a
+    đại vận token with no period in scope, where the same role sits on a different chi in every
+    decade. Acting on a guessed cell here would rewrite a correct sentence into a wrong one, which
+    is the failure this whole family of checks exists to prevent.
+    """
+    layer = claim.get("layer")
+    wanted = _strip_tones(claim.get("palace") or "")
+    if not layer or not wanted:
+        return -1
+    if layer == LAYER_DECADE:
+        # No period in scope means no board to rotate — every decade names this role differently.
+        cycle = current_decade_cycle(chart, scope) if scope is not None else None
+        if cycle is None:
+            return -1
+        mapping = palace_map(chart, LAYER_DECADE, cycle.cycle_id)
+    elif layer == LAYER_ANNUAL:
+        annual = annual_cycle(chart)
+        year = claim.get("year")
+        if annual is None or (year is not None and annual.year != year):
+            return -1
+        mapping = palace_map(chart, LAYER_ANNUAL)
+    else:
+        mapping = palace_map(chart, LAYER_NATAL)
+    hits = [branch for branch, name in mapping.items() if _strip_tones(name) == wanted]
+    return hits[0] if len(hits) == 1 else -1
+
+
+def _lender_chinh_tinh(chart: dict, branch: int) -> set[str]:
+    """The chính tinh actually standing on one cell, tone-stripped — what a borrow clause lends."""
+    for palace in chart.get("palaces") or []:
+        try:
+            if int(palace.get("branch", -1)) != branch:
+                continue
+        except (TypeError, ValueError):
+            continue
+        return {
+            _strip_tones(str(star.get("name") or ""))
+            for star in palace.get("stars") or []
+            if star.get("kind") == "chính" and star.get("name")
+        }
+    return set()
+
+
+def _is_star_borrow(sentence: str, chart: dict, source: int) -> bool:
+    """Whether "mượn … từ" in this sentence is the vô-chính-diệu borrow and not a figure of speech.
+
+    A chi anchor is itself the evidence, but a clause anchored only by a palace token has none, and
+    "Tử Tức gốc … phải mượn kinh nghiệm từ Phụ Mẫu gốc" is ordinary prose about a palace that
+    happens to be vô chính diệu. Two signals are accepted, either alone: the sentence says **vô
+    chính diệu**, or it names a chính tinh the lending cell genuinely holds. A metaphor carries
+    neither, so it is left alone — the standing rule being that deleting a correct sentence is the
+    worse failure.
+    """
+    flat = _strip_tones(sentence)
+    if "vo chinh dieu" in flat:
+        return True
+    return any(star and star in flat for star in _lender_chinh_tinh(chart, source))
+
+
 def _palace_frame_violations(
     sentence: str,
     position: int,
@@ -3276,18 +3343,30 @@ def _palace_frame_violations(
     borrow_sources: dict[int, int],
     scope: int | None,
 ) -> list[dict]:
-    """§7 — palace claims anchored to a chi the sentence itself names, including borrow claims.
+    """§7 — palace claims anchored to a cell the sentence itself pins down, including borrow claims.
 
-    Only two anchors are trusted, and deliberately only two, because a wrong flag deletes a correct
-    sentence:
+    Only three anchors are trusted, and deliberately only three, because a wrong flag deletes a
+    correct sentence:
 
     1. a **borrow clause** — "cung Mùi vô chính diệu … mượn … từ X" — where the lending cell is the
        chi facing the vô chính diệu palace and the engine knows both, so X is checkable outright;
-    2. a palace token **apposed to a chi**: "tại cung Sửu, tức Phụ Mẫu gốc", "Phụ Mẫu gốc tại Sửu".
+    2. the **same borrow clause introduced by a palace token** — "Tật Ách gốc vô chính diệu …
+       mượn … từ X" — where the borrower is resolved back to its chi before the same check runs,
+       and only when the clause is demonstrably a star borrow (see :func:`_is_star_borrow`);
+    3. a palace token **apposed to a chi**: "tại cung Sửu, tức Phụ Mẫu gốc", "Phụ Mẫu gốc tại Sửu".
 
     Anything looser is refused on purpose. "Mệnh gốc tại Tý, chiếu sang Thiên Di gốc" names one chi
     and two palaces, and only the first is about that cell — a validator that assumed otherwise
     would delete a perfectly correct sentence, which is a worse outcome than the defect it hunts.
+
+    **Anchor 2 is the one that was missing, and its absence is a whole defect class, not an edge
+    case.** The borrow check was reached only through a chi the sentence was under no obligation to
+    contain, while the house style writes palaces as tokens: "Tật Ách gốc vô chính diệu, mượn Thái
+    Dương (Đắc) và Thái Âm (Đắc) từ Phụ Mẫu gốc" names no chi at all, so the lender went unchecked.
+    The *identical* false claim was caught as "Cung Mùi … từ Phu Thê gốc" and missed as "Tật Ách gốc
+    … từ Phu Thê gốc" — the check was keyed on the phrasing rather than on the claim. That is also
+    why the sentence could not be verified where it stood: a reader had to re-derive Mùi → xung
+    chiếu Sửu → Sửu là Phụ Mẫu by hand to know whether to believe it.
     """
     out: list[dict] = []
     if not claims:
@@ -3302,6 +3381,21 @@ def _palace_frame_violations(
     borrow = _BORROW_RE.search(sentence)
     if borrow:
         lending = {borrow_sources[b] for b, _, _ in anchors if b in borrow_sources}
+        if not lending:
+            # No chi names the borrower, so read it off the palace token that introduces the clause
+            # — the nearest one *before* "mượn … từ", which is the cell doing the borrowing. It is
+            # used only when it resolves to a single chi that the engine agrees is vô chính diệu;
+            # anything else leaves the clause unchecked exactly as before rather than guessed at.
+            preceding = [
+                claim for claim in claims
+                if claim.get("end") is not None and claim["end"] <= borrow.start()
+            ]
+            if preceding:
+                borrower = _claim_branch(chart, preceding[-1], scope)
+                if borrower in borrow_sources and _is_star_borrow(
+                    sentence, chart, borrow_sources[borrower]
+                ):
+                    lending = {borrow_sources[borrower]}
         if len(lending) == 1:
             source = lending.pop()
             frames = _frame_expectations(chart, source, scope)

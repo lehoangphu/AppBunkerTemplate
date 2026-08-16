@@ -2140,9 +2140,52 @@ carrying a fact the model needs.
 neither the caller nor the sentence resolves one, `_frame_expectations` marks the decade frame
 ambiguous: every period's role for that cell is accepted, nothing is rejected and nothing is rewritten.
 Guessing would turn a correct sentence about đại vận 7 into a sentence about the decade the reader
-happens to be living. For the same reason the chi→palace check only fires on two anchors it can trust —
+happens to be living. For the same reason the chi→palace check only fires on anchors it can trust —
 a borrow clause, and a palace **apposed** to a chi ("tại cung Sửu, tức Phụ Mẫu gốc"). "Mệnh gốc tại Tý,
 chiếu sang Thiên Di gốc" names one chi and two palaces, and only the first is about that cell.
+
+### The borrow clause was checked by phrasing, not by claim
+
+The repair above closes the defect **only in sentences that name a chi**, and that turned out to be the
+smaller half. `_palace_frame_violations` reached the borrow check through `_BRANCH_ANCHOR_RE`, so it
+needed the sentence to say "cung Mùi" — while the house style, and the §5 tokens the same validator
+mandates, write palaces as *tokens*:
+
+| Sentence | Same claim? | Before |
+| -------- | ----------- | ------ |
+| "**Cung Mùi** vô chính diệu, mượn Thái Dương và Thái Âm từ **Phu Thê gốc**" | — | caught, and repaired to `Phu Thê của bàn đại vận` |
+| "**Tật Ách gốc** vô chính diệu, mượn Thái Dương (Đắc) và Thái Âm (Đắc) từ **Phu Thê gốc**" | yes | **not checked at all** |
+
+One claim, two phrasings, and the check was keyed on the phrasing. Every borrow sentence in check 19's
+corpus named a chi, which is exactly how the blind spot survived being tested. It is also why the
+correct sentence could not be *believed* where it stood: a reader who wanted to know whether "Tật Ách
+gốc … từ Phụ Mẫu gốc" was right had to re-derive Mùi → xung chiếu Sửu → Sửu là Phụ Mẫu by hand — and one
+did, filing the result as a defect report. A reading that asks the reader to rebuild the chart to audit
+a sentence has not stated a fact; it has asserted one.
+
+**The anchor is now the claim.** `_claim_branch` runs `derive_palace` backwards — a palace token carries
+its own frame, so rotate that board and read off the chi — and the borrow check resolves the *borrower*
+from the nearest palace token before "mượn … từ", then proceeds exactly as before. It refuses rather
+than guesses in every case where the answer is not unique: a composite token with no layer, an annual
+token for another year, and a đại vận token with no period in scope, where the same role sits on a
+different chi in every decade. `repair_facts` shares the function, so the one-word repair now reaches
+the token phrasing too.
+
+**A guard, because "mượn … từ" is also ordinary Vietnamese.** A chi anchor is its own evidence; a palace
+token is not, and "Tật Ách gốc còn non nên phải mượn kinh nghiệm từ Phu Thê gốc" is a figure of speech
+about a palace that genuinely is vô chính diệu. `_is_star_borrow` requires one of two signals before the
+token anchor is used — the sentence says **vô chính diệu**, or it names a chính tinh the lending cell
+actually holds — so a metaphor is left alone. The standing rule applies: deleting a correct sentence is
+the worse failure.
+
+**And the clause now carries its own proof.** The system prompt requires the self-evidencing form —
+`X gốc (chi <chi>) vô chính diệu, mượn <chính tinh + độ sáng> từ chi <chi xung chiếu>, tức Y gốc` — with
+the six axes spelled out (Tý–Ngọ, Sửu–Mùi, Dần–Thân, Mão–Dậu, Thìn–Tuất, Tỵ–Hợi). Two chi facing each
+other is geometry a reader checks in place; two palace names side by side is a claim they can only take
+on trust. `_BRANCH_ANCHOR_RE` accepts `chi` as well as `cung` as an introducer so that form anchors like
+any other (`chiếu` and `chi phối` are not a whitespace-then-branch away, so neither can collide). The
+engine already had every part of this: `_borrow_source_text` prints
+`từ cung Sửu (Phụ Mẫu gốc; Phu Thê của bàn đại vận; Lưu Tật Ách năm 2026)` in the brief.
 
 **One document, one answer per fact.** Every check above sees one section at a time, which is the only
 question a generator can answer: *is this sentence true?* Pages 20 and 29 were each internally

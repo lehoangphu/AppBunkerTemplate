@@ -1570,6 +1570,12 @@ def check_fact_tokens(chart: dict) -> None:
     that finds a sentence disagreeing with it, the repair that fixes the ones with a single right
     answer, and — the cheapest check of the lot — the document-level one that needs no astrology at
     all: the same fact must be rendered the same way on every page.
+
+    **And the borrow lint is checked in both phrasings.** Every borrow sentence in the original
+    corpus named a chi ("Cung Mùi …"), which is precisely how a blind spot survived being tested:
+    the lint was reached only through a chi anchor, while the house style writes palaces as §5
+    tokens, so "Tật Ách gốc … mượn … từ Phu Thê gốc" — the same claim — went unchecked. Both
+    phrasings are exercised here, along with the figure of speech that must *not* be flagged.
     """
     # (a) the stem table itself. Ất khắc Kỷ, both yin → Thiên Tài; Ất khắc Mậu, opposite → Chính Tài.
     check(tuvi.stem_ten_god("Ất", "Kỷ") == "Thiên Tài", "Ất → Kỷ phải là Thiên Tài (cùng cực âm)")
@@ -1638,6 +1644,79 @@ def check_fact_tokens(chart: dict) -> None:
     )
     _, loose_repairs = synthesis.repair_facts(loose, chart)
     check(not loose_repairs, "câu đại vận không xác định được kỳ vẫn bị sửa nhãn")
+
+    # (b2) THE SAME CLAIM WITH NO CHI IN IT. Every borrow sentence above names "Cung Mùi", and that
+    # is exactly how the defect survived: the check was reached only through a chi anchor, while the
+    # house style writes palaces as tokens. "Tật Ách gốc … từ Phu Thê gốc" and "Cung Mùi … từ Phu Thê
+    # gốc" are one claim in two phrasings; the first shipped unchecked. A reader had to re-derive
+    # Mùi → xung chiếu Sửu → Sửu là Phụ Mẫu by hand to find out whether to believe it, which is not
+    # a thing a reading may ask of the person reading it.
+    token_wrong = (
+        "Tật Ách gốc vô chính diệu, mượn Thái Dương (Đắc) và Thái Âm (Đắc) từ Phu Thê gốc, nên "
+        "năm 2027 gắn với thỏa thuận và phối hợp thân cận."
+    )
+    check(
+        bool(synthesis.validate_narrative(token_wrong, chart, 4)),
+        "câu mượn sao viết bằng token cung (không có chi) không được kiểm",
+    )
+    fixed_token, token_repairs = synthesis.repair_facts(token_wrong, chart, 4)
+    check(
+        any(r["kind"] == synthesis.VIOLATION_PALACE_FRAME for r in token_repairs),
+        "lỗi trộn hệ quy chiếu ở câu mượn sao viết bằng token cung không được sửa",
+    )
+    check("Phu Thê của bàn đại vận" in fixed_token, f"nhãn khung chưa được sửa: {fixed_token!r}")
+    check("thỏa thuận và phối hợp thân cận" in fixed_token, "sửa nhãn khung không được đổi câu luận")
+    check(not synthesis.validate_narrative(fixed_token, chart, 4), "câu đã sửa vẫn còn vi phạm")
+
+    # A lender that is wrong in *every* frame has no single right answer, so it is reported and left
+    # alone rather than swapped — the same contract the chi-anchored path has always kept.
+    absurd = "Tật Ách gốc vô chính diệu, mượn Thái Dương và Thái Âm từ Nô Bộc gốc."
+    check(
+        any(v["code"] == synthesis.VIOLATION_PALACE_FRAME
+            for v in synthesis.validate_narrative(absurd, chart, 4)),
+        "cung cho mượn sai ở mọi khung vẫn lọt qua khi câu không nêu chi",
+    )
+    _, absurd_repairs = synthesis.repair_facts(absurd, chart, 4)
+    check(not absurd_repairs, "cung cho mượn sai ở mọi khung không được tự ý sửa")
+
+    for right in (
+        # The sentence the reader queried. It is correct — Tật Ách gốc sits at Mùi, xung chiếu is
+        # Sửu, and Sửu is Phụ Mẫu on the natal board — and must stay untouched.
+        "Tật Ách gốc vô chính diệu, mượn Thái Dương (Đắc) và Thái Âm (Đắc) từ Phụ Mẫu gốc.",
+        # The self-evidencing form the brief now asks for: both chi named, so the reader checks the
+        # Sửu–Mùi axis where it stands instead of rebuilding the chart to find out.
+        "Tật Ách gốc (chi Mùi) vô chính diệu, mượn Thái Dương (Đắc) và Thái Âm (Đắc) từ chi Sửu, "
+        "tức Phụ Mẫu gốc.",
+        "Tử Tức gốc vô chính diệu, mượn Thiên Cơ (Miếu) và Cự Môn (Miếu) từ Điền Trạch gốc.",
+        "Tật Ách gốc vô chính diệu, mượn Thái Dương và Thái Âm từ Phu Thê của bàn đại vận.",
+        # Not a star borrow at all. The borrower really is vô chính diệu, so a check keyed on the
+        # palace alone would rewrite this figure of speech into a "corrected" sentence.
+        "Tật Ách gốc còn non nên phải mượn kinh nghiệm từ Phu Thê gốc.",
+        # "chi" introduces a branch, but "chi phối" and "chiếu" are not branches a word away.
+        "Cung Thân chi phối nửa sau cuộc đời, Mệnh gốc tại Tý chiếu sang Thiên Di gốc.",
+    ):
+        found = synthesis.validate_narrative(right, chart, 4)
+        check(not found, f"câu đúng bị từ chối: {right!r} → {[v['code'] for v in found]}")
+
+    # The self-evidencing form must be checkable too, not merely allowed.
+    self_evident_wrong = (
+        "Tật Ách gốc (chi Mùi) vô chính diệu, mượn Thái Dương và Thái Âm từ chi Sửu, tức Phu Thê "
+        "gốc."
+    )
+    check(
+        bool(synthesis.validate_narrative(self_evident_wrong, chart, 4)),
+        "dạng tự chứng minh nêu sai tên cung cho mượn vẫn lọt",
+    )
+
+    # And with no period in scope, a đại vận borrower resolves to no single cell — stand down.
+    loose_token = (
+        "Tật Ách của bàn đại vận vô chính diệu, mượn Thái Dương và Thái Âm từ Tài Bạch của bàn "
+        "đại vận."
+    )
+    check(
+        not synthesis.validate_narrative(loose_token, chart),
+        "cung mượn theo đại vận không xác định được kỳ vẫn bị phán xử",
+    )
 
     wrong_god = "Vận Bát Tự Kỷ Dậu 43-52 tuổi: can Kỷ là Chính Tài, tiền đến từ việc quản lý."
     fixed, repairs = synthesis.repair_facts(wrong_god, chart)
