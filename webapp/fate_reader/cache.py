@@ -186,6 +186,12 @@ def _ensure_schema() -> bool:
 # that no two periods share a tứ hóa set, every stored reading still read the repeats as four
 # separate phases. Kinds absent from this map are version 1.
 #
+# v12/v11 (and one more for every other kind): the layered-palace audit. The brief now hands over
+# pre-rendered palace tokens and the section's focus layer, and prose may no longer name a palace
+# bare or fuse it with a layer ("Mệnh vận"). Every stored reading was written before that grammar
+# existed, and a stored sentence with an unlabelled palace is exactly the ambiguity the audit
+# removed, so every kind rotates again.
+#
 # v11/v10 (and v10/v9 for the rest): the ruleset refactor, FR_VI_HYBRID_VDC_TTL_2.0. Every stored
 # reading was written under a prompt that let the model combine độ sáng, tứ hóa and Tuần/Triệt into
 # conclusions with no rule behind them — automatic "Khoa giải Kỵ", "chiết Lộc — được rồi lại mất",
@@ -211,13 +217,13 @@ def _ensure_schema() -> bool:
 # status table — "Thủy 0" became "you have no groundwater to recover with" — so every stored reading
 # carries that error and must not be served again.
 _KIND_VERSION = {
-    "dai_van": 11,
-    "dai_van_detail": 10,
-    "aspects": 10,
-    "aspect_group": 10,
-    "aspect_detail": 10,
-    "compare": 6,
-    "compare_detail": 6,
+    "dai_van": 12,
+    "dai_van_detail": 11,
+    "aspects": 11,
+    "aspect_group": 11,
+    "aspect_detail": 11,
+    "compare": 7,
+    "compare_detail": 7,
 }
 
 

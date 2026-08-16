@@ -613,8 +613,15 @@ def aspects() -> list[dict]:
     return [{"key": key, "label": label} for key, label in _ASPECTS]
 
 
-def _chart_brief(chart: dict) -> str:
-    """A compact textual snapshot of the chart for the model to reason over."""
+def _chart_brief(chart: dict, period_index: int | None = None,
+                 focus_layer: str | None = None, all_periods: bool = False) -> str:
+    """A compact textual snapshot of the chart for the model to reason over.
+
+    ``period_index`` and ``focus_layer`` are the **section controller's** choices, never the model's:
+    which đại vận this section reports, and which layer its palace names must be labelled with. They
+    reach the brief so palace tokens are rendered here, finished, instead of being assembled in prose
+    out of a palace name and a layer word — which is how "Mệnh vận" came to exist.
+    """
     lunar = chart["lunar"]
     lines = [
         f"Giới tính: {chart['gender']}.",
@@ -702,7 +709,7 @@ def _chart_brief(chart: dict) -> str:
     # before it existed the model was handed raw facts and asked to combine them, which is precisely
     # how untraceable verdicts ("Khoa giải Kỵ", "chiết Lộc — được rồi lại mất") got into readings.
     try:
-        lines.extend(synthesis.brief_lines(chart))
+        lines.extend(synthesis.brief_lines(chart, period_index, focus_layer, all_periods))
     except Exception:  # pragma: no cover — a brief must never fail to build.
         _log.exception("fate_reader: synthesis brief failed")
     rules = chart.get("ruleset")
@@ -1575,7 +1582,8 @@ def _star_index_lines(chart: dict) -> list[str]:
     ]
 
 
-def _brief_for(chart: dict, lang: str) -> str:
+def _brief_for(chart: dict, lang: str, period_index: int | None = None,
+               focus_layer: str | None = None, all_periods: bool = False) -> str:
     """The chart brief the model reads, plus — in English — the star names the chart board shows.
 
     The engine is Vietnamese to the bone, so an English reading used to describe "Thiên Đồng (Đắc)"
@@ -1586,7 +1594,7 @@ def _brief_for(chart: dict, lang: str) -> str:
 
     Imported lazily because ``translate`` imports this module.
     """
-    brief = _chart_brief(chart)
+    brief = _chart_brief(chart, period_index, focus_layer, all_periods)
     if _norm_lang(lang) != "en":
         return brief
     try:
@@ -1733,7 +1741,9 @@ def interpret_aspects_subset(chart: dict, wanted: list[str], lang: str = "vi") -
     selected = [(k, label) for k, label in _ASPECTS if k in set(wanted or ())]
     if not selected:
         return {}
-    brief = _brief_for(chart, lang)
+    # The aspect summaries read the chart itself, so the natal board is this section's layer. The
+    # controller says so; the model is never left to infer which layer a palace name belongs to.
+    brief = _brief_for(chart, lang, focus_layer=synthesis.LAYER_NATAL)
     keys = ", ".join(f'"{k}"' for k, _ in selected)
     count = len(selected)
     if lang == "en":
@@ -1788,6 +1798,9 @@ def interpret_aspects_subset(chart: dict, wanted: list[str], lang: str = "vi") -
         result[key] = value.strip() if isinstance(value, str) and value.strip() else ""
     # The JSON envelope cannot be regenerated per aspect cheaply, so each aspect's prose is validated
     # on its own and offending sentences are dropped. Silent survival is the one outcome ruled out.
+    # The focus layer is deliberately NOT enforced here: with no regeneration available, requiring a
+    # label would delete a sentence rather than fix it. Label grammar and palace correctness — the
+    # two checks that catch a wrong claim rather than a wrong wording — still apply.
     for key, text in list(result.items()):
         if not text:
             continue
@@ -2092,7 +2105,7 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
         raise LLMError(
             "Khía cạnh không hợp lệ." if lang != "en" else "That aspect is not recognised."
         )
-    brief = _brief_for(chart, lang)
+    brief = _brief_for(chart, lang, focus_layer=synthesis.LAYER_NATAL)
     if lang == "en":
         label = _ASPECT_LABELS_EN[key]
         if key == "suc_khoe":
@@ -2219,7 +2232,14 @@ def interpret_aspect_detail(chart: dict, key: str, lang: str = "vi") -> str:
             + _PLAIN_CLOSE_VI
         )
         user = f"LÁ SỐ:\n{brief}\n\nKHÍA CẠNH CẦN LUẬN GIẢI SÂU: {label}"
-    text = _respond_checked(instructions, user, _MAX_DETAIL_TOKENS, chart, timeout=_DETAIL_TIMEOUT_SECONDS)
+    text = _respond_checked(
+        instructions,
+        user,
+        _MAX_DETAIL_TOKENS,
+        chart,
+        timeout=_DETAIL_TIMEOUT_SECONDS,
+        focus_layer=synthesis.LAYER_NATAL,
+    )
     if not text.strip():
         raise LLMError(
             "Mô hình không trả về nội dung luận giải hợp lệ."
@@ -2550,7 +2570,10 @@ def interpret_dai_van(chart: dict, lang: str = "vi") -> str:
     lets the reader see the shape of the life first, then drill into any one đại vận.
     """
     lang = _norm_lang(lang)
-    brief = _brief_for(chart, lang)
+    # The overview spans every đại vận, so the token table covers all of them. No single focus layer
+    # is imposed here — the section moves between the natal board and each decade by design — but
+    # every palace it names still has to wear that layer's label, which the validator enforces.
+    brief = _brief_for(chart, lang, all_periods=True)
     periods = _eligible_dai_van(chart)
     if not periods:
         raise LLMError(
@@ -2678,7 +2701,11 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
             if lang != "en"
             else "That major period was not found (or it begins past age 80)."
         )
-    brief = _brief_for(chart, lang)
+    # This section reports ONE đại vận, so the controller pins both the period and the layer: every
+    # palace it names is a đại vận palace unless it explicitly wears the natal or lưu niên label.
+    brief = _brief_for(
+        chart, lang, period_index=int(period["index"]), focus_layer=synthesis.LAYER_DECADE
+    )
     years = _period_years(chart, period)
     end_age = int(period["endAge"])
     stars_text = ", ".join(period["stars"]) or (
@@ -2789,6 +2816,7 @@ def interpret_dai_van_detail(chart: dict, index: int, lang: str = "vi") -> str:
         chart,
         timeout=_DETAIL_TIMEOUT_SECONDS,
         period_index=int(period["index"]),
+        focus_layer=synthesis.LAYER_DECADE,
     )
 
 
@@ -3077,6 +3105,7 @@ def _respond_checked(
     chart: dict,
     timeout: int = _TIMEOUT_SECONDS,
     period_index: int | None = None,
+    focus_layer: str | None = None,
 ) -> str:
     """``_respond`` plus the synthesis validator — the gate every prose reading now goes through.
 
@@ -3092,7 +3121,7 @@ def _respond_checked(
     """
     text = _respond(instructions, input_text, max_output_tokens, timeout=timeout)
     try:
-        violations = synthesis.validate_narrative(text, chart, period_index)
+        violations = synthesis.validate_narrative(text, chart, period_index, focus_layer)
     except Exception:  # pragma: no cover — never fail a reading because the validator did.
         _log.exception("fate_reader: synthesis validator failed")
         return text
@@ -3112,7 +3141,7 @@ def _respond_checked(
         )
     except LLMError:
         return synthesis.strip_violations(text, violations)
-    remaining = synthesis.validate_narrative(retry, chart, period_index)
+    remaining = synthesis.validate_narrative(retry, chart, period_index, focus_layer)
     if not remaining:
         return retry
     _log.warning(

@@ -42,9 +42,9 @@ invariant that catches the whole class of error rather than the one instance of 
 12. **The five golden fixtures** of the refactor, on the profile it was filed against: Cơ–Cự at Mão
     with Khoa/Kỵ/Triệt in Điền Trạch (fires the one named rule), Thiên Đồng at Hợi with Quyền and
     Tuần in Huynh Đệ (no rule, read apart), a cross-layer star (typed relation, never a verdict),
-    the 23-32 đại vận whose Tử Vi Hóa Quyền is Phúc Đức **vận** over natal Quan Lộc — the sentence
-    "Hóa Quyền Tử Vi vào Mệnh vận" must be rejected — and an unmatched combination returning
-    ``NO_SYNTHESIS_RULE``.
+    the 23-32 đại vận whose Tử Vi Hóa Quyền is Phúc Đức **của bàn đại vận** over natal Quan Lộc —
+    the sentence "Hóa Quyền Tử Vi vào Mệnh vận" must be rejected — and an unmatched combination
+    returning ``NO_SYNTHESIS_RULE``.
 13. **The deleted rules stay deleted.** Automatic "Khoa giải Kỵ", the Cự Môn Hóa Kỵ career
     conclusion, absolute loss / no-loss claims, cross-layer cancellation and invented coefficients
     are each caught in prose — and ordinary, correctly-hedged prose still passes untouched.
@@ -52,6 +52,12 @@ invariant that catches the whole class of error rather than the one instance of 
     and the PDF stamp carries the ruleset id and the synthesis policy.
 15. **Facts carry one palace field per layer** — natal, đại vận and lưu niên — never one shared
     ``palace_name``, which is what produced "vào Mệnh vận" for a Phúc Đức vận palace.
+16. **A palace name is derived, carries its cycle, and never stands bare.** Every palace on a record
+    equals ``palace_map[layer][branch]`` for the cycle that produced it; two cycles sharing a stem
+    (this profile's Nhâm đại vận 1 and 3) stay two records with two different decade palaces; the
+    palace's own stem and the transformation's source stem are separate fields; and seven mutation
+    tests cover the label grammar, the layer mapping, the unresolved annual year and the focus
+    layer.
 """
 
 from __future__ import annotations
@@ -719,15 +725,25 @@ def check_golden_fixtures(chart: dict) -> None:
         wrong = "Khoảng 2012–2015, Hóa Quyền Tử Vi vào Mệnh vận nên vị thế được kích hoạt."
         codes = {v["code"] for v in synthesis.validate_narrative(wrong, chart)}
         check(
-            synthesis.VIOLATION_LAYER_PALACE in codes,
+            synthesis.VIOLATION_PALACE_TOKEN in codes,
             "golden D: validator KHÔNG từ chối câu 'Hóa Quyền Tử Vi vào Mệnh vận'",
+        )
+        # The same claim written with a sanctioned label but the wrong palace must fail on the
+        # mapping instead — the two checks are different questions and both have to bite.
+        mislabelled = (
+            "Trong đại vận 23–32 tuổi, Hóa Quyền Tử Vi nằm tại Mệnh của bàn đại vận."
+        )
+        codes = {v["code"] for v in synthesis.validate_narrative(mislabelled, chart, 3)}
+        check(
+            synthesis.VIOLATION_LAYER_PALACE in codes,
+            "golden D: cung sai nhưng nhãn đúng vẫn lọt qua validator",
         )
         right = (
             "Trong đại vận 23–32 tuổi, Tử Vi Hóa Quyền nằm tại cung Phúc Đức của bàn đại vận ở "
             "Thìn, chồng lên cung gốc Quan Lộc."
         )
         check(
-            not synthesis.validate_narrative(right, chart),
+            not synthesis.validate_narrative(right, chart, 3, synthesis.LAYER_DECADE),
             "golden D: câu đúng lại bị validator từ chối",
         )
 
@@ -832,6 +848,193 @@ def check_layer_palace_fields(chart: dict) -> None:
             )
 
 
+def check_provenance_and_labels(chart: dict) -> None:
+    """(16) The audit layer: cycle identity, derived palaces, label grammar and the annual guard.
+
+    Every check here answers a question the previous refactor left open. A palace name was still a
+    *stored* value in places, two transformations from different cycles could look like one, the
+    palace stem and the transformation's source stem shared a field, and prose could name a palace
+    with no layer on it — each of which lets a correct-looking sentence be about the wrong decade.
+    """
+    # --- Cycles are distinct, and two cycles sharing a stem are still two cycles ---------------
+    ids = [c.cycle_id for c in synthesis.cycles(chart)]
+    check(len(ids) == len(set(ids)), f"provenance: cycle_id trùng nhau: {ids}")
+    check(
+        any(c.layer == synthesis.LAYER_NATAL for c in synthesis.cycles(chart))
+        and any(c.layer == synthesis.LAYER_ANNUAL for c in synthesis.cycles(chart)),
+        "provenance: thiếu cycle nguyên cục hoặc lưu niên",
+    )
+
+    records = synthesis.transformation_records(chart, all_periods=True)
+    check(bool(records), "provenance: không có transformation record nào")
+    record_ids = [r["recordId"] for r in records]
+    check(len(record_ids) == len(set(record_ids)), "provenance: recordId bị trùng")
+    for record in records:
+        check(bool(record["sourceLayer"]), "provenance: record thiếu source_layer")
+        check(bool(record["sourceCycleId"]), "provenance: record thiếu source_cycle_id")
+        check(
+            bool(record["transformationSourceStem"]),
+            "provenance: record thiếu transformation_source_stem",
+        )
+        check(
+            "palaceStemAtBranch" in record,
+            "provenance: record thiếu palace_stem_at_branch (không được dùng chung một field stem)",
+        )
+        # The palace on a record must be the derived one, never a stored value.
+        for layer, key in (
+            (synthesis.LAYER_NATAL, "natalPalace"),
+            (synthesis.LAYER_ANNUAL, "annualPalace"),
+        ):
+            derived = synthesis.derive_palace(chart, layer, record["targetBranch"])
+            check(
+                record[key] == derived,
+                f"provenance: {key} không khớp palace_map[{layer}] tại chi {record['targetBranch']}",
+            )
+        derived_decade = synthesis.derive_palace(
+            chart, synthesis.LAYER_DECADE, record["targetBranch"], record["decadeCycleId"]
+        )
+        check(
+            record["decadePalace"] == derived_decade,
+            "provenance: decadePalace không khớp palace_map[DECADE] của chính cycle đó",
+        )
+
+    # --- MUTATION 4: two identical hóa from different cycles must stay two records -------------
+    by_pair: dict[tuple[str, str], set] = {}
+    for record in records:
+        by_pair.setdefault((record["targetStar"], record["transformation"]), set()).add(
+            record["sourceCycleId"]
+        )
+    repeated = {pair: cycle_ids for pair, cycle_ids in by_pair.items() if len(cycle_ids) > 1}
+    check(
+        bool(repeated),
+        "provenance: lá số này phải có ít nhất một hóa lặp ở hai cycle (Nhâm đại vận 1 và 3)",
+    )
+    for pair, cycle_ids in repeated.items():
+        rows = [
+            r for r in records if (r["targetStar"], r["transformation"]) == pair
+        ]
+        check(
+            len(rows) == len(cycle_ids),
+            f"provenance: {pair} bị gộp — {len(rows)} record cho {len(cycle_ids)} cycle",
+        )
+        # And they must differ by more than the id: the decade palace moves with the cycle.
+        palaces = {r["decadePalace"] for r in rows}
+        check(
+            len(palaces) > 1 or len(rows) <= 1,
+            f"provenance: {pair} ở hai cycle khác nhau nhưng cùng một cung — nghi ngờ bị gộp",
+        )
+
+    # --- MUTATION 5: one branch, different palace in different layers --------------------------
+    natal_map = synthesis.palace_map(chart, synthesis.LAYER_NATAL)
+    annual_map = synthesis.palace_map(chart, synthesis.LAYER_ANNUAL)
+    decade_map = synthesis.palace_map(chart, synthesis.LAYER_DECADE, period_index=3)
+    differing = [
+        branch
+        for branch in range(12)
+        if len({natal_map[branch], annual_map[branch], decade_map[branch]}) > 1
+    ]
+    check(
+        bool(differing),
+        "provenance: không chi nào có cung khác nhau giữa các lớp — bản đồ cung nghi ngờ bị dùng chung",
+    )
+    check(
+        decade_map[4] == "Phúc Đức" and natal_map[4] == "Quan Lộc",
+        f"provenance: chi Thìn phải là Phúc Đức (đại vận 3) / Quan Lộc (gốc), đang là "
+        f"{decade_map[4]} / {natal_map[4]}",
+    )
+
+    # --- The provenance trace carries every column the audit asks for --------------------------
+    trace = synthesis.provenance_trace(chart, period_index=3)
+    check(bool(trace), "provenance: trace rỗng")
+    for row in trace:
+        for column in (
+            "sourceLayer",
+            "sourceCycleId",
+            "sourceStem",
+            "targetStar",
+            "targetBranch",
+            "natalPalace",
+            "decadePalace",
+            "annualPalace",
+            "focusLayer",
+            "emittedPalaceToken",
+        ):
+            check(column in row, f"provenance: trace thiếu cột {column}")
+        check(bool(row["emittedPalaceToken"]), "provenance: trace thiếu palace token đã emit")
+
+    # --- MUTATIONS 1-3 and the label grammar, in prose -----------------------------------------
+    mutations = [
+        (
+            "annual palace dùng cho hóa đại vận",
+            "Trong đại vận 23–32 tuổi, Tử Vi Hóa Quyền nằm tại Phu Thê của bàn đại vận.",
+            3,
+            None,
+            synthesis.VIOLATION_LAYER_PALACE,
+        ),
+        (
+            "natal palace dùng cho hóa đại vận",
+            "Trong đại vận 23–32 tuổi, Tử Vi Hóa Quyền nằm tại Quan Lộc của bàn đại vận.",
+            3,
+            None,
+            synthesis.VIOLATION_LAYER_PALACE,
+        ),
+        (
+            "đúng cung nhưng sai hậu tố lớp",
+            "Trong đại vận 23–32 tuổi, Tử Vi Hóa Quyền nằm tại Phúc Đức gốc.",
+            3,
+            None,
+            synthesis.VIOLATION_LAYER_PALACE,
+        ),
+        (
+            "tên cung đứng trần",
+            "Trong đại vận 23–32 tuổi, Tử Vi Hóa Quyền nằm tại cung Phúc Đức.",
+            3,
+            None,
+            synthesis.VIOLATION_PALACE_TOKEN,
+        ),
+        (
+            "cụm ghép lớp",
+            "Trong đại vận 23–32 tuổi, Tử Vi Hóa Quyền vào Mệnh vận.",
+            3,
+            None,
+            synthesis.VIOLATION_PALACE_TOKEN,
+        ),
+        (
+            "cung lưu niên của năm chưa an",
+            "Năm 2012, Hóa Quyền Tử Vi đi vào Lưu Mệnh năm 2012.",
+            None,
+            None,
+            synthesis.VIOLATION_ANNUAL_UNRESOLVED,
+        ),
+        (
+            "bỏ qua focus layer của mục",
+            "Tử Vi Hóa Quyền đứng ở cung gốc Quan Lộc.",
+            3,
+            synthesis.LAYER_DECADE,
+            synthesis.VIOLATION_FOCUS_LAYER,
+        ),
+    ]
+    for label, sentence, scope, focus, expected in mutations:
+        codes = {v["code"] for v in synthesis.validate_narrative(sentence, chart, scope, focus)}
+        check(expected in codes, f"mutation '{label}': không bị bắt ({expected}); thấy {codes or 'không có'}")
+
+    # The reverse test: the sanctioned sentence passes, and prose without a hóa is left alone.
+    good = (
+        "Trong đại vận 23–32 tuổi, Tử Vi Hóa Quyền nằm tại Phúc Đức của bàn đại vận ở Thìn, chồng "
+        "lên cung gốc Quan Lộc."
+    )
+    check(
+        not synthesis.validate_narrative(good, chart, 3, synthesis.LAYER_DECADE),
+        "mutation: câu đúng nhãn và đúng cung lại bị từ chối",
+    )
+    check(
+        not synthesis.validate_narrative(
+            "Cung Điền Trạch có Triệt nên hồ sơ nhà đất hay phải làm lại.", chart
+        ),
+        "mutation: câu không có tứ hóa mà vẫn bị bắt lỗi tên cung",
+    )
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -880,6 +1083,7 @@ def main() -> int:
     check_golden_fixtures(zyzy)
     check_removed_rules(zyzy)
     check_layer_palace_fields(zyzy)
+    check_provenance_and_labels(zyzy)
 
     if failures:
         print(f"{len(failures)} lỗi:")
@@ -892,7 +1096,8 @@ def main() -> int:
         "đại vận Bát Tự liên tục trong vòng 60, khởi vận theo tiết khí, và lớp Bát Tự chặn được "
         f"ziwei_palace_stem; ruleset {synthesis.RULESET_ID} khai đủ 6 module nguồn, "
         f"{len(synthesis.RULES)} quy tắc có tên qua đủ 6 ca kiểm thử, {len(synthesis.REMOVED_RULES)} "
-        "quy tắc đã gỡ vẫn bị validator chặn, và 5 golden fixture đều đúng."
+        "quy tắc đã gỡ vẫn bị validator chặn, 5 golden fixture đều đúng, và lớp provenance "
+        "(cycle id, palace map, nhãn cung, 7 mutation test) đã được kiểm."
     )
     return 0
 

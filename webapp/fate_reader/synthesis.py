@@ -488,6 +488,207 @@ def _palace_rotation(branch: int, menh_branch: int) -> str:
     return layer_palace_name(branch, menh_branch)
 
 
+# --- Cycles and palace maps: a palace name is DERIVED, never stored as free text ------------------
+#
+# A palace name is not a property of a star — it is a **function of a layer's cycle and a branch**:
+# ``palace = palace_map[layer][branch]``. Storing a "report palace" or an "active palace" as a free
+# value is what let a sentence carry a name that belonged to another layer, and no amount of careful
+# wording fixes a field that can hold the wrong answer. Everything below therefore derives.
+#
+# A *cycle* is the thing whose stem produced a set of transformations: the birth year (natal), one
+# đại vận (a palace stem under Ngũ Hổ Độn), or one lưu niên. Two cycles can share a stem — a Nhâm đại
+# vận and a Nhâm year both send Hóa Quyền to Tử Vi — and they are still **two different facts about
+# two different stretches of life**. `source_cycle_id` is what keeps them apart; merging on
+# (star, transformation, stem) silently collapses them into one.
+
+
+@dataclass(frozen=True)
+class Cycle:
+    """One transformation source: which layer, which run of it, and the stem that drives it."""
+
+    layer: str
+    cycle_id: str
+    #: The stem whose tứ hóa table produced this cycle's transformations. **Not** the stem of the
+    #: palace a star happens to sit in — see ``palace_stem_at_branch`` on a record.
+    source_stem: str
+    #: This cycle's Mệnh branch — the anchor its twelve palace labels rotate from.
+    menh_branch: int
+    label_vi: str
+    index: int | None = None       # đại vận number
+    start_age: int | None = None
+    end_age: int | None = None
+    year: int | None = None        # lưu niên civil year
+
+    def to_dict(self) -> dict:
+        return {
+            "layer": self.layer,
+            "cycleId": self.cycle_id,
+            "sourceStem": self.source_stem,
+            "menhBranch": self.menh_branch,
+            "labelVi": self.label_vi,
+            "index": self.index,
+            "startAge": self.start_age,
+            "endAge": self.end_age,
+            "year": self.year,
+        }
+
+
+def natal_cycle(chart: dict) -> Cycle | None:
+    """The birth-year cycle — the natal tứ hóa's source."""
+    menh = int((chart.get("menh") or {}).get("branch", -1))
+    if menh < 0:
+        return None
+    lunar = chart.get("lunar") or {}
+    year_name = str(lunar.get("yearName") or "")
+    stem = year_name.split(" ")[0] if year_name else ""
+    return Cycle(
+        layer=LAYER_NATAL,
+        cycle_id=f"NATAL:{year_name or '?'}",
+        source_stem=stem,
+        menh_branch=menh,
+        label_vi=f"nguyên cục (can sinh {stem or '?'})",
+    )
+
+
+def decade_cycles(chart: dict) -> list[Cycle]:
+    """Every đại vận as its own cycle — twelve of them, each with its own stem and its own Mệnh."""
+    out: list[Cycle] = []
+    for period in chart.get("daiVan") or []:
+        index = int(period.get("index", -1))
+        stem = str(period.get("can") or "")
+        start = period.get("startAge")
+        end = period.get("endAge")
+        out.append(
+            Cycle(
+                layer=LAYER_DECADE,
+                cycle_id=f"DECADE:{index}:{start}-{end}:{stem}",
+                source_stem=stem,
+                menh_branch=int(period.get("branch", -1)),
+                label_vi=f"đại vận {index} ({start}-{end} tuổi, can {stem})",
+                index=index,
+                start_age=int(start) if start is not None else None,
+                end_age=int(end) if end is not None else None,
+            )
+        )
+    return out
+
+
+def annual_cycle(chart: dict) -> Cycle | None:
+    """The viewing year's cycle.
+
+    **Only the year the chart was cast for.** A sentence about any other year is not resolvable from
+    this chart, and the validator says so rather than letting an unverified annual palace through —
+    that is the whole of §6: no annual palace may be asserted before the resolver confirms it.
+    """
+    luu = chart.get("luuNien") or {}
+    view = chart.get("viewYear") or {}
+    menh = luu.get("menhBranch")
+    if menh is None or str(menh) == "":
+        return None
+    stem = str(luu.get("can") or "")
+    year = view.get("year")
+    return Cycle(
+        layer=LAYER_ANNUAL,
+        cycle_id=f"ANNUAL:{year}:{stem}",
+        source_stem=stem,
+        menh_branch=int(menh),
+        label_vi=f"lưu niên {year} ({view.get('yearName', '')}, can {stem})",
+        year=int(year) if year is not None else None,
+    )
+
+
+def cycles(chart: dict) -> list[Cycle]:
+    """Every transformation source on this chart: natal, all twelve đại vận, and the viewing year."""
+    out: list[Cycle] = []
+    natal = natal_cycle(chart)
+    if natal:
+        out.append(natal)
+    out.extend(decade_cycles(chart))
+    annual = annual_cycle(chart)
+    if annual:
+        out.append(annual)
+    return out
+
+
+def cycle_by_id(chart: dict, cycle_id: str) -> Cycle | None:
+    return next((c for c in cycles(chart) if c.cycle_id == cycle_id), None)
+
+
+def current_decade_cycle(chart: dict, period_index: int | None = None) -> Cycle | None:
+    """The đại vận a report is about: the one asked for, else the one the reader is living."""
+    periods = decade_cycles(chart)
+    if not periods:
+        return None
+    if period_index is not None:
+        found = next((c for c in periods if c.index == int(period_index)), None)
+        if found:
+            return found
+    try:
+        age = int((chart.get("viewYear") or {}).get("age") or 0)
+    except (TypeError, ValueError):
+        age = 0
+    return next(
+        (
+            c
+            for c in periods
+            if c.start_age is not None and c.end_age is not None and c.start_age <= age <= c.end_age
+        ),
+        periods[0],
+    )
+
+
+def palace_map(chart: dict, layer: str, cycle_id: str | None = None,
+               period_index: int | None = None) -> dict[int, str]:
+    """``{branch: palace}`` for one layer's cycle — the single source of every palace name.
+
+    Nothing may name a palace any other way. ``derive_palace`` is the one-value form of this.
+    """
+    if layer == LAYER_NATAL:
+        cycle = natal_cycle(chart)
+    elif layer == LAYER_ANNUAL:
+        cycle = annual_cycle(chart)
+    else:
+        cycle = (
+            cycle_by_id(chart, cycle_id)
+            if cycle_id
+            else current_decade_cycle(chart, period_index)
+        )
+    if cycle is None or cycle.menh_branch < 0:
+        return {}
+    return {branch: _palace_rotation(branch, cycle.menh_branch) for branch in range(12)}
+
+
+def derive_palace(chart: dict, layer: str, branch: int, cycle_id: str | None = None,
+                  period_index: int | None = None) -> str:
+    """``palace_map[layer][branch]`` — the only sanctioned way to obtain a palace name."""
+    return palace_map(chart, layer, cycle_id, period_index).get(int(branch), "")
+
+
+# --- §5 Palace tokens: three labels, and nothing else ---------------------------------------------
+#
+# A palace name may never stand bare in a sentence that makes a transformation claim, and a fused
+# layer name ("Mệnh vận") is banned outright: it reads like a palace but is really a palace plus a
+# layer, which is exactly the ambiguity that let a đại vận palace be reported as a natal one. Every
+# palace reaches prose through one of these three tokens, rendered here rather than by the model.
+
+TOKEN_NATAL = "{palace} gốc"
+TOKEN_DECADE = "{palace} của bàn đại vận"
+TOKEN_ANNUAL = "Lưu {palace} năm {year}"
+
+
+def palace_token(layer: str, palace: str, year: int | None = None) -> str:
+    """The canonical, layer-qualified way to say a palace name."""
+    if not palace:
+        return ""
+    if layer == LAYER_NATAL:
+        return TOKEN_NATAL.format(palace=palace)
+    if layer == LAYER_DECADE:
+        return TOKEN_DECADE.format(palace=palace)
+    if layer == LAYER_ANNUAL:
+        return TOKEN_ANNUAL.format(palace=palace, year=year if year is not None else "?")
+    return palace
+
+
 def _hoa_by_branch(items) -> dict[int, list[dict]]:
     out: dict[int, list[dict]] = {}
     for item in items or []:
@@ -496,6 +697,172 @@ def _hoa_by_branch(items) -> dict[int, list[dict]]:
             continue
         out.setdefault(branch, []).append(item)
     return out
+
+
+# --- §3, §4 Transformation records: one per (cycle, hóa), never merged ---------------------------
+
+
+def _palace_stems(chart: dict) -> dict[int, str]:
+    """``{branch: palace stem}`` — the stem the palace itself carries under Ngũ Hổ Độn.
+
+    Deliberately a different lookup from a cycle's ``source_stem``. They were one field before, and
+    that is a category error: a đại vận's stem *is* its palace's stem, which makes the two look
+    interchangeable until a natal or annual transformation lands in that palace and the record claims
+    the palace's stem produced it.
+    """
+    return {
+        int(palace.get("branch", -1)): str(palace.get("can") or "")
+        for palace in chart.get("palaces") or []
+        if int(palace.get("branch", -1)) >= 0
+    }
+
+
+def _cycle_hoa(chart: dict, cycle: Cycle) -> list[dict]:
+    """The four transformations of one cycle, as the chart engine resolved them."""
+    if cycle.layer == LAYER_NATAL:
+        return list(chart.get("tuHoa") or [])
+    if cycle.layer == LAYER_ANNUAL:
+        return list((chart.get("luuNien") or {}).get("tuHoa") or [])
+    for period in chart.get("daiVan") or []:
+        if int(period.get("index", -1)) == int(cycle.index or -1):
+            return list(period.get("tuHoa") or [])
+    return []
+
+
+def transformation_records(
+    chart: dict,
+    period_index: int | None = None,
+    focus_layer: str | None = None,
+    all_periods: bool = False,
+) -> list[dict]:
+    """Every transformation on this chart as a record that knows where it came from.
+
+    Each record carries ``sourceLayer`` **and** ``sourceCycleId``, so two transformations that look
+    identical — a Nhâm đại vận and a Nhâm year both sending Hóa Quyền to Tử Vi — stay two records
+    about two different stretches of life. Merging on (star, transformation, stem) is what made them
+    one, and a merged record cannot say which decade a sentence is about.
+
+    Every palace name on the record is **derived** (``palace_map[layer][branch]``) and is accompanied
+    by its canonical token, so prose never has to build a label. ``focusLayer`` is chosen by the
+    calling section — never by the model — and ``emittedPalaceToken`` is the token that section is
+    allowed to use.
+    """
+    stems = _palace_stems(chart)
+    natal_map = palace_map(chart, LAYER_NATAL)
+    annual_map = palace_map(chart, LAYER_ANNUAL)
+    annual = annual_cycle(chart)
+    reported = current_decade_cycle(chart, period_index)
+
+    wanted: list[Cycle] = []
+    natal = natal_cycle(chart)
+    if natal:
+        wanted.append(natal)
+    if all_periods:
+        wanted.extend(decade_cycles(chart))
+    elif reported:
+        wanted.append(reported)
+    if annual:
+        wanted.append(annual)
+
+    out: list[dict] = []
+    seen: set[tuple[str, str, str]] = set()
+    for cycle in wanted:
+        # The decade map a record reports is *its own* cycle for a đại vận transformation, and the
+        # reported decade for anything else — a natal hóa still has a decade palace, but only inside
+        # a named đại vận, so the record says which one.
+        map_cycle = cycle if cycle.layer == LAYER_DECADE else reported
+        decade_map = palace_map(
+            chart, LAYER_DECADE, map_cycle.cycle_id if map_cycle else None
+        )
+        for item in _cycle_hoa(chart, cycle):
+            star = str(item.get("star") or "")
+            label = str(item.get("label") or "")
+            branch = int(item.get("branch", -1))
+            if not star or not label or branch < 0:
+                continue
+            key = (cycle.cycle_id, label, star)
+            if key in seen:
+                continue
+            seen.add(key)
+            natal_palace = natal_map.get(branch, "")
+            decade_palace = decade_map.get(branch, "")
+            annual_palace = annual_map.get(branch, "")
+            tokens = {
+                LAYER_NATAL: palace_token(LAYER_NATAL, natal_palace),
+                LAYER_DECADE: palace_token(LAYER_DECADE, decade_palace),
+                LAYER_ANNUAL: palace_token(
+                    LAYER_ANNUAL, annual_palace, annual.year if annual else None
+                ),
+            }
+            focus = focus_layer or cycle.layer
+            out.append(
+                {
+                    "recordId": f"{cycle.cycle_id}|{HOA_CODES.get(label, label)}|{STAR_CODES.get(star, star)}",
+                    "sourceLayer": cycle.layer,
+                    "sourceCycleId": cycle.cycle_id,
+                    "sourceCycleLabel": cycle.label_vi,
+                    # The stem whose tứ hóa table produced this transformation…
+                    "transformationSourceStem": cycle.source_stem,
+                    # …and the stem of the palace the target star sits in. Two different quantities.
+                    "palaceStemAtBranch": stems.get(branch, ""),
+                    "transformation": HOA_CODES.get(label, label),
+                    "transformationVi": label,
+                    "targetStar": star,
+                    "targetStarCode": STAR_CODES.get(star, ""),
+                    "targetBranch": branch,
+                    "targetBranchCode": BRANCH_CODES[branch] if 0 <= branch < 12 else "",
+                    "targetBranchVi": str(item.get("branchName") or ""),
+                    "natalPalace": natal_palace,
+                    "decadePalace": decade_palace,
+                    "decadeCycleId": map_cycle.cycle_id if map_cycle else "",
+                    "decadeCycleLabel": map_cycle.label_vi if map_cycle else "",
+                    "annualPalace": annual_palace,
+                    "annualYear": annual.year if annual else None,
+                    "annualCycleId": annual.cycle_id if annual else "",
+                    "focusLayer": focus,
+                    "emittedPalaceToken": tokens.get(focus, ""),
+                    "palaceTokens": tokens,
+                    "transformationSource": MODULES["transformation_mapping_source"]["id"],
+                    "palaceRotationSource": MODULES["palace_rotation_source"]["id"],
+                }
+            )
+    return out
+
+
+def provenance_trace(
+    chart: dict, period_index: int | None = None, focus_layer: str | None = None,
+    all_periods: bool = False,
+) -> list[dict]:
+    """§1 — the audit table: every transformation span, with the whole chain that produced it.
+
+    One row per narrative span that may name a tứ hóa and a palace. It is the artefact to read
+    *before* changing anything: if a sentence is wrong, the row it came from says which cycle, which
+    stem, which branch and which layer map produced each name.
+    """
+    rows: list[dict] = []
+    for record in transformation_records(chart, period_index, focus_layer, all_periods):
+        rows.append(
+            {
+                "sourceLayer": record["sourceLayer"],
+                "sourceCycleId": record["sourceCycleId"],
+                "sourceStem": record["transformationSourceStem"],
+                "palaceStemAtBranch": record["palaceStemAtBranch"],
+                "targetStar": record["targetStar"],
+                "targetBranch": record["targetBranchCode"],
+                "targetBranchVi": record["targetBranchVi"],
+                "transformation": record["transformation"],
+                "natalPalace": record["natalPalace"],
+                "decadePalace": record["decadePalace"],
+                "decadeCycleId": record["decadeCycleId"],
+                "annualPalace": record["annualPalace"],
+                "annualYear": record["annualYear"],
+                "focusLayer": record["focusLayer"],
+                "emittedPalaceToken": record["emittedPalaceToken"],
+                "narrativeSpanId": "span_"
+                + hashlib.sha1(record["recordId"].encode("utf-8")).hexdigest()[:12],
+            }
+        )
+    return rows
 
 
 def palace_facts(chart: dict, layer: str = LAYER_NATAL, period_index: int | None = None) -> list[Facts]:
@@ -509,34 +876,25 @@ def palace_facts(chart: dict, layer: str = LAYER_NATAL, period_index: int | None
     palaces = chart.get("palaces") or []
     if not palaces:
         return []
-    menh_branch = int((chart.get("menh") or {}).get("branch", -1))
-    luu = chart.get("luuNien") or {}
-    annual_menh = int(luu.get("menhBranch", -1)) if str(luu.get("menhBranch", "")) != "" else -1
+    # Palace names are derived from the layer maps — never read off a stored "palace" field, and
+    # never rotated ad hoc here. One map per layer, one lookup per branch.
+    natal_map = palace_map(chart, LAYER_NATAL)
+    annual_map = palace_map(chart, LAYER_ANNUAL)
+    decade_cycle = current_decade_cycle(chart, period_index)
+    decade_map = palace_map(chart, LAYER_DECADE, decade_cycle.cycle_id if decade_cycle else None)
+    decade_index = decade_cycle.index if decade_cycle and decade_cycle.index is not None else -1
 
     period = None
-    periods = chart.get("daiVan") or []
-    if period_index is not None:
-        period = next(
-            (p for p in periods if int(p.get("index", -1)) == int(period_index)), None
-        )
-    if period is None and periods:
-        # No period asked for: use the one the reader is actually in, so ``decade_palace`` is always
-        # a real answer rather than an empty string. A blank decade palace is how a "one palace name
-        # for every layer" bug hides — the field looks present and says nothing.
-        try:
-            age = int((chart.get("viewYear") or {}).get("age") or 0)
-        except (TypeError, ValueError):
-            age = 0
+    if decade_cycle is not None:
         period = next(
             (
                 p
-                for p in periods
-                if int(p.get("startAge", -1)) <= age <= int(p.get("endAge", -1))
+                for p in chart.get("daiVan") or []
+                if int(p.get("index", -1)) == int(decade_cycle.index or -1)
             ),
-            periods[0],
+            None,
         )
-    decade_menh = int(period.get("branch", -1)) if period else -1
-    decade_index = int(period.get("index", -1)) if period else -1
+    luu = chart.get("luuNien") or {}
 
     if layer == LAYER_DECADE and period is not None:
         active_hoa = _hoa_by_branch(period.get("tuHoa"))
@@ -550,9 +908,9 @@ def palace_facts(chart: dict, layer: str = LAYER_NATAL, period_index: int | None
         branch = int(palace.get("branch", -1))
         if branch < 0:
             continue
-        natal_palace = str(palace.get("name") or "")
-        decade_palace = _palace_rotation(branch, decade_menh) if decade_menh >= 0 else ""
-        annual_palace = _palace_rotation(branch, annual_menh) if annual_menh >= 0 else ""
+        natal_palace = natal_map.get(branch, "")
+        decade_palace = decade_map.get(branch, "")
+        annual_palace = annual_map.get(branch, "")
         active_palace = {
             LAYER_NATAL: natal_palace,
             LAYER_DECADE: decade_palace,
@@ -1111,6 +1469,12 @@ REMOVED_RULES: list[dict] = [
 # --- §9, Rule 0, §7 The validator ------------------------------------------------------------------
 
 VIOLATION_LAYER_PALACE = "LAYER_PALACE_MISMATCH"
+#: §5 — a palace name with no layer label, or a fused one ("Mệnh vận").
+VIOLATION_PALACE_TOKEN = "PALACE_TOKEN_UNQUALIFIED"
+#: §6 — an annual palace for a year this chart was not cast for, so no resolver has confirmed it.
+VIOLATION_ANNUAL_UNRESOLVED = "ANNUAL_PALACE_UNRESOLVED"
+#: §2 — the section controller picks the layer; a claim that ignores it is the model choosing.
+VIOLATION_FOCUS_LAYER = "FOCUS_LAYER_NOT_REPORTED"
 VIOLATION_SCALAR = "TU_VI_SCALAR"
 VIOLATION_AUTO_KHOA_GIAI_KY = "AUTOMATIC_KHOA_GIAI_KY"
 VIOLATION_ABSOLUTE_CLAIM = "ABSOLUTE_CLAIM"
@@ -1151,11 +1515,395 @@ _LAYER_PALACE_RE = re.compile(
     re.I,
 )
 
+_PALACE_ALT = (
+    r"M[ệe]nh|Huynh Đ[ệe]|Phu Th[êe]|T[ửu] T[ứu]c|T[àa]i B[ạa]ch|T[ậa]t [ÁA]ch|Thi[êe]n Di|"
+    r"N[ôo] B[ộo]c|Quan L[ộo]c|Đi[ềe]n Tr[ạa]ch|Ph[úu]c Đ[ứu]c|Ph[ụu] M[ẫa]u"
+)
+
+#: §5 — the three sanctioned ways to say a palace, and nothing else. A palace name may not stand
+#: bare in a transformation claim, because a bare name silently inherits whatever layer the reader
+#: assumes; and a fused label ("Mệnh vận") is a palace *and* a layer pretending to be one word.
+_TOKEN_NATAL_RE = re.compile(rf"(?:cung\s+)?g[ốo]c\s+(?:cung\s+)?({_PALACE_ALT})\b", re.I)
+_TOKEN_NATAL_SUFFIX_RE = re.compile(rf"({_PALACE_ALT})\s+(?:cung\s+)?g[ốo]c\b", re.I)
+_TOKEN_DECADE_RE = re.compile(
+    rf"({_PALACE_ALT})\s+c[ủu]a\s+b[àa]n\s+đ[ạa]i\s+v[ậa]n\b", re.I
+)
+_TOKEN_ANNUAL_RE = re.compile(rf"L[ưu]u\s+({_PALACE_ALT})\s+n[ăa]m\s+((?:19|20|21)\d{{2}})\b", re.I)
+#: The banned fused form.
+_TOKEN_COMPOSITE_RE = re.compile(rf"({_PALACE_ALT})\s+(v[ậa]n|h[ạa]n)\b", re.I)
+#: Any palace mention at all — used to find the ones that carry no layer label.
+_PALACE_ANY_RE = re.compile(rf"({_PALACE_ALT})", re.I)
+
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?;:])\s+|\n+")
 
 
 def _sentences(text: str) -> list[str]:
     return [s.strip() for s in _SENTENCE_SPLIT.split(str(text or "")) if s.strip()]
+
+
+def _palace_claims(sentence: str) -> tuple[list[dict], list[tuple[int, int]]]:
+    """Every layer-qualified palace token in a sentence, plus the spans they occupy.
+
+    The spans are what makes the "bare palace" check possible: whatever palace mention is left over
+    after the sanctioned tokens (and the banned fused form) are accounted for is a name with no layer
+    on it.
+    """
+    claims: list[dict] = []
+    spans: list[tuple[int, int]] = []
+    for pattern, layer in (
+        (_TOKEN_NATAL_RE, LAYER_NATAL),
+        (_TOKEN_NATAL_SUFFIX_RE, LAYER_NATAL),
+        (_TOKEN_DECADE_RE, LAYER_DECADE),
+    ):
+        for match in pattern.finditer(sentence):
+            claims.append({"layer": layer, "palace": match.group(1), "year": None,
+                           "text": match.group(0)})
+            spans.append(match.span())
+    for match in _TOKEN_ANNUAL_RE.finditer(sentence):
+        claims.append({"layer": LAYER_ANNUAL, "palace": match.group(1),
+                       "year": int(match.group(2)), "text": match.group(0)})
+        spans.append(match.span())
+    for match in _TOKEN_COMPOSITE_RE.finditer(sentence):
+        claims.append({"layer": None, "palace": match.group(1), "year": None,
+                       "text": match.group(0), "composite": True})
+        spans.append(match.span())
+    return claims, spans
+
+
+def _bare_palaces(sentence: str, spans: list[tuple[int, int]]) -> list[str]:
+    """Palace names in a sentence that no sanctioned token accounts for."""
+    bare: list[str] = []
+    for match in _PALACE_ANY_RE.finditer(sentence):
+        start, end = match.span()
+        if any(start >= s and end <= e for s, e in spans):
+            continue
+        bare.append(match.group(1))
+    return bare
+
+
+def validate_narrative(
+    text: str,
+    chart: dict,
+    period_index: int | None = None,
+    focus_layer: str | None = None,
+) -> list[dict]:
+    """Every rule violation in a generated reading, as records a caller can act on.
+
+    This is the gate the acceptance criteria describe. It only fires when a sentence makes a
+    **transformation claim** — it names a star and its hóa — so ordinary prose about a palace is
+    never touched, and it is unforgiving about the things that must never ship again.
+
+    Two separate questions are asked of every palace a transformation claim names:
+
+    1. **Is it labelled?** (§5) A bare palace name, or a fused "Mệnh vận", is rejected on sight.
+       The only sanctioned forms are ``<cung> gốc``, ``<cung> của bàn đại vận`` and
+       ``Lưu <cung> năm <year>``.
+    2. **Is it the right palace for that label's layer?** Each token is checked against
+       ``palace_map[layer][branch]`` for the cycle that produced the transformation — never against
+       a stored palace field.
+
+    ``period_index`` scopes the decade check to the đại vận being written about. Without it the
+    period is resolved from the sentence's own age span or years, and if that fails a palace is only
+    rejected when it is wrong for *every* candidate period. ``focus_layer`` is the layer the calling
+    section is reporting; when given, a transformation claim that names palaces must name the focus
+    layer's palace at least once, because choosing the layer is the section's job, not the model's.
+    """
+    violations: list[dict] = []
+    sentences = _sentences(text)
+    records = transformation_records(chart, period_index, all_periods=True)
+    expectations = _decade_expectations(chart)
+    annual = annual_cycle(chart)
+
+    for position, sentence in enumerate(sentences):
+        flat = _strip_tones(sentence)
+        claims, spans = _palace_claims(sentence)
+        # A transformation claim: this sentence names a star *and* the hóa it carries.
+        matched = [
+            record
+            for record in records
+            if _strip_tones(record["targetStar"]) in flat
+            and _strip_tones(record["transformationVi"]) in flat
+        ]
+
+        if matched:
+            scope = period_index if period_index is not None else _period_in_sentence(
+                sentence, expectations
+            )
+            violations.extend(
+                _palace_label_violations(sentence, position, claims, spans)
+            )
+            violations.extend(
+                _palace_layer_violations(sentence, position, claims, matched, scope, annual)
+            )
+            if focus_layer and claims and not any(
+                claim.get("layer") == focus_layer for claim in claims
+            ):
+                violations.append(
+                    {
+                        "code": VIOLATION_FOCUS_LAYER,
+                        "sentenceIndex": position,
+                        "sentence": sentence,
+                        "focusLayer": focus_layer,
+                        "message": (
+                            f"Mục này đang báo cáo lớp {focus_layer}; câu có tên cung thì phải nêu "
+                            f"nhãn của chính lớp đó ({_focus_hint(focus_layer, annual)}). Lớp do "
+                            "section controller chọn, không phải do người viết chọn."
+                        ),
+                    }
+                )
+
+        for pattern, what in _SCALAR_PATTERNS:
+            if pattern.search(sentence):
+                violations.append(
+                    {
+                        "code": VIOLATION_SCALAR,
+                        "sentenceIndex": position,
+                        "sentence": sentence,
+                        "message": f"Rule 0: không được dùng {what} để biểu diễn cát–hung hay cường độ.",
+                    }
+                )
+                break
+
+        if "khoa giai ky" in flat and not _khoa_giai_ky_allowed(chart):
+            violations.append(
+                {
+                    "code": VIOLATION_AUTO_KHOA_GIAI_KY,
+                    "sentenceIndex": position,
+                    "sentence": sentence,
+                    "message": (
+                        "Không có named rule KHOA_GIAI_KY_* cho tổ hợp này, nên không được dùng cụm "
+                        "'Khoa giải Kỵ'; phải đọc hai hóa như hai lớp độc lập."
+                    ),
+                }
+            )
+
+        if any(pattern.search(sentence) for pattern in _ABSOLUTE_PATTERNS):
+            violations.append(
+                {
+                    "code": VIOLATION_ABSOLUTE_CLAIM,
+                    "sentenceIndex": position,
+                    "sentence": sentence,
+                    "message": "Không được kết luận chắc chắn hao hụt / chắc chắn không hao hụt.",
+                }
+            )
+
+        if any(pattern.search(sentence) for pattern in _CANCELLATION_PATTERNS):
+            violations.append(
+                {
+                    "code": VIOLATION_CROSS_LAYER_CANCELLATION,
+                    "sentenceIndex": position,
+                    "sentence": sentence,
+                    "message": (
+                        "Không được nói một hóa xóa/thắng hóa kia; tương tác chéo lớp phải có "
+                        "relation type và named rule."
+                    ),
+                }
+            )
+
+        if "cu mon" in flat and "ky" in flat and any(
+            _strip_tones(word) in flat for word in _CAREER_WORDS
+        ):
+            violations.append(
+                {
+                    "code": VIOLATION_AUTO_CAREER,
+                    "sentenceIndex": position,
+                    "sentence": sentence,
+                    "message": (
+                        "Cự Môn Hóa Kỵ không được tự động chuyển thành nghề nói / tư vấn / pháp lý / "
+                        "bán hàng — kết luận nghề nghiệp chỉ phát từ cung nghề nghiệp và một rule có nguồn."
+                    ),
+                }
+            )
+
+    return violations
+
+
+def _focus_hint(layer: str, annual: Cycle | None) -> str:
+    """The canonical token shape for a layer, quoted back in an error message."""
+    if layer == LAYER_NATAL:
+        return "“<cung> gốc”"
+    if layer == LAYER_DECADE:
+        return "“<cung> của bàn đại vận”"
+    year = annual.year if annual and annual.year else "<năm>"
+    return f"“Lưu <cung> năm {year}”"
+
+
+def _palace_label_violations(
+    sentence: str, position: int, claims: list[dict], spans: list[tuple[int, int]]
+) -> list[dict]:
+    """§5 — a palace in a transformation claim must wear one of the three sanctioned labels."""
+    out: list[dict] = []
+    for claim in claims:
+        if claim.get("composite"):
+            out.append(
+                {
+                    "code": VIOLATION_PALACE_TOKEN,
+                    "sentenceIndex": position,
+                    "sentence": sentence,
+                    "token": claim["text"],
+                    "message": (
+                        f"“{claim['text']}” là cụm ghép lớp và bị cấm. Dùng đúng một trong ba nhãn: "
+                        f"“{claim['palace']} gốc”, “{claim['palace']} của bàn đại vận”, hoặc "
+                        f"“Lưu {claim['palace']} năm <năm>”."
+                    ),
+                }
+            )
+    for bare in _bare_palaces(sentence, spans):
+        out.append(
+            {
+                "code": VIOLATION_PALACE_TOKEN,
+                "sentenceIndex": position,
+                "sentence": sentence,
+                "token": bare,
+                "message": (
+                    f"Tên cung “{bare}” đứng trần trong một câu có tứ hóa. Mọi tên cung phải kèm "
+                    f"nhãn lớp: “{bare} gốc”, “{bare} của bàn đại vận”, hoặc “Lưu {bare} năm <năm>”."
+                ),
+            }
+        )
+    return out
+
+
+def _palace_layer_violations(
+    sentence: str,
+    position: int,
+    claims: list[dict],
+    matched: list[dict],
+    scope: int | None,
+    annual: Cycle | None,
+) -> list[dict]:
+    """Each labelled palace is checked against ``palace_map`` for the layer its label names.
+
+    The decade check is scoped to the đại vận the sentence is about; when that cannot be resolved, a
+    palace is rejected only if it is wrong for every candidate period, and the message says which
+    periods were considered rather than pretending to know which was meant.
+    """
+    out: list[dict] = []
+    for claim in claims:
+        layer = claim.get("layer")
+        if layer is None:
+            continue  # composite tokens are handled as a label violation, not a mapping one
+        claimed = _strip_tones(claim["palace"])
+
+        if layer == LAYER_ANNUAL:
+            year = claim.get("year")
+            if annual is None or annual.year is None or int(year) != int(annual.year):
+                out.append(
+                    {
+                        "code": VIOLATION_ANNUAL_UNRESOLVED,
+                        "sentenceIndex": position,
+                        "sentence": sentence,
+                        "token": claim["text"],
+                        "claimedYear": year,
+                        "chartYear": annual.year if annual else None,
+                        "message": (
+                            f"Lá số này chỉ an lưu niên cho năm {annual.year if annual else '?'}, "
+                            f"nên cung lưu niên năm {year} CHƯA được resolver xác nhận và không "
+                            "được khẳng định. An lại lá số cho năm đó rồi mới nói."
+                        ),
+                    }
+                )
+                continue
+            expected = {_strip_tones(record["annualPalace"]) for record in matched}
+            if expected and claimed not in expected:
+                sample = matched[0]
+                out.append(
+                    {
+                        "code": VIOLATION_LAYER_PALACE,
+                        "sentenceIndex": position,
+                        "sentence": sentence,
+                        "layer": LAYER_ANNUAL,
+                        "token": claim["text"],
+                        "star": sample["targetStar"],
+                        "transformation": sample["transformationVi"],
+                        "expected": sorted({record["annualPalace"] for record in matched}),
+                        "message": (
+                            f"{sample['transformationVi']} {sample['targetStar']} tại "
+                            f"{sample['targetBranchVi']} rơi vào "
+                            f"{palace_token(LAYER_ANNUAL, sample['annualPalace'], annual.year)}, "
+                            f"không phải cung đã nêu."
+                        ),
+                    }
+                )
+            continue
+
+        if layer == LAYER_NATAL:
+            expected = {_strip_tones(record["natalPalace"]) for record in matched}
+            if expected and claimed not in expected:
+                sample = matched[0]
+                out.append(
+                    {
+                        "code": VIOLATION_LAYER_PALACE,
+                        "sentenceIndex": position,
+                        "sentence": sentence,
+                        "layer": LAYER_NATAL,
+                        "token": claim["text"],
+                        "star": sample["targetStar"],
+                        "transformation": sample["transformationVi"],
+                        "expected": sorted({record["natalPalace"] for record in matched}),
+                        "message": (
+                            f"{sample['transformationVi']} {sample['targetStar']} tại "
+                            f"{sample['targetBranchVi']} đứng ở "
+                            f"{palace_token(LAYER_NATAL, sample['natalPalace'])}, không phải cung đã nêu."
+                        ),
+                    }
+                )
+            continue
+
+        # LAYER_DECADE
+        scoped = [
+            record
+            for record in matched
+            if scope is None or _decade_index_of(record) == scope
+        ]
+        if not scoped:
+            scoped = matched
+        expected = {_strip_tones(record["decadePalace"]) for record in scoped}
+        if expected and claimed not in expected:
+            sample = scoped[0]
+            names = sorted(
+                {
+                    f"{record['decadePalace']} ({record['decadeCycleLabel'] or record['sourceCycleLabel']})"
+                    for record in scoped
+                }
+            )
+            out.append(
+                {
+                    "code": VIOLATION_LAYER_PALACE,
+                    "sentenceIndex": position,
+                    "sentence": sentence,
+                    "layer": LAYER_DECADE,
+                    "token": claim["text"],
+                    "star": sample["targetStar"],
+                    "transformation": sample["transformationVi"],
+                    "periodIndex": scope,
+                    "expected": names,
+                    "message": (
+                        f"{sample['transformationVi']} {sample['targetStar']} tại "
+                        f"{sample['targetBranchVi']} nằm ở "
+                        f"{palace_token(LAYER_DECADE, sample['decadePalace'])}, chồng lên "
+                        f"{palace_token(LAYER_NATAL, sample['natalPalace'])} — không phải cung đã nêu."
+                        if scope is not None
+                        else (
+                            f"{sample['transformationVi']} {sample['targetStar']} không nằm ở cung "
+                            f"đã nêu trong bất kỳ đại vận nào; các cung đúng: {', '.join(names)}."
+                        )
+                    ),
+                }
+            )
+    return out
+
+
+def _decade_index_of(record: dict) -> int | None:
+    """The đại vận number a record's decade palace belongs to, read off its cycle id."""
+    cycle_id = record.get("decadeCycleId") or ""
+    parts = cycle_id.split(":")
+    if len(parts) >= 2 and parts[0] == "DECADE":
+        try:
+            return int(parts[1])
+        except ValueError:
+            return None
+    return None
 
 
 def _decade_expectations(chart: dict) -> list[dict]:
@@ -1223,149 +1971,6 @@ def _period_in_sentence(sentence: str, expectations: list[dict]) -> int | None:
         if len(hits) == 1:
             return hits.pop()
     return None
-
-
-def validate_narrative(text: str, chart: dict, period_index: int | None = None) -> list[dict]:
-    """Every rule violation in a generated reading, as records a caller can act on.
-
-    This is the gate the acceptance criteria describe. It is deliberately conservative — it only
-    fires when a sentence names a star, a transformation and a layer palace together, so ordinary
-    prose is never rewritten by accident — and it is deliberately unforgiving about the five things
-    that must never ship again.
-
-    ``period_index`` scopes the decade check to the đại vận being written about, when the caller
-    knows it. Without it the period is resolved from each sentence's own age span or years, and if
-    that fails a palace is only rejected when it is wrong for *every* candidate period.
-    """
-    violations: list[dict] = []
-    sentences = _sentences(text)
-    expectations = _decade_expectations(chart)
-
-    for position, sentence in enumerate(sentences):
-        flat = _strip_tones(sentence)
-
-        # §9 — a decade-layer palace claim must match the decade palace mapping, not the natal one.
-        named = _LAYER_PALACE_RE.findall(sentence)
-        if named:
-            claimed = {_strip_tones(match[0]) for match in named}
-            scope = period_index if period_index is not None else _period_in_sentence(
-                sentence, expectations
-            )
-            for exp in expectations:
-                if scope is not None and exp["index"] != scope:
-                    continue
-                if _strip_tones(exp["star"]) not in flat:
-                    continue
-                if _strip_tones(exp["label"]) not in flat:
-                    continue
-                if scope is None:
-                    # Ambiguous period: reject only a palace no candidate period supports, and say
-                    # which periods were considered rather than pretending to know which was meant.
-                    candidates = [
-                        other
-                        for other in expectations
-                        if other["star"] == exp["star"] and other["label"] == exp["label"]
-                    ]
-                    supported = {_strip_tones(other["decadePalace"]) for other in candidates}
-                    if supported & claimed:
-                        break
-                    expected = sorted(
-                        {f"{other['decadePalace']} (đại vận {other['index']})" for other in candidates}
-                    )
-                else:
-                    if _strip_tones(exp["decadePalace"]) in claimed:
-                        break
-                    expected = [exp["decadePalace"]]
-                violations.append(
-                    {
-                        "code": VIOLATION_LAYER_PALACE,
-                        "sentenceIndex": position,
-                        "sentence": sentence,
-                        "star": exp["star"],
-                        "transformation": exp["label"],
-                        "claimed": sorted(claimed),
-                        "expectedDecadePalace": exp["decadePalace"] if scope is not None else "",
-                        "candidates": expected,
-                        "natalPalace": exp["natalPalace"],
-                        "periodIndex": exp["index"] if scope is not None else None,
-                        "message": (
-                            f"{exp['label']} {exp['star']} nằm tại cung {exp['decadePalace']} của "
-                            f"bàn đại vận ({exp['branchName']}), chồng lên cung gốc "
-                            f"{exp['natalPalace']} — không phải cung đã nêu."
-                            if scope is not None
-                            else (
-                                f"{exp['label']} {exp['star']} không nằm ở cung vận đã nêu trong bất "
-                                f"kỳ đại vận nào; các cung đúng là: {', '.join(expected)}."
-                            )
-                        ),
-                    }
-                )
-                break
-
-        for pattern, what in _SCALAR_PATTERNS:
-            if pattern.search(sentence):
-                violations.append(
-                    {
-                        "code": VIOLATION_SCALAR,
-                        "sentenceIndex": position,
-                        "sentence": sentence,
-                        "message": f"Rule 0: không được dùng {what} để biểu diễn cát–hung hay cường độ.",
-                    }
-                )
-                break
-
-        if "khoa giai ky" in flat and not _khoa_giai_ky_allowed(chart):
-            violations.append(
-                {
-                    "code": VIOLATION_AUTO_KHOA_GIAI_KY,
-                    "sentenceIndex": position,
-                    "sentence": sentence,
-                    "message": (
-                        "Không có named rule KHOA_GIAI_KY_* cho tổ hợp này, nên không được dùng cụm "
-                        "'Khoa giải Kỵ'; phải đọc hai hóa như hai lớp độc lập."
-                    ),
-                }
-            )
-
-        if any(pattern.search(sentence) for pattern in _ABSOLUTE_PATTERNS):
-            violations.append(
-                {
-                    "code": VIOLATION_ABSOLUTE_CLAIM,
-                    "sentenceIndex": position,
-                    "sentence": sentence,
-                    "message": "Không được kết luận chắc chắn hao hụt / chắc chắn không hao hụt.",
-                }
-            )
-
-        if any(pattern.search(sentence) for pattern in _CANCELLATION_PATTERNS):
-            violations.append(
-                {
-                    "code": VIOLATION_CROSS_LAYER_CANCELLATION,
-                    "sentenceIndex": position,
-                    "sentence": sentence,
-                    "message": (
-                        "Không được nói một hóa xóa/thắng hóa kia; tương tác chéo lớp phải có "
-                        "relation type và named rule."
-                    ),
-                }
-            )
-
-        if "cu mon" in flat and "ky" in flat and any(
-            _strip_tones(word) in flat for word in _CAREER_WORDS
-        ):
-            violations.append(
-                {
-                    "code": VIOLATION_AUTO_CAREER,
-                    "sentenceIndex": position,
-                    "sentence": sentence,
-                    "message": (
-                        "Cự Môn Hóa Kỵ không được tự động chuyển thành nghề nói / tư vấn / pháp lý / "
-                        "bán hàng — kết luận nghề nghiệp chỉ phát từ cung nghề nghiệp và một rule có nguồn."
-                    ),
-                }
-            )
-
-    return violations
 
 
 def _khoa_giai_ky_allowed(chart: dict) -> bool:
@@ -1475,13 +2080,21 @@ def synthesize_chart(chart: dict, period_index: int | None = None) -> dict:
 
 
 def dependency_report(chart: dict, period_index: int | None = None) -> dict:
-    """§14 — what the old ruleset would have said, what the new one says, and what was dropped."""
+    """§14 — what the old ruleset would have said, what the new one says, and what was dropped.
+
+    Carries the §1 provenance trace as well: one row per transformation span with the cycle, the
+    stems, the branch and every layer's derived palace, which is what an audit reads *before*
+    changing anything.
+    """
     layer = synthesize_chart(chart, period_index)
     return {
         "rulesetId": RULESET_ID,
         "version": RULESET_VERSION,
         "removedRules": REMOVED_RULES,
         "modules": MODULES,
+        "cycles": [c.to_dict() for c in cycles(chart)],
+        "provenanceTrace": provenance_trace(chart, period_index, all_periods=True),
+        "transformationRecords": transformation_records(chart, period_index, all_periods=True),
         "spans": [
             {
                 "narrativeSpanId": r["narrativeSpanId"],
@@ -1508,11 +2121,21 @@ def dependency_report(chart: dict, period_index: int | None = None) -> dict:
 # --- The brief the model reads --------------------------------------------------------------------
 
 
-def brief_lines(chart: dict, period_index: int | None = None) -> list[str]:
+def brief_lines(
+    chart: dict,
+    period_index: int | None = None,
+    focus_layer: str | None = None,
+    all_periods: bool = False,
+) -> list[str]:
     """The synthesis layer, written into the chart brief as constraints and records.
 
     Everything here is engine-computed. The model's job is to *say* these records in Vietnamese, not
     to combine them — combining is what produced the conclusions nobody could trace.
+
+    ``focus_layer`` is chosen by the calling section, never by the model, and decides which
+    pre-rendered palace token every sentence of that section must use. Handing over the finished
+    token is the point: a model that is given a palace name and a layer will eventually staple them
+    together itself, and "Mệnh vận" is what that looks like.
     """
     layer = synthesize_chart(chart, period_index)
     modules = "; ".join(
@@ -1532,9 +2155,41 @@ def brief_lines(chart: dict, period_index: int | None = None) -> list[str]:
         "ứng chỉ được lấy trong: " + ", ".join(VOID_EFFECTS) + ", và chỉ khi có named rule.",
         "KHÔNG tự động 'Khoa giải Kỵ'. Nếu không có named rule KHOA_GIAI_KY_* thì phải đọc Khoa và Kỵ "
         "như hai lớp độc lập, và tuyệt đối không nói Khoa xóa Kỵ hay bảo đảm không tổn thất.",
-        "TÊN CUNG PHẢI GHI RÕ LỚP: mỗi câu 'Hóa X vào cung Y' phải nói rõ hóa thuộc lớp nào, sao ở địa "
-        "chi nào, cung nào trong bàn nguyên cục và cung nào trong bàn đại vận / lưu niên.",
+        "NHÃN TÊN CUNG — CHỈ CÓ BA DẠNG HỢP LỆ, và bảng dưới đây đã ghi sẵn nhãn cho từng hóa: "
+        "“<cung> gốc” (bàn nguyên cục), “<cung> của bàn đại vận”, “Lưu <cung> năm <năm>”. "
+        "CẤM tên cung đứng trần trong câu có tứ hóa, và CẤM mọi cụm ghép lớp kiểu “Mệnh vận”, "
+        "“Phúc Đức vận”, “Tài Bạch hạn”. Chép nguyên nhãn trong bảng, KHÔNG tự ghép tên cung với "
+        "tên lớp và KHÔNG tự an lại cung.",
+        "CẤM khẳng định cung lưu niên của một năm mà lá số này chưa an (lá số chỉ an một năm xem). "
+        "Muốn nói về năm khác thì phải an lại lá số cho năm đó.",
     ]
+    if focus_layer:
+        lines.append(
+            f"LỚP BÁO CÁO CỦA MỤC NÀY (do hệ thống chọn, KHÔNG được tự đổi): {focus_layer}. Mọi câu "
+            f"có tên cung trong mục này phải nêu nhãn {_focus_hint(focus_layer, annual_cycle(chart))} "
+            "ít nhất một lần; các lớp khác chỉ được nhắc kèm, đúng nhãn của chúng."
+        )
+    records = transformation_records(chart, period_index, focus_layer, all_periods)
+    if records:
+        lines.append(
+            "BẢNG TỨ HÓA THEO NGUỒN (mỗi dòng là MỘT record riêng — hai hóa giống nhau nhưng khác "
+            "source_cycle_id là hai chuyện khác nhau, không được gộp; nhãn cung đã render sẵn, chỉ "
+            "việc chép):"
+        )
+        for record in records:
+            lines.append(
+                f"    • [{record['sourceCycleId']}] {record['transformationVi']} "
+                f"{record['targetStar']} tại {record['targetBranchVi']} "
+                f"(can nguồn hóa: {record['transformationSourceStem']}; can của cung: "
+                f"{record['palaceStemAtBranch']}) → "
+                f"{record['palaceTokens'][LAYER_NATAL]} · {record['palaceTokens'][LAYER_DECADE]} "
+                f"({record['decadeCycleLabel']}) · {record['palaceTokens'][LAYER_ANNUAL]}"
+                + (
+                    f" · NHÃN PHẢI DÙNG Ở MỤC NÀY: {record['emittedPalaceToken']}"
+                    if record["emittedPalaceToken"]
+                    else ""
+                )
+            )
     if layer["records"]:
         lines.append(
             "BẢN GHI TỔNG HỢP (đã tính sẵn — mỗi kết luận tổng hợp PHẢI render từ một bản ghi ở đây, "

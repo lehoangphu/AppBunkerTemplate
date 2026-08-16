@@ -25,7 +25,7 @@ webapp/fate_reader/
   pdf.py                            # the PDF renderer behind /api/export-pdf (fpdf2 + the embedded DejaVu font)
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude (by date, and by Julian date for solving term instants)
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
-  synthesis.py                      # the ruleset layer: module source table, machine-readable propositions (one palace field PER LAYER), the whitelist of named interaction rules, the synthesis records with narrative_span_id, the cross-layer relation types, and the narrative validator
+  synthesis.py                      # the ruleset layer: module source table, cycles and palace maps (a palace name is DERIVED, never stored), machine-readable propositions, the whitelist of named interaction rules, transformation records keyed by source_cycle_id, the provenance trace, the three palace tokens, and the narrative validator
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
   bazi.py                           # the Bát Tự luck run: pillars from the month pillar, khởi vận from the solar terms, the prompt block, and the asserts (continuity in the 60 cycle, no repeated pillar, no "repeat" claim at this layer)
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries (whole-panel and per SUMMARY_GROUPS) + per-aspect deep detail + đại vận readings, chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup; retries a busy model (429/5xx)
@@ -44,7 +44,7 @@ webapp/fate_reader/
 
 webapp/tools/
   check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity, the Tử Vi/Bát Tự type separation, the six cases every named rule owes, Rule 0, and the five golden ruleset fixtures); exits non-zero on failure
-  fate_reader_dependency_report.py  # dev-only: what the ruleset refactor removed, what replaced it, every synthesis record for a chart, and every combination still returning NO_SYNTHESIS_RULE (--json for the machine-readable form)
+  fate_reader_dependency_report.py  # dev-only: the §1 provenance trace (--trace), what the ruleset refactor removed, what replaced it, every synthesis record for a chart, and every combination still returning NO_SYNTHESIS_RULE (--json for the machine-readable form)
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -662,12 +662,70 @@ Thìn, chồng lên cung gốc Quan Lộc"*. The validator resolves which đại
 age span or the years it names; when that is ambiguous it rejects only a palace that is wrong for
 every candidate period, so it never guesses.
 
-#### The validator, and what happens when a reading breaks a rule
+#### Palace names are derived, and they are always labelled
 
-`validate_narrative(text, chart, period_index=None)` returns one record per violation
-(`LAYER_PALACE_MISMATCH`, `TU_VI_SCALAR`, `AUTOMATIC_KHOA_GIAI_KY`, `ABSOLUTE_CLAIM`,
+The first pass separated the three layers into their own fields. The audit that followed asked the
+harder question — *where does a palace name in a sentence actually come from?* — and closed the
+remaining gaps.
+
+**A palace name is a function, not a value.** `palace = palace_map[layer][branch]`, and
+`derive_palace()` is the only sanctioned way to obtain one. There is no `report_palace` and no
+free-form `active_palace` that could hold an answer from another layer. The maps come from a
+**cycle**: `natal_cycle()`, `decade_cycles()` (twelve of them) and `annual_cycle()`, each carrying
+its own `menh_branch` and its own stem.
+
+**Two cycles that share a stem are still two cycles.** `source_cycle_id` (`NATAL:Đinh Mão`,
+`DECADE:3:23-32:Nhâm`, `ANNUAL:2026:Bính`) is on every transformation record, and records are keyed
+on it. On the reference profile the 3–12 and 23–32 đại vận are *both* Nhâm, so both send Hóa Quyền
+to Tử Vi at Thìn — and the decade palace is **Quan Lộc** in the first and **Phúc Đức** in the
+second. Merging them on (star, transformation, stem) makes that difference unrepresentable, which is
+why `transformation_records()` never does.
+
+**`palace_stem_at_branch` and `transformation_source_stem` are different fields.** They coincide for
+a đại vận (a period's stem *is* its palace's stem), which is exactly what made one shared field look
+harmless until a natal or annual transformation landed in that palace.
+
+**§5 — three labels, and nothing else.** `palace_token()` renders `<cung> gốc`,
+`<cung> của bàn đại vận` and `Lưu <cung> năm <năm>`. A bare palace name in a sentence that makes a
+transformation claim is rejected (`PALACE_TOKEN_UNQUALIFIED`), and so is a fused label —
+"Mệnh vận", "Phúc Đức vận", "Tài Bạch hạn". The brief hands the model the **finished token** for
+every transformation rather than a name plus a layer word, because a model given the two parts will
+eventually staple them together.
+
+**§2 — the section controller picks the layer.** `interpret_dai_van_detail` reports
+`focus_layer=DECADE` for one named period; the aspect readings report `focus_layer=NATAL`; the đại
+vận overview spans every period (`all_periods=True`) and imposes no single focus. A transformation
+claim in a focused section that names palaces without naming the focus layer's is
+`FOCUS_LAYER_NOT_REPORTED` — the model is never left to choose the layer. (The JSON aspect-summary
+path validates grammar and correctness but does not enforce focus: with no regeneration available
+there, enforcing it would delete a sentence instead of fixing it.)
+
+**§6 — an annual palace is only asserted for the year the chart was cast for.** A chart carries one
+lưu niên. A sentence naming `Lưu <cung> năm 2012` on a chart cast for 2026 is
+`ANNUAL_PALACE_UNRESOLVED`: recast the chart for that year, or do not claim it. Nothing is
+hard-coded.
+
+**§1 — the provenance trace.** `provenance_trace()` emits one row per transformation span with
+`source_layer`, `source_cycle_id`, `source_stem`, `palace_stem_at_branch`, `target_star`,
+`target_branch`, `natal_palace`, `decade_palace`, `annual_palace`, `focus_layer`, the emitted palace
+token and a `narrative_span_id`. Read it *before* changing anything:
+
+```powershell
+cd webapp
+python tools\fate_reader_dependency_report.py --trace --period 3
+```
+
+It is also `POST /api/synthesis` with `trace: true`, and it is embedded in the dependency report.
+
+
+
+`validate_narrative(text, chart, period_index=None, focus_layer=None)` returns one record per
+violation (`LAYER_PALACE_MISMATCH`, `PALACE_TOKEN_UNQUALIFIED`, `ANNUAL_PALACE_UNRESOLVED`,
+`FOCUS_LAYER_NOT_REPORTED`, `TU_VI_SCALAR`, `AUTOMATIC_KHOA_GIAI_KY`, `ABSOLUTE_CLAIM`,
 `AUTOMATIC_CAREER_CLAIM`, `CROSS_LAYER_CANCELLATION`), each with the sentence, its index and the
-correct answer. Every prose path in `llm.py` runs through `_respond_checked()`: on a violation the
+correct answer. It only inspects sentences that make a **transformation claim** — one that names a
+star and its hóa — so ordinary palace prose is never touched. Every prose path in `llm.py` runs
+through `_respond_checked()`: on a violation the
 reading is **regenerated once** with the violations quoted back (`correction_prompt`), and if it
 still violates, the offending sentences are dropped (`strip_violations`) and the drop is logged. The
 aspect-summary path validates each aspect's prose inside the JSON envelope the same way. A missing
@@ -683,9 +741,11 @@ lý / bán hàng" (a career conclusion may only come from the career palace with
   synthesis record** with its rule id, tags, forbidden claims and span id. The model's job is to say
   those records in Vietnamese, not to combine facts itself.
 - `POST /api/synthesis` returns `{ruleset, records, crossLayer, noSynthesisRule, counts}` for a
-  chart (`periodIndex` to include one đại vận; `report: true` for the dependency report).
+  chart (`periodIndex` to include one đại vận; `report: true` for the dependency report, which also
+  carries the cycles, the provenance trace and every transformation record; `trace: true` for the
+  trace on its own).
 - `POST /api/validate` checks arbitrary reading text against a chart — paste a paragraph from an old
-  PDF and be told which rule it breaks.
+  PDF and be told which rule it breaks. Takes an optional `periodIndex` and `focusLayer`.
 - `pdf.py` stamps the ruleset id + version, the six module sources with their authority levels, and
   the synthesis policy onto the export and into the PDF metadata.
 - `tools/fate_reader_dependency_report.py` prints (or `--json` emits) the dependency report: removed
@@ -706,6 +766,22 @@ palace, different layer, conflict, no-rule — each also a reverse test (drop a 
 must go dark), built from **minimal synthetic fixtures** so an unrelated star on a real chart cannot
 fire the rule for the wrong reason. On top of that sit the five golden fixtures (A–E) on the real
 profile, the Rule 0 checks, the module-declaration checks and the palace-per-layer checks.
+
+The audit added a provenance suite and seven **mutation tests**, each of which must fail:
+
+| Mutation | Expected |
+| -------- | -------- |
+| The annual palace used for a đại vận hóa | `LAYER_PALACE_MISMATCH` |
+| The natal palace used for a đại vận hóa | `LAYER_PALACE_MISMATCH` |
+| The right palace with the wrong layer suffix (`Phúc Đức gốc`) | `LAYER_PALACE_MISMATCH` |
+| A bare palace name in a transformation claim | `PALACE_TOKEN_UNQUALIFIED` |
+| A fused label (`Mệnh vận`) | `PALACE_TOKEN_UNQUALIFIED` |
+| A lưu niên palace for a year the chart was not cast for | `ANNUAL_PALACE_UNRESOLVED` |
+| A focused section that never names its own layer | `FOCUS_LAYER_NOT_REPORTED` |
+
+plus the two reverse tests (the sanctioned sentence passes; prose with no hóa is untouched), the
+"two cycles sharing a stem stay two records" check, and the "one branch, three different palaces
+across the three layers" check.
 
 ### The độ sáng table is pinned to one source
 

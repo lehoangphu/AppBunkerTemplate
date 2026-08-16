@@ -408,6 +408,17 @@ def register_api(bp) -> None:
         try:
             if data.get("report"):
                 return jsonify(synthesis.dependency_report(chart, index))
+            if data.get("trace"):
+                # The §1 audit view on its own: one row per transformation span, with the cycle,
+                # both stems, the branch and every layer's derived palace.
+                return jsonify(
+                    {
+                        "cycles": [c.to_dict() for c in synthesis.cycles(chart)],
+                        "trace": synthesis.provenance_trace(
+                            chart, index, data.get("focusLayer"), all_periods=True
+                        ),
+                    }
+                )
             return jsonify(synthesis.synthesize_chart(chart, index))
         except _CHART_ERRORS:
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
@@ -425,8 +436,16 @@ def register_api(bp) -> None:
         text = data.get("text")
         if not isinstance(chart, dict) or not isinstance(text, str):
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        period = data.get("periodIndex")
         try:
-            violations = synthesis.validate_narrative(text, chart)
+            index = int(period) if period is not None else None
+        except (TypeError, ValueError):
+            index = None
+        focus = data.get("focusLayer")
+        try:
+            violations = synthesis.validate_narrative(
+                text, chart, index, focus if isinstance(focus, str) else None
+            )
         except _CHART_ERRORS:
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         return jsonify({"ok": not violations, "violations": violations, "count": len(violations)})

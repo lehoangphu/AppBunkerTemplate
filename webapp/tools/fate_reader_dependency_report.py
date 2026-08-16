@@ -27,6 +27,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fate_reader import synthesis, tuvi  # noqa: E402
 
 
+def _print_trace(report: dict) -> None:
+    """§1 — the provenance trace, printed before anything is changed."""
+    print("\nPROVENANCE TRACE (mỗi dòng là một narrative span có tứ hóa và tên cung):")
+    header = (
+        f"{'source_layer':<8} {'source_cycle_id':<26} {'src_stem':<8} {'palace_stem':<11} "
+        f"{'hóa':<10} {'sao':<12} {'chi':<6} {'natal':<11} {'decade':<11} {'annual':<11} "
+        f"{'focus':<7} token"
+    )
+    print(header)
+    print("-" * len(header))
+    for row in report.get("provenanceTrace") or []:
+        print(
+            f"{row['sourceLayer']:<8} {row['sourceCycleId']:<26} {row['sourceStem']:<8} "
+            f"{row['palaceStemAtBranch']:<11} {row['transformation']:<10} {row['targetStar']:<12} "
+            f"{row['targetBranch']:<6} {row['natalPalace']:<11} {row['decadePalace']:<11} "
+            f"{row['annualPalace']:<11} {row['focusLayer']:<7} {row['emittedPalaceToken']}"
+        )
+
+
 def _print_human(report: dict) -> None:
     print(f"Ruleset: {report['rulesetId']} v{report['version']}")
     print("\nModule nguồn:")
@@ -87,6 +106,11 @@ def main() -> int:
     parser.add_argument("view", nargs="?", type=int, default=2026)
     parser.add_argument("--period", type=int, default=None, help="chỉ số đại vận cần đưa vào báo cáo")
     parser.add_argument("--json", action="store_true", help="in báo cáo dạng JSON")
+    parser.add_argument(
+        "--trace",
+        action="store_true",
+        help="chỉ in provenance trace (§1) — đọc trước khi sửa bất cứ thứ gì",
+    )
     args = parser.parse_args()
 
     chart = tuvi.build_chart(
@@ -95,7 +119,10 @@ def main() -> int:
     report = synthesis.dependency_report(chart, args.period)
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
+    elif args.trace:
+        _print_trace(report)
     else:
+        _print_trace(report)
         _print_human(report)
     return 0
 
