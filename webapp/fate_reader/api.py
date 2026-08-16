@@ -13,6 +13,7 @@ every AI call, so the server keeps no per-user state and any worker can serve an
 from __future__ import annotations
 
 import base64
+import logging
 import re
 
 from flask import Response, jsonify, request
@@ -20,6 +21,8 @@ from flask import Response, jsonify, request
 import auth
 
 from . import cache, compare, llm, mailer, pdf, speech, store, synthesis, translate, tuvi
+
+_log = logging.getLogger(__name__)
 
 _MIN_YEAR = 1900
 _MAX_YEAR = 2100
@@ -123,6 +126,60 @@ def _speech_sdk_url() -> str:
     from flask import url_for
 
     return url_for("fate_reader.static", filename="vendor/speech.sdk.bundle-min.js")
+
+
+def _document_gate(doc: dict) -> dict:
+    """Repair the fact tokens of a whole assembled document, and log what it still disagrees on.
+
+    Each section was validated when it was generated, one section at a time, which is the only
+    question a generator can answer: *is this sentence true?* The defect that reached a reader was a
+    different one — page 20 said Kỷ is Thiên Tài and page 29 said Chính Tài, and **both sentences
+    were well-formed**. A contradiction between two pages exists only in the document, so the
+    document is where it has to be caught, and export is the one moment the whole document exists in
+    one place on the server.
+
+    Needs ``chartData`` (the chart object the client already holds) to know which of two readings is
+    the right one; without it the document is passed through untouched, exactly as before, because a
+    PDF that fails to export is a worse outcome than one carrying a label this pass would have
+    tidied.
+    """
+    chart = doc.get("chartData")
+    if not isinstance(chart, dict) or not doc.get("sections"):
+        return doc
+    try:
+        sections = [
+            {"title": str((raw or {}).get("title") or ""),
+             "text": "\n".join(str(line) for line in ((raw or {}).get("lines") or []))}
+            for raw in doc.get("sections") or []
+            if isinstance(raw, dict)
+        ]
+        fixed, repairs = synthesis.repair_document(sections, chart)
+        remaining = synthesis.validate_document(fixed, chart)
+    except _CHART_ERRORS + (AttributeError, re.error):
+        _log.exception("fate_reader: document gate failed")
+        return doc
+    if repairs:
+        _log.warning(
+            "fate_reader: document export repaired %d fact token(s) %s",
+            len(repairs),
+            [f"{r.get('section')}: {r.get('from')} → {r.get('to')}" for r in repairs],
+        )
+    if remaining:
+        # Reported, not removed: an inconsistency the engine cannot arbitrate is a finding for a
+        # human, and deleting half a reader's document to hide it would be the wrong trade.
+        _log.warning(
+            "fate_reader: document export still inconsistent: %s",
+            [v.get("message") for v in remaining],
+        )
+    out = dict(doc)
+    out["sections"] = [
+        {**raw, "lines": (fixed[index]["text"].split("\n") if index < len(fixed)
+                          else (raw.get("lines") or []))}
+        for index, raw in enumerate(
+            [s for s in (doc.get("sections") or []) if isinstance(s, dict)]
+        )
+    ]
+    return out
 
 
 def register_api(bp) -> None:
@@ -429,12 +486,21 @@ def register_api(bp) -> None:
 
         The same validator the generation path runs, exposed so a reviewer can paste a paragraph
         from an old PDF and be told exactly which rule it breaks and what the right answer is.
+
+        Two shapes are accepted. ``text`` checks one passage. ``sections`` — ``{title: text}`` or a
+        list of ``{title, text}`` — checks a **whole document**: every section on its own *and* the
+        cross-section question no single section can answer, which is whether the same fact is
+        rendered the same way everywhere. That is the check that catches "Kỷ là Thiên Tài" on one
+        page and "Kỷ là Chính Tài" on another, and it is the cheapest of the lot.
         """
         data = request.get_json(silent=True) or {}
         lang = _lang(data)
         chart = data.get("chart")
         text = data.get("text")
-        if not isinstance(chart, dict) or not isinstance(text, str):
+        sections = data.get("sections")
+        if not isinstance(chart, dict) or not (
+            isinstance(text, str) or isinstance(sections, (dict, list))
+        ):
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         period = data.get("periodIndex")
         try:
@@ -443,9 +509,27 @@ def register_api(bp) -> None:
             index = None
         focus = data.get("focusLayer")
         try:
-            violations = synthesis.validate_narrative(
-                text, chart, index, focus if isinstance(focus, str) else None
-            )
+            if isinstance(sections, (dict, list)):
+                items = (
+                    [{"title": str(k), "text": str(v or "")} for k, v in sections.items()]
+                    if isinstance(sections, dict)
+                    else [
+                        raw if isinstance(raw, dict) else {"title": "", "text": str(raw or "")}
+                        for raw in sections
+                    ]
+                )
+                violations = []
+                for item in items:
+                    for found in synthesis.validate_narrative(
+                        str(item.get("text") or ""), chart, index,
+                        focus if isinstance(focus, str) else None,
+                    ):
+                        violations.append({**found, "section": item.get("title", "")})
+                violations.extend(synthesis.validate_document(items, chart, index))
+            else:
+                violations = synthesis.validate_narrative(
+                    text, chart, index, focus if isinstance(focus, str) else None
+                )
         except _CHART_ERRORS:
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         return jsonify({"ok": not violations, "violations": violations, "count": len(violations)})
@@ -599,9 +683,10 @@ def register_api(bp) -> None:
         """Render the sections the reader ticked as a PDF file and return it as a download.
 
         Body: ``{ title, subtitle, note?, noteLabel?, footer?, chartCaption?, sections: [{title,
-        lines: [...]}], chart?, lang }`` — the *same* rows the share-email renderers consume, so the
-        PDF and the email are one document in two skins. ``chart`` is an optional
-        ``data:image/png;base64,…`` URL drawn on a page of its own.
+        lines: [...]}], chart?, chartData?, lang }`` — the *same* rows the share-email renderers
+        consume, so the PDF and the email are one document in two skins. ``chart`` is an optional
+        ``data:image/png;base64,…`` URL drawn on a page of its own, and ``chartData`` is the chart
+        object itself, which lets the document gate below check the assembled reading as a whole.
 
         Answers 503 when the renderer is unavailable and 400 when nothing was selected, per the
         platform degradation rule — never a 500.
@@ -610,6 +695,7 @@ def register_api(bp) -> None:
         lang = _lang(data)
         if not pdf.is_available():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["pdf_off"]}), 503
+        data = _document_gate(data)
         try:
             blob = pdf.build(data)
         except pdf.PdfError:

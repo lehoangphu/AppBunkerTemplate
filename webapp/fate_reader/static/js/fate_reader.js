@@ -2850,6 +2850,10 @@
     var doc = buildPdfDoc(picked.selected, ($("fr-pdf-note").value || "").trim());
     if (!doc.sections.length && !picked.includeChart) { setPdfStatus(t("pdf.noSection"), true); return; }
     if (picked.includeChart) doc.chart = chartToPng() || undefined;
+    // The chart itself travels with the document so the server can check the assembled reading as a
+    // whole: each section was validated when it was generated, but "the same fact rendered two ways
+    // on two pages" is a contradiction that only exists once the pages sit in one file.
+    if (state.chart) doc.chartData = state.chart;
 
     var btn = $("fr-pdf-export");
     setButtonLoading(btn, true);

@@ -1156,6 +1156,174 @@ def check_lock_scope(chart: dict) -> None:
     check(voiced_head not in marriage, "brief của mục hôn nhân vẫn nêu lại khóa đọc")
 
 
+def check_fact_tokens(chart: dict) -> None:
+    """19. Every fact reaches prose as a token from the engine, and disagreeing with one is caught.
+
+    Three defects were found in one shipped reading, and all three are the same defect: a fact that
+    only existed as prose the model typed.
+
+    * **Thập thần** — the same can labelled Thiên Tài on two pages and Chính Tài on two others.
+    * **Hệ quy chiếu** — "mượn … từ Phu Thê gốc" about a chi that is Phụ Mẫu on the natal board and
+      Phu Thê only on the đại vận board: the right role wearing the other frame's suffix.
+    * **Khoa giải Kỵ** — a conclusion joining two hóa on page 2 that page 21 correctly refused.
+
+    Each is now pinned to a value the engine renders, so this checks the engine's answer, the lint
+    that finds a sentence disagreeing with it, the repair that fixes the ones with a single right
+    answer, and — the cheapest check of the lot — the document-level one that needs no astrology at
+    all: the same fact must be rendered the same way on every page.
+    """
+    # (a) the stem table itself. Ất khắc Kỷ, both yin → Thiên Tài; Ất khắc Mậu, opposite → Chính Tài.
+    check(tuvi.stem_ten_god("Ất", "Kỷ") == "Thiên Tài", "Ất → Kỷ phải là Thiên Tài (cùng cực âm)")
+    check(tuvi.stem_ten_god("Ất", "Mậu") == "Chính Tài", "Ất → Mậu phải là Chính Tài (khác cực)")
+    check(tuvi.stem_ten_god("Ất", "Ất") == "Tỷ Kiên", "Ất → Ất phải là Tỷ Kiên")
+    check(tuvi.stem_ten_god("Giáp", "Kỷ") == "Chính Tài", "Giáp → Kỷ phải là Chính Tài")
+    check(tuvi.stem_ten_god("Ất", "Tân") == "Thất Sát", "Ất → Tân phải là Thất Sát")
+    check(tuvi.stem_ten_god("Ất", "Nhâm") == "Chính Ấn", "Ất → Nhâm phải là Chính Ấn")
+    for day in tuvi.CAN:
+        table = tuvi.stem_ten_god_table(day)
+        check(len(table) == 10, f"bảng thập thần của nhật can {day} không đủ 10 can")
+        for stem, entry in table.items():
+            check(
+                tuvi.STEM_TEN_GOD_GROUP[entry["label"]] == entry["group"],
+                f"nhãn {entry['label']} ({day}→{stem}) không khớp nhóm {entry['group']}",
+            )
+    table = chart["elementBalance"]["stemTenGods"]
+    check(table["Kỷ"]["label"] == "Thiên Tài", "lá số mẫu (nhật can Ất): Kỷ phải là Thiên Tài")
+    check(table["Mậu"]["label"] == "Chính Tài", "lá số mẫu (nhật can Ất): Mậu phải là Chính Tài")
+
+    # And the brief must carry it, or the model is still being asked to derive the label itself.
+    brief = _chart_brief(chart)
+    check("BẢNG THẬP THẦN THEO CAN" in brief, "brief thiếu bảng thập thần theo can")
+    check("Kỷ = Thiên Tài" in brief, "brief không in nhãn thập thần đúng cho can Kỷ")
+
+    # (b) the borrow source is named as a chi wearing every frame's role, never as a bare palace.
+    sources = synthesis.vo_chinh_dieu_sources(chart)
+    check(sources.get(7) == 1, "cung Mùi vô chính diệu phải mượn từ xung chiếu Sửu")
+    frames = synthesis.branch_frames_text(chart, 1, 4)
+    check("Phụ Mẫu gốc" in frames, f"Sửu phải là Phụ Mẫu gốc, đang là {frames!r}")
+    check("Phu Thê của bàn đại vận" in frames, f"Sửu phải là Phu Thê của bàn đại vận 4: {frames!r}")
+    check("VÔ CHÍNH DIỆU" in brief and "Phụ Mẫu gốc" in brief,
+          "brief không in vai trò theo khung cho cung cho mượn")
+
+    # (c) the three reported sentences, each with the correct forms that must NOT be flagged.
+    borrowed_wrong = (
+        "Cung Mùi vô chính diệu, mượn Thái Dương và Thái Âm từ Phu Thê gốc, nên năm 2027 gắn với "
+        "thỏa thuận và phối hợp thân cận."
+    )
+    fixed, repairs = synthesis.repair_facts(borrowed_wrong, chart, 4)
+    check(
+        any(r["kind"] == synthesis.VIOLATION_PALACE_FRAME for r in repairs),
+        "lỗi trộn hệ quy chiếu ở câu mượn sao không được phát hiện",
+    )
+    check("Phu Thê của bàn đại vận" in fixed, f"nhãn khung chưa được sửa: {fixed!r}")
+    check("thỏa thuận và phối hợp thân cận" in fixed, "sửa nhãn khung không được đổi câu luận")
+    check(not synthesis.validate_narrative(fixed, chart, 4), "câu đã sửa vẫn còn vi phạm")
+    for right in (
+        "Cung Mùi vô chính diệu, mượn Thái Dương và Thái Âm từ Phụ Mẫu gốc.",
+        "Cung Mùi vô chính diệu, mượn Thái Dương và Thái Âm từ Phu Thê của bàn đại vận.",
+        "Hóa Khoa Thái Âm tại Sửu, tức Phụ Mẫu gốc, đi vào Phu Thê của bàn đại vận.",
+        # One chi, several palaces — only the apposed one is about that cell. A validator that
+        # assumed otherwise would delete a correct sentence, which is the worse failure.
+        "Mệnh gốc tại Tý, chiếu sang Thiên Di gốc và hợp với Tài Bạch gốc.",
+    ):
+        found = synthesis.validate_narrative(right, chart, 4)
+        check(not found, f"câu đúng bị từ chối: {right!r} → {[v['code'] for v in found]}")
+
+    # An unscoped đại vận claim may not be judged against the decade the reader happens to be in:
+    # the same chi is a different palace in every period, so with no period resolvable the check
+    # must stand down rather than rewrite a correct sentence about some other decade.
+    loose = "Cung Mùi vô chính diệu, mượn Thái Dương và Thái Âm từ Tài Bạch của bàn đại vận."
+    check(
+        not synthesis.validate_narrative(loose, chart),
+        "câu đại vận không xác định được kỳ vẫn bị phán xử theo đại vận hiện tại",
+    )
+    _, loose_repairs = synthesis.repair_facts(loose, chart)
+    check(not loose_repairs, "câu đại vận không xác định được kỳ vẫn bị sửa nhãn")
+
+    wrong_god = "Vận Bát Tự Kỷ Dậu 43-52 tuổi: can Kỷ là Chính Tài, tiền đến từ việc quản lý."
+    fixed, repairs = synthesis.repair_facts(wrong_god, chart)
+    check(
+        any(r["kind"] == synthesis.VIOLATION_TEN_GOD_LABEL for r in repairs),
+        "nhãn thập thần sai không được phát hiện",
+    )
+    check("Thiên Tài" in fixed and "Chính Tài" not in fixed, f"nhãn chưa được sửa: {fixed!r}")
+    check(
+        bool(synthesis.validate_narrative(wrong_god, chart)),
+        "validator không chặn nhãn thập thần sai khi không sửa",
+    )
+    for right in (
+        "Can Kỷ là Thiên Tài nên tiền đến từ việc quản lý.",
+        "Can Mậu là Chính Tài nên tiền đến đều đặn.",
+        # The grouped name says less but says nothing false, so it must be accepted as it stands.
+        "Can Kỷ là Tài, tức cái mình nắm được.",
+        # A statement about the chi's hidden stem is not a claim about the can. A looser pattern read
+        # this as "Kỷ = Thất Sát" and would have "repaired" a true sentence into a false one.
+        "Vận Bát Tự Kỷ Dậu — Thất Sát ẩn trong chi Dậu là áp lực từ bên ngoài.",
+    ):
+        found = synthesis.validate_narrative(right, chart)
+        check(not found, f"nhãn thập thần đúng bị từ chối: {right!r}")
+    # The engine's own rendering must be the shape the reader recognises, and must pass its own check.
+    rendered = "\n".join(bazi.luck_lines(chart.get("baziLuck"), "Ất"))
+    check("can Kỷ (Thiên Tài)" in rendered, f"luck_lines không in nhãn thập thần: {rendered[:200]!r}")
+    check(not synthesis.validate_narrative(rendered, chart), "chính dòng engine in ra lại vi phạm")
+
+    joined = "Khoa giải Kỵ nên cung đó phải luận nhẹ đi."
+    codes = {v["code"] for v in synthesis.validate_narrative(joined, chart, 1)}
+    check(synthesis.VIOLATION_AUTO_KHOA_GIAI_KY in codes, "cụm 'Khoa giải Kỵ' không bị chặn")
+    check(len(codes) == 1, f"một lỗi bị báo hai lần: {codes}")
+    # The general form: any conclusion verb joining two layers needs a named rule, not just this
+    # phrase — a paraphrase was all it took to walk past the literal check.
+    for paraphrase in (
+        "Hóa Khoa ở đây làm nhẹ Hóa Kỵ cùng cung.",
+        "Hóa Lộc bù lại Hóa Kỵ của bàn đại vận.",
+        "Hóa Quyền khuếch đại Hóa Kỵ tại cung đó.",
+    ):
+        codes = {v["code"] for v in synthesis.validate_narrative(paraphrase, chart, 1)}
+        check(
+            synthesis.VIOLATION_UNLICENSED_SYNTHESIS in codes,
+            f"câu ghép lớp không có quy tắc vẫn lọt: {paraphrase!r}",
+        )
+    check(
+        not synthesis.licensed_hoa_pairs(chart),
+        "ruleset hiện chưa có quy tắc nào cấp phép ghép hai hóa — không được tự cấp phép",
+    )
+    for allowed in (
+        "Hóa Khoa Thiên Phủ và Hóa Kỵ Vũ Khúc đồng cung nhưng được đọc là hai lớp độc lập.",
+        "Khoa không giải được Kỵ ở đây, nên hai lớp vẫn đọc riêng.",
+    ):
+        found = synthesis.validate_narrative(allowed, chart, 1)
+        check(not found, f"câu đúng chính sách bị từ chối: {allowed!r} → {found}")
+
+    # (d) the document check — one fact, one answer, across pages. It needs no astrology and on its
+    # own catches both the Kỷ/Mậu drift and the Khoa–Kỵ contradiction.
+    doc = {
+        "Trang 20": "Vận Bát Tự Kỷ Dậu: can Kỷ là Thiên Tài.",
+        "Trang 29": "Sang vận sau, can Kỷ là Chính Tài nên tiền vào đều.",
+        "Trang 2": "Khoa giải Kỵ nên cung đó luận nhẹ đi.",
+        "Trang 21": "Khoa không giải được Kỵ, hai lớp đọc độc lập.",
+    }
+    found = synthesis.validate_document(doc, chart)
+    kinds = {v["kind"] for v in found}
+    check("TEN_GOD" in kinds, "kiểm tra nhất quán không bắt được một can hai nhãn")
+    check("SYNTHESIS" in kinds, "kiểm tra nhất quán không bắt được hai câu trả lời cho Khoa–Kỵ")
+    check(
+        any("Thiên Tài" in (v.get("engine") or "") for v in found),
+        "báo cáo mâu thuẫn không nói engine chốt nhãn nào",
+    )
+    repaired, done = synthesis.repair_document(doc, chart)
+    check(bool(done), "sửa theo tài liệu không sửa được gì")
+    check(
+        not [v for v in synthesis.validate_document(repaired, chart) if v["kind"] == "TEN_GOD"],
+        "sau khi sửa vẫn còn một can hai nhãn",
+    )
+    consistent = {
+        "Trang 20": "Can Kỷ là Thiên Tài.",
+        "Trang 33": "Can Kỷ là Thiên Tài, tiền đến từ việc quản lý.",
+        "Trang 35": "Can Mậu là Chính Tài.",
+    }
+    check(not synthesis.validate_document(consistent, chart), "tài liệu nhất quán bị báo mâu thuẫn")
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -1207,6 +1375,7 @@ def main() -> int:
     check_provenance_and_labels(zyzy)
     check_reader_copy()
     check_lock_scope(zyzy)
+    check_fact_tokens(zyzy)
 
     if failures:
         print(f"{len(failures)} lỗi:")
@@ -1221,7 +1390,10 @@ def main() -> int:
         f"{len(synthesis.RULES)} quy tắc có tên qua đủ 6 ca kiểm thử, {len(synthesis.REMOVED_RULES)} "
         "quy tắc đã gỡ vẫn bị validator chặn, 5 golden fixture đều đúng, lớp provenance "
         "(cycle id, palace map, nhãn cung, 7 mutation test) đã được kiểm, bản đọc của người dùng "
-        "sạch mã nội bộ và chốt một ngôi xưng hô, và khóa đọc chỉ nói ở mục của chính nó."
+        "sạch mã nội bộ và chốt một ngôi xưng hô, khóa đọc chỉ nói ở mục của chính nó, và mọi dữ "
+        "kiện (nhãn thập thần, cặp chi–khung, câu ghép hai lớp) đều đi qua token của engine — sai "
+        "một nhãn thì bị bắt, sửa được thì sửa, và cùng một dữ kiện không được ghi hai kiểu trong "
+        "một bản đọc."
     )
     return 0
 

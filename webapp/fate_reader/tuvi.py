@@ -1923,6 +1923,10 @@ def _element_balance(pillars: list[dict], cuc: int) -> dict:
         # for this person, and the reading layers are required to go through them — see _ten_gods.
         "tenGods": ten_gods,
         "tenGodCounts": god_counts,
+        # The stem-level column: every thiên can as its precise label seen from this day master.
+        # Rendered by the engine so no layer has to derive it, and so the same stem can never be
+        # labelled two ways in one document — see ``stem_ten_god``.
+        "stemTenGods": stem_ten_god_table(day_can),
         "dayMaster": day_master,
         "locks": _reading_locks(counts, ten_gods, god_counts, day_master),
     }
@@ -1961,6 +1965,80 @@ TEN_GOD_MEANING = {
 # Sinh (generating) and khắc (controlling) cycles, as element → element.
 _SINH = {"Mộc": "Hỏa", "Hỏa": "Thổ", "Thổ": "Kim", "Kim": "Thủy", "Thủy": "Mộc"}
 _KHAC = {"Mộc": "Thổ", "Thổ": "Thủy", "Thủy": "Hỏa", "Hỏa": "Kim", "Kim": "Mộc"}
+
+
+# --- Thập thần at the STEM level: the one table, and the only place a label may come from ---------
+#
+# The grouped column above (``_ten_gods``) is deliberately polarity-free, because an *element tally*
+# carries no polarity: "Thổ 2" is two Thổ characters, some yin and some yang, so splitting it into
+# Chính Tài / Thiên Tài would invent precision the number does not have.
+#
+# A **stem** is a different matter. Given the day master, the label of a named stem — the stem of a
+# Bát Tự luck pillar, of a year, of a pillar — is fully determinate: same polarity is the thiên/偏
+# side, opposite polarity the chính/正 side, and no school places it differently. That determinacy is
+# exactly what was missing: nothing rendered these labels, so the text layer wrote them itself, and a
+# single shipped reading called Kỷ "Thiên Tài" on two pages and "Chính Tài" on two others — the same
+# stem, two labels, in one document. A fact that only exists as prose can disagree with itself.
+#
+# So the fact is rendered here, once, and every layer inserts it: the brief prints this table, and
+# ``synthesis`` verifies (and repairs) any label the prose still writes against it. The rule is
+# parameter-free — one lookup on (day stem polarity+element, other stem polarity+element).
+
+#: The ten precise labels, in the canonical order of the relation they name.
+STEM_TEN_GOD_ORDER = (
+    "Tỷ Kiên", "Kiếp Tài",      # same element as the day master
+    "Thực Thần", "Thương Quan",  # what the day master generates
+    "Thiên Tài", "Chính Tài",    # what the day master controls
+    "Thất Sát", "Chính Quan",    # what controls the day master
+    "Thiên Ấn", "Chính Ấn",      # what generates the day master
+)
+
+#: Which grouped relation each precise label belongs to, so the two columns can never drift apart.
+STEM_TEN_GOD_GROUP = {
+    "Tỷ Kiên": "Tỷ Kiếp", "Kiếp Tài": "Tỷ Kiếp",
+    "Thực Thần": "Thực Thương", "Thương Quan": "Thực Thương",
+    "Thiên Tài": "Tài", "Chính Tài": "Tài",
+    "Thất Sát": "Quan Sát", "Chính Quan": "Quan Sát",
+    "Thiên Ấn": "Ấn", "Chính Ấn": "Ấn",
+}
+
+#: Alternative names a reading may legitimately use for a precise label. Kept here so the validator
+#: accepts a synonym instead of "correcting" a right answer into a different right answer.
+STEM_TEN_GOD_ALIASES = {
+    "Thiên Quan": "Thất Sát",
+    "Kiêu Thần": "Thiên Ấn",
+}
+
+
+def stem_ten_god(day_can: str | int, other_can: str | int) -> str:
+    """The precise thập thần label of ``other_can`` seen from ``day_can``.
+
+    Same polarity → the thiên/偏 side (Tỷ Kiên, Thực Thần, Thiên Tài, Thất Sát, Thiên Ấn); opposite
+    polarity → the chính/正 side. Accepts either a stem name ("Ất") or its index.
+    """
+    day = CAN.index(day_can) if isinstance(day_can, str) else int(day_can)
+    other = CAN.index(other_can) if isinstance(other_can, str) else int(other_can)
+    day_element = _CAN_ELEMENT[day % 10]
+    other_element = _CAN_ELEMENT[other % 10]
+    same_polarity = (day % 2) == (other % 2)
+    if other_element == day_element:
+        return "Tỷ Kiên" if same_polarity else "Kiếp Tài"
+    if _SINH[day_element] == other_element:
+        return "Thực Thần" if same_polarity else "Thương Quan"
+    if _KHAC[day_element] == other_element:
+        return "Thiên Tài" if same_polarity else "Chính Tài"
+    if _KHAC[other_element] == day_element:
+        return "Thất Sát" if same_polarity else "Chính Quan"
+    return "Thiên Ấn" if same_polarity else "Chính Ấn"
+
+
+def stem_ten_god_table(day_can: str | int) -> dict:
+    """All ten stems as ``{stem: {"label", "group"}}`` for one day master — the renderable table."""
+    return {
+        can: {"label": label, "group": STEM_TEN_GOD_GROUP[label]}
+        for can in CAN
+        for label in (stem_ten_god(day_can, can),)
+    }
 
 # Vòng trường sinh of the ten THIÊN CAN (distinct from _TRANG_SINH_START above, which is keyed on the
 # Cục for the tử vi board). Yang stems run thuận from their Trường Sinh branch, yin stems nghịch —

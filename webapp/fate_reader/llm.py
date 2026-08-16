@@ -748,7 +748,12 @@ def _chart_brief(chart: dict, period_index: int | None = None,
         vcd = ""
         if palace.get("voChinhDieu"):
             borrowed = ", ".join(palace.get("borrowedStars") or []) or "không có chính tinh đối cung"
-            vcd = f" [VÔ CHÍNH DIỆU — mượn {borrowed} từ cung {palace.get('borrowedFrom', '')}]"
+            # The lending cell is named as a **chi with every frame's role spelled out**, never as a
+            # bare palace name. One cell wears a different name on each board — Sửu is Phụ Mẫu on the
+            # natal board and Phu Thê on đại vận 4 — and a reading that was handed only the chi went
+            # on to write "mượn … từ Phu Thê gốc": the right role, with the other frame's suffix.
+            source = _borrow_source_text(chart, palace, period_index)
+            vcd = f" [VÔ CHÍNH DIỆU — mượn {borrowed} từ cung {source}]"
         lines.append(
             f"- {palace['name']} ({palace['branchName']}){than}{dh_note}{vcd}: {_tiered_stars(palace)}"
         )
@@ -765,7 +770,7 @@ def _chart_brief(chart: dict, period_index: int | None = None,
     # The Bát Tự luck run sits with the thập thần layer it belongs to, not with the Tử Vi periods —
     # the two are printed apart on purpose, each labelled with its own system, because printing them
     # together is how a reading came to weigh a Tử Vi palace stem against the nhật chủ.
-    lines.extend(bazi.luck_lines(chart.get("baziLuck")))
+    lines.extend(bazi.luck_lines(chart.get("baziLuck"), (balance.get("dayMaster") or {}).get("can", "")))
     lines.extend(_structure_lines(chart))
     lines.extend(_relation_lines(chart))
     lines.extend(_tam_hop_lines(chart))
@@ -788,6 +793,25 @@ def _chart_brief(chart: dict, period_index: int | None = None,
             # rules and does not silently reconcile a conflicting tradition (per the source guidance).
             lines.append(f"Bộ quy tắc an sao: {rules.get('id', '')} — {note}")
     return "\n".join(lines)
+
+
+def _borrow_source_text(chart: dict, palace: dict, period_index: int | None = None) -> str:
+    """The lending cell of a vô chính diệu palace, as a chi with every frame's role attached.
+
+    ``Sửu (Phụ Mẫu gốc; Phu Thê của bàn đại vận; Lưu Tài Bạch năm 2026)`` — so the model inserts a
+    role that already carries its frame instead of choosing a suffix for a name it derived itself.
+    """
+    try:
+        branch = int(palace.get("branch", -1))
+    except (TypeError, ValueError):
+        branch = -1
+    if branch < 0:
+        return str(palace.get("borrowedFrom", ""))
+    try:
+        return synthesis.branch_frames_text(chart, (branch + 6) % 12, period_index)
+    except Exception:  # pragma: no cover — a brief must never fail to build.
+        _log.exception("fate_reader: borrow frame text failed")
+        return str(palace.get("borrowedFrom", ""))
 
 
 def _ten_god_lines(balance: dict, scope: tuple[str, ...] = ()) -> list[str]:
@@ -823,6 +847,26 @@ def _ten_god_lines(balance: dict, scope: tuple[str, ...] = ()) -> list[str]:
         + ", ".join(f"{g} {god_counts.get(g, 0)}" for g in TEN_GOD_ORDER)
         + "."
     ]
+
+    # The stem-level table. It is printed in full — all ten can — because the failure it fixes was
+    # not a missing instruction but a missing fact: nothing rendered these labels, so the text layer
+    # wrote them from memory and called the same can Thiên Tài on one page and Chính Tài on another.
+    # A label that is inserted from here cannot disagree with itself.
+    stem_gods = balance.get("stemTenGods") or {}
+    if stem_gods:
+        lines.append(
+            "BẢNG THẬP THẦN THEO CAN (do engine chốt từ nhật can — ĐÂY LÀ NGUỒN DUY NHẤT CỦA NHÃN "
+            "THẬP THẦN): "
+            + "; ".join(
+                f"{can} = {entry.get('label', '')} (nhóm {entry.get('group', '')})"
+                for can, entry in stem_gods.items()
+            )
+            + ". BẮT BUỘC: khi gọi tên thập thần của một can (can của trụ, của vận Bát Tự, của năm), "
+            "phải CHÉP ĐÚNG nhãn trong bảng này, không được tự suy ra và không được dùng nhãn khác "
+            "cho cùng một can ở hai chỗ. Cặp chính/thiên do âm dương quyết định: cùng cực với nhật "
+            "can là bên thiên (Thiên Tài, Thất Sát, Thiên Ấn, Thực Thần, Tỷ Kiên), khác cực là bên "
+            "chính (Chính Tài, Chính Quan, Chính Ấn, Thương Quan, Kiếp Tài)."
+        )
 
     day_master = balance.get("dayMaster") or {}
     if day_master:
@@ -1899,7 +1943,7 @@ def interpret_aspects_subset(chart: dict, wanted: list[str], lang: str = "vi") -
     for key, text in list(result.items()):
         if not text:
             continue
-        result[key] = _clean_output(text, lang)
+        result[key] = _clean_output(_repair(text, chart), lang)
         text = result[key]
         try:
             violations = synthesis.validate_narrative(text, chart)
@@ -3242,8 +3286,15 @@ def _respond_checked(
     Whatever survives that gate then goes through :func:`_clean_output`, which is the *presentation*
     gate: no internal id and no third-person pronoun reaches the reader, whichever branch above
     produced the text.
+
+    Before any of that, :func:`synthesis.repair_facts` rewrites the fact tokens whose right answer
+    the engine knows — a thập thần label that disagrees with the stem table, a palace role wearing
+    another frame's suffix. Both are one-word defects inside otherwise sound sentences, so repairing
+    beats both of the alternatives: a regeneration that costs a call and may reintroduce the error
+    elsewhere, and a drop that costs the reader the whole observation.
     """
     text = _respond(instructions, input_text, max_output_tokens, timeout=timeout)
+    text = _repair(text, chart, period_index)
     try:
         violations = synthesis.validate_narrative(text, chart, period_index, focus_layer)
     except Exception:  # pragma: no cover — never fail a reading because the validator did.
@@ -3265,6 +3316,7 @@ def _respond_checked(
         )
     except LLMError:
         return _clean_output(synthesis.strip_violations(text, violations), lang)
+    retry = _repair(retry, chart, period_index)
     remaining = synthesis.validate_narrative(retry, chart, period_index, focus_layer)
     if not remaining:
         return _clean_output(retry, lang)
@@ -3273,6 +3325,26 @@ def _respond_checked(
         len(remaining),
     )
     return _clean_output(synthesis.strip_violations(retry, remaining), lang)
+
+
+def _repair(text: str, chart: dict, period_index: int | None = None) -> str:
+    """``synthesis.repair_facts`` with the logging, and never fatal.
+
+    The log line matters as much as the repair: a rising repair count is the only sign that the
+    brief has stopped carrying a fact the model needs, and a silent fixer would hide exactly that.
+    """
+    try:
+        fixed, repairs = synthesis.repair_facts(text, chart, period_index)
+    except Exception:  # pragma: no cover — a reading must not fail because the repairer did.
+        _log.exception("fate_reader: fact repair failed")
+        return text
+    if repairs:
+        _log.warning(
+            "fate_reader: repaired %d fact token(s) %s",
+            len(repairs),
+            [f"{r.get('kind')}: {r.get('from')} → {r.get('to')}" for r in repairs],
+        )
+    return fixed
 
 
 # --- The reader's copy: one voice, and none of the engine's vocabulary ----------------------------

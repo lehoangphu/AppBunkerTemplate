@@ -325,6 +325,11 @@ HOA_NAMES = {code: name for name, code in HOA_CODES.items()}
 
 VOID_CODES = {"Tuần": "TUAN", "Triệt": "TRIET"}
 
+#: The twelve địa chi, in engine order. A branch is the one frame-free way to point at a cell of the
+#: board: it is the same cell whatever layer is being read, which is exactly why every palace name is
+#: derived *from* it rather than stored beside it.
+BRANCH_NAMES_VI = ("Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi", "Thân", "Dậu", "Tuất", "Hợi")
+
 
 def _strip_tones(text: str) -> str:
     """Lowercase, tone-stripped text — for tolerant *matching only*, never for output."""
@@ -687,6 +692,82 @@ def palace_token(layer: str, palace: str, year: int | None = None) -> str:
     if layer == LAYER_ANNUAL:
         return TOKEN_ANNUAL.format(palace=palace, year=year if year is not None else "?")
     return palace
+
+
+# --- A cung has no name — it has a chi and a role per frame ---------------------------------------
+#
+# The 2027 defect was not a wrong star, a wrong borrow or a wrong source: every fact underneath the
+# sentence was right. It said "mượn Thái Dương, Thái Âm từ **Phu Thê gốc**" about a chart where Sửu
+# is Phụ Mẫu on the natal board and Phu Thê on the đại vận 4 board. One cell, two true names, and the
+# sentence took the role from one frame and the suffix from the other. Nothing in the data was wrong,
+# so nothing in the data could catch it.
+#
+# The repair is the one recommended by the review and it is structural: **a palace reference is a
+# pair (chi, frame), never a bare name**. The renderer prints every frame a chi wears, so the model
+# is never left to attach a suffix itself, and :func:`validate_narrative` checks the pair rather than
+# the name. A relabel is then a one-word deterministic fix — the conclusion drawn from the fact
+# ("gắn với thỏa thuận và phối hợp thân cận") stands, because the fact it rests on never changed.
+
+
+def branch_frames(chart: dict, branch: int, period_index: int | None = None) -> list[dict]:
+    """Every frame's role for one chi: ``[{layer, palace, token, label}]``, natal → decade → annual.
+
+    This is :func:`derive_palace` for all three layers at once. A caller that has a branch and wants
+    to *say* something about it must go through here, so a role and its frame can never be separated.
+    """
+    out: list[dict] = []
+    branch = int(branch)
+    if branch < 0 or branch > 11:
+        return out
+
+    natal = derive_palace(chart, LAYER_NATAL, branch)
+    if natal:
+        out.append({"layer": LAYER_NATAL, "palace": natal,
+                    "token": palace_token(LAYER_NATAL, natal), "label": "nguyên cục"})
+
+    decade = current_decade_cycle(chart, period_index)
+    if decade is not None:
+        name = derive_palace(chart, LAYER_DECADE, branch, decade.cycle_id)
+        if name:
+            out.append({"layer": LAYER_DECADE, "palace": name,
+                        "token": palace_token(LAYER_DECADE, name), "label": decade.label_vi})
+
+    annual = annual_cycle(chart)
+    if annual is not None:
+        name = derive_palace(chart, LAYER_ANNUAL, branch)
+        if name:
+            out.append({"layer": LAYER_ANNUAL, "palace": name,
+                        "token": palace_token(LAYER_ANNUAL, name, annual.year),
+                        "label": annual.label_vi})
+    return out
+
+
+def branch_frames_text(chart: dict, branch: int, period_index: int | None = None) -> str:
+    """``Sửu (Phụ Mẫu gốc; Phu Thê của bàn đại vận; Lưu Quan Lộc năm 2026)`` — for a brief line."""
+    frames = branch_frames(chart, branch, period_index)
+    if not frames:
+        return BRANCH_NAMES_VI[int(branch)] if 0 <= int(branch) <= 11 else ""
+    return f"{BRANCH_NAMES_VI[int(branch)]} (" + "; ".join(f["token"] for f in frames) + ")"
+
+
+def vo_chinh_dieu_sources(chart: dict) -> dict[int, int]:
+    """``{branch: facing branch}`` for every palace with no chính tinh — where its stars come from.
+
+    Frame-free on purpose: whether a cell holds a major star is a property of the board, not of the
+    layer being read, so the borrow source is the same in every frame. Only the *name* of the source
+    changes with the frame, which is precisely the thing that has to be labelled.
+    """
+    out: dict[int, int] = {}
+    for palace in chart.get("palaces") or []:
+        if not palace.get("voChinhDieu"):
+            continue
+        try:
+            branch = int(palace.get("branch", -1))
+        except (TypeError, ValueError):
+            continue
+        if 0 <= branch <= 11:
+            out[branch] = (branch + 6) % 12
+    return out
 
 
 def _hoa_by_branch(items) -> dict[int, list[dict]]:
@@ -1480,6 +1561,15 @@ VIOLATION_AUTO_KHOA_GIAI_KY = "AUTOMATIC_KHOA_GIAI_KY"
 VIOLATION_ABSOLUTE_CLAIM = "ABSOLUTE_CLAIM"
 VIOLATION_AUTO_CAREER = "AUTOMATIC_CAREER_CLAIM"
 VIOLATION_CROSS_LAYER_CANCELLATION = "CROSS_LAYER_CANCELLATION"
+#: §7 — a thập thần label that contradicts the engine's stem table (Kỷ as Chính Tài on a Ất chart).
+VIOLATION_TEN_GOD_LABEL = "TEN_GOD_LABEL_MISMATCH"
+#: §7 — a palace role taken from one frame and given the suffix of another ("Phu Thê gốc" for a chi
+#: that is Phụ Mẫu on the natal board and Phu Thê only on the đại vận board).
+VIOLATION_PALACE_FRAME = "PALACE_FRAME_MISMATCH"
+#: §3 — two layers joined by a conclusion verb with no named rule licensing the join.
+VIOLATION_UNLICENSED_SYNTHESIS = "UNLICENSED_SYNTHESIS"
+#: §8 — the same fact rendered two different ways in one document.
+VIOLATION_INTERNAL_INCONSISTENCY = "INTERNAL_INCONSISTENCY"
 
 #: Rule 0 — scalars standing in for cát–hung, intensity, resolution or probability.
 _SCALAR_PATTERNS = (
@@ -1557,16 +1647,19 @@ def _palace_claims(sentence: str) -> tuple[list[dict], list[tuple[int, int]]]:
     ):
         for match in pattern.finditer(sentence):
             claims.append({"layer": layer, "palace": match.group(1), "year": None,
-                           "text": match.group(0)})
+                           "text": match.group(0), "start": match.start(), "end": match.end()})
             spans.append(match.span())
     for match in _TOKEN_ANNUAL_RE.finditer(sentence):
         claims.append({"layer": LAYER_ANNUAL, "palace": match.group(1),
-                       "year": int(match.group(2)), "text": match.group(0)})
+                       "year": int(match.group(2)), "text": match.group(0),
+                       "start": match.start(), "end": match.end()})
         spans.append(match.span())
     for match in _TOKEN_COMPOSITE_RE.finditer(sentence):
         claims.append({"layer": None, "palace": match.group(1), "year": None,
-                       "text": match.group(0), "composite": True})
+                       "text": match.group(0), "composite": True,
+                       "start": match.start(), "end": match.end()})
         spans.append(match.span())
+    claims.sort(key=lambda claim: claim["start"])
     return claims, spans
 
 
@@ -1579,6 +1672,410 @@ def _bare_palaces(sentence: str, spans: list[tuple[int, int]]) -> list[str]:
             continue
         bare.append(match.group(1))
     return bare
+
+
+# --- §7 The three fact families a sentence may state, and how each is checked ----------------------
+#
+# Everything below exists because a fact that reaches the reader as *prose the model typed* can be
+# wrong in a way no amount of correct data prevents, and can be wrong **differently on two pages of
+# one document**. A shipped reading called Kỷ "Thiên Tài" on pages 20 and 33 and "Chính Tài" on 29
+# and 31; called Sửu "Phu Thê gốc" in one sentence and (correctly) "Phụ Mẫu gốc, tức Phu Thê của bàn
+# đại vận" in another; and answered the same Khoa+Kỵ combination with "Khoa giải Kỵ" on page 2 and
+# with the no-rule fallback on page 21. Same engine, same chart, same file.
+#
+# So each family is pinned to a value the engine can produce on demand:
+#
+#   • a **thập thần label** is ``tuvi.stem_ten_god(day stem, that stem)`` and nothing else;
+#   • a **palace reference** is ``(chi, frame)`` and is checked as a pair, never as a name;
+#   • a **joined conclusion** ("X giải Y") must come from a fired named rule, or it may not be said.
+#
+# ``repair_facts`` fixes the first two deterministically where the right answer is unambiguous —
+# a label swap keeps the sentence and its reasoning, which dropping it does not — and the validator
+# reports whatever repair could not settle.
+
+_CAN_ALT = r"Gi[áa]p|[ẤA]t|B[íi]nh|Đinh|M[ậa]u|K[ỷy]|Canh|T[âa]n|Nh[âa]m|Qu[ýy]"
+_BRANCH_ALT = r"T[ýy]|S[ửu]u|D[ầa]n|M[ãa]o|Th[ìi]n|T[ỵy]|Ng[ọo]|M[ùu]i|Th[âa]n|D[ậa]u|Tu[ấa]t|H[ợo]i"
+#: Every precise thập thần label, plus the two synonyms a reading may legitimately use.
+_TEN_GOD_ALT = (
+    r"T[ỷy] Ki[êe]n|Ki[ếe]p T[àa]i|Th[ựu]c Th[ầa]n|Th[ưu][ơo]ng Quan|Thi[êe]n T[àa]i|"
+    r"Ch[íi]nh T[àa]i|Th[ấa]t S[áa]t|Thi[êe]n Quan|Ch[íi]nh Quan|Thi[êe]n [ẤA]n|Ki[êe]u Th[ầa]n|"
+    r"Ch[íi]nh [ẤA]n"
+)
+
+#: "can Kỷ là Thiên Tài", "Kỷ Dậu = Chính Tài", "can Kỷ (Thiên Tài)". Deliberately one-directional
+#: and deliberately copula-only: "Thất Sát" and "Thiên Tài" are also names on this board, and a bare
+#: dash would read "can Kỷ + chi Dậu — Thất Sát" (a true statement about the chi's hidden stem) as a
+#: claim about the can, then "repair" it into a false one. A label is only read as a thập thần claim
+#: when a thiên can introduces it *and* says it is one.
+_TEN_GOD_CLAIM_RE = re.compile(
+    rf"\b(?:can\s+)?({_CAN_ALT})\b(?:\s+(?:{_BRANCH_ALT})\b)?\s*"
+    rf"(?:l[àa]|=|,\s*t[ứu]c(?:\s+l[àa])?|thu[ộo]c|mang|gi[ữu] vai|đ[óo]ng vai|\()\s*"
+    rf"(?:th[ậa]p\s+th[ầa]n\s*(?:l[àa]\s*)?)?\(?({_TEN_GOD_ALT})\b\)?",
+    re.I,
+)
+
+#: A chi named as the *place* something sits — the anchor a palace claim in the same sentence is
+#: about. "Thân" is excluded on purpose: "cung Thân" is the Body palace as often as it is the branch
+#: Thân, and a validator that guesses between them would delete correct sentences.
+_BRANCH_ANCHOR_RE = re.compile(
+    r"\b(?:t[ạa]i|[ởo]|t[ừu]|c[ủu]a|cung)\s+(?:cung\s+)?"
+    r"(T[ýy]|S[ửu]u|D[ầa]n|M[ãa]o|Th[ìi]n|T[ỵy]|Ng[ọo]|M[ùu]i|D[ậa]u|Tu[ấa]t|H[ợo]i)\b",
+    re.I,
+)
+#: The borrow clause of a vô chính diệu palace: everything after this is about the *lending* cell.
+_BORROW_RE = re.compile(r"m[ưu][ợo]n\b[^.;]{0,120}?\bt[ừu]\b", re.I)
+
+#: A verb that joins two layers into one conclusion. §3: none of these may be said without a rule.
+_SYNTHESIS_VERB_RE = re.compile(
+    r"\b(h[óo]a\s+gi[ảa]i|gi[ảa]i\s+đ[ưu][ợo]c|gi[ảa]i|c[ứu]u\s+gi[ảa]i|c[ứu]u|tri[ệe]t\s+ti[êe]u|"
+    r"x[óo]a|l[àa]m\s+nh[ẹe]|gi[ảa]m\s+nh[ẹe]|nh[ẹe]\s+đi|kh[ửu]|kh[ắa]c\s+ch[ếe]|ch[ếe]\s+đ[ưu][ợo]c|"
+    r"khu[ếe]ch\s+đ[ạa]i|b[ùu]\s+l[ạa]i|b[ùu]\s+đ[ắa]p|trung\s+h[òo]a|c[âa]n\s+b[ằa]ng|"
+    r"[áa]t\s+đ[ưu][ợo]c|th[ắa]ng\s+đ[ưu][ợo]c|đ[ỡo]\s+đ[ưu][ợo]c)\b",
+    re.I,
+)
+#: A negated verb is the policy being *stated*, not broken — "Khoa không giải được Kỵ" is correct.
+_NEGATION_RE = re.compile(r"(kh[ôo]ng|ch[ưu]a|ch[ẳa]ng|kh[ôo]ng\s+th[ểe]|kh[ôo]ng\s+đ[ưu][ợo]c)\s*$", re.I)
+#: A hóa named either in full or as the bare capitalised transformation word.
+_HOA_MENTION_RE = re.compile(r"(?:H[óo]a\s+)?\b(L[ộo]c|Quy[ềe]n|Khoa|K[ỵy])\b")
+
+#: The fallback every unlicensed join must collapse to, quoted in the error so the fix is one edit.
+NO_RULE_FALLBACK_VI = "hai lớp được đọc độc lập, chưa có quy tắc tổng hợp cho tổ hợp này"
+
+#: The only result tags that license one layer to be spoken of as acting on another. A rule that
+#: merely *mentions* two hóa does not license "X giải Y" — the one named rule in this ruleset covers
+#: Hóa Khoa and Hóa Kỵ together and forbids the cancellation claim in the same breath, which is
+#: exactly the distinction: it licenses a conclusion **about** the pair, not a conclusion that one
+#: resolves the other. Only an effect tag says that, and today no rule carries one for a hóa pair.
+SYNTHESIS_LICENCE_TAGS = frozenset({"attenuation", "reversal", "pattern_invalidation"})
+#: A rule that forbids the cancellation claim can never license a join, whatever else it carries.
+_CANCELLATION_FORBIDDEN = frozenset(
+    {"hoa_khoa_completely_cancels_hoa_ky", "cross_layer_cancellation"}
+)
+
+
+def ten_god_map(chart: dict) -> dict[str, dict]:
+    """``{stem: {"label", "group"}}`` for this chart's day master — the one source of the label.
+
+    Read from the chart when the engine put it there, and derived from the day pillar when it did
+    not, so a chart cast before this field existed is still checkable.
+    """
+    balance = chart.get("elementBalance") or {}
+    table = balance.get("stemTenGods")
+    if isinstance(table, dict) and table:
+        return table
+    day_can = ((balance.get("dayMaster") or {}).get("can")) or ""
+    if not day_can:
+        pillars = chart.get("pillars") or []
+        day_can = str(pillars[2].get("can")) if len(pillars) > 2 else ""
+    if not day_can:
+        return {}
+    try:
+        from .tuvi import stem_ten_god_table  # noqa: PLC0415 — lazy, to keep this module cycle-free.
+
+        return stem_ten_god_table(day_can)
+    except (ImportError, ValueError, KeyError, IndexError):  # pragma: no cover — defensive
+        return {}
+
+
+def _ten_god_expected(table: dict, can: str) -> dict | None:
+    """The engine's entry for a stem, matched tone-insensitively so "Ky" finds "Kỷ"."""
+    if not table:
+        return None
+    wanted = _strip_tones(can)
+    for stem, entry in table.items():
+        if _strip_tones(stem) == wanted and isinstance(entry, dict):
+            return entry
+    return None
+
+
+def _ten_god_accepted(claimed: str, entry: dict) -> bool:
+    """Whether a written label is one of the right answers for a stem.
+
+    The grouped name is accepted as well as the precise one: "Kỷ là Tài" says less than "Thiên Tài"
+    but says nothing false, and a validator that "corrects" a true sentence into a different true
+    sentence trains no one.
+    """
+    from .tuvi import STEM_TEN_GOD_ALIASES  # noqa: PLC0415 — lazy, to keep this module cycle-free.
+
+    written = _strip_tones(claimed)
+    canonical = _strip_tones(
+        STEM_TEN_GOD_ALIASES.get(claimed.title(), claimed)
+    )
+    for alias, target in STEM_TEN_GOD_ALIASES.items():
+        if _strip_tones(alias) == written:
+            canonical = _strip_tones(target)
+    return canonical in {_strip_tones(entry.get("label", "")), _strip_tones(entry.get("group", ""))}
+
+
+def _ten_god_violations(sentence: str, position: int, table: dict) -> list[dict]:
+    """§7 — every thập thần label in a sentence, checked against the engine's stem table."""
+    out: list[dict] = []
+    if not table:
+        return out
+    for match in _TEN_GOD_CLAIM_RE.finditer(sentence):
+        can, claimed = match.group(1), match.group(2)
+        entry = _ten_god_expected(table, can)
+        if not entry or _ten_god_accepted(claimed, entry):
+            continue
+        out.append(
+            {
+                "code": VIOLATION_TEN_GOD_LABEL,
+                "sentenceIndex": position,
+                "sentence": sentence,
+                "token": match.group(0),
+                "can": can,
+                "claimed": claimed,
+                "expected": entry.get("label", ""),
+                "message": (
+                    f"Nhãn thập thần sai: can {can} nhìn từ nhật can là "
+                    f"{entry.get('label', '')} (nhóm {entry.get('group', '')}), không phải "
+                    f"{claimed}. Nhãn này do bảng thập thần của engine chốt — phải chép đúng, "
+                    "không được tự gán, và không được ghi khác nhau ở hai chỗ trong cùng một bản."
+                ),
+            }
+        )
+    return out
+
+
+def _frame_expectations(chart: dict, branch: int, period_index: int | None) -> dict[str, dict]:
+    """``{layer: {palace, token, alternatives}}`` for one chi — what a palace claim is checked against.
+
+    ``alternatives`` is what makes an unscoped sentence safe. The decade role of a chi depends on
+    *which* đại vận is being written about, so when the period cannot be resolved from the caller or
+    from the sentence, every đại vận's role for that cell is accepted and the claim is marked
+    ``ambiguous`` — it is then never repaired and effectively never rejected, which is the same
+    refusal-to-guess the layer check has always made. Guessing here would rewrite a correct sentence
+    about đại vận 7 into a sentence about the decade the reader happens to be living.
+    """
+    frames = {
+        frame["layer"]: {**frame, "alternatives": {_strip_tones(frame["palace"])}}
+        for frame in branch_frames(chart, branch, period_index)
+    }
+    if period_index is None and LAYER_DECADE in frames:
+        names = {
+            _strip_tones(name)
+            for name in (
+                derive_palace(chart, LAYER_DECADE, branch, cycle.cycle_id)
+                for cycle in decade_cycles(chart)
+            )
+            if name
+        }
+        if names:
+            frames[LAYER_DECADE]["alternatives"] = names
+            frames[LAYER_DECADE]["ambiguous"] = True
+    return frames
+
+
+def _frame_violation(
+    sentence: str,
+    position: int,
+    claim: dict,
+    branch: int,
+    frames: dict[str, dict],
+    why: str,
+) -> dict | None:
+    """One palace claim about a known chi, checked as a (chi, frame) pair.
+
+    Returns ``None`` when the claim is right, or when the frame it names cannot be pinned to one
+    cycle. When it is wrong *and the same name is right in another, unambiguous frame*, the record
+    carries ``repairTo`` — that is the mixed-frame defect, and its fix is one label, not a rewritten
+    sentence.
+    """
+    layer = claim.get("layer")
+    if layer is None or layer not in frames:
+        return None
+    expected = frames[layer]
+    if _strip_tones(claim["palace"]) in expected["alternatives"]:
+        return None
+    elsewhere = [
+        frame
+        for name, frame in frames.items()
+        if name != layer
+        and not frame.get("ambiguous")
+        and _strip_tones(frame["palace"]) == _strip_tones(claim["palace"])
+    ]
+    record = {
+        "code": VIOLATION_PALACE_FRAME,
+        "sentenceIndex": position,
+        "sentence": sentence,
+        "token": claim["text"],
+        "branch": BRANCH_NAMES_VI[branch],
+        "layer": layer,
+        "claimed": claim["palace"],
+        "expected": expected["palace"],
+        "expectedToken": expected["token"],
+        "frames": [f["token"] for f in frames.values()],
+    }
+    if elsewhere and not expected.get("ambiguous"):
+        record["repairTo"] = elsewhere[0]["token"]
+        record["message"] = (
+            f"Trộn hệ quy chiếu: cung {BRANCH_NAMES_VI[branch]} {why} là "
+            f"{expected['token']}, còn “{claim['palace']}” là vai của chính cung đó ở khung khác "
+            f"({elsewhere[0]['token']}). Phải viết “{expected['token']}” hoặc "
+            f"“{elsewhere[0]['token']}” — không được lấy vai của khung này gắn hậu tố của khung "
+            "kia. Nội dung luận không đổi, chỉ nhãn khung."
+        )
+    else:
+        record["message"] = (
+            f"Cung {BRANCH_NAMES_VI[branch]} {why} là {expected['token']}, không phải "
+            f"“{claim['text']}”. Mọi tên cung phải suy từ cặp (chi, khung), không được đặt tên rời."
+        )
+    return record
+
+
+def _palace_frame_violations(
+    sentence: str,
+    position: int,
+    chart: dict,
+    claims: list[dict],
+    borrow_sources: dict[int, int],
+    scope: int | None,
+) -> list[dict]:
+    """§7 — palace claims anchored to a chi the sentence itself names, including borrow claims.
+
+    Only two anchors are trusted, and deliberately only two, because a wrong flag deletes a correct
+    sentence:
+
+    1. a **borrow clause** — "cung Mùi vô chính diệu … mượn … từ X" — where the lending cell is the
+       chi facing the vô chính diệu palace and the engine knows both, so X is checkable outright;
+    2. a palace token **apposed to a chi**: "tại cung Sửu, tức Phụ Mẫu gốc", "Phụ Mẫu gốc tại Sửu".
+
+    Anything looser is refused on purpose. "Mệnh gốc tại Tý, chiếu sang Thiên Di gốc" names one chi
+    and two palaces, and only the first is about that cell — a validator that assumed otherwise
+    would delete a perfectly correct sentence, which is a worse outcome than the defect it hunts.
+    """
+    out: list[dict] = []
+    if not claims:
+        return out
+
+    anchors: list[tuple[int, int, int]] = []  # (branch, start, end)
+    for match in _BRANCH_ANCHOR_RE.finditer(sentence):
+        name = next(
+            (b for b in BRANCH_NAMES_VI if _strip_tones(b) == _strip_tones(match.group(1))), ""
+        )
+        if name:
+            anchors.append((BRANCH_NAMES_VI.index(name), match.start(), match.end()))
+
+    borrow = _BORROW_RE.search(sentence)
+    if borrow:
+        lending = {borrow_sources[b] for b, _, _ in anchors if b in borrow_sources}
+        if len(lending) == 1:
+            source = lending.pop()
+            frames = _frame_expectations(chart, source, scope)
+            after = [claim for claim in claims if claim.get("start", 0) >= borrow.end()]
+            if after:
+                found = _frame_violation(
+                    sentence, position, after[0], source, frames,
+                    "cho mượn sao (xung chiếu của cung vô chính diệu đã nêu)",
+                )
+                if found:
+                    out.append(found)
+                    return out
+
+    for claim in claims:
+        for branch, start, end in anchors:
+            if claim.get("start") is None:
+                continue
+            if end <= claim["start"] and _apposed(sentence[end:claim["start"]]):
+                pass
+            elif claim["end"] <= start and _apposed(sentence[claim["end"]:start]):
+                pass
+            else:
+                continue
+            found = _frame_violation(
+                sentence, position, claim, branch,
+                _frame_expectations(chart, branch, scope), "trong câu này",
+            )
+            if found:
+                out.append(found)
+            break
+    return out
+
+
+#: What may stand between a chi and a palace token for the two to be about the same cell. Anything
+#: else — "chiếu sang", "xung với", a verb, another clause — means the token is about somewhere else.
+_APPOSED_RE = re.compile(r"^[\s,;()–—-]*(?:t[ứu]c\s*(?:l[àa])?|l[àa]|hay|ho[ặa]c|=)?[\s,;()–—-]*$", re.I)
+
+
+def _apposed(between: str) -> bool:
+    """Whether a chi and a palace token sit in apposition, i.e. name the same cell."""
+    return bool(_APPOSED_RE.match(between or ""))
+
+
+def _hoa_mentions(sentence: str) -> list[tuple[int, str]]:
+    """``[(position, "Khoa"), …]`` — each transformation the sentence names, in order."""
+    out: list[tuple[int, str]] = []
+    for match in _HOA_MENTION_RE.finditer(sentence):
+        out.append((match.start(), _strip_tones(match.group(1))))
+    return out
+
+
+def licensed_hoa_pairs(chart: dict) -> set[frozenset]:
+    """Which pairs of hóa a **fired named rule** allows a reading to combine into one conclusion.
+
+    A rule that fired is a licence with a name, a source and a span behind it; anything else is the
+    model deciding on its own that one transformation resolves another. There is no rule teaching
+    "Khoa giải Kỵ" in this ruleset today, which is why the phrase is refused — not because the
+    doctrine does not exist, but because a doctrine that is not in the ruleset cannot be applied
+    consistently across a document, and inconsistency is exactly what shipped.
+    """
+    pairs: set[frozenset] = set()
+    for record in chart_records(chart):
+        if record.get("ruleId") in (NO_SYNTHESIS_RULE, "", None):
+            continue
+        tags = {str(tag).lower() for tag in record.get("resultTags") or []}
+        forbidden = {str(claim).lower() for claim in record.get("forbiddenClaims") or []}
+        if not (tags & SYNTHESIS_LICENCE_TAGS) or (forbidden & _CANCELLATION_FORBIDDEN):
+            continue
+        names = {
+            _strip_tones(HOA_NAMES.get(code, code)).replace("hoa ", "")
+            for code in (record.get("transformations") or {}).values()
+            if code
+        }
+        names = {n for n in names if n}
+        for first in names:
+            for second in names:
+                if first != second:
+                    pairs.add(frozenset((first, second)))
+    return pairs
+
+
+def _synthesis_violations(
+    sentence: str, position: int, licensed: set[frozenset]
+) -> list[dict]:
+    """§3 — a conclusion verb joining two hóa needs a named rule; otherwise only the fallback."""
+    out: list[dict] = []
+    mentions = _hoa_mentions(sentence)
+    if len(mentions) < 2:
+        return out
+    for verb in _SYNTHESIS_VERB_RE.finditer(sentence):
+        if _NEGATION_RE.search(sentence[max(0, verb.start() - 24):verb.start()]):
+            continue
+        before = {name for pos, name in mentions if pos < verb.start()}
+        after = {name for pos, name in mentions if pos >= verb.end()}
+        joined = {frozenset((a, b)) for a in before for b in after if a != b}
+        unlicensed = joined - licensed
+        if not unlicensed:
+            continue
+        pair = sorted(sorted(p) for p in unlicensed)[0]
+        out.append(
+            {
+                "code": VIOLATION_UNLICENSED_SYNTHESIS,
+                "sentenceIndex": position,
+                "sentence": sentence,
+                "verb": verb.group(0),
+                "pair": [p.title() for p in pair],
+                "message": (
+                    f"Câu này nối hai lớp dữ kiện bằng động từ kết luận “{verb.group(0)}” "
+                    f"({' + '.join(p.title() for p in pair)}) mà không có quy tắc có tên nào trong "
+                    f"ruleset {RULESET_ID} cho phép. Khi không có quy tắc, chỉ được viết đúng một "
+                    f"câu chuẩn: {NO_RULE_FALLBACK_VI}. Nếu muốn dùng thuyết này thì phải đặt thành "
+                    "quy tắc có tên và áp dụng nhất quán ở mọi mục, không được lúc dùng lúc không."
+                ),
+            }
+        )
+        break
+    return out
 
 
 def validate_narrative(
@@ -1607,16 +2104,26 @@ def validate_narrative(
     rejected when it is wrong for *every* candidate period. ``focus_layer`` is the layer the calling
     section is reporting; when given, a transformation claim that names palaces must name the focus
     layer's palace at least once, because choosing the layer is the section's job, not the model's.
+
+    Three further families are checked on **every** sentence, not only on transformation claims,
+    because that restriction is precisely how they escaped: a thập thần label, a borrow clause and a
+    "Khoa giải Kỵ" verdict can all be written without naming a star and its hóa together.
     """
     violations: list[dict] = []
     sentences = _sentences(text)
     records = transformation_records(chart, period_index, all_periods=True)
     expectations = _decade_expectations(chart)
     annual = annual_cycle(chart)
+    ten_gods = ten_god_map(chart)
+    borrow_sources = vo_chinh_dieu_sources(chart)
+    licensed = licensed_hoa_pairs(chart)
 
     for position, sentence in enumerate(sentences):
         flat = _strip_tones(sentence)
         claims, spans = _palace_claims(sentence)
+        scope = period_index if period_index is not None else _period_in_sentence(
+            sentence, expectations
+        )
         # A transformation claim: this sentence names a star *and* the hóa it carries.
         matched = [
             record
@@ -1625,10 +2132,17 @@ def validate_narrative(
             and _strip_tones(record["transformationVi"]) in flat
         ]
 
+        violations.extend(_ten_god_violations(sentence, position, ten_gods))
+        violations.extend(
+            _palace_frame_violations(sentence, position, chart, claims, borrow_sources, scope)
+        )
+        # The literal phrase keeps its own code — it is the defect with a name — and the general
+        # check stands down for that sentence so one mistake is reported once.
+        literal_khoa_ky = "khoa giai ky" in flat and not _khoa_giai_ky_allowed(chart)
+        if not literal_khoa_ky:
+            violations.extend(_synthesis_violations(sentence, position, licensed))
+
         if matched:
-            scope = period_index if period_index is not None else _period_in_sentence(
-                sentence, expectations
-            )
             violations.extend(
                 _palace_label_violations(sentence, position, claims, spans)
             )
@@ -1664,7 +2178,7 @@ def validate_narrative(
                 )
                 break
 
-        if "khoa giai ky" in flat and not _khoa_giai_ky_allowed(chart):
+        if literal_khoa_ky:
             violations.append(
                 {
                     "code": VIOLATION_AUTO_KHOA_GIAI_KY,
@@ -1672,7 +2186,9 @@ def validate_narrative(
                     "sentence": sentence,
                     "message": (
                         "Không có named rule KHOA_GIAI_KY_* cho tổ hợp này, nên không được dùng cụm "
-                        "'Khoa giải Kỵ'; phải đọc hai hóa như hai lớp độc lập."
+                        f"'Khoa giải Kỵ'; phải đọc hai hóa như hai lớp độc lập ({NO_RULE_FALLBACK_VI}). "
+                        "Nếu muốn dùng thuyết 'Khoa năng giải Kỵ' thì phải đặt thành quy tắc có tên "
+                        "trong ruleset và áp dụng nhất quán ở mọi mục, không được lúc dùng lúc không."
                     ),
                 }
             )
@@ -2004,7 +2520,9 @@ def correction_prompt(violations: list[dict]) -> str:
     lines.append(
         "  • Nhắc lại: không hệ số/tổng điểm cát–hung; không 'Khoa giải Kỵ' khi không có quy tắc có "
         "tên; không kết luận chắc chắn hao hụt hay chắc chắn không hao hụt; mỗi tên cung phải kèm "
-        "đúng lớp (nguyên cục / đại vận / lưu niên)."
+        "đúng lớp (nguyên cục / đại vận / lưu niên); nhãn thập thần của một can phải chép đúng bảng "
+        "thập thần trong dữ liệu; và mọi câu nối hai lớp bằng động từ kết luận (giải, triệt tiêu, "
+        f"làm nhẹ, khuếch đại, bù) mà không có quy tắc có tên thì chỉ được viết: {NO_RULE_FALLBACK_VI}."
     )
     return "\n".join(lines)
 
@@ -2049,6 +2567,227 @@ def strip_violations(text: str, violations: list[dict]) -> str:
     kept = re.sub(r"[ \t]{2,}", " ", kept)
     kept = re.sub(r"\n{3,}", "\n\n", kept)
     return kept.strip()
+
+
+# --- Repair before rejection: a wrong label is one word, not a wrong sentence ----------------------
+#
+# Dropping a sentence is the right answer for a claim that should never have been made. It is the
+# wrong answer for a claim that is **right except for one token** — and both defects this pass exists
+# for are of that second kind. "Kỷ là Chính Tài" is the correct observation about the correct stem
+# with the wrong label on it; "mượn Thái Dương, Thái Âm từ Phu Thê gốc" borrows the right stars from
+# the right cell and takes the role from one frame with the suffix of the other. In both, everything
+# the sentence goes on to conclude still stands. Deleting them costs the reader real content to fix
+# a word, and the earlier review said so outright: the repair is the label, not the reasoning.
+#
+# So the deterministic repair runs first, and only what it cannot settle goes to the validator. It
+# repairs exactly two things, both of which have a single provable right answer:
+#
+#   • a thập thần label that disagrees with the engine's stem table;
+#   • a palace role that is right in one frame and wearing another frame's suffix.
+#
+# It never invents, never removes and never reorders. A palace name that is wrong in *every* frame is
+# not repaired — there is no single right answer to swap in — and goes to the validator as before.
+
+
+def repair_facts(
+    text: str, chart: dict, period_index: int | None = None
+) -> tuple[str, list[dict]]:
+    """Rewrite the fact tokens whose right answer the engine knows. Returns ``(text, repairs)``."""
+    if not text:
+        return text, []
+    ten_gods = ten_god_map(chart)
+    borrow_sources = vo_chinh_dieu_sources(chart)
+    expectations = _decade_expectations(chart)
+    repairs: list[dict] = []
+    out = text
+
+    for sentence in _sentences(text):
+        if sentence not in out:
+            continue
+        fixed = sentence
+        scope = period_index if period_index is not None else _period_in_sentence(
+            sentence, expectations
+        )
+
+        # 1. Thập thần labels — replaced right to left so earlier spans keep their offsets.
+        for match in reversed(list(_TEN_GOD_CLAIM_RE.finditer(fixed))):
+            entry = _ten_god_expected(ten_gods, match.group(1))
+            if not entry or _ten_god_accepted(match.group(2), entry):
+                continue
+            start, end = match.span(2)
+            repairs.append(
+                {
+                    "kind": VIOLATION_TEN_GOD_LABEL,
+                    "from": match.group(2),
+                    "to": entry.get("label", ""),
+                    "sentence": sentence,
+                }
+            )
+            fixed = fixed[:start] + entry.get("label", "") + fixed[end:]
+
+        # 2. Frame suffixes — only where the same role is right in another frame.
+        claims, _ = _palace_claims(fixed)
+        frame_hits = _palace_frame_violations(fixed, 0, chart, claims, borrow_sources, scope)
+        for hit in reversed(frame_hits):
+            target = hit.get("repairTo")
+            if not target:
+                continue
+            token = hit.get("token") or ""
+            index = fixed.rfind(token)
+            if index < 0:
+                continue
+            repairs.append(
+                {"kind": VIOLATION_PALACE_FRAME, "from": token, "to": target, "sentence": sentence}
+            )
+            fixed = fixed[:index] + target + fixed[index + len(token):]
+
+        if fixed != sentence:
+            out = out.replace(sentence, fixed, 1)
+    return out, repairs
+
+
+# --- One document, one answer per fact -------------------------------------------------------------
+#
+# Each section of a reading is generated on its own, so every check above sees one section at a time
+# and can only ask "is this sentence true?". The defect the review found is a different question:
+# pages 20 and 33 said Kỷ is Thiên Tài, pages 29 and 31 said Chính Tài, and **every one of those
+# sentences was internally well-formed**. The contradiction only exists at the document, and only the
+# document can see it.
+#
+# This is the cheapest check of the lot and it catches all three reported defects on its own, without
+# knowing any astrology: extract each fact as a normalised ``(subject, value)`` pair, and require the
+# same subject to carry the same value everywhere. With a chart it also says *which* of the two
+# readings is the right one; without a chart it still reports the disagreement.
+
+
+def extract_facts(text: str) -> list[dict]:
+    """The checkable facts a piece of prose asserts, as ``{kind, subject, value, sentence}``."""
+    facts: list[dict] = []
+    for sentence in _sentences(text):
+        for match in _TEN_GOD_CLAIM_RE.finditer(sentence):
+            facts.append(
+                {
+                    "kind": "TEN_GOD",
+                    "subject": f"can {match.group(1)}",
+                    "value": match.group(2).title(),
+                    "sentence": sentence,
+                }
+            )
+        for pattern, layer, label in (
+            (_TOKEN_NATAL_RE, LAYER_NATAL, "nguyên cục"),
+            (_TOKEN_NATAL_SUFFIX_RE, LAYER_NATAL, "nguyên cục"),
+            (_TOKEN_DECADE_RE, LAYER_DECADE, "đại vận"),
+        ):
+            for match in pattern.finditer(sentence):
+                anchor = _BRANCH_ANCHOR_RE.search(sentence)
+                if not anchor:
+                    continue
+                facts.append(
+                    {
+                        "kind": "PALACE_FRAME",
+                        "subject": f"chi {anchor.group(1)} ({label})",
+                        "value": match.group(1).title(),
+                        "sentence": sentence,
+                    }
+                )
+        mentions = _hoa_mentions(sentence)
+        if len(mentions) >= 2:
+            for verb in _SYNTHESIS_VERB_RE.finditer(sentence):
+                negated = bool(_NEGATION_RE.search(sentence[max(0, verb.start() - 24):verb.start()]))
+                before = [name for pos, name in mentions if pos < verb.start()]
+                after = [name for pos, name in mentions if pos >= verb.end()]
+                if not before or not after or before[-1] == after[0]:
+                    continue
+                facts.append(
+                    {
+                        "kind": "SYNTHESIS",
+                        "subject": "+".join(sorted({before[-1], after[0]})),
+                        "value": "độc lập" if negated else "có tổng hợp",
+                        "sentence": sentence,
+                    }
+                )
+                break
+    return facts
+
+
+def validate_document(
+    sections, chart: dict | None = None, period_index: int | None = None
+) -> list[dict]:
+    """Every fact a whole reading states twice with two different answers.
+
+    ``sections`` is ``{title: text}`` or a list of ``{title, text}`` / plain strings — whatever shape
+    the caller assembles its document in. With ``chart``, each disagreement also reports which value
+    the engine actually licenses, so a reviewer is not left to arbitrate between two sentences.
+    """
+    if isinstance(sections, dict):
+        items = [(str(title), str(text or "")) for title, text in sections.items()]
+    else:
+        items = []
+        for index, raw in enumerate(sections or []):
+            if isinstance(raw, dict):
+                items.append((str(raw.get("title") or f"mục {index + 1}"), str(raw.get("text") or "")))
+            else:
+                items.append((f"mục {index + 1}", str(raw or "")))
+
+    seen: dict[tuple[str, str], dict] = {}
+    violations: list[dict] = []
+    ten_gods = ten_god_map(chart or {})
+    for title, text in items:
+        for fact in extract_facts(text):
+            key = (fact["kind"], fact["subject"])
+            first = seen.get(key)
+            if first is None:
+                seen[key] = {**fact, "section": title}
+                continue
+            if _strip_tones(first["value"]) == _strip_tones(fact["value"]):
+                continue
+            engine = ""
+            if fact["kind"] == "TEN_GOD" and ten_gods:
+                entry = _ten_god_expected(ten_gods, fact["subject"].replace("can ", ""))
+                engine = (entry or {}).get("label", "")
+            violations.append(
+                {
+                    "code": VIOLATION_INTERNAL_INCONSISTENCY,
+                    "kind": fact["kind"],
+                    "subject": fact["subject"],
+                    "first": {"section": first["section"], "value": first["value"],
+                              "sentence": first["sentence"]},
+                    "second": {"section": title, "value": fact["value"],
+                               "sentence": fact["sentence"]},
+                    "engine": engine,
+                    "message": (
+                        f"Cùng một dữ kiện ({fact['subject']}) được ghi hai kiểu trong một bản đọc: "
+                        f"“{first['value']}” ở {first['section']} và “{fact['value']}” ở {title}"
+                        + (f"; theo engine phải là “{engine}”." if engine else ".")
+                    ),
+                }
+            )
+    return violations
+
+
+def repair_document(sections, chart: dict, period_index: int | None = None):
+    """``repair_facts`` over a whole document, keeping its shape. Returns ``(sections, repairs)``."""
+    repairs: list[dict] = []
+    if isinstance(sections, dict):
+        out_map = {}
+        for title, text in sections.items():
+            fixed, done = repair_facts(str(text or ""), chart, period_index)
+            out_map[title] = fixed
+            repairs.extend({**item, "section": str(title)} for item in done)
+        return out_map, repairs
+    out_list = []
+    for index, raw in enumerate(sections or []):
+        if isinstance(raw, dict):
+            fixed, done = repair_facts(str(raw.get("text") or ""), chart, period_index)
+            out_list.append({**raw, "text": fixed})
+            repairs.extend(
+                {**item, "section": str(raw.get("title") or f"mục {index + 1}")} for item in done
+            )
+        else:
+            fixed, done = repair_facts(str(raw or ""), chart, period_index)
+            out_list.append(fixed)
+            repairs.extend({**item, "section": f"mục {index + 1}"} for item in done)
+    return out_list, repairs
 
 
 # --- Internal ids never reach the reader ----------------------------------------------------------

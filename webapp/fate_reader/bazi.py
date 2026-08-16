@@ -325,11 +325,16 @@ def assert_no_repeat_claim(text: str) -> str:
     return text
 
 
-def luck_lines(run_dict: dict | None) -> list[str]:
+def luck_lines(run_dict: dict | None, day_can: str = "") -> list[str]:
     """The Bát Tự luck run as prompt lines — the only shape a reading may quote it in.
 
     Written here rather than in ``llm.py`` so the layer separation is enforced where the numbers are
     (the text never sees a Tử Vi field), and so the repeat-claim assert covers the block itself.
+
+    ``day_can`` is the nhật can. Given it, each pillar's stem is printed **with its thập thần label
+    already resolved** — the label is a determinate function of (day stem, pillar stem), and leaving
+    it to the text layer is what put "Kỷ là Chính Tài" on one page of a reading and "Kỷ là Thiên
+    Tài" on another. A rendered label cannot disagree with itself.
     """
     if not run_dict:
         return []
@@ -347,10 +352,11 @@ def luck_lines(run_dict: dict | None) -> list[str]:
         "tính bằng bảng tiết khí thật cho từng lá số, không phải hằng số.",
     ]
     for pillar in pillars:
+        god = _stem_ten_god_label(day_can, pillar.get("can"))
         lines.append(
             f"- Vận Bát Tự {pillar['index']}: {pillar['name']} — {format_age(pillar['startAge'])}"
             f"-{format_age(pillar['endAge'])} tuổi (khoảng {pillar['startYear']}-{pillar['endYear']}), "
-            f"can {pillar['can']} + chi {pillar['chi']}"
+            f"can {pillar['can']}{god} + chi {pillar['chi']}"
         )
     lines.append(
         "QUY TẮC PHÂN LỚP BẮT BUỘC: (a) mọi câu luận Bát Tự — thập thần, nhật chủ, sinh khắc, "
@@ -362,9 +368,22 @@ def luck_lines(run_dict: dict | None) -> list[str]:
         "nhận định Bát Tự phải gọi tên trụ vận đủ can chi cùng khoảng tuổi của chính lớp Bát Tự; "
         "(d) các trụ liên tiếp trong vòng 60 KHÔNG lặp trong một đời người, nên ở lớp Bát Tự không "
         "được nói vận này giống vận kia; (e) chi của vận có hiệu lực ngang can: xung, hợp, hại với "
-        "các chi trong tứ trụ đều phải được xét."
+        "các chi trong tứ trụ đều phải được xét; (f) nhãn thập thần của một can đã được ghi sẵn ở "
+        "trên và trong BẢNG THẬP THẦN THEO CAN — phải chép đúng, không được tự gán."
     )
     return [assert_no_repeat_claim(line) for line in lines]
+
+
+def _stem_ten_god_label(day_can: str, other_can) -> str:
+    """`` (Thiên Tài)`` for a pillar stem, or an empty string when the nhật can is unknown."""
+    if not day_can or not other_can:
+        return ""
+    from .tuvi import stem_ten_god  # noqa: PLC0415 — lazy, to keep this layer import-light.
+
+    try:
+        return f" ({stem_ten_god(day_can, str(other_can))})"
+    except (ValueError, KeyError, IndexError):
+        return ""
 
 
 def pillar_for_age(run_dict: dict | None, age: float) -> dict | None:

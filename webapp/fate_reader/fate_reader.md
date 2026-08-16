@@ -745,7 +745,9 @@ lý / bán hàng" (a career conclusion may only come from the career palace with
   carries the cycles, the provenance trace and every transformation record; `trace: true` for the
   trace on its own).
 - `POST /api/validate` checks arbitrary reading text against a chart — paste a paragraph from an old
-  PDF and be told which rule it breaks. Takes an optional `periodIndex` and `focusLayer`.
+  PDF and be told which rule it breaks. Takes an optional `periodIndex` and `focusLayer`, and accepts
+  `sections` instead of `text` to check a whole document, including whether the same fact is rendered
+  the same way on every page.
 - `pdf.py` stamps the ruleset id + version, the six module sources with their authority levels, and
   the synthesis policy onto the export and into the PDF metadata.
 - `tools/fate_reader_dependency_report.py` prints (or `--json` emits) the dependency report: removed
@@ -903,6 +905,13 @@ a chart.
 validator the generation path runs, so a reviewer can paste a paragraph from an old reading and be
 told exactly which rule it breaks and what the correct answer is. Every violation names the
 sentence, its index and the fix.
+
+It also accepts **`sections`** instead of `text` — either `{title: text}` or `[{title, text}]` — and
+then checks a **whole document**: every section on its own (each violation tagged with its `section`),
+plus the cross-section question no single section can answer, which is whether the same fact is
+rendered the same way everywhere. That last check is what catches "Kỷ là Thiên Tài" on page 20 and
+"Kỷ là Chính Tài" on page 29, two sentences that are each perfectly well-formed. See
+[Every fact reaches the reader as a token](#every-fact-reaches-the-reader-as-a-token-not-as-prose-the-model-typed).
 
 ### `POST /api/interpret` · `/api/interpret/group` · `/api/aspect-detail` · `/api/dai-van` · `/api/dai-van/periods` · `/api/dai-van/detail` · `/api/chat`
 
@@ -1453,6 +1462,85 @@ ordinary prose comes back byte-identical.
 All seven `cache._KIND_VERSION` entries rotate (`dai_van` **v13**, the other readings one each):
 every stored reading was written before any of this existed, and the repetition is the first thing a
 reader notices.
+
+### Every fact reaches the reader as a token, not as prose the model typed
+
+A review of a shipped 35-page reading found three defects. None of them is an astrology error, none of
+them is a placement error, and the engine held the right answer for all three. They are all the same
+defect wearing three coats: **a fact that only exists as free text can be wrong, and can be wrong
+differently on two pages of one document.**
+
+| What was found | What the engine held | Why the prose could disagree |
+| -------------- | -------------------- | ---------------------------- |
+| Pages 20 and 33 said "Kỷ là **Thiên Tài**"; pages 29 and 31 said "Kỷ là **Chính Tài**". Page 35 said "Mậu là Chính Tài"; page 32 said "Thiên Tài". Same stems, one document | Nothing. The thập thần column was deliberately *grouped* (Tài, not Chính/Thiên Tài) because an element tally carries no polarity — so the precise label was never rendered at all | The brief printed `can Kỷ + chi Dậu` and no label, so the text layer wrote one from memory, twice, differently |
+| "Cung Mùi vô chính diệu, mượn Thái Dương, Thái Âm từ **Phu Thê gốc**" — on a chart where Sửu is **Phụ Mẫu** on the natal board and **Phu Thê** on the đại vận 4 board | Both names, correctly, in `palace_map`. The borrow source and the borrowed stars were right too | The brief named the lending cell as a bare chi (`từ cung Sửu`), so the model supplied the role *and* chose the suffix — and took them from two different frames |
+| Page 2: "Khoa giải Kỵ, cung đó phải luận nhẹ đi". Page 21, on the **same** Hóa Khoa Thiên Phủ + Hóa Kỵ Vũ Khúc at Tý: "đọc là hai lớp độc lập, chưa có quy tắc tổng hợp" | `NO_SYNTHESIS_RULE` — there is no named rule for that pair, which is what page 21 reports | The validator matched the literal string `khoa giai ky`. Any paraphrase — "làm nhẹ", "bù lại", "khuếch đại" — walked straight past it |
+
+The repair is the one the review asked for, and it is structural rather than a stronger instruction.
+Each family is pinned to a value the engine can produce on demand, and the prose only ever inserts it.
+
+**1. A thập thần label comes from one table.** `tuvi.stem_ten_god(day_can, other_can)` is the whole
+rule — same polarity is the thiên/偏 side, opposite polarity the chính/正 side — and
+`stem_ten_god_table` renders all ten stems for a chart's day master into `elementBalance.stemTenGods`.
+The brief prints that table in full (`BẢNG THẬP THẦN THEO CAN`) and `bazi.luck_lines` now labels each
+luck pillar's stem from it, so `can Kỷ (Thiên Tài) + chi Dậu` arrives already resolved. This is
+deliberately *not* the same column as the grouped `tenGods`: a **stem** has a polarity and therefore a
+determinate label, an **element count** does not, and conflating them is what the grouping avoided in
+the first place.
+
+**2. A palace reference is a pair `(chi, frame)`.** `synthesis.branch_frames` returns every frame's
+role for one cell, and `branch_frames_text` renders it —
+`Sửu (Phụ Mẫu gốc; Phu Thê của bàn đại vận; Lưu Tật Ách năm 2026)` — which is what the brief now
+prints for a vô chính diệu palace's lending cell. The model is never handed a name without its frame,
+so it cannot pair one frame's role with another's suffix.
+
+**3. A joined conclusion needs a named rule.** `_synthesis_violations` replaces the literal-phrase
+check with the general one: any sentence naming two hóa and joining them with a **conclusion verb**
+(giải, hóa giải, triệt tiêu, làm nhẹ, khuếch đại, bù lại, khắc chế, trung hòa, …) must be licensed by
+a fired named rule, or it may say exactly one thing — `hai lớp được đọc độc lập, chưa có quy tắc tổng
+hợp cho tổ hợp này`. Licensing is deliberately narrow: `SYNTHESIS_LICENCE_TAGS` are the three effect
+tags that actually assert one layer acting on another, and a rule that lists
+`hoa_khoa_completely_cancels_hoa_ky` among its forbidden claims can never license that pair however
+else it is tagged. The one named rule in this ruleset covers Khoa **and** Kỵ and forbids exactly that
+claim — it licenses a conclusion *about* the pair, not a conclusion that one resolves the other — so
+`licensed_hoa_pairs` is empty today, and that is the correct answer. Negation is left alone: "Khoa
+không giải được Kỵ" is the policy being stated, not broken. A named `KHOA_GIAI_KY_*` rule may be added
+later — the doctrine is real — but then it applies on page 21 and page 9 too, which is the whole point.
+
+**Repair before rejection.** All three defects are one wrong *token* inside a sound sentence, so
+`synthesis.repair_facts` fixes the two with a single provable right answer — a thập thần label that
+disagrees with the table, and a role wearing the wrong frame's suffix — and only what it cannot settle
+goes to the validator. Dropping "mượn Thái Dương, Thái Âm từ Phu Thê gốc" would cost the reader the
+observation to fix a suffix; the review said so outright. `llm._repair` runs it on **every** generated
+reading (both `_respond_checked` attempts and each aspect summary, which has no regeneration path) and
+logs every swap, because a rising repair count is the only visible sign that the brief has stopped
+carrying a fact the model needs.
+
+**What is never repaired.** A đại vận role depends on *which* period is being written about, so when
+neither the caller nor the sentence resolves one, `_frame_expectations` marks the decade frame
+ambiguous: every period's role for that cell is accepted, nothing is rejected and nothing is rewritten.
+Guessing would turn a correct sentence about đại vận 7 into a sentence about the decade the reader
+happens to be living. For the same reason the chi→palace check only fires on two anchors it can trust —
+a borrow clause, and a palace **apposed** to a chi ("tại cung Sửu, tức Phụ Mẫu gốc"). "Mệnh gốc tại Tý,
+chiếu sang Thiên Di gốc" names one chi and two palaces, and only the first is about that cell.
+
+**One document, one answer per fact.** Every check above sees one section at a time, which is the only
+question a generator can answer: *is this sentence true?* Pages 20 and 29 were each internally
+well-formed — the contradiction existed only in the assembled file. `synthesis.extract_facts` reduces
+prose to `(subject, value)` pairs (a stem's label, a chi's role per frame, a hóa pair's verdict) and
+`validate_document` requires the same subject to carry the same value in every section, naming the
+engine's answer when it has one. It needs no astrology at all and on its own catches all three
+defects. It runs where a whole document first exists on the server — `POST /api/export-pdf`, which now
+receives `chartData` from the client — repairing what it can and **logging** what it cannot, because an
+inconsistency the engine cannot arbitrate is a finding for a human, not a reason to delete half a
+reader's document. `POST /api/validate` accepts the same `sections` shape, so a reviewer can check a
+whole PDF instead of a paragraph at a time. Both degrade to the old behaviour without a chart.
+
+No `cache._KIND_VERSION` bump was needed: the cache key is a hash of the brief itself, and every brief
+now carries the stem table and the frame-annotated borrow lines, so every stored reading rotates on its
+own. Check 19 in `tools/check_fate_reader.py` pins all of it — the table's ten labels on every day
+master, the three reported sentences, the correct forms that must **not** be flagged, the ambiguity
+guard, and the document-level check with and without a repair.
 
 ### The Mệnh–Tài–Quan trine is read as one structure
 
@@ -2095,7 +2183,8 @@ emailed reading are one document in two skins and a change to how a reading is s
   the browser would cost far more than posting a few kilobytes of text, so the client sends the rows
   and the server draws them.
 - **The request.** `POST /api/export-pdf` with `{title, subtitle, note?, noteLabel?,
-  chartCaption?, sections: [{title, lines: [...]}], chart?, lang}` — `lines` are exactly the rows
+  chartCaption?, sections: [{title, lines: [...]}], chart?, chartData?, lang}` — `lines` are exactly
+  the rows
   `sectionLines()` produces, so a `▸` row becomes a bold sub-heading, a `▹` row an indented detail
   sub-heading, a `◆ ◈ ◇ ◊` run the tinted closing-summary box, and everything else a hanging-indent
   bullet. **Those markers are read as structure and
@@ -2104,6 +2193,13 @@ emailed reading are one document in two skins and a change to how a reading is s
   which is what the `r.ok` check separates. The client wraps the returned bytes in a `File` named
   `fate-reader-<yyyy>-<mm>-<dd>.pdf`. A legacy **`footer`** field is still accepted and **ignored**
   (see below), so an older cached client cannot put a credit line back on the file.
+- **`chartData` is the document gate.** The client also posts the chart object it already holds, and
+  `api._document_gate` repairs the assembled reading's fact tokens and logs whatever the engine
+  cannot arbitrate — this is the one moment a whole document exists in one place on the server, and
+  therefore the only place a contradiction *between two pages* is visible at all. Omitted or
+  malformed, the document is passed through exactly as before: a PDF that fails to export would be a
+  worse outcome than one carrying a label this pass would have tidied. See
+  [Every fact reaches the reader as a token](#every-fact-reaches-the-reader-as-a-token-not-as-prose-the-model-typed).
 - **The document.** A4 with 16 mm margins and a running footer reading
   **`— confidential document, generated by zyzy — page <n> —`**, so a full
   reading paginates by itself: accent title, birth line, the optional note in a tinted box, then one
