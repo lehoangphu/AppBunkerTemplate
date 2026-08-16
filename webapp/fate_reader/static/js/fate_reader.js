@@ -3811,7 +3811,7 @@
   // Nothing here invents progress: a step only moves because the request it stands for moved. That
   // is why `aiPost` gained `onStart` — "đang chờ tới lượt" is a real state of the client queue, and
   // showing a spinner during it would be a lie the reader can catch by timing it.
-  function makeSteps(target, before) {
+  function makeSteps(target) {
     var box = document.createElement("div");
     box.className = "fr-steps";
     box.setAttribute("role", "status");
@@ -3823,8 +3823,13 @@
     note.className = "fr-steps-note";
     note.hidden = true;
     box.appendChild(note);
-    if (before && before.parentNode === target) target.insertBefore(box, before);
-    else target.appendChild(box);
+    // Pinned to the top of the panel, directly under its heading — never appended as a footer.
+    // A panel fills in from several calls, so a box that merely sat after whatever existed when it
+    // was created slid further down the page with every part that landed: the reader had to chase
+    // "what is happening" downwards while reading the section from the top. It now stays put and
+    // everything the panel produces is written *below* it — which is why anything that wants to
+    // land at the head of a panel anchors on `contentTop(target)`, never on `target.firstChild`.
+    target.insertBefore(box, target.firstChild);
 
     var api = {
       el: box,
@@ -3958,7 +3963,7 @@
     // same slot but must not re-run the whole-panel bookkeeping (which would double-count, or
     // report a failure the reader has just fixed).
     var loadGroup = function (index, retry) {
-      var slot = groupSlot(target, index, progress.el);
+      var slot = groupSlot(target, index);
       slot.innerHTML = "";
       if (retry) {
         var wait = document.createElement("p");
@@ -3991,7 +3996,7 @@
         var got = res.data && res.data.aspects ? res.data.aspects : {};
         Object.keys(got).forEach(function (key) {
           if (!got[key]) return;
-          if (insertAspectCard(target, key, got[key], progress.el)) loaded++;
+          if (insertAspectCard(target, key, got[key])) loaded++;
         });
         if (retry) {
           failed = Math.max(0, failed - 1);
@@ -4080,7 +4085,7 @@
     return (g && g.length) ? g : DEFAULT_ASPECT_GROUPS;
   }
 
-  function insertAspectCard(target, key, text, before) {
+  function insertAspectCard(target, key, text) {
     var order = ASPECT_ORDER.indexOf(key);
     if (order === -1) order = ASPECT_ORDER.length;
     // One card per aspect, always: a late response must replace its card, never sit beside it.
@@ -4093,26 +4098,32 @@
     for (var i = 0; i < existing.length; i++) {
       if (parseInt(existing[i].getAttribute("data-order"), 10) > order) { anchor = existing[i]; break; }
     }
-    target.insertBefore(card, anchor || childOf(target, before));
+    target.insertBefore(card, anchor);
     return !previous; // false when this replaced a card, so a count of cards stays exact
   }
 
-  // insertBefore throws if the reference node is not a child — and the progress footer these
-  // helpers aim at is removed once the panel settles, which is exactly when a reader retries a
-  // failed part. Resolve it to null instead of letting the whole retry die mid-render.
-  function childOf(parent, node) {
-    return (node && node.parentNode === parent) ? node : null;
+  // Where a panel's content starts: immediately *under* the pinned steps box, or at the very top
+  // once the box has gone. Anything that wants to land at the head of a panel must go through this
+  // — `target.firstChild` would put it above the status line and push the status down, which is the
+  // exact behaviour the box is pinned to avoid. Content that simply follows what is already there
+  // needs nothing at all: appending now lands below the box, because the box is above it.
+  function contentTop(target) {
+    var kids = target.children;
+    for (var i = 0; i < kids.length; i++) {
+      if (kids[i].classList && kids[i].classList.contains("fr-steps")) return kids[i].nextSibling;
+    }
+    return target.firstChild;
   }
 
   // A per-group placeholder, so a failure (or a retry) is scoped to the two or three cards it
   // covers instead of the whole panel.
-  function groupSlot(target, index, before) {
+  function groupSlot(target, index) {
     var slot = target.querySelector('.fr-group-slot[data-group="' + index + '"]');
     if (slot) return slot;
     slot = document.createElement("div");
     slot.className = "fr-group-slot";
     slot.setAttribute("data-group", index);
-    target.insertBefore(slot, childOf(target, before));
+    target.appendChild(slot);
     return slot;
   }
 
@@ -4174,7 +4185,7 @@
       var note = document.createElement("p");
       note.className = "fr-note fr-group-fail";
       note.textContent = message;
-      target.insertBefore(note, target.firstChild);
+      target.insertBefore(note, contentTop(target));
       // The periods may already be on screen and readable, so this is only a whole-panel failure
       // when nothing was drawn at all.
       var drawn = target.querySelector(".fr-dv-period");
@@ -4188,7 +4199,7 @@
         if (!current()) return null;
         var periods = (res.ok && res.data && res.data.periods) || [];
         if (periods.length) {
-          renderDaiVanPeriods(target, periods, steps.el);
+          renderDaiVanPeriods(target, periods);
           refreshPickers();
           stepDone(steps, "periods");
         } else {
@@ -4310,7 +4321,7 @@
         }
         stepDone(steps, "whole");
         if (!target.querySelector(".fr-dv-period")) {
-          renderDaiVanPeriods(target, res.data.periods, steps.el);
+          renderDaiVanPeriods(target, res.data.periods);
         }
         renderDaiVanSummary(target, res.data.summary);
         markDaiVanLoaded();
@@ -4741,7 +4752,7 @@
     h.textContent = t("daivan.summaryTitle");
     sum.appendChild(h);
     fillReadingBlock(sum, summary);
-    target.insertBefore(sum, target.firstChild);
+    target.insertBefore(sum, contentTop(target));
     return sum;
   }
 
@@ -4755,7 +4766,7 @@
     var h = document.createElement("h4");
     h.textContent = t("daivan.summaryTitle");
     box.appendChild(h);
-    target.insertBefore(box, target.firstChild);
+    target.insertBefore(box, contentTop(target));
     return box;
   }
 
@@ -4820,12 +4831,9 @@
   // One expandable button per period (server-side: every period beginning at or before age 80, each
   // showing its full ten-year span, matching the đại hạn printed in the chart cells). This is pure
   // chart maths — no model call — so it is drawn before the overview is asked for.
-  function renderDaiVanPeriods(target, periods, before) {
+  function renderDaiVanPeriods(target, periods) {
     if (!periods || !periods.length) return;
-    var place = function (node) {
-      if (before && before.parentNode === target) target.insertBefore(node, before);
-      else target.appendChild(node);
-    };
+    var place = function (node) { target.appendChild(node); };
     var hint = document.createElement("p");
     hint.className = "fr-note fr-dv-hint";
     hint.textContent = t("daivan.detailHint");

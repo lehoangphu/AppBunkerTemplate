@@ -1041,6 +1041,26 @@ back in two columns. Keep everything in this block namespaced `fr-steps-*` (`fr-
 `fr-steps-icon`, `fr-steps-label`), which is what `makeSteps` emits, and never reuse `.fr-step` for
 anything but the three screens.
 
+**The box is pinned to the top of its panel, directly under the heading, and everything the panel
+produces is written below it.** It began life as a footer — appended to the panel and used as the
+insertion anchor that content was placed *before* — so it slid further down the page with every
+part that landed: measured on the live build, the aspects box moved from child 5 to child 7 and the
+đại vận box ended up 1711px below the top of the content it was describing. A reader working down
+a section from its heading had to chase "what is happening" downwards to find it. So:
+
+- `makeSteps(target)` inserts the box at `target.firstChild`. It takes no anchor argument; there is
+  only one right place for it.
+- Anything that wants to land at the **head** of a panel goes through **`contentTop(target)`**,
+  which resolves to the node just after the box (or the first child once the box has gone). That is
+  what `renderDaiVanSummary`, `daiVanSummaryBox` and the đại vận panel-failure note use.
+- Anything that simply follows what is already there **appends** — which now lands below the box for
+  free, because the box is above it. `groupSlot`, `insertAspectCard` and `renderDaiVanPeriods`
+  therefore take no anchor either, and the old `childOf` helper that resolved the footer anchor is
+  gone.
+
+This applies to every panel that shows a steps list — the aspects summary, đại vận and its parts,
+and the single-step detail panels — because they all go through `makeSteps`.
+
 The titles are the **contents being generated**, never a generic phase: "Luận tổng quan · công việc ·
 tài chính", "Luận đại vận 3, 4", "Kể lại bằng hình ảnh". So the list doubles as a table of contents
 for what is about to appear, which is what the app owner asked for after seeing the same pattern in
