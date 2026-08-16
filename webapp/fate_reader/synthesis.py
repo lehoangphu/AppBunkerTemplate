@@ -1,4 +1,4 @@
-"""Lớp dữ kiện, quy tắc có tên và tổng hợp truy ngược được của Tử Vi — ``FR_VI_HYBRID_VDC_TTL_2.0``.
+"""Lớp dữ kiện, quy tắc có tên và tổng hợp truy ngược được của Tử Vi — ``FR_VI_HYBRID_VDC_TTL_2.1``.
 
 This module is the refactor the reading engine needed: **data, school rules, synthesis rules and
 output text are four different things**, and until now they were one thing — a prose template that
@@ -94,8 +94,8 @@ SOURCE_PENDING = "SOURCE_PENDING"
 
 # --- §1 Ruleset identity: a declared hybrid preset, module by module -------------------------------
 
-RULESET_ID = "FR_VI_HYBRID_VDC_TTL_2.0"
-RULESET_VERSION = "2.0"
+RULESET_ID = "FR_VI_HYBRID_VDC_TTL_2.1"
+RULESET_VERSION = "2.1"
 
 #: Every module names its own source. ``status`` is the authority the module itself carries — not the
 #: authority of a conclusion drawn from it, which is decided per rule.
@@ -141,7 +141,7 @@ MODULES: dict[str, dict] = {
         "note": "Nguyên cục, đại vận và lưu niên đều xoay nhãn cung nghịch từ Mệnh của lớp đó.",
     },
     "synthesis_policy": {
-        "id": "FR_CROSS_SOURCE_SYNTHESIS_2.0",
+        "id": "FR_CROSS_SOURCE_SYNTHESIS_2.1",
         "name": "Chính sách tổng hợp chéo nguồn của sản phẩm",
         "status": AUTHORITY_PRODUCT_POLICY,
         "note": (
@@ -163,6 +163,20 @@ PROCESSING_ORDER = (
 )
 PROCESSING_ORDER_AUTHORITY = AUTHORITY_PRODUCT_POLICY
 
+#: The fixed pipeline of the redesigned rule layer, stated as data because it is a **contract**, not
+#: an implementation detail: each stage may read only what the stage before it produced, and the
+#: narrative stage may read only approved synthesis. Nothing downstream may reach back — a narrative
+#: that recomputes a fact, names a relation, or joins two facts has skipped a stage, and every guard
+#: in this module exists to make one of those skips impossible rather than merely discouraged.
+PIPELINE = (
+    "raw_birth_data",
+    "canonical_calculations",
+    "canonical_facts",
+    "rule_matching",
+    "approved_synthesis",
+    "narrative",
+)
+
 
 def ruleset() -> dict:
     """The v2 synthesis ruleset descriptor — id, version, modules and declared policy."""
@@ -177,6 +191,13 @@ def ruleset() -> dict:
         "noRuleBehaviour": NO_SYNTHESIS_RULE,
         "namedRules": sorted(RULES),
         "removedRules": [r["rule_id"] for r in REMOVED_RULES],
+        # The redesigned rule layer, declared: the fixed pipeline, the finite conclusion vocabulary,
+        # and every combination whose state has been decided once rather than per paragraph.
+        "pipeline": list(PIPELINE),
+        "combinationStatuses": list(COMBINATION_STATUSES),
+        "combinations": {key: combination_state(key) for key in sorted(COMBINATIONS)},
+        "conclusions": dict(CONCLUSIONS),
+        "outputTypes": list(OUTPUT_TYPES),
     }
 
 
@@ -208,6 +229,9 @@ RESULT_TAGS = frozenset(
         "benefit_theme_present",
         "constraint_theme_activated",
         "interaction_unresolved",
+        # geometry and layer resolution (canonical fact layer)
+        "coordination",
+        "layer_scoped_reading",
         # void modifiers (§6)
         "attenuation",
         "reversal",
@@ -232,6 +256,75 @@ FORBIDDEN_CLAIMS = frozenset(
 #: §6 — the only effects a Tuần/Triệt record may carry, and only when a named rule says so.
 VOID_EFFECTS = ("delay", "obstruction", "attenuation", "reversal", "non_linear_manifestation",
                 "pattern_invalidation")
+
+# --- §4 What a rule produces, what it licenses, and where it stops ---------------------------------
+#
+# A rule used to be "conditions → prose". That is not enough to stop a narrative model reasoning past
+# it: prose does not say what *kind* of claim the rule authorises, and a reader of the code could not
+# tell an authorised conclusion from an elaboration the model added. Three fields close that gap, and
+# every rule owes all three.
+
+#: What kind of statement the rule is entitled to produce.
+OUTPUT_PALACE_GEOMETRY = "PALACE_GEOMETRY_EFFECT"
+OUTPUT_TRANSFORMATION_EFFECT = "TRANSFORMATION_EFFECT"
+OUTPUT_BRANCH_RELATION = "BRANCH_RELATION_EFFECT"
+OUTPUT_PALACE_RESOLUTION = "PALACE_LAYER_RESOLUTION"
+OUTPUT_SEPARATE_READ = "SEPARATE_READ_DIRECTIVE"
+
+OUTPUT_TYPES = (
+    OUTPUT_PALACE_GEOMETRY,
+    OUTPUT_TRANSFORMATION_EFFECT,
+    OUTPUT_BRANCH_RELATION,
+    OUTPUT_PALACE_RESOLUTION,
+    OUTPUT_SEPARATE_READ,
+)
+
+#: The finite set of conclusions a rule may license, each with the gloss the appendix prints. A
+#: conclusion outside this vocabulary cannot be licensed at all, which is the point: the model is
+#: never choosing *what kind of thing* to say, only how to say the one it was handed.
+CONCLUSIONS: dict[str, str] = {
+    "state_fact_only": "chỉ được nêu dữ kiện, không rút kết luận",
+    "read_layers_separately": "đọc từng lớp/từng dữ kiện độc lập, không gộp",
+    "pressure_from_both_sides": "chịu sức ép từ hai phía do thế giáp",
+    "requires_layer_qualified_palace": "phải gọi tên cung kèm nhãn lớp của chính lớp đó",
+    "relation_named_by_engine": "chỉ gọi tên quan hệ đúng như engine đã tính",
+    "coordination_between_branches": "hai địa chi có quan hệ phối hợp (lục hợp)",
+    "planning_and_documentation_path": "đường xử lý qua kế hoạch, dữ liệu và giấy tờ",
+    "revision_and_negotiation": "phải sửa phương án, thương lượng lại",
+    "non_linear_progress": "tiến trình không đi thẳng ngay từ lần đầu",
+}
+
+#: Named exceptions, in the same spirit: a rule states where it stops in words a reviewer can read,
+#: alongside the machine form in ``excluded_conditions``.
+EXCEPTIONS: dict[str, str] = {
+    "not_when_conflicting_void_present": "không áp khi có modifier xung khắc cùng cung",
+    "not_across_boards": "không áp cho thế giáp trộn giữa bàn nguyên cục và bàn lưu",
+    "not_for_other_layers": "không áp cho lớp khác lớp đã khai",
+    "not_for_other_palaces": "không áp cho cung khác cung đã khai",
+    "no_school_transfer": "không mượn kết luận của trường phái khác cho tổ hợp này",
+    "no_cancellation_language": "không được nói hóa này xóa/hóa giải hóa kia",
+}
+
+# --- §4 The canonical state of a combination ------------------------------------------------------
+#
+# The failure this closes: the same combination read one way in one section and another way in the
+# next — "Khoa giải Kỵ" here, "hai lớp độc lập" three paragraphs later. Both readings exist in the
+# literature; what cannot exist is a product that picks one per paragraph. Every combination the
+# engine can meet therefore has exactly one canonical state, and a SCHOOL_DEPENDENT one records
+# which school this ruleset follows, with its source and version, so the choice is auditable rather
+# than emergent.
+
+STATUS_SUPPORTED_SYNTHESIS = "SUPPORTED_SYNTHESIS"
+STATUS_SEPARATE_READ = "SEPARATE_READ"
+STATUS_SCHOOL_DEPENDENT = "SCHOOL_DEPENDENT"
+STATUS_NO_RULE = "NO_RULE"
+
+COMBINATION_STATUSES = (
+    STATUS_SUPPORTED_SYNTHESIS,
+    STATUS_SEPARATE_READ,
+    STATUS_SCHOOL_DEPENDENT,
+    STATUS_NO_RULE,
+)
 
 # --- §8 Relation types between two facts ---------------------------------------------------------
 
@@ -1041,7 +1134,15 @@ def palace_facts(chart: dict, layer: str = LAYER_NATAL, period_index: int | None
 
 @dataclass(frozen=True)
 class NamedRule:
-    """One rule, with the exact conditions it fires on and the exact claims it may not make."""
+    """One rule, with the exact conditions it fires on and the exact claims it may not make.
+
+    Beyond conditions and prose, a rule declares three things the old shape left implicit:
+    ``output_type`` (what kind of statement it is entitled to produce), ``allowed_conclusions`` (the
+    finite whitelist of conclusions drawn from :data:`CONCLUSIONS` it licenses) and ``exceptions``
+    (where it stops, in words, from :data:`EXCEPTIONS`). ``combination_status`` is the canonical
+    state of the combination it governs — the field that makes "Khoa giải Kỵ here, two layers there"
+    unrepresentable.
+    """
 
     rule_id: str
     rule_version: str
@@ -1054,6 +1155,20 @@ class NamedRule:
     source_id: str
     source_location: str
     narrative_vi: str
+    #: What kind of statement this rule may produce (:data:`OUTPUT_TYPES`).
+    output_type: str = OUTPUT_TRANSFORMATION_EFFECT
+    #: The whitelist of conclusions it licenses (:data:`CONCLUSIONS`).
+    allowed_conclusions: tuple[str, ...] = ()
+    #: Where it stops, in reviewable words (:data:`EXCEPTIONS`).
+    exceptions: tuple[str, ...] = ()
+    #: The canonical state of the combination this rule governs (:data:`COMBINATION_STATUSES`).
+    combination_status: str = STATUS_SUPPORTED_SYNTHESIS
+    #: Which canonical fact families it consumes (:mod:`fate_reader.canon` family names).
+    input_families: tuple[str, ...] = ()
+    #: For a SCHOOL_DEPENDENT combination: which school this ruleset follows, and why.
+    school_choice: str = ""
+    #: A short title for the appendix — reader-facing, carries no rule id.
+    title_vi: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -1068,6 +1183,13 @@ class NamedRule:
             "sourceId": self.source_id,
             "sourceLocation": self.source_location,
             "narrativeVi": self.narrative_vi,
+            "outputType": self.output_type,
+            "allowedConclusions": list(self.allowed_conclusions),
+            "exceptions": list(self.exceptions),
+            "combinationStatus": self.combination_status,
+            "inputFamilies": list(self.input_families),
+            "schoolChoice": self.school_choice,
+            "titleVi": self.title_vi,
         }
 
 
@@ -1114,18 +1236,190 @@ _CO_CU_MAO = NamedRule(
     # Combining a Vietnamese brightness table with a Trung Châu tứ hóa table is a **product**
     # decision. It is labelled as such, and is deliberately NOT labelled TEXTUAL_DOCTRINE.
     authority_type=AUTHORITY_CROSS_SOURCE_PRODUCT_SYNTHESIS,
-    source_id="FR_CROSS_SOURCE_SYNTHESIS_2.0",
+    source_id="FR_CROSS_SOURCE_SYNTHESIS_2.1",
     source_location=SOURCE_PENDING,
     narrative_vi=(
         "Việc nhà cửa, tài sản hoặc thỏa thuận gia đình dễ phát sinh tranh luận và phải sửa hồ sơ "
         "hoặc phương án. Thiên Cơ Hóa Khoa cho đường xử lý qua kế hoạch, dữ liệu và giấy tờ rõ; "
         "Triệt khiến tiến trình khó đi thẳng ngay từ lần đầu."
     ),
+    output_type=OUTPUT_TRANSFORMATION_EFFECT,
+    allowed_conclusions=(
+        "planning_and_documentation_path",
+        "revision_and_negotiation",
+        "non_linear_progress",
+    ),
+    exceptions=(
+        "not_when_conflicting_void_present",
+        "not_for_other_palaces",
+        "not_for_other_layers",
+        "no_cancellation_language",
+    ),
+    combination_status=STATUS_SUPPORTED_SYNTHESIS,
+    input_families=("transformation", "void_position", "palace_mapping"),
+    title_vi="Cơ – Cự tại Mão, Khoa và Kỵ cùng cung Điền Trạch có Triệt",
+)
+
+
+# --- Geometry rules: matched against canonical facts, never against a palace's star list -----------
+#
+# These three consume :mod:`fate_reader.canon` facts. They are in the same registry as the palace
+# rules — there is exactly one registry — and are kept apart from ``match_rule`` by ``output_type``,
+# because they are not answers to "what is in this palace".
+
+_KINH_DA_FLANK = NamedRule(
+    rule_id="RULE_KINH_DA_FLANK_PALACE_v1",
+    rule_version="1.0",
+    trigger_conditions={"factFamily": "flanked_branch", "pair": "KINH_DA", "sameBoard": True},
+    excluded_conditions={"mixedBoards": True},
+    input_facts=("flanked_branch:KINH_DA", "star_position:KINH_DUONG", "star_position:DA_LA"),
+    result_tags=("friction", "obstruction"),
+    forbidden_claims=("guaranteed_financial_loss", "brightness_derived_verdict", "tu_vi_scalar_score"),
+    authority_type=AUTHORITY_TEXTUAL_DOCTRINE,
+    source_id="VAN_DANG_THAI_THU_LANG_TU_VI_DAU_SO_TAN_BIEN",
+    source_location=SOURCE_PENDING,
+    narrative_vi=(
+        "Địa chi này bị Kình Dương và Đà La kẹp hai bên, nên việc gì đi qua đó cũng chịu sức ép từ "
+        "cả hai phía và ít khi được thuận cả đôi đường."
+    ),
+    output_type=OUTPUT_PALACE_GEOMETRY,
+    allowed_conclusions=("pressure_from_both_sides", "requires_layer_qualified_palace"),
+    exceptions=("not_across_boards", "no_cancellation_language"),
+    combination_status=STATUS_SUPPORTED_SYNTHESIS,
+    input_families=("flanked_branch", "star_position"),
+    title_vi="Thế giáp Kình Dương – Đà La quanh một địa chi",
+)
+
+_PALACE_LAYER_RESOLUTION = NamedRule(
+    rule_id="RULE_PALACE_LAYER_RESOLUTION_v1",
+    rule_version="1.0",
+    trigger_conditions={"factFamily": "palace_mapping"},
+    excluded_conditions={},
+    input_facts=("palace_mapping:NATAL", "palace_mapping:DECADE", "palace_mapping:ANNUAL"),
+    result_tags=("layer_scoped_reading",),
+    forbidden_claims=("cross_layer_cancellation",),
+    authority_type=AUTHORITY_TEXTUAL_DOCTRINE,
+    source_id="FR_PALACE_ROTATION_NGHICH_v1.0",
+    source_location=SOURCE_PENDING,
+    narrative_vi=(
+        "Một địa chi mang tên cung khác nhau ở từng lớp, nên mỗi câu phải nói rõ đang đọc lớp nào "
+        "trước khi gọi tên cung."
+    ),
+    output_type=OUTPUT_PALACE_RESOLUTION,
+    allowed_conclusions=("requires_layer_qualified_palace", "state_fact_only"),
+    exceptions=("not_for_other_layers",),
+    combination_status=STATUS_SUPPORTED_SYNTHESIS,
+    input_families=("palace_mapping",),
+    title_vi="Một địa chi, mỗi lớp một tên cung",
+)
+
+_BRANCH_LIU_HE = NamedRule(
+    rule_id="RULE_BRANCH_LIU_HE_v1",
+    rule_version="1.0",
+    trigger_conditions={"factFamily": "branch_relation", "relation": "LIU_HE"},
+    excluded_conditions={},
+    input_facts=("branch_relation:LIU_HE",),
+    result_tags=("coordination",),
+    forbidden_claims=("tu_vi_scalar_score", "guaranteed_no_loss"),
+    authority_type=AUTHORITY_TEXTUAL_DOCTRINE,
+    source_id="FR_BRANCH_RELATION_CANONICAL_v1.0",
+    source_location=SOURCE_PENDING,
+    narrative_vi=(
+        "Hai địa chi này ở thế lục hợp, thiên về phối hợp và ràng buộc lẫn nhau hơn là đối đầu."
+    ),
+    output_type=OUTPUT_BRANCH_RELATION,
+    allowed_conclusions=("coordination_between_branches", "relation_named_by_engine"),
+    exceptions=("no_school_transfer",),
+    combination_status=STATUS_SUPPORTED_SYNTHESIS,
+    input_families=("branch_relation",),
+    title_vi="Quan hệ lục hợp giữa hai địa chi",
+)
+
+# --- The two contested combinations, decided once ---------------------------------------------------
+#
+# Both of these were being read two different ways inside one document. They now carry a rule whose
+# whole content is "read these apart", so the *absence* of a merge is itself a named, sourced decision
+# rather than a gap someone will fill with an ``if`` next time.
+
+_HUA_KE_HUA_JI_SAME_PALACE = NamedRule(
+    rule_id="RULE_HUA_KE_HUA_JI_SAME_PALACE_v1",
+    rule_version="1.0",
+    trigger_conditions={
+        "sameCell": True,
+        "transformations": ("HOA_KHOA", "HOA_KY"),
+    },
+    excluded_conditions={},
+    input_facts=("transformation:HOA_KHOA", "transformation:HOA_KY"),
+    result_tags=("interaction_unresolved", "constraint_theme_activated"),
+    forbidden_claims=(
+        "hoa_khoa_completely_cancels_hoa_ky",
+        "guaranteed_no_loss",
+        "cross_layer_cancellation",
+    ),
+    authority_type=AUTHORITY_PRODUCT_POLICY,
+    source_id="FR_CROSS_SOURCE_SYNTHESIS_2.1",
+    source_location=SOURCE_PENDING,
+    narrative_vi=(
+        "Hóa Khoa và Hóa Kỵ cùng ở một chỗ là hai lớp ảnh hưởng riêng: một bên cho đường xử lý bằng "
+        "danh tiếng, giấy tờ và người giúp; một bên là ràng buộc phải giải quyết. Bản luận này đọc "
+        "hai lớp đó tách nhau, không coi Khoa xóa được Kỵ."
+    ),
+    output_type=OUTPUT_SEPARATE_READ,
+    allowed_conclusions=("read_layers_separately", "state_fact_only"),
+    exceptions=("no_school_transfer", "no_cancellation_language"),
+    combination_status=STATUS_SCHOOL_DEPENDENT,
+    input_families=("transformation", "palace_mapping"),
+    school_choice=(
+        "Có phái đọc “Khoa giải Kỵ”, có phái đọc hai lớp độc lập. Preset này chọn ĐỌC ĐỘC LẬP và áp "
+        "dụng nhất quán ở mọi mục, vì kết luận hóa giải không tái lập được giữa các nguồn đang dùng."
+    ),
+    title_vi="Hóa Khoa và Hóa Kỵ cùng một cung",
+)
+
+_PHU_QUAN_TUAN_SEPARATE_READ = NamedRule(
+    rule_id="RULE_PHU_QUAN_TUAN_SEPARATE_READ_v1",
+    rule_version="1.0",
+    trigger_conditions={"sameCell": True, "stars": ("PHA_QUAN",), "voids": ("TUAN",)},
+    excluded_conditions={},
+    input_facts=("star_position:PHA_QUAN", "void_position:TUAN"),
+    result_tags=("interaction_unresolved", "instability"),
+    forbidden_claims=("triet_always_means_only_delay", "tu_vi_scalar_score"),
+    authority_type=AUTHORITY_PRODUCT_POLICY,
+    source_id="FR_TUAN_TRIET_MODIFIER_v2.0",
+    source_location=SOURCE_PENDING,
+    narrative_vi=(
+        "Cung có Phá Quân thiên về thay đổi và tái cấu trúc. Cung đó đồng thời có Tuần, là một lớp "
+        "ảnh hưởng riêng. Hai điều này được đọc tách nhau."
+    ),
+    output_type=OUTPUT_SEPARATE_READ,
+    allowed_conclusions=("read_layers_separately", "state_fact_only"),
+    exceptions=("no_school_transfer", "no_cancellation_language"),
+    combination_status=STATUS_SEPARATE_READ,
+    input_families=("star_position", "void_position"),
+    title_vi="Phá Quân cùng cung với Tuần",
 )
 
 #: The whole whitelist. Adding an entry is a deliberate act with a source; a combination that is not
 #: here returns :data:`NO_SYNTHESIS_RULE` (§12) and is read layer by layer.
-RULES: dict[str, NamedRule] = {_CO_CU_MAO.rule_id: _CO_CU_MAO}
+RULES: dict[str, NamedRule] = {
+    rule.rule_id: rule
+    for rule in (
+        _CO_CU_MAO,
+        _KINH_DA_FLANK,
+        _PALACE_LAYER_RESOLUTION,
+        _BRANCH_LIU_HE,
+        _HUA_KE_HUA_JI_SAME_PALACE,
+        _PHU_QUAN_TUAN_SEPARATE_READ,
+    )
+}
+
+#: Which rules :func:`match_rule` may return. The others are matched against canonical facts by
+#: :func:`fate_reader.canon`-fed matchers, so a palace's star list can never fire a geometry rule.
+_FACTS_MATCHED_OUTPUTS = (OUTPUT_TRANSFORMATION_EFFECT,)
+
+#: The condition keys :func:`_conditions_hold` understands. Anything else fails the match closed —
+#: a rule whose conditions this matcher cannot read must never be treated as satisfied.
+_KNOWN_CONDITION_KEYS = frozenset({"layer", "palace", "branch", "stars", "void"})
 
 
 def _star_matches(spec: dict, star: dict | None) -> bool:
@@ -1140,7 +1434,15 @@ def _star_matches(spec: dict, star: dict | None) -> bool:
 
 
 def _conditions_hold(rule_conditions: dict, facts: Facts) -> bool:
-    """Whether every trigger condition of a rule is satisfied by ``facts`` — all of them, exactly."""
+    """Whether every trigger condition of a rule is satisfied by ``facts`` — all of them, exactly.
+
+    **Fails closed on a condition it does not understand.** A geometry rule's conditions
+    (``factFamily``, ``pair``, ``relation``) are meaningless here, and silently ignoring them would
+    make such a rule fire on every palace in the chart — the precise over-generalisation the named
+    registry exists to prevent.
+    """
+    if set(rule_conditions) - _KNOWN_CONDITION_KEYS:
+        return False
     if "layer" in rule_conditions and facts.active_layer != rule_conditions["layer"]:
         return False
     if "palace" in rule_conditions and facts.active_palace_code != rule_conditions["palace"]:
@@ -1178,9 +1480,239 @@ def _excluded(rule: NamedRule, facts: Facts) -> bool:
 def match_rule(facts: Facts) -> NamedRule | None:
     """The one named rule these facts fire, or ``None`` — never a "close enough" match."""
     for rule in RULES.values():
+        if rule.output_type not in _FACTS_MATCHED_OUTPUTS:
+            continue
         if _conditions_hold(rule.trigger_conditions, facts) and not _excluded(rule, facts):
             return rule
     return None
+
+
+# --- §4 Canonical combination states, and the licence that enforces them --------------------------
+#
+# ``COMBINATIONS`` is the answer to "what does this ruleset do when these things meet?", asked once
+# and answered once. A combination is keyed on canonical codes, never on prose, and every entry
+# names the rule that carries the decision. ``SCHOOL_DEPENDENT`` entries additionally record the
+# school this ruleset follows and why — a decision with a source, not a default.
+
+COMBINATIONS: dict[str, dict] = {
+    "HOA_KHOA+HOA_KY@SAME_CELL": {
+        "status": STATUS_SCHOOL_DEPENDENT,
+        "decision": STATUS_SEPARATE_READ,
+        "rule_id": "RULE_HUA_KE_HUA_JI_SAME_PALACE_v1",
+        "label_vi": "Hóa Khoa gặp Hóa Kỵ cùng một cung",
+    },
+    "PHA_QUAN+TUAN@SAME_CELL": {
+        "status": STATUS_SEPARATE_READ,
+        "decision": STATUS_SEPARATE_READ,
+        "rule_id": "RULE_PHU_QUAN_TUAN_SEPARATE_READ_v1",
+        "label_vi": "Phá Quân cùng cung với Tuần",
+    },
+    "KINH_DUONG+DA_LA@FLANK": {
+        "status": STATUS_SUPPORTED_SYNTHESIS,
+        "decision": STATUS_SUPPORTED_SYNTHESIS,
+        "rule_id": "RULE_KINH_DA_FLANK_PALACE_v1",
+        "label_vi": "Kình Dương và Đà La giáp một địa chi",
+    },
+    "BRANCH+BRANCH@LIU_HE": {
+        "status": STATUS_SUPPORTED_SYNTHESIS,
+        "decision": STATUS_SUPPORTED_SYNTHESIS,
+        "rule_id": "RULE_BRANCH_LIU_HE_v1",
+        "label_vi": "Hai địa chi ở thế lục hợp",
+    },
+    "BRANCH+LAYER@PALACE_NAME": {
+        "status": STATUS_SUPPORTED_SYNTHESIS,
+        "decision": STATUS_SUPPORTED_SYNTHESIS,
+        "rule_id": "RULE_PALACE_LAYER_RESOLUTION_v1",
+        "label_vi": "Gọi tên cung của một địa chi theo từng lớp",
+    },
+    "THIEN_CO_KHOA+CU_MON_KY@MAO_DIEN_TRACH_TRIET": {
+        "status": STATUS_SUPPORTED_SYNTHESIS,
+        "decision": STATUS_SUPPORTED_SYNTHESIS,
+        "rule_id": "CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN",
+        "label_vi": "Cơ – Cự tại Mão, Khoa và Kỵ trong Điền Trạch có Triệt",
+    },
+}
+
+#: What the engine answers for a combination nobody has ruled on. Stated as data so the "no rule"
+#: path is a first-class state rather than a missing key.
+UNKNOWN_COMBINATION = {
+    "status": STATUS_NO_RULE,
+    "decision": STATUS_SEPARATE_READ,
+    "rule_id": NO_SYNTHESIS_RULE,
+    "label_vi": "tổ hợp chưa có quy tắc được dẫn nguồn",
+}
+
+
+def combination_key(left: str, right: str, context: str) -> str:
+    """``LEFT+RIGHT@CONTEXT`` with the two sides ordered, so one combination has one key."""
+    first, second = sorted((str(left or ""), str(right or "")))
+    return f"{first}+{second}@{str(context or '')}"
+
+
+def combination_state(key: str) -> dict:
+    """The canonical state of one combination — never an ad-hoc answer, never ``None``.
+
+    The returned dict always carries ``status``, ``decision``, ``rule_id``, ``label_vi`` and the
+    ruleset that decided, so a caller can print the decision without looking anything else up.
+    """
+    entry = COMBINATIONS.get(key) or UNKNOWN_COMBINATION
+    rule = RULES.get(entry["rule_id"])
+    return {
+        **entry,
+        "key": key,
+        "rulesetId": RULESET_ID,
+        "rulesetVersion": RULESET_VERSION,
+        "ruleVersion": rule.rule_version if rule else "-",
+        "sourceId": rule.source_id if rule else MODULES["synthesis_policy"]["id"],
+        "authorityType": rule.authority_type if rule else AUTHORITY_PRODUCT_POLICY,
+        "schoolChoice": rule.school_choice if rule else "",
+        "allowedConclusions": list(rule.allowed_conclusions) if rule else ["read_layers_separately"],
+    }
+
+
+@dataclass(frozen=True)
+class SynthesisLicence:
+    """Whether two or more facts may be joined into one conclusion, and on whose authority.
+
+    This is item 3 of the redesign and the reason it is a dataclass rather than a prompt line: the
+    prompt already said "do not merge without a rule", and prose in a prompt is advice. A licence is
+    checked in :func:`synthesize`, reported on every record, and audited by
+    :func:`audit_synthesis` — so an unlicensed merge cannot reach the narrative layer at all.
+    """
+
+    granted: bool
+    status: str
+    combination_key: str
+    rule_id: str
+    fact_ids: tuple[str, ...]
+    allowed_conclusions: tuple[str, ...]
+    reason_vi: str
+    ruleset_id: str = RULESET_ID
+
+    def to_dict(self) -> dict:
+        return {
+            "granted": self.granted,
+            "status": self.status,
+            "combinationKey": self.combination_key,
+            "ruleId": self.rule_id,
+            "factIds": list(self.fact_ids),
+            "allowedConclusions": list(self.allowed_conclusions),
+            "reasonVi": self.reason_vi,
+            "rulesetId": self.ruleset_id,
+        }
+
+
+#: The single fact case. A conclusion resting on one fact needs no synthesis rule — it is a reading
+#: of that fact, and the fact's own source already stands behind it.
+SINGLE_FACT = "SINGLE_FACT"
+
+
+def synthesis_licence(
+    fact_ids: "list[str] | tuple[str, ...]",
+    combination: str = "",
+    rule_id: str = "",
+) -> SynthesisLicence:
+    """May a conclusion be drawn from these facts, and under which rule?
+
+    The contract, in one place:
+
+    - **Fewer than two facts** → granted, ``SINGLE_FACT``. Nothing was joined.
+    - **Two or more** → granted only when a named rule governs the combination *and* its
+      ``combination_status`` is :data:`STATUS_SUPPORTED_SYNTHESIS`. A ``SEPARATE_READ`` or
+      ``SCHOOL_DEPENDENT``-resolved-to-separate combination is **refused**, with the facts handed
+      back to be read one at a time; ``NO_RULE`` is refused for the same reason and says so.
+    """
+    facts = tuple(dict.fromkeys(str(f) for f in fact_ids if f))
+    if len(facts) < 2:
+        return SynthesisLicence(
+            granted=True,
+            status=SINGLE_FACT,
+            combination_key=combination,
+            rule_id=rule_id or SINGLE_FACT,
+            fact_ids=facts,
+            allowed_conclusions=("state_fact_only",),
+            reason_vi="Kết luận chỉ dựa trên một dữ kiện, không có phép ghép nào xảy ra.",
+        )
+
+    state = combination_state(combination) if combination else dict(UNKNOWN_COMBINATION, key="")
+    rule = RULES.get(rule_id or state.get("rule_id") or "")
+    if rule is not None and rule.combination_status == STATUS_SUPPORTED_SYNTHESIS:
+        return SynthesisLicence(
+            granted=True,
+            status=STATUS_SUPPORTED_SYNTHESIS,
+            combination_key=state.get("key", combination),
+            rule_id=rule.rule_id,
+            fact_ids=facts,
+            allowed_conclusions=tuple(rule.allowed_conclusions),
+            reason_vi=f"Có quy tắc tổng hợp được dẫn nguồn cho tổ hợp này ({rule.title_vi or rule.rule_id}).",
+        )
+
+    if rule is not None:
+        decision = state.get("decision", STATUS_SEPARATE_READ)
+        return SynthesisLicence(
+            granted=False,
+            status=rule.combination_status,
+            combination_key=state.get("key", combination),
+            rule_id=rule.rule_id,
+            fact_ids=facts,
+            allowed_conclusions=tuple(rule.allowed_conclusions) or ("read_layers_separately",),
+            reason_vi=(
+                "Tổ hợp này đã được quyết định là "
+                + ("đọc rời từng dữ kiện" if decision == STATUS_SEPARATE_READ else decision)
+                + ", nên không được ghép thành một kết luận."
+            ),
+        )
+
+    return SynthesisLicence(
+        granted=False,
+        status=STATUS_NO_RULE,
+        combination_key=state.get("key", combination),
+        rule_id=NO_SYNTHESIS_RULE,
+        fact_ids=facts,
+        allowed_conclusions=("read_layers_separately",),
+        reason_vi=(
+            "Chưa có quy tắc tổng hợp được dẫn nguồn cho tổ hợp này, nên các dữ kiện được đọc riêng."
+        ),
+    )
+
+
+def audit_synthesis(records: "list[dict]") -> list[dict]:
+    """Every record whose conclusion is not covered by the licence it claims.
+
+    Cheap to run and run everywhere: the export gate, the synthesis endpoint and the invariant check
+    all call it, so an unlicensed merge is caught wherever it is produced rather than only where it
+    was expected.
+    """
+    out: list[dict] = []
+    for record in records:
+        licence = record.get("synthesisLicence") or {}
+        fact_ids = licence.get("factIds") or record.get("factIds") or []
+        merged = len(fact_ids) > 1
+        named = record.get("ruleId") not in (NO_SYNTHESIS_RULE, "", None)
+        if merged and named and not licence.get("granted"):
+            out.append(
+                {
+                    "code": VIOLATION_UNLICENSED_SYNTHESIS,
+                    "ruleId": record.get("ruleId"),
+                    "narrativeSpanId": record.get("narrativeSpanId"),
+                    "factIds": list(fact_ids),
+                    "message": (
+                        "Bản ghi ghép nhiều dữ kiện nhưng giấy phép tổng hợp không được cấp: "
+                        f"{licence.get('reasonVi') or 'không có lý do'}"
+                    ),
+                }
+            )
+        if named and not licence:
+            out.append(
+                {
+                    "code": VIOLATION_UNLICENSED_SYNTHESIS,
+                    "ruleId": record.get("ruleId"),
+                    "narrativeSpanId": record.get("narrativeSpanId"),
+                    "factIds": list(fact_ids),
+                    "message": "Bản ghi có rule_id nhưng không mang giấy phép tổng hợp nào.",
+                }
+            )
+    return out
 
 
 # --- §10 Synthesis records: everything a sentence must be traceable to ----------------------------
@@ -1221,6 +1753,17 @@ class SynthesisRecord:
     source_location: str
     narrative_span_id: str
     narrative_vi: str
+    #: The canonical facts this record rests on, by ``fact_id``. Empty is legal only for a record
+    #: built from a palace's own star list before the canonical layer existed.
+    fact_ids: list[str] = field(default_factory=list)
+    #: The combination this record is an answer to, and the state the ruleset assigns it.
+    combination_key: str = ""
+    combination_status: str = STATUS_NO_RULE
+    #: The licence, as data. ``granted`` false means the layers below **must** be read apart.
+    synthesis_licence: dict = field(default_factory=dict)
+    #: One sentence per fact, for the un-licensed case. The narrative layer renders these instead of
+    #: a merged conclusion, which is what makes the refusal visible rather than merely intended.
+    separate_readings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -1254,6 +1797,11 @@ class SynthesisRecord:
             "sourceLocation": self.source_location,
             "narrativeSpanId": self.narrative_span_id,
             "narrativeVi": self.narrative_vi,
+            "factIds": list(self.fact_ids),
+            "combinationKey": self.combination_key,
+            "combinationStatus": self.combination_status,
+            "synthesisLicence": dict(self.synthesis_licence),
+            "separateReadings": list(self.separate_readings),
         }
 
 
@@ -1279,8 +1827,8 @@ def _span_id(facts: Facts, rule_id: str) -> str:
     return "span_" + hashlib.sha1(payload.encode("utf-8")).hexdigest()[:12]
 
 
-def _layered_narrative(facts: Facts) -> str:
-    """§12's fallback prose: each layer read on its own, and the missing rule stated outright."""
+def _separate_reading_list(facts: Facts) -> list[str]:
+    """One sentence per fact — what a refused licence produces instead of a merged conclusion."""
     bits: list[str] = []
     for code, star in sorted(facts.stars.items()):
         name = star["name"]
@@ -1296,6 +1844,56 @@ def _layered_narrative(facts: Facts) -> str:
             )
     for void in facts.void_modifiers:
         bits.append(f"Cung đồng thời có modifier {void}.")
+    return bits
+
+
+def _fact_ids(facts: Facts) -> list[str]:
+    """The canonical ``fact_id`` s underneath one palace's facts.
+
+    Written in :mod:`fate_reader.canon`'s grammar rather than by importing it, so the synthesis layer
+    keeps its one-way dependency. The two spellings are asserted identical by the invariant checks —
+    two spellings of one id would break every trace, silently.
+    """
+    ids: list[str] = []
+    for code, star in sorted(facts.stars.items()):
+        ids.append(f"star_position:{code}={facts.branch_code}")
+        if star.get("transformation"):
+            layer = star.get("transformation_layer") or facts.active_layer
+            ids.append(
+                f"transformation:{star['transformation']}@{code}@{layer}={facts.branch_code}"
+            )
+    for void in facts.void_modifiers:
+        ids.append(f"void_position:{void}={facts.branch_code}")
+    return ids
+
+
+def _combination_for(facts: Facts, rule: NamedRule | None) -> str:
+    """The canonical combination key these facts pose a question about.
+
+    A rule that fired names its own combination. Otherwise the key is derived from what actually
+    coincides in the cell — two transformations, or a star with a void modifier — so the contested
+    pairs land on their entry in :data:`COMBINATIONS` instead of falling through to "no rule".
+    """
+    if rule is not None:
+        for key, entry in COMBINATIONS.items():
+            if entry["rule_id"] == rule.rule_id:
+                return key
+    hoa = sorted(
+        {star["transformation"] for star in facts.stars.values() if star.get("transformation")}
+    )
+    if len(hoa) >= 2:
+        return combination_key(hoa[0], hoa[1], "SAME_CELL")
+    if facts.void_modifiers:
+        for code in sorted(facts.stars):
+            key = combination_key(code, facts.void_modifiers[0], "SAME_CELL")
+            if key in COMBINATIONS:
+                return key
+    return ""
+
+
+def _layered_narrative(facts: Facts) -> str:
+    """§12's fallback prose: each layer read on its own, and the missing rule stated outright."""
+    bits = _separate_reading_list(facts)
     bits.append(
         "Ruleset hiện chưa có quy tắc tổng hợp được dẫn nguồn cho toàn bộ tổ hợp này, nên các lớp "
         "được đọc độc lập."
@@ -1311,8 +1909,17 @@ def _brightness_word(code: str) -> str:
 
 
 def synthesize(facts: Facts, relation_type: str = REL_SAME_LAYER_SAME_PALACE) -> SynthesisRecord:
-    """Turn one palace's facts into a record — either a named rule's, or ``NO_SYNTHESIS_RULE``."""
+    """Turn one palace's facts into a record — either a named rule's, or ``NO_SYNTHESIS_RULE``.
+
+    Every record carries the canonical facts it rests on, the state the ruleset assigns their
+    combination, and the licence that state produced. A refused licence also carries
+    ``separate_readings`` — one sentence per fact — so the refusal is something the reading *does*,
+    not something the prompt merely asks for.
+    """
     rule = match_rule(facts)
+    fact_ids = _fact_ids(facts)
+    combination = _combination_for(facts, rule)
+    licence = synthesis_licence(fact_ids, combination, rule.rule_id if rule else "")
     brightness = {
         star["name"]: star["brightness"] for star in facts.stars.values() if star.get("brightness")
     }
@@ -1360,10 +1967,20 @@ def synthesize(facts: Facts, relation_type: str = REL_SAME_LAYER_SAME_PALACE) ->
             source_location=rule.source_location,
             narrative_span_id=_span_id(facts, rule.rule_id),
             narrative_vi=rule.narrative_vi,
+            fact_ids=fact_ids,
+            combination_key=licence.combination_key,
+            combination_status=licence.status,
+            synthesis_licence=licence.to_dict(),
+            separate_readings=[] if licence.granted else _separate_reading_list(facts),
         )
 
-    # No rule: emit the layers separately and say so. This is the branch that must stay boring —
-    # every temptation to "just add an if" for an unusual combination ends up here on purpose.
+    # No synthesis rule fired: emit the layers separately and say so. This is the branch that must
+    # stay boring — every temptation to "just add an if" for an unusual combination ends up here on
+    # purpose. What *has* changed is that a contested combination is no longer silent about itself:
+    # when the ruleset has decided to read one apart (Khoa với Kỵ, Phá Quân với Tuần), the directive
+    # rule's own words are used, so the reader is told the decision instead of being told a rule is
+    # missing when in fact one exists and says "do not merge".
+    directive = None if licence.granted else RULES.get(licence.rule_id)
     unresolved = []
     if brightness and transformations:
         unresolved.append("STAR_BASELINE+TRANSFORMATION_EFFECT")
@@ -1371,6 +1988,8 @@ def synthesize(facts: Facts, relation_type: str = REL_SAME_LAYER_SAME_PALACE) ->
         unresolved.append("VOID_MODIFIER")
     if len(transformations) > 1:
         unresolved.append("CO_STAR_TRANSFORMATIONS")
+    if directive is not None:
+        unresolved.append(licence.status)
     return SynthesisRecord(
         rule_id=NO_SYNTHESIS_RULE,
         rule_version="-",
@@ -1394,14 +2013,31 @@ def synthesize(facts: Facts, relation_type: str = REL_SAME_LAYER_SAME_PALACE) ->
         void_modifiers=list(facts.void_modifiers),
         relation_type=relation_type,
         input_facts=input_facts,
-        result_tags=["undetermined"],
-        forbidden_claims=sorted(FORBIDDEN_CLAIMS),
+        result_tags=list(directive.result_tags) if directive is not None else ["undetermined"],
+        forbidden_claims=(
+            sorted(set(directive.forbidden_claims) | FORBIDDEN_CLAIMS)
+            if directive is not None
+            else sorted(FORBIDDEN_CLAIMS)
+        ),
         unresolved_conflicts=unresolved or ["NO_SYNTHESIS_RULE"],
-        authority_type=AUTHORITY_PRODUCT_POLICY,
-        source_id=MODULES["synthesis_policy"]["id"],
+        authority_type=(
+            directive.authority_type if directive is not None else AUTHORITY_PRODUCT_POLICY
+        ),
+        source_id=(
+            directive.source_id if directive is not None else MODULES["synthesis_policy"]["id"]
+        ),
         source_location=SOURCE_PENDING,
         narrative_span_id=_span_id(facts, NO_SYNTHESIS_RULE),
-        narrative_vi=_layered_narrative(facts),
+        narrative_vi=(
+            " ".join([*_separate_reading_list(facts), directive.narrative_vi])
+            if directive is not None
+            else _layered_narrative(facts)
+        ),
+        fact_ids=fact_ids,
+        combination_key=licence.combination_key,
+        combination_status=licence.status,
+        synthesis_licence=licence.to_dict(),
+        separate_readings=_separate_reading_list(facts),
     )
 
 
@@ -3252,6 +3888,116 @@ def synthesize_chart(chart: dict, period_index: int | None = None) -> dict:
             "noSynthesisRule": len(unresolved),
             "crossLayer": len(cross),
         },
+    }
+
+
+# --- §15 The reader-facing basis: "Cơ sở luận giải & quy tắc áp dụng" ------------------------------
+
+
+#: The one heading this appendix ships under, in both surfaces, so a reader who learns it on the web
+#: recognises it in the PDF.
+BASIS_TITLE_VI = "Cơ sở luận giải & quy tắc áp dụng"
+BASIS_TITLE_EN = "Basis of interpretation & rules applied"
+
+
+def reading_basis(chart: dict, period_index: int | None = None) -> dict:
+    """Everything the appendix needs: which rules were applied, on what, and from where.
+
+    This exists because of a real tension in the brief. Provenance has to be *available* — a reading
+    nobody can audit is a reading nobody can correct — but a rule id inside a sentence is noise to
+    every reader who is not auditing, and the previous shape had the model suppressing ids in prose
+    with no place to put them instead. So they go here: computed on the server from the same records
+    the reading was rendered from, presented once, collapsed by default on the web and as an appendix
+    in the PDF. The narrative body stays free of engine vocabulary; the trail stays one click away.
+    """
+    layer = synthesize_chart(chart, period_index)
+    records = layer["records"]
+
+    applied: dict[str, dict] = {}
+
+    def note(rule_id: str, why: str) -> None:
+        rule = RULES.get(rule_id)
+        if rule is None:
+            return
+        entry = applied.setdefault(
+            rule_id,
+            {
+                "ruleId": rule.rule_id,
+                "ruleVersion": rule.rule_version,
+                "titleVi": rule.title_vi or rule.rule_id,
+                "outputType": rule.output_type,
+                "combinationStatus": rule.combination_status,
+                "authorityType": rule.authority_type,
+                "sourceId": rule.source_id,
+                "sourceLocation": rule.source_location,
+                "allowedConclusions": [
+                    CONCLUSIONS.get(code, code) for code in rule.allowed_conclusions
+                ],
+                "exceptions": [EXCEPTIONS.get(code, code) for code in rule.exceptions],
+                "schoolChoice": rule.school_choice,
+                "appliedTo": [],
+            },
+        )
+        if why and why not in entry["appliedTo"]:
+            entry["appliedTo"].append(why)
+
+    for record in records:
+        where = f"{record['activePalace']} ({record['branchCode']}), lớp {record['activeLayer']}"
+        if record["ruleId"] not in (NO_SYNTHESIS_RULE, "", None):
+            note(record["ruleId"], where)
+        licence = record.get("synthesisLicence") or {}
+        if licence.get("ruleId") and licence["ruleId"] not in (NO_SYNTHESIS_RULE, SINGLE_FACT):
+            note(licence["ruleId"], where)
+
+    # The two geometry rules are applied to the board itself rather than to a palace record, so they
+    # are read off the canonical fact layer. Imported here rather than at module scope: the fact layer
+    # depends on this module, and the dependency must keep running one way.
+    from . import canon  # noqa: PLC0415
+
+    facts = canon.canonical_facts(chart, period_index)
+    for fact in facts["families"][canon.FAMILY_FLANKED_BRANCH]:
+        if fact["detail"]["pair"] == "KINH_DA":
+            note("RULE_KINH_DA_FLANK_PALACE_v1", f"địa chi {fact['detail']['branchVi']}")
+    for fact in facts["families"][canon.FAMILY_BRANCH_RELATION]:
+        if fact["value"] == canon.REL_LIU_HE:
+            note("RULE_BRANCH_LIU_HE_v1", f"{fact['detail']['aVi']} – {fact['detail']['bVi']}")
+    if facts["families"][canon.FAMILY_PALACE_MAPPING]:
+        note("RULE_PALACE_LAYER_RESOLUTION_v1", "mọi tên cung trong bản luận")
+
+    open_combinations = sorted(
+        {
+            record.get("combinationKey", "")
+            for record in records
+            if record.get("combinationStatus") == STATUS_NO_RULE and record.get("combinationKey")
+        }
+    )
+
+    return {
+        "titleVi": BASIS_TITLE_VI,
+        "titleEn": BASIS_TITLE_EN,
+        "rulesetId": RULESET_ID,
+        "rulesetVersion": RULESET_VERSION,
+        "pipeline": list(PIPELINE),
+        "rules": [applied[key] for key in sorted(applied)],
+        "modules": [
+            {"key": key, "id": value["id"], "name": value["name"], "status": value["status"]}
+            for key, value in MODULES.items()
+        ],
+        "factSources": dict(canon.FACT_SOURCES),
+        "factCounts": dict(facts["counts"]),
+        "combinations": [
+            combination_state(key)
+            for key in sorted(COMBINATIONS)
+            if COMBINATIONS[key]["rule_id"] in applied
+        ],
+        "openCombinations": open_combinations,
+        "noRuleCount": layer["counts"]["noSynthesisRule"],
+        "audit": audit_synthesis(records),
+        "noteVi": (
+            "Bản luận chỉ diễn đạt những kết luận đã được engine cấp phép. Mỗi quy tắc dưới đây có "
+            "mã, phiên bản và nguồn; tổ hợp nào chưa có quy tắc được dẫn nguồn thì các dữ kiện được "
+            "đọc riêng chứ không ghép lại."
+        ),
     }
 
 

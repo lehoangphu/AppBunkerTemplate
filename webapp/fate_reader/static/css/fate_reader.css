@@ -1327,3 +1327,43 @@
 .fr-compare-detail .fr-aspect-detail {
   margin-top: 0.6rem;
 }
+
+/* The reading's basis appendix — collapsed by default.
+   Provenance has to be reachable without being in the way: the narrative itself carries no rule
+   ids, so this is where they live. Styled quieter than a reading card on purpose — it is a
+   footnote apparatus, not another section to read. */
+.fr-basis {
+  margin: 1.2rem 0 0;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--fr-line, rgba(255, 255, 255, 0.14));
+  border-radius: 0.6rem;
+  background: rgba(255, 255, 255, 0.03);
+}
+.fr-basis > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fr-accent);
+  list-style: revert;
+}
+.fr-basis-body {
+  margin-top: 0.7rem;
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+.fr-basis-body h4 {
+  margin: 0.9rem 0 0.35rem;
+  font-size: 0.95rem;
+  color: var(--fr-accent);
+}
+.fr-basis-body ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+.fr-basis-body li {
+  margin-bottom: 0.55rem;
+}
+.fr-basis-body code {
+  font-size: 0.82em;
+  opacity: 0.85;
+  word-break: break-all;
+}

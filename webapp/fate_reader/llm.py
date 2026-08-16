@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 
 from . import bazi
+from . import canon
 from . import provenance
 from . import render
 from . import strength as _strength_rules
@@ -805,6 +806,14 @@ def _chart_brief(chart: dict, period_index: int | None = None,
     lines.extend(_cut_lines(chart))
     lines.extend(_tu_hoa_lines(chart))
     lines.extend(_star_index_lines(chart))
+    # The canonical fact layer: the geometry and naming answers the engine has already computed —
+    # where a star sits, which branch a pair flanks, what each layer calls a cell, and what one
+    # branch is to another. They come first because everything below is a *reading* of them, and
+    # because a model handed a fact table stops deriving one of its own.
+    try:
+        lines.extend(canon.fact_lines(chart, period_index))
+    except Exception:  # pragma: no cover — a brief must never fail to build.
+        _log.exception("fate_reader: canonical fact lines failed")
     # The synthesis layer: named rules, their result tags and their forbidden claims, plus every
     # combination the ruleset has no rule for. This is what a conclusion must be rendered *from* —
     # before it existed the model was handed raw facts and asked to combine them, which is precisely
@@ -1912,6 +1921,51 @@ def _brief_for(chart: dict, lang: str, period_index: int | None = None,
 # — rightly, for the year's own section — and that pull was reaching the summaries, so every glance a
 # reader takes first was being framed on one year. The scope is therefore stated per layer instead of
 # hoping the two instructions balance.
+# --- The pipeline rule: the narrative model is the LAST stage, and only the last stage -------------
+#
+# Everything above tells the model not to re-derive a *placement*. This says the same thing about the
+# three other technical acts it kept performing anyway, because forbidding one and not the others left
+# the class of error open: it named branch relations the engine never asserted, decided for itself
+# which palace a configuration "hit" (natal? vận? lưu?), and joined two facts into a conclusion no
+# rule licensed. Those are stages 3, 4 and 5 of the pipeline, and they belong to the engine.
+#
+# The engine now hands over finished answers for all of them — the canonical fact table, the palace
+# label per layer, and a synthesis record per licensed conclusion — so this rule costs the reading
+# nothing it should have had. What is left for the model is the job it is actually good at: turning
+# an approved conclusion into Vietnamese a person wants to read.
+_PIPELINE_RULE_VI = (
+    " DÂY CHUYỀN XỬ LÝ — BẠN LÀ KHÂU CUỐI CÙNG: dữ liệu gốc → tính toán chuẩn → DỮ KIỆN CHUẨN → "
+    "khớp quy tắc → tổng hợp đã được cấp phép → BẢN LUẬN (phần của bạn). Bạn KHÔNG được làm bốn "
+    "việc của các khâu trước: (1) không tự an sao hay tính lại vị trí; (2) không tự gọi tên quan hệ "
+    "giữa hai địa chi — lục hợp, lục xung, tam hợp, lục hại chỉ được nói khi bảng DỮ KIỆN CHUẨN đã "
+    "ghi đúng tên đó; (3) không tự quyết định một thế sao rơi vào cung nào — một địa chi mang tên "
+    "cung khác nhau ở mỗi lớp, hãy chép đúng nhãn engine đã render; (4) không tự ghép hai dữ kiện "
+    "thành một kết luận: chỉ những bản ghi tổng hợp ĐÃ ĐƯỢC CẤP PHÉP mới được diễn đạt thành câu "
+    "kết luận, còn lại phải đọc rời từng dữ kiện. Cũng không được tự chọn trường phái hay tự đặt ra "
+    "quy tắc mới, kể cả khi bạn biết một thuyết phổ biến khác. "
+    "GIỌNG VĂN CỦA PHẦN LUẬN: viết cho người đọc bình thường, chỉ giữ lại lượng thuật ngữ vừa đủ để "
+    "câu có căn cứ. KHÔNG chèn mã quy tắc, tên nguồn, số phiên bản hay mã span vào phần luận — toàn "
+    "bộ phần đó đã có mục riêng “Cơ sở luận giải & quy tắc áp dụng” ở cuối bản đọc."
+)
+
+_PIPELINE_RULE_EN = (
+    " PROCESSING PIPELINE — YOU ARE THE LAST STAGE: raw birth data → canonical calculations → "
+    "CANONICAL FACTS → rule matching → approved synthesis → NARRATIVE (your part). You may not do "
+    "the earlier stages' work: (1) never recompute a placement; (2) never name a relation between "
+    "two branches yourself — lục hợp, lục xung, tam hợp and lục hại may be stated only when the "
+    "CANONICAL FACTS table already names them; (3) never decide which palace a configuration lands "
+    "in — one branch carries a different palace name in each layer, so copy the engine's rendered "
+    "label; (4) never join two facts into one conclusion: only an APPROVED synthesis record may be "
+    "written as a conclusion, and everything else is read fact by fact. Never pick a school or coin "
+    "a rule of your own, even if you know a widely held alternative. "
+    "TONE: write for an ordinary reader and keep only as much technical vocabulary as a claim needs. "
+    "Never put rule ids, source ids, versions or span ids in the reading itself — they have their "
+    "own section, 'Basis of interpretation & rules applied', at the end."
+)
+
+_BASE_PERSONA = _BASE_PERSONA + _PIPELINE_RULE_VI
+_BASE_PERSONA_EN = _BASE_PERSONA_EN + _PIPELINE_RULE_EN
+
 _SUMMARY_SCOPE_VI = (
     "PHẠM VI CỦA PHẦN TÓM TẮT: đây là cái nhìn TỔNG QUAN TRỌN ĐỜI cho từng khía cạnh, đọc từ lá số "
     "gốc — KHÔNG lấy năm xem hay bất kỳ một năm, một đại vận cụ thể nào làm khung, không mở đầu bằng "

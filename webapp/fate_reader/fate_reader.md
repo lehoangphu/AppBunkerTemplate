@@ -25,7 +25,8 @@ webapp/fate_reader/
   pdf.py                            # the PDF renderer behind /api/export-pdf (fpdf2 + the embedded DejaVu font)
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude (by date, and by Julian date for solving term instants)
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
-  synthesis.py                      # the ruleset layer: module source table, cycles and palace maps (a palace name is DERIVED, never stored), machine-readable propositions, the whitelist of named interaction rules, transformation records keyed by source_cycle_id, the provenance trace, the three palace tokens, and the narrative validator
+  canon.py                          # the CANONICAL FACT LAYER: locked, structured facts with stable fact_ids — star_position, flanked_branch (geometry only, refuses a palace name at construction), palace_mapping (the only family that names a palace, one per layer, via the one resolver), branch_relation (LIU_HE / LUC_XUNG / TAM_HOP / LUC_HAI as codes), void_position, transformation
+  synthesis.py                      # the ruleset layer: module source table, cycles and palace maps (a palace name is DERIVED, never stored), machine-readable propositions, the whitelist of named interaction rules (each with output_type, allowed_conclusions and exceptions), the canonical state of every contested combination, the synthesis licence that enforces "two facts need a rule" in code, transformation records keyed by source_cycle_id, the provenance trace, the three palace tokens, the reader-facing basis appendix, and the narrative validator
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
   bazi.py                           # the Bát Tự luck run: pillars from the month pillar, khởi vận from the solar terms, the prompt block, and the asserts (continuity in the 60 cycle, no repeated pillar, no "repeat" claim at this layer)
   ten_gods.py                       # BAZI_TEN_GODS_CANONICAL_v1.0 (LOCKED): all 100 (nhật can, thiên can) combinations materialised, keyed on a language-independent id, re-derived and verified at import, with no fallback — the only source of a thập thần label
@@ -47,7 +48,7 @@ webapp/fate_reader/
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
 
 webapp/tools/
-  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity, the Tử Vi/Bát Tự type separation, the six cases every named rule owes, Rule 0, the five golden ruleset fixtures, the locked thập thần table, §3 over every i18n string the app ships, and the locked strength ruleset — counts separated from verdicts, and no vượng/nhược without a strength_rule_id, and the render gate: no block may conclude without a premise); exits non-zero on failure
+  check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity, the Tử Vi/Bát Tự type separation, the six cases every named rule owes, Rule 0, the five golden ruleset fixtures, the locked thập thần table, §3 over every i18n string the app ships, the locked strength ruleset — counts separated from verdicts, and no vượng/nhược without a strength_rule_id — the render gate (no block may conclude without a premise), the canonical fact layer's geometry/naming separation, and the rule contract + combination states + synthesis licence); exits non-zero on failure
   fate_reader_dependency_report.py  # dev-only: the §1 provenance trace (--trace), what the ruleset refactor removed, what replaced it, every synthesis record for a chart, and every combination still returning NO_SYNTHESIS_RULE (--json for the machine-readable form)
 ```
 
@@ -64,9 +65,14 @@ Two layers, deliberately separated:
 
 1. **The chart is pure maths and always available.** `lunar.py` turns the Gregorian birth date into a
    lunar date; `tuvi.py` casts the whole chart from it with the classical "an sao" rules. Neither
-   touches the network, so `/api/chart` never fails for want of a service.
+   touches the network, so `/api/chart` never fails for want of a service. `canon.py` and
+   `synthesis.py` sit on top of it and are pure maths too: the canonical fact layer freezes every
+   technical datum, and the rule layer decides which of them may be joined into a conclusion — all
+   before a model is asked for a single sentence (see
+   [The rule layer redesign](#the-rule-layer-redesign-21)).
 2. **The reading is an optional AI layer on top.** `llm.py` asks gpt-5.6-terra to interpret the
-   *computed* chart in Vietnamese. Per the platform degradation rule, when terra is unconfigured the
+   *computed* chart in Vietnamese, and only ever to *say* conclusions the rule layer already
+   approved. Per the platform degradation rule, when terra is unconfigured the
    whole reading capability disables itself: `/config` reports `ai: false`, the client hides the
    reading buttons and the chat box, and the raw chart still renders in full.
 
@@ -530,9 +536,9 @@ behaviour, so **do not change a formula without bumping `RULESET["version"]`** �
 
 | Field | Value | Meaning |
 | ----- | ----- | ------- |
-| `id` / `version` | `FR_VI_HYBRID_VDC_TTL_2.0` / `2.0` | The ruleset a saved chart was cast under — **casting and interpretation carry one id**, because "which rules produced this sentence?" has to have a single answer. Renamed from `FR_VI_CORE_*` → `FR_VI_HYBRID_1.3` → this: the engine is a **declared hybrid preset**, not a pure Vietnamese ruleset |
+| `id` / `version` | `FR_VI_HYBRID_VDC_TTL_2.1` / `2.1` | The ruleset a saved chart was cast under — **casting and interpretation carry one id**, because "which rules produced this sentence?" has to have a single answer. Renamed from `FR_VI_CORE_*` → `FR_VI_HYBRID_1.3` → this: the engine is a **declared hybrid preset**, not a pure Vietnamese ruleset |
 | `modules` | 6 modules, each `{id, name, status, note}` | §1 of the ruleset refactor: `star_placement_source`, `brightness_source`, `transformation_mapping_source`, `void_rule_source`, `palace_rotation_source`, `synthesis_policy`. `status` is one of the authority levels below; an unverified module says `SOURCE_PENDING` rather than borrowing another school's answer |
-| `synthesisPolicy` | `FR_CROSS_SOURCE_SYNTHESIS_2.0` | Which policy combined the modules. A combination is a **product decision**, never doctrine |
+| `synthesisPolicy` | `FR_CROSS_SOURCE_SYNTHESIS_2.1` | Which policy combined the modules. A combination is a **product decision**, never doctrine |
 | `processingOrder` / `processingOrderAuthority` | star → brightness → transformation → layer relation → co-star → void → synthesis / `PRODUCT_POLICY` | The pipeline order is declared as policy. It is *not* presented as a classical rule, because no source gives it |
 | `scalarPolicy` | `RULE_0_NO_TU_VI_SCALARS` | No coefficient, total, percentage or probability may stand for cát–hung, intensity, resolution or event likelihood |
 | `noRuleBehaviour` | `NO_SYNTHESIS_RULE` | What the engine returns when a combination has no named rule: the layers are read apart and the gap is stated |
@@ -601,7 +607,7 @@ not be traced, tested or reproduced — and several of them had no source at all
 **1 — The preset declares itself, module by module.** `MODULES` names a source and an authority level
 for star placement, độ sáng, tứ hóa, Tuần/Triệt, palace rotation and the synthesis policy itself. A
 module with no verified source is `SOURCE_PENDING`; it is never filled in from another table, and
-never by the model. The engine is `FR_VI_HYBRID_VDC_TTL_2.0` — a **hybrid preset with a policy**, not
+never by the model. The engine is `FR_VI_HYBRID_VDC_TTL_2.1` — a **hybrid preset with a policy**, not
 a school. Statements like "Vương Đình Chi decides where a hóa flies and Thái Thứ Lang decides how far
 a star can carry it" are module boundaries chosen by this product, and are labelled as such.
 
@@ -623,13 +629,18 @@ declared precedence over **named signals** (`ELEMENT_GENERATING`, `BRANCH_LUC_XU
 
 **4 — Named rules are a whitelist, and a miss is an answer.** Each `NamedRule` carries `rule_id`,
 `rule_version`, `trigger_conditions`, `excluded_conditions`, `input_facts`, `result_tags`,
-`forbidden_claims`, `authority_type`, `source_id` and `source_location`. There is **no generic
+`forbidden_claims`, `authority_type`, `source_id`, `source_location` — and, since 2.1, `output_type`,
+`allowed_conclusions`, `exceptions`, `combination_status`, `input_families` and `school_choice` (see
+[The rule layer redesign](#the-rule-layer-redesign-21)). There is **no generic
 "4 Hóa × 4 độ sáng" matrix**, and no assumption that only Hóa Kỵ interacts with độ sáng. A
 combination with no rule returns `NO_SYNTHESIS_RULE` with a fallback narrative that reads each layer
 apart and says so outright — deliberately preferred to a smooth sentence nobody can check.
 
-Today the whitelist holds exactly one rule, `CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN` (Thiên Cơ Miếu Hóa
-Khoa + Cự Môn Miếu Hóa Kỵ at Mão, Điền Trạch, natal layer, with Triệt and without Tuần). Its
+The whitelist holds six rules: `CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN` (Thiên Cơ Miếu Hóa
+Khoa + Cự Môn Miếu Hóa Kỵ at Mão, Điền Trạch, natal layer, with Triệt and without Tuần), the three
+geometry rules `RULE_KINH_DA_FLANK_PALACE_v1`, `RULE_PALACE_LAYER_RESOLUTION_v1` and
+`RULE_BRANCH_LIU_HE_v1`, and the two separate-read directives
+`RULE_HUA_KE_HUA_JI_SAME_PALACE_v1` and `RULE_PHU_QUAN_TUAN_SEPARATE_READ_v1`. The first rule's
 authority is `CROSS_SOURCE_PRODUCT_SYNTHESIS`, **not** `TEXTUAL_DOCTRINE`, because combining a
 Vietnamese brightness table with a Trung Châu tứ hóa is this product's decision.
 
@@ -639,10 +650,13 @@ mean "slow". They emit an independent record whose effect must come from `VOID_E
 `obstruction`, `attenuation`, `reversal`, `non_linear_manifestation`, `pattern_invalidation`) and
 only via a named rule. The pipeline order is `PROCESSING_ORDER`, declared `PRODUCT_POLICY`.
 
-**6 — No automatic "Khoa giải Kỵ".** A Khoa sharing a palace with its own stem's Kỵ is a *fact* that
-is stated; the conclusion needs a named `KHOA_GIAI_KY_*` rule naming both stars, the palace, the
-layer and the contact type. There is none, so the two hóa are read as independent layers, and the
-phrase is rejected in prose. "Giải" never means erased, reversed, or a guarantee of no loss.
+**6 — No automatic "Khoa giải Kỵ", and the decision is recorded.** A Khoa sharing a palace with a Kỵ
+is a *fact* that is stated. Since 2.1 the pair is not merely ruleless — it has a **canonical state**:
+`HOA_KHOA+HOA_KY@SAME_CELL` is `SCHOOL_DEPENDENT`, and this preset's recorded decision is
+`SEPARATE_READ`, carried by `RULE_HUA_KE_HUA_JI_SAME_PALACE_v1` with its source and version. The two
+hóa are read as independent layers everywhere, the phrase is rejected in prose, and "giải" never
+means erased, reversed, or a guarantee of no loss. What changed is that the refusal is now a
+*decision with a name* rather than a gap, so it cannot be filled differently in the next section.
 
 **7 — Cross-layer interaction is typed, not vetoed.** `relation_between()` /
 `cross_layer_records()` classify contact as `SAME_LAYER_SAME_STAR`, `SAME_LAYER_SAME_PALACE`,
@@ -662,6 +676,110 @@ so changing a rule finds every span that depended on it.
 `SOURCE_SPECIFIC_INFERENCE`, `CROSS_SOURCE_SYNTHESIS`, `CROSS_SOURCE_PRODUCT_SYNTHESIS`,
 `PRODUCT_POLICY`, `NARRATIVE_TEMPLATE`, `SOURCE_PENDING`, `UNSUPPORTED`. No edition, page or doctrine
 label is invented to fill a gap.
+
+### The rule layer redesign (2.1)
+
+`FR_VI_HYBRID_VDC_TTL_2.1` closes the gap the 2.0 layer left open. 2.0 stopped the *engine* from
+inventing conclusions; it did not stop the **narrative model** from doing the same work informally.
+The brief described facts in prose, so the model re-derived them: it named branch relations the
+engine never asserted, decided for itself which layer's palace a configuration "hit", and joined two
+facts into a conclusion no rule licensed. Each of those is a pipeline stage happening in the wrong
+place, and the fix is to make the pipeline one-directional and enforce it in code:
+
+```
+Raw birth data → Canonical calculations → Canonical facts → Rule matching
+               → Approved synthesis → Narrative
+```
+
+`synthesis.PIPELINE` states it as data. Each stage may read only what the stage before produced, and
+the narrative stage may read only approved synthesis.
+
+**1 — The canonical fact layer (`canon.py`).** Every technical datum is computed once, frozen, and
+given a stable `fact_id` (`family:subject[@layer]=value`). Six families:
+
+| Family | Example `fact_id` | Carries |
+| ------ | ----------------- | ------- |
+| `star_position` | `star_position:KINH_DUONG=MUI` | which branch a star occupies; lưu stars are separate facts (`LUU_` prefix) |
+| `flanked_branch` | `flanked_branch:KINH_DA=NGO` | a branch pinched by a known pair, **branch only** |
+| `palace_mapping` | `palace_mapping:NGO@DECADE#3=Nô Bộc` | what one layer calls one branch |
+| `branch_relation` | `branch_relation:TI_THAN=LIU_HE` | `LIU_HE` / `LUC_XUNG` / `TAM_HOP` / `LUC_HAI` / `SAME_BRANCH` / `NO_RELATION` |
+| `void_position` | `void_position:TRIET=MAO` | where Tuần/Triệt sit; meaning still needs a rule |
+| `transformation` | `transformation:HOA_KY@CU_MON@NATAL=MAO` | one tứ hóa with its source cycle |
+
+`canon.fact_lines()` puts the load-bearing ones into the brief as a table to **say**, not inputs to
+reason from, and `POST /api/synthesis {"facts": 1}` returns the whole layer.
+
+**2 — Geometry and naming are separated, and the fusion is unrepresentable.** A
+`star_position`, `flanked_branch` or `branch_relation` fact that carries a palace name — in its
+subject, its value, or anywhere in its nested detail — raises `canon.GeometryLeak` **at
+construction**. Geometry says `KINH_DA flank branch NGO`; what Ngọ is *called* is a separate
+`palace_mapping` fact per layer, resolved through the single `synthesis.palace_map` resolver. This
+is not pedantry: "Kình Đà giáp bản mệnh" stored as one fact is a geometry fact welded to a natal
+label — true on the natal board, wrong the moment the same cell is read in a đại vận or a lưu niên,
+and invisible in prose because the sentence never says which board it means. The guard earned its
+keep immediately: the first draft of `_anchor_branches` labelled its anchors "Mệnh nguyên cục" and
+was refused, which is why they are now layer-scoped **anchor-branch codes** (`NATAL_ANCHOR`,
+`DECADE_ANCHOR#3`) rendered for display by `canon.anchor_label()`.
+
+**3 — A rule declares its contract.** Beyond conditions and prose, every `NamedRule` states
+`output_type` (`PALACE_GEOMETRY_EFFECT`, `TRANSFORMATION_EFFECT`, `BRANCH_RELATION_EFFECT`,
+`PALACE_LAYER_RESOLUTION`, `SEPARATE_READ_DIRECTIVE`), `allowed_conclusions` (a finite whitelist from
+`CONCLUSIONS`) and `exceptions` (from `EXCEPTIONS`). Without them a reader of the code cannot tell an
+authorised conclusion from an elaboration the model added. `input_families` names the canonical fact
+families the rule consumes.
+
+Geometry rules live in the **same** registry — there is one registry — and are kept out of
+`match_rule()` by `output_type`. `_conditions_hold()` additionally **fails closed** on a condition
+key it does not understand, so a geometry rule's `factFamily` can never be silently ignored and fire
+on every palace in the chart.
+
+**4 — A combination has exactly one canonical state.** `COMBINATIONS` maps a combination key to one
+of `SUPPORTED_SYNTHESIS`, `SEPARATE_READ`, `SCHOOL_DEPENDENT` or `NO_RULE`, plus the rule that
+carries the decision. A `SCHOOL_DEPENDENT` entry records **which school this ruleset follows and
+why** (`school_choice`) — the point being that both readings exist in the literature, and what must
+not exist is a product that picks one per paragraph. Khoa với Kỵ was exactly that; it is now
+`SCHOOL_DEPENDENT → SEPARATE_READ`, recorded with a source and a version. An unknown combination
+returns `NO_RULE` from `UNKNOWN_COMBINATION` rather than being guessed at.
+
+**5 — Merging is enforced in application code, not by the prompt.**
+`synthesis.synthesis_licence(fact_ids, combination, rule_id)` returns a `SynthesisLicence`:
+
+- fewer than two facts → granted (`SINGLE_FACT`) — nothing was joined;
+- two or more → granted **only** when a named rule governs the combination *and* its
+  `combination_status` is `SUPPORTED_SYNTHESIS`;
+- otherwise refused, with the reason and the deciding rule attached.
+
+`synthesize()` runs it on every record, and a refused record carries `separateReadings` — one
+sentence per fact — which the narrative renders **instead of** a merged conclusion. So the refusal is
+something the reading *does*, not something the prompt asks for. `audit_synthesis(records)` catches a
+record that claims a licence it was not given and runs from the invariant checks and the basis
+appendix.
+
+**6 — The narrative model is told it is the last stage.** `_PIPELINE_RULE_VI` / `_EN` (appended to
+both personas) forbid the four earlier-stage acts by name: re-deriving a placement, naming a branch
+relation, choosing which layer's palace is affected, and joining two facts. It also fixes the tone
+rule the display section below depends on — keep the prose readable, and put no rule ids in it.
+
+**7 — The reader gets a basis appendix, not footnotes in the prose.** `synthesis.reading_basis()`
+computes, on the server and from the same records the reading was rendered from: every named rule
+applied and what it was applied to, its `allowed_conclusions` and `exceptions` in words, its source
+and authority, the school choice for a contested combination, the ruleset id and version, the
+pipeline, each module's source, and how many combinations are still `NO_RULE`. It ships as
+**“Cơ sở luận giải & quy tắc áp dụng”** in two places:
+
+- **Web** — a `<details>` block (`.fr-basis`) appended after the aspect cards, collapsed by default
+  and lazily fetched from `POST /api/synthesis {"basis": 1}` on first open.
+- **PDF** — `api._basis_section()` renders it as a final document section, so `/api/export-pdf`
+  carries the appendix with the machinery it already had.
+
+This is the resolution of a real tension: provenance must be *available*, because a reading nobody
+can audit is a reading nobody can correct — but a rule id inside a sentence is noise to every reader
+who is not auditing. The narrative body therefore stays free of engine vocabulary, and the trail is
+one click away.
+
+**Cache.** Every reading kind rotates (`aspects` 13, `dai_van` 14, …): the brief carries a new locked
+fact table and the persona a new pipeline rule, and a reading written under the old one asserts
+relations the engine never authorised.
 
 #### The regression that named the refactor
 
@@ -831,7 +949,7 @@ What `1.3` does:
    `cache._key` hashes the brief, so every stored reading rotates on its own; `_KIND_VERSION` is
    bumped as well so the regeneration is explicit rather than incidental.
 6. **Stamp the ruleset onto every PDF.** `pdf.py` writes the ruleset id (`FR_VI_HYBRID_1.3` at the
-   time, `FR_VI_HYBRID_VDC_TTL_2.0` today) with `độ sáng
+   time, `FR_VI_HYBRID_VDC_TTL_2.1` today) with `độ sáng
    VI_THAI_THU_LANG_v1.0 · tứ hóa ZHONGZHOU_WANG_TINGZHI_v1.0` under the title *and* into the PDF's
    `/Subject` and `/Keywords` metadata — server-owned, like the confidentiality footer, so a client
    cannot strip or forge it. This is the step that makes an exported reading auditable at all: the
@@ -951,14 +1069,23 @@ applies on page 2 and page 21 alike, which was always the point.
 The traceability layer, and the gate over it. Neither calls the model, so both answer instantly and
 work with the AI off.
 
-`POST /api/synthesis` takes `{chart, periodIndex?, report?}` and returns
+`POST /api/synthesis` takes `{chart, periodIndex?, report?, basis?, facts?}` and returns
 `{ruleset, records, crossLayer, noSynthesisRule, counts}` — the synthesis records for the natal and
 lưu niên layers plus, when `periodIndex` is given, that đại vận. Each record carries its `ruleId`
-(or `NO_SYNTHESIS_RULE`), the facts it was built from, all three palace names, its result tags,
-forbidden claims, authority type, source and `narrativeSpanId`. With `report: true` it returns the
-**dependency report** instead: the removed rules with their replacements, every span, the cross-layer
-relations and every combination still without a rule. `400 invalid_request` for a chart that is not
-a chart.
+(or `NO_SYNTHESIS_RULE`), the facts it was built from (`factIds`), the combination it answers
+(`combinationKey`, `combinationStatus`), the `synthesisLicence` that decided whether those facts
+could be joined, the `separateReadings` used when they could not, all three palace names, its result
+tags, forbidden claims, authority type, source and `narrativeSpanId`.
+
+Three alternative shapes, each mutually exclusive and checked in this order:
+
+| Flag | Returns |
+| ---- | ------- |
+| `basis: 1` | the reader-facing appendix — `{titleVi, titleEn, rulesetId, rulesetVersion, pipeline, rules[], modules[], factSources, factCounts, combinations[], openCombinations, noRuleCount, audit, noteVi}`. Each rule carries `titleVi`, `ruleId`, `ruleVersion`, `appliedTo[]`, `allowedConclusions[]`, `exceptions[]`, `schoolChoice`, `sourceId`, `authorityType` and `combinationStatus` |
+| `facts: 1` | the canonical fact layer — `{rulesetId, families{…}, index{factId → fact}, counts, sources}` |
+| `report: 1` | the **dependency report**: the removed rules with their replacements, every span, the cross-layer relations and every combination still without a rule |
+
+`400 invalid_request` for a chart that is not a chart.
 
 `POST /api/validate` takes `{chart, text}` and returns `{ok, violations[], count}` — the same
 validator the generation path runs, so a reviewer can paste a paragraph from an old reading and be
@@ -2744,9 +2871,9 @@ emailed reading are one document in two skins and a change to how a reading is s
   the footer. The **emailed** reading keeps its "sent from" line — only the file is marked.
 - **The ruleset is stamped on every PDF, and it is server-owned for the same reason.**
   `pdf._ruleset_stamp()` reads `tuvi.ruleset()` and writes `Bộ quy tắc / ruleset:
-  FR_VI_HYBRID_VDC_TTL_2.0 v2.0 · độ sáng VI_THAI_THU_LANG_v1.0 · tứ hóa
+  FR_VI_HYBRID_VDC_TTL_2.1 v2.1 · độ sáng VI_THAI_THU_LANG_v1.0 · tứ hóa
   ZHONGZHOU_WANG_TINGZHI_v1.0`, followed by the six module sources with their authority levels and
-  the synthesis policy (`FR_CROSS_SOURCE_SYNTHESIS_2.0` — no named rule means `NO_SYNTHESIS_RULE`,
+  the synthesis policy (`FR_CROSS_SOURCE_SYNTHESIS_2.1` — no named rule means `NO_SYNTHESIS_RULE`,
   and no cát–hung scalars), as a small muted block under the
   title rule **and** into the PDF's `/Subject` and `/Keywords` metadata, so it survives a copy that
   loses the cover page and is machine-readable. An exported reading is the artefact people argue over
@@ -3042,6 +3169,8 @@ hides itself.
 | Web Share unavailable (most desktop browsers, an old WebView, or a frame denied `web-share`) | `canSharePdf()` is false, so the **Chia sẻ file PDF** and **Tải về máy** buttons never appear and `exportPdf()` downloads the file exactly as it always did ("Đã tải file PDF về máy."). A share that is *offered* and then fails on a deliberate tap also falls back to the download and says so ("Không mở được bảng chia sẻ…"); a sheet the reader simply closes (`AbortError`) is not an error and leaves the button ready. |
 | Database down or unconfigured, or Google OAuth unconfigured | `/config` `save:false` (and `auth:false` if OAuth is off); the save panel, saved-charts list **and the compare panel** hide entirely. Saving and comparison routes return 401/503, never 500. Everything else — casting, reading, export — is unaffected. |
 | Reading-progress save fails, or chart isn't a saved profile | Progress is auto-saved only for a signed-in user's **saved** chart (`loadedSavedId` set); an unsaved cast tracks nothing. A failed `PUT /api/saved/<id>/progress` (503/404) is swallowed and never disturbs the reading — the reader just opens sections by hand. A NULL/legacy/corrupt `progress` value loads as empty, so pre-feature charts resume cleanly and start recording on first open. |
+| The basis appendix cannot be built | It is the only part of the reading that may be missing without anything else changing. On the web the `<details>` block shows a localised "chưa lấy được" note and the reading above it is untouched; in the PDF `_basis_section()` returns `None` and the export renders exactly as before. The appendix is derived from records that already exist, so it never blocks generation, and it never calls the model. |
+| The canonical fact layer or the synthesis brief fails to build | Both are wrapped in `llm._chart_brief`, logged, and skipped — a brief must never fail to build. The model then reads the chart without the locked fact table, so the persona's "you are the last stage" rule and the post-hoc `validate_narrative` gate are what still hold the line. |
 
 ## Known gaps / non-goals
 

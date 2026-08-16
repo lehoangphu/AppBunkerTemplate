@@ -253,6 +253,20 @@
       "read.detailHide": "Thu gọn",
       "read.detailLoading": "Đang luận giải chi tiết…",
       "read.detailFail": "Không luận giải chi tiết được.",
+      "basis.title": "Cơ sở luận giải & quy tắc áp dụng",
+      "basis.show": "Xem cơ sở luận giải",
+      "basis.hide": "Thu gọn",
+      "basis.loading": "Đang lấy cơ sở luận giải…",
+      "basis.fail": "Chưa lấy được cơ sở luận giải.",
+      "basis.rules": "Các quy tắc đã sử dụng",
+      "basis.ruleset": "Bộ quy tắc",
+      "basis.sources": "Nguồn từng module",
+      "basis.appliedTo": "Áp dụng cho",
+      "basis.school": "Lựa chọn trường phái",
+      "basis.exceptions": "Ngoại lệ",
+      "basis.allowed": "Phạm vi được phép kết luận",
+      "basis.open": "Tổ hợp chưa có quy tắc được dẫn nguồn",
+      "basis.pipeline": "Dây chuyền xử lý",
       "chat.thinking": "…",
       "chat.fail": "Xin lỗi, chưa trả lời được.",
       "sum.solar": "Dương lịch",
@@ -515,6 +529,20 @@
       "read.detailHide": "Hide details",
       "read.detailLoading": "Interpreting in depth…",
       "read.detailFail": "Could not produce a detailed reading.",
+      "basis.title": "Basis of interpretation & rules applied",
+      "basis.show": "Show the basis",
+      "basis.hide": "Hide",
+      "basis.loading": "Fetching the basis…",
+      "basis.fail": "Could not fetch the basis.",
+      "basis.rules": "Rules applied",
+      "basis.ruleset": "Ruleset",
+      "basis.sources": "Source of each module",
+      "basis.appliedTo": "Applied to",
+      "basis.school": "School choice",
+      "basis.exceptions": "Exceptions",
+      "basis.allowed": "Conclusions licensed",
+      "basis.open": "Combinations with no sourced rule",
+      "basis.pipeline": "Processing pipeline",
       "chat.thinking": "…",
       "chat.fail": "Sorry, I couldn't answer that.",
       "sum.solar": "Solar date",
@@ -4106,6 +4134,7 @@
       }
       markAspectsLoaded();
       showRefresh("fr-refresh-aspects");
+      appendBasis(target);
       refreshPickers();
       if (cb) cb(true);
     };
@@ -4630,7 +4659,86 @@
       target.appendChild(buildAspectCard(key, text));
     });
     if (!any) target.innerHTML = '<p class="fr-note">' + t("read.empty") + "</p>";
+    appendBasis(target);
     refreshPickers();
+  }
+
+  // The reading's own footnotes, and the answer to "where does this come from?".
+  //
+  // The narrative deliberately carries no rule ids, source ids or versions — a reader who is not
+  // auditing finds them noise, and the engine strips them from prose on the way out. That trail
+  // still has to exist somewhere, so it lives here: server-computed from the same synthesis records
+  // the reading was rendered from, collapsed by default, one click away. Lazily fetched, because a
+  // reader who never opens it should not pay for it.
+  function appendBasis(target) {
+    if (!state.chart) return;
+    // Both reading paths (progressive groups and a whole-panel render) end here, and a retried
+    // group can settle after one of them — so never stack a second copy.
+    if (target.querySelector(".fr-basis")) return;
+    var box = document.createElement("details");
+    box.className = "fr-basis";
+    var head = document.createElement("summary");
+    head.textContent = t("basis.title");
+    var body = document.createElement("div");
+    body.className = "fr-basis-body";
+    body.innerHTML = '<p class="fr-note">' + t("basis.loading") + "</p>";
+    box.appendChild(head);
+    box.appendChild(body);
+    target.appendChild(box);
+    box.addEventListener("toggle", function () {
+      if (!box.open || box.getAttribute("data-loaded") === "1") return;
+      box.setAttribute("data-loaded", "1");
+      postJSON("/api/synthesis", { chart: state.chart, basis: 1, lang: lang })
+        .then(function (res) {
+          if (!res.ok || !res.data || !res.data.rules) {
+            body.innerHTML = '<p class="fr-note">' + t("basis.fail") + "</p>";
+            return;
+          }
+          renderBasis(body, res.data);
+        })
+        .catch(function () {
+          body.innerHTML = '<p class="fr-note">' + t("basis.fail") + "</p>";
+        });
+    });
+  }
+
+  function renderBasis(body, data) {
+    var esc = function (s) {
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    };
+    var html = '<p class="fr-note">' + esc(data.noteVi || "") + "</p>";
+    html += "<h4>" + t("basis.rules") + "</h4><ul class=\"fr-basis-rules\">";
+    (data.rules || []).forEach(function (r) {
+      html += "<li><b>" + esc(r.titleVi) + "</b> <code>" + esc(r.ruleId) + " v" +
+        esc(r.ruleVersion) + "</code><br>";
+      html += "<span>" + t("basis.appliedTo") + ": " + esc((r.appliedTo || []).join("; ")) + "</span><br>";
+      if ((r.allowedConclusions || []).length) {
+        html += "<span>" + t("basis.allowed") + ": " + esc(r.allowedConclusions.join("; ")) + "</span><br>";
+      }
+      if ((r.exceptions || []).length) {
+        html += "<span>" + t("basis.exceptions") + ": " + esc(r.exceptions.join("; ")) + "</span><br>";
+      }
+      if (r.schoolChoice) {
+        html += "<span>" + t("basis.school") + ": " + esc(r.schoolChoice) + "</span><br>";
+      }
+      html += "<span class=\"fr-el-note\">" + esc(r.sourceId) + " · " + esc(r.authorityType) +
+        " · " + esc(r.combinationStatus) + "</span></li>";
+    });
+    html += "</ul>";
+    html += "<h4>" + t("basis.ruleset") + "</h4><p><code>" + esc(data.rulesetId) + " v" +
+      esc(data.rulesetVersion) + "</code></p>";
+    html += "<p class=\"fr-el-note\">" + t("basis.pipeline") + ": " +
+      esc((data.pipeline || []).join(" → ")) + "</p>";
+    html += "<h4>" + t("basis.sources") + "</h4><ul class=\"fr-basis-sources\">";
+    (data.modules || []).forEach(function (m) {
+      html += "<li>" + esc(m.name) + " — <code>" + esc(m.id) + "</code> (" + esc(m.status) + ")</li>";
+    });
+    html += "</ul>";
+    if (data.noRuleCount) {
+      html += "<p class=\"fr-el-note\">" + t("basis.open") + ": " + esc(data.noRuleCount) + "</p>";
+    }
+    body.innerHTML = html;
   }
 
   // One expandable aspect card: the summary is always shown; a toggle reveals the deep reading,

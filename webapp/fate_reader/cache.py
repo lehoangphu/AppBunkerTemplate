@@ -186,6 +186,15 @@ def _ensure_schema() -> bool:
 # that no two periods share a tứ hóa set, every stored reading still read the repeats as four
 # separate phases. Kinds absent from this map are version 1.
 #
+# v16/v15 (v4 for dai_van_part, v11 for the compare kinds): the rule-layer redesign,
+# FR_VI_HYBRID_VDC_TTL_2.1. The brief now carries a locked canonical fact table (star positions,
+# flanked branches, per-layer palace names and branch relations as codes), every synthesis record
+# carries the licence that decided whether its facts could be joined, and the persona forbids the
+# model from naming a relation, choosing an affected palace or merging two facts. The brief is part
+# of the cache key so most stored readings would rotate anyway — the persona is not, and a reading
+# written under the old one asserts relations the engine never authorised, so the bump makes the
+# regeneration total rather than incidental.
+#
 # v15/v14: the render gate. Every stored reading was written and post-processed before any structural
 # check existed, so any of them can be carrying the four broken shapes a reviewer found — a block
 # concluding with no premise, a "nhưng" with nothing before it, a heading whose subject never

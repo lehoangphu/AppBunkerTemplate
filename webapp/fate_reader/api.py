@@ -20,7 +20,7 @@ from flask import Response, jsonify, request
 
 import auth
 
-from . import cache, compare, llm, mailer, pdf, speech, store, synthesis, translate, tuvi
+from . import cache, canon, compare, llm, mailer, pdf, speech, store, synthesis, translate, tuvi
 
 _log = logging.getLogger(__name__)
 
@@ -181,6 +181,89 @@ def _document_gate(doc: dict) -> dict:
             [s for s in (doc.get("sections") or []) if isinstance(s, dict)]
         )
     ]
+    return out
+
+
+def _basis_section(doc: dict, lang: str) -> dict | None:
+    """The exported reading's appendix: which rules produced it, on what, and from where.
+
+    Built here rather than taken from the client for the same reason the ruleset stamp is
+    server-owned: an exported reading is the artefact people argue over months later, and the trail
+    behind it must be the engine's answer, not whatever the page happened to be holding. It is
+    emitted in the ordinary ``{title, lines}`` section shape, so the PDF renders it as an appendix
+    with the machinery it already has.
+    """
+    chart = doc.get("chartData")
+    if not isinstance(chart, dict):
+        return None
+    try:
+        basis = synthesis.reading_basis(chart)
+    except _CHART_ERRORS + (AttributeError, KeyError):
+        _log.exception("fate_reader: basis appendix failed")
+        return None
+    if not basis.get("rules"):
+        return None
+
+    title = basis["titleEn"] if lang == "en" else basis["titleVi"]
+    en = lang == "en"
+    label = {
+        "note": basis["noteVi"] if not en else (
+            "This reading states only conclusions the engine licensed. Every rule below carries an "
+            "id, a version and a source; a combination with no sourced rule is read fact by fact "
+            "rather than merged."
+        ),
+        "rules": "Rules applied" if en else "Quy tắc đã áp dụng",
+        "appliedTo": "Applied to" if en else "Áp dụng cho",
+        "allowed": "Conclusions licensed" if en else "Phạm vi được phép kết luận",
+        "exceptions": "Exceptions" if en else "Ngoại lệ",
+        "school": "School choice" if en else "Lựa chọn trường phái",
+        "source": "Source" if en else "Nguồn",
+        "authority": "authority" if en else "thẩm quyền",
+        "status": "combination status" if en else "trạng thái tổ hợp",
+        "ruleset": "Ruleset and sources" if en else "Bộ quy tắc và nguồn",
+        "pipeline": "Processing pipeline" if en else "Dây chuyền xử lý",
+        "open": (
+            "Combinations with no sourced rule" if en
+            else "Tổ hợp chưa có quy tắc được dẫn nguồn"
+        ),
+        "openTail": (
+            " — those facts are read separately rather than merged into a conclusion." if en
+            else " — các dữ kiện đó được đọc riêng, không ghép thành kết luận."
+        ),
+    }
+
+    lines = [label["note"], f"{pdf.HEADING}{label['rules']}"]
+    for rule in basis["rules"]:
+        lines.append(f"{pdf.SUBHEADING}{rule['titleVi']} — {rule['ruleId']} v{rule['ruleVersion']}")
+        if rule["appliedTo"]:
+            lines.append(f"{label['appliedTo']}: " + "; ".join(rule["appliedTo"]))
+        if rule["allowedConclusions"]:
+            lines.append(f"{label['allowed']}: " + "; ".join(rule["allowedConclusions"]))
+        if rule["exceptions"]:
+            lines.append(f"{label['exceptions']}: " + "; ".join(rule["exceptions"]))
+        if rule["schoolChoice"]:
+            lines.append(f"{label['school']}: " + rule["schoolChoice"])
+        lines.append(
+            f"{label['source']}: {rule['sourceId']} · {label['authority']}: "
+            f"{rule['authorityType']} · {label['status']}: {rule['combinationStatus']}"
+        )
+    lines.append(f"{pdf.HEADING}{label['ruleset']}")
+    lines.append(f"{basis['rulesetId']} v{basis['rulesetVersion']}")
+    lines.append(f"{label['pipeline']}: " + " → ".join(basis["pipeline"]))
+    for module in basis["modules"]:
+        lines.append(f"{module['name']} — {module['id']} [{module['status']}]")
+    if basis["noRuleCount"]:
+        lines.append(f"{label['open']}: {basis['noRuleCount']}{label['openTail']}")
+    return {"title": title, "lines": lines}
+
+
+def _with_basis(doc: dict, lang: str) -> dict:
+    """``doc`` with the basis appendix added as its last section, when a chart is available."""
+    section = _basis_section(doc, lang)
+    if section is None:
+        return doc
+    out = dict(doc)
+    out["sections"] = list(doc.get("sections") or []) + [section]
     return out
 
 
@@ -452,7 +535,9 @@ def register_api(bp) -> None:
         record behind each sentence can be fetched and read: rule id, facts, source, authority level
         and the ``narrative_span_id`` the sentence belongs to. ``report=1`` returns the dependency
         report shape instead (what the old ruleset would have said, what was removed and why, and
-        every combination still answering ``NO_SYNTHESIS_RULE``).
+        every combination still answering ``NO_SYNTHESIS_RULE``). ``basis=1`` returns the
+        reader-facing appendix — which named rules were applied to this chart, on what, with their
+        sources and the ruleset's decision for every contested combination.
         """
         data = request.get_json(silent=True) or {}
         lang = _lang(data)
@@ -465,8 +550,12 @@ def register_api(bp) -> None:
         except (TypeError, ValueError):
             index = None
         try:
-            if data.get("report"):
-                return jsonify(synthesis.dependency_report(chart, index))
+            if data.get("basis"):
+                return jsonify(synthesis.reading_basis(chart, index))
+            if data.get("facts"):
+                # The canonical fact layer on its own: the locked answers every later stage reads.
+                return jsonify(canon.canonical_facts(chart, index))
+            if data.get("report"):                return jsonify(synthesis.dependency_report(chart, index))
             if data.get("trace"):
                 # The §1 audit view on its own: one row per transformation span, with the cycle,
                 # both stems, the branch and every layer's derived palace.
@@ -775,6 +864,7 @@ def register_api(bp) -> None:
         if not pdf.is_available():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["pdf_off"]}), 503
         data = _document_gate(data)
+        data = _with_basis(data, lang)
         try:
             blob = pdf.build(data)
         except pdf.PdfError:

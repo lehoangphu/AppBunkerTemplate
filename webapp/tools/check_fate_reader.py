@@ -78,6 +78,20 @@ invariant that catches the whole class of error rather than the one instance of 
     fact now carries no palace at all, every branch is scanned, the brief resolves each through
     `branch_frames`, and prose that gives the flanked chi a name the resolver does not return — or a
     bare "Mệnh" with no board — is rejected.
+23. **The canonical fact layer is locked and frame-free.** The same principle as (22), generalised
+    and enforced by construction rather than by review: geometry (a star's branch, a flanked branch,
+    a branch relation) may not carry a palace name in any form — `canon.CanonicalFact` raises
+    `GeometryLeak` — and ``palace_mapping`` is the only family that names a palace, always through
+    the one resolver, always scoped to a layer. Branch relations are total and symmetric, and the six
+    lục hợp and six lục hại pairs are pinned.
+24. **Every rule owes its contract, every combination owes one state, and merging is enforced in
+    code.** A rule declares ``output_type``, ``allowed_conclusions`` and ``exceptions`` from finite
+    vocabularies; a contested combination (Khoa với Kỵ, Phá Quân với Tuần) has exactly one canonical
+    state and a SCHOOL_DEPENDENT one records the school chosen, so the same pair can never be merged
+    in one section and read apart in the next; and a conclusion resting on two or more facts is
+    refused by the synthesis licence unless a named rule supports it — with the audit catching a
+    record that claims a licence it was not given, and a geometry rule unable to be fired by a
+    palace's star list at all.
 """
 
 from __future__ import annotations
@@ -90,7 +104,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fate_reader import (  # noqa: E402
-    bazi, layers, llm, pdf, provenance, render, strength, synthesis, ten_gods, tuvi,
+    bazi, canon, layers, llm, pdf, provenance, render, strength, synthesis, ten_gods, tuvi,
 )
 from fate_reader.llm import (  # noqa: E402
     _chart_brief,
@@ -1135,8 +1149,8 @@ def check_annual_provenance(chart: dict) -> None:
 def check_ruleset_declaration() -> None:
     """(14) Every module of the preset names a source and an authority level, and the id says hybrid."""
     check(
-        tuvi.RULESET_ID == synthesis.RULESET_ID == "FR_VI_HYBRID_VDC_TTL_2.0",
-        f"ruleset: id phải là FR_VI_HYBRID_VDC_TTL_2.0, đang là {tuvi.RULESET_ID}",
+        tuvi.RULESET_ID == synthesis.RULESET_ID == "FR_VI_HYBRID_VDC_TTL_2.1",
+        f"ruleset: id phải là FR_VI_HYBRID_VDC_TTL_2.1, đang là {tuvi.RULESET_ID}",
     )
     for key in (
         "star_placement_source",
@@ -1162,7 +1176,7 @@ def check_ruleset_declaration() -> None:
     )
     stamp = pdf._ruleset_stamp()
     check(
-        synthesis.RULESET_ID in stamp and "FR_CROSS_SOURCE_SYNTHESIS_2.0" in stamp,
+        synthesis.RULESET_ID in stamp and "FR_CROSS_SOURCE_SYNTHESIS_2.1" in stamp,
         "ruleset: dấu ruleset trên PDF không nêu đủ id và chính sách tổng hợp",
     )
 
@@ -1384,7 +1398,7 @@ def check_reader_copy() -> None:
         ("Triệt đóng tại đây [CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIÊN].", ("TRIET_DI", "[]")),
         ("Chưa có quy tắc tổng hợp: NO_SYNTHESIS_RULE.", ("NO_SYNTHESIS_RULE",)),
         ("Bản ghi span_9fa10c3b77de nói điều đó.", ("span_",)),
-        ("Bộ quy tắc FR_VI_HYBRID_VDC_TTL_2.0 chốt việc này.", ("FR_VI_HYBRID",)),
+        ("Bộ quy tắc FR_VI_HYBRID_VDC_TTL_2.1 chốt việc này.", ("FR_VI_HYBRID",)),
         ("Thẩm quyền: CROSS_SOURCE_SYNTHESIS.", ("CROSS_SOURCE_SYNTHESIS",)),
     ]
     for text, banned in cases:
@@ -1829,6 +1843,255 @@ def check_ten_god_canonical(chart: dict) -> None:
     )
 
 
+def check_canonical_facts(chart: dict) -> None:
+    """(19) The canonical fact layer: locked, frame-free geometry and one palace resolver.
+
+    Item 5 of the rule-layer redesign says palace *geometry* and palace *naming* are two different
+    things, and the reason it is a check rather than a convention is that the fused form reads
+    perfectly: "Kình Đà giáp bản mệnh" looks like one fact and is really a geometry fact welded to a
+    natal palace name — true on one board, wrong on the other two, and unnoticeable in prose. So the
+    fusion is refused at construction and asserted here from both ends: a geometry fact may not carry
+    a palace name, and ``palace_mapping`` must be the only family that does.
+    """
+    layer = canon.canonical_facts(chart, 3)
+
+    palace_names = set(synthesis.PALACE_CODES) | set(synthesis.PALACE_CODES.values())
+    for family in canon.GEOMETRY_FAMILIES:
+        for fact in layer["families"][family]:
+            blob = json.dumps(fact, ensure_ascii=False)
+            leaked = sorted(name for name in palace_names if name in blob)
+            check(
+                not leaked,
+                f"canon: dữ kiện hình học {fact['factId']} mang tên cung {leaked}",
+            )
+            check(not fact["layer"], f"canon: {fact['factId']} là hình học nhưng có layer")
+
+    # …and the constructor really refuses one, rather than the families merely happening not to.
+    try:
+        canon.CanonicalFact(
+            family=canon.FAMILY_FLANKED_BRANCH, subject="KINH_DA", value="NGO",
+            detail={"palace": "Mệnh"},
+        )
+        check(False, "canon: dựng được dữ kiện hình học mang tên cung — GeometryLeak không chặn")
+    except canon.GeometryLeak:
+        pass
+    try:
+        canon.CanonicalFact(
+            family=canon.FAMILY_BRANCH_RELATION, subject="TY_THAN", value="LIU_HE",
+            layer=synthesis.LAYER_NATAL,
+        )
+        check(False, "canon: dữ kiện hình học nhận được layer")
+    except canon.GeometryLeak:
+        pass
+
+    # Only palace_mapping names a palace, and every name it gives equals the one resolver's answer
+    # for that layer — no second rotation anywhere.
+    for fact in layer["families"][canon.FAMILY_PALACE_MAPPING]:
+        detail = fact["detail"]
+        expected = synthesis.derive_palace(
+            chart, detail["layer"], detail["branch"], detail.get("cycleId") or None
+        )
+        check(
+            fact["value"] == expected,
+            f"canon: {fact['factId']} gọi tên cung {fact['value']}, palace_map trả {expected}",
+        )
+
+    # Branch relations are total, symmetric and correct on the pairs the doctrine names.
+    for a in range(12):
+        for b in range(12):
+            code = canon.branch_relation(a, b)
+            check(code in canon.BRANCH_RELATIONS, f"canon: quan hệ lạ {code} cho {a}-{b}")
+            check(
+                code == canon.branch_relation(b, a),
+                f"canon: quan hệ {a}-{b} không đối xứng",
+            )
+    for a, b in ((0, 1), (2, 11), (3, 10), (4, 9), (5, 8), (6, 7)):
+        check(
+            canon.branch_relation(a, b) == canon.REL_LIU_HE,
+            f"canon: {a}-{b} phải là lục hợp",
+        )
+    for a, b in ((0, 7), (1, 6), (2, 5), (3, 4), (8, 11), (9, 10)):
+        check(
+            canon.branch_relation(a, b) == canon.REL_LUC_HAI,
+            f"canon: {a}-{b} phải là lục hại",
+        )
+    check(canon.branch_relation(0, 6) == canon.REL_LUC_XUNG, "canon: Tý–Ngọ phải là lục xung")
+    check(canon.branch_relation(0, 4) == canon.REL_TAM_HOP, "canon: Tý–Thìn phải là tam hợp")
+    check(canon.branch_relation(0, 2) == canon.REL_NO_RELATION, "canon: Tý–Dần phải là không quan hệ")
+
+    # A flank is a genuine pinch: one member either side of the named branch, on one board.
+    for fact in layer["families"][canon.FAMILY_FLANKED_BRANCH]:
+        detail = fact["detail"]
+        branch = detail["branch"]
+        sides = {detail["left"]["branch"], detail["right"]["branch"]}
+        check(
+            sides == {(branch - 1) % 12, (branch + 1) % 12},
+            f"canon: {fact['factId']} không thực sự giáp hai bên {branch}",
+        )
+
+    # The two spellings of a fact id — the fact layer's and the synthesis layer's — must be one.
+    ids = set(layer["index"])
+    for facts in synthesis.palace_facts(chart, synthesis.LAYER_NATAL):
+        if not facts.stars:
+            continue
+        for fact_id in synthesis._fact_ids(facts):  # noqa: SLF001 — the grammar is the contract.
+            if fact_id.startswith("star_position:"):
+                check(
+                    fact_id in ids,
+                    f"canon: id {fact_id} do synthesis sinh ra không khớp lớp dữ kiện chuẩn",
+                )
+
+
+def check_rule_layer(chart: dict) -> None:
+    """(20) The redesigned rule layer: every rule owes its contract, every combination one state.
+
+    Three separate promises, each of which was broken by the shape this replaced:
+
+    1. A rule declares what it may produce (``output_type``), what it licenses
+       (``allowed_conclusions``) and where it stops (``exceptions``) — so an authorised conclusion
+       can be told from an elaboration.
+    2. A combination has exactly **one** canonical state. "Khoa giải Kỵ" in one section and "two
+       independent layers" in the next is the defect; a ``SCHOOL_DEPENDENT`` entry must therefore
+       record the school chosen, and must never resolve to a merge.
+    3. The synthesis licence is enforced **in code**. Two or more facts joined without a supporting
+       rule is refused by :func:`synthesis.synthesis_licence` and caught by
+       :func:`synthesis.audit_synthesis`, not merely discouraged by the prompt.
+    """
+    for rule in synthesis.RULES.values():
+        check(
+            rule.output_type in synthesis.OUTPUT_TYPES,
+            f"{rule.rule_id}: output_type không hợp lệ: {rule.output_type}",
+        )
+        check(
+            rule.combination_status in synthesis.COMBINATION_STATUSES,
+            f"{rule.rule_id}: combination_status không hợp lệ: {rule.combination_status}",
+        )
+        check(bool(rule.allowed_conclusions), f"{rule.rule_id}: không khai allowed_conclusions")
+        check(bool(rule.title_vi), f"{rule.rule_id}: không có tiêu đề cho phần phụ lục")
+        for code in rule.allowed_conclusions:
+            check(
+                code in synthesis.CONCLUSIONS,
+                f"{rule.rule_id}: kết luận ngoài từ vựng: {code}",
+            )
+        for code in rule.exceptions:
+            check(code in synthesis.EXCEPTIONS, f"{rule.rule_id}: ngoại lệ ngoài từ vựng: {code}")
+        for family in rule.input_families:
+            check(family in canon.FAMILIES, f"{rule.rule_id}: họ dữ kiện lạ: {family}")
+        if rule.combination_status == synthesis.STATUS_SCHOOL_DEPENDENT:
+            check(
+                bool(rule.school_choice),
+                f"{rule.rule_id}: SCHOOL_DEPENDENT nhưng không ghi trường phái đã chọn",
+            )
+        # No rule id, span id or version may sit in the sentence a reader gets.
+        check(
+            rule.rule_id not in rule.narrative_vi and synthesis.RULESET_ID not in rule.narrative_vi,
+            f"{rule.rule_id}: mã nội bộ lọt vào câu dành cho người đọc",
+        )
+
+    # Every combination names a rule that exists, and a contested one never resolves to a merge.
+    for key, entry in synthesis.COMBINATIONS.items():
+        check(entry["rule_id"] in synthesis.RULES, f"tổ hợp {key}: rule_id không tồn tại")
+        state = synthesis.combination_state(key)
+        check(state["status"] in synthesis.COMBINATION_STATUSES, f"tổ hợp {key}: trạng thái lạ")
+        if state["status"] in (synthesis.STATUS_SCHOOL_DEPENDENT, synthesis.STATUS_SEPARATE_READ):
+            check(
+                state["decision"] == synthesis.STATUS_SEPARATE_READ,
+                f"tổ hợp {key}: tổ hợp gây tranh cãi mà lại được ghép",
+            )
+    unknown = synthesis.combination_state("KHONG_CO_THAT+KHONG_CO_THAT@SAME_CELL")
+    check(
+        unknown["status"] == synthesis.STATUS_NO_RULE
+        and unknown["rule_id"] == synthesis.NO_SYNTHESIS_RULE,
+        "tổ hợp lạ phải trả NO_RULE, không được đoán",
+    )
+
+    # The licence: one fact needs none, two facts need a supporting rule.
+    single = synthesis.synthesis_licence(["star_position:PHA_QUAN=TUAT"])
+    check(single.granted and single.status == synthesis.SINGLE_FACT, "giấy phép: một dữ kiện phải được")
+    khoa_ky = synthesis.synthesis_licence(
+        ["transformation:HOA_KHOA@THIEN_CO@NATAL=MAO", "transformation:HOA_KY@CU_MON@NATAL=MAO"],
+        "HOA_KHOA+HOA_KY@SAME_CELL",
+    )
+    check(
+        not khoa_ky.granted and khoa_ky.status == synthesis.STATUS_SCHOOL_DEPENDENT,
+        "giấy phép: Khoa với Kỵ phải bị từ chối ghép và phải khai là SCHOOL_DEPENDENT",
+    )
+    check(
+        khoa_ky.rule_id == "RULE_HUA_KE_HUA_JI_SAME_PALACE_v1",
+        "giấy phép: quyết định Khoa–Kỵ phải trỏ về quy tắc có tên của nó",
+    )
+    flank = synthesis.synthesis_licence(
+        ["star_position:KINH_DUONG=TY", "star_position:DA_LA=TUAT"], "KINH_DUONG+DA_LA@FLANK"
+    )
+    check(flank.granted, "giấy phép: thế giáp Kình Đà có quy tắc mà vẫn bị từ chối")
+    nothing = synthesis.synthesis_licence(["a:1=X", "b:2=Y"], "A+B@NOWHERE")
+    check(
+        not nothing.granted and nothing.status == synthesis.STATUS_NO_RULE,
+        "giấy phép: tổ hợp không có quy tắc phải bị từ chối",
+    )
+
+    # The audit catches a merged record that claims a licence it was not given…
+    forged = {
+        "ruleId": "CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN",
+        "narrativeSpanId": "span_test",
+        "synthesisLicence": {"granted": False, "factIds": ["a:1=X", "b:2=Y"], "reasonVi": "test"},
+    }
+    check(
+        any(v["code"] == synthesis.VIOLATION_UNLICENSED_SYNTHESIS
+            for v in synthesis.audit_synthesis([forged])),
+        "audit: bản ghi ghép không phép mà không bị bắt",
+    )
+    # …and passes a real chart, whose records are all built through the licence.
+    records = synthesis.chart_records(chart, 3)
+    check(not synthesis.audit_synthesis(records), "audit: lá số thật lại có bản ghi ghép không phép")
+    for record in records:
+        licence = record.get("synthesisLicence") or {}
+        check(bool(licence), f"bản ghi {record['narrativeSpanId']} không mang giấy phép tổng hợp")
+        check(
+            record.get("combinationStatus") in synthesis.COMBINATION_STATUSES
+            or record.get("combinationStatus") == synthesis.SINGLE_FACT,
+            f"bản ghi {record['narrativeSpanId']} có trạng thái tổ hợp lạ",
+        )
+        if not licence.get("granted") and len(licence.get("factIds") or []) > 1:
+            check(
+                bool(record.get("separateReadings")),
+                f"bản ghi {record['narrativeSpanId']} bị từ chối ghép nhưng không có câu đọc rời",
+            )
+
+    # A geometry rule must never be fired by a palace's star list — the matcher fails closed on a
+    # condition it cannot read, which is what keeps one registry safe for two kinds of rule.
+    for rule_id in ("RULE_KINH_DA_FLANK_PALACE_v1", "RULE_BRANCH_LIU_HE_v1",
+                    "RULE_PALACE_LAYER_RESOLUTION_v1"):
+        rule = synthesis.RULES[rule_id]
+        check(
+            rule.output_type not in synthesis._FACTS_MATCHED_OUTPUTS,  # noqa: SLF001
+            f"{rule_id}: quy tắc hình học lại nằm trong nhóm khớp theo cung",
+        )
+    for layer_name in (synthesis.LAYER_NATAL, synthesis.LAYER_DECADE, synthesis.LAYER_ANNUAL):
+        for facts in synthesis.palace_facts(chart, layer_name, 3):
+            matched = synthesis.match_rule(facts)
+            check(
+                matched is None or matched.output_type in synthesis._FACTS_MATCHED_OUTPUTS,  # noqa: SLF001
+                f"match_rule trả quy tắc hình học cho cung {facts.active_palace}",
+            )
+
+    # The appendix: real rules, real sources, and no engine vocabulary in the reader's own sentence.
+    basis = synthesis.reading_basis(chart, 3)
+    check(bool(basis["rules"]), "phụ lục: không liệt kê được quy tắc nào")
+    check(not basis["audit"], "phụ lục: audit tổng hợp không sạch")
+    check(
+        basis["rulesetId"] == synthesis.RULESET_ID and basis["pipeline"][0] == "raw_birth_data",
+        "phụ lục: không khai đúng bộ quy tắc và dây chuyền xử lý",
+    )
+    for rule in basis["rules"]:
+        check(bool(rule["sourceId"]), f"phụ lục: {rule['ruleId']} không có nguồn")
+        check(bool(rule["appliedTo"]), f"phụ lục: {rule['ruleId']} không nói áp dụng cho cái gì")
+    check(
+        synthesis.BASIS_TITLE_VI not in synthesis.brief_lines(chart, 3)[0],
+        "phụ lục: tiêu đề phụ lục lọt vào brief của model",
+    )
+
+
 def check_strength_traceability(chart: dict) -> None:
     """21. No strength word without a rule id — counts and strengths are separate quantities.
 
@@ -2230,6 +2493,8 @@ def main() -> int:
     check_strength_traceability(zyzy)
     check_annual_provenance(zyzy)
     check_render_structure(zyzy)
+    check_canonical_facts(zyzy)
+    check_rule_layer(zyzy)
 
     if failures:
         print(f"{len(failures)} lỗi:")
@@ -2241,7 +2506,9 @@ def main() -> int:
         f"bảng độ sáng {tuvi.BRIGHTNESS_TABLE_ID} đủ 14×12 ô và không lẫn phái khác; "
         "đại vận Bát Tự liên tục trong vòng 60, khởi vận theo tiết khí, và lớp Bát Tự chặn được "
         f"ziwei_palace_stem; ruleset {synthesis.RULESET_ID} khai đủ 6 module nguồn, "
-        f"{len(synthesis.RULES)} quy tắc có tên qua đủ 6 ca kiểm thử, {len(synthesis.REMOVED_RULES)} "
+        f"{len(synthesis.RULES)} quy tắc có tên đều khai đủ hợp đồng (output_type, kết luận được "
+        f"phép, ngoại lệ, trạng thái tổ hợp) và quy tắc tổ hợp cung đi qua đủ 6 ca kiểm thử, "
+        f"{len(synthesis.REMOVED_RULES)} "
         "quy tắc đã gỡ vẫn bị validator chặn, 5 golden fixture đều đúng, lớp provenance "
         "(cycle id, palace map, nhãn cung, 7 mutation test) đã được kiểm, bản đọc của người dùng "
         "sạch mã nội bộ và chốt một ngôi xưng hô, khóa đọc chỉ nói ở mục của chính nó, và mọi dữ "
@@ -2258,13 +2525,17 @@ def main() -> int:
         f"và bộ quy tắc mạnh yếu {strength.RULESET_VERSION} ({strength.RULESET_STATUS}) khớp 25/25 "
         "ô bảng mùa với suy dẫn độc lập, mọi phán định đều kèm strength_rule_id, ba cửa và dẫn "
         "chứng, số đếm tách hẳn khỏi mạnh yếu, và không lấy được chữ vượng/nhược nếu không có "
-        "phán định; và mọi kết luận về một NĂM đều mang provenance "
+        "phán định; mọi kết luận về một NĂM đều mang provenance "
         f"({provenance.RULESET_ID}, {provenance.RULESET_STATUS}) — chỉ năm đã an đủ lưu niên mới "
         "được đọc như kết luận lưu niên đầy đủ, các năm còn lại là can chi năm + bàn đại vận, "
         "không được nâng cấp và không được xếp hạng với nhau; "
-        "và render gate chặn khối gãy — kết luận không tiền đề, liên từ đối lập không "
+        "render gate chặn khối gãy — kết luận không tiền đề, liên từ đối lập không "
         "vế trước, tiêu đề không nội dung, quy chiếu không tiền ngữ đều BUILD_FAIL, văn hợp lệ "
-        "không bị đụng tới, và _clean_output không trả về khối gãy nào."
+        "không bị đụng tới, và _clean_output không trả về khối gãy nào; "
+        f"và lớp dữ kiện chuẩn ({len(canon.FAMILIES)} họ) khóa sẵn vị trí sao, thế giáp, "
+        "quan hệ địa chi và tên cung theo từng lớp — hình học không dựng được nếu mang tên cung, và "
+        "mọi kết luận ghép từ hai dữ kiện trở lên đều phải có giấy phép tổng hợp, tổ hợp gây tranh "
+        "cãi thì chốt một trạng thái duy nhất."
     )
     return 0
 

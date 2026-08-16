@@ -661,7 +661,7 @@ RULESET = {
     # Short bilingual notes the UI/export can show verbatim.
     "notes": {
         "vi": (
-            "Bộ quy tắc FR_VI_HYBRID_VDC_TTL_2.0 (lai ghép CÓ CHỦ ĐÍCH, không phải bộ quy tắc Việt Nam "
+            "Bộ quy tắc FR_VI_HYBRID_VDC_TTL_2.1 (lai ghép CÓ CHỦ ĐÍCH, không phải bộ quy tắc Việt Nam "
             "thuần túy): giờ dân sự (chưa hiệu chỉnh giờ mặt trời thật), ranh giới ngày 00:00 (giờ "
             "Tý 23h vẫn thuộc ngày dương lịch đang xét), tứ hóa ZHONGZHOU_WANG_TINGZHI_v1.0 — Trung "
             "Châu, Vương Đình Chi (Mậu Khoa Thái Dương, Canh Khoa Thiên Phủ, Nhâm Khoa Thiên Phủ; ba "
@@ -669,12 +669,12 @@ RULESET = {
             "VI_THAI_THU_LANG_v1.0 — Vân Đằng Thái Thứ Lang, Tử Vi Đẩu Số Tân Biên (đủ 14×12 ô, "
             "KHÔNG lấy ô từ bảng khác), Hỏa/Linh an theo chiều Dương Nam–Âm Nữ, múi giờ UTC+7 cố "
             "định. Bảng độ sáng đã khóa theo tác giả và tác phẩm, chưa tới số trang của một ấn bản "
-            "in cụ thể. Lớp luận giải chạy theo chính sách tổng hợp FR_CROSS_SOURCE_SYNTHESIS_2.0: "
+            "in cụ thể. Lớp luận giải chạy theo chính sách tổng hợp FR_CROSS_SOURCE_SYNTHESIS_2.1: "
             "mọi kết luận ghép dữ kiện phải có quy tắc có tên, không có thì trả NO_SYNTHESIS_RULE và "
             "đọc rời từng lớp; tuyệt đối không dùng hệ số hay tổng điểm cát–hung."
         ),
         "en": (
-            "Ruleset FR_VI_HYBRID_VDC_TTL_2.0 (a DECLARED hybrid, not a pure Vietnamese ruleset): civil "
+            "Ruleset FR_VI_HYBRID_VDC_TTL_2.1 (a DECLARED hybrid, not a pure Vietnamese ruleset): civil "
             "clock time (no true-solar correction), 00:00 day boundary (23:00 giờ Tý stays on the "
             "current civil day), tứ hóa ZHONGZHOU_WANG_TINGZHI_v1.0 — Trung Châu / Vương Đình Chi "
             "(Mậu Khoa Thái Dương, Canh Khoa Thiên Phủ, Nhâm Khoa Thiên Phủ; the schools disagree on "
@@ -683,7 +683,7 @@ RULESET = {
             "with NO cell taken from another table), Hỏa/Linh counted in the Dương Nam–Âm Nữ life "
             "direction, fixed UTC+7. The brightness table is pinned to an author and a work, not yet "
             "to a printed edition and page range. Interpretation runs under synthesis policy "
-            "FR_CROSS_SOURCE_SYNTHESIS_2.0: every combined conclusion needs a named rule, an "
+            "FR_CROSS_SOURCE_SYNTHESIS_2.1: every combined conclusion needs a named rule, an "
             "unmatched combination returns NO_SYNTHESIS_RULE and is read layer by layer, and no "
             "coefficient or total score for cát–hung is ever produced."
         ),
