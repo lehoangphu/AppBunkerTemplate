@@ -73,7 +73,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fate_reader import bazi, layers, pdf, synthesis, tuvi  # noqa: E402
+from fate_reader import bazi, layers, pdf, synthesis, ten_gods, tuvi  # noqa: E402
 from fate_reader.llm import (  # noqa: E402
     _chart_brief,
     _clean_output,
@@ -1264,7 +1264,10 @@ def check_fact_tokens(chart: dict) -> None:
         check(not found, f"nhãn thập thần đúng bị từ chối: {right!r}")
     # The engine's own rendering must be the shape the reader recognises, and must pass its own check.
     rendered = "\n".join(bazi.luck_lines(chart.get("baziLuck"), "Ất"))
-    check("can Kỷ (Thiên Tài)" in rendered, f"luck_lines không in nhãn thập thần: {rendered[:200]!r}")
+    check(
+        "can Kỷ (Thiên Tài [INDIRECT_WEALTH])" in rendered,
+        f"luck_lines không in nhãn thập thần kèm id canonical: {rendered[:200]!r}",
+    )
     check(not synthesis.validate_narrative(rendered, chart), "chính dòng engine in ra lại vi phạm")
 
     joined = "Khoa giải Kỵ nên cung đó phải luận nhẹ đi."
@@ -1324,6 +1327,163 @@ def check_fact_tokens(chart: dict) -> None:
     check(not synthesis.validate_document(consistent, chart), "tài liệu nhất quán bị báo mâu thuẫn")
 
 
+def check_ten_god_canonical(chart: dict) -> None:
+    """20. The thập thần ruleset is canonical, locked, complete, and the only path to a label.
+
+    A thập thần is a lookup on (nhật can, thiên can), not a judgement — so a chart may not answer it
+    two ways. One shipped reading did exactly that on a nhật can Ất chart: Kỷ was Thiên Tài on two
+    pages and Chính Tài on two others, Tân was Thất Sát in one place and Chính Quan in another, Mậu
+    was labelled both ways. That is a data-architecture defect, not a difference of school, and the
+    fix has to be checked as one.
+
+    So this asserts the whole contract rather than a handful of spot values:
+
+    * the ruleset declares a version, a locked status and its source and verification method;
+    * the canonical table holds **exactly 100** combinations — no missing key, no unknown key, one
+      id per pair — and every id has a complete display in every language;
+    * all 100 cells equal an **independent** re-derivation from sinh/khắc and âm dương;
+    * all 100 labels reachable through ``tuvi`` are the table's, so there is one calculation path;
+    * an unknown stem **raises** ``TenGodLookupError`` — there is no fallback and no default;
+    * the same pair resolves identically in every context a stem can appear in on a real chart:
+      natal pillar, tàng can, Bát Tự đại vận, lưu niên and the rendered brief.
+    """
+    # (a) the ruleset is versioned, locked, and says where it comes from and how it was checked.
+    check(
+        ten_gods.RULESET_VERSION == "BAZI_TEN_GODS_CANONICAL_v1.0",
+        f"bộ quy tắc thập thần phải có version, đang là {ten_gods.RULESET_VERSION!r}",
+    )
+    check(ten_gods.RULESET_STATUS == "LOCKED", "bảng thập thần canonical phải ở trạng thái LOCKED")
+    for field in ("rule", "relations", "verification", "combinations"):
+        check(
+            bool(ten_gods.RULESET_SOURCE.get(field)),
+            f"metadata nguồn của bảng thập thần thiếu trường {field}",
+        )
+    check(
+        ten_gods.RULESET_SOURCE["combinations"] == 100,
+        "metadata phải khai đúng 100 tổ hợp",
+    )
+
+    # (b) shape: 10 × 10, no missing or unknown key, one id per pair, every id displayable.
+    problems = ten_gods.verify_table()
+    check(not problems, "bảng thập thần canonical không tự kiểm được: " + "; ".join(problems[:5]))
+    check(len(ten_gods.CANONICAL) == 10, "bảng canonical phải có đúng 10 nhật can")
+    cells = sum(len(row) for row in ten_gods.CANONICAL.values())
+    check(cells == 100, f"bảng canonical phải có đúng 100 ô, đang có {cells}")
+    for ten_god_id, entry in ten_gods.LABELS.items():
+        check(ten_god_id in ten_gods.TEN_GOD_IDS, f"id lạ trong bảng nhãn: {ten_god_id}")
+        for lang in ("vi", "zh", "en"):
+            check(bool(entry.get(lang)), f"{ten_god_id} thiếu nhãn {lang}")
+    check(
+        len({e["vi"] for e in ten_gods.LABELS.values()}) == 10,
+        "10 id phải cho 10 nhãn tiếng Việt khác nhau",
+    )
+
+    # (c) 100/100 against an independent derivation, and 100/100 through the public API.
+    matched = 0
+    for day in ten_gods.STEMS:
+        for target in ten_gods.STEMS:
+            expected = ten_gods.derive(day, target)
+            got = ten_gods.CANONICAL[day][target]
+            check(got == expected, f"{day}→{target}: bảng ghi {got}, quy tắc cho {expected}")
+            check(
+                ten_gods.lookup(day, target) == expected,
+                f"{day}→{target}: lookup() không trả đúng id canonical",
+            )
+            check(
+                tuvi.stem_ten_god(day, target) == ten_gods.LABELS[expected]["vi"],
+                f"{day}→{target}: tuvi.stem_ten_god không đi qua bảng canonical",
+            )
+            check(
+                tuvi.stem_ten_god_id(day, target) == expected,
+                f"{day}→{target}: tuvi.stem_ten_god_id không đi qua bảng canonical",
+            )
+            if got == expected:
+                matched += 1
+    check(matched == 100, f"phải khớp 100/100 tổ hợp, đang khớp {matched}/100")
+
+    # The three pairs from the bug report, named so a regression says which one broke.
+    for day, target, want in (
+        ("Ất", "Kỷ", "Thiên Tài"),
+        ("Ất", "Tân", "Thất Sát"),
+        ("Ất", "Mậu", "Chính Tài"),
+    ):
+        got = tuvi.stem_ten_god(day, target)
+        check(got == want, f"nhật chủ {day}: {target} phải là {want}, đang là {got}")
+
+    # (d) no fallback: an unknown stem stops, it does not default and it does not ask anyone.
+    for bad in ("Xyz", "", 99):
+        try:
+            ten_gods.lookup("Ất", bad)
+        except ten_gods.TenGodLookupError:
+            pass
+        else:
+            check(False, f"lookup phải ném TenGodLookupError cho can không hợp lệ: {bad!r}")
+
+    # (d2) one wrong cell must fail the build. The verification runs at import, so this mutates a
+    #      single cell, confirms it is caught, and puts it back — the guarantee is worth nothing if
+    #      nobody has ever seen it fire.
+    original = ten_gods.CANONICAL["Ất"]["Kỷ"]
+    ten_gods.CANONICAL["Ất"]["Kỷ"] = "DIRECT_WEALTH"
+    try:
+        mutated = ten_gods.verify_table()
+        check(
+            any("Ất/Kỷ" in problem for problem in mutated),
+            "sửa sai một ô của bảng canonical mà verify_table() không phát hiện",
+        )
+    finally:
+        ten_gods.CANONICAL["Ất"]["Kỷ"] = original
+    check(not ten_gods.verify_table(), "bảng canonical không được khôi phục sau mutation test")
+
+    # (e) context invariance: every stem that appears anywhere on a real chart resolves to the one
+    #     id, whichever layer it turned up in. This is the assertion the bug report actually asks
+    #     for — not "is the table right" but "does the same pair answer the same everywhere".
+    balance = chart["elementBalance"]
+    day_can = balance["dayMaster"]["can"]
+    table = balance["stemTenGods"]
+    seen: dict[str, set[str]] = {}
+
+    def record(context: str, stem: str) -> None:
+        if not stem:
+            return
+        seen.setdefault(stem, set()).add(ten_gods.lookup(day_can, stem))
+        entry = table.get(stem) or {}
+        check(
+            entry.get("id") == ten_gods.lookup(day_can, stem),
+            f"{context}: can {stem} trong bảng lá số không khớp bảng canonical",
+        )
+
+    for pillar in chart.get("pillars") or []:
+        record("tứ trụ", str(pillar.get("can") or ""))
+        for hidden in pillar.get("hiddenStems") or pillar.get("tangCan") or []:
+            record("tàng can", str(hidden))
+    for pillar in (chart.get("baziLuck") or {}).get("pillars") or []:
+        record("đại vận Bát Tự", str(pillar.get("can") or ""))
+    for year in range(1987, 2071):
+        record("lưu niên", tuvi.CAN[year_can_chi(year)[0]])
+
+    for stem, ids in seen.items():
+        check(
+            len(ids) == 1,
+            f"can {stem} nhận {len(ids)} nhãn thập thần khác nhau trong cùng một lá số: {sorted(ids)}",
+        )
+    check(len(seen) == 10, f"kiểm bất biến phải chạm đủ 10 thiên can, mới chạm {len(seen)}")
+
+    # (f) and the brief the narrative reads must carry the id, not just the Vietnamese label, plus
+    #     the lock that forbids recomputing it. A label alone is something a model can re-derive and
+    #     believe it copied; an id is a value it can only have been given.
+    brief = _chart_brief(chart)
+    check("CANONICAL_FACT_LOCK" in brief, "brief thiếu khóa dữ kiện CANONICAL_FACT_LOCK")
+    check("[INDIRECT_WEALTH]" in brief, "brief không in id canonical bên cạnh nhãn thập thần")
+    check(
+        ten_gods.RULESET_VERSION in brief,
+        "brief không nêu version bộ quy tắc thập thần đang khóa",
+    )
+    check(
+        "KHÔNG được TỰ TÍNH LẠI" in brief,
+        "brief không cấm narrative tự tính lại nhãn thập thần",
+    )
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -1376,6 +1536,7 @@ def main() -> int:
     check_reader_copy()
     check_lock_scope(zyzy)
     check_fact_tokens(zyzy)
+    check_ten_god_canonical(zyzy)
 
     if failures:
         print(f"{len(failures)} lỗi:")
@@ -1393,7 +1554,9 @@ def main() -> int:
         "sạch mã nội bộ và chốt một ngôi xưng hô, khóa đọc chỉ nói ở mục của chính nó, và mọi dữ "
         "kiện (nhãn thập thần, cặp chi–khung, câu ghép hai lớp) đều đi qua token của engine — sai "
         "một nhãn thì bị bắt, sửa được thì sửa, và cùng một dữ kiện không được ghi hai kiểu trong "
-        "một bản đọc."
+        f"một bản đọc; bảng thập thần {ten_gods.RULESET_VERSION} ({ten_gods.RULESET_STATUS}) khớp "
+        "100/100 tổ hợp với suy dẫn độc lập, cùng một cặp cho cùng một nhãn ở tứ trụ / tàng can / "
+        "đại vận Bát Tự / lưu niên, không có đường fallback, và sai một ô là fail."
     )
     return 0
 

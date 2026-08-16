@@ -375,15 +375,21 @@ def luck_lines(run_dict: dict | None, day_can: str = "") -> list[str]:
 
 
 def _stem_ten_god_label(day_can: str, other_can) -> str:
-    """`` (Thiên Tài)`` for a pillar stem, or an empty string when the nhật can is unknown."""
+    """`` (Thiên Tài [INDIRECT_WEALTH])`` for a pillar stem, or ``""`` when there is no nhật can.
+
+    The canonical id is printed beside the label for the same reason the table in ``llm.py`` prints
+    it: it turns "copy this" into something the model can only copy. A stem that is present but
+    cannot be looked up raises ``TenGodLookupError`` rather than quietly losing its label — a Bát
+    Tự line with the thập thần silently missing is exactly the gap the text layer used to fill in
+    for itself.
+    """
     if not day_can or not other_can:
         return ""
-    from .tuvi import stem_ten_god  # noqa: PLC0415 — lazy, to keep this layer import-light.
+    from .tuvi import stem_ten_god_id  # noqa: PLC0415 — lazy, to keep this layer import-light.
+    from .ten_gods import label as ten_god_label  # noqa: PLC0415
 
-    try:
-        return f" ({stem_ten_god(day_can, str(other_can))})"
-    except (ValueError, KeyError, IndexError):
-        return ""
+    ten_god_id = stem_ten_god_id(day_can, str(other_can))
+    return f" ({ten_god_label(ten_god_id)} [{ten_god_id}])"
 
 
 def pillar_for_age(run_dict: dict | None, age: float) -> dict | None:

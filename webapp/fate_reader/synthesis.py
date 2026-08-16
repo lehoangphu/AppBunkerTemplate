@@ -1754,10 +1754,16 @@ _CANCELLATION_FORBIDDEN = frozenset(
 
 
 def ten_god_map(chart: dict) -> dict[str, dict]:
-    """``{stem: {"label", "group"}}`` for this chart's day master — the one source of the label.
+    """``{stem: {"id", "label", "group", "groupId"}}`` for this chart's day master.
 
     Read from the chart when the engine put it there, and derived from the day pillar when it did
     not, so a chart cast before this field existed is still checkable.
+
+    A chart with **no day stem at all** yields an empty map — there is genuinely nothing to check
+    against. A day stem that exists but cannot be looked up is a different thing entirely, and
+    ``TenGodLookupError`` is allowed to propagate: silently returning ``{}`` there would switch the
+    whole thập thần validator off for the document, which is the one failure mode this family of
+    checks exists to prevent.
     """
     balance = chart.get("elementBalance") or {}
     table = balance.get("stemTenGods")
@@ -1769,12 +1775,9 @@ def ten_god_map(chart: dict) -> dict[str, dict]:
         day_can = str(pillars[2].get("can")) if len(pillars) > 2 else ""
     if not day_can:
         return {}
-    try:
-        from .tuvi import stem_ten_god_table  # noqa: PLC0415 — lazy, to keep this module cycle-free.
+    from .tuvi import stem_ten_god_table  # noqa: PLC0415 — lazy, to keep this module cycle-free.
 
-        return stem_ten_god_table(day_can)
-    except (ImportError, ValueError, KeyError, IndexError):  # pragma: no cover — defensive
-        return {}
+    return stem_ten_god_table(day_can)
 
 
 def _ten_god_expected(table: dict, can: str) -> dict | None:

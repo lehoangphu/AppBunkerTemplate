@@ -28,6 +28,7 @@ webapp/fate_reader/
   synthesis.py                      # the ruleset layer: module source table, cycles and palace maps (a palace name is DERIVED, never stored), machine-readable propositions, the whitelist of named interaction rules, transformation records keyed by source_cycle_id, the provenance trace, the three palace tokens, and the narrative validator
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
   bazi.py                           # the Bát Tự luck run: pillars from the month pillar, khởi vận from the solar terms, the prompt block, and the asserts (continuity in the 60 cycle, no repeated pillar, no "repeat" claim at this layer)
+  ten_gods.py                       # BAZI_TEN_GODS_CANONICAL_v1.0 (LOCKED): all 100 (nhật can, thiên can) combinations materialised, keyed on a language-independent id, re-derived and verified at import, with no fallback — the only source of a thập thần label
   llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries (whole-panel and per SUMMARY_GROUPS) + per-aspect deep detail + đại vận readings (whole-section, and per dai_van_overview_parts), chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup; retries a busy model (429/5xx)
   cache.py                          # server-side cache (fate_reader_readings) + background pre-generation of the AI readings (which stands aside for a reader who is waiting) + "refresh" invalidation
   translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
@@ -1560,14 +1561,66 @@ differently on two pages of one document.**
 The repair is the one the review asked for, and it is structural rather than a stronger instruction.
 Each family is pinned to a value the engine can produce on demand, and the prose only ever inserts it.
 
-**1. A thập thần label comes from one table.** `tuvi.stem_ten_god(day_can, other_can)` is the whole
-rule — same polarity is the thiên/偏 side, opposite polarity the chính/正 side — and
-`stem_ten_god_table` renders all ten stems for a chart's day master into `elementBalance.stemTenGods`.
-The brief prints that table in full (`BẢNG THẬP THẦN THEO CAN`) and `bazi.luck_lines` now labels each
-luck pillar's stem from it, so `can Kỷ (Thiên Tài) + chi Dậu` arrives already resolved. This is
-deliberately *not* the same column as the grouped `tenGods`: a **stem** has a polarity and therefore a
-determinate label, an **element count** does not, and conflating them is what the grouping avoided in
-the first place.
+**1. A thập thần label comes from one locked, versioned, materialised table.**
+`webapp/fate_reader/ten_gods.py` is the whole ruleset — `BAZI_TEN_GODS_CANONICAL_v1.0`, status
+`LOCKED` — and it is the only place a thập thần may come from. Everything below exists because a
+weaker version of this was not enough: the rule *was* already deterministic and correct, and a
+shipped reading on a nhật chủ Ất chart still called Kỷ Thiên Tài in one place and Chính Tài in
+another, Tân Thất Sát and Chính Quan, Mậu both ways. A correct rule that the narrative layer is in a
+position to re-derive is not a source of truth; it is a suggestion.
+
+| Property | What it is | The failure it excludes |
+| -------- | ---------- | ----------------------- |
+| **Materialised** | `CANONICAL[nhật can][can]` spells out all **100** combinations as data | A rule that lives only as code has never been read. Spelled out, a wrong cell shows up in a diff instead of in someone's reading |
+| **Independently verified** | `derive()` re-derives every cell from ngũ hành sinh/khắc + âm dương, sharing no data with the table; `verify_table()` compares them | Pass 1 building the same mistake into both the table and its check |
+| **Locked at import** | `verify_table()` runs when the module loads and raises if a single cell disagrees | A "verified" table that nobody re-verifies after editing. Serving a confidently wrong label is worse than serving none, because nothing downstream can tell |
+| **Keyed on an id** | `INDIRECT_WEALTH`, never the string "Thiên Tài". `LABELS` maps each id to vi/zh/en + group | Localisation, re-spelling or tone-stripping changing what a fact *means* |
+| **No fallback** | `lookup()` raises `TenGodLookupError`; there is no default and no "unknown → ask the model" | A missing lookup quietly handing the question back to the layer this module exists to keep out of it |
+
+`tuvi.stem_ten_god` / `stem_ten_god_id` / `stem_ten_god_table` are the thin Vietnamese-label view of
+that table — they *read* it, they do not re-implement the rule, because two "single sources of truth"
+is how you get two answers. `stem_ten_god_table` renders all ten stems for a chart's day master into
+`elementBalance.stemTenGods` as `{id, label, group, groupId}`, with the ruleset stamped beside it in
+`elementBalance.stemTenGodRuleset`, so any label in a shipped reading traces to a locked version.
+
+This is deliberately *not* the same column as the grouped `tenGods`: a **stem** has a polarity and
+therefore a determinate label, an **element count** does not, and conflating them is what the
+grouping avoided in the first place.
+
+**`CANONICAL_FACT_LOCK` — what the narrative layer may do with a fact.** The brief prints the table
+in full with the id beside each label (`Kỷ = Thiên Tài [INDIRECT_WEALTH] (nhóm Tài)`), and
+`bazi.luck_lines` labels each luck pillar's stem the same way, so `can Kỷ (Thiên Tài
+[INDIRECT_WEALTH]) + chi Dậu` arrives already resolved. The id travelling with the label is the point:
+"copy this" against a Vietnamese string is an instruction a model can satisfy *while* re-deriving the
+string, but an id is a value it can only have been handed. The prompt then states the boundary
+outright — the model may **READ, REFERENCE, EXPLAIN** a locked fact, and may not **RECALCULATE,
+RENAME, OVERRIDE or INFER an alternative** for one, explicitly including "even if your own âm dương
+reasoning gives a different answer".
+
+**Exact label versus group.** `Chính Tài` and `Thiên Tài` are two facts sharing one group, `Tài`.
+Prose may say "thuộc nhóm Tài" — that is true and says less, and the validator accepts it. It may not
+spend the group's licence on the other exact label, so `fact()` returns `tenGodId` and
+`tenGodGroup` as separate fields and the prompt names the distinction (`Chính Tài ≠ Thiên Tài`,
+`Chính Quan ≠ Thất Sát`).
+
+**What is checked** (`check_ten_god_canonical`, check 20): the ruleset declares a version, `LOCKED`
+status and its source + verification method; the table is exactly 10 × 10 with no missing or unknown
+key and one id per pair; every id has a complete vi/zh/en display; **100/100** cells equal the
+independent derivation, and 100/100 labels reached through `tuvi` are the table's; an unknown stem
+raises rather than defaulting; **mutating one cell is caught** (the test corrupts `Ất/Kỷ`, asserts
+the failure fires, and restores it — a guarantee nobody has watched fire is not a guarantee); and
+**context invariance** — on a real chart every stem appearing in a tứ trụ, a tàng can, a Bát Tự đại
+vận or any lưu niên from 1987 to 2070 resolves to exactly one id, all ten stems covered.
+
+**Changing the table** means shipping `BAZI_TEN_GODS_CANONICAL_v1.1` with its own review, not editing
+production data. It is `LOCKED`.
+
+**The general pattern, of which this is one instance.** Any fact fixed by a table or a deterministic
+algorithm follows: *source → canonical table → versioned ruleset → validation → locked structured
+fact → narrative*. Never *birth data → the model remembers a rule → the model computes → the model
+writes*. The calculation engine decides **what is in the chart**; the narrative engine decides only
+**how to explain what is there**. Thiên can, địa chi, ngũ hành, âm dương, thập thần, trường sinh, tứ
+hóa, star positions, cung and Tuần/Triệt are all on the engine's side of that line.
 
 **2. A palace reference is a pair `(chi, frame)`.** `synthesis.branch_frames` returns every frame's
 role for one cell, and `branch_frames_text` renders it —

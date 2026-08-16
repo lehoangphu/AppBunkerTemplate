@@ -859,20 +859,36 @@ def _ten_god_lines(balance: dict, scope: tuple[str, ...] = ()) -> list[str]:
     # not a missing instruction but a missing fact: nothing rendered these labels, so the text layer
     # wrote them from memory and called the same can Thiên Tài on one page and Chính Tài on another.
     # A label that is inserted from here cannot disagree with itself.
+    #
+    # The canonical id travels with the label on purpose. It is what makes the instruction below
+    # checkable rather than merely firm: "chép đúng" against a Vietnamese string is a request a
+    # model can satisfy while re-deriving the string, but a label paired with INDIRECT_WEALTH is a
+    # value that was decided upstream and can only be copied.
     stem_gods = balance.get("stemTenGods") or {}
     if stem_gods:
+        ruleset = balance.get("stemTenGodRuleset") or {}
         lines.append(
             "BẢNG THẬP THẦN THEO CAN (do engine chốt từ nhật can — ĐÂY LÀ NGUỒN DUY NHẤT CỦA NHÃN "
-            "THẬP THẦN): "
+            "THẬP THẦN"
+            + (f", bộ quy tắc {ruleset.get('version')} đã KHÓA" if ruleset.get("version") else "")
+            + "): "
             + "; ".join(
-                f"{can} = {entry.get('label', '')} (nhóm {entry.get('group', '')})"
+                f"{can} = {entry.get('label', '')} [{entry.get('id', '')}] "
+                f"(nhóm {entry.get('group', '')})"
                 for can, entry in stem_gods.items()
             )
-            + ". BẮT BUỘC: khi gọi tên thập thần của một can (can của trụ, của vận Bát Tự, của năm), "
-            "phải CHÉP ĐÚNG nhãn trong bảng này, không được tự suy ra và không được dùng nhãn khác "
-            "cho cùng một can ở hai chỗ. Cặp chính/thiên do âm dương quyết định: cùng cực với nhật "
-            "can là bên thiên (Thiên Tài, Thất Sát, Thiên Ấn, Thực Thần, Tỷ Kiên), khác cực là bên "
-            "chính (Chính Tài, Chính Quan, Chính Ấn, Thương Quan, Kiếp Tài)."
+            + ". KHÓA DỮ KIỆN (CANONICAL_FACT_LOCK): với thập thần, bạn CHỈ được ĐỌC, TRÍCH DẪN và "
+            "GIẢI THÍCH giá trị trong bảng này. TUYỆT ĐỐI KHÔNG được TỰ TÍNH LẠI, TỰ ĐỔI TÊN, GHI "
+            "ĐÈ hay SUY RA một giá trị khác — kể cả khi bạn cho rằng suy luận âm dương của mình ra "
+            "kết quả khác. Khi gọi tên thập thần của một can (can của trụ, của tàng can, của vận "
+            "Bát Tự, của lưu niên, trong bảng hay trong câu văn), phải CHÉP ĐÚNG nhãn trong bảng "
+            "này, và phải dùng CÙNG MỘT nhãn cho cùng một can ở MỌI CHỖ trong cả bản. Được phép "
+            "nói tên NHÓM (ví dụ 'thuộc nhóm Tài') vì nhóm nói ít hơn mà không sai; KHÔNG được dùng "
+            "nhãn chính xác này thay cho nhãn chính xác kia (Chính Tài ≠ Thiên Tài, Chính Quan ≠ "
+            "Thất Sát). Cặp chính/thiên do âm dương quyết định và đã được chốt sẵn: cùng cực với "
+            "nhật can là bên thiên (Thiên Tài, Thất Sát, Thiên Ấn, Thực Thần, Tỷ Kiên), khác cực là "
+            "bên chính (Chính Tài, Chính Quan, Chính Ấn, Thương Quan, Kiếp Tài) — nêu ra ở đây để "
+            "bạn HIỂU bảng, không phải để bạn tính lại."
         )
 
     day_master = balance.get("dayMaster") or {}
