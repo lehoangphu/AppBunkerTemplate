@@ -861,6 +861,11 @@ human files a task ─► store.add_task commits ─► _announce_task() bumps a
    ─► the agent's wait script prints it and exits ─► the CLI notifies the agent ─► work begins
 ```
 
+The wait script exits only to hand the claimed task to the worker. After the worker calls
+`POST /api/tasks/{taskId}/complete`, it must immediately launch the wait script again. Queue
+completion and chat/session completion are different operations: ending the worker session after
+the HTTP completion leaves the agent offline and unable to receive the next task.
+
 Measured dispatch latency from commit to claim: **0–16 ms** (median 15 ms over five samples; 3 ms
 in the end-to-end script test). The safety-net recheck is 30 s, so the signal is ~2000× faster than
 the fallback that protects it.

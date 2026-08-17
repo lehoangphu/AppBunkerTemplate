@@ -15,7 +15,7 @@ here.
 ## 0. The shape of a run, and why it is shaped that way
 
 ```
-  set up  ─►  wait (blocking)  ─►  execute  ─►  ship  ─►  email  ─►  complete  ─┐
+  set up  ─►  wait (blocking)  ─►  execute  ─►  ship  ─►  email  ─►  complete  ─►  wait again
                     ▲                                                           │
                     └───────────────────────────────────────────────────────────┘
 ```
@@ -336,11 +336,29 @@ whereas a fabricated number silently corrupts the cost statistics.
 another agent may have redone the work. Do not retry it into existence. Report it plainly: what you
 built, that the lease was lost, and whether the change shipped.
 
+**Completing the HTTP task is not completing the worker session.** The worker must remain alive after
+the `200` response so it can claim the next task. Do not send a final response, exit the worker, or
+invoke a host/session "task complete" operation between this call and §8. Those operations end the
+waiter instead of returning it to the queue.
+
 ---
 
 ## 8. Go back to waiting
 
-Run `mb-wait.ps1` again. That is the whole loop.
+Run `mb-wait.ps1` again **as the immediate next foreground action**. Do not wait for another human
+message or start a timer first:
+
+```powershell
+pwsh -File mb-wait.ps1 -AgentId <agentId> -Name "<name>" -Model "<model>"
+```
+
+The wait command intentionally exits when it claims a task so the CLI can hand that task to you.
+After you finish that task, repeat §7 and launch this command again. A worker that has completed a
+task but has not started this command is not idle — it is offline and will not receive dispatch.
+
+If the host has a separate operation that marks the chat/session complete and terminates the current
+turn, do not use it as the queue completion signal. The queue completion signal is only the HTTP
+`POST /api/tasks/{taskId}/complete`; the worker lifecycle continues through this wait command.
 
 There is no session deadline and no maximum number of tasks. You stop when the human stops you.
 
