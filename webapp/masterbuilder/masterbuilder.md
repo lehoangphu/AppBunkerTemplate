@@ -360,6 +360,36 @@ works in production with no extra configuration. The whole control is gated behi
 capability flag: `/config` reports `talkToEdit: true` only when **both** Speech and the LLM are
 configured; otherwise the row stays hidden and everything else works unchanged.
 
+### The LLM has a failover, and it is a different resource on purpose
+
+`llm._respond` tries main luna, then `AZURE_OPENAI_LUNA_BACKUP_*`. Both call sites — the dictation
+formatter and the task-title generator — go through it, so the failover is the transport's property
+rather than something either has to remember. The two endpoints are byte compatible (same v1
+Responses body, same deployment name), so failing over swaps endpoint and key and nothing else.
+
+The distinction that matters: **the `AZURE_OPENAI_TERRA_*` names in `_ENDPOINT_VARS` are not a
+failover.** They are the same endpoint and key on the same resource, kept only so a rename could land
+gradually — and `_first_set` picks the first *configured* name, so with luna set it never tries them
+anyway. That stopped being academic when the subscription holding main luna was disabled: main
+shares one resource and one key with both realtime deployments and FLUX, every one of them returned
+`401` at once, and this module lost dictation and titles while a healthy backup sat configured and
+unused in another subscription.
+
+Three rules the transport enforces:
+
+- **A failover is logged at warning level, on every call.** A backup that answers silently is worse
+  than no backup: the user sees a normal answer while an outage that ought to be fixed stays
+  invisible for as long as the backup holds.
+- **A malformed request never fails over** (`400`, `413`, `422`). The backup would reject it
+  identically, so trying it only doubles the wait and hides our own bug behind a second failure.
+- **A failed main is skipped for `_MAIN_COOLDOWN_SECONDS`**, so a dead resource is not re-timed-out
+  on every call — but it stays in the list, because a preference that could *exclude* an endpoint
+  would be able to turn a one-sided outage into a total one.
+
+`is_enabled()` is keyed on "is there any usable endpoint", not on main specifically, so an outage on
+the main resource degrades nothing while a backup is configured. `/config` publishes `aiBackup` so an
+operator can tell "running on the backup" from "fine" — which look identical from the outside.
+
 **Confirm overlay on "Add task".** The **Add task** button no longer files immediately. It opens a
 modal overlay — *"Please confirm that you want to add this task."* — showing the target **App** and
 the final **Task instruction**, with two choices: **Submit** (actually POSTs to `/api/tasks`) or
@@ -733,7 +763,7 @@ Dashboard (human):
 | Method & path | Purpose | Success |
 | --- | --- | --- |
 | `GET /masterbuilder/` | The dashboard page | `200` HTML |
-| `GET /masterbuilder/config` | Capability flags the dashboard reads, and the agent-doc version a waiting agent watches | `200 {apiAuth, persists, talkToEdit, agentDocVersion, agentDocUrl, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting, queue:{ready, readyModels, readyOldestAgeSeconds, unservedModels, stalled}}` — `queue` degrades to nulls (never raises) so the tokenless stall signal survives a database outage |
+| `GET /masterbuilder/config` | Capability flags the dashboard reads, and the agent-doc version a waiting agent watches | `200 {apiAuth, persists, talkToEdit, aiBackup, agentDocVersion, agentDocUrl, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting, queue:{ready, readyModels, readyOldestAgeSeconds, unservedModels, stalled}}` — `queue` degrades to nulls (never raises) so the tokenless stall signal survives a database outage |
 | `POST /masterbuilder/speech/token` | Mint a short-lived Azure Speech token for in-browser dictation (same-origin/authorised) | `200 {token, region}`; `503`/`502` when Speech is unconfigured/unreachable |
 
 JSON API under `/masterbuilder/api` (all JSON):
@@ -903,7 +933,8 @@ is fetched only by the retrieval endpoint that asks for it.
 | Database unreachable / unconfigured | `/api` returns `503 unavailable`; the dashboard shows an explanatory empty state; the app still imports and `/`, `/health` stay green. `RUNTIME_ERRORS = (SQLAlchemyError, OSError, RuntimeError)`. |
 | Azure Speech unconfigured (`AZURE_SPEECH_KEY`/`_REGION` unset) | `talkToEdit: false` → the "Talk to edit" row is hidden; `POST /speech/token` returns `503`. Typing still works. |
 | No microphone permission yet, or a browser without `enumerateDevices` | Device labels are blank, so no wireless mic can be identified: the AirPods indicator stays hidden and recognition uses the default input. Dictation is unaffected. |
-| LLM unconfigured (`AZURE_OPENAI_LUNA_*` unset) | `talkToEdit: false` → the control is hidden; `POST /api/format` returns `503`. Typing still works. |
+| LLM unconfigured (`AZURE_OPENAI_LUNA_*` **and** `AZURE_OPENAI_LUNA_BACKUP_*` unset) | `talkToEdit: false` → the control is hidden; `POST /api/format` returns `503`. Typing still works. |
+| Main LLM resource down, backup configured | **No user-visible change.** `llm._respond` fails over to `AZURE_OPENAI_LUNA_BACKUP_*` and logs a warning on every call. `talkToEdit` stays `true`; `aiBackup` reports whether a backup exists at all. |
 | `MASTERBUILDER_API_TOKEN` unset | API is open; `/config.apiAuth = false`. |
 | The stale sweep fails (DB blip mid-housekeeping) | Swallowed: `_maybe_reclaim_stale` never raises, so the read or claim it piggybacks on still succeeds. The task is simply reclaimed on a later call. |
 
