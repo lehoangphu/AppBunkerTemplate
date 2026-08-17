@@ -18,6 +18,7 @@ from auth import current_user, is_configured
 from registry import SUB_APPS
 
 from .api import api_token, is_admin
+from . import agentdoc
 
 import os
 
@@ -29,7 +30,7 @@ bp = Blueprint(
     static_folder="static",
 )
 
-_DOCS_DIR = os.path.join(os.path.dirname(__file__), "docs")
+_DOCS_DIR = agentdoc.DOCS_DIR
 
 # The published guides, in nav order. api.md is the HTTP reference; agent.md is the operating
 # prompt a worker session is started with.
@@ -124,12 +125,4 @@ def _render_doc(name: str):
 
 
 def _read_doc(name: str) -> str | None:
-    path = os.path.join(_DOCS_DIR, name)
-    # Guard against path traversal: only files that live directly in the docs dir are served.
-    if os.path.dirname(os.path.abspath(path)) != os.path.abspath(_DOCS_DIR):
-        return None
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            return handle.read()
-    except OSError:
-        return None
+    return agentdoc.read(name)

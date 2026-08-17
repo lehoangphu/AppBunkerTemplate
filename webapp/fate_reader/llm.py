@@ -1,13 +1,13 @@
-"""Interpretation and dialogue for Fate Reader, over Azure OpenAI gpt-5.6-terra.
+"""Interpretation and dialogue for Fate Reader, over Azure OpenAI gpt-5.6-luna.
 
 The chart itself (``tuvi.py``) is pure maths and always available. This module is the *reading* on top
-of it: it asks terra to interpret the computed chart in Vietnamese — first by life aspect (tính cách,
+of it: it asks luna to interpret the computed chart in Vietnamese — first by life aspect (tính cách,
 công việc, sức khỏe, hôn nhân, bạn bè, gia đình), then by đại vận — and to answer follow-up questions
 in the "Đối thoại với AI" panel, explaining terms the reader does not understand.
 
-terra is chosen because its credentials are among the few set on the App Service, so the reading works
+luna is chosen because its credentials are among the few set on the App Service, so the reading works
 in production with no extra configuration; the key never leaves the server. Following the platform
-rule, the whole capability disables itself cleanly when terra is unconfigured: :func:`is_enabled` is
+rule, the whole capability disables itself cleanly when luna is unconfigured: :func:`is_enabled` is
 false, the client hides the reading controls, and the routes report it rather than 500-ing — the raw
 chart still renders.
 """
@@ -39,9 +39,30 @@ def tuvi_chi_name(branch: int) -> str:
     """The earthly-branch name for an index — so a year line can print the branch it was labelled by."""
     return _CHI_NAMES[int(branch) % 12]
 
-_ENDPOINT_VAR = "AZURE_OPENAI_TERRA_ENDPOINT"
-_KEY_VAR = "AZURE_OPENAI_TERRA_KEY"
-_DEPLOYMENT_VAR = "AZURE_OPENAI_TERRA_DEPLOYMENT"
+_ENDPOINT_VARS = ("AZURE_OPENAI_LUNA_ENDPOINT", "AZURE_OPENAI_TERRA_ENDPOINT")
+_KEY_VARS = ("AZURE_OPENAI_LUNA_KEY", "AZURE_OPENAI_TERRA_KEY")
+_DEPLOYMENT_VARS = ("AZURE_OPENAI_LUNA_DEPLOYMENT", "AZURE_OPENAI_TERRA_DEPLOYMENT")
+
+# Named for error messages and docs, which should say what the app actually wants configured.
+_ENDPOINT_VAR = _ENDPOINT_VARS[0]
+_KEY_VAR = _KEY_VARS[0]
+_DEPLOYMENT_VAR = _DEPLOYMENT_VARS[0]
+
+
+def _first_set(names: tuple[str, ...]) -> str | None:
+    """The first of ``names`` with a non-empty value, or ``None``.
+
+    The model moved from gpt-5.6-terra to gpt-5.6-luna — same resource, same endpoint, same key, a
+    different deployment. The old names are kept as a fallback so the switch does not have to land
+    in every environment at once: a worktree or App Service still carrying only
+    ``AZURE_OPENAI_TERRA_*`` keeps working instead of silently losing the whole reading layer.
+    Delete the fallback once nothing sets the old names.
+    """
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return None
 
 _TIMEOUT_SECONDS = 45
 # The on-demand "detail" readings (one aspect in depth, or one đại vận year-by-year) are the heaviest
@@ -79,7 +100,7 @@ _DAI_VAN_TIMEOUT_SECONDS = 150
 _MAX_DAI_VAN_PART_TOKENS = 4000
 _DAI_VAN_PART_TIMEOUT_SECONDS = 90
 
-# Retry policy for a *busy* model, not a wrong request. terra shares one Azure resource with the
+# Retry policy for a *busy* model, not a wrong request. luna shares one Azure resource with the
 # realtime deployments and FLUX, so a reader opening several sections at once — or two readers at
 # once — can out-run its rate limit and get a 429 that used to reach the page as "Lỗi kết nối". Two
 # short retries convert almost all of those into an answer; the budget is bounded so a request can
@@ -691,15 +712,15 @@ class LLMError(RuntimeError):
 
 
 def endpoint() -> str | None:
-    return (os.environ.get(_ENDPOINT_VAR, "").strip()) or None
+    return _first_set(_ENDPOINT_VARS)
 
 
 def _key() -> str | None:
-    return (os.environ.get(_KEY_VAR, "").strip()) or None
+    return _first_set(_KEY_VARS)
 
 
 def deployment() -> str | None:
-    return (os.environ.get(_DEPLOYMENT_VAR, "").strip()) or None
+    return _first_set(_DEPLOYMENT_VARS)
 
 
 def is_enabled() -> bool:
@@ -3509,7 +3530,7 @@ def format_dictation(transcript: str, lang: str = "vi") -> str:
     """Shape a raw voice transcript into one clear chat question, in the reader's language.
 
     This is the LM half of the chat's voice input: the browser recognises continuous speech with a
-    short-lived Azure Speech token, then posts the raw transcript here for terra to tidy into a
+    short-lived Azure Speech token, then posts the raw transcript here for luna to tidy into a
     well-formed question, which the page drops into the chat box. Raises :class:`LLMError` on any
     failure so the route can return a clean 502/503.
     """
@@ -3925,7 +3946,7 @@ def _respond(instructions: str, input_text: str, max_output_tokens: int, timeout
             except Exception:  # noqa: BLE001 — best-effort diagnostics only.
                 detail = ""
             # 429 and 5xx are the shape of "the resource is busy right now", not "your request is
-            # wrong": terra shares one Azure key with realtime and FLUX, and a reader who opens
+            # wrong": luna shares one Azure key with realtime and FLUX, and a reader who opens
             # several sections at once can genuinely out-run its rate limit. Backing off briefly
             # turns what the reader saw as a connection error into a slightly slower answer. A 4xx
             # that is not 429 is our fault and is never retried.
@@ -3934,7 +3955,7 @@ def _respond(instructions: str, input_text: str, max_output_tokens: int, timeout
             delay = _retry_delay(attempt, exc.headers.get("Retry-After") if exc.headers else None)
             if time.monotonic() + delay >= deadline:
                 raise LLMError(f"Mô hình trả về HTTP {exc.code}. {detail}".strip()) from exc
-            _log.info("fate_reader terra %s — retrying in %.1fs", exc.code, delay)
+            _log.info("fate_reader luna %s — retrying in %.1fs", exc.code, delay)
             time.sleep(delay)
             attempt += 1
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
@@ -3947,7 +3968,7 @@ def _respond(instructions: str, input_text: str, max_output_tokens: int, timeout
 
 
 def _retryable(status: int) -> bool:
-    """Whether an HTTP status from terra is worth trying again (busy, not wrong)."""
+    """Whether an HTTP status from luna is worth trying again (busy, not wrong)."""
     return status == 429 or 500 <= status < 600
 
 

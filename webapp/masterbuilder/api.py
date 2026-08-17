@@ -21,10 +21,10 @@ from __future__ import annotations
 
 import os
 
-from flask import jsonify, request
+from flask import jsonify, request, url_for
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import llm, speech, store
+from . import agentdoc, llm, speech, store
 
 # get_engine() raises RuntimeError when no connection string is set, which is an ordinary state, not
 # a bug — so it is caught alongside the connectivity errors.
@@ -135,6 +135,11 @@ def register_api(bp) -> None:
             persists=_db_configured(),
             talkToEdit=speech.is_enabled() and llm.is_enabled(),
             agentHeartbeatTimeoutSeconds=store.HEARTBEAT_TIMEOUT_SECONDS,
+            # The version stamped in docs/agent.md. A parked agent re-checks this and re-reads its
+            # instructions when the number moves. Published here (outside /api, no token) so the
+            # check costs nothing and works even for an agent whose token is misconfigured.
+            agentDocVersion=agentdoc.version(),
+            agentDocUrl=url_for("masterbuilder.docs_named", name="agent.md", _external=True),
             # How a worker is expected to keep a claimed task alive: ping this often, and a task
             # silent for longer than the timeout is requeued for someone else.
             taskHeartbeatIntervalSeconds=store.TASK_HEARTBEAT_INTERVAL_SECONDS,
@@ -244,7 +249,7 @@ def register_api(bp) -> None:
 
     # ------------------------------------------------------------------ Talk to edit
     # The Task builder can dictate an instruction: the browser recognises speech with a short-lived
-    # Azure Speech token, then posts the transcript here for terra to shape into a task instruction.
+    # Azure Speech token, then posts the transcript here for luna to shape into a task instruction.
     # Both halves are same-origin dashboard fetches, so ``_authorised`` lets them through without a
     # bearer token; they still 401 for a tokenless cross-origin caller.
 
@@ -416,7 +421,7 @@ def register_api(bp) -> None:
             return _error("invalid_request", "'priority' must be an integer.", 400)
 
         # Auto-generate a short task title from the instruction so every table in the Queue tab can
-        # represent a task at a glance. terra summarises it into a <10 word line; if it is
+        # represent a task at a glance. luna summarises it into a <10 word line; if it is
         # unconfigured or fails, a plain-text fallback derives one from the instruction, so this
         # never blocks task creation (the capability disables only itself).
         instruction = payload.get("instruction")
@@ -497,6 +502,9 @@ def register_api(bp) -> None:
             "waiting": store.waiting_count(),
             "heartbeatEverySeconds": store.TASK_HEARTBEAT_INTERVAL_SECONDS,
             "taskStaleTimeoutSeconds": store.task_stale_timeout_seconds(),
+            # Carried on every answer so a parked agent learns its instructions changed without an
+            # extra request — the hourly check is the guarantee, this makes it usually free.
+            "agentDocVersion": agentdoc.version(),
             **snapshot,
         }
         # The one diagnosis worth making loudly: work is queued that this agent cannot claim. It is

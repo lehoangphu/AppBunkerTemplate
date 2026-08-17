@@ -24,10 +24,10 @@ Two layers, deliberately separated, mirroring the app's degradation rule:
    is unique by assertion and carries the transliteration in parentheses, so every label on an
    English chart identifies exactly one star and can be cross-referenced to the Vietnamese reading.
 
-2. **terra (gpt-5.6-terra)** translates only what the glossary cannot: the free-text highlights
+2. **luna (gpt-5.6-luna)** translates only what the glossary cannot: the free-text highlights
    (personality seed, element note, bone-weight text, nạp âm bản mệnh, ruleset disclaimer). The model
    is *grounded* by handing it the glossary as a reference so its terminology stays consistent with
-   the deterministic part. Following the platform rule, when terra is unconfigured this layer simply
+   the deterministic part. Following the platform rule, when luna is unconfigured this layer simply
    does nothing: :func:`translate_chart` returns the glossary-only map, the English page still renders
    with its structural terms in English and the remaining proper nouns fall back to Vietnamese rather
    than 500-ing.
@@ -335,7 +335,7 @@ _CACHE: dict[str, str] = {}
 _CACHE_LOCK = threading.Lock()
 # Smaller batches translated concurrently: the cold path (a chart with a fresh star vocabulary) is
 # ~150 terms, so a few parallel calls cut its wall-clock roughly in proportion. Kept modest so a
-# single chart never opens more than a handful of connections to terra.
+# single chart never opens more than a handful of connections to luna.
 _MAX_TERMS_PER_CALL = 40
 _MAX_PARALLEL_BATCHES = 4
 
@@ -345,7 +345,7 @@ class TranslateError(RuntimeError):
 
 
 def is_enabled() -> bool:
-    """The full (LLM-backed) translation needs terra; the glossary works regardless."""
+    """The full (LLM-backed) translation needs luna; the glossary works regardless."""
     return llm.is_enabled()
 
 
@@ -513,8 +513,8 @@ def _resolve_local(term: str) -> str | None:
 def translate_terms(terms: list[str]) -> dict:
     """Translate a list of Vietnamese terms to English, returning a ``{vi: en}`` map.
 
-    Glossary and cache hits are resolved instantly; the remainder is sent to terra in one batch and
-    cached. When terra is unconfigured, only the locally resolvable terms are translated (the map
+    Glossary and cache hits are resolved instantly; the remainder is sent to luna in one batch and
+    cached. When luna is unconfigured, only the locally resolvable terms are translated (the map
     simply omits the rest, so the client falls back to the Vietnamese original).
     """
     result: dict[str, str] = {}
@@ -578,7 +578,7 @@ _GLOSSARY_HINT = "; ".join(
 
 
 def _llm_translate(terms: list[str]) -> dict:
-    """Translate a batch of terms with terra, returning ``{vi: en}`` for the ones it rendered."""
+    """Translate a batch of terms with luna, returning ``{vi: en}`` for the ones it rendered."""
     instructions = _INSTRUCTIONS.format(glossary=_GLOSSARY_HINT)
     payload = json.dumps(terms, ensure_ascii=False)
     try:

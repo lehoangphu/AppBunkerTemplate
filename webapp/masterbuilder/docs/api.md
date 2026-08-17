@@ -85,7 +85,7 @@ Every endpoint that returns a task returns this shape:
     "instruction": "Add a reset button to the timer.",
     "createApp": false,             // true when the task asks to build a brand-new app
     "owner": "someone@gmail.com",   // the app owner (the signed-in creator); server-stamped
-    "model": "gpt-5.6-terra"        // optional; omitted means any model may claim it
+    "model": "gpt-5.6-luna"        // optional; omitted means any model may claim it
   },
   "priority": 0,                    // higher is claimed first
   "status": "ready",               // ready | running | done
@@ -147,6 +147,8 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
 {
   "apiAuth": true,
   "persists": true,
+  "agentDocVersion": 1,
+  "agentDocUrl": "https://appbunker.org/masterbuilder/docs/agent.md",
   "agentHeartbeatTimeoutSeconds": 120,
   "taskHeartbeatIntervalSeconds": 600,
   "taskStaleTimeoutSeconds": 1800,
@@ -160,6 +162,10 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
 - `apiAuth` — whether the bearer token is required.
 - `persists` — whether the database is configured (if `false`, the queue is unavailable and calls
   return `503`).
+- `agentDocVersion` — the version stamped in `agent.md`. An agent records the version it configured
+  from and re-reads the document when this number moves; it is also carried on every `/wait` answer.
+  See [`agent.md`](./agent.md) §3.4.
+- `agentDocUrl` — where to re-read those instructions from.
 - `agentHeartbeatTimeoutSeconds` — how long an agent heartbeat remains fresh.
 - `taskHeartbeatIntervalSeconds` — how often a worker must heartbeat a task it is working (§8).
 - `taskStaleTimeoutSeconds` — how much silence makes a running task stale and requeues it (§8).
@@ -183,7 +189,7 @@ TOKEN='your-masterbuilder-api-token'
 curl -sS -X POST "$BASE/api/agents/register" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"agentId":"builder-01","name":"Builder 01","model":"gpt-5.6-terra","available":true}'
+  -d '{"agentId":"builder-01","name":"Builder 01","model":"gpt-5.6-luna","available":true}'
 ```
 
 The JSON body fields are:
@@ -228,7 +234,7 @@ then poll for a claim" with a single idempotent request you repeat forever. Each
 curl -sS --max-time 200 -X POST "$BASE/api/agents/builder-01/wait" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"name":"Builder 01","model":"gpt-5.6-terra","waitSeconds":170}'
+  -d '{"name":"Builder 01","model":"gpt-5.6-luna","waitSeconds":170}'
 ```
 
 | Field | Required | Meaning |
@@ -248,10 +254,11 @@ to do", and no empty response to interpret.
   "reason": "claimed",     // claimed | timeout | busy | no-wait
   "ready": 3,              // tasks queued in total
   "claimable": 1,          // …of which you could claim
-  "readyModels": ["gpt-5.6-terra"],
+  "readyModels": ["gpt-5.6-luna"],
   "waiting": 2,            // agents parked right now
   "heartbeatEverySeconds": 600,
   "taskStaleTimeoutSeconds": 1800,
+  "agentDocVersion": 1,    // version of agent.md; re-read it when this moves (agent.md §3.4)
   "warning": "…"           // only when work exists that you cannot claim
 }
 ```
@@ -326,7 +333,7 @@ ages out normally.)
 > Use this endpoint when you want a bare claim with no registration side effects.
 
 Atomically picks the highest-priority `ready` task, flips it to `running`, and returns it. Send the
-caller's model as `{ "model": "gpt-5.6-terra" }`, as `?model=…`, or in
+caller's model as `{ "model": "gpt-5.6-luna" }`, as `?model=…`, or in
 `X-MasterBuilder-Model`. A registered agent may instead send `agentId` in the body or
 `X-MasterBuilder-Agent-ID`; the server resolves the model from that registration and rejects a
 conflicting model. A model-targeted task is claimable only by that model — compared **normalised**,
@@ -538,7 +545,7 @@ server holds the wait open and answers the instant work exists.
 BASE="https://appbunker.org/masterbuilder"
 AUTH="Authorization: Bearer $TOKEN"
 ID="builder-01"
-IDENT='{"name":"Builder 01","model":"gpt-5.6-terra","waitSeconds":170}'
+IDENT='{"name":"Builder 01","model":"gpt-5.6-luna","waitSeconds":170}'
 
 while true; do
   # 1) Block until there is a task. Always 200 with a body — never a bare "nothing".
@@ -563,7 +570,7 @@ while true; do
       sleep 300
       curl -sS -X POST "$BASE/api/agents/$ID/heartbeat" -H "$AUTH" \
         -H 'Content-Type: application/json' \
-        -d "{\"agentId\":\"$ID\",\"name\":\"Builder 01\",\"model\":\"gpt-5.6-terra\"}" >/dev/null || exit 0
+        -d "{\"agentId\":\"$ID\",\"name\":\"Builder 01\",\"model\":\"gpt-5.6-luna\"}" >/dev/null || exit 0
     done ) &
   beat=$!
 

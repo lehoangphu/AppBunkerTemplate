@@ -1,7 +1,7 @@
 """Server-side cache and background pre-generation for Fate Reader's AI readings.
 
 The chart maths is instant, but every *reading* (aspect summaries, đại vận overview, the two on-demand
-"detail" panels, and both halves of a chart comparison) is a terra call that takes 2–6s each — and the
+"detail" panels, and both halves of a chart comparison) is a luna call that takes 2–6s each — and the
 đại vận detail, at up to 6000 tokens, is the heaviest. Tapping "view more" therefore felt slow. This
 module removes that wait two ways:
 
@@ -21,7 +21,7 @@ Everything degrades exactly like the rest of the app: :func:`db.get_engine` rais
 when no database is configured, connectivity failures surface as ``SQLAlchemyError``/``OSError``, and
 :data:`CACHE_ERRORS` gathers all three so a missing or unreachable database silently falls back to the
 in-memory cache (and, failing that, to generating on demand). The cache is never load-bearing: a miss
-just costs the original terra call.
+just costs the original luna call.
 """
 
 from __future__ import annotations
@@ -82,12 +82,12 @@ _mem: "OrderedDict[str, str]" = OrderedDict()
 _mem_lock = threading.Lock()
 
 # Per-key generation locks. When a warm task and a user tap race on the same key, the second waits on
-# the first and gets the cached result — so terra is called at most once per (chart, kind, index,
+# the first and gets the cached result — so luna is called at most once per (chart, kind, index,
 # lang), never twice.
 _inflight_lock = threading.Lock()
 _inflight: "dict[str, threading.Lock]" = {}
 
-# A small, shared, bounded pool for background warming. Deliberately tiny: terra shares one Azure key
+# A small, shared, bounded pool for background warming. Deliberately tiny: luna shares one Azure key
 # with realtime/FLUX and has real rate limits, so we cap concurrency rather than fan out one thread
 # per period per user. Warm tasks that hit an already-cached key return almost immediately, so the
 # queue drains fast.
@@ -97,7 +97,7 @@ _executor = ThreadPoolExecutor(max_workers=_WARM_WORKERS, thread_name_prefix="fr
 # --- who goes first ----------------------------------------------------------
 #
 # Warming is a *nice to have* competing with a reader who is waiting. Loading the summaries fires 11
-# background detail generations, and the đại vận panel another 8, all against one terra deployment
+# background detail generations, and the đại vận panel another 8, all against one luna deployment
 # with a real rate limit — so the reader's own next request queued behind nineteen speculative ones
 # and came back 429, which the page could only report as a connection error. The pool bounds how
 # many run at once; this bounds *when* they run. A warm task waits while any foreground reading is
@@ -366,7 +366,7 @@ def reading(kind: str, lang: str, index, chart: dict, produce):
 
     ``produce`` is a zero-arg callable returning the reading (a str or a dict). It is called at most
     once per key even under concurrent access, and any :class:`llm.LLMError` it raises propagates
-    unchanged (and is *not* cached), so a transient terra failure is retried next time rather than
+    unchanged (and is *not* cached), so a transient luna failure is retried next time rather than
     remembered.
     """
     try:
@@ -433,7 +433,7 @@ def peek(kind: str, lang: str, index, chart: dict):
 def compare_reading(kind: str, lang: str, chart: dict, other_chart: dict, produce):
     """Return a cached **comparison** reading of ``chart`` against ``other_chart``.
 
-    The compare narratives cost the same 2–6s terra call as every other reading and were the last
+    The compare narratives cost the same 2–6s luna call as every other reading and were the last
     ones generated from scratch on every view, so re-opening a comparison the reader had already
     read made them wait again for text they had seen. Keyed by both charts (via :func:`_pair`) plus
     the kind and language, exactly like the rest, and degrading the same way: an unkeyable chart
@@ -449,7 +449,7 @@ def compare_reading(kind: str, lang: str, chart: dict, other_chart: dict, produc
 def _warm_one(kind: str, lang: str, index, chart: dict, produce) -> None:
     """Generate and cache one reading in the background, swallowing every failure.
 
-    A warm is best-effort: terra can 502 or time out for one period without the panel caring, and the
+    A warm is best-effort: luna can 502 or time out for one period without the panel caring, and the
     reader will simply generate that one on tap. We log so a rising failure rate is visible.
 
     It stands aside first (see :func:`foreground`): a reader waiting on a summary must never queue
@@ -469,7 +469,7 @@ def _warm_one(kind: str, lang: str, index, chart: dict, produce) -> None:
 # The cache key is a hash of what the model was shown, so a *changed* chart already produces a new
 # reading by itself. What it cannot notice is the reading going stale for a reason outside the chart
 # — a prompt or model change, or simply a poor answer the reader wants re-rolled. Dropping the key is
-# what turns the next request back into a real terra call, and it is deliberately the whole mechanism:
+# what turns the next request back into a real luna call, and it is deliberately the whole mechanism:
 # `reading()` stays untouched, so the hot path has no refresh branch to get wrong.
 
 
