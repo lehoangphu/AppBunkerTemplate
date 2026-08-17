@@ -1444,6 +1444,26 @@ FINDINGS: tuple[Finding, ...] = (
         ),
         in_scope_s1=True,
     ),
+    Finding(
+        finding_id="F7_QUALIFICATION_SOCKET_MUST_REFUSE_A_PLACEMENT_SOURCE",
+        severity="MEDIUM",
+        title_vi="Ổ cắm định phẩm (Phase 3B.1) sẽ cần chính chốt chặn phạm vi này",
+        detail_vi=(
+            "qualification.py hiện có registry quy tắc RỖNG nên chưa có gì để sai. Nhưng "
+            "ObservedPatternIngredient nhận source_ids TỪ CHÍNH DỮ KIỆN, và dữ kiện Tuần/Triệt nay "
+            "mang FR_TUAN_PLACEMENT_v1.0 / FR_TRIET_PLACEMENT_v1.0 — tức là nguồn VỊ TRÍ. Khi quy "
+            "tắc định phẩm đầu tiên được cắm vào, đường ngắn nhất là để nó viện dẫn đúng những id "
+            "đó, và thế là 'Triệt nằm ở Thân–Dậu' lại cấp phép cho 'Triệt phá cách' — đúng cái lỗi "
+            "S1 vừa dựng hàng rào để chặn."
+        ),
+        action_vi=(
+            "KHÔNG sửa trong S1 (§1 cấm động vào hạ tầng định phẩm, §16 cấm khóa nguồn định phẩm). "
+            "Khi 3B.2 cắm quy tắc đầu tiên, cửa nhận quy tắc phải gọi "
+            "sources.assert_scope(source_id, SCOPE_QUALIFICATION) — nguồn vị trí sẽ bị từ chối "
+            "ngay tại đó thay vì đi lọt vào một câu văn."
+        ),
+        in_scope_s1=False,
+    ),
 )
 
 
