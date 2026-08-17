@@ -168,6 +168,10 @@ def register_api(bp) -> None:
             apiAuth=bool(api_token()),
             persists=_db_configured(),
             talkToEdit=speech.is_enabled() and llm.is_enabled(),
+            # Whether a failover copy of the text model is configured. Surfaced so an operator can
+            # tell "the formatter is running on its backup" from "the formatter is fine" — the two
+            # look identical from the outside, and the first one means a resource needs attention.
+            aiBackup=llm.has_backup(),
             agentHeartbeatTimeoutSeconds=store.HEARTBEAT_TIMEOUT_SECONDS,
             # The version stamped in docs/agent.md. A parked agent re-checks this and re-reads its
             # instructions when the number moves. Published here (outside /api, no token) so the
