@@ -626,6 +626,15 @@ curl.exe -s -X POST "https://appbunker.org/masterbuilder/api/tasks/<taskId>/comp
   -d '{"agentId":"<agentId>","creditsUsed":<credits>,"tokensUsed":<tokens>}'
 ```
 
+**The cost cell in the completed tasks table displays the model name, cost in USD, and token count.**
+When you complete a task, always include `agentId`, `creditsUsed`, and `tokensUsed`:
+
+- **Model name** — retrieved from your registered agent (via `agentId`) or optionally sent explicitly
+- **Cost in USD** — from measured `creditsUsed` or a runtime estimate  
+- **Token count** — from your `tokensUsed` report
+
+Omitting `agentId` means the model is not recorded, and the completed row will lack audit information.
+
 Report `creditsUsed` (1 credit = 1 cent) and `tokensUsed` when you can measure them; omit them
 rather than guessing, since a NULL is understood as "not reported" and falls back to an estimate,
 whereas a fabricated number silently corrupts the cost statistics.
