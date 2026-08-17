@@ -148,6 +148,18 @@
       <h2 data-i18n="queue.heading">Queue</h2>
       <button id="mb-refresh" class="mb-btn" type="button" data-i18n="btn.refresh">Refresh</button>
     </div>
+    <div id="mb-bulk-actions" class="mb-bulk-actions" {% if not can_manage_queue %}hidden{% endif %}>
+      <span id="mb-selected-count" class="mb-bulk-count" aria-live="polite"></span>
+      <label class="mb-bulk-action">
+        <span data-i18n="bulk.action">Action</span>
+        <select id="mb-bulk-action" class="mb-input mb-select">
+          <option value="requeue" data-i18n="bulk.requeue">Requeue</option>
+          <option value="complete" data-i18n="bulk.complete">Mark as done</option>
+        </select>
+      </label>
+      <button id="mb-bulk-apply" class="mb-btn mb-btn-primary" type="button" data-i18n="bulk.apply">Apply</button>
+      <button id="mb-bulk-clear" class="mb-btn" type="button" data-i18n="bulk.clear">Clear</button>
+    </div>
     <p id="mb-board-error" class="mb-note mb-note-warn" hidden></p>
 
     <div class="mb-board">
@@ -158,7 +170,8 @@
         <div class="mb-table-scroll">
           <table class="mb-table">
             <thead>
-              <tr><th data-i18n="col.task">Task</th><th data-i18n="col.owner">Owner</th>
+              <tr><th class="mb-col-select"><input class="mb-select-all" type="checkbox" data-board="pending"
+                    data-i18n-aria="bulk.selectAll" aria-label="Select all visible tasks" /></th><th data-i18n="col.task">Task</th><th data-i18n="col.owner">Owner</th>
                 <th class="mb-col-when" data-i18n="col.added">Added</th></tr>
             </thead>
             <tbody data-rows="pending"></tbody>
@@ -174,7 +187,8 @@
         <div class="mb-table-scroll">
           <table class="mb-table">
             <thead>
-              <tr><th data-i18n="col.task">Task</th><th data-i18n="col.owner">Owner</th>
+              <tr><th class="mb-col-select"><input class="mb-select-all" type="checkbox" data-board="running"
+                    data-i18n-aria="bulk.selectAll" aria-label="Select all visible tasks" /></th><th data-i18n="col.task">Task</th><th data-i18n="col.owner">Owner</th>
                 <th class="mb-col-when" data-i18n="col.claimed">Claimed</th></tr>
             </thead>
             <tbody data-rows="running"></tbody>
@@ -190,7 +204,8 @@
         <div class="mb-table-scroll">
           <table class="mb-table">
             <thead>
-              <tr><th data-i18n="col.task">Task</th><th data-i18n="col.owner">Owner</th>
+              <tr><th class="mb-col-select"><input class="mb-select-all" type="checkbox" data-board="completed"
+                    data-i18n-aria="bulk.selectAll" aria-label="Select all visible tasks" /></th><th data-i18n="col.task">Task</th><th data-i18n="col.owner">Owner</th>
                 <th class="mb-col-when" data-i18n="col.completed">Completed</th>
                 <th class="mb-col-dur" data-i18n="col.runDur">Running</th><th class="mb-col-dur" data-i18n="col.waitDur">Waiting</th>
                 <th class="mb-col-cost" data-i18n="col.cost">Cost</th></tr>

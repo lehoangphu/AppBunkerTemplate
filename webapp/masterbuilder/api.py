@@ -87,6 +87,19 @@ def _authorised() -> bool:
     return False
 
 
+def _queue_actions_authorised() -> bool:
+    """Allow queue mutations to admins or direct bearer-token operators only."""
+    if not _authorised():
+        return False
+    token = api_token()
+    header = request.headers.get("Authorization", "")
+    if token and header.startswith("Bearer ") and header[len("Bearer ") :].strip() == token:
+        return True
+    if not _auth_enabled():
+        return True
+    return is_admin(_current_owner())
+
+
 def _current_owner() -> str | None:
     """The email of the signed-in creator, or ``None`` when nobody is signed in.
 
@@ -443,6 +456,33 @@ def register_api(bp) -> None:
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
         return jsonify(task), 201
+
+    @bp.route("/api/tasks/bulk", methods=["POST"])
+    def bulk_update_tasks():
+        """Apply a dashboard action to several tasks atomically."""
+        if not _queue_actions_authorised():
+            return _error("forbidden", "Queue actions require an administrator account.", 403)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return _error("invalid_request", "A JSON object body is required.", 400)
+        action = data.get("action")
+        task_ids = data.get("taskIds")
+        if action not in {"requeue", "complete"}:
+            return _error("invalid_request", "'action' must be 'requeue' or 'complete'.", 400)
+        if not isinstance(task_ids, list) or not task_ids:
+            return _error("invalid_request", "'taskIds' must be a non-empty array.", 400)
+        if len(task_ids) > 200:
+            return _error("invalid_request", "'taskIds' must contain at most 200 items.", 400)
+        if any(not isinstance(task_id, str) or not task_id.strip() for task_id in task_ids):
+            return _error("invalid_request", "Every task id must be a non-empty string.", 400)
+        task_ids = list(dict.fromkeys(task_id.strip() for task_id in task_ids))
+        try:
+            tasks = store.bulk_update_tasks(task_ids, action)
+        except ValueError as exc:
+            return _error("invalid_request", str(exc), 400)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        return jsonify(action=action, count=len(tasks), tasks=tasks)
 
     # ------------------------------------------------------------------ The agent's one call
     #

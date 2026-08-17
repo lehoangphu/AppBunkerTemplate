@@ -370,6 +370,34 @@
   margin: 0;
 }
 
+.mb-bulk-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0 0 0.7rem;
+}
+
+.mb-bulk-count {
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin-right: auto;
+}
+
+.mb-bulk-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.mb-bulk-action .mb-input {
+  width: auto;
+  min-width: 9rem;
+  padding: 0.4rem 1.8rem 0.4rem 0.55rem;
+}
+
 .mb-count {
   display: inline-block;
   min-width: 1.4rem;
@@ -660,29 +688,35 @@
   font-size: 0.78rem;
 }
 
+.mb-col-select {
+  width: 2.3rem;
+  text-align: center !important;
+}
+
+.mb-col-select input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: #1f6feb;
+}
+
+.mb-when-model {
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.72rem;
+}
+
 .mb-col-dur {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   font-size: 0.82rem;
 }
 
-/* The cost cell stacks the model name over the amount, so both must share the column's alignment.
-   They are left-aligned like every other column and its header: `.mb-table td` (0,1,1) outranks a
-   bare `.mb-col-cost` (0,1,0), so a `text-align` here would never apply to the cell while an
-   alignment set on the inner divs would — which is exactly what left the model name flush right
-   and the amount flush left. Set alignment on the column, never on one of the two rows. */
 .mb-col-cost {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   font-size: 0.82rem;
-}
-
-.mb-cost-model {
-  max-width: 16rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted);
-  font-size: 0.72rem;
 }
 
 .mb-cost-value {
@@ -691,8 +725,7 @@
 
 /* The measured credit figure behind the price, so a round-looking $5.00 can be seen to be real
    spend (499.71 credits) rather than a placeholder. Only rendered when the worker reported it.
-   No text-align of its own: the cell's three lines share the column's alignment, which is what
-   keeps the model, the price and this line flush with each other. */
+   No text-align of its own: the cell's detail lines share the column's alignment. */
 .mb-cost-credits {
   margin-top: 0.1rem;
   color: var(--muted);
