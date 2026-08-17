@@ -61,6 +61,7 @@ webapp/tools/
   fate_reader_phase2_package.py     # dev-only: the Phase 2 review package — summary, schema, the fixture's twelve contexts, facet coverage, test + mutation results, the semantic diff against a baseline fingerprint (--fingerprint writes one), the open findings and the snapshot reference
   fate_reader_phase3a_package.py    # dev-only: the Phase 3A review package — the pattern registry and its manifest hash, every definition with its source status, the fixture's chart-level matches, the per-cung references, the twelve mutation results, corpus coverage (Mệnh on all twelve cells), the semantic diff against a baseline fingerprint, the findings and the snapshot reference; exits non-zero unless every acceptance criterion holds
   fate_reader_phase3a5_package.py   # dev-only: the Phase 3A.5 cut-over package — the pattern producer audit (every legacy detector, what it produced, and whether it still reaches production), the fixture's PatternClaims traced to their matches, the legacy/engine disagreements, the narrative diff split into expected corrections and unexpected changes, ten mutation results, and a REGENERATED FIXTURE PDF checked for unlicensed cách cục assertions
+  fate_reader_phase3b0_audit.py     # dev-only: the Phase 3B0 doctrine audit — reads the ruleset and reports what a qualification rule could actually cite. Source inventory (0 of 6 modules page-locked), star classification (no cát/sát exists), brightness / tứ hóa / Tuần-Triệt / modifier audits, the four SOURCE_PENDING patterns, a legacy-prose inventory that separates prohibitions from assertions, the proposed PatternQualification schema and effect vocabulary, the Phase 3B test and mutation plan, the decision matrix and the GO/NO_GO. Changes no production logic and invents no page numbers
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -4089,6 +4090,63 @@ a quality driving completeness, a forged flank that bypasses the canonical resol
 pattern id. `webapp/tools/fate_reader_phase3a_package.py` re-runs them and reports what it observed —
 **12/12 killed**, suite green, and a semantic diff against the pre-change fingerprint with
 **0 unexpected changes, 0 removed facts, 0 changed facts**.
+
+## Phase 3B0 — the qualification doctrine audit
+
+Phase 3A says whether a cách cục **exists**. Phase 3B would say what it is *worth*. Phase 3B0 is the
+step between, and it changes no production logic at all: it reads the ruleset, classifies what can
+be cited, and reports what cannot.
+
+Its result is one sentence:
+
+> **A placement source is not a qualification source.**
+
+The ruleset names two real works — Vân Đằng Thái Thứ Lang for brightness, Vương Đình Chi (Trung Châu)
+for tứ hóa — and both are cited for *where things sit*: which star is miếu on which branch, which
+star takes which hóa under which stem. Neither says what a star being miếu does to Cơ Nguyệt Đồng
+Lương. **Every legacy rule this codebase has already removed made exactly that leap**, which is why
+`REMOVED_RULES` is the most useful thing in the audit: the brightness×hóa matrix, the
+void-means-delay default and the automatic Khoa-giải-Kỵ were each tried, found sourceless, and taken
+out. Phase 3B must not reintroduce them under new names.
+
+Measured, not asserted:
+
+| | |
+| - | - |
+| Source modules locked to an edition **and a page** | **0 of 6** |
+| Named rules with a locked `source_location` | **0 of 6** |
+| Named rules that qualify a **cách** | **0** |
+| Star classifications in the engine | **2**, both structural (chính tinh / phụ tinh) |
+| cát / sát classification | **does not exist anywhere in code** |
+| Qualification phrases left in the engine | 27 — **all** prohibitions, refused claims, comments, or a different word sense |
+
+That last row matters more than it looks. Vietnamese `cách` alone means *method*, so "cách hóa giải
+áp lực" is advice about relieving pressure and nothing to do with a cách cục; and "phá cách" is Phá
+Quân's personality keyword for *unconventional*, not a claim that a structure is broken. An inventory
+that reported those as findings would send someone to delete a guard rail, so the audit classifies
+each hit by why it is there and reports **0 candidate assertions**.
+
+### The verdict: `PARTIAL_GO`
+
+Not a GO, because **no doctrine family is READY** — every candidate is unsourced, already removed for
+being unsourced, or sourced only for a different scope. Not a NO_GO either, because the structural
+half can be built safely: a `PatternQualification` record attached to a `pattern_match_id` whose every
+effect is `NO_DOCUMENTED_EFFECT` and whose status is `SOURCE_PENDING` changes no reading, and is the
+place the first sourced rule goes.
+
+Blocked outright: `QUALIFIED`/`WEAKENED`/`MIXED` verdicts, any sentence calling a cách strong or
+broken, brightness / Tuần-Triệt / tứ hóa as pattern qualifiers, and detection of the four
+`SOURCE_PENDING` cách. Cự Nhật is a **`SOURCE_CONFLICT`**, not a gap: the repository holds two
+in-repo definitions that disagree on geometry and neither cites anything, so it needs a product
+decision rather than more research.
+
+The proposed effect vocabulary deliberately omits `GOOD`, `BAD`, `LUCKY` and `UNLUCKY` — they are
+conclusions, not primitives, and a vocabulary containing them will be used to reach them. `READ_
+SEPARATELY` is the default for conflicting modifiers, inherited from the engine's existing
+`NO_SYNTHESIS_RULE` behaviour rather than invented.
+
+`webapp/tools/fate_reader_phase3b0_audit.py` regenerates the fifteen-artefact package from the live
+ruleset, so the audit re-runs rather than ages.
 
 ## Phase 3A.5 — one source of truth for cách cục
 
