@@ -41,6 +41,7 @@ from sqlalchemy import (
     Table,
     Text,
     inspect,
+    text,
 )
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -72,24 +73,35 @@ people = Table(
 # Maps a signed-in person (Google `sub`) to their stable Azure Communication Services user id. Minted
 # once on first use so a person keeps the same ACS identity — and therefore the same chat history and
 # reachability for calls — across sessions and devices.
+#
+# `resource` is part of the key because **an ACS identity is only valid on the resource that minted
+# it**. When the pool fails over to the backup, a stored primary id is not a usable identity there —
+# it is a 401 — so each resource keeps its own row, and failing back finds the original id again
+# rather than orphaning it. See :mod:`acs_pool`.
 acs_users = Table(
     f"{TABLE_PREFIX}acs_users",
     metadata,
     Column("google_sub", String(255), primary_key=True),
+    Column("resource", String(64), primary_key=True, server_default=""),
     Column("acs_user_id", String(512), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
 
-# One row per 1:1 chat thread. `pair_key` is the two participants' subs sorted and joined, unique so a
-# conversation between two people is created once and reused. `thread_id` is the ACS chat thread id.
+# One row per 1:1 chat thread. `pair_key` is the two participants' subs sorted and joined, unique per
+# resource so a conversation between two people is created once and reused. `thread_id` is the ACS
+# chat thread id — which, like an identity, exists only on the resource that created it, so the
+# uniqueness that deduplicates a conversation is scoped to `resource` too. A thread is therefore
+# pinned: it is read and written on its own resource or not at all.
 threads = Table(
     f"{TABLE_PREFIX}threads",
     metadata,
     Column("thread_id", String(512), primary_key=True),
-    Column("pair_key", String(600), unique=True),  # null reserved for future group threads
+    Column("pair_key", String(600)),  # null reserved for future group threads
+    Column("resource", String(64), nullable=False, server_default=""),
     Column("topic", String(400), nullable=False, default=""),
     Column("created_by", String(255), nullable=False, default=""),
     Column("created_at", DateTime(timezone=True), nullable=False),
+    Index(f"ux_{TABLE_PREFIX}threads_resource_pair", "resource", "pair_key", unique=True),
 )
 
 # Membership of a thread: which people (by Google `sub`) belong to which thread. Drives "my threads"
@@ -226,6 +238,83 @@ def _tables_exist(engine) -> bool:
     return {table.name for table in metadata.tables.values()}.issubset(existing)
 
 
+def _migrate_acs_resource(engine) -> None:
+    """Add the ``resource`` column to the two ACS tables on a database that predates failover.
+
+    ``metadata.create_all`` only creates missing *tables*, so a deployment that already has
+    ``meetingapp_acs_users`` would silently keep the old single-resource shape — and every identity
+    row would then be ambiguous about which ACS resource minted it. Existing rows are backfilled with
+    the pool's primary, which is where they were in fact minted.
+
+    Idempotent by construction: the presence of the column is the gate, and every statement inside is
+    ``IF EXISTS``/``IF NOT EXISTS``, so a concurrent worker running it at the same time cannot make
+    it fail.
+    """
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    todo = [
+        name
+        for name in (acs_users.name, threads.name)
+        if name in tables
+        and "resource" not in {col["name"] for col in inspector.get_columns(name)}
+    ]
+    if not todo:
+        return
+
+    primary = ""
+    try:
+        # Imported lazily: acs imports this module, so a module-level import would be a cycle.
+        from . import acs as _acs
+
+        primary = _acs.primary_resource_name()
+    except Exception:  # noqa: BLE001 - a migration must never depend on ACS being configured
+        primary = ""
+
+    with engine.begin() as connection:
+        if acs_users.name in todo:
+            connection.execute(
+                text(
+                    f"ALTER TABLE {acs_users.name} "
+                    "ADD COLUMN IF NOT EXISTS resource varchar(64) NOT NULL DEFAULT ''"
+                )
+            )
+            connection.execute(
+                text(f"UPDATE {acs_users.name} SET resource = :p WHERE resource = ''"),
+                {"p": primary},
+            )
+            connection.execute(
+                text(f"ALTER TABLE {acs_users.name} DROP CONSTRAINT IF EXISTS {acs_users.name}_pkey")
+            )
+            connection.execute(
+                text(f"ALTER TABLE {acs_users.name} ADD PRIMARY KEY (google_sub, resource)")
+            )
+        if threads.name in todo:
+            connection.execute(
+                text(
+                    f"ALTER TABLE {threads.name} "
+                    "ADD COLUMN IF NOT EXISTS resource varchar(64) NOT NULL DEFAULT ''"
+                )
+            )
+            connection.execute(
+                text(f"UPDATE {threads.name} SET resource = :p WHERE resource = ''"),
+                {"p": primary},
+            )
+            # The old shape made pair_key unique on its own; the same two people may now have a
+            # thread on each resource, so uniqueness moves to (resource, pair_key).
+            connection.execute(
+                text(
+                    f"ALTER TABLE {threads.name} "
+                    f"DROP CONSTRAINT IF EXISTS {threads.name}_pair_key_key"
+                )
+            )
+            connection.execute(
+                text(
+                    f"CREATE UNIQUE INDEX IF NOT EXISTS ux_{TABLE_PREFIX}threads_resource_pair "
+                    f"ON {threads.name} (resource, pair_key)"
+                )
+            )
+
+
 def ensure_schema() -> None:
     """Create the table on first use.
 
@@ -246,4 +335,5 @@ def ensure_schema() -> None:
         except SQLAlchemyError:
             if not _tables_exist(engine):
                 raise
+        _migrate_acs_resource(engine)
         _ready = True

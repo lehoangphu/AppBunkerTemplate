@@ -80,6 +80,12 @@ def register_api(bp) -> None:
             persists=db.is_configured(),
             chat=acs.is_configured(),
             calling=acs.is_configured(),
+            # Which ACS resources back chat/calling and whether each is currently answering. A
+            # failover otherwise succeeds silently, which is exactly how a primary that has been
+            # dead for weeks goes unnoticed — the feature works, so nobody looks. Endpoints are not
+            # secret (the browser already receives one alongside every minted token) and no key is
+            # ever exposed.
+            acsResources=acs.resource_status(),
             # Meetings need the database to exist at all; they additionally need ACS before anyone
             # can be put into media. Reported separately so the UI can explain precisely what is
             # missing instead of failing at the join button.

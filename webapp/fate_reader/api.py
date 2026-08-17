@@ -458,6 +458,9 @@ def register_api(bp) -> None:
                 # ACS email resource (its own connection string + verified sender), independent of
                 # everything else — losing it hides only the share panel.
                 "email": mailer.is_configured(),
+                # Which ACS email resources exist and whether each is answering. Same reasoning as
+                # MeetingApp's acsResources: a silent fallback is how a dead primary goes unnoticed.
+                "emailResources": mailer.resource_status(),
                 # Whether the reader can export the picked sections as a PDF file. Needs only the
                 # server-side renderer (fpdf2 + its embedded Unicode font), so it is independent of
                 # ACS email — losing either capability leaves the other's panel working.

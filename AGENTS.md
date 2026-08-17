@@ -20,6 +20,7 @@ webapp/                   # the main web app — this folder IS the deployment p
   db.py                   # database engine and connection helpers
   registry.py             # canonical code list of apps (a SubApp per app)
   catalog.py              # DB-backed home catalog: first-seen dates + open counts
+  acs_pool.py             # ACS primary/backup failover shared by every app that uses ACS
   requirements.txt        # Python dependencies for the whole web app
   templates/              # shared Jinja templates
     base.html             # the bare standalone shell every app extends (no masthead)
@@ -793,8 +794,8 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   commands in two different subscriptions, which is exactly the step that silently half-works.
 - **Only `AZURE_OPENAI_*` (realtime), `AZURE_OPENAI_TERRA_*`, `AZURE_OPENAI_LUNA_*` (main and
   backup), `AZURE_FLUX_*`, `AZURE_MAI_IMAGE_*`, `AZURE_DEEPSEEK_*`,
-  `AZURE_SPEECH_*` and
-  `COMMUNICATION_SERVICES_CONNECTION_STRING` are set on the App Service.** gpt-5-mini and Phi-4 are
+  `AZURE_SPEECH_*`, `COMMUNICATION_SERVICES_*` (primary and backup) and
+  `ACS_EMAIL_*` (primary and backup) are set on the App Service.** gpt-5-mini and Phi-4 are
   configured for local development only, so an app that ships using them must have its variables
   added to the web app first or it will work locally and fail in production:
 
@@ -1161,7 +1162,8 @@ URL shape again — neither `/openai/…` nor the Black Forest Labs path — so 
 | Service | Purpose | Env vars |
 | ------- | ------- | -------- |
 | **Azure AI Speech** | Speech-to-text, translation, neural TTS | `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` (`centralus`), `AZURE_SPEECH_ENDPOINT` |
-| **Azure Communication Services** | Voice, chat, telephony, email, SMS | `COMMUNICATION_SERVICES_CONNECTION_STRING` |
+| **Azure Communication Services** | Voice, chat, telephony, SMS | `COMMUNICATION_SERVICES_CONNECTION_STRING`, `COMMUNICATION_SERVICES_BACKUP_CONNECTION_STRING` |
+| **Azure Communication Services — email** | Transactional email (needs a verified sender domain) | `ACS_EMAIL_CONNECTION_STRING`, `ACS_EMAIL_SENDER`, `ACS_EMAIL_BACKUP_CONNECTION_STRING`, `ACS_EMAIL_BACKUP_SENDER` |
 
 - **Azure AI Speech** already backs the Translator. Follow `webapp/translator/speech.py`: the key
   stays server-side and the browser receives only a ~10-minute token minted from the
@@ -1169,6 +1171,78 @@ URL shape again — neither `/openai/…` nor the Black Forest Labs path — so 
 - Anything reachable through the SDKs for the above (e.g. Communication Services calling/chat) is
   fair game; add the client library to `webapp/requirements.txt` and read its connection string
   from the environment — never inline it.
+
+#### ACS runs on a pool, not a connection string — `webapp/acs_pool.py`
+
+Every ACS capability is backed by a **primary and a backup resource**. `acs_pool.Pool` picks one,
+remembers which have failed, and moves back on its own. Two apps use it — MeetingApp
+(`meetingapp/acs.py`, identities/tokens/chat) and Fate Reader (`fate_reader/mailer.py`, email) —
+and a third should use it too rather than reading a connection string directly.
+
+- **A failure is remembered for `COOLDOWN_SECONDS` (60), not rediscovered.** A dead resource retried
+  on every request costs every caller its latency first, and the App Service runs **one worker with
+  32 threads for the whole site** — the same reason DeepSeek needs an explicit timeout. Exactly one
+  request per minute pays the discovery cost; the cooldown expiring *is* the fail-back mechanism, so
+  there is no health check to run and nothing to reset by hand.
+- **`run()` takes a callable that receives the resource, so a logical unit runs entirely on one.**
+  This is correctness, not tidiness — see the identity-scoping rule below.
+- **Only service failures fail over.** `FAILOVER_ERRORS = (AzureError, OSError, ValueError)`. A
+  caller's own `PermissionError` or a validation `ValueError` must be raised **before** entering
+  `run()`, or one honest rejection becomes two round trips and the same rejection.
+- **Both pools report per-resource health** through their app's `…/config` endpoint
+  (`acsResources`, `emailResources`). A silent fallback is how a primary that died weeks ago goes
+  unnoticed — the feature still works, so nobody looks. That is not hypothetical; see below.
+
+##### An ACS identity is scoped to the resource that minted it — failover is not a key swap
+
+The single fact that shapes all of this: **a user id minted on one ACS resource is a 401 on any
+other, and a chat thread created on one does not exist on any other.** Pointing the same database
+rows at a backup resource does not degrade, it breaks — silently, with 401s and 404s about threads
+the user can plainly see.
+
+So `meetingapp_acs_users` and `meetingapp_threads` both carry a **`resource` column** (the endpoint's
+first host label, e.g. `acspay`), and:
+
+- identities are keyed `(google_sub, resource)`, so failing over mints a fresh identity on the backup
+  and failing back finds the original rather than orphaning it;
+- threads are deduplicated on `(resource, pair_key)`, and an **existing thread is pinned** — read and
+  written with `Pool.run_on`, never failed over, because retrying elsewhere turns an outage into a
+  confusing 404;
+- anything needing two identities to see each other (creating a thread, placing a call) resolves both
+  inside **one** `Pool.run`, so a failover retries the whole unit instead of stranding the two
+  participants on different resources.
+
+`schema.py` migrates an existing database in `ensure_schema` (the presence of the column is the gate,
+every statement is `IF [NOT] EXISTS`), backfilling old rows with the primary's name — where they were
+in fact minted.
+
+##### Email: the connection string and the sender are one unit
+
+ACS verifies a `From` address against **one resource's own domain**, so the backup needs its own
+verified sender — the primary's is rejected there. `acs_pool.from_env` therefore **drops a resource
+whose sender is missing**, treating a half-configured backup as no backup rather than a broken one.
+Failing over is invisible to the reader except for the `From` address, which necessarily changes.
+
+##### Why this exists: both primaries were already dead
+
+Discovered while building it, not predicted. The subscription **`MSFT Employee 150 with limit`** is
+**disabled and read-only** — and `az account list` still reports it `Enabled`, so the only way to see
+it is a write call (`az communication list-key` → `ReadOnlyDisabledSubscription`) or a data-plane
+401. Everything in it is down:
+
+| Down (that subscription) | Serving the platform |
+| ------------------------ | -------------------- |
+| `PhuAzureSpeech` — Speech (Translator, BookReader TTS) | — no backup |
+| `phucredituscentral-resource` — realtime, **Luna main**, terra, FLUX.2-pro | Luna backup carries it |
+| `phucredituswest-resource` — MAI-Image-2.5-Flash | — no backup |
+| `phublogACS2` — ACS chat/calling **and** email | ACSPAY carries both |
+
+MeetingApp chat/calling and Fate Reader's email share had therefore been **broken in production**
+with nothing reporting it. Restoring that subscription un-breaks Speech and the image models by
+itself; the ACS pool then fails back with no edit. Note the asymmetry that keeps both pools honest:
+chat leads with `phublogACS2` (the original primary, so the arrangement returns to normal on its own)
+while email leads with `ACSPAY` (which answers today, and which the machine's `send-email` skill
+already reads from the golden env file).
 
 ### Mapping, routing and navigation — HERE, not Google
 

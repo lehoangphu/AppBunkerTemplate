@@ -48,7 +48,7 @@ deliberately left out — captions, recording, an AI assistant, guest invites �
 | `api.py` | The JSON API: `/config`, `/api/me`, `/api/people`, `/api/chats`, `/api/calendar`, the 16 `/api/meetings*` routes, and the ACS endpoints (`/api/acs/token`, `/api/acs/identity`, `/api/threads` [GET/POST], `/api/threads/<id>/messages` [GET/POST]). Thin by design — all meeting authorization lives in `meetings.py`. |
 | `meetings.py` | **The meeting domain.** Lifecycle state machine, roles and capabilities, join codes, the lobby, the ACS join grant, presence, hands, reactions, meeting chat, the event stream, and the calendar-day projection. ~1190 lines; the largest and most load-bearing module. |
 | `errors.py` | `AppError` + the `CATALOG` of 17 stable error codes → `(status, retryable, message)`, and the blueprint error handler. The client branches on `code`, never on prose. |
-| `acs.py` | All Azure Communication Services logic: connection-string parsing, identity minting/mapping, token issuance (chat+voip), 1:1 thread get-or-create with dedupe, and server-proxied message list/send. |
+| `acs.py` | All Azure Communication Services logic: identity minting/mapping **scoped per resource**, token issuance (chat+voip), 1:1 thread get-or-create with dedupe, and server-proxied message list/send — all driven by the shared `acs_pool.Pool` so a dead resource fails over to the backup. |
 | `directory.py` | The directory feature: `remember()` (upsert on visit) and `search()` (tenant search over real users only; returns nothing when the DB is down). |
 | `schema.py` | The nine tables + lazy `ensure_schema()`. |
 | `fixtures.py` | Legacy holder for the old `/api/chats` payload (`CHATS`, empty). The calendar no longer reads it. |
@@ -318,7 +318,7 @@ are not a member of.
 
 | Route | Method | Auth | Response |
 | ----- | ------ | ---- | -------- |
-| `/meetingapp/api/acs/token` | GET | required | `{ userId, token, expiresOn, endpoint }` — a short-lived ACS token scoped **chat + voip** for the caller's minted identity. `503` when ACS unavailable. |
+| `/meetingapp/api/acs/token` | GET | required | `{ userId, token, expiresOn, endpoint, resource }` — a short-lived ACS token scoped **chat + voip** for the caller's minted identity. `endpoint`/`resource` name the ACS resource that actually minted it, which is not necessarily the configured primary. `503` when ACS unavailable. |
 | `/meetingapp/api/acs/identity` | POST | required | Body `{ id }` (a directory id `g-<sub>`). → `{ acsUserId }` for that person (minted if new), used to place a call. `400` invalid target, `503` when ACS unavailable. |
 | `/meetingapp/api/threads` | GET | required | `{ threads: [ {threadId, topic, other:{id,name,email,picture}} ] }`, newest first. Returns `{threads:[]}` (not an error) when ACS/DB unavailable. |
 | `/meetingapp/api/threads` | POST | required | Body `{ id }` (target directory id). Gets-or-creates the deduped 1:1 thread. → `{ threadId, topic, other }`. `400` invalid/missing target, `503` when ACS unavailable. |
@@ -333,7 +333,8 @@ are not a member of.
 - `enabled` — `identity.is_enabled()`: Google configured **or** local preview active. False → gate shows "sign-in unavailable".
 - `signedIn` — `identity.current_user() is not None`.
 - `persists` — `db.is_configured()`: false → real people are not remembered and search returns nothing.
-- `chat` / `calling` — `acs.is_configured()`: false → the Message/Call buttons are not rendered and the chat list stays empty.
+- `chat` / `calling` — `acs.is_configured()`: false → the Message/Call buttons are not rendered and the chat list stays empty. True when **either** the primary or the backup ACS resource is configured.
+- `acsResources` — one entry per configured ACS resource: `{name, role, endpoint, healthy, cooldownSeconds}`. Purely diagnostic, and the only way a silent failover becomes visible; no key is ever exposed, and the endpoint is already handed to the browser with every minted token.
 - `meetings` — `db.is_configured()`: false → the Meet tab explains that meetings need the database.
 - `meetingMedia` — database **and** ACS: false → a meeting can still be scheduled and its lobby run, but the join grant reports `ACS_TOKEN_FAILED`.
 - `captions` / `recording` / `assistant` — always `false` today. **Declared rather than omitted**, so a stale client cannot read silence as "yes".
@@ -379,21 +380,30 @@ Maps a person to a stable ACS identity so chat history and call reachability per
 
 | Column | Type | Notes |
 | ------ | ---- | ----- |
-| `google_sub` | `String(255)` PK | The person. |
-| `acs_user_id` | `String(512)` | Their ACS communication user id (`8:acs:…`). Minted once via `CommunicationIdentityClient`. |
+| `google_sub` | `String(255)` PK¹ | The person. |
+| `resource` | `String(64)` PK¹ | Which ACS resource minted the id — the endpoint's first host label (`acspay`). |
+| `acs_user_id` | `String(512)` | Their ACS communication user id (`8:acs:…`). Minted once **per resource** via `CommunicationIdentityClient`. |
 | `created_at` | `DateTime(tz)` | When minted. |
 
-Race-tolerant: concurrent callers may both mint an ACS identity, but the unique `google_sub` means one
-is stored and the other becomes an unused orphan; the winning id is returned to both.
+¹ Composite primary key. **`resource` is part of the key because an ACS identity is only valid on the
+resource that minted it** — a primary-issued id is a 401 on the backup. Each resource therefore keeps
+its own row, so failing over mints a fresh identity and failing back finds the original rather than
+orphaning it. `schema.ensure_schema` migrates a pre-failover database in place (gate: the column is
+absent), backfilling existing rows with the pool's primary, where they were in fact minted.
+
+Race-tolerant: concurrent callers may both mint an ACS identity, but the unique `(google_sub,
+resource)` means one is stored and the other becomes an unused orphan; the winning id is returned to
+both.
 
 ### `meetingapp_threads` and `meetingapp_thread_members`
 
-A 1:1 conversation is created once and reused, keyed by `pair_key`.
+A 1:1 conversation is created once and reused, keyed by `pair_key` **within a resource**.
 
 | `meetingapp_threads` | Type | Notes |
 | ------ | ---- | ----- |
 | `thread_id` | `String(512)` PK | The ACS chat thread id. |
-| `pair_key` | `String(600)` unique | The two participants' subs sorted and `\|`-joined — the dedupe key (null reserved for future group threads). |
+| `pair_key` | `String(600)` | The two participants' subs sorted and `\|`-joined — the dedupe key (null reserved for future group threads). |
+| `resource` | `String(64)` | Which ACS resource the thread lives on. Unique index `ux_meetingapp_threads_resource_pair` on `(resource, pair_key)`. |
 | `topic` | `String(400)` | Thread topic (the other person's name). |
 | `created_by` | `String(255)` | Creator's sub. |
 | `created_at` | `DateTime(tz)` | Newest-first ordering for the thread list. |
@@ -405,6 +415,12 @@ A 1:1 conversation is created once and reused, keyed by `pair_key`.
 
 Membership is the authorization gate for messages: `list_messages`/`send_message` raise
 `PermissionError` (→ `403`) unless the caller is in `thread_members`.
+
+**A thread is pinned to its resource.** It exists on the one that created it and nowhere else, so
+reads and writes use `acs_pool.Pool.run_on` with no failover — retrying elsewhere would turn a plain
+outage into a 404 about a thread the user can see in their list. `list_threads` is a pure database
+read (so it works during an outage) and omits threads whose resource is no longer configured, rather
+than listing entries that cannot be opened.
 
 ### `meetingapp_meetings`
 
@@ -482,7 +498,7 @@ its own retention, never in here.
 - **`meetings.py`** — the domain. Public surface: `create`, `update_meeting`, `cancel`, `end`, `resolve_code`, `get`, `list_range`, `calendar_day`, `request_join`, `decide`, `join_grant`, `leave`, `set_role`, `remove_member`, `set_hand`, `react`, `post_message`, `state`, `capabilities_for`, `purge` (test/ops helper), plus `ROLES`, `ADMISSION_POLICIES`, `REACTIONS`, `CAPABILITIES`, `MEETING_ERRORS`. `MEETING_ERRORS = (SQLAlchemyError, OSError, RuntimeError)` — **`RuntimeError` matters**: `db.get_engine()` raises it when no connection string is configured, so a narrow `except SQLAlchemyError` would turn a missing database into a 500 HTML page.
 - **`errors.py`** — `AppError(code, message="", *, detail="")`, `to_dict()`, `response()`, `register_error_handler(bp)`, `CATALOG`. Each error carries a 12-hex `correlation_id` that is returned to the client *and* logged with the private detail, so a user-reported id can be found in the log.
 - **`directory.py`** — `remember(user)` (idempotent upsert, best-effort), `search(query)` (real users only; `[]` when the DB is unreachable). `DIRECTORY_ERRORS = (SQLAlchemyError, OSError, RuntimeError)`.
-- **`acs.py`** — `is_configured()`, `endpoint()`, `get_or_create_identity(sub)`, `issue_token(sub)` (chat+voip), `get_or_create_thread(me_sub, other_directory_id)` (dedup on `pair_key`, creates the ACS thread server-side as the caller with both participants), `list_threads(me_sub)`, `list_messages(me_sub, thread_id)` and `send_message(me_sub, thread_id, content, display_name)` (both membership-gated). `ACS_ERRORS = (AzureError, SQLAlchemyError, OSError, RuntimeError, ValueError)`; connection string parsed for `endpoint`/`accesskey`; `TOKEN_SCOPES = [CHAT, VOIP]`.
+- **`acs.py`** — `is_configured()`, `endpoint()`, `pool()`, `resource_status()`, `primary_resource_name()`, `get_or_create_identity(sub)`, `issue_token(sub)` (chat+voip), `get_or_create_thread(me_sub, other_directory_id)` (dedup on `(resource, pair_key)`, creates the ACS thread server-side as the caller with both participants), `list_threads(me_sub)`, `list_messages(me_sub, thread_id)` and `send_message(me_sub, thread_id, content, display_name)` (both membership-gated). `ACS_ERRORS = (AzureError, SQLAlchemyError, OSError, RuntimeError, ValueError)`; `TOKEN_SCOPES = [CHAT, VOIP]`. Every ACS call goes through `acs_pool` — `Pool.run` for work that may fail over (identity, token, thread creation), `Pool.run_on` for work pinned to an existing thread's resource. Validation errors are raised **before** entering the pool so a caller's mistake is not retried on the backup.
 - **`schema.py`** — the nine tables, `ensure_schema()` (lazy, lock-guarded, concurrent-creator tolerant), `TABLE_PREFIX = "meetingapp_"`.
 - **`fixtures.py`** — `CHATS = {pinned:[], recent:[]}`, retained only for the legacy `/api/chats` endpoint.
 
@@ -583,8 +599,15 @@ MeetingApp reuses the platform's `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `
 
 | Variable | Effect |
 | -------- | ------ |
-| `COMMUNICATION_SERVICES_CONNECTION_STRING` | ACS connection string (`endpoint=…;accesskey=…`). Enables real chat and calling. Unset → `chat`/`calling` report `false` and those features hide. Set in the repo-root `.env` **and** on App Service. |
+| `COMMUNICATION_SERVICES_CONNECTION_STRING` | ACS connection string (`endpoint=…;accesskey=…`). Enables real chat and calling. Set in the repo-root `.env` **and** on App Service. |
+| `COMMUNICATION_SERVICES_BACKUP_CONNECTION_STRING` | A second ACS resource. `acs_pool` fails over to it when the primary stops answering and fails back after a 60 s cooldown. Unset → no failover, exactly as before. |
 | `MEETINGAPP_DEV_PREVIEW` | `=1` signs you in as a synthetic **Preview User** so the UI can be viewed without Google credentials. Production-inert (see below). |
+
+`chat`/`calling` report `false` only when **neither** resource is configured; with either one present
+the features work. Failover is otherwise invisible to the client, because the token response carries
+the endpoint of whichever resource minted it — see `meetingapp_acs_users` above for why an identity
+cannot simply move between resources, and `AGENTS.md` → *ACS runs on a pool* for the shared
+machinery.
 
 Python deps: `azure-communication-identity==1.5.0` (identity + tokens) and
 `azure-communication-chat==1.3.0` (server-side threads/messages) in `webapp/requirements.txt`. Pin
@@ -637,7 +660,7 @@ degrade MeetingApp's rate limiting but not break its meetings.
 1. `schema.py` — the nine tables + `ensure_schema()`. Verify `import app` still resolves the WSGI callable.
 2. `directory.py` — `remember()`/`search()`, real-only.
 3. `identity.py` — identity, preview, and the `?dev_as=` second identity.
-4. `acs.py` — connection parsing, identity/token, thread get-or-create, message list/send. Verify with two synthetic people: mint tokens, create a 1:1 thread, send/read a message, confirm dedupe and that a non-member is blocked.
+4. `acs.py` — the `acs_pool` wiring, identity/token, thread get-or-create, message list/send. Verify with two synthetic people: mint tokens, create a 1:1 thread, send/read a message, confirm dedupe and that a non-member is blocked. **Then verify failover explicitly** — break the primary's credentials, confirm the backup serves and the identity row records the resource that minted it, and confirm the second call skips the cooling primary entirely.
 5. `errors.py` — `AppError` + `CATALOG` + the blueprint handler. Verify an unknown code raises rather than serialising, and that `detail` never reaches the body.
 6. `meetings.py` — the domain, in this order: create/get/list → codes and `resolve_code` → roles and `capabilities_for` → `request_join`/`decide`/`join_grant` → presence, hands, reactions, messages → `state()` and its access ladder → `calendar_day`. **Test this layer directly against a real database before writing a single route** — it is where every rule lives, and a domain test is far cheaper to iterate than an HTTP one. Assert the lobby projection specifically: someone waiting must not receive the roster.
 7. `api.py` — the 16 meeting routes plus `/api/calendar`; confirm `AUTH_REQUIRED` signed out, `DEPENDENCY_UNAVAILABLE` with the DB down, `ROLE_FORBIDDEN` for an attendee attempting an organizer action.

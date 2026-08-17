@@ -2916,10 +2916,32 @@ The share panel (`.fr-share-panel`, `#fr-share-panel`) lets a reader **email sel
 result** to someone. It is optional and self-disabling: it renders only when `/config` reports
 `email: true`, i.e. the ACS **email** resource is configured (`ACS_EMAIL_CONNECTION_STRING` +
 `ACS_EMAIL_SENDER`). This is a **different ACS resource** from the one MeetingApp uses for
-chat/calling — email needs a verified sender domain — so it reads its own two variables and never
+chat/calling — email needs a verified sender domain — so it reads its own variables and never
 `COMMUNICATION_SERVICES_CONNECTION_STRING`. `webapp/fate_reader/mailer.py` owns the send
 (`EmailClient.from_connection_string(...).begin_send(message).result()`), created lazily and cached,
 with `MAIL_ERRORS = (AzureError, OSError, ValueError, RuntimeError)`.
+
+**A send falls back to a second resource.** `mailer` runs on an `acs_pool.Pool`
+(`ACS_EMAIL_BACKUP_CONNECTION_STRING` + `ACS_EMAIL_BACKUP_SENDER`): when the primary refuses or
+reports a non-success status the backup delivers instead, and the primary is skipped for 60 s before
+being tried again — so recovery needs no deploy. Three details make it correct rather than merely
+present:
+
+- **The connection string and the sender are one unit.** ACS verifies a `From` address against *one
+  resource's own domain*, so the primary's sender is rejected on the backup. `acs_pool.from_env`
+  drops a resource whose sender is missing, treating a half-configured backup as no backup instead of
+  a broken one. Failing over is invisible to the reader except for the `From` address, which
+  necessarily changes.
+- **`MailError` is an `AzureError`.** "ACS accepted the message and then reported a status that is
+  not success" is a failure *of that resource*, so it belongs in `acs_pool.FAILOVER_ERRORS` and must
+  let the backup have its turn; it only reaches the caller once every resource has failed, and
+  `MAIL_ERRORS` still covers it either way.
+- **A missing recipient is raised before entering the pool**, because no resource would do better
+  with it and retrying would just reach the same rejection twice.
+
+`/config` reports `emailResources` — one `{name, role, endpoint, healthy, cooldownSeconds}` per
+resource — so a fallback that has quietly become permanent is visible rather than inferred from a
+`From` address nobody reads.
 
 - **Section picker.** `collectShareSections()` reads the live DOM and offers, as pill checkboxes
   (`refreshShareSections()`, rebuilt on every `renderChart` and when the readings load, preserving
@@ -3350,6 +3372,8 @@ existed, and with it a main-resource outage costs nothing.
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | platform Google sign-in for saving | `.env`, App Service |
 | `ACS_EMAIL_CONNECTION_STRING` | ACS **email** resource (verified sender domain) for the share-by-email panel — **not** the MeetingApp chat/calling resource | `.env`, App Service |
 | `ACS_EMAIL_SENDER` | the verified sender address emails are sent from | `.env`, App Service |
+| `ACS_EMAIL_BACKUP_CONNECTION_STRING` | a second ACS email resource, used when the primary fails to accept or deliver | `.env`, App Service |
+| `ACS_EMAIL_BACKUP_SENDER` | the backup resource's **own** verified sender — a sender is verified per resource, so this pairs with the line above and the primary's address will not work here | `.env`, App Service |
 
 The luna and Azure Speech credentials are already on the App Service, so the reading and the chat's
 server-token voice dictation work in production out of the box. Saving lights up wherever the database
