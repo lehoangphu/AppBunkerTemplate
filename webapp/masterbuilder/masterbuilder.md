@@ -51,7 +51,7 @@ to the card's top-right corner, out of flow, so the tables begin at the top of t
 42px down it. Nothing can collide with it: the bulk-actions row is hidden until a row is selected,
 the first table's head is a short "Pending 0" on the left, and both reserve a right gutter anyway.
 Every visible row has a selection checkbox, and each table header can
-select or clear the visible page. Selection is retained across pages. For an administrator, selecting
+select or clear the visible page. Selection is retained across pages. For a signed-in user, selecting
 one or more rows reveals an **Action** control with **Requeue** and **Mark as done** choices; applying
 one action posts all selected ids together, then refreshes every table. Requeue resets a task to
 `ready` and clears its run timestamps and measured usage; Mark as done sets `done` and stamps completion.
@@ -61,12 +61,17 @@ controls**, at any page count (see
 [The pager is windowed because a flex row will not tell you it overflowed](#the-pager-is-windowed-because-a-flex-row-will-not-tell-you-it-overflowed)).
 Agents still claim and complete work programmatically (`POST /api/tasks/claim`, `DELETE
 /api/tasks/{taskId}`, `POST /api/tasks/{taskId}/complete`). Queue actions are restricted to an
-administrator session or a direct bearer-token operator; same-origin browser fetches remain authorised
-for reads even when a token is set.
+authenticated dashboard session or a direct bearer-token operator; same-origin browser fetches remain
+authorised for reads even when a token is set. When Google sign-in is configured, the action controls
+are available to any signed-in user; when it is not configured, the existing open dashboard behavior
+remains.
 
 The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
-**Completed** — Task, Owner, Completed, Running, Waiting, **Cost**. In every table the timestamp cell
-stacks the local timestamp over the task's model name (or the any-model label for legacy tasks). The
+**Completed** — Task, Owner, Completed, Running, Waiting, **Cost**. In **Pending** and **Running**
+the timestamp cell stacks the local timestamp over the task's model name (or the any-model label for
+legacy tasks) — there it says which model the task is filed against, and which one is holding it.
+**Completed** does not, because its cost cell carries the model instead, where the name and the
+number are worth reading together. The
 **Task** cell shows a
 single line: the **target app name in bold** (from `payload.app`, falling back to `title`), prefixed
 in front of the auto-generated `payload.taskTitle`. Older tasks with no `taskTitle` show just the
@@ -75,15 +80,34 @@ task id are **not** shown in the cell. Timestamp columns (Added / Claimed /
 Completed) render in the **viewer's local time** (`new Date(iso).toLocaleString()`). The two
 duration columns are **computed client-side** from the stored timestamps: **Running** = `completed −
 claimed` (how long it ran), **Waiting** = `claimed − created` (how long it waited before running),
-formatted compactly (`8s`, `3m 12s`, `1h 5m`, `2d 3h`). The **Cost** column shows that task's own USD
-cost (see [Task cost](#task-cost)), priced the same way as the Stat tab total; a cost
-from **measured** spend is shown exactly (`$4.80`) while a **runtime-estimated** cost is prefixed with
-`~` and muted (`~$0.35`), so every completed task carries a cost even when the worker reported none.
-When the worker reports total LLM tokens, the count is shown on the same line as the cost (for
-example, `~$0.35 · 12,345 tokens`); older tasks without usage data keep showing only the cost.
-The model is shown in the timestamp cell for every board, so it is visible for pending and running
-tasks as well as completed ones. The cost cell contains only the amount, optional token count and
-measured-credit detail.
+formatted compactly (`8s`, `3m 12s`, `1h 5m`, `2d 3h`).
+
+### The cost cell
+
+Three stacked lines, and the order is the point:
+
+```
+$10.79 · 18,235,478 tokens     ← what it cost and what it used
+1078.81 credits measured        ← only when the worker reported real spend
+claude-opus-5                   ← which model actually ran it
+```
+
+The model comes from the completing agent's registration (`agentId` on `POST /complete`), so it is
+the model that **did the work** rather than the one the task was filed against — the two differ
+whenever a task is queued as "any model". A finished task with no model shows `—`, not the any-model
+label: on a completed row that is not "any model would do", it is "the worker never said", and the
+row has lost its audit trail.
+
+A **measured** cost is shown exactly (`$10.79`); a **runtime-estimated** one is prefixed with `~`,
+muted, and its tooltip says what it is an estimate *of*. That wording is deliberate. An unreported
+task is priced `runtime_hours × MASTERBUILDER_COST_USD_PER_HOUR`, which is a **different quantity**,
+not an approximation of the same one: measured on a real task, the estimate said **$1.91** where the
+actual model spend was **$10.79**, because most of the wall clock was CI and deploys rather than
+model calls. Calling that merely "estimated" invited it to be read as an approximate LLM bill.
+
+The fix is for workers to report: `webapp/masterbuilder/tools/task_spend.py` sums the agent's own
+usage from the local session store and prints the exact `complete` body, so there is no arithmetic
+left to get wrong. See [Reporting Azure AI credit spend](docs/api.md) — §9.
 
 **Stat** (to the right of Queue) is a read-only dashboard over the whole queue, served by one
 `GET /api/stats` call. At the top, eight **summary cards**: total tasks, pending, running, completed,
@@ -716,7 +740,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 | --- | --- | --- | --- |
 | `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt,heartbeatAt,agentId,staleCount,creditsUsed,costUsd,costMeasured}], count}` | `401`, `503` |
 | `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE, queue:{…}, waiting}` where `PAGE = {items:[…], total, page, pages, perPage}` and `queue` is the stall snapshot the Queue banner reads | `401`, `503` |
-| `POST /api/tasks/bulk` | Admin dashboard action for selected tasks. Body `{taskIds:[…], action:"requeue"|"complete"}`; `requeue` resets tasks to `ready`, while `complete` marks them `done` | `200 {action,count,tasks:[…]}` | `400 invalid_request`, `403 forbidden` (non-admin dashboard session), `401`, `503` |
+| `POST /api/tasks/bulk` | Dashboard action for selected tasks. Body `{taskIds:[…], action:"requeue"|"complete"}`; `requeue` resets tasks to `ready`, while `complete` marks them `done` | `200 {action,count,tasks:[…]}` | `400 invalid_request`, `403 forbidden` (unsigned dashboard session when auth is enabled), `401`, `503` |
 | `GET /api/stats` | Aggregated statistics over the whole queue — powers the Stat tab | `200 {totals:{ready,running,done,total,apps,users,avgCompleteSeconds,costUsd,costRateUsdPerHour}, byApp:[{app,total,ready,running,done,cost}], byUser:[{user,total,done,cost}], byDay:[{date,created,completed}], byWeek:[{week,created,completed}]}`; `cost`/`costUsd` are USD priced from task runtime (see [Task cost](#task-cost)); time buckets are UTC (day series capped to the last 60, week series to the last 26) | `401`, `503` |
 | `POST /api/tasks` | Create a task (optionally with attached pictures) | `201 {taskId,title,payload,priority,status,createdAt,pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
 | `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |

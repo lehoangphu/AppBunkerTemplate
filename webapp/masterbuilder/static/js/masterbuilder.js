@@ -57,6 +57,8 @@
       "col.waitDur": "Waiting",
       "col.cost": "Cost",
       "col.tokens": "tokens",
+      "col.model": "Model that ran this task",
+      "col.modelUnknown": "Model not recorded — the worker completed without identifying itself.",
       "board.pending": "Pending",
       "board.running": "Running",
       "board.completed": "Completed",
@@ -124,6 +126,7 @@
       "stat.cost": "Total cost",
       "stat.costMeasured": "measured",
       "stat.costEstimated": "estimated",
+      "stat.costEstimatedRuntime": "Estimated from run time, not from model usage — this worker did not report what it spent.",
       "stat.costCredits": "{credits} credits measured",
       "stat.perApp": "Tasks per app",
       "stat.byDay": "By day",
@@ -181,6 +184,8 @@
       "col.waitDur": "Chờ",
       "col.cost": "Chi phí",
       "col.tokens": "token",
+      "col.model": "Mô hình đã chạy công việc này",
+      "col.modelUnknown": "Không ghi nhận mô hình — tác nhân hoàn thành mà không khai danh tính.",
       "board.pending": "Đang chờ",
       "board.running": "Đang chạy",
       "board.completed": "Đã hoàn thành",
@@ -248,6 +253,7 @@
       "stat.cost": "Tổng chi phí",
       "stat.costMeasured": "đã đo",
       "stat.costEstimated": "ước tính",
+      "stat.costEstimatedRuntime": "Ước tính theo thời gian chạy, không phải theo mức dùng mô hình — tác nhân này không báo chi phí thực.",
       "stat.costCredits": "đã đo {credits} tín dụng",
       "stat.perApp": "Công việc theo ứng dụng",
       "stat.byDay": "Theo ngày",
@@ -812,10 +818,16 @@
     const whenLabel = document.createElement("div");
     whenLabel.textContent = whenFor(board, task);
     tdWhen.appendChild(whenLabel);
-    const modelLabel = document.createElement("div");
-    modelLabel.className = "mb-when-model";
-    modelLabel.textContent = task.model || t("option.anyModel");
-    tdWhen.appendChild(modelLabel);
+    // Pending and Running show the model here because there is nowhere else for it: it says which
+    // model the task is filed against, and which one is holding it. Completed does not — its cost
+    // cell now carries the model beside what that model actually cost, which is where the number
+    // and the name are worth reading together. Printing it twice on one row just made the row wider.
+    if (board !== "completed") {
+      const modelLabel = document.createElement("div");
+      modelLabel.className = "mb-when-model";
+      modelLabel.textContent = task.model || t("option.anyModel");
+      tdWhen.appendChild(modelLabel);
+    }
     tr.appendChild(tdWhen);
 
     // Completed carries two computed duration columns: how long it ran (claimed → completed),
@@ -846,7 +858,10 @@
       tdCost.appendChild(costLabel);
       if (!task.costMeasured) {
         tdCost.classList.add("is-estimated");
-        tdCost.title = t("stat.costEstimated");
+        // Say what the estimate is *of*. It prices wall-clock time, not model usage, so on a task
+        // that spent forty minutes waiting for CI it is not a small error — it is a different
+        // quantity. Calling it "estimated" alone let it be read as an approximate LLM bill.
+        tdCost.title = t("stat.costEstimatedRuntime");
       } else {
         const credits = typeof task.creditsUsed === "number" ? task.creditsUsed : 0;
         const creditLabel = document.createElement("div");
@@ -855,6 +870,21 @@
         tdCost.appendChild(creditLabel);
         tdCost.title = t("stat.costMeasured");
       }
+      // Which model actually ran it. Recorded server-side from the completing agent's registration,
+      // so it is the model that did the work rather than the one the task was filed against — the
+      // two differ whenever a task is queued as "any model".
+      const modelLabel = document.createElement("div");
+      modelLabel.className = "mb-cost-model";
+      if (task.model) {
+        modelLabel.textContent = task.model;
+        modelLabel.title = t("col.model");
+      } else {
+        // Not "any model" — that is what a *pending* task means. On a finished one it means the
+        // worker completed without identifying itself, so the row lost its audit trail.
+        modelLabel.textContent = "—";
+        modelLabel.title = t("col.modelUnknown");
+      }
+      tdCost.appendChild(modelLabel);
       tr.appendChild(tdCost);
     }
 

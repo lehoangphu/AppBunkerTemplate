@@ -69,7 +69,7 @@ def index():
         api_auth=bool(api_token()),
         apps=app_names,
         auth_enabled=auth_enabled,
-        can_manage_queue=not auth_enabled or bool(owner_email and is_admin(owner_email)),
+        can_manage_queue=not auth_enabled or bool(owner_email),
         signed_in=bool(owner_email),
     )
 

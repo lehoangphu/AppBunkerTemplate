@@ -88,7 +88,7 @@ def _authorised() -> bool:
 
 
 def _queue_actions_authorised() -> bool:
-    """Allow queue mutations to admins or direct bearer-token operators only."""
+    """Allow queue mutations to signed-in dashboard users or direct bearer-token operators."""
     if not _authorised():
         return False
     token = api_token()
@@ -97,7 +97,7 @@ def _queue_actions_authorised() -> bool:
         return True
     if not _auth_enabled():
         return True
-    return is_admin(_current_owner())
+    return bool(_current_owner())
 
 
 def _current_owner() -> str | None:
