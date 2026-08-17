@@ -177,6 +177,19 @@ invariant that catches the whole class of error rather than the one instance of 
     a model-invented name, `PARTIAL` rendered as complete, `ABSENT` rendered, a source-pending cách
     asserted, a quality adjective, a duplicated claim, a claim pointing at the wrong match, and
     preferring the legacy answer on a chart where the two disagree) each have to be killed.
+32. **Source Locking S2 — pattern definition provenance (`check_s2_pattern_definition_sources`,
+    tagged 34).** A provenance track, not an astrology one: it audits *who says* that this
+    combination of stars in this geometry **is** the named structure, which is a different claim
+    from the one the placement source supports. The tests are the nine the track asked for, and
+    each is a way a provenance ledger quietly becomes decorative: a placement source satisfying a
+    definition (scope guard raises), a `VERIFIED` record missing its edition or page (constructor
+    raises), a source that names the stars but not the geometry being rounded up to `VERIFIED`
+    (status is derived, so it cannot be), a `SOURCE_CONFLICT` resolved by preference, a
+    source-pending cách acquiring a licence it never had, detection output moving under a track
+    that may not touch it (registry hash and definition digest are pinned to the pre-S2 freeze),
+    a qualification word entering through an audit field, and a non-deterministic package. Every
+    one of the 17 registry entries must carry an audit record — an unaudited definition is the
+    silence the whole track exists to remove.
 """
 
 from __future__ import annotations
@@ -189,8 +202,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fate_reader import (  # noqa: E402
-    bazi, canon, claims, compare, layers, llm, patterns, pdf, periods, provenance, relations, render,
-    sources, strength, synthesis, ten_gods, tuvi,
+    bazi, canon, claims, compare, layers, llm, pattern_sources, patterns, pdf, periods, provenance,
+    relations, render, sources, strength, synthesis, ten_gods, tuvi,
 )
 from fate_reader.llm import (  # noqa: E402
     _chart_brief,
@@ -6235,6 +6248,200 @@ def check_phase3a5_pattern_cutover() -> None:
               "phase3a5: bản ghi treo nguồn trong payload không mang mã từ chối đúng")
 
 
+def check_s2_pattern_definition_sources() -> None:
+    """(34) Source Locking S2: a pattern *definition* needs a source that defines patterns.
+
+    S1's finding was a category error — every shipped definition cites the star **placement**
+    source, which supports "this star sits in this cell" and nothing about what a named structure
+    is. These tests defend the ledger that records that, and every one of them is a way the ledger
+    could quietly stop being evidence: a placement source counting anyway, a `VERIFIED` written
+    without the chain that makes it verifiable, a partial geometry rounded up, a conflict resolved
+    by preference, and — the one this track is most at risk of — detection moving while nobody was
+    looking at it, because a provenance pass is not supposed to be able to.
+    """
+    import hashlib as _hashlib  # noqa: PLC0415
+    import json as _json  # noqa: PLC0415
+
+    from fate_reader import pattern_sources as ps  # noqa: PLC0415
+
+    placement = synthesis.MODULES["star_placement_source"]["id"]
+    scoped_placement = sources.LEGACY_MAP[placement][0]
+
+    # --- A. A placement source may not satisfy a definition ---------------------------------------
+    # Two refusals, and they are different: the umbrella id S1 retired is refused for everything,
+    # and the scoped record that replaced it is refused for anything but placement. The registry
+    # cites the first, so repointing it at the second would not fix the definition's provenance.
+    for source_id in (placement, scoped_placement):
+        try:
+            ps.assert_scope(source_id, ps.SCOPE_PATTERN_DEFINITION)
+            check(False, f"s2: {source_id} phải bị từ chối khi dùng làm nguồn định nghĩa cách cục")
+        except ps.ScopeViolation:
+            pass
+    ps.assert_scope(scoped_placement, ps.SCOPE_STAR_PLACEMENT)  # its own scope still works
+    check(ps.ScopeViolation is sources.ScopeViolation,
+          "s2: phải dùng đúng một loại ScopeViolation với S1, không dựng hệ scope thứ hai")
+    check(ps.SCOPE_PATTERN_DEFINITION in sources.SCOPES,
+          "s2: scope định nghĩa cách cục phải nằm trong bảng scope của S1")
+    try:
+        ps.assert_scope("KHONG_KHAI_SCOPE_NAO", ps.SCOPE_PATTERN_DEFINITION)
+        check(False, "s2: nguồn chưa khai scope phải bị TỪ CHỐI, không được mặc định cho qua")
+    except ps.ScopeViolation:
+        pass
+    check(ps.SCOPE_PATTERN_DEFINITION not in ps.source_scopes(placement),
+          "s2: nguồn an sao không được khai scope định nghĩa cách cục")
+
+    findings = ps.scope_findings()
+    check(len(findings) == len(patterns.DEFINITION_LIST),
+          "s2: bản kiểm scope phải phủ hết registry cách cục")
+    check(set(ps.unlicensed_pattern_ids()) == set(patterns.REGISTRY_MANIFEST.supported_pattern_ids),
+          f"s2: đúng 13 cách được hỗ trợ đang trích nguồn không cấp phép nổi cho định nghĩa, đang "
+          f"là {sorted(ps.unlicensed_pattern_ids())}")
+    check(all(f["verdict"] == "NO_SOURCE" for f in findings
+              if f["patternId"] in patterns.REGISTRY_MANIFEST.source_pending_pattern_ids),
+          "s2: bốn cách treo nguồn phải được ghi là không trích nguồn nào")
+    check(not any(f["canLicenseDefinition"] for f in findings),
+          "s2: hiện chưa định nghĩa nào có nguồn đúng scope — nếu có thì phải là một thay đổi có review")
+
+    # --- B. VERIFIED requires the whole chain ------------------------------------------------------
+    good = dict(
+        evidence_id="EV_TEST", pattern_id="SAT_PHA_THAM", proposition="mệnh đề",
+        source_id="PATTERN_DEFINITION_ZWDS_QUANSHU_v1", title="t", author="a",
+        edition="ấn bản X", publisher="p", publication_year="1990", page_or_section="§Cốt Tủy Phú",
+        school="Tam Hợp", support=ps.SUPPORT_DIRECT, evidence_tier=ps.TIER_PRIMARY,
+        reviewer_status=ps.REVIEW_VERIFIED, states_geometry=True,
+    )
+    ps.PatternDefinitionEvidence(**good)  # the complete chain is accepted
+    for missing in ("edition", "page_or_section", "proposition", "school"):
+        try:
+            ps.PatternDefinitionEvidence(**{**good, missing: ""})
+            check(False, f"s2: VERIFIED thiếu {missing} phải bị từ chối")
+        except ValueError:
+            pass
+    for bad in ({"support": ps.SUPPORT_PARTIAL}, {"support": ps.SUPPORT_INDIRECT},
+                {"evidence_tier": ps.TIER_TERTIARY}):
+        try:
+            ps.PatternDefinitionEvidence(**{**good, **bad})
+            check(False, f"s2: VERIFIED với {bad} phải bị từ chối")
+        except ValueError:
+            pass
+    try:
+        ps.PatternDefinitionEvidence(**{**good, "source_id": placement,
+                                        "reviewer_status": ps.REVIEW_NEEDS_REVIEW})
+        check(False, "s2: không được ghi bằng chứng định nghĩa trích nguồn an sao")
+    except ps.ScopeViolation:
+        pass
+
+    # --- C. Partial geometry can never reach VERIFIED ----------------------------------------------
+    verified_evidence = ps.PatternDefinitionEvidence(**good)
+    no_geometry = ps.PatternDefinitionEvidence(**{**good, "evidence_id": "EV_TEST_NG",
+                                                  "states_geometry": False})
+    stars_only = ps.PatternDefinitionAudit(
+        pattern_id="SAT_PHA_THAM",
+        sourced=ps.SourcedDefinition(
+            pattern_id="SAT_PHA_THAM",
+            required_stars=patterns.DEFINITIONS["SAT_PHA_THAM"].required_stars,
+            geometry=ps.GEOM_STAR_FAMILY_ONLY),
+        evidence=(no_geometry,))
+    check(stars_only.status() != ps.DEF_VERIFIED,
+          "s2: nguồn chỉ xác nhận bộ sao mà không nói hình học thì không được thành VERIFIED")
+    check(stars_only.status() == ps.DEF_PARTIALLY_VERIFIED,
+          f"s2: nguồn xác nhận một phần phải là PARTIALLY_VERIFIED, đang là {stars_only.status()}")
+
+    # A complete, geometry-stating, verified record on a definition the engine implements the same
+    # way *is* allowed to be VERIFIED — otherwise the ladder has no top and the gate proves nothing.
+    full = ps.PatternDefinitionAudit(
+        pattern_id="SAT_PHA_THAM",
+        sourced=ps.SourcedDefinition(
+            pattern_id="SAT_PHA_THAM",
+            required_stars=patterns.DEFINITIONS["SAT_PHA_THAM"].required_stars,
+            geometry=patterns.DEFINITIONS["SAT_PHA_THAM"].geometry_type,
+            resident_policy=ps.CMP_MATCH, borrowed_policy=ps.CMP_MATCH, layer_scope=ps.CMP_MATCH),
+        evidence=(verified_evidence,))
+    check(full.status() == ps.DEF_VERIFIED,
+          f"s2: chuỗi dẫn nguồn đầy đủ và khớp engine phải đạt VERIFIED, đang là {full.status()}")
+
+    # --- D. A conflict cannot be resolved by preference --------------------------------------------
+    conflicted = ps.PatternDefinitionAudit(
+        pattern_id="SAT_PHA_THAM", sourced=full.sourced, evidence=(verified_evidence,),
+        conflict_note="hai nguồn nói khác nhau")
+    check(conflicted.status() == ps.DEF_SOURCE_CONFLICT,
+          "s2: có xung đột nguồn thì không được thành VERIFIED, dù bằng chứng kia đầy đủ")
+    reviewer_conflict = ps.PatternDefinitionAudit(
+        pattern_id="SAT_PHA_THAM", sourced=full.sourced,
+        evidence=(verified_evidence,
+                  ps.PatternDefinitionEvidence(**{**good, "evidence_id": "EV_TEST_C",
+                                                  "reviewer_status": ps.REVIEW_CONFLICT})))
+    check(reviewer_conflict.status() == ps.DEF_SOURCE_CONFLICT,
+          "s2: reviewer đánh dấu CONFLICT thì trạng thái phải là SOURCE_CONFLICT")
+
+    # --- E. A source-pending cách gains no licence from S2 -----------------------------------------
+    for pattern_id in patterns.REGISTRY_MANIFEST.source_pending_pattern_ids:
+        check(not patterns.DEFINITIONS[pattern_id].supported,
+              f"s2: {pattern_id} vẫn phải là chưa khóa nguồn — S2 không cấp phép quét")
+        check(ps.AUDITS[pattern_id].status() != ps.DEF_VERIFIED,
+              f"s2: {pattern_id} không được thành VERIFIED khi định nghĩa chưa có trong engine")
+    check(hasattr(claims, "VIOLATION_PATTERN_SOURCE_PENDING"),
+          "s2: cổng từ chối PatternClaim cho cách treo nguồn phải còn nguyên")
+
+    # --- F/G. Detection did not move ---------------------------------------------------------------
+    # Pinned to the pre-S2 freeze. S2 is a provenance track: if either of these moves, something in
+    # the audit reached the engine, and the whole package is void.
+    frozen_registry_hash = "5efc3edc44b4318a"
+    frozen_definitions_digest = (
+        "55b038f43b9449bc85a119993389e4908a3d23ddb9f6548ee176289154ab63f2")
+    check(patterns.REGISTRY_MANIFEST.hash == frozen_registry_hash,
+          f"s2: hash registry detection đã đổi ({patterns.REGISTRY_MANIFEST.hash} ≠ "
+          f"{frozen_registry_hash}) — S2 không được đụng vào detection")
+    digest = _hashlib.sha256(_json.dumps(
+        [d.to_dict() for d in patterns.DEFINITION_LIST],
+        ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    check(digest == frozen_definitions_digest,
+          f"s2: định nghĩa cách cục đã đổi ({digest} ≠ {frozen_definitions_digest})")
+
+    # --- H. No qualification enters through the ledger ---------------------------------------------
+    payload = _json.dumps([ps.AUDITS[p].to_dict() for p in ps.audited_pattern_ids()],
+                          ensure_ascii=False)
+    for word in patterns.FORBIDDEN_QUALIFICATIONS:
+        check(f'"{word}"' not in payload,
+              f"s2: từ định phẩm {word} lọt vào bản ghi provenance — định phẩm là Phase 3B")
+    check("qualification" not in payload.lower(),
+          "s2: bản ghi provenance không được mang trường định phẩm nào")
+    _, pattern_set = patterns.natal_reading_model(
+        tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict())
+    check(all(m.qualification_status == patterns.QUALIFICATION_NOT_EVALUATED
+              for m in pattern_set.pattern_matches),
+          "s2: mọi PatternMatch vẫn phải là NOT_EVALUATED")
+
+    # --- I. Deterministic, and complete ------------------------------------------------------------
+    check(ps.audit_hash() == ps.audit_hash(), "s2: audit hash không tất định")
+    check(ps.summary() == ps.summary(), "s2: summary không tất định")
+    check(not ps.missing_audits(),
+          f"s2: còn cách chưa được audit: {list(ps.missing_audits())} — mọi mục registry phải có "
+          f"bản ghi S2")
+    check(len(ps.AUDITS) == len(patterns.DEFINITION_LIST),
+          "s2: số bản ghi audit phải bằng số định nghĩa trong registry")
+    for pattern_id, audit in ps.AUDITS.items():
+        check(audit.status() in ps.DEF_STATES, f"s2: {pattern_id} có trạng thái lạ {audit.status()}")
+        comparison = audit.comparison()
+        check(comparison["overallStatus"] in ps.OVERALL_STATES,
+              f"s2: {pattern_id} có overallStatus lạ {comparison['overallStatus']}")
+        check(comparison["engineDefinition"]["requiredStars"]
+              == list(patterns.DEFINITIONS[pattern_id].required_stars),
+              f"s2: {pattern_id} — định nghĩa engine trong bản so sánh không khớp registry thật")
+        for record in audit.evidence:
+            check(ps.SCOPE_PATTERN_DEFINITION in ps.source_scopes(record.source_id),
+                  f"s2: bằng chứng {record.evidence_id} trích nguồn ngoài scope định nghĩa")
+            if record.evidence_tier == ps.TIER_TERTIARY:
+                check(record.support == ps.SUPPORT_INDIRECT
+                      and record.reviewer_status != ps.REVIEW_VERIFIED,
+                      f"s2: {record.evidence_id} là nguồn không rõ xuất xứ nên chỉ được dùng để "
+                      f"định vị nguồn gốc")
+    # Editions are candidates, not a decision: nothing may be marked RECOMMENDED without the
+    # metadata that would let a reviewer check it.
+    for candidate in ps.EDITION_CANDIDATES:
+        if candidate.recommendation == ps.EDITION_RECOMMENDED:
+            check(bool(candidate.publisher and candidate.year and candidate.edition),
+                  f"s2: ấn bản {candidate.candidate_id} được đề xuất mà thiếu metadata xuất bản")
 def check_phase3b1_qualification() -> None:
     """(33) Phase 3B.1: the qualification socket exists, and it interprets nothing.
 
@@ -6600,6 +6807,7 @@ def main() -> int:
     check_phase3a_pattern_engine()
     check_phase3a5_pattern_cutover()
     check_phase3b1_qualification()
+    check_s2_pattern_definition_sources()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()
@@ -6775,7 +6983,18 @@ def main() -> int:
         "được tác động (nên 'không tác động nào' là câu nói về nguồn chứ không phải về đường ống), "
         "định phẩm không đổi được completeness, không có thang điểm cát/sát, không có nguyên liệu "
         "khác lớp, cổng xuất bản ghi nhận UNLICENSED_PATTERN_QUALIFICATION thay vì chỉ lặng lẽ xóa "
-        "câu, và 14 mutation M1–M14 đều bị bắt."
+        "câu, và 14 mutation M1–M14 đều bị bắt; "
+        "và Source Locking S2 đã tách nguồn ĐỊNH NGHĨA CÁCH CỤC khỏi nguồn AN SAO — "
+        f"{pattern_sources.scope_violation_count()} định nghĩa đang trích một nguồn an sao để "
+        "chứng minh một mệnh đề về cách cục, đó là lỗi phạm trù và assert_scope chặn nó bằng "
+        "ScopeViolation; mỗi mục registry có đúng một bản ghi audit "
+        f"({len(pattern_sources.AUDITS)}/{len(patterns.DEFINITION_LIST)}), trạng thái được SUY RA "
+        "từ bằng chứng chứ không có ô nào để ghi VERIFIED vào, VERIFIED đòi đủ ấn bản + trang/mục "
+        "+ mệnh đề + trường phái + hình học nên nguồn chỉ xác nhận bộ sao mãi mãi là "
+        "PARTIALLY_VERIFIED, xung đột nguồn không giải được bằng thiên vị, nguồn không rõ xuất xứ "
+        "chỉ dùng để định vị bản gốc — và toàn bộ đợt audit không làm xê dịch một PatternMatch nào "
+        f"(hash registry {patterns.REGISTRY_MANIFEST.hash} và digest định nghĩa đều khớp bản đóng "
+        "băng trước S2)."
     )
     return 0
 

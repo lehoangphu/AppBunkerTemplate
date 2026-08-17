@@ -33,6 +33,8 @@ webapp/fate_reader/
   palace_context.py                 # PHASE 2 — the READ MODEL for reading one cung: PalaceRef, LayerScope, PalaceFacet, BorrowedStarFact, PalaceReadingContext (bản cung / tam hợp / xung chiếu / giáp cung / tứ hóa / Tuần–Triệt / mượn sao / cách cục), PalaceContextCompleteness and NatalPalaceContextSet (exactly twelve). Cites canonical fact ids, recomputes nothing, and keeps the Tử Vi palace trine a different type from the Bát Tự branch tam hợp
   patterns.py                       # PHASE 3A — the PATTERN ENGINE: PatternDefinition (a versioned, hashed registry of cách cục with source_id/authority/source_status), PatternMatch (required vs actual stars, typed palace geometry, layer, resident vs borrowed, affected palaces, COMPLETE/PARTIAL/ABSENT and a qualification_status that may only ever be NOT_EVALUATED), NatalPatternSet (one match per cách per chart) and PatternRegistryManifest (what is scanned, what is SOURCE_PENDING, what is out of scope). Detects existence only: a brightness, a Tuần/Triệt or a tứ hóa fact cannot enter a match at all — that is Phase 3B. Reuses Phase 2's flank and vô-chính-diệu facts rather than writing a second resolver
   qualification.py                  # PHASE 3B.1 — the QUALIFICATION SOCKET, with no doctrine in it: ObservedPatternIngredient (a canonical fact re-presented as an ingredient of exactly one PatternMatch — brightness, tứ hóa, Tuần/Triệt, thế giáp, sao mượn, sao đồng cung), UnresolvedQualificationIngredient (kept, never dropped: a dropped ingredient is indistinguishable from one that was never there), PatternQualificationRule (executable only when source_status=VERIFIED, and the shipped registry is EMPTY — Phase 3B0 found 0 sourced rules), QualificationEffect (impossible to build without a rule, its inputs and its sources) and PatternQualification (SOURCE_PENDING or NOT_APPLICABLE only). Refuses NO_DOCUMENTED_EFFECT by name, any number or tally, and any cross-layer ingredient; cannot change a PatternMatch completeness
+  pattern_sources.py                # SOURCE LOCKING S2 — the PROVENANCE LEDGER for pattern definitions, and the mechanism that makes the S1 category error unrepresentable: adds the PATTERN_DEFINITION scope to sources.py (rather than a second scope system), PatternDefinitionEvidence (a record cannot even be constructed against a placement source), SourcedDefinition (UNKNOWN wherever a source is silent), the field-by-field comparison against the shipped registry and a status that is DERIVED — there is no field to write VERIFIED into. Reads patterns.py; nothing in the detection path reads it
+  pattern_source_records.py         # SOURCE LOCKING S2 — the findings: one audit record per registry entry with its exact quoted propositions and sections, the edition candidates, and the school interactions. Data only; changing a finding never touches the mechanism
   claims.py                         # APPROVED + REJECTED CLAIMS and the [[CLAIM:id]] token layer: a technical clause is engine-authored and substituted by a deterministic renderer, so it is never parsed back out of prose. Every clause traces to exactly one claim_id with its fact_ids, rule_id, layer_signature and snapshot_id; every refusal carries violation_code, reason, section and (where one exists) the approved replacement that must appear instead. Since Phase 3A.5 it also owns the PATTERN claim kind — the only licence to name a cách cục — plus the document audit that removes an unlicensed one from an export
   synthesis.py                      # the ruleset layer: module source table, cycles and palace maps (a palace name is DERIVED, never stored), machine-readable propositions, the whitelist of named interaction rules (each with output_type, allowed_conclusions and exceptions), the canonical state of every contested combination, the synthesis licence that enforces "two facts need a rule" in code, transformation records keyed by source_cycle_id, the provenance trace, the three palace tokens, the reader-facing basis appendix, and the narrative validator
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
@@ -4460,3 +4462,155 @@ letting a placement source license interpretation produces twenty-seven.
 `webapp/tools/fate_reader_s1_source_locking.py <dir>` writes the fourteen-artefact review package
 (`s1_summary.md`, `s1_go_no_go.json`, the inventory, evidence, comparison, both gap audits, the
 registry and claim-provenance diffs, and the release-gate analysis).
+
+## Source Locking S2 — pattern definition provenance
+
+S1 asked where the engine's facts come from and found one answer that was not an answer. Every
+`PatternDefinition` in the shipped registry cites `FR_AN_SAO_CLASSICAL_v1.0` — the **star placement**
+source. That source supports exactly one kind of proposition:
+
+> given this birth data, this star sits in this cell.
+
+A pattern definition makes a different one:
+
+> these stars, in this geometry, under these positional conditions, **are** the structure called X.
+
+A source for the first is not weak evidence for the second. It is evidence about something else, and
+once a source id has been copied across that line nothing downstream can see that it happened. S2 is
+the pass that makes it visible, and then makes it impossible.
+
+### S2 adds one scope to S1's machinery, not a second machine
+
+`sources.py` already had the distinction and the enforcement: scoped source records,
+`assert_scope`, `ScopeViolation`, and the rule that a placement record licenses placement claims and
+nothing else. What it did not have was a scope for *what a named structure is*. S2 adds
+**`PATTERN_DEFINITION`** to that module, and `pattern_sources.py` reuses S1's exception, support
+tiers, review statuses and authority levels rather than spelling them a second time. Two provenance
+systems would each be checkable and the pair would not — the same "second resolver, second answer"
+failure this codebase refuses everywhere else.
+
+Two details do the work:
+
+- **An undeclared source fails.** "We have not said what this proves" and "this proves anything" must
+  not be the same state, so an unknown id raises rather than passing.
+- **The guard runs in `PatternDefinitionEvidence.__post_init__`.** An evidence record citing a
+  placement source cannot be *constructed*, so the category error is unrepresentable rather than
+  discouraged.
+
+`scope_findings()` reports the shipped registry against that rule, and the verdict the thirteen
+supported definitions get is `LEGACY_UMBRELLA`: they cite `FR_AN_SAO_CLASSICAL_v1.0`, which S1 split
+into scoped placement records and now refuses for *every* scope. **The citation fails twice, and
+repointing it at one of the scoped placement records would not help** — those are `PLACEMENT`, and a
+definition is not. The other four definitions cite no source at all.
+
+The three proposed definition sources (`紫微斗數全書`, *Tân Biên*, 王亭之) are declared as S1
+`SourceRecord`s with the new scope but are deliberately **not** installed into `sources.SOURCES`:
+that registry is shipped and hashed, and quietly adding three approved-looking ids to it for a
+proposal nobody has signed off is exactly the drift this track exists to catch.
+
+### A status is derived, never written
+
+There is no field to put `VERIFIED` in. `PatternDefinitionAudit.status()` computes it from the
+evidence on file, so a reviewer cannot raise a status by deciding to:
+
+| Status | When |
+| ------ | ---- |
+| `VERIFIED` | a `DIRECT`, geometry-stating, reviewer-verified record **and** every compared field matches the engine |
+| `PARTIALLY_VERIFIED` | real support, but something the source does not state — most often the geometry |
+| `SOURCE_CONFLICT` | sources disagree, or a reviewer marked one `CONFLICT`. Never resolved by preference |
+| `ENGINE_SOURCE_MISMATCH` | the source states the definition and the engine implements a different one |
+| `SOURCE_PENDING` | evidence exists, none of it settles the definition |
+| `SOURCE_NOT_FOUND` | the sources were searched and the definition is not in them — a finding, not a gap |
+
+`VERIFIED` additionally needs the whole chain in the record — edition, page/section, the exact
+proposition, the school, `DIRECT` support, and an authority in S1's `LOCKABLE_AUTHORITIES`
+(`PRIMARY_TEXT` or `PUBLISHED_EDITION`) — checked in the
+constructor. A blog, forum or AI summary may be recorded, and is, but only to **locate** a primary
+source; it can never verify one. That is why the evidence in `pattern_source_records.py` leaves
+`edition` empty rather than filling in a plausible printing: an invented edition would pass the gate.
+
+The comparison is field-by-field and tri-state. A field the source is silent about is `UNKNOWN` and
+**is never counted as agreement**, which is the difference between an audit and a rubber stamp.
+
+### What the audit found
+
+Zero `VERIFIED`, and that is the correct result rather than a disappointing one — no page-locked
+edition has been read yet. The substantive finding is elsewhere:
+
+| Status | Count |
+| ------ | ----- |
+| `ENGINE_SOURCE_MISMATCH` | 10 |
+| `SOURCE_CONFLICT` | 4 |
+| `SOURCE_NOT_FOUND` | 2 |
+| `SOURCE_PENDING` | 1 |
+
+**Where the classical text does define these names, it names a target palace or a branch that the
+engine does not require.** Three examples carry the point:
+
+- **Cơ Nguyệt Đồng Lương.** 《紫微斗數全書》卷三 says 「機月同梁作吏人，命在寅申方論」 — only discussed
+  when Mệnh is at Dần or Thân. The engine requires no position at all.
+- **The six giáp cách.** The classical named patterns are 羊陀夾**命**, 空劫夾命, 火鈴夾命, 左右夾命,
+  昌曲夾命, 魁鉞夾命 — all of them flanking **Mệnh**, and 羊陀夾忌 additionally wants a Hóa Kỵ in the
+  target. The engine detects *any* flanked palace. The flank geometry itself matches exactly; the
+  difference is scope, not arithmetic.
+- **Mã đầu đới kiếm.** Three schools, three definitions, agreeing only that Kình Dương is at Ngọ.
+  The engine implements the union of all three, which is to say none of them.
+
+And two of the four unlocked names turn out to be misframed rather than merely unsourced: **Nhật
+Nguyệt** is a family of at least seven separately named structures (日月同臨, 日月同宮, 日月並明,
+日月會明, 日月照壁, 明珠出海, 日月反背) that must not be collapsed into one predicate, and **Phủ Tướng**
+is not a named cách at all — the named one is 府相朝垣, with three school-dependent geometries.
+
+### What S2 did not do
+
+It changed no detection. Not a definition, not a source id, not a geometry, not a status the engine
+acts on. `patterns.py` is byte-identical in behaviour, and that is asserted rather than asserted-in-
+prose: the registry hash `5efc3edc44b4318a` and a digest of all 17 definitions are **pinned in the
+check suite**, and the package generator recomputes every `PatternMatch` over the regression corpus
+and refuses a clean report unless the digest matches the pre-S2 freeze.
+
+The reason is not caution. A provenance pass that is allowed to adjust the engine to agree with what
+it found stops being evidence about the engine and becomes a second opinion inside it — and the next
+audit has nothing independent left to compare against. Every mismatch above is therefore a
+recommendation to a separate semantic-correction phase, and every school choice is a product
+decision listed in `s2_go_no_go.json`.
+
+### Editions — why nothing is page-locked yet
+
+Pagination is not stable across reprints, and the audit proved it rather than assuming it: *Tử Vi
+Đẩu Số Tân Biên* circulates as 277, 358, 360 and 427-page settings; 《紫微斗數全書》 as 240, 266 and
+~426-page editions plus two Internet Archive PDFs with different leaf counts. So "Vân Đằng Thái Thứ
+Lang, p. X" identifies nothing. Ten candidates are recorded with their provenance quality; the one
+`RECOMMENDED` for the primary text is the **心一堂 2017 colour facsimile** of the late-Ming/early-Qing
+woodblock (ISBN 9789888266944), whose own publisher documents how corrupt the widely reprinted
+Republican lithograph is. Choosing the *app's* canonical edition remains a product decision.
+
+Section identifiers (`卷三〈擎羊〉`) are recorded alongside any page, because a section survives
+repagination and a page number does not.
+
+### Tests — `check_s2_pattern_definition_sources()` (34)
+
+Nine, one per way a provenance ledger quietly becomes decorative: a placement source satisfying a
+definition; a `VERIFIED` record missing its edition, page, proposition or school; a `VERIFIED` from
+an unattributed source; a source that names the stars but not the geometry being rounded up; a
+conflict resolved by preference; a source-pending cách acquiring a licence; detection moving under a
+track that may not touch it (pinned hash **and** definition digest); a qualification word entering
+through an audit field; and non-determinism. Plus the completeness one that matters most — **every
+one of the 17 registry entries must carry an audit record**, because an unaudited definition is
+exactly the silence the track exists to remove.
+
+### Regenerating the package
+
+```powershell
+cd webapp
+py -3.11 tools\fate_reader_s2_package.py --out <dir> --baseline <freeze.json> --run-tests
+```
+
+Sixteen deliverables, all generated from the registry and the records — `s2_summary.md`,
+`s2_current_pattern_definitions.json`, `s2_pattern_source_inventory.json`,
+`s2_pattern_source_evidence.json`, `s2_pattern_definition_comparison.json`,
+`s2_supported_patterns_audit.json`, `s2_pending_patterns_audit.json`,
+`s2_flank_patterns_audit.json`, `s2_edition_candidates.json`, `s2_school_interactions.json`,
+`s2_source_conflicts.json`, `s2_pattern_source_registry_proposal.json`,
+`s2_source_registry_diff.json`, `s2_test_results.md`, `s2_findings.json` and `s2_go_no_go.json`. It
+exits non-zero if the detection digest has moved.

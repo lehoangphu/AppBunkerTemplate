@@ -72,8 +72,13 @@ SCOPE_INTERPRETATION = "INTERPRETATION"
 #: *How much it is worth* — miếu/hãm weighting, phá cách, cát/sát counting. Phase 3B's problem, and
 #: named here only so a placement record cannot drift into it either.
 SCOPE_QUALIFICATION = "QUALIFICATION"
+#: *What a named structure is* — which stars, in which geometry, under which positional conditions
+#: are called cách X. Added by S2. It is deliberately **not** a sub-case of placement: knowing where
+#: four stars sit says nothing about whether that arrangement has a name, so a placement record can
+#: no more license this than it can license interpretation. See :mod:`fate_reader.pattern_sources`.
+SCOPE_PATTERN_DEFINITION = "PATTERN_DEFINITION"
 
-SCOPES = (SCOPE_PLACEMENT, SCOPE_INTERPRETATION, SCOPE_QUALIFICATION)
+SCOPES = (SCOPE_PLACEMENT, SCOPE_INTERPRETATION, SCOPE_QUALIFICATION, SCOPE_PATTERN_DEFINITION)
 
 #: A placement source may be cited for a placement claim and nothing else. Stated as data so the
 #: rule is one table rather than an ``if`` in every caller.
@@ -81,6 +86,7 @@ SCOPE_LICENSES: dict[str, tuple[str, ...]] = {
     SCOPE_PLACEMENT: (SCOPE_PLACEMENT,),
     SCOPE_INTERPRETATION: (SCOPE_INTERPRETATION,),
     SCOPE_QUALIFICATION: (SCOPE_QUALIFICATION,),
+    SCOPE_PATTERN_DEFINITION: (SCOPE_PATTERN_DEFINITION,),
 }
 
 
