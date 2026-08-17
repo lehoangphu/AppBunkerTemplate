@@ -547,8 +547,8 @@ clears its heartbeat and agent id; a task that was pending has no `claimedAt`.
 - **200** `{ "action": "requeue" | "complete", "count": N, "tasks": [ {task}, … ] }`; unknown ids are
   ignored and `count` reports found tasks.
 - **400** `invalid_request` — malformed body, invalid action, or invalid/too many ids.
-- **403** `forbidden` — a same-origin browser must be signed in as an administrator. A direct request
-  with the configured bearer token is also allowed.
+- **403** `forbidden` — a same-origin browser must be signed in when Google sign-in is configured. A
+  direct request with the configured bearer token is also allowed.
 - **401** · **503**.
 
 ### `POST /api/tasks`  — **create a task**
