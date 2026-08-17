@@ -21,8 +21,8 @@ from flask import Response, jsonify, request
 import auth
 
 from . import (
-    cache, canon, claims, compare, llm, mailer, patterns, pdf, speech, store, synthesis, translate,
-    tuvi,
+    cache, canon, claims, compare, llm, mailer, patterns, pdf, qualification, speech, store,
+    synthesis, translate, tuvi,
 )
 
 _log = logging.getLogger(__name__)
@@ -209,6 +209,7 @@ def _pattern_gate(sections: list[dict], chart: dict) -> list[dict]:
         return sections
     out: list[dict] = []
     dropped: list[str] = []
+    incidents: list[dict] = []
     for section in sections:
         kept: list[str] = []
         for line in str(section.get("text") or "").split("\n"):
@@ -220,9 +221,24 @@ def _pattern_gate(sections: list[dict], chart: dict) -> list[dict]:
             ]
             if pattern_problems:
                 dropped.append(f"{section.get('title', '')}: {pattern_problems[0].get('message')}")
+                incidents.extend(
+                    qualification.narrative_incidents(line)
+                    if any(p.get("code") == claims.VIOLATION_PATTERN_QUALITY
+                           for p in pattern_problems) else []
+                )
                 continue
             kept.append(line)
         out.append({**section, "text": "\n".join(kept)})
+    if incidents:
+        # Phase 3B.1 §20 — recorded, not relied upon. The line above already removed the sentence;
+        # what this adds is the evidence that a generator produced an unlicensed *judgement* at all,
+        # which deletion otherwise erases along with the sentence. Sentence removal must not become
+        # the correctness mechanism, and an incident nobody counted is a migration nobody plans.
+        _log.warning(
+            "fate_reader: %d %s incident(s): %s",
+            len(incidents), qualification.INCIDENT_UNLICENSED_QUALIFICATION,
+            [i.get("message") for i in incidents],
+        )
     if dropped:
         _log.warning(
             "fate_reader: %d unlicensed cách cục assertion(s) removed from export: %s",

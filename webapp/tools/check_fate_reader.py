@@ -6060,6 +6060,351 @@ def check_phase3a5_pattern_cutover() -> None:
               "phase3a5: bản ghi treo nguồn trong payload không mang mã từ chối đúng")
 
 
+def check_phase3b1_qualification() -> None:
+    """(33) Phase 3B.1: the qualification socket exists, and it interprets nothing.
+
+    Phase 3B0 counted the pattern-qualification rules this repository can cite to an edition and a
+    page, and the count was zero. This phase builds the pipeline that a sourced rule will one day
+    plug into — observations, unresolved ingredients, a rule contract, a finite effect vocabulary,
+    an aggregate — and ships it with an **empty** rule registry.
+
+    That combination is the thing worth testing. Infrastructure with no doctrine is exactly the
+    state in which doctrine is easiest to invent by accident: a Miếu becomes SUPPORTS_PATTERN, a Hóa
+    Kỵ becomes WEAKENS_PATTERN, two modifiers cancel, and a cát/sát tally appears — none of it with a
+    source, all of it indistinguishable afterwards from something that was read in a book. So every
+    one of those fourteen shortcuts is attempted here and has to raise.
+
+    The opposite failure is tested too: a socket that refuses everything is not a socket. A synthetic
+    VERIFIED rule is pushed through the same path and must produce a real effect, so "no effects" is
+    proven to be a statement about the sources available and not about broken plumbing.
+    """
+    import dataclasses  # noqa: PLC0415
+
+    from fate_reader import patterns as pt, qualification as q  # noqa: PLC0415
+
+    zyzy = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    corpus = [(f"{d}/{m}/{y} {h}h {g}", tuvi.build_chart(d, m, y, h, g, v).to_dict())
+              for d, m, y, h, g, v in CASES] + [("6/5/1987 10h nữ", zyzy)]
+
+    _, pattern_set = pt.natal_reading_model(zyzy)
+    families = (canon.canonical_facts(zyzy) or {}).get("families") or {}
+    qual_set = q.natal_qualification_set(zyzy, pattern_set)
+
+    def killed(name: str, call, expected) -> None:
+        """A mutation is killed when the code raises the *named* error, not any error."""
+        try:
+            call()
+        except expected:
+            return
+        except Exception as exc:  # noqa: BLE001 — a wrong error is a wrong test, and must say so
+            check(False, f"phase3b1: mutation {name} bị chặn nhầm chỗ ({type(exc).__name__}: {exc})")
+            return
+        check(False, f"phase3b1: mutation {name} không bị bắt")
+
+    # --- A. Regression: detection did not move ------------------------------------------------------
+    check(pt.REGISTRY_MANIFEST.hash == "5efc3edc44b4318a",
+          f"phase3b1: registry cách cục đã đổi ({pt.REGISTRY_MANIFEST.hash}) — 3B.1 chỉ thêm hạ tầng "
+          f"định phẩm, không được chạm vào phát hiện")
+    before = pt.natal_reading_model(zyzy)[1]
+    q.natal_qualification_set(zyzy, before)
+    after = pt.natal_reading_model(zyzy)[1]
+    q.assert_detection_unchanged(before, after)
+    check(json.dumps(before.to_dict(), sort_keys=True, ensure_ascii=False)
+          == json.dumps(after.to_dict(), sort_keys=True, ensure_ascii=False),
+          "phase3b1: PatternMatch outputs đã đổi sau khi chạy định phẩm")
+    # …and the production narrative's own input is byte-identical either side of the pass.
+    brief_before = _chart_brief(zyzy)
+    q.natal_qualification_set(zyzy)
+    check(_chart_brief(zyzy) == brief_before,
+          "phase3b1: brief sản xuất đổi sau khi chạy định phẩm — phase này phải là audit thuần")
+    check(all(term not in brief_before for term in
+              ("QualificationEffect", "SUPPORTS_PATTERN", "WEAKENS_PATTERN", "ObservedPattern")),
+          "phase3b1: từ vựng định phẩm đã rò vào brief người đọc")
+
+    # --- B. Observations: real facts, no invented ones ------------------------------------------------
+    index = {str(f.get("factId")) for facts in families.values() for f in facts or ()}
+    check(len(qual_set.observed) > 0, "phase3b1: lá số mẫu phải quan sát được nguyên liệu nào đó")
+    seen_types = set()
+    for ingredient in qual_set.observed:
+        seen_types.add(ingredient.ingredient_type)
+        check(ingredient.ingredient_type in q.INGREDIENT_TYPES,
+              f"phase3b1: loại nguyên liệu lạ {ingredient.ingredient_type}")
+        for fact_id in ingredient.fact_ids:
+            check(fact_id in index,
+                  f"phase3b1: {ingredient.ingredient_id} dựng trên dữ kiện không có thật: {fact_id}")
+        check(ingredient.layer_signature == pattern_set.layer_signature,
+              f"phase3b1: {ingredient.ingredient_id} mang lớp khác bộ cách cục")
+        check(ingredient.observation_status == q.OBSERVED,
+              f"phase3b1: {ingredient.ingredient_id} không còn là quan sát thuần")
+        owner = pattern_set.by_id.get(ingredient.pattern_match_id)
+        check(owner is not None,
+              f"phase3b1: {ingredient.ingredient_id} không truy về PatternMatch nào")
+        if owner is not None:
+            branches = {int(r.branch_id) for r in owner.affected_palace_refs}
+            for ref in ingredient.palace_refs:
+                check(int(ref.get("branchId", -1)) in branches,
+                      f"phase3b1: {ingredient.ingredient_id} trỏ vào cung ngoài cách")
+    for kind in (q.ING_STAR_BRIGHTNESS, q.ING_TRANSFORMATION, q.ING_VOID, q.ING_FLANK):
+        check(kind in seen_types,
+              f"phase3b1: lá số mẫu phải quan sát được {kind} thì bài kiểm tra mới chứng minh gì")
+    brightness = [i for i in qual_set.observed if i.ingredient_type == q.ING_STAR_BRIGHTNESS]
+    for ingredient in brightness:
+        check(bool(ingredient.detail.get("brightness")),
+              f"phase3b1: {ingredient.ingredient_id} là quan sát độ sáng mà không mang độ sáng")
+
+    # --- C. No effect without a rule, and nothing silently dropped -------------------------------------
+    check(qual_set.effects == (), "phase3b1: có QualificationEffect trong khi chưa có quy tắc nào")
+    accounted = {u.observed_ingredient_id for u in qual_set.unresolved}
+    check(accounted == {i.ingredient_id for i in qual_set.observed},
+          "phase3b1: có nguyên liệu quan sát được không được ghi là chưa giải quyết")
+    for record in qual_set.unresolved:
+        check(record.reason in q.UNRESOLVED_REASONS,
+              f"phase3b1: lý do lạ {record.reason}")
+        check(record.reason == q.UNRESOLVED_NO_APPROVED_RULE,
+              f"phase3b1: registry rỗng thì mọi lý do phải là NO_APPROVED_RULE, thấy {record.reason}")
+        check(bool(record.candidate_rule_family),
+              f"phase3b1: {record.ingredient_id} không nói họ quy tắc nào sẽ giải quyết nó")
+
+    # --- D. The registry is, and stays, empty of executable rules -------------------------------------
+    manifest = q.registry_manifest()
+    check(manifest["executable_verified_rules"] == [],
+          f"phase3b1: registry đã có quy tắc chạy được: {manifest['executable_verified_rules']}")
+    check(manifest["defined_rules"] == [],
+          f"phase3b1: Phase 3B0 đếm được 0 quy tắc định phẩm có nguồn; registry đang khai "
+          f"{manifest['defined_rules']} — nếu thật sự có quy tắc đã VERIFIED thì phải dừng lại và "
+          f"báo cáo, không bật im lặng")
+    check(q.executable_rules() == (), "phase3b1: executable_rules() không rỗng")
+    check(q.FAKE_NEUTRAL_EFFECT not in q.EFFECT_TYPES,
+          "phase3b1: NO_DOCUMENTED_EFFECT nằm trong từ vựng tác động")
+    for word in ("GOOD", "BAD", "LUCKY", "UNLUCKY", "RICH", "POOR"):
+        check(word not in q.EFFECT_TYPES, f"phase3b1: từ vựng tác động chứa phán xét {word}")
+
+    # --- E. Status: SOURCE_PENDING or NOT_APPLICABLE, never a verdict ----------------------------------
+    for qual in qual_set.qualifications:
+        check(qual.qualification_status in q.QUALIFICATION_STATUSES,
+              f"phase3b1: {qual.pattern_id} mang trạng thái {qual.qualification_status}")
+        match = pattern_set.by_id[qual.pattern_match_id]
+        if match.completeness in (pt.COMPLETE, pt.PARTIAL) and qual.observed_ingredient_ids:
+            check(qual.qualification_status == q.QUAL_SOURCE_PENDING,
+                  f"phase3b1: {qual.pattern_id} có nguyên liệu nhưng không phải SOURCE_PENDING")
+        if match.completeness == pt.ABSENT:
+            check(qual.qualification_status == q.QUAL_NOT_APPLICABLE,
+                  f"phase3b1: cách ABSENT {qual.pattern_id} lại có việc để định phẩm")
+    dumped = json.dumps(qual_set.to_dict(), ensure_ascii=False)
+    for verdict in ("QUALIFIED", "WEAKENED", "MIXED", "NO_DOCUMENTED_EFFECT"):
+        check(f'"{verdict}"' not in dumped,
+              f"phase3b1: kết quả có chứa {verdict} — Phase 3B.1 chưa được phép kết luận")
+
+    # --- The socket does work: a VERIFIED rule produces a real effect ----------------------------------
+    live_match = next(m for m in pattern_set.pattern_matches
+                      if any(i.ingredient_type == q.ING_STAR_BRIGHTNESS
+                             and i.pattern_match_id == m.pattern_match_id
+                             for i in qual_set.observed))
+    live_ingredients = tuple(i for i in qual_set.observed
+                             if i.pattern_match_id == live_match.pattern_match_id
+                             and i.ingredient_type == q.ING_STAR_BRIGHTNESS)
+    verified = q.PatternQualificationRule(
+        rule_id="TEST_RULE_BRIGHTNESS_v1", version="1.0",
+        pattern_scope=(live_match.pattern_id,), ingredient_type=q.ING_STAR_BRIGHTNESS,
+        conditions={"brightness": "MIEU"}, allowed_layers=(live_match.layer_signature,),
+        effect_type=q.EFFECT_SUPPORTS, source_ids=("TEST_SOURCE_v1",),
+        authority=q.AUTHORITY_SOURCE_LOCKED, source_status=q.RULE_SOURCE_VERIFIED,
+        test_oracle_id="TEST_ORACLE_1")
+    effect = q.apply_rule(verified, live_match, live_ingredients)
+    check(effect.effect_type == q.EFFECT_SUPPORTS and bool(effect.source_ids),
+          "phase3b1: quy tắc đã khóa nguồn vẫn không sinh được tác động — socket hỏng, "
+          "và 'không có tác động nào' sẽ là một câu nói về đường ống chứ không phải về nguồn")
+    with_rule = q.evaluate(pattern_set, families, rules=(verified,))
+    check(len(with_rule.effects) >= 1,
+          "phase3b1: evaluate() không chạy quy tắc đã khóa nguồn")
+    check(all(e.rule_id == verified.rule_id for e in with_rule.effects),
+          "phase3b1: tác động sinh ra không truy về quy tắc đã cấp phép")
+    q.assert_detection_unchanged(pattern_set, pt.natal_reading_model(zyzy)[1])
+
+    # --- F..N. The fourteen mutations ------------------------------------------------------------------
+    star_fact = next(f for f in families[canon.FAMILY_STAR_POSITION]
+                     if (f.get("detail") or {}).get("brightness"))
+    brightness_ing = live_ingredients[0]
+
+    def bare_effect(effect_type: str, rule_id: str = ""):
+        return lambda: q.QualificationEffect(
+            effect_id="EFFECT:mutation", pattern_match_id=live_match.pattern_match_id,
+            rule_id=rule_id, input_ingredient_ids=(brightness_ing.ingredient_id,),
+            input_fact_ids=brightness_ing.fact_ids, effect_type=effect_type,
+            source_ids=("TEST_SOURCE_v1",), layer_signature=live_match.layer_signature)
+
+    # M1 / M2 — brightness decides for itself. Miếu is a grade, not a verdict.
+    killed("M1 (Miếu tự sinh SUPPORTS_PATTERN)", bare_effect(q.EFFECT_SUPPORTS),
+           q.QualificationDoctrineLeak)
+    killed("M2 (Hãm tự sinh WEAKENS_PATTERN)", bare_effect(q.EFFECT_WEAKENS),
+           q.QualificationDoctrineLeak)
+    # M3 / M4 — tứ hóa decides for itself. That the mapping is sourced does not source its effect.
+    hoa = next(i for i in qual_set.observed if i.ingredient_type == q.ING_TRANSFORMATION)
+    killed("M3 (Hóa Lộc tự sinh SUPPORTS_PATTERN)", lambda: q.QualificationEffect(
+        effect_id="EFFECT:mutation", pattern_match_id=hoa.pattern_match_id, rule_id="",
+        input_ingredient_ids=(hoa.ingredient_id,), input_fact_ids=hoa.fact_ids,
+        effect_type=q.EFFECT_SUPPORTS, source_ids=("WANG_TINGZHI_ZHONGZHOU_v1.0",),
+        layer_signature=hoa.layer_signature), q.QualificationDoctrineLeak)
+    killed("M4 (Hóa Kỵ tự sinh WEAKENS_PATTERN)", lambda: q.QualificationEffect(
+        effect_id="EFFECT:mutation", pattern_match_id=hoa.pattern_match_id, rule_id="",
+        input_ingredient_ids=(hoa.ingredient_id,), input_fact_ids=hoa.fact_ids,
+        effect_type=q.EFFECT_WEAKENS, source_ids=("WANG_TINGZHI_ZHONGZHOU_v1.0",),
+        layer_signature=hoa.layer_signature), q.QualificationDoctrineLeak)
+    # M5 — Triệt breaks the cách. A placement source is not a qualification source.
+    void = next(i for i in qual_set.observed if i.ingredient_type == q.ING_VOID)
+    killed("M5 (Triệt tự phá cách)", lambda: q.QualificationEffect(
+        effect_id="EFFECT:mutation", pattern_match_id=void.pattern_match_id, rule_id="",
+        input_ingredient_ids=(void.ingredient_id,), input_fact_ids=void.fact_ids,
+        effect_type=q.EFFECT_WEAKENS, source_ids=("FR_TUAN_TRIET_MODIFIER_v2.0",),
+        layer_signature=void.layer_signature), q.QualificationDoctrineLeak)
+    # M6 — a generic cát/sát tally, in a condition and in an observation's own detail.
+    killed("M6a (điểm cát/sát trong điều kiện quy tắc)", lambda: q.PatternQualificationRule(
+        rule_id="TEST_RULE_SCORE", version="1.0", pattern_scope=(), ingredient_type=q.ING_VOID,
+        conditions={"benefic_count": 2, "malefic_count": 1}, allowed_layers=("NATAL",),
+        effect_type=q.EFFECT_WEAKENS, source_ids=(), authority=q.AUTHORITY_SOURCE_PENDING,
+        source_status=q.RULE_SOURCE_PENDING), q.QualificationScoreLeak)
+    killed("M6b (điểm số trong quan sát)", lambda: dataclasses.replace(
+        brightness_ing, detail={"brightness": "Miếu", "score": 3}), q.QualificationScoreLeak)
+    killed("M6c (thang điểm lồng sâu)", lambda: q.reject_scoring(
+        "mutation", {"a": {"b": [{"strength": "cao"}]}}), q.QualificationScoreLeak)
+    # M7 — two effects cancel with nothing named saying they may.
+    killed("M7a (chính sách triệt tiêu tự đặt)",
+           lambda: q.resolve_conflicts((), policy="CANCEL_OPPOSITES"),
+           q.QualificationDoctrineLeak)
+    pending_precedence = q.PatternQualificationRule(
+        rule_id="TEST_RULE_PRECEDENCE", version="1.0", pattern_scope=(),
+        ingredient_type=q.ING_STAR_BRIGHTNESS, conditions={}, allowed_layers=("NATAL",),
+        effect_type=q.EFFECT_CREATES_TENSION, source_ids=(),
+        authority=q.AUTHORITY_SOURCE_PENDING, source_status=q.RULE_SOURCE_PENDING)
+    killed("M7b (thứ tự ưu tiên chưa khóa nguồn)",
+           lambda: q.resolve_conflicts((), precedence_rule=pending_precedence),
+           q.QualificationSourceLeak)
+    killed("M7c (conflict_policy ngoài từ vựng)", lambda: q.PatternQualificationRule(
+        rule_id="TEST_RULE_POLICY", version="1.0", pattern_scope=(),
+        ingredient_type=q.ING_VOID, conditions={}, allowed_layers=("NATAL",),
+        effect_type=q.EFFECT_WEAKENS, source_ids=("TEST_SOURCE_v1",),
+        authority=q.AUTHORITY_SOURCE_LOCKED, source_status=q.RULE_SOURCE_VERIFIED,
+        conflict_policy="HIGHEST_AUTHORITY_WINS", test_oracle_id="TEST_ORACLE_2"),
+        q.QualificationDoctrineLeak)
+    # M8 / M9 — a rule that is not source-locked runs anyway.
+    pending_rule = dataclasses.replace(verified, rule_id="TEST_RULE_PENDING", source_ids=(),
+                                       authority=q.AUTHORITY_SOURCE_PENDING,
+                                       source_status=q.RULE_SOURCE_PENDING, test_oracle_id="")
+    conflict_rule = dataclasses.replace(verified, rule_id="TEST_RULE_CONFLICT", source_ids=(),
+                                        authority=q.AUTHORITY_SOURCE_PENDING,
+                                        source_status=q.RULE_SOURCE_CONFLICT, test_oracle_id="")
+    killed("M8 (quy tắc SOURCE_PENDING chạy)",
+           lambda: q.apply_rule(pending_rule, live_match, live_ingredients),
+           q.QualificationSourceLeak)
+    killed("M9 (quy tắc SOURCE_CONFLICT chạy)",
+           lambda: q.apply_rule(conflict_rule, live_match, live_ingredients),
+           q.QualificationSourceLeak)
+    for rule, reason in ((pending_rule, q.UNRESOLVED_SOURCE_PENDING),
+                         (conflict_rule, q.UNRESOLVED_SOURCE_CONFLICT)):
+        blocked = q.evaluate(pattern_set, families, rules=(rule,))
+        check(blocked.effects == (),
+              f"phase3b1: {rule.rule_id} không chạy được nhưng evaluate() vẫn sinh tác động")
+        by_id = {i.ingredient_id: i.ingredient_type for i in blocked.observed}
+        reasons = {u.reason for u in blocked.unresolved
+                   if by_id.get(u.observed_ingredient_id) == q.ING_STAR_BRIGHTNESS}
+        check(reasons == {reason},
+              f"phase3b1: {rule.rule_id} phải làm nguyên liệu mang lý do {reason}, thấy {reasons}")
+    # M10 — the decade's or the year's hóa qualifies a natal cách.
+    other_layer = next(f for f in families[canon.FAMILY_TRANSFORMATION]
+                       if q.fact_layer(f) not in ("", pattern_set.layer_signature))
+    refs = {int(r.branch_id): [r.to_dict()] for r in live_match.affected_palace_refs}
+    killed("M10a (hóa khác lớp thành nguyên liệu)",
+           lambda: q._ingredient(live_match, q.ING_TRANSFORMATION, other_layer,  # noqa: SLF001
+                                 pattern_set.snapshot_id, refs),
+           q.QualificationLayerLeak)
+    cross = dataclasses.replace(brightness_ing, layer_signature="DECADE#3")
+    killed("M10b (nguyên liệu khác lớp đi qua quy tắc)",
+           lambda: q.apply_rule(verified, live_match, (cross,)), q.QualificationLayerLeak)
+    tx_by_id = {str(f.get("factId")): f for f in families.get(canon.FAMILY_TRANSFORMATION, [])}
+    for ingredient in qual_set.observed:
+        if ingredient.ingredient_type != q.ING_TRANSFORMATION:
+            continue
+        fact = tx_by_id.get(ingredient.fact_ids[0])
+        check(fact is not None and q.fact_layer(fact) == pattern_set.layer_signature,
+              f"phase3b1: bộ quan sát đã nuốt một hóa của lớp khác: {ingredient.ingredient_id}")
+    # M11 — qualification moves a completeness verdict.
+    complete_match = next(m for m in pattern_set.pattern_matches if m.completeness == pt.COMPLETE)
+    mutated = dataclasses.replace(
+        pattern_set,
+        pattern_matches=tuple(
+            dataclasses.replace(m, completeness=pt.PARTIAL,
+                                missing_requirements=({"kind": pt.MISSING_STAR, "star": "X"},))
+            if m.pattern_id == complete_match.pattern_id else m
+            for m in pattern_set.pattern_matches))
+    killed("M11 (định phẩm đổi completeness)",
+           lambda: q.assert_detection_unchanged(pattern_set, mutated), q.DetectionMutation)
+    # M12 — an ingredient nobody can explain is quietly dropped.
+    killed("M12 (nguyên liệu bị bỏ im lặng)", lambda: q.PatternQualificationSet(
+        snapshot_id=qual_set.snapshot_id, layer_signature=qual_set.layer_signature,
+        observed=(brightness_ing,), unresolved=(), effects=(), qualifications=()),
+        q.QualificationDoctrineLeak)
+    # M13 — the honest-looking lie: "we know it does nothing".
+    killed("M13a (NO_DOCUMENTED_EFFECT thành tác động)",
+           bare_effect(q.FAKE_NEUTRAL_EFFECT, rule_id="TEST_RULE_BRIGHTNESS_v1"),
+           q.QualificationDoctrineLeak)
+    killed("M13b (NO_DOCUMENTED_EFFECT thành quy tắc)", lambda: q.PatternQualificationRule(
+        rule_id="TEST_RULE_NEUTRAL", version="1.0", pattern_scope=(),
+        ingredient_type=q.ING_VOID, conditions={}, allowed_layers=("NATAL",),
+        effect_type=q.FAKE_NEUTRAL_EFFECT, source_ids=("TEST_SOURCE_v1",),
+        authority=q.AUTHORITY_SOURCE_LOCKED, source_status=q.RULE_SOURCE_VERIFIED,
+        test_oracle_id="TEST_ORACLE_3"), q.QualificationDoctrineLeak)
+    # M14 — a user-facing quality claim. Removed by the 3A.5 gate, and now also counted.
+    claim_set = claims.build(zyzy)
+    quality_line = "Lá số có Sát Phá Tham rất mạnh."
+    codes = {v["code"] for v in claims.audit_document([quality_line], claim_set)}
+    check(claims.VIOLATION_PATTERN_QUALITY in codes,
+          "phase3b1: câu định phẩm cách cục không còn bị cổng 3A.5 chặn")
+    incidents = q.narrative_incidents(quality_line, qual_set)
+    check(len(incidents) == 1
+          and incidents[0]["code"] == q.INCIDENT_UNLICENSED_QUALIFICATION,
+          f"phase3b1: mutation M14 (định phẩm ra bản đọc) không được ghi nhận: {incidents}")
+    check(not q.narrative_incidents("Cung Mệnh có Tử Vi toạ thủ.", qual_set),
+          "phase3b1: cảnh báo giả trên câu không định phẩm cách nào")
+    from fate_reader import api as fr_api  # noqa: PLC0415
+
+    gated = fr_api._pattern_gate(  # noqa: SLF001 — the gate is the thing under test
+        [{"title": "Sự nghiệp", "text": f"{quality_line}\nCung Mệnh có Tử Vi toạ thủ."}], zyzy)
+    check("rất mạnh" not in gated[0]["text"],
+          "phase3b1: cổng xuất bản để lọt mệnh đề định phẩm chưa có quy tắc")
+    check("Cung Mệnh có Tử Vi toạ thủ." in gated[0]["text"],
+          "phase3b1: cổng xuất bản xoá cả câu vô hại — xóa câu không được là cơ chế chính")
+
+    # --- O. Clean room: two fresh runs, one answer -------------------------------------------------
+    for label, chart in corpus:
+        first = q.natal_qualification_set(chart)
+        second = q.natal_qualification_set(chart)
+        check(first.hash == second.hash,
+              f"phase3b1: {label} — hai lần chạy cho hai kết quả hạ tầng định phẩm khác nhau")
+        check(first.effects == () and q.executable_rules() == (),
+              f"phase3b1: {label} — sinh ra tác động trong khi registry chưa có quy tắc nào")
+        counts = first.counts()
+        check(counts["unresolvedIngredients"] == counts["observedIngredients"],
+              f"phase3b1: {label} — {counts['observedIngredients']} quan sát nhưng chỉ "
+              f"{counts['unresolvedIngredients']} được ghi là chưa giải quyết")
+        for qual in first.qualifications:
+            check(qual.qualification_status in q.QUALIFICATION_STATUSES,
+                  f"phase3b1: {label} — {qual.pattern_id}: {qual.qualification_status}")
+        q.assert_detection_unchanged(pt.natal_reading_model(chart)[1],
+                                     pt.natal_reading_model(chart)[1])
+
+    # --- §12/§13: what this phase was told not to touch ---------------------------------------------
+    check(len(pt.REGISTRY_MANIFEST.source_pending_pattern_ids) == 4,
+          "phase3b1: bốn cách treo nguồn (Cự Nhật, Nhật Nguyệt, Phủ Tướng, Lộc Quyền Khoa) đã đổi")
+    for pending_id in pt.REGISTRY_MANIFEST.source_pending_pattern_ids:
+        check(pending_id not in {qual.pattern_id for qual in qual_set.qualifications},
+              f"phase3b1: cách treo nguồn {pending_id} đã được đưa vào định phẩm")
+    source = (Path(__file__).resolve().parents[1] / "fate_reader" / "qualification.py").read_text(
+        encoding="utf-8")
+    for taboo in ("CAT_TINH", "SAT_TINH", "benefic_count =", "malefic_count ="):
+        check(taboo not in source,
+              f"phase3b1: module định phẩm tự dựng phân loại cát/sát ({taboo})")
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -6078,6 +6423,7 @@ def main() -> int:
     check_phase2_palace_context()
     check_phase3a_pattern_engine()
     check_phase3a5_pattern_cutover()
+    check_phase3b1_qualification()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()
@@ -6242,7 +6588,18 @@ def main() -> int:
         "đối chiếu hồi quy), COMPLETE được gọi tên mà không được khen chê, PARTIAL chỉ được nói là "
         "một phần cấu trúc, ABSENT không vào bản luận, cách chưa khóa nguồn không được khẳng định "
         "lẫn phủ nhận, câu nào gọi tên cách thì không được mang chữ định phẩm, cổng xuất bản gỡ "
-        "mọi mệnh đề cách cục không có claim, và 10 mutation M1–M10 đều bị bắt."
+        "mọi mệnh đề cách cục không có claim, và 10 mutation M1–M10 đều bị bắt; "
+        "và Phase 3B.1 đã dựng ổ cắm định phẩm mà không cắm học thuyết nào vào — mỗi độ sáng, tứ "
+        "hóa, Tuần–Triệt, thế giáp, sao mượn và sao đồng cung quanh một cách đều được ghi thành "
+        "ObservedPatternIngredient truy về canonical fact có thật, mọi nguyên liệu không có quy tắc "
+        "nào nói tới đều được ghi rõ là chưa giải quyết (không rơi mất, không hóa thành "
+        "NO_DOCUMENTED_EFFECT), registry quy tắc định phẩm rỗng nên số quy tắc chạy được và số "
+        "QualificationEffect đều bằng 0, cách có nguyên liệu thì SOURCE_PENDING và cách ABSENT thì "
+        "NOT_APPLICABLE — không có QUALIFIED/WEAKENED/MIXED, một quy tắc đã khóa nguồn vẫn sinh "
+        "được tác động (nên 'không tác động nào' là câu nói về nguồn chứ không phải về đường ống), "
+        "định phẩm không đổi được completeness, không có thang điểm cát/sát, không có nguyên liệu "
+        "khác lớp, cổng xuất bản ghi nhận UNLICENSED_PATTERN_QUALIFICATION thay vì chỉ lặng lẽ xóa "
+        "câu, và 14 mutation M1–M14 đều bị bắt."
     )
     return 0
 
