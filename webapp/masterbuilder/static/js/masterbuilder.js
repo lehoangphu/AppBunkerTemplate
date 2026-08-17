@@ -294,6 +294,7 @@
   const agentsList = document.getElementById("mb-agents-list");
   const agentsError = document.getElementById("mb-agents-error");
   const confirmModel = document.getElementById("mb-confirm-model");
+  const advancedDetails = document.getElementById("mb-advanced");
 
   // Attached pictures. Each entry: { name, mimeType, dataUrl }. Kept in DOM-independent state so
   // the same list survives re-renders (language toggle) and is what gets posted with the task.
@@ -512,14 +513,24 @@
     }
   }
 
+  let agentsLoading = false;
+
   async function loadAgents() {
-    const result = await getJson(BASE + "/api/agents");
-    if (!result.ok || !result.body) {
-      note(agentsError, t("agents.unavailable"), true);
+    if (agentsLoading) {
       return;
     }
-    note(agentsError, "", true);
-    renderAgents(result.body);
+    agentsLoading = true;
+    try {
+      const result = await getJson(BASE + "/api/agents");
+      if (!result.ok || !result.body) {
+        note(agentsError, t("agents.unavailable"), true);
+        return;
+      }
+      note(agentsError, "", true);
+      renderAgents(result.body);
+    } finally {
+      agentsLoading = false;
+    }
   }
 
   if (agentsDetails) {
@@ -2274,6 +2285,14 @@
   setInterval(function () {
     if (!tabs.queue.panel.hidden) {
       refresh();
+    }
+  }, 5000);
+  // Keep the model choices and registered-agent directory current while Advanced is visible, without
+  // spending requests on a collapsed section or a background tab.
+  setInterval(function () {
+    if (advancedDetails && advancedDetails.open
+        && !tabs.builder.panel.hidden && document.visibilityState === "visible") {
+      loadAgents();
     }
   }, 5000);
 })();

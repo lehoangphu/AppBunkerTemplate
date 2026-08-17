@@ -461,7 +461,7 @@ webapp/masterbuilder/
   docs/api.md                        # agent-facing API reference, published at /masterbuilder/docs
   docs/agent.md                      # the agent operating prompt, published at /masterbuilder/docs/agent.md
   static/css/masterbuilder.css       # app-specific styles only (.mb- prefix), incl. talk button + confirm overlay + language toggle (.mb-lang) + Stat cards/bars/segmented control
-  static/js/masterbuilder.js         # EN/VI i18n dictionary + toggle, tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), board tables + windowed pager + live refresh, Stat tab fetch + render
+  static/js/masterbuilder.js         # EN/VI i18n dictionary + toggle, tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), board tables + windowed pager + live refresh, agent directory refresh, Stat tab fetch + render
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech browser SDK (window.SpeechSDK) for "Talk to edit" — avoids a flaky CDN import
   masterbuilder.md                   # this file, mirrored to %OneDrive%\Phu\g\copilot\docs\masterbuilder.md
 
@@ -1044,6 +1044,9 @@ and state — only agents with a heartbeat in the last 30 minutes appear, so the
 stale and unbounded. The Selected LLM Model dropdown is populated from all models in that agent list,
 regardless of whether each agent is available or busy, and includes an any-model choice. A selected
 model is persisted in `payload.model`; tasks without that field are legacy any-model work.
+While Advanced is open and the page is visible, the browser refreshes this directory and its model
+choices every 5 seconds, in addition to loading immediately when the section opens. This keeps agent
+availability current without requiring the user to reload the page or click a refresh control.
 
 Claims accept the agent model in the JSON body, `model` query parameter, or
 `X-MasterBuilder-Model`. A model-targeted task is claimable only by the exact same model. A caller
