@@ -602,6 +602,46 @@ def page_tasks(status: str, page: int = 1, per_page: int = 5) -> dict:
     }
 
 
+def bulk_update_tasks(task_ids: list[str], action: str) -> list[dict]:
+    """Apply a human queue action to the selected task ids and return their new states."""
+    if action not in {"requeue", "complete"}:
+        raise ValueError("'action' must be 'requeue' or 'complete'.")
+    ids = list(dict.fromkeys(task_id.strip() for task_id in task_ids if isinstance(task_id, str)))
+    if not ids:
+        raise ValueError("'taskIds' must contain at least one task id.")
+    if len(ids) > 200:
+        raise ValueError("'taskIds' must contain at most 200 items.")
+
+    schema.ensure_schema()
+    now = _now()
+    with db.get_engine().begin() as conn:
+        rows = conn.execute(
+            select(tasks).where(tasks.c.task_id.in_(ids)).with_for_update()
+        ).all()
+        found_ids = [row.task_id for row in rows]
+        if found_ids:
+            values = {
+                "status": READY if action == "requeue" else DONE,
+                "heartbeat_at": None,
+                "agent_id": None,
+            }
+            if action == "requeue":
+                values.update(
+                    claimed_at=None,
+                    completed_at=None,
+                    credits_used=None,
+                    tokens_used=None,
+                )
+            else:
+                values["completed_at"] = now
+            criteria = [tasks.c.task_id.in_(found_ids)]
+            if action == "complete":
+                criteria.append(tasks.c.status != DONE)
+            conn.execute(update(tasks).where(*criteria).values(**values))
+            rows = conn.execute(select(tasks).where(tasks.c.task_id.in_(found_ids))).all()
+    return [_row_to_task(row) for row in rows]
+
+
 def add_task(
     title: str,
     payload: dict | None,

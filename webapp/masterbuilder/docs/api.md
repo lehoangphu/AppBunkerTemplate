@@ -476,6 +476,23 @@ pending, running and completed tables (newest first).
   ```
 - **401** · **503**.
 
+### `POST /api/tasks/bulk`  — **apply a dashboard action to selected tasks**
+
+Applies one operator action to multiple task ids in one transaction. The Queue tab keeps selections
+across pages and sends them here. A requeue resets each found task to `ready`, clears its claim,
+completion and heartbeat timestamps, removes its agent id, and clears reported spend so the next run
+is priced from scratch. Completing sets each found task to `done`, stamps `completedAt` now, and
+clears its heartbeat and agent id; a task that was pending has no `claimedAt`.
+
+- Body: `{ "taskIds": ["<id>", …], "action": "requeue" | "complete" }`.
+- `taskIds` is required, must contain 1–200 non-empty strings; duplicate ids are collapsed.
+- **200** `{ "action": "requeue" | "complete", "count": N, "tasks": [ {task}, … ] }`; unknown ids are
+  ignored and `count` reports found tasks.
+- **400** `invalid_request` — malformed body, invalid action, or invalid/too many ids.
+- **403** `forbidden` — a same-origin browser must be signed in as an administrator. A direct request
+  with the configured bearer token is also allowed.
+- **401** · **503**.
+
 ### `POST /api/tasks`  — **create a task**
 
 Usually the human dashboard's job, but available to agents. **Owner rules apply** (see below).
@@ -511,7 +528,8 @@ read from the session (never the body, so it cannot be spoofed):
 
 When sign-in is **not** configured, this check is skipped and creation stays open. Claiming,
 completing, listing and inspecting are **not** owner-gated — any authorised agent can drain the
-queue.
+queue. The dashboard bulk action is separate: it requires the configured bearer token or an
+administrator session when Google sign-in is enabled.
 
 ---
 
