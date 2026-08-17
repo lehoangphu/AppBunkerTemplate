@@ -1106,6 +1106,28 @@ scheduler's run history. A worker that exits with nothing behind it is offline. 
 never how the session ended; it is whether anything durable notices. `.github/workflows/masterbuilder-watchdog.yml`
 is what notices when the *scheduler itself* is gone, and it runs off this machine for that reason.
 
+### The scheduler skips a workflow whose previous run is still active
+
+Measured while wiring this up, and load-bearing enough to state on its own: **a workflow does not
+start a new run while its last one is still `running`.** That is good behaviour — it is what stops
+runs piling up behind a task that takes two hours — but it has a consequence that inverts the
+intuition about a long-lived worker:
+
+> A scheduled worker that never exits does not merely occupy a slot. It **permanently disables its
+> own trigger**, because the trigger is the thing that would have replaced it.
+
+This was not hypothetical. When the schedules were first applied, four of the five workflows were
+held shut by hours-old manual sessions still parked under the v2 "wait indefinitely" contract — the
+`:20` slot came and went with no run, while `nextRunAt` sat unchanged in the past. Only `Agent1`,
+whose previous run had completed, fired (`trigger: "schedule"`, a fresh worktree session, 0 ms after
+its slot). The other four had to be told to wind down before their schedules could take effect.
+
+So the park budget in `agent.md` §0.2 is a **hard requirement, not tidiness**, and v4 of that
+document says so in those words. It is also why the mode had to reach every workflow prompt in the
+same pass: one agent left on the old contract is one workflow permanently dark, and — because a
+parked worker still heartbeats and still looks perfectly healthy on the dashboard — dark in the
+quietest way this system has.
+
 > **Why not a local watchdog daemon holding the long poll?** It was considered and rejected on a
 > detail worth recording: **there is no blocking call that detects work without claiming it.**
 > `GET /queue` is instant and read-only; `POST /wait` blocks *and claims*. So a daemon must either

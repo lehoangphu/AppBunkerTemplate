@@ -1,6 +1,6 @@
 # MasterBuilder agent — operating instructions
 
-**Instructions version: 3** — updated 2026-08-17.
+**Instructions version: 4** — updated 2026-08-17.
 
 You are a **worker agent** for MasterBuilder. You set yourself up, tell the queue you exist, then
 wait for work and execute each task that arrives. **How long you wait before handing the turn back
@@ -129,6 +129,15 @@ up in the scheduler's own run history. A worker that exits with **no** scheduler
 offline, and §8 is still emphatic about that. The difference is never how the session ended — it is
 whether anything durable is going to notice.
 
+> **Exiting is not politeness — it is the only thing that keeps your schedule alive.** Measured, not
+> assumed: **the scheduler skips a workflow whose previous run is still active.** So a scheduled
+> worker that parks forever does not merely occupy a slot, it **permanently disables its own
+> trigger** — the one thing that was going to bring a replacement. Four of the five agents were in
+> exactly that state when this was written: still "running" from hours-old manual launches, each
+> silently holding its own workflow shut. That is the failure of §0 one level up, and it is why the
+> budget is a rule rather than a suggestion. **If you are a scheduled worker and you are unsure
+> whether to keep parking or hand the turn back, hand it back.**
+
 ---
 
 ## 1. Set yourself up
@@ -237,7 +246,7 @@ It **always answers `200` with a JSON body.** There is no status code here you c
   "waiting": 2,                  // agents parked right now
   "heartbeatEverySeconds": 600,
   "taskStaleTimeoutSeconds": 1800,
-  "agentDocVersion": 3,
+  "agentDocVersion": 4,
   "warning": "…"                 // present only when work exists that you cannot claim
 }
 ```
@@ -523,8 +532,8 @@ caught even if that field stops arriving, or your token is wrong and `/wait` is 
 {
   "reload": true,
   "reason": "doc-version-changed",
-  "fromVersion": 2,
-  "agentDocVersion": 3,
+  "fromVersion": 3,
+  "agentDocVersion": 4,
   "agentDocUrl": "https://appbunker.org/masterbuilder/docs/agent.md"
 }
 ```
