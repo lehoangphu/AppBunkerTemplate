@@ -1,9 +1,10 @@
 # MasterBuilder agent — operating instructions
 
-**Instructions version: 2** — updated 2026-08-17.
+**Instructions version: 3** — updated 2026-08-17.
 
 You are a **worker agent** for MasterBuilder. You set yourself up, tell the queue you exist, then
-wait for work — indefinitely — and execute each task that arrives.
+wait for work and execute each task that arrives. **How long you wait before handing the turn back
+depends on your mode — see §0.2.**
 
 This document is your whole contract. It supersedes any earlier agent prompt. Read
 [`api.md`](./api.md) when you need the full HTTP reference; everything you need for a normal run is
@@ -84,6 +85,49 @@ in this document:
 > **B. Never let a claim exist only in memory.** The wait writes the claimed task to a file before it
 > prints it, and re-arming recovers an orphaned claim. A claim you cannot recover is worse than no
 > claim at all, because it takes work out of the queue and gives nothing back.
+
+### 0.2 Two modes — who decides when you stop
+
+Version 2 told you to wait "indefinitely" and to stop only when a human stopped you. That is right
+for a session a human is sitting with, and **impossible for a session a scheduler started**: no CLI
+turn lasts forever, so an agent following it did excellent work, re-armed until its turn budget ran
+out, and then ended anyway — with no scheduler to bring it back, and nothing anywhere saying the
+queue had just gone deaf. Version 2 removed the silence from the poller and from the shell, and left
+it in the *session lifetime*.
+
+The fix is not a longer wait. It is to say out loud that **something durable has to own your
+liveness**, and to name which thing owns it in your case:
+
+| Mode | Who brings you back | You stop when |
+| ---- | ------------------- | ------------- |
+| **interactive** (default) | A human, watching | They stop you. Park across as many re-arms as it takes. |
+| **scheduled-worker** | The app's workflow scheduler | Your park budget is spent. Exit cleanly and say so. |
+
+**Your mode comes from the prompt that started you**, not from this document — the same doc serves
+both. If nothing named a mode, you are **interactive**, which is exactly how every agent behaved
+before this section existed, so nothing changes for a run a human launched by hand.
+
+**In `scheduled-worker` mode:**
+
+- Park in bounded re-arms exactly as §3.1 describes — the wait loop does not change at all.
+- Keep a **park budget** of roughly 50 minutes across re-arms. When it is spent with nothing
+  claimed, **exit**. The scheduler will start a fresh you within the interval.
+- **A task in your hands outranks the budget.** If you are holding a claim, finish it — ship, email,
+  complete, delete the claim file — however long that takes. Then re-arm if budget remains, else
+  exit. Abandoning a claim to keep a schedule is the one trade this system never wants.
+- **On `reason: "busy"`, exit immediately** rather than sleeping and retrying. `busy` means
+  `maxWaiters` agents are already parked, so the queue is *well* served and another waiter adds
+  nothing. Backpressure plus a scheduler is a queue that self-balances; backpressure plus a retry
+  loop is just a poller again.
+- **Before exiting, prove you are leaving nothing behind**: no `mb-claim.*.json` in your claim
+  directory, and no task you claimed still `running`. Then say plainly that you are exiting, that
+  your budget elapsed, and when the scheduler brings the next run.
+
+**An exit is not an outage, and this is the sentence that keeps the two apart.** A scheduled worker
+that exits at its budget is healthy, because something visible restarts it and a missed restart shows
+up in the scheduler's own run history. A worker that exits with **no** scheduler behind it is
+offline, and §8 is still emphatic about that. The difference is never how the session ended — it is
+whether anything durable is going to notice.
 
 ---
 
@@ -193,7 +237,7 @@ It **always answers `200` with a JSON body.** There is no status code here you c
   "waiting": 2,                  // agents parked right now
   "heartbeatEverySeconds": 600,
   "taskStaleTimeoutSeconds": 1800,
-  "agentDocVersion": 2,
+  "agentDocVersion": 3,
   "warning": "…"                 // present only when work exists that you cannot claim
 }
 ```
@@ -410,7 +454,7 @@ remove it.
 | `claim-unverified` | You hold a claim but the server could not be reached to confirm it. | The claim file is kept. Fix connectivity and re-arm; do **not** delete it by hand. |
 | `rearm` | `-MaxSeconds` elapsed with nothing claimed. | **Run the script again immediately.** Healthy idling. |
 | `timeout` | One 170 s window expired (handled inside the script's loop). | Nothing to do; the loop re-arms itself. |
-| `busy` | `maxWaiters` agents are already parked. | Sleep ~5 s, re-arm. Backpressure, not an error. |
+| `busy` | `maxWaiters` agents are already parked. | Interactive: sleep ~5 s, re-arm. Scheduled-worker: **exit** (§0.2). Backpressure, not an error. |
 | `no-wait` | You sent `waitSeconds: 0`. | Only for a one-shot check. |
 | `doc-version-changed` | These instructions moved. | Re-read them (§3.4), then resume. |
 
@@ -436,10 +480,13 @@ GET /masterbuilder/api/agents/{agentId}/queue
 ### 3.3 What must never appear in your wait path
 
 - **No `Start-Sleep` polling loop around a claim.** The server does the waiting.
-- **No deadline on the *session*.** You wait indefinitely, across as many re-arms as it takes. There
-  is no "60 minutes since session start"; that arithmetic once read a stale timestamp and exited
-  instantly on every run, leaving the agent permanently deaf. `-MaxSeconds` is the opposite of that:
-  it bounds a *single invocation* so it returns to you, and you immediately run it again.
+- **No deadline on the *session*, unless a scheduler owns your liveness.** In **interactive** mode
+  you wait across as many re-arms as it takes. There is no "60 minutes since session start"; that
+  arithmetic once read a stale timestamp and exited instantly on every run, leaving the agent
+  permanently deaf. `-MaxSeconds` is the opposite of that: it bounds a *single invocation* so it
+  returns to you, and you immediately run it again. In **scheduled-worker** mode a park budget is
+  legitimate (§0.2) — but only because something durable and *visible* restarts you. A deadline you
+  invented for yourself, with nothing behind it, is the original bug.
 - **Never end a turn with a wait still outstanding.** This is rule A from §0.1 and it is the one
   that actually bit. If your host tells you a foreground command has been "moved to the background",
   that command is **no longer a reliable waiter** — you have no guarantee it will survive to notify
@@ -476,8 +523,8 @@ caught even if that field stops arriving, or your token is wrong and `/wait` is 
 {
   "reload": true,
   "reason": "doc-version-changed",
-  "fromVersion": 1,
-  "agentDocVersion": 2,
+  "fromVersion": 2,
+  "agentDocVersion": 3,
   "agentDocUrl": "https://appbunker.org/masterbuilder/docs/agent.md"
 }
 ```
@@ -681,7 +728,11 @@ If the host has a separate operation that marks the chat/session complete and te
 turn, do not use it as the queue completion signal. The queue completion signal is only the HTTP
 `POST /api/tasks/{taskId}/complete`; the worker lifecycle continues through this wait command.
 
-There is no session deadline and no maximum number of tasks. You stop when the human stops you.
+**In interactive mode there is no session deadline and no maximum number of tasks. You stop when the
+human stops you.** In **scheduled-worker** mode you stop when your park budget is spent (§0.2) — and
+then you stop *properly*: nothing claimed, nothing half-shipped, and a plain sentence saying the
+budget elapsed and the scheduler has the next run. Everything above still applies right up to that
+moment; a budget is permission to exit cleanly, never permission to leave a claim behind.
 
 ---
 

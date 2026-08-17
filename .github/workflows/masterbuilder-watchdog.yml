@@ -1,0 +1,119 @@
+name: MasterBuilder queue watchdog
+
+# The watchdog for the dispatcher must not live on the machine it watches.
+#
+# Dispatch itself is the app's workflow scheduler on the Windows box: it starts an agent session,
+# the agent parks on `POST /wait`, and a filed task reaches it in 0-16 ms. That covers every failure
+# *inside* a run — a crashed agent is replaced by the next scheduled one, a dropped claim is requeued
+# by the stale sweep.
+#
+# It cannot cover the machine being asleep, the app being closed, or the scheduler itself being
+# switched off. Those are exactly the states where nothing local is left to raise a hand, which is
+# why this check runs here instead: GitHub's infrastructure has no shared failure domain with that
+# desktop, so "the dispatcher is gone" and "the dispatcher says it is fine" can never be the same
+# observation.
+#
+# `masterbuilder.md` nominated this step in as many words: "stalled is reported, not acted on ... If
+# every worker dies at 3 a.m. the queue still waits for a human to look."
+
+on:
+  schedule:
+    # Every 15 minutes. The queue's own stale timeout is 30 minutes, so this is comfortably inside
+    # the window where a stranded task is still worth shouting about rather than already requeued.
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+# `GET /masterbuilder/config` is deliberately tokenless — the whole point of that endpoint is that
+# the stall signal survives every worker being dead, including whoever was holding a token. So this
+# job needs no secret, and can therefore run from a fork or a re-run without any privileged setup.
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask the queue whether anything is listening
+        id: probe
+        run: |
+          set -uo pipefail
+          URL="https://appbunker.org/masterbuilder/config"
+
+          # Three attempts before believing it. A single failed curl is far more likely to be a
+          # transient App Service blip than a genuine outage, and a watchdog that cries wolf gets
+          # muted — which costs more than having no watchdog at all.
+          for attempt in 1 2 3; do
+            if body=$(curl -fsS --max-time 30 "$URL"); then
+              echo "$body" > config.json
+              break
+            fi
+            echo "attempt $attempt failed"
+            body=""
+            sleep 10
+          done
+
+          if [ -z "${body:-}" ]; then
+            echo "unreachable=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "unreachable=false" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+
+          with open("config.json", encoding="utf-8") as handle:
+              cfg = json.load(handle)
+
+          queue = cfg.get("queue") or {}
+          # Every field degrades to null when the database is down; treat "unknown" as "not stalled"
+          # so a database outage is reported as its own thing rather than as a phantom stall.
+          ready = queue.get("ready") or 0
+          age = queue.get("readyOldestAgeSeconds") or 0
+          stalled = bool(queue.get("stalled"))
+          unserved = queue.get("unservedModels") or []
+
+          print(f"ready={ready}")
+          print(f"age={int(age)}")
+          print(f"stalled={str(stalled).lower()}")
+          print(f"unserved={','.join(unserved)}")
+          print(f"waiting={cfg.get('waiting') or 0}")
+          print(f"doc_version={cfg.get('agentDocVersion') or 0}")
+          PY
+
+      - name: Report
+        run: |
+          set -uo pipefail
+
+          if [ "${{ steps.probe.outputs.unreachable }}" = "true" ]; then
+            echo "::error title=MasterBuilder unreachable::/masterbuilder/config did not answer after 3 attempts."
+            echo "The site may be down, or DNS/TLS may have broken. Check /health first."
+            exit 1
+          fi
+
+          READY="${{ steps.probe.outputs.ready }}"
+          AGE="${{ steps.probe.outputs.age }}"
+          STALLED="${{ steps.probe.outputs.stalled }}"
+          UNSERVED="${{ steps.probe.outputs.unserved }}"
+          WAITING="${{ steps.probe.outputs.waiting }}"
+
+          echo "ready=$READY  oldest=${AGE}s  stalled=$STALLED  waiting=$WAITING  unserved=[$UNSERVED]"
+
+          # Two independent alarms, because they mean different things and want different fixes.
+          #
+          # `stalled` is the server's own verdict: ready work exists that nothing alive can claim.
+          # It is the precise signal, and it fires even when the age is still small.
+          if [ "$STALLED" = "true" ]; then
+            echo "::error title=MasterBuilder queue stalled::Ready work has no live agent that can claim it (unserved models: ${UNSERVED:-none}). The dispatcher is not running: check that the Copilot app is open and its agent workflows are enabled and scheduled."
+            exit 1
+          fi
+
+          # The age alarm catches the case `stalled` cannot see: an agent that is registered and
+          # heartbeating, so the model looks served, but is somehow not taking work. A queued task
+          # older than 25 minutes is about to hit the 30-minute stale sweep, so this is the last
+          # moment a human can act before the queue starts recycling work on its own.
+          if [ "$READY" -gt 0 ] && [ "$AGE" -gt 1500 ]; then
+            echo "::error title=MasterBuilder queue backing up::$READY task(s) ready and the oldest has waited ${AGE}s with $WAITING agent(s) parked. Nothing is stalled by the server's test, so an agent is alive but not claiming — check the app's workflow run history for failed runs."
+            exit 1
+          fi
+
+          echo "Queue healthy."

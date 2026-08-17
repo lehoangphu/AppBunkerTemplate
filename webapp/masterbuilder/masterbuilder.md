@@ -500,6 +500,7 @@ webapp/masterbuilder/
 
 ../tools/check_masterbuilder_layout.py  # dev-only Playwright check: the queue pager stays inside its card at every phone viewport and page count
 ../tools/check_masterbuilder_dispatch.py # dev-only: stall detection (stalled/unservedModels across every surface) + the claim-recovery response shape
+../../.github/workflows/masterbuilder-watchdog.yml  # off-machine: fails every 15 min when the queue is stalled or backing up
 ```
 
 ## Public API documentation
@@ -1057,6 +1058,64 @@ Point the session at `https://appbunker.org/masterbuilder/docs/agent.md` and let
 document. N sessions can run concurrently and safely: the claim is an atomic status transition, so
 no two workers ever get the same task.
 
+### What actually starts a worker — the schedule, and the two modes
+
+The push channel above is only half of dispatch. It answers "how does a parked agent learn about a
+task in 0–16 ms", and says nothing about **what makes an agent be parked in the first place.** For a
+long time nothing did: the five agent workflows in the Copilot app were all `interval: "manual"`, so
+the queue was only listening while a human had recently clicked one.
+
+That gap had the shape this whole subsystem keeps rediscovering — it was **invisible**. A manually
+started worker does excellent work, re-arms until its turn budget runs out, and then the session
+ends, because no CLI turn lasts forever. `agent.md` v2 told it to wait "indefinitely" and to stop
+only when a human stopped it, which is an instruction the host cannot honour. The queue went deaf at
+a moment nobody chose and nothing recorded.
+
+**Dispatch is therefore owned by the app's workflow scheduler**, and `agent.md` v3 was given the
+vocabulary to cooperate with it:
+
+| Mode | Who owns liveness | Stops when |
+| ---- | ----------------- | ---------- |
+| `interactive` (default) | A human | They say so — unchanged v2 behaviour |
+| `scheduled-worker` | The app's workflow scheduler | The park budget (~50 min) is spent |
+
+The mode is named in the **workflow prompt**, one line, never restated — so `agent.md` stays the one
+source of truth and there is no second copy to drift. A run whose prompt names no mode is
+`interactive`, so every existing hand-launched session behaves exactly as before.
+
+The scheduling shape matters as much as the schedule:
+
+- **Each agent parks across most of its interval**, so dispatch stays 0–16 ms *while parked* — the
+  schedule does not become the latency. It only bounds the gap between one session exiting and the
+  next starting.
+- **The five workflows are staggered around the hour**, one per model, so their parked windows
+  overlap and every `readyModel` has a live agent. That is also what keeps `unservedModels` empty,
+  which is what keeps the stall banner honest.
+- **Cost scales with runs per day, not time parked.** A parked agent is making 170-second HTTP long
+  polls that return small JSON; the real per-run cost is session startup. Frequent short polls are
+  therefore the expensive shape *and* the worse one — which is a pleasant case of the cheap design
+  and the correct design being the same.
+- **`busy` is the release valve.** With `maxWaiters` at 6 and five staggered workers, an extra run
+  landing while the queue is well served is told `busy`, and a scheduled worker exits on it rather
+  than retrying. Backpressure plus a scheduler self-balances; backpressure plus a retry loop is just
+  a poller wearing a hat.
+
+**An exit is not an outage — that distinction is the whole design.** A scheduled worker that exits
+at its budget is healthy, because something visible restarts it and a missed restart appears in the
+scheduler's run history. A worker that exits with nothing behind it is offline. The difference is
+never how the session ended; it is whether anything durable notices. `.github/workflows/masterbuilder-watchdog.yml`
+is what notices when the *scheduler itself* is gone, and it runs off this machine for that reason.
+
+> **Why not a local watchdog daemon holding the long poll?** It was considered and rejected on a
+> detail worth recording: **there is no blocking call that detects work without claiming it.**
+> `GET /queue` is instant and read-only; `POST /wait` blocks *and claims*. So a daemon must either
+> poll on a timer (the design §0 of `agent.md` exists to delete), or hold a claim it has not yet
+> handed to a worker (§0.1's exact failure, rebuilt on purpose), or motivate a new blocking
+> read-only endpoint. It would also have to spawn `copilot.exe`, whose path carries a version number
+> that churns, and its own death would be invisible — which is the property the app scheduler gives
+> away for free by being a UI surface. If sub-minute dispatch is ever genuinely needed, the clean
+> version is `GET /queue?waitSeconds=N` beside `wait_for_task`, and it is additive.
+
 ## Verification
 
 - `import app` resolves the WSGI callable; all MasterBuilder routes register; `/health` reports the
@@ -1103,7 +1162,8 @@ no two workers ever get the same task.
   still counts as stalled; a **differently-spelled** live registration (`Claude_Opus 5`) does **not**,
   so the banner cannot cry wolf on a healthy queue; an untargeted task is stranded only when nothing
   at all is alive; an empty queue is never stalled and reports a `null` age. The same facts reach
-  `/config` (**without a token**, and carrying `agentDocVersion: 2`), `/api/board`, `/wait` (whose
+  `/config` (**without a token**, and carrying the `agentDocVersion` parsed from `agent.md` itself
+  rather than a literal the test would have to be edited on every bump), `/api/board`, `/wait` (whose
   `warning` names both the mismatch and the stranded model) and `/queue` (`404` for an unknown
   agent). For recovery it pins the response *shape* the wait script depends on: `GET /api/tasks/{id}`
   **nests** the task under `.task`, reading it flat yields nothing, and a completed claim reads back
@@ -1131,10 +1191,14 @@ no two workers ever get the same task.
   the queue, so on a completely idle queue an abandoned task is requeued the moment the next agent
   polls rather than exactly at the 30-minute mark. That is harmless (the only consumer is an agent
   asking for work) but it is not a wall-clock guarantee.
-- **`stalled` is reported, not acted on.** The dashboard shows a banner and `/wait` warns, but
-  nothing escalates: no email, no webhook, no auto-requeue. If every worker dies at 3 a.m. the queue
-  still waits for a human to look. An alert on `/config.queue.stalled` (which needs no token) is the
-  obvious next step, and deliberately out of scope here.
+- **`stalled` is now acted on, from off this machine.** The dashboard banner and the `/wait` warning
+  are still the primary signals, and `.github/workflows/masterbuilder-watchdog.yml` escalates them:
+  every 15 minutes it reads the tokenless `/config` and fails the run when `queue.stalled` is true,
+  or when ready work exists whose oldest task has waited past 25 minutes (just inside the 30-minute
+  stale sweep). It deliberately runs in GitHub Actions rather than on the worker machine, because
+  the states worth alerting on — the machine asleep, the app closed, the scheduler switched off —
+  are exactly the ones where nothing local is left to raise a hand. Still no auto-requeue: the
+  watchdog reports, a human decides.
 - **A claim is still recoverable only by the agent that made it.** `mb-claim.json` lives on the
   worker's disk, so a claim is lost for good if that machine is gone — the 30-minute stale timeout
   remains the only backstop for that case. Shortening it on the evidence of a dead *agent*

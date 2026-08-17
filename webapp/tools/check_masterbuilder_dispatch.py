@@ -37,7 +37,7 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv(__file__.rsplit("webapp", 1)[0] + ".env")
 
 import db  # noqa: E402
-from masterbuilder import schema, store  # noqa: E402
+from masterbuilder import agentdoc, schema, store  # noqa: E402
 from sqlalchemy import delete  # noqa: E402
 
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:9007").rstrip("/")
@@ -148,7 +148,15 @@ def main() -> int:
     check("/config carries queue.stalled", cfg.get("queue", {}).get("stalled"), True)
     check("/config names the unserved model",
           cfg.get("queue", {}).get("unservedModels"), ["claude-opus-5"])
-    check("/config publishes the agent doc version", cfg.get("agentDocVersion"), 2)
+    # Read the expected version out of the document rather than pinning a literal. A hardcoded copy
+    # of a version number is the exact drift agent.md §11 warns about: it has to be edited by hand on
+    # every bump, and the failure when someone forgets looks like a broken endpoint rather than a
+    # stale test. Asserting doc-and-endpoint-agree is also the stronger property — it catches the
+    # serving path breaking, which a literal never would.
+    expected_doc_version = agentdoc.version()
+    check("agent.md carries a parseable version", expected_doc_version > 0, True)
+    check("/config publishes the agent doc version",
+          cfg.get("agentDocVersion"), expected_doc_version)
 
     status, board = api("/api/board?perPage=5", token=token)
     check("/api/board authorised", status, 200)
