@@ -202,8 +202,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fate_reader import (  # noqa: E402
-    bazi, canon, claims, compare, layers, llm, pattern_sources, patterns, pdf, periods, provenance,
-    relations, render, sources, strength, synthesis, ten_gods, tuvi,
+    bazi, canon, claims, compare, layers, llm, pattern_ontology, pattern_sources, patterns, pdf,
+    periods, provenance, relations, render, sources, strength, synthesis, ten_gods, tuvi,
 )
 from fate_reader.llm import (  # noqa: E402
     _chart_brief,
@@ -6787,6 +6787,176 @@ def check_phase3b1_qualification() -> None:
               f"phase3b1: module định phẩm tự dựng phân loại cát/sát ({taboo})")
 
 
+def check_s25_pattern_ontology() -> None:
+    """(35) Source Locking S2.5: a design phase, and the two ways one goes wrong.
+
+    A design phase fails in exactly two directions. It can **touch production** — and then it was
+    not a design phase, it was an unreviewed change wearing one's clothes; the V1 registry hash and
+    the shadow evaluator's reachability are pinned for that. Or it can **decide nothing** — a
+    package of categories that renames the problem, a "product decision required" with no
+    recommendation attached, a migration map with holes in it. Both are tested here, and the second
+    is the one that looks like work.
+
+    The ontology's own invariants are the third thing: a family must never be detectable as one
+    pattern, a palace state must never masquerade as a named one, and no definition may be the
+    union of two schools — which is the shape a disagreement takes when someone wants it to go away.
+    """
+    import json as _json  # noqa: PLC0415
+
+    from fate_reader import pattern_ontology as po  # noqa: PLC0415
+
+    concepts = po.v1_concept_ids()
+
+    # --- B/C. Production is untouched --------------------------------------------------------------
+    check(patterns.REGISTRY_MANIFEST.hash == "5efc3edc44b4318a",
+          f"s2.5: hash registry V1 đã đổi ({patterns.REGISTRY_MANIFEST.hash}) — design phase không "
+          f"được chạm vào detection")
+    check(po.REGISTRY_V2_ID.endswith("-DRAFT"),
+          "s2.5: registry V2 phải mang nhãn DRAFT")
+    check(po.REGISTRY_V2_ID != f"{patterns.REGISTRY_ID}@{patterns.REGISTRY_VERSION}",
+          "s2.5: draft V2 không được trùng id với registry đang chạy")
+
+    # --- D. The shadow evaluator cannot reach production --------------------------------------------
+    # A shadow that production can import is not a shadow. Checked by reading the package rather
+    # than by trusting the import graph to stay this way.
+    package = Path(__file__).resolve().parents[1] / "fate_reader"
+    for path in sorted(package.glob("*.py")):
+        if path.name in ("pattern_ontology.py", "pattern_ontology_records.py"):
+            continue
+        body = path.read_text(encoding="utf-8")
+        check("pattern_ontology" not in body,
+              f"s2.5: {path.name} nhắc tới pattern_ontology — shadow evaluator phải nằm ngoài "
+              f"đường chạy của sản phẩm")
+    check("import" in (package / "pattern_ontology.py").read_text(encoding="utf-8"),
+          "s2.5: không đọc được module ontology")
+
+    # --- E. Every V1 concept has exactly one decision and one migration -----------------------------
+    check(not po.missing_decisions(),
+          f"s2.5: còn concept chưa có quyết định: {list(po.missing_decisions())}")
+    check(not po.missing_migrations(),
+          f"s2.5: còn concept chưa có migration: {list(po.missing_migrations())}")
+    check(len(po.CONCEPT_DECISIONS) == len(concepts) == 17,
+          f"s2.5: phải có đúng 17 quyết định, đang là {len(po.CONCEPT_DECISIONS)}")
+
+    # --- F/G/H. Every draft entry declares what it is ----------------------------------------------
+    for entry in po.V2_DRAFT:
+        check(entry.ontology_type in po.ONTOLOGY_TYPES,
+              f"s2.5: {entry.pattern_id} không khai ontology_type hợp lệ")
+        if entry.ontology_type != po.PATTERN_FAMILY:
+            check(entry.variant_id in po.VARIANTS,
+                  f"s2.5: {entry.pattern_id} không khai biến thể doctrine")
+            check(bool(entry.school),
+                  f"s2.5: {entry.pattern_id} không khai trường phái")
+        check(entry.decision_status in po.DECISION_STATES,
+              f"s2.5: {entry.pattern_id} có decision_status lạ")
+        # H: a union of schools is what a disagreement looks like when someone wants it gone.
+        schools = [s for s in po.VARIANT_SCHOOLS.values() if s and s in entry.school]
+        check(len(schools) <= 1,
+              f"s2.5: {entry.pattern_id} mang nhiều trường phái trong một định nghĩa")
+    for concept in concepts:
+        for entry in [e for e in po.V2_DRAFT if e.migration_from_v1 == concept]:
+            check(entry.pattern_id != concept or concept in ("CU_NHAT", "NHAT_NGUYET"),
+                  f"s2.5: {entry.pattern_id} tái dùng id V1 dù ngữ nghĩa đã đổi")
+
+    # A union definition must be refused at construction, not merely absent from the draft.
+    try:
+        po.PatternDefinitionVariant(
+            pattern_id="X", variant_id=po.VARIANT_CLASSICAL, ontology_type=po.NAMED_PATTERN,
+            display_name_vi="X", school="")
+        check(False, "s2.5: định nghĩa không khai trường phái phải bị từ chối")
+    except po.OntologyError:
+        pass
+    try:
+        po.PatternDefinitionVariant(
+            pattern_id="X", variant_id=po.VARIANT_CLASSICAL, ontology_type=po.NAMED_PATTERN,
+            display_name_vi="X", school="s", required_transformations=("HOA_LOC",))
+        check(False, "s2.5: định nghĩa dùng tứ hóa mà không phải TRANSFORMATION_PATTERN phải bị từ chối")
+    except po.OntologyError:
+        pass
+
+    # --- I. A family is never one pattern ----------------------------------------------------------
+    for family_id in ("CU_NHAT", "NHAT_NGUYET"):
+        decision = po.CONCEPT_DECISIONS[family_id]
+        check(decision.ontology_type == po.PATTERN_FAMILY,
+              f"s2.5: {family_id} phải là PATTERN_FAMILY")
+        entries = [e for e in po.V2_DRAFT if e.pattern_id == family_id]
+        check(all(e.ontology_type == po.PATTERN_FAMILY for e in entries),
+              f"s2.5: {family_id} vẫn còn một định nghĩa dò được như một cách")
+        check(len(decision.new_pattern_ids) >= 2,
+              f"s2.5: {family_id} là họ thì phải nêu các cách con")
+
+    # --- J. A palace state may not masquerade as a named pattern -----------------------------------
+    vcd = po.CONCEPT_DECISIONS["VO_CHINH_DIEU"]
+    check(vcd.ontology_type == po.PALACE_STATE and vcd.action == po.ACTION_SPLIT,
+          "s2.5: vô chính diệu phải được tách thành trạng thái cung và cách có tên")
+    ids = {e.pattern_id: e for e in po.V2_DRAFT if e.migration_from_v1 == "VO_CHINH_DIEU"}
+    check("PALACE_VO_CHINH_DIEU" in ids and "MENH_VO_CHINH_DIEU" in ids,
+          "s2.5: phải có đủ hai id sau khi tách vô chính diệu")
+    check(ids["PALACE_VO_CHINH_DIEU"].ontology_type == po.PALACE_STATE,
+          "s2.5: PALACE_VO_CHINH_DIEU phải là PALACE_STATE")
+    check(ids["MENH_VO_CHINH_DIEU"].ontology_type == po.NAMED_PATTERN,
+          "s2.5: MENH_VO_CHINH_DIEU phải là NAMED_PATTERN")
+    check("VO_CHINH_DIEU" not in {e.pattern_id for e in po.V2_DRAFT},
+          "s2.5: id cũ không được tái dùng khi nghĩa đã đổi")
+
+    # --- K. A transformation pattern declares its tứ hóa school ------------------------------------
+    check(po.SCHOOL_POLICY.get("policyId") == "TRANSFORMATION_PATTERN_MUST_USE_ACTIVE_TU_HOA_SCHOOL",
+          "s2.5: phải có chính sách tương tác tứ hóa")
+    for entry in po.V2_DRAFT:
+        if entry.ontology_type == po.TRANSFORMATION_PATTERN:
+            check(bool(entry.required_transformations),
+                  f"s2.5: {entry.pattern_id} là TRANSFORMATION_PATTERN mà không nêu hóa nào")
+            check(bool(entry.blocking_prerequisite),
+                  f"s2.5: {entry.pattern_id} phải nói rõ vì sao chưa dựng được (Phase 3A cấm tứ hóa)")
+
+    # --- Product decisions actually decide ----------------------------------------------------------
+    check(len(po.PRODUCT_DECISIONS) >= 8,
+          f"s2.5: phải trả lời hết các câu hỏi sản phẩm, đang có {len(po.PRODUCT_DECISIONS)}")
+    for decision in po.PRODUCT_DECISIONS:
+        check(len(decision.options) >= 2,
+              f"s2.5: {decision.decision_id} phải nêu ít nhất hai lựa chọn")
+        check(len(decision.evidence_for_each_option) == len(decision.options),
+              f"s2.5: {decision.decision_id} thiếu bằng chứng cho một lựa chọn")
+        if decision.confidence == po.CONFIDENCE_NONE:
+            check(not decision.recommended_option,
+                  f"s2.5: {decision.decision_id} NO_RECOMMENDATION mà vẫn chọn sẵn")
+        else:
+            check(decision.recommended_option in decision.options,
+                  f"s2.5: {decision.decision_id} phải khuyến nghị một lựa chọn có thật")
+            check(bool(decision.recommendation_reason.strip()),
+                  f"s2.5: {decision.decision_id} khuyến nghị mà không nêu lý do")
+    check(bool(po.EDITION_DECISION.get("recommendation")),
+          "s2.5: phải trả lời rõ về ấn bản")
+    check(po.EDITION_DECISION.get("physicalVerificationRequired") is True,
+          "s2.5: chưa cầm bản in thì không được coi là đã xác minh")
+
+    # --- L. Deterministic, and the shadow really is a shadow ---------------------------------------
+    check(po.design_hash() == po.design_hash(), "s2.5: design hash không tất định")
+    zyzy = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    _, pattern_set = patterns.natal_reading_model(zyzy)
+    before = _json.dumps(pattern_set.to_dict(), ensure_ascii=False, sort_keys=True)
+    rows = po.shadow_evaluate(zyzy, pattern_set)
+    after = _json.dumps(pattern_set.to_dict(), ensure_ascii=False, sort_keys=True)
+    check(before == after, "s2.5: shadow evaluator đã làm thay đổi PatternMatch — nó phải chỉ đọc")
+    check(rows == po.shadow_evaluate(zyzy, pattern_set), "s2.5: shadow evaluator không tất định")
+    check(bool(rows), "s2.5: shadow evaluator không mô phỏng được gì")
+    for row in rows:
+        check(row["transition"] in po.TRANSITIONS,
+              f"s2.5: chuyển trạng thái lạ {row['transition']}")
+    # The corpus may price a proposal; it may never choose one. A retirement that the corpus would
+    # have argued against is exactly the case that proves the rule is being followed.
+    retired = {r["patternIdV2"] for r in rows if r["transition"] == po.TRANSITION_RETIRED}
+    check("SAT_PHA_THAM_FAMILY" in retired,
+          "s2.5: Sát Phá Tham phải được hạ khỏi pattern engine dù nó là cách hay xuất hiện nhất")
+
+    # --- No qualification, still --------------------------------------------------------------------
+    payload = _json.dumps([po.CONCEPT_DECISIONS[c].to_dict() for c in concepts]
+                          + [e.to_dict() for e in po.V2_DRAFT], ensure_ascii=False)
+    for word in patterns.FORBIDDEN_QUALIFICATIONS:
+        check(f'"{word}"' not in payload,
+              f"s2.5: từ định phẩm {word} lọt vào gói quyết định")
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -6808,6 +6978,7 @@ def main() -> int:
     check_phase3a5_pattern_cutover()
     check_phase3b1_qualification()
     check_s2_pattern_definition_sources()
+    check_s25_pattern_ontology()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()
@@ -6994,7 +7165,21 @@ def main() -> int:
         "PARTIALLY_VERIFIED, xung đột nguồn không giải được bằng thiên vị, nguồn không rõ xuất xứ "
         "chỉ dùng để định vị bản gốc — và toàn bộ đợt audit không làm xê dịch một PatternMatch nào "
         f"(hash registry {patterns.REGISTRY_MANIFEST.hash} và digest định nghĩa đều khớp bản đóng "
-        "băng trước S2)."
+        "băng trước S2); "
+        "và Source Locking S2.5 đã hỏi câu khác hẳn — không phải 'khóa nguồn cho 13 cách đang có' "
+        "mà 'những khái niệm này thật ra là cái gì' — nên một loại PatternDefinition duy nhất được "
+        f"tách thành {len(pattern_ontology.ONTOLOGY_TYPES)} loại có hợp đồng riêng: Sát Phá Tham và "
+        "Tử Phủ Vũ Tướng hạ xuống STAR_FAMILY (ba sao Sát Phá Tham VĨNH VIỄN hội tam hợp nên phát "
+        "hiện chúng đúng trên mọi lá số và không mang tin), hai cặp đồng cung hạ xuống "
+        "DESCRIPTIVE_CONFIGURATION, sáu giáp cách tách thành bản neo MỆNH có tên cộng hình học mô "
+        "tả, vô chính diệu tách thành trạng thái cung và MENH_VO_CHINH_DIEU với id MỚI, hai tên "
+        "gộp thành PATTERN_FAMILY không bao giờ dò được như một cách, Lộc–Quyền–Khoa thành "
+        f"TRANSFORMATION_PATTERN phải khai bảng tứ hóa đang chạy — {len(pattern_ontology.CONCEPT_DECISIONS)}"
+        f"/{len(patterns.DEFINITION_LIST)} concept có đúng một quyết định và một migration, "
+        f"{len(pattern_ontology.PRODUCT_DECISIONS)} câu hỏi sản phẩm đều kèm khuyến nghị có lý do, "
+        "không định nghĩa nào là hợp của hai trường phái, shadow evaluator chỉ đọc và không module "
+        "sản phẩm nào import được nó, và registry V1 vẫn nguyên si vì S2.5 là phase quyết định chứ "
+        "không phải phase sửa."
     )
     return 0
 

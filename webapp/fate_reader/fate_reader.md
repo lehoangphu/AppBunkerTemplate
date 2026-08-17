@@ -35,6 +35,8 @@ webapp/fate_reader/
   qualification.py                  # PHASE 3B.1 — the QUALIFICATION SOCKET, with no doctrine in it: ObservedPatternIngredient (a canonical fact re-presented as an ingredient of exactly one PatternMatch — brightness, tứ hóa, Tuần/Triệt, thế giáp, sao mượn, sao đồng cung), UnresolvedQualificationIngredient (kept, never dropped: a dropped ingredient is indistinguishable from one that was never there), PatternQualificationRule (executable only when source_status=VERIFIED, and the shipped registry is EMPTY — Phase 3B0 found 0 sourced rules), QualificationEffect (impossible to build without a rule, its inputs and its sources) and PatternQualification (SOURCE_PENDING or NOT_APPLICABLE only). Refuses NO_DOCUMENTED_EFFECT by name, any number or tally, and any cross-layer ingredient; cannot change a PatternMatch completeness
   pattern_sources.py                # SOURCE LOCKING S2 — the PROVENANCE LEDGER for pattern definitions, and the mechanism that makes the S1 category error unrepresentable: adds the PATTERN_DEFINITION scope to sources.py (rather than a second scope system), PatternDefinitionEvidence (a record cannot even be constructed against a placement source), SourcedDefinition (UNKNOWN wherever a source is silent), the field-by-field comparison against the shipped registry and a status that is DERIVED — there is no field to write VERIFIED into. Reads patterns.py; nothing in the detection path reads it
   pattern_source_records.py         # SOURCE LOCKING S2 — the findings: one audit record per registry entry with its exact quoted propositions and sections, the edition candidates, and the school interactions. Data only; changing a finding never touches the mechanism
+  pattern_ontology.py               # SOURCE LOCKING S2.5 — the ONTOLOGY and the decision layer: the seven categories one PatternDefinition was doing the work of (NAMED_PATTERN / STAR_FAMILY / PALACE_STATE / DESCRIPTIVE_CONFIGURATION / FLANK_PATTERN / TRANSFORMATION_PATTERN / PATTERN_FAMILY) with a contract each, ConceptDecision, the PatternDefinitionVariant schema (one definition = one doctrinal variant, never a union of schools), the V1→V2 migration record, ProductDecision (a question with a recommendation attached), and shadow_evaluate — which reads production PatternMatches and can never write one. Design only: a lint forbids any production module from importing it
+  pattern_ontology_records.py       # SOURCE LOCKING S2.5 — the design: one decision per V1 concept, the FR_PATTERN_REGISTRY@2.0-DRAFT entries, the migration map, nine product decisions with recommendations, the edition decision and the tứ hóa school policy. Data only
   claims.py                         # APPROVED + REJECTED CLAIMS and the [[CLAIM:id]] token layer: a technical clause is engine-authored and substituted by a deterministic renderer, so it is never parsed back out of prose. Every clause traces to exactly one claim_id with its fact_ids, rule_id, layer_signature and snapshot_id; every refusal carries violation_code, reason, section and (where one exists) the approved replacement that must appear instead. Since Phase 3A.5 it also owns the PATTERN claim kind — the only licence to name a cách cục — plus the document audit that removes an unlicensed one from an export
   synthesis.py                      # the ruleset layer: module source table, cycles and palace maps (a palace name is DERIVED, never stored), machine-readable propositions, the whitelist of named interaction rules (each with output_type, allowed_conclusions and exceptions), the canonical state of every contested combination, the synthesis licence that enforces "two facts need a rule" in code, transformation records keyed by source_cycle_id, the provenance trace, the three palace tokens, the reader-facing basis appendix, and the narrative validator
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
@@ -4614,3 +4616,127 @@ Sixteen deliverables, all generated from the registry and the records — `s2_su
 `s2_source_conflicts.json`, `s2_pattern_source_registry_proposal.json`,
 `s2_source_registry_diff.json`, `s2_test_results.md`, `s2_findings.json` and `s2_go_no_go.json`. It
 exits non-zero if the detection digest has moved.
+
+## Source Locking S2.5 — the ontology, and why the patterns were never the problem
+
+S2 audited seventeen definitions and came back with **0 `VERIFIED`, 10 `ENGINE_SOURCE_MISMATCH`,
+4 `SOURCE_CONFLICT`, 2 `SOURCE_NOT_FOUND`**. A result that shape is not a citation problem. Carrying
+on to page-lock the current definitions would have produced thirteen well-cited mistakes.
+
+So S2.5 stopped asking *"how do we source the patterns the app already has?"* and asked *"what are
+these concepts supposed to be?"* — and the answer was that one category, `PatternDefinition`, was
+doing the work of six.
+
+### Three findings, in the order they were reached
+
+**Sát Phá Tham is not a cách.** Vương Đình Chi states plainly that Thất Sát, Phá Quân and Tham Lang
+*always* meet one another in tam hợp — it is how the star system is built. So a detector for "these
+three in a trine" fires on every chart ever cast. It is not weakly sourced; it carries no
+information at all, and no edition of any book would ever have revealed that, because the defect is
+in the **category** rather than the citation.
+
+**Tử Phủ Vũ Tướng follows the same way.** No `紫府武相` compound exists in the 全書, and the single
+source that names the group defines *hội hợp* as đồng cung **or** mutual chiếu. That is a family
+relation, not a geometry — and the engine was detecting a specific geometry nobody stated.
+
+**The ten mismatches are one defect wearing ten faces.** Where the classical text does define these
+names it names a **target palace**: 機月同梁 wants Mệnh at Dần/Thân, all six giáp cách are 夾**命**,
+命無正曜 is about Mệnh. The engine anchors none of them. Ten separate "fix the definition" tasks
+would have missed that they are one decision.
+
+### The ontology
+
+| Type | What it is | The test that decides it |
+| ---- | ---------- | ------------------------ |
+| `NAMED_PATTERN` | a named doctrinal structure: exact stars, exact geometry, exact conditions | does a source give it a **name**? |
+| `STAR_FAMILY` | stars with a real structural relation whose presence names nothing | if the relation always holds by construction, detecting it carries no information |
+| `PALACE_STATE` | a property of one cung | does it speak about a palace, or about a structure across palaces? |
+| `DESCRIPTIVE_CONFIGURATION` | deterministic, worth reporting, unnamed in any source | is it in a book under a name? no → this |
+| `FLANK_PATTERN` | an exact pair flanking an exact **target** | does the source name the target palace? |
+| `TRANSFORMATION_PATTERN` | Lộc/Quyền/Khoa/Kỵ is part of the **definition** | remove tứ hóa — does the definition still stand? |
+| `PATTERN_FAMILY` | an umbrella over several named patterns; never one detectable thing | how many geometries does this name cover? |
+
+Every entry also carries a **variant line** — `CLASSICAL_VARIANT` (全書), `VIETNAMESE_VARIANT`
+(Vân Đằng), `ZHONGZHOU_VARIANT` (Vương Đình Chi) — because the app is a declared Vietnamese hybrid
+and none of the three is the default. The rule that makes that work is **one PatternDefinition, one
+doctrinal variant**: a definition reading "X or Y" is one that no school teaches and no reader can
+check, so where sources disagree the answer is two variants, never a union. `PatternDefinitionVariant`
+refuses to be constructed without a variant and a school.
+
+### What is proposed for the seventeen
+
+| Action | Concepts |
+| ------ | -------- |
+| `RECLASSIFY` (3) | Tử Phủ Vũ Tướng → star family; Không Kiếp and Hỏa Linh đồng cung → descriptive configurations |
+| `SPLIT` (13) | the six giáp cách → a named Mệnh-anchored form **plus** the any-palace geometry kept as description; vô chính diệu → `PALACE_VO_CHINH_DIEU` + `MENH_VO_CHINH_DIEU`; Mã đầu đới kiếm, Cự Nhật, Phủ Tướng → their real school variants; Nhật Nguyệt → a family with two buildable children |
+| `RENAME` (1) | Lộc Quyền Khoa → `TAM_KY_GIA_HOI_*`, as a `TRANSFORMATION_PATTERN` |
+
+Two details are worth calling out because they are the kind that get lost:
+
+- **The flank split keeps everything.** The engine's flanking geometry is *correct* — two adjacent
+  palaces either side of a target. Only the target was missing. So the named pattern gains
+  "target = Mệnh" and the existing any-palace detection survives as a descriptive configuration. It
+  was never a choice between being right and being useful.
+- **`VO_CHINH_DIEU` gets a new id, not a new meaning.** One id currently carries "any palace with no
+  chính tinh" and would silently come to mean "Mệnh with no chính tinh". Two meanings, two ids, and
+  the old one deprecated with a migration mapping.
+
+### A correction to S2
+
+S2 reported that the Trung Châu 貴星夾命 variant was unbuildable because the app "does not compute
+恩光/天貴". **That was wrong.** `tuvi.py` places Ân Quang and Thiên Quý and they appear on every
+chart as phụ tinh. What is true is narrower and far more fixable: they are absent from
+`canon.ALL_STAR_CODES`, so no `PatternDefinition` may name them. "Impossible" and "one row short in
+the canonical star table" are very different answers to a product question, and the second one is
+recorded in `s25_source_gaps.json`.
+
+### The shadow evaluator, and the rule about the corpus
+
+`shadow_evaluate()` simulates a proposed definition by reading the **existing** V1 `PatternMatch` and
+applying one of a deliberately tiny set of constraints (`TARGET_PALACE_MENH`, `MENH_BRANCH_IN`,
+`RETIRE`, `NOT_EVALUABLE`). It never constructs a pattern set and never writes one back; a lint over
+`fate_reader/*.py` fails if any production module so much as mentions the module, because a shadow
+production can import is not a shadow.
+
+Over the seven-chart corpus: **96 unchanged, 37 `COMPLETE_TO_ABSENT`, 28 `RETIRED`, 105
+`NOT_EVALUATED`** (definitions that need detection inputs the V1 match does not carry). Those numbers
+priced the proposals and did not choose them — which is exactly why Sát Phá Tham is retired despite
+being the cách the app reports most often.
+
+### The decisions, with recommendations
+
+Nine product questions, each with options, evidence per option, a recommendation, a confidence and
+the consequences — because "product decision required" with no recommendation is the work handed
+back. `ProductDecision` enforces it: either a recommendation that is one of the stated options, or
+an explicit `NO_RECOMMENDATION`, never a blank.
+
+The edition answer is **`ADOPT_AS_PRIMARY_CLASSICAL_PATTERN_WITNESS`** for the 心一堂 2017 facsimile
+(ISBN 9789888266944) — primary witness for the *classical variant only*, with the Vietnamese and
+Trung Châu lines untouched, and nothing becoming `VERIFIED` until someone opens the page.
+
+And one architectural question is surfaced rather than answered: the classical Kình Đà giáp is
+**羊陀夾忌** — it wants a Hóa Kỵ in the target — while Phase 3A forbids tứ hóa from reaching an
+existence verdict. That is a conflict between a doctrine and an architecture, and the recommendation
+is a separate layer that may see tứ hóa, *not* a relaxation of Phase 3A. Relaxing it would reopen
+precisely the door Phase 3A closed.
+
+### Tests — `check_s25_pattern_ontology()` (35)
+
+A design phase fails in exactly two directions, and both are tested. It can **touch production** —
+the V1 registry hash is pinned, the shadow evaluator is proven read-only, and the lint proves it is
+unreachable. Or it can **decide nothing** — so every one of the 17 concepts must carry exactly one
+decision and one migration, every product decision must carry a real recommendation with a reason,
+every draft entry must declare its ontology type and school, a family must never be detectable as
+one pattern, and a palace state must never masquerade as a named one.
+
+```powershell
+cd webapp
+py -3.11 tools\fate_reader_s25_package.py --out <dir> --baseline <freeze.json> --run-tests
+```
+
+Fifteen deliverables — `s25_summary.md`, `s25_ontology.md`, `s25_doctrine_decisions.json`,
+`s25_product_decisions.json`, `s25_edition_decision.json`, `s25_pattern_variants.json`,
+`s25_pattern_registry_v2_draft.json`, `s25_v1_v2_migration_map.json`,
+`s25_shadow_match_comparison.json`, `s25_semantic_impact.json`, `s25_school_interactions.json`,
+`s25_source_gaps.json`, `s25_test_results.md`, `s25_findings.json`, `s25_go_no_go.json` — and a
+non-zero exit if the V1 detection digest moved.
