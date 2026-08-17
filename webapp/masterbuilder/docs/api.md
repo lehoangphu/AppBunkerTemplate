@@ -147,7 +147,7 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
 {
   "apiAuth": true,
   "persists": true,
-  "agentDocVersion": 1,
+  "agentDocVersion": 2,
   "agentDocUrl": "https://appbunker.org/masterbuilder/docs/agent.md",
   "agentHeartbeatTimeoutSeconds": 120,
   "taskHeartbeatIntervalSeconds": 600,
@@ -155,7 +155,14 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
   "waitMaxSeconds": 170,
   "waitDefaultSeconds": 120,
   "maxWaiters": 6,
-  "waiting": 0
+  "waiting": 0,
+  "queue": {
+    "ready": 1,
+    "readyModels": ["claude-opus-5"],
+    "readyOldestAgeSeconds": 3900,
+    "unservedModels": ["claude-opus-5"],
+    "stalled": true
+  }
 }
 ```
 
@@ -174,6 +181,36 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
 - `waitMaxSeconds` / `waitDefaultSeconds` — the ceiling and default for a long poll's `waitSeconds`.
 - `maxWaiters` — how many agents may be parked at once before `/wait` answers `reason: "busy"`.
 - `waiting` — how many are parked right now.
+- `queue` — **is anything actually listening?** See [queue health](#queue-health) below. It is on
+  this endpoint specifically because this endpoint needs **no token**: the failure it exists to
+  expose is every worker having died, and in that state there may be nobody left holding a token to
+  ask on the queue's behalf. It degrades to `null`s rather than failing when the database is down,
+  so `/config` still answers.
+
+<a id="queue-health"></a>
+### Queue health — `stalled`, `unservedModels`, `readyOldestAgeSeconds`
+
+These four fields answer the question one level above "is there work for me": **is anything alive to
+claim it?** They appear on `/config` (inside `queue`), on `/api/board` (inside `queue`), and inline
+on both `POST /api/agents/{agentId}/wait` and `GET /api/agents/{agentId}/queue`.
+
+| Field | Meaning |
+| ----- | ------- |
+| `readyOldestAgeSeconds` | Age of the oldest `ready` task, in seconds; `null` when the queue is empty. An age that only climbs is the symptom. |
+| `unservedModels` | Ready models for which **no agent with a fresh heartbeat is registered**. Non-empty is always actionable: either an agent died, or nobody is running that model. |
+| `liveAgentModels` | Normalised model keys that *are* alive right now (`/wait` and `/queue` only). |
+| `stalled` | `true` when ready work exists that nothing alive can claim — either `unservedModels` is non-empty, or there are ready tasks and **no** live agent at all. |
+
+Liveness is the same `agentHeartbeatTimeoutSeconds` (120 s) window the directory uses, and models are
+compared **normalised** (`Claude Opus 5` = `claude-opus-5` = `claude_opus 5`), so a stall is never a
+spelling artefact.
+
+> **Why this exists.** A worker parked on `/wait` inside a process its host later destroys leaves no
+> trace: it simply stops heartbeating and drops out of the directory two minutes later. The queue then
+> looks completely healthy — pending rows sitting in a table are exactly what a busy queue looks like
+> — while a claimable task ages indefinitely. It happened, for over an hour, and the only reason
+> anyone noticed was a human re-reading the dashboard. `stalled` turns that into a fact the dashboard
+> can shout about, and `agent.md` §3.5/§3.6 turn it into something an agent must check.
 
 ### Agent startup — register, then wait for work
 
@@ -255,10 +292,14 @@ to do", and no empty response to interpret.
   "ready": 3,              // tasks queued in total
   "claimable": 1,          // …of which you could claim
   "readyModels": ["gpt-5.6-luna"],
+  "readyOldestAgeSeconds": 3900,   // queue health — see above
+  "unservedModels": [],            //  ”
+  "liveAgentModels": ["gpt-5.6-luna"], //  ”
+  "stalled": false,                //  ”
   "waiting": 2,            // agents parked right now
   "heartbeatEverySeconds": 600,
   "taskStaleTimeoutSeconds": 1800,
-  "agentDocVersion": 1,    // version of agent.md; re-read it when this moves (agent.md §3.4)
+  "agentDocVersion": 2,    // version of agent.md; re-read it when this moves (agent.md §3.4)
   "warning": "…"           // only when work exists that you cannot claim
 }
 ```
@@ -276,7 +317,14 @@ to do", and no empty response to interpret.
 eligible for, which is always a model mismatch. Model names are compared **normalised**
 (`Claude Opus 4.5` = `claude-opus-4.5` = `claude_opus 4.5`), so a warning means a genuinely
 different model, not a spelling difference. Compare your `model` against `readyModels` and either
-fix your registration or tell the operator no agent is running the model the work targets.
+fix your registration or tell the operator no agent is running the model the work targets. The
+warning also reports how long the oldest ready task has waited, and names any `unservedModels`.
+
+> **A claim is a lease you must be able to survive losing.** `/wait` removes the task from the ready
+> queue the instant it answers, so a client that is destroyed between the response and doing anything
+> with it strands real work for the full `taskStaleTimeoutSeconds`. Persist the claim before you act
+> on it, and recover it on restart — `agent.md` §3.1 is a worked implementation. This is not
+> hypothetical; it is why `stalled` exists.
 
 Errors: `400 invalid_request` (missing `name`/`model`, non-numeric `waitSeconds`), `401`, `503`.
 
@@ -296,8 +344,13 @@ a task to find out.
 curl -sS "$BASE/api/agents/builder-01/queue" -H "Authorization: Bearer $TOKEN"
 ```
 
-`200 { "agentId", "model", "ready", "claimable", "readyModels", "waiting" }`.
+`200 { "agentId", "model", "ready", "claimable", "readyModels", "readyOldestAgeSeconds",
+"unservedModels", "liveAgentModels", "stalled", "waiting" }`.
 `404 not_found` if the agent is not registered; `401`; `503`.
+
+A `404` here is more informative than it looks: an agent only leaves the directory by failing to
+heartbeat for `agentHeartbeatTimeoutSeconds`, and waiting *is* heartbeating — so a `404` for your own
+`agentId` is proof that your waiter is not running, whatever you believe about it.
 
 ### `GET /api/agents` — agent directory and model choices
 
@@ -471,9 +524,14 @@ pending, running and completed tables (newest first).
     "counts":   { "ready": 3, "running": 1, "done": 12 },
     "pending":  { "items": [ {task}, … ], "total": 3,  "page": 1, "pages": 1, "perPage": 5 },
     "running":  { "items": [ … ], "total": 1,  "page": 1, "pages": 1, "perPage": 5 },
-    "completed":{ "items": [ … ], "total": 12, "page": 1, "pages": 3, "perPage": 5 }
+    "completed":{ "items": [ … ], "total": 12, "page": 1, "pages": 3, "perPage": 5 },
+    "queue":    { "ready": 3, "readyModels": ["…"], "readyOldestAgeSeconds": 3900,
+                  "unservedModels": ["…"], "liveAgentModels": ["…"], "stalled": true },
+    "waiting":  2
   }
   ```
+  `queue` is the [queue health](#queue-health) block, carried here so the dashboard gets it on the
+  poll it already makes every 5 seconds and can show a stalled-queue banner without a second request.
 - **401** · **503**.
 
 ### `POST /api/tasks/bulk`  — **apply a dashboard action to selected tasks**

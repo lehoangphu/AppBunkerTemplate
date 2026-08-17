@@ -418,15 +418,59 @@ def touch_agent(agent_id: str) -> None:
         pass
 
 
-def queue_snapshot(model: str | None = None) -> dict:
-    """How much work is ready, and how much of it *this* caller could actually claim.
+def _model_key(value: str | None) -> str | None:
+    """Fold a model name the way ``_MODEL_KEY_SQL`` folds the **task** column, in Python.
 
-    The two numbers exist to separate states a bare "no task for you" cannot: an empty queue, and a
-    queue full of work targeted at a different model. Those demand opposite responses — wait
+    Deliberately *not* the same as :func:`_normalise_model`, which additionally collapses runs of
+    hyphens and strips them from the ends. The two sides of a match are folded differently by
+    ``claim_next`` — the task column by the SQL, the agent's model by ``_normalise_model`` — so a
+    snapshot that wants to agree with claimability has to reproduce **that pairing**, not pick one
+    folding and apply it to both. Doing the latter reported ``Claude  Opus 4.5`` (a doubled space)
+    as an unserved model while the very same agent was happily claiming those tasks.
+    """
+    if not isinstance(value, str):
+        return None
+    key = re.sub(r"[\s_]+", "-", value.strip().lower())
+    return key or None
+
+
+def _live_agent_model_keys(conn) -> set[str]:
+    """Task-side keys that a live agent could claim, folded exactly as ``claim_next`` compares them.
+
+    "Live" is ``HEARTBEAT_TIMEOUT_SECONDS``, the same window the directory uses to decide an agent is
+    available — so this is exactly the set of models something is actually listening for.
+
+    The agent's model goes through :func:`_normalise_model` because that is what ``claim_next`` binds
+    as ``:model_key``; the task's goes through :func:`_model_key`. Fold either side with the other's
+    function and this set stops agreeing with what is claimable, which turns the stall banner into a
+    false alarm — the one failure mode a "nothing is listening" warning must not have.
+    """
+    cutoff = _now() - timedelta(seconds=HEARTBEAT_TIMEOUT_SECONDS)
+    rows = conn.execute(
+        select(agents.c.model).where(
+            agents.c.available.is_(True), agents.c.last_seen_at.isnot(None), agents.c.last_seen_at >= cutoff
+        )
+    ).all()
+    return {key for key in (_normalise_model(row.model) for row in rows) if key}
+
+
+def queue_snapshot(model: str | None = None) -> dict:
+    """How much work is ready, how much of it *this* caller could claim, and whether it is stranded.
+
+    The first two numbers exist to separate states a bare "no task for you" cannot: an empty queue,
+    and a queue full of work targeted at a different model. Those demand opposite responses — wait
     patiently, versus fix your registration — and for a long time they were the same ``204``, which
     is how tasks sat unclaimed while an agent reported that it had nothing to do.
+
+    ``unservedModels``/``stalled``/``readyOldestAgeSeconds`` answer the question one level up, and
+    the one that cost a whole afternoon: **is anything actually listening?** A worker whose parked
+    wait died leaves no trace here — it simply stops heartbeating and drops out of the directory
+    two minutes later — so the queue looked calm while a claimable task aged for over an hour. A
+    ready model with no live agent is not a quiet queue, it is a broken one, and it now says so on
+    every answer instead of being something only a human re-reading the dashboard could notice.
     """
     schema.ensure_schema()
+    now = _now()
     with db.get_engine().connect() as conn:
         total = conn.execute(
             select(func.count()).select_from(tasks).where(tasks.c.status == READY)
@@ -444,7 +488,30 @@ def queue_snapshot(model: str | None = None) -> dict:
                 .distinct()
             ).all()
         ]
-    return {"ready": int(total), "claimable": int(claimable), "readyModels": sorted(models)}
+        oldest = conn.execute(
+            select(func.min(tasks.c.created_at)).where(tasks.c.status == READY)
+        ).scalar_one_or_none()
+        live_keys = _live_agent_model_keys(conn)
+
+    # A ready task carrying no model can be claimed by any agent, so it is stranded only when
+    # nothing at all is alive. A targeted one is stranded when no live agent runs that model.
+    unserved = sorted({name for name in models if _model_key(name) not in live_keys})
+    oldest_age = None
+    if oldest is not None:
+        oldest_age = max(0, int((now - _as_utc(oldest)).total_seconds()))
+    stalled = bool(unserved) or (int(total) > 0 and not live_keys)
+    return {
+        "ready": int(total),
+        "claimable": int(claimable),
+        "readyModels": sorted(models),
+        # How long the oldest queued task has been waiting. An age that keeps climbing while
+        # `waiting` is zero is the signature of every agent having quietly gone away.
+        "readyOldestAgeSeconds": oldest_age,
+        # Ready models that nothing alive is registered for. Non-empty is always actionable.
+        "unservedModels": unserved,
+        "liveAgentModels": sorted(live_keys),
+        "stalled": stalled,
+    }
 
 
 # --- Dispatch wakeup ------------------------------------------------------------------------------

@@ -143,6 +143,27 @@ def register_api(bp) -> None:
     @bp.route("/config")
     def config():
         """Non-secret bootstrap the dashboard reads to explain what is available."""
+        # Whether anything is actually listening. This is deliberately on the public, tokenless
+        # endpoint: the failure it exists to expose is an agent dying while parked, and in that
+        # state there is nobody left holding a token to ask on the queue's behalf. It degrades to
+        # nulls rather than raising, because /config must answer even with the database down.
+        try:
+            snapshot = store.queue_snapshot(None)
+            queue = {
+                "ready": snapshot["ready"],
+                "readyModels": snapshot["readyModels"],
+                "readyOldestAgeSeconds": snapshot["readyOldestAgeSeconds"],
+                "unservedModels": snapshot["unservedModels"],
+                "stalled": snapshot["stalled"],
+            }
+        except RUNTIME_ERRORS:
+            queue = {
+                "ready": None,
+                "readyModels": [],
+                "readyOldestAgeSeconds": None,
+                "unservedModels": [],
+                "stalled": False,
+            }
         return jsonify(
             apiAuth=bool(api_token()),
             persists=_db_configured(),
@@ -162,6 +183,7 @@ def register_api(bp) -> None:
             waitDefaultSeconds=store.WAIT_DEFAULT_SECONDS,
             maxWaiters=store.MAX_WAITERS,
             waiting=store.waiting_count(),
+            queue=queue,
         )
 
     @bp.route("/api/agents", methods=["GET"])
@@ -345,6 +367,11 @@ def register_api(bp) -> None:
                 "pending": store.page_tasks(store.READY, page_of("pendingPage"), per_page),
                 "running": store.page_tasks(store.RUNNING, page_of("runningPage"), per_page),
                 "completed": store.page_tasks(store.DONE, page_of("completedPage"), per_page),
+                # Whether anything is listening. Carried on the call the dashboard already makes
+                # every 5 seconds, so a stranded queue turns into a visible banner rather than a
+                # table of pending rows that looks completely normal.
+                "queue": store.queue_snapshot(None),
+                "waiting": store.waiting_count(),
             }
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
@@ -551,11 +578,18 @@ def register_api(bp) -> None:
         # always a model mismatch, it is invisible from the client, and it looks exactly like an
         # idle queue — which is how a full queue once sat untouched while the agent reported no work.
         if task is None and snapshot["ready"] > snapshot["claimable"]:
+            age = snapshot.get("readyOldestAgeSeconds")
+            waited = f" Oldest ready task has waited {int(age) // 60} min." if age else ""
             body["warning"] = (
                 f"{snapshot['ready'] - snapshot['claimable']} ready task(s) target a different "
                 f"model and cannot be claimed by '{model.strip()}'. Ready models: "
-                f"{', '.join(snapshot['readyModels']) or 'none'}."
+                f"{', '.join(snapshot['readyModels']) or 'none'}.{waited}"
             )
+            if snapshot["unservedModels"]:
+                body["warning"] += (
+                    " No live agent is registered for: "
+                    f"{', '.join(snapshot['unservedModels'])} — that work is stranded."
+                )
         return jsonify(body), 200
 
     @bp.route("/api/agents/<agent_id>/queue", methods=["GET"])

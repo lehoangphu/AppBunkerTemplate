@@ -475,6 +475,7 @@ webapp/masterbuilder/
   masterbuilder.md                   # this file, mirrored to %OneDrive%\Phu\g\copilot\docs\masterbuilder.md
 
 ../tools/check_masterbuilder_layout.py  # dev-only Playwright check: the queue pager stays inside its card at every phone viewport and page count
+../tools/check_masterbuilder_dispatch.py # dev-only: stall detection (stalled/unservedModels across every surface) + the claim-recovery response shape
 ```
 
 ## Public API documentation
@@ -706,7 +707,7 @@ Dashboard (human):
 | Method & path | Purpose | Success |
 | --- | --- | --- |
 | `GET /masterbuilder/` | The dashboard page | `200` HTML |
-| `GET /masterbuilder/config` | Capability flags the dashboard reads, and the agent-doc version a waiting agent watches | `200 {apiAuth, persists, talkToEdit, agentDocVersion, agentDocUrl, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting}` |
+| `GET /masterbuilder/config` | Capability flags the dashboard reads, and the agent-doc version a waiting agent watches | `200 {apiAuth, persists, talkToEdit, agentDocVersion, agentDocUrl, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting, queue:{ready, readyModels, readyOldestAgeSeconds, unservedModels, stalled}}` — `queue` degrades to nulls (never raises) so the tokenless stall signal survives a database outage |
 | `POST /masterbuilder/speech/token` | Mint a short-lived Azure Speech token for in-browser dictation (same-origin/authorised) | `200 {token, region}`; `503`/`502` when Speech is unconfigured/unreachable |
 
 JSON API under `/masterbuilder/api` (all JSON):
@@ -714,14 +715,14 @@ JSON API under `/masterbuilder/api` (all JSON):
 | Method & path | Purpose | Success | Failure |
 | --- | --- | --- | --- |
 | `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt,heartbeatAt,agentId,staleCount,creditsUsed,costUsd,costMeasured}], count}` | `401`, `503` |
-| `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE}` where `PAGE = {items:[…], total, page, pages, perPage}` | `401`, `503` |
+| `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE, queue:{…}, waiting}` where `PAGE = {items:[…], total, page, pages, perPage}` and `queue` is the stall snapshot the Queue banner reads | `401`, `503` |
 | `POST /api/tasks/bulk` | Admin dashboard action for selected tasks. Body `{taskIds:[…], action:"requeue"|"complete"}`; `requeue` resets tasks to `ready`, while `complete` marks them `done` | `200 {action,count,tasks:[…]}` | `400 invalid_request`, `403 forbidden` (non-admin dashboard session), `401`, `503` |
 | `GET /api/stats` | Aggregated statistics over the whole queue — powers the Stat tab | `200 {totals:{ready,running,done,total,apps,users,avgCompleteSeconds,costUsd,costRateUsdPerHour}, byApp:[{app,total,ready,running,done,cost}], byUser:[{user,total,done,cost}], byDay:[{date,created,completed}], byWeek:[{week,created,completed}]}`; `cost`/`costUsd` are USD priced from task runtime (see [Task cost](#task-cost)); time buckets are UTC (day series capped to the last 60, week series to the last 26) | `401`, `503` |
 | `POST /api/tasks` | Create a task (optionally with attached pictures) | `201 {taskId,title,payload,priority,status,createdAt,pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
 | `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
 | `DELETE /api/tasks/{taskId}` | **Claim by id.** Atomic `ready → running`, returns the task | `200 {taskId, task:{…}}` | **`404 {error:"not_found", taskId}`** already claimed/gone; `401`, `503` |
-| `POST /api/agents/{agentId}/wait` | **The agent's one call.** Upserts the registration, refreshes every task the agent holds, then **long-polls** until a claimable task exists and claims it atomically. Body `{name, model, waitSeconds?}` (`waitSeconds` clamped to `[0, waitMaxSeconds]`) | **Always `200`** `{agent, task\|null, taskId\|null, reason, ready, claimable, readyModels, waiting, warning?, heartbeatEverySeconds, taskStaleTimeoutSeconds, agentDocVersion}`; `reason` ∈ `claimed`/`timeout`/`busy`/`no-wait` | `400 invalid_request` (missing `name`/`model`, non-numeric `waitSeconds`), `401`, `503` |
-| `GET /api/agents/{agentId}/queue` | Read-only "is there work for me?" — the same counts without claiming | `200 {agentId, model, ready, claimable, readyModels, waiting}` | `404 not_found` (unregistered), `401`, `503` |
+| `POST /api/agents/{agentId}/wait` | **The agent's one call.** Upserts the registration, refreshes every task the agent holds, then **long-polls** until a claimable task exists and claims it atomically. Body `{name, model, waitSeconds?}` (`waitSeconds` clamped to `[0, waitMaxSeconds]`) | **Always `200`** `{agent, task\|null, taskId\|null, reason, ready, claimable, readyModels, readyOldestAgeSeconds, unservedModels, liveAgentModels, stalled, waiting, warning?, heartbeatEverySeconds, taskStaleTimeoutSeconds, agentDocVersion}`; `reason` ∈ `claimed`/`timeout`/`busy`/`no-wait` | `400 invalid_request` (missing `name`/`model`, non-numeric `waitSeconds`), `401`, `503` |
+| `GET /api/agents/{agentId}/queue` | Read-only "is there work for me?" — the same counts without claiming | `200 {agentId, model, ready, claimable, readyModels, readyOldestAgeSeconds, unservedModels, liveAgentModels, stalled, waiting}` | `404 not_found` (unregistered), `401`, `503` |
 | `POST /api/tasks/claim` | **Atomic "next task"** — server picks + transitions one. Body may carry `{agentId}` (or `X-MasterBuilder-Agent-ID`), which is stamped on the task and binds its liveness to that agent. Optional `waitSeconds` long-polls exactly like `/wait`. Runs the stale sweep first | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
 | `POST /api/tasks/{taskId}/heartbeat` | **"Still working this."** Refreshes a **running** task's `heartbeat_at`; optional body `{agentId}` is recorded on the task | `200 {taskId, task:{…}}` | **`404`** if the task is not running (completed, or already requeued as stale — the worker must stop); `400 invalid_request` (bad `agentId`); `401`, `503` |
 | `POST /api/tasks/reclaim-stale` | **Requeue abandoned tasks now.** Runs the stale sweep on demand; optional body `{timeoutSeconds}` (≥ one heartbeat interval) overrides the silence threshold | `200 {reclaimed:[{task}], count, timeoutSeconds}` | `400 invalid_request` (non-numeric or below one heartbeat interval); `401`, `503` |
@@ -924,6 +925,20 @@ deadline file, a dropped registration).
 A blocking foreground call cannot fail quietly, because **failing is returning**, and the agent is
 sitting on the result. That property is the whole design.
 
+> **That property has a precondition the first version left implicit, and it broke.** "Failing is
+> returning" only holds while the *caller* survives to receive the return. A CLI host is entitled to
+> destroy a backgrounded command when the turn that launched it ends, and when it did, the wait
+> vanished with no exit, no output and no notification — having already claimed a task. So the
+> silence moved from a background poller into the host's shell lifetime, one level down, and looked
+> exactly the same from the queue.
+>
+> `agent.md` v2 closes it from the client side with three rules: the wait is **bounded**
+> (`-MaxSeconds`) so it returns into a live turn rather than being reaped; the claim is **written to
+> disk before it is printed**, and recovered on the next re-arm, so a claim cannot die with the
+> process that made it; and every turn **starts by proving** the waiter is alive instead of assuming
+> it. The server side is [`stalled`](#a-stranded-queue-is-a-fact-not-an-inference), which makes the
+> same failure visible from outside even when the agent cannot report it.
+
 ### The pieces
 
 | Piece | Where | Why it is like that |
@@ -948,7 +963,44 @@ for"*. Those demand opposite responses and used to be the same `204`.
 
 When `ready > claimable` the response carries an explicit `warning` naming the mismatch and the
 models actually queued. That condition is always a model mismatch, and it is the one that let a full
-queue sit untouched while an agent reported no work.
+queue sit untouched while an agent reported no work. The warning also reports how long the oldest
+ready task has waited, and names any `unservedModels` (below).
+
+### A stranded queue is a fact, not an inference
+
+`queue_snapshot()` also answers the question one level up — **is anything actually listening?** —
+because "there is work for you" and "there is work and nobody alive to take it" looked identical from
+every surface we had.
+
+| Field | Source |
+| ----- | ------ |
+| `readyOldestAgeSeconds` | `min(created_at)` over `ready` rows. |
+| `unservedModels` | Ready models whose normalised key is not in `_live_agent_model_keys()` — agents whose `last_seen_at` is within `HEARTBEAT_TIMEOUT_SECONDS`. |
+| `liveAgentModels` | That live key set. |
+| `stalled` | `unservedModels` non-empty, **or** ready rows exist with no live agent at all (which strands untargeted tasks too). |
+
+`_model_key()` is the third member of the `_normalise_model` / `_MODEL_KEY_SQL` family and must fold
+identically to both — a stall computed on a different folding would be a false alarm, and a false
+alarm on this banner is worse than none.
+
+It is surfaced in four places, deliberately:
+
+- **`GET /config`** — inside a `queue` object, and this endpoint takes **no token**. The failure it
+  exists to expose is every worker having died, and in that state there may be nobody left holding a
+  token to ask on the queue's behalf. It degrades to `null`s rather than raising, because `/config`
+  must answer with the database down.
+- **`GET /api/board`** — the dashboard already polls this every 5 s, so the banner costs no extra
+  request.
+- **`POST /api/agents/{id}/wait`** and **`GET /api/agents/{id}/queue`** — inline, so a live agent can
+  report a peer's death.
+
+> **Why it exists.** A worker parked on `/wait` inside a process its host later destroyed left no
+> trace: it stopped heartbeating and dropped out of the directory 120 s later. Pending rows sitting
+> in a table are exactly what a *healthy* queue looks like, so a claimable task aged for over an hour
+> and the only reason anyone noticed was a human re-reading the dashboard. Worse, the dead waiter had
+> already **claimed** a task, so the work left the ready queue entirely and burned the full 30-minute
+> stale timeout before being requeued. `agent.md` §0.1 is the client half of this fix; `stalled` is
+> the half that makes it visible from outside.
 
 ### Model names are matched normalised
 
@@ -1021,6 +1073,18 @@ no two workers ever get the same task.
   with `400`; completing still records `creditsUsed`. Separately, an ordinary `GET /api/board`
   (no reclaim call at all) requeues a 45-minute-old task, and the 60-second throttle suppresses the
   next sweep.
+- **Dispatch, stall detection and claim recovery** (31 assertions against local Postgres through the
+  real Flask routes): `python tools/check_masterbuilder_dispatch.py http://127.0.0.1:9007`. Ready
+  work with no live agent is `stalled` and names its `unservedModels`; a *wrong-model* live agent
+  still counts as stalled; a **differently-spelled** live registration (`Claude_Opus 5`) does **not**,
+  so the banner cannot cry wolf on a healthy queue; an untargeted task is stranded only when nothing
+  at all is alive; an empty queue is never stalled and reports a `null` age. The same facts reach
+  `/config` (**without a token**, and carrying `agentDocVersion: 2`), `/api/board`, `/wait` (whose
+  `warning` names both the mismatch and the stranded model) and `/queue` (`404` for an unknown
+  agent). For recovery it pins the response *shape* the wait script depends on: `GET /api/tasks/{id}`
+  **nests** the task under `.task`, reading it flat yields nothing, and a completed claim reads back
+  as `done` — the first implementation read it flat and would have discarded every recoverable claim
+  while reporting success.
 - DB-down path returns `503` on every `/api` route while `/health` stays `200` and the dashboard page
   still renders.
 - **Contrast in both colour schemes**: `python test_mb_contrast.py http://127.0.0.1:9013` renders the
@@ -1043,6 +1107,15 @@ no two workers ever get the same task.
   the queue, so on a completely idle queue an abandoned task is requeued the moment the next agent
   polls rather than exactly at the 30-minute mark. That is harmless (the only consumer is an agent
   asking for work) but it is not a wall-clock guarantee.
+- **`stalled` is reported, not acted on.** The dashboard shows a banner and `/wait` warns, but
+  nothing escalates: no email, no webhook, no auto-requeue. If every worker dies at 3 a.m. the queue
+  still waits for a human to look. An alert on `/config.queue.stalled` (which needs no token) is the
+  obvious next step, and deliberately out of scope here.
+- **A claim is still recoverable only by the agent that made it.** `mb-claim.json` lives on the
+  worker's disk, so a claim is lost for good if that machine is gone — the 30-minute stale timeout
+  remains the only backstop for that case. Shortening it on the evidence of a dead *agent*
+  registration was considered and rejected: an agent legitimately mid-build heartbeats every 10
+  minutes, so a 2-minute agent-liveness window would reclaim live work.
 - **AirPods detection is by device label**, because a browser exposes no "this input is Bluetooth"
   flag. A headset whose OS label matches none of the known words (a renamed device, an unusual
   locale) is treated as an ordinary mic — it still works, it just is not badged or preferred. A

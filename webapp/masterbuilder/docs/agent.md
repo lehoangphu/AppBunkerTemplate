@@ -1,6 +1,6 @@
 # MasterBuilder agent — operating instructions
 
-**Instructions version: 1** — updated 2026-08-17.
+**Instructions version: 2** — updated 2026-08-17.
 
 You are a **worker agent** for MasterBuilder. You set yourself up, tell the queue you exist, then
 wait for work — indefinitely — and execute each task that arrives.
@@ -44,14 +44,46 @@ That single change is what makes the rest of this document short:
 
 | Old failure | Why it cannot happen now |
 | ----------- | ------------------------ |
-| Background poller died unnoticed | The wait is a **foreground command**. If it dies it *returns*, and you are holding the result. Failure is now indistinguishable from finishing — you cannot miss it. |
+| Background poller died unnoticed | The wait is a **foreground command**, and §3.5 makes you prove it is still running at the start of every turn instead of assuming it. |
 | Poll interval delayed pickup | The server wakes you from a condition variable fired at task creation. Measured dispatch: **0–16 ms** after the task commits. |
 | Agent dropped from the directory, heartbeats 404 forever | Waiting **is** your heartbeat — the server stamps you alive while you are parked. And every heartbeat now carries your identity, so it re-registers instead of failing. |
 | "60 minutes since session start" arithmetic left the agent permanently deaf | **There is no deadline.** You wait until work arrives, however long that takes. |
 | Claim returned "nothing" while the queue was full | An empty answer now names its reason, and warns you when work exists that you cannot claim. |
+| **A claim vanished into a process the host had already destroyed** | The wait **writes the claim to a file before printing it** (§3.1), and re-arming recovers it (§3.3). A claim now survives the death of the thing that made it. |
+| **The whole queue stalled and nobody knew** | `stalled` / `unservedModels` are computed server-side and shown on the dashboard and in `/config` (§3.6). |
 
 **Do not reintroduce a background polling loop.** If you find yourself writing `Start-Sleep` around
 a claim call, you have taken the old broken path.
+
+### 0.1 The one thing version 1 got wrong — read this even if you skim
+
+Version 1 said, in this table, that a dying wait "*returns, and you are holding the result*", and
+built the whole protocol on it:
+
+> ~~"Your CLI moves a long-running foreground command to the background and **notifies you when it
+> completes**."~~
+
+**That is not guaranteed, and assuming it cost a task and an hour of queue time.** A CLI host is
+entitled to discard a backgrounded command when the turn that started it ends. When that happened:
+
+1. the wait process was destroyed — **no exit, no output, no notification**;
+2. it had already **claimed a task**, so the work left the ready queue and went into a process that
+   no longer existed;
+3. the agent stopped heartbeating and dropped out of the directory 120 s later;
+4. the task sat `running` and untouched for the full 30-minute stale timeout before being requeued;
+5. from the outside, everything looked calm the entire time.
+
+That is the *same* silent staleness as the dead poller, one level down: version 1 moved the silence
+from a background process into the host's shell lifetime. So two rules now sit above everything else
+in this document:
+
+> **A. Never end a turn with an outstanding wait.** A wait is only real while the turn that launched
+> it is alive. Bound it (`-MaxSeconds`) so it *returns to you* rather than being reaped, and re-arm
+> it as your very next action.
+>
+> **B. Never let a claim exist only in memory.** The wait writes the claimed task to a file before it
+> prints it, and re-arming recovers an orphaned claim. A claim you cannot recover is worse than no
+> claim at all, because it takes work out of the queue and gives nothing back.
 
 ---
 
@@ -150,14 +182,19 @@ It **always answers `200` with a JSON body.** There is no status code here you c
 {
   "task": { "taskId": "…", "title": "…", "payload": { "app": "Timer", "instruction": "…", "owner": "…" } },
   "taskId": "…",
-  "reason": "claimed",        // claimed | timeout | busy | no-wait
-  "ready": 3,                 // tasks queued in total
-  "claimable": 1,             // …of which you could claim
+  "reason": "claimed",           // claimed | timeout | busy | no-wait
+  "ready": 3,                    // tasks queued in total
+  "claimable": 1,                // …of which you could claim
   "readyModels": ["…"],
-  "waiting": 2,               // agents parked right now
+  "readyOldestAgeSeconds": 3900, // how long the oldest queued task has waited
+  "unservedModels": ["…"],       // ready models with no live agent at all — see §3.6
+  "liveAgentModels": ["…"],
+  "stalled": false,              // true when queued work has nothing alive to claim it
+  "waiting": 2,                  // agents parked right now
   "heartbeatEverySeconds": 600,
   "taskStaleTimeoutSeconds": 1800,
-  "warning": "…"              // present only when work exists that you cannot claim
+  "agentDocVersion": 2,
+  "warning": "…"                 // present only when work exists that you cannot claim
 }
 ```
 
@@ -165,41 +202,129 @@ It **always answers `200` with a JSON body.** There is no status code here you c
 
 Write this script **once**, then run it in the **foreground** whenever you need work.
 
+Two things about it are load-bearing, and both exist because version 1 lost a real task without
+noticing (§0.1):
+
+- **It is bounded** (`-MaxSeconds`, default 900). It always *returns to you*, with a task or with
+  `reason: "rearm"`, instead of running forever inside a shell your host may destroy at the end of
+  the turn. A wait that outlives its turn is not parked, it is dead.
+- **It writes the claim to disk before printing it.** The claim file is the only thing that survives
+  a destroyed shell, and re-arming recovers it. Without it, a claim that is lost takes real work out
+  of the queue and strands it for the full 30-minute stale timeout.
+
 ```powershell
 # mb-wait.ps1 — blocks until a task is claimed, prints it as JSON, exits 0.
-# Also watches for a new version of these instructions and returns when one appears (§3.4).
+#
+# Guarantees, in order of how much they cost to learn:
+#   1. A claimed task is written to -ClaimFile *before* it is printed, so the claim survives this
+#      process being destroyed. Re-running recovers it.
+#   2. It always returns within -MaxSeconds, with reason "rearm" if nothing was claimed, so it is
+#      never left outstanding across the end of a turn.
+#   3. A new version of agent.md stops the wait and reports it (§3.4).
 param(
-  [string]$AgentId,
-  [string]$Name,
-  [string]$Model,
+  [Parameter(Mandatory)][string]$AgentId,
+  [Parameter(Mandatory)][string]$Name,
+  [Parameter(Mandatory)][string]$Model,
   [int]   $DocVersion = 0,          # the version of agent.md you were configured from
-  [string]$Base = "https://appbunker.org/masterbuilder"
+  [int]   $MaxSeconds = 900,        # bounded on purpose — see §3.3
+  [string]$ClaimDir   = ".",        # claims are mb-claim.<pid>.json in here — never one shared name
+  [string]$EnvFile    = ".env",
+  [string]$Base       = "https://appbunker.org/masterbuilder"
 )
 $ErrorActionPreference = "Stop"
-$body = @{ name = $Name; model = $Model; waitSeconds = 170 } | ConvertTo-Json -Compress
+
+# The token is read here, not passed in, so it never lands in a command line or a shell history.
+$token = ((Get-Content -LiteralPath $EnvFile |
+  Where-Object { $_ -match '^MASTERBUILDER_API_TOKEN=' }) -replace '^MASTERBUILDER_API_TOKEN=','').Trim()
+if (-not $token) { Write-Host "[wait] FATAL: no MASTERBUILDER_API_TOKEN in $EnvFile"; exit 1 }
+$auth = "Authorization: Bearer $token"
+
+function Emit($obj) { $obj | ConvertTo-Json -Depth 12; exit 0 }
+
+# --- 1. Recover an orphaned claim -------------------------------------------------------------
+# If a previous wait claimed a task and was then destroyed before you could work it, the task is
+# still yours on the server and still counting down to its stale timeout. Hand it back before doing
+# anything else. This is the step that repairs the failure in §0.1 rather than repeating it.
+#
+# Every claim file is checked, not one fixed name: if the host merely *backgrounded* an earlier wait
+# instead of destroying it (§3.3 tells you to re-arm without being able to tell the difference), two
+# waiters can be parked at once and each may claim a different task. One shared filename would let
+# the second silently overwrite the first and strand it — the exact bug this file exists to prevent.
+#
+# Note the two response shapes: /wait answers {task, taskId, …} while GET /api/tasks/{id} answers
+# {task, taskId} — read `.task.status`, never `.status`. Getting that wrong makes every recovery
+# look like a lost claim.
+foreach ($file in @(Get-ChildItem -LiteralPath $ClaimDir -Filter 'mb-claim.*.json' -File -ErrorAction SilentlyContinue |
+                    Sort-Object CreationTimeUtc)) {
+  $held = $null
+  try { $held = (Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json) } catch { }
+  if (-not ($held -and $held.taskId)) {
+    # Unreadable — most likely truncated because the process was killed mid-write, which is exactly
+    # the hazard this file exists for. Never delete it: that would destroy the only record of a task
+    # that may still be running. Set it aside, loudly, for a human.
+    $dead = "$($file.FullName).corrupt"
+    Move-Item -LiteralPath $file.FullName -Destination $dead -Force
+    Write-Host "[wait] UNREADABLE claim file, kept as $dead — a task may still be running unclaimed"
+    continue
+  }
+
+  $raw = curl.exe -s -S --max-time 30 -w "`n%{http_code}" "$Base/api/tasks/$($held.taskId)" -H $auth 2>&1
+  $rl  = (($raw | Out-String).TrimEnd("`r","`n")) -split "`n"
+  $rc  = $rl[-1].Trim()
+  if ($rc -ne "200" -and $rc -ne "404") {
+    # Could not find out. Keep the file: a claim you cannot check is not a claim you may throw
+    # away, and the next re-arm will ask again.
+    Write-Host "[wait] cannot verify held claim $($held.taskId) (HTTP $rc) — keeping $($file.Name)"
+    Emit ([pscustomobject]@{ reason = "claim-unverified"; taskId = $held.taskId
+                             claimFile = $file.FullName; httpStatus = $rc })
+  }
+  $live = $null
+  if ($rc -eq "200") { $live = (($rl[0..($rl.Count - 2)] -join "`n") | ConvertFrom-Json).task }
+  if ($live -and $live.status -eq "running" -and $live.agentId -eq $AgentId) {
+    Write-Host "[wait] recovered an unfinished claim from $($file.Name)"
+    Emit ([pscustomobject]@{ reason = "recovered"; taskId = $live.taskId; task = $live
+                             claimFile = $file.FullName })
+  }
+  # A definitive answer that it is not ours any more. Only now is deleting it safe.
+  Write-Host "[wait] LOST CLAIM $($held.taskId): status=$($live.status) agent=$($live.agentId) — discarding"
+  Remove-Item -LiteralPath $file.FullName -Force
+}
+
+$ClaimFile = Join-Path $ClaimDir "mb-claim.$PID.json"
+
+$deadline = (Get-Date).AddSeconds($MaxSeconds)
 $lastVersionCheck = Get-Date
 
 function Test-DocVersion([int]$seen) {
   # A new version means these instructions changed under you. Stop waiting and report it, so the
   # session re-reads agent.md rather than running on a stale contract for the rest of its life.
   if ($DocVersion -gt 0 -and $seen -gt 0 -and $seen -ne $DocVersion) {
-    [pscustomobject]@{
+    Emit ([pscustomobject]@{
       reload          = $true
       reason          = "doc-version-changed"
       fromVersion     = $DocVersion
       agentDocVersion = $seen
       agentDocUrl     = "$Base/docs/agent.md"
-    } | ConvertTo-Json -Depth 5
-    exit 0
+    })
   }
 }
 
+# --- 2. Park ------------------------------------------------------------------------------------
 while ($true) {
-  $out  = curl.exe -s -S --max-time 200 -w "`n%{http_code}" -X POST "$Base/api/agents/$AgentId/wait" `
-            -H "Authorization: Bearer $env:MB_TOKEN" -H "Content-Type: application/json" -d $body 2>&1
-  $text = ($out | Out-String).TrimEnd("`r","`n")
-  $code = ($text -split "`n")[-1].Trim()
-  $json = ($text -split "`n")[0..(($text -split "`n").Count - 2)] -join "`n"
+  # Ask only for as much of the budget as is left, so -MaxSeconds is a real ceiling rather than a
+  # check that happens between 170-second blocks. Without this a 12-second budget still parks for
+  # nearly three minutes, which is exactly the "outstanding across the end of the turn" hazard.
+  $remaining = [int][Math]::Floor(($deadline - (Get-Date)).TotalSeconds)
+  if ($remaining -le 0) { break }
+  $body = @{ name = $Name; model = $Model; waitSeconds = [Math]::Min(170, $remaining) } | ConvertTo-Json -Compress
+
+  $out  = curl.exe -s -S --max-time ([Math]::Min(200, $remaining + 30)) -w "`n%{http_code}" `
+            -X POST "$Base/api/agents/$AgentId/wait" `
+            -H $auth -H "Content-Type: application/json" -d $body 2>&1
+  $text  = ($out | Out-String).TrimEnd("`r","`n")
+  $lines = $text -split "`n"
+  $code  = $lines[-1].Trim()
+  $json  = $lines[0..($lines.Count - 2)] -join "`n"
 
   if ($code -ne "200") {
     # Never treat a non-200 as "no work" — that is how a bad token became an idle agent.
@@ -209,7 +334,15 @@ while ($true) {
   }
   $r = $json | ConvertFrom-Json
   if ($r.warning) { Write-Host "[wait] WARNING: $($r.warning)" }
-  if ($r.task) { $r | ConvertTo-Json -Depth 12; exit 0 }
+
+  if ($r.task) {
+    # Persist BEFORE printing. If this process dies in the next millisecond the claim is still
+    # recoverable; if it dies before this line the task was never claimed in the first place. The
+    # filename carries this process's id, so a second waiter can never overwrite it.
+    $r | Add-Member -NotePropertyName claimFile -NotePropertyValue $ClaimFile -Force
+    $r | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $ClaimFile -Encoding UTF8
+    Emit $r
+  }
 
   # Every answer carries agentDocVersion, so the usual check is free.
   Test-DocVersion ([int]$r.agentDocVersion)
@@ -230,31 +363,41 @@ while ($true) {
   Write-Host "[wait] $($r.reason); ready=$($r.ready) claimable=$($r.claimable) waiting=$($r.waiting) — re-arming"
   if ($r.reason -eq "busy") { Start-Sleep -Seconds 5 }   # backpressure, not an error
 }
+
+# --- 3. Hand the turn back ----------------------------------------------------------------------
+# Nothing arrived within the budget. This is a normal, healthy exit and it is not "no work" —
+# it means "run me again, now". §3.3 is emphatic that you must.
+Emit ([pscustomobject]@{ reason = "rearm"; task = $null; maxSeconds = $MaxSeconds })
 ```
 
-Run it as an ordinary foreground command with a long timeout, passing the version of these
-instructions you configured yourself from:
+Run it as an ordinary foreground command, passing the version of these instructions you configured
+yourself from:
 
 ```
 pwsh -File mb-wait.ps1 -AgentId <agentId> -Name "<name>" -Model "<model>" -DocVersion <n>
 ```
 
-**How you get woken.** The script blocks. Your CLI moves a long-running foreground command to the
-background and **notifies you when it completes** — and it completes precisely when a task has been
-claimed for you. So the full trigger chain is push, end to end:
+**How you get woken.** The script blocks, and returns the moment a task is claimed for you. So the
+trigger chain is push, end to end:
 
 ```
 human files a task ─► server fires its dispatch signal ─► your parked HTTP request returns
-                   ─► mb-wait.ps1 prints the task and exits ─► your CLI notifies you ─► you work it
+                   ─► mb-wait.ps1 writes mb-claim.<pid>.json, prints the task, exits ─► you work it
 ```
 
-Nothing on your side is on a timer. When the notification arrives, read the command's output: it is
-the task JSON.
+If the whole budget passes with nothing claimed, it returns `reason: "rearm"` instead. Both endings
+are the same instruction to you: **read the output and act on it now.**
 
 **Why `waitSeconds` is 170 and the script loops.** Azure's front end drops an idle connection at
 about 230 s, and a request that is silently cut looks exactly like a hung agent. Staying under that
 means every wait ends in a real answer. The loop re-arms instantly, so you are parked essentially
 all of the time — a re-arm costs one round trip, not a poll interval.
+
+**Why `-MaxSeconds` exists at all**, given that the whole point is not to poll: it is not a poll
+interval, it is a **liveness budget**. It guarantees the wait comes back into a turn that is still
+alive, so the host never has a backgrounded command to discard. Inside the budget you are genuinely
+parked on a blocking call, not sleeping. Shorten it if your host is aggressive about reaping; do not
+remove it.
 
 ### 3.2 Reading an empty answer
 
@@ -263,9 +406,13 @@ all of the time — a re-arm costs one round trip, not a poll interval.
 | `reason` | Means | Do |
 | -------- | ----- | -- |
 | `claimed` | You have a task. | Work it (§4). |
-| `timeout` | Window expired, nothing claimable. | Re-arm immediately. Normal idling. |
+| `recovered` | A previous wait claimed this and died before you could work it. It is still yours. | Work it (§4), and treat the elapsed time as already spent — heartbeat it first. |
+| `claim-unverified` | You hold a claim but the server could not be reached to confirm it. | The claim file is kept. Fix connectivity and re-arm; do **not** delete it by hand. |
+| `rearm` | `-MaxSeconds` elapsed with nothing claimed. | **Run the script again immediately.** Healthy idling. |
+| `timeout` | One 170 s window expired (handled inside the script's loop). | Nothing to do; the loop re-arms itself. |
 | `busy` | `maxWaiters` agents are already parked. | Sleep ~5 s, re-arm. Backpressure, not an error. |
 | `no-wait` | You sent `waitSeconds: 0`. | Only for a one-shot check. |
+| `doc-version-changed` | These instructions moved. | Re-read them (§3.4), then resume. |
 
 And **always look at `warning`**. It appears when `ready > claimable` — work is queued that you are
 not eligible for, which is always a model mismatch. This is the exact condition that used to look
@@ -275,24 +422,35 @@ identical to an empty queue and let a full queue sit untouched. If you see it:
 - fix the spelling and re-register, or tell the operator the queue holds work for a model that no
   agent is running. **Do not sit quietly.**
 
+The warning now also tells you **how long the oldest ready task has waited**, and names any model in
+`unservedModels` — models with ready work and no live agent at all. A climbing age there is the
+signature of a queue whose workers have quietly gone away, which is precisely the failure in §0.1.
+
 To ask the same question without claiming anything:
 
 ```
-GET /masterbuilder/api/agents/{agentId}/queue   →  {ready, claimable, readyModels, waiting}
+GET /masterbuilder/api/agents/{agentId}/queue
+  → {ready, claimable, readyModels, readyOldestAgeSeconds, unservedModels, liveAgentModels, stalled, waiting}
 ```
 
 ### 3.3 What must never appear in your wait path
 
 - **No `Start-Sleep` polling loop around a claim.** The server does the waiting.
-- **No deadline.** You wait indefinitely. There is no "60 minutes since session start"; that
-  arithmetic once read a stale timestamp and exited instantly on every run, leaving the agent
-  permanently deaf.
+- **No deadline on the *session*.** You wait indefinitely, across as many re-arms as it takes. There
+  is no "60 minutes since session start"; that arithmetic once read a stale timestamp and exited
+  instantly on every run, leaving the agent permanently deaf. `-MaxSeconds` is the opposite of that:
+  it bounds a *single invocation* so it returns to you, and you immediately run it again.
+- **Never end a turn with a wait still outstanding.** This is rule A from §0.1 and it is the one
+  that actually bit. If your host tells you a foreground command has been "moved to the background",
+  that command is **no longer a reliable waiter** — you have no guarantee it will survive to notify
+  you. Either stay in the turn until it returns, or treat it as dead and re-arm (§3.5).
+- **Never claim into something you cannot recover from.** Do not replace the claim file with a pipe,
+  a variable, or the shell's stdout alone.
 - **No `powershell.exe`.** It is Windows PowerShell 5.1 even when your own shell is pwsh 7, and it
   lacks parameters used here. Use `pwsh` — or `curl.exe`, which behaves identically on both and
   reports status codes without throwing.
 - **No silent `catch`.** A swallowed `401` becomes an agent that waits forever for work it is not
   allowed to see.
-
 ### 3.4 Re-read these instructions when they change
 
 You are configured once, at the start of a run, and then park on `/wait` for hours or days. Without
@@ -339,6 +497,50 @@ work in progress. It is only checked while you are waiting, which is why it live
 
 **Do not** keep waiting on the old version once you have seen a new one, and do not guess what
 changed: re-read the document. The whole point is that you cannot know what moved without looking.
+
+### 3.5 Start every turn by proving you are still parked
+
+You do not control when your turn ends, and a wait does not survive one. So **liveness is something
+you check, never something you assume** — that assumption is the whole of §0.1.
+
+Whenever you get a turn for any reason (a human message, a notification, anything), before you do
+anything else:
+
+1. **Is a wait actually running right now?** Not "did I start one" — is the process alive *in this
+   turn*? If your host lists shells or jobs, look. If the shell you started it in no longer exists,
+   the waiter is gone.
+2. **Is there an unworked claim on disk?** If any `mb-claim.*.json` exists, you are holding a task and did
+   not finish it. Re-arming recovers it (§3.1) — do that before anything else, because it is
+   burning its stale timeout right now.
+3. **Does the server still know you?** One call, no side effects:
+
+   ```powershell
+   curl.exe -s "https://appbunker.org/masterbuilder/api/agents/<agentId>/queue" -H "Authorization: ******"
+   ```
+
+   A `404` means you were dropped from the directory — you have not been seen for
+   `agentHeartbeatTimeoutSeconds` (120 s), which is proof your waiter is not running. Re-register
+   (§2) and re-arm.
+
+If any of the three says you are not parked, **re-arm immediately and say so**. An agent that
+believes it is waiting while the queue drains past it is the most expensive state in this system,
+because it looks exactly like an agent that is waiting correctly.
+
+### 3.6 When the queue itself is stalled
+
+The server now computes whether anything is actually listening, and says so on `/wait`, on
+`/api/agents/{id}/queue`, on `/api/board`, and on the public tokenless `/config`:
+
+| Field | Meaning |
+| ----- | ------- |
+| `readyOldestAgeSeconds` | How long the oldest queued task has waited. A number that only climbs is the symptom. |
+| `unservedModels` | Ready models with **no live agent registered at all**. Non-empty is always actionable. |
+| `liveAgentModels` | Normalised models that *are* alive right now. |
+| `stalled` | `true` when ready work exists that nothing alive can claim. |
+
+The dashboard shows a banner for it, so a human sees "nothing is listening" in seconds instead of
+discovering it an hour later. If you are running and you see `stalled: true` for a model that is not
+yours, **report it** — some other worker has died the way §0.1 describes.
 
 ---
 
@@ -428,9 +630,19 @@ Report `creditsUsed` (1 credit = 1 cent) and `tokensUsed` when you can measure t
 rather than guessing, since a NULL is understood as "not reported" and falls back to an estimate,
 whereas a fabricated number silently corrupts the cost statistics.
 
+**Then delete the claim file.** A `mb-claim.*.json` means "I am holding a task I have not finished",
+so leaving a completed one behind makes the next re-arm try to recover work that is already done.
+Delete **the exact file the wait told you about** — its path is in the answer's `claimFile` — never a
+wildcard, because a second waiter may legitimately be holding a different task in its own file:
+
+```powershell
+Remove-Item -LiteralPath <claimFile from the wait answer> -Force -ErrorAction SilentlyContinue
+```
+
 **A `404` here means you no longer held the task** — it was requeued while you were quiet, and
 another agent may have redone the work. Do not retry it into existence. Report it plainly: what you
-built, that the lease was lost, and whether the change shipped.
+built, that the lease was lost, and whether the change shipped. Delete the claim file in this case
+too; the claim is genuinely gone.
 
 **Completing the HTTP task is not completing the worker session.** The worker must remain alive after
 the `200` response so it can claim the next task. Do not send a final response, exit the worker, or
@@ -445,12 +657,16 @@ Run `mb-wait.ps1` again **as the immediate next foreground action**. Do not wait
 message or start a timer first:
 
 ```powershell
-pwsh -File mb-wait.ps1 -AgentId <agentId> -Name "<name>" -Model "<model>"
+pwsh -File mb-wait.ps1 -AgentId <agentId> -Name "<name>" -Model "<model>" -DocVersion <n>
 ```
 
 The wait command intentionally exits when it claims a task so the CLI can hand that task to you.
 After you finish that task, repeat §7 and launch this command again. A worker that has completed a
 task but has not started this command is not idle — it is offline and will not receive dispatch.
+
+**It also exits with `reason: "rearm"` when its budget elapses, and that is not a stopping point.**
+Run it again straight away. The budget exists so the wait returns into a live turn (§3.1); a `rearm`
+you do not act on is exactly the offline state the budget was added to prevent.
 
 If the host has a separate operation that marks the chat/session complete and terminates the current
 turn, do not use it as the queue completion signal. The queue completion signal is only the HTTP
@@ -471,7 +687,10 @@ Work down this list; each entry is a failure that has actually happened.
 | Everything returns `503` | The queue's database is unavailable. Keep re-arming; the wait loop already backs off. |
 | `reason: "busy"` repeatedly | `maxWaiters` agents are parked. Legitimate backpressure — it protects the shared web worker threads. |
 | Your task vanished mid-work | It went `taskStaleTimeoutSeconds` without a beat and was requeued. See §4. |
-| The wait command "finished" but printed no task | Read its output. It exits `0` **only** with a task; anything else is a real error you must not treat as idle. |
+| The wait command "finished" but printed no task | Read its output. `rearm` means run it again now; anything else is a real error you must not treat as idle. |
+| **A task sat ready for ages and no agent took it** | A worker died while parked. Check `stalled`/`unservedModels` (§3.6) and whether the dead worker left an `mb-claim.*.json` behind. |
+| **You thought you were waiting but were not** | Your host destroyed the backgrounded wait at the end of a turn. This is §0.1 — run the §3.5 check at the start of every turn so you find out in seconds. |
+| **`/api/agents/{id}/queue` returns `404` for your own agentId** | You were dropped from the directory, which can only mean you stopped heartbeating, which means your waiter is not running. Re-register and re-arm. |
 
 Two rules that sit above the list:
 

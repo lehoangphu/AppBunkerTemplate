@@ -86,6 +86,8 @@
       "task.untitled": "(untitled)",
       "table.empty": "Nothing here.",
       "board.unavailable": "The queue is unavailable right now.",
+      "board.stalledModels": "Nothing is listening. {n} task(s) queued (oldest {mins} min) for {models}, and no agent running that model is alive.",
+      "board.stalledNone": "Nothing is listening. {n} task(s) queued (oldest {mins} min) and no agent is alive.",
       "err.chooseApp": "Choose an app, or name the new app to create.",
       "err.instructionRequired": "A task instruction is required.",
       "add.success": "Added to the queue.",
@@ -208,6 +210,8 @@
       "task.untitled": "(chưa có tiêu đề)",
       "table.empty": "Không có gì ở đây.",
       "board.unavailable": "Hàng đợi hiện không khả dụng.",
+      "board.stalledModels": "Không có tác nhân nào đang lắng nghe. {n} công việc đang chờ (lâu nhất {mins} phút) cho {models}, và không có tác nhân nào chạy mô hình đó còn sống.",
+      "board.stalledNone": "Không có tác nhân nào đang lắng nghe. {n} công việc đang chờ (lâu nhất {mins} phút) và không có tác nhân nào còn sống.",
       "err.chooseApp": "Hãy chọn một ứng dụng, hoặc đặt tên cho ứng dụng mới cần tạo.",
       "err.instructionRequired": "Cần có nội dung công việc.",
       "add.success": "Đã thêm vào hàng đợi.",
@@ -303,6 +307,7 @@
 
   const count = document.getElementById("mb-count");
   const boardError = document.getElementById("mb-board-error");
+  const stalledNote = document.getElementById("mb-stalled");
   const addForm = document.getElementById("mb-add");
   const addNote = document.getElementById("mb-add-note");
   const appSelect = document.getElementById("mb-app");
@@ -944,6 +949,26 @@
     syncSelectionUi();
   }
 
+  // A queue with work in it and nothing alive to claim it is the failure this banner exists for.
+  // It reads exactly like a healthy queue from the Pending table — rows sit there looking normal —
+  // and the only way anyone found out was by noticing hours later that a task had never moved.
+  // `stalled` is computed server-side from live agent registrations, so this is a fact, not a guess.
+  function renderStalled(queue) {
+    if (!stalledNote) {
+      return;
+    }
+    if (!queue || !queue.stalled) {
+      stalledNote.hidden = true;
+      return;
+    }
+    const models = queue.unservedModels || [];
+    const mins = Math.floor((queue.readyOldestAgeSeconds || 0) / 60);
+    stalledNote.textContent = models.length
+      ? t("board.stalledModels", { n: queue.ready, mins: mins, models: models.join(", ") })
+      : t("board.stalledNone", { n: queue.ready, mins: mins });
+    stalledNote.hidden = false;
+  }
+
   async function refresh() {
     const params = new URLSearchParams({ perPage: String(PER_PAGE) });
     params.set("pendingPage", String(pageState.pending));
@@ -957,6 +982,7 @@
       return;
     }
     boardError.hidden = true;
+    renderStalled(body.queue);
     const counts = body.counts || {};
     // The tab badge tracks pending tasks specifically.
     count.textContent = String(counts.ready || 0);
