@@ -51,7 +51,7 @@ to the card's top-right corner, out of flow, so the tables begin at the top of t
 42px down it. Nothing can collide with it: the bulk-actions row is hidden until a row is selected,
 the first table's head is a short "Pending 0" on the left, and both reserve a right gutter anyway.
 Every visible row has a selection checkbox, and each table header can
-select or clear the visible page. Selection is retained across pages. For an administrator, selecting
+select or clear the visible page. Selection is retained across pages. For a signed-in user, selecting
 one or more rows reveals an **Action** control with **Requeue** and **Mark as done** choices; applying
 one action posts all selected ids together, then refreshes every table. Requeue resets a task to
 `ready` and clears its run timestamps and measured usage; Mark as done sets `done` and stamps completion.
@@ -61,8 +61,10 @@ controls**, at any page count (see
 [The pager is windowed because a flex row will not tell you it overflowed](#the-pager-is-windowed-because-a-flex-row-will-not-tell-you-it-overflowed)).
 Agents still claim and complete work programmatically (`POST /api/tasks/claim`, `DELETE
 /api/tasks/{taskId}`, `POST /api/tasks/{taskId}/complete`). Queue actions are restricted to an
-administrator session or a direct bearer-token operator; same-origin browser fetches remain authorised
-for reads even when a token is set.
+authenticated dashboard session or a direct bearer-token operator; same-origin browser fetches remain
+authorised for reads even when a token is set. When Google sign-in is configured, the action controls
+are available to any signed-in user; when it is not configured, the existing open dashboard behavior
+remains.
 
 The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
 **Completed** — Task, Owner, Completed, Running, Waiting, **Cost**. In **Pending** and **Running**
@@ -738,7 +740,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 | --- | --- | --- | --- |
 | `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt,heartbeatAt,agentId,staleCount,creditsUsed,costUsd,costMeasured}], count}` | `401`, `503` |
 | `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE, queue:{…}, waiting}` where `PAGE = {items:[…], total, page, pages, perPage}` and `queue` is the stall snapshot the Queue banner reads | `401`, `503` |
-| `POST /api/tasks/bulk` | Admin dashboard action for selected tasks. Body `{taskIds:[…], action:"requeue"|"complete"}`; `requeue` resets tasks to `ready`, while `complete` marks them `done` | `200 {action,count,tasks:[…]}` | `400 invalid_request`, `403 forbidden` (non-admin dashboard session), `401`, `503` |
+| `POST /api/tasks/bulk` | Dashboard action for selected tasks. Body `{taskIds:[…], action:"requeue"|"complete"}`; `requeue` resets tasks to `ready`, while `complete` marks them `done` | `200 {action,count,tasks:[…]}` | `400 invalid_request`, `403 forbidden` (unsigned dashboard session when auth is enabled), `401`, `503` |
 | `GET /api/stats` | Aggregated statistics over the whole queue — powers the Stat tab | `200 {totals:{ready,running,done,total,apps,users,avgCompleteSeconds,costUsd,costRateUsdPerHour}, byApp:[{app,total,ready,running,done,cost}], byUser:[{user,total,done,cost}], byDay:[{date,created,completed}], byWeek:[{week,created,completed}]}`; `cost`/`costUsd` are USD priced from task runtime (see [Task cost](#task-cost)); time buckets are UTC (day series capped to the last 60, week series to the last 26) | `401`, `503` |
 | `POST /api/tasks` | Create a task (optionally with attached pictures) | `201 {taskId,title,payload,priority,status,createdAt,pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
 | `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
