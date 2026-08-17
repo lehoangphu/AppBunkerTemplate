@@ -65,8 +65,11 @@ administrator session or a direct bearer-token operator; same-origin browser fet
 for reads even when a token is set.
 
 The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
-**Completed** — Task, Owner, Completed, Running, Waiting, **Cost**. In every table the timestamp cell
-stacks the local timestamp over the task's model name (or the any-model label for legacy tasks). The
+**Completed** — Task, Owner, Completed, Running, Waiting, **Cost**. In **Pending** and **Running**
+the timestamp cell stacks the local timestamp over the task's model name (or the any-model label for
+legacy tasks) — there it says which model the task is filed against, and which one is holding it.
+**Completed** does not, because its cost cell carries the model instead, where the name and the
+number are worth reading together. The
 **Task** cell shows a
 single line: the **target app name in bold** (from `payload.app`, falling back to `title`), prefixed
 in front of the auto-generated `payload.taskTitle`. Older tasks with no `taskTitle` show just the
@@ -75,15 +78,34 @@ task id are **not** shown in the cell. Timestamp columns (Added / Claimed /
 Completed) render in the **viewer's local time** (`new Date(iso).toLocaleString()`). The two
 duration columns are **computed client-side** from the stored timestamps: **Running** = `completed −
 claimed` (how long it ran), **Waiting** = `claimed − created` (how long it waited before running),
-formatted compactly (`8s`, `3m 12s`, `1h 5m`, `2d 3h`). The **Cost** column shows that task's own USD
-cost (see [Task cost](#task-cost)), priced the same way as the Stat tab total; a cost
-from **measured** spend is shown exactly (`$4.80`) while a **runtime-estimated** cost is prefixed with
-`~` and muted (`~$0.35`), so every completed task carries a cost even when the worker reported none.
-When the worker reports total LLM tokens, the count is shown on the same line as the cost (for
-example, `~$0.35 · 12,345 tokens`); older tasks without usage data keep showing only the cost.
-The model is shown in the timestamp cell for every board, so it is visible for pending and running
-tasks as well as completed ones. The cost cell contains only the amount, optional token count and
-measured-credit detail.
+formatted compactly (`8s`, `3m 12s`, `1h 5m`, `2d 3h`).
+
+### The cost cell
+
+Three stacked lines, and the order is the point:
+
+```
+$10.79 · 18,235,478 tokens     ← what it cost and what it used
+1078.81 credits measured        ← only when the worker reported real spend
+claude-opus-5                   ← which model actually ran it
+```
+
+The model comes from the completing agent's registration (`agentId` on `POST /complete`), so it is
+the model that **did the work** rather than the one the task was filed against — the two differ
+whenever a task is queued as "any model". A finished task with no model shows `—`, not the any-model
+label: on a completed row that is not "any model would do", it is "the worker never said", and the
+row has lost its audit trail.
+
+A **measured** cost is shown exactly (`$10.79`); a **runtime-estimated** one is prefixed with `~`,
+muted, and its tooltip says what it is an estimate *of*. That wording is deliberate. An unreported
+task is priced `runtime_hours × MASTERBUILDER_COST_USD_PER_HOUR`, which is a **different quantity**,
+not an approximation of the same one: measured on a real task, the estimate said **$1.91** where the
+actual model spend was **$10.79**, because most of the wall clock was CI and deploys rather than
+model calls. Calling that merely "estimated" invited it to be read as an approximate LLM bill.
+
+The fix is for workers to report: `webapp/masterbuilder/tools/task_spend.py` sums the agent's own
+usage from the local session store and prints the exact `complete` body, so there is no arithmetic
+left to get wrong. See [Reporting Azure AI credit spend](docs/api.md) — §9.
 
 **Stat** (to the right of Queue) is a read-only dashboard over the whole queue, served by one
 `GET /api/stats` call. At the top, eight **summary cards**: total tasks, pending, running, completed,

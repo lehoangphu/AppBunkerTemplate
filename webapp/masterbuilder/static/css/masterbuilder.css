@@ -775,6 +775,16 @@
   color: var(--muted);
 }
 
+/* Which LLM actually ran the task. Kept on its own line under the price rather than beside it: a
+   model name is long enough to wrap the cost column, and a wrapped price reads as two numbers. */
+.mb-cost-model {
+  margin-top: 0.1rem;
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-variant: tabular-nums;
+  word-break: break-word;
+}
+
 .mb-cell-title {
   font-weight: 400;
   word-break: break-word;
