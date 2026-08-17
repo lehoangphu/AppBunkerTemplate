@@ -65,7 +65,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from . import canon, patterns, relations, synthesis
+from . import canon, patterns, relations, sources, synthesis
 
 # --- Tokens ---------------------------------------------------------------------------------------
 
@@ -241,21 +241,47 @@ def _claim_id(kind: str, key: str = "", *, fact_ids=(), layer_signature=None,
 
 
 def _fact_source_ids(family: str, detail: dict) -> tuple[str, ...]:
-    """Where a fact's authority comes from — the family's registry entry, plus its own if it has one.
+    """Where a fact's authority comes from — scoped to the proposition, not to the whole engine.
 
     The fifth defect: 119 of 151 approved claims carried ``sourceIds: []`` while
     ``canon.FACT_SOURCES`` knew the source for every family. The claim was reading only
     ``detail["sourceId"]``, which most families never set, so the provenance the snapshot already
     had never reached the claim that needed it. A source is a property of the fact, so it is derived
     here rather than filled in by anyone downstream — least of all a narrative model.
+
+    **Source Locking S1 narrowed it.** ``canon.FACT_SOURCES`` answers per *family*, and for
+    ``star_position`` that one answer covered twenty-five different placement rules at once: a claim
+    about Lộc Tồn and a claim about Đẩu Quân cited the identical string, so no page could ever be
+    checked against either. The scoped registry answers per *star*, so "Kình Dương một cung sau Lộc
+    Tồn" now cites the record that makes exactly that assertion. The family answer stays as the
+    fallback for anything the inventory does not recognise — losing provenance would be worse than
+    carrying a coarse one, and :func:`fate_reader.sources.release_gate` reports the coarse ones as
+    unmigrated rather than letting them pass quietly.
     """
     out: list[str] = []
-    registry = canon.FACT_SOURCES.get(family)
-    if registry:
-        out.append(registry)
+
+    def add(value: str) -> None:
+        if value and value not in out:
+            out.append(value)
+
+    if family == canon.FAMILY_STAR_POSITION:
+        add(sources.source_for_star(str(detail.get("star") or "")))
+    elif family == canon.FAMILY_FLANKED_BRANCH:
+        # A flank is two star positions and nothing else, so it inherits both — never a third id of
+        # its own, which would be a source for a proposition no book states.
+        for side in ("left", "right"):
+            star = (detail.get(side) or {}).get("star") if isinstance(detail.get(side), dict) else ""
+            add(sources.source_for_star(str(star or "")))
+    elif family == canon.FAMILY_VOID_POSITION:
+        add(sources.source_for_void(str(detail.get("void") or "")))
+
+    if not out:
+        registry = canon.FACT_SOURCES.get(family)
+        if registry:
+            add(registry)
     own = detail.get("sourceId")
-    if own and own not in out:
-        out.append(str(own))
+    if own:
+        add(str(own))
     return tuple(out)
 
 
@@ -690,6 +716,27 @@ class ClaimSet:
             lines.append(f"    {claim.token} = {claim.text_vi}")
         return lines
 
+    def used_source_ids(self) -> list[str]:
+        """Every source id the approved claims actually cite, de-duplicated and sorted.
+
+        This is the input the §13 release gate needs and the one nothing published before: the
+        repository knows six modules, but a report cites whichever subset it happens to use.
+        """
+        seen: set[str] = set()
+        for claim in self.approved.values():
+            seen.update(sid for sid in claim.source_ids if sid)
+        return sorted(seen)
+
+    def release_gate(self) -> dict:
+        """The gate computed from what this report cites, not from what the repository contains.
+
+        Kept beside — never instead of — :func:`synthesis.report_status`. The two answer different
+        questions and both are worth asking; conflating them is how "two modules pending" became a
+        statement nobody could act on, because it never said whether *this* reading depended on
+        either of them.
+        """
+        return sources.release_gate(self.used_source_ids())
+
     def to_dict(self) -> dict:
         return {
             "snapshotId": self.snapshot_id,
@@ -704,6 +751,7 @@ class ClaimSet:
                 "rejected": len(self.rejected),
                 "byKind": {kind: len(self.by_kind(kind)) for kind in KINDS},
             },
+            "releaseGate": self.release_gate(),
         }
 
 
