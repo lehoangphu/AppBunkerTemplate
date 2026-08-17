@@ -1144,3 +1144,96 @@ def coverage(pattern_set: NatalPatternSet) -> dict:
             {match.qualification_status for match in pattern_set.pattern_matches}
         ),
     }
+
+# --- Phase 3A.5: the prose vocabulary these patterns own ---------------------------------------------
+#
+# Deliberately **not** a field on :class:`PatternDefinition`. The registry manifest hash is part of
+# Phase 3A's accepted contract, and it is computed over the definitions' own serialisation; adding a
+# field would move it and make an unrelated migration look like a doctrine change. These are prose
+# facts about how a cách is *named*, not part of what it *is*.
+
+#: Every phrase that ASSERTS a cách, per pattern id — including the spellings the legacy detectors and
+#: the old narrative used, because those are the ones that actually appear in generated text.
+#:
+#: ``VO_CHINH_DIEU`` is deliberately absent. "Vô chính diệu" is a palace **state** the reading
+#: describes constantly and correctly through Phase 2's borrow clause ("cung này không có chính tinh
+#: nên mượn sao cung xung chiếu"), not a claim that a named cách is present. Protecting it would fail
+#: every existing reading for saying something true and already licensed elsewhere.
+ASSERTION_TERMS: dict[str, tuple[str, ...]] = {
+    "TU_PHU_VU_TUONG": ("Tử Phủ Vũ Tướng",),
+    "SAT_PHA_THAM": ("Sát Phá Tham",),
+    "CO_NGUYET_DONG_LUONG": ("Cơ Nguyệt Đồng Lương",),
+    "KHONG_KIEP_DONG_CUNG": ("Không Kiếp đồng cung",),
+    "HOA_LINH_DONG_CUNG": ("Hỏa Linh đồng cung",),
+    "MA_DAU_DOI_KIEM": ("Mã đầu đới kiếm",),
+    "GIAP_KINH_DA": ("giáp Kình Đà", "Kình Đà giáp"),
+    "GIAP_KHONG_KIEP": ("giáp Không Kiếp", "Không Kiếp giáp"),
+    "GIAP_HOA_LINH": ("giáp Hỏa Linh", "Hỏa Linh giáp"),
+    "GIAP_TA_HUU": ("giáp Tả Hữu", "Tả Hữu giáp"),
+    "GIAP_XUONG_KHUC": ("giáp Xương Khúc", "Xương Khúc giáp"),
+    "GIAP_KHOI_VIET": ("giáp Khôi Việt", "Khôi Việt giáp"),
+    "CU_NHAT": ("Cự Nhật",),
+    "NHAT_NGUYET": ("Nhật Nguyệt",),
+    "PHU_TUONG": ("Phủ Tướng",),
+    "LOC_QUYEN_KHOA": ("Lộc Quyền Khoa", "Lộc–Quyền–Khoa", "Lộc - Quyền - Khoa"),
+}
+
+#: Named cách the engine does not support at all, but whose names still must not be asserted — the
+#: legacy whole-board family detector calls this one, and nothing licenses it.
+UNSUPPORTED_ASSERTION_TERMS: tuple[str, ...] = ("Tử Phủ Vũ Tướng Liêm",)
+
+
+def assertion_terms(pattern_id: str) -> tuple[str, ...]:
+    """The phrases that assert one cách. Empty means the name is not a cách assertion (VCD)."""
+    return ASSERTION_TERMS.get(pattern_id, ())
+
+
+def all_assertion_terms() -> tuple[str, ...]:
+    """Every phrase whose appearance in a reading claims that a cách cục is present.
+
+    Longest first, so a matcher that consumes greedily cannot report "Cự Nhật" for a sentence that
+    said "Tử Phủ Vũ Tướng Liêm".
+    """
+    terms = {term for pattern_id in DEFINITIONS for term in assertion_terms(pattern_id)}
+    terms.update(UNSUPPORTED_ASSERTION_TERMS)
+    return tuple(sorted(terms, key=lambda t: (-len(t), t)))
+
+
+def pattern_id_for_term(term: str) -> str:
+    """Which pattern a phrase asserts, or ``""`` for a named cách the registry does not support."""
+    for pattern_id in DEFINITIONS:
+        if term in assertion_terms(pattern_id):
+            return pattern_id
+    return ""
+
+
+#: Words that turn "this structure is present" into "this structure is good/strong/ruined". Phase 3A.5
+#: may not say any of them about a cách, because no qualification rule exists to license one — that is
+#: the whole of Phase 3B. Kept as a list of plain words so the check is auditable by eye.
+#:
+#: Deliberately **not** here: ``quý``, ``phú``, ``vượng``, ``hãm``, ``suy``, ``cát``, ``hung``. Each is
+#: a legitimate word of another layer — a thiên can, a brightness grade, a strength verdict — and each
+#: would fire on text that says nothing about a cách at all. A guard that cries wolf on "năm Quý Mão"
+#: gets switched off, and then it guards nothing.
+QUALITY_TERMS: tuple[str, ...] = (
+    "mạnh", "yếu", "đẹp", "xấu", "tốt", "kém", "hỏng", "giàu", "nghèo",
+    "bị phá", "phá cách", "phá vỡ", "thành cách", "đắc cách", "hợp cách",
+    "quyền lực", "thành công", "thất bại",
+)
+
+#: How far past a cách's name a quality word still counts as being said *about* it. Retained for
+#: callers that want the old windowed behaviour; :func:`claims.pattern_quality_violations` scopes to
+#: the sentence instead, because a window has to pick a number and the number is always wrong in one
+#: direction — a verdict at the end of a long clause is still a verdict about the cách that opened it.
+QUALITY_WINDOW = 60
+
+#: What a legacy detector is allowed to be after the cut-over. Production reachability must be false
+#: for all three; the difference is only how long each is expected to survive.
+LEGACY_DIAGNOSTIC_ONLY = "LEGACY_DIAGNOSTIC_ONLY"
+LEGACY_REGRESSION_COMPARISON_ONLY = "REGRESSION_COMPARISON_ONLY"
+LEGACY_DEPRECATED_NO_PRODUCTION_CONSUMERS = "DEPRECATED_NO_PRODUCTION_CONSUMERS"
+LEGACY_STATUSES = (
+    LEGACY_DIAGNOSTIC_ONLY,
+    LEGACY_REGRESSION_COMPARISON_ONLY,
+    LEGACY_DEPRECATED_NO_PRODUCTION_CONSUMERS,
+)

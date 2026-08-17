@@ -560,10 +560,14 @@ _BASE_PERSONA = (
     "Cung THÂN (được đánh dấu [an Thân]) chi phối nửa sau cuộc đời và phải được luận, không được bỏ "
     "qua; nếu cung Thân vô chính diệu thì luận qua chính tinh mượn và nói rõ mượn từ cung nào, vì "
     "cung cho mượn buộc hai lĩnh vực đó dính vào nhau. "
-    "Định hướng nghề nghiệp phải căn cứ vào CÁCH CỤC (Sát Phá Tham / Cơ Nguyệt Đồng Lương / Tử Phủ "
-    "Vũ Tướng / Cự Nhật — dữ liệu ghi rõ cách nào đủ bộ, cách nào chỉ có một phần) và vào cung Quan "
-    "Lộc, KHÔNG suy ra từ bảng ngũ hành bát tự; bảng ngũ hành chỉ là bối cảnh. Một cách cục mới có "
-    "một phần thì phải nói là một phần, không được gọi là đủ bộ. SAO MƯỢN KHÔNG KẾT THÀNH CÁCH: một "
+    "Định hướng nghề nghiệp phải căn cứ vào CÁCH CỤC mà khối 'CÁCH CỤC — nguồn duy nhất' trong dữ "
+    "liệu liệt kê, và vào cung Quan Lộc, KHÔNG suy ra từ bảng ngũ hành bát tự; bảng ngũ hành chỉ là "
+    "bối cảnh. TUYỆT ĐỐI không được tự nhận diện cách cục từ danh sách sao: chỉ những cách có trong "
+    "khối đó mới được gọi tên, và phải dùng đúng cách diễn đạt đã cho. Cách được ghi là 'chỉ có một "
+    "phần' thì phải nói đúng như vậy — không được viết 'có cách X', 'cách X yếu' hay 'cách X bị "
+    "phá'. Không được nói cách nào là mạnh/yếu/đẹp/xấu/tốt/bị phá: giai đoạn hiện tại chỉ xác định "
+    "cách CÓ TỒN TẠI hay không, việc định phẩm chưa có quy tắc nguồn nào cho phép. Cách nào không "
+    "có trong khối đó thì coi như không được nói tới. SAO MƯỢN KHÔNG KẾT THÀNH CÁCH: một "
     "sao chỉ đến tam hợp qua đường mượn (cung vô chính diệu mượn của cung xung chiếu) thì được dùng "
     "để luận việc của chính cung ấy nhưng không tính là an thật để thành cách. Với sao như vậy, "
     "TUYỆT ĐỐI không được viết trống là 'thiếu <sao>' — phải viết 'có <sao> qua đường mượn tại cung "
@@ -590,10 +594,9 @@ _BASE_PERSONA = (
     "MỞ ĐẦU từ cung đó và từ tổ hợp sao ghi trong khối đó. Tuyệt đối không được chuyển nó thành một "
     "dòng phụ trong mục sức khỏe chỉ vì tên cung NGUYÊN CỤC của nó là Tật Ách (hay Phụ Mẫu, Nô "
     "Bộc...) — tên cung nguyên cục chỉ là toạ độ, còn ý nghĩa của năm đọc theo hệ cung của năm. "
-    "Dữ liệu còn liệt kê sẵn các CÁCH CỤC SÁT TINH (khác với cách cục chính tinh dùng để định hướng "
-    "nghề nghiệp) — ví dụ Mã đầu đới kiếm, tức Kình Dương cư Ngọ: nếu một cách sát tinh rơi vào cung "
-    "đang luận thì phải gọi đúng tên cách đó và nói rõ nó thuộc lớp bản mệnh hay lớp lưu; cách dạng "
-    "lưu chỉ ứng trong năm xem và phải được luận nhẹ hơn cách bản mệnh. "
+    "Dữ liệu KHÔNG còn liệt kê cách cục sát tinh riêng: mọi cách cục — chính tinh lẫn sát tinh — "
+    "đều nằm trong khối 'CÁCH CỤC — nguồn duy nhất', và chỉ những cách trong khối đó mới được gọi "
+    "tên. Không được tự suy ra một cách sát tinh từ vị trí sao. "
     "NGOẠI LỆ VỀ NĂM XEM: mọi yêu cầu 'lấy năm xem làm trọng tâm' ở trên chỉ áp dụng cho các phần "
     "luận GẮN VỚI THỜI GIAN — luận năm, luận đại vận, và những khía cạnh mà người xem hỏi về diễn "
     "biến. Riêng mục 'Tính cách tổng quan' là CHÂN DUNG TRỌN ĐỜI: không được lấy năm xem làm khung, "
@@ -641,10 +644,14 @@ _BASE_PERSONA_EN = (
     "The THÂN palace (marked [an Thân]) governs the second half of life and must be interpreted, "
     "never skipped; if it has no major star, read it through its borrowed stars and say which palace "
     "lends them, because that lending ties the two areas together. "
-    "Career direction must be grounded in the CÁCH CỤC (Sát Phá Tham / Cơ Nguyệt Đồng Lương / Tử Phủ "
-    "Vũ Tướng / Cự Nhật — the data says which are complete and which are only partial) and in the "
-    "Quan Lộc palace, NOT inferred from the bát tự element tally, which is background only. A partial "
-    "grouping must be described as partial, never as the complete cách. A BORROWED STAR DOES NOT "
+    "Career direction must be grounded in the CÁCH CỤC listed in the data's 'CÁCH CỤC — nguồn duy "
+    "nhất' block, and in the Quan Lộc palace, NOT inferred from the bát tự element tally, which is "
+    "background only. You must NEVER identify a cách yourself from the star list: only the cách in "
+    "that block may be named, using the wording it gives. A grouping the block reports as only "
+    "partial must be described exactly that way — never 'has cách X', 'cách X is weak' or 'cách X is "
+    "broken'. Do NOT call any cách strong, weak, fine, poor, auspicious or broken: this stage "
+    "establishes only whether a cách EXISTS, and no sourced rule licenses a quality verdict yet. A "
+    "cách absent from that block is a cách you may not mention. A BORROWED STAR DOES NOT "
     "FORM A CÁCH: a star that reaches the trine only on loan (a vô-chính-diệu palace borrowing from "
     "the palace facing it) may be used to read that palace's own affairs but does not count as placed "
     "for the purpose of assembling a cách. For such a star you must NEVER write a bare 'missing "
@@ -670,11 +677,9 @@ _BASE_PERSONA_EN = (
     "the viewing year must OPEN from that palace and the star cluster listed in the block. Never "
     "demote it to a side line under Health just because its NATAL label happens to be Tật Ách (or "
     "Phụ Mẫu, Nô Bộc, …) — the natal label is only a coordinate; the year's meaning is read in the "
-    "year's own palace system. The data also lists detected CÁCH CỤC SÁT TINH (malefic formations, "
-    "distinct from the chính-tinh cách cục used for career direction), e.g. Mã đầu đới kiếm — Kình "
-    "Dương on Ngọ: when one lands on the palace you are reading, name it "
-    "explicitly and say whether it is the natal layer or the annual (lưu) layer; an annual formation "
-    "applies only within the viewing year and must be read as lighter than the natal one. "
+    "year's own palace system. The data no longer lists malefic formations separately: every cách — "
+    "chính tinh and sát tinh alike — appears in the 'CÁCH CỤC — nguồn duy nhất' block, and only "
+    "those may be named. Do not infer a malefic formation from star positions yourself. "
     "EXCEPTION ABOUT THE VIEWING YEAR: every instruction above to lead with the viewing year applies "
     "only to TIME-BOUND readings — a year, a major period, or an aspect the reader is asking about "
     "in terms of what happens next. The 'Overall personality' aspect is a LIFELONG PORTRAIT: never "
@@ -1183,28 +1188,82 @@ def _luu_focus_lines(luu: dict) -> list[str]:
 
 
 def _sat_cach_cuc_lines(chart: dict) -> list[str]:
-    """Named **sát tinh** formations the engine detected, natal and lưu, each with its weight.
+    """Phase 3A.5: **cut from production.** The named sát-tinh formations now come from the engine.
 
-    Kept separate from the chính-tinh cách cục in `_structure_lines` (Sát Phá Tham and friends), which
-    answer "what kind of life is this chart built for". These answer "where does the pressure land",
-    and they are pure geometry (a star on a branch) — yet a reading almost never spotted them unaided:
-    the lưu Kình Dương on Ngọ that makes Mã đầu đới kiếm was missed on every pass. So they are stated
-    as facts, with the lưu ones marked lighter than the natal ones so the two are never read as equal.
+    This block used to hand the model ``chart["cachCucSatTinh"]`` — Mã đầu đới kiếm, Kình Đà giáp,
+    Không Kiếp / Hỏa Linh đồng cung — computed by ``tuvi._sat_cach_cuc``, which is a second detector
+    with its own geometry and its own idea of which layer a formation belongs to. Every one of those
+    names is now a `PatternDefinition`, so the same facts arrive through :func:`_pattern_claim_lines`
+    with a claim id behind them, and this one would be a second, unattributable source for the same
+    sentence.
+
+    Kept as a function rather than deleted so the legacy data stays reachable for the regression
+    comparison in the Phase 3A.5 package — see ``patterns.LEGACY_REGRESSION_COMPARISON_ONLY``. It
+    returns nothing, and a test asserts the brief contains none of its names.
     """
+    return []
+
+
+def _legacy_sat_cach_cuc_lines(chart: dict) -> list[str]:
+    """The pre-cut-over rendering, for regression comparison only. Never called by the brief."""
     items = chart.get("cachCucSatTinh") or []
     if not items:
         return []
-    lines = [
-        "Cách cục SÁT TINH đã phát hiện (khác với cách cục chính tinh ở trên; dữ liệu tính sẵn — "
-        "phải nhắc nếu rơi vào cung đang luận; cách dạng lưu chỉ ứng trong năm xem và nhẹ hơn cách "
-        "bản mệnh):"
-    ]
+    lines = ["Cách cục SÁT TINH đã phát hiện (LEGACY, diagnostic only):"]
     for c in items:
-        at_menh = " [rơi đúng cung Mệnh của lớp này]" if c.get("atMenh") else ""
         lines.append(
             f"- {c.get('name', '')} ({c.get('layer', '')}) tại {c.get('branchName', '')} "
-            f"— cung gốc {c.get('palace', '')}{at_menh}: {c.get('basis', '')}. "
-            f"Mức độ: {c.get('weight', '')}. {c.get('note', '')}"
+            f"— cung gốc {c.get('palace', '')}: {c.get('basis', '')}."
+        )
+    return lines
+
+
+def _pattern_claim_lines(chart: dict) -> list[str]:
+    """Cách cục for the model — the engine's words, with the claim id that licenses each one.
+
+    This is the whole of Phase 3A.5 in one function. Before it, three detectors could each put a
+    cách's name in front of the model and none of them was a claim, so a reader who asked "why does
+    it say Tử Phủ Vũ Tướng?" had three possible answers and no way to choose. Now there is exactly
+    one path, and the sentence the model is allowed to write is one the engine already wrote.
+
+    The instruction matters as much as the data: the model is told, in the same breath, that it may
+    not name a cách these lines do not name and may not grade the ones they do. Both are enforced
+    afterwards by :func:`claims.audit_document`, so this is guidance backed by a gate rather than
+    guidance alone.
+    """
+    from . import claims as claims_mod  # noqa: PLC0415 — avoids a cycle at import time.
+
+    try:
+        claim_set = claims_mod.build(chart)
+    except Exception:  # noqa: BLE001 — a brief that loses its claims must lose its cách, not fail.
+        _log.exception("fate_reader: pattern claims unavailable for the brief")
+        return []
+    pattern_claims = claim_set.by_kind(claims_mod.KIND_PATTERN)
+    pending = [
+        r for r in claim_set.rejected
+        if r.violation_code == claims_mod.VIOLATION_PATTERN_SOURCE_PENDING
+    ]
+    if not pattern_claims and not pending:
+        return []
+
+    lines = [
+        "CÁCH CỤC — nguồn duy nhất (Pattern Engine, đã kiểm chứng theo hình học cung). Chỉ được "
+        "gọi tên đúng những cách liệt kê dưới đây, dùng đúng cách diễn đạt đã cho. KHÔNG được tự "
+        "nhận diện cách cục từ danh sách sao, và KHÔNG được nói cách nào là mạnh/yếu/đẹp/xấu/bị "
+        "phá — giai đoạn này chỉ xác định cách CÓ TỒN TẠI hay không:"
+    ]
+    for claim in sorted(pattern_claims, key=lambda c: c.claim_id):
+        lines.append(f"- {claim.text_vi} [{claim.claim_id}]")
+    if not pattern_claims:
+        lines.append("- (không có cách cục nào được xác nhận trong registry hiện hành)")
+    if pending:
+        # Named in the technical appendix, never here. §5D allows recording that a definition is not
+        # locked; it does not allow putting four cách names in front of a model that is being told
+        # not to write them. The count is enough for the instruction to be actionable.
+        lines.append(
+            f"Ngoài registry trên còn {len(pending)} cách chưa được đánh giá vì định nghĩa chưa "
+            "khóa nguồn. Không được khẳng định cũng không được phủ nhận bất kỳ cách nào không có "
+            "trong danh sách trên — kể cả khi danh sách sao trông giống một cách quen thuộc."
         )
     return lines
 
@@ -1245,92 +1304,29 @@ def _structure_lines(chart: dict) -> list[str]:
     h = chart.get("highlights") or {}
     lines: list[str] = []
 
-    cach = h.get("cachCuc") or []
-    if cach:
-        parts = []
-        borrowed_seen = False
-        for c in cach:
-            borrowed = c.get("borrowedOnly") or []
-            found_text = ", ".join(c["found"]) or "không sao nào an thật"
-            borrowed_text = "; ".join(
-                f"{b['star']} CHỈ CÓ QUA ĐƯỜNG MƯỢN (cung {b['viaPalace']} — {b['viaBranch']} — vô "
-                f"chính diệu, mượn từ {b['fromPalace']} — {b['fromBranch']})"
-                for b in borrowed
-            )
-            if borrowed:
-                borrowed_seen = True
-            if c.get("complete"):
-                parts.append(f"{c['name']} (ĐỦ BỘ, an thật: {found_text})")
-            elif borrowed and c.get("completeWithBorrowed"):
-                parts.append(
-                    f"{c['name']} (an thật: {found_text}; {borrowed_text} — ĐỦ BỘ nếu tính sao mượn, "
-                    "BÁN PHẦN nếu không tính)"
-                )
-            elif borrowed:
-                parts.append(
-                    f"{c['name']} (an thật: {found_text}; {borrowed_text}; vẫn thiếu hẳn "
-                    f"{', '.join(c['missing'])} — không phải đủ bộ)"
-                )
-            else:
-                parts.append(
-                    f"{c['name']} (chỉ có {found_text}; THIẾU HẲN "
-                    f"{', '.join(c['missing'])} — không phải đủ bộ)"
-                )
-        lines.append(
-            "Cách cục theo tam hợp Mệnh + cung xung chiếu: " + "; ".join(parts)
-            + ". Định hướng nghề nghiệp căn cứ vào đây và cung Quan Lộc, không căn cứ ngũ hành bát tự."
-        )
-        if borrowed_seen:
-            # The self-contradiction this exists to stop: the money section reads a vô-chính-diệu
-            # palace through the stars it borrows, and the cách cục section then calls those same
-            # stars missing. Both are defensible under the usual rule — a borrowed star reads the
-            # palace but does not build a cách — but only if the reading says so.
-            lines.append(
-                "QUY TẮC SAO MƯỢN ↔ CÁCH CỤC (bắt buộc, để bản luận không tự mâu thuẫn): sao mượn từ "
-                "cung xung chiếu ĐƯỢC dùng để luận công việc của chính cung vô chính diệu đó, nhưng "
-                "KHÔNG được tính là an thật để kết thành cách cục — cách cục đòi sao an thật, sao "
-                "mượn chỉ là ánh chiếu từ cung xung. Vì vậy với một sao chỉ có qua đường mượn, TUYỆT "
-                "ĐỐI không được viết trống là 'thiếu <sao>'; phải viết đúng dạng: 'có <sao> qua "
-                "đường mượn tại cung <cung vô chính diệu> (mượn từ <cung cho mượn>), nhưng theo quy "
-                "tắc này sao mượn không tính vào cách, nên cách chỉ là bán phần'. Viết 'thiếu' trong "
-                "khi một mục khác của chính bản luận lại dùng đúng sao mượn ấy để luận cung đó là tự "
-                "mâu thuẫn trong cùng một lá số."
-            )
-    else:
-        lines.append(
-            "Cách cục: tam hợp Mệnh không hợp thành cách cục cổ điển nào — luận nghề nghiệp theo "
-            "chính tinh cung Mệnh và cung Quan Lộc."
-        )
+    # Phase 3A.5 — cách cục now has exactly one source. What stood here was two of them: a
+    # Mệnh-trine detector (`highlights.cachCuc`) and a whole-board family detector
+    # (`highlights.chinhTinhFamilies`, which matched member stars anywhere on the chart with no
+    # palace geometry at all). They disagreed with each other and with the Pattern Engine, and all
+    # three could reach the same paragraph. The engine's claims replace both.
+    lines.extend(_pattern_claim_lines(chart))
 
-    # The two big chính-tinh families, chart-wide. A complete family occupying one tam hợp — and
-    # whether Tuần/Triệt cuts any of its palaces — is a structural statement about where the life's
-    # results come from, and it is far stronger evidence than a single hóa. A reader reported this
-    # exact gap: Sát Phá Tham complete but two of its three palaces cut, Tử Phủ Vũ Tướng Liêm
-    # complete and entirely clear, and no sentence anywhere in the reading joined either fact up.
-    families = [f for f in (h.get("chinhTinhFamilies") or []) if f.get("complete")]
-    if families:
-        parts = []
-        for f in families:
-            where = ", ".join(
-                f"{m['star']} tại {m['palace']} ({m['branchName']}"
-                + (f", {m['bright']}" if m.get("bright") else "")
-                + ")"
-                for m in f.get("members") or []
-            )
-            trine = " — ĐỦ BỘ và nằm trọn trong MỘT tam hợp" if f.get("sameTrine") else " — đủ bộ"
-            blocked = f.get("blockedPalaces") or []
-            block_text = (
-                "; cung bị án ngữ: " + ", ".join(blocked)
-                if blocked
-                else "; KHÔNG cung nào bị Tuần/Triệt án ngữ"
-            )
-            parts.append(f"{f['name']}{trine}: {where}{block_text}")
+    if any((p or {}).get("voChinhDieu") for p in chart.get("palaces") or ()):
+        # The self-contradiction this exists to stop: the money section reads a vô-chính-diệu
+        # palace through the stars it borrows, and the cách cục section then calls those same
+        # stars missing. Both are defensible under the usual rule — a borrowed star reads the
+        # palace but does not build a cách — but only if the reading says so. The Pattern Engine
+        # enforces the rule; this makes the reading state it instead of appearing to contradict
+        # itself.
         lines.append(
-            "BỘ CHÍNH TINH TOÀN LÁ SỐ (khác với cách cục tam hợp Mệnh ở trên — đây là vị trí của cả "
-            "bộ trên toàn lá số): " + ". ".join(parts)
-            + ". Một bộ đủ và KHÔNG bị Tuần/Triệt cắt là luận cứ mạnh hơn hẳn một hóa đơn lẻ khi "
-            "nói về nơi kết quả của đời người thành hình; bộ nào bị cắt ở hai trong ba cung thì "
-            "phải nói rõ, thay vì luận bộ ấy như đang chạy trơn tru."
+            "QUY TẮC SAO MƯỢN ↔ CÁCH CỤC (bắt buộc, để bản luận không tự mâu thuẫn): sao mượn từ "
+            "cung xung chiếu ĐƯỢC dùng để luận công việc của chính cung vô chính diệu đó, nhưng "
+            "KHÔNG được tính là an thật để kết thành cách cục — cách cục đòi sao an thật, sao "
+            "mượn chỉ là ánh chiếu từ cung xung. Vì vậy với một sao chỉ có qua đường mượn, TUYỆT "
+            "ĐỐI không được viết trống là 'thiếu <sao>'; phải viết đúng dạng: 'có <sao> qua "
+            "đường mượn tại cung <cung vô chính diệu> (mượn từ <cung cho mượn>), nhưng theo quy "
+            "tắc này sao mượn không tính vào cách'. Viết 'thiếu' trong khi một mục khác của chính "
+            "bản luận lại dùng đúng sao mượn ấy để luận cung đó là tự mâu thuẫn trong cùng một lá số."
         )
 
     lai_nhan = chart.get("laiNhanCung") or ""
@@ -1482,8 +1478,12 @@ def _structure_lines(chart: dict) -> list[str]:
         )
     for fact in giap:
         branch = int(fact.get("branch", -1))
+        # Phase 3A.5: the pair's *name* ("giáp Kình Đà") is a cách assertion and now comes only from
+        # a PatternClaim. What stays here is the geometry and the per-layer palace naming, which is a
+        # different rule and the reason this block exists — the two stars and the chi they flank say
+        # the same thing without licensing a cách.
         line = (
-            f"- {fact.get('pair', '')}: {fact.get('beforeStar', '')} tại "
+            f"- {fact.get('beforeStar', '')} tại "
             f"{fact.get('beforeBranchName', '')} và {fact.get('afterStar', '')} tại "
             f"{fact.get('afterBranchName', '')} kẹp hai bên chi {fact.get('branchName', '')} → "
             f"{synthesis.branch_frames_text(chart, branch)}"
