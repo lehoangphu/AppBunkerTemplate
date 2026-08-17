@@ -722,6 +722,8 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 | Model | Kind | Deployment | Env vars |
 | ----- | ---- | ---------- | -------- |
 | **gpt-5.6-terra** | Azure OpenAI — text (v1 Responses API) | `gpt-5.6-terra` | `AZURE_OPENAI_TERRA_ENDPOINT`, `AZURE_OPENAI_TERRA_KEY`, `AZURE_OPENAI_TERRA_DEPLOYMENT` |
+| **gpt-5.6-luna** | Azure OpenAI — text (v1 Responses API) | `gpt-5.6-luna` | `AZURE_OPENAI_LUNA_ENDPOINT`, `AZURE_OPENAI_LUNA_KEY`, `AZURE_OPENAI_LUNA_DEPLOYMENT` |
+| **gpt-5.6-luna (backup)** | Azure OpenAI — text (v1 Responses API), failover for the above on an independent resource **and subscription** | `gpt-5.6-luna` | `AZURE_OPENAI_LUNA_BACKUP_ENDPOINT`, `AZURE_OPENAI_LUNA_BACKUP_KEY`, `AZURE_OPENAI_LUNA_BACKUP_DEPLOYMENT` |
 | **gpt-5-mini** | Azure OpenAI — text, reasoning (v1 Responses API) | `gpt-5-mini` | `AZURE_OPENAI_GPT5_MINI_ENDPOINT`, `AZURE_OPENAI_GPT5_KEY`, `AZURE_OPENAI_GPT5_API_VERSION`, `AZURE_OPENAI_GPT5_MINI_DEPLOYMENT` |
 | **Phi-4-reasoning** | Foundry — text, reasoning (chat completions) | `Phi-4-reasoning` | `AZURE_PHI4_ENDPOINT`, `AZURE_PHI4_API_KEY`, `AZURE_PHI4_API_VERSION`, `AZURE_PHI4_DEPLOYMENT` |
 | **GPT realtime** | Azure OpenAI — realtime speech-to-speech (voice) | `gpt-realtime-2.1` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION` (`2025-04-01-preview`), `AZURE_OPENAI_REALTIME_DEPLOYMENT` |
@@ -736,8 +738,20 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   the identical value to `AZURE_OPENAI_API_KEY`, and `AZURE_OPENAI_TERRA_ENDPOINT` is just
   `AZURE_OPENAI_ENDPOINT` plus the `/openai/v1/responses` path. They are kept as separate variables
   so an app can be pointed elsewhere later, but **rotating that one key takes out the Translator,
-  terra and FLUX.2-pro together**. gpt-5-mini and Phi-4 each live on their own resource, so those
+  terra, luna and FLUX.2-pro together**. gpt-5-mini and Phi-4 each live on their own resource, so those
   keys really are distinct — don't cross them.
+- **`gpt-5.6-luna` is on that same resource as well** — a fifth deployment, so `AZURE_OPENAI_LUNA_KEY`
+  is again the identical value and `AZURE_OPENAI_LUNA_ENDPOINT` is `AZURE_OPENAI_ENDPOINT` plus
+  `/openai/v1/responses`. Everything said about terra's wire protocol applies to it unchanged.
+- **`gpt-5.6-luna` has a backup deployment, and it is the one entry here that is deliberately
+  independent.** `AZURE_OPENAI_LUNA_BACKUP_*` points at `phu150uscentral-resource` (`AI_150NoLimit`,
+  `centralus`), which is a different resource in a *different subscription* with its own key —
+  **that separation is the entire point**. Main Luna shares one key and one resource with realtime,
+  terra and FLUX, so a key rotation, a quota exhaustion or a regional outage there takes all four
+  down at once; the backup survives all three. Same wire protocol, same `gpt-5.6-luna` deployment
+  name and the same capacity (500), so failing over is only a swap of endpoint + key — **never
+  point the backup at the main resource**, which would silently reduce it to a second name for the
+  same single point of failure. Use it only when main fails; it is not a load-balancing partner.
 - **`FLUX.2-pro` is on that same resource too** — a fourth deployment alongside the two realtime
   ones and terra, so `AZURE_FLUX_KEY` is again the identical value. `AZURE_FLUX_ENDPOINT` is
   `AZURE_OPENAI_ENDPOINT` plus `/providers/blackforestlabs/v1/flux-2-pro`; it is **not** an Azure
@@ -752,8 +766,9 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   | Variable | Resource | Resource group | Subscription |
   | -------- | -------- | -------------- | ------------ |
   | `AZURE_SPEECH_KEY` | `PhuAzureSpeech` | `AI-Hub` | MSFT Employee 150 with limit |
-  | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_TERRA_KEY`, `AZURE_FLUX_KEY` | `phucredituscentral-resource` | `AI-Hub` | MSFT Employee 150 with limit |
+  | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_TERRA_KEY`, `AZURE_OPENAI_LUNA_KEY`, `AZURE_FLUX_KEY` | `phucredituscentral-resource` | `AI-Hub` | MSFT Employee 150 with limit |
   | `AZURE_MAI_IMAGE_KEY` | `phucredituswest-resource` | `AI-Hub` | MSFT Employee 150 with limit |
+  | `AZURE_OPENAI_LUNA_BACKUP_KEY` | `phu150uscentral-resource` | `AI_150NoLimit` | 150 credit with pay, no limit |
   | `AZURE_OPENAI_GPT5_KEY` | `phuopenai-resource` | `AI_150NoLimit` | 150 credit with pay, no limit |
   | `AZURE_PHI4_API_KEY` | `FoundryNoLimit` | `AI_150NoLimit` | 150 credit with pay, no limit |
 
@@ -764,7 +779,8 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   and the DNS zone are all in `150 credit with pay, no limit` / resource group `prototype` — see
   [CI/CD and Azure](#cicd-and-azure). So reading a key and setting it on the App Service are two
   commands in two different subscriptions, which is exactly the step that silently half-works.
-- **Only `AZURE_OPENAI_*` (realtime), `AZURE_OPENAI_TERRA_*`, `AZURE_FLUX_*`, `AZURE_MAI_IMAGE_*`,
+- **Only `AZURE_OPENAI_*` (realtime), `AZURE_OPENAI_TERRA_*`, `AZURE_OPENAI_LUNA_*` (both main and
+  backup), `AZURE_FLUX_*`, `AZURE_MAI_IMAGE_*`,
   `AZURE_SPEECH_*` and
   `COMMUNICATION_SERVICES_CONNECTION_STRING` are set on the App Service.** gpt-5-mini and Phi-4 are
   configured for local development only, so an app that ships using them must have its variables
@@ -989,16 +1005,23 @@ WebSocket carrying their microphone up and everyone else's translated voice down
   `close(timeout)` drains first, or the explanatory error frame never reaches the browser.
 - **Rooms are process-local.** See the App Service startup command above: one worker, one instance.
 
-#### The two v1 Responses API models
+#### The v1 Responses API models
 
 - **gpt-5.6-terra** uses the newer **v1 Responses API** — its `AZURE_OPENAI_TERRA_ENDPOINT` already
   ends in `/openai/v1/responses`, so it takes **no** `*_API_VERSION` (the `v1` path replaces the
-  dated `api-version` query param). Don't append one. **gpt-5-mini** is the same shape; **Phi-4**'s
-  endpoint likewise already ends in `/openai/v1/chat/completions`. For all three, POST to the
+  dated `api-version` query param). Don't append one. **gpt-5.6-luna** (and its backup) and
+  **gpt-5-mini** are the same shape; **Phi-4**'s
+  endpoint likewise already ends in `/openai/v1/chat/completions`. For all of them, POST to the
   endpoint exactly as configured — appending `/openai/deployments/<name>/…` returns
   `404 Resource not found`. Authenticate with an `api-key` header.
+- The request body needs `model` (the **deployment name**) and `input`; the reply carries the text in
+  `output[].content[].text` where `type == "output_text"`, with `status` `completed` or `incomplete`.
 - The two text reasoning models spend `max_output_tokens` on reasoning before they emit any text, so
   a small budget comes back `"status": "incomplete"` with nothing to show. Give them room.
+- **Failing over Luna is a swap of endpoint + key and nothing else** — `AZURE_OPENAI_LUNA_BACKUP_*`
+  is byte-compatible with the main one, same deployment name and same body. Both were verified
+  answering (~0.9 s main, ~1.7 s backup). Treat a failover as a fallback only, and **log it**, or a
+  main-resource outage becomes invisible.
 
 #### Calling FLUX.2-pro — image generation, findings, do not re-probe
 
