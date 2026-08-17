@@ -249,7 +249,7 @@ def register_api(bp) -> None:
 
     # ------------------------------------------------------------------ Talk to edit
     # The Task builder can dictate an instruction: the browser recognises speech with a short-lived
-    # Azure Speech token, then posts the transcript here for terra to shape into a task instruction.
+    # Azure Speech token, then posts the transcript here for luna to shape into a task instruction.
     # Both halves are same-origin dashboard fetches, so ``_authorised`` lets them through without a
     # bearer token; they still 401 for a tokenless cross-origin caller.
 
@@ -421,7 +421,7 @@ def register_api(bp) -> None:
             return _error("invalid_request", "'priority' must be an integer.", 400)
 
         # Auto-generate a short task title from the instruction so every table in the Queue tab can
-        # represent a task at a glance. terra summarises it into a <10 word line; if it is
+        # represent a task at a glance. luna summarises it into a <10 word line; if it is
         # unconfigured or fails, a plain-text fallback derives one from the instruction, so this
         # never blocks task creation (the capability disables only itself).
         instruction = payload.get("instruction")

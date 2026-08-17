@@ -721,7 +721,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 
 | Model | Kind | Deployment | Env vars |
 | ----- | ---- | ---------- | -------- |
-| **gpt-5.6-terra** | Azure OpenAI — text (v1 Responses API) | `gpt-5.6-terra` | `AZURE_OPENAI_TERRA_ENDPOINT`, `AZURE_OPENAI_TERRA_KEY`, `AZURE_OPENAI_TERRA_DEPLOYMENT` |
+| **gpt-5.6-luna** | Azure OpenAI — text (v1 Responses API) | `gpt-5.6-luna` | `AZURE_OPENAI_LUNA_ENDPOINT`, `AZURE_OPENAI_LUNA_KEY`, `AZURE_OPENAI_LUNA_DEPLOYMENT` |
 | **gpt-5-mini** | Azure OpenAI — text, reasoning (v1 Responses API) | `gpt-5-mini` | `AZURE_OPENAI_GPT5_MINI_ENDPOINT`, `AZURE_OPENAI_GPT5_KEY`, `AZURE_OPENAI_GPT5_API_VERSION`, `AZURE_OPENAI_GPT5_MINI_DEPLOYMENT` |
 | **Phi-4-reasoning** | Foundry — text, reasoning (chat completions) | `Phi-4-reasoning` | `AZURE_PHI4_ENDPOINT`, `AZURE_PHI4_API_KEY`, `AZURE_PHI4_API_VERSION`, `AZURE_PHI4_DEPLOYMENT` |
 | **GPT realtime** | Azure OpenAI — realtime speech-to-speech (voice) | `gpt-realtime-2.1` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION` (`2025-04-01-preview`), `AZURE_OPENAI_REALTIME_DEPLOYMENT` |
@@ -732,14 +732,22 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 - The two realtime deployments **share one Azure OpenAI resource**, so they reuse the same
   `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_API_VERSION` and differ only by
   deployment name.
-- **`gpt-5.6-terra` is on that same resource**, not a separate one: `AZURE_OPENAI_TERRA_KEY` holds
-  the identical value to `AZURE_OPENAI_API_KEY`, and `AZURE_OPENAI_TERRA_ENDPOINT` is just
+- **`gpt-5.6-luna` is on that same resource**, not a separate one: `AZURE_OPENAI_LUNA_KEY` holds
+  the identical value to `AZURE_OPENAI_API_KEY`, and `AZURE_OPENAI_LUNA_ENDPOINT` is just
   `AZURE_OPENAI_ENDPOINT` plus the `/openai/v1/responses` path. They are kept as separate variables
   so an app can be pointed elsewhere later, but **rotating that one key takes out the Translator,
-  terra and FLUX.2-pro together**. gpt-5-mini and Phi-4 each live on their own resource, so those
+  luna and FLUX.2-pro together**. gpt-5-mini and Phi-4 each live on their own resource, so those
   keys really are distinct — don't cross them.
+- **luna replaced `gpt-5.6-terra`, which is still deployed on the same resource.** Same endpoint,
+  same key, same API shape — only the deployment name differs, so it is a drop-in either way. The
+  two `llm.py` modules therefore read `AZURE_OPENAI_LUNA_*` and **fall back to
+  `AZURE_OPENAI_TERRA_*`**, which is what lets the switch land in code, the App Service and each
+  worktree's `.env` in any order without a window where the reading layer silently disappears. Both
+  sets are currently configured. Once nothing sets the old names, delete the fallback in
+  `webapp/fate_reader/llm.py` and `webapp/masterbuilder/llm.py` and drop the `TERRA_*` block from
+  `.env.example` — a fallback nobody needs is just a second thing to keep true.
 - **`FLUX.2-pro` is on that same resource too** — a fourth deployment alongside the two realtime
-  ones and terra, so `AZURE_FLUX_KEY` is again the identical value. `AZURE_FLUX_ENDPOINT` is
+  ones and luna, so `AZURE_FLUX_KEY` is again the identical value. `AZURE_FLUX_ENDPOINT` is
   `AZURE_OPENAI_ENDPOINT` plus `/providers/blackforestlabs/v1/flux-2-pro`; it is **not** an Azure
   OpenAI path, so none of the `/openai/…` conventions apply to it.
 - **`MAI-Image-2.5-Flash` is the exception: it lives on a resource of its own**,
@@ -752,7 +760,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   | Variable | Resource | Resource group | Subscription |
   | -------- | -------- | -------------- | ------------ |
   | `AZURE_SPEECH_KEY` | `PhuAzureSpeech` | `AI-Hub` | MSFT Employee 150 with limit |
-  | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_TERRA_KEY`, `AZURE_FLUX_KEY` | `phucredituscentral-resource` | `AI-Hub` | MSFT Employee 150 with limit |
+  | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_LUNA_KEY`, `AZURE_FLUX_KEY` | `phucredituscentral-resource` | `AI-Hub` | MSFT Employee 150 with limit |
   | `AZURE_MAI_IMAGE_KEY` | `phucredituswest-resource` | `AI-Hub` | MSFT Employee 150 with limit |
   | `AZURE_OPENAI_GPT5_KEY` | `phuopenai-resource` | `AI_150NoLimit` | 150 credit with pay, no limit |
   | `AZURE_PHI4_API_KEY` | `FoundryNoLimit` | `AI_150NoLimit` | 150 credit with pay, no limit |
@@ -764,7 +772,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   and the DNS zone are all in `150 credit with pay, no limit` / resource group `prototype` — see
   [CI/CD and Azure](#cicd-and-azure). So reading a key and setting it on the App Service are two
   commands in two different subscriptions, which is exactly the step that silently half-works.
-- **Only `AZURE_OPENAI_*` (realtime), `AZURE_OPENAI_TERRA_*`, `AZURE_FLUX_*`, `AZURE_MAI_IMAGE_*`,
+- **Only `AZURE_OPENAI_*` (realtime), `AZURE_OPENAI_LUNA_*`, `AZURE_FLUX_*`, `AZURE_MAI_IMAGE_*`,
   `AZURE_SPEECH_*` and
   `COMMUNICATION_SERVICES_CONNECTION_STRING` are set on the App Service.** gpt-5-mini and Phi-4 are
   configured for local development only, so an app that ships using them must have its variables
@@ -991,7 +999,7 @@ WebSocket carrying their microphone up and everyone else's translated voice down
 
 #### The two v1 Responses API models
 
-- **gpt-5.6-terra** uses the newer **v1 Responses API** — its `AZURE_OPENAI_TERRA_ENDPOINT` already
+- **gpt-5.6-luna** uses the newer **v1 Responses API** — its `AZURE_OPENAI_LUNA_ENDPOINT` already
   ends in `/openai/v1/responses`, so it takes **no** `*_API_VERSION` (the `v1` path replaces the
   dated `api-version` query param). Don't append one. **gpt-5-mini** is the same shape; **Phi-4**'s
   endpoint likewise already ends in `/openai/v1/chat/completions`. For all three, POST to the
@@ -1027,7 +1035,7 @@ Verified end to end against the live deployment. It is a **Black Forest Labs** m
 - `seed` does not give byte-identical repeats. The output embeds C2PA provenance metadata with a
   timestamp, so bytes differ regardless; whether `seed` steers the *pixels* is **untested** — don't
   build on it without checking.
-- The key is shared with realtime and terra (see the resource table above), so an image feature
+- The key is shared with realtime and luna (see the resource table above), so an image feature
   failing on auth means the Translator is about to fail too.
 
 #### Calling MAI-Image-2.5-Flash — image generation, findings, do not re-probe

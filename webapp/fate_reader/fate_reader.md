@@ -39,9 +39,9 @@ webapp/fate_reader/
   strength.py                       # BAZI_STRENGTH_CANONICAL_v1.0 (LOCKED): the 25-cell seasonal table (vượng/tướng/hưu/tù/tử) plus the three gates that grade a day master and a thập thần — the only source of the words vượng/nhược, and it refuses to hand one out without a strength_rule_id
   provenance.py                     # ANNUAL_PROVENANCE_CANONICAL_v1.0 (LOCKED): which data layer a conclusion about a YEAR was built from — FULL_ANNUAL_TUVI / PARTIAL_ANNUAL / DECADE_CONTEXT / BAZI_YEAR — as traceable claim records, and the refusal to promote one level to another
   render.py                         # the render gate: a document AST (blocks and clauses, each clause a premise, a conclusion or neither) plus the four structural faults a reading may not ship with — a conclusion with no premise, a dangling "nhưng", a heading with no body, a "cả bốn" with no antecedent. validate() is BUILD_FAIL; repair() is the deterministic runtime removal, and never writes a premise it does not have
-  llm.py                            # Azure OpenAI gpt-5.6-terra: aspect summaries (whole-panel and per SUMMARY_GROUPS) + per-aspect deep detail + đại vận readings (whole-section, and per dai_van_overview_parts), chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup; retries a busy model (429/5xx)
+  llm.py                            # Azure OpenAI gpt-5.6-luna: aspect summaries (whole-panel and per SUMMARY_GROUPS) + per-aspect deep detail + đại vận readings (whole-section, and per dai_van_overview_parts), chat, chart comparison (overview + đại-vận detail), voice-dictation cleanup; retries a busy model (429/5xx)
   cache.py                          # server-side cache (fate_reader_readings) + background pre-generation of the AI readings (which stands aside for a reader who is waiting) + "refresh" invalidation
-  translate.py                      # English translation of a chart's Vietnamese strings (glossary + terra), for the English board
+  translate.py                      # English translation of a chart's Vietnamese strings (glossary + luna), for the English board
   speech.py                         # Azure AI Speech token minting for the chat's server-token voice dictation (key stays server-side)
   compare.py                        # deterministic tương hợp / xung khắc between two charts (pure maths)
   schema.py                         # the fate_reader_charts table (lazy, concurrency-tolerant; carries per-chart reading progress)
@@ -78,13 +78,13 @@ Two layers, deliberately separated:
    technical datum, and the rule layer decides which of them may be joined into a conclusion — all
    before a model is asked for a single sentence (see
    [The rule layer redesign](#the-rule-layer-redesign-21)).
-2. **The reading is an optional AI layer on top.** `llm.py` asks gpt-5.6-terra to interpret the
+2. **The reading is an optional AI layer on top.** `llm.py` asks gpt-5.6-luna to interpret the
    *computed* chart in Vietnamese, and only ever to *say* conclusions the rule layer already
-   approved. Per the platform degradation rule, when terra is unconfigured the
+   approved. Per the platform degradation rule, when luna is unconfigured the
    whole reading capability disables itself: `/config` reports `ai: false`, the client hides the
    reading buttons and the chat box, and the raw chart still renders in full.
 
-terra is chosen because its credentials (`AZURE_OPENAI_TERRA_*`) are among the few set on the App
+luna is chosen because its credentials (`AZURE_OPENAI_LUNA_*`) are among the few set on the App
 Service, so the reading works in production with no extra configuration. The key never leaves the
 server.
 
@@ -491,7 +491,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | POST | `/fate_reader/api/dai-van` | Đại vận **overview** + readable periods (those beginning at or before age 80, each with its full ten-year span). `refresh: true` regenerates the overview and every period detail | 200 `{summary, periods[]}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/dai-van/detail` | One đại vận's year-by-year detail. `refresh: true` regenerates just that one | 200 `{text}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
-| POST | `/fate_reader/api/voice` | Tidy a dictated chat transcript into one clear question with terra | 200 `{text}` | 400 · 502 `llm` · 503 `unavailable` |
+| POST | `/fate_reader/api/voice` | Tidy a dictated chat transcript into one clear question with luna | 200 `{text}` | 400 · 502 `llm` · 503 `unavailable` |
 | POST | `/fate_reader/api/share-email` | Email selected result sections (+ optional chart PNG attachment) to someone | 200 `{ok, id}` | 400 `invalid_request` · 502 `mail` · 503 `unavailable` |
 | POST | `/fate_reader/api/export-pdf` | Render the same selected sections (+ optional chart image) as a PDF file | 200 `application/pdf` (attachment) | 400 `invalid_request` · 502 `pdf` · 503 `unavailable` |
 | GET  | `/fate_reader/api/saved` | List the signed-in user's saved charts | 200 `{charts[]}` | 401 · 503 |
@@ -1233,7 +1233,7 @@ number to read); and `/api/chat` also takes `question` and an optional `history[
 `{role, content}`. These reading routes and the two comparison routes also accept **`refresh`** (see
 [Refreshing a stale reading](#refreshing-a-stale-reading)). `lang` (default `vi`) selects the language
 the model writes in — the aspect labels,
-đại vận readings and chat answers all come back in Vietnamese or English to match the UI. When terra is
+đại vận readings and chat answers all come back in Vietnamese or English to match the UI. When luna is
 unconfigured they return **503** `unavailable`; on a model/transport failure, **502** `llm`. Error
 messages are localised to `lang`. The client renders the message and leaves the raw chart intact.
 `/api/dai-van/periods` is the exception on both counts: it is pure chart maths, so it neither calls the
@@ -1399,7 +1399,7 @@ step, so a reader waiting on one of those is told which of the two waits they ar
   and a warm task waits (bounded, 25s) while any of them is in flight — so the reading being looked
   at always goes first and warming fills the gaps. For the same reason the aspect details are now
   warmed only once the **last** summary group has been asked for, not the first.
-* **And `llm._respond` retries a busy model**: a 429 or 5xx from terra — which shares one Azure
+* **And `llm._respond` retries a busy model**: a 429 or 5xx from luna — which shares one Azure
   resource with the realtime deployments and FLUX — backs off (`Retry-After` when offered, else
   1.5s then 3s, capped, inside a bounded budget) instead of surfacing as a connection error. A
   non-429 4xx is our fault and is never retried.
@@ -1919,7 +1919,7 @@ the client detects the label line, lifts the takeaways out of the prose into a t
 accent rule, and strips the leading dash (the CSS supplies the marker). Everything after the label
 belongs to the block, since it closes the reading by construction.
 
-**This is why the aspect detail moved to the larger token budget.** terra is a reasoning model and
+**This is why the aspect detail moved to the larger token budget.** luna is a reasoning model and
 charges its thinking against the same ceiling as its prose: measured on one aspect reading, 2588 of
 the 3000 tokens went on reasoning, leaving 412 for the answer, which came back `incomplete` — cut
 off before its conclusion, and an empty one raises instead of rendering. The aspect detail therefore
@@ -1985,7 +1985,7 @@ the rest as short paragraphs. Both export collectors read those rows individuall
 `textContent`, or the email and PDF would glue the layers into one run-on sentence.
 
 **Both readings therefore moved to bigger budgets.** The overview now walks every decade twice, and
-the detail adds a narrative under its ten year lines, so at the old ceilings terra's reasoning plus
+the detail adds a narrative under its ten year lines, so at the old ceilings luna's reasoning plus
 the longer prose came back `incomplete` — and an empty answer raises rather than rendering, which
 would have cost the reader the whole section instead of its last block. The overview uses
 `llm._MAX_DAI_VAN_TOKENS` (7000) with a `llm._DAI_VAN_TIMEOUT_SECONDS` (150s) wire timeout and a
@@ -2477,7 +2477,7 @@ comparable reader interprets. Instead:
 **Every AI reading is cached and pre-generated, so "view more" is instant.** All six reading
 endpoints (`/api/interpret`, `/api/aspect-detail`, `/api/dai-van`, `/api/dai-van/detail`, and the two
 comparison readings `/api/compare` + `/api/compare/detail`) go through `cache.py` before touching
-terra:
+luna:
 
 - **Cache key.** A SHA-256 of `(kind + kind-version, lang, index, chart-brief)`, where the *chart brief* is the exact
   text `llm._chart_brief` hands the model. Two casts that present the model with identical facts (same
@@ -2513,9 +2513,9 @@ terra:
   and the version bump makes the retirement of every reading that argued from a wrong grade explicit.
 - **Two tiers.** An in-process LRU (`cache._MEM_MAX`, ~1024 entries) for instant hits, backed by the
   `fate_reader_readings` table so a reading survives a restart and is shared across the process's
-  threads. A DB miss just costs the original terra call — the cache is never load-bearing.
+  threads. A DB miss just costs the original luna call — the cache is never load-bearing.
 - **In-flight de-duplication.** A per-key lock means a background warm task and a user tap on the same
-  period never both call terra: the second waits on the first and gets the cached result. terra is
+  period never both call luna: the second waits on the first and gets the cached result. luna is
   called **at most once** per `(chart, kind, index, lang)`.
 - **Pre-generation (warming).** Loading the đại vận overview kicks off background generation of *every*
   eligible period's detail (`cache.warm_dai_van_details`), once its **last** part has landed; asking
@@ -2529,7 +2529,7 @@ terra:
   `cache.warm_dai_van_overview` as **one** task walking them in order, not one task per part, because
   the closing picture is a retelling and has to be handed the technical paragraphs — warmed alongside
   them it would have nothing to retell. Warming runs on a small **bounded** pool
-  (`cache._WARM_WORKERS`, 3) — terra shares one Azure key with realtime/FLUX and has real rate limits,
+  (`cache._WARM_WORKERS`, 3) — luna shares one Azure key with realtime/FLUX and has real rate limits,
   so concurrency is capped rather than one-thread-per-period-per-user; a warm task that finds its key
   already cached returns at once.
 - **Warming stands aside for a reader who is waiting.** The pool caps how many warms run at once;
@@ -2541,10 +2541,10 @@ terra:
   is a warm already producing the very reading it wants.
 - **Language strategy.** The cache is keyed by language, and warming only warms the language the reader
   is currently viewing — switching language and re-opening generates that reading once, then caches it,
-  so a switch never *re-*generates a reading it has produced before. This bounds terra cost (no eager
+  so a switch never *re-*generates a reading it has produced before. This bounds luna cost (no eager
   double-language generation) while still making every subsequent view instant.
 - **Failure handling.** An `LLMError` is propagated to the caller and **never cached**, so a transient
-  terra 502/timeout is retried on the next request rather than remembered. Warm tasks swallow and log
+  luna 502/timeout is retried on the next request rather than remembered. Warm tasks swallow and log
   every failure (`fate_reader warm miss …`), so one period failing to pre-generate never affects the
   panel — the reader simply generates that one on tap.
 - **Degradation.** `cache.CACHE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)` — `RuntimeError`
@@ -2587,9 +2587,9 @@ accepts `refresh` (JSON `true`, or the strings `"1"/"true"/"yes"`, via `api._wan
   The client also clears `state.aspectDetails` (and `state.compareDetail`), so an already-expanded
   card cannot redisplay the text that was just discarded. The compare panel's control lives beside
   its "So sánh" button and appears only when the response actually carried an AI `analysis` — with
-  terra off there is nothing to re-roll, since the tương hợp / xung khắc breakdown is pure maths and
+  luna off there is nothing to re-roll, since the tương hợp / xung khắc breakdown is pure maths and
   identical every time.
-- **Cost.** A refresh is a real terra call (and a panel refresh re-warms every reading behind it), so
+- **Cost.** A refresh is a real luna call (and a panel refresh re-warms every reading behind it), so
   it is a ghost-styled secondary control next to the panel's own primary button — deliberately not
   the obvious thing to press.
 
@@ -2613,10 +2613,10 @@ missing `otherId` is **400** `no_other`). It reads the target chart's full data 
 `store.get_compare_target`, which is **scoped to the caller** — only the user's **own** saved chart
 resolves, so another account's id (or a deleted one) is **404** `other_not_found` and can never be
 compared, even if the id is supplied directly. It runs `compare.compare()` for the deterministic
-result, then asks terra for a grounded narrative. It returns `{comparison: {verdict, harmonies[],
+result, then asks luna for a grounded narrative. It returns `{comparison: {verdict, harmonies[],
 conflicts[], neutral[], summary}, analysis: "<AI prose or ''>", other: {id, name, owner, self}}`. The
 deterministic `comparison` is always present; **there is deliberately no numeric compatibility
-percentage** (see the Compare feature below); `analysis` is `""` when terra is off or a model call
+percentage** (see the Compare feature below); `analysis` is `""` when luna is off or a model call
 fails, so the route degrades to 200 with the qualitative breakdown rather than erroring.
 
 Both AI halves are **cached** (`cache.compare_reading`, keyed by both charts + language), so a
@@ -2632,7 +2632,7 @@ only the deep reading (`cache.invalidate_compare_detail`). See
 the comparison. It recomputes the deterministic breakdown for the pair (so the prose stays grounded)
 and calls `llm.compare_charts_detail`, which reads the two charts **through the đại vận each person
 is in now**, separates the compatible from the incompatible, and closes with a “Tóm lại / In short”.
-Requires the reading layer: **503** `ai_off_read` when terra is unconfigured, **401**/**503** for the
+Requires the reading layer: **503** `ai_off_read` when luna is unconfigured, **401**/**503** for the
 same auth/database reasons as `/api/compare`, **400** for a missing chart/`otherId`, **404** when the
 other chart is gone.
 
@@ -2641,7 +2641,7 @@ backend-generated in the requested `lang`, so it cannot be relabelled on the cli
 switches language while a comparison is on screen, `fate_reader.js` **recomputes** it in the new
 language (`refreshCompareLanguage()` re-runs `runCompare()` against the remembered `state.lastCompareId`),
 which returns the deterministic points in native English and a fresh natural-English AI reading from
-terra — cached per language, so switching back and forth costs terra only the first time. Casting a
+luna — cached per language, so switching back and forth costs luna only the first time. Casting a
 new chart or loading a saved one first `clearCompareResult()`s the shown comparison so a stale result
 can never be recomputed against a different chart.
 
@@ -2695,7 +2695,7 @@ keeping with the platform degradation rule:
    `Canh Ngọ`) is translated token-by-token. Module-level `assert`s tie the glossary to `tuvi.py`'s
    constants so an engine vocabulary change is caught at import rather than silently leaving
    Vietnamese on the page.
-2. **terra (gpt-5.6-terra)** translates only what is left — the free-text highlights (personality
+2. **luna (gpt-5.6-luna)** translates only what is left — the free-text highlights (personality
    seed, element note, bone-weight text, nạp âm bản mệnh, ruleset disclaimer). It is **grounded** by
    handing it the glossary as reference so its terminology stays consistent, and asked for a plain
    JSON array in input order.
@@ -2720,7 +2720,7 @@ label lets a reader match the English board against the Vietnamese reading star 
 Results are cached per Vietnamese term for the life of the process, and the pending terms of one
 chart are translated in **parallel batches** (`_MAX_TERMS_PER_CALL` 40, up to `_MAX_PARALLEL_BATCHES`
 4). With the ~106 star names now resolved locally, a chart typically reaches the model for a handful
-of prose lines or not at all, so even the first English chart of a fresh process is fast. When terra
+of prose lines or not at all, so even the first English chart of a fresh process is fast. When luna
 is unconfigured, `translate_chart` returns the glossary-only map: the English page still shows all its
 structural terms **and every star** in English, and only free-text prose falls back to the Vietnamese
 original — it never 500s.
@@ -2829,12 +2829,12 @@ fix for the chat's previously poor voice input.
   recording, the status line (`#fr-chat-voice-status`) shows a live transcript and the blinking
   `.fr-recording` indicator; pressing the mic again stops it.
 - **LM cleanup.** On stop the raw transcript (plus the dominant detected language) is posted to
-  `POST /fate_reader/api/voice`, where **terra** (`llm.format_dictation`) tidies the rambling speech
+  `POST /fate_reader/api/voice`, where **luna** (`llm.format_dictation`) tidies the rambling speech
   into one clear, grammatical question in the speaker's language and returns `{text}`. The client
-  drops that text into the chat box for the user to review and send. If terra is down the client
+  drops that text into the chat box for the user to review and send. If luna is down the client
   falls back to the **raw transcript** so a dictation is never lost.
 - **Degradation & fallback.** `/config` reports `voice` (true only when **both** Azure Speech and
-  terra are configured) and `speechSdk` (the bundle URL). When `voice` is true the mic uses the Azure
+  luna are configured) and `speechSdk` (the bundle URL). When `voice` is true the mic uses the Azure
   path; when it is false the client falls back to the browser `SpeechRecognition` where present, and
   hides the mic only when neither exists. This is progressive — typing always works.
 
@@ -3213,7 +3213,7 @@ degrades the same way — it appears only when `save` is on and the visitor is s
 
 - **Two layers, like the reading.** `compare.py` is the deterministic heart: pure maths over the
   classical relationships, always available and never touching the network. `llm.compare_charts` is
-  an optional AI narrative on top, disabled cleanly (its section simply omitted) when terra is off,
+  an optional AI narrative on top, disabled cleanly (its section simply omitted) when luna is off,
   exactly as the readings are. So a comparison always renders its reasoned breakdown; the prose is a
   bonus. A deeper, đại-vận-based **detailed interpretation** (`llm.compare_charts_detail`, served by
   `POST /api/compare/detail`) sits behind a click-to-expand toggle under the AI narrative.
@@ -3268,7 +3268,7 @@ degrades the same way — it appears only when `save` is on and the visitor is s
   **verdict headline** (no percentage), a **Điểm tương hợp** list (green) and a **Điểm xung khắc**
   list (accent), plus the
   AI **Luận giải** and an expandable **Luận giải chi tiết** (đại-vận-based deep reading, fetched from
-  `/api/compare/detail` on first expand and cached) when terra is on. Signed out, it shows a sign-in
+  `/api/compare/detail` on first expand and cached) when luna is on. Signed out, it shows a sign-in
   prompt (same top-level `/auth/login` break-out as saving); with nothing else saved yet, it shows an
   empty note. The picker re-labels on a language switch and preserves the selection. A ghost
   **“Làm mới”** button (`#fr-refresh-compare`) sits next to **So sánh** and appears only once a
@@ -3278,26 +3278,26 @@ degrades the same way — it appears only when `save` is on and the visitor is s
 
 ## Environment variables
 
-The reading uses the shared terra credentials; the chat's voice dictation reuses those **and** the
+The reading uses the shared luna credentials; the chat's voice dictation reuses those **and** the
 platform's Azure Speech; saving reuses the platform database and Google OAuth. The **only** variables
 this app introduces are the ACS **email** pair for the share-by-email panel. All are read server-side.
 
 | Variable | Purpose | Set where |
 | -------- | ------- | --------- |
-| `AZURE_OPENAI_TERRA_ENDPOINT` | terra v1 Responses endpoint | `.env`, App Service |
-| `AZURE_OPENAI_TERRA_KEY` | terra api-key | `.env`, App Service |
-| `AZURE_OPENAI_TERRA_DEPLOYMENT` | terra deployment name | `.env`, App Service |
+| `AZURE_OPENAI_LUNA_ENDPOINT` | luna v1 Responses endpoint | `.env`, App Service |
+| `AZURE_OPENAI_LUNA_KEY` | luna api-key | `.env`, App Service |
+| `AZURE_OPENAI_LUNA_DEPLOYMENT` | luna deployment name | `.env`, App Service |
 | `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | Azure Speech, for the chat's server-token voice dictation | `.env`, App Service |
 | `DATABASE_URL` (or the Azure `*_CONNECTIONSTRING` shapes) | saved-charts storage **and the reading cache** (`fate_reader_readings`) | `.env`, App Service |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | platform Google sign-in for saving | `.env`, App Service |
 | `ACS_EMAIL_CONNECTION_STRING` | ACS **email** resource (verified sender domain) for the share-by-email panel — **not** the MeetingApp chat/calling resource | `.env`, App Service |
 | `ACS_EMAIL_SENDER` | the verified sender address emails are sent from | `.env`, App Service |
 
-The terra and Azure Speech credentials are already on the App Service, so the reading and the chat's
+The luna and Azure Speech credentials are already on the App Service, so the reading and the chat's
 server-token voice dictation work in production out of the box. Saving lights up wherever the database
 and Google OAuth are configured; when either is missing the feature simply hides itself. The
 **birth-input and save-name** mics still need **no** server configuration — they are a pure browser
-capability; only the improved **chat** dictation uses the server (Azure Speech + terra), and it falls
+capability; only the improved **chat** dictation uses the server (Azure Speech + luna), and it falls
 back to the browser recogniser when those are off.
 
 **PDF export introduces no variable at all** — it is a pure code capability. What it does add is a
@@ -3310,27 +3310,27 @@ hides itself.
 
 | Condition | Effect |
 | --------- | ------ |
-| terra unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes (`/api/interpret`, `/api/interpret/group`, `/api/aspect-detail`, `/api/dai-van`, `/api/chat`) return 503/502, never 500. `/api/dai-van/periods` is unaffected — it never calls the model. `/api/translate` returns the glossary-only map, so the English board keeps its structural terms in English and any remaining proper noun falls back to Vietnamese. |
-| Reading cache DB down / unconfigured | The `fate_reader_readings` cache falls back to the in-process LRU tier (still instant within a process), and failing that to generating on demand — i.e. exactly the pre-cache behaviour. Warming is best-effort and no-ops when the reading is already cached or terra is off. A cache failure never surfaces to the reader and never 500s. |
+| luna unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes (`/api/interpret`, `/api/interpret/group`, `/api/aspect-detail`, `/api/dai-van`, `/api/chat`) return 503/502, never 500. `/api/dai-van/periods` is unaffected — it never calls the model. `/api/translate` returns the glossary-only map, so the English board keeps its structural terms in English and any remaining proper noun falls back to Vietnamese. |
+| Reading cache DB down / unconfigured | The `fate_reader_readings` cache falls back to the in-process LRU tier (still instant within a process), and failing that to generating on demand — i.e. exactly the pre-cache behaviour. Warming is best-effort and no-ops when the reading is already cached or luna is off. A cache failure never surfaces to the reader and never 500s. |
 | Aspect summary loaded, detail failing | Each aspect card shows its summary regardless; if expanding one fails to fetch its deep reading the card shows a localised note in place and stays usable, and other aspects are unaffected. Details are fetched only on expand, warmed in the background once the last summary group has been asked for, and cached server-side (per chart+aspect+lang) plus per aspect in `state.aspectDetails` for the session. A failed reading is not cached, so a retry can succeed. |
 | One summary group fails (slow/busy model, a dropped connection) | Only that group's 2-3 cards are lost: the slot shows a localised message and a **"Thử lại phần này"** button, the summaries already on screen stay, and the panel still counts as loaded (so Làm mới and the section pickers work). Retrying re-fetches just that group at watching-the-screen priority. Verified by breaking the connection mid-load: 6 cards survived, 2 parts offered retries, one retry restored its 3 cards in the right order. |
 | A retry is still in flight when the panel is reloaded | Each run of a panel takes a generation number (`state.aspectsRun` / `daiVanRun`) and every handler drops out if it is no longer the current run — so a held-open retry cannot render pre-refresh text into the panel that replaced it. `insertAspectCard` also replaces a card for the same aspect rather than adding a second one. Verified by holding a retry open across a "Làm mới": 11 cards, no duplicates, no stray failure notes, buttons re-enabled. |
 | A group's request rejects for an unexpected reason | The panel still settles: the completion handler counts a rejection as a settled group, and a non-fallback rejection reaching the top calls `finish()`. Without that the Load/Làm mới buttons stayed disabled for the session and `restoringProgress` stuck true, which silently stops every progress save. |
 | A malformed chart is posted by hand | Every reading route catches `_CHART_ERRORS` (`AttributeError`, `IndexError`, `KeyError`, `TypeError`, `ValueError`) around the model call as well as validating the shape, so a `daiVan` of non-dicts is **400 `invalid_request`**, never a 500 with a traceback. |
-| Model busy (429) or a 5xx from terra | `llm._respond` backs off and retries twice (honouring `Retry-After`, else 1.5s/3s, inside a bounded budget), and the client retries once more on a 502/503/504 or an aborted connection. Only a persistent failure reaches the reader, and then only as that one section's error. |
+| Model busy (429) or a 5xx from luna | `llm._respond` backs off and retries twice (honouring `Retry-After`, else 1.5s/3s, inside a bounded budget), and the client retries once more on a 502/503/504 or an aborted connection. Only a persistent failure reaches the reader, and then only as that one section's error. |
 | Grouped route missing (an older server) | The client falls back to the whole-panel `/api/interpret` automatically on a 404/405, with a timeout that actually covers the call. The reader loses the progressive fill-in, nothing else. |
 | `/api/dai-van/periods` fails or the overview does | The two are independent: the periods are pure maths (no model), so a failed overview leaves the full, expandable period list on screen with a note where the overview would be, and a failed periods call still gets the list back from the overview response. |
 | English UI, chart just cast | The board renders immediately in Vietnamese, then `/api/translate` fills in English proper nouns/prose in place (a few seconds cold, ~1–2s once the process's star vocabulary is cached). A translate failure leaves the Vietnamese board untouched — never an error to the user. |
 | Browser without `SpeechRecognition` | The **birth-input and save-name** mics hide (a hint tells the user to type). The **chat** mic still works whenever `/config` `voice` is true (the Azure server-token path doesn't need `SpeechRecognition`); it hides only when Azure voice is also off. Everything else works. |
-| Chat voice: Azure Speech or terra unconfigured | `/config` `voice:false`; the chat mic falls back to the browser `SpeechRecognition` where available, else hides. `POST /speech/token` → 502/503 and `POST /api/voice` → 503/502, never 500. |
-| Chat voice: terra unreachable after recording | `/api/voice` fails, so the client drops the **raw transcript** into the chat box (never losing the dictation) and shows a localised error note. |
+| Chat voice: Azure Speech or luna unconfigured | `/config` `voice:false`; the chat mic falls back to the browser `SpeechRecognition` where available, else hides. `POST /speech/token` → 502/503 and `POST /api/voice` → 503/502, never 500. |
+| Chat voice: luna unreachable after recording | `/api/voice` fails, so the client drops the **raw transcript** into the chat box (never losing the dictation) and shows a localised error note. |
 | Mic permission denied / no speech / network error | The voice status line shows a specific, localised message; the fields stay editable by hand. |
 | Invalid birth data | `/api/chart` → 400 with a message localised to `lang`; the input step shows it inline. |
 | `viewYear` omitted | The lưu tinh (and `viewYear` block) default to the current civil year. |
 | Transient network blip / server restart while casting | `castChart()` retries the idempotent cast up to five times with an 8s per-attempt timeout and exponential backoff, so a stalled request is abandoned and retried quickly and a few seconds of server unavailability is survived; `postJSON` never lets a non-JSON error body reject as a raw "connection error". Only a persistent failure shows `err.conn`. |
 | Signed out | Save panel shows a sign-in prompt; saved-charts list is hidden. Casting, reading and export all work. `/api/saved` → 401. The compare panel likewise shows a sign-in prompt; `/api/compare-targets` and `/api/compare` → 401. |
 | ACS email unconfigured / send fails | `/config` `email:false`; the **share-by-email** panel is hidden entirely. `/api/share-email` → 503 `unavailable` when unconfigured, 400 `invalid_request` on a bad recipient address, 502 `mail` on an ACS failure — never 500. A malformed or oversize chart attachment is dropped silently and the text still sends. Everything else is unaffected. |
-| terra off but comparing | The comparison still returns its deterministic qualitative breakdown (verdict + harmonies/conflicts); only the AI `analysis` narrative and the expandable **Luận giải chi tiết** are omitted (empty / `/api/compare/detail` → 503), so the compare panel drops just those AI blocks. |
+| luna off but comparing | The comparison still returns its deterministic qualitative breakdown (verdict + harmonies/conflicts); only the AI `analysis` narrative and the expandable **Luận giải chi tiết** are omitted (empty / `/api/compare/detail` → 503), so the compare panel drops just those AI blocks. |
 | PDF renderer unavailable (fpdf2 or a font file missing) | `/config` `pdf:false`; the **Xuất file PDF** panel is hidden entirely. `/api/export-pdf` → 503 `unavailable`, 400 `invalid_request` when nothing was picked, 502 `pdf` on a render failure — never 500. A chart image that cannot be decoded is dropped and the text pages still render. Independent of ACS, so email sharing is unaffected either way. |
 | Web Share unavailable (most desktop browsers, an old WebView, or a frame denied `web-share`) | `canSharePdf()` is false, so the **Chia sẻ file PDF** and **Tải về máy** buttons never appear and `exportPdf()` downloads the file exactly as it always did ("Đã tải file PDF về máy."). A share that is *offered* and then fails on a deliberate tap also falls back to the download and says so ("Không mở được bảng chia sẻ…"); a sheet the reader simply closes (`AbortError`) is not an error and leaves the button ready. |
 | Database down or unconfigured, or Google OAuth unconfigured | `/config` `save:false` (and `auth:false` if OAuth is off); the save panel, saved-charts list **and the compare panel** hide entirely. Saving and comparison routes return 401/503, never 500. Everything else — casting, reading, export — is unaffected. |
@@ -3357,7 +3357,7 @@ hides itself.
   left as tuvi.vn has it so the chart stays verifiable against that reference.
 - The chart is **pure deterministic maths, not an LLM** — an-sao and bát-tự rules are exact and
   reproducible, so casting the chart and tallying ngũ hành must never be delegated to a model (which
-  cannot be trusted to place stars or count elements reliably). terra is used **only** to *interpret*
+  cannot be trusted to place stars or count elements reliably). luna is used **only** to *interpret*
   the already-computed chart. This separation is the whole reason `/api/chart` never needs the network.
   **Corollary, learned the hard way: anything derived that a reading needs must be computed here too.**
   The đại vận tứ hóa, vô chính diệu / mượn sao and the lưu-niên coincidences were all *derivable* from
@@ -3421,7 +3421,7 @@ hides itself.
   will notice it is gone; it was never proven.
 - Voice parsing is best-effort on the browser transcript; the confirm step exists precisely so the
   user fixes anything misheard.
-- Interpretation quality depends on terra; the app never invents stars — it feeds the model only the
+- Interpretation quality depends on luna; the app never invents stars — it feeds the model only the
   computed chart.
 
 ---

@@ -149,15 +149,15 @@ somebody typed.
 Every task filed through `POST /api/tasks` gets a short **`payload.taskTitle`** stamped by the
 server so the Queue tab can represent each task at a glance rather than showing the app name three
 times. When an instruction is present, `create_task` calls `llm.generate_title(instruction)`, which
-asks **gpt-5.6-terra** for a single imperative line of **at most 9 words** and tidies the reply
+asks **gpt-5.6-luna** for a single imperative line of **at most 9 words** and tidies the reply
 (strips quotes/trailing period, clamps an over-long answer to the word cap with an ellipsis). It
 lands in the payload — no schema change, since `payload` is already opaque JSON returned by every
 endpoint — and the front end's `taskLabel` renders it after the bold app-name prefix in the Task cell.
 
-Title generation **never blocks task creation**: `generate_title` catches `LLMError` and, when terra
+Title generation **never blocks task creation**: `generate_title` catches `LLMError` and, when luna
 is unconfigured or unreachable, falls back to `llm.fallback_title` — the leading words of the
 instruction (capped, ellipsised). So a task filed with the model down still shows a readable title,
-and the capability disables only itself, following the platform rule. The `_respond` helper terra
+and the capability disables only itself, following the platform rule. The `_respond` helper luna
 calls is shared with the Talk-to-edit formatter, so both features use the one v1 Responses API path.
 
 ## Talk to edit — dictate a task instruction
@@ -246,7 +246,7 @@ user dictate instead of type. It has two moving parts, and both stay server-side
    the speaker dictate in either English or Vietnamese — or switch between them mid-dictation — and
    Azure recognises each utterance in the language actually spoken (up to four candidate languages are
    allowed in this mode; two are used). The transcript is then handed to the server's LLM unchanged;
-   terra shapes speech in either language into a task instruction.
+   luna shapes speech in either language into a task instruction.
 
    The Speech SDK is **vendored** at `static/vendor/speech.sdk.bundle-min.js` and loaded on demand as
    a classic `<script>` that exposes `window.SpeechSDK` (the button's `data-sdk-url` points at it).
@@ -307,7 +307,7 @@ user dictate instead of type. It has two moving parts, and both stay server-side
    Pro for the microphone"). It is refreshed on load (so a returning user with permission already
    granted sees it before pressing anything), on every `devicechange`, and on the language toggle.
 2. **LLM shaping on the server.** Pressing "Stop & format" stops recognition and POSTs the raw
-   transcript to `POST /masterbuilder/api/format`, which asks **gpt-5.6-terra** (Azure OpenAI, v1
+   transcript to `POST /masterbuilder/api/format`, which asks **gpt-5.6-luna** (Azure OpenAI, v1
    Responses API) to turn it into a crisp task instruction, and drops the result back into the box.
    The behaviour depends on what is already there:
    - **Empty box** → the model **summarises** the dictation into a fresh task instruction.
@@ -323,7 +323,7 @@ user dictate instead of type. It has two moving parts, and both stay server-side
    preserves the previous English default). So dictating in Vietnamese now yields a Vietnamese
    instruction, independent of the UI language toggle.
 
-terra is chosen because its credentials are among the few set on the App Service, so the feature
+luna is chosen because its credentials are among the few set on the App Service, so the feature
 works in production with no extra configuration. The whole control is gated behind a single
 capability flag: `/config` reports `talkToEdit: true` only when **both** Speech and the LLM are
 configured; otherwise the row stays hidden and everything else works unchanged.
@@ -453,7 +453,7 @@ webapp/masterbuilder/
   __init__.py                        # blueprint (url_prefix=/masterbuilder), dashboard route, public docs routes, wires the API
   api.py                             # JSON contract: list / board / stats / create / claim-by-id / atomic claim / complete / inspect / config; speech token + format; token auth; 503 degradation
   speech.py                          # Azure Speech token minting for "Talk to edit" (key stays server-side)
-  llm.py                             # gpt-5.6-terra (v1 Responses API) — shapes a dictated transcript into a task instruction
+  llm.py                             # gpt-5.6-luna (v1 Responses API) — shapes a dictated transcript into a task instruction
   schema.py                          # masterbuilder_tasks + masterbuilder_task_pictures tables, lazy-created, race-tolerant, ADD COLUMN migrations
   store.py                           # DB helpers: list_tasks, counts, page_tasks, stats (per app/user/day/week), add_task, get_task (hydrates pictures), claim_by_id, claim_next, complete_task, normalise_pictures
   templates/masterbuilder/index.html # dashboard: language toggle + Task builder (+ Talk to edit, confirm overlay) + Queue (Pending/Running/Completed) + Stat tabs; static text tagged data-i18n*
@@ -868,7 +868,7 @@ is fetched only by the retrieval endpoint that asks for it.
 | Database unreachable / unconfigured | `/api` returns `503 unavailable`; the dashboard shows an explanatory empty state; the app still imports and `/`, `/health` stay green. `RUNTIME_ERRORS = (SQLAlchemyError, OSError, RuntimeError)`. |
 | Azure Speech unconfigured (`AZURE_SPEECH_KEY`/`_REGION` unset) | `talkToEdit: false` → the "Talk to edit" row is hidden; `POST /speech/token` returns `503`. Typing still works. |
 | No microphone permission yet, or a browser without `enumerateDevices` | Device labels are blank, so no wireless mic can be identified: the AirPods indicator stays hidden and recognition uses the default input. Dictation is unaffected. |
-| LLM unconfigured (`AZURE_OPENAI_TERRA_*` unset) | `talkToEdit: false` → the control is hidden; `POST /api/format` returns `503`. Typing still works. |
+| LLM unconfigured (`AZURE_OPENAI_LUNA_*` unset) | `talkToEdit: false` → the control is hidden; `POST /api/format` returns `503`. Typing still works. |
 | `MASTERBUILDER_API_TOKEN` unset | API is open; `/config.apiAuth = false`. |
 | The stale sweep fails (DB blip mid-housekeeping) | Swallowed: `_maybe_reclaim_stale` never raises, so the read or claim it piggybacks on still succeeds. The task is simply reclaimed on a later call. |
 
@@ -1055,7 +1055,7 @@ the configured bearer token and is an upsert, so a restart with the same id refr
 {
   "agentId": "builder-01",
   "name": "Builder 01",
-  "model": "gpt-5.6-terra",
+  "model": "gpt-5.6-luna",
   "available": true
 }
 ```

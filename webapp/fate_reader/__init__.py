@@ -5,7 +5,7 @@ captured data, and gets a computed chart with a plain-language summary to verify
 reading across six life aspects and every đại vận, and an "Đối thoại với AI" panel to ask questions.
 
 The chart maths (``tuvi.py`` + ``lunar.py``) is pure Python and always available; the readings and the
-chat sit on top via ``llm.py`` (Azure OpenAI gpt-5.6-terra) and disable themselves cleanly when the
+chat sit on top via ``llm.py`` (Azure OpenAI gpt-5.6-luna) and disable themselves cleanly when the
 model is unconfigured. See ``fate_reader.md`` for the full rebuild spec.
 """
 

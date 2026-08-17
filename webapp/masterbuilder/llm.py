@@ -1,11 +1,11 @@
 """Turn dictated speech into a polished task instruction with a text LLM.
 
 The Task builder's "Talk to edit" flow captures speech in the browser, then posts the raw
-transcript here. The server asks **gpt-5.6-terra** (Azure OpenAI, v1 Responses API) to shape it
+transcript here. The server asks **gpt-5.6-luna** (Azure OpenAI, v1 Responses API) to shape it
 into a crisp task instruction and returns the text, which the page drops back into the
 "Task instruction" box.
 
-terra is chosen deliberately: it is one of the few models whose credentials are set on the App
+luna is chosen deliberately: it is one of the few models whose credentials are set on the App
 Service, so this works in production with no extra configuration. The key never leaves the server.
 
 Degradation follows the platform rule: with the endpoint or key unset, :func:`is_enabled` is false,
@@ -19,12 +19,32 @@ import os
 import urllib.error
 import urllib.request
 
-_ENDPOINT_VAR = "AZURE_OPENAI_TERRA_ENDPOINT"
-_KEY_VAR = "AZURE_OPENAI_TERRA_KEY"
-_DEPLOYMENT_VAR = "AZURE_OPENAI_TERRA_DEPLOYMENT"
+# The model moved from gpt-5.6-terra to gpt-5.6-luna — same resource, same endpoint, same key, a
+# different deployment. The old names are kept as a fallback so the switch does not have to land in
+# every environment at once: a worktree or App Service still carrying only AZURE_OPENAI_TERRA_* keeps
+# working instead of silently losing the capability. Delete the fallback once nothing sets the old
+# names.
+_ENDPOINT_VARS = ("AZURE_OPENAI_LUNA_ENDPOINT", "AZURE_OPENAI_TERRA_ENDPOINT")
+_KEY_VARS = ("AZURE_OPENAI_LUNA_KEY", "AZURE_OPENAI_TERRA_KEY")
+_DEPLOYMENT_VARS = ("AZURE_OPENAI_LUNA_DEPLOYMENT", "AZURE_OPENAI_TERRA_DEPLOYMENT")
+
+# Named for the error messages and docs, which should say what the app actually wants configured.
+_ENDPOINT_VAR = _ENDPOINT_VARS[0]
+_KEY_VAR = _KEY_VARS[0]
+_DEPLOYMENT_VAR = _DEPLOYMENT_VARS[0]
+
+
+def _first_set(names: tuple[str, ...]) -> str | None:
+    """The first of ``names`` with a non-empty value, or ``None``."""
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return None
+
 
 _TIMEOUT_SECONDS = 30
-# terra spends output tokens on reasoning before it emits text, so give it real room.
+# luna spends output tokens on reasoning before it emits text, so give it real room.
 _MAX_OUTPUT_TOKENS = 2000
 
 _SYSTEM_PROMPT = (
@@ -54,18 +74,15 @@ class LLMError(RuntimeError):
 
 
 def endpoint() -> str | None:
-    value = os.environ.get(_ENDPOINT_VAR, "").strip()
-    return value or None
+    return _first_set(_ENDPOINT_VARS)
 
 
 def _key() -> str | None:
-    value = os.environ.get(_KEY_VAR, "").strip()
-    return value or None
+    return _first_set(_KEY_VARS)
 
 
 def deployment() -> str | None:
-    value = os.environ.get(_DEPLOYMENT_VAR, "").strip()
-    return value or None
+    return _first_set(_DEPLOYMENT_VARS)
 
 
 def is_enabled() -> bool:
@@ -107,7 +124,7 @@ def _system_prompt(language: str) -> str:
 
 
 def format_instruction(transcript: str, existing: str = "", language: str = "") -> str:
-    """Ask terra to shape ``transcript`` into a task instruction, using ``existing`` as context.
+    """Ask luna to shape ``transcript`` into a task instruction, using ``existing`` as context.
 
     ``language`` is the dominant language detected in the dictation; when it is Vietnamese the
     instruction is written in Vietnamese, otherwise English. Raises :class:`LLMError` on any failure
@@ -126,7 +143,7 @@ def format_instruction(transcript: str, existing: str = "", language: str = "") 
 def fallback_title(instruction: str) -> str:
     """Derive a short title from an instruction without the model.
 
-    A pure-Python fallback for when terra is unconfigured or unreachable: take the leading words of
+    A pure-Python fallback for when luna is unconfigured or unreachable: take the leading words of
     the instruction, capped at :data:`_TITLE_MAX_WORDS`, so the queue still shows something readable
     per the platform rule that a missing capability disables only itself.
     """
@@ -140,7 +157,7 @@ def fallback_title(instruction: str) -> str:
 
 
 def generate_title(instruction: str) -> str:
-    """Ask terra for a short (<10 word) title summarising a task instruction.
+    """Ask luna for a short (<10 word) title summarising a task instruction.
 
     Falls back to :func:`fallback_title` when the model is unconfigured or fails, so title
     generation never blocks task creation. Always returns a non-empty string for a non-empty
@@ -178,7 +195,7 @@ def _tidy_title(title: str) -> str:
 
 
 def _respond(instructions: str, input_text: str, max_output_tokens: int) -> str:
-    """POST one prompt to terra's v1 Responses API and return the extracted text.
+    """POST one prompt to luna's v1 Responses API and return the extracted text.
 
     Raises :class:`LLMError` on any transport or content failure.
     """

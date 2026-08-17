@@ -4,7 +4,7 @@ Three concerns, all stateless: cast a chart from birth data (``/chart``), read t
 (``/interpret`` for the seven aspects, ``/dai-van`` for the đại vận overview and ``/dai-van/detail``
 for one period's year-by-year reading), and answer questions about it
 (``/chat``). The chart maths never needs the network, so ``/chart`` always works; the AI routes report
-``enabled: false`` and a clean 503 when terra is unconfigured, per the platform degradation rule.
+``enabled: false`` and a clean 503 when luna is unconfigured, per the platform degradation rule.
 
 The client is the source of truth for the chart: it holds the ``birth`` object and posts it back on
 every AI call, so the server keeps no per-user state and any worker can serve any request.
@@ -289,7 +289,7 @@ def register_api(bp) -> None:
                 # canonical order however the groups arrive) without hardcoding a copy of the plan.
                 "aspectGroups": llm.summary_groups(),
                 # Server-token voice dictation for the chat: needs Azure Speech (to recognise) and
-                # terra (to tidy the transcript). When off the client falls back to the browser's own
+                # luna (to tidy the transcript). When off the client falls back to the browser's own
                 # recogniser where available, per the platform degradation rule.
                 "voice": speech.is_enabled() and llm.is_enabled(),
                 # The Speech SDK bundle the client loads on demand for Azure recognition.
@@ -334,7 +334,7 @@ def register_api(bp) -> None:
         """Tidy a dictated voice transcript into one clear chat question with the LLM.
 
         Body: ``{ "transcript": "...", "lang": "vi"|"en" }``. Returns ``{ "text": "..." }`` — the
-        cleaned-up question the client drops into the chat box. Reports a clean 503/502 when terra is
+        cleaned-up question the client drops into the chat box. Reports a clean 503/502 when luna is
         unconfigured or unreachable, never a 500.
         """
         data = request.get_json(silent=True) or {}
@@ -382,7 +382,7 @@ def register_api(bp) -> None:
 
         Returns ``{"translations": {<vi>: <en>}}``. Only meaningful for English readers; a Vietnamese
         request gets an empty map (the chart is already Vietnamese). Per the platform degradation
-        rule, when terra is unconfigured the map still carries the deterministic glossary terms (the
+        rule, when luna is unconfigured the map still carries the deterministic glossary terms (the
         client falls back to the Vietnamese original for anything absent), so the page never breaks.
         """
         data = request.get_json(silent=True) or {}
@@ -408,7 +408,7 @@ def register_api(bp) -> None:
         if not llm.is_enabled():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
         # "Làm mới": the reader is telling us this reading is stale (the chart was corrected, or the
-        # answer was poor). Dropping the cached keys is what makes the call below a real terra call.
+        # answer was poor). Dropping the cached keys is what makes the call below a real luna call.
         if _wants_refresh(data):
             cache.invalidate_aspects(chart, lang)
         try:
@@ -1042,7 +1042,7 @@ def register_api(bp) -> None:
         """Compare the posted (current) chart against one of the caller's **own** saved charts.
 
         Returns the deterministic tương hợp / xung khắc breakdown always, and an optional AI
-        narrative (``analysis``) when terra is configured — mirroring the app's degradation rule so
+        narrative (``analysis``) when luna is configured — mirroring the app's degradation rule so
         the comparison still works with the reading layer off. Another account's chart id is never a
         valid target (the load is scoped to the caller), so it resolves to a 404.
         """
@@ -1083,7 +1083,7 @@ def register_api(bp) -> None:
             except llm.LLMError:
                 analysis = ""
             # The reader is now looking at this comparison; warm its deep reading in the background
-            # so expanding "Luận giải chi tiết" is instant instead of another long terra call.
+            # so expanding "Luận giải chi tiết" is instant instead of another long luna call.
             cache.warm_compare_detail(chart, other["chart"], result, lang)
         return jsonify(
             {
@@ -1105,7 +1105,7 @@ def register_api(bp) -> None:
 
         Recomputes the deterministic breakdown for the same pair (so the narrative stays grounded in
         the classical relationships) and hands it to :func:`llm.compare_charts_detail`. Requires the
-        reading layer; degrades with a clear message when terra is unconfigured, like the rest.
+        reading layer; degrades with a clear message when luna is unconfigured, like the rest.
         """
         data = request.get_json(silent=True) or {}
         lang = _lang(data)
