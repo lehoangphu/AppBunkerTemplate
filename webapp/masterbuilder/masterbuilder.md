@@ -45,7 +45,12 @@ final confirmation button disables itself and shows an animated spinner immediat
 POST is pending.
 **Queue** shows **three tables — Pending, Running and Completed** — each
 listing the latest 5 tasks with a **windowed** numbered pager at the bottom right; the Chat-style **tab
-badge counts the pending tasks**. Every visible row has a selection checkbox, and each table header can
+badge counts the pending tasks**. The panel carries **no heading of its own** — the selected tab
+already says "Queue", so a second one was a word doing no work — and its **Refresh** button is pinned
+to the card's top-right corner, out of flow, so the tables begin at the top of the card instead of
+42px down it. Nothing can collide with it: the bulk-actions row is hidden until a row is selected,
+the first table's head is a short "Pending 0" on the left, and both reserve a right gutter anyway.
+Every visible row has a selection checkbox, and each table header can
 select or clear the visible page. Selection is retained across pages. For an administrator, selecting
 one or more rows reveals an **Action** control with **Requeue** and **Mark as done** choices; applying
 one action posts all selected ids together, then refreshes every table. Requeue resets a task to
