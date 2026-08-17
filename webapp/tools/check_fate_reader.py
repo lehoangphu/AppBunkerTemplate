@@ -6004,6 +6004,61 @@ def check_phase3a5_pattern_cutover() -> None:
     check(disagreements > 0 and complete_term in claims.approved_patterns(claim_set),
           "phase3a5: mutation M10 (chọn kết quả detector cũ) không có ca kiểm chứng")
 
+    # --- O. The API payload is production too -----------------------------------------------------
+    # The quietest producer of all, and the one the first pass of this phase missed: `/api/chart`
+    # published the computed chart verbatim, legacy pattern fields included. A cách cục verdict a
+    # client can read is a production assertion whether or not a sentence was ever built from it —
+    # §12 names the route for exactly that reason. The fields stay on the computed body (the
+    # regression comparison needs them) and leave at the boundary.
+    from fate_reader import api as _api  # noqa: PLC0415
+
+    for label, chart in corpus:
+        published = _api._public_chart(chart)  # noqa: SLF001 — the boundary is the thing under test
+        check("cachCucSatTinh" not in published,
+              f"phase3a5 [{label}]: payload API vẫn công bố cachCucSatTinh của detector cũ")
+        check("cachCuc" not in (published.get("highlights") or {}),
+              f"phase3a5 [{label}]: payload API vẫn công bố highlights.cachCuc")
+        check("chinhTinhFamilies" not in (published.get("highlights") or {}),
+              f"phase3a5 [{label}]: payload API vẫn công bố highlights.chinhTinhFamilies")
+        check("cachCucSatTinh" not in (published.get("luuNien") or {}),
+              f"phase3a5 [{label}]: payload API vẫn công bố cách cục lưu niên của detector cũ")
+        check(all("cachCucSatTinh" not in (p or {}) for p in published.get("daiVan") or ()),
+              f"phase3a5 [{label}]: payload API vẫn công bố cách cục đại vận của detector cũ")
+        # Stripping must not touch the computed body other consumers share.
+        check("cachCucSatTinh" in chart,
+              f"phase3a5 [{label}]: _public_chart sửa thẳng vào thân lá số dùng chung")
+
+    published = _api._public_chart(zyzy)  # noqa: SLF001
+    block = published.get("patterns") or {}
+    check(block.get("registryHash") == pt.REGISTRY_MANIFEST.hash,
+          "phase3a5: khối patterns của payload không mang hash registry hiện hành")
+    payload_claims = block.get("claims") or []
+    check(len(payload_claims) == len(pattern_claims),
+          f"phase3a5: payload công bố {len(payload_claims)} claim cách cục, tập đã duyệt có "
+          f"{len(pattern_claims)}")
+    approved_ids = {c.claim_id for c in pattern_claims}
+    for record in payload_claims:
+        check(record.get("claimId") in approved_ids,
+              f"phase3a5: payload công bố claim {record.get('claimId')} không có trong tập đã duyệt")
+        check(bool(record.get("factIds")),
+              f"phase3a5: claim {record.get('claimId')} trong payload không truy được dữ kiện")
+    check(len(block.get("sourcePending") or []) == len(pt.REGISTRY_MANIFEST
+                                                       .source_pending_pattern_ids),
+          "phase3a5: payload không công bố đủ các cách treo nguồn dưới dạng từ chối")
+    # And no name the payload *asserts* may be one the claim set does not license. The scan is over
+    # the approved block only: the source-pending records are refusals, and a refusal has to name
+    # what it refuses or an auditor cannot tell which definition is unlocked.
+    blob = json.dumps(payload_claims, ensure_ascii=False)
+    licensed = set(claims.approved_patterns(claim_set))
+    for term in pt.all_assertion_terms():
+        if term in licensed:
+            continue
+        check(term not in blob,
+              f"phase3a5: payload công bố tên cách {term!r} mà không có claim nào cấp phép")
+    for record in block.get("sourcePending") or []:
+        check(record.get("violationCode") == claims.VIOLATION_PATTERN_SOURCE_PENDING,
+              "phase3a5: bản ghi treo nguồn trong payload không mang mã từ chối đúng")
+
 
 def main() -> int:
     check_brightness_table()

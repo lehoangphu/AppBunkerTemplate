@@ -21,7 +21,8 @@ from flask import Response, jsonify, request
 import auth
 
 from . import (
-    cache, canon, claims, compare, llm, mailer, pdf, speech, store, synthesis, translate, tuvi,
+    cache, canon, claims, compare, llm, mailer, patterns, pdf, speech, store, synthesis, translate,
+    tuvi,
 )
 
 _log = logging.getLogger(__name__)
@@ -322,6 +323,76 @@ def _with_basis(doc: dict, lang: str) -> dict:
     return out
 
 
+#: Chart fields written by the **legacy** pattern detectors. Phase 3A.5 cut them out of the brief and
+#: out of the persona prompt, but `/api/chart` was still publishing them verbatim — and a cách cục
+#: verdict a client can read is a production assertion whether or not a sentence was built from it.
+#: They stay on the computed chart (the regression comparison needs them) and leave at the boundary.
+#: The path is ``(container key, field)``; an empty container means the chart root.
+_LEGACY_PATTERN_FIELDS = (
+    ("highlights", "cachCuc"),
+    ("highlights", "chinhTinhFamilies"),
+    ("", "cachCucSatTinh"),
+    ("luuNien", "cachCucSatTinh"),
+)
+
+
+def _pattern_payload(chart: dict) -> dict:
+    """The chart's cách cục, as the Pattern Engine licenses them — the replacement for the above.
+
+    Built from :func:`claims.build`, so a client reads exactly what a sentence is allowed to say:
+    the approved ``PATTERN`` claims with their ``claim_id``, and the source-pending refusals. There
+    is deliberately no "absent" list — a reading does not tell you which cách you do not have, and
+    neither does its API.
+    """
+    claim_set = claims.build(chart)
+    return {
+        "registryId": patterns.REGISTRY_ID,
+        "registryVersion": patterns.REGISTRY_VERSION,
+        "registryHash": patterns.REGISTRY_MANIFEST.hash,
+        "coverageStatus": patterns.registry_coverage_status(),
+        "snapshotId": claim_set.snapshot_id,
+        "claims": [claim.to_dict() for claim in claim_set.by_kind(claims.KIND_PATTERN)],
+        "sourcePending": [
+            record.to_dict() for record in claim_set.rejected
+            if record.violation_code == claims.VIOLATION_PATTERN_SOURCE_PENDING
+        ],
+    }
+
+
+def _public_chart(chart: dict) -> dict:
+    """One chart as the API may publish it — legacy pattern verdicts out, licensed claims in.
+
+    Mutating in place would corrupt the computed body every other consumer keys its snapshot off, so
+    the two containers that change are copied and everything else is shared.
+
+    The pattern block is best-effort; the strip is not. If the claim layer cannot build, the client
+    gets a chart with no cách cục at all rather than the old unlicensed answer as a fallback — losing
+    the data is recoverable, and re-publishing an unattributable verdict is the defect this removes.
+    """
+    out = dict(chart)
+    for container, key in _LEGACY_PATTERN_FIELDS:
+        if not container:
+            out.pop(key, None)
+            continue
+        holder = out.get(container)
+        if isinstance(holder, dict) and key in holder:
+            holder = dict(holder)
+            holder.pop(key, None)
+            out[container] = holder
+    periods = out.get("daiVan")
+    if isinstance(periods, list):
+        out["daiVan"] = [
+            {k: v for k, v in period.items() if k != "cachCucSatTinh"}
+            if isinstance(period, dict) else period
+            for period in periods
+        ]
+    try:
+        out["patterns"] = _pattern_payload(chart)
+    except _CHART_ERRORS + (AttributeError, KeyError, TypeError):
+        _log.exception("fate_reader: pattern payload failed")
+    return out
+
+
 def register_api(bp) -> None:
     @bp.route("/config", strict_slashes=False)
     def config():
@@ -420,7 +491,7 @@ def register_api(bp) -> None:
             chart_dict["provenance"] = canon.provenance(chart_dict)
         except _CHART_ERRORS + (AttributeError, KeyError):
             _log.exception("fate_reader: provenance stamp failed")
-        return jsonify({"birth": birth, "chart": chart_dict})
+        return jsonify({"birth": birth, "chart": _public_chart(chart_dict)})
 
     @bp.route("/api/translate", methods=["POST"])
     def translate_chart():

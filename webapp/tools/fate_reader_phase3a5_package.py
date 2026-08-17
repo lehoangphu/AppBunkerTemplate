@@ -128,6 +128,26 @@ PRODUCER_AUDIT = [
         "note": "The quietest leak of the three: the name travelled inside a note, not a cách field. "
                 "The geometry stays in the note; the name is gone.",
     },
+    {
+        "file": "fate_reader/api.py",
+        "function": "/api/chart response",
+        "pattern_names_produced": ["Sát Phá Tham", "Cơ Nguyệt Đồng Lương", "Tử Phủ Vũ Tướng",
+                                   "Cự Nhật", "Tử Phủ Vũ Tướng Liêm", "Mã đầu đới kiếm",
+                                   "Kình Đà giáp", "Không Kiếp đồng cung", "Hỏa Linh đồng cung"],
+        "detection_method": "published the computed chart verbatim — highlights.cachCuc, "
+                            "highlights.chinhTinhFamilies, chart.cachCucSatTinh, "
+                            "luuNien.cachCucSatTinh and each daiVan[].cachCucSatTinh",
+        "geometry_aware": False,
+        "action": "CUT_FROM_PRODUCTION",
+        "note": "The quietest producer of the set, and the one the first pass of this phase missed: "
+                "no sentence was built from it, so nothing in the brief or the narrative showed it "
+                "— but a cách cục verdict a client can read is a production assertion, which is why "
+                "§12 names the route. It now goes through api._public_chart: the legacy fields are "
+                "stripped and a `patterns` block carries the approved PATTERN claims and the "
+                "source-pending refusals instead. The strip copies the containers it changes, "
+                "because mutating in place would corrupt the body every other consumer keys its "
+                "snapshot off.",
+    },
 ]
 
 FINDINGS = [
