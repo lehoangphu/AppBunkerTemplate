@@ -147,7 +147,7 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
 {
   "apiAuth": true,
   "persists": true,
-  "agentDocVersion": 3,
+  "agentDocVersion": 4,
   "agentDocUrl": "https://appbunker.org/masterbuilder/docs/agent.md",
   "agentHeartbeatTimeoutSeconds": 120,
   "taskHeartbeatIntervalSeconds": 600,
@@ -299,7 +299,7 @@ to do", and no empty response to interpret.
   "waiting": 2,            // agents parked right now
   "heartbeatEverySeconds": 600,
   "taskStaleTimeoutSeconds": 1800,
-  "agentDocVersion": 3,    // version of agent.md; re-read it when this moves (agent.md §3.4)
+  "agentDocVersion": 4,    // version of agent.md; re-read it when this moves (agent.md §3.4)
   "warning": "…"           // only when work exists that you cannot claim
 }
 ```
