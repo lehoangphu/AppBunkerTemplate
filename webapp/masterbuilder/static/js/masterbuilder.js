@@ -675,7 +675,13 @@
 
     const tdWhen = document.createElement("td");
     tdWhen.className = "mb-col-when";
-    tdWhen.textContent = whenFor(board, task);
+    const whenLabel = document.createElement("div");
+    whenLabel.textContent = whenFor(board, task);
+    tdWhen.appendChild(whenLabel);
+    const modelLabel = document.createElement("div");
+    modelLabel.className = "mb-when-model";
+    modelLabel.textContent = task.model || t("option.anyModel");
+    tdWhen.appendChild(modelLabel);
     tr.appendChild(tdWhen);
 
     // Completed carries two computed duration columns: how long it ran (claimed → completed),
@@ -691,17 +697,11 @@
       tdWait.textContent = durationBetween(task.createdAt, task.claimedAt);
       tr.appendChild(tdWait);
 
-      // Per-task cost, priced the same way as the Stat tab total. The model is shown above the
-      // cost so completed work can be audited without opening the task, and the measured credit
-      // figure below it, because two adjacent tasks priced $4.00 and $5.00 look like placeholders
-      // until you can see that they are 400.37 and 499.71 credits of real, recorded spend.
+      // Per-task cost, priced the same way as the Stat tab total, with the measured credit figure
+      // below it because two adjacent tasks priced $4.00 and $5.00 look like placeholders until
+      // you can see that they are 400.37 and 499.71 credits of real, recorded spend.
       const tdCost = document.createElement("td");
       tdCost.className = "mb-col-cost";
-      const model = task.model || t("option.anyModel");
-      const modelLabel = document.createElement("div");
-      modelLabel.className = "mb-cost-model";
-      modelLabel.textContent = model;
-      tdCost.appendChild(modelLabel);
       const costLabel = document.createElement("div");
       costLabel.className = "mb-cost-value";
       const costUsd = typeof task.costUsd === "number" ? task.costUsd : 0;
