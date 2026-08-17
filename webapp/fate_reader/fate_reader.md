@@ -32,7 +32,7 @@ webapp/fate_reader/
   section2.py                       # PHASE 1 — "Nền tảng tổng thể" as a four-part section built from those facts, each clause carrying a claim
   palace_context.py                 # PHASE 2 — the READ MODEL for reading one cung: PalaceRef, LayerScope, PalaceFacet, BorrowedStarFact, PalaceReadingContext (bản cung / tam hợp / xung chiếu / giáp cung / tứ hóa / Tuần–Triệt / mượn sao / cách cục), PalaceContextCompleteness and NatalPalaceContextSet (exactly twelve). Cites canonical fact ids, recomputes nothing, and keeps the Tử Vi palace trine a different type from the Bát Tự branch tam hợp
   patterns.py                       # PHASE 3A — the PATTERN ENGINE: PatternDefinition (a versioned, hashed registry of cách cục with source_id/authority/source_status), PatternMatch (required vs actual stars, typed palace geometry, layer, resident vs borrowed, affected palaces, COMPLETE/PARTIAL/ABSENT and a qualification_status that may only ever be NOT_EVALUATED), NatalPatternSet (one match per cách per chart) and PatternRegistryManifest (what is scanned, what is SOURCE_PENDING, what is out of scope). Detects existence only: a brightness, a Tuần/Triệt or a tứ hóa fact cannot enter a match at all — that is Phase 3B. Reuses Phase 2's flank and vô-chính-diệu facts rather than writing a second resolver
-  claims.py                         # APPROVED + REJECTED CLAIMS and the [[CLAIM:id]] token layer: a technical clause is engine-authored and substituted by a deterministic renderer, so it is never parsed back out of prose. Every clause traces to exactly one claim_id with its fact_ids, rule_id, layer_signature and snapshot_id; every refusal carries violation_code, reason, section and (where one exists) the approved replacement that must appear instead
+  claims.py                         # APPROVED + REJECTED CLAIMS and the [[CLAIM:id]] token layer: a technical clause is engine-authored and substituted by a deterministic renderer, so it is never parsed back out of prose. Every clause traces to exactly one claim_id with its fact_ids, rule_id, layer_signature and snapshot_id; every refusal carries violation_code, reason, section and (where one exists) the approved replacement that must appear instead. Since Phase 3A.5 it also owns the PATTERN claim kind — the only licence to name a cách cục — plus the document audit that removes an unlicensed one from an export
   synthesis.py                      # the ruleset layer: module source table, cycles and palace maps (a palace name is DERIVED, never stored), machine-readable propositions, the whitelist of named interaction rules (each with output_type, allowed_conclusions and exceptions), the canonical state of every contested combination, the synthesis licence that enforces "two facts need a rule" in code, transformation records keyed by source_cycle_id, the provenance trace, the three palace tokens, the reader-facing basis appendix, and the narrative validator
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
   bazi.py                           # the Bát Tự luck run: pillars from the month pillar, khởi vận from the solar terms, the prompt block, and the asserts (continuity in the 60 cycle, no repeated pillar, no "repeat" claim at this layer)
@@ -60,6 +60,7 @@ webapp/tools/
   fate_reader_audit_artifacts.py    # dev-only: writes canonical_facts.json / approved_claims.json / execution_trace.json / snapshot.json for the audit fixture, so two builds are diffed as facts rather than as PDFs
   fate_reader_phase2_package.py     # dev-only: the Phase 2 review package — summary, schema, the fixture's twelve contexts, facet coverage, test + mutation results, the semantic diff against a baseline fingerprint (--fingerprint writes one), the open findings and the snapshot reference
   fate_reader_phase3a_package.py    # dev-only: the Phase 3A review package — the pattern registry and its manifest hash, every definition with its source status, the fixture's chart-level matches, the per-cung references, the twelve mutation results, corpus coverage (Mệnh on all twelve cells), the semantic diff against a baseline fingerprint, the findings and the snapshot reference; exits non-zero unless every acceptance criterion holds
+  fate_reader_phase3a5_package.py   # dev-only: the Phase 3A.5 cut-over package — the pattern producer audit (every legacy detector, what it produced, and whether it still reaches production), the fixture's PatternClaims traced to their matches, the legacy/engine disagreements, the narrative diff split into expected corrections and unexpected changes, ten mutation results, and a REGENERATED FIXTURE PDF checked for unlicensed cách cục assertions
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -4088,3 +4089,97 @@ a quality driving completeness, a forged flank that bypasses the canonical resol
 pattern id. `webapp/tools/fate_reader_phase3a_package.py` re-runs them and reports what it observed —
 **12/12 killed**, suite green, and a semantic diff against the pre-change fingerprint with
 **0 unexpected changes, 0 removed facts, 0 changed facts**.
+
+## Phase 3A.5 — one source of truth for cách cục
+
+Phase 3A built an engine. Phase 3A.5 is the migration that made it **the** engine.
+
+Before it, three detectors could each put a cách's name in front of the model:
+
+| Detector | What it called a cách |
+| -------- | --------------------- |
+| `tuvi._CACH_CUC` | member stars in the **Mệnh** trine + facing palace — so the same cách on another axis was invisible |
+| `tuvi._CHINH_TINH_FAMILIES` | member stars **anywhere on the board**, with `sameTrine` reported afterwards as a flag rather than required |
+| `tuvi._sat_cach_cuc` | a star on a fixed branch, or a pair sharing / flanking one — built for the natal *and* the annual board |
+
+They disagreed with each other, all three reached the LLM brief, and "why does the reading say Tử
+Phủ Vũ Tướng?" had three possible answers and no way to choose between them. There is now one:
+
+```
+CANONICAL FACTS → PALACE CONTEXT → NATAL PATTERN SET → PATTERN MATCH
+               → APPROVED PATTERN CLAIM → PRODUCTION NARRATIVE → PDF
+```
+
+### `PatternClaim` — the only licence to name a cách
+
+`claims._pattern_claims` turns each `PatternMatch` into one `ApprovedClaim` of kind `PATTERN`,
+carrying the match's fact ids, its detection rule, its source ids and the current `snapshot_id`. The
+**text is composed by the engine** from the registry, so the model never writes a cách's name — which
+is what makes "did it invent this?" a decidable question rather than a judgement call. The claim id
+is content-addressed over the semantic payload, so a second claim for the same match is a collision
+the dedupe gate raises on, not a duplicate that survives.
+
+The four completeness states get four different licences, and the differences are the point:
+
+| State | Licence |
+| ----- | ------- |
+| `COMPLETE` | may name the cách — and may say **nothing** about its worth |
+| `PARTIAL` | may only say a *part* of the structure is present, naming what is missing. Never "có cách X", never "cách X yếu" |
+| `ABSENT` | says nothing at all. A reading does not list the cách you do not have |
+| `SOURCE_PENDING` | a **rejected** claim on the record — neither asserted nor denied. Silence would be indistinguishable from "we checked and it is not there" |
+
+### The prose vocabulary, and where it lives
+
+`patterns.ASSERTION_TERMS` maps each pattern id to the phrases that **assert** it, including the
+spellings the legacy detectors used ("giáp Kình Đà" as well as "Kình Đà giáp"), because those are the
+ones that actually appear in generated text. It is deliberately **not** a field on
+`PatternDefinition`: the registry manifest hash is part of Phase 3A's accepted contract, and adding a
+field would move it and make a migration look like a doctrine change.
+
+`VO_CHINH_DIEU` is deliberately absent from that map. "Vô chính diệu" is a palace *state* the reading
+describes constantly and correctly through Phase 2's borrow clause, not a claim that a named cách is
+present; protecting it would fail every existing reading for saying something true and licensed
+elsewhere.
+
+`claims.pattern_quality_violations` scopes to the **sentence**, not to a character window. A window
+has to pick a number and the number is always wrong in one direction — a verdict at the end of a long
+clause is still a verdict about the cách that opened it. Matching is on word boundaries, because
+Vietnamese substrings collide viciously: a naive `"phú" in text` fires on **Phúc Đức**, which is a
+palace, and a guard that is wrong about a palace name is a guard somebody deletes. `quý`, `vượng`,
+`hãm`, `cát` and `hung` are excluded for the same reason — each is a legitimate word of another
+layer.
+
+### The guard now runs in production
+
+`claims.audit_document` existed before this phase and had **no production caller** — it was reachable
+only from the test suite. `api._pattern_gate` runs it on export and **removes** any sentence naming a
+cách no claim licenses.
+
+That is a deliberate departure from the line above it in `_document_gate`, which reports an
+inconsistency rather than deleting it. The two cases are not alike: a contradiction between two pages
+is something the engine cannot arbitrate, while an unlicensed cách is something it can decide
+completely — either a `PatternMatch` says the structure is there, or nothing does.
+
+### Legacy detectors: kept, and proven unreachable
+
+All three still compute, marked `patterns.LEGACY_REGRESSION_COMPARISON_ONLY`, so the package can diff
+the two engines. What changed is **production reachability**, and it is measured rather than asserted:
+the package walks the whole corpus and reports `remaining_authoritative_legacy_consumers`, which must
+be empty. Where the two disagree, the Pattern Engine wins and the sentence goes — the audit records
+**34 expected corrections** across the corpus.
+
+The quietest leak was not a cách field at all: `tuvi._luu_focus` and `_build_dai_van` interpolated a
+formation's *name* into an annual or decade note, which the brief then printed verbatim. Those notes
+keep their geometry and lose the name.
+
+### Tests — `check_phase3a5_pattern_cutover()`
+
+Ten mutations, each killed: both legacy detectors reconnected to the brief, a model-invented name,
+`PARTIAL` rendered as complete, `ABSENT` rendered, a source-pending cách asserted, a quality
+adjective, a duplicated claim, a claim pointing at the wrong match, and preferring the legacy answer
+on a chart where the two disagree. The corpus check is the strong one: over fourteen charts, every
+cách named in the brief is licensed and the brief passes the document audit.
+
+`webapp/tools/fate_reader_phase3a5_package.py` regenerates the whole review package **including a
+real fixture PDF**, and exits non-zero unless every acceptance criterion holds — 16/16, with 0
+unlicensed assertions left in the PDF and 3 removed by the gate.

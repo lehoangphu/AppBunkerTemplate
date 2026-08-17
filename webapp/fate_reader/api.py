@@ -20,7 +20,9 @@ from flask import Response, jsonify, request
 
 import auth
 
-from . import cache, canon, compare, llm, mailer, pdf, speech, store, synthesis, translate, tuvi
+from . import (
+    cache, canon, claims, compare, llm, mailer, pdf, speech, store, synthesis, translate, tuvi,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -173,6 +175,7 @@ def _document_gate(doc: dict) -> dict:
             "fate_reader: document export still inconsistent: %s",
             [v.get("message") for v in remaining],
         )
+    fixed = _pattern_gate(fixed, chart)
     out = dict(doc)
     out["sections"] = [
         {**raw, "lines": (fixed[index]["text"].split("\n") if index < len(fixed)
@@ -181,6 +184,49 @@ def _document_gate(doc: dict) -> dict:
             [s for s in (doc.get("sections") or []) if isinstance(s, dict)]
         )
     ]
+    return out
+
+
+def _pattern_gate(sections: list[dict], chart: dict) -> list[dict]:
+    """Remove any sentence naming a cách cục that no PatternClaim licenses.
+
+    **Removed, not merely reported** — and that is a deliberate departure from the line above, which
+    leaves an inconsistency for a human. The two cases are not alike. A contradiction between two
+    pages is something the engine cannot arbitrate; an unlicensed cách is something it can decide
+    completely: either a `PatternMatch` says the structure is there, or nothing does. Leaving it in
+    would keep exactly the defect Phase 3A.5 exists to end, where a reader is told "Tử Phủ Vũ Tướng"
+    by a detector nobody can point at.
+
+    In practice this should never fire: the brief no longer contains a cách name the claim layer did
+    not author, and the persona forbids inventing one. It is the gate behind that, on the one
+    artefact the reader keeps.
+    """
+    try:
+        claim_set = claims.build(chart)
+    except _CHART_ERRORS + (AttributeError, KeyError, TypeError):
+        _log.exception("fate_reader: pattern gate could not build claims")
+        return sections
+    out: list[dict] = []
+    dropped: list[str] = []
+    for section in sections:
+        kept: list[str] = []
+        for line in str(section.get("text") or "").split("\n"):
+            problems = claims.audit_document([line], claim_set)
+            pattern_problems = [
+                p for p in problems
+                if p.get("code") in (claims.VIOLATION_PATTERN_UNCLAIMED,
+                                     claims.VIOLATION_PATTERN_QUALITY)
+            ]
+            if pattern_problems:
+                dropped.append(f"{section.get('title', '')}: {pattern_problems[0].get('message')}")
+                continue
+            kept.append(line)
+        out.append({**section, "text": "\n".join(kept)})
+    if dropped:
+        _log.warning(
+            "fate_reader: %d unlicensed cách cục assertion(s) removed from export: %s",
+            len(dropped), dropped,
+        )
     return out
 
 

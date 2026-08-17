@@ -65,7 +65,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from . import canon, relations, synthesis
+from . import canon, patterns, relations, synthesis
 
 # --- Tokens ---------------------------------------------------------------------------------------
 
@@ -91,6 +91,7 @@ def token_ids(text: str) -> list[str]:
 # facts" are different failures with different codes.
 
 KIND_STAR = "STAR_POSITION"
+KIND_PATTERN = "PATTERN"
 KIND_TRANSFORMATION = "TRANSFORMATION"
 KIND_PALACE = "PALACE_LAYER"
 KIND_RELATION = "BRANCH_RELATION"
@@ -101,7 +102,7 @@ KIND_SYNTHESIS = "SYNTHESIS"
 
 KINDS = (
     KIND_STAR, KIND_TRANSFORMATION, KIND_PALACE, KIND_RELATION,
-    KIND_PERIOD, KIND_FLANK, KIND_VOID, KIND_SYNTHESIS,
+    KIND_PERIOD, KIND_FLANK, KIND_VOID, KIND_SYNTHESIS, KIND_PATTERN,
 )
 
 #: Rejection codes owned by this layer. The synthesis validator's codes are reused where they already
@@ -114,6 +115,14 @@ VIOLATION_UNKNOWN_CLAIM = "UNKNOWN_CLAIM_TOKEN"
 VIOLATION_UNTOKENISED_TERM = "UNTOKENISED_TECHNICAL_TERM"
 VIOLATION_UNCLAIMED_FACT = "TECHNICAL_FACT_WITHOUT_CLAIM"
 VIOLATION_UNVERIFIED_SOURCE = "SOURCE_NOT_EDITION_LOCKED"
+VIOLATION_PATTERN_SOURCE_PENDING = "PATTERN_DEFINITION_SOURCE_PENDING"
+VIOLATION_PATTERN_UNCLAIMED = "PATTERN_ASSERTION_WITHOUT_CLAIM"
+VIOLATION_PATTERN_QUALITY = "PATTERN_QUALITY_WITHOUT_RULE"
+
+#: The exact words that make a `PARTIAL` claim a partial one. A document naming a cách that only has
+#: a partial claim behind it must carry this phrase, or it has quietly rendered "some of X is here"
+#: as "X is here" — which is the whole difference the completeness vocabulary exists to keep.
+PARTIAL_MARKER_VI = "chưa đủ điều kiện để xác nhận thành cách"
 
 VIOLATION_CODES = (
     VIOLATION_UNLICENSED_SYNTHESIS,
@@ -124,6 +133,9 @@ VIOLATION_CODES = (
     VIOLATION_UNTOKENISED_TERM,
     VIOLATION_UNCLAIMED_FACT,
     VIOLATION_UNVERIFIED_SOURCE,
+    VIOLATION_PATTERN_SOURCE_PENDING,
+    VIOLATION_PATTERN_UNCLAIMED,
+    VIOLATION_PATTERN_QUALITY,
 )
 
 
@@ -695,6 +707,109 @@ class ClaimSet:
         }
 
 
+def _pattern_claims(chart: dict, snapshot_id: str
+                    ) -> tuple[list[ApprovedClaim], list[RejectedClaim]]:
+    """Phase 3A.5 — the **only** licence to say a cách cục is present.
+
+    One claim per `PatternMatch`, chart-level, so three cung that take part in one cách reference one
+    ``claim_id`` rather than each carrying their own. The text is composed here from the registry's
+    ``name_vi``; the model never writes a cách's name, which is what makes "did it invent this?" a
+    decidable question instead of a judgement call.
+
+    The four states get four different answers, and the differences are the point:
+
+    ``COMPLETE``       may name the cách — and says nothing about whether that is good, because
+                       nothing has evaluated that yet.
+    ``PARTIAL``        gets a claim whose text refuses the shorthand. "Có cách X" is exactly what a
+                       partial structure is not, and "cách X yếu" is a qualification nobody has
+                       licensed; so the claim says a *part* of the structure is present and names
+                       what is missing.
+    ``ABSENT``         gets no claim at all. A reading does not tell you which of Tử Vi's cách you
+                       do not have.
+    ``SOURCE_PENDING`` gets a **rejected** claim. Not silence — silence is indistinguishable from
+                       "we checked and it is not there" — but a refusal on the record, so the
+                       appendix can say the definition is not locked without asserting anything.
+    """
+    from . import patterns as pt  # noqa: PLC0415 — keeps this module's import graph flat.
+
+    approved: list[ApprovedClaim] = []
+    rejected: list[RejectedClaim] = []
+    try:
+        _, pattern_set = pt.natal_reading_model(chart)
+    except (pt.PatternError, KeyError, ValueError, TypeError):
+        # A chart the pattern engine cannot read yields no pattern claims, which means no pattern
+        # may be asserted about it. That is the safe direction: the failure removes permission.
+        return ([], [])
+
+    layer = {"layers": [synthesis.LAYER_NATAL]}
+    for match in pattern_set.pattern_matches:
+        definition = pt.DEFINITIONS[match.pattern_id]
+        if not pt.assertion_terms(match.pattern_id):
+            # A pattern whose name is not a cách assertion — vô chính diệu is a palace state the
+            # reading already describes through Phase 2's borrow clause. Claiming it here would give
+            # two licences for one sentence.
+            continue
+        where = ", ".join(
+            f"{ref.palace_name} ({ref.branch_code})" for ref in match.affected_palace_refs
+        )
+        # The phrase a reading actually uses, not the registry's long form: "giáp Kình Đà", never
+        # "Giáp Kình Dương – Đà La". The claim has to contain the term it licenses, or the licence
+        # covers a sentence nobody writes.
+        name = pt.assertion_terms(match.pattern_id)[0]
+        if match.completeness == pt.COMPLETE:
+            text = f"cấu trúc {name} có đủ trên bàn nguyên cục tại {where}"
+        elif match.completeness == pt.PARTIAL:
+            missing = ", ".join(
+                canon.ALL_STAR_NAMES.get(str(item.get("value")), str(item.get("value")))
+                for item in match.missing_requirements
+                if item.get("kind") in (pt.MISSING_STAR, pt.MISSING_RESIDENT)
+            )
+            text = (
+                f"chỉ có một phần cấu trúc {name} tại {where}, {PARTIAL_MARKER_VI}"
+                + (f" (thiếu {missing})" if missing else "")
+            )
+        else:
+            continue
+        approved.append(
+            ApprovedClaim(
+                claim_id=_claim_id(
+                    KIND_PATTERN, match.pattern_match_id,
+                    fact_ids=match.fact_ids, layer_signature=layer,
+                    section="cách cục", rule=match.detection_rule_id,
+                ),
+                kind=KIND_PATTERN,
+                text_vi=text,
+                fact_ids=tuple(match.fact_ids),
+                rule_id=match.detection_rule_id,
+                rule_version=definition.version,
+                source_ids=tuple(match.source_ids),
+                layer_signature=layer,
+                section="cách cục",
+                snapshot_id=snapshot_id,
+            )
+        )
+
+    for pattern_id in pt.REGISTRY_MANIFEST.source_pending_pattern_ids:
+        definition = pt.DEFINITIONS[pattern_id]
+        rejected.append(
+            RejectedClaim(
+                claim_id=_claim_id(KIND_PATTERN, f"source_pending:{pattern_id}",
+                                   layer_signature=layer, section="cách cục"),
+                violation_code=VIOLATION_PATTERN_SOURCE_PENDING,
+                fact_ids=(),
+                layer_signature=layer,
+                reason=(
+                    f"Định nghĩa cách {definition.name_vi} chưa được khóa nguồn "
+                    f"({definition.note}) nên không được khẳng định lẫn phủ nhận."
+                ),
+                section="cách cục",
+                refused_text_vi=definition.name_vi,
+                snapshot_id=snapshot_id,
+            )
+        )
+    return (approved, rejected)
+
+
 def build(chart: dict, period_index: int | None = None) -> ClaimSet:
     """Every approved and rejected claim for one chart, keyed to one snapshot."""
     snapshot = canon.report_snapshot(chart, period_index)
@@ -717,7 +832,11 @@ def build(chart: dict, period_index: int | None = None) -> ClaimSet:
     synth_ok, synth_no = _synthesis_claims(chart, period_index, snapshot_id, facts["index"])
     approved_list.extend(synth_ok)
 
+    pattern_ok, pattern_no = _pattern_claims(chart, snapshot_id)
+    approved_list.extend(pattern_ok)
+
     rejected = list(synth_no)
+    rejected.extend(pattern_no)
     rejected.extend(_relation_rejections(facts, snapshot_id, by_fact))
     rejected.extend(_source_rejections(snapshot_id))
 
@@ -759,6 +878,10 @@ def protected_terms(claim_set: ClaimSet, chart: dict) -> tuple[str, ...]:
         label = relations.relation_label_vi(code)
         if label and label != code:
             terms.add(label)
+    # Phase 3A.5: naming a cách cục is an assertion only the Pattern Engine may license, so every
+    # phrase that asserts one joins this list — including the four whose definitions are not locked,
+    # because "Cự Nhật" written by a model is not less of a claim for being unsupported.
+    terms.update(patterns.all_assertion_terms())
     return tuple(sorted(t for t in terms if len(t) >= 4))
 
 
@@ -835,6 +958,76 @@ def approved_transformations(claim_set: ClaimSet) -> set[tuple[str, str]]:
     return out
 
 
+def document_patterns(text: str) -> set[str]:
+    """Every phrase in a document that asserts a cách cục is present.
+
+    Longest-first alternation, so "Tử Phủ Vũ Tướng Liêm" is never reported as "Tử Phủ Vũ Tướng" —
+    the two are different claims and only one of them is even in the registry.
+    """
+    terms = patterns.all_assertion_terms()
+    if not terms:
+        return set()
+    matcher = re.compile("|".join(re.escape(term) for term in terms))
+    body = unicodedata.normalize("NFC", text or "")
+    return {m.group(0) for m in matcher.finditer(body)}
+
+
+def approved_patterns(claim_set: ClaimSet) -> dict[str, str]:
+    """The cách phrases the claim set licenses, mapped to the completeness that licenses them.
+
+    A `COMPLETE` claim licenses the name outright. A `PARTIAL` claim licenses it **only** inside the
+    engine's own partial phrasing — see :func:`audit_document`, which is where that distinction is
+    actually enforced. Returning the completeness rather than a bare set is what makes it possible.
+    """
+    out: dict[str, str] = {}
+    for claim in claim_set.by_kind(KIND_PATTERN):
+        state = "PARTIAL" if PARTIAL_MARKER_VI in claim.text_vi else "COMPLETE"
+        for term in patterns.all_assertion_terms():
+            if term in claim.text_vi and out.get(term) != "COMPLETE":
+                out[term] = state
+    return out
+
+
+def pattern_quality_violations(text: str) -> list[dict]:
+    """A cách named in the same sentence as a word that judges it.
+
+    Phase 3A.5 detects existence and nothing else, so there is no rule anywhere that licenses
+    "Sát Phá Tham mạnh" or "cách bị phá" — a qualification vocabulary exists only from Phase 3B.
+
+    Scoped to the **sentence**, not to a character window. A window has to pick a number, and the
+    number is always wrong in one direction: "cấu trúc Tử Phủ Vũ Tướng có đủ trên bàn nguyên cục tại
+    Mệnh (Tý), Quan Lộc (Thìn), rất mạnh" is a verdict about that cách and sits eighty characters
+    away from its name. A sentence that names a cách may not also carry a verdict word; that is a
+    rule which can be stated to a writer, which a window never could.
+
+    Matched on word boundaries, because Vietnamese substrings collide viciously: a naive ``"phú" in
+    sentence`` fires on "Phúc Đức", which is a palace, and a guard that is wrong about a palace name
+    is a guard somebody deletes. The engine's own partial wording is removed first — it contains
+    "thành cách" by design, in the clause that says the cách is *not* one.
+    """
+    body = unicodedata.normalize("NFC", text or "").replace(PARTIAL_MARKER_VI, " ")
+    out: list[dict] = []
+    for sentence in re.split(r"(?<=[.!?;:])\s+|\n+", body):
+        lowered = sentence.lower()
+        for term in patterns.all_assertion_terms():
+            if term.lower() not in lowered:
+                continue
+            for quality in patterns.QUALITY_TERMS:
+                if re.search(rf"(?<!\w){re.escape(quality)}(?!\w)", lowered):
+                    out.append({
+                        "code": VIOLATION_PATTERN_QUALITY,
+                        "pattern": term,
+                        "quality": quality,
+                        "message": (
+                            f"Bản luận nói {term!r} là {quality!r}. Phase 3A.5 chỉ xác định cách có "
+                            f"tồn tại hay không; chưa có quy tắc nguồn nào cho phép định phẩm "
+                            f"mạnh/yếu/tốt/xấu — đó là Phase 3B."
+                        ),
+                    })
+                    break
+    return out
+
+
 def audit_document(sections, claim_set: ClaimSet) -> list[dict]:
     """Every technical assertion in a rendered document with no approved claim behind it.
 
@@ -865,6 +1058,43 @@ def audit_document(sections, claim_set: ClaimSet) -> list[dict]:
                     f"mọi mệnh đề kỹ thuật phải sinh từ canonical fact đã có."
                 ),
             })
+
+    # Phase 3A.5: the same containment, for cách cục. Before the cut-over three detectors could each
+    # put a name in here and none of them was a claim, so "the document says Tử Phủ Vũ Tướng" had no
+    # single thing to check it against. Now it has exactly one.
+    licensed_patterns = approved_patterns(claim_set)
+    for term in sorted(document_patterns(text)):
+        state = licensed_patterns.get(term)
+        if state == "COMPLETE":
+            continue
+        if state == "PARTIAL":
+            if PARTIAL_MARKER_VI in text:
+                continue
+            out.append({
+                "code": VIOLATION_PATTERN_UNCLAIMED,
+                "assertion": term,
+                "patternId": patterns.pattern_id_for_term(term),
+                "message": (
+                    f"Tài liệu gọi tên cách {term!r} như một cách đã thành, nhưng engine chỉ xác "
+                    f"nhận một PHẦN cấu trúc. PARTIAL không phải là 'có cách yếu' — phải nói rõ "
+                    f"{PARTIAL_MARKER_VI!r}."
+                ),
+            })
+            continue
+        pattern_id = patterns.pattern_id_for_term(term)
+        pending = pattern_id in patterns.REGISTRY_MANIFEST.source_pending_pattern_ids
+        out.append({
+            "code": VIOLATION_PATTERN_UNCLAIMED,
+            "assertion": term,
+            "patternId": pattern_id,
+            "message": (
+                f"Tài liệu gọi tên cách {term!r} nhưng không có PatternClaim nào cấp phép — "
+                + ("định nghĩa cách này chưa được khóa nguồn nên không được khẳng định."
+                   if pending else
+                   "mọi mệnh đề về cách cục phải truy về đúng một pattern_match_id.")
+            ),
+        })
+    out.extend(pattern_quality_violations(text))
     return out
 
 

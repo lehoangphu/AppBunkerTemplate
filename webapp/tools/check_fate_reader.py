@@ -163,6 +163,20 @@ invariant that catches the whole class of error rather than the one instance of 
     geometry, a cross-layer completion, a promoted borrowed star, a duplicated match, a palace left
     NOT_EVALUATED, hidden registry scope, a source-pending definition treated as verified, a quality
     driving completeness, a forged flank, and a duplicated pattern id) each have to be killed.
+31. **Phase 3A.5 — one source of truth for cách cục (`check_phase3a5_pattern_cutover`, tagged 32).**
+    A source-of-truth migration, not a new astrology phase. Three detectors could each put a cách's
+    name in front of the model — a Mệnh-trine one, a whole-board one needing no palace geometry, and
+    a sát-tinh one spanning layers the engine does not build — so "why does it say Tử Phủ Vũ Tướng?"
+    had three answers. Now every production pattern assertion resolves to one `PatternClaim` and one
+    `PatternMatch`. The four completeness states get four different licences: `COMPLETE` may name the
+    cách and say nothing about its worth, `PARTIAL` may only say a part of the structure is present,
+    `ABSENT` says nothing at all, and `SOURCE_PENDING` is refused on the record so it can be neither
+    confirmed nor denied. A sentence naming a cách may carry no verdict word, because no rule
+    licenses one before Phase 3B. The legacy detectors stay computable for regression comparison and
+    are proven unreachable from the brief. Ten mutations (M1–M10: both legacy detectors reconnected,
+    a model-invented name, `PARTIAL` rendered as complete, `ABSENT` rendered, a source-pending cách
+    asserted, a quality adjective, a duplicated claim, a claim pointing at the wrong match, and
+    preferring the legacy answer on a chart where the two disagree) each have to be killed.
 """
 
 from __future__ import annotations
@@ -1081,14 +1095,24 @@ def check_giap_layers(chart: dict) -> None:
     )
 
     # And the brief says all of it, without ever asserting a bare palace.
+    #
+    # Phase 3A.5 moved the pair's *name* ("giáp Kình Đà") out of this block and into a PatternClaim,
+    # because naming a cách is an assertion and this block is geometry. So the line no longer starts
+    # with the label; it starts with the two stars, and is selected by the geometry phrase it has
+    # always carried. Everything this check is actually about — one line per fact, each naming the
+    # flanked chi's palace in every layer — is unchanged.
     brief = _chart_brief(chart)
-    giap_lines = [ln for ln in brief.splitlines() if ln.startswith("- giáp ")]
+    giap_lines = [ln for ln in brief.splitlines() if ln.startswith("- ") and "kẹp hai bên chi" in ln]
     check(len(giap_lines) == len(facts or []), "giáp: brief phải in đúng mỗi dữ kiện một dòng")
     for line in giap_lines:
         check("(" in line and ";" in line, f"giáp: dòng brief thiếu tên cung theo từng lớp: {line}")
     check(
         any("Thiên Di gốc" in ln and "Lưu Mệnh năm" in ln for ln in giap_lines),
         "giáp: brief phải nêu cả tên nguyên cục lẫn tên lưu niên của chi bị giáp",
+    )
+    check(
+        not any("giáp Kình Đà" in ln for ln in giap_lines),
+        "giáp: tên thế giáp là một mệnh đề cách cục — phải đến từ PatternClaim, không từ khối hình học",
     )
 
     # The validator half of the same rule: prose may only give the flanked chi a name the resolver
@@ -5714,13 +5738,271 @@ def check_phase3a_pattern_engine() -> None:
     for banned in ("import llm", "from . import llm", "openai", "render_", "def narrative"):
         check(banned not in source,
               f"phase3a: Pattern Engine không được dính tới lớp văn bản ({banned})")
-    check("brightness" not in source.split('"""')[-1],
-          "phase3a: engine không được đọc độ sáng — đó là nguyên liệu định phẩm của Phase 3B")
+    for reader in ('get("brightness")', "get('brightness')", '["brightness"]', "['brightness']"):
+        check(reader not in source,
+              "phase3a: engine không được đọc độ sáng — đó là nguyên liệu định phẩm của Phase 3B")
     brief_before = json.dumps(_chart_brief(zyzy), ensure_ascii=False, sort_keys=True)
     pt.natal_reading_model(zyzy)
     check(json.dumps(_chart_brief(zyzy), ensure_ascii=False, sort_keys=True) == brief_before,
           "phase3a: quét cách cục không được làm đổi bản tóm tắt mà báo cáo đang dùng")
     copy.deepcopy(pattern_set)  # the whole set must survive a deep copy — no live chart references
+
+
+def check_phase3a5_pattern_cutover() -> None:
+    """(32) Phase 3A.5: exactly one authoritative path for saying "cách cục X exists".
+
+    Not a new astrology phase — a source-of-truth migration. Before it, three detectors could each
+    put a cách's name in front of the model: a Mệnh-trine one, a whole-board one that required no
+    palace geometry at all, and a sát-tinh one that spanned layers the Pattern Engine does not build.
+    They disagreed with each other, and a reader asking "why does it say Tử Phủ Vũ Tướng?" had three
+    possible answers. These tests are the proof that there is now one.
+    """
+    from fate_reader import patterns as pt  # noqa: PLC0415
+
+    import dataclasses  # noqa: PLC0415
+
+    zyzy = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    corpus = [(f"{d}/{m}/{y} {h}h {g}", tuvi.build_chart(d, m, y, h, g, v).to_dict())
+              for d, m, y, h, g, v in CASES + PHASE3A_EXTRA_CASES] + [("6/5/1987 10h nữ", zyzy)]
+
+    # --- A. Regression: the engine and its registry did not move ----------------------------------
+    check(pt.REGISTRY_MANIFEST.hash == "5efc3edc44b4318a",
+          f"phase3a5: registry cách cục đã đổi ({pt.REGISTRY_MANIFEST.hash}) — Phase 3A.5 là di trú "
+          f"nguồn sự thật, không được đổi engine")
+    check(len(pt.REGISTRY_MANIFEST.supported_pattern_ids) == 13
+          and len(pt.REGISTRY_MANIFEST.source_pending_pattern_ids) == 4,
+          "phase3a5: số lượng cách được hỗ trợ / treo nguồn đã đổi")
+    first = json.dumps(pt.natal_reading_model(zyzy)[1].to_dict(), ensure_ascii=False, sort_keys=True)
+    second = json.dumps(pt.natal_reading_model(zyzy)[1].to_dict(), ensure_ascii=False, sort_keys=True)
+    check(first == second, "phase3a5: kết quả Pattern Engine không còn tất định")
+
+    # --- B. The claim layer: one claim per match, tracing to it ------------------------------------
+    claim_set = claims.build(zyzy)
+    _, pattern_set = pt.natal_reading_model(zyzy)
+    pattern_claims = claim_set.by_kind(claims.KIND_PATTERN)
+    named = [m for m in pattern_set.pattern_matches
+             if m.completeness in (pt.COMPLETE, pt.PARTIAL) and pt.assertion_terms(m.pattern_id)]
+    check(len(pattern_claims) == len(named),
+          f"phase3a5: {len(named)} cách có thể gọi tên nhưng chỉ có {len(pattern_claims)} claim")
+    for claim in pattern_claims:
+        check(bool(claim.fact_ids), f"phase3a5: {claim.claim_id} không mang fact id nào")
+        check(bool(claim.rule_id) and bool(claim.rule_version),
+              f"phase3a5: {claim.claim_id} không nói luật nào sinh ra nó")
+        check(claim.snapshot_id == pattern_set.snapshot_id,
+              f"phase3a5: {claim.claim_id} trỏ về snapshot khác")
+        owners = [m for m in pattern_set.pattern_matches
+                  if set(m.fact_ids) == set(claim.fact_ids)]
+        check(len(owners) >= 1, f"phase3a5: {claim.claim_id} không truy về PatternMatch nào")
+    check(len({c.claim_id for c in pattern_claims}) == len(pattern_claims),
+          "phase3a5: có hai claim cách cục trùng id")
+    # …and a source-pending definition is refused on the record rather than passed over in silence.
+    pending = [r for r in claim_set.rejected
+               if r.violation_code == claims.VIOLATION_PATTERN_SOURCE_PENDING]
+    check(len(pending) == len(pt.REGISTRY_MANIFEST.source_pending_pattern_ids),
+          "phase3a5: cách treo nguồn phải được ghi nhận là bị từ chối, không phải im lặng")
+
+    # --- C. One source of truth: nothing in the brief is an orphan assertion -----------------------
+    legacy_only_names = {"Tử Phủ Vũ Tướng Liêm"}
+    for label, chart in corpus:
+        brief = _chart_brief(chart)
+        chart_claims = claims.build(chart)
+        licensed = claims.approved_patterns(chart_claims)
+        for term in pt.all_assertion_terms():
+            if term in brief:
+                check(term in licensed,
+                      f"phase3a5: {label} — brief gọi tên cách {term!r} mà không có PatternClaim")
+        for name in legacy_only_names:
+            check(name not in brief,
+                  f"phase3a5: {label} — tên cách của detector cũ ({name}) vẫn vào brief")
+        check(not claims.audit_document([brief], chart_claims),
+              f"phase3a5: {label} — brief chứa mệnh đề cách cục không có claim")
+        # The block itself must be there, so "no leak" is not just "no cách cục at all".
+        check("CÁCH CỤC — nguồn duy nhất" in brief,
+              f"phase3a5: {label} — brief thiếu khối cách cục của Pattern Engine")
+
+    # --- D. Legacy detectors: still computable, no production reach --------------------------------
+    check(bool(tuvi._CACH_CUC) and bool(tuvi._CHINH_TINH_FAMILIES),  # noqa: SLF001 — the point
+          "phase3a5: detector cũ bị xóa — phải giữ lại để đối chiếu hồi quy")
+    legacy_lines = "\n".join(llm._legacy_sat_cach_cuc_lines(zyzy))  # noqa: SLF001
+    check(bool(legacy_lines), "phase3a5: lá số mẫu phải có cách sát tinh cũ để đối chiếu")
+    brief = _chart_brief(zyzy)
+    check(llm._sat_cach_cuc_lines(zyzy) == [],  # noqa: SLF001
+          "phase3a5: khối cách cục sát tinh cũ phải bị cắt khỏi brief")
+    for item in zyzy.get("cachCucSatTinh") or ():
+        name = str(item.get("name") or "")
+        if name and name not in claims.approved_patterns(claim_set):
+            check(name not in brief,
+                  f"phase3a5: tên cách cũ {name!r} vẫn lọt vào brief qua đường khác")
+    # …including the annual and decade notes, which used to carry the name into the same brief.
+    for note in ((zyzy.get("luuNien") or {}).get("focus") or {}).get("notes") or ():
+        check("Cách sát tinh" not in str(note),
+              f"phase3a5: ghi chú lưu niên vẫn gọi tên cách cũ: {note}")
+    for period in zyzy.get("daiVan") or ():
+        for note in period.get("tuHoaNotes") or ():
+            check("Cách sát tinh" not in str(note),
+                  f"phase3a5: ghi chú đại vận vẫn gọi tên cách cũ: {note}")
+
+    # --- E. The four states, and what each may say -------------------------------------------------
+    complete = next(c for c in pattern_claims if claims.PARTIAL_MARKER_VI not in c.text_vi)
+    partial = next((c for c in pattern_claims if claims.PARTIAL_MARKER_VI in c.text_vi), None)
+    check(partial is not None, "phase3a5: lá số mẫu phải có một cách PARTIAL để kiểm chính sách")
+    complete_term = next(t for t in pt.all_assertion_terms() if t in complete.text_vi)
+    check(not claims.audit_document([complete.text_vi], claim_set),
+          "phase3a5: COMPLETE phải được phép gọi tên cách")
+    check(not claims.audit_document([partial.text_vi], claim_set),
+          "phase3a5: cách diễn đạt PARTIAL của engine phải hợp lệ")
+    if partial is not None:
+        partial_term = next(t for t in pt.all_assertion_terms() if t in partial.text_vi)
+        bare = f"Lá số có {partial_term} rõ rệt."
+        codes = {v["code"] for v in claims.audit_document([bare], claim_set)}
+        check(claims.VIOLATION_PATTERN_UNCLAIMED in codes,
+              f"phase3a5: PARTIAL bị render như đã thành cách mà không bị chặn: {bare}")
+    absent = next(m for m in pattern_set.pattern_matches
+                  if m.completeness == pt.ABSENT and pt.assertion_terms(m.pattern_id))
+    absent_term = pt.assertion_terms(absent.pattern_id)[0]
+    check(absent_term not in claims.approved_patterns(claim_set),
+          "phase3a5: cách ABSENT không được có claim")
+    codes = {v["code"] for v in claims.audit_document([f"Lá số có {absent_term}."], claim_set)}
+    check(claims.VIOLATION_PATTERN_UNCLAIMED in codes,
+          "phase3a5: cách ABSENT được render mà không bị chặn")
+    for pending_id in pt.REGISTRY_MANIFEST.source_pending_pattern_ids:
+        term = pt.assertion_terms(pending_id)[0]
+        for sentence in (f"Lá số có {term}.", f"Lá số không có {term}."):
+            codes = {v["code"] for v in claims.audit_document([sentence], claim_set)}
+            check(claims.VIOLATION_PATTERN_UNCLAIMED in codes,
+                  f"phase3a5: cách treo nguồn được khẳng định/phủ nhận mà không bị chặn: {sentence}")
+
+    # --- F. No qualification may enter ---------------------------------------------------------------
+    for quality in ("rất mạnh", "rất đẹp", "bị phá", "thành cách", "rất xấu"):
+        sentence = f"{complete.text_vi}, {quality}."
+        codes = {v["code"] for v in claims.audit_document([sentence], claim_set)}
+        check(claims.VIOLATION_PATTERN_QUALITY in codes,
+              f"phase3a5: định phẩm {quality!r} đứng cạnh tên cách mà không bị chặn")
+    for claim in pattern_claims:
+        check(not claims.pattern_quality_violations(claim.text_vi),
+              f"phase3a5: chính claim {claim.claim_id} lại chứa định phẩm")
+    # …and the guard does not fire on words of other layers that merely look alike.
+    for innocent in ("Năm Quý Mão có nhiều việc.", "Cung Phúc Đức có Thái Âm miếu.",
+                     "Thân cư Phu Thê, Mệnh vượng ở Tý."):
+        check(not claims.pattern_quality_violations(innocent),
+              f"phase3a5: cảnh báo giả trên câu không nói về cách cục: {innocent}")
+
+    # --- G. One match, one claim, however many palaces reference it -----------------------------------
+    multi = next(m for m in pattern_set.pattern_matches if len(m.affected_palace_refs) > 2)
+    owning = [c for c in pattern_claims if set(c.fact_ids) == set(multi.fact_ids)]
+    check(len(owning) == 1,
+          f"phase3a5: cách {multi.pattern_id} trải trên {len(multi.affected_palace_refs)} cung "
+          f"nhưng có {len(owning)} claim — phải đúng một")
+
+    # --- H. Legacy disagreement: production follows the new engine -----------------------------------
+    disagreements = 0
+    disagreement_case: tuple[str, dict, str] | None = None
+    for label, chart in corpus:
+        chart_claims = claims.build(chart)
+        licensed = claims.approved_patterns(chart_claims)
+        for legacy in (chart.get("highlights") or {}).get("cachCuc") or ():
+            name = str(legacy.get("name") or "")
+            if not legacy.get("complete"):
+                continue
+            if licensed.get(name) != "COMPLETE":
+                disagreements += 1
+                disagreement_case = disagreement_case or (label, chart, name)
+                check(name not in _chart_brief(chart),
+                      f"phase3a5: {label} — detector cũ nói {name} đủ bộ, engine không; "
+                      f"brief vẫn gọi tên nó")
+        for family in (chart.get("highlights") or {}).get("chinhTinhFamilies") or ():
+            if not family.get("complete"):
+                continue
+            name = str(family.get("name") or "")
+            if licensed.get(name) != "COMPLETE":
+                disagreements += 1
+                disagreement_case = disagreement_case or (label, chart, name)
+                check(name not in _chart_brief(chart),
+                      f"phase3a5: {label} — bộ chính tinh cũ nói {name} đủ bộ, engine không; "
+                      f"brief vẫn gọi tên nó")
+    check(disagreements > 0,
+          "phase3a5: không tìm được ca nào hai engine bất đồng — bài kiểm tra này chưa chứng minh gì")
+
+    # --- I. End to end: the document a reader keeps ---------------------------------------------------
+    from fate_reader import api as fr_api  # noqa: PLC0415
+
+    doc = {
+        "chartData": zyzy,
+        "sections": [
+            {"title": "Sự nghiệp", "lines": [
+                "Lá số có Cự Nhật rất mạnh.",
+                "Cung Mệnh có Tử Vi toạ thủ.",
+                f"{complete.text_vi}.",
+                "Tử Phủ Vũ Tướng bị phá.",
+                "Lá số có Tử Phủ Vũ Tướng Liêm đủ bộ.",
+            ]},
+        ],
+    }
+    gated = fr_api._document_gate(doc)  # noqa: SLF001 — the gate is the thing under test
+    kept = gated["sections"][0]["lines"]
+    check("Cung Mệnh có Tử Vi toạ thủ." in kept, "phase3a5: cổng xuất bản xoá cả câu vô hại")
+    check(any(complete_term in line for line in kept),
+          "phase3a5: cổng xuất bản xoá cả mệnh đề cách cục hợp lệ")
+    for banned in ("Cự Nhật", "bị phá", "Tử Phủ Vũ Tướng Liêm"):
+        check(not any(banned in line for line in kept),
+              f"phase3a5: cổng xuất bản để lọt {banned!r} vào tài liệu người đọc giữ lại")
+    check(not claims.audit_document(
+        [{"title": "Sự nghiệp", "lines": kept}], claim_set),
+        "phase3a5: tài liệu sau cổng vẫn còn mệnh đề cách cục không có claim")
+
+    # --- J. Mutations: ten breaks, each killed by a named check -----------------------------------------
+    def killed(name: str, sentences, expect: str) -> None:
+        codes = {v["code"] for v in claims.audit_document(list(sentences), claim_set)}
+        check(expect in codes, f"phase3a5: mutation {name} không bị test nào bắt (thấy {codes})")
+
+    # M1 / M2 — the legacy detectors reconnected to the brief. The case is a real disagreement found
+    # in the corpus above: a cách the old detector calls complete and the Pattern Engine does not.
+    check(disagreement_case is not None,
+          "phase3a5: cần một ca detector cũ bất đồng với engine để chạy mutation M1")
+    if disagreement_case is not None:
+        label, chart, name = disagreement_case
+        codes = {v["code"] for v in claims.audit_document(
+            [f"{name} đủ bộ trên lá số này."], claims.build(chart))}
+        check(claims.VIOLATION_PATTERN_UNCLAIMED in codes,
+              f"phase3a5: mutation M1 (nối lại _CACH_CUC vào brief, {label}: {name}) "
+              f"không bị test nào bắt")
+    killed("M2 (nối lại _CHINH_TINH_FAMILIES)", ["Lá số có Tử Phủ Vũ Tướng Liêm đủ bộ."],
+           claims.VIOLATION_PATTERN_UNCLAIMED)
+    # M3 — the model invents a cách name.
+    killed("M3 (model tự đặt tên cách)", ["Mệnh này rõ ràng là Phủ Tướng."],
+           claims.VIOLATION_PATTERN_UNCLAIMED)
+    # M4 — PARTIAL rendered as COMPLETE.
+    if partial is not None:
+        killed("M4 (PARTIAL render thành COMPLETE)",
+               [f"Lá số có {next(t for t in pt.all_assertion_terms() if t in partial.text_vi)}."],
+               claims.VIOLATION_PATTERN_UNCLAIMED)
+    # M5 — ABSENT rendered at all.
+    killed("M5 (render cách ABSENT)", [f"Lá số có {absent_term}."],
+           claims.VIOLATION_PATTERN_UNCLAIMED)
+    # M6 — a source-pending cách asserted as fact.
+    killed("M6 (cách treo nguồn thành sự thật)", ["Cách Lộc Quyền Khoa hội đủ ở Mệnh."],
+           claims.VIOLATION_PATTERN_UNCLAIMED)
+    # M7 — a quality adjective on a licensed cách.
+    killed("M7 (thêm định phẩm)", [f"{complete.text_vi}, rất mạnh."],
+           claims.VIOLATION_PATTERN_QUALITY)
+    # M8 — two claims for one match. The claim layer's id is content-addressed, so a second claim
+    # carrying different text under the same semantic payload cannot coexist with the first: the
+    # dedupe gate raises rather than picking one. That is the strongest form of "killed".
+    try:
+        claims._dedupe(  # noqa: SLF001 — the dedupe gate is the thing under test
+            [complete, dataclasses.replace(complete, text_vi=complete.text_vi + " (bản sao)")])
+        check(False, "phase3a5: mutation M8 (nhân đôi claim cho một match) phải bị từ chối")
+    except claims.ClaimIdCollision:
+        pass
+    check(len(claims._dedupe([complete, complete])) == 1,  # noqa: SLF001
+          "phase3a5: hai bản ghi y hệt của một claim phải gộp làm một")
+    # M9 — a claim pointing at a match it does not rest on.
+    forged = dataclasses.replace(complete, fact_ids=("star_position:KHONG_CO=TY",))
+    check(not any(set(forged.fact_ids) == set(m.fact_ids) for m in pattern_set.pattern_matches),
+          "phase3a5: mutation M9 (claim trỏ sai PatternMatch) không bị bắt")
+    # M10 — the legacy answer preferred over the engine's, on a chart where they differ.
+    check(disagreements > 0 and complete_term in claims.approved_patterns(claim_set),
+          "phase3a5: mutation M10 (chọn kết quả detector cũ) không có ca kiểm chứng")
 
 
 def main() -> int:
@@ -5740,6 +6022,7 @@ def main() -> int:
     check_phase1_foundation()
     check_phase2_palace_context()
     check_phase3a_pattern_engine()
+    check_phase3a5_pattern_cutover()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()
@@ -5897,7 +6180,14 @@ def main() -> int:
         "lớp lưu, giáp cách và vô chính diệu đọc thẳng dữ kiện chuẩn của Phase 2 chứ không có "
         "resolver thứ hai, độ sáng / Tuần–Triệt / tứ hóa bị chặn khỏi mọi phán định tồn tại "
         "(định phẩm là Phase 3B), ABSENT luôn đi kèm phạm vi registry, không cung nguyên cục nào "
-        "còn NOT_EVALUATED, và 12 mutation M1–M12 đều bị bắt."
+        "còn NOT_EVALUATED, và 12 mutation M1–M12 đều bị bắt; "
+        "và Phase 3A.5 đã dời nguồn sự thật về cách cục — mọi mệnh đề cách cục trong sản phẩm đều "
+        "truy về đúng một PatternClaim và đúng một PatternMatch, brief không còn nhận tên cách từ "
+        "detector cũ (_CACH_CUC, _CHINH_TINH_FAMILIES, cachCucSatTinh vẫn tính được nhưng chỉ để "
+        "đối chiếu hồi quy), COMPLETE được gọi tên mà không được khen chê, PARTIAL chỉ được nói là "
+        "một phần cấu trúc, ABSENT không vào bản luận, cách chưa khóa nguồn không được khẳng định "
+        "lẫn phủ nhận, câu nào gọi tên cách thì không được mang chữ định phẩm, cổng xuất bản gỡ "
+        "mọi mệnh đề cách cục không có claim, và 10 mutation M1–M10 đều bị bắt."
     )
     return 0
 

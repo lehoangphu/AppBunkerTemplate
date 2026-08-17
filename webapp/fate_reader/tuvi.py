@@ -1400,9 +1400,13 @@ def _luu_focus(ordered: list[Palace], view_chi: int, cach_cuc: list[dict]) -> di
     if cut:
         notes.append(f"Cung Lưu Mệnh đang bị {cut} — phải luận theo cặp, không nói tăng/giảm suông.")
     for item in here:
+        # Phase 3A.5: the formation's *name* is a cách assertion and belongs to the Pattern Engine,
+        # which builds natal matches only — an annual formation has no match, so nothing licenses
+        # naming it. The geometry that triggered it is still worth stating, so the basis stays and
+        # the name goes.
         notes.append(
-            f"Cách sát tinh {item['name']} ({item['layer']}, {item['weight']}) rơi đúng cung Lưu "
-            f"Mệnh: {item['basis']}."
+            f"Cung Lưu Mệnh có tổ hợp sát tinh đáng chú ý ({item['layer']}, {item['weight']}): "
+            f"{item['basis']}."
         )
 
     return {
@@ -1856,8 +1860,11 @@ def _build_dai_van(
             c for c in cach_cuc if c["branch"] == branch and c["layer"] == _LAYER_NATAL
         ]
         for item in van_cach:
+            # Phase 3A.5: name dropped for the same reason as the annual note — a decade cách has no
+            # PatternMatch behind it (Phase 3A builds natal only), so naming it here would be an
+            # assertion no claim licenses. The geometry stays.
             notes.append(
-                f"Cách sát tinh {item['name']} rơi đúng cung Mệnh của đại vận này ({item['basis']})"
+                f"Cung Mệnh của đại vận này có tổ hợp sát tinh đáng chú ý ({item['basis']})"
             )
         periods.append(
             {
@@ -2359,10 +2366,14 @@ def _assert_strength_traceable(text: str, rule_id: str | None, where: str) -> No
     )
 
 
-# The classic tam-hợp groupings. A chart's working style is read off which of these the Mệnh's own
-# trine (branch, ±4) and its facing palace assemble — this, not the bát tự element tally, is what
-# traditional practice grounds a career direction in. Reported with the count found so a partial set
-# (three of four) is never presented as the full cách.
+# LEGACY — ``patterns.LEGACY_REGRESSION_COMPARISON_ONLY`` since Phase 3A.5.
+#
+# The classic tam-hợp groupings, read off the Mệnh's own trine (branch, ±4) and its facing palace.
+# This was the app's original cách cục detector and it is **no longer a production source**: cách cục
+# now come from ``fate_reader.patterns``, which anchors on every axis of the board rather than on
+# Mệnh alone, and each one arrives with a PatternClaim behind it. Kept so the Phase 3A.5 package can
+# diff the two engines and report where they disagree; where they do, the Pattern Engine wins.
+# ``llm._structure_lines`` no longer reads it, and a test asserts these names cannot reach the brief.
 _CACH_CUC = {
     "Sát Phá Tham": ("Thất Sát", "Phá Quân", "Tham Lang"),
     "Cơ Nguyệt Đồng Lương": ("Thiên Cơ", "Thái Âm", "Thiên Đồng", "Thiên Lương"),
@@ -2490,7 +2501,17 @@ _CHINH_TINH_FAMILIES = {
 
 
 def _chinh_tinh_families(ordered: list[Palace], menh: int) -> list[dict]:
-    """Where each chính-tinh family sits chart-wide, whether it is complete and what cuts it."""
+    """LEGACY — ``patterns.LEGACY_REGRESSION_COMPARISON_ONLY`` since Phase 3A.5. Not production.
+
+    Where each chính-tinh family sits chart-wide, whether it is complete and what cuts it.
+
+    **Its notion of "complete" is the one Phase 3A ruled out**: the member stars are matched anywhere
+    on the board, with `sameTrine` reported afterwards as a separate flag rather than required. "The
+    stars exist somewhere on this chart" is true of all fourteen chính tinh on every chart, so it
+    cannot be what makes a cách — and this fed the LLM brief until the cut-over. `patterns.py`
+    publishes it under ``unsupported_named_patterns`` and detects nothing from it. Kept only so the
+    Phase 3A.5 package can diff the two and show where they disagreed.
+    """
     out: list[dict] = []
     for name, members in _CHINH_TINH_FAMILIES.items():
         found: list[dict] = []
