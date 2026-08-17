@@ -1128,6 +1128,15 @@ same pass: one agent left on the old contract is one workflow permanently dark, 
 parked worker still heartbeats and still looks perfectly healthy on the dashboard — dark in the
 quietest way this system has.
 
+> **`ready = 0` does not mean a worker is idle**, and confusing the two nearly cost a task during
+> this very migration. A claimed task **leaves the ready queue** the moment it is claimed, so a
+> worker three hours into shipping something sits behind a queue reading `ready: 0, claimable: 0`.
+> Winding workers down on that signal would have told an agent mid-PR to stop. The signal for "is
+> this worker busy" is its **held claim** — its `mb-claim.*.json`, or the task's `running` status —
+> never the ready count. Any instruction to a worker must therefore carry the same escape hatch the
+> budget does: *finish what you are holding first*. One of the four agents asked to stand down was
+> in exactly that state and correctly refused.
+
 > **Why not a local watchdog daemon holding the long poll?** It was considered and rejected on a
 > detail worth recording: **there is no blocking call that detects work without claiming it.**
 > `GET /queue` is instant and read-only; `POST /wait` blocks *and claims*. So a daemon must either
