@@ -131,6 +131,22 @@ invariant that catches the whole class of error rather than the one instance of 
     `SOURCE_PENDING == 0`. Ten mutations — one per filed defect — each have to break at least one of
     these, and a synthetic corpus covers all twelve branches, all six codes and all three completion
     states so none of it is true only for one birth date.
+28. **Phase 1 — the foundation facts (`check_phase1_foundation`, tagged 29).** Âm/Dương → đại vận
+    direction over all four combinations, the 25-pair Mệnh–Cục matrix, the cục-keyed Tràng Sinh ring
+    against the stage stars the engine had already placed, and the type split that stops a Bát Tự
+    stage being read as a Tử Vi one.
+29. **Phase 2 — one read model per cung (`check_phase2_palace_context`, tagged 30).** Every chart
+    yields exactly twelve `PalaceReadingContext`s, one per palace, each citing canonical fact ids
+    rather than copying canonical values. The invariants: `opposition(opposition(P)) == P` on all
+    twelve, tam hợp is four either side and is **palace geometry**, not the Bát Tự branch relation
+    with its PARTIAL/COMPLETE states; adjacency is two neighbours and is *not* a thế giáp, which
+    needs a named pair and is `ABSENT` when checked and not found; a tứ hóa enters a context only
+    if its own layer *and* cycle match the scope, so a lưu niên hóa landing on a natal cell stays
+    out; Tuần/Triệt is position only and keeps its `SOURCE_PENDING` provenance; a borrowed star is
+    never a resident one; and `pattern_matches` is `NOT_EVALUATED` — never `ABSENT` — because the
+    Pattern Engine is Phase 3A. Ten mutations (M1–M10: swapped Tý/Tỵ, wrong xung, wrong tam hợp,
+    two cross-layer leaks, a promoted borrowed star, a status-less facet, a pattern claimed as
+    scanned, a duplicated palace and a dropped provenance) each have to break at least one check.
 """
 
 from __future__ import annotations
@@ -4632,6 +4648,467 @@ def check_phase1_foundation() -> None:
               f"phase1: lớp {label!r} phải xuất hiện ở cả bốn mục")
 
 
+def _phase2_problems(chart: dict, context, builder, scope, index: dict) -> list[str]:
+    """Everything that must be true of one :class:`PalaceReadingContext`, as a list of what is not.
+
+    Written as a verifier rather than as inline assertions because the mutation tests need to run the
+    *same* rules over a deliberately broken context: a mutation that no verifier objects to is a
+    mutation nothing was checking. Every entry below is one of the ten mutations' targets.
+    """
+    from fate_reader import palace_context as pc  # noqa: PLC0415
+
+    problems: list[str] = []
+    branch = context.palace_ref.branch_id
+    label = f"{context.palace_ref.palace_id}@{context.palace_ref.branch_code}"
+
+    # 1. No invented facts: every referenced id exists in the canonical index of this chart.
+    for facet in context.facets:
+        if facet.name == "borrowed_stars":
+            continue  # its ids are borrow records; the star ids they cite are checked below
+        for fact_id in facet.fact_ids:
+            if fact_id not in index:
+                problems.append(f"{label}: {facet.name} tham chiếu fact không có thật {fact_id!r}")
+
+    # 2. Bản cung — every resident star really stands on this cell, and says so both ways.
+    for fact_id in context.resident_star_fact_ids:
+        fact = index.get(fact_id) or {}
+        detail = fact.get("detail") or {}
+        if int(detail.get("branch", -1)) != branch:
+            problems.append(f"{label}: sao {fact_id!r} không tọa thủ chi {branch}")
+        if fact.get("value") != synthesis.BRANCH_CODES[branch]:
+            problems.append(
+                f"{label}: mã chi của {fact_id!r} là {fact.get('value')!r}, không phải "
+                f"{synthesis.BRANCH_CODES[branch]!r}"
+            )
+        if str(detail.get("kind")) != scope.board:
+            problems.append(f"{label}: sao {fact_id!r} thuộc bàn {detail.get('kind')}, không phải {scope.board}")
+
+    # 3. Xung chiếu — exactly one, always six away.
+    refs = context.opposition.palace_refs
+    if len(refs) != 1 or refs[0].branch_id != (branch + 6) % 12:
+        problems.append(f"{label}: xung chiếu phải là đúng một cung cách sáu, đang là "
+                        f"{[r.branch_id for r in refs]}")
+
+    # 4. Tam hợp — exactly two, four either side, and never the facing cell.
+    trine = {ref.branch_id for ref in context.tam_hop.palace_refs}
+    if trine != {(branch + 4) % 12, (branch + 8) % 12}:
+        problems.append(f"{label}: tam hợp phải là {{{(branch + 4) % 12}, {(branch + 8) % 12}}}, "
+                        f"đang là {sorted(trine)}")
+    if context.tam_hop.detail.get("geometryType") != str(pc.PALACE_TAM_HOP):
+        problems.append(f"{label}: tam hợp không khai đúng loại hình học cung Tử Vi")
+
+    # 5. Giáp cung — exactly two neighbours, wrapping round the board.
+    adjacent = {ref.branch_id for ref in context.adjacency.palace_refs}
+    if adjacent != {(branch - 1) % 12, (branch + 1) % 12}:
+        problems.append(f"{label}: hai cung giáp phải là {{{(branch - 1) % 12}, {(branch + 1) % 12}}}, "
+                        f"đang là {sorted(adjacent)}")
+
+    # 6. Tứ hóa — this layer's, this cycle's, and no other's.
+    for fact_id in context.transformations.fact_ids:
+        fact = index.get(fact_id) or {}
+        if fact.get("layer") != scope.layer_type:
+            problems.append(f"{label}: tứ hóa {fact_id!r} thuộc lớp {fact.get('layer')!r} lọt vào "
+                            f"context lớp {scope.layer_type}")
+        cycle = str((fact.get("detail") or {}).get("sourceCycleId") or "")
+        if cycle and scope.layer_instance_id and cycle != scope.layer_instance_id:
+            problems.append(f"{label}: tứ hóa {fact_id!r} thuộc vận {cycle!r}, không phải "
+                            f"{scope.layer_instance_id!r}")
+
+    # 7. Thế giáp — the flanking pair must stand on the same board as the cung it pinches.
+    for fact_id in context.flank_patterns.fact_ids:
+        fact = index.get(fact_id) or {}
+        detail = fact.get("detail") or {}
+        if str(detail.get("kind")) != scope.board:
+            problems.append(f"{label}: thế giáp {fact_id!r} thuộc bàn {detail.get('kind')}, "
+                            f"không cùng lớp với cung")
+        if int(detail.get("branch", -1)) != branch:
+            problems.append(f"{label}: thế giáp {fact_id!r} kẹp chi khác")
+
+    # 8. Tuần/Triệt — position only. A modifier that has grown a meaning is a Phase 2 violation.
+    if context.void_modifiers.detail.get("interpretation") is not None:
+        problems.append(f"{label}: facet Tuần/Triệt đang mang diễn giải, Phase 2 chỉ ghi vị trí")
+
+    # 9. Sao mượn không bao giờ là sao tọa thủ.
+    resident = set(context.resident_star_fact_ids)
+    borrowed = {fact.star_fact_id for fact in context.borrowed_star_facts}
+    if resident & borrowed:
+        problems.append(f"{label}: sao mượn bị tính thành sao tọa thủ: {sorted(resident & borrowed)}")
+    for record in context.borrowed_star_facts:
+        if record.target_palace_ref.branch_id != branch:
+            problems.append(f"{label}: bản ghi mượn sao trỏ sai cung đích")
+        if record.source_palace_ref.branch_id != (branch + 6) % 12:
+            problems.append(f"{label}: cung cho mượn phải là cung xung chiếu")
+        if record.star_fact_id not in index:
+            problems.append(f"{label}: sao mượn {record.star_fact_id!r} không có trong lớp chuẩn")
+    if len(borrowed) != len(context.borrowed_star_facts):
+        problems.append(f"{label}: cùng một sao mượn được đếm hai lần")
+
+    # 10. Cách cục chưa được quét, và phải nói đúng bằng từ đó.
+    if context.pattern_matches.status != pc.STATUS_NOT_EVALUATED:
+        problems.append(f"{label}: pattern_matches phải là NOT_EVALUATED ở Phase 2, đang là "
+                        f"{context.pattern_matches.status}")
+    if context.completeness.patterns_checked:
+        problems.append(f"{label}: patterns_checked phải là false khi chưa có Pattern Engine")
+
+    # 11. Provenance không được rơi mất.
+    if not context.source_ids:
+        problems.append(f"{label}: context không khai source id nào")
+    for facet in context.facets:
+        if facet.provenance not in pc.PROVENANCES:
+            problems.append(f"{label}: facet {facet.name} mất provenance")
+    return problems
+
+
+def check_phase2_palace_context() -> None:
+    """(30) Phase 2: one deterministic read model per cung, and the ten mutations that break it.
+
+    The order every reading follows — bản cung, tam hợp, xung chiếu, giáp cung, tứ hóa, Tuần/Triệt,
+    vô chính diệu, cách cục — is now a data structure rather than a habit. These tests are arranged
+    around the four ways that could go wrong: a facet that copies a canonical value instead of
+    citing it, a fact from the wrong board, a negative that is really an unasked question, and a
+    borrowed star quietly promoted to a resident one.
+    """
+    from fate_reader import foundation, palace_context as pc  # noqa: PLC0415
+
+    zyzy = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+
+    # --- B. Twelve contexts per chart, on twelve distinct cells --------------------------------
+    corpus = [(f"{d}/{m}/{y} {h}h {g}", tuvi.build_chart(d, m, y, h, g, v).to_dict())
+              for d, m, y, h, g, v in CASES] + [("6/5/1987 10h nữ", zyzy)]
+    seen_menh: set[int] = set()
+    seen_void: set[str] = set()
+    vcd_seen = non_vcd_seen = flank_seen = no_flank_seen = False
+    multi_hoa_seen = False
+
+    for label, chart in corpus:
+        builder = pc.PalaceContextBuilder(chart)
+        scope = pc.natal_scope(chart)
+        index = canon.canonical_facts(chart, None, all_periods=True)["index"]
+        context_set = builder.natal_set()
+
+        check(len(context_set.contexts_by_palace_id) == 12,
+              f"phase2: {label} phải có đúng 12 palace context, đang có "
+              f"{len(context_set.contexts_by_palace_id)}")
+        check(set(context_set.contexts_by_palace_id) == set(synthesis.PALACE_NAMES_BY_CODE),
+              f"phase2: {label} thiếu hoặc thừa mã cung trong bộ context")
+        branches = [c.palace_ref.branch_id for c in context_set.contexts_by_palace_id.values()]
+        check(sorted(branches) == list(range(12)),
+              f"phase2: {label} — 12 context phải nằm trên 12 chi khác nhau, đang là {sorted(branches)}")
+        ids = [c.context_id for c in context_set.contexts_by_palace_id.values()]
+        check(len(set(ids)) == 12, f"phase2: {label} có context_id trùng nhau")
+
+        # Tý và Tỵ trong cùng một lá số phải là hai context khác nhau, không cùng mã.
+        codes = {c.palace_ref.branch_id: c.palace_ref.branch_code
+                 for c in context_set.contexts_by_palace_id.values()}
+        check(codes.get(0) == "TY" and codes.get(5) == "TI",
+              f"phase2: {label} — Tý và Tỵ phải mang hai mã chi khác nhau, đang là "
+              f"{codes.get(0)} / {codes.get(5)}")
+
+        for context in context_set.contexts_by_palace_id.values():
+            problems = _phase2_problems(chart, context, builder, scope, index)
+            for problem in problems:
+                check(False, f"phase2: {label} — {problem}")
+            check(context.snapshot_id == canon.report_snapshot(chart)["snapshotId"],
+                  f"phase2: {label} — context không trỏ về snapshot hiện hành")
+            check(context.layer_signature == scope.signature,
+                  f"phase2: {label} — layer signature sai")
+            check(context.completeness.required_checked,
+                  f"phase2: {label} — {context.palace_ref.palace_id} còn facet bắt buộc chưa kiểm")
+            check(context.completeness.status in (pc.COMPLETE_FOR_PHASE2,
+                                                  pc.COMPLETENESS_SOURCE_PENDING),
+                  f"phase2: {label} — completeness {context.completeness.status}")
+            # C. Bản cung phải khớp đúng với lớp chuẩn, không thừa không thiếu.
+            expected = tuple(f.fact_id for f in builder.stars_at(context.palace_ref.branch_id, scope))
+            check(context.resident_star_fact_ids == expected,
+                  f"phase2: {label} — sao tọa thủ {context.palace_ref.palace_id} lệch lớp chuẩn")
+            if context.borrowed_stars.status == pc.STATUS_PRESENT:
+                vcd_seen = True
+            if context.borrowed_stars.status == pc.STATUS_NOT_APPLICABLE:
+                non_vcd_seen = True
+            if context.flank_patterns.status == pc.STATUS_PRESENT:
+                flank_seen = True
+            if context.flank_patterns.status == pc.STATUS_ABSENT:
+                no_flank_seen = True
+            if len(context.transformations.fact_ids) >= 2:
+                multi_hoa_seen = True
+            for fact_id in context.void_modifiers.fact_ids:
+                seen_void.add(str((index[fact_id] or {}).get("subject")))
+
+        menh = context_set.contexts_by_palace_id["MENH"].palace_ref.branch_id
+        seen_menh.add(menh)
+
+    # --- M. Regression corpus: every Mệnh position, both VCD states, both voids, both flanks ----
+    for hour in range(1, 25, 2):
+        if len(seen_menh) >= 12:
+            break
+        for month in (1, 4, 7, 10):
+            other = tuvi.build_chart(12, month, 1990, hour, "nam", 2026).to_dict()
+            seen_menh.add(pc.PalaceContextBuilder(other).natal_set()
+                          .contexts_by_palace_id["MENH"].palace_ref.branch_id)
+    check(len(seen_menh) == 12,
+          f"phase2: bộ hồi quy phải phủ đủ 12 vị trí Mệnh, mới có {sorted(seen_menh)}")
+    check(vcd_seen and non_vcd_seen, "phase2: bộ hồi quy thiếu ca vô chính diệu hoặc ca có chính tinh")
+    check(flank_seen and no_flank_seen, "phase2: bộ hồi quy thiếu ca có thế giáp hoặc ca không có")
+    check(seen_void >= {"TUAN", "TRIET"}, f"phase2: bộ hồi quy phải phủ cả Tuần lẫn Triệt, mới có {seen_void}")
+    check(multi_hoa_seen, "phase2: bộ hồi quy thiếu ca một cung mang từ hai tứ hóa trở lên")
+
+    # --- N. Property tests, over all twelve cells of a real board -------------------------------
+    builder = pc.PalaceContextBuilder(zyzy)
+    scope = pc.natal_scope(zyzy)
+    index = canon.canonical_facts(zyzy, None, all_periods=True)["index"]
+    contexts = {c.palace_ref.branch_id: c for c in builder.natal_set().contexts_by_palace_id.values()}
+    for branch, context in contexts.items():
+        facing = context.opposition.palace_refs[0].branch_id
+        back = contexts[facing].opposition.palace_refs[0].branch_id
+        check(back == branch, f"phase2: xung chiếu không đối hợp — {branch} → {facing} → {back}")
+        check(facing != branch, f"phase2: chi {branch} tự xung chính mình")
+        check(branch not in {ref.branch_id for ref in context.adjacency.palace_refs},
+              f"phase2: chi {branch} tự giáp chính mình")
+        check(branch not in {ref.branch_id for ref in context.tam_hop.palace_refs},
+              f"phase2: chi {branch} tự tam hợp chính mình")
+        for partner in context.tam_hop.palace_refs:
+            others = {ref.branch_id for ref in contexts[partner.branch_id].tam_hop.palace_refs}
+            check(branch in others,
+                  f"phase2: tam hợp không đối xứng — {branch} nhận {partner.branch_id} nhưng không ngược lại")
+        check(facing not in {ref.branch_id for ref in context.tam_hop.palace_refs},
+              f"phase2: cung xung chiếu của {branch} bị xếp vào tam hợp")
+
+    # D. …and the palace trine must not be decided by the Bát Tự branch-relation completion logic.
+    check(pc.PalaceTamHopGeometry is not pc.BaziBranchTamHop,
+          "phase2: hai loại tam hợp đang dùng chung một type")
+    check(str(pc.PALACE_TAM_HOP) != str(pc.BAZI_TAM_HOP) and pc.PALACE_TAM_HOP != pc.BAZI_TAM_HOP,
+          "phase2: hai loại tam hợp so sánh bằng nhau — type split không có tác dụng")
+    try:
+        pc.reject_bazi_tam_hop(pc.BAZI_TAM_HOP, "test")
+        check(False, "phase2: tam hợp Bát Tự phải bị từ chối khi dùng làm hình học cung")
+    except TypeError:
+        pass
+    pc.reject_bazi_tam_hop(pc.PALACE_TAM_HOP, "test")  # must not raise
+    # A trine partner is a trine partner whether or not anything stands in it: every one of the
+    # twelve cells has exactly two, while relations.formations finds a completed tam hợp on only
+    # some boards. Borrowing that PARTIAL/COMPLETE logic here would make geometry chart-dependent.
+    for branch in range(12):
+        check(len(contexts[branch].tam_hop.palace_refs) == 2,
+              f"phase2: chi {branch} phải có đúng hai cung tam hợp bất kể có sao hay không")
+
+    # --- G. Flank: a real one, a real absence, and the same-layer invariant ----------------------
+    flanked = [c for c in contexts.values() if c.flank_patterns.status == pc.STATUS_PRESENT]
+    empty = [c for c in contexts.values() if c.flank_patterns.status == pc.STATUS_ABSENT]
+    check(bool(flanked) and bool(empty),
+          "phase2: lá số mẫu phải có cả cung bị giáp lẫn cung đã kiểm mà không bị giáp")
+    for context in empty:
+        check(not context.flank_patterns.fact_ids and context.flank_patterns.detail.get("note"),
+              f"phase2: {context.palace_ref.palace_id} khai ABSENT nhưng không nói đã kiểm cái gì")
+
+    # --- I. Void: exact facts, provenance kept, no interpretation anywhere -----------------------
+    for context in contexts.values():
+        expected = tuple(f.fact_id for f in builder.voids_at(context.palace_ref.branch_id))
+        check(context.void_modifiers.fact_ids == expected,
+              f"phase2: Tuần/Triệt của {context.palace_ref.palace_id} lệch lớp chuẩn")
+        if expected:
+            check(context.void_modifiers.provenance == pc.PROVENANCE_SOURCE_PENDING,
+                  "phase2: Tuần/Triệt phải giữ provenance SOURCE_PENDING của module nguồn")
+        blob = json.dumps(context.void_modifiers.to_dict(), ensure_ascii=False).lower()
+        for word in ("làm chậm", "giảm", "hóa giải", "xóa", "sở hữu"):
+            check(word not in blob,
+                  f"phase2: facet Tuần/Triệt của {context.palace_ref.palace_id} đang diễn giải ({word})")
+
+    # --- J. Vô chính diệu / mượn sao: the engine's own resolver, and no second one ---------------
+    sources = synthesis.vo_chinh_dieu_sources(zyzy)
+    for branch, context in contexts.items():
+        if branch in sources:
+            check(context.borrowed_stars.status in (pc.STATUS_PRESENT, pc.STATUS_ABSENT),
+                  f"phase2: cung vô chính diệu {branch} phải nói rõ mượn được gì")
+            check(context.borrowed_stars.detail.get("sourceBranchId") == sources[branch],
+                  f"phase2: cung cho mượn của {branch} phải là {sources[branch]}")
+            check(not context.self_palace.detail["chinhTinhFactIds"],
+                  f"phase2: cung {branch} vô chính diệu nhưng vẫn có chính tinh tọa thủ")
+        else:
+            check(context.borrowed_stars.status == pc.STATUS_NOT_APPLICABLE,
+                  f"phase2: cung {branch} có chính tinh nên facet mượn sao phải là NOT_APPLICABLE")
+            check(not context.borrowed_star_facts,
+                  f"phase2: cung {branch} không vô chính diệu mà vẫn mượn sao")
+
+    # --- K. Facet status: five words, and a missing one is never read as ABSENT ------------------
+    check(set(pc.FACET_STATUSES) == {"PRESENT", "ABSENT", "NOT_APPLICABLE", "NOT_EVALUATED",
+                                     "SOURCE_PENDING"},
+          f"phase2: từ vựng status phải đủ năm giá trị, đang là {pc.FACET_STATUSES}")
+    check(pc.FACET_STATUSES is foundation.FACET_STATUSES,
+          "phase2: phải dùng lại đúng từ vựng status của Phase 1, không dựng bảng thứ hai")
+    check(issubclass(pc.PalaceFacet, foundation.ContextFacet),
+          "phase2: PalaceFacet phải kế thừa ContextFacet của Phase 1")
+    for bad in (None, "", "MISSING", "absent"):
+        try:
+            pc.PalaceFacet(name="x", status=bad)
+            check(False, f"phase2: facet với status {bad!r} phải bị từ chối, không được hiểu là ABSENT")
+        except pc.FacetStatusError:
+            pass
+    try:
+        pc.PalaceFacet(name="x", status=pc.STATUS_ABSENT, fact_ids=("a",))
+        check(False, "phase2: facet ABSENT mà vẫn mang fact id phải bị từ chối")
+    except pc.FacetStatusError:
+        pass
+
+    # --- L. Pattern engine is not here yet, and says so ------------------------------------------
+    for context in contexts.values():
+        check(context.pattern_matches.status == pc.STATUS_NOT_EVALUATED
+              and context.pattern_matches.detail.get("patternsChecked") is False
+              and not context.completeness.patterns_checked,
+              f"phase2: cách cục của {context.palace_ref.palace_id} phải là NOT_EVALUATED")
+        check(context.pattern_matches.status != pc.STATUS_ABSENT,
+              "phase2: chưa quét cách cục thì không được nói ABSENT")
+
+    # --- The read model must not become a second source of truth ---------------------------------
+    blob = json.dumps(contexts[0].to_dict(), ensure_ascii=False)
+    for leaked in ('"brightness"', '"starCode": "TU_VI"', '"stars"', '"palaceStemAtBranch"'):
+        check(leaked not in blob,
+              f"phase2: context đang sao chép giá trị chuẩn ({leaked}) thay vì tham chiếu fact id")
+    # …and it must reference the current snapshot without inventing a competing one.
+    check(contexts[0].snapshot_id == canon.report_snapshot(zyzy)["snapshotId"],
+          "phase2: context phải trỏ về snapshot_id hiện hành")
+    check(pc.MIGRATION_REQUIREMENT ==
+          "UNIFIED_SEMANTIC_SNAPSHOT_REQUIRED_BEFORE_AUTHORITATIVE_REPORT_COMPOSITION",
+          "phase2: yêu cầu migration snapshot phải được ghi lại")
+    before = canon.report_snapshot(zyzy)["snapshotId"]
+    pc.natal_palace_contexts(zyzy)
+    check(canon.report_snapshot(zyzy)["snapshotId"] == before,
+          "phase2: dựng context không được làm đổi snapshot")
+
+    # --- Determinism: two clean runs give the same bytes -----------------------------------------
+    first = json.dumps(pc.natal_palace_contexts(zyzy).to_dict(), ensure_ascii=False, sort_keys=True)
+    second = json.dumps(pc.natal_palace_contexts(zyzy).to_dict(), ensure_ascii=False, sort_keys=True)
+    check(first == second, "phase2: dựng lại cùng một lá số phải cho kết quả y hệt")
+
+    # --- §16 Tràng Sinh: one canonical table, imported by both ------------------------------------
+    check(tuvi._TRANG_SINH_START is foundation.TRANG_SINH_START,  # noqa: SLF001 — that is the point
+          "phase2: bảng khởi Trường Sinh phải là một nguồn duy nhất cho cả tuvi lẫn foundation")
+
+    # --- O. Mutation tests: ten breaks, each killed by a named check ------------------------------
+    import copy  # noqa: PLC0415
+    import dataclasses  # noqa: PLC0415
+
+    honest = contexts[0]
+    check(not _phase2_problems(zyzy, honest, builder, scope, index),
+          "phase2: context đúng mà verifier vẫn báo lỗi — mutation test sẽ vô nghĩa")
+
+    def killed(name: str, context, mutated_index: dict | None = None) -> None:
+        problems = _phase2_problems(zyzy, context, builder, scope, mutated_index or index)
+        check(bool(problems), f"phase2: mutation {name} không bị test nào bắt")
+
+    # M1 — Tý/Tỵ swapped: the fact says one cell, its code says the other.
+    m1_index = copy.deepcopy(index)
+    m1_index[honest.resident_star_fact_ids[0]]["value"] = "TI"
+    killed("M1 (đổi Tý/Tỵ)", honest, m1_index)
+
+    # M2 — wrong opposition palace.
+    killed("M2 (xung chiếu sai)", dataclasses.replace(
+        honest, opposition=dataclasses.replace(
+            honest.opposition, palace_refs=(builder.palace_ref(4, scope),))))
+
+    # M3 — a trine partner that is not one.
+    killed("M3 (tam hợp sai cung)", dataclasses.replace(
+        honest, tam_hop=dataclasses.replace(
+            honest.tam_hop,
+            palace_refs=(builder.palace_ref(3, scope), builder.palace_ref(8, scope)))))
+
+    # M4 — an annual transformation carried into a natal context.
+    annual = [f for f in builder.transformations if f.layer == synthesis.LAYER_ANNUAL]
+    check(bool(annual), "phase2: lá số mẫu phải có tứ hóa lưu niên để chạy mutation M4")
+    killed("M4 (tứ hóa lưu niên lọt vào nguyên cục)", dataclasses.replace(
+        honest, transformations=dataclasses.replace(
+            honest.transformations, status=pc.STATUS_PRESENT,
+            fact_ids=(annual[0].fact_id,))))
+    decade = [f for f in builder.transformations if f.layer == synthesis.LAYER_DECADE]
+    check(bool(decade), "phase2: lá số mẫu phải có tứ hóa đại vận để chạy mutation M4b")
+    killed("M4b (tứ hóa đại vận lọt vào nguyên cục)", dataclasses.replace(
+        honest, transformations=dataclasses.replace(
+            honest.transformations, status=pc.STATUS_PRESENT,
+            fact_ids=(decade[0].fact_id,))))
+    # …and the builder itself refuses to be pointed at the wrong board at all.
+    try:
+        pc.build_palace_context(zyzy, honest.palace_ref, pc.annual_scope(zyzy))
+        check(False, "phase2: dựng context nguyên cục với scope lưu niên phải bị từ chối")
+    except pc.LayerLeak:
+        pass
+    # …and a leaked fact is filtered even when it is injected into the board the builder reads.
+    leaky = pc.PalaceContextBuilder(zyzy)
+    leaky.transformations = list(leaky.transformations)
+    for fact in annual:
+        leaky.transformations.append(canon.CanonicalFact(
+            family=fact.family, subject=fact.subject,
+            value=synthesis.BRANCH_CODES[honest.palace_ref.branch_id],
+            layer=synthesis.LAYER_ANNUAL,
+            detail={**fact.detail, "branch": honest.palace_ref.branch_id},
+        ))
+    leaked_context = leaky.build(honest.palace_ref, scope)
+    check(leaked_context.transformations.fact_ids == honest.transformations.fact_ids,
+          "phase2: tứ hóa lưu niên nằm cùng chi vẫn lọt vào context nguyên cục")
+
+    # M5 — a lưu-niên flanking pair used for a natal cung.
+    luu_flanks = [f for f in builder.flanks if str(f.detail.get("kind")) == canon.KIND_LUU]
+    if luu_flanks:
+        killed("M5 (thế giáp lưu niên cho cung nguyên cục)", dataclasses.replace(
+            honest, flank_patterns=dataclasses.replace(
+                honest.flank_patterns, status=pc.STATUS_PRESENT,
+                fact_ids=(luu_flanks[0].fact_id,))))
+        cross = pc.PalaceContextBuilder(zyzy)
+        target = cross.build_at(int(luu_flanks[0].detail["branch"]), scope)
+        for fact_id in target.flank_patterns.fact_ids:
+            check(str((index[fact_id]["detail"]).get("kind")) == canon.KIND_NATAL,
+                  "phase2: context nguyên cục đang nhận thế giáp của bàn lưu niên")
+
+    # M6 — a borrowed star promoted to a resident one.
+    vcd = next((c for c in contexts.values() if c.borrowed_star_facts), None)
+    check(vcd is not None, "phase2: lá số mẫu phải có cung vô chính diệu để chạy mutation M6")
+    if vcd is not None:
+        killed("M6 (sao mượn thành sao tọa thủ)", dataclasses.replace(
+            vcd, resident_star_fact_ids=vcd.resident_star_fact_ids
+            + (vcd.borrowed_star_facts[0].star_fact_id,)))
+        killed("M6b (đếm sao mượn hai lần)", dataclasses.replace(
+            vcd, borrowed_star_facts=vcd.borrowed_star_facts + (vcd.borrowed_star_facts[0],)))
+
+    # M7 — a facet with no status, read as ABSENT. Refused at construction, so the mutation cannot
+    # even be built; that is the strongest form of "killed".
+    try:
+        pc.PalaceFacet(name="flank_patterns", status=None)
+        check(False, "phase2: mutation M7 (thiếu status) phải bị từ chối ngay khi dựng facet")
+    except pc.FacetStatusError:
+        pass
+
+    # M8 — cách cục tuyên bố đã quét trong khi chưa có engine.
+    killed("M8 (cách cục bị coi là đã quét)", dataclasses.replace(
+        honest, pattern_matches=dataclasses.replace(
+            honest.pattern_matches, status=pc.STATUS_ABSENT)))
+    killed("M8b (patterns_checked = true)", dataclasses.replace(
+        honest, completeness=dataclasses.replace(honest.completeness, patterns_checked=True)))
+
+    # M9 — a board with a duplicated palace.
+    duplicated = dict(builder.natal_set().contexts_by_palace_id)
+    duplicated.pop("MENH")
+    try:
+        pc.NatalPalaceContextSet(snapshot_id=honest.snapshot_id, layer_signature=scope.signature,
+                                 contexts_by_palace_id=duplicated)
+        check(False, "phase2: mutation M9 (thiếu một cung) phải bị từ chối")
+    except pc.PalaceContextError:
+        pass
+    doubled = dict(builder.natal_set().contexts_by_palace_id)
+    doubled["THIEN_DI"] = doubled["MENH"]
+    try:
+        pc.NatalPalaceContextSet(snapshot_id=honest.snapshot_id, layer_signature=scope.signature,
+                                 contexts_by_palace_id=doubled)
+        check(False, "phase2: mutation M9b (một chi mang hai cung) phải bị từ chối")
+    except pc.PalaceContextError:
+        pass
+
+    # M10 — provenance dropped.
+    killed("M10 (mất source id)", dataclasses.replace(honest, source_ids=()))
+    try:
+        pc.PalaceFacet(name="x", status=pc.STATUS_PRESENT, fact_ids=("a",), provenance="")
+        check(False, "phase2: mutation M10b (mất provenance) phải bị từ chối")
+    except pc.FacetStatusError:
+        pass
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -4647,6 +5124,7 @@ def main() -> int:
     check_claim_pipeline_closed()
     check_pdf_never_truncates()
     check_phase1_foundation()
+    check_phase2_palace_context()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()
@@ -4786,7 +5264,13 @@ def main() -> int:
         f"appendix tách hẳn định nghĩa quy tắc (đủ {relations.GROUP_COUNTS[relations.REL_LIU_HE]} "
         "cặp lục hợp, có Thìn–Dậu) khỏi phần đã khớp, báo cáo là một snapshot content-addressed có "
         "registry hash trong cache key, trạng thái phát hành hiện là "
-        f"{synthesis.report_status()['status']} — và 10 mutation của §C4 đều bị bắt."
+        f"{synthesis.report_status()['status']} — và 10 mutation của §C4 đều bị bắt; "
+        "và Phase 2 dựng đúng 12 PalaceReadingContext cho mỗi lá số — bản cung / tam hợp / xung "
+        "chiếu / giáp cung / tứ hóa / Tuần–Triệt / vô chính diệu đều được kiểm và khai rõ trạng "
+        "thái, tam hợp cung là hình học riêng (không mượn PARTIAL/COMPLETE của quan hệ chi Bát "
+        "Tự), tứ hóa chỉ vào context khi đúng cả lớp lẫn vận, sao mượn không bao giờ thành sao tọa "
+        "thủ, cách cục vẫn là NOT_EVALUATED (khác hẳn ABSENT) vì Pattern Engine thuộc Phase 3A, "
+        "context chỉ tham chiếu fact id của snapshot hiện hành và 10 mutation M1–M10 đều bị bắt."
     )
     return 0
 

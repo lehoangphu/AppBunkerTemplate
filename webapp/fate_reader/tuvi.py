@@ -34,6 +34,11 @@ from .lunar import (
 # The synthesis layer owns the ruleset identity and the module source table. It imports *this*
 # module only lazily (inside functions), so this import cannot become a cycle.
 from . import synthesis
+# The Cục → Trường Sinh start table lives in the Phase 1 fact module, which publishes it as a fact and
+# pins it with a frozen oracle. It was declared in both places with the same five values until Phase 2;
+# two copies of one doctrine table are one edit away from a ring that disagrees with the fact citing
+# it. ``foundation`` reaches ``synthesis``/``canon`` only, never back here, so this is not a cycle.
+from . import foundation as _foundation
 
 # --- Fixed vocabulary -----------------------------------------------------------------------------
 
@@ -546,7 +551,7 @@ _TRANG_SINH = [
     "Trường Sinh", "Mộc Dục", "Quan Đới", "Lâm Quan", "Đế Vượng", "Suy",
     "Bệnh", "Tử", "Mộ", "Tuyệt", "Thai", "Dưỡng",
 ]
-_TRANG_SINH_START = {2: 8, 5: 8, 3: 11, 4: 5, 6: 2}  # Thủy/Thổ→Thân, Mộc→Hợi, Kim→Tỵ, Hỏa→Dần
+_TRANG_SINH_START = _foundation.TRANG_SINH_START  # Cục → chi khởi Trường Sinh; nguồn duy nhất.
 
 # Vòng Thái Tuế — twelve stars starting on the year branch, always thuận.
 _THAI_TUE = [

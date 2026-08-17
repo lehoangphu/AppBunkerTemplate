@@ -28,6 +28,9 @@ webapp/fate_reader/
   relations.py                      # CANONICAL EARTHLY BRANCH RELATIONS: the one table for quan hệ địa chi — lục hợp / lục xung / tam hợp / lục hại / tương hình (tam hình, vô lễ, tự hình) / tương phá — with a declared precedence, a participants[] group model (1–3 branches, so tự hình and tam hình are expressible), directed edges where the doctrine has them, MEMBERSHIP / PARTIAL / COMPLETE formations evaluated against named occurrences, a versioned + content-hashed registry contract (35 groups, counts asserted), and the two questions kept apart: resolve_pair_relations (membership) vs resolve_group_status → RelationGroupMatch (completion on DISTINCT members, delegating to formation_for so there is one completion algorithm). Consumers read view()/relation_codes(), never the headline alone. Imports nothing but the branch names, so every layer can read it
   periods.py                        # the CANONICAL PERIOD: PeriodRef, the one source of every age→year span. TUVI_DECADE runs on tuổi mụ (birth_year + age − 1) and is refused at construction unless it covers exactly 10 ages and 10 years; BAZI_LUCK_PILLAR runs on decimal solar-term age and is a different type, so the two clocks can never be printed into one range
   canon.py                          # the CANONICAL FACT LAYER: locked, structured facts with stable fact_ids — star_position, flanked_branch (geometry only, refuses a palace name at construction), palace_mapping (the only family that names a palace, one per layer, via the one resolver), branch_relation (re-exports relations.py as the canonical API; every fact carries its layerSignature/mixedLayer and its groups' completion status), void_position, transformation — plus pillar_relations (what a chi is to the tứ trụ, the answer that did not exist), transformation_label (the only thing allowed to join a hóa to a star) and report_snapshot (one immutable, content-addressed ReportCalculationSnapshot per report)
+  foundation.py                     # PHASE 1 — the foundation facts SECTION 2 rests on: YinYangProfile (âm/dương × giới tính → chiều đại vận), MenhCucRelationFact (the 25-pair ngũ hành matrix), TuViTrangSinhFact (the cục-keyed twelve-stage ring, kept a *different type* from the Bát Tự one), the ContextFacet status vocabulary (PRESENT / ABSENT / NOT_APPLICABLE / NOT_EVALUATED / SOURCE_PENDING) and NatalFoundationContext. References canonical facts; copies none. Also the single source of the Cục → Trường Sinh start table that tuvi.py imports
+  section2.py                       # PHASE 1 — "Nền tảng tổng thể" as a four-part section built from those facts, each clause carrying a claim
+  palace_context.py                 # PHASE 2 — the READ MODEL for reading one cung: PalaceRef, LayerScope, PalaceFacet, BorrowedStarFact, PalaceReadingContext (bản cung / tam hợp / xung chiếu / giáp cung / tứ hóa / Tuần–Triệt / mượn sao / cách cục), PalaceContextCompleteness and NatalPalaceContextSet (exactly twelve). Cites canonical fact ids, recomputes nothing, and keeps the Tử Vi palace trine a different type from the Bát Tự branch tam hợp
   claims.py                         # APPROVED + REJECTED CLAIMS and the [[CLAIM:id]] token layer: a technical clause is engine-authored and substituted by a deterministic renderer, so it is never parsed back out of prose. Every clause traces to exactly one claim_id with its fact_ids, rule_id, layer_signature and snapshot_id; every refusal carries violation_code, reason, section and (where one exists) the approved replacement that must appear instead
   synthesis.py                      # the ruleset layer: module source table, cycles and palace maps (a palace name is DERIVED, never stored), machine-readable propositions, the whitelist of named interaction rules (each with output_type, allowed_conclusions and exceptions), the canonical state of every contested combination, the synthesis licence that enforces "two facts need a rule" in code, transformation records keyed by source_cycle_id, the provenance trace, the three palace tokens, the reader-facing basis appendix, and the narrative validator
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
@@ -54,6 +57,7 @@ webapp/tools/
   check_fate_reader.py              # dev-only invariant checks for the engine (cung hạn direction, xung vs tam hợp, one hóa per layer, stem gating, Đẩu Quân, the pinned 14×12 độ sáng table, the Bát Tự luck run's continuity, the Tử Vi/Bát Tự type separation, the six cases every named rule owes, Rule 0, the five golden ruleset fixtures, the locked thập thần table, §3 over every i18n string the app ships, the locked strength ruleset — counts separated from verdicts, and no vượng/nhược without a strength_rule_id — the render gate (no block may conclude without a premise), the canonical fact layer's geometry/naming separation, the rule contract + combination states + synthesis licence, and §26 the zyzy audit: branch id uniqueness (Tỵ ≠ Tý), pillar-context relations, distinct-member group completion, layer signatures + mixed-layer DENY, PeriodRef spans, the appendix's definition/matches split, snapshot determinism, the ten filed sentences, ten mutations and a synthetic anti-overfit corpus); exits non-zero on failure
   fate_reader_dependency_report.py  # dev-only: the §1 provenance trace (--trace), what the ruleset refactor removed, what replaced it, every synthesis record for a chart, and every combination still returning NO_SYNTHESIS_RULE (--json for the machine-readable form)
   fate_reader_audit_artifacts.py    # dev-only: writes canonical_facts.json / approved_claims.json / execution_trace.json / snapshot.json for the audit fixture, so two builds are diffed as facts rather than as PDFs
+  fate_reader_phase2_package.py     # dev-only: the Phase 2 review package — summary, schema, the fixture's twelve contexts, facet coverage, test + mutation results, the semantic diff against a baseline fingerprint (--fingerprint writes one), the open findings and the snapshot reference
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -3808,3 +3812,125 @@ is the one assertion a reader can check against `approved_claims.json` by eye.
 | claim id derived from `kind` alone | `ClaimIdCollision` raised |
 | refusal cites a phantom fact | `audit_chain` reports it outside the snapshot |
 | `sourceIds` stripped | 5 technical claims with empty provenance |
+
+## Phase 2 — one read model per cung: `PalaceReadingContext`
+
+Every part of a reading that discusses a palace follows the same order:
+
+```
+BẢN CUNG → TAM HỢP → XUNG CHIẾU → GIÁP CUNG → TỨ HÓA → TUẦN/TRIỆT
+        → VÔ CHÍNH DIỆU / MƯỢN SAO → CÁCH CỤC → TỔNG HỢP
+```
+
+Before Phase 2 that order lived in prose — in a prompt, in a template, in the head of whoever wrote
+the section — so two sections could read one cung from different ingredients and neither could be
+shown to be wrong. `palace_context.py` makes the ingredient list a **data structure**, assembled once
+per palace, so Phase 3A's pattern engine and every later reader start from the same board.
+
+```
+CANONICAL FACTS  →  PalaceContextBuilder  →  PalaceReadingContext
+```
+
+### It is a read model, not a second source of truth
+
+A context holds **fact ids and geometry, never a copy of a canonical value**. No star table, no
+brightness table, no relation table; no tứ hóa is recalculated; no palace name is invented (every one
+comes from `canon.palace_mapping_facts`, i.e. from `synthesis.palace_map`). A caller that wants a
+value resolves the ids against `canon.canonical_facts(chart, …)["index"]` — `palace_context.resolve()`
+does exactly that, and reports an unknown id as `{"factId": …, "missing": true}` rather than dropping
+it, because a silently shortened list is how a context that has lost a fact goes on looking complete.
+
+A test asserts the absence of copied values: a serialised context may not contain `"brightness"`,
+`"stars"` or a star code as data.
+
+### The nine facets, and the five words each may say
+
+Each facet is a `PalaceFacet` — Phase 1's `ContextFacet` with a `provenance` and its `palace_refs` —
+and it always carries one of five statuses:
+
+| Status | Means |
+| ------ | ----- |
+| `PRESENT` | Looked, and found. `fact_ids` says what. |
+| `ABSENT` | **Looked, and there is none.** A statement a reader may rely on. |
+| `NOT_APPLICABLE` | The question does not arise — mượn sao at a palace that has its own chính tinh. |
+| `NOT_EVALUATED` | **Nobody looked yet.** Exactly one facet is here in Phase 2: `pattern_matches`. |
+| `SOURCE_PENDING` | Deterministic placement whose doctrine is not edition-locked. |
+
+`ABSENT` and `NOT_EVALUATED` are the distinction the whole vocabulary exists for, and it is enforced
+rather than documented: a facet cannot be constructed without a valid status (`None`, `""` and an
+unknown word all raise `FacetStatusError`), and a facet that says `ABSENT`, `NOT_APPLICABLE` or
+`NOT_EVALUATED` may not carry fact ids.
+
+| Facet | What it cites |
+| ----- | ------------- |
+| `self_palace` | the palace-mapping fact, the resident stars, this scope's tứ hóa, any Tuần/Triệt on the cell; `detail` partitions the star ids into chính tinh / phụ tinh / those carrying a brightness grade |
+| `tam_hop` | the two cells four either side — **palace geometry**, `geometryType = PALACE_TAM_HOP_GEOMETRY` |
+| `opposition` | the one cell six away |
+| `adjacency` | the two neighbouring cells — *not* a thế giáp |
+| `flank_patterns` | named flanking pairs on this board, else `ABSENT` with a note saying it was checked |
+| `transformations` | tứ hóa whose own `layer` **and** `sourceCycleId` match the scope |
+| `void_modifiers` | Tuần / Triệt **position only**; `interpretation` is always `null` |
+| `borrowed_stars` | the vô chính diệu loan as `BorrowedStarFact` records, else `NOT_APPLICABLE` |
+| `pattern_matches` | always `NOT_EVALUATED` — the Pattern Engine is Phase 3A |
+
+### Four distinctions the structure enforces
+
+**Adjacency is not a thế giáp.** Two cells always sit either side of a cung; a giáp exists only when
+a named pair stands in them. So `adjacency` is always `PRESENT` and `flank_patterns` is very often a
+checked `ABSENT` — on the audit fixture, 3 palaces are flanked and 9 are checked and are not.
+
+**A tứ hóa belongs to a cycle, not to a cell.** `build_palace_context` takes an explicit `LayerScope`
+and filters transformations on the fact's own layer *and* its `sourceCycleId`. A lưu niên Hóa Kỵ
+landing on a natal cell stays out of the natal context; injecting one into the builder's fact list
+changes nothing, and asking for a natal palace with an annual scope raises `LayerLeak`.
+
+**A borrowed star is not a resident star.** `resident_star_fact_ids` and `borrowed_star_facts` are
+separate fields and disjoint by invariant. The detection is the engine's own
+(`synthesis.vo_chinh_dieu_sources`) — no second VCD resolver was written — and each
+`BorrowedStarFact` carries `source_palace_ref`, `target_palace_ref`, `star_fact_id`, `borrow_rule_id`
+and `layer`, so the existing rule (a borrowed star reads the palace's affairs but does not assemble a
+cách) can be honoured by Phase 3A without re-deriving it.
+
+**Two things are called "tam hợp".** The Tử Vi palace trine always exists and has no completion
+state; the Bát Tự branch tam hợp has `MEMBERSHIP` / `PARTIAL` / `COMPLETE`. `PalaceTamHopGeometry`
+and `BaziBranchTamHop` are therefore separate types with no coercion, and `reject_bazi_tam_hop()`
+raises a `TypeError` — the same device `layers.py` uses for the two ten-year objects and
+`foundation.py` for the two twelve-stage rings.
+
+### Completeness, and why it says `SOURCE_PENDING`
+
+`PalaceContextCompleteness` carries nine booleans and an overall status. Phase 2 expects the eight
+required flags `true` and `patterns_checked` `false`. `COMPLETE_FOR_PHASE2` additionally requires
+every facet's provenance to be `LOCKED`; while `star_placement_source` and `void_rule_source` are
+`SOURCE_PENDING` in the ruleset, every context is honestly `SOURCE_PENDING` — the same open item the
+release gate already reports as `DRAFT_UNVERIFIED_SOURCE`.
+
+### The snapshot is referenced, not extended
+
+`NatalPalaceContextSet` holds exactly twelve contexts on twelve distinct cells (refused at
+construction otherwise) and every context carries the report's **current** `snapshot_id`. Contexts
+are deliberately *not* folded into the snapshot hash — neither are Phase 1's foundation facts — and
+the outstanding migration is recorded as
+`UNIFIED_SEMANTIC_SNAPSHOT_REQUIRED_BEFORE_AUTHORITATIVE_REPORT_COMPOSITION`. Building contexts does
+not move the snapshot, and a test asserts it.
+
+Phase 2 also closed a Phase 1 finding: the Cục → Trường Sinh start table was declared twice, in
+`tuvi._TRANG_SINH_START` and `foundation.TRANG_SINH_START`, with identical values. There is now one
+table — `foundation`'s, pinned by the frozen oracle — and `tuvi.py` imports it.
+
+### Tests — `check_phase2_palace_context()`
+
+Twelve contexts per chart over the nine-chart corpus, `opposition(opposition(P)) == P` on all twelve
+cells, trine symmetry, no self-opposition or self-adjacency, resident stars equal to the canonical
+placement, exact Tuần/Triệt facts with their provenance intact and no interpretive word anywhere in
+the facet, and a corpus that covers all twelve Mệnh positions, VCD and non-VCD, Tuần and Triệt, a
+flank and a checked absence, a palace carrying two tứ hóa, and Tý and Tỵ in one chart with distinct
+codes.
+
+Ten mutations (M1–M10, thirteen cases in all) each have to break at least one check: a star fact
+filed at Tý whose code says Tỵ, a wrong xung chiếu, a wrong tam hợp partner, an annual and a decade
+hóa leaking into a natal context, a promoted borrowed star, a double-counted one, a status-less
+facet, `pattern_matches` marked `ABSENT`, `patterns_checked` set true, a duplicated palace and a
+dropped provenance. `webapp/tools/fate_reader_phase2_package.py` re-runs them and reports what it
+observed — **13/13 killed**, suite green, and a semantic diff against the pre-change fingerprint with
+**0 unexpected changes, 0 removed facts, 0 changed facts** across all nine charts.

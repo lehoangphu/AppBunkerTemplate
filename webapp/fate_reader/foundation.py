@@ -63,8 +63,15 @@ STATUS_PRESENT = "PRESENT"
 STATUS_ABSENT = "ABSENT"
 STATUS_NOT_APPLICABLE = "NOT_APPLICABLE"
 STATUS_SOURCE_PENDING = "SOURCE_PENDING"
+#: Nobody has looked yet. **Not** the same as :data:`STATUS_ABSENT`, and the difference is the whole
+#: value of this vocabulary: "checked, and there is none" is a statement a reader may rely on, while
+#: "not evaluated" is a promise that a later phase will answer. Phase 2's ``pattern_matches`` facet
+#: is the first user — the Pattern Engine is Phase 3A, so every palace context says so in the only
+#: word that means it.
+STATUS_NOT_EVALUATED = "NOT_EVALUATED"
 
-FACET_STATUSES = (STATUS_PRESENT, STATUS_ABSENT, STATUS_NOT_APPLICABLE, STATUS_SOURCE_PENDING)
+FACET_STATUSES = (STATUS_PRESENT, STATUS_ABSENT, STATUS_NOT_APPLICABLE, STATUS_NOT_EVALUATED,
+                  STATUS_SOURCE_PENDING)
 
 #: How complete an aggregate is. ``FACT_ONLY`` is the honest state for a facet whose placement is
 #: deterministic but whose *meaning* has no sourced rule — which is most of this module today.
@@ -373,9 +380,11 @@ def menh_cuc_relation(chart: dict) -> MenhCucRelationFact | None:
 
 # --- 2.3 TuViTrangSinhFact ------------------------------------------------------------------------
 
-#: Cục → the branch Trường Sinh sits on. Mirrors ``tuvi._TRANG_SINH_START`` exactly; it is restated
-#: here rather than imported because a private constant is not an interface, and the values are
-#: pinned by a frozen oracle.
+#: Cục → the branch Trường Sinh sits on. **The single source of this table.** It was declared twice —
+#: here and as ``tuvi._TRANG_SINH_START`` — with the same five values, which is one edit away from
+#: two rings that disagree; Phase 1 recorded the duplicate as a finding and Phase 2 closed it.
+#: :mod:`fate_reader.tuvi` now imports this constant, so the placement the engine performs and the
+#: fact this module publishes cannot drift apart. The values are pinned by a frozen oracle.
 TRANG_SINH_START = {2: 8, 3: 11, 4: 5, 5: 8, 6: 2}
 
 
