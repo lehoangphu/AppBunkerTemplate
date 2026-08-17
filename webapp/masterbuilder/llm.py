@@ -15,9 +15,14 @@ the page hides the control, and the route reports it rather than 500-ing.
 from __future__ import annotations
 
 import json
+import logging
 import os
+import threading
+import time
 import urllib.error
 import urllib.request
+
+_log = logging.getLogger(__name__)
 
 # The model moved from gpt-5.6-terra to gpt-5.6-luna — same resource, same endpoint, same key, a
 # different deployment. The old names are kept as a fallback so the switch does not have to land in
@@ -27,6 +32,33 @@ import urllib.request
 _ENDPOINT_VARS = ("AZURE_OPENAI_LUNA_ENDPOINT", "AZURE_OPENAI_TERRA_ENDPOINT")
 _KEY_VARS = ("AZURE_OPENAI_LUNA_KEY", "AZURE_OPENAI_TERRA_KEY")
 _DEPLOYMENT_VARS = ("AZURE_OPENAI_LUNA_DEPLOYMENT", "AZURE_OPENAI_TERRA_DEPLOYMENT")
+
+# The failover copy of the same deployment, and the reason it is a *different* resource.
+#
+# Note that the terra names above are **not** a failover: they are the same endpoint and the same key
+# on the same resource, kept only so a rename could land gradually. That distinction stopped being
+# academic — main luna shares one resource and one key with both realtime deployments and FLUX, and
+# when that subscription was disabled every one of them returned 401 at once. Both entries in the
+# chain above were dead, and this module lost dictation formatting and task titles while a perfectly
+# healthy backup sat configured and unused.
+#
+# The backup lives in another resource in another subscription with its own key, and speaks the
+# identical v1 Responses protocol with the identical deployment name — so failing over is a swap of
+# endpoint and key and nothing else.
+_BACKUP_ENDPOINT_VARS = ("AZURE_OPENAI_LUNA_BACKUP_ENDPOINT",)
+_BACKUP_KEY_VARS = ("AZURE_OPENAI_LUNA_BACKUP_KEY",)
+_BACKUP_DEPLOYMENT_VARS = ("AZURE_OPENAI_LUNA_BACKUP_DEPLOYMENT",)
+
+# A malformed request must NOT fail over: the backup would reject it identically, so trying it only
+# doubles the caller's wait and hides our own bug behind a second failure.
+_NO_FAILOVER_STATUSES = frozenset({400, 413, 422})
+
+# Once main has failed, stop paying its timeout on every subsequent call. After a failover the order
+# is reversed for this long, and one success on main clears it immediately. It is a preference and
+# never an exclusion — main stays in the list, so the breaker can never be the reason a call fails.
+_MAIN_COOLDOWN_SECONDS = 120.0
+_failover_lock = threading.Lock()
+_main_down_until = 0.0
 
 # Named for the error messages and docs, which should say what the app actually wants configured.
 _ENDPOINT_VAR = _ENDPOINT_VARS[0]
@@ -85,9 +117,66 @@ def deployment() -> str | None:
     return _first_set(_DEPLOYMENT_VARS)
 
 
+def backup_endpoint() -> str | None:
+    return _first_set(_BACKUP_ENDPOINT_VARS)
+
+
+def _backup_key() -> str | None:
+    return _first_set(_BACKUP_KEY_VARS)
+
+
+def backup_deployment() -> str | None:
+    return _first_set(_BACKUP_DEPLOYMENT_VARS)
+
+
+def has_backup() -> bool:
+    """Whether a failover copy is configured. A missing backup is not a broken app — the formatter
+    runs on main exactly as before."""
+    return bool(backup_endpoint() and _backup_key() and backup_deployment())
+
+
+def _targets() -> list[tuple[str, str, str, str]]:
+    """The endpoints to try, in order: ``(label, url, key, deployment)``.
+
+    Normally main first with the backup behind it; after main has failed the order is reversed for
+    ``_MAIN_COOLDOWN_SECONDS``. Both always appear, so a preference can never become an exclusion.
+    """
+    main = (endpoint(), _key(), deployment())
+    backup = (backup_endpoint(), _backup_key(), backup_deployment())
+    ordered = [("luna", main), ("luna-backup", backup)]
+    if _main_in_cooldown():
+        ordered.reverse()
+    return [
+        (label, url, key, model)
+        for label, (url, key, model) in ordered
+        if url and key and model
+    ]
+
+
+def _main_in_cooldown() -> bool:
+    with _failover_lock:
+        return time.monotonic() < _main_down_until
+
+
+def _note_main_down() -> None:
+    global _main_down_until
+    with _failover_lock:
+        _main_down_until = time.monotonic() + _MAIN_COOLDOWN_SECONDS
+
+
+def _note_main_up() -> None:
+    global _main_down_until
+    with _failover_lock:
+        _main_down_until = 0.0
+
+
 def is_enabled() -> bool:
-    """The formatter needs an endpoint, a key and a deployment name to work at all."""
-    return bool(endpoint() and _key() and deployment())
+    """Whether the formatter can run at all — on main, or on the backup alone.
+
+    Keyed on "is there any usable endpoint" rather than on main specifically, so an outage on the
+    main resource degrades nothing while a backup is configured.
+    """
+    return bool(_targets())
 
 
 def _build_user_prompt(transcript: str, existing: str) -> str:
@@ -195,25 +284,86 @@ def _tidy_title(title: str) -> str:
 
 
 def _respond(instructions: str, input_text: str, max_output_tokens: int) -> str:
-    """POST one prompt to luna's v1 Responses API and return the extracted text.
+    """POST one prompt to luna's v1 Responses API, failing over to the backup deployment.
 
-    Raises :class:`LLMError` on any transport or content failure.
+    Both call sites in this module go through here, so the failover is the transport's property
+    rather than something each of them has to remember. The two endpoints are byte compatible —
+    same v1 Responses body, same deployment name — so a failover changes nothing about the request
+    except which resource receives it.
+
+    A failover is always **logged at warning level**. A backup that answers silently is worse than
+    no backup at all: the caller sees a normal answer, and a main-resource outage that ought to be
+    fixed becomes invisible for as long as the backup holds.
+
+    Raises :class:`LLMError` when no endpoint can answer.
     """
-    url = endpoint()
-    key = _key()
-    model = deployment()
-    if not url or not key or not model:
+    targets = _targets()
+    if not targets:
         raise LLMError("The instruction formatter is not configured on the server.")
+    main_configured = bool(endpoint() and _key() and deployment())
 
-    body = json.dumps(
-        {
-            "model": model,
-            "instructions": instructions,
-            "input": input_text,
-            "max_output_tokens": max_output_tokens,
-        }
-    ).encode("utf-8")
+    def body_for(model: str) -> bytes:
+        """The request body. Built per target because only the deployment name differs."""
+        return json.dumps(
+            {
+                "model": model,
+                "instructions": instructions,
+                "input": input_text,
+                "max_output_tokens": max_output_tokens,
+            }
+        ).encode("utf-8")
 
+    errors: dict[str, LLMError] = {}
+    first_error: LLMError | None = None
+    for index, (label, url, key, model) in enumerate(targets):
+        try:
+            raw = _request(url, key, body_for(model))
+        except _Unusable as exc:
+            errors[label] = exc.error
+            if first_error is None:
+                first_error = exc.error
+            if label == "luna":
+                _note_main_down()
+            if index + 1 < len(targets):
+                _log.warning(
+                    "masterbuilder: %s unusable (%s) — failing over to %s",
+                    label, exc.summary, targets[index + 1][0],
+                )
+                continue
+            # Nothing left to try. Report main's failure by preference: it names the endpoint the
+            # app is meant to run on, and it is the one an operator has to act on.
+            _log.error("masterbuilder: every luna endpoint failed — last was %s (%s)",
+                       label, exc.summary)
+            raise (errors.get("luna") or first_error or exc.error)
+
+        if label == "luna":
+            _note_main_up()
+        elif main_configured:
+            # Warn on every such call, not once: a failover that stops being reported is an outage
+            # the app has quietly learnt to live with.
+            _log.warning("masterbuilder: served by %s — main luna is not answering", label)
+
+        text = _extract_text(raw)
+        if not text:
+            # An empty reply is a token-budget fault, not a broken resource: the backup would spend
+            # the same ceiling and come back just as empty.
+            raise LLMError("The model returned no usable text.")
+        return text
+
+    raise (first_error or LLMError("Could not reach the model."))
+
+
+class _Unusable(Exception):
+    """One endpoint could not answer. Carries the error to report if there is nothing left to try."""
+
+    def __init__(self, error: LLMError, summary: str) -> None:
+        super().__init__(summary)
+        self.error = error
+        self.summary = summary
+
+
+def _request(url: str, key: str, body: bytes) -> str:
+    """One endpoint's raw reply, or :class:`_Unusable` when that endpoint cannot serve it."""
     request = urllib.request.Request(
         url,
         data=body,
@@ -223,24 +373,24 @@ def _respond(instructions: str, input_text: str, max_output_tokens: int) -> str:
             "api-key": key,
         },
     )
-
     try:
         with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
-            raw = response.read().decode("utf-8")
+            return response.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         detail = ""
         try:
             detail = exc.read().decode("utf-8")[:300]
         except Exception:  # noqa: BLE001 — best-effort diagnostics only.
             detail = ""
-        raise LLMError(f"The model returned HTTP {exc.code}. {detail}".strip()) from exc
+        error = LLMError(f"The model returned HTTP {exc.code}. {detail}".strip())
+        if exc.code in _NO_FAILOVER_STATUSES:
+            # Our request is wrong. Raising directly skips the remaining targets.
+            raise error from exc
+        raise _Unusable(error, f"HTTP {exc.code}") from exc
     except (urllib.error.URLError, OSError, TimeoutError) as exc:
-        raise LLMError(f"Could not reach the model: {exc}") from exc
-
-    text = _extract_text(raw)
-    if not text:
-        raise LLMError("The model returned no usable text.")
-    return text
+        raise _Unusable(
+            LLMError(f"Could not reach the model: {exc}"), type(exc).__name__
+        ) from exc
 
 
 def _extract_text(raw: str) -> str:
