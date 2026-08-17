@@ -4172,6 +4172,27 @@ The quietest leak was not a cách field at all: `tuvi._luu_focus` and `_build_da
 formation's *name* into an annual or decade note, which the brief then printed verbatim. Those notes
 keep their geometry and lose the name.
 
+### `/api/chart` was a producer too
+
+The first pass of this phase audited every path that builds a **sentence** and missed the one that
+builds none: `/api/chart` published the computed chart verbatim, so `highlights.cachCuc`,
+`highlights.chinhTinhFamilies`, `chart.cachCucSatTinh`, `luuNien.cachCucSatTinh` and each
+`daiVan[].cachCucSatTinh` reached any client that asked. Nothing in the brief or the narrative showed
+it, which is exactly why it survived the sweep — but §12 names the route on purpose: **a cách cục
+verdict a client can read is a production assertion**, whether or not prose was ever built from it,
+and those fields carry the legacy detectors' verdicts with no claim behind them.
+
+`api._public_chart()` is the boundary now. It strips the five fields and adds a `patterns` block
+carrying the approved `PATTERN` claims (with their `claim_id` and `fact_ids`) and the source-pending
+refusals. There is deliberately **no** absent list: a reading does not tell you which cách you do not
+have, and neither does its API.
+
+Two details are load-bearing. The strip **copies** the two containers it changes rather than mutating
+them, because the computed body is shared and every other consumer keys its snapshot off it. And the
+pattern block is best-effort while the strip is not — if the claim layer cannot build, the client
+gets a chart with no cách cục rather than the old unlicensed answer as a fallback. Losing the data is
+recoverable; re-publishing an unattributable verdict is the defect being removed.
+
 ### Tests — `check_phase3a5_pattern_cutover()`
 
 Ten mutations, each killed: both legacy detectors reconnected to the brief, a model-invented name,
@@ -4179,6 +4200,13 @@ Ten mutations, each killed: both legacy detectors reconnected to the brief, a mo
 adjective, a duplicated claim, a claim pointing at the wrong match, and preferring the legacy answer
 on a chart where the two disagree. The corpus check is the strong one: over fourteen charts, every
 cách named in the brief is licensed and the brief passes the document audit.
+
+Section **O** covers the payload over that same corpus: none of the five legacy fields survives
+`_public_chart`, the computed body is untouched by the strip, every claim the block publishes is one
+from the approved set with its fact ids intact, the registry hash matches, and no unlicensed cách
+name appears anywhere in the claims it asserts. The source-pending refusals are scanned separately
+and only for their violation code — a refusal has to name what it refuses, or an auditor cannot tell
+which definition is unlocked.
 
 `webapp/tools/fate_reader_phase3a5_package.py` regenerates the whole review package **including a
 real fixture PDF**, and exits non-zero unless every acceptance criterion holds — 16/16, with 0
