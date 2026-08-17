@@ -370,6 +370,34 @@
   margin: 0;
 }
 
+/* The queue panel's own head carries no heading: the selected tab already says "Queue", so a second
+   one beside the Refresh button was a word doing no work.
+
+   Removing it alone bought 4px — the row's height was the button's, not the heading's. So the button
+   comes out of flow and pins to the card's top-right corner, which gives the three tables the whole
+   42px row back. It is safe there because everything below it starts on the left: the bulk-actions
+   row is hidden until something is selected, and the first table's head is a short "Pending 0".
+   Both get a right gutter anyway, so neither can ever slide under the button. */
+#mb-panel-queue {
+  position: relative;
+}
+
+.mb-queue-head-bare {
+  position: absolute;
+  /* Nudged up from the card's 1.25rem padding so the button's centre line meets the first table's
+     "Pending" heading rather than hanging below it — the button is taller than the h3 it sits
+     beside, so matching the padding would have looked like a misalignment rather than a row. */
+  top: 0.9rem;
+  right: 1.25rem;
+  justify-content: flex-end;
+  margin: 0;
+}
+
+#mb-panel-queue .mb-bulk-actions,
+#mb-panel-queue .mb-board > .mb-tablewrap:first-child .mb-table-head {
+  padding-right: 6.5rem;
+}
+
 .mb-bulk-actions {
   display: flex;
   align-items: center;
