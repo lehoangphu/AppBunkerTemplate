@@ -540,11 +540,12 @@ Applies one operator action to multiple task ids in one transaction. The Queue t
 across pages and sends them here. A requeue resets each found task to `ready`, clears its claim,
 completion and heartbeat timestamps, removes its agent id, and clears reported spend so the next run
 is priced from scratch. Completing sets each found task to `done`, stamps `completedAt` now, and
-clears its heartbeat and agent id; a task that was pending has no `claimedAt`.
+clears its heartbeat and agent id; a task that was pending has no `claimedAt`. Removing permanently
+deletes each found task and its attached pictures.
 
-- Body: `{ "taskIds": ["<id>", …], "action": "requeue" | "complete" }`.
+- Body: `{ "taskIds": ["<id>", …], "action": "requeue" | "complete" | "remove" }`.
 - `taskIds` is required, must contain 1–200 non-empty strings; duplicate ids are collapsed.
-- **200** `{ "action": "requeue" | "complete", "count": N, "tasks": [ {task}, … ] }`; unknown ids are
+- **200** `{ "action": "requeue" | "complete" | "remove", "count": N, "tasks": [ {task}, … ] }`; unknown ids are
   ignored and `count` reports found tasks.
 - **400** `invalid_request` — malformed body, invalid action, or invalid/too many ids.
 - **403** `forbidden` — a same-origin browser must be signed in when Google sign-in is configured. A

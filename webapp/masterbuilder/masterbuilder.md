@@ -52,9 +52,10 @@ to the card's top-right corner, out of flow, so the tables begin at the top of t
 the first table's head is a short "Pending 0" on the left, and both reserve a right gutter anyway.
 Every visible row has a selection checkbox, and each table header can
 select or clear the visible page. Selection is retained across pages. For a signed-in user, selecting
-one or more rows reveals an **Action** control with **Requeue** and **Mark as done** choices; applying
-one action posts all selected ids together, then refreshes every table. Requeue resets a task to
-`ready` and clears its run timestamps and measured usage; Mark as done sets `done` and stamps completion.
+one or more rows reveals an **Action** control with **Requeue**, **Mark as done** and **Remove** choices;
+applying one action posts all selected ids together, then refreshes every table. Requeue resets a task
+to `ready` and clears its run timestamps and measured usage; Mark as done sets `done` and stamps
+completion; Remove permanently deletes the task and its attached pictures after confirmation.
 The pager shows the first page, the last page, the current page and
 its immediate neighbours, with `…` standing in for each skipped run — **never more than seven
 controls**, at any page count (see
@@ -741,7 +742,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 | --- | --- | --- | --- |
 | `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt,heartbeatAt,agentId,staleCount,creditsUsed,costUsd,costMeasured}], count}` | `401`, `503` |
 | `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE, queue:{…}, waiting}` where `PAGE = {items:[…], total, page, pages, perPage}` and `queue` is the stall snapshot the Queue banner reads | `401`, `503` |
-| `POST /api/tasks/bulk` | Dashboard action for selected tasks. Body `{taskIds:[…], action:"requeue"|"complete"}`; `requeue` resets tasks to `ready`, while `complete` marks them `done` | `200 {action,count,tasks:[…]}` | `400 invalid_request`, `403 forbidden` (unsigned dashboard session when auth is enabled), `401`, `503` |
+| `POST /api/tasks/bulk` | Dashboard action for selected tasks. Body `{taskIds:[…], action:"requeue"|"complete"|"remove"}`; `requeue` resets tasks to `ready`, `complete` marks them `done`, and `remove` permanently deletes them with their attached pictures | `200 {action,count,tasks:[…]}` | `400 invalid_request`, `403 forbidden` (unsigned dashboard session when auth is enabled), `401`, `503` |
 | `GET /api/stats` | Aggregated statistics over the whole queue — powers the Stat tab | `200 {totals:{ready,running,done,total,apps,users,avgCompleteSeconds,costUsd,costRateUsdPerHour}, byApp:[{app,total,ready,running,done,cost}], byUser:[{user,total,done,cost}], byDay:[{date,created,completed}], byWeek:[{week,created,completed}]}`; `cost`/`costUsd` are USD priced from task runtime (see [Task cost](#task-cost)); time buckets are UTC (day series capped to the last 60, week series to the last 26) | `401`, `503` |
 | `POST /api/tasks` | Create a task (optionally with attached pictures) | `201 {taskId,title,payload,priority,status,createdAt,pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
 | `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
@@ -1202,9 +1203,9 @@ quietest way this system has.
 
 ## Known gaps
 
-- **No task editing, deletion or bulk import** from the dashboard — bulk actions only requeue or
-  mark selected tasks done. Create tasks one at a time, or POST from a script. Completed tasks
-  accumulate (there is no purge).
+- **No task editing or bulk import** from the dashboard — bulk actions can requeue, mark selected
+  tasks done, or permanently remove them. Create tasks one at a time, or POST from a script.
+  Removed tasks cannot be recovered.
 - **A reclaimed task restarts from scratch.** There is no partial-progress record, so whatever the
   dead agent had done is redone by whoever picks it up. Nothing prevents a task from ping-ponging
   forever either — `stale_count` makes that visible on the dashboard but no policy acts on it (e.g.

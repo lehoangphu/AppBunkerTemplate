@@ -1,5 +1,5 @@
 /* MasterBuilder dashboard: a Task builder tab that files a task for an app, and a Queue tab that
-   lists the queue and supports administrator bulk actions. Same-origin fetches, so no token is
+   lists the queue and supports signed-in bulk actions. Same-origin fetches, so no token is
    needed here even when the API requires one. */
 (function () {
   "use strict";
@@ -65,6 +65,7 @@
       "bulk.action": "Action",
       "bulk.requeue": "Requeue",
       "bulk.complete": "Mark as done",
+      "bulk.remove": "Remove",
       "bulk.apply": "Apply",
       "bulk.clear": "Clear",
       "bulk.selected": "{n} selected",
@@ -72,6 +73,7 @@
       "bulk.selectAll": "Select all visible tasks",
       "bulk.confirmRequeue": "Requeue {n} selected task(s)?",
       "bulk.confirmComplete": "Mark {n} selected task(s) as done?",
+      "bulk.confirmRemove": "Remove {n} selected task(s)? This cannot be undone.",
       "bulk.failure": "Could not update tasks ({status}).",
       "confirm.title": "Confirm task",
       "confirm.lede": "Please confirm that you want to add this task.",
@@ -192,6 +194,7 @@
       "bulk.action": "Thao tác",
       "bulk.requeue": "Xếp lại",
       "bulk.complete": "Đánh dấu đã xong",
+      "bulk.remove": "Xóa",
       "bulk.apply": "Áp dụng",
       "bulk.clear": "Bỏ chọn",
       "bulk.selected": "Đã chọn {n}",
@@ -199,6 +202,7 @@
       "bulk.selectAll": "Chọn tất cả công việc đang hiển thị",
       "bulk.confirmRequeue": "Xếp lại {n} công việc đã chọn?",
       "bulk.confirmComplete": "Đánh dấu {n} công việc đã chọn là đã xong?",
+      "bulk.confirmRemove": "Xóa {n} công việc đã chọn? Không thể hoàn tác.",
       "bulk.failure": "Không thể cập nhật công việc ({status}).",
       "confirm.title": "Xác nhận công việc",
       "confirm.lede": "Vui lòng xác nhận rằng bạn muốn thêm công việc này.",
@@ -756,7 +760,9 @@
     const ids = Array.from(selectedTaskIds);
     const message = action === "requeue"
       ? t("bulk.confirmRequeue", { n: ids.length })
-      : t("bulk.confirmComplete", { n: ids.length });
+      : action === "complete"
+        ? t("bulk.confirmComplete", { n: ids.length })
+        : t("bulk.confirmRemove", { n: ids.length });
     if (!window.confirm(message)) {
       return;
     }
