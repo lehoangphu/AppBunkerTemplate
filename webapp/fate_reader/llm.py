@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -42,6 +43,17 @@ def tuvi_chi_name(branch: int) -> str:
 _ENDPOINT_VARS = ("AZURE_OPENAI_LUNA_ENDPOINT", "AZURE_OPENAI_TERRA_ENDPOINT")
 _KEY_VARS = ("AZURE_OPENAI_LUNA_KEY", "AZURE_OPENAI_TERRA_KEY")
 _DEPLOYMENT_VARS = ("AZURE_OPENAI_LUNA_DEPLOYMENT", "AZURE_OPENAI_TERRA_DEPLOYMENT")
+
+# The failover copy of the same deployment. It is deliberately *not* the same resource: main luna
+# shares one endpoint and one key with the realtime deployments and FLUX, so a key rotation, an
+# exhausted quota or a regional outage takes all of them down together, and a "backup" pointed at
+# the same resource would only be a second name for the same single point of failure. The backup
+# lives in another resource in another subscription with its own key, and speaks the identical v1
+# Responses protocol with the identical deployment name — so failing over is a swap of endpoint and
+# key and nothing else.
+_BACKUP_ENDPOINT_VARS = ("AZURE_OPENAI_LUNA_BACKUP_ENDPOINT",)
+_BACKUP_KEY_VARS = ("AZURE_OPENAI_LUNA_BACKUP_KEY",)
+_BACKUP_DEPLOYMENT_VARS = ("AZURE_OPENAI_LUNA_BACKUP_DEPLOYMENT",)
 
 # Named for error messages and docs, which should say what the app actually wants configured.
 _ENDPOINT_VAR = _ENDPOINT_VARS[0]
@@ -109,6 +121,24 @@ _MAX_RETRIES = 2
 _BASE_RETRY_DELAY = 1.5
 _MAX_RETRY_DELAY = 8.0
 _RETRY_BUDGET_SECONDS = 20
+
+# Failover policy. The retries above are for a main resource that is *busy*; this is for one that is
+# not answering at all — a rotated key (401), a deployment that has gone away (404), a region down
+# (5xx or a dead socket), or a rate limit the retries could not out-wait. In every one of those the
+# backup is a different resource in a different subscription and will simply answer.
+#
+# A malformed request is the one thing that must NOT fail over: the backup would reject it
+# identically, so trying it doubles the reader's wait and hides our own bug behind a second failure.
+_NO_FAILOVER_STATUSES = frozenset({400, 413, 422})
+# Once main has failed, stop paying for it on every subsequent call. The detail readings wait up to
+# 180s on the wire, so an unresponsive main would otherwise cost every reader that full timeout
+# before the backup is even tried — a 3-minute stall per section during an outage. After a failover
+# the order is reversed for this long, and one success on main clears it immediately. It is a
+# preference, never an exclusion: main is still tried second, so the breaker can never be the reason
+# a reading fails.
+_MAIN_COOLDOWN_SECONDS = 120.0
+_failover_lock = threading.Lock()
+_main_down_until = 0.0
 
 # The đại vận reading only covers major periods that **begin** at or before this age. Beyond ~80 the
 # interpretation adds little the reader wants (and no comparable app goes further), so periods whose
@@ -728,8 +758,70 @@ def deployment() -> str | None:
     return _first_set(_DEPLOYMENT_VARS)
 
 
+def backup_endpoint() -> str | None:
+    return _first_set(_BACKUP_ENDPOINT_VARS)
+
+
+def _backup_key() -> str | None:
+    return _first_set(_BACKUP_KEY_VARS)
+
+
+def backup_deployment() -> str | None:
+    return _first_set(_BACKUP_DEPLOYMENT_VARS)
+
+
+def has_backup() -> bool:
+    """Whether a failover copy of luna is configured — reported by ``/config`` so an operator can see
+    it. A missing backup is not a broken app: the reading layer runs on main exactly as before."""
+    return bool(backup_endpoint() and _backup_key() and backup_deployment())
+
+
+def _targets() -> list[tuple[str, str, str, str]]:
+    """The endpoints to try, in order: ``(label, url, key, deployment)``.
+
+    Normally main first and the backup behind it. After main has failed the order is reversed for
+    ``_MAIN_COOLDOWN_SECONDS`` so a dead main is not re-timed-out on every single call — but it is
+    still in the list, because a preference that could exclude an endpoint would be able to turn a
+    one-sided outage into a total one.
+    """
+    main = (endpoint(), _key(), deployment())
+    backup = (backup_endpoint(), _backup_key(), backup_deployment())
+    ordered: list[tuple[str, tuple[str | None, str | None, str | None]]] = [
+        ("luna", main), ("luna-backup", backup)
+    ]
+    if _main_in_cooldown():
+        ordered.reverse()
+    return [
+        (label, url, key, model)
+        for label, (url, key, model) in ordered
+        if url and key and model
+    ]
+
+
+def _main_in_cooldown() -> bool:
+    with _failover_lock:
+        return time.monotonic() < _main_down_until
+
+
+def _note_main_down() -> None:
+    global _main_down_until
+    with _failover_lock:
+        _main_down_until = time.monotonic() + _MAIN_COOLDOWN_SECONDS
+
+
+def _note_main_up() -> None:
+    global _main_down_until
+    with _failover_lock:
+        _main_down_until = 0.0
+
+
 def is_enabled() -> bool:
-    return bool(endpoint() and _key() and deployment())
+    """Whether the reading layer can run at all — on main luna, or on the backup alone.
+
+    The backup counts because it is a complete, interchangeable copy of the deployment: an
+    environment that carries only the backup credentials is a working reader, not a disabled one.
+    """
+    return bool((endpoint() and _key() and deployment()) or has_backup())
 
 
 def aspects() -> list[dict]:
@@ -3938,21 +4030,80 @@ def _render_repair(text: str) -> str:
 
 
 def _respond(instructions: str, input_text: str, max_output_tokens: int, timeout: int = _TIMEOUT_SECONDS) -> str:
-    url = endpoint()
-    key = _key()
-    model = deployment()
-    if not url or not key or not model:
+    """Ask luna, and fall over to the backup deployment when the main one cannot answer.
+
+    Every call in this module goes through here, so the failover is the transport's property rather
+    than something each of the twenty call sites has to remember. The two endpoints are byte
+    compatible — same v1 Responses body, same deployment name — so a failover changes nothing about
+    the request except which resource receives it.
+
+    A failover is always **logged at warning level**. A backup that answers silently is worse than
+    no backup at all: the reader sees a normal reading, and a main-resource outage that ought to be
+    fixed within the hour becomes invisible for as long as the backup holds.
+    """
+    targets = _targets()
+    if not targets:
         raise LLMError("Tính năng luận giải chưa được cấu hình trên máy chủ.")
+    main_configured = bool(endpoint() and _key() and deployment())
 
-    body = json.dumps(
-        {
-            "model": model,
-            "instructions": instructions,
-            "input": input_text,
-            "max_output_tokens": max_output_tokens,
-        }
-    ).encode("utf-8")
+    first_error: LLMError | None = None
+    errors: dict[str, LLMError] = {}
+    for index, (label, url, key, model) in enumerate(targets):
+        payload = json.dumps(
+            {
+                "model": model,
+                "instructions": instructions,
+                "input": input_text,
+                "max_output_tokens": max_output_tokens,
+            }
+        ).encode("utf-8")
+        try:
+            raw = _request(label, url, key, payload, timeout)
+        except _Unusable as exc:
+            errors[label] = exc.error
+            if first_error is None:
+                first_error = exc.error
+            if label == "luna":
+                _note_main_down()
+            if index + 1 < len(targets):
+                _log.warning(
+                    "fate_reader: %s unusable (%s) — failing over to %s",
+                    label, exc.summary, targets[index + 1][0],
+                )
+                continue
+            # Nothing left to try. Report main's failure by preference: it describes the endpoint the
+            # app is meant to be running on, and it is the one an operator has to act on.
+            _log.error("fate_reader: every luna endpoint failed — last was %s (%s)", label, exc.summary)
+            raise (errors.get("luna") or first_error or exc.error)
 
+        if label == "luna":
+            _note_main_up()
+        elif main_configured:
+            # The backup answered while a main is configured. Warn on *every* such call, not once:
+            # a failover that stops being reported is a main-resource outage the app has learnt to
+            # live with, and the point of the log is that somebody notices and fixes it.
+            _log.warning("fate_reader: reading served by %s — main luna is not answering", label)
+        text = _extract_text(raw)
+        if not text:
+            # An empty or truncated reply is a token-budget fault, not a broken resource: the backup
+            # would spend the same ceiling on the same reasoning and come back just as empty.
+            raise LLMError(_empty_reason(raw))
+        return text
+
+    raise (first_error or LLMError("Không kết nối được tới mô hình."))
+
+
+class _Unusable(Exception):
+    """One endpoint could not answer. Carries the error to report if there is nothing left to try."""
+
+    def __init__(self, error: LLMError, summary: str) -> None:
+        super().__init__(summary)
+        self.error = error
+        self.summary = summary
+
+
+def _request(label: str, url: str, key: str, body: bytes, timeout: int) -> str:
+    """One endpoint's raw reply, with the busy-model retries. Raises :class:`_Unusable` otherwise."""
     deadline = time.monotonic() + timeout + _RETRY_BUDGET_SECONDS
     attempt = 0
     while True:
@@ -3964,8 +4115,7 @@ def _respond(instructions: str, input_text: str, max_output_tokens: int, timeout
         )
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
-                raw = response.read().decode("utf-8")
-            break
+                return response.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
             detail = ""
             try:
@@ -3978,20 +4128,23 @@ def _respond(instructions: str, input_text: str, max_output_tokens: int, timeout
             # turns what the reader saw as a connection error into a slightly slower answer. A 4xx
             # that is not 429 is our fault and is never retried.
             if not _retryable(exc.code) or attempt >= _MAX_RETRIES:
-                raise LLMError(f"Mô hình trả về HTTP {exc.code}. {detail}".strip()) from exc
+                error = LLMError(f"Mô hình trả về HTTP {exc.code}. {detail}".strip())
+                if exc.code in _NO_FAILOVER_STATUSES:
+                    # Our request is malformed. The backup rejects it identically, so trying it only
+                    # doubles the wait and buries our own bug under a second failure.
+                    raise error from exc
+                raise _Unusable(error, f"HTTP {exc.code}") from exc
             delay = _retry_delay(attempt, exc.headers.get("Retry-After") if exc.headers else None)
             if time.monotonic() + delay >= deadline:
-                raise LLMError(f"Mô hình trả về HTTP {exc.code}. {detail}".strip()) from exc
-            _log.info("fate_reader luna %s — retrying in %.1fs", exc.code, delay)
+                error = LLMError(f"Mô hình trả về HTTP {exc.code}. {detail}".strip())
+                raise _Unusable(error, f"HTTP {exc.code}, retries exhausted") from exc
+            _log.info("fate_reader %s %s — retrying in %.1fs", label, exc.code, delay)
             time.sleep(delay)
             attempt += 1
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
-            raise LLMError(f"Không kết nối được tới mô hình: {exc}") from exc
-
-    text = _extract_text(raw)
-    if not text:
-        raise LLMError(_empty_reason(raw))
-    return text
+            raise _Unusable(
+                LLMError(f"Không kết nối được tới mô hình: {exc}"), f"{type(exc).__name__}: {exc}"
+            ) from exc
 
 
 def _retryable(status: int) -> bool:

@@ -7617,7 +7617,216 @@ def _s26_mutations(chart: dict, claim_set) -> dict:
     return out
 
 
+def check_llm_failover() -> None:
+    """The reading layer falls over from main luna to the backup deployment — and says so.
+
+    Main luna shares one Azure resource, one endpoint and one key with the realtime deployments and
+    FLUX, so a rotated key, an exhausted quota or a regional outage takes the whole reading layer
+    with it. The backup is a copy of the same deployment on a different resource in a different
+    subscription with its own key, which is the only reason it is worth having.
+
+    Each assertion below is a way the failover could be present and still be useless:
+
+    1.  With main healthy the backup is never touched — a failover that fires on the happy path is
+        just a second bill and a second thing to be wrong.
+    2.  A main that cannot answer (dead socket, 5xx, rotated key) is fallen over from, and the
+        reader gets an answer instead of "Lỗi kết nối".
+    3.  A *malformed request* is never failed over. The backup rejects it identically, so trying it
+        only doubles the reader's wait and buries our own bug under a second failure.
+    4.  After a failover, main is not re-timed-out on every call: the order flips for a cooldown.
+        A detail reading waits 180s on the wire, so without this an unresponsive main costs every
+        section three minutes before the backup is even asked.
+    5.  The cooldown is a *preference*, never an exclusion — main is still tried, and one success on
+        it clears the cooldown at once. A breaker that can exclude an endpoint is able to turn a
+        one-sided outage into a total one.
+    6.  When both are down, the error reported is **main's**, because that is the endpoint an
+        operator has to act on.
+    7.  An environment carrying only the backup is a working reader, not a disabled one.
+    """
+    import io
+    import os
+    import urllib.error
+    import urllib.request
+
+    names = (
+        "AZURE_OPENAI_LUNA_ENDPOINT", "AZURE_OPENAI_LUNA_KEY", "AZURE_OPENAI_LUNA_DEPLOYMENT",
+        "AZURE_OPENAI_TERRA_ENDPOINT", "AZURE_OPENAI_TERRA_KEY", "AZURE_OPENAI_TERRA_DEPLOYMENT",
+        "AZURE_OPENAI_LUNA_BACKUP_ENDPOINT", "AZURE_OPENAI_LUNA_BACKUP_KEY",
+        "AZURE_OPENAI_LUNA_BACKUP_DEPLOYMENT",
+    )
+    saved = {name: os.environ.get(name) for name in names}
+    real_request = llm._request
+    real_urlopen = urllib.request.urlopen
+    real_max_retries = llm._MAX_RETRIES
+    calls: list[str] = []
+
+    def configure(main: bool, backup: bool) -> None:
+        for name in names:
+            os.environ.pop(name, None)
+        if main:
+            os.environ["AZURE_OPENAI_LUNA_ENDPOINT"] = "https://main.invalid/openai/v1/responses"
+            os.environ["AZURE_OPENAI_LUNA_KEY"] = "k-main"
+            os.environ["AZURE_OPENAI_LUNA_DEPLOYMENT"] = "gpt-5.6-luna"
+        if backup:
+            os.environ["AZURE_OPENAI_LUNA_BACKUP_ENDPOINT"] = "https://backup.invalid/openai/v1/responses"
+            os.environ["AZURE_OPENAI_LUNA_BACKUP_KEY"] = "k-backup"
+            os.environ["AZURE_OPENAI_LUNA_BACKUP_DEPLOYMENT"] = "gpt-5.6-luna"
+
+    def transport(down: set[str]):
+        def _request(label, url, key, body, timeout):
+            calls.append(label)
+            if label in down:
+                raise llm._Unusable(llm.LLMError(f"{label} không trả lời"), "simulated outage")
+            return json.dumps({"output_text": f"reply from {label}"})
+        return _request
+
+    def ask(down: set[str]) -> tuple[str | None, str | None, list[str]]:
+        calls.clear()
+        llm._request = transport(down)
+        try:
+            return llm._respond("i", "u", 100), None, list(calls)
+        except llm.LLMError as exc:
+            return None, str(exc), list(calls)
+        finally:
+            llm._request = real_request
+
+    try:
+        configure(main=True, backup=True)
+        check(llm.has_backup(), "failover: backup luna phải được nhận là đã cấu hình")
+        check(llm.is_enabled(), "failover: có cả hai endpoint thì lớp luận giải phải bật")
+
+        # 1. Main healthy — the backup is never called.
+        llm._note_main_up()
+        text, error, seen = ask(down=set())
+        check(seen == ["luna"], f"failover: main khỏe thì chỉ gọi luna, đang gọi {seen}")
+        check(text == "reply from luna", f"failover: phải trả về đáp án của luna, đang là {text!r}")
+
+        # 2. Main unusable — the backup answers, so the reader still gets a reading.
+        llm._note_main_up()
+        text, error, seen = ask(down={"luna"})
+        check(
+            seen == ["luna", "luna-backup"],
+            f"failover: main hỏng thì phải chuyển sang backup, đang gọi {seen}",
+        )
+        check(
+            text == "reply from luna-backup" and error is None,
+            f"failover: backup phải trả lời thay, đang là {text!r} / {error!r}",
+        )
+
+        # 4. …and the next call prefers the backup instead of timing out on main again.
+        check(llm._main_in_cooldown(), "failover: sau một lần hỏng, main phải vào cooldown")
+        text, error, seen = ask(down=set())
+        check(
+            seen == ["luna-backup"],
+            f"failover: trong cooldown phải hỏi backup trước, đang gọi {seen}",
+        )
+
+        # 5. The cooldown is a preference: main is still tried, and one success clears it.
+        text, error, seen = ask(down={"luna-backup"})
+        check(
+            seen == ["luna-backup", "luna"] and text == "reply from luna",
+            f"failover: cooldown không được loại main ra, đang gọi {seen} → {text!r}",
+        )
+        check(not llm._main_in_cooldown(), "failover: main trả lời được thì phải xóa cooldown ngay")
+
+        # 6. Both down — main's error is the one reported.
+        llm._note_main_up()
+        text, error, seen = ask(down={"luna", "luna-backup"})
+        check(
+            text is None and error is not None and "luna không trả lời" in error,
+            f"failover: hỏng cả hai thì phải báo lỗi của main, đang là {error!r}",
+        )
+
+        # 7. Backup alone is a working reader.
+        configure(main=False, backup=True)
+        llm._note_main_up()
+        check(llm.is_enabled(), "failover: chỉ có backup thì lớp luận giải vẫn phải bật")
+        text, error, seen = ask(down=set())
+        check(
+            seen == ["luna-backup"] and text == "reply from luna-backup",
+            f"failover: chỉ có backup thì phải dùng backup, đang gọi {seen}",
+        )
+
+        # Nothing configured at all is still a clean, explained refusal — not a crash.
+        configure(main=False, backup=False)
+        check(not llm.is_enabled(), "failover: không cấu hình gì thì lớp luận giải phải tắt")
+        text, error, seen = ask(down=set())
+        check(
+            text is None and seen == [] and error is not None,
+            f"failover: chưa cấu hình thì phải báo lỗi cấu hình, đang là {text!r} / {error!r}",
+        )
+
+        # 3. Status classification, at the layer that actually reads the HTTP code: a request fault
+        #    raises straight out, a resource fault is offered to the next endpoint.
+        configure(main=True, backup=True)
+        llm._note_main_up()
+        llm._MAX_RETRIES = 0
+
+        def urlopen_raising(status: int):
+            def _urlopen(request, timeout=None):
+                raise urllib.error.HTTPError(
+                    "https://main.invalid", status, "boom", None, io.BytesIO(b'{"error":"boom"}')
+                )
+            return _urlopen
+
+        def classify(status: int) -> str:
+            urllib.request.urlopen = urlopen_raising(status)
+            try:
+                llm._request("luna", "https://main.invalid", "k", b"{}", 5)
+            except llm._Unusable:
+                return "failover"
+            except llm.LLMError:
+                return "raise"
+            finally:
+                urllib.request.urlopen = real_urlopen
+            return "ok"
+
+        for status in (400, 413, 422):
+            outcome = classify(status)
+            check(
+                outcome == "raise",
+                f"failover: HTTP {status} là lỗi yêu cầu của ta, không được chuyển sang backup "
+                f"(đang {outcome})",
+            )
+        for status in (401, 403, 404, 429, 500, 503):
+            outcome = classify(status)
+            check(
+                outcome == "failover",
+                f"failover: HTTP {status} là tài nguyên không dùng được, phải chuyển sang backup "
+                f"(đang {outcome})",
+            )
+
+        def urlopen_dead(request, timeout=None):
+            raise urllib.error.URLError("connection refused")
+
+        urllib.request.urlopen = urlopen_dead
+        try:
+            llm._request("luna", "https://main.invalid", "k", b"{}", 5)
+            outcome = "ok"
+        except llm._Unusable:
+            outcome = "failover"
+        except llm.LLMError:
+            outcome = "raise"
+        finally:
+            urllib.request.urlopen = real_urlopen
+        check(
+            outcome == "failover",
+            f"failover: socket chết phải chuyển sang backup (đang {outcome})",
+        )
+    finally:
+        llm._request = real_request
+        llm._MAX_RETRIES = real_max_retries
+        urllib.request.urlopen = real_urlopen
+        llm._note_main_up()
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
 def main() -> int:
+    check_llm_failover()
     check_brightness_table()
     check_named_rule_cases()
     check_no_scalars()
@@ -7851,7 +8060,13 @@ def main() -> int:
         "vì đoán, chính sách tứ hóa chặn mọi định nghĩa lệch bảng đang chạy ngay lúc dựng, mỗi "
         "loại ontology có claim và khuôn chữ riêng, cổng xuất bản bắt được cả 'gọi bộ sao là "
         "cách' lẫn tên concept V1 đã nghỉ, mọi khác biệt V1→V2 trên corpus đều truy về một "
-        "quyết định đã duyệt (unexpected_changes = []), và 12 mutation M1–M12 đều bị bắt."
+        "quyết định đã duyệt (unexpected_changes = []), và 12 mutation M1–M12 đều bị bắt; "
+        "và lớp gọi mô hình có đường dự phòng: main luna hỏng (socket chết, 401/403/404, 429/5xx) "
+        "thì tự chuyển sang bản backup ở subscription khác và người đọc vẫn có bài luận, main khỏe "
+        "thì không bao giờ đụng tới backup, lỗi yêu cầu sai (400/413/422) thì không chuyển vì "
+        "backup cũng từ chối y hệt, sau một lần hỏng main vào cooldown để không phải chờ hết "
+        "timeout trên mọi lượt sau — nhưng cooldown chỉ là ưu tiên chứ không loại main ra, và "
+        "hỏng cả hai thì lỗi báo về là lỗi của main."
     )
     return 0
 

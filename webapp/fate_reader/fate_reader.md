@@ -99,6 +99,48 @@ luna is chosen because its credentials (`AZURE_OPENAI_LUNA_*`) are among the few
 Service, so the reading works in production with no extra configuration. The key never leaves the
 server.
 
+#### The reading layer fails over to a second Luna resource
+
+`AZURE_OPENAI_LUNA_*` is not one point of failure but *four sharing one*: main Luna lives on
+`phucredituscentral-resource` alongside the two realtime deployments and FLUX.2-pro, on **one
+endpoint and one key**. So a rotated key, an exhausted quota or a regional problem there does not
+degrade the reading — it removes it entirely, for every reader, with the chart still rendering
+underneath and every button gone. That is not hypothetical: when this was written, main Luna was
+answering `401` to every request and Fate Reader's whole reading layer was dark.
+
+`llm.py` therefore takes a second target, `AZURE_OPENAI_LUNA_BACKUP_*` — the same `gpt-5.6-luna`
+deployment on `phu150uscentral-resource`, a different resource in a **different subscription** with
+its own key. That independence is the entire value: a backup on the same resource would only be a
+second name for the same outage. The two are byte compatible (same v1 Responses body, same
+deployment name), so a failover is a swap of endpoint and key and nothing else.
+
+Everything in the module goes through one transport function, so this is a property of the transport
+rather than something twenty call sites have to remember:
+
+| Situation | What happens |
+| --------- | ------------ |
+| Main answers | The backup is never contacted. A failover on the happy path is just a second bill. |
+| Main is unusable — dead socket, `401`/`403`/`404`, or `429`/`5xx` after the existing retries | The backup is asked and the reader gets a reading. Logged at **warning**. |
+| Main returns `400`/`413`/`422` | **No failover.** Our request is malformed; the backup rejects it identically, so trying it only doubles the wait and hides our own bug behind a second failure. |
+| The reply is empty or `incomplete` | **No failover.** That is a token-budget fault — the backup would burn the same ceiling on the same reasoning. |
+| Both are unusable | `LLMError`, reporting **main's** error, because that is the endpoint an operator has to act on. |
+| Only the backup is configured | A working reader. `is_enabled()` is true and the backup serves. |
+
+**After a failover, main goes into a 120-second cooldown** and the order is reversed. Without it an
+unresponsive main costs its full wire timeout on every single call — 180 s for a detail reading — so
+one broken resource would turn every section of the page into a three-minute stall before the backup
+was even asked. The cooldown is a **preference, never an exclusion**: main is still tried second, so
+the breaker can never be the reason a reading fails, and one success on main clears it immediately.
+
+**Every failover is logged at warning level, on every call it happens.** A backup that answers
+silently is worse than no backup: the reader sees a normal reading and a main-resource outage that
+should be fixed within the hour stays invisible for as long as the backup holds. `/config` reports
+`aiBackup` so the presence of a failover copy is visible from outside too.
+
+`check_fate_reader.py`'s `check_llm_failover()` pins all of the above, including the two ways the
+feature could exist and still be useless — firing when main is healthy, and failing over a request
+fault that will fail identically.
+
 3. **Saving is an optional account layer on top of both.** A user signed in with the platform Google
    OAuth (`webapp/auth.py`) can save a cast chart under a name and load it back later. This is the only
    part that touches a database (`store.py` / `schema.py`), scoped strictly by the owner's Google
@@ -491,7 +533,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | Method | Path | Purpose | Success | Failure |
 | ------ | ---- | ------- | ------- | ------- |
 | GET  | `/fate_reader/` | The single-page app | 200 HTML | — |
-| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aspects[], aspectGroups[][], voice, speechSdk, ruleset{}, auth, save, email, pdf}` | — |
+| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aiBackup, aspects[], aspectGroups[][], voice, speechSdk, ruleset{}, auth, save, email, pdf}` | — |
 | POST | `/fate_reader/speech/token` | Mint a short-lived Azure Speech token for in-browser chat dictation | 200 `{token, region}` | 502 · 503 `unavailable` |
 | POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
 | POST | `/fate_reader/api/translate` | English translation of a chart's Vietnamese strings | 200 `{translations{}}` (empty for `lang:vi`) | 400 · 502 `llm` |
@@ -3292,12 +3334,17 @@ degrades the same way — it appears only when `save` is on and the visitor is s
 The reading uses the shared luna credentials; the chat's voice dictation reuses those **and** the
 platform's Azure Speech; saving reuses the platform database and Google OAuth. The **only** variables
 this app introduces are the ACS **email** pair for the share-by-email panel. All are read server-side.
+The `*_BACKUP_*` trio is optional — without it the app behaves exactly as it did before the failover
+existed, and with it a main-resource outage costs nothing.
 
 | Variable | Purpose | Set where |
 | -------- | ------- | --------- |
 | `AZURE_OPENAI_LUNA_ENDPOINT` | luna v1 Responses endpoint | `.env`, App Service |
 | `AZURE_OPENAI_LUNA_KEY` | luna api-key | `.env`, App Service |
 | `AZURE_OPENAI_LUNA_DEPLOYMENT` | luna deployment name | `.env`, App Service |
+| `AZURE_OPENAI_LUNA_BACKUP_ENDPOINT` | **Failover** luna endpoint — a different Azure resource in a different subscription, used only when main luna cannot answer | `.env`, App Service |
+| `AZURE_OPENAI_LUNA_BACKUP_KEY` | failover api-key (its own key, deliberately not main's) | `.env`, App Service |
+| `AZURE_OPENAI_LUNA_BACKUP_DEPLOYMENT` | failover deployment name (`gpt-5.6-luna`, the same model) | `.env`, App Service |
 | `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | Azure Speech, for the chat's server-token voice dictation | `.env`, App Service |
 | `DATABASE_URL` (or the Azure `*_CONNECTIONSTRING` shapes) | saved-charts storage **and the reading cache** (`fate_reader_readings`) | `.env`, App Service |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | platform Google sign-in for saving | `.env`, App Service |
@@ -3321,14 +3368,16 @@ hides itself.
 
 | Condition | Effect |
 | --------- | ------ |
-| luna unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes (`/api/interpret`, `/api/interpret/group`, `/api/aspect-detail`, `/api/dai-van`, `/api/chat`) return 503/502, never 500. `/api/dai-van/periods` is unaffected — it never calls the model. `/api/translate` returns the glossary-only map, so the English board keeps its structural terms in English and any remaining proper noun falls back to Vietnamese. |
+| luna unconfigured / unreachable | `/config` `ai:false`; reading buttons + chat hidden; a note explains it; the computed chart still renders fully. AI routes (`/api/interpret`, `/api/interpret/group`, `/api/aspect-detail`, `/api/dai-van`, `/api/chat`) return 503/502, never 500. `/api/dai-van/periods` is unaffected — it never calls the model. `/api/translate` returns the glossary-only map, so the English board keeps its structural terms in English and any remaining proper noun falls back to Vietnamese. `ai` is now true when **either** main luna or the backup is configured, so only losing *both* reaches this row. |
+| Main luna resource down — rotated key (401), deployment gone (404), region out (5xx), dead socket | **The backup Luna deployment serves instead** (`AZURE_OPENAI_LUNA_BACKUP_*`, a different resource in a different subscription), so the reader gets a normal reading. Logged at warning on every such call, because a silent backup makes a main-resource outage invisible. Main then goes into a 120s cooldown so the next reading does not pay its wire timeout again; main is still tried second, and one success clears the cooldown. Not applied to `400`/`413`/`422` (our request is wrong — the backup rejects it identically) or to an empty/`incomplete` reply (a token-budget fault). |
+| Backup unconfigured and main down | Exactly the pre-failover behaviour: the section reports its error, the chart still renders. The error reported is always main's. |
 | Reading cache DB down / unconfigured | The `fate_reader_readings` cache falls back to the in-process LRU tier (still instant within a process), and failing that to generating on demand — i.e. exactly the pre-cache behaviour. Warming is best-effort and no-ops when the reading is already cached or luna is off. A cache failure never surfaces to the reader and never 500s. |
 | Aspect summary loaded, detail failing | Each aspect card shows its summary regardless; if expanding one fails to fetch its deep reading the card shows a localised note in place and stays usable, and other aspects are unaffected. Details are fetched only on expand, warmed in the background once the last summary group has been asked for, and cached server-side (per chart+aspect+lang) plus per aspect in `state.aspectDetails` for the session. A failed reading is not cached, so a retry can succeed. |
 | One summary group fails (slow/busy model, a dropped connection) | Only that group's 2-3 cards are lost: the slot shows a localised message and a **"Thử lại phần này"** button, the summaries already on screen stay, and the panel still counts as loaded (so Làm mới and the section pickers work). Retrying re-fetches just that group at watching-the-screen priority. Verified by breaking the connection mid-load: 6 cards survived, 2 parts offered retries, one retry restored its 3 cards in the right order. |
 | A retry is still in flight when the panel is reloaded | Each run of a panel takes a generation number (`state.aspectsRun` / `daiVanRun`) and every handler drops out if it is no longer the current run — so a held-open retry cannot render pre-refresh text into the panel that replaced it. `insertAspectCard` also replaces a card for the same aspect rather than adding a second one. Verified by holding a retry open across a "Làm mới": 11 cards, no duplicates, no stray failure notes, buttons re-enabled. |
 | A group's request rejects for an unexpected reason | The panel still settles: the completion handler counts a rejection as a settled group, and a non-fallback rejection reaching the top calls `finish()`. Without that the Load/Làm mới buttons stayed disabled for the session and `restoringProgress` stuck true, which silently stops every progress save. |
 | A malformed chart is posted by hand | Every reading route catches `_CHART_ERRORS` (`AttributeError`, `IndexError`, `KeyError`, `TypeError`, `ValueError`) around the model call as well as validating the shape, so a `daiVan` of non-dicts is **400 `invalid_request`**, never a 500 with a traceback. |
-| Model busy (429) or a 5xx from luna | `llm._respond` backs off and retries twice (honouring `Retry-After`, else 1.5s/3s, inside a bounded budget), and the client retries once more on a 502/503/504 or an aborted connection. Only a persistent failure reaches the reader, and then only as that one section's error. |
+| Model busy (429) or a 5xx from luna | `llm._respond` backs off and retries twice (honouring `Retry-After`, else 1.5s/3s, inside a bounded budget), then **fails over to the backup Luna deployment** if one is configured; the client retries once more on a 502/503/504 or an aborted connection. Only a failure of *both* resources reaches the reader, and then only as that one section's error. |
 | Grouped route missing (an older server) | The client falls back to the whole-panel `/api/interpret` automatically on a 404/405, with a timeout that actually covers the call. The reader loses the progressive fill-in, nothing else. |
 | `/api/dai-van/periods` fails or the overview does | The two are independent: the periods are pure maths (no model), so a failed overview leaves the full, expandable period list on screen with a note where the overview would be, and a failed periods call still gets the list back from the overview response. |
 | English UI, chart just cast | The board renders immediately in Vietnamese, then `/api/translate` fills in English proper nouns/prose in place (a few seconds cold, ~1–2s once the process's star vocabulary is cached). A translate failure leaves the Vietnamese board untouched — never an error to the user. |

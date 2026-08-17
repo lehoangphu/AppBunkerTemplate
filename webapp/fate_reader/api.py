@@ -429,6 +429,10 @@ def register_api(bp) -> None:
         return jsonify(
             {
                 "ai": llm.is_enabled(),
+                # Whether a failover copy of luna is configured. The reading layer works either way —
+                # this is the difference between an outage of luna's shared Azure resource costing
+                # every reading and costing nothing, so it is worth being able to see from outside.
+                "aiBackup": llm.has_backup(),
                 "aspects": llm.aspects(),
                 # How the summary layer is split into progressively-loaded groups, in request order.
                 # The client renders one group per response, so it needs to know how many there are
