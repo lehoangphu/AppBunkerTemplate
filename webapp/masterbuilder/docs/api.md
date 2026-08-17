@@ -147,6 +147,8 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
 {
   "apiAuth": true,
   "persists": true,
+  "agentDocVersion": 1,
+  "agentDocUrl": "https://appbunker.org/masterbuilder/docs/agent.md",
   "agentHeartbeatTimeoutSeconds": 120,
   "taskHeartbeatIntervalSeconds": 600,
   "taskStaleTimeoutSeconds": 1800,
@@ -160,6 +162,10 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
 - `apiAuth` — whether the bearer token is required.
 - `persists` — whether the database is configured (if `false`, the queue is unavailable and calls
   return `503`).
+- `agentDocVersion` — the version stamped in `agent.md`. An agent records the version it configured
+  from and re-reads the document when this number moves; it is also carried on every `/wait` answer.
+  See [`agent.md`](./agent.md) §3.4.
+- `agentDocUrl` — where to re-read those instructions from.
 - `agentHeartbeatTimeoutSeconds` — how long an agent heartbeat remains fresh.
 - `taskHeartbeatIntervalSeconds` — how often a worker must heartbeat a task it is working (§8).
 - `taskStaleTimeoutSeconds` — how much silence makes a running task stale and requeues it (§8).
@@ -252,6 +258,7 @@ to do", and no empty response to interpret.
   "waiting": 2,            // agents parked right now
   "heartbeatEverySeconds": 600,
   "taskStaleTimeoutSeconds": 1800,
+  "agentDocVersion": 1,    // version of agent.md; re-read it when this moves (agent.md §3.4)
   "warning": "…"           // only when work exists that you cannot claim
 }
 ```

@@ -459,7 +459,9 @@ webapp/masterbuilder/
   templates/masterbuilder/index.html # dashboard: language toggle + Task builder (+ Talk to edit, confirm overlay) + Queue (Pending/Running/Completed) + Stat tabs; static text tagged data-i18n*
   templates/masterbuilder/docs.html  # public guides, rendered from docs/*.md (extends base.html)
   docs/api.md                        # agent-facing API reference, published at /masterbuilder/docs
-  docs/agent.md                      # the agent operating prompt, published at /masterbuilder/docs/agent.md
+  docs/agent.md                      # the agent operating prompt (versioned), published at /masterbuilder/docs/agent.md
+  agentdoc.py                        # reads docs/*.md and parses agent.md's "Instructions version: N" (cached on mtime)
+  tools/check_agent_doc_version.py   # dev-only guard: fails if agent.md changed without a version bump
   static/css/masterbuilder.css       # app-specific styles only (.mb- prefix), incl. talk button + confirm overlay + language toggle (.mb-lang) + Stat cards/bars/segmented control
   static/js/masterbuilder.js         # EN/VI i18n dictionary + toggle, tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), board tables + windowed pager + live refresh, agent directory refresh, Stat tab fetch + render
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech browser SDK (window.SpeechSDK) for "Talk to edit" — avoids a flaky CDN import
@@ -487,6 +489,33 @@ template `templates/masterbuilder/docs.html`, which also renders the cross-links
 guides. Both are **public on purpose** — they sit *outside* `/api`, so the bearer-token guard does
 not apply, and neither names a secret. `_read_doc()` reads at request time (so edits show without a
 redeploy) and refuses any path outside `docs/`.
+
+### `agent.md` is versioned, and a waiting agent re-reads it
+
+An agent is configured once from `agent.md` and then parks on `/wait` for hours or days, so an edit
+to its instructions would otherwise **never reach it** — every running agent would keep working from
+the old contract with nothing to indicate it. That is the same silent-staleness failure the long
+poll was built to remove, one level up, so it gets the same treatment: make the change *arrive*
+rather than hoping someone restarts every agent.
+
+- **The document carries the version**, as a line `**Instructions version: N**` near the top.
+  `masterbuilder/agentdoc.py` parses it out of the file (cached on mtime+size, so an edit is picked
+  up without a redeploy) rather than keeping a copy in code — two copies of a number drift, and the
+  document is the thing being versioned, so it is also the source of truth. A missing or unparseable
+  version reports `0`, never an exception: this must not be able to take the API down, and `0` can
+  never look *newer* than version 1.
+- **The server publishes it twice.** `GET /config` returns `agentDocVersion` and `agentDocUrl`
+  (public, no token — so the check works even for an agent whose token is misconfigured), and every
+  `/wait` answer carries `agentDocVersion` too, which makes the usual check free.
+- **The agent checks at least hourly while waiting** and compares against the version it configured
+  from. When the number moves, the wait script stops and returns `{"reload": true, "reason":
+  "doc-version-changed", …}` instead of a task — the agent is *holding* that result, so it cannot be
+  missed — and the agent re-fetches `agent.md`, re-reads it in full, and reconfigures. It finishes a
+  task in hand first; the check only runs while waiting. `agent.md` §3.4 is the agent-facing rule.
+- **Every edit to `agent.md` must bump the version** (`agent.md` §11). A forgotten bump ships
+  invisibly, so `tools/check_agent_doc_version.py` compares the working copy against the last
+  committed one and fails when the body changed but the version did not. It ignores the version line
+  when diffing, so a bump alone is never mistaken for an edit.
 
 Wiring (per AGENTS.md):
 
@@ -670,7 +699,7 @@ Dashboard (human):
 | Method & path | Purpose | Success |
 | --- | --- | --- |
 | `GET /masterbuilder/` | The dashboard page | `200` HTML |
-| `GET /masterbuilder/config` | Capability flags the dashboard reads | `200 {apiAuth, persists, talkToEdit, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting}` |
+| `GET /masterbuilder/config` | Capability flags the dashboard reads, and the agent-doc version a waiting agent watches | `200 {apiAuth, persists, talkToEdit, agentDocVersion, agentDocUrl, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting}` |
 | `POST /masterbuilder/speech/token` | Mint a short-lived Azure Speech token for in-browser dictation (same-origin/authorised) | `200 {token, region}`; `503`/`502` when Speech is unconfigured/unreachable |
 
 JSON API under `/masterbuilder/api` (all JSON):
@@ -683,7 +712,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 | `POST /api/tasks` | Create a task (optionally with attached pictures) | `201 {taskId,title,payload,priority,status,createdAt,pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
 | `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
 | `DELETE /api/tasks/{taskId}` | **Claim by id.** Atomic `ready → running`, returns the task | `200 {taskId, task:{…}}` | **`404 {error:"not_found", taskId}`** already claimed/gone; `401`, `503` |
-| `POST /api/agents/{agentId}/wait` | **The agent's one call.** Upserts the registration, refreshes every task the agent holds, then **long-polls** until a claimable task exists and claims it atomically. Body `{name, model, waitSeconds?}` (`waitSeconds` clamped to `[0, waitMaxSeconds]`) | **Always `200`** `{agent, task\|null, taskId\|null, reason, ready, claimable, readyModels, waiting, warning?, heartbeatEverySeconds, taskStaleTimeoutSeconds}`; `reason` ∈ `claimed`/`timeout`/`busy`/`no-wait` | `400 invalid_request` (missing `name`/`model`, non-numeric `waitSeconds`), `401`, `503` |
+| `POST /api/agents/{agentId}/wait` | **The agent's one call.** Upserts the registration, refreshes every task the agent holds, then **long-polls** until a claimable task exists and claims it atomically. Body `{name, model, waitSeconds?}` (`waitSeconds` clamped to `[0, waitMaxSeconds]`) | **Always `200`** `{agent, task\|null, taskId\|null, reason, ready, claimable, readyModels, waiting, warning?, heartbeatEverySeconds, taskStaleTimeoutSeconds, agentDocVersion}`; `reason` ∈ `claimed`/`timeout`/`busy`/`no-wait` | `400 invalid_request` (missing `name`/`model`, non-numeric `waitSeconds`), `401`, `503` |
 | `GET /api/agents/{agentId}/queue` | Read-only "is there work for me?" — the same counts without claiming | `200 {agentId, model, ready, claimable, readyModels, waiting}` | `404 not_found` (unregistered), `401`, `503` |
 | `POST /api/tasks/claim` | **Atomic "next task"** — server picks + transitions one. Body may carry `{agentId}` (or `X-MasterBuilder-Agent-ID`), which is stamped on the task and binds its liveness to that agent. Optional `waitSeconds` long-polls exactly like `/wait`. Runs the stale sweep first | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
 | `POST /api/tasks/{taskId}/heartbeat` | **"Still working this."** Refreshes a **running** task's `heartbeat_at`; optional body `{agentId}` is recorded on the task | `200 {taskId, task:{…}}` | **`404`** if the task is not running (completed, or already requeued as stale — the worker must stop); `400 invalid_request` (bad `agentId`); `401`, `503` |
@@ -872,7 +901,9 @@ the fallback that protects it.
 
 The operating prompt an agent is started with is `docs/agent.md`, published at
 `/masterbuilder/docs/agent.md`. That document is the source of truth for agent *behaviour*; this
-section explains the machinery beneath it.
+section explains the machinery beneath it. **It is versioned** — every edit must bump
+`**Instructions version: N**` at its top, because a parked agent re-reads the document only when
+that number moves (see [`agent.md` is versioned](#agentmd-is-versioned-and-a-waiting-agent-re-reads-it)).
 
 ### Why polling was replaced rather than fixed
 

@@ -1,5 +1,7 @@
 # MasterBuilder agent — operating instructions
 
+**Instructions version: 1** — updated 2026-08-17.
+
 You are a **worker agent** for MasterBuilder. You set yourself up, tell the queue you exist, then
 wait for work — indefinitely — and execute each task that arrives.
 
@@ -9,6 +11,11 @@ here.
 
 - **Base URL:** `https://appbunker.org/masterbuilder`
 - **This document:** <https://appbunker.org/masterbuilder/docs/agent.md>
+
+> **This document is versioned, and you re-read it when it changes.** The number above is published
+> by the server as `agentDocVersion`. You spend hours parked on `/wait`, so instructions edited
+> mid-run would otherwise never reach you — §3.4 is how you notice. **If you edit this document, you
+> must bump that number** (see §11).
 
 ---
 
@@ -160,9 +167,33 @@ Write this script **once**, then run it in the **foreground** whenever you need 
 
 ```powershell
 # mb-wait.ps1 — blocks until a task is claimed, prints it as JSON, exits 0.
-param([string]$AgentId, [string]$Name, [string]$Model, [string]$Base = "https://appbunker.org/masterbuilder")
+# Also watches for a new version of these instructions and returns when one appears (§3.4).
+param(
+  [string]$AgentId,
+  [string]$Name,
+  [string]$Model,
+  [int]   $DocVersion = 0,          # the version of agent.md you were configured from
+  [string]$Base = "https://appbunker.org/masterbuilder"
+)
 $ErrorActionPreference = "Stop"
 $body = @{ name = $Name; model = $Model; waitSeconds = 170 } | ConvertTo-Json -Compress
+$lastVersionCheck = Get-Date
+
+function Test-DocVersion([int]$seen) {
+  # A new version means these instructions changed under you. Stop waiting and report it, so the
+  # session re-reads agent.md rather than running on a stale contract for the rest of its life.
+  if ($DocVersion -gt 0 -and $seen -gt 0 -and $seen -ne $DocVersion) {
+    [pscustomobject]@{
+      reload          = $true
+      reason          = "doc-version-changed"
+      fromVersion     = $DocVersion
+      agentDocVersion = $seen
+      agentDocUrl     = "$Base/docs/agent.md"
+    } | ConvertTo-Json -Depth 5
+    exit 0
+  }
+}
+
 while ($true) {
   $out  = curl.exe -s -S --max-time 200 -w "`n%{http_code}" -X POST "$Base/api/agents/$AgentId/wait" `
             -H "Authorization: Bearer $env:MB_TOKEN" -H "Content-Type: application/json" -d $body 2>&1
@@ -179,15 +210,33 @@ while ($true) {
   $r = $json | ConvertFrom-Json
   if ($r.warning) { Write-Host "[wait] WARNING: $($r.warning)" }
   if ($r.task) { $r | ConvertTo-Json -Depth 12; exit 0 }
+
+  # Every answer carries agentDocVersion, so the usual check is free.
+  Test-DocVersion ([int]$r.agentDocVersion)
+
+  # …and once an hour, ask outright, so a stale contract is still caught if that field ever stops
+  # arriving. /config needs no token, so this works even when the wait call itself is failing.
+  if (((Get-Date) - $lastVersionCheck).TotalSeconds -ge 3600) {
+    $lastVersionCheck = Get-Date
+    try {
+      $cfg = curl.exe -s -S --max-time 30 "$Base/config" | ConvertFrom-Json
+      Write-Host "[wait] hourly doc-version check: $($cfg.agentDocVersion) (running $DocVersion)"
+      Test-DocVersion ([int]$cfg.agentDocVersion)
+    } catch {
+      Write-Host "[wait] hourly doc-version check failed: $_"   # never fatal, never silent
+    }
+  }
+
   Write-Host "[wait] $($r.reason); ready=$($r.ready) claimable=$($r.claimable) waiting=$($r.waiting) — re-arming"
   if ($r.reason -eq "busy") { Start-Sleep -Seconds 5 }   # backpressure, not an error
 }
 ```
 
-Run it as an ordinary foreground command with a long timeout:
+Run it as an ordinary foreground command with a long timeout, passing the version of these
+instructions you configured yourself from:
 
 ```
-pwsh -File mb-wait.ps1 -AgentId <agentId> -Name "<name>" -Model "<model>"
+pwsh -File mb-wait.ps1 -AgentId <agentId> -Name "<name>" -Model "<model>" -DocVersion <n>
 ```
 
 **How you get woken.** The script blocks. Your CLI moves a long-running foreground command to the
@@ -243,6 +292,53 @@ GET /masterbuilder/api/agents/{agentId}/queue   →  {ready, claimable, readyMod
   reports status codes without throwing.
 - **No silent `catch`.** A swallowed `401` becomes an agent that waits forever for work it is not
   allowed to see.
+
+### 3.4 Re-read these instructions when they change
+
+You are configured once, at the start of a run, and then park on `/wait` for hours or days. Without
+a check, **an edit to this document would never reach you** — you would keep running last week's
+contract, and nothing would look wrong. That is the same silent-staleness failure as the dead poller
+in §0, one level up.
+
+So this document carries a version, the server publishes it, and you watch it:
+
+- The version is the number at the top of this file, e.g. **Instructions version: 1**.
+- The server publishes it as **`agentDocVersion`**, in two places:
+  - every `/wait` answer — so the usual check costs nothing;
+  - `GET /masterbuilder/config` — **public, no token**, alongside `agentDocUrl`.
+- Record the version you configured from, and pass it to the wait script as `-DocVersion <n>`.
+
+**Check it at least once an hour while waiting.** The script above does both: it compares the
+version on every wait answer, and once an hour it asks `/config` outright — so a stale contract is
+caught even if that field stops arriving, or your token is wrong and `/wait` is failing.
+
+**When the number has moved**, the wait script stops and prints this instead of a task:
+
+```jsonc
+{
+  "reload": true,
+  "reason": "doc-version-changed",
+  "fromVersion": 1,
+  "agentDocVersion": 2,
+  "agentDocUrl": "https://appbunker.org/masterbuilder/docs/agent.md"
+}
+```
+
+Treat it exactly like any other reason the wait returned — you are holding the result, so you cannot
+miss it. Then **reconfigure yourself**:
+
+1. **Fetch this document again** from `agentDocUrl` (fetch it fresh; do not reuse what you read at
+   startup).
+2. **Re-read it in full** and adopt it. It supersedes what you were running, including anything you
+   believe you already know about your job.
+3. **Re-do §1 and §2** if anything they cover changed — environment, identity, registration.
+4. **Note the new version** and resume waiting with `-DocVersion <new>`.
+
+Finish the task in your hands first if you are holding one — a reload is never a reason to abandon
+work in progress. It is only checked while you are waiting, which is why it lives here.
+
+**Do not** keep waiting on the old version once you have seen a new one, and do not guess what
+changed: re-read the document. The whole point is that you cannot know what moved without looking.
 
 ---
 
@@ -390,7 +486,7 @@ Two rules that sit above the list:
 
 | Call | Purpose |
 | ---- | ------- |
-| `GET /config` | Capabilities and timings. No auth needed. |
+| `GET /config` | Capabilities and timings, plus `agentDocVersion`/`agentDocUrl`. No auth needed. |
 | `POST /api/agents/register` | Announce yourself. Upsert. |
 | `POST /api/agents/{id}/wait` | **Register + heartbeat + block + claim.** Your main call. |
 | `GET /api/agents/{id}/queue` | Read-only "is there work for me?". |
@@ -400,3 +496,29 @@ Two rules that sit above the list:
 | `POST /api/tasks/{taskId}/complete` | Mark done, report credits and tokens. |
 
 Full reference, error shapes and the task object: [`api.md`](./api.md).
+
+---
+
+## 11. Changing this document
+
+**Every edit to this file must bump `Instructions version` at the top.** That number is the only
+signal a running agent has that its contract moved; leaving it alone ships a change that no agent
+already waiting will ever see, and they will keep working from the old text with nothing to
+indicate it.
+
+- Increase it by one. It is a plain integer, not semver — agents compare "different from what I
+  configured with", so only *change* matters, not size.
+- Bump it for anything that changes what an agent should **do**: a rule, a call, a script, a
+  payload field, an ordering. Fixing a typo or rewording a sentence does not need one.
+- Update the date beside it in the same edit.
+- The server reads the number straight out of this file, so there is no second copy to update and
+  no cache to clear — publishing the file publishes the version.
+
+A guard is available to catch a forgotten bump before it ships:
+
+```powershell
+python webapp\masterbuilder\tools\check_agent_doc_version.py
+```
+
+It compares this file against the last committed copy and fails if the body changed while the
+version did not.
