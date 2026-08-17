@@ -562,6 +562,25 @@ The home launcher follows the same rule with the reserved `home_` prefix: `webap
 `.github/workflows/azure-webapps-python.yml` builds `webapp/` and deploys to the Azure App Service
 web app **PhuPrototype** (Linux, Python 3.14) on every push to `main`.
 
+**Where the infrastructure lives — every `az` command below needs this, and it is not where the AI
+resources live:**
+
+| | |
+| - | - |
+| Subscription | **`150 credit with pay, no limit`** (`120fdbe3-4a7c-4f9c-98bc-d0f81a1a3b15`) |
+| Resource group | `prototype` |
+| Contents | `PhuPrototype` (web app), `ASP-prototype-8ff0` (plan), `phuprototype-database` (PostgreSQL), the `appbunker.org` DNS zone and its certificates |
+
+The AI resources are in a **different** subscription — mostly `MSFT Employee 150 with limit`, see
+[the resource table](#available-azure-services-and-ai-models). Assuming the app sits with its models
+is the natural mistake, and it fails confusingly: `az webapp show` against the wrong subscription
+exits non-zero with no message, and `az webapp config appsettings list` returns an **empty list**
+rather than an error, which reads exactly like a web app that has no settings configured. Pass
+`--subscription "150 credit with pay, no limit"`, or `az account set` first.
+
+> `az` on this machine is 32-bit Python and prints a `UserWarning` to **stderr**, which corrupts
+> `-o json` if you merge the streams. Use `2>$null`, never `2>&1`, when piping to `ConvertFrom-Json`.
+
 - Authentication uses **OIDC federated credentials** via `azure/login@v2`. The `deploy` job needs
   `id-token: write` permission.
 - Do **not** introduce publish profiles or deployment passwords. SCM basic authentication is
@@ -593,9 +612,10 @@ The site is served at **`appbunker.org`** and **`www.appbunker.org`**, alongside
   which does not match, and the browser shows a full-page "Your connection isn't private" warning.
 
   ```powershell
-  az webapp config ssl create --resource-group prototype --name PhuPrototype --hostname <host>
+  $sub = '150 credit with pay, no limit'   # the web app's subscription, not the AI one
+  az webapp config ssl create --resource-group prototype --name PhuPrototype --subscription $sub --hostname <host>
   # wait for issuance, then bind by thumbprint
-  az webapp config ssl bind --resource-group prototype --name PhuPrototype `
+  az webapp config ssl bind --resource-group prototype --name PhuPrototype --subscription $sub `
     --certificate-thumbprint <thumbprint> --ssl-type SNI --hostname <host>
   ```
 
@@ -739,6 +759,11 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 
   They are spread across two subscriptions, so `az cognitiveservices account keys list` finds only
   some of them until you `az account set --subscription` to the right one.
+
+  **None of these is the subscription the web app is in.** `PhuPrototype`, its plan, the database
+  and the DNS zone are all in `150 credit with pay, no limit` / resource group `prototype` — see
+  [CI/CD and Azure](#cicd-and-azure). So reading a key and setting it on the App Service are two
+  commands in two different subscriptions, which is exactly the step that silently half-works.
 - **Only `AZURE_OPENAI_*` (realtime), `AZURE_OPENAI_TERRA_*`, `AZURE_FLUX_*`, `AZURE_MAI_IMAGE_*`,
   `AZURE_SPEECH_*` and
   `COMMUNICATION_SERVICES_CONNECTION_STRING` are set on the App Service.** gpt-5-mini and Phi-4 are
@@ -747,6 +772,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 
   ```powershell
   az webapp config appsettings set --resource-group prototype --name PhuPrototype `
+    --subscription '150 credit with pay, no limit' `
     --settings AZURE_PHI4_ENDPOINT=<...> AZURE_PHI4_API_KEY=<...>
   ```
 - Realtime models pin behaviour to a dated `AZURE_OPENAI_API_VERSION`. Use the one already set
@@ -1095,6 +1121,7 @@ costs you an hour:
 
 ```powershell
 az webapp config appsettings set --resource-group prototype --name PhuPrototype `
+  --subscription '150 credit with pay, no limit' `
   --settings HERE_API_KEY=<...> HERE_MAPS_JS_KEY=<...> HERE_REFERER=https://appbunker.org/
 ```
 
