@@ -12,10 +12,18 @@ It does not, and cannot, support the proposition a pattern definition actually m
     structure *is*."
 
 Those are different claims about different things, and a source for the first is not weak evidence
-for the second — it is evidence for something else entirely. So sources are **scoped** here
-(:data:`SCOPES`), each source declares the scopes it can carry (:data:`SOURCE_SCOPES`), and
-:func:`assert_scope` raises :class:`ScopeViolation` when a placement source is offered as a
-definition source. The guard runs at import over every record in this module.
+for the second — it is evidence for something else entirely. S1 already built the machinery for that
+distinction — scoped sources, :func:`~fate_reader.sources.assert_scope`,
+:class:`~fate_reader.sources.ScopeViolation` — and drew the line at placement vs interpretation vs
+qualification. S2 adds the one scope it was missing, ``PATTERN_DEFINITION``, to **that** module
+rather than standing up a second provenance system beside it: two systems would each be checkable
+and the pair would not.
+
+The guard runs inside :class:`PatternDefinitionEvidence`'s constructor, so a record citing a
+placement source cannot be built at all. Note that the shipped definitions do not even reach the
+scope check: they cite ``FR_AN_SAO_CLASSICAL_v1.0``, which S1 split into scoped records and now
+refuses outright as a legacy umbrella. The citation fails twice, and repointing it at one of the
+scoped placement records would not help — those are ``PLACEMENT``, and a definition is not.
 
 **This module changes no detection.** It does not import into the engine's decision path, it holds no
 geometry the engine reads, and nothing here can move a ``COMPLETE`` to a ``PARTIAL``. It is a
@@ -26,9 +34,9 @@ never an edit to the engine. Semantic correction is a later phase and needs expl
 
 Three refusals are structural rather than editorial:
 
-* **A status cannot be asserted, only derived.** :func:`definition_status` computes from the evidence
-  on file. There is no field to write ``VERIFIED`` into, so no reviewer can raise a status by
-  deciding to.
+* **A status cannot be asserted, only derived.** :meth:`PatternDefinitionAudit.status` computes from
+  the evidence on file. There is no field to write ``VERIFIED`` into, so no reviewer can raise a
+  status by deciding to.
 * **``VERIFIED`` needs the whole chain.** Edition, page/section, an exact proposition, a school, a
   ``DIRECT`` support tier, a reviewer who marked it ``VERIFIED`` — and geometry stated explicitly. A
   source that names the star family but not the geometry yields
@@ -46,73 +54,73 @@ import hashlib
 import json
 from dataclasses import dataclass
 
-from . import patterns as pt, synthesis
+from . import patterns as pt, sources as src
 
 # --- Source scope ---------------------------------------------------------------------------------
+#
+# S1 built the scope machinery; S2 adds one scope to it rather than a second machine. That matters
+# more than it looks: two provenance systems would each be checkable and the *pair* would not, which
+# is the same "second resolver, second answer" failure this codebase refuses everywhere else.
 
-#: A source supports a proposition of one of these kinds. The whole of S1's finding is that these are
-#: not interchangeable, and that the difference is invisible once a source id is copied.
-SCOPE_STAR_PLACEMENT = "STAR_PLACEMENT"
-SCOPE_PATTERN_DEFINITION = "PATTERN_DEFINITION"
-SCOPE_PALACE_ROTATION = "PALACE_ROTATION"
-SCOPE_BRANCH_RELATION = "BRANCH_RELATION"
-SCOPE_TRANSFORMATION = "TRANSFORMATION"
-SCOPE_VOID_RULE = "VOID_RULE"
-SCOPE_BRIGHTNESS = "BRIGHTNESS"
-SCOPE_QUALIFICATION = "QUALIFICATION"
-SCOPE_PRODUCT_POLICY = "PRODUCT_POLICY"
+SCOPE_STAR_PLACEMENT = src.SCOPE_PLACEMENT
+SCOPE_PATTERN_DEFINITION = src.SCOPE_PATTERN_DEFINITION
+SCOPE_INTERPRETATION = src.SCOPE_INTERPRETATION
+SCOPE_QUALIFICATION = src.SCOPE_QUALIFICATION
+SCOPES = src.SCOPES
 
-SCOPES = (
-    SCOPE_STAR_PLACEMENT,
-    SCOPE_PATTERN_DEFINITION,
-    SCOPE_PALACE_ROTATION,
-    SCOPE_BRANCH_RELATION,
-    SCOPE_TRANSFORMATION,
-    SCOPE_VOID_RULE,
-    SCOPE_BRIGHTNESS,
-    SCOPE_QUALIFICATION,
-    SCOPE_PRODUCT_POLICY,
-)
+#: Same exception S1 raises, so a caller catches one type for both halves of the audit.
+ScopeViolation = src.ScopeViolation
 
-#: What each known source id is entitled to support. Deliberately narrow: a source absent from this
-#: table carries no scope at all, so an unknown id can never satisfy a definition by default.
-SOURCE_SCOPES: dict[str, tuple[str, ...]] = {
-    synthesis.MODULES["star_placement_source"]["id"]: (SCOPE_STAR_PLACEMENT,),
-    synthesis.MODULES["palace_rotation_source"]["id"]: (SCOPE_PALACE_ROTATION,),
-    synthesis.MODULES["void_rule_source"]["id"]: (SCOPE_VOID_RULE,),
-    synthesis.MODULES["transformation_mapping_source"]["id"]: (SCOPE_TRANSFORMATION,),
-    synthesis.MODULES["brightness_source"]["id"]: (SCOPE_BRIGHTNESS,),
-    synthesis.MODULES["synthesis_policy"]["id"]: (SCOPE_PRODUCT_POLICY,),
-    "FR_BRANCH_RELATION_CANONICAL_v1.0": (SCOPE_BRANCH_RELATION,),
-}
+#: Support tiers and reviewer states are S1's too. A second spelling of ``DIRECT`` would be a second
+#: thing to keep true.
+SUPPORT_DIRECT = src.SUPPORT_DIRECT
+SUPPORT_PARTIAL = src.SUPPORT_PARTIAL
+SUPPORT_INDIRECT = src.SUPPORT_INDIRECT
+SUPPORT_NONE = src.SUPPORT_NONE
+SUPPORT_TIERS = src.SUPPORTS
 
+REVIEW_VERIFIED = src.REVIEW_VERIFIED
+REVIEW_NEEDS_REVIEW = src.REVIEW_NEEDS_REVIEW
+REVIEW_CONFLICT = src.REVIEW_CONFLICT
+REVIEW_STATES = src.REVIEW_STATUSES
 
-class ScopeViolation(ValueError):
-    """A source was cited for a proposition it does not support."""
+#: Evidence authority of the *record itself*, kept separate from how strongly it supports the claim:
+#: a perfectly transcribed forum post is a high-fidelity copy of an uncitable thing. S1's
+#: ``LOCKABLE_AUTHORITIES`` is what decides whether a record may ever verify anything.
+TIER_PRIMARY = src.AUTHORITY_PRIMARY_TEXT
+TIER_EDITION = src.AUTHORITY_PUBLISHED_EDITION
+TIER_SECONDARY = src.AUTHORITY_SECONDARY_REFERENCE
+TIER_TERTIARY = src.AUTHORITY_LOCATOR
+TIERS = src.AUTHORITIES
+LOCKABLE_TIERS = src.LOCKABLE_AUTHORITIES
 
 
 def source_scopes(source_id: str) -> tuple[str, ...]:
-    """The scopes ``source_id`` may support — empty for anything not declared."""
-    return SOURCE_SCOPES.get(str(source_id), ())
+    """The scopes ``source_id`` may support — empty for a legacy umbrella or an unknown id."""
+    record = PROPOSED_SOURCES.get(str(source_id)) or src.SOURCES.get(str(source_id))
+    if record is None:
+        return ()
+    return src.SCOPE_LICENSES.get(record.scope, ())
 
 
-def assert_scope(source_id: str, scope: str) -> None:
-    """Raise :class:`ScopeViolation` unless ``source_id`` is declared to carry ``scope``.
+def assert_scope(source_id: str, scope: str, what: str = "") -> None:
+    """Raise :class:`ScopeViolation` unless ``source_id`` is licensed for ``scope``.
 
-    This is the guard S1 asked for. It is deliberately total: an unknown source id fails, because
-    "we have not said what this proves" and "this proves anything" must not be the same state.
+    S2's definition sources are proposals and are deliberately **not** installed into S1's registry
+    (that would change a shipped registry hash for a proposal nobody has approved), so they are
+    checked here and everything else is delegated to S1 — which already refuses a legacy umbrella id
+    for every scope, and a placement record for anything but placement.
     """
     if scope not in SCOPES:
         raise ScopeViolation(f"scope không hợp lệ: {scope!r}. Chỉ có {', '.join(SCOPES)}.")
-    allowed = source_scopes(source_id)
-    if not allowed:
+    record = PROPOSED_SOURCES.get(str(source_id))
+    if record is None:
+        src.assert_scope(source_id, scope, what)
+        return
+    if scope not in src.SCOPE_LICENSES[record.scope]:
+        where = f" ({what})" if what else ""
         raise ScopeViolation(
-            f"nguồn {source_id!r} chưa khai scope nào — không thể dùng để chứng minh {scope}."
-        )
-    if scope not in allowed:
-        raise ScopeViolation(
-            f"nguồn {source_id!r} chỉ chứng minh {', '.join(allowed)}, không chứng minh {scope}. "
-            f"Nguồn an sao không phải nguồn định nghĩa cách cục."
+            f"nguồn {source_id!r} chỉ chứng minh {record.scope}, không chứng minh {scope}{where}."
         )
 
 
@@ -122,30 +130,13 @@ AUDIT_ID = "FR_PATTERN_SOURCE_AUDIT_S2"
 AUDIT_VERSION = "1.0"
 AUDIT_TRACK = "SOURCE_LOCKING_S2"
 
-#: How strongly one evidence record supports the definition proposition.
-SUPPORT_DIRECT = "DIRECT"      # the source states this definition, including its geometry
-SUPPORT_PARTIAL = "PARTIAL"    # states part of it — usually the stars but not the geometry
-SUPPORT_INDIRECT = "INDIRECT"  # only useful for locating a primary source; never verifies
-SUPPORT_NONE = "NONE"
-SUPPORT_TIERS = (SUPPORT_DIRECT, SUPPORT_PARTIAL, SUPPORT_INDIRECT, SUPPORT_NONE)
-
-REVIEW_VERIFIED = "VERIFIED"
-REVIEW_NEEDS_REVIEW = "NEEDS_REVIEW"
-REVIEW_CONFLICT = "CONFLICT"
-REVIEW_STATES = (REVIEW_VERIFIED, REVIEW_NEEDS_REVIEW, REVIEW_CONFLICT)
-
-#: Evidence quality of the *record itself*, kept separate from how strongly it supports the claim: a
-#: perfectly transcribed forum post is a high-fidelity copy of an uncitable thing.
-TIER_PRIMARY = "PRIMARY_TEXT"          # the classical text, section named
-TIER_SECONDARY = "SECONDARY_WORK"      # a published book naming its own source
-TIER_TERTIARY = "UNATTRIBUTED"         # blog, forum, snippet, AI summary — locating only
-TIERS = (TIER_PRIMARY, TIER_SECONDARY, TIER_TERTIARY)
-
-#: Per-pattern definition status. Derived, never written — see :func:`definition_status`.
-DEF_VERIFIED = "VERIFIED"
-DEF_PARTIALLY_VERIFIED = "PARTIALLY_VERIFIED"
-DEF_SOURCE_PENDING = "SOURCE_PENDING"
-DEF_SOURCE_CONFLICT = "SOURCE_CONFLICT"
+#: Per-pattern definition status. Derived, never written — see :meth:`PatternDefinitionAudit.status`.
+#: The first four are S1's review vocabulary reused verbatim; the last two are the questions S1 never
+#: had to ask, because it was not comparing a source against an implementation.
+DEF_VERIFIED = src.REVIEW_VERIFIED
+DEF_PARTIALLY_VERIFIED = src.REVIEW_PARTIALLY_VERIFIED
+DEF_SOURCE_PENDING = src.REVIEW_SOURCE_PENDING
+DEF_SOURCE_CONFLICT = src.REVIEW_CONFLICT
 DEF_ENGINE_SOURCE_MISMATCH = "ENGINE_SOURCE_MISMATCH"
 DEF_SOURCE_NOT_FOUND = "SOURCE_NOT_FOUND"
 DEF_STATES = (
@@ -191,41 +182,7 @@ CLASS_UNRESOLVED = "UNRESOLVED"
 CLASSIFICATIONS = (CLASS_PATTERN, CLASS_PALACE_STATE, CLASS_BOTH, CLASS_UNRESOLVED)
 
 
-# --- Works and editions ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class SourceWork:
-    """One bibliographic work, and the scopes a citation of it could support.
-
-    ``scopes`` is what the work *is about*, not what we have checked. A work may be entitled to carry
-    ``PATTERN_DEFINITION`` and still verify nothing, because no page has been read.
-    """
-
-    source_id: str
-    title: str
-    author: str
-    school: str
-    scopes: tuple[str, ...]
-    language: str = "vi"
-    note: str = ""
-
-    def __post_init__(self) -> None:
-        for scope in self.scopes:
-            if scope not in SCOPES:
-                raise ScopeViolation(f"{self.source_id}: scope không hợp lệ {scope!r}")
-
-    def to_dict(self) -> dict:
-        return {
-            "sourceId": self.source_id,
-            "title": self.title,
-            "author": self.author,
-            "school": self.school,
-            "scopes": list(self.scopes),
-            "language": self.language,
-            "note": self.note,
-        }
-
+# --- Editions -------------------------------------------------------------------------------------
 
 EDITION_RECOMMENDED = "RECOMMENDED"
 EDITION_ACCEPTABLE = "ACCEPTABLE"
@@ -342,10 +299,11 @@ class PatternDefinitionEvidence:
                 raise ValueError(
                     f"{self.evidence_id}: VERIFIED nhưng support={self.support} — chỉ DIRECT mới đủ"
                 )
-            if self.evidence_tier == TIER_TERTIARY:
+            if self.evidence_tier not in LOCKABLE_TIERS:
                 raise ValueError(
-                    f"{self.evidence_id}: VERIFIED từ nguồn không rõ xuất xứ — blog/forum/AI summary "
-                    f"chỉ dùng để định vị nguồn gốc, không dùng để xác nhận"
+                    f"{self.evidence_id}: VERIFIED từ nguồn hạng {self.evidence_tier} — chỉ "
+                    f"{', '.join(LOCKABLE_TIERS)} mới khóa được; nguồn định vị (blog, forum, "
+                    f"snippet, AI summary) chỉ để tìm ra bản gốc"
                 )
 
     def to_dict(self) -> dict:
@@ -572,8 +530,11 @@ class PatternDefinitionAudit:
 def scope_findings() -> list[dict]:
     """Every shipped definition, and whether the source it cites can carry a definition claim.
 
-    This is S1's finding turned into a list rather than a sentence: for each of the 17 definitions,
-    the source id it currently names, the scopes that source actually has, and the verdict.
+    S1's finding turned into a list rather than a sentence. Note the verdict the thirteen supported
+    definitions actually get: ``LEGACY_UMBRELLA``. S1 split ``FR_AN_SAO_CLASSICAL_v1.0`` into scoped
+    placement records and refuses the umbrella id for *every* scope — and the registry still cites
+    the umbrella. So the citation fails twice over, and it would still fail if it were repointed at
+    one of the scoped placement records, because those are ``PLACEMENT`` and a definition is not.
     """
     findings: list[dict] = []
     for definition in pt.DEFINITION_LIST:
@@ -581,16 +542,22 @@ def scope_findings() -> list[dict]:
         scopes = source_scopes(source_id)
         if not source_id:
             verdict, detail = "NO_SOURCE", "định nghĩa không trích nguồn nào"
+        elif source_id in src.LEGACY_MAP:
+            verdict, detail = (
+                "LEGACY_UMBRELLA",
+                f"{source_id} là id gộp đã bị S1 tách và không viện dẫn trực tiếp được cho scope "
+                f"nào; các id thay thế ({', '.join(src.LEGACY_MAP[source_id])}) đều là nguồn AN "
+                f"SAO, nên chúng cũng không chứng minh được một định nghĩa cách cục",
+            )
         elif SCOPE_PATTERN_DEFINITION in scopes:
             verdict, detail = "IN_SCOPE", "nguồn có scope định nghĩa cách cục"
         elif scopes:
             verdict, detail = (
                 "SCOPE_VIOLATION",
-                f"nguồn chỉ chứng minh {', '.join(scopes)} — đây là nguồn {scopes[0]}, "
-                f"không phải nguồn định nghĩa cách cục",
+                f"nguồn chỉ chứng minh {', '.join(scopes)} — không phải nguồn định nghĩa cách cục",
             )
         else:
-            verdict, detail = "UNDECLARED_SOURCE", "nguồn chưa khai scope nào"
+            verdict, detail = "UNDECLARED_SOURCE", "không có bản ghi nguồn nào mang id này"
         findings.append({
             "patternId": definition.pattern_id,
             "nameVi": definition.name_vi,
@@ -598,52 +565,75 @@ def scope_findings() -> list[dict]:
             "currentSourceId": source_id,
             "currentSourceScopes": list(scopes),
             "requiredScope": SCOPE_PATTERN_DEFINITION,
+            "canLicenseDefinition": verdict == "IN_SCOPE",
             "verdict": verdict,
             "detail": detail,
         })
     return findings
 
 
+#: Every verdict that means "this citation cannot underwrite a definition". ``NO_SOURCE`` is left
+#: out deliberately: a definition with no source at all is a different, already-declared state.
+UNLICENSED_VERDICTS = ("LEGACY_UMBRELLA", "SCOPE_VIOLATION", "UNDECLARED_SOURCE")
+
+
 def scope_violation_count() -> int:
-    return sum(1 for f in scope_findings() if f["verdict"] == "SCOPE_VIOLATION")
+    return sum(1 for f in scope_findings() if f["verdict"] in UNLICENSED_VERDICTS)
+
+
+def unlicensed_pattern_ids() -> tuple[str, ...]:
+    return tuple(f["patternId"] for f in scope_findings() if f["verdict"] in UNLICENSED_VERDICTS)
 
 
 # --- Registry proposal ----------------------------------------------------------------------------
 
-#: Proposed source ids for pattern *definitions*, scoped ``PATTERN_DEFINITION``. Proposal only: no
-#: shipped definition points at these, because repointing a definition's source is a semantic change
-#: and S2 does not make those.
-PROPOSED_DEFINITION_SOURCES: tuple[SourceWork, ...] = (
-    SourceWork(
+#: Proposed source ids for pattern *definitions*, as S1 ``SourceRecord``s with the new scope. They
+#: are **not** installed into :data:`fate_reader.sources.SOURCES`: that registry is shipped and
+#: hashed, and quietly adding three approved-looking ids to it for a proposal nobody has signed off
+#: is exactly the kind of drift this track exists to catch. No shipped definition points at them
+#: either — repointing a definition's source is a semantic change, and S2 does not make those.
+PROPOSED_DEFINITION_SOURCES: tuple[src.SourceRecord, ...] = (
+    src.SourceRecord(
         source_id="PATTERN_DEFINITION_ZWDS_QUANSHU_v1",
-        title="紫微斗數全書 (Tử Vi Đẩu Số Toàn Thư)",
-        author="Trần Đoàn 陳希夷 (thác danh); biên tập đời Minh, La Hồng Tiên 羅洪先 (thác danh)",
-        school="Tam Hợp phái (三合派) — văn bản gốc chung của mọi phái",
-        scopes=(SCOPE_PATTERN_DEFINITION,),
-        language="zh",
+        scope=SCOPE_PATTERN_DEFINITION,
+        proposition=(
+            "Cách cục có tên và điều kiện hình học của nó được phát biểu trong các thiên phú của "
+            "《紫微斗數全書》 (骨髓賦, 太微賦, 諸星問答論, 論人命入格)."
+        ),
+        review_status=src.REVIEW_SOURCE_PENDING,
+        work_id="WORK_TU_VI_DAU_SO_TOAN_THU",
+        table_or_section="卷一 / 卷三",
         note=(
-            "Các phú (骨髓賦, 太微賦, 諸星問答論) là nơi tên cách cục thực sự được phát biểu. Cần "
-            "khóa theo một bản in cụ thể — xem s2_edition_candidates.json."
+            "Đây là nơi tên cách cục thực sự được định nghĩa, chứ không phải nơi an sao. Chưa khóa "
+            "được trang vì chưa chọn ấn bản — xem s2_edition_candidates.json."
         ),
     ),
-    SourceWork(
+    src.SourceRecord(
         source_id="PATTERN_DEFINITION_VDTTL_TVDSTB_v1",
-        title="Tử Vi Đẩu Số Tân Biên",
-        author="Vân Đằng Thái Thứ Lang",
-        school="Việt Nam — dòng Thái Thứ Lang",
-        scopes=(SCOPE_PATTERN_DEFINITION,),
+        scope=SCOPE_PATTERN_DEFINITION,
+        proposition=(
+            "Định nghĩa cách cục theo dòng Việt Nam của Vân Đằng Thái Thứ Lang, trong đó 'hội hợp' "
+            "là đồng cung HOẶC chiếu lẫn nhau."
+        ),
+        review_status=src.REVIEW_SOURCE_PENDING,
+        work_id="WORK_THAI_THU_LANG_TVDSTB",
+        table_or_section="§17, §19 (theo bản scan)",
         note=(
-            "Đã là nguồn độ sáng của app (brightness_source). Dùng cùng một tác phẩm cho định nghĩa "
-            "cách cục là nhất quán về trường phái, nhưng phải là một citation riêng, đúng scope."
+            "Cùng tác phẩm mà app đã dùng làm nguồn ĐỘ SÁNG. Dùng lại nó cho định nghĩa cách cục là "
+            "nhất quán về trường phái, nhưng phải là một citation riêng, đúng scope: một bảng độ "
+            "sáng không định nghĩa được một cách cục."
         ),
     ),
-    SourceWork(
+    src.SourceRecord(
         source_id="PATTERN_DEFINITION_ZHONGZHOU_v1",
-        title="Trung Châu phái — Vương Đình Chi (王亭之)",
-        author="Vương Đình Chi",
-        school="Trung Châu phái (中州派)",
-        scopes=(SCOPE_PATTERN_DEFINITION, SCOPE_TRANSFORMATION),
-        language="zh",
+        scope=SCOPE_PATTERN_DEFINITION,
+        proposition=(
+            "Định nghĩa cách cục theo Trung Châu phái (Vương Đình Chi), thường chặt hơn chính văn "
+            "và thường neo vào cung Mệnh."
+        ),
+        review_status=src.REVIEW_SOURCE_PENDING,
+        work_id="WORK_WANG_TINGZHI_SO_CAP",
+        table_or_section="格局論 5-1 … 5-5, 星曜雜談",
         note=(
             "App đã dùng Trung Châu cho tứ hóa. Nếu định nghĩa Lộc–Quyền–Khoa lấy từ phái khác thì "
             "đó là SCHOOL_INTERACTION, phải ghi rõ chứ không hòa lẫn."
@@ -651,14 +641,9 @@ PROPOSED_DEFINITION_SOURCES: tuple[SourceWork, ...] = (
     ),
 )
 
-PROPOSED_SOURCE_SCOPES: dict[str, tuple[str, ...]] = {
-    work.source_id: work.scopes for work in PROPOSED_DEFINITION_SOURCES
+PROPOSED_SOURCES: dict[str, src.SourceRecord] = {
+    record.source_id: record for record in PROPOSED_DEFINITION_SOURCES
 }
-
-# The proposed ids are declared so evidence can cite them; the guard above then permits exactly these
-# for PATTERN_DEFINITION and nothing else.
-SOURCE_SCOPES.update(PROPOSED_SOURCE_SCOPES)
-
 
 # --- School interactions --------------------------------------------------------------------------
 

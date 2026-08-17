@@ -27,22 +27,18 @@ constructor enforces that, rather than trusting this docstring.
 
 from __future__ import annotations
 
-from . import pattern_sources as ps, patterns as pt
+from . import pattern_sources as ps, patterns as pt, sources as src
 
 _ZWDS = "PATTERN_DEFINITION_ZWDS_QUANSHU_v1"
 _VDTTL = "PATTERN_DEFINITION_VDTTL_TVDSTB_v1"
 _ZHONGZHOU = "PATTERN_DEFINITION_ZHONGZHOU_v1"
 
-_TITLES = {
-    _ZWDS: "紫微斗數全書 (Tử Vi Đẩu Số Toàn Thư)",
-    _VDTTL: "Tử Vi Đẩu Số Tân Biên",
-    _ZHONGZHOU: "王亭之談斗數 — 格局論 / 星曜雜談",
-}
-_AUTHORS = {
-    _ZWDS: "Trần Đoàn 陳希夷 (thác danh); biên tập đời Minh",
-    _VDTTL: "Vân Đằng Thái Thứ Lang",
-    _ZHONGZHOU: "Vương Đình Chi 王亭之",
-}
+#: Titles and authors come from S1's ``WORKS`` table, not from a second copy of the bibliography —
+#: the proposed source records carry a ``work_id``, so there is exactly one place a title is spelled.
+_WORK_OF = {source_id: ps.PROPOSED_SOURCES[source_id].work_id for source_id in (_ZWDS, _VDTTL,
+                                                                               _ZHONGZHOU)}
+_TITLES = {source_id: src.WORKS[work_id].title for source_id, work_id in _WORK_OF.items()}
+_AUTHORS = {source_id: src.WORKS[work_id].author for source_id, work_id in _WORK_OF.items()}
 
 SCHOOL_SANHE = "Tam Hợp phái (三合派) — văn bản 全書"
 SCHOOL_VN_TTL = "Việt Nam — dòng Vân Đằng Thái Thứ Lang"

@@ -27,7 +27,7 @@ WEBAPP = Path(__file__).resolve().parents[1]
 if str(WEBAPP) not in sys.path:
     sys.path.insert(0, str(WEBAPP))
 
-from fate_reader import pattern_sources as ps, patterns as pt, tuvi  # noqa: E402
+from fate_reader import pattern_sources as ps, patterns as pt, sources as src, tuvi  # noqa: E402
 
 #: The same corpus the check suite uses, so "detection did not move" is measured on what ships.
 CASES = [
@@ -119,7 +119,12 @@ def build(out: Path, baseline: Path | None, run_tests: bool) -> dict:
     _write(out, "s2_pattern_source_inventory.json", {
         **head,
         "scopeVocabulary": list(ps.SCOPES),
-        "declaredSourceScopes": {k: list(v) for k, v in sorted(ps.SOURCE_SCOPES.items())},
+        "scopeLicenses": {k: list(v) for k, v in sorted(src.SCOPE_LICENSES.items())},
+        "declaredSourceScopes": {
+            source_id: list(ps.source_scopes(source_id))
+            for source_id in sorted(set(src.SOURCES) | set(ps.PROPOSED_SOURCES))
+        },
+        "legacyUmbrellaIds": {k: list(v) for k, v in sorted(src.LEGACY_MAP.items())},
         "requiredScopeForDefinitions": ps.SCOPE_PATTERN_DEFINITION,
         "findings": findings,
         "counts": {
@@ -127,10 +132,11 @@ def build(out: Path, baseline: Path | None, run_tests: bool) -> dict:
             for verdict in sorted({f["verdict"] for f in findings})
         },
         "finding": (
-            "Mọi định nghĩa được hỗ trợ đều trích FR_AN_SAO_CLASSICAL_v1.0, là nguồn AN SAO "
-            "(scope STAR_PLACEMENT). Nguồn đó chứng minh 'sao này nằm ở cung này', không chứng minh "
-            "'tổ hợp này trong hình học này được gọi là cách X'. Đây là lỗi phạm trù, không phải "
-            "nguồn yếu — và không sửa được bằng cách đổi sang một nguồn an sao hẹp hơn."
+            "Mọi định nghĩa được hỗ trợ đều trích FR_AN_SAO_CLASSICAL_v1.0. S1 đã tách id gộp đó và "
+            "từ chối nó cho MỌI scope; các id thay thế đều là nguồn AN SAO (scope PLACEMENT). Nguồn "
+            "an sao chứng minh 'sao này nằm ở cung này', không chứng minh 'tổ hợp này trong hình "
+            "học này được gọi là cách X'. Đây là lỗi phạm trù, không phải nguồn yếu — và không sửa "
+            "được bằng cách trỏ sang một nguồn an sao hẹp hơn."
         ),
     })
 
