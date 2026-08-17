@@ -147,6 +147,22 @@ invariant that catches the whole class of error rather than the one instance of 
     Pattern Engine is Phase 3A. Ten mutations (M1–M10: swapped Tý/Tỵ, wrong xung, wrong tam hợp,
     two cross-layer leaks, a promoted borrowed star, a status-less facet, a pattern claimed as
     scanned, a duplicated palace and a dropped provenance) each have to break at least one check.
+30. **Phase 3A — deterministic pattern detection (`check_phase3a_pattern_engine`, tagged 31).** One
+    chart-level Pattern Engine answers a single question — is this cách cục structurally *there*? —
+    and everything here defends that boundary. A `PatternMatch` refuses any `qualification_status`
+    but `NOT_EVALUATED`, and refuses to rest on a Tuần/Triệt or a tứ hóa at all, so a quality cannot
+    reach a completeness. Geometry is derived palace geometry (four tam hợp trục, two tam hợp +
+    xung chiếu trục), never "the stars appear somewhere on the chart"; a required star counts only
+    where it is **resident inside the declared frame**. Giáp cách read the canonical flank facts and
+    vô chính diệu reads Phase 2's own facts, so there is no second resolver. The registry is
+    versioned and hashed, and what it cannot yet define — Cự Nhật, Nhật Nguyệt, Phủ Tướng,
+    Lộc–Quyền–Khoa — is published as `SOURCE_PENDING` rather than guessed from the name, which is
+    what keeps `ABSENT` meaning "scanned the supported registry" instead of "Tử Vi has no cách cục".
+    A corpus of fourteen charts puts Mệnh on all twelve cells and produces all three completeness
+    states; twelve mutations (M1–M12: a dropped star, a foreign star, right stars in the wrong
+    geometry, a cross-layer completion, a promoted borrowed star, a duplicated match, a palace left
+    NOT_EVALUATED, hidden registry scope, a source-pending definition treated as verified, a quality
+    driving completeness, a forged flank, and a duplicated pattern id) each have to be killed.
 """
 
 from __future__ import annotations
@@ -159,7 +175,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fate_reader import (  # noqa: E402
-    bazi, canon, claims, compare, layers, llm, pdf, periods, provenance, relations, render,
+    bazi, canon, claims, compare, layers, llm, patterns, pdf, periods, provenance, relations, render,
     strength, synthesis, ten_gods, tuvi,
 )
 from fate_reader.llm import (  # noqa: E402
@@ -184,8 +200,18 @@ CASES = [
     (17, 3, 1957, 17, "nữ", 2026),
 ]
 
-failures: list[str] = []
+# Phase 3A scans every cung of every chart, so its corpus has to put Mệnh on all twelve cells —
+# CASES reaches seven of them. These five hours of one birth date fill the ring; nothing else about
+# them is special, and no expected result is written down for them.
+PHASE3A_EXTRA_CASES = [
+    (12, 4, 1983, 0, "nam", 2026),
+    (12, 4, 1983, 2, "nam", 2026),
+    (12, 4, 1983, 4, "nam", 2026),
+    (12, 4, 1983, 12, "nam", 2026),
+    (12, 4, 1983, 14, "nam", 2026),
+]
 
+failures: list[str] = []
 
 def check(condition: bool, message: str) -> None:
     if not condition:
@@ -5109,6 +5135,594 @@ def check_phase2_palace_context() -> None:
         pass
 
 
+def _phase3a_problems(chart: dict, context_set, pattern_set, index: dict) -> list[str]:
+    """Re-derive every Phase 3A claim from the canonical layer, and list what does not hold.
+
+    Independent on purpose. It reads ``canon.star_position_facts``, ``canon.flank_facts`` and
+    ``synthesis.vo_chinh_dieu_sources`` directly rather than asking the engine what it found — a
+    verifier built out of the thing it verifies agrees with every mutation of it.
+    """
+    from fate_reader import palace_context as pc, patterns as pt  # noqa: PLC0415
+
+    problems: list[str] = []
+
+    # Where every natal star really is, and which palace really borrows.
+    resident: dict[int, dict[str, str]] = {b: {} for b in range(12)}
+    for fact in canon.star_position_facts(chart):
+        if str(fact.detail.get("kind")) != canon.KIND_NATAL:
+            continue
+        resident[int(fact.detail["branch"])][str(fact.detail["starCode"])] = fact.fact_id
+    natal_star_ids = {fid for cell in resident.values() for fid in cell.values()}
+    vcd_branches = sorted(synthesis.vo_chinh_dieu_sources(chart))
+    flank_by_pair: dict[str, set[int]] = {}
+    flank_ids: dict[str, set[str]] = {}
+    for fact in canon.flank_facts(chart):
+        if str(fact.detail.get("kind")) != canon.KIND_NATAL:
+            continue
+        pair = str(fact.detail.get("pair") or "")
+        flank_by_pair.setdefault(pair, set()).add(int(fact.detail["branch"]))
+        flank_ids.setdefault(pair, set()).add(fact.fact_id)
+    borrowed_ids = {
+        star.star_fact_id
+        for context in context_set.contexts_by_palace_id.values()
+        for star in context.borrowed_star_facts
+    }
+
+    # --- the set itself --------------------------------------------------------------------------
+    seen: set[str] = set()
+    for match in pattern_set.pattern_matches:
+        if match.pattern_id in seen:
+            problems.append(f"cách {match.pattern_id} có hai match trên một lá số")
+        seen.add(match.pattern_id)
+        if match.pattern_id in pt.REGISTRY_MANIFEST.source_pending_pattern_ids:
+            problems.append(f"{match.pattern_id}: định nghĩa chưa khóa nguồn mà vẫn được đánh giá")
+        if match.layer_signature != pc.LAYER_NATAL:
+            problems.append(f"{match.pattern_id}: match ở lớp {match.layer_signature}")
+        if match.qualification_status != pt.QUALIFICATION_NOT_EVALUATED:
+            problems.append(f"{match.pattern_id}: đã định phẩm trong Phase 3A")
+        for fact_id in tuple(match.fact_ids) + tuple(match.actual_star_fact_ids):
+            if str(fact_id).split(":", 1)[0] not in pt.ALLOWED_FACT_FAMILIES:
+                problems.append(f"{match.pattern_id}: dựa trên dữ kiện định phẩm {fact_id}")
+            if fact_id not in index:
+                problems.append(f"{match.pattern_id}: dữ kiện {fact_id} ngoài snapshot hiện hành")
+            elif str((index[fact_id].get("detail") or {}).get("kind")) == canon.KIND_LUU:
+                problems.append(f"{match.pattern_id}: hoàn thành bằng dữ kiện lớp lưu {fact_id}")
+        for fact_id in match.resident_star_fact_ids:
+            if str(fact_id).startswith("borrowed_star:"):
+                problems.append(f"{match.pattern_id}: dùng id sao mượn tổng hợp {fact_id}")
+            if fact_id not in natal_star_ids:
+                problems.append(f"{match.pattern_id}: {fact_id} không phải sao nguyên cục")
+    missing_scan = set(pt.REGISTRY_MANIFEST.supported_pattern_ids) - seen
+    if missing_scan:
+        problems.append(f"registry được hỗ trợ nhưng không quét: {sorted(missing_scan)}")
+    if (pt.REGISTRY_MANIFEST.source_pending_pattern_ids
+            and pattern_set.registry_coverage_status != pt.COVERAGE_SOURCE_PENDING):
+        problems.append("còn định nghĩa chưa khóa nguồn mà coverage lại tuyên bố đầy đủ")
+
+    # --- each match, re-derived ------------------------------------------------------------------
+    for match in pattern_set.pattern_matches:
+        definition = pt.DEFINITIONS[match.pattern_id]
+        branches = [int(b) for b in (match.actual_geometry.get("branchIds") or [])]
+        refs = sorted(int(ref.branch_id) for ref in match.affected_palace_refs)
+
+        if definition.geometry_type == pt.GEOM_FLANK:
+            real = sorted(flank_by_pair.get(definition.flank_pair, ()))
+            if match.completeness == pt.COMPLETE:
+                if refs != real:
+                    problems.append(
+                        f"{match.pattern_id}: giáp ở {refs} nhưng dữ kiện chuẩn nói {real}")
+                if set(match.fact_ids) != flank_ids.get(definition.flank_pair, set()):
+                    problems.append(
+                        f"{match.pattern_id}: không trích đúng dữ kiện giáp chuẩn")
+            elif real:
+                problems.append(f"{match.pattern_id}: ABSENT nhưng bàn có thế giáp ở {real}")
+            continue
+
+        if definition.geometry_type == pt.GEOM_PALACE_STATE:
+            if match.completeness == pt.COMPLETE and refs != vcd_branches:
+                problems.append(
+                    f"{match.pattern_id}: vô chính diệu ở {refs} nhưng chart nói {vcd_branches}")
+            if match.completeness == pt.ABSENT and vcd_branches:
+                problems.append(f"{match.pattern_id}: ABSENT nhưng có cung vô chính diệu")
+            for fact_id in match.borrowed_star_fact_ids:
+                if fact_id not in borrowed_ids:
+                    problems.append(f"{match.pattern_id}: sao mượn {fact_id} không do Phase 2 cấp")
+            continue
+
+        # Star-frame cách: every required star must be resident *inside the declared frame*.
+        found = {code: fid for b in branches for code, fid in resident[b].items()
+                 if code in definition.required_stars}
+        for code in {c for c in match.actual_geometry.get("starBranches") or ()}:
+            if code not in found:
+                problems.append(f"{match.pattern_id}: khai {code} trong khung mà bàn không có")
+        for fact_id in set(match.actual_star_fact_ids) | set(match.resident_star_fact_ids):
+            if fact_id not in found.values():
+                problems.append(
+                    f"{match.pattern_id}: dùng {fact_id} nhưng sao đó không tọa thủ trong khung "
+                    f"{match.actual_geometry.get('axisId')}")
+        expected = pt.COMPLETE if len(found) == len(definition.required_stars) else (
+            pt.PARTIAL if found else pt.ABSENT)
+        if branches and set(match.actual_star_fact_ids) != set(found.values()):
+            problems.append(
+                f"{match.pattern_id}: trích {sorted(match.actual_star_fact_ids)} nhưng khung "
+                f"{match.actual_geometry.get('axisId')} thực sự giữ {sorted(found.values())}")
+        if branches and match.completeness != expected:
+            problems.append(
+                f"{match.pattern_id}: completeness={match.completeness} nhưng khung "
+                f"{match.actual_geometry.get('axisId')} có {sorted(found)} / "
+                f"{sorted(definition.required_stars)} → {expected}")
+        stated = {str(item.get("value")) for item in match.missing_requirements
+                  if item.get("kind") == pt.MISSING_STAR}
+        really = set(definition.required_stars) - set(found)
+        if branches and stated != really:
+            problems.append(
+                f"{match.pattern_id}: khai thiếu {sorted(stated)} nhưng thực sự thiếu "
+                f"{sorted(really)}")
+        if match.completeness != pt.ABSENT:
+            best = max((len({c for c in definition.required_stars
+                             if any(c in resident[b] for b in frame)})
+                        for _, frame in pt.candidate_frames(definition)), default=0)
+            if len(found) < best:
+                problems.append(
+                    f"{match.pattern_id}: chọn khung có {len(found)} sao trong khi có khung {best}")
+        for branch in refs:
+            if not any(fid in match.actual_star_fact_ids for fid in resident[branch].values()):
+                problems.append(f"{match.pattern_id}: chỉ vào cung {branch} không giữ sao nào của cách")
+
+    # --- the contexts that reference them ---------------------------------------------------------
+    known = {match.pattern_match_id for match in pattern_set.pattern_matches}
+    for palace_id, context in sorted(context_set.contexts_by_palace_id.items()):
+        facet = context.pattern_matches
+        if facet.status == pc.STATUS_NOT_EVALUATED or not context.completeness.patterns_checked:
+            problems.append(f"{palace_id}: cách cục vẫn NOT_EVALUATED sau khi Phase 3A chạy")
+        ids = list(facet.detail.get("patternMatchIds") or ())
+        if set(ids) - known:
+            problems.append(f"{palace_id}: tham chiếu match không tồn tại: {sorted(set(ids) - known)}")
+        expected_ids = [m.pattern_match_id
+                        for m in pattern_set.matches_for_branch(int(context.palace_ref.branch_id))]
+        if sorted(ids) != sorted(expected_ids):
+            problems.append(f"{palace_id}: tham chiếu {sorted(ids)} thay vì {sorted(expected_ids)}")
+        if ids and facet.status != pc.STATUS_PRESENT:
+            problems.append(f"{palace_id}: có match nhưng status là {facet.status}")
+        if not ids and facet.status == pc.STATUS_PRESENT:
+            problems.append(f"{palace_id}: không có match nào nhưng status là PRESENT")
+        if facet.detail.get("registryCoverageStatus") != pattern_set.registry_coverage_status:
+            problems.append(f"{palace_id}: không công bố phạm vi registry")
+    return problems
+
+
+def _phase3a_borrow_probe(pt):
+    """A real chart where the borrowed-star rule is the thing that decides the answer.
+
+    The shipped registry's chính-tinh cách use tam hợp **plus xung chiếu**, and that frame is closed
+    under opposition — so a vô-chính-diệu cung inside it always borrows from a cung that is also
+    inside it, and the borrow can never change a verdict. A trine-only frame is not closed, which is
+    the one shape where ``borrowed_star_policy`` actually bites. Built here rather than asserted,
+    because a rule with no executable case is a comment.
+
+    Returns ``(match, borrowed_star_code)`` or ``None``.
+    """
+    from fate_reader import palace_context as pc  # noqa: PLC0415
+
+    for case in CASES + PHASE3A_EXTRA_CASES:
+        chart = tuvi.build_chart(*case).to_dict()
+        context_set = pc.natal_palace_contexts(chart)
+        index = canon.canonical_facts(chart, None, all_periods=True)["index"]
+        engine = pt.PatternEngine(context_set, index)
+        for axis in pt.trine_axes():
+            for branch in axis:
+                for code in sorted(engine.borrowed_ids.get(branch, {})):
+                    if any(code in engine.resident_ids[b] for b in axis):
+                        continue
+                    partner = next(
+                        (c for b in sorted(axis) for c in sorted(engine.resident_ids[b])), None)
+                    if not partner or partner == code:
+                        continue
+                    probe = pt.PatternDefinition(
+                        pattern_id="PROBE_TRINE_BORROW", version="0.0", name_vi="probe",
+                        required_stars=(partner, code),
+                        required_geometry={"type": pt.GEOM_PALACE_TRINE, "members": "probe"},
+                        resident_star_requirement=pt.RESIDENT_REQUIRED,
+                        borrowed_star_policy=pt.BORROWED_DIAGNOSTIC,
+                        allowed_layers=(pc.LAYER_NATAL,), source_id="probe",
+                        authority=pt.AUTHORITY_ENGINE_FORMALIZED, source_status=pt.SOURCE_LOCKED,
+                        detection_rule_id="probe")
+                    match = engine._detect(probe)  # noqa: SLF001 — probing the rule is the point
+                    if match.borrowed_star_fact_ids:
+                        return match, code
+    return None
+
+
+def check_phase3a_pattern_engine() -> None:
+    """(31) Phase 3A: a cách cục either exists on this board or it does not, and nothing more.
+
+    The engine answers exactly one question — **is this structure here?** — and the tests are
+    arranged around the four ways that question gets silently upgraded into a different one: a
+    quality that changes a completeness, a borrowed star that completes a cách, a star from another
+    layer or another cell that counts anyway, and an "ABSENT" that means "we do not support that"
+    rather than "it is not there".
+    """
+    import copy  # noqa: PLC0415
+    import dataclasses  # noqa: PLC0415
+
+    from fate_reader import palace_context as pc, patterns as pt  # noqa: PLC0415
+
+    zyzy = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+
+    # --- B. Registry: ids unique, manifest honest, scope published ---------------------------------
+    ids = [d.pattern_id for d in pt.DEFINITION_LIST]
+    check(len(ids) == len(set(ids)), "phase3a: registry cách cục có pattern_id trùng nhau")
+    check(len(pt.DEFINITIONS) == len(pt.DEFINITION_LIST),
+          "phase3a: bảng tra registry mất định nghĩa so với danh sách")
+    manifest = pt.REGISTRY_MANIFEST
+    check(set(manifest.supported_pattern_ids) | set(manifest.source_pending_pattern_ids) == set(ids),
+          "phase3a: manifest không phủ hết registry — phạm vi quét bị giấu")
+    check(not (set(manifest.supported_pattern_ids) & set(manifest.source_pending_pattern_ids)),
+          "phase3a: một cách vừa được hỗ trợ vừa chưa khóa nguồn")
+    check(bool(manifest.unsupported_named_patterns),
+          "phase3a: phải liệt kê cách có tên mà engine cố ý không quét")
+    check(manifest.hash == pt.PatternRegistryManifest(
+        registry_id=manifest.registry_id, version=manifest.version,
+        supported_pattern_ids=manifest.supported_pattern_ids,
+        source_pending_pattern_ids=manifest.source_pending_pattern_ids,
+        unsupported_named_patterns=manifest.unsupported_named_patterns).hash,
+        "phase3a: hash manifest không tái lập được")
+    for definition in pt.DEFINITION_LIST:
+        check(definition.source_status in pt.SOURCE_STATES,
+              f"phase3a: {definition.pattern_id} không khai rõ trạng thái nguồn")
+        check(definition.allowed_layers == (pc.LAYER_NATAL,),
+              f"phase3a: {definition.pattern_id} phải khai lớp NATAL cho Phase 3A")
+        check(definition.borrowed_star_policy == pt.BORROWED_DIAGNOSTIC,
+              f"phase3a: {definition.pattern_id} cho phép sao mượn mà không có luật riêng có nguồn")
+        if definition.supported:
+            check(bool(definition.detection_rule_id) and bool(definition.source_id),
+                  f"phase3a: {definition.pattern_id} được hỗ trợ nhưng thiếu rule id hoặc source id")
+        else:
+            check(bool(definition.note),
+                  f"phase3a: {definition.pattern_id} chưa khóa nguồn thì phải nói thiếu gì")
+    for pattern_id in ("CU_NHAT", "NHAT_NGUYET", "PHU_TUONG", "LOC_QUYEN_KHOA"):
+        check(pattern_id in manifest.source_pending_pattern_ids,
+              f"phase3a: {pattern_id} chưa có định nghĩa khóa nguồn nên không được quét")
+    # A definition may not be invented from a pattern's name: an unknown star is refused outright.
+    try:
+        pt.PatternDefinition(
+            pattern_id="X", version="1.0", name_vi="X", required_stars=("KHONG_CO_SAO_NAY",),
+            required_geometry={"type": pt.GEOM_SAME_PALACE},
+            resident_star_requirement=pt.RESIDENT_REQUIRED,
+            borrowed_star_policy=pt.BORROWED_DIAGNOSTIC, allowed_layers=(pc.LAYER_NATAL,),
+            source_id="s", authority=pt.AUTHORITY_ENGINE_FORMALIZED,
+            source_status=pt.SOURCE_LOCKED, detection_rule_id="r")
+        check(False, "phase3a: định nghĩa với sao ngoài registry phải bị từ chối")
+    except pt.PatternError:
+        pass
+
+    # --- C. Geometry is the palace's, derived, and never 'somewhere on the chart' -------------------
+    axes = pt.trine_axes()
+    check(len(axes) == 4 and all(len(a) == 3 for a in axes),
+          f"phase3a: phải có đúng 4 trục tam hợp cung, đang là {axes}")
+    for axis in axes:
+        for branch in axis:
+            check(set(relations.trine_partners(branch)) | {branch} == set(axis),
+                  f"phase3a: trục {axis} không phải tam hợp cung của chi {branch}")
+    wide = pt.trine_opposition_axes()
+    check(len(wide) == 2 and all(len(a) == 6 for a in wide),
+          f"phase3a: tam hợp + xung chiếu phải cho 2 trục 6 cung, đang là {wide}")
+    for axis in wide:
+        for branch in axis:
+            check(relations.opposite(branch) in axis,
+                  f"phase3a: trục {axis} thiếu cung xung chiếu của {branch}")
+    check(str(pt.DEFINITIONS["TU_PHU_VU_TUONG"].required_geometry["geometryType"])
+          == str(pc.PALACE_TAM_HOP),
+          "phase3a: hình học cách cục phải mang kiểu tam hợp CUNG, không phải tam hợp chi Bát Tự")
+    try:
+        pc.reject_bazi_tam_hop(pc.BAZI_TAM_HOP, "phase3a geometry")
+        check(False, "phase3a: hình học Bát Tự phải bị từ chối ở lớp cách cục")
+    except TypeError:
+        pass
+
+    # --- D. The corpus: every Mệnh position, and all three completeness states ---------------------
+    # CASES alone lands Mệnh on seven of the twelve cells; the five extra hours fill the ring, so
+    # "every Mệnh position" is a fact about this corpus rather than a hope about that one.
+    corpus = [(f"{d}/{m}/{y} {h}h {g}", tuvi.build_chart(d, m, y, h, g, v).to_dict())
+              for d, m, y, h, g, v in CASES + PHASE3A_EXTRA_CASES] + [("6/5/1987 10h nữ", zyzy)]
+    menh_branches: set[int] = set()
+    states_seen: set[str] = set()
+    facet_states: set[str] = set()
+    vcd_seen = borrowed_seen = void_seen = partial_named = False
+    ty_ti_seen: set[str] = set()
+
+    for label, chart in corpus:
+        context_set, pattern_set = pt.natal_reading_model(chart)
+        problems = _phase3a_problems(chart, context_set, pattern_set, canon.canonical_facts(
+            chart, None, all_periods=True)["index"])
+        check(not problems, f"phase3a: {label} — {problems[:3]}")
+
+        check(pattern_set.snapshot_id == canon.report_snapshot(chart)["snapshotId"],
+              f"phase3a: {label} — bộ cách cục phải trỏ về snapshot hiện hành")
+        check(pattern_set.layer_signature == pc.LAYER_NATAL,
+              f"phase3a: {label} — Phase 3A chỉ dựng lớp nguyên cục")
+        check(len(pattern_set.pattern_matches) == len(pt.REGISTRY_MANIFEST.supported_pattern_ids),
+              f"phase3a: {label} — mỗi cách được hỗ trợ phải có đúng một match")
+
+        menh_branches.add(int(context_set.contexts_by_palace_id["MENH"].palace_ref.branch_id))
+        for match in pattern_set.pattern_matches:
+            states_seen.add(match.completeness)
+            if match.completeness == pt.PARTIAL and match.missing_requirements:
+                partial_named = True
+        for context in context_set.contexts_by_palace_id.values():
+            facet_states.add(context.pattern_matches.status)
+            code = context.palace_ref.branch_code
+            if code in ("TY", "TI"):
+                ty_ti_seen.add(code)
+        vcd = next(m for m in pattern_set.pattern_matches if m.pattern_id == "VO_CHINH_DIEU")
+        vcd_seen = vcd_seen or vcd.completeness == pt.COMPLETE
+        borrowed_seen = borrowed_seen or bool(vcd.borrowed_star_fact_ids)
+        void_seen = void_seen or bool(canon.void_facts(chart))
+
+    check(len(menh_branches) == 12,
+          f"phase3a: corpus phải phủ đủ 12 vị trí Mệnh, đang có {sorted(menh_branches)}")
+    for state in (pt.COMPLETE, pt.PARTIAL, pt.ABSENT):
+        check(state in states_seen, f"phase3a: corpus không có ca nào {state}")
+    check(partial_named, "phase3a: PARTIAL phải nói rõ thiếu thành phần nào")
+    check(pc.STATUS_NOT_EVALUATED not in facet_states,
+          "phase3a: không cung nguyên cục nào được còn NOT_EVALUATED sau khi quét")
+    check({pc.STATUS_PRESENT, pc.STATUS_ABSENT} <= facet_states,
+          f"phase3a: corpus phải có cả cung khớp lẫn cung không khớp, đang là {facet_states}")
+    check(vcd_seen and borrowed_seen, "phase3a: corpus phải có vô chính diệu và sao mượn")
+    check(void_seen, "phase3a: corpus phải có Tuần/Triệt trên bàn (chỉ ghi nhận, chưa định phẩm)")
+    check(ty_ti_seen == {"TY", "TI"}, "phase3a: corpus phải phân biệt Tý và Tỵ")
+
+    # --- E. Determinism, and no drift into the existing report -------------------------------------
+    before = canon.report_snapshot(zyzy)["snapshotId"]
+    contexts, pattern_set = pt.natal_reading_model(zyzy)
+    check(canon.report_snapshot(zyzy)["snapshotId"] == before,
+          "phase3a: quét cách cục không được làm đổi snapshot")
+    first = json.dumps(pattern_set.to_dict(), ensure_ascii=False, sort_keys=True)
+    second = json.dumps(pt.natal_reading_model(zyzy)[1].to_dict(), ensure_ascii=False, sort_keys=True)
+    check(first == second, "phase3a: quét lại cùng một lá số phải cho kết quả y hệt")
+    # Phase 2's own builder is untouched — anyone who only ran Phase 2 still gets NOT_EVALUATED.
+    phase2 = pc.natal_palace_contexts(zyzy)
+    check(all(c.pattern_matches.status == pc.STATUS_NOT_EVALUATED
+              for c in phase2.contexts_by_palace_id.values()),
+          "phase3a: Phase 2 vẫn phải trả NOT_EVALUATED khi engine chưa chạy")
+    # …and the match set never copies a canonical value it should be citing.
+    blob = json.dumps(pattern_set.to_dict(), ensure_ascii=False)
+    for leaked in ('"brightness"', '"transformationVi"', '"void"'):
+        check(leaked not in blob,
+              f"phase3a: bộ cách cục đang sao chép giá trị định phẩm ({leaked})")
+
+    # --- F. Detection is not qualification ----------------------------------------------------------
+    honest = next(m for m in pattern_set.pattern_matches if m.completeness == pt.COMPLETE)
+    for word in sorted(pt.FORBIDDEN_QUALIFICATIONS):
+        try:
+            dataclasses.replace(honest, qualification_status=word)
+            check(False, f"phase3a: định phẩm {word} phải bị từ chối trong Phase 3A")
+        except pt.PatternQualificationLeak:
+            pass
+    check(all(m.qualification_status == pt.QUALIFICATION_NOT_EVALUATED
+              for m in pattern_set.pattern_matches),
+          "phase3a: mọi match phải mang qualification_status = NOT_EVALUATED")
+    # A Tuần/Triệt or a tứ hóa may not reach a completeness verdict at all.
+    for family in (canon.FAMILY_VOID_POSITION, canon.FAMILY_TRANSFORMATION):
+        bad = next((f.fact_id for f in canon.fact_objects(zyzy) if f.family == family), None)
+        check(bad is not None, f"phase3a: lá số mẫu phải có dữ kiện {family} để chạy kiểm tra")
+        if bad:
+            try:
+                dataclasses.replace(honest, fact_ids=honest.fact_ids + (bad,))
+                check(False, f"phase3a: dữ kiện {family} không được vào một match")
+            except pt.PatternGeometryLeak:
+                pass
+
+    # --- G. Chart level: one match, many referring palaces ------------------------------------------
+    multi = next((m for m in pattern_set.pattern_matches if len(m.affected_palace_refs) > 1), None)
+    check(multi is not None, "phase3a: lá số mẫu phải có cách trải trên nhiều cung")
+    if multi is not None:
+        holders = [c for c in contexts.contexts_by_palace_id.values()
+                   if multi.pattern_match_id in (c.pattern_matches.detail.get("patternMatchIds") or ())]
+        check(len(holders) == len(multi.affected_palace_refs),
+              "phase3a: các cung phải cùng trỏ về một pattern_match_id, không mỗi cung một bản")
+        check(len({m.pattern_match_id for m in pattern_set.pattern_matches
+                   if m.pattern_id == multi.pattern_id}) == 1,
+              "phase3a: một cách nhiều cung vẫn chỉ được có một match")
+
+    # --- H. ABSENT is scoped, never 'Tử Vi has no cách cục' ------------------------------------------
+    absent_facet = next((c.pattern_matches for c in contexts.contexts_by_palace_id.values()
+                         if c.pattern_matches.status == pc.STATUS_ABSENT), None)
+    if absent_facet is not None:
+        check(absent_facet.detail.get("registryCoverageStatus") == pt.COVERAGE_SOURCE_PENDING,
+              "phase3a: cung ABSENT phải công bố registry còn nguồn treo")
+        check(bool(absent_facet.detail.get("sourcePendingPatternIds")),
+              "phase3a: cung ABSENT phải nói còn cách nào chưa đánh giá được")
+        check(not absent_facet.fact_ids, "phase3a: facet ABSENT không được mang fact id")
+    check(pattern_set.registry_coverage_status == pt.COVERAGE_SOURCE_PENDING,
+          "phase3a: còn định nghĩa chưa khóa nguồn thì coverage phải là SOURCE_PENDING")
+
+    # --- I. Flank and VCD reuse Phase 2, never a second resolver ------------------------------------
+    flank = next(m for m in pattern_set.pattern_matches if m.pattern_id == "GIAP_KINH_DA")
+    if flank.completeness == pt.COMPLETE:
+        canonical = {f.fact_id for f in canon.flank_facts(zyzy)
+                     if str(f.detail.get("pair")) == "KINH_DA"
+                     and str(f.detail.get("kind")) == canon.KIND_NATAL}
+        check(set(flank.fact_ids) == canonical,
+              "phase3a: cách giáp phải trích đúng dữ kiện giáp chuẩn, không tự tính lại")
+    vcd = next(m for m in pattern_set.pattern_matches if m.pattern_id == "VO_CHINH_DIEU")
+    check(sorted(int(r.branch_id) for r in vcd.affected_palace_refs)
+          == sorted(synthesis.vo_chinh_dieu_sources(zyzy)),
+          "phase3a: cách vô chính diệu phải trùng đúng dữ kiện Phase 2, không có resolver thứ hai")
+    for fact_id in vcd.borrowed_star_fact_ids:
+        check(any(fact_id == s.star_fact_id
+                  for c in contexts.contexts_by_palace_id.values()
+                  for s in c.borrowed_star_facts),
+              "phase3a: sao mượn trong cách VCD không do Phase 2 cấp")
+
+    # --- J. Mutations: twelve breaks, each killed by a named check ------------------------------------
+    index = canon.canonical_facts(zyzy, None, all_periods=True)["index"]
+    check(not _phase3a_problems(zyzy, contexts, pattern_set, index),
+          "phase3a: bộ đúng mà verifier vẫn báo lỗi — mutation test sẽ vô nghĩa")
+
+    def mutate(matches) -> object:
+        return dataclasses.replace(pattern_set, pattern_matches=tuple(matches))
+
+    def killed(name: str, mutated_set=None, mutated_contexts=None) -> None:
+        problems = _phase3a_problems(zyzy, mutated_contexts or contexts,
+                                     mutated_set or pattern_set, index)
+        check(bool(problems), f"phase3a: mutation {name} không bị test nào bắt")
+
+    group = next(m for m in pattern_set.pattern_matches
+                 if m.pattern_id == "TU_PHU_VU_TUONG" and m.completeness == pt.COMPLETE)
+    others = [m for m in pattern_set.pattern_matches if m.pattern_id != group.pattern_id]
+
+    # M1 — a required star dropped, but the cách still calls itself COMPLETE.
+    killed("M1 (mất một sao bắt buộc)", mutate(others + [dataclasses.replace(
+        group, actual_star_fact_ids=group.actual_star_fact_ids[:-1],
+        resident_star_fact_ids=group.resident_star_fact_ids[:-1])]))
+
+    # M2 — a star that is not part of the cách counted towards it.
+    stranger = next(f.fact_id for f in canon.star_position_facts(zyzy)
+                    if str(f.detail.get("kind")) == canon.KIND_NATAL
+                    and f.fact_id not in group.actual_star_fact_ids
+                    and str(f.detail["starCode"]) not in group.required_stars)
+    killed("M2 (thêm sao lạ vào cách)", mutate(others + [dataclasses.replace(
+        group, actual_star_fact_ids=group.actual_star_fact_ids + (stranger,))]))
+
+    # M3 — the right stars, the wrong geometry: the frame is moved off the cells they stand on.
+    wrong_axis = next(axis for axis in pt.trine_opposition_axes()
+                      if set(axis) != set(group.actual_geometry["branchIds"]))
+    killed("M3 (đúng sao, sai hình học)", mutate(others + [dataclasses.replace(
+        group, actual_geometry={**group.actual_geometry, "branchIds": list(wrong_axis)})]))
+
+    # M4 — a lưu-niên star completing a natal cách.
+    luu = next(f.fact_id for f in canon.star_position_facts(zyzy)
+               if str(f.detail.get("kind")) == canon.KIND_LUU)
+    killed("M4 (hoàn thành bằng sao lớp lưu)", mutate(others + [dataclasses.replace(
+        group, actual_star_fact_ids=group.actual_star_fact_ids + (luu,),
+        fact_ids=group.fact_ids + (luu,))]))
+
+    # M5 — a borrowed star promoted to a resident one to finish a cách.
+    borrowed_star = next((s for c in contexts.contexts_by_palace_id.values()
+                          for s in c.borrowed_star_facts), None)
+    check(borrowed_star is not None, "phase3a: lá số mẫu phải có sao mượn để chạy mutation M5")
+    if borrowed_star is not None:
+        # The synthetic borrowed id belongs to no allowed fact family, so the match refuses to hold
+        # it at all — the strongest form of "killed".
+        try:
+            dataclasses.replace(
+                group, resident_star_fact_ids=group.resident_star_fact_ids + (borrowed_star.fact_id,),
+                fact_ids=group.fact_ids + (borrowed_star.fact_id,))
+            check(False, "phase3a: mutation M5 (sao mượn thành sao tọa thủ) phải bị từ chối")
+        except pt.PatternGeometryLeak:
+            pass
+        # …and lending the star's *own* id into a cách it does not stand in is caught too.
+        outsider = next(
+            (fid for c in contexts.contexts_by_palace_id.values() for s in c.borrowed_star_facts
+             for fid in (s.star_fact_id,)
+             if fid not in group.actual_star_fact_ids), None)
+        if outsider:
+            killed("M5b (mượn sao của cung khác vào cách)", mutate(others + [dataclasses.replace(
+                group, resident_star_fact_ids=group.resident_star_fact_ids + (outsider,),
+                actual_star_fact_ids=group.actual_star_fact_ids + (outsider,))]))
+        check(all(d.borrowed_star_policy == pt.BORROWED_DIAGNOSTIC for d in pt.DEFINITION_LIST),
+              "phase3a: không định nghĩa nào được cho sao mượn hoàn thành cách mà thiếu nguồn")
+
+    # …and the rule is exercised, not merely declared. A trine-only cách is *not* closed under
+    # xung chiếu, so a vô-chính-diệu cung inside it can borrow a required chính tinh from outside —
+    # the one shape where the borrow policy actually decides the answer. It must decide PARTIAL.
+    borrow_probe = _phase3a_borrow_probe(pt)
+    check(borrow_probe is not None,
+          "phase3a: không dựng được ca kiểm thử cho luật sao mượn — luật sẽ không được chạy")
+    if borrow_probe is not None:
+        probe_match, probe_code = borrow_probe
+        check(probe_match.completeness == pt.PARTIAL,
+              f"phase3a: sao mượn đã hoàn thành cách ({probe_match.completeness}) — "
+              f"borrowed_star_policy=DIAGNOSTIC bị bỏ qua")
+        check(any(item.get("kind") == pt.MISSING_RESIDENT and item.get("value") == probe_code
+                  for item in probe_match.missing_requirements),
+              "phase3a: thiếu vì chỉ có sao mượn thì phải nói đúng lý do đó")
+        check(bool(probe_match.borrowed_star_fact_ids),
+              "phase3a: sao mượn phải được ghi làm chẩn đoán chứ không bị bỏ đi")
+
+    # M6 — the same cách matched twice, one copy per palace. Refused at construction.
+    try:
+        pt.NatalPatternSet(
+            snapshot_id=pattern_set.snapshot_id, layer_signature=pattern_set.layer_signature,
+            pattern_matches=pattern_set.pattern_matches + (group,),
+            detection_version=pt.DETECTION_VERSION,
+            registry_coverage_status=pattern_set.registry_coverage_status,
+            manifest=pt.REGISTRY_MANIFEST)
+        check(False, "phase3a: mutation M6 (một cách hai match) phải bị từ chối ngay khi dựng")
+    except pt.PatternError:
+        pass
+
+    # M7 — a palace left NOT_EVALUATED after the scan.
+    stale = dict(contexts.contexts_by_palace_id)
+    victim = stale["MENH"]
+    stale["MENH"] = dataclasses.replace(
+        victim,
+        pattern_matches=pc.PalaceFacet(name="pattern_matches", status=pc.STATUS_NOT_EVALUATED,
+                                       palace_refs=(victim.palace_ref,),
+                                       detail={"patternsChecked": False}),
+        completeness=dataclasses.replace(victim.completeness, patterns_checked=False))
+    killed("M7 (còn NOT_EVALUATED sau khi quét)", mutated_contexts=pc.NatalPalaceContextSet(
+        snapshot_id=contexts.snapshot_id, layer_signature=contexts.layer_signature,
+        contexts_by_palace_id=stale))
+
+    # M8 — an unsupported cách quietly read as ABSENT: coverage rounded up to complete.
+    killed("M8 (giấu phạm vi registry)", dataclasses.replace(
+        pattern_set, registry_coverage_status=pt.COVERAGE_COMPLETE))
+
+    # M9 — a source-pending definition evaluated as if it were verified.
+    pending = pt.DEFINITIONS["CU_NHAT"]
+    killed("M9 (định nghĩa treo nguồn bị coi là đã khóa)", mutate(
+        list(pattern_set.pattern_matches) + [dataclasses.replace(
+            group, pattern_id=pending.pattern_id,
+            pattern_match_id=group.pattern_match_id + ":CU_NHAT")]))
+
+    # M10 — a quality changing a completeness. Both halves are refused at construction.
+    try:
+        dataclasses.replace(group, completeness=pt.PARTIAL, missing_requirements=())
+        check(False, "phase3a: mutation M10 (PARTIAL mà không nói thiếu gì) phải bị từ chối")
+    except pt.PatternError:
+        pass
+    try:
+        dataclasses.replace(group, completeness=pt.COMPLETE, missing_requirements=(
+            {"kind": pt.MISSING_STAR, "value": "TU_VI", "reason": "Hóa Kỵ"},))
+        check(False, "phase3a: mutation M10b (COMPLETE mà vẫn thiếu) phải bị từ chối")
+    except pt.PatternError:
+        pass
+
+    # M11 — a flanking cách computed from two star positions instead of the canonical flank fact.
+    if flank.completeness == pt.COMPLETE:
+        forged = tuple(f.fact_id for f in canon.star_position_facts(zyzy)
+                       if str(f.detail.get("starCode")) in ("KINH_DUONG", "DA_LA")
+                       and str(f.detail.get("kind")) == canon.KIND_NATAL)
+        killed("M11 (bỏ qua flank resolver chuẩn)", mutate(
+            [m for m in pattern_set.pattern_matches if m.pattern_id != flank.pattern_id]
+            + [dataclasses.replace(flank, fact_ids=forged)]))
+
+    # M12 — two definitions sharing a pattern id.
+    duplicated = pt.DEFINITION_LIST + (pt.DEFINITIONS["SAT_PHA_THAM"],)
+    dup_ids = [d.pattern_id for d in duplicated]
+    check(len(dup_ids) != len(set(dup_ids)),
+          "phase3a: mutation M12 (trùng pattern_id) phải phát hiện được từ danh sách registry")
+    dup_map = {d.pattern_id: d for d in duplicated}
+    check(len(dup_map) != len(duplicated),
+          "phase3a: registry phải bắt được pattern_id trùng khi dựng bảng tra")
+
+    # --- K. Nothing narrative, and the shipped report is untouched ------------------------------------
+    source = (Path(__file__).resolve().parents[1] / "fate_reader" / "patterns.py").read_text(
+        encoding="utf-8")
+    for banned in ("import llm", "from . import llm", "openai", "render_", "def narrative"):
+        check(banned not in source,
+              f"phase3a: Pattern Engine không được dính tới lớp văn bản ({banned})")
+    check("brightness" not in source.split('"""')[-1],
+          "phase3a: engine không được đọc độ sáng — đó là nguyên liệu định phẩm của Phase 3B")
+    brief_before = json.dumps(_chart_brief(zyzy), ensure_ascii=False, sort_keys=True)
+    pt.natal_reading_model(zyzy)
+    check(json.dumps(_chart_brief(zyzy), ensure_ascii=False, sort_keys=True) == brief_before,
+          "phase3a: quét cách cục không được làm đổi bản tóm tắt mà báo cáo đang dùng")
+    copy.deepcopy(pattern_set)  # the whole set must survive a deep copy — no live chart references
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -5125,6 +5739,7 @@ def main() -> int:
     check_pdf_never_truncates()
     check_phase1_foundation()
     check_phase2_palace_context()
+    check_phase3a_pattern_engine()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()
@@ -5269,8 +5884,20 @@ def main() -> int:
         "chiếu / giáp cung / tứ hóa / Tuần–Triệt / vô chính diệu đều được kiểm và khai rõ trạng "
         "thái, tam hợp cung là hình học riêng (không mượn PARTIAL/COMPLETE của quan hệ chi Bát "
         "Tự), tứ hóa chỉ vào context khi đúng cả lớp lẫn vận, sao mượn không bao giờ thành sao tọa "
-        "thủ, cách cục vẫn là NOT_EVALUATED (khác hẳn ABSENT) vì Pattern Engine thuộc Phase 3A, "
-        "context chỉ tham chiếu fact id của snapshot hiện hành và 10 mutation M1–M10 đều bị bắt."
+        "thủ, cách cục vẫn là NOT_EVALUATED (khác hẳn ABSENT) khi chỉ chạy Phase 2, "
+        "context chỉ tham chiếu fact id của snapshot hiện hành và 10 mutation M1–M10 đều bị bắt; "
+        "và Phase 3A quét cách cục một lần ở cấp lá số — "
+        f"{len(patterns.REGISTRY_MANIFEST.supported_pattern_ids)} cách được hỗ trợ "
+        f"(registry {patterns.REGISTRY_ID}@{patterns.REGISTRY_VERSION}, hash "
+        f"{patterns.REGISTRY_MANIFEST.hash}), "
+        f"{len(patterns.REGISTRY_MANIFEST.source_pending_pattern_ids)} cách còn treo nguồn được "
+        "công bố chứ không bị đoán từ tên, một cách nhiều cung vẫn chỉ có một PatternMatch mà các "
+        "cung cùng trỏ về, hình học là hình học CUNG được suy ra chứ không phải 'sao xuất hiện đâu "
+        "đó trên bàn', sao mượn không hoàn thành cách nào, không cách nào hoàn thành bằng dữ kiện "
+        "lớp lưu, giáp cách và vô chính diệu đọc thẳng dữ kiện chuẩn của Phase 2 chứ không có "
+        "resolver thứ hai, độ sáng / Tuần–Triệt / tứ hóa bị chặn khỏi mọi phán định tồn tại "
+        "(định phẩm là Phase 3B), ABSENT luôn đi kèm phạm vi registry, không cung nguyên cục nào "
+        "còn NOT_EVALUATED, và 12 mutation M1–M12 đều bị bắt."
     )
     return 0
 

@@ -31,6 +31,7 @@ webapp/fate_reader/
   foundation.py                     # PHASE 1 — the foundation facts SECTION 2 rests on: YinYangProfile (âm/dương × giới tính → chiều đại vận), MenhCucRelationFact (the 25-pair ngũ hành matrix), TuViTrangSinhFact (the cục-keyed twelve-stage ring, kept a *different type* from the Bát Tự one), the ContextFacet status vocabulary (PRESENT / ABSENT / NOT_APPLICABLE / NOT_EVALUATED / SOURCE_PENDING) and NatalFoundationContext. References canonical facts; copies none. Also the single source of the Cục → Trường Sinh start table that tuvi.py imports
   section2.py                       # PHASE 1 — "Nền tảng tổng thể" as a four-part section built from those facts, each clause carrying a claim
   palace_context.py                 # PHASE 2 — the READ MODEL for reading one cung: PalaceRef, LayerScope, PalaceFacet, BorrowedStarFact, PalaceReadingContext (bản cung / tam hợp / xung chiếu / giáp cung / tứ hóa / Tuần–Triệt / mượn sao / cách cục), PalaceContextCompleteness and NatalPalaceContextSet (exactly twelve). Cites canonical fact ids, recomputes nothing, and keeps the Tử Vi palace trine a different type from the Bát Tự branch tam hợp
+  patterns.py                       # PHASE 3A — the PATTERN ENGINE: PatternDefinition (a versioned, hashed registry of cách cục with source_id/authority/source_status), PatternMatch (required vs actual stars, typed palace geometry, layer, resident vs borrowed, affected palaces, COMPLETE/PARTIAL/ABSENT and a qualification_status that may only ever be NOT_EVALUATED), NatalPatternSet (one match per cách per chart) and PatternRegistryManifest (what is scanned, what is SOURCE_PENDING, what is out of scope). Detects existence only: a brightness, a Tuần/Triệt or a tứ hóa fact cannot enter a match at all — that is Phase 3B. Reuses Phase 2's flank and vô-chính-diệu facts rather than writing a second resolver
   claims.py                         # APPROVED + REJECTED CLAIMS and the [[CLAIM:id]] token layer: a technical clause is engine-authored and substituted by a deterministic renderer, so it is never parsed back out of prose. Every clause traces to exactly one claim_id with its fact_ids, rule_id, layer_signature and snapshot_id; every refusal carries violation_code, reason, section and (where one exists) the approved replacement that must appear instead
   synthesis.py                      # the ruleset layer: module source table, cycles and palace maps (a palace name is DERIVED, never stored), machine-readable propositions, the whitelist of named interaction rules (each with output_type, allowed_conclusions and exceptions), the canonical state of every contested combination, the synthesis licence that enforces "two facts need a rule" in code, transformation records keyed by source_cycle_id, the provenance trace, the three palace tokens, the reader-facing basis appendix, and the narrative validator
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
@@ -58,6 +59,7 @@ webapp/tools/
   fate_reader_dependency_report.py  # dev-only: the §1 provenance trace (--trace), what the ruleset refactor removed, what replaced it, every synthesis record for a chart, and every combination still returning NO_SYNTHESIS_RULE (--json for the machine-readable form)
   fate_reader_audit_artifacts.py    # dev-only: writes canonical_facts.json / approved_claims.json / execution_trace.json / snapshot.json for the audit fixture, so two builds are diffed as facts rather than as PDFs
   fate_reader_phase2_package.py     # dev-only: the Phase 2 review package — summary, schema, the fixture's twelve contexts, facet coverage, test + mutation results, the semantic diff against a baseline fingerprint (--fingerprint writes one), the open findings and the snapshot reference
+  fate_reader_phase3a_package.py    # dev-only: the Phase 3A review package — the pattern registry and its manifest hash, every definition with its source status, the fixture's chart-level matches, the per-cung references, the twelve mutation results, corpus coverage (Mệnh on all twelve cells), the semantic diff against a baseline fingerprint, the findings and the snapshot reference; exits non-zero unless every acceptance criterion holds
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -3853,7 +3855,7 @@ and it always carries one of five statuses:
 | `PRESENT` | Looked, and found. `fact_ids` says what. |
 | `ABSENT` | **Looked, and there is none.** A statement a reader may rely on. |
 | `NOT_APPLICABLE` | The question does not arise — mượn sao at a palace that has its own chính tinh. |
-| `NOT_EVALUATED` | **Nobody looked yet.** Exactly one facet is here in Phase 2: `pattern_matches`. |
+| `NOT_EVALUATED` | **Nobody looked yet.** Exactly one facet is here after Phase 2 alone: `pattern_matches`, until Phase 3A's engine runs. |
 | `SOURCE_PENDING` | Deterministic placement whose doctrine is not edition-locked. |
 
 `ABSENT` and `NOT_EVALUATED` are the distinction the whole vocabulary exists for, and it is enforced
@@ -3871,7 +3873,7 @@ unknown word all raise `FacetStatusError`), and a facet that says `ABSENT`, `NOT
 | `transformations` | tứ hóa whose own `layer` **and** `sourceCycleId` match the scope |
 | `void_modifiers` | Tuần / Triệt **position only**; `interpretation` is always `null` |
 | `borrowed_stars` | the vô chính diệu loan as `BorrowedStarFact` records, else `NOT_APPLICABLE` |
-| `pattern_matches` | always `NOT_EVALUATED` — the Pattern Engine is Phase 3A |
+| `pattern_matches` | `NOT_EVALUATED` from the builder; Phase 3A's engine replaces it with the chart-level `pattern_match_id`s this cung takes part in — see [Phase 3A](#phase-3a--deterministic-pattern-detection-patternspy) |
 
 ### Four distinctions the structure enforces
 
@@ -3934,3 +3936,155 @@ facet, `pattern_matches` marked `ABSENT`, `patterns_checked` set true, a duplica
 dropped provenance. `webapp/tools/fate_reader_phase2_package.py` re-runs them and reports what it
 observed — **13/13 killed**, suite green, and a semantic diff against the pre-change fingerprint with
 **0 unexpected changes, 0 removed facts, 0 changed facts** across all nine charts.
+
+## Phase 3A — deterministic pattern detection: `patterns.py`
+
+Phase 3A answers **one** question about a cách cục, and is built so it cannot answer the next one:
+
+> Does this structure **exist** on this board?
+
+Not whether it is strong, broken, lucky, worth a sentence, or diminished by a Hóa Kỵ. That is Phase
+3B, and the separation is the whole point — a cách that reads `PARTIAL` because a Tuần cut it looks
+exactly like a cách that is genuinely missing a star, and no later reader can tell which happened.
+
+```
+NatalPalaceContextSet  →  PatternEngine  →  NatalPatternSet  →  PatternMatch ids
+                                                             ↘  PalaceReadingContexts reference them
+```
+
+### The engine is chart-level, and each cách is matched once
+
+A cách that spans three cung is **one** `PatternMatch` that three palaces reference by id — never
+three copies free to drift apart. `PatternEngine` is constructed from the whole
+`NatalPalaceContextSet`, so it can only see what Phase 2 already decided: which star facts are
+resident, which are borrowed, which cells are flanked, which palaces are vô chính diệu. It never
+touches the chart's star placement and therefore cannot develop a second opinion about it.
+`NatalPatternSet` refuses at construction to hold two matches for one `pattern_id`.
+
+`with_pattern_matches()` returns a **new** context set carrying the references.
+`PalaceContextBuilder` is untouched, so Phase 2's own output still says `NOT_EVALUATED` — which
+stays the truth for anyone who only ran Phase 2. `patterns.natal_reading_model(chart)` returns the
+joined pair, and is what a Phase 3B consumer should ask for.
+
+### Detection is not qualification, and it is enforced twice
+
+- `PatternMatch.__post_init__` raises `PatternQualificationLeak` for any `qualification_status`
+  other than `NOT_EVALUATED`. `QUALIFIED`, `WEAKENED`, `STRONG`, `GOOD`, `BAD`, `BROKEN`,
+  `AUSPICIOUS`, `INAUSPICIOUS` are named in `FORBIDDEN_QUALIFICATIONS` so the merge cannot be made
+  quietly.
+- A match may only rest on the two fact families that describe **where things are** —
+  `star_position` and `flanked_branch`. A `void_position` or `transformation` fact id raises
+  `PatternGeometryLeak`. A brightness grade travels inside a star fact's `detail`, and this module
+  reads star fact **ids** and never their values.
+
+So a Tuần/Triệt, a tứ hóa and a độ sáng are all structurally incapable of changing a completeness.
+They are Phase 3B's ingredients, recorded by Phase 2 and left alone here.
+
+### Geometry is typed palace geometry, derived
+
+Frames come from `relations.trine_partners` and `relations.opposite`, not from a list:
+
+| Geometry | Frames | Used by |
+| -------- | ------ | ------- |
+| `PALACE_TRINE` | 4 axes of 3 cells | — (available; the shipped chính-tinh cách use the wider one) |
+| `PALACE_TRINE_WITH_OPPOSITION` | 2 axes of 6 cells | Tử Phủ Vũ Tướng, Sát Phá Tham, Cơ Nguyệt Đồng Lương |
+| `SAME_PALACE` | 12 single cells | Không Kiếp đồng cung, Hỏa Linh đồng cung |
+| `FIXED_BRANCH` | the cells the definition names | Mã đầu đới kiếm (Kình Dương cư Ngọ) |
+| `FLANK` | the canonical flank facts themselves | the six giáp cách |
+| `PALACE_STATE` | the palaces in that state | Vô chính diệu |
+
+A required star counts **only where it is resident inside the declared frame**. "The stars appear
+somewhere on the chart" is not a frame and there is no way to express it, which is the difference
+between this engine and `tuvi._CHINH_TINH_FAMILIES` — see finding P3A-F2. `reject_bazi_tam_hop()`
+still guards the other direction: the Bát Tự branch grouping with its `PARTIAL`/`COMPLETE` states is
+a different question and may not be used here.
+
+### Completeness, and what `missing_requirements` has to say
+
+| State | Means |
+| ----- | ----- |
+| `COMPLETE` | every required star resident in one frame. `missing_requirements` must be empty. |
+| `PARTIAL` | some, not all. `missing_requirements` must name each one and why. |
+| `ABSENT` | no frame holds any of them. No affected palaces. |
+
+Both halves are invariants: `COMPLETE` with a missing requirement and `PARTIAL` with none are both
+refused at construction. The engine picks the frame that satisfies the most required stars,
+tie-broken deterministically, and a test asserts no better frame existed.
+
+### Flank cách and vô chính diệu are cited, never re-detected
+
+Giáp cách read the canonical flank facts Phase 2 already surfaces (`canon.flank_facts`), and vô
+chính diệu reads Phase 2's own `borrowed_stars` facet. A second resolver is a second answer, and the
+second answer is the one nobody tests. The suite re-derives both from the canonical layer and
+compares.
+
+### A borrowed star does not complete a cách
+
+Every shipped definition declares `borrowed_star_policy = DIAGNOSTIC`: a borrowed star inside a
+frame is **recorded** in `borrowed_star_fact_ids` and named in `missing_requirements` as the reason
+a cách is only `PARTIAL`. `ALLOWED` exists but a definition may not use it without a locked source,
+and the dataclass refuses the combination.
+
+Worth knowing (finding P3A-F4): for the shipped chính-tinh cách the policy cannot change any answer,
+because tam hợp + xung chiếu is closed under opposition — a vô-chính-diệu cung inside the frame
+always borrows from a cung also inside it. The rule is still exercised, by a trine-only probe the
+suite builds from a real chart, so it is tested rather than merely declared.
+
+### The registry publishes its scope instead of implying it
+
+`PatternDefinition` is versioned, hashed, and carries `source_id`, `authority` and `source_status`.
+Only `LOCKED` definitions are evaluated:
+
+| | |
+| - | - |
+| Supported (13) | Tử Phủ Vũ Tướng, Sát Phá Tham, Cơ Nguyệt Đồng Lương, Không Kiếp đồng cung, Hỏa Linh đồng cung, Mã đầu đới kiếm, the six giáp cách (Kình Đà, Không Kiếp, Hỏa Linh, Tả Hữu, Xương Khúc, Khôi Việt), Vô chính diệu |
+| `SOURCE_PENDING` (4) | **Cự Nhật** — the app's two existing detectors disagree and the Dần/Thân condition is not locked anywhere; **Nhật Nguyệt** — prose and the brightness table only; **Phủ Tướng** — no definition exists in the codebase at all; **Lộc–Quyền–Khoa** — layer, seating vs hội chiếu, geometry and whether all three are required are all undecided |
+| Out of scope | `tuvi._CHINH_TINH_FAMILIES`' whole-board matching, and the lưu-niên copies of Kình Đà giáp / Mã đầu đới kiếm (a cách on another layer needs its own match) |
+
+None of the four pending definitions was guessed from its name — that is exactly what §4 of the
+brief forbids, and it is the reason `LOC_QUYEN_KHOA` is declared and not detected rather than
+detected badly.
+
+Because that list is non-empty, `NatalPatternSet.registry_coverage_status` is `SOURCE_PENDING`, and
+every palace facet carries it. **This is what keeps `ABSENT` honest:** it means "scanned the
+supported registry and found nothing", never "this chart has no cách cục". A cung holding a star
+that a pending definition names gets `SOURCE_PENDING` rather than `ABSENT`, with the pending ids
+listed.
+
+### After the scan
+
+| Facet status | When |
+| ------------ | ---- |
+| `PRESENT` | at least one match names this cung; `fact_ids` cites their facts |
+| `SOURCE_PENDING` | no supported match, but this cung holds a star a pending definition names |
+| `ABSENT` | scanned the supported registry, nothing matched — with the scope attached |
+
+`patterns_checked` becomes `true` and no natal cung is left `NOT_EVALUATED`. Overall completeness
+stays `SOURCE_PENDING`, unchanged, because `star_placement_source` is still open in the ruleset.
+
+The pattern set references the current `snapshot_id` and is **not** folded into the snapshot hash —
+`UNIFIED_SEMANTIC_SNAPSHOT_REQUIRED_BEFORE_AUTHORITATIVE_REPORT_COMPOSITION` still stands, and
+scanning does not move the snapshot.
+
+### Nothing narrative
+
+Phase 3A detects, traces and tests. It writes no prose, calls no model, changes no PDF and does not
+reach the report: the shipped chart brief is byte-identical after a scan, and a test asserts the
+module cannot import the LLM layer. The audit rendering in
+`webapp/tools/fate_reader_phase3a_package.py` is the only human-readable output.
+
+### Tests — `check_phase3a_pattern_engine()`
+
+A corpus of **14 charts** puts Mệnh on all twelve cells and produces all three completeness states,
+with VCD, borrowed stars, Tuần/Triệt present and Tý/Tỵ distinguished. `_phase3a_problems()` re-derives
+every claim from `canon.star_position_facts`, `canon.flank_facts` and
+`synthesis.vo_chinh_dieu_sources` — independently, because a verifier built out of the thing it
+verifies agrees with every mutation of it.
+
+Twelve mutations each have to be killed: a dropped required star, a foreign star counted, the right
+stars in the wrong geometry, a cross-layer completion, a promoted borrowed star, a duplicated match,
+a cung left `NOT_EVALUATED`, hidden registry scope, a source-pending definition treated as verified,
+a quality driving completeness, a forged flank that bypasses the canonical resolver, and a duplicated
+pattern id. `webapp/tools/fate_reader_phase3a_package.py` re-runs them and reports what it observed —
+**12/12 killed**, suite green, and a semantic diff against the pre-change fingerprint with
+**0 unexpected changes, 0 removed facts, 0 changed facts**.
