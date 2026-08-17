@@ -748,11 +748,25 @@ $taskStart = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
 **Step 3 — measure just before you complete:**
 
 ```powershell
-python Q:\g\tools\task_spend.py "<YOUR_SESSION_ID>" "$taskStart"
+cd webapp
+python masterbuilder\tools\task_spend.py "<YOUR_SESSION_ID>" "$taskStart" --agent-id "<agentId>" --body-only
 ```
 
-which prints `{"calls": …, "credits": 480.37, "usd": 4.8037, …}`. The whole measurement is one
-read-only query against `~/.copilot/session-store.db` if you'd rather run it inline:
+which prints exactly the body to send:
+
+```json
+{ "agentId": "…", "creditsUsed": 1078.81, "tokensUsed": 18235478 }
+```
+
+The tool lives **in the repository**, and resolves the store path (`COPILOT_SESSION_STORE`, else
+`~/.copilot/session-store.db`) rather than hard-coding it. Both of those are deliberate: the previous
+copy was a loose script on one machine with one user's path compiled in, and every worker that could
+not find it completed its tasks reporting nothing — which is not a rounding error, because an
+unreported task is priced by **wall-clock time** instead. Measured on a real task: **$1.91 reported
+against $10.79 actually spent**, since most of the wall clock was CI and deploys rather than model
+calls.
+
+The whole measurement is one read-only query against the session store if you'd rather run it inline:
 
 ```sql
 SELECT COUNT(*) AS calls,
@@ -767,8 +781,13 @@ WHERE session_id = '<YOUR_SESSION_ID>'
 **Step 4 — send it when you complete:**
 
 ```json
-POST /api/tasks/{taskId}/complete   { "creditsUsed": 480.37 }
+POST /api/tasks/{taskId}/complete   { "agentId": "…", "creditsUsed": 1078.81, "tokensUsed": 18235478 }
 ```
+
+Send **all three**. `creditsUsed` replaces the runtime estimate with the real bill, `tokensUsed` is
+what the Completed table shows beside it, and `agentId` is how the row learns which model ran the
+task — the cost cell prints the model name, and a task queued as "any model" has no other way to
+know.
 
 **Caveats.** Measure *before* completing — the usage row for your final turn may not be flushed yet,
 so the figure is accurate to within one turn. If the window returns no rows, report `0` rather than
