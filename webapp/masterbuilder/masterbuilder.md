@@ -45,18 +45,24 @@ final confirmation button disables itself and shows an animated spinner immediat
 POST is pending.
 **Queue** shows **three tables — Pending, Running and Completed** — each
 listing the latest 5 tasks with a **windowed** numbered pager at the bottom right; the Chat-style **tab
-badge counts the pending tasks**. The pager shows the first page, the last page, the current page and
+badge counts the pending tasks**. Every visible row has a selection checkbox, and each table header can
+select or clear the visible page. Selection is retained across pages. For an administrator, selecting
+one or more rows reveals an **Action** control with **Requeue** and **Mark as done** choices; applying
+one action posts all selected ids together, then refreshes every table. Requeue resets a task to
+`ready` and clears its run timestamps and measured usage; Mark as done sets `done` and stamps completion.
+The pager shows the first page, the last page, the current page and
 its immediate neighbours, with `…` standing in for each skipped run — **never more than seven
 controls**, at any page count (see
 [The pager is windowed because a flex row will not tell you it overflowed](#the-pager-is-windowed-because-a-flex-row-will-not-tell-you-it-overflowed)).
-The tables are **read-only in the UI** — there are no per-row
-action buttons. Claiming a pending task (→ running) and marking a running task done (→ completed) are
-done by **agents calling the API programmatically** (`POST /api/tasks/claim`, `DELETE
-/api/tasks/{taskId}`, `POST /api/tasks/{taskId}/complete`); the dashboard only files and displays
-tasks. The dashboard's own fetches are same-origin, so they are authorised even when a token is set.
+Agents still claim and complete work programmatically (`POST /api/tasks/claim`, `DELETE
+/api/tasks/{taskId}`, `POST /api/tasks/{taskId}/complete`). Queue actions are restricted to an
+administrator session or a direct bearer-token operator; same-origin browser fetches remain authorised
+for reads even when a token is set.
 
 The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
-**Completed** — Task, Owner, Completed, Running, Waiting, **Cost**. In every table the **Task** cell shows a
+**Completed** — Task, Owner, Completed, Running, Waiting, **Cost**. In every table the timestamp cell
+stacks the local timestamp over the task's model name (or the any-model label for legacy tasks). The
+**Task** cell shows a
 single line: the **target app name in bold** (from `payload.app`, falling back to `title`), prefixed
 in front of the auto-generated `payload.taskTitle`. Older tasks with no `taskTitle` show just the
 bold app name. A **new app** task also carries a small "new app" badge. The instruction and short
@@ -70,13 +76,9 @@ from **measured** spend is shown exactly (`$4.80`) while a **runtime-estimated**
 `~` and muted (`~$0.35`), so every completed task carries a cost even when the worker reported none.
 When the worker reports total LLM tokens, the count is shown on the same line as the cost (for
 example, `~$0.35 · 12,345 tokens`); older tasks without usage data keep showing only the cost.
-The model used for the task is rendered above the cost in the same cell; legacy any-model tasks show
-the any-model label. **The model name and the amount are two stacked rows of one cell, so alignment
-belongs to the column and never to either row.** `.mb-table td` (specificity 0,1,1) outranks a bare
-`.mb-col-cost` (0,1,0), so a `text-align` written on the column class silently loses on the cell
-while the same declaration on the inner `.mb-cost-model` div wins — which is exactly how the model
-name ended up flush right above an amount flush left. Both now inherit the table's left alignment,
-matching the `Cost` header and every other column.
+The model is shown in the timestamp cell for every board, so it is visible for pending and running
+tasks as well as completed ones. The cost cell contains only the amount, optional token count and
+measured-credit detail.
 
 **Stat** (to the right of Queue) is a read-only dashboard over the whole queue, served by one
 `GET /api/stats` call. At the top, eight **summary cards**: total tasks, pending, running, completed,
@@ -451,19 +453,19 @@ configured, this check is skipped and creation stays open.
 ```
 webapp/masterbuilder/
   __init__.py                        # blueprint (url_prefix=/masterbuilder), dashboard route, public docs routes, wires the API
-  api.py                             # JSON contract: list / board / stats / create / claim-by-id / atomic claim / complete / inspect / config; speech token + format; token auth; 503 degradation
+  api.py                             # JSON contract: list / board / bulk actions / stats / create / claim-by-id / atomic claim / complete / inspect / config; speech token + format; token auth; 503 degradation
   speech.py                          # Azure Speech token minting for "Talk to edit" (key stays server-side)
   llm.py                             # gpt-5.6-luna (v1 Responses API) — shapes a dictated transcript into a task instruction
   schema.py                          # masterbuilder_tasks + masterbuilder_task_pictures tables, lazy-created, race-tolerant, ADD COLUMN migrations
   store.py                           # DB helpers: list_tasks, counts, page_tasks, stats (per app/user/day/week), add_task, get_task (hydrates pictures), claim_by_id, claim_next, complete_task, normalise_pictures
-  templates/masterbuilder/index.html # dashboard: language toggle + Task builder (+ Talk to edit, confirm overlay) + Queue (Pending/Running/Completed) + Stat tabs; static text tagged data-i18n*
+  templates/masterbuilder/index.html # dashboard: language toggle + Task builder (+ Talk to edit, confirm overlay) + Queue (selectable Pending/Running/Completed with bulk actions) + Stat tabs; static text tagged data-i18n*
   templates/masterbuilder/docs.html  # public guides, rendered from docs/*.md (extends base.html)
   docs/api.md                        # agent-facing API reference, published at /masterbuilder/docs
   docs/agent.md                      # the agent operating prompt (versioned), published at /masterbuilder/docs/agent.md
   agentdoc.py                        # reads docs/*.md and parses agent.md's "Instructions version: N" (cached on mtime)
   tools/check_agent_doc_version.py   # dev-only guard: fails if agent.md changed without a version bump
   static/css/masterbuilder.css       # app-specific styles only (.mb- prefix), incl. talk button + confirm overlay + language toggle (.mb-lang) + Stat cards/bars/segmented control
-  static/js/masterbuilder.js         # EN/VI i18n dictionary + toggle, tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), board tables + windowed pager + live refresh, agent directory refresh, Stat tab fetch + render
+  static/js/masterbuilder.js         # EN/VI i18n dictionary + toggle, tab switching, task builder submit → confirm overlay, talk-to-edit (STT + format), selectable board tables + bulk actions + windowed pager + live refresh, agent directory refresh, Stat tab fetch + render
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech browser SDK (window.SpeechSDK) for "Talk to edit" — avoids a flaky CDN import
   masterbuilder.md                   # this file, mirrored to %OneDrive%\Phu\g\copilot\docs\masterbuilder.md
 
@@ -708,6 +710,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 | --- | --- | --- | --- |
 | `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt,heartbeatAt,agentId,staleCount,creditsUsed,costUsd,costMeasured}], count}` | `401`, `503` |
 | `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE}` where `PAGE = {items:[…], total, page, pages, perPage}` | `401`, `503` |
+| `POST /api/tasks/bulk` | Admin dashboard action for selected tasks. Body `{taskIds:[…], action:"requeue"|"complete"}`; `requeue` resets tasks to `ready`, while `complete` marks them `done` | `200 {action,count,tasks:[…]}` | `400 invalid_request`, `403 forbidden` (non-admin dashboard session), `401`, `503` |
 | `GET /api/stats` | Aggregated statistics over the whole queue — powers the Stat tab | `200 {totals:{ready,running,done,total,apps,users,avgCompleteSeconds,costUsd,costRateUsdPerHour}, byApp:[{app,total,ready,running,done,cost}], byUser:[{user,total,done,cost}], byDay:[{date,created,completed}], byWeek:[{week,created,completed}]}`; `cost`/`costUsd` are USD priced from task runtime (see [Task cost](#task-cost)); time buckets are UTC (day series capped to the last 60, week series to the last 26) | `401`, `503` |
 | `POST /api/tasks` | Create a task (optionally with attached pictures) | `201 {taskId,title,payload,priority,status,createdAt,pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
 | `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
@@ -1024,8 +1027,9 @@ no two workers ever get the same task.
 
 ## Known gaps
 
-- **No task editing, deletion or bulk import** from the dashboard — create one at a time, or POST
-  from a script. Completed tasks accumulate (there is no purge).
+- **No task editing, deletion or bulk import** from the dashboard — bulk actions only requeue or
+  mark selected tasks done. Create tasks one at a time, or POST from a script. Completed tasks
+  accumulate (there is no purge).
 - **A reclaimed task restarts from scratch.** There is no partial-progress record, so whatever the
   dead agent had done is redone by whoever picks it up. Nothing prevents a task from ping-ponging
   forever either — `stale_count` makes that visible on the dashboard but no policy acts on it (e.g.

@@ -722,8 +722,10 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
 | Model | Kind | Deployment | Env vars |
 | ----- | ---- | ---------- | -------- |
 | **gpt-5.6-luna** | Azure OpenAI — text (v1 Responses API) | `gpt-5.6-luna` | `AZURE_OPENAI_LUNA_ENDPOINT`, `AZURE_OPENAI_LUNA_KEY`, `AZURE_OPENAI_LUNA_DEPLOYMENT` |
+| **gpt-5.6-luna (backup)** | Azure OpenAI — text (v1 Responses API), failover for the above on an independent resource **and subscription** | `gpt-5.6-luna` | `AZURE_OPENAI_LUNA_BACKUP_ENDPOINT`, `AZURE_OPENAI_LUNA_BACKUP_KEY`, `AZURE_OPENAI_LUNA_BACKUP_DEPLOYMENT` |
 | **gpt-5-mini** | Azure OpenAI — text, reasoning (v1 Responses API) | `gpt-5-mini` | `AZURE_OPENAI_GPT5_MINI_ENDPOINT`, `AZURE_OPENAI_GPT5_KEY`, `AZURE_OPENAI_GPT5_API_VERSION`, `AZURE_OPENAI_GPT5_MINI_DEPLOYMENT` |
 | **Phi-4-reasoning** | Foundry — text, reasoning (chat completions) | `Phi-4-reasoning` | `AZURE_PHI4_ENDPOINT`, `AZURE_PHI4_API_KEY`, `AZURE_PHI4_API_VERSION`, `AZURE_PHI4_DEPLOYMENT` |
+| **DeepSeek-V4-Flash** | Foundry — text (chat completions), **billed pay-as-you-go, not credits** | `DeepSeek-V4-Flash` | `AZURE_DEEPSEEK_ENDPOINT`, `AZURE_DEEPSEEK_KEY`, `AZURE_DEEPSEEK_DEPLOYMENT` |
 | **GPT realtime** | Azure OpenAI — realtime speech-to-speech (voice) | `gpt-realtime-2.1` | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION` (`2025-04-01-preview`), `AZURE_OPENAI_REALTIME_DEPLOYMENT` |
 | **GPT realtime translate** | Azure OpenAI — realtime speech translation (voice), on its own `/openai/v1/realtime/translations` path | `gpt-realtime-translate` | shares `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` (takes **no** api-version); deployment name in `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` |
 | **FLUX.2-pro** | Foundry — text-to-image generation (Black Forest Labs) | `FLUX.2-pro` | `AZURE_FLUX_ENDPOINT`, `AZURE_FLUX_KEY`, `AZURE_FLUX_DEPLOYMENT` |
@@ -746,6 +748,15 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   sets are currently configured. Once nothing sets the old names, delete the fallback in
   `webapp/fate_reader/llm.py` and `webapp/masterbuilder/llm.py` and drop the `TERRA_*` block from
   `.env.example` — a fallback nobody needs is just a second thing to keep true.
+- **`gpt-5.6-luna` has a backup deployment, and it is the one entry here that is deliberately
+  independent.** `AZURE_OPENAI_LUNA_BACKUP_*` points at `phu150uscentral-resource` (`AI_150NoLimit`,
+  `centralus`), which is a different resource in a *different subscription* with its own key —
+  **that separation is the entire point**. Main Luna shares one key and one resource with realtime,
+  terra and FLUX, so a key rotation, a quota exhaustion or a regional outage there takes all four
+  down at once; the backup survives all three. Same wire protocol, same `gpt-5.6-luna` deployment
+  name and the same capacity (500), so failing over is only a swap of endpoint + key — **never
+  point the backup at the main resource**, which would silently reduce it to a second name for the
+  same single point of failure. Use it only when main fails; it is not a load-balancing partner.
 - **`FLUX.2-pro` is on that same resource too** — a fourth deployment alongside the two realtime
   ones and luna, so `AZURE_FLUX_KEY` is again the identical value. `AZURE_FLUX_ENDPOINT` is
   `AZURE_OPENAI_ENDPOINT` plus `/providers/blackforestlabs/v1/flux-2-pro`; it is **not** an Azure
@@ -756,23 +767,32 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   neither `/openai/…` nor the Black Forest Labs one. **Two image models now exist**: reach for
   FLUX.2-pro when you want its look or a JPEG, and MAI-Image-2.5-Flash when you want PNG or a
   non-square aspect ratio (FLUX ignores size; this one honours `width`/`height`).
+- **`DeepSeek-V4-Flash` is the one model that costs real money.** It sits on
+  `phupaygo-centralus` (`AI-PayGo`, `centralus`) in the **`Phu Pay As You Go`** subscription — a
+  third subscription, billed per token rather than drawn from a credit grant. Everything else here
+  spends credits, so the usual "just try it" instinct is wrong for this one: prefer `gpt-5.6-luna`
+  unless DeepSeek is specifically wanted, never point a poll loop or a retry storm at it, and keep
+  `max_tokens` tight. Its key is its own value, so rotating it affects nothing else.
 
   | Variable | Resource | Resource group | Subscription |
   | -------- | -------- | -------------- | ------------ |
   | `AZURE_SPEECH_KEY` | `PhuAzureSpeech` | `AI-Hub` | MSFT Employee 150 with limit |
-  | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_LUNA_KEY`, `AZURE_FLUX_KEY` | `phucredituscentral-resource` | `AI-Hub` | MSFT Employee 150 with limit |
+  | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_LUNA_KEY`, `AZURE_OPENAI_TERRA_KEY`, `AZURE_FLUX_KEY` | `phucredituscentral-resource` | `AI-Hub` | MSFT Employee 150 with limit |
   | `AZURE_MAI_IMAGE_KEY` | `phucredituswest-resource` | `AI-Hub` | MSFT Employee 150 with limit |
+  | `AZURE_OPENAI_LUNA_BACKUP_KEY` | `phu150uscentral-resource` | `AI_150NoLimit` | 150 credit with pay, no limit |
   | `AZURE_OPENAI_GPT5_KEY` | `phuopenai-resource` | `AI_150NoLimit` | 150 credit with pay, no limit |
   | `AZURE_PHI4_API_KEY` | `FoundryNoLimit` | `AI_150NoLimit` | 150 credit with pay, no limit |
+  | `AZURE_DEEPSEEK_KEY` | `phupaygo-centralus` | `AI-PayGo` | **Phu Pay As You Go** |
 
-  They are spread across two subscriptions, so `az cognitiveservices account keys list` finds only
+  They are spread across three subscriptions, so `az cognitiveservices account keys list` finds only
   some of them until you `az account set --subscription` to the right one.
 
   **None of these is the subscription the web app is in.** `PhuPrototype`, its plan, the database
   and the DNS zone are all in `150 credit with pay, no limit` / resource group `prototype` — see
   [CI/CD and Azure](#cicd-and-azure). So reading a key and setting it on the App Service are two
   commands in two different subscriptions, which is exactly the step that silently half-works.
-- **Only `AZURE_OPENAI_*` (realtime), `AZURE_OPENAI_LUNA_*`, `AZURE_FLUX_*`, `AZURE_MAI_IMAGE_*`,
+- **Only `AZURE_OPENAI_*` (realtime), `AZURE_OPENAI_TERRA_*`, `AZURE_OPENAI_LUNA_*` (main and
+  backup), `AZURE_FLUX_*`, `AZURE_MAI_IMAGE_*`, `AZURE_DEEPSEEK_*`,
   `AZURE_SPEECH_*` and
   `COMMUNICATION_SERVICES_CONNECTION_STRING` are set on the App Service.** gpt-5-mini and Phi-4 are
   configured for local development only, so an app that ships using them must have its variables
@@ -997,16 +1017,82 @@ WebSocket carrying their microphone up and everyone else's translated voice down
   `close(timeout)` drains first, or the explanatory error frame never reaches the browser.
 - **Rooms are process-local.** See the App Service startup command above: one worker, one instance.
 
-#### The two v1 Responses API models
+#### The v1 Responses API models
 
 - **gpt-5.6-luna** uses the newer **v1 Responses API** — its `AZURE_OPENAI_LUNA_ENDPOINT` already
   ends in `/openai/v1/responses`, so it takes **no** `*_API_VERSION` (the `v1` path replaces the
-  dated `api-version` query param). Don't append one. **gpt-5-mini** is the same shape; **Phi-4**'s
-  endpoint likewise already ends in `/openai/v1/chat/completions`. For all three, POST to the
-  endpoint exactly as configured — appending `/openai/deployments/<name>/…` returns
+  dated `api-version` query param). Don't append one. Its **backup**, **gpt-5.6-terra** and
+  **gpt-5-mini** are the same shape; **Phi-4** and **DeepSeek-V4-Flash** are the chat-completions
+  variant, their endpoints already ending in `/openai/v1/chat/completions`. For all of them, POST to
+  the endpoint exactly as configured — appending `/openai/deployments/<name>/…` returns
   `404 Resource not found`. Authenticate with an `api-key` header.
+- The request body needs `model` (the **deployment name**) and `input`; the reply carries the text in
+  `output[].content[].text` where `type == "output_text"`, with `status` `completed` or `incomplete`.
 - The two text reasoning models spend `max_output_tokens` on reasoning before they emit any text, so
   a small budget comes back `"status": "incomplete"` with nothing to show. Give them room.
+- **Failing over Luna is a swap of endpoint + key and nothing else** — `AZURE_OPENAI_LUNA_BACKUP_*`
+  is byte-compatible with the main one, same deployment name and same body. Both were verified
+  answering (~0.9 s main, ~1.7 s backup). Treat a failover as a fallback only, and **log it**, or a
+  main-resource outage becomes invisible.
+
+#### Calling DeepSeek-V4-Flash — findings, do not re-probe
+
+Verified end to end against the live deployment. A **chat-completions** model, so the body and
+reply are the ordinary `messages` / `choices[].message.content` shape, **not** the Responses API's
+`input` / `output[]`. It is also the **only model here billed pay-as-you-go**, so probe it sparingly.
+
+- **URL:** `AZURE_DEEPSEEK_ENDPOINT` exactly as configured —
+  `https://phupaygo-centralus.services.ai.azure.com/openai/v1/chat/completions`. Auth is an
+  **`api-key` header**. **No `api-version`**, and do not append `/openai/deployments/<name>/…`.
+- **`model` is mandatory** — omitting it returns `400 {"error":{"message":"Missed model deployment"}}`.
+  Unlike FLUX.2-pro it is **case-insensitive**: `deepseek-v4-flash` and `DEEPSEEK-V4-FLASH` both
+  work. Don't carry the FLUX casing habit across, and don't carry this one back.
+- Minimal working body: `{"model": "DeepSeek-V4-Flash", "messages": [...], "max_tokens": N}`.
+  `max_tokens` is honoured and truncation reports `finish_reason: "length"`.
+- **There is no separate reasoning channel.** Despite being a reasoning-capable family, the reply
+  carries only `content` — no `reasoning_content` field, even on a deliberately counter-intuitive
+  prompt. Whatever thinking it does is not billed to you as visible output tokens: a bat-and-ball
+  question came back as `'0.05'` for 4 completion tokens.
+- The non-streaming reply's `usage` is `{prompt_tokens, completion_tokens, total_tokens,
+  audio_prompt_tokens}` — note `audio_prompt_tokens`, which implies audio input is accepted. That is
+  **untested**; don't build on it without checking.
+- Generation itself is fast: **~68 tokens/sec**, and a warm short call is **~0.7 s**.
+
+##### It stalls silently under load, and never returns 429 — this is the thing to design around
+
+**Deployed capacity is only 20**, and when it is exceeded the request simply *hangs* instead of
+failing. Measured over ~70 calls:
+
+| Call pattern | Success | Stalled |
+| ------------ | ------- | ------- |
+| back to back | 10/25 | **15/25 (60%)** |
+| spaced 3 s apart | 9/10 | 1/10 |
+| `stream: true`, first byte | 9/10 | 1/10 |
+
+- **No HTTP error is ever returned** — not `429`, not `503`, nothing. A stalled call sat past a
+  **240 s** client timeout still waiting. That is the trap: every rate-limit reflex you have (catch
+  the 429, read `Retry-After`, back off) is dead code here, because the failure has no status code
+  to catch. **Always set an explicit client timeout**; without one the call hangs indefinitely.
+- **This matters more than it looks.** The App Service runs **one worker with 32 threads for the
+  whole site** (see the startup command above), so an un-timed-out DeepSeek call parks one of those
+  32 threads — and they serve every app, not just the caller. A handful of concurrent stalls is a
+  site-wide outage sourced from an app nobody thinks is important.
+- **A short timeout plus one retry is the fix, and it works: 4/4 retries succeeded**, in 0.5–0.8 s.
+  Budget ~10 s, retry once, then degrade. Do not retry in a tight loop — this is the model that
+  charges real money.
+- **Prefer `stream: true` for anything user-facing.** First byte arrived in **0.5 s median** and it
+  largely sidesteps the stall, because you find out immediately whether the request is moving.
+  **Two parsing traps in the stream:** the chunk immediately before the `data: [DONE]` sentinel has
+  an **empty `choices` list** — indexing `choices[0]` unguarded raises `IndexError` — and that same
+  chunk is where `usage` lives, so skipping it blind is how you lose your token counts. Its
+  `usage` also carries a `reasoning_tokens` field (`0` in every call measured), which is the only
+  place reasoning is accounted for at all.
+- **Auth failures fail fast, capacity stalls do not** — a bad key returns `401` in **0.2 s**. So a
+  hang is never a credentials problem, and a fast error is never a capacity one. That distinction is
+  worth keeping in the error handling, because the two want opposite responses: retry the hang,
+  never retry the 401.
+- Cold start is real and separate from all of the above: the **first** call after a long idle took
+  **25–42 s**. Warm it, or don't put it on a page's critical path.
 
 #### Calling FLUX.2-pro — image generation, findings, do not re-probe
 

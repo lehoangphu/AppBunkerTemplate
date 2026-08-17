@@ -1,6 +1,6 @@
 /* MasterBuilder dashboard: a Task builder tab that files a task for an app, and a Queue tab that
-   lists the queue and lets you claim by delete. Same-origin fetches, so no token is needed here even
-   when the API requires one. */
+   lists the queue and supports administrator bulk actions. Same-origin fetches, so no token is
+   needed here even when the API requires one. */
 (function () {
   "use strict";
 
@@ -61,6 +61,17 @@
       "board.pending": "Pending",
       "board.running": "Running",
       "board.completed": "Completed",
+      "bulk.action": "Action",
+      "bulk.requeue": "Requeue",
+      "bulk.complete": "Mark as done",
+      "bulk.apply": "Apply",
+      "bulk.clear": "Clear",
+      "bulk.selected": "{n} selected",
+      "bulk.selectTask": "Select task",
+      "bulk.selectAll": "Select all visible tasks",
+      "bulk.confirmRequeue": "Requeue {n} selected task(s)?",
+      "bulk.confirmComplete": "Mark {n} selected task(s) as done?",
+      "bulk.failure": "Could not update tasks ({status}).",
       "confirm.title": "Confirm task",
       "confirm.lede": "Please confirm that you want to add this task.",
       "confirm.app": "App",
@@ -173,6 +184,17 @@
       "board.pending": "Đang chờ",
       "board.running": "Đang chạy",
       "board.completed": "Đã hoàn thành",
+      "bulk.action": "Thao tác",
+      "bulk.requeue": "Xếp lại",
+      "bulk.complete": "Đánh dấu đã xong",
+      "bulk.apply": "Áp dụng",
+      "bulk.clear": "Bỏ chọn",
+      "bulk.selected": "Đã chọn {n}",
+      "bulk.selectTask": "Chọn công việc",
+      "bulk.selectAll": "Chọn tất cả công việc đang hiển thị",
+      "bulk.confirmRequeue": "Xếp lại {n} công việc đã chọn?",
+      "bulk.confirmComplete": "Đánh dấu {n} công việc đã chọn là đã xong?",
+      "bulk.failure": "Không thể cập nhật công việc ({status}).",
       "confirm.title": "Xác nhận công việc",
       "confirm.lede": "Vui lòng xác nhận rằng bạn muốn thêm công việc này.",
       "confirm.app": "Ứng dụng",
@@ -330,6 +352,13 @@
   // Which page each table is showing (1-based). Reset to 1 on a full reload.
   const pageState = { pending: 1, running: 1, completed: 1 };
   const PAGE_PARAM = { pending: "pendingPage", running: "runningPage", completed: "completedPage" };
+  const selectedTaskIds = new Set();
+  const bulkActions = document.getElementById("mb-bulk-actions");
+  const bulkSelectedCount = document.getElementById("mb-selected-count");
+  const bulkAction = document.getElementById("mb-bulk-action");
+  const bulkApply = document.getElementById("mb-bulk-apply");
+  const bulkClear = document.getElementById("mb-bulk-clear");
+  const canManageQueue = bulkActions && !bulkActions.hidden;
   // Mirrors the server's task stale timeout (30 minutes by default); refreshed from /config.
   let staleTimeoutSeconds = 30 * 60;
 
@@ -660,9 +689,111 @@
     return d + "d " + (h % 24) + "h";
   }
 
+  function syncSelectionUi() {
+    const selected = selectedTaskIds.size;
+    if (bulkSelectedCount) {
+      bulkSelectedCount.textContent = t("bulk.selected", { n: selected });
+    }
+    if (bulkActions && canManageQueue) {
+      bulkActions.hidden = selected === 0;
+    }
+    document.querySelectorAll(".mb-select-all").forEach(function (selectAll) {
+      const board = selectAll.dataset.board;
+      const boxes = Array.prototype.slice.call(
+        document.querySelectorAll('[data-rows="' + board + '"] .mb-task-select')
+      );
+      const checked = boxes.filter(function (box) { return box.checked; }).length;
+      selectAll.checked = boxes.length > 0 && checked === boxes.length;
+      selectAll.indeterminate = checked > 0 && checked < boxes.length;
+    });
+  }
+
+  function clearSelection() {
+    selectedTaskIds.clear();
+    document.querySelectorAll(".mb-task-select, .mb-select-all").forEach(function (box) {
+      box.checked = false;
+      box.indeterminate = false;
+    });
+    syncSelectionUi();
+  }
+
+  function selectVisible(board, checked) {
+    document.querySelectorAll('[data-rows="' + board + '"] .mb-task-select').forEach(function (box) {
+      box.checked = checked;
+      if (checked) {
+        selectedTaskIds.add(box.dataset.taskId);
+      } else {
+        selectedTaskIds.delete(box.dataset.taskId);
+      }
+    });
+    syncSelectionUi();
+  }
+
+  document.querySelectorAll(".mb-select-all").forEach(function (selectAll) {
+    selectAll.addEventListener("change", function () {
+      selectVisible(selectAll.dataset.board, selectAll.checked);
+    });
+  });
+
+  if (bulkClear) {
+    bulkClear.addEventListener("click", clearSelection);
+  }
+
+  async function applyBulkAction() {
+    if (!canManageQueue || selectedTaskIds.size === 0) {
+      return;
+    }
+    const action = bulkAction.value;
+    const ids = Array.from(selectedTaskIds);
+    const message = action === "requeue"
+      ? t("bulk.confirmRequeue", { n: ids.length })
+      : t("bulk.confirmComplete", { n: ids.length });
+    if (!window.confirm(message)) {
+      return;
+    }
+    bulkApply.disabled = true;
+    const result = await getJson(BASE + "/api/tasks/bulk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: action, taskIds: ids }),
+    });
+    bulkApply.disabled = false;
+    if (!result.ok) {
+      boardError.textContent = (result.body && result.body.message)
+        || t("bulk.failure", { status: result.status });
+      boardError.hidden = false;
+      return;
+    }
+    clearSelection();
+    await refresh();
+  }
+
+  if (bulkApply) {
+    bulkApply.addEventListener("click", applyBulkAction);
+  }
+
   function rowFor(board, task) {
     const tr = document.createElement("tr");
     tr.dataset.taskId = task.taskId;
+
+    const tdSelect = document.createElement("td");
+    tdSelect.className = "mb-col-select";
+    const checkbox = document.createElement("input");
+    checkbox.className = "mb-task-select";
+    checkbox.type = "checkbox";
+    checkbox.dataset.taskId = task.taskId;
+    checkbox.checked = selectedTaskIds.has(task.taskId);
+    checkbox.setAttribute("aria-label", t("bulk.selectTask"));
+    checkbox.addEventListener("change", function () {
+      if (checkbox.checked) {
+        selectedTaskIds.add(task.taskId);
+      } else {
+        selectedTaskIds.delete(task.taskId);
+      }
+      syncSelectionUi();
+    });
+    tdSelect.appendChild(checkbox);
+    tr.appendChild(tdSelect);
 
     const tdTask = document.createElement("td");
     tdTask.appendChild(taskLabel(board, task));
@@ -675,7 +806,13 @@
 
     const tdWhen = document.createElement("td");
     tdWhen.className = "mb-col-when";
-    tdWhen.textContent = whenFor(board, task);
+    const whenLabel = document.createElement("div");
+    whenLabel.textContent = whenFor(board, task);
+    tdWhen.appendChild(whenLabel);
+    const modelLabel = document.createElement("div");
+    modelLabel.className = "mb-when-model";
+    modelLabel.textContent = task.model || t("option.anyModel");
+    tdWhen.appendChild(modelLabel);
     tr.appendChild(tdWhen);
 
     // Completed carries two computed duration columns: how long it ran (claimed → completed),
@@ -691,17 +828,11 @@
       tdWait.textContent = durationBetween(task.createdAt, task.claimedAt);
       tr.appendChild(tdWait);
 
-      // Per-task cost, priced the same way as the Stat tab total. The model is shown above the
-      // cost so completed work can be audited without opening the task, and the measured credit
-      // figure below it, because two adjacent tasks priced $4.00 and $5.00 look like placeholders
-      // until you can see that they are 400.37 and 499.71 credits of real, recorded spend.
+      // Per-task cost, priced the same way as the Stat tab total, with the measured credit figure
+      // below it because two adjacent tasks priced $4.00 and $5.00 look like placeholders until
+      // you can see that they are 400.37 and 499.71 credits of real, recorded spend.
       const tdCost = document.createElement("td");
       tdCost.className = "mb-col-cost";
-      const model = task.model || t("option.anyModel");
-      const modelLabel = document.createElement("div");
-      modelLabel.className = "mb-cost-model";
-      modelLabel.textContent = model;
-      tdCost.appendChild(modelLabel);
       const costLabel = document.createElement("div");
       costLabel.className = "mb-cost-value";
       const costUsd = typeof task.costUsd === "number" ? task.costUsd : 0;
@@ -797,7 +928,7 @@
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.className = "mb-empty-row";
-      td.colSpan = board === "completed" ? 6 : 3;
+      td.colSpan = board === "completed" ? 7 : 4;
       td.textContent = t("table.empty");
       tr.appendChild(td);
       tbody.appendChild(tr);
@@ -809,9 +940,10 @@
     if (badge) {
       badge.textContent = String((data && data.total) || 0);
     }
-    // The server clamps the page into range; mirror that back so a delete off the last page settles.
+    // The server clamps the page into range; mirror that back so a bulk action off the last page settles.
     pageState[board] = (data && data.page) || 1;
     renderPager(board, pageState[board], (data && data.pages) || 1);
+    syncSelectionUi();
   }
 
   async function refresh() {
