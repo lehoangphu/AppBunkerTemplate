@@ -32,6 +32,7 @@ webapp/fate_reader/
   section2.py                       # PHASE 1 — "Nền tảng tổng thể" as a four-part section built from those facts, each clause carrying a claim
   palace_context.py                 # PHASE 2 — the READ MODEL for reading one cung: PalaceRef, LayerScope, PalaceFacet, BorrowedStarFact, PalaceReadingContext (bản cung / tam hợp / xung chiếu / giáp cung / tứ hóa / Tuần–Triệt / mượn sao / cách cục), PalaceContextCompleteness and NatalPalaceContextSet (exactly twelve). Cites canonical fact ids, recomputes nothing, and keeps the Tử Vi palace trine a different type from the Bát Tự branch tam hợp
   patterns.py                       # PHASE 3A — the PATTERN ENGINE: PatternDefinition (a versioned, hashed registry of cách cục with source_id/authority/source_status), PatternMatch (required vs actual stars, typed palace geometry, layer, resident vs borrowed, affected palaces, COMPLETE/PARTIAL/ABSENT and a qualification_status that may only ever be NOT_EVALUATED), NatalPatternSet (one match per cách per chart) and PatternRegistryManifest (what is scanned, what is SOURCE_PENDING, what is out of scope). Detects existence only: a brightness, a Tuần/Triệt or a tứ hóa fact cannot enter a match at all — that is Phase 3B. Reuses Phase 2's flank and vô-chính-diệu facts rather than writing a second resolver
+  qualification.py                  # PHASE 3B.1 — the QUALIFICATION SOCKET, with no doctrine in it: ObservedPatternIngredient (a canonical fact re-presented as an ingredient of exactly one PatternMatch — brightness, tứ hóa, Tuần/Triệt, thế giáp, sao mượn, sao đồng cung), UnresolvedQualificationIngredient (kept, never dropped: a dropped ingredient is indistinguishable from one that was never there), PatternQualificationRule (executable only when source_status=VERIFIED, and the shipped registry is EMPTY — Phase 3B0 found 0 sourced rules), QualificationEffect (impossible to build without a rule, its inputs and its sources) and PatternQualification (SOURCE_PENDING or NOT_APPLICABLE only). Refuses NO_DOCUMENTED_EFFECT by name, any number or tally, and any cross-layer ingredient; cannot change a PatternMatch completeness
   claims.py                         # APPROVED + REJECTED CLAIMS and the [[CLAIM:id]] token layer: a technical clause is engine-authored and substituted by a deterministic renderer, so it is never parsed back out of prose. Every clause traces to exactly one claim_id with its fact_ids, rule_id, layer_signature and snapshot_id; every refusal carries violation_code, reason, section and (where one exists) the approved replacement that must appear instead. Since Phase 3A.5 it also owns the PATTERN claim kind — the only licence to name a cách cục — plus the document audit that removes an unlicensed one from an export
   synthesis.py                      # the ruleset layer: module source table, cycles and palace maps (a palace name is DERIVED, never stored), machine-readable propositions, the whitelist of named interaction rules (each with output_type, allowed_conclusions and exceptions), the canonical state of every contested combination, the synthesis licence that enforces "two facts need a rule" in code, transformation records keyed by source_cycle_id, the provenance trace, the three palace tokens, the reader-facing basis appendix, and the narrative validator
   layers.py                         # the two ten-year objects as two TYPES: ZiWeiPalaceStem (ziwei_palace_stem) and BaziLuckPillar (bazi_luck_pillar), plus the guard that refuses the first wherever the second belongs
@@ -4241,3 +4242,75 @@ cách named in the brief is licensed and the brief passes the document audit.
 `webapp/tools/fate_reader_phase3a5_package.py` regenerates the whole review package **including a
 real fixture PDF**, and exits non-zero unless every acceptance criterion holds — 16/16, with 0
 unlicensed assertions left in the PDF and 3 removed by the gate.
+
+## Phase 3B.1 — the qualification socket, with nothing plugged into it: `qualification.py`
+
+Phase 3B0 counted the pattern-qualification rules this repository can cite to an edition and a page.
+The count was **zero**. Phase 3B.1 is what you build on that answer: the whole pipeline a sourced rule
+will one day plug into, shipped with the rule registry **empty**.
+
+```
+PatternMatch → ObservedPatternIngredient → PatternQualificationRule → QualificationEffect
+                                                  ↓ none executable
+                                           PatternQualification(SOURCE_PENDING)
+```
+
+On the fixture chart that produces **70 observations, 70 unresolved ingredients, 0 executable rules
+and 0 effects**. The reading a user receives is byte-identical.
+
+Infrastructure with no doctrine is exactly the state in which doctrine is easiest to invent by
+accident, so five separations are enforced at construction rather than described:
+
+| Separation | What it refuses | Error |
+| ---------- | --------------- | ----- |
+| Observation ≠ effect | an effect with no `rule_id`, inputs or sources — so a Miếu cannot become `SUPPORTS_PATTERN` | `QualificationDoctrineLeak` |
+| Unknown ≠ "no effect" | `NO_DOCUMENTED_EFFECT`, by name | `QualificationDoctrineLeak` |
+| Detection is immutable | any change to a match's `completeness` | `DetectionMutation` |
+| No scoring, ever | a number, or a key named `benefic_count` / `strength` / `score`, anywhere | `QualificationScoreLeak` |
+| Same layer only | a DECADE or ANNUAL hóa qualifying a NATAL cách | `QualificationLayerLeak` |
+
+**`NO_DOCUMENTED_EFFECT` is the one place this phase overrules Phase 3B0.** The audit proposed it as
+"the honest default"; it is not. It reads as *we know this modifier does nothing*, which is a claim
+with a source requirement of its own. What is actually true is *the ingredient is there and no
+approved rule speaks to it* — an `UnresolvedQualificationIngredient`, which asserts nothing and is
+kept on the record so a future source lock resolves it without recomputing the chart.
+
+That record is load-bearing in a way that is easy to underrate: **a dropped ingredient is
+indistinguishable from a modifier that was never on the chart.** `PatternQualificationSet` therefore
+refuses to exist if any observation appears in neither an effect nor the unresolved list, and that
+invariant caught a real bug during the build — an early `unresolved_for` returned `None` whenever a
+rule of the right *type* existed anywhere, which silently stranded the ingredients of every cách
+outside that rule's scope.
+
+Ingredients are only ever a re-presentation of a canonical fact that already exists, observed on the
+cells the Pattern Engine already says the cách occupies: `STAR_BRIGHTNESS`, `TRANSFORMATION`, `VOID`,
+`FLANK`, `BORROWED_STAR`, `RESIDENT_STAR` (co-resident modifiers — Kình/Đà, Hỏa/Linh, Không/Kiếp,
+Lộc Tồn), and `OTHER_CANONICAL_MODIFIER`, which is deliberately unpopulated rather than used as a bin.
+Nothing is searched for anywhere else, so an observation can never become a second, quieter detector.
+
+Conflicts are `READ_SEPARATELY`: two effects are preserved side by side, never added, cancelled or
+ranked. Precedence is itself doctrine and needs its own named, sourced rule.
+
+**The one production change** is `_pattern_gate` in `api.py`. It already removed a sentence judging a
+cách; it now also records an `UNLICENSED_PATTERN_QUALIFICATION` incident when it does. Removal alone
+erases the evidence that a generator produced an unlicensed judgement at all, and sentence deletion
+must not become the correctness mechanism — the incidents are what the claim-token narrative
+migration will be planned from.
+
+### Tests — `check_phase3b1_qualification()`
+
+Fourteen mutations, each of which must raise its **named** error (a mutation stopped by the wrong
+guard is a guard the next refactor will move): brightness auto-support and auto-weaken, Hóa Lộc
+auto-support, Hóa Kỵ auto-weaken, Triệt auto-break, a cát/sát tally, unsourced cancellation, a
+`SOURCE_PENDING` rule executing, a `SOURCE_CONFLICT` rule executing, a cross-layer qualifier,
+qualification mutating completeness, an ingredient silently dropped, a fake `NO_DOCUMENTED_EFFECT`,
+and a user-facing quality claim.
+
+The opposite failure is tested too, because **a socket that refuses everything is not a socket**: a
+synthetic VERIFIED rule is pushed through the same path and must produce a real effect. That is what
+makes "0 effects" a statement about the sources available rather than about broken plumbing.
+
+`webapp/tools/fate_reader_phase3b1_package.py` regenerates the twelve-artefact review package by
+running the real pipeline — so the numbers in the package are the app's, not the document's — and
+exits non-zero unless executable rules and effects are both 0, the semantic diff is empty and the
+suite passes.
