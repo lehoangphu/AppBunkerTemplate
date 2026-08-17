@@ -32,6 +32,8 @@ webapp/fate_reader/
   section2.py                       # PHASE 1 — "Nền tảng tổng thể" as a four-part section built from those facts, each clause carrying a claim
   palace_context.py                 # PHASE 2 — the READ MODEL for reading one cung: PalaceRef, LayerScope, PalaceFacet, BorrowedStarFact, PalaceReadingContext (bản cung / tam hợp / xung chiếu / giáp cung / tứ hóa / Tuần–Triệt / mượn sao / cách cục), PalaceContextCompleteness and NatalPalaceContextSet (exactly twelve). Cites canonical fact ids, recomputes nothing, and keeps the Tử Vi palace trine a different type from the Bát Tự branch tam hợp
   patterns.py                       # PHASE 3A — the PATTERN ENGINE: PatternDefinition (a versioned, hashed registry of cách cục with source_id/authority/source_status), PatternMatch (required vs actual stars, typed palace geometry, layer, resident vs borrowed, affected palaces, COMPLETE/PARTIAL/ABSENT and a qualification_status that may only ever be NOT_EVALUATED), NatalPatternSet (one match per cách per chart) and PatternRegistryManifest (what is scanned, what is SOURCE_PENDING, what is out of scope). Detects existence only: a brightness, a Tuần/Triệt or a tứ hóa fact cannot enter a match at all — that is Phase 3B. Reuses Phase 2's flank and vô-chính-diệu facts rather than writing a second resolver
+  pattern_registry_v2.py            # SOURCE LOCKING S2.6 — FR_PATTERN_REGISTRY@2.0, the corrected ontology IN PRODUCTION: ConceptV2 (concept_id, ontology_type, variant, school, geometry, target/branch constraints, source status, migration_from_v1, status) across NAMED_PATTERN / FLANK_PATTERN / STAR_FAMILY / DESCRIPTIVE_CONFIGURATION / PALACE_STATE / TRANSFORMATION_PATTERN / PATTERN_FAMILY, the TRANSFORMATION_PATTERN_MUST_USE_ACTIVE_TU_HOA_SCHOOL policy enforced at construction, and LEGACY_MIGRATION covering all 17 V1 ids with production_reachable=False. V1 is NOT mutated — patterns.py keeps @1.0 for migration and regression comparison
+  pattern_engine_v2.py              # SOURCE LOCKING S2.6 — the V2 evaluator: four record types where V1 had one. PatternMatch (reused unchanged, named patterns only, so Phase 3B.1 needs no change), StarFamilyMatch, DescriptiveConfiguration and PalaceStateRecord. Subclasses PatternEngine for its READER, never its registry: one place turns a fact id into a star code, and geometry still comes from Phase 2's flank / vô-chính-diệu facts and relations.py. The one thing V2 adds to detection is an ANCHOR — every named concept is tied to cung Mệnh, and a board whose Mệnh cannot be located returns ABSENT rather than falling back to V1's unanchored scan
   qualification.py                  # PHASE 3B.1 — the QUALIFICATION SOCKET, with no doctrine in it: ObservedPatternIngredient (a canonical fact re-presented as an ingredient of exactly one PatternMatch — brightness, tứ hóa, Tuần/Triệt, thế giáp, sao mượn, sao đồng cung), UnresolvedQualificationIngredient (kept, never dropped: a dropped ingredient is indistinguishable from one that was never there), PatternQualificationRule (executable only when source_status=VERIFIED, and the shipped registry is EMPTY — Phase 3B0 found 0 sourced rules), QualificationEffect (impossible to build without a rule, its inputs and its sources) and PatternQualification (SOURCE_PENDING or NOT_APPLICABLE only). Refuses NO_DOCUMENTED_EFFECT by name, any number or tally, and any cross-layer ingredient; cannot change a PatternMatch completeness
   pattern_sources.py                # SOURCE LOCKING S2 — the PROVENANCE LEDGER for pattern definitions, and the mechanism that makes the S1 category error unrepresentable: adds the PATTERN_DEFINITION scope to sources.py (rather than a second scope system), PatternDefinitionEvidence (a record cannot even be constructed against a placement source), SourcedDefinition (UNKNOWN wherever a source is silent), the field-by-field comparison against the shipped registry and a status that is DERIVED — there is no field to write VERIFIED into. Reads patterns.py; nothing in the detection path reads it
   pattern_source_records.py         # SOURCE LOCKING S2 — the findings: one audit record per registry entry with its exact quoted propositions and sections, the edition candidates, and the school interactions. Data only; changing a finding never touches the mechanism
@@ -4740,3 +4742,153 @@ Fifteen deliverables — `s25_summary.md`, `s25_ontology.md`, `s25_doctrine_deci
 `s25_shadow_match_comparison.json`, `s25_semantic_impact.json`, `s25_school_interactions.json`,
 `s25_source_gaps.json`, `s25_test_results.md`, `s25_findings.json`, `s25_go_no_go.json` — and a
 non-zero exit if the V1 detection digest moved.
+
+
+## Source Locking S2.6 — the correction ships: `FR_PATTERN_REGISTRY@2.0`
+
+S2.5 asked what the seventeen concepts *are* and answered with an ontology. S2.6 is where that
+answer stops being a draft. Nine doctrine decisions came back approved, and this is the phase that
+changes production semantics — deliberately, and for the first time in the source-locking track.
+
+**Two modules, and V1 untouched.** `pattern_registry_v2.py` is the registry; `pattern_engine_v2.py`
+is the evaluator. `patterns.py` still holds `FR_PATTERN_REGISTRY@1.0`, its manifest hash still pins
+to `5efc3edc44b4318a`, and its engine still runs — kept reachable for migration and regression
+comparison and for nothing else. What changed is who is *authoritative*.
+
+### The four record types, where V1 had one
+
+`PatternMatch` was doing the work of six categories, which is exactly how a star family came to be
+published as a cách. V2 keeps the detection and splits the output:
+
+| Record | Concepts | What a reading may say |
+| ------ | -------- | ---------------------- |
+| `PatternMatch` (reused unchanged) | `NAMED_PATTERN`, `FLANK_PATTERN` | `cấu trúc X có đủ …` — a cách |
+| `StarFamilyMatch` | Tử Phủ Vũ Tướng, Sát Phá Tham | `Bộ sao X hiện diện …` — never the word *cách* |
+| `DescriptiveConfiguration` | the two đồng cung pairs, the six any-palace giáp geometries | `A và B đồng cung tại …`, `… tạo thế giáp tại cung …` |
+| `PalaceStateRecord` | vô chính diệu, per cung | `Cung X vô chính diệu.` |
+
+Reusing `patterns.PatternMatch` for the named half is what lets Phase 3B.1 keep working with no
+change to its contract: a qualification ingredient is the same fact whichever registry named the
+structure beside it. `qualification.natal_qualification_set` now reads the V2 set by default.
+
+### The registry: 26 concepts, and three rules enforced at construction
+
+18 are `ACTIVE` (evaluated on every chart), 4 are declared-but-not-evaluated, 4 are families that are
+never detectable at all.
+
+| Rule | Enforced by |
+| ---- | ----------- |
+| One concept, one doctrinal variant, one school | `ConceptV2.__post_init__` refuses a missing variant/school and a definition whose `school` names two |
+| A named flank form must anchor its target to Mệnh | an `ACTIVE` `FLANK_PATTERN` without `TARGET_MENH` is refused |
+| A transformation pattern runs the chart's own tứ hóa table or does not run | `tu_hoa_school` must equal `foundation.SOURCE_TRANSFORMATION`; and S2.6 refuses an `ACTIVE` transformation pattern outright |
+
+Star families and descriptive configurations are refused if they acquire a `target_constraint` —
+anchoring one is how it silently becomes a named pattern again.
+
+### What each approved decision did
+
+| Decision | Outcome |
+| -------- | ------- |
+| **D1** Tử Phủ Vũ Tướng | `STAR_FAMILY`. No `PatternMatch`, no PatternClaim. |
+| **D2** Sát Phá Tham | `STAR_FAMILY`; the Mệnh-anchored form is declared `SOURCE_PENDING` (third-hand source only). |
+| **D3** Không Kiếp / Hỏa Linh đồng cung | `DESCRIPTIVE_CONFIGURATION`. Same detection, no *cách*. |
+| **D4** Mã đầu đới kiếm | Vietnamese variant **chosen**, not productionized — see the blocker below. |
+| **D5** Six giáp cách | Split: five named `…_MENH` forms that fire only when cung Mệnh is flanked, plus six `…_CONFIG` any-palace geometries. |
+| **D6** Kình–Đà | No named form in S2.6. `GIAP_KINH_DA_HOA_KY_MENH` is declared `ARCHITECTURE_PENDING`; the geometry stays descriptive. |
+| **D7** Vô chính diệu | Split into `PALACE_VO_CHINH_DIEU` (state) and `MENH_VO_CHINH_DIEU` (named, new id). Old id deprecated, never redefined. |
+| **D8** Nhật Nguyệt | `PATTERN_FAMILY` only; no child built. |
+| **D9** Tứ hóa school | `TRANSFORMATION_PATTERN_MUST_USE_ACTIVE_TU_HOA_SCHOOL`, enforced at construction, no fallback. |
+
+**Cơ Nguyệt Đồng Lương** is the one named chính-tinh cách that ships: it requires Mệnh at Dần or
+Thân and the four stars on **Mệnh's own tam phương tứ chính** (4 cells, derived from
+`relations.trine_partners` / `relations.opposite`). V1 scanned that shape on every axis of the board
+and asked no question about where — one systematic defect wearing ten faces.
+
+### Three concepts are declared and not built, on purpose
+
+A definition that has to be guessed is worse than one that is missing, because a fabricated
+definition is indistinguishable from a sourced one once it ships.
+
+- **`MA_DAU_DOI_KIEM_VIETNAMESE`** — `SOURCE_PENDING`. The approved variant leaves three things open,
+  and each reading gives a different match set: whether *hội chiếu* means tam hợp (3 cung) or tam
+  phương tứ chính (4 cung); whether Thiên Hình and Thiên Mã must meet the **same** target; and
+  whether the target is Mệnh, or Mệnh **or** Quan Lộc. V1's broad "Kình Dương cư Ngọ" stops running,
+  so this cách disappears from readings until those are answered.
+- **`QUY_TINH_GIAP_MENH`** — `PREREQUISITE_PENDING`. The Trung Châu variant needs Ân Quang and Thiên
+  Quý resident at Mệnh; `tuvi.py` places both but `canon.ALL_STAR_CODES` does not carry them, so no
+  definition may name them. The classical `魁鉞夾命` ships instead — the required stars were **not**
+  silently dropped to make a definition run.
+- **`GIAP_KINH_DA_HOA_KY_MENH`** — `ARCHITECTURE_PENDING`. `羊陀夾忌` needs Hóa Kỵ in its own
+  definition and Phase 3A forbids tứ hóa in an existence verdict. S2.6 does not relax that rule.
+
+### Ontology-typed claims and a gate that knows the difference
+
+`claims.py` gains `STAR_FAMILY`, `DESCRIPTIVE_CONFIGURATION` and `PALACE_STATE` beside `PATTERN`,
+and every claim carries `ontology_type` and `concept_id`. `ONTOLOGY_CLAIM_KIND` is total and
+one-to-one, so no kind can borrow another's wording template.
+
+The export gate (`claims.audit_document`) adds two codes:
+
+| Code | Fires when |
+| ---- | ---------- |
+| `ONTOLOGY_TYPE_RENDERED_AS_NAMED_PATTERN` | the document calls a star family, a descriptive configuration or a palace state a *cách* |
+| `DEPRECATED_V1_CONCEPT_ASSERTED` | the document uses a retired V1 concept name with its old semantics |
+
+`rendered_as_named_pattern()` matches two phrase shapes anchored to the term — `cách X` before, and
+`X là/thành/đắc/hợp (một) cách` after — never the whole sentence, because a sentence may honestly
+name a real cách and mention a star family in the same breath.
+
+**Vô chính diệu is watched differently, and that is deliberate.** The phrase appears constantly and
+correctly in readings through Phase 2's borrow clause, so it lives in `STATE_TERMS_V2` rather than
+`ASSERTION_TERMS_V2`: mentioning it needs no claim, and *labelling* it a cách is the violation.
+`ASSERTION_TERMS_V2` (which does require a claim) covers named patterns, star families and
+descriptive configurations.
+
+### Legacy ids cannot reach production
+
+`LEGACY_MIGRATION` covers all 17 V1 concepts, each with an action, the V2 ids that replaced it, the
+semantic change and `production_reachable = False` — asserted at construction, so a `True` cannot be
+written. A legacy API consumer gets `deprecation_metadata()`, never the old semantics; `/api/chart`'s
+`patterns` block publishes it under `deprecated`, alongside `starFamilies`,
+`descriptiveConfigurations` and `palaceStates` split out from `claims`.
+
+### The corpus diff, and what "expected" means
+
+S2.6 is the first phase where a moved `PatternMatch` is the deliverable rather than a stop signal.
+`_s26_corpus_diff` runs V1 and V2 side by side across 14 charts × 17 concepts and categorises every
+row (`UNCHANGED`, `RECLASSIFIED`, `RETIRED`, `COMPLETE_TO_ABSENT`, …). A row's reason is looked up in
+`LEGACY_MIGRATION`, so a concept with no migration entry is `UNEXPECTED_CHANGE` **by construction**
+rather than by judgement. Acceptance is `unexpected_changes == []`.
+
+Measured: 101 `RECLASSIFIED`, 51 `UNCHANGED`, 46 `COMPLETE_TO_ABSENT`, 25 `RETIRED`, 14 `PENDING`,
+1 `COMPLETE_TO_PARTIAL`, **0 unexpected**.
+
+### Narrative corrections a reader will actually see
+
+| Before | After |
+| ------ | ----- |
+| Lá số có **cách** Sát Phá Tham. | Bộ sao Sát Phá Tham hiện diện trên bàn nguyên cục tại … |
+| Cung X có **cách** Vô Chính Diệu. | Cung X vô chính diệu. |
+| Kình–Đà giáp cung Y là một **cách**. | Kình Dương – Đà La tạo thế giáp tại cung Y. |
+| Có **cách** Không Kiếp đồng cung. | Địa Không và Địa Kiếp đồng cung tại … |
+
+### Tests
+
+`check_fate_reader.py` check **(36)** covers B–N plus the corpus diff, a clean-room determinism run
+and mutations **M1–M12** (each mutation is actually constructed, not merely described). Check (32)
+is superseded in part: the property it tests is unchanged, but every expectation phrased in V1
+concept ids is restated against V2, and V1's own immutability is still asserted there.
+
+```powershell
+cd webapp
+py -3.11 tools\fate_reader_s26_package.py --out <dir> --run-tests
+```
+
+Sixteen deliverables — `s26_summary.md`, `s26_files_changed.csv`, `s26_registry_v2.json`,
+`s26_v1_v2_migration.json`, `s26_star_families_fixture.json`,
+`s26_descriptive_configurations_fixture.json`, `s26_pattern_matches_fixture.json`,
+`s26_palace_states_fixture.json`, `s26_claims_fixture.json`, `s26_corpus_semantic_diff.json`,
+`s26_narrative_diff.json`, `s26_test_results.md`, `s26_mutation_results.json`, `s26_findings.json`,
+`s26_snapshot_reference.json`, `s26_report.pdf` — plus `s26_go_no_go.json`, which exits non-zero on
+`NO_GO`. The shipped run is **`PARTIAL_GO`**: everything approved is implemented, and D4 and D6 are
+deferred with named blockers rather than guessed.

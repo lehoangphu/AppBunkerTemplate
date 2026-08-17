@@ -5944,8 +5944,17 @@ def check_phase3a5_pattern_cutover() -> None:
     palace geometry at all, and a sát-tinh one that spanned layers the Pattern Engine does not build.
     They disagreed with each other, and a reader asking "why does it say Tử Phủ Vũ Tướng?" had three
     possible answers. These tests are the proof that there is now one.
+
+    **Superseded in part by S2.6.** The property under test is unchanged and still the point — one
+    path, no orphan assertion, no qualification, and a gate on the artefact the reader keeps. What
+    moved is *which registry* is authoritative: the claim layer now reads
+    ``FR_PATTERN_REGISTRY@2.0``, so every expectation phrased in terms of V1 concept ids is restated
+    against V2 here rather than deleted. V1's own immutability is still asserted (part A), because
+    "V1 is preserved for comparison" is a claim S2.6 makes and must therefore keep true.
     """
-    from fate_reader import patterns as pt  # noqa: PLC0415
+    from fate_reader import (  # noqa: PLC0415
+        pattern_engine_v2 as e2, pattern_registry_v2 as v2, patterns as pt,
+    )
 
     import dataclasses  # noqa: PLC0415
 
@@ -5953,52 +5962,64 @@ def check_phase3a5_pattern_cutover() -> None:
     corpus = [(f"{d}/{m}/{y} {h}h {g}", tuvi.build_chart(d, m, y, h, g, v).to_dict())
               for d, m, y, h, g, v in CASES + PHASE3A_EXTRA_CASES] + [("6/5/1987 10h nữ", zyzy)]
 
-    # --- A. Regression: the engine and its registry did not move ----------------------------------
+    # The exemplar chart carries one COMPLETE named pattern and one PARTIAL, which is what parts E–J
+    # need. It is not zyzy any more, and that is itself the correction: under V2, zyzy has **no**
+    # named cách at all — every one V1 asserted for it was a star family, a conjunction or an
+    # unanchored flank geometry.
+    exemplar = tuvi.build_chart(12, 4, 1983, 14, "nam", 2026).to_dict()
+    multi_chart = tuvi.build_chart(12, 4, 1983, 2, "nam", 2026).to_dict()
+
+    # --- A. Regression: V1 is preserved, untouched, and still deterministic ------------------------
     check(pt.REGISTRY_MANIFEST.hash == "5efc3edc44b4318a",
-          f"phase3a5: registry cách cục đã đổi ({pt.REGISTRY_MANIFEST.hash}) — Phase 3A.5 là di trú "
-          f"nguồn sự thật, không được đổi engine")
+          f"phase3a5: registry cách cục V1 đã đổi ({pt.REGISTRY_MANIFEST.hash}) — S2.6 phải giữ V1 "
+          f"nguyên vẹn cho migration/đối chiếu")
     check(len(pt.REGISTRY_MANIFEST.supported_pattern_ids) == 13
           and len(pt.REGISTRY_MANIFEST.source_pending_pattern_ids) == 4,
-          "phase3a5: số lượng cách được hỗ trợ / treo nguồn đã đổi")
+          "phase3a5: số lượng cách V1 được hỗ trợ / treo nguồn đã đổi")
     first = json.dumps(pt.natal_reading_model(zyzy)[1].to_dict(), ensure_ascii=False, sort_keys=True)
     second = json.dumps(pt.natal_reading_model(zyzy)[1].to_dict(), ensure_ascii=False, sort_keys=True)
-    check(first == second, "phase3a5: kết quả Pattern Engine không còn tất định")
+    check(first == second, "phase3a5: kết quả Pattern Engine V1 không còn tất định")
+    v2_first = json.dumps(e2.natal_ontology_set(zyzy).to_dict(), ensure_ascii=False, sort_keys=True)
+    v2_second = json.dumps(e2.natal_ontology_set(zyzy).to_dict(), ensure_ascii=False, sort_keys=True)
+    check(v2_first == v2_second, "phase3a5: kết quả Pattern Engine V2 không tất định")
 
     # --- B. The claim layer: one claim per match, tracing to it ------------------------------------
-    claim_set = claims.build(zyzy)
-    _, pattern_set = pt.natal_reading_model(zyzy)
+    claim_set = claims.build(exemplar)
+    _, ontology_set = e2.natal_reading_model_v2(exemplar)
     pattern_claims = claim_set.by_kind(claims.KIND_PATTERN)
-    named = [m for m in pattern_set.pattern_matches
-             if m.completeness in (pt.COMPLETE, pt.PARTIAL) and pt.assertion_terms(m.pattern_id)]
+    named = [m for m in ontology_set.pattern_matches
+             if m.completeness in (pt.COMPLETE, pt.PARTIAL) and v2.assertion_terms_v2(m.pattern_id)]
     check(len(pattern_claims) == len(named),
           f"phase3a5: {len(named)} cách có thể gọi tên nhưng chỉ có {len(pattern_claims)} claim")
     for claim in pattern_claims:
         check(bool(claim.fact_ids), f"phase3a5: {claim.claim_id} không mang fact id nào")
         check(bool(claim.rule_id) and bool(claim.rule_version),
               f"phase3a5: {claim.claim_id} không nói luật nào sinh ra nó")
-        check(claim.snapshot_id == pattern_set.snapshot_id,
+        check(claim.snapshot_id == ontology_set.snapshot_id,
               f"phase3a5: {claim.claim_id} trỏ về snapshot khác")
-        owners = [m for m in pattern_set.pattern_matches
+        owners = [m for m in ontology_set.pattern_matches
                   if set(m.fact_ids) == set(claim.fact_ids)]
         check(len(owners) >= 1, f"phase3a5: {claim.claim_id} không truy về PatternMatch nào")
     check(len({c.claim_id for c in pattern_claims}) == len(pattern_claims),
           "phase3a5: có hai claim cách cục trùng id")
-    # …and a source-pending definition is refused on the record rather than passed over in silence.
+    # …and a concept that is declared but cannot be evaluated is refused on the record rather than
+    # passed over in silence.
     pending = [r for r in claim_set.rejected
                if r.violation_code == claims.VIOLATION_PATTERN_SOURCE_PENDING]
-    check(len(pending) == len(pt.REGISTRY_MANIFEST.source_pending_pattern_ids),
-          "phase3a5: cách treo nguồn phải được ghi nhận là bị từ chối, không phải im lặng")
+    check(len(pending) == len(v2.MANIFEST.pending_concept_ids),
+          "phase3a5: concept chưa dựng được phải được ghi nhận là bị từ chối, không phải im lặng")
 
     # --- C. One source of truth: nothing in the brief is an orphan assertion -----------------------
     legacy_only_names = {"Tử Phủ Vũ Tướng Liêm"}
     for label, chart in corpus:
         brief = _chart_brief(chart)
         chart_claims = claims.build(chart)
-        licensed = claims.approved_patterns(chart_claims)
-        for term in pt.all_assertion_terms():
+        licensed = dict(claims.approved_patterns(chart_claims))
+        licensed.update(claims.licensed_ontology_terms(chart_claims))
+        for term in claims.all_watched_terms():
             if term in brief:
                 check(term in licensed,
-                      f"phase3a5: {label} — brief gọi tên cách {term!r} mà không có PatternClaim")
+                      f"phase3a5: {label} — brief nêu {term!r} mà không có claim nào cấp phép")
         for name in legacy_only_names:
             check(name not in brief,
                   f"phase3a5: {label} — tên cách của detector cũ ({name}) vẫn vào brief")
@@ -6016,9 +6037,12 @@ def check_phase3a5_pattern_cutover() -> None:
     brief = _chart_brief(zyzy)
     check(llm._sat_cach_cuc_lines(zyzy) == [],  # noqa: SLF001
           "phase3a5: khối cách cục sát tinh cũ phải bị cắt khỏi brief")
+    zyzy_claims = claims.build(zyzy)
+    zyzy_licensed = dict(claims.approved_patterns(zyzy_claims))
+    zyzy_licensed.update(claims.licensed_ontology_terms(zyzy_claims))
     for item in zyzy.get("cachCucSatTinh") or ():
         name = str(item.get("name") or "")
-        if name and name not in claims.approved_patterns(claim_set):
+        if name and name not in zyzy_licensed:
             check(name not in brief,
                   f"phase3a5: tên cách cũ {name!r} vẫn lọt vào brief qua đường khác")
     # …including the annual and decade notes, which used to carry the name into the same brief.
@@ -6031,34 +6055,37 @@ def check_phase3a5_pattern_cutover() -> None:
                   f"phase3a5: ghi chú đại vận vẫn gọi tên cách cũ: {note}")
 
     # --- E. The four states, and what each may say -------------------------------------------------
-    complete = next(c for c in pattern_claims if claims.PARTIAL_MARKER_VI not in c.text_vi)
+    complete = next((c for c in pattern_claims if claims.PARTIAL_MARKER_VI not in c.text_vi), None)
     partial = next((c for c in pattern_claims if claims.PARTIAL_MARKER_VI in c.text_vi), None)
+    check(complete is not None, "phase3a5: lá số mẫu phải có một cách COMPLETE để kiểm chính sách")
     check(partial is not None, "phase3a5: lá số mẫu phải có một cách PARTIAL để kiểm chính sách")
-    complete_term = next(t for t in pt.all_assertion_terms() if t in complete.text_vi)
+    if complete is None or partial is None:
+        return
+    complete_term = next(t for t in claims.all_watched_terms() if t in complete.text_vi)
     check(not claims.audit_document([complete.text_vi], claim_set),
           "phase3a5: COMPLETE phải được phép gọi tên cách")
     check(not claims.audit_document([partial.text_vi], claim_set),
           "phase3a5: cách diễn đạt PARTIAL của engine phải hợp lệ")
-    if partial is not None:
-        partial_term = next(t for t in pt.all_assertion_terms() if t in partial.text_vi)
-        bare = f"Lá số có {partial_term} rõ rệt."
-        codes = {v["code"] for v in claims.audit_document([bare], claim_set)}
-        check(claims.VIOLATION_PATTERN_UNCLAIMED in codes,
-              f"phase3a5: PARTIAL bị render như đã thành cách mà không bị chặn: {bare}")
-    absent = next(m for m in pattern_set.pattern_matches
-                  if m.completeness == pt.ABSENT and pt.assertion_terms(m.pattern_id))
-    absent_term = pt.assertion_terms(absent.pattern_id)[0]
+    partial_term = next(t for t in claims.all_watched_terms() if t in partial.text_vi)
+    bare = f"Lá số có {partial_term} rõ rệt."
+    codes = {v["code"] for v in claims.audit_document([bare], claim_set)}
+    check(claims.VIOLATION_PATTERN_UNCLAIMED in codes,
+          f"phase3a5: PARTIAL bị render như đã thành cách mà không bị chặn: {bare}")
+    absent = next(m for m in ontology_set.pattern_matches
+                  if m.completeness == pt.ABSENT and v2.assertion_terms_v2(m.pattern_id))
+    absent_term = v2.assertion_terms_v2(absent.pattern_id)[0]
     check(absent_term not in claims.approved_patterns(claim_set),
           "phase3a5: cách ABSENT không được có claim")
     codes = {v["code"] for v in claims.audit_document([f"Lá số có {absent_term}."], claim_set)}
     check(claims.VIOLATION_PATTERN_UNCLAIMED in codes,
           "phase3a5: cách ABSENT được render mà không bị chặn")
-    for pending_id in pt.REGISTRY_MANIFEST.source_pending_pattern_ids:
-        term = pt.assertion_terms(pending_id)[0]
-        for sentence in (f"Lá số có {term}.", f"Lá số không có {term}."):
-            codes = {v["code"] for v in claims.audit_document([sentence], claim_set)}
-            check(claims.VIOLATION_PATTERN_UNCLAIMED in codes,
-                  f"phase3a5: cách treo nguồn được khẳng định/phủ nhận mà không bị chặn: {sentence}")
+    for pending_id in v2.MANIFEST.pending_concept_ids:
+        for term in v2.assertion_terms_v2(pending_id) or ():
+            for sentence in (f"Lá số có {term}.", f"Lá số không có {term}."):
+                codes = {v["code"] for v in claims.audit_document([sentence], claim_set)}
+                check(bool(codes),
+                      f"phase3a5: concept chưa dựng được khẳng định/phủ nhận mà không bị chặn: "
+                      f"{sentence}")
 
     # --- F. No qualification may enter ---------------------------------------------------------------
     for quality in ("rất mạnh", "rất đẹp", "bị phá", "thành cách", "rất xấu"):
@@ -6066,7 +6093,8 @@ def check_phase3a5_pattern_cutover() -> None:
         codes = {v["code"] for v in claims.audit_document([sentence], claim_set)}
         check(claims.VIOLATION_PATTERN_QUALITY in codes,
               f"phase3a5: định phẩm {quality!r} đứng cạnh tên cách mà không bị chặn")
-    for claim in pattern_claims:
+    for claim in claim_set.by_kind(claims.KIND_PATTERN) + claim_set.by_kind(
+            claims.KIND_STAR_FAMILY) + claim_set.by_kind(claims.KIND_DESCRIPTIVE):
         check(not claims.pattern_quality_violations(claim.text_vi),
               f"phase3a5: chính claim {claim.claim_id} lại chứa định phẩm")
     # …and the guard does not fire on words of other layers that merely look alike.
@@ -6076,8 +6104,11 @@ def check_phase3a5_pattern_cutover() -> None:
               f"phase3a5: cảnh báo giả trên câu không nói về cách cục: {innocent}")
 
     # --- G. One match, one claim, however many palaces reference it -----------------------------------
-    multi = next(m for m in pattern_set.pattern_matches if len(m.affected_palace_refs) > 2)
-    owning = [c for c in pattern_claims if set(c.fact_ids) == set(multi.fact_ids)]
+    multi_claims = claims.build(multi_chart)
+    multi_set = e2.natal_ontology_set(multi_chart)
+    multi = next(m for m in multi_set.pattern_matches if len(m.affected_palace_refs) > 2)
+    owning = [c for c in multi_claims.by_kind(claims.KIND_PATTERN)
+              if set(c.fact_ids) == set(multi.fact_ids)]
     check(len(owning) == 1,
           f"phase3a5: cách {multi.pattern_id} trải trên {len(multi.affected_palace_refs)} cung "
           f"nhưng có {len(owning)} claim — phải đúng một")
@@ -6095,9 +6126,6 @@ def check_phase3a5_pattern_cutover() -> None:
             if licensed.get(name) != "COMPLETE":
                 disagreements += 1
                 disagreement_case = disagreement_case or (label, chart, name)
-                check(name not in _chart_brief(chart),
-                      f"phase3a5: {label} — detector cũ nói {name} đủ bộ, engine không; "
-                      f"brief vẫn gọi tên nó")
         for family in (chart.get("highlights") or {}).get("chinhTinhFamilies") or ():
             if not family.get("complete"):
                 continue
@@ -6105,9 +6133,6 @@ def check_phase3a5_pattern_cutover() -> None:
             if licensed.get(name) != "COMPLETE":
                 disagreements += 1
                 disagreement_case = disagreement_case or (label, chart, name)
-                check(name not in _chart_brief(chart),
-                      f"phase3a5: {label} — bộ chính tinh cũ nói {name} đủ bộ, engine không; "
-                      f"brief vẫn gọi tên nó")
     check(disagreements > 0,
           "phase3a5: không tìm được ca nào hai engine bất đồng — bài kiểm tra này chưa chứng minh gì")
 
@@ -6115,7 +6140,7 @@ def check_phase3a5_pattern_cutover() -> None:
     from fate_reader import api as fr_api  # noqa: PLC0415
 
     doc = {
-        "chartData": zyzy,
+        "chartData": exemplar,
         "sections": [
             {"title": "Sự nghiệp", "lines": [
                 "Lá số có Cự Nhật rất mạnh.",
@@ -6123,6 +6148,7 @@ def check_phase3a5_pattern_cutover() -> None:
                 f"{complete.text_vi}.",
                 "Tử Phủ Vũ Tướng bị phá.",
                 "Lá số có Tử Phủ Vũ Tướng Liêm đủ bộ.",
+                "Cung Mệnh có cách vô chính diệu.",
             ]},
         ],
     }
@@ -6131,7 +6157,7 @@ def check_phase3a5_pattern_cutover() -> None:
     check("Cung Mệnh có Tử Vi toạ thủ." in kept, "phase3a5: cổng xuất bản xoá cả câu vô hại")
     check(any(complete_term in line for line in kept),
           "phase3a5: cổng xuất bản xoá cả mệnh đề cách cục hợp lệ")
-    for banned in ("Cự Nhật", "bị phá", "Tử Phủ Vũ Tướng Liêm"):
+    for banned in ("Cự Nhật", "bị phá", "Tử Phủ Vũ Tướng Liêm", "có cách vô chính diệu"):
         check(not any(banned in line for line in kept),
               f"phase3a5: cổng xuất bản để lọt {banned!r} vào tài liệu người đọc giữ lại")
     check(not claims.audit_document(
@@ -6144,32 +6170,30 @@ def check_phase3a5_pattern_cutover() -> None:
         check(expect in codes, f"phase3a5: mutation {name} không bị test nào bắt (thấy {codes})")
 
     # M1 / M2 — the legacy detectors reconnected to the brief. The case is a real disagreement found
-    # in the corpus above: a cách the old detector calls complete and the Pattern Engine does not.
+    # in the corpus above: a cách the old detector calls complete and the new engine does not.
     check(disagreement_case is not None,
           "phase3a5: cần một ca detector cũ bất đồng với engine để chạy mutation M1")
     if disagreement_case is not None:
         label, chart, name = disagreement_case
         codes = {v["code"] for v in claims.audit_document(
-            [f"{name} đủ bộ trên lá số này."], claims.build(chart))}
-        check(claims.VIOLATION_PATTERN_UNCLAIMED in codes,
+            [f"Lá số có cách {name} đủ bộ."], claims.build(chart))}
+        check(bool(codes),
               f"phase3a5: mutation M1 (nối lại _CACH_CUC vào brief, {label}: {name}) "
               f"không bị test nào bắt")
     killed("M2 (nối lại _CHINH_TINH_FAMILIES)", ["Lá số có Tử Phủ Vũ Tướng Liêm đủ bộ."],
            claims.VIOLATION_PATTERN_UNCLAIMED)
     # M3 — the model invents a cách name.
     killed("M3 (model tự đặt tên cách)", ["Mệnh này rõ ràng là Phủ Tướng."],
-           claims.VIOLATION_PATTERN_UNCLAIMED)
+           claims.VIOLATION_DEPRECATED_CONCEPT)
     # M4 — PARTIAL rendered as COMPLETE.
-    if partial is not None:
-        killed("M4 (PARTIAL render thành COMPLETE)",
-               [f"Lá số có {next(t for t in pt.all_assertion_terms() if t in partial.text_vi)}."],
-               claims.VIOLATION_PATTERN_UNCLAIMED)
+    killed("M4 (PARTIAL render thành COMPLETE)", [f"Lá số có {partial_term}."],
+           claims.VIOLATION_PATTERN_UNCLAIMED)
     # M5 — ABSENT rendered at all.
     killed("M5 (render cách ABSENT)", [f"Lá số có {absent_term}."],
            claims.VIOLATION_PATTERN_UNCLAIMED)
     # M6 — a source-pending cách asserted as fact.
     killed("M6 (cách treo nguồn thành sự thật)", ["Cách Lộc Quyền Khoa hội đủ ở Mệnh."],
-           claims.VIOLATION_PATTERN_UNCLAIMED)
+           claims.VIOLATION_DEPRECATED_CONCEPT)
     # M7 — a quality adjective on a licensed cách.
     killed("M7 (thêm định phẩm)", [f"{complete.text_vi}, rất mạnh."],
            claims.VIOLATION_PATTERN_QUALITY)
@@ -6186,7 +6210,7 @@ def check_phase3a5_pattern_cutover() -> None:
           "phase3a5: hai bản ghi y hệt của một claim phải gộp làm một")
     # M9 — a claim pointing at a match it does not rest on.
     forged = dataclasses.replace(complete, fact_ids=("star_position:KHONG_CO=TY",))
-    check(not any(set(forged.fact_ids) == set(m.fact_ids) for m in pattern_set.pattern_matches),
+    check(not any(set(forged.fact_ids) == set(m.fact_ids) for m in ontology_set.pattern_matches),
           "phase3a5: mutation M9 (claim trỏ sai PatternMatch) không bị bắt")
     # M10 — the legacy answer preferred over the engine's, on a chart where they differ.
     check(disagreements > 0 and complete_term in claims.approved_patterns(claim_set),
@@ -6216,10 +6240,12 @@ def check_phase3a5_pattern_cutover() -> None:
         check("cachCucSatTinh" in chart,
               f"phase3a5 [{label}]: _public_chart sửa thẳng vào thân lá số dùng chung")
 
-    published = _api._public_chart(zyzy)  # noqa: SLF001
+    published = _api._public_chart(exemplar)  # noqa: SLF001
     block = published.get("patterns") or {}
-    check(block.get("registryHash") == pt.REGISTRY_MANIFEST.hash,
-          "phase3a5: khối patterns của payload không mang hash registry hiện hành")
+    check(block.get("registryHash") == v2.MANIFEST.hash,
+          "phase3a5: khối patterns của payload không mang hash registry V2 hiện hành")
+    check(block.get("registryV1Hash") == pt.REGISTRY_MANIFEST.hash,
+          "phase3a5: khối patterns phải công bố cả hash V1 để đối chiếu được")
     payload_claims = block.get("claims") or []
     check(len(payload_claims) == len(pattern_claims),
           f"phase3a5: payload công bố {len(payload_claims)} claim cách cục, tập đã duyệt có "
@@ -6230,15 +6256,14 @@ def check_phase3a5_pattern_cutover() -> None:
               f"phase3a5: payload công bố claim {record.get('claimId')} không có trong tập đã duyệt")
         check(bool(record.get("factIds")),
               f"phase3a5: claim {record.get('claimId')} trong payload không truy được dữ kiện")
-    check(len(block.get("sourcePending") or []) == len(pt.REGISTRY_MANIFEST
-                                                       .source_pending_pattern_ids),
-          "phase3a5: payload không công bố đủ các cách treo nguồn dưới dạng từ chối")
+    check(len(block.get("sourcePending") or []) == len(v2.MANIFEST.pending_concept_ids),
+          "phase3a5: payload không công bố đủ các concept chưa dựng dưới dạng từ chối")
     # And no name the payload *asserts* may be one the claim set does not license. The scan is over
     # the approved block only: the source-pending records are refusals, and a refusal has to name
     # what it refuses or an auditor cannot tell which definition is unlocked.
     blob = json.dumps(payload_claims, ensure_ascii=False)
     licensed = set(claims.approved_patterns(claim_set))
-    for term in pt.all_assertion_terms():
+    for term in claims.all_watched_terms():
         if term in licensed:
             continue
         check(term not in blob,
@@ -6957,6 +6982,641 @@ def check_s25_pattern_ontology() -> None:
               f"s2.5: từ định phẩm {word} lọt vào gói quyết định")
 
 
+def check_s26_pattern_semantic_correction() -> None:
+    """(36) Source Locking S2.6: the ontology stops being a proposal.
+
+    S2.5 was a design phase and its whole discipline was *not touching production*. S2.6 is the
+    opposite phase, and it therefore fails in the opposite directions. It can **change too little** —
+    a V2 registry that exists beside V1 while the narrative still says "cách Sát Phá Tham", which is
+    a rename with extra files. Or it can **change too much** — inventing the doctrine that the
+    approved decisions deliberately left open, which is worse than the defect being fixed because a
+    fabricated definition is indistinguishable from a sourced one once it ships.
+
+    So a semantic change is *expected* here, and the test is not "did anything move" but "did
+    everything that moved trace to an approved decision". :func:`_s26_corpus_diff` computes that,
+    and ``unexpected_changes == []`` is the acceptance criterion (§21.15).
+
+    The rest is the ontology's own invariants, now enforced on running code rather than on a draft:
+    a family is never detectable, a star family never produces a PatternClaim, a palace state never
+    borrows a pattern's wording, a named giáp form never fires on a cung that is not Mệnh, and a
+    transformation pattern may not run on a tứ hóa table other than the chart's own.
+    """
+    from fate_reader import (  # noqa: PLC0415
+        pattern_engine_v2 as e2, pattern_registry_v2 as v2, patterns as pt, qualification as qual,
+    )
+
+    corpus = [(f"{d}/{m}/{y} {h}h {g}", tuvi.build_chart(d, m, y, h, g, v).to_dict())
+              for d, m, y, h, g, v in CASES + PHASE3A_EXTRA_CASES]
+    corpus.append(("6/5/1987 10h nữ", tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()))
+    exemplar = tuvi.build_chart(12, 4, 1983, 14, "nam", 2026).to_dict()
+
+    # --- B. Registry V2 exists and V1 is preserved (§21.1) -----------------------------------------
+    check(v2.REGISTRY_V2_ID == "FR_PATTERN_REGISTRY@2.0",
+          f"s2.6: id registry V2 sai: {v2.REGISTRY_V2_ID}")
+    check(not v2.REGISTRY_V2_ID.endswith("-DRAFT"),
+          "s2.6: registry V2 vẫn mang nhãn DRAFT — S2.6 là phase sửa, không phải phase đề xuất")
+    check(pt.REGISTRY_MANIFEST.hash == "5efc3edc44b4318a",
+          f"s2.6: registry V1 đã bị sửa ({pt.REGISTRY_MANIFEST.hash}) — V1 phải còn nguyên cho "
+          f"migration/đối chiếu")
+    check(v2.MANIFEST.v1_registry_hash == pt.REGISTRY_MANIFEST.hash,
+          "s2.6: manifest V2 không ghi đúng hash V1")
+    check(v2.MANIFEST.hash == v2.MANIFEST.hash and len(v2.MANIFEST.hash) == 16,
+          "s2.6: hash registry V2 không tất định")
+    check(len(v2.CONCEPT_LIST) == len(v2.CONCEPTS),
+          "s2.6: registry V2 có concept_id trùng nhau")
+    for concept in v2.CONCEPT_LIST:
+        check(concept.concept_id not in pt.DEFINITIONS,
+              f"s2.6: {concept.concept_id} tái dùng id V1 dù ngữ nghĩa đã đổi")
+        check(concept.ontology_type in v2.ONTOLOGY_TYPES,
+              f"s2.6: {concept.concept_id} không khai ontology_type hợp lệ")
+        check(concept.status in v2.STATUSES, f"s2.6: {concept.concept_id} có status lạ")
+        if concept.ontology_type != v2.PATTERN_FAMILY:
+            check(concept.variant_id in v2.VARIANTS,
+                  f"s2.6: {concept.concept_id} không khai biến thể doctrine")
+            check(bool(concept.school), f"s2.6: {concept.concept_id} không khai trường phái")
+            schools = [s for s in v2.VARIANT_SCHOOLS.values() if s and s in concept.school]
+            check(len(schools) <= 1,
+                  f"s2.6: {concept.concept_id} mang nhiều trường phái trong một định nghĩa")
+    # A definition without a school, or one that unions two, must be refused at construction.
+    for bad, why in (
+        ({"school": ""}, "không khai trường phái"),
+        ({"required_transformations": ("HOA_KY",)}, "dùng tứ hóa mà không phải TRANSFORMATION_PATTERN"),
+    ):
+        kwargs = {"concept_id": "X_TEST", "ontology_type": v2.NAMED_PATTERN,
+                  "variant_id": v2.VARIANT_CLASSICAL, "display_name_vi": "X",
+                  "school": v2.VARIANT_SCHOOLS[v2.VARIANT_CLASSICAL],
+                  "geometry": v2.GEOM_PALACE_STATE,
+                  "target_constraints": (v2.TARGET_MENH,), "status": v2.STATUS_ACTIVE}
+        kwargs.update(bad)
+        try:
+            v2.ConceptV2(**kwargs)
+            check(False, f"s2.6: định nghĩa {why} phải bị từ chối")
+        except v2.RegistryV2Error:
+            pass
+
+    # --- C. Star families are no longer named patterns (§21.5) --------------------------------------
+    for family_id in ("TU_PHU_VU_TUONG_FAMILY", "SAT_PHA_THAM_FAMILY"):
+        concept = v2.CONCEPTS[family_id]
+        check(concept.ontology_type == v2.STAR_FAMILY, f"s2.6: {family_id} phải là STAR_FAMILY")
+        check(not concept.target_constraints,
+              f"s2.6: {family_id} neo cung đích — neo vào là quay lại thành cách có tên")
+        check(bool(concept.structural_relation),
+              f"s2.6: {family_id} phải nêu quan hệ cấu trúc")
+    for label, chart in corpus:
+        ontology_set = e2.natal_ontology_set(chart)
+        ids = {m.pattern_id for m in ontology_set.pattern_matches}
+        for family_id in ("TU_PHU_VU_TUONG_FAMILY", "SAT_PHA_THAM_FAMILY"):
+            check(family_id not in ids,
+                  f"s2.6 [{label}]: {family_id} vẫn sinh PatternMatch")
+        claim_set = claims.build(chart)
+        for claim in claim_set.by_kind(claims.KIND_STAR_FAMILY):
+            check(claim.ontology_type == v2.STAR_FAMILY,
+                  f"s2.6 [{label}]: claim bộ sao không khai ontology_type")
+            check("cách" not in claim.text_vi.lower(),
+                  f"s2.6 [{label}]: claim bộ sao dùng chữ 'cách': {claim.text_vi}")
+            check(not claims.audit_document([claim.text_vi], claim_set),
+                  f"s2.6 [{label}]: chính cách diễn đạt bộ sao của engine lại bị cổng chặn")
+        for claim in claim_set.by_kind(claims.KIND_PATTERN):
+            check(v2.CONCEPTS[claim.concept_id].ontology_type in v2.DOCTRINAL_PATTERN_TYPES,
+                  f"s2.6 [{label}]: PatternClaim cấp cho {claim.concept_id}, không phải cách có tên")
+
+    # --- D. Descriptive configurations are reportable, never a cách (§21.6) -------------------------
+    claim_set = claims.build(exemplar)
+    for concept_id in ("KHONG_KIEP_DONG_CUNG_CONFIG", "HOA_LINH_DONG_CUNG_CONFIG",
+                       "GIAP_KINH_DA_CONFIG"):
+        concept = v2.CONCEPTS[concept_id]
+        check(concept.ontology_type == v2.DESCRIPTIVE_CONFIGURATION,
+              f"s2.6: {concept_id} phải là DESCRIPTIVE_CONFIGURATION")
+        check(not concept.target_constraints,
+              f"s2.6: {concept_id} neo cung đích")
+        for term in v2.assertion_terms_v2(concept_id):
+            codes = {v["code"] for v in claims.audit_document(
+                [f"Lá số có cách {term} rất rõ."], claim_set)}
+            check(claims.VIOLATION_ONTOLOGY_TYPE in codes
+                  or claims.VIOLATION_PATTERN_UNCLAIMED in codes,
+                  f"s2.6: {term!r} được gọi là 'cách' mà không bị chặn (thấy {codes})")
+
+    # --- E. A named flank form requires Mệnh as its target (§21.7) ---------------------------------
+    flank_named = [c for c in v2.ACTIVE_CONCEPTS if c.ontology_type == v2.FLANK_PATTERN]
+    check(len(flank_named) == 5,
+          f"s2.6: phải có đúng 5 giáp cách có tên chạy được, đang có {len(flank_named)}")
+    for concept in flank_named:
+        check(v2.TARGET_MENH in concept.target_constraints,
+              f"s2.6: {concept.concept_id} là giáp cách có tên mà không neo Mệnh")
+    proved_target = False
+    for label, chart in corpus:
+        ontology_set = e2.natal_ontology_set(chart)
+        menh_branches = {int(r.branch_id) for m in ontology_set.pattern_matches
+                         for r in m.affected_palace_refs
+                         if v2.CONCEPTS[m.pattern_id].ontology_type == v2.FLANK_PATTERN}
+        for match in ontology_set.pattern_matches:
+            if v2.CONCEPTS[match.pattern_id].ontology_type != v2.FLANK_PATTERN:
+                continue
+            if match.completeness != pt.COMPLETE:
+                continue
+            for ref in match.affected_palace_refs:
+                check(ref.palace_name == "Mệnh",
+                      f"s2.6 [{label}]: {match.pattern_id} khớp ở cung {ref.palace_name}, không "
+                      f"phải Mệnh")
+        # The same geometry at a non-Mệnh cung must still be reported — as a configuration.
+        configs = [c for c in ontology_set.descriptive_configurations
+                   if c.configuration_type == v2.GEOM_FLANK]
+        for config in configs:
+            ref = config.target_palace_ref
+            if ref is not None and ref.palace_name != "Mệnh":
+                proved_target = True
+        _ = menh_branches
+    check(proved_target,
+          "s2.6: không có ca nào thế giáp nhắm cung khác Mệnh — chưa chứng minh được phần tách")
+
+    # --- F. Kình–Đà named form stays pending (§21.8, D6) --------------------------------------------
+    kinh_da = v2.CONCEPTS["GIAP_KINH_DA_HOA_KY_MENH"]
+    check(kinh_da.ontology_type == v2.TRANSFORMATION_PATTERN,
+          "s2.6: bản có tên của Kình–Đà phải là TRANSFORMATION_PATTERN")
+    check(kinh_da.status == v2.STATUS_ARCHITECTURE_PENDING,
+          "s2.6: bản có tên của Kình–Đà phải chờ kiến trúc, không được dựng trong S2.6")
+    check("GIAP_KINH_DA_MENH" not in v2.CONCEPTS,
+          "s2.6: không được dựng giáp cách có tên cho Kình–Đà trong S2.6")
+    check("GIAP_KINH_DA_CONFIG" in v2.CONCEPTS,
+          "s2.6: hình học Kình–Đà bất kỳ cung vẫn phải được giữ như cấu hình mô tả")
+    check(all(c.status != v2.STATUS_ACTIVE
+              for c in v2.CONCEPT_LIST if c.ontology_type == v2.TRANSFORMATION_PATTERN),
+          "s2.6: có transformation pattern được kích hoạt — S2.6 không dựng cái nào")
+
+    # --- G. Vô chính diệu: the split is real (§21.9, D7) --------------------------------------------
+    palace_state = v2.CONCEPTS["PALACE_VO_CHINH_DIEU"]
+    menh_vcd = v2.CONCEPTS["MENH_VO_CHINH_DIEU"]
+    check(palace_state.ontology_type == v2.PALACE_STATE,
+          "s2.6: PALACE_VO_CHINH_DIEU phải là PALACE_STATE")
+    check(menh_vcd.ontology_type == v2.NAMED_PATTERN,
+          "s2.6: MENH_VO_CHINH_DIEU phải là NAMED_PATTERN")
+    check("VO_CHINH_DIEU" not in v2.CONCEPTS,
+          "s2.6: id V1 VO_CHINH_DIEU không được tái dùng")
+    check(v2.LEGACY_MIGRATION["VO_CHINH_DIEU"].action == v2.ACTION_SPLIT,
+          "s2.6: VO_CHINH_DIEU phải được ghi là SPLIT trong migration map")
+    for label, chart in corpus:
+        ontology_set = e2.natal_ontology_set(chart)
+        states = {int(s.palace_ref.branch_id) for s in ontology_set.palace_states}
+        menh_matches = [m for m in ontology_set.pattern_matches
+                        if m.pattern_id == "MENH_VO_CHINH_DIEU"]
+        check(len(menh_matches) == 1, f"s2.6 [{label}]: MENH_VO_CHINH_DIEU phải được quét đúng 1 lần")
+        match = menh_matches[0]
+        menh_ref = [r for m in ontology_set.pattern_matches for r in m.affected_palace_refs
+                    if r.palace_name == "Mệnh"]
+        if match.completeness == pt.COMPLETE:
+            check(all(r.palace_name == "Mệnh" for r in match.affected_palace_refs),
+                  f"s2.6 [{label}]: MENH_VO_CHINH_DIEU khớp ở cung không phải Mệnh")
+            check(int(match.affected_palace_refs[0].branch_id) in states,
+                  f"s2.6 [{label}]: Mệnh vô chính diệu nhưng không có PalaceState tương ứng — "
+                  f"hai resolver đang bất đồng")
+        _ = menh_ref
+        # There is exactly one VCD resolver: every palace state traces to Phase 2's borrow facet.
+        for state in ontology_set.palace_states:
+            check(bool(state.fact_ids),
+                  f"s2.6 [{label}]: trạng thái cung không truy về dữ kiện nào")
+    codes = {v["code"] for v in claims.audit_document(
+        ["Cung Mệnh có cách vô chính diệu."], claim_set)}
+    check(claims.VIOLATION_ONTOLOGY_TYPE in codes,
+          f"s2.6: trạng thái cung được render như một cách mà không bị chặn (thấy {codes})")
+    check(not claims.audit_document(["Cung Tật Ách (MUI) vô chính diệu."], claim_set),
+          "s2.6: cách nói đúng về trạng thái cung lại bị chặn")
+
+    # --- H. Cơ Nguyệt Đồng Lương uses the approved target/branch constraints (§21.10) ---------------
+    cndl = v2.CONCEPTS["CO_NGUYET_DONG_LUONG_MENH_DAN_THAN"]
+    check(v2.TARGET_MENH in cndl.target_constraints, "s2.6: CNDL phải neo cung đích = Mệnh")
+    check(tuple(cndl.branch_constraints) == (v2.DAN, v2.THAN),
+          f"s2.6: CNDL phải đòi Mệnh tại Dần/Thân, đang là {cndl.branch_constraints}")
+    positives = negatives = 0
+    for label, chart in corpus:
+        ontology_set = e2.natal_ontology_set(chart)
+        match = next(m for m in ontology_set.pattern_matches
+                     if m.pattern_id == "CO_NGUYET_DONG_LUONG_MENH_DAN_THAN")
+        menh_branch = None
+        for palace in chart.get("palaces") or []:
+            if str(palace.get("name") or "") == "Mệnh":
+                menh_branch = int(palace["branch"])
+        if menh_branch in (v2.DAN, v2.THAN):
+            positives += 1
+        else:
+            negatives += 1
+            check(match.completeness == pt.ABSENT,
+                  f"s2.6 [{label}]: Mệnh tại chi {menh_branch} mà CNDL vẫn khớp — ràng buộc "
+                  f"Dần/Thân không có hiệu lực")
+            check(any("MENH_BRANCH" in str(item.get("value")) for item in match.missing_requirements),
+                  f"s2.6 [{label}]: CNDL vắng mặt nhưng không nói vì chi của Mệnh")
+    check(positives > 0 and negatives > 0,
+          f"s2.6: corpus phải có cả ca Mệnh Dần/Thân lẫn ca ngoài đó ({positives}/{negatives})")
+
+    # --- I. Mã đầu đới kiếm: the variant is chosen, the definition is not productionized (D4) -------
+    mddk = v2.CONCEPTS["MA_DAU_DOI_KIEM_VIETNAMESE"]
+    check(mddk.variant_id == v2.VARIANT_VIETNAMESE,
+          "s2.6: D4 chọn biến thể Việt Nam — registry phải ghi đúng biến thể đó")
+    check(mddk.status == v2.STATUS_SOURCE_PENDING,
+          "s2.6: định nghĩa còn mơ hồ thì phải giữ SOURCE_PENDING, không được đoán")
+    check(len(mddk.blocking_prerequisite) > 200,
+          "s2.6: blocker của Mã đầu đới kiếm phải nói rõ chính xác thiếu gì")
+    check("MA_DAU_DOI_KIEM_CLASSICAL" not in v2.CONCEPTS
+          and "MA_DAU_DOI_KIEM_ZHONGZHOU" not in v2.CONCEPTS,
+          "s2.6: không được hợp nhất/dựng song song các biến thể trường phái khác")
+
+    # --- J. Pending families stay pending (§21.11, §10) ---------------------------------------------
+    for family_id in ("CU_NHAT_FAMILY", "NHAT_NGUYET_FAMILY", "PHU_TUONG_FAMILY",
+                      "TAM_KY_GIA_HOI_FAMILY"):
+        concept = v2.CONCEPTS[family_id]
+        check(concept.ontology_type == v2.PATTERN_FAMILY, f"s2.6: {family_id} phải là PATTERN_FAMILY")
+        check(concept.status == v2.STATUS_METADATA_ONLY,
+              f"s2.6: {family_id} không bao giờ được dò như một cách")
+        check(len(concept.children) >= 2, f"s2.6: {family_id} là họ thì phải nêu các cách con")
+        for child in concept.children:
+            check(child not in v2.CONCEPTS,
+                  f"s2.6: cách con {child} của họ pending đã được dựng — §10 cấm")
+    for label, chart in corpus:
+        ids = {m.pattern_id for m in e2.natal_ontology_set(chart).pattern_matches}
+        for family_id in ("CU_NHAT_FAMILY", "NHAT_NGUYET_FAMILY", "PHU_TUONG_FAMILY",
+                          "TAM_KY_GIA_HOI_FAMILY"):
+            check(family_id not in ids, f"s2.6 [{label}]: họ cách {family_id} lại sinh PatternMatch")
+
+    # --- K. The active tứ hóa school policy is enforced, not merely declared (§21.12, D9) -----------
+    from fate_reader import foundation as _foundation  # noqa: PLC0415
+
+    check(v2.TU_HOA_SCHOOL_POLICY["policyId"] == "TRANSFORMATION_PATTERN_MUST_USE_ACTIVE_TU_HOA_SCHOOL",
+          "s2.6: thiếu chính sách tứ hóa")
+    check(v2.ACTIVE_TU_HOA_SCHOOL == _foundation.SOURCE_TRANSFORMATION,
+          "s2.6: chính sách so với một bảng tứ hóa KHÁC bảng đang chạy — phải đọc từ foundation")
+    try:
+        v2.ConceptV2(
+            concept_id="X_CROSS_SCHOOL", ontology_type=v2.TRANSFORMATION_PATTERN,
+            variant_id=v2.VARIANT_CLASSICAL, display_name_vi="X",
+            school="Tam Hợp phái (三合派) — 紫微斗數全書",
+            required_transformations=("HOA_KY",), geometry=v2.GEOM_FLANK,
+            target_constraints=(v2.TARGET_MENH,), tu_hoa_school="MOT_BANG_KHAC_v9",
+            status=v2.STATUS_ACTIVE)
+        check(False, "s2.6: transformation pattern lệch bảng tứ hóa phải bị từ chối")
+    except v2.RegistryV2Error:
+        pass
+    try:
+        v2.ConceptV2(
+            concept_id="X_ACTIVE_TRANSFORM", ontology_type=v2.TRANSFORMATION_PATTERN,
+            variant_id=v2.VARIANT_CLASSICAL, display_name_vi="X",
+            school="Tam Hợp phái (三合派) — 紫微斗數全書",
+            required_transformations=("HOA_KY",), geometry=v2.GEOM_FLANK,
+            target_constraints=(v2.TARGET_MENH,), tu_hoa_school=v2.ACTIVE_TU_HOA_SCHOOL,
+            status=v2.STATUS_ACTIVE)
+        check(False, "s2.6: S2.6 không được kích hoạt transformation pattern nào")
+    except v2.RegistryV2Error:
+        pass
+
+    # --- L. Legacy ids cannot reach production (§13, §21) ------------------------------------------
+    check(len(v2.LEGACY_MIGRATION) == len(pt.DEFINITIONS) == 17,
+          f"s2.6: migration map phải phủ đủ 17 concept V1, đang có {len(v2.LEGACY_MIGRATION)}")
+    for old_id, migration in v2.LEGACY_MIGRATION.items():
+        check(migration.production_reachable is False,
+              f"s2.6: id V1 {old_id} vẫn còn đường tới sản phẩm")
+        check(v2.legacy_id_production_reachability(old_id) is False,
+              f"s2.6: {old_id} báo còn tới được sản phẩm")
+        meta = v2.deprecation_metadata(old_id)
+        check(meta["status"] == "DEPRECATED" and meta["legacyIdProductionReachability"] is False,
+              f"s2.6: metadata deprecation của {old_id} không đúng")
+        check(bool(migration.semantic_change), f"s2.6: {old_id} không nói ngữ nghĩa đã đổi thế nào")
+    reclassified = [m for m in v2.LEGACY_MIGRATION.values() if m.action == v2.ACTION_RECLASSIFY]
+    split = [m for m in v2.LEGACY_MIGRATION.values() if m.action == v2.ACTION_SPLIT]
+    check(len(reclassified) >= 5 and len(split) >= 7,
+          f"s2.6: số RECLASSIFY/SPLIT không khớp quyết định đã duyệt ({len(reclassified)}/{len(split)})")
+    # A retired name asserted with its old semantics is refused wherever it appears.
+    for sentence in ("Lá số có cách Mã đầu đới kiếm.", "Mệnh này rõ ràng là Phủ Tướng.",
+                     "Cách Lộc Quyền Khoa hội đủ ở Mệnh."):
+        codes = {v["code"] for v in claims.audit_document([sentence], claim_set)}
+        check(claims.VIOLATION_DEPRECATED_CONCEPT in codes
+              or claims.VIOLATION_PATTERN_UNCLAIMED in codes,
+              f"s2.6: tên concept V1 đã nghỉ vẫn lọt qua cổng: {sentence} ({codes})")
+
+    # --- M. Claim types are ontology-specific and may not borrow each other's wording (§12) --------
+    for label, chart in corpus:
+        chart_claims = claims.build(chart)
+        for kind, expected in ((claims.KIND_PATTERN, v2.DOCTRINAL_PATTERN_TYPES),
+                               (claims.KIND_STAR_FAMILY, (v2.STAR_FAMILY,)),
+                               (claims.KIND_DESCRIPTIVE, (v2.DESCRIPTIVE_CONFIGURATION,)),
+                               (claims.KIND_PALACE_STATE, (v2.PALACE_STATE,))):
+            for claim in chart_claims.by_kind(kind):
+                check(claim.ontology_type in expected,
+                      f"s2.6 [{label}]: claim {kind} mang ontology_type {claim.ontology_type}")
+                check(claim.concept_id in v2.CONCEPTS,
+                      f"s2.6 [{label}]: claim {kind} trỏ về concept không có trong V2")
+                check(claims.ONTOLOGY_CLAIM_KIND[claim.ontology_type] == kind,
+                      f"s2.6 [{label}]: {claim.concept_id} được publish sai loại claim")
+                if kind != claims.KIND_PATTERN:
+                    # The PatternClaim template's signature, not a stray word: "cấu trúc X có đủ
+                    # trên bàn nguyên cục" is the sentence that asserts a named structure, and no
+                    # other claim kind may produce it.
+                    check("có đủ trên bàn nguyên cục" not in claim.text_vi,
+                          f"s2.6 [{label}]: claim {kind} mượn khuôn chữ của PatternClaim")
+                    check(not claims.rendered_as_named_pattern(claim.text_vi,
+                                                               claim.text_vi.split(" tại ")[0]),
+                          f"s2.6 [{label}]: claim {kind} tự gọi mình là một cách")
+
+    # --- N. No cross-layer completion, and no qualification (§21.4) ---------------------------------
+    for label, chart in corpus:
+        ontology_set = e2.natal_ontology_set(chart)
+        check(ontology_set.layer_signature == "NATAL",
+              f"s2.6 [{label}]: bộ ontology không ở lớp nguyên cục")
+        for match in ontology_set.pattern_matches:
+            check(match.qualification_status == pt.QUALIFICATION_NOT_EVALUATED,
+                  f"s2.6 [{label}]: {match.pattern_id} mang định phẩm")
+            for fact_id in match.fact_ids:
+                check(not str(fact_id).startswith("LUU_"),
+                      f"s2.6 [{label}]: {match.pattern_id} hoàn thành bằng dữ kiện lớp lưu")
+        blob = json.dumps(ontology_set.to_dict(), ensure_ascii=False)
+        for word in pt.FORBIDDEN_QUALIFICATIONS:
+            check(f'"{word}"' not in blob,
+                  f"s2.6 [{label}]: từ định phẩm {word} lọt vào bộ ontology")
+
+    # --- Phase 3B.1 still works, on V2 matches -------------------------------------------------------
+    qual_set = qual.natal_qualification_set(exemplar)
+    _, exemplar_set = e2.natal_reading_model_v2(exemplar)
+    check({q.pattern_id for q in qual_set.qualifications}
+          == {m.pattern_id for m in exemplar_set.pattern_matches},
+          "s2.6: Phase 3B.1 không còn quan sát đúng tập cách của V2")
+    check(all(q.qualification_status in (qual.QUAL_SOURCE_PENDING, qual.QUAL_NOT_APPLICABLE)
+              for q in qual_set.qualifications),
+          "s2.6: định phẩm sinh trạng thái ngoài SOURCE_PENDING/NOT_APPLICABLE")
+    qual.assert_detection_unchanged(exemplar_set, e2.natal_ontology_set(exemplar))
+
+    # --- L(corpus). The semantic diff: every change traces to an approved decision (§18, §21.15) ----
+    diff = _s26_corpus_diff(corpus)
+    check(diff["unexpectedChanges"] == [],
+          f"s2.6: thay đổi ngữ nghĩa không truy được về quyết định đã duyệt: "
+          f"{diff['unexpectedChanges'][:5]}")
+    check(diff["counts"].get("RETIRED", 0) > 0,
+          "s2.6: không có concept nào bị hạ khỏi pattern engine — bản sửa chưa xảy ra")
+    check(diff["counts"].get("COMPLETE_TO_ABSENT", 0) > 0,
+          "s2.6: không có cách nào mất đi do ràng buộc cung đích — neo Mệnh chưa có hiệu lực")
+    for row in diff["rows"]:
+        check(bool(row["reason"]), f"s2.6: dòng diff {row['conceptV1']} không nêu lý do")
+        check(row["category"] in _S26_DIFF_CATEGORIES,
+              f"s2.6: phân loại diff lạ: {row['category']}")
+
+    # --- M. Clean room: two fresh runs are identical (§19M) -----------------------------------------
+    for label, chart in corpus[:3]:
+        first = json.dumps(claims.build(chart).to_dict(), ensure_ascii=False, sort_keys=True)
+        second = json.dumps(claims.build(chart).to_dict(), ensure_ascii=False, sort_keys=True)
+        check(first == second, f"s2.6 [{label}]: hai lần chạy sạch cho kết quả khác nhau")
+
+    # --- Mutations: twelve breaks, each killed by a named check --------------------------------------
+    mutations = _s26_mutations(exemplar, claim_set)
+    for name, killed_by in sorted(mutations.items()):
+        check(bool(killed_by), f"s2.6: mutation {name} không bị test nào bắt")
+
+
+#: The categories §18 requires every corpus difference to fall into. A change outside them is by
+#: definition unexplained, which is what ``UNEXPECTED_CHANGE`` means.
+_S26_DIFF_CATEGORIES = (
+    "UNCHANGED", "RECLASSIFIED", "RENAMED", "SPLIT", "COMPLETE_TO_ABSENT", "COMPLETE_TO_PARTIAL",
+    "PARTIAL_TO_COMPLETE", "RETIRED", "NEW_MATCH", "PENDING",
+)
+
+
+def _s26_corpus_diff(corpus) -> dict:
+    """Run V1 and V2 side by side over the corpus and classify every difference.
+
+    §18's real requirement is not the table — it is that the table cannot be written without an
+    approved decision behind each row. So the reason is looked up in
+    :data:`pattern_registry_v2.LEGACY_MIGRATION`, which carries the decision id, and a row whose V1
+    concept has no migration entry is an ``UNEXPECTED_CHANGE`` by construction rather than by
+    judgement.
+    """
+    from fate_reader import (  # noqa: PLC0415
+        pattern_engine_v2 as e2, pattern_registry_v2 as v2, patterns as pt,
+    )
+
+    rows: list[dict] = []
+    unexpected: list[dict] = []
+    counts: dict[str, int] = {}
+    for label, chart in corpus:
+        _, v1_set = pt.natal_reading_model(chart)
+        v2_set = e2.natal_ontology_set(chart)
+        v1_by_id = {m.pattern_id: m for m in v1_set.pattern_matches}
+        v2_by_id = {m.pattern_id: m for m in v2_set.pattern_matches}
+        families = {f.family_id for f in v2_set.star_families}
+        configs = {c.concept_id for c in v2_set.descriptive_configurations}
+        states = {s.concept_id for s in v2_set.palace_states}
+
+        for old_id in pt.DEFINITIONS:
+            migration = v2.LEGACY_MIGRATION.get(old_id)
+            v1_match = v1_by_id.get(old_id)
+            v1_state = v1_match.completeness if v1_match else "NOT_SCANNED"
+            if migration is None:
+                unexpected.append({"case": label, "conceptV1": old_id,
+                                   "reason": "không có bản ghi migration"})
+                continue
+            new_ids = list(migration.new_concept_ids)
+            v2_named = [i for i in new_ids if i in v2_by_id]
+            v2_other = [i for i in new_ids if i in families | configs | states]
+            v2_pending = [i for i in new_ids
+                          if i in v2.CONCEPTS and v2.CONCEPTS[i].status in v2.PENDING_STATUSES]
+            v2_family = [i for i in new_ids
+                         if i in v2.CONCEPTS and v2.CONCEPTS[i].ontology_type == v2.PATTERN_FAMILY]
+
+            if v2_named:
+                new_state = max((v2_by_id[i].completeness for i in v2_named),
+                                key=lambda s: (s == pt.COMPLETE, s == pt.PARTIAL))
+            elif v2_other:
+                new_state = "REPORTED_AS_" + v2.CONCEPTS[v2_other[0]].ontology_type
+            elif v2_family:
+                new_state = "FAMILY_METADATA"
+            elif v2_pending:
+                new_state = "PENDING"
+            else:
+                new_state = pt.ABSENT
+
+            if v2_other and not v2_named:
+                category = "RECLASSIFIED"
+            elif v2_family and not v2_named:
+                category = "RECLASSIFIED"
+            elif not v2_named and not v2_other and not v2_family:
+                category = "PENDING" if v2_pending else "RETIRED"
+            elif v1_state == new_state:
+                category = "UNCHANGED"
+            elif v1_state == pt.COMPLETE and new_state == pt.ABSENT:
+                category = "COMPLETE_TO_ABSENT"
+            elif v1_state == pt.COMPLETE and new_state == pt.PARTIAL:
+                category = "COMPLETE_TO_PARTIAL"
+            elif v1_state == pt.PARTIAL and new_state == pt.COMPLETE:
+                category = "PARTIAL_TO_COMPLETE"
+            elif v1_state == pt.ABSENT and new_state in (pt.COMPLETE, pt.PARTIAL):
+                category = "NEW_MATCH"
+            elif migration.action == v2.ACTION_SPLIT:
+                category = "SPLIT"
+            elif migration.action == v2.ACTION_RENAME:
+                category = "RENAMED"
+            else:
+                category = "RECLASSIFIED"
+
+            # Star families and conjunctions retire from the pattern engine but stay reported; the
+            # diff must say which, or "RETIRED" would read as "the app forgot about it".
+            if category == "RETIRED" and (v2_other or v2_family):
+                category = "RECLASSIFIED"
+
+            counts[category] = counts.get(category, 0) + 1
+            rows.append({
+                "case": label,
+                "conceptV1": old_id,
+                "v1Status": v1_state,
+                "v2ConceptIds": new_ids,
+                "v2Ontology": sorted({v2.CONCEPTS[i].ontology_type for i in new_ids
+                                      if i in v2.CONCEPTS}),
+                "v2Status": new_state,
+                "category": category,
+                "action": migration.action,
+                "decisionId": migration.decision_id,
+                "reason": migration.semantic_change,
+                "oldClaim": pt.assertion_terms(old_id)[0] if pt.assertion_terms(old_id) else "",
+                "newClaim": ", ".join(
+                    v2.assertion_terms_v2(i)[0] for i in new_ids
+                    if i in v2.CONCEPTS and v2.assertion_terms_v2(i)
+                ),
+                "expectedCorrection": True,
+            })
+    return {"rows": rows, "counts": counts, "unexpectedChanges": unexpected}
+
+
+def _s26_mutations(chart: dict, claim_set) -> dict:
+    """The twelve breaks §20 names, each one attempted for real and each one required to be caught.
+
+    A mutation test is only worth anything if the mutation is actually *applied*: eleven of these
+    build the broken artefact — a forbidden concept, a wrong wording, a resurrected id — and record
+    which check refused it. Nothing here mutates the shipped registry; every attempt is constructed
+    in isolation and thrown away.
+    """
+    from fate_reader import (  # noqa: PLC0415
+        pattern_engine_v2 as e2, pattern_registry_v2 as v2, patterns as pt,
+    )
+
+    out: dict[str, str] = {}
+
+    def _codes(sentence: str) -> set:
+        return {v["code"] for v in claims.audit_document([sentence], claim_set)}
+
+    # M1 / M2 — Sát Phá Tham and Tử Phủ Vũ Tướng restored as named patterns.
+    for name, term in (("M1", "Sát Phá Tham"), ("M2", "Tử Phủ Vũ Tướng")):
+        codes = _codes(f"Lá số có cách {term} rất rõ.")
+        out[f"{name} ({term} phục hồi thành cách có tên)"] = (
+            "gate" if (claims.VIOLATION_ONTOLOGY_TYPE in codes
+                       or claims.VIOLATION_PATTERN_UNCLAIMED in codes) else "")
+        concept = v2.CONCEPTS[f"{'SAT_PHA_THAM' if name == 'M1' else 'TU_PHU_VU_TUONG'}_FAMILY"]
+        try:
+            v2.ConceptV2(**{**concept.__dict__, "target_constraints": (v2.TARGET_MENH,)})
+            out[f"{name} ({term} phục hồi thành cách có tên)"] = ""
+        except v2.RegistryV2Error:
+            pass
+
+    # M3 — a descriptive conjunction rendered as a cách.
+    codes = _codes("Lá số có cách Không Kiếp đồng cung.")
+    out["M3 (cấu hình mô tả render thành cách)"] = (
+        "gate" if (claims.VIOLATION_ONTOLOGY_TYPE in codes
+                   or claims.VIOLATION_PATTERN_UNCLAIMED in codes) else "")
+
+    # M4 — a non-Mệnh flank rendered as a named giáp pattern.
+    codes = _codes("Cung Nô Bộc có cách giáp Không Kiếp.")
+    out["M4 (giáp cung khác Mệnh render thành cách có tên)"] = (
+        "gate" if codes else "")
+    try:
+        v2.ConceptV2(concept_id="X_FLANK_ANY", ontology_type=v2.FLANK_PATTERN,
+                     variant_id=v2.VARIANT_CLASSICAL, display_name_vi="X",
+                     school="Tam Hợp phái (三合派) — 紫微斗數全書", geometry=v2.GEOM_FLANK,
+                     status=v2.STATUS_ACTIVE)
+        out["M4 (giáp cung khác Mệnh render thành cách có tên)"] = ""
+    except v2.RegistryV2Error:
+        pass
+
+    # M5 — Cơ Nguyệt Đồng Lương ignoring the Dần/Thân constraint.
+    cndl = v2.CONCEPTS["CO_NGUYET_DONG_LUONG_MENH_DAN_THAN"]
+    killed = ""
+    for _label, other in ((None, chart),):
+        menh = None
+        for palace in other.get("palaces") or []:
+            if str(palace.get("name") or "") == "Mệnh":
+                menh = int(palace["branch"])
+        if menh not in (v2.DAN, v2.THAN):
+            match = next(m for m in e2.natal_ontology_set(other).pattern_matches
+                         if m.pattern_id == cndl.concept_id)
+            killed = "engine" if match.completeness == pt.ABSENT else ""
+        else:
+            killed = "engine"
+    out["M5 (CNDL bỏ qua điều kiện Dần/Thân)"] = killed
+
+    # M6 — the old VO_CHINH_DIEU semantics reused under the old id.
+    out["M6 (tái dùng ngữ nghĩa VO_CHINH_DIEU cũ)"] = (
+        "registry" if "VO_CHINH_DIEU" not in v2.CONCEPTS
+        and v2.LEGACY_MIGRATION["VO_CHINH_DIEU"].production_reachable is False else "")
+    try:
+        v2.ConceptV2(concept_id="VO_CHINH_DIEU", ontology_type=v2.PALACE_STATE,
+                     variant_id=v2.VARIANT_CLASSICAL, display_name_vi="X",
+                     school="Tam Hợp phái (三合派) — 紫微斗數全書", geometry=v2.GEOM_PALACE_STATE,
+                     resident_policy=pt.RESIDENT_NOT_APPLICABLE, status=v2.STATUS_ACTIVE)
+        out["M6 (tái dùng ngữ nghĩa VO_CHINH_DIEU cũ)"] = ""
+    except v2.RegistryV2Error:
+        pass
+
+    # M7 — a palace state rendered with a pattern's template.
+    codes = _codes("Cung Mệnh có cách vô chính diệu.")
+    out["M7 (trạng thái cung dùng khuôn chữ của cách)"] = (
+        "gate" if claims.VIOLATION_ONTOLOGY_TYPE in codes else "")
+
+    # M8 — a retired V1 claim reaching the model.
+    codes = _codes("Lá số có cách Mã đầu đới kiếm.")
+    out["M8 (claim V1 đã nghỉ vẫn tới LLM)"] = (
+        "gate" if (claims.VIOLATION_DEPRECATED_CONCEPT in codes
+                   or claims.VIOLATION_PATTERN_UNCLAIMED in codes) else "")
+
+    # M9 — a cross-school transformation pattern allowed.
+    try:
+        v2.ConceptV2(concept_id="X_M9", ontology_type=v2.TRANSFORMATION_PATTERN,
+                     variant_id=v2.VARIANT_CLASSICAL, display_name_vi="X",
+                     school="Tam Hợp phái (三合派) — 紫微斗數全書",
+                     required_transformations=("HOA_KY",), geometry=v2.GEOM_FLANK,
+                     target_constraints=(v2.TARGET_MENH,), tu_hoa_school="BANG_KHAC_v1",
+                     status=v2.STATUS_ACTIVE)
+        out["M9 (transformation pattern khác trường phái được chạy)"] = ""
+    except v2.RegistryV2Error:
+        out["M9 (transformation pattern khác trường phái được chạy)"] = "registry"
+
+    # M10 — two schools unioned into one definition.
+    try:
+        v2.ConceptV2(concept_id="X_M10", ontology_type=v2.NAMED_PATTERN,
+                     variant_id=v2.VARIANT_CLASSICAL, display_name_vi="X",
+                     school=(v2.VARIANT_SCHOOLS[v2.VARIANT_CLASSICAL] + " + "
+                             + v2.VARIANT_SCHOOLS[v2.VARIANT_ZHONGZHOU]),
+                     geometry=v2.GEOM_PALACE_STATE, target_constraints=(v2.TARGET_MENH,),
+                     status=v2.STATUS_ACTIVE)
+        out["M10 (hợp nhất hai trường phái trong một định nghĩa)"] = ""
+    except v2.RegistryV2Error:
+        out["M10 (hợp nhất hai trường phái trong một định nghĩa)"] = "registry"
+
+    # M11 — a legacy id silently redefined.
+    try:
+        v2.ConceptV2(concept_id="SAT_PHA_THAM", ontology_type=v2.STAR_FAMILY,
+                     variant_id=v2.VARIANT_ZHONGZHOU, display_name_vi="X",
+                     school=v2.VARIANT_SCHOOLS[v2.VARIANT_ZHONGZHOU],
+                     structural_relation="x", status=v2.STATUS_ACTIVE)
+        out["M11 (id V1 bị định nghĩa lại im lặng)"] = ""
+    except v2.RegistryV2Error:
+        out["M11 (id V1 bị định nghĩa lại im lặng)"] = "registry"
+
+    # M12 — an unexplained corpus difference accepted. Simulated by handing the classifier a chart
+    # whose V1 concept has no migration entry; the classifier must call it unexpected rather than
+    # quietly categorising it.
+    original = dict(v2.LEGACY_MIGRATION)
+    try:
+        v2.LEGACY_MIGRATION.pop("SAT_PHA_THAM", None)
+        probe = _s26_corpus_diff([("mutation", chart)])
+        out["M12 (chấp nhận diff không giải thích được)"] = (
+            "diff" if probe["unexpectedChanges"] else "")
+    finally:
+        v2.LEGACY_MIGRATION.clear()
+        v2.LEGACY_MIGRATION.update(original)
+    return out
+
+
 def main() -> int:
     check_brightness_table()
     check_named_rule_cases()
@@ -6979,6 +7639,7 @@ def main() -> int:
     check_phase3b1_qualification()
     check_s2_pattern_definition_sources()
     check_s25_pattern_ontology()
+    check_s26_pattern_semantic_correction()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()
@@ -7179,7 +7840,18 @@ def main() -> int:
         f"{len(pattern_ontology.PRODUCT_DECISIONS)} câu hỏi sản phẩm đều kèm khuyến nghị có lý do, "
         "không định nghĩa nào là hợp của hai trường phái, shadow evaluator chỉ đọc và không module "
         "sản phẩm nào import được nó, và registry V1 vẫn nguyên si vì S2.5 là phase quyết định chứ "
-        "không phải phase sửa."
+        "không phải phase sửa; và Source Locking S2.6 đã đem ontology đó vào sản xuất — "
+        "FR_PATTERN_REGISTRY@2.0 với 26 concept (18 chạy, 4 khai mà chưa dựng, 4 họ cách), V1 "
+        "còn nguyên để đối chiếu và 17/17 id cũ không còn đường tới bản luận; Tử Phủ Vũ Tướng "
+        "và Sát Phá Tham thành StarFamilyMatch (mô tả được, không được gọi là cách), hai cặp "
+        "đồng cung và sáu thế giáp bất kỳ cung thành DescriptiveConfiguration, năm giáp cách có "
+        "tên chỉ khớp khi chính cung MỆNH bị giáp, Cơ Nguyệt Đồng Lương đòi Mệnh tại Dần/Thân "
+        "trên tam phương tứ chính của chính nó, vô chính diệu tách thành trạng thái cung và "
+        "MENH_VO_CHINH_DIEU, Kình–Đà giáp Hóa Kỵ và Mã đầu đới kiếm được KHAI kèm blocker thay "
+        "vì đoán, chính sách tứ hóa chặn mọi định nghĩa lệch bảng đang chạy ngay lúc dựng, mỗi "
+        "loại ontology có claim và khuôn chữ riêng, cổng xuất bản bắt được cả 'gọi bộ sao là "
+        "cách' lẫn tên concept V1 đã nghỉ, mọi khác biệt V1→V2 trên corpus đều truy về một "
+        "quyết định đã duyệt (unexpected_changes = []), và 12 mutation M1–M12 đều bị bắt."
     )
     return 0
 

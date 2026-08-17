@@ -21,8 +21,8 @@ from flask import Response, jsonify, request
 import auth
 
 from . import (
-    cache, canon, claims, compare, llm, mailer, patterns, pdf, qualification, speech, store,
-    synthesis, translate, tuvi,
+    cache, canon, claims, compare, llm, mailer, pattern_engine_v2, pattern_registry_v2 as v2,
+    patterns, pdf, qualification, speech, store, synthesis, translate, tuvi,
 )
 
 _log = logging.getLogger(__name__)
@@ -217,7 +217,9 @@ def _pattern_gate(sections: list[dict], chart: dict) -> list[dict]:
             pattern_problems = [
                 p for p in problems
                 if p.get("code") in (claims.VIOLATION_PATTERN_UNCLAIMED,
-                                     claims.VIOLATION_PATTERN_QUALITY)
+                                     claims.VIOLATION_PATTERN_QUALITY,
+                                     claims.VIOLATION_ONTOLOGY_TYPE,
+                                     claims.VIOLATION_DEPRECATED_CONCEPT)
             ]
             if pattern_problems:
                 dropped.append(f"{section.get('title', '')}: {pattern_problems[0].get('message')}")
@@ -353,25 +355,37 @@ _LEGACY_PATTERN_FIELDS = (
 
 
 def _pattern_payload(chart: dict) -> dict:
-    """The chart's cách cục, as the Pattern Engine licenses them — the replacement for the above.
+    """The chart's V2 concepts, as the claim layer licenses them.
 
-    Built from :func:`claims.build`, so a client reads exactly what a sentence is allowed to say:
-    the approved ``PATTERN`` claims with their ``claim_id``, and the source-pending refusals. There
-    is deliberately no "absent" list — a reading does not tell you which cách you do not have, and
-    neither does its API.
+    Built from :func:`claims.build`, so a client reads exactly what a sentence is allowed to say.
+    S2.6 splits the payload by ontology type for the same reason the claims are split: a client that
+    receives a star family in the ``claims`` array will render it as a cách, and then the correction
+    has been undone at the boundary. There is deliberately no "absent" list — a reading does not tell
+    you which cách you do not have, and neither does its API.
+
+    ``deprecated`` is how a legacy consumer is answered: the retired V1 ids with what replaced them,
+    never the old semantics (§13).
     """
     claim_set = claims.build(chart)
     return {
-        "registryId": patterns.REGISTRY_ID,
-        "registryVersion": patterns.REGISTRY_VERSION,
-        "registryHash": patterns.REGISTRY_MANIFEST.hash,
-        "coverageStatus": patterns.registry_coverage_status(),
+        "registryId": v2.REGISTRY_ID,
+        "registryVersion": v2.REGISTRY_VERSION,
+        "registryHash": v2.MANIFEST.hash,
+        "registryV1Id": f"{patterns.REGISTRY_ID}@{patterns.REGISTRY_VERSION}",
+        "registryV1Hash": patterns.REGISTRY_MANIFEST.hash,
+        "coverageStatus": pattern_engine_v2._registry_coverage_status(),  # noqa: SLF001
         "snapshotId": claim_set.snapshot_id,
         "claims": [claim.to_dict() for claim in claim_set.by_kind(claims.KIND_PATTERN)],
+        "starFamilies": [claim.to_dict() for claim in claim_set.by_kind(claims.KIND_STAR_FAMILY)],
+        "descriptiveConfigurations": [
+            claim.to_dict() for claim in claim_set.by_kind(claims.KIND_DESCRIPTIVE)
+        ],
+        "palaceStates": [claim.to_dict() for claim in claim_set.by_kind(claims.KIND_PALACE_STATE)],
         "sourcePending": [
             record.to_dict() for record in claim_set.rejected
             if record.violation_code == claims.VIOLATION_PATTERN_SOURCE_PENDING
         ],
+        "deprecated": [v2.deprecation_metadata(old_id) for old_id in sorted(v2.LEGACY_MIGRATION)],
     }
 
 

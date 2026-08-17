@@ -1219,17 +1219,13 @@ def _legacy_sat_cach_cuc_lines(chart: dict) -> list[str]:
 
 
 def _pattern_claim_lines(chart: dict) -> list[str]:
-    """Cách cục for the model — the engine's words, with the claim id that licenses each one.
+    """The V2 concepts for the model — the engine's words, with the claim id licensing each one.
 
-    This is the whole of Phase 3A.5 in one function. Before it, three detectors could each put a
-    cách's name in front of the model and none of them was a claim, so a reader who asked "why does
-    it say Tử Phủ Vũ Tướng?" had three possible answers and no way to choose. Now there is exactly
-    one path, and the sentence the model is allowed to write is one the engine already wrote.
-
-    The instruction matters as much as the data: the model is told, in the same breath, that it may
-    not name a cách these lines do not name and may not grade the ones they do. Both are enforced
-    afterwards by :func:`claims.audit_document`, so this is guidance backed by a gate rather than
-    guidance alone.
+    Phase 3A.5 made this the single path from engine to prose. S2.6 keeps the path and types it: the
+    block is now four blocks, because the model's biggest failure mode here was never inventing a
+    structure — it was calling a real one by the wrong kind of name. So a star family, a descriptive
+    configuration and a palace state are handed over under **their own headings**, with the word
+    "cách" reserved, in the instruction as in the gate, for the concepts that are one.
     """
     from . import claims as claims_mod  # noqa: PLC0415 — avoids a cycle at import time.
 
@@ -1239,15 +1235,18 @@ def _pattern_claim_lines(chart: dict) -> list[str]:
         _log.exception("fate_reader: pattern claims unavailable for the brief")
         return []
     pattern_claims = claim_set.by_kind(claims_mod.KIND_PATTERN)
+    family_claims = claim_set.by_kind(claims_mod.KIND_STAR_FAMILY)
+    config_claims = claim_set.by_kind(claims_mod.KIND_DESCRIPTIVE)
+    state_claims = claim_set.by_kind(claims_mod.KIND_PALACE_STATE)
     pending = [
         r for r in claim_set.rejected
         if r.violation_code == claims_mod.VIOLATION_PATTERN_SOURCE_PENDING
     ]
-    if not pattern_claims and not pending:
+    if not (pattern_claims or family_claims or config_claims or state_claims or pending):
         return []
 
     lines = [
-        "CÁCH CỤC — nguồn duy nhất (Pattern Engine, đã kiểm chứng theo hình học cung). Chỉ được "
+        "CÁCH CỤC — nguồn duy nhất (Pattern Engine V2, đã kiểm chứng theo hình học cung). Chỉ được "
         "gọi tên đúng những cách liệt kê dưới đây, dùng đúng cách diễn đạt đã cho. KHÔNG được tự "
         "nhận diện cách cục từ danh sách sao, và KHÔNG được nói cách nào là mạnh/yếu/đẹp/xấu/bị "
         "phá — giai đoạn này chỉ xác định cách CÓ TỒN TẠI hay không:"
@@ -1256,14 +1255,43 @@ def _pattern_claim_lines(chart: dict) -> list[str]:
         lines.append(f"- {claim.text_vi} [{claim.claim_id}]")
     if not pattern_claims:
         lines.append("- (không có cách cục nào được xác nhận trong registry hiện hành)")
+
+    if family_claims:
+        lines.append(
+            "BỘ SAO (star family) — CÓ THẬT nhưng KHÔNG PHẢI CÁCH CỤC. Được mô tả sự hiện diện, "
+            "TUYỆT ĐỐI không được gọi là 'cách', không được nói 'có cách X', 'thành cách' hay "
+            "'phá cách'. Ba sao Sát–Phá–Tham luôn hội tam hợp trên MỌI lá số, nên sự hiện diện của "
+            "chúng không phải một phát hiện:"
+        )
+        for claim in sorted(family_claims, key=lambda c: c.claim_id):
+            lines.append(f"- {claim.text_vi} [{claim.claim_id}]")
+
+    if config_claims:
+        lines.append(
+            "CẤU HÌNH MÔ TẢ (descriptive configuration) — hình học xác định được, nhưng KHÔNG nguồn "
+            "nào đặt tên cách cho nó. Nói đúng như câu đã cho ('… đồng cung tại …', '… tạo thế giáp "
+            "tại cung …'), KHÔNG được thêm chữ 'cách':"
+        )
+        for claim in sorted(config_claims, key=lambda c: c.claim_id):
+            lines.append(f"- {claim.text_vi} [{claim.claim_id}]")
+
+    if state_claims:
+        lines.append(
+            "TRẠNG THÁI CUNG (palace state) — thuộc tính của MỘT cung, không phải một cấu trúc. "
+            "Viết đúng như câu đã cho; TUYỆT ĐỐI không thêm chữ 'cách' vào trước hay sau cụm này, "
+            "vì đó không phải một cách cục:"
+        )
+        for claim in sorted(state_claims, key=lambda c: c.claim_id):
+            lines.append(f"- {claim.text_vi} [{claim.claim_id}]")
+
     if pending:
         # Named in the technical appendix, never here. §5D allows recording that a definition is not
         # locked; it does not allow putting four cách names in front of a model that is being told
         # not to write them. The count is enough for the instruction to be actionable.
         lines.append(
-            f"Ngoài registry trên còn {len(pending)} cách chưa được đánh giá vì định nghĩa chưa "
-            "khóa nguồn. Không được khẳng định cũng không được phủ nhận bất kỳ cách nào không có "
-            "trong danh sách trên — kể cả khi danh sách sao trông giống một cách quen thuộc."
+            f"Ngoài registry trên còn {len(pending)} concept được KHAI nhưng chưa dựng được. Không "
+            "được khẳng định cũng không được phủ nhận bất kỳ cách nào không có trong danh sách trên "
+            "— kể cả khi danh sách sao trông giống một cách quen thuộc."
         )
     return lines
 
@@ -1400,9 +1428,8 @@ def _structure_lines(chart: dict) -> list[str]:
             f"TRỤC KẾT QUẢ — Lộc/Quyền BẢN MỆNH nằm ở cung đối ngoại: {placed}. Lộc hay Quyền an "
             "tại Thiên Di / Nô Bộc đẩy kết quả ra BÊN NGOÀI bộ máy: đối tác, liên kết, thỏa thuận, "
             "quan hệ ngoài tổ chức — chứ không phải thăng tiến nội bộ. Khi kết luận nghề nghiệp từ "
-            "cách cục (nhất là Cơ Nguyệt Đồng Lương, vốn thiên về ổn định trong hệ thống) phải cân "
-            "lại theo hướng chủ động đối ngoại này và nói rõ đã cân, không được chép nguyên lời "
-            "khuyên mặc định của cách."
+            "một cách cục thiên về ổn định trong hệ thống, phải cân lại theo hướng chủ động đối "
+            "ngoại này và nói rõ đã cân, không được chép nguyên lời khuyên mặc định của cách."
         )
         # The two legs are not equal, and saying so is the whole point: the reading criticised for
         # this built its central claim half on a hóa that reaches neither anchor.

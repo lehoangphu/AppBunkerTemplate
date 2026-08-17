@@ -818,7 +818,7 @@ def _ingredient(match: pt.PatternMatch, kind: str, fact: dict, snapshot_id: str,
     )
 
 
-def observe(pattern_set: pt.NatalPatternSet, families: dict
+def observe(pattern_set, families: dict
             ) -> tuple[ObservedPatternIngredient, ...]:
     """Every canonical fact standing in the neighbourhood of a cách, typed and traced.
 
@@ -924,7 +924,7 @@ def unresolved_for(ingredient: ObservedPatternIngredient,
     )
 
 
-def evaluate(pattern_set: pt.NatalPatternSet, families: dict,
+def evaluate(pattern_set, families: dict,
              rules: "tuple[PatternQualificationRule, ...] | None" = None
              ) -> PatternQualificationSet:
     """Observe, try to resolve, and record what could not be resolved. Change nothing else.
@@ -996,11 +996,19 @@ def evaluate(pattern_set: pt.NatalPatternSet, families: dict,
 
 
 def natal_qualification_set(chart: dict,
-                            pattern_set: "pt.NatalPatternSet | None" = None
+                            pattern_set=None
                             ) -> PatternQualificationSet:
-    """The whole pass for one chart, from the same inputs the Pattern Engine already uses."""
+    """The whole pass for one chart, from the same inputs the Pattern Engine already uses.
+
+    S2.6 — the default source is now the **V2** ontology set. Only its ``NAMED_PATTERN`` and
+    ``FLANK_PATTERN`` records carry ``PatternMatch``, so this pass observes ingredients around the
+    concepts that actually are cách, and no longer around a star family or a palace state. Nothing
+    else here changed: a qualification ingredient is the same fact whichever registry named the
+    structure it stands beside, which is why the contract of this module holds across the migration.
+    """
     if pattern_set is None:
-        _, pattern_set = pt.natal_reading_model(chart)
+        from . import pattern_engine_v2 as e2  # noqa: PLC0415 — avoids an import cycle
+        _, pattern_set = e2.natal_reading_model_v2(chart)
     families = (canon.canonical_facts(chart) or {}).get("families") or {}
     return evaluate(pattern_set, families)
 
@@ -1008,7 +1016,7 @@ def natal_qualification_set(chart: dict,
 # --- §2 detection immutability ------------------------------------------------------------------------
 
 
-def detection_fingerprint(pattern_set: pt.NatalPatternSet) -> dict:
+def detection_fingerprint(pattern_set) -> dict:
     """Exactly the parts of detection qualification must never move."""
     return {
         match.pattern_id: {
@@ -1022,7 +1030,7 @@ def detection_fingerprint(pattern_set: pt.NatalPatternSet) -> dict:
     }
 
 
-def assert_detection_unchanged(before: pt.NatalPatternSet, after: pt.NatalPatternSet) -> None:
+def assert_detection_unchanged(before, after) -> None:
     """Raise if a qualification pass moved any completeness verdict. The invariant of §2."""
     left, right = detection_fingerprint(before), detection_fingerprint(after)
     if set(left) != set(right):

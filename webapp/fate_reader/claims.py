@@ -65,7 +65,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from . import canon, patterns, relations, sources, synthesis
+from . import canon, patterns, pattern_registry_v2 as v2, relations, sources, synthesis
 
 # --- Tokens ---------------------------------------------------------------------------------------
 
@@ -100,10 +100,31 @@ KIND_FLANK = "FLANKED_BRANCH"
 KIND_VOID = "VOID_POSITION"
 KIND_SYNTHESIS = "SYNTHESIS"
 
+#: S2.6 — three ontology-typed kinds beside ``PATTERN``. They exist because forcing every V2 concept
+#: through ``PatternClaim`` is exactly how a star family came to be published as a cách: one claim
+#: kind means one wording template, and one wording template for six different kinds of thing is the
+#: defect. Each claim now says what ontology type it speaks for, and no kind may borrow another's
+#: template — see :data:`ONTOLOGY_CLAIM_KIND` and :func:`audit_document`.
+KIND_STAR_FAMILY = "STAR_FAMILY"
+KIND_DESCRIPTIVE = "DESCRIPTIVE_CONFIGURATION"
+KIND_PALACE_STATE = "PALACE_STATE"
+
 KINDS = (
     KIND_STAR, KIND_TRANSFORMATION, KIND_PALACE, KIND_RELATION,
     KIND_PERIOD, KIND_FLANK, KIND_VOID, KIND_SYNTHESIS, KIND_PATTERN,
+    KIND_STAR_FAMILY, KIND_DESCRIPTIVE, KIND_PALACE_STATE,
 )
+
+#: Which claim kind an ontology type is allowed to be published as. The mapping is total and
+#: one-to-one on purpose: a lookup that can fail is a lookup somebody defaults.
+ONTOLOGY_CLAIM_KIND = {
+    v2.NAMED_PATTERN: KIND_PATTERN,
+    v2.FLANK_PATTERN: KIND_PATTERN,
+    v2.TRANSFORMATION_PATTERN: KIND_PATTERN,
+    v2.STAR_FAMILY: KIND_STAR_FAMILY,
+    v2.DESCRIPTIVE_CONFIGURATION: KIND_DESCRIPTIVE,
+    v2.PALACE_STATE: KIND_PALACE_STATE,
+}
 
 #: Rejection codes owned by this layer. The synthesis validator's codes are reused where they already
 #: name the same defect, so an auditor sees one vocabulary rather than two.
@@ -118,6 +139,12 @@ VIOLATION_UNVERIFIED_SOURCE = "SOURCE_NOT_EDITION_LOCKED"
 VIOLATION_PATTERN_SOURCE_PENDING = "PATTERN_DEFINITION_SOURCE_PENDING"
 VIOLATION_PATTERN_UNCLAIMED = "PATTERN_ASSERTION_WITHOUT_CLAIM"
 VIOLATION_PATTERN_QUALITY = "PATTERN_QUALITY_WITHOUT_RULE"
+#: S2.6 — the document called something a *cách* that the V2 ontology says is not one. This is the
+#: defect the whole phase is about, so it gets its own code rather than being folded into
+#: "no claim": there **is** a claim, and the sentence borrowed the wrong type's wording.
+VIOLATION_ONTOLOGY_TYPE = "ONTOLOGY_TYPE_RENDERED_AS_NAMED_PATTERN"
+#: S2.6 — the document used a retired V1 concept name with its old semantics.
+VIOLATION_DEPRECATED_CONCEPT = "DEPRECATED_V1_CONCEPT_ASSERTED"
 
 #: The exact words that make a `PARTIAL` claim a partial one. A document naming a cách that only has
 #: a partial claim behind it must carry this phrase, or it has quietly rendered "some of X is here"
@@ -136,6 +163,8 @@ VIOLATION_CODES = (
     VIOLATION_PATTERN_SOURCE_PENDING,
     VIOLATION_PATTERN_UNCLAIMED,
     VIOLATION_PATTERN_QUALITY,
+    VIOLATION_ONTOLOGY_TYPE,
+    VIOLATION_DEPRECATED_CONCEPT,
 )
 
 
@@ -156,6 +185,12 @@ class ApprovedClaim:
     layer_signature: dict = field(default_factory=dict)
     section: str = ""
     snapshot_id: str = ""
+    #: S2.6 — the V2 ontology type this claim speaks for, and the concept it came from. Empty for the
+    #: kinds that predate the ontology (a star position is not an ontology-typed concept). Carrying
+    #: it on the claim is what lets the export gate ask "was this rendered as the right kind of
+    #: thing?" instead of guessing from the wording.
+    ontology_type: str = ""
+    concept_id: str = ""
 
     @property
     def token(self) -> str:
@@ -174,6 +209,8 @@ class ApprovedClaim:
             "layerSignature": self.layer_signature,
             "section": self.section,
             "snapshotId": self.snapshot_id,
+            "ontologyType": self.ontology_type,
+            "conceptId": self.concept_id,
         }
 
 
@@ -755,55 +792,56 @@ class ClaimSet:
         }
 
 
-def _pattern_claims(chart: dict, snapshot_id: str
-                    ) -> tuple[list[ApprovedClaim], list[RejectedClaim]]:
-    """Phase 3A.5 — the **only** licence to say a cách cục is present.
+def _ontology_claims(chart: dict, snapshot_id: str
+                     ) -> tuple[list[ApprovedClaim], list[RejectedClaim]]:
+    """S2.6 — the **only** licence to say anything about a V2 concept, typed by what it is.
 
-    One claim per `PatternMatch`, chart-level, so three cung that take part in one cách reference one
-    ``claim_id`` rather than each carrying their own. The text is composed here from the registry's
-    ``name_vi``; the model never writes a cách's name, which is what makes "did it invent this?" a
-    decidable question instead of a judgement call.
+    Phase 3A.5 established one source of truth for cách cục and this function keeps it. What changed
+    is that "cách cục" stopped being one category. The V2 registry says a concept is a named pattern,
+    a star family, a descriptive configuration or a palace state, and each gets its **own** claim
+    kind and its own wording. That is the whole correction, and it is enforced here rather than asked
+    for in a prompt:
 
-    The four states get four different answers, and the differences are the point:
+    ``PATTERN``                    ``cấu trúc X có đủ …`` — a named structure, and still nothing
+                                   about whether that is good.
+    ``STAR_FAMILY``                ``Bộ sao X hiện diện …`` — never the word *cách*, because the
+                                   members' presence names nothing.
+    ``DESCRIPTIVE_CONFIGURATION``  ``A và B đồng cung tại …`` / ``… tạo thế giáp tại cung …`` — the
+                                   geometry, stated as geometry.
+    ``PALACE_STATE``               ``Cung X vô chính diệu.`` — a property of one cung.
 
-    ``COMPLETE``       may name the cách — and says nothing about whether that is good, because
-                       nothing has evaluated that yet.
-    ``PARTIAL``        gets a claim whose text refuses the shorthand. "Có cách X" is exactly what a
-                       partial structure is not, and "cách X yếu" is a qualification nobody has
-                       licensed; so the claim says a *part* of the structure is present and names
-                       what is missing.
-    ``ABSENT``         gets no claim at all. A reading does not tell you which of Tử Vi's cách you
-                       do not have.
-    ``SOURCE_PENDING`` gets a **rejected** claim. Not silence — silence is indistinguishable from
-                       "we checked and it is not there" — but a refusal on the record, so the
-                       appendix can say the definition is not locked without asserting anything.
+    The completeness vocabulary applies to named patterns **only**. A star family has no partial
+    form to report and a palace state is not a structure, so neither carries a completeness at all —
+    giving them one would be the category error wearing a new field name.
+
+    Concepts the registry declares but cannot evaluate get a **rejected** claim, exactly as V1's
+    source-pending ones did: silence is indistinguishable from "we checked and it is not there".
     """
-    from . import patterns as pt  # noqa: PLC0415 — keeps this module's import graph flat.
+    from . import pattern_engine_v2 as e2, patterns as pt  # noqa: PLC0415 — keeps the graph flat.
 
     approved: list[ApprovedClaim] = []
     rejected: list[RejectedClaim] = []
     try:
-        _, pattern_set = pt.natal_reading_model(chart)
+        _, ontology_set = e2.natal_reading_model_v2(chart)
     except (pt.PatternError, KeyError, ValueError, TypeError):
-        # A chart the pattern engine cannot read yields no pattern claims, which means no pattern
-        # may be asserted about it. That is the safe direction: the failure removes permission.
+        # A chart the engine cannot read yields no claims, which means nothing may be asserted about
+        # it. That is the safe direction: the failure removes permission.
         return ([], [])
 
     layer = {"layers": [synthesis.LAYER_NATAL]}
-    for match in pattern_set.pattern_matches:
-        definition = pt.DEFINITIONS[match.pattern_id]
-        if not pt.assertion_terms(match.pattern_id):
-            # A pattern whose name is not a cách assertion — vô chính diệu is a palace state the
-            # reading already describes through Phase 2's borrow clause. Claiming it here would give
-            # two licences for one sentence.
+    section = "cách cục"
+
+    def _where(refs) -> str:
+        return ", ".join(f"{ref.palace_name} ({ref.branch_code})" for ref in refs)
+
+    # --- Named patterns ----------------------------------------------------------------------------
+    for match in ontology_set.pattern_matches:
+        concept = v2.CONCEPTS[match.pattern_id]
+        terms = v2.assertion_terms_v2(concept.concept_id)
+        if not terms:
             continue
-        where = ", ".join(
-            f"{ref.palace_name} ({ref.branch_code})" for ref in match.affected_palace_refs
-        )
-        # The phrase a reading actually uses, not the registry's long form: "giáp Kình Đà", never
-        # "Giáp Kình Dương – Đà La". The claim has to contain the term it licenses, or the licence
-        # covers a sentence nobody writes.
-        name = pt.assertion_terms(match.pattern_id)[0]
+        name = terms[0]
+        where = _where(match.affected_palace_refs)
         if match.completeness == pt.COMPLETE:
             text = f"cấu trúc {name} có đủ trên bàn nguyên cục tại {where}"
         elif match.completeness == pt.PARTIAL:
@@ -818,43 +856,141 @@ def _pattern_claims(chart: dict, snapshot_id: str
             )
         else:
             continue
-        approved.append(
-            ApprovedClaim(
-                claim_id=_claim_id(
-                    KIND_PATTERN, match.pattern_match_id,
-                    fact_ids=match.fact_ids, layer_signature=layer,
-                    section="cách cục", rule=match.detection_rule_id,
-                ),
-                kind=KIND_PATTERN,
-                text_vi=text,
-                fact_ids=tuple(match.fact_ids),
-                rule_id=match.detection_rule_id,
-                rule_version=definition.version,
-                source_ids=tuple(match.source_ids),
-                layer_signature=layer,
-                section="cách cục",
-                snapshot_id=snapshot_id,
-            )
-        )
+        approved.append(ApprovedClaim(
+            claim_id=_claim_id(KIND_PATTERN, match.pattern_match_id, fact_ids=match.fact_ids,
+                               layer_signature=layer, section=section,
+                               rule=match.detection_rule_id),
+            kind=KIND_PATTERN,
+            text_vi=text,
+            fact_ids=tuple(match.fact_ids),
+            rule_id=match.detection_rule_id,
+            rule_version=match.pattern_version,
+            source_ids=tuple(match.source_ids),
+            layer_signature=layer,
+            section=section,
+            snapshot_id=snapshot_id,
+            ontology_type=concept.ontology_type,
+            concept_id=concept.concept_id,
+        ))
 
-    for pattern_id in pt.REGISTRY_MANIFEST.source_pending_pattern_ids:
-        definition = pt.DEFINITIONS[pattern_id]
-        rejected.append(
-            RejectedClaim(
-                claim_id=_claim_id(KIND_PATTERN, f"source_pending:{pattern_id}",
-                                   layer_signature=layer, section="cách cục"),
-                violation_code=VIOLATION_PATTERN_SOURCE_PENDING,
-                fact_ids=(),
-                layer_signature=layer,
-                reason=(
-                    f"Định nghĩa cách {definition.name_vi} chưa được khóa nguồn "
-                    f"({definition.note}) nên không được khẳng định lẫn phủ nhận."
-                ),
-                section="cách cục",
-                refused_text_vi=definition.name_vi,
-                snapshot_id=snapshot_id,
-            )
+    # --- Star families ------------------------------------------------------------------------------
+    for family in ontology_set.star_families:
+        concept = v2.CONCEPTS[family.family_id]
+        terms = v2.assertion_terms_v2(concept.concept_id)
+        if not terms:
+            continue
+        text = (
+            f"Bộ sao {terms[0]} hiện diện trong cấu trúc lá số tại "
+            f"{_where(family.relevant_palace_refs)}"
         )
+        approved.append(ApprovedClaim(
+            claim_id=_claim_id(KIND_STAR_FAMILY, family.star_family_match_id,
+                               fact_ids=family.member_star_fact_ids, layer_signature=layer,
+                               section=section, rule=family.detection_rule_id),
+            kind=KIND_STAR_FAMILY,
+            text_vi=text,
+            fact_ids=tuple(family.member_star_fact_ids),
+            rule_id=family.detection_rule_id,
+            rule_version=v2.REGISTRY_VERSION,
+            source_ids=tuple(family.source_ids),
+            layer_signature=layer,
+            section=section,
+            snapshot_id=snapshot_id,
+            ontology_type=concept.ontology_type,
+            concept_id=concept.concept_id,
+        ))
+
+    # --- Descriptive configurations --------------------------------------------------------------------
+    for config in ontology_set.descriptive_configurations:
+        concept = v2.CONCEPTS[config.concept_id]
+        terms = v2.assertion_terms_v2(concept.concept_id)
+        if not terms:
+            continue
+        ref = config.target_palace_ref
+        place = f"{ref.palace_name} ({ref.branch_code})" if ref else ""
+        if config.configuration_type == v2.GEOM_SAME_PALACE:
+            names = " và ".join(canon.ALL_STAR_NAMES[c] for c in concept.required_stars)
+            text = f"{names} đồng cung tại {place}"
+        else:
+            text = f"{concept.display_name_vi} tại cung {place}"
+        approved.append(ApprovedClaim(
+            claim_id=_claim_id(KIND_DESCRIPTIVE, config.configuration_id,
+                               fact_ids=config.fact_ids, layer_signature=layer, section=section,
+                               rule=config.detection_rule_id),
+            kind=KIND_DESCRIPTIVE,
+            text_vi=text,
+            fact_ids=tuple(config.fact_ids),
+            rule_id=config.detection_rule_id,
+            rule_version=v2.REGISTRY_VERSION,
+            source_ids=tuple(config.source_ids),
+            layer_signature=layer,
+            section=section,
+            snapshot_id=snapshot_id,
+            ontology_type=concept.ontology_type,
+            concept_id=concept.concept_id,
+        ))
+
+    # --- Palace states --------------------------------------------------------------------------------
+    for state in ontology_set.palace_states:
+        concept = v2.CONCEPTS[state.concept_id]
+        ref = state.palace_ref
+        text = f"Cung {ref.palace_name} ({ref.branch_code}) vô chính diệu"
+        approved.append(ApprovedClaim(
+            claim_id=_claim_id(KIND_PALACE_STATE, state.palace_state_id, fact_ids=state.fact_ids,
+                               layer_signature=layer, section=section,
+                               rule=state.detection_rule_id),
+            kind=KIND_PALACE_STATE,
+            text_vi=text,
+            fact_ids=tuple(state.fact_ids),
+            rule_id=state.detection_rule_id,
+            rule_version=v2.REGISTRY_VERSION,
+            source_ids=tuple(state.source_ids),
+            layer_signature=layer,
+            section=section,
+            snapshot_id=snapshot_id,
+            ontology_type=concept.ontology_type,
+            concept_id=concept.concept_id,
+        ))
+
+    # --- Declared but not evaluated ----------------------------------------------------------------------
+    for concept in v2.PENDING_CONCEPTS:
+        rejected.append(RejectedClaim(
+            claim_id=_claim_id(KIND_PATTERN, f"pending:{concept.concept_id}",
+                               layer_signature=layer, section=section),
+            violation_code=VIOLATION_PATTERN_SOURCE_PENDING,
+            fact_ids=(),
+            layer_signature=layer,
+            reason=(
+                f"Concept {concept.display_name_vi} ({concept.concept_id}) ở trạng thái "
+                f"{concept.status} — {concept.blocking_prerequisite} Không được khẳng định lẫn "
+                f"phủ nhận."
+            ),
+            section=section,
+            refused_text_vi=concept.display_name_vi,
+            snapshot_id=snapshot_id,
+        ))
+
+    # --- Retired V1 concepts ------------------------------------------------------------------------------
+    # A reclassified concept whose old PatternClaim quietly survived is exactly how the old semantics
+    # would come back, so every legacy id is refused **by name**, on the record, with what replaced it.
+    for old_id, migration in sorted(v2.LEGACY_MIGRATION.items()):
+        if not migration.deprecated_terms:
+            continue
+        rejected.append(RejectedClaim(
+            claim_id=_claim_id(KIND_PATTERN, f"deprecated:{old_id}",
+                               layer_signature=layer, section=section),
+            violation_code=VIOLATION_DEPRECATED_CONCEPT,
+            fact_ids=(),
+            layer_signature=layer,
+            reason=(
+                f"Id V1 {old_id} đã {migration.action} trong {v2.REGISTRY_V2_ID} "
+                f"({migration.semantic_change}) — không còn mang ngữ nghĩa cũ và không có đường tới "
+                f"bản luận."
+            ),
+            section=section,
+            refused_text_vi=f"cách {pt.DEFINITIONS[old_id].name_vi}",
+            snapshot_id=snapshot_id,
+        ))
     return (approved, rejected)
 
 
@@ -880,7 +1016,7 @@ def build(chart: dict, period_index: int | None = None) -> ClaimSet:
     synth_ok, synth_no = _synthesis_claims(chart, period_index, snapshot_id, facts["index"])
     approved_list.extend(synth_ok)
 
-    pattern_ok, pattern_no = _pattern_claims(chart, snapshot_id)
+    pattern_ok, pattern_no = _ontology_claims(chart, snapshot_id)
     approved_list.extend(pattern_ok)
 
     rejected = list(synth_no)
@@ -926,10 +1062,10 @@ def protected_terms(claim_set: ClaimSet, chart: dict) -> tuple[str, ...]:
         label = relations.relation_label_vi(code)
         if label and label != code:
             terms.add(label)
-    # Phase 3A.5: naming a cách cục is an assertion only the Pattern Engine may license, so every
-    # phrase that asserts one joins this list — including the four whose definitions are not locked,
-    # because "Cự Nhật" written by a model is not less of a claim for being unsupported.
-    terms.update(patterns.all_assertion_terms())
+    # S2.6: naming any V2 concept — or any retired V1 one — is an assertion only the engine may
+    # license, so every watched phrase joins this list. "Cự Nhật" written by a model is not less of a
+    # claim for being unsupported, and "Sát Phá Tham" is not less of one for being a star family.
+    terms.update(all_watched_terms())
     return tuple(sorted(t for t in terms if len(t) >= 4))
 
 
@@ -1006,18 +1142,52 @@ def approved_transformations(claim_set: ClaimSet) -> set[tuple[str, str]]:
     return out
 
 
-def document_patterns(text: str) -> set[str]:
-    """Every phrase in a document that asserts a cách cục is present.
+#: Every phrase the export gate watches: V2 concept names plus every retired V1 name. Longest first,
+#: so "Không Kiếp giáp Mệnh" is never reported as "Không Kiếp giáp" — the two are different concepts
+#: with different ontology types, which is precisely the confusion S2.6 removes.
+def all_watched_terms() -> tuple[str, ...]:
+    terms = {term for concept_id in v2.ASSERTION_TERMS_V2
+             for term in v2.assertion_terms_v2(concept_id)}
+    terms.update(v2.DEPRECATED_ASSERTION_TERMS)
+    terms.update(patterns.UNSUPPORTED_ASSERTION_TERMS)
+    return tuple(sorted(terms, key=lambda t: (-len(t), t)))
 
-    Longest-first alternation, so "Tử Phủ Vũ Tướng Liêm" is never reported as "Tử Phủ Vũ Tướng" —
-    the two are different claims and only one of them is even in the registry.
-    """
-    terms = patterns.all_assertion_terms()
+
+def document_patterns(text: str) -> set[str]:
+    """Every watched phrase a document contains, longest match first."""
+    terms = all_watched_terms()
     if not terms:
         return set()
     matcher = re.compile("|".join(re.escape(term) for term in terms))
     body = unicodedata.normalize("NFC", text or "")
     return {m.group(0) for m in matcher.finditer(body)}
+
+
+#: The shapes that call something a *cách*. Deliberately narrow and anchored to the term rather than
+#: to the sentence: a sentence may legitimately name a real cách and mention a star family in the
+#: same breath, and a sentence-wide test would fail that honest sentence while a phrase test does not.
+_CACH_BEFORE = re.compile(r"cách(?:\s+cục)?\s*[\"'“”]?\s*$", re.IGNORECASE)
+_CACH_AFTER = re.compile(r"^\s*[\"'“”]?\s*(?:này\s+)?(?:là|thành|đắc|hợp|tạo\s+thành)\s+"
+                         r"(?:một\s+)?cách", re.IGNORECASE)
+
+
+def rendered_as_named_pattern(text: str, term: str) -> bool:
+    """Whether this document calls ``term`` a cách anywhere.
+
+    Two shapes, both real: ``có cách Sát Phá Tham`` (the word before) and ``Sát Phá Tham là một
+    cách`` (the phrase after). Everything else — "Bộ Sát–Phá–Tham hiện diện…" — passes, which is the
+    point: S2.6 removes a false *label*, not the ability to mention the stars.
+    """
+    body = unicodedata.normalize("NFC", text or "")
+    needle = unicodedata.normalize("NFC", term)
+    start = body.find(needle)
+    while start != -1:
+        before = body[max(0, start - 24):start]
+        after = body[start + len(needle):start + len(needle) + 32]
+        if _CACH_BEFORE.search(before) or _CACH_AFTER.match(after):
+            return True
+        start = body.find(needle, start + 1)
+    return False
 
 
 def approved_patterns(claim_set: ClaimSet) -> dict[str, str]:
@@ -1030,11 +1200,25 @@ def approved_patterns(claim_set: ClaimSet) -> dict[str, str]:
     out: dict[str, str] = {}
     for claim in claim_set.by_kind(KIND_PATTERN):
         state = "PARTIAL" if PARTIAL_MARKER_VI in claim.text_vi else "COMPLETE"
-        for term in patterns.all_assertion_terms():
+        for term in all_watched_terms():
             if term in claim.text_vi and out.get(term) != "COMPLETE":
                 out[term] = state
     return out
 
+
+def licensed_ontology_terms(claim_set: ClaimSet) -> dict[str, str]:
+    """The non-pattern phrases the claim set licenses, mapped to their ontology type.
+
+    Keyed by term rather than by concept so the gate can answer the question it actually has — "the
+    document said *this phrase*, what is it allowed to be?" — without parsing the sentence for
+    meaning, which is the thing this module refuses to do.
+    """
+    out: dict[str, str] = {}
+    for kind in (KIND_STAR_FAMILY, KIND_DESCRIPTIVE, KIND_PALACE_STATE):
+        for claim in claim_set.by_kind(kind):
+            for term in v2.assertion_terms_v2(claim.concept_id):
+                out[term] = claim.ontology_type
+    return out
 
 def pattern_quality_violations(text: str) -> list[dict]:
     """A cách named in the same sentence as a word that judges it.
@@ -1057,7 +1241,7 @@ def pattern_quality_violations(text: str) -> list[dict]:
     out: list[dict] = []
     for sentence in re.split(r"(?<=[.!?;:])\s+|\n+", body):
         lowered = sentence.lower()
-        for term in patterns.all_assertion_terms():
+        for term in all_watched_terms():
             if term.lower() not in lowered:
                 continue
             for quality in patterns.QUALITY_TERMS:
@@ -1107,11 +1291,81 @@ def audit_document(sections, claim_set: ClaimSet) -> list[dict]:
                 ),
             })
 
-    # Phase 3A.5: the same containment, for cách cục. Before the cut-over three detectors could each
-    # put a name in here and none of them was a claim, so "the document says Tử Phủ Vũ Tướng" had no
-    # single thing to check it against. Now it has exactly one.
+    # S2.6: the same containment, now typed. Three questions, in the order they can be answered:
+    # is this term a doctrinal pattern the claims license; is it a non-pattern concept the document
+    # has dressed up as a cách; or is it a retired V1 name asserting its old meaning.
     licensed_patterns = approved_patterns(claim_set)
+    licensed_ontology = licensed_ontology_terms(claim_set)
+
+    # A palace state is free to be mentioned — the reading describes vô chính diệu constantly and
+    # correctly — but never to be labelled a cách. Checked separately from the licensing loop below,
+    # because requiring a claim for the phrase would fail every honest reading.
+    for term in v2.state_terms_v2():
+        if not rendered_as_named_pattern(text, term):
+            continue
+        concept_id = v2.concept_id_for_term_v2(term)
+        out.append({
+            "code": VIOLATION_ONTOLOGY_TYPE,
+            "assertion": term,
+            "patternId": concept_id,
+            "ontologyType": v2.PALACE_STATE,
+            "message": (
+                f"Tài liệu gọi {term!r} là một 'cách'. {v2.REGISTRY_V2_ID} xếp nó là PALACE_STATE — "
+                f"một thuộc tính của MỘT cung. Viết 'Cung X vô chính diệu', không viết 'cung X có "
+                f"cách vô chính diệu'."
+            ),
+        })
+
     for term in sorted(document_patterns(text)):
+        concept_id = v2.concept_id_for_term_v2(term)
+        concept = v2.CONCEPTS.get(concept_id) if concept_id else None
+        ontology_type = concept.ontology_type if concept else ""
+
+        # A non-pattern concept may be named — that is the whole of "keep the information, drop the
+        # false label" — but it may never be called a cách.
+        if ontology_type in v2.NON_PATTERN_TYPES:
+            if term not in licensed_ontology:
+                out.append({
+                    "code": VIOLATION_PATTERN_UNCLAIMED,
+                    "assertion": term,
+                    "patternId": concept_id,
+                    "ontologyType": ontology_type,
+                    "message": (
+                        f"Tài liệu nêu {term!r} nhưng không có claim {ONTOLOGY_CLAIM_KIND[ontology_type]} "
+                        f"nào cấp phép — mọi mệnh đề kỹ thuật phải truy về đúng một record của engine."
+                    ),
+                })
+                continue
+            if rendered_as_named_pattern(text, term):
+                out.append({
+                    "code": VIOLATION_ONTOLOGY_TYPE,
+                    "assertion": term,
+                    "patternId": concept_id,
+                    "ontologyType": ontology_type,
+                    "message": (
+                        f"Tài liệu gọi {term!r} là một 'cách', nhưng {v2.REGISTRY_V2_ID} xếp nó là "
+                        f"{ontology_type} — chữ 'cách' chỉ được dùng cho concept thuộc "
+                        f"{list(v2.DOCTRINAL_PATTERN_TYPES)}. Mô tả được, gọi tên cách thì không."
+                    ),
+                })
+            continue
+
+        # A retired V1 name with no V2 concept behind it: any use asserts the old semantics.
+        if concept is None and term in v2.DEPRECATED_ASSERTION_TERMS:
+            old_id = v2.DEPRECATED_ASSERTION_TERMS[term]
+            migration = v2.LEGACY_MIGRATION[old_id]
+            out.append({
+                "code": VIOLATION_DEPRECATED_CONCEPT,
+                "assertion": term,
+                "patternId": old_id,
+                "message": (
+                    f"Tài liệu dùng tên concept V1 đã {migration.action} ({old_id}). "
+                    f"{migration.semantic_change} Id cũ không còn đường tới bản luận "
+                    f"(legacy_id_production_reachability = false)."
+                ),
+            })
+            continue
+
         state = licensed_patterns.get(term)
         if state == "COMPLETE":
             continue
@@ -1121,7 +1375,7 @@ def audit_document(sections, claim_set: ClaimSet) -> list[dict]:
             out.append({
                 "code": VIOLATION_PATTERN_UNCLAIMED,
                 "assertion": term,
-                "patternId": patterns.pattern_id_for_term(term),
+                "patternId": concept_id,
                 "message": (
                     f"Tài liệu gọi tên cách {term!r} như một cách đã thành, nhưng engine chỉ xác "
                     f"nhận một PHẦN cấu trúc. PARTIAL không phải là 'có cách yếu' — phải nói rõ "
@@ -1129,15 +1383,14 @@ def audit_document(sections, claim_set: ClaimSet) -> list[dict]:
                 ),
             })
             continue
-        pattern_id = patterns.pattern_id_for_term(term)
-        pending = pattern_id in patterns.REGISTRY_MANIFEST.source_pending_pattern_ids
+        pending = concept_id in v2.MANIFEST.pending_concept_ids
         out.append({
             "code": VIOLATION_PATTERN_UNCLAIMED,
             "assertion": term,
-            "patternId": pattern_id,
+            "patternId": concept_id,
             "message": (
                 f"Tài liệu gọi tên cách {term!r} nhưng không có PatternClaim nào cấp phép — "
-                + ("định nghĩa cách này chưa được khóa nguồn nên không được khẳng định."
+                + ("concept này được khai nhưng chưa dựng được nên không được khẳng định."
                    if pending else
                    "mọi mệnh đề về cách cục phải truy về đúng một pattern_match_id.")
             ),
