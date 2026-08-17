@@ -1484,7 +1484,7 @@ _PHU_QUAN_TUAN_SEPARATE_READ = NamedRule(
     result_tags=("interaction_unresolved", "instability"),
     forbidden_claims=("triet_always_means_only_delay", "tu_vi_scalar_score"),
     authority_type=AUTHORITY_PRODUCT_POLICY,
-    source_id="FR_TUAN_TRIET_MODIFIER_v2.0",
+    source_id="FR_TUAN_TRIET_INTERPRETATION_v1.0",
     source_location=SOURCE_PENDING,
     narrative_vi=(
         "Cung có Phá Quân thiên về thay đổi và tái cấu trúc. Cung đó đồng thời có Tuần, là một lớp "

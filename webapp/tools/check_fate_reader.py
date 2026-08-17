@@ -190,7 +190,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fate_reader import (  # noqa: E402
     bazi, canon, claims, compare, layers, llm, patterns, pdf, periods, provenance, relations, render,
-    strength, synthesis, ten_gods, tuvi,
+    sources, strength, synthesis, ten_gods, tuvi,
 )
 from fate_reader.llm import (  # noqa: E402
     _chart_brief,
@@ -4272,6 +4272,181 @@ def check_frozen_oracles() -> None:
     )
 
 
+def check_source_locking_s1() -> None:
+    """Source Locking S1 — §14 A–H. Provenance may move; a calculation may not.
+
+    The order matters. D (no calculation drift) runs on a chart built the same way the frozen corpus
+    builds it, because every other assertion here is only interesting if the numbers underneath them
+    did not change: an audit that quietly re-placed a star while improving its citation would be
+    worse than no audit.
+    """
+    # -- A. A VERIFIED source record must actually carry the §6 fields ---------------------------
+    for source_id, record in sources.SOURCES.items():
+        if record.review_status == sources.REVIEW_VERIFIED:
+            check(not record.missing_for_verified(),
+                  f"s1: {source_id} tự nhận VERIFIED nhưng còn thiếu "
+                  f"{record.missing_for_verified()}")
+        check(bool(record.proposition.strip()),
+              f"s1: {source_id} không khóa mệnh đề nào")
+        check(bool(record.content_hash),
+              f"s1: {source_id} không có content hash")
+    # …and the constructor must refuse a fabricated one, or the rule above is only a convention.
+    try:
+        sources.SourceRecord(source_id="S1_FAKE", scope=sources.SCOPE_PLACEMENT,
+                             proposition="bịa", review_status=sources.REVIEW_VERIFIED)
+        check(False, "s1: dựng được SourceRecord VERIFIED không có ấn bản/trang — chốt chặn hỏng")
+    except sources.SourceError:
+        pass
+
+    # -- B. A placement source may not authorise an interpretation claim -------------------------
+    for source_id, record in sources.SOURCES.items():
+        if record.scope != sources.SCOPE_PLACEMENT:
+            continue
+        check(not sources.may_license(source_id, sources.SCOPE_INTERPRETATION),
+              f"s1: nguồn vị trí {source_id} lại cấp phép cho mệnh đề ý nghĩa")
+        check(not sources.may_license(source_id, sources.SCOPE_QUALIFICATION),
+              f"s1: nguồn vị trí {source_id} lại cấp phép cho mệnh đề định phẩm")
+        check(sources.may_license(source_id, sources.SCOPE_PLACEMENT),
+              f"s1: nguồn vị trí {source_id} không cấp phép nổi cho chính mệnh đề vị trí")
+    for legacy in sources.LEGACY_MAP:
+        for scope in sources.SCOPES:
+            check(not sources.may_license(legacy, scope),
+                  f"s1: id gộp {legacy} vẫn viện dẫn trực tiếp được cho {scope}")
+
+    # -- C. Every placement claim resolves to a scoped source id ---------------------------------
+    #
+    # And every star the engine can place is in the inventory: an inventory that silently absorbs an
+    # unknown star keeps reporting the same family count while the engine grows a new rule.
+    for case in CASES:
+        chart = tuvi.build_chart(*case).to_dict()
+        label = f"{case[0]}/{case[1]}/{case[2]} {case[3]}h {case[4]}"
+        for palace in chart["palaces"]:
+            for star in palace["stars"]:
+                family = sources.family_for_star(star["name"], star.get("kind", ""))
+                check(family is not None,
+                      f"s1[{label}]: sao {star['name']!r} (kind {star.get('kind')!r}) không thuộc "
+                      "họ quy tắc nào trong inventory")
+        claim_set = claims.build(chart)
+        for claim in claim_set.approved.values():
+            check(bool(claim.source_ids),
+                  f"s1[{label}]: claim {claim.claim_id} ({claim.kind}) không có sourceIds")
+        for record in canon.fact_objects(chart):
+            fact = record.to_dict()
+            detail = fact.get("detail") or {}
+            if fact["family"] == canon.FAMILY_STAR_POSITION:
+                scoped = sources.source_for_star(str(detail.get("star") or ""))
+                check(scoped in sources.SOURCES,
+                      f"s1[{label}]: {detail.get('star')} vẫn truy về id gộp {scoped}")
+            elif fact["family"] == canon.FAMILY_VOID_POSITION:
+                scoped = sources.source_for_void(str(detail.get("void") or ""))
+                check(scoped in sources.SOURCES and
+                      sources.SOURCES[scoped].scope == sources.SCOPE_PLACEMENT,
+                      f"s1[{label}]: {detail.get('void')} không truy về bản ghi VỊ TRÍ")
+
+    # -- D. No calculation drift ------------------------------------------------------------------
+    #
+    # A frozen oracle, transcribed by hand from the placements as they stood at the S1 freeze, and
+    # deliberately **not** read back out of the tables it is checking: the first draft of this test
+    # compared the built chart against ``tuvi._TRIET``, which is the very table a drifting edit would
+    # change, so it agreed with itself no matter what moved. One representative star per rule family
+    # is enough — a placement bug that leaves every one of these alone is not a placement bug.
+    drift_chart = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    placed: dict[str, list[int]] = {}
+    for palace in drift_chart["palaces"]:
+        for star in palace["stars"]:
+            placed.setdefault(star["name"], []).append(palace["branch"])
+    frozen_positions = {
+        "Tử Vi": [4], "Thiên Phủ": [0], "Thiên Cơ": [3], "Thái Dương": [1], "Vũ Khúc": [0],
+        "Thiên Đồng": [11], "Liêm Trinh": [8], "Thái Âm": [1], "Tham Lang": [2], "Cự Môn": [3],
+        "Thiên Tướng": [4], "Thiên Lương": [5], "Thất Sát": [6], "Phá Quân": [10],
+        "Lộc Tồn": [6], "Kình Dương": [7], "Đà La": [5], "Văn Xương": [5], "Văn Khúc": [9],
+        "Tả Phụ": [7], "Hữu Bật": [7], "Thiên Khôi": [11], "Thiên Việt": [9], "Địa Không": [6],
+        "Địa Kiếp": [4], "Hỏa Tinh": [2], "Linh Tinh": [5], "Thiên Mã": [5], "Đẩu Quân": [5],
+        "Thiên La": [4], "Địa Võng": [10], "Trường Sinh": [11], "Thái Tuế": [3], "Bác Sĩ": [6],
+        "Tuần": [10, 11], "Triệt": [2, 3],
+    }
+    for star, branches in frozen_positions.items():
+        check(sorted(placed.get(star, [])) == branches,
+              f"s1: {star} chuyển từ địa chi {branches} sang {sorted(placed.get(star, []))} — "
+              "một vòng audit NGUỒN không được đổi phép tính (§1, §14.D)")
+    # The two void placements are also checked against the *independent* classical tables, so the
+    # frozen oracle above and the outside world have to agree with each other as well.
+    check(sorted(sources.CLASSICAL_TUAN_BY_GIAP_BRANCH[0]) == frozen_positions["Tuần"],
+          "s1: oracle Tuần của lá số Đinh Mão không khớp bảng tuần giáp độc lập")
+    check(sorted(sources.CLASSICAL_TRIET_BY_STEM[3]) == frozen_positions["Triệt"],
+          "s1: oracle Triệt của lá số Đinh Mão không khớp bảng Triệt độc lập")
+
+    # -- E. Source conflicts never rewrite the engine ---------------------------------------------
+    conflicts = [fid for fid, fam in sources.FAMILIES.items()
+                 if fam.review_status == sources.REVIEW_CONFLICT]
+    check(sorted(conflicts) == sources.go_no_go()["source_conflicts"],
+          "s1: danh sách SOURCE_CONFLICT không khớp giữa registry và go/no-go")
+    check(not sources.go_no_go()["calculation_changes"],
+          "s1: S1 khai có thay đổi phép tính — S1 không được sửa engine (§1)")
+
+    # -- F. Partial support never verifies a whole family -----------------------------------------
+    for family_id, family in sources.FAMILIES.items():
+        record = family.source
+        if record.review_status in (sources.REVIEW_VERIFIED, sources.REVIEW_PARTIALLY_VERIFIED):
+            continue
+        check(record.review_status in (sources.REVIEW_SOURCE_PENDING,
+                                       sources.REVIEW_NEEDS_REVIEW, sources.REVIEW_CONFLICT),
+              f"s1: {family_id} có trạng thái nguồn lạ {record.review_status!r}")
+    # The two differential checks are the whole evidence for the two PARTIALLY_VERIFIED void
+    # families, so they are executed rather than trusted.
+    diff = sources.differential_checks()
+    check(diff["tuan"]["allMatch"],
+          f"s1: đối chiếu Tuần không còn khớp ({diff['tuan']['matched']}/"
+          f"{diff['tuan']['checked']}) — bằng chứng cho FR_TUAN_PLACEMENT_v1.0 đã mất")
+    check(diff["triet"]["allMatch"],
+          f"s1: đối chiếu Triệt không còn khớp ({diff['triet']['matched']}/"
+          f"{diff['triet']['checked']}) — bằng chứng cho FR_TRIET_PLACEMENT_v1.0 đã mất")
+    for family_id in ("FAM_TUAN_PLACEMENT", "FAM_TRIET_PLACEMENT"):
+        check(sources.FAMILIES[family_id].review_status == sources.REVIEW_PARTIALLY_VERIFIED,
+              f"s1: {family_id} phải là PARTIALLY_VERIFIED — có đối chiếu, chưa có trang")
+
+    # -- G. Unsourced interpretation keeps the report honest --------------------------------------
+    interpretation = sources.SOURCES["FR_TUAN_TRIET_INTERPRETATION_v1.0"]
+    check(interpretation.scope == sources.SCOPE_INTERPRETATION,
+          "s1: bản ghi ý nghĩa Tuần/Triệt phải mang phạm vi INTERPRETATION")
+    check(interpretation.review_status == sources.REVIEW_SOURCE_PENDING,
+          "s1: S1 không được khóa nguồn Ý NGHĨA Tuần/Triệt (§5)")
+    gate_chart = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    gate = claims.build(gate_chart).release_gate()
+    check(gate["status"] == sources.GATE_DRAFT_UNVERIFIED_SOURCE,
+          "s1: cổng phát hành theo claim đã dùng phải giữ DRAFT_UNVERIFIED_SOURCE khi chưa có "
+          "nguồn nào VERIFIED")
+    check(gate["verifiedCount"] == 0,
+          f"s1: cổng báo có {gate['verifiedCount']} nguồn VERIFIED — S1 không khóa được nguồn nào")
+    check(synthesis.report_status()["status"] == synthesis.REPORT_STATUS_DRAFT_UNVERIFIED_SOURCE,
+          "s1: trạng thái phát hành toàn repo không được đổi bởi một vòng provenance")
+
+    # -- H. Clean room: the same input gives the same facts ----------------------------------------
+    first, second = (tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict() for _ in range(2))
+    check(canon.report_snapshot(first)["snapshotId"] == canon.report_snapshot(second)["snapshotId"],
+          "s1: cùng một input cho hai snapshotId khác nhau")
+    check(claims.build(first).used_source_ids() == claims.build(second).used_source_ids(),
+          "s1: cùng một input cho hai tập nguồn khác nhau")
+
+    # -- The inventory is complete and internally consistent ---------------------------------------
+    for family_id, family in sources.FAMILIES.items():
+        check(family.source_id in sources.SOURCES,
+              f"s1: {family_id} trỏ tới nguồn không tồn tại {family.source_id}")
+        check(family.source.scope == sources.SCOPE_PLACEMENT,
+              f"s1: {family_id} là họ VỊ TRÍ nhưng nguồn của nó mang phạm vi {family.source.scope}")
+        for function in family.functions:
+            check(hasattr(tuvi, function) or function in ("build_chart",),
+                  f"s1: {family_id} khai hàm {function} không có trong tuvi.py")
+        for table in family.tables:
+            check(hasattr(tuvi, table),
+                  f"s1: {family_id} khai bảng {table} không có trong tuvi.py")
+    for legacy, scoped_ids in sources.LEGACY_MAP.items():
+        check(bool(scoped_ids), f"s1: id gộp {legacy} không ánh xạ tới id nào — mất provenance")
+        for scoped in scoped_ids:
+            check(scoped in sources.SOURCES, f"s1: {legacy} → {scoped} không tồn tại")
+    check(len(sources.manifest()["registryHash"]) == 16, "s1: registry không có hash")
+
+
 def check_release_gate_policy() -> None:
     """(27e) The gate stays shut until every source is edition-and-page locked.
 
@@ -6416,6 +6591,7 @@ def main() -> int:
     check_rejected_claims()
     check_frozen_oracles()
     check_release_gate_policy()
+    check_source_locking_s1()
     check_snapshot_consumers()
     check_claim_pipeline_closed()
     check_pdf_never_truncates()

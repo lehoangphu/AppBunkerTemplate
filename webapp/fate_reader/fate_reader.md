@@ -4342,3 +4342,121 @@ makes "0 effects" a statement about the sources available rather than about brok
 running the real pipeline — so the numbers in the package are the app's, not the document's — and
 exits non-zero unless executable rules and effects are both 0, the semantic diff is empty and the
 suite passes.
+
+## Source Locking S1 — a placement source may not license anything else
+
+Two of the ruleset's six modules had carried `SOURCE_PENDING` since the ruleset was declared, and
+they were the oldest gaps in the app: `FR_AN_SAO_CLASSICAL_v1.0` (every star the engine places) and
+`FR_TUAN_TRIET_MODIFIER_v2.0` (Tuần / Triệt). S1 is the audit that dismantles them.
+
+**It changes no placement.** Every formula in `tuvi.py` is exactly what it was, and a 36-star frozen
+oracle asserts that on every run. What changed is what a claim built on one of those formulas is
+allowed to say it rests on.
+
+### The three things that were wrong
+
+**One source id stood for twenty-seven propositions.** `canon.FACT_SOURCES` mapped the whole
+`star_position` family to `FR_AN_SAO_CLASSICAL_v1.0`, so "Kình Dương sits one branch after Lộc Tồn"
+and "Đẩu Quân is counted nghịch to the birth month then thuận to the hour" cited the *same string*.
+A source that covers everything can be checked against nothing — finding a page for one of those
+propositions would have appeared to verify all twenty-seven. `sources.py` holds the real families,
+read out of the code, each with its own scoped id and its own one-sentence proposition.
+
+**Placement and interpretation shared an id.** `FR_TUAN_TRIET_MODIFIER_v2.0` was cited both for
+*where* Tuần and Triệt sit and for *what they do*. Those are not the same claim, do not need the same
+evidence, and are not at the same stage of being answered — where they sit is a table, what they do
+is doctrine this ruleset has deliberately refused to state (the "Triệt means delay" default is in
+`REMOVED_RULES` precisely because nothing supported it). The record is now split three ways, and
+`sources.assert_scope()` makes citing a placement record for an interpretation claim a
+`ScopeViolation` rather than a plausible sentence.
+
+**The release gate counted modules, not claims.** `synthesis.report_status()` asks "are all six
+source modules locked?", which is a question about the repository. `ClaimSet.release_gate()` asks the
+one a reader needs — "is everything *this report actually said* sourced?" — computed from the source
+ids the claims really carry. Both are kept; they are different questions.
+
+### The registry — `webapp/fate_reader/sources.py`
+
+| Thing | What it is |
+| ----- | ---------- |
+| `Work` | one bibliographic work, independent of any proposition. Three are declared. |
+| `SourceRecord` | one work cited for one **proposition** at one **scope**, with a `content_hash` |
+| `PlacementRuleFamily` | one family of placement rules the engine really runs — files, functions, tables, input fields, output fact types, stars |
+| `SourceEvidence` | §9: proposition + exact location + `DIRECT`/`PARTIAL`/`INDIRECT`/`NONE` support |
+| `EngineSourceComparison` | §10: `MATCH` / `PARTIAL_MATCH` / `CONFLICT` / `SOURCE_NOT_FOUND` |
+| `LEGACY_MAP` | old umbrella id → the scoped ids that replaced it, so saved snapshots keep their meaning |
+
+Scope is the point: `SCOPE_PLACEMENT`, `SCOPE_INTERPRETATION`, `SCOPE_QUALIFICATION`, and a
+`SCOPE_LICENSES` table with no cross-licensing in it. `assert_scope()` refuses two things — a
+placement record used for anything but placement, and a **legacy umbrella id used for anything at
+all**, because an id that never meant one thing cannot be checked against one claim.
+
+`claims._fact_source_ids()` now resolves per star and per void rather than per family, so
+`star_position` claims carry the record that makes exactly their assertion. An unrecognised star
+falls back to the umbrella rather than to `""` — losing provenance would be worse than carrying a
+coarse one, and `release_gate()` reports the coarse ones as `unmigratedLegacyIds` instead of letting
+them pass quietly.
+
+### What S1 could and could not establish
+
+**Nothing reached `VERIFIED`, and that is the honest result.** `VERIFIED` requires an edition *and* a
+page or table location, and this audit had no physical edition in hand. The module is written so the
+alternative is not expressible: constructing a `SourceRecord(review_status=VERIFIED)` without those
+fields raises `SourceError` at import, and a `LOCATOR`-authority work (a blog, a forum) can never
+back one.
+
+| Result | Count |
+| ------ | ----- |
+| placement rule families | 27 |
+| `VERIFIED` | 0 |
+| `PARTIALLY_VERIFIED` | 3 — Tuần, Triệt, tứ hóa attachment |
+| `SOURCE_PENDING` | 21 |
+| `NEEDS_REVIEW` | 3 — the declared school splits |
+| `SOURCE_CONFLICT` | 0 |
+| calculation changes | 0 |
+| release status | `DRAFT_UNVERIFIED_SOURCE`, unchanged |
+
+Two results are worth more than a padded count. The works are identified at edition level — Vân Đằng
+Thái Thứ Lang, *Tử Vi Đẩu Số Tân Biên* (Tín Đức Thư Xã, Sài Gòn, 1957). And the **Tuần and Triệt
+placement tables were differentially checked against an independent statement of the classical rule
+and match cell for cell** — 60/60 stem-branch pairs for Tuần's six giáp decades, 10/10 stems for
+`_TRIET`. That check is *executed* by `sources.differential_checks()` and asserted by the gate, so
+the `PARTIALLY_VERIFIED` status is a statement about numbers that still agree rather than a memory.
+
+`NEEDS_REVIEW` is not a softer `SOURCE_PENDING`. Hỏa/Linh's counting direction, Đẩu Quân's method and
+vòng Bác Sĩ's direction are places where the schools disagree and the engine has **already declared**
+which one it follows. For those, a book that merely says "the formula is this" locks nothing — the
+source has to be the chosen school's own. Marking them apart is what stops the next round locking
+them to the wrong tradition and calling it done.
+
+### The finding S1 deliberately did not fix
+
+`patterns.py` uses `_SRC_STAR = canon.FACT_SOURCES[star_position]` as the source of supported **cách
+cục definitions** — and "cách X exists when these stars stand in this relation" is not a placement
+proposition. That is the same category error this whole phase is about, one level up, and it is why
+`FR_AN_SAO_CLASSICAL_v1.0` still appears in claim provenance after the migration.
+
+It is left alone on purpose. Pointing it at a narrow placement id would make it *worse*: a
+wrongly-scoped proposition would start to look properly sourced. The umbrella id sitting there is an
+honest marker that this proposition has never been scoped at all, and `release_gate()` surfaces it as
+`unmigratedLegacyIds`. It is the top item of the next source track.
+
+### Tests — `check_source_locking_s1()`
+
+The §14 battery, all eight: a `VERIFIED` record must carry the §6 fields (and the constructor must
+refuse a fabricated one); a placement source must not license interpretation or qualification, and a
+legacy id must license nothing; every star in the corpus resolves to a scoped id and every claim
+carries one; **no calculation drift**; conflicts never rewrite the engine; partial support never
+verifies a whole family; unsourced interpretation keeps the report at `DRAFT_UNVERIFIED_SOURCE`; and
+the clean room gives the same `snapshotId` and the same source set twice.
+
+The drift oracle is the one that needed a second attempt. Its first draft compared the built chart
+against `tuvi._TRIET` — the very table a drifting edit would change — so it agreed with itself no
+matter what moved. It is now a hand-transcribed 36-star table, cross-checked against the independent
+classical tables, and it was verified by mutation: moving `_LOC_TON` produces four failures, changing
+one row of `_TRIET` produces two, removing a star from the inventory produces twenty-four, and
+letting a placement source license interpretation produces twenty-seven.
+
+`webapp/tools/fate_reader_s1_source_locking.py <dir>` writes the fourteen-artefact review package
+(`s1_summary.md`, `s1_go_no_go.json`, the inventory, evidence, comparison, both gap audits, the
+registry and claim-provenance diffs, and the release-gate analysis).
