@@ -4965,3 +4965,196 @@ Sixteen deliverables — `s26_summary.md`, `s26_files_changed.csv`, `s26_registr
 `s26_snapshot_reference.json`, `s26_report.pdf` — plus `s26_go_no_go.json`, which exits non-zero on
 `NO_GO`. The shipped run is **`PARTIAL_GO`**: everything approved is implemented, and D4 and D6 are
 deferred with named blockers rather than guessed.
+
+
+---
+
+## Source Locking S2.7 — the data model gets exact, and the astrology does not move
+
+S2.6 typed the ontology and shipped it. What it left behind were four places where the **record** was
+weaker than the verdict it carried — each invisible until somebody audits a sentence and cannot get
+from it to a fact.
+
+| # | The record was | Which meant |
+| - | -------------- | ----------- |
+| 1 | Vô chính diệu cited only the **borrowed** stars, which sit in the facing cung | A statement about cung X was proved with cung Y's stars, and "checked, has a chính tinh" was byte-identical to "never looked" |
+| 2 | Ân Quang and Thiên Quý were placed on every board and nameable by nothing | `QUY_TINH_GIAP_MENH` was blocked on two missing rows, and no claim could cite either star's position |
+| 3 | Every descriptive configuration cited `FR_AN_SAO_CLASSICAL_v1.0` | One umbrella id, standing for twenty-five placement rules, attached to a claim about none of them — the exact defect S1 dismantled it for |
+| 4 | Existence was importance | Sát Phá Tham is on **every chart ever cast**, was correctly typed as a star family by S2.6, and still reached the model — because being real was enough to be handed over |
+
+S2.7 fixes the four **without making the astrology one step smarter**. The hard gate is that not one
+COMPLETE / PARTIAL / ABSENT moved: `detection_digest_unchanged = true`, `pattern_match_changes = 0`,
+`unexpected_changes = 0`.
+
+### The palace main-star state fact — `webapp/fate_reader/palace_state.py`
+
+`PalaceMainStarStateFact` records the state of **all twelve** natal cung, every time, so an absence
+is a measurement rather than a silence.
+
+```
+fact_id                        palace_main_star_state:<snapshot>:NATAL:<branch code>
+palace_ref, layer_signature
+resident_main_star_fact_ids[]  the cung's OWN resident chính tinh, from Phase 2's self_palace facet
+main_star_count                == len(resident_main_star_fact_ids), enforced
+state                          HAS_MAIN_STAR XOR VO_CHINH_DIEU, enforced both directions
+derivation_rule_id             RULE_PALACE_MAIN_STAR_STATE_v1
+source_ids[]                   scoped placement records, never the umbrella
+```
+
+Three rules make it a fact rather than a second opinion, and all three are enforced in
+`__post_init__` or by the producer rather than reviewed:
+
+- **Only resident chính tinh count.** The ids come from the partition `palace_context` already
+  publishes, so there is no second definition of "chính tinh".
+- **Borrowed stars never decide the state.** A VCD cung reads its 對宮's chính tinh as a *reading
+  procedure*; that loan lives on the `borrowed_stars` facet and is absent from this record's inputs.
+  Letting it in would make every VCD cung report `HAS_MAIN_STAR`.
+- **The facing cung is never primary evidence.** `PALACE_VO_CHINH_DIEU` now cites exactly one fact —
+  its own state fact — and `PalaceStateRecord` refuses to be constructed with a borrowed id in
+  `fact_ids`.
+
+`MENH_VO_CHINH_DIEU` stays a separate `NAMED_PATTERN` with its own doctrinal definition; it too now
+proves itself with cung Mệnh's state fact, and records the loan under `borrowed_star_fact_ids` where
+it cannot be mistaken for evidence.
+
+The family `palace_main_star_state` is **derived, not stored**: it is a count over `star_position`
+facts of the same board, so it is deliberately outside `canon.FAMILIES` (the snapshot builder does
+not produce it) and inside `patterns.ALLOWED_FACT_FAMILIES` (a verdict may rest on it, because it
+says only where things are). `ClaimSet.derived_facts` publishes the derivation, and `audit_chain`
+therefore does the **stricter** thing rather than the easy one: a derived fact must be declared and
+every one of its own inputs must be in the snapshot. Skipping ids by prefix would have let anything
+starting with the right word through.
+
+### Ân Quang / Thiên Quý — canonicalisation, not an astrology change
+
+`tuvi.py` has always placed both deterministically — `(Văn Xương + ngày âm − 1) mod 12` and
+`(Văn Khúc − ngày âm + 1) mod 12` — and they have always appeared on the board. What they lacked was
+a canonical **identity**. Two rows in `canon.AUX_STAR_CODES` give the fact layer a name for something
+the engine already knew, and nothing else:
+
+- placement is **byte-identical** before and after (`placement_changes = 0`), re-derived from the
+  chart in the test rather than read back from the fact it is meant to check;
+- they are `phụ tinh`, carry no brightness and gain no cát/sát class;
+- they resolve to the scoped record `FR_AN_PHU_TINH_NGAY_v1.0`, never the umbrella;
+- **no `PatternDefinition` begins using them.** `QUY_TINH_GIAP_MENH` stays `PREREQUISITE_PENDING`:
+  canonicalisation resolved the *infrastructure* half of its prerequisite, and the remaining half is
+  doctrine, which §17 forbids S2.7 from choosing. Its `blocking_prerequisite` was rewritten to say
+  exactly that — leaving a sentence that had just become false would be worse than moving a hash.
+
+Two canonical star facts per chart appear, so the content-addressed **snapshot id moves on every
+chart**. That is the necessary consequence of canonicalisation, not a snapshot migration; S2.7
+performs none, and `UNIFIED_SEMANTIC_SNAPSHOT_REQUIRED_BEFORE_AUTHORITATIVE_REPORT_COMPOSITION`
+stands.
+
+### `ConfigurationProvenance` — a geometry is sourced by its inputs and its rule
+
+A descriptive configuration says a piece of deterministic geometry and nothing more. That proposition
+needs no doctrinal pattern source, because no book has to call it anything for it to be true. What it
+needs is what it is derived from:
+
+```
+configuration_id
+input_fact_ids[]         the canonical facts the geometry was read from
+derivation_rule_ids[]    RULE_V2_GEOMETRY_SAME_PALACE | RULE_V2_GEOMETRY_ADJACENCY_FLANK,
+                         plus RULE_V2_SAME_LAYER
+source_ids[]             DERIVED from the input facts (sources.source_for_star), never supplied
+provenance_status        LOCKED | SOURCE_PENDING | LEGACY_UMBRELLA_FALLBACK
+unlocked_source_ids[]    the named records that are not page-locked yet
+```
+
+`DescriptiveConfiguration` refuses to be built if its `source_ids` differ from the provenance's, so
+nothing downstream — least of all a narrative layer — can add one. `ConfigurationProvenance` refuses
+the umbrella id outright unless the status says `LEGACY_UMBRELLA_FALLBACK`, which the S2.7 gate then
+fails on. Result: `legacy_umbrella_provenance_remaining = 0`.
+
+Every configuration is still `SOURCE_PENDING`, and §9's distinction is the whole point of the work:
+it is pending because a **named, exact** record (`FR_AN_KINH_DA_v1.0`, `FR_AN_KHONG_KIEP_v1.0`, …) is
+not page-locked — not because a placeholder was standing where a source should be.
+
+### Reportability — `webapp/fate_reader/reportability.py`
+
+Three questions had been collapsed into one:
+
+| | |
+| - | - |
+| **existence** | Is it on the board? — Phase 2 and the V2 engine |
+| **reportability** | Should the main narrative see it? — *this module, and nothing else* |
+| **interpretation** | Is it good, bad, strong, broken? — Phase 3B, still unbuilt |
+
+`ALWAYS_REPORT` / `REPORT_IF_RELEVANT` / `DIAGNOSTIC_ONLY`, decided per **concept**, never per chart:
+
+- **Nothing is `ALWAYS_REPORT`.** §11 requires an explicit product decision and none has been taken,
+  so the level exists and the registry is empty of it — asserted by the test.
+- Named patterns, flank patterns, descriptive configurations and palace states default to
+  `REPORT_IF_RELEVANT`. Star families, pattern families and anything the registry cannot evaluate are
+  `DIAGNOSTIC_ONLY`.
+- **Sát Phá Tham and Tử Phủ Vũ Tướng are `DIAGNOSTIC_ONLY` by explicit override.** The three stars
+  always meet in tam hợp by the construction of the star system, so their presence is true of every
+  chart and carries no information. S2.7 builds no relevance engine, so §12's safer reading is taken.
+- There **is** no relevance engine, and the module says so instead of pretending:
+  `RELEVANCE_POLICY_S27` is a *standing approval with an id*, scoped to concepts anchored to a
+  location a reader can point at. Star families are outside it, which is exactly why they are
+  diagnostic.
+- **Reportability never uses brightness, tứ hóa, Tuần/Triệt or cát/sát** (§13). A test greps the
+  serialised policy for each of those words.
+
+Two boundaries move and no others. `llm._pattern_claim_lines` filters on
+`ApprovedClaim.may_reach_main_brief`, and tells the model only *how many* concepts were withheld —
+never their names, for the same reason the pending block gives a count: a list of forbidden words in
+a prompt is a list of words the model has now read. And `claims.audit_document` gained
+`DIAGNOSTIC_ONLY_CONCEPT_ASSERTED`, a **separate** violation code because the sentence it catches is
+otherwise faultless: right type, right wording, real claim, and still noise.
+
+**Nothing is deleted** (§15). The `StarFamilyMatch`, its `ApprovedClaim`, `/api` output and the audit
+package all survive untouched; a fact that is not reportable is still a fact.
+
+### §17 — semantic hash vs metadata hash
+
+S2.7 changes registry *metadata*, so `RegistryV2Manifest` now publishes two numbers:
+
+| | Covers | S2.7 |
+| - | ------ | ---- |
+| `semantic_hash` | only `pattern_registry_v2.SEMANTIC_FIELDS` — the fields that decide what matches | **unchanged**, pinned at `632fc5322ba1743d` |
+| `hash` | the whole concept, including notes and blocking prose | moved once, for one sentence |
+
+A test asserts the two differ and that `note`, `blockingPrerequisite`, `sourceIds`, `displayNameVi`
+and `sourceStatus` are **not** in `SEMANTIC_FIELDS` — a metadata field inside the semantic hash would
+make that number stop saying anything about detection.
+
+### Tests — `check_s27_pattern_data_model()` (37)
+
+Covers §19–§22 across all 14 corpus charts plus mutations **M1–M12** (`_s27_mutations`), each
+actually constructed. Highlights: twelve state facts per chart with the count re-derived from the
+canonical partition; the XOR both ways; borrowed and facing-cung stars excluded from evidence;
+Ân Quang/Thiên Quý placement re-derived from the chart rather than read back from the fact under
+test; every configuration's `source_ids` recomputed independently and compared; the whole
+reportability map total, with no `ALWAYS_REPORT`; `DIAGNOSTIC_ONLY` absent from the real brief while
+palace states still reach it; and the dangling-input case deliberately aimed at a derived fact a
+claim actually cites, because breaking one nothing points at proves nothing.
+
+```powershell
+cd webapp
+py -3.11 toolsate_reader_s27_package.py --freeze <before.json>   # BEFORE any change (§1)
+py -3.11 toolsate_reader_s27_package.py --out <dir> --before <before.json> --run-tests
+```
+
+Sixteen deliverables — `s27_summary.md`, `s27_files_changed.csv`,
+`s27_palace_main_star_states.json`, `s27_canonical_star_diff.json`,
+`s27_descriptive_provenance.json`, `s27_claim_provenance_diff.json`,
+`s27_reportability_registry.json`, `s27_reportability_diff.json`, `s27_narrative_diff.json`,
+`s27_test_results.md`, `s27_mutation_results.json`, `s27_semantic_diff.json`, `s27_findings.json`,
+`s27_snapshot_reference.json`, `s27_report.pdf`, `s27_go_no_go.json` — plus the two freezes the diff
+was computed from. Without `--before` the diff sections say so rather than reporting zero, because
+reporting zero changes when nothing was measured is exactly what this phase exists to prevent.
+
+The shipped run is **`GO`**: 168 state facts (12 × 14), 2 canonical stars added, 0 placement changes,
+0 legacy umbrella provenance remaining, 42 expected reportability narrative changes, 0 unexpected
+changes, detection digest unchanged, 12/12 mutations killed, suite PASS.
+
+### Findings carried forward, not solved (§28)
+
+`FR_S27_F1` Mã đầu đới kiếm's three undetermined readings · `FR_S27_F2` Cơ Nguyệt Đồng Lương's exact
+page · `FR_S27_F3` the Kình–Đà transformation-pattern architecture · `FR_S27_F4` the four unbuilt
+pattern families · `FR_S27_F5` page locking, which is now the *only* thing between every
+`ConfigurationProvenance` and `LOCKED` · `FR_S27_F6` the unified semantic snapshot · `FR_S27_F7` the
+relevance engine, after which the two star families should be reconsidered.

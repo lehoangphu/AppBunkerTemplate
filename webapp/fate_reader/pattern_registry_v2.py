@@ -381,6 +381,25 @@ RULE_DESCRIPTIVE_CONJUNCTION = "RULE_V2_DESCRIPTIVE_CONJUNCTION_v1"
 RULE_DESCRIPTIVE_FLANK = "RULE_V2_DESCRIPTIVE_FLANK_v1"
 RULE_PALACE_STATE = "RULE_V2_PALACE_STATE_v1"
 
+# --- S2.7 §8: geometry derivation rules -----------------------------------------------------------
+#
+# A descriptive configuration is derived from its input facts **plus a geometry rule**, and until
+# S2.7 the second half was unnamed — the record carried a detection rule id and a placement source,
+# neither of which states the geometry. These are the missing ids. They are module constants rather
+# than concept fields on purpose: naming the derivation does not change what any concept *is*, so the
+# registry's semantic definition, and therefore detection, is untouched.
+
+#: Two named stars stand in the same cung on the same board.
+RULE_GEOMETRY_SAME_PALACE = "RULE_V2_GEOMETRY_SAME_PALACE_v1"
+#: A named pair stands one cung either side of a target cung (branch − 1 and branch + 1).
+RULE_GEOMETRY_ADJACENCY_FLANK = "RULE_V2_GEOMETRY_ADJACENCY_FLANK_v1"
+#: Every input fact belongs to the same layer as the configuration. Stated separately because a
+#: geometry assembled across boards is the defect this repository has already paid for twice.
+RULE_SAME_LAYER = "RULE_V2_SAME_LAYER_v1"
+
+GEOMETRY_DERIVATION_RULES = (RULE_GEOMETRY_SAME_PALACE, RULE_GEOMETRY_ADJACENCY_FLANK,
+                             RULE_SAME_LAYER)
+
 
 def _v1_stars(pattern_id: str) -> tuple[str, ...]:
     return pt.DEFINITIONS[pattern_id].required_stars
@@ -627,10 +646,12 @@ CONCEPT_LIST += (
         migration_from_v1=("GIAP_KHOI_VIET",),
         status=STATUS_PREREQUISITE_PENDING,
         blocking_prerequisite=(
-            "Bản Trung Châu đòi thêm Ân Quang và Thiên Quý TỌA THỦ Mệnh. Hai sao ĐƯỢC tuvi.py an và "
-            "có mặt trên lá số, nhưng KHÔNG có trong canon.ALL_STAR_CODES, nên không định nghĩa nào "
-            "được phép nêu tên chúng. Việc cần làm là hai dòng trong bảng sao chuẩn — một prerequisite "
-            "hẹp, không phải một tính năng. S2.6 KHÔNG lặng lẽ bỏ hai sao ấy đi để cho định nghĩa chạy."
+            "Bản Trung Châu đòi thêm Ân Quang và Thiên Quý TỌA THỦ Mệnh. S2.7 đã canonicalize hai "
+            "sao ấy (AN_QUANG, THIEN_QUY có trong canon.ALL_STAR_CODES và sinh dữ kiện star_position "
+            "chuẩn), nên NỬA ĐẦU của prerequisite — lớp dữ kiện không gọi tên được hai sao — đã "
+            "xong. Cái còn lại KHÔNG phải hạ tầng mà là học thuyết: viết định nghĩa đòi hai sao ấy "
+            "tọa thủ Mệnh là THÊM một mệnh đề doctrine, và S2.7 §17 cấm đổi doctrine. Concept giữ "
+            "PREREQUISITE_PENDING cho tới khi có phase được phép chọn."
         ),
         note=("Bản chính văn 魁鉞夾命 (không đòi Ân Quang/Thiên Quý) VẪN chạy như GIAP_KHOI_VIET_MENH. "
               "Đây là bản chặt hơn của Trung Châu, giữ riêng — không hợp nhất hai bản."),
@@ -1027,6 +1048,24 @@ def deprecation_metadata(old_concept_id: str) -> dict:
 
 # --- The manifest ------------------------------------------------------------------------------------
 
+#: S2.7 §17 — the fields that decide **what a concept matches**. Everything else on a ``ConceptV2``
+#: is metadata: display names, notes, the prose blocking a pending concept, the source ids. The split
+#: exists because S2.7 changes metadata (a blocking prerequisite that stopped being true) and must be
+#: able to prove it changed *nothing else*. ``MANIFEST.hash`` still covers the whole concept, so it
+#: moves when metadata moves — that is what makes it a metadata hash. ``MANIFEST.semantic_hash``
+#: covers only this list, and it is the one pinned by the S2.7 acceptance test.
+SEMANTIC_FIELDS = (
+    "conceptId", "ontologyType", "variantId", "requiredStars", "requiredTransformations",
+    "geometry", "targetConstraints", "branchConstraints", "residentPolicy", "borrowedPolicy",
+    "layerScope", "status", "tuHoaSchool", "detectionRuleId", "structuralRelation", "children",
+)
+
+
+def semantic_dict(concept: ConceptV2) -> dict:
+    """The detection-bearing half of a concept. Same shape for every ontology type."""
+    full = concept.to_dict()
+    return {name: full[name] for name in SEMANTIC_FIELDS}
+
 
 @dataclass(frozen=True)
 class RegistryV2Manifest:
@@ -1059,6 +1098,25 @@ class RegistryV2Manifest:
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
+    @property
+    def semantic_hash(self) -> str:
+        """What this registry **detects**, with every piece of metadata removed.
+
+        Reportability, provenance metadata, notes and blocking prose are all deliberately outside it,
+        so a phase that only changes how a concept is *described* or *published* can prove it by this
+        number staying still. Adding a concept, changing a required star, moving a status or
+        retargeting a geometry all move it, which is the point.
+        """
+        payload = json.dumps(
+            {
+                "registryId": self.registry_id,
+                "version": self.version,
+                "concepts": [semantic_dict(CONCEPTS[c]) for c in sorted(CONCEPTS)],
+            },
+            ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
     def to_dict(self) -> dict:
         return {
             "registryId": self.registry_id,
@@ -1070,6 +1128,7 @@ class RegistryV2Manifest:
             "v1RegistryId": self.v1_registry_id,
             "v1RegistryHash": self.v1_registry_hash,
             "hash": self.hash,
+            "semanticHash": self.semantic_hash,
         }
 
 

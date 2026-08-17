@@ -122,7 +122,14 @@ COVERAGE_ERROR = "ERROR"
 #: A completeness verdict may only rest on **where things are**. Brightness, Tuần/Triệt and tứ hóa
 #: are ingredients for Phase 3B; a fact id from either of those families reaching a match is the
 #: merge this phase exists to prevent, so it raises.
-ALLOWED_FACT_FAMILIES = (canon.FAMILY_STAR_POSITION, canon.FAMILY_FLANKED_BRANCH)
+#:
+#: S2.7 added ``palace_main_star_state``, and it belongs here for the same reason the other two do:
+#: it says *where things are* and nothing else — a count of resident chính tinh in one cung, derived
+#: from ``star_position`` facts of the same board. It carries no brightness, no void and no tứ hóa,
+#: and it is what lets 命無正曜 prove itself with a fact about cung Mệnh instead of a loan from the
+#: cung facing it.
+ALLOWED_FACT_FAMILIES = (canon.FAMILY_STAR_POSITION, canon.FAMILY_FLANKED_BRANCH,
+                         canon.FAMILY_PALACE_MAIN_STAR_STATE)
 
 MISSING_STAR = "STAR"
 MISSING_GEOMETRY = "GEOMETRY"

@@ -86,6 +86,14 @@ FAMILY_BRANCH_RELATION = "branch_relation"
 FAMILY_VOID_POSITION = "void_position"
 FAMILY_TRANSFORMATION = "transformation"
 
+#: Source Locking S2.7 — a **derived** family, not one of the six the snapshot builds. It is a count
+#: over ``star_position`` facts of the same board ("how many chính tinh sit in this cung"), so it
+#: adds no placement, no rule and no source of its own; it is listed here only so the modules that
+#: check what a verdict may rest on can name it. Deliberately kept out of :data:`FAMILIES`: putting
+#: it in would make the snapshot builder responsible for producing it, and the whole point is that
+#: it is derived from facts the snapshot already holds. See :mod:`fate_reader.palace_state`.
+FAMILY_PALACE_MAIN_STAR_STATE = "palace_main_star_state"
+
 FAMILIES = (
     FAMILY_STAR_POSITION,
     FAMILY_FLANKED_BRANCH,
@@ -178,7 +186,21 @@ AUX_STAR_CODES = {
     "Đào Hoa": "DAO_HOA",
     "Kiếp Sát": "KIEP_SAT",
     "Thiên Riêu": "THIEN_RIEU",
+    # Source Locking S2.7 §5 — canonicalisation, not an astrology change. ``tuvi.py`` has always
+    # placed these two deterministically ((Văn Xương + ngày − 1) and (Văn Khúc − ngày + 1)) and they
+    # have always appeared on the board; what they lacked was a canonical identity, so no definition
+    # was allowed to name them and no claim could cite their position. Adding the two rows gives the
+    # fact layer a name for something the engine already knew, and **nothing else**: the placement
+    # rule is untouched, no interpretation is attached, no cát/sát class is implied, and no
+    # PatternDefinition begins using them (``QUY_TINH_GIAP_MENH`` stays PREREQUISITE_PENDING because
+    # building it would be doctrine, which S2.7 forbids).
+    "Ân Quang": "AN_QUANG",
+    "Thiên Quý": "THIEN_QUY",
 }
+
+#: The two codes S2.7 canonicalised, kept as a named tuple so the zero-drift test and the package
+#: generator ask the registry rather than repeating a literal.
+S27_CANONICALISED_STAR_CODES = ("AN_QUANG", "THIEN_QUY")
 
 #: Every star this layer can name, display name → code.
 ALL_STAR_CODES: dict[str, str] = {**synthesis.STAR_CODES, **AUX_STAR_CODES}

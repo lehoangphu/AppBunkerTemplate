@@ -7074,8 +7074,15 @@ def check_s26_pattern_semantic_correction() -> None:
                   f"s2.6 [{label}]: claim bộ sao không khai ontology_type")
             check("cách" not in claim.text_vi.lower(),
                   f"s2.6 [{label}]: claim bộ sao dùng chữ 'cách': {claim.text_vi}")
-            check(not claims.audit_document([claim.text_vi], claim_set),
-                  f"s2.6 [{label}]: chính cách diễn đạt bộ sao của engine lại bị cổng chặn")
+            # S2.7 changed what the right answer is here, and the check is written so the change is
+            # legible rather than invisible. The S2.6 property still holds — the engine's own family
+            # wording is correctly typed and no ontology/deprecation/quality gate touches it. What is
+            # new is that a star family is DIAGNOSTIC_ONLY, so the *only* code the gate may raise for
+            # it is the S2.7 one, and it must raise exactly that one.
+            codes = {v["code"] for v in claims.audit_document([claim.text_vi], claim_set)}
+            check(codes == {claims.VIOLATION_DIAGNOSTIC_ONLY_ASSERTED},
+                  f"s2.6 [{label}]: cách diễn đạt bộ sao của engine phải chỉ bị chặn bởi "
+                  f"{claims.VIOLATION_DIAGNOSTIC_ONLY_ASSERTED} (S2.7 §16), đang là {sorted(codes)}")
         for claim in claim_set.by_kind(claims.KIND_PATTERN):
             check(v2.CONCEPTS[claim.concept_id].ontology_type in v2.DOCTRINAL_PATTERN_TYPES,
                   f"s2.6 [{label}]: PatternClaim cấp cho {claim.concept_id}, không phải cách có tên")
@@ -7617,6 +7624,595 @@ def _s26_mutations(chart: dict, claim_set) -> dict:
     return out
 
 
+def check_s27_pattern_data_model() -> None:
+    """(37) Source Locking S2.7: the data model gets exact, and the astrology does not move.
+
+    S2.6 put the ontology into production. What it left behind were four places where the *record*
+    was weaker than the verdict it carried, and every one of them is a thing that is invisible until
+    somebody audits a sentence and cannot get from it to a fact:
+
+    1. **Vô chính diệu was inferred sideways.** The only ids a VCD claim could cite were the borrowed
+       stars — which sit in the facing cung. So a statement about palace X was proved with palace Y's
+       stars, and "checked, has a chính tinh" was byte-identical to "never looked".
+    2. **Ân Quang and Thiên Quý were placed but unnameable.** ``tuvi.py`` has always put them on the
+       board deterministically; the canonical layer had no code for them, so no definition could
+       mention them and no claim could cite their position.
+    3. **Every descriptive configuration cited one umbrella source.** ``FR_AN_SAO_CLASSICAL_v1.0``
+       stands for twenty-five different placement rules, none of which says anything about "Kình
+       Dương and Đà La stand either side of this cung". S1 had already split it into scoped records;
+       the configurations never migrated.
+    4. **Existence was importance.** Sát Phá Tham is on *every* chart ever cast, was correctly typed
+       as a star family by S2.6, and still reached the model — because being real was enough to be
+       handed over.
+
+    The hard gate is §1: this is a *data model* phase, so a single COMPLETE/PARTIAL/ABSENT that moves
+    is a failure, not a deliverable. What is allowed to move is provenance — which fact a claim
+    points at, and which source id stands behind it — plus the two canonical star codes, plus a
+    quieter brief. Nothing is deleted (§15): a ``DIAGNOSTIC_ONLY`` concept keeps its record, its
+    claim and its appendix line, and loses exactly one thing, the main brief.
+    """
+    from fate_reader import (  # noqa: PLC0415
+        canon as canon_mod, palace_context as pc, palace_state as ps, pattern_engine_v2 as e2,
+        pattern_registry_v2 as v2, patterns as pt, reportability as rp, sources as src,
+    )
+
+    corpus = [(f"{d}/{m}/{y} {h}h {g}", tuvi.build_chart(d, m, y, h, g, v).to_dict())
+              for d, m, y, h, g, v in CASES + PHASE3A_EXTRA_CASES]
+    corpus.append(("6/5/1987 10h nữ", tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()))
+    exemplar = tuvi.build_chart(12, 4, 1983, 14, "nam", 2026).to_dict()
+
+    # --- §17. No doctrine change: the registry's SEMANTIC half is frozen ---------------------------
+    #
+    # S2.7 does change metadata — one blocking prerequisite stopped being true the moment Ân Quang
+    # and Thiên Quý were canonicalised, and leaving a false statement in the registry would be worse
+    # than moving a hash. So the hash is split: ``hash`` covers the whole concept and is therefore a
+    # metadata hash, and ``semantic_hash`` covers only the fields that decide what matches. This is
+    # the one that may not move, and it is pinned here.
+    frozen_semantic_hash = "632fc5322ba1743d"
+    check(v2.MANIFEST.semantic_hash == frozen_semantic_hash,
+          f"s2.7: hash NGỮ NGHĨA của registry V2 đã đổi ({v2.MANIFEST.semantic_hash} ≠ "
+          f"{frozen_semantic_hash}) — S2.7 chỉ được đổi metadata, không được đổi định nghĩa")
+    check(v2.MANIFEST.semantic_hash != v2.MANIFEST.hash,
+          "s2.7: hash ngữ nghĩa trùng hash metadata — hai con số phải phủ hai tập trường khác nhau, "
+          "nếu không thì việc tách chúng ra không chứng minh được gì")
+    for field_name in ("note", "blockingPrerequisite", "sourceIds", "displayNameVi", "sourceStatus"):
+        check(field_name not in v2.SEMANTIC_FIELDS,
+              f"s2.7: {field_name!r} lọt vào SEMANTIC_FIELDS — metadata mà nằm trong hash ngữ nghĩa "
+              f"thì hash ấy không còn nói được điều gì về detection")
+    check(pt.REGISTRY_MANIFEST.hash == "5efc3edc44b4318a",
+          f"s2.7: registry V1 đã bị sửa ({pt.REGISTRY_MANIFEST.hash})")
+
+    # --- §5–6. Ân Quang / Thiên Quý: canonical identity, zero placement drift ------------------------
+    for code in canon_mod.S27_CANONICALISED_STAR_CODES:
+        check(code in canon_mod.ALL_STAR_NAMES,
+              f"s2.7: {code} chưa có trong bảng sao chuẩn")
+    check(canon_mod.ALL_STAR_CODES.get("Ân Quang") == "AN_QUANG"
+          and canon_mod.ALL_STAR_CODES.get("Thiên Quý") == "THIEN_QUY",
+          "s2.7: hai sao mới không ánh xạ đúng tên → mã")
+    check(len({c for c in canon_mod.ALL_STAR_CODES.values()}) == len(canon_mod.ALL_STAR_CODES),
+          "s2.7: mã sao chuẩn bị trùng")
+    # Placement is arithmetic on Văn Xương / Văn Khúc and the lunar day, so it is re-derivable from
+    # the chart itself. Deriving it here rather than trusting the fact is the whole zero-drift test:
+    # canonicalisation must add a *name*, never move a star.
+    for label, chart in corpus:
+        index = canon_mod.canonical_facts(chart, None, all_periods=True)["index"]
+        placed = {}
+        for palace in chart.get("palaces") or ():
+            for star in palace.get("stars") or ():
+                if str(star.get("name")) in ("Ân Quang", "Thiên Quý"):
+                    placed[str(star["name"])] = int(palace["branch"])
+        for name, code in (("Ân Quang", "AN_QUANG"), ("Thiên Quý", "THIEN_QUY")):
+            branch = placed.get(name)
+            check(branch is not None, f"s2.7 [{label}]: lá số không an {name}")
+            fact_id = f"star_position:{code}={canon_mod.BRANCH_CODES[branch % 12]}"
+            check(fact_id in index,
+                  f"s2.7 [{label}]: {name} có trên bàn nhưng không sinh dữ kiện chuẩn {fact_id}")
+            detail = (index[fact_id].get("detail") or {})
+            check(detail.get("system") == "phụ tinh",
+                  f"s2.7 [{label}]: {name} bị xếp thành chính tinh — canonicalisation không được "
+                  f"đổi hệ sao")
+            check("brightness" not in detail,
+                  f"s2.7 [{label}]: {name} mang độ sáng — S2.7 không thêm luận giải")
+        check(src.source_for_star("Ân Quang") == "FR_AN_PHU_TINH_NGAY_v1.0"
+              and src.source_for_star("Thiên Quý") == "FR_AN_PHU_TINH_NGAY_v1.0",
+              "s2.7: hai sao mới không truy về bản ghi nguồn có phạm vi của nhóm an theo NGÀY")
+    # §20.F — no PatternDefinition silently begins using them.
+    for concept in v2.CONCEPT_LIST:
+        for code in canon_mod.S27_CANONICALISED_STAR_CODES:
+            check(code not in concept.required_stars,
+                  f"s2.7: {concept.concept_id} đã lặng lẽ dùng {code} — thêm sao vào một định nghĩa "
+                  f"là THÊM học thuyết, và §17 cấm")
+    check(v2.CONCEPTS["QUY_TINH_GIAP_MENH"].status == v2.STATUS_PREREQUISITE_PENDING,
+          "s2.7: QUY_TINH_GIAP_MENH đã được kích hoạt — canonicalisation mở được nửa hạ tầng của "
+          "prerequisite, nửa còn lại là doctrine và S2.7 không được chọn")
+
+    # --- §2–4. The main-star state fact ---------------------------------------------------------------
+    for label, chart in corpus:
+        context_set = pc.natal_palace_contexts(chart)
+        index = canon_mod.canonical_facts(chart, None, all_periods=True)["index"]
+        states = ps.natal_main_star_states(context_set, index)
+
+        # A. exactly twelve, one per cung, no missing and no duplicate
+        check(len(states) == 12, f"s2.7 [{label}]: có {len(states)} dữ kiện trạng thái, phải là 12")
+        branches = [int(s.palace_ref.branch_id) for s in states]
+        check(sorted(branches) == list(range(12)),
+              f"s2.7 [{label}]: 12 trạng thái không phủ đủ 12 chi: {sorted(branches)}")
+
+        by_branch = ps.by_branch(states)
+        for branch, state in sorted(by_branch.items()):
+            context = context_set.by_branch(branch)
+            # B. the count matches the canonical resident partition, fact for fact
+            resident = tuple(context.self_palace.detail.get("chinhTinhFactIds") or ())
+            check(tuple(state.resident_main_star_fact_ids) == resident,
+                  f"s2.7 [{label}] chi {branch}: dữ kiện chính tinh của trạng thái không khớp bản "
+                  f"phân hoạch của Phase 2")
+            check(state.main_star_count == len(resident),
+                  f"s2.7 [{label}] chi {branch}: main_star_count sai")
+            for fact_id in state.resident_main_star_fact_ids:
+                fact = index.get(fact_id) or {}
+                check((fact.get("detail") or {}).get("system") == "chính tinh",
+                      f"s2.7 [{label}] chi {branch}: {fact_id} không phải chính tinh")
+            # E / F. the XOR, both directions
+            if state.main_star_count == 0:
+                check(state.state == ps.STATE_VO_CHINH_DIEU,
+                      f"s2.7 [{label}] chi {branch}: 0 chính tinh mà không phải VO_CHINH_DIEU")
+            else:
+                check(state.state == ps.STATE_HAS_MAIN_STAR,
+                      f"s2.7 [{label}] chi {branch}: có chính tinh mà không phải HAS_MAIN_STAR")
+            # C. borrowed stars never change the state, and never appear in its evidence
+            borrowed = {f.star_fact_id for f in context.borrowed_star_facts}
+            check(not (borrowed & set(state.resident_main_star_fact_ids)),
+                  f"s2.7 [{label}] chi {branch}: sao mượn lọt vào bằng chứng của trạng thái cung")
+            if borrowed:
+                check(state.state == ps.STATE_VO_CHINH_DIEU,
+                      f"s2.7 [{label}] chi {branch}: có sao mượn thì cung phải là VO_CHINH_DIEU — "
+                      f"nếu sao mượn làm cung thành HAS_MAIN_STAR thì trạng thái đã bị suy từ cung "
+                      f"khác")
+            # D. the facing cung is never primary evidence
+            facing = canon_mod.opposite_branch(branch)
+            facing_stars = {
+                fid for fid in
+                (context_set.by_branch(facing).self_palace.detail.get("chinhTinhFactIds") or ())
+            }
+            check(not (facing_stars & set(state.resident_main_star_fact_ids)),
+                  f"s2.7 [{label}] chi {branch}: dùng chính tinh của cung xung chiếu làm bằng chứng")
+            # §9 — no umbrella id anywhere on a state fact
+            check(canon_mod.FACT_SOURCES[canon_mod.FAMILY_STAR_POSITION] not in state.source_ids,
+                  f"s2.7 [{label}] chi {branch}: trạng thái cung vẫn trích nguồn ô dù")
+
+        # G / H. the two consumers, kept apart
+        _, ontology_set = e2.natal_reading_model_v2(chart)
+        state_ids = {s.fact_id for s in ontology_set.main_star_states}
+        check(len(ontology_set.main_star_states) == 12,
+              f"s2.7 [{label}]: bộ ontology không mang đủ 12 dữ kiện trạng thái")
+        vcd_branches = {int(s.palace_ref.branch_id) for s in ontology_set.main_star_states
+                        if s.vo_chinh_dieu}
+        record_branches = {int(r.palace_ref.branch_id) for r in ontology_set.palace_states}
+        check(vcd_branches == record_branches,
+              f"s2.7 [{label}]: PALACE_VO_CHINH_DIEU không khớp trạng thái: {vcd_branches} ≠ "
+              f"{record_branches}")
+        for record in ontology_set.palace_states:
+            check(record.state_fact_id in state_ids,
+                  f"s2.7 [{label}]: PALACE_STATE trỏ tới một dữ kiện trạng thái không tồn tại")
+            check(tuple(record.fact_ids) == (record.state_fact_id,),
+                  f"s2.7 [{label}]: bằng chứng của PALACE_STATE không phải là DUY NHẤT dữ kiện "
+                  f"trạng thái của chính cung ấy: {record.fact_ids}")
+            check(record.main_star_count == 0,
+                  f"s2.7 [{label}]: PALACE_STATE vô chính diệu mà main_star_count ≠ 0")
+            check(not (set(record.borrowed_star_fact_ids) & set(record.fact_ids)),
+                  f"s2.7 [{label}]: sao mượn nằm trong bằng chứng của trạng thái cung")
+        menh_match = ontology_set.by_concept.get("MENH_VO_CHINH_DIEU")
+        if menh_match is not None and menh_match.completeness == pt.COMPLETE:
+            check(tuple(menh_match.fact_ids) and all(
+                      fid in state_ids for fid in menh_match.fact_ids),
+                  f"s2.7 [{label}]: MENH_VO_CHINH_DIEU vẫn tự chứng minh bằng sao của cung xung "
+                  f"chiếu thay vì bằng trạng thái của chính cung Mệnh")
+            check(menh_match.pattern_id != "PALACE_VO_CHINH_DIEU"
+                  and v2.CONCEPTS["MENH_VO_CHINH_DIEU"].ontology_type == v2.NAMED_PATTERN
+                  and v2.CONCEPTS["PALACE_VO_CHINH_DIEU"].ontology_type == v2.PALACE_STATE,
+                  "s2.7: MENH_VO_CHINH_DIEU và PALACE_VO_CHINH_DIEU đã bị gộp lại làm một")
+
+    # A state fact that contradicts its own inputs must be impossible to construct.
+    ref = pc.natal_palace_contexts(exemplar).by_branch(0).palace_ref
+    for bad, why in (
+        ({"main_star_count": 1, "resident_main_star_fact_ids": ()}, "đếm ≠ số dữ kiện"),
+        ({"main_star_count": 0, "resident_main_star_fact_ids": (), "state": "HAS_MAIN_STAR"},
+         "0 chính tinh mà khai HAS_MAIN_STAR"),
+        ({"main_star_count": 1, "resident_main_star_fact_ids": ("star_position:TU_VI=TY",),
+          "state": "VO_CHINH_DIEU"}, "có chính tinh mà khai VO_CHINH_DIEU"),
+        ({"state": "SOMETHING_ELSE"}, "trạng thái lạ"),
+    ):
+        kwargs = {"fact_id": "x", "snapshot_id": "s", "palace_ref": ref,
+                  "layer_signature": pc.LAYER_NATAL, "resident_main_star_fact_ids": (),
+                  "main_star_count": 0, "state": ps.STATE_VO_CHINH_DIEU}
+        kwargs.update(bad)
+        try:
+            ps.PalaceMainStarStateFact(**kwargs)
+            check(False, f"s2.7: dựng được dữ kiện trạng thái sai ({why})")
+        except ps.PalaceStateError:
+            pass
+
+    # --- §7–9. Descriptive configuration provenance ------------------------------------------------------
+    umbrella = e2.LEGACY_UMBRELLA_SOURCE_ID
+    check(umbrella == "FR_AN_SAO_CLASSICAL_v1.0", f"s2.7: id ô dù sai: {umbrella}")
+    seen_configs = 0
+    for label, chart in corpus:
+        index = canon_mod.canonical_facts(chart, None, all_periods=True)["index"]
+        _, ontology_set = e2.natal_reading_model_v2(chart)
+        for config in ontology_set.descriptive_configurations:
+            seen_configs += 1
+            prov = config.provenance
+            check(prov is not None,
+                  f"s2.7 [{label}]: {config.configuration_id} không mang ConfigurationProvenance")
+            # A. every input fact resolves
+            check(tuple(prov.input_fact_ids) == tuple(config.fact_ids),
+                  f"s2.7 [{label}]: provenance không nêu đúng dữ kiện đầu vào của cấu hình")
+            for fact_id in prov.input_fact_ids:
+                check(fact_id in index,
+                      f"s2.7 [{label}]: dữ kiện đầu vào {fact_id} không có trong snapshot")
+            # B. the geometry rule resolves, and the same-layer rule is stated
+            check(all(rule in v2.GEOMETRY_DERIVATION_RULES for rule in prov.derivation_rule_ids),
+                  f"s2.7 [{label}]: quy tắc suy dẫn lạ: {prov.derivation_rule_ids}")
+            check(v2.RULE_SAME_LAYER in prov.derivation_rule_ids,
+                  f"s2.7 [{label}]: provenance không khai quy tắc cùng lớp")
+            expected_geometry = (v2.RULE_GEOMETRY_ADJACENCY_FLANK
+                                 if config.configuration_type == v2.GEOM_FLANK
+                                 else v2.RULE_GEOMETRY_SAME_PALACE)
+            check(expected_geometry in prov.derivation_rule_ids,
+                  f"s2.7 [{label}]: {config.configuration_id} khai sai quy tắc hình học")
+            # C. sourceIds derive from the facts and rules — never supplied
+            derived, _fell_back = e2._scoped_sources_for(index, config.fact_ids)  # noqa: SLF001
+            check(tuple(config.source_ids) == derived,
+                  f"s2.7 [{label}]: sourceIds của {config.configuration_id} không được SUY từ dữ "
+                  f"kiện đầu vào")
+            # D. no legacy umbrella as authoritative provenance
+            check(umbrella not in config.source_ids,
+                  f"s2.7 [{label}]: {config.configuration_id} vẫn trích {umbrella}")
+            check(prov.provenance_status != e2.PROVENANCE_UMBRELLA_FALLBACK,
+                  f"s2.7 [{label}]: {config.configuration_id} rơi về nguồn ô dù")
+            # E. SOURCE_PENDING propagates honestly — pending because a NAMED record is unlocked
+            if prov.provenance_status == e2.PROVENANCE_SOURCE_PENDING:
+                check(bool(prov.unlocked_source_ids),
+                      f"s2.7 [{label}]: khai SOURCE_PENDING mà không nêu bản ghi nào chưa khóa")
+                for sid in prov.unlocked_source_ids:
+                    check(sid in src.SOURCES,
+                          f"s2.7 [{label}]: bản ghi chưa khóa {sid} không có trong registry nguồn")
+            # F. a placement source can never authorise a named-pattern doctrine
+            for sid in config.source_ids:
+                record = src.SOURCES.get(sid)
+                check(record is not None and record.scope == src.SCOPE_PLACEMENT,
+                      f"s2.7 [{label}]: {sid} không phải nguồn AN SAO có phạm vi")
+    check(seen_configs > 0, "s2.7: corpus không sinh cấu hình mô tả nào — bài kiểm tra rỗng")
+
+    # A configuration may not be constructed with a source its own inputs do not support.
+    sample_ref = pc.natal_palace_contexts(exemplar).by_branch(0).palace_ref
+    good_prov = e2.ConfigurationProvenance(
+        configuration_id="c", input_fact_ids=("star_position:DIA_KHONG=TY",),
+        derivation_rule_ids=(v2.RULE_GEOMETRY_SAME_PALACE, v2.RULE_SAME_LAYER),
+        source_ids=("FR_AN_KHONG_KIEP_v1.0",), provenance_status=e2.PROVENANCE_SOURCE_PENDING,
+        unlocked_source_ids=("FR_AN_KHONG_KIEP_v1.0",))
+    try:
+        e2.DescriptiveConfiguration(
+            configuration_id="c", concept_id="KHONG_KIEP_DONG_CUNG_CONFIG",
+            configuration_type=v2.GEOM_SAME_PALACE, display_name_vi="x",
+            fact_ids=("star_position:DIA_KHONG=TY",), geometry={}, palace_refs=(sample_ref,),
+            target_palace_ref=sample_ref, layer_signature=pc.LAYER_NATAL, snapshot_id="s",
+            source_ids=(umbrella,), provenance=good_prov)
+        check(False, "s2.7: dựng được cấu hình mà sourceIds không khớp provenance đã suy ra")
+    except e2.PatternEngineV2Error:
+        pass
+    try:
+        e2.ConfigurationProvenance(
+            configuration_id="c", input_fact_ids=("star_position:DIA_KHONG=TY",),
+            derivation_rule_ids=(v2.RULE_SAME_LAYER,), source_ids=(umbrella,),
+            provenance_status=e2.PROVENANCE_SOURCE_PENDING)
+        check(False, "s2.7: dựng được provenance mang nguồn ô dù mà không khai fallback")
+    except e2.PatternEngineV2Error:
+        pass
+
+    # --- §10–16. Reportability -----------------------------------------------------------------------------
+    # A. every V2 concept has an explicit policy
+    for concept in v2.CONCEPT_LIST:
+        check(concept.concept_id in rp.REPORTABILITY,
+              f"s2.7: {concept.concept_id} không có chính sách reportability")
+        check(rp.reportability(concept.concept_id) in rp.REPORTABILITIES,
+              f"s2.7: {concept.concept_id} có mức reportability lạ")
+        check(bool(rp.reason(concept.concept_id)),
+              f"s2.7: {concept.concept_id} có chính sách mà không có lý do")
+    # B. nothing defaults to ALWAYS_REPORT
+    check(rp.ALWAYS_REPORT_CONCEPT_IDS == (),
+          f"s2.7: có concept mang ALWAYS_REPORT ({list(rp.ALWAYS_REPORT_CONCEPT_IDS)}) — §11 đòi "
+          f"một quyết định sản phẩm rõ ràng và chưa có quyết định nào")
+    check(rp.ALWAYS_REPORT not in rp.DEFAULT_BY_ONTOLOGY.values(),
+          "s2.7: một loại ontology mặc định ALWAYS_REPORT")
+    for kind in v2.ONTOLOGY_TYPES:
+        check(kind in rp.DEFAULT_BY_ONTOLOGY, f"s2.7: ontology {kind} chưa khai mặc định")
+    # §12 — the two families are the decision this policy exists for
+    for family_id in ("SAT_PHA_THAM_FAMILY", "TU_PHU_VU_TUONG_FAMILY"):
+        check(rp.reportability(family_id) == rp.DIAGNOSTIC_ONLY,
+              f"s2.7: {family_id} không phải DIAGNOSTIC_ONLY — S2.7 chưa có relevance engine nên "
+              f"§12 chọn bản an toàn")
+        check(not rp.may_reach_main_brief(family_id),
+              f"s2.7: {family_id} vẫn đi được vào brief chính")
+    check(not rp.RELEVANCE_POLICY_S27["relevanceEngineImplemented"],
+          "s2.7: chính sách khai đã có relevance engine — S2.7 không xây")
+    check(v2.STAR_FAMILY not in rp.RELEVANCE_POLICY_S27["approvedOntologyTypes"],
+          "s2.7: bộ sao được duyệt sẵn 'liên quan' — một bộ sao trải khắp bàn thì không có chỗ nào "
+          "để liên quan tới")
+    # §11 — a pending concept is diagnostic whatever its ontology says
+    for concept in v2.PENDING_CONCEPTS:
+        check(rp.reportability(concept.concept_id) == rp.DIAGNOSTIC_ONLY,
+              f"s2.7: concept chưa dựng được {concept.concept_id} lại được phép vào bản luận")
+    # §13 — reportability is not qualification
+    policy_text = json.dumps(rp.policy_registry(), ensure_ascii=False)
+    for banned in ("brightness", "độ sáng", "Tuần", "Triệt", "cát", "hung", "Hóa Kỵ"):
+        check(banned not in policy_text,
+              f"s2.7: chính sách reportability nhắc tới {banned!r} — đó là nguyên liệu định phẩm "
+              f"(Phase 3B), không phải căn cứ để quyết định có nên hiển thị")
+
+    # C / G. DIAGNOSTIC_ONLY leaves the brief and nothing else
+    for label, chart in corpus:
+        claim_set = claims.build(chart)
+        ontology_claims = [c for c in claim_set.approved.values() if c.concept_id]
+        check(ontology_claims, f"s2.7 [{label}]: không có claim ontology nào")
+        for claim in ontology_claims:
+            check(claim.reportability == rp.reportability(claim.concept_id),
+                  f"s2.7 [{label}]: claim {claim.claim_id} mang reportability sai")
+            check(claim.may_reach_main_brief == rp.may_reach_main_brief(claim.concept_id),
+                  f"s2.7 [{label}]: claim {claim.claim_id} tính sai quyền vào brief")
+        # G — the record still exists. This is §15: reportability never deletes a fact.
+        _, ontology_set = e2.natal_reading_model_v2(chart)
+        family_ids = {f.family_id for f in ontology_set.star_families}
+        family_claims = {c.concept_id for c in claim_set.by_kind(claims.KIND_STAR_FAMILY)}
+        check(family_ids == family_claims,
+              f"s2.7 [{label}]: một bộ sao DIAGNOSTIC_ONLY đã bị xóa khỏi tập claim thay vì chỉ bị "
+              f"giữ ngoài brief: {family_ids} ≠ {family_claims}")
+
+        brief = "\n".join(llm._pattern_claim_lines(chart))  # noqa: SLF001
+        for concept_id in rp.diagnostic_only_concept_ids():
+            for term in v2.assertion_terms_v2(concept_id):
+                check(term not in brief,
+                      f"s2.7 [{label}]: brief chính vẫn nêu {term!r} ({concept_id} là "
+                      f"{rp.DIAGNOSTIC_ONLY})")
+        # …and what IS allowed still arrives, or the policy has simply gagged the reading.
+        for claim in claim_set.by_kind(claims.KIND_PALACE_STATE):
+            check(claim.may_reach_main_brief,
+                  f"s2.7 [{label}]: trạng thái cung bị chặn khỏi brief — §25 không cho phép bản "
+                  f"luận im lặng về vô chính diệu")
+
+    # D / E / F. §16 containment — the three category errors stay caught, plus the new one
+    claim_set = claims.build(exemplar)
+    for term, why in (("Sát Phá Tham", "bộ sao"), ("Không Kiếp đồng cung", "cấu hình mô tả"),
+                      ("vô chính diệu", "trạng thái cung")):
+        codes = {v["code"] for v in claims.audit_document([f"Lá số có cách {term} rõ ràng."],
+                                                          claim_set)}
+        check(codes & {claims.VIOLATION_ONTOLOGY_TYPE, claims.VIOLATION_PATTERN_UNCLAIMED},
+              f"s2.7: gọi {why} {term!r} là 'cách' mà cổng không chặn")
+    codes = {v["code"] for v in claims.audit_document(
+        ["Bộ sao Sát Phá Tham hiện diện trong cấu trúc lá số."], claim_set)}
+    check(claims.VIOLATION_DIAGNOSTIC_ONLY_ASSERTED in codes,
+          "s2.7: câu đúng kiểu, đúng chữ, có claim thật — nhưng concept là DIAGNOSTIC_ONLY và cổng "
+          "vẫn cho qua")
+    check(claims.VIOLATION_DIAGNOSTIC_ONLY_ASSERTED in claims.VIOLATION_CODES,
+          "s2.7: mã vi phạm mới không được khai trong VIOLATION_CODES")
+    clean = "Cung Mệnh (Tuất) có Thiên Đồng tọa thủ, và bạn đọc bản luận theo cung đó."
+    check(not claims.reportability_violations(clean, claim_set),
+          "s2.7: văn hợp lệ bị cổng reportability chặn nhầm")
+
+    # --- §21. The chain still closes, with the derived fact declared rather than waved through -------
+    exercised_dangling = 0
+    for label, chart in corpus[:4]:
+        claim_set = claims.build(chart)
+        index = canon_mod.canonical_facts(chart, None, all_periods=True)["index"]
+        problems = claims.audit_chain(claim_set, index)
+        check(not problems, f"s2.7 [{label}]: chuỗi claim → dữ kiện bị đứt: {problems[:2]}")
+        check(claim_set.derived_facts,
+              f"s2.7 [{label}]: claim set không công bố dữ kiện suy dẫn nào")
+        check(len(claim_set.derived_facts) == 12,
+              f"s2.7 [{label}]: phải công bố đúng 12 dữ kiện suy dẫn, đang có "
+              f"{len(claim_set.derived_facts)}")
+        for fact_id, inputs in claim_set.derived_facts.items():
+            check(fact_id.startswith(canon_mod.FAMILY_PALACE_MAIN_STAR_STATE),
+                  f"s2.7 [{label}]: dữ kiện suy dẫn lạ: {fact_id}")
+            for source_fact_id in inputs:
+                check(source_fact_id in index,
+                      f"s2.7 [{label}]: dữ kiện suy dẫn dựa trên {source_fact_id} không có trong "
+                      f"snapshot")
+        # A derived fact with a dangling input must be reported, not skipped by prefix. It has to be
+        # a derived fact a claim actually *cites* — breaking one nothing points at proves nothing,
+        # which is the shape of test that passes while the check it guards is dead. Not every chart
+        # has a vô chính diệu cung, so the loop counts how many really exercised it.
+        cited = sorted({fid for c in claim_set.approved.values() for fid in c.fact_ids
+                        if fid in claim_set.derived_facts})
+        if not cited:
+            continue
+        exercised_dangling += 1
+        broken = claims.ClaimSet(
+            snapshot_id=claim_set.snapshot_id,
+            approved=claim_set.approved,
+            rejected=claim_set.rejected,
+            ruleset_id=claim_set.ruleset_id,
+            ruleset_version=claim_set.ruleset_version,
+            derived_facts={**claim_set.derived_facts,
+                           cited[0]: ("star_position:KHONG_CO_THAT=TY",)},
+        )
+        check(claims.audit_chain(broken, index),
+              f"s2.7 [{label}]: dữ kiện suy dẫn có đầu vào treo mà audit_chain vẫn cho qua")
+    check(exercised_dangling > 0,
+          "s2.7: không lá số nào trong 4 lá đầu có trạng thái vô chính diệu được claim trích — "
+          "bài kiểm tra đầu vào treo đã chạy rỗng")
+
+    # --- §23. Mutations --------------------------------------------------------------------------------
+    mutations = _s27_mutations(exemplar)
+    check(len(mutations) == 12, f"s2.7: phải có 12 mutation, đang có {len(mutations)}")
+    for name, caught_by in sorted(mutations.items()):
+        check(bool(caught_by), f"s2.7 mutation không bị bắt: {name}")
+
+    print(f"fate_reader: s2.7 — 12 dữ kiện trạng thái chính tinh × {len(corpus)} lá số, "
+          f"{seen_configs} cấu hình mô tả đã chuyển provenance, "
+          f"{len(rp.diagnostic_only_concept_ids())} concept DIAGNOSTIC_ONLY, "
+          f"hash ngữ nghĩa registry V2 {v2.MANIFEST.semantic_hash} không đổi.")
+
+
+def _s27_mutations(chart: dict) -> dict:
+    """The twelve breaks §23 names, each attempted for real and each required to be caught.
+
+    Nothing here mutates shipped state that outlives the function: every attempt builds a broken
+    artefact in isolation, or monkey-patches inside a ``try/finally`` that puts the original back.
+    """
+    from fate_reader import (  # noqa: PLC0415
+        canon as canon_mod, palace_context as pc, palace_state as ps, pattern_engine_v2 as e2,
+        pattern_registry_v2 as v2, reportability as rp,
+    )
+
+    out: dict[str, str] = {}
+    context_set = pc.natal_palace_contexts(chart)
+    index = canon_mod.canonical_facts(chart, None, all_periods=True)["index"]
+    ref = context_set.by_branch(0).palace_ref
+    claim_set = claims.build(chart)
+
+    def _state(**kwargs) -> str:
+        base = {"fact_id": "x", "snapshot_id": "s", "palace_ref": ref,
+                "layer_signature": pc.LAYER_NATAL, "resident_main_star_fact_ids": (),
+                "main_star_count": 0, "state": ps.STATE_VO_CHINH_DIEU}
+        base.update(kwargs)
+        try:
+            ps.PalaceMainStarStateFact(**base)
+            return ""
+        except ps.PalaceStateError:
+            return "PalaceMainStarStateFact.__post_init__"
+
+    # M1 — a borrowed star makes a vô chính diệu palace look occupied.
+    vcd = [s for s in ps.natal_main_star_states(context_set, index) if s.vo_chinh_dieu]
+    if vcd:
+        branch = int(vcd[0].palace_ref.branch_id)
+        borrowed = tuple(f.star_fact_id for f in context_set.by_branch(branch).borrowed_star_facts)
+        out["M1 (sao mượn làm cung hết vô chính diệu)"] = _state(
+            resident_main_star_fact_ids=borrowed, main_star_count=len(borrowed),
+            state=ps.STATE_VO_CHINH_DIEU) or ""
+        # …and the record that would carry it must refuse the borrowed ids as evidence.
+        if not out["M1 (sao mượn làm cung hết vô chính diệu)"] and borrowed:
+            try:
+                e2.PalaceStateRecord(
+                    palace_state_id="p", concept_id="PALACE_VO_CHINH_DIEU",
+                    state=ps.STATE_VO_CHINH_DIEU, display_name_vi="x", palace_ref=ref,
+                    fact_ids=("palace_main_star_state:s:NATAL:TY", *borrowed),
+                    layer_signature=pc.LAYER_NATAL, snapshot_id="s",
+                    state_fact_id="palace_main_star_state:s:NATAL:TY",
+                    borrowed_star_fact_ids=borrowed)
+                out["M1 (sao mượn làm cung hết vô chính diệu)"] = ""
+            except e2.PatternEngineV2Error:
+                out["M1 (sao mượn làm cung hết vô chính diệu)"] = "PalaceStateRecord"
+    else:  # pragma: no cover — the exemplar is chosen to have one
+        out["M1 (sao mượn làm cung hết vô chính diệu)"] = "n/a"
+
+    # M2 — the facing palace's stars used as proof of vô chính diệu.
+    out["M2 (dùng sao cung xung chiếu làm bằng chứng)"] = ""
+    try:
+        e2.PalaceStateRecord(
+            palace_state_id="p", concept_id="PALACE_VO_CHINH_DIEU", state=ps.STATE_VO_CHINH_DIEU,
+            display_name_vi="x", palace_ref=ref, fact_ids=("star_position:TU_VI=TY",),
+            layer_signature=pc.LAYER_NATAL, snapshot_id="s",
+            state_fact_id="palace_main_star_state:s:NATAL:TY")
+    except e2.PatternEngineV2Error:
+        out["M2 (dùng sao cung xung chiếu làm bằng chứng)"] = "PalaceStateRecord"
+
+    # M3 — a missing palace state silently ignored.
+    out["M3 (thiếu một trạng thái cung mà vẫn đi tiếp)"] = ""
+    partial = pc.NatalPalaceContextSet.__new__(pc.NatalPalaceContextSet)
+    object.__setattr__(partial, "snapshot_id", context_set.snapshot_id)
+    object.__setattr__(partial, "layer_signature", context_set.layer_signature)
+    object.__setattr__(partial, "contexts_by_palace_id", dict(
+        list(context_set.contexts_by_palace_id.items())[:11]))
+    try:
+        ps.natal_main_star_states(partial, index)
+    except ps.PalaceStateError:
+        out["M3 (thiếu một trạng thái cung mà vẫn đi tiếp)"] = "natal_main_star_states"
+
+    # M4 — two states for one cung.
+    out["M4 (hai trạng thái cho một cung)"] = ""
+    only = ps.natal_main_star_states(context_set, index)[0]
+    try:
+        ps.by_branch((only, only))
+    except ps.PalaceStateError:
+        out["M4 (hai trạng thái cho một cung)"] = "palace_state.by_branch"
+
+    # M5 / M6 — Ân Quang / Thiên Quý moved by canonicalisation.
+    for name, star, code in (("M5", "Ân Quang", "AN_QUANG"), ("M6", "Thiên Quý", "THIEN_QUY")):
+        placed = None
+        for palace in chart.get("palaces") or ():
+            for entry in palace.get("stars") or ():
+                if str(entry.get("name")) == star:
+                    placed = int(palace["branch"])
+        expected = f"star_position:{code}={canon_mod.BRANCH_CODES[(placed or 0) % 12]}"
+        out[f"{name} ({star} bị xê dịch)"] = (
+            "zero-drift oracle" if placed is not None and expected in index else "")
+
+    # M7 — a descriptive configuration falls back to the legacy umbrella.
+    out["M7 (cấu hình mô tả dùng nguồn ô dù)"] = ""
+    try:
+        e2.ConfigurationProvenance(
+            configuration_id="c", input_fact_ids=("star_position:DIA_KHONG=TY",),
+            derivation_rule_ids=(v2.RULE_GEOMETRY_SAME_PALACE, v2.RULE_SAME_LAYER),
+            source_ids=(e2.LEGACY_UMBRELLA_SOURCE_ID,),
+            provenance_status=e2.PROVENANCE_SOURCE_PENDING)
+    except e2.PatternEngineV2Error:
+        out["M7 (cấu hình mô tả dùng nguồn ô dù)"] = "ConfigurationProvenance"
+
+    # M8 — the geometry provenance dropped.
+    out["M8 (bỏ quy tắc hình học khỏi provenance)"] = ""
+    try:
+        e2.ConfigurationProvenance(
+            configuration_id="c", input_fact_ids=("star_position:DIA_KHONG=TY",),
+            derivation_rule_ids=(), source_ids=("FR_AN_KHONG_KIEP_v1.0",),
+            provenance_status=e2.PROVENANCE_SOURCE_PENDING)
+    except e2.PatternEngineV2Error:
+        out["M8 (bỏ quy tắc hình học khỏi provenance)"] = "ConfigurationProvenance"
+
+    # M9 — a star family defaults to ALWAYS_REPORT.
+    original = dict(rp.DEFAULT_BY_ONTOLOGY)
+    try:
+        rp.DEFAULT_BY_ONTOLOGY[v2.STAR_FAMILY] = rp.ALWAYS_REPORT
+        rebuilt = rp._build()  # noqa: SLF001 — rebuilding is the mutation
+        # The override in CONCEPT_OVERRIDES is what must survive a careless default change.
+        out["M9 (bộ sao mặc định ALWAYS_REPORT)"] = (
+            "CONCEPT_OVERRIDES" if rebuilt["SAT_PHA_THAM_FAMILY"][0] == rp.DIAGNOSTIC_ONLY else "")
+    finally:
+        rp.DEFAULT_BY_ONTOLOGY.clear()
+        rp.DEFAULT_BY_ONTOLOGY.update(original)
+
+    # M10 — a DIAGNOSTIC_ONLY concept reaches the main brief.
+    codes = {v["code"] for v in claims.audit_document(
+        ["Bộ sao Sát–Phá–Tham hiện diện trong cấu trúc lá số tại Mệnh."], claim_set)}
+    out["M10 (DIAGNOSTIC_ONLY lọt vào bản luận)"] = (
+        "reportability gate" if claims.VIOLATION_DIAGNOSTIC_ONLY_ASSERTED in codes else "")
+
+    # M11 — reportability changes a PatternMatch.
+    _, before_set = e2.natal_reading_model_v2(chart)
+    before = {m.pattern_id: m.completeness for m in before_set.pattern_matches}
+    original_overrides = dict(rp.CONCEPT_OVERRIDES)
+    original_map = dict(rp.REPORTABILITY)
+    try:
+        for concept_id in list(rp.REPORTABILITY):
+            rp.REPORTABILITY[concept_id] = (rp.DIAGNOSTIC_ONLY, "mutation")
+        _, after_set = e2.natal_reading_model_v2(chart)
+        after = {m.pattern_id: m.completeness for m in after_set.pattern_matches}
+        out["M11 (reportability làm đổi PatternMatch)"] = (
+            "detection is independent" if before == after else "")
+    finally:
+        rp.CONCEPT_OVERRIDES.clear()
+        rp.CONCEPT_OVERRIDES.update(original_overrides)
+        rp.REPORTABILITY.clear()
+        rp.REPORTABILITY.update(original_map)
+
+    # M12 — a palace state rendered as a named cách.
+    codes = {v["code"] for v in claims.audit_document(
+        ["Cung Mệnh có cách vô chính diệu rất đẹp."], claim_set)}
+    out["M12 (trạng thái cung được gọi là cách)"] = (
+        "ontology gate" if claims.VIOLATION_ONTOLOGY_TYPE in codes else "")
+    return out
+
+
 def check_llm_failover() -> None:
     """The reading layer falls over from main luna to the backup deployment — and says so.
 
@@ -7849,6 +8445,7 @@ def main() -> int:
     check_s2_pattern_definition_sources()
     check_s25_pattern_ontology()
     check_s26_pattern_semantic_correction()
+    check_s27_pattern_data_model()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()

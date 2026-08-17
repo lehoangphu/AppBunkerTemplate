@@ -1319,22 +1319,38 @@ def _pattern_claim_lines(chart: dict) -> list[str]:
     configuration and a palace state are handed over under **their own headings**, with the word
     "cách" reserved, in the instruction as in the gate, for the concepts that are one.
     """
-    from . import claims as claims_mod  # noqa: PLC0415 — avoids a cycle at import time.
+    from . import claims as claims_mod, reportability as rp  # noqa: PLC0415 — avoids a cycle.
 
     try:
         claim_set = claims_mod.build(chart)
     except Exception:  # noqa: BLE001 — a brief that loses its claims must lose its cách, not fail.
         _log.exception("fate_reader: pattern claims unavailable for the brief")
         return []
-    pattern_claims = claim_set.by_kind(claims_mod.KIND_PATTERN)
-    family_claims = claim_set.by_kind(claims_mod.KIND_STAR_FAMILY)
-    config_claims = claim_set.by_kind(claims_mod.KIND_DESCRIPTIVE)
-    state_claims = claim_set.by_kind(claims_mod.KIND_PALACE_STATE)
+
+    def _briefable(records):
+        """S2.7 §14 — only what the reportability policy lets the main narrative see.
+
+        The claim is **not** dropped anywhere else: it stays in ``claim_set``, in the ``/api`` output
+        and in the audit package, and this is the only boundary it does not cross. Filtering here
+        rather than at construction is what keeps §15 true — a fact that is not reportable is still
+        a fact.
+        """
+        return [c for c in records if c.may_reach_main_brief]
+
+    pattern_claims = _briefable(claim_set.by_kind(claims_mod.KIND_PATTERN))
+    family_claims = _briefable(claim_set.by_kind(claims_mod.KIND_STAR_FAMILY))
+    config_claims = _briefable(claim_set.by_kind(claims_mod.KIND_DESCRIPTIVE))
+    state_claims = _briefable(claim_set.by_kind(claims_mod.KIND_PALACE_STATE))
+    diagnostic = sorted(
+        {c.concept_id for c in claim_set.approved.values()
+         if c.concept_id and not c.may_reach_main_brief}
+    )
     pending = [
         r for r in claim_set.rejected
         if r.violation_code == claims_mod.VIOLATION_PATTERN_SOURCE_PENDING
     ]
-    if not (pattern_claims or family_claims or config_claims or state_claims or pending):
+    if not (pattern_claims or family_claims or config_claims or state_claims or pending
+            or diagnostic):
         return []
 
     lines = [
@@ -1384,6 +1400,18 @@ def _pattern_claim_lines(chart: dict) -> list[str]:
             f"Ngoài registry trên còn {len(pending)} concept được KHAI nhưng chưa dựng được. Không "
             "được khẳng định cũng không được phủ nhận bất kỳ cách nào không có trong danh sách trên "
             "— kể cả khi danh sách sao trông giống một cách quen thuộc."
+        )
+
+    if diagnostic:
+        # S2.7 §14: the same restraint, for the opposite reason. These concepts ARE on this chart and
+        # the engine did detect them; they are withheld because a fact that is true of every chart
+        # ever cast is not a finding. Their names stay out for exactly the reason the pending ones
+        # do — a list of forbidden words in a prompt is a list of words the model has now read.
+        lines.append(
+            f"Có {len(diagnostic)} concept đã dò được nhưng KHÔNG được đưa vào bản luận "
+            f"({rp.POLICY_ID}: chúng đúng trên hầu hết hoặc mọi lá số nên không mang thông tin). "
+            "Chúng vẫn nằm trong phụ lục kỹ thuật. Không được tự suy ra chúng từ danh sách sao và "
+            "không được nhắc tới bộ ba / bộ bốn chính tinh nào như một phát hiện."
         )
     return lines
 

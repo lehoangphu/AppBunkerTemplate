@@ -34,10 +34,28 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from . import (
-    canon, palace_context as pc, patterns as pt, pattern_registry_v2 as v2, relations, synthesis,
+    canon, palace_context as pc, palace_state as ps, patterns as pt,
+    pattern_registry_v2 as v2, relations, sources, synthesis,
 )
 
 LAYER_NATAL = pc.LAYER_NATAL
+
+#: S2.7 §9 — the id a new V2 descriptive claim may never cite as authoritative provenance. It is the
+#: monolith S1 dismantled into scoped placement records; a configuration that still names it is
+#: claiming a book that says nothing about the geometry in question.
+LEGACY_UMBRELLA_SOURCE_ID = sources.LEGACY_STAR_PLACEMENT
+
+#: Provenance is fully composed and every scoped source behind it is edition-locked.
+PROVENANCE_LOCKED = "LOCKED"
+#: Provenance is fully composed, but at least one scoped placement record is not page-locked yet.
+#: This is today's normal state, and §9 is emphatic about *why* it is pending: the exact record is
+#: named and unlocked, not missing.
+PROVENANCE_SOURCE_PENDING = "SOURCE_PENDING"
+#: An input fact could not be resolved to a scoped record and fell back to the umbrella. Never
+#: silent — the configuration says so and the S2.7 gate fails on it.
+PROVENANCE_UMBRELLA_FALLBACK = "LEGACY_UMBRELLA_FALLBACK"
+PROVENANCE_STATUSES = (PROVENANCE_LOCKED, PROVENANCE_SOURCE_PENDING, PROVENANCE_UMBRELLA_FALLBACK)
+
 
 
 class PatternEngineV2Error(pt.PatternError):
@@ -91,12 +109,146 @@ class StarFamilyMatch:
 
 
 @dataclass(frozen=True)
+class ConfigurationProvenance:
+    """S2.7 §8 — where a descriptive configuration's authority actually comes from.
+
+    A descriptive configuration says a piece of deterministic geometry and nothing more: *"Kình
+    Dương and Đà La stand either side of cung X."* That proposition needs no doctrinal pattern
+    source, because no book has to call it anything for it to be true. What it needs is the thing it
+    is actually derived from — **its input facts and its geometry rule** — and until S2.7 it cited
+    neither: every configuration carried ``FR_AN_SAO_CLASSICAL_v1.0``, one umbrella id standing in
+    for twenty-five different placement rules, attached to a claim about none of them.
+
+    So ``source_ids`` is **derived, never supplied**. It is the union of the scoped placement record
+    behind each input fact, in input order. A narrative layer cannot add to it, and a caller cannot
+    pass one in: the only way a source id appears here is by being the source of a fact that is
+    already listed in ``input_fact_ids``.
+
+    ``provenance_status`` stays ``SOURCE_PENDING`` while any of those scoped records is not
+    page-locked — which is all of them today. §9 is precise about the distinction that makes this
+    worth doing: it is pending because a *named, exact* record is not yet locked, not because a
+    placeholder was standing where a source should be.
+    """
+
+    configuration_id: str
+    input_fact_ids: tuple[str, ...]
+    derivation_rule_ids: tuple[str, ...]
+    source_ids: tuple[str, ...]
+    provenance_status: str
+    unlocked_source_ids: tuple[str, ...] = ()
+    note: str = ""
+
+    def __post_init__(self) -> None:
+        if self.provenance_status not in PROVENANCE_STATUSES:
+            raise PatternEngineV2Error(
+                f"{self.configuration_id}: provenance_status không hợp lệ "
+                f"{self.provenance_status!r}"
+            )
+        if not self.input_fact_ids:
+            raise PatternEngineV2Error(
+                f"{self.configuration_id}: provenance không có dữ kiện đầu vào — một cấu hình mô tả "
+                f"phải được suy từ dữ kiện, không được khai nguồn suông"
+            )
+        if not self.derivation_rule_ids:
+            raise PatternEngineV2Error(
+                f"{self.configuration_id}: provenance phải nêu quy tắc hình học đã dùng"
+            )
+        if (LEGACY_UMBRELLA_SOURCE_ID in self.source_ids
+                and self.provenance_status != PROVENANCE_UMBRELLA_FALLBACK):
+            raise PatternEngineV2Error(
+                f"{self.configuration_id}: mang nguồn ô dù {LEGACY_UMBRELLA_SOURCE_ID} mà không "
+                f"khai LEGACY_UMBRELLA_FALLBACK — S2.7 §9 cấm nguồn ô dù làm provenance có thẩm quyền"
+            )
+
+    def to_dict(self) -> dict:
+        return {
+            "configurationId": self.configuration_id,
+            "inputFactIds": list(self.input_fact_ids),
+            "derivationRuleIds": list(self.derivation_rule_ids),
+            "sourceIds": list(self.source_ids),
+            "provenanceStatus": self.provenance_status,
+            "unlockedSourceIds": list(self.unlocked_source_ids),
+            "note": self.note,
+        }
+
+
+def _scoped_sources_for(index: dict, fact_ids) -> tuple[tuple[str, ...], bool]:
+    """The scoped placement record behind each input fact, and whether any fell back to the umbrella.
+
+    Reads the canonical fact, not the concept: a configuration's authority is a property of the facts
+    it was built from, so asking the registry "what source does this concept declare?" would be the
+    same category error one level along.
+    """
+    out: list[str] = []
+    fell_back = False
+
+    def add(value: str) -> None:
+        nonlocal fell_back
+        if not value:
+            return
+        if value == LEGACY_UMBRELLA_SOURCE_ID:
+            fell_back = True
+        if value not in out:
+            out.append(value)
+
+    for fact_id in fact_ids:
+        fact = index.get(fact_id) or {}
+        detail = fact.get("detail") or {}
+        family = str(fact.get("family") or "")
+        if family == canon.FAMILY_FLANKED_BRANCH:
+            # A thế giáp is two star positions and nothing else, so it inherits both and never
+            # acquires a third id of its own.
+            for side in ("left", "right"):
+                part = detail.get(side)
+                if isinstance(part, dict):
+                    add(sources.source_for_star(str(part.get("star") or "")))
+        elif family == canon.FAMILY_STAR_POSITION:
+            add(sources.source_for_star(str(detail.get("star") or "")))
+        else:
+            add(str(fact.get("sourceId") or ""))
+    return (tuple(out), fell_back)
+
+
+def _configuration_provenance(configuration_id: str, index: dict, fact_ids,
+                              derivation_rule_ids) -> ConfigurationProvenance:
+    scoped, fell_back = _scoped_sources_for(index, fact_ids)
+    unlocked = tuple(
+        sid for sid in scoped
+        if sid in sources.SOURCES and sources.SOURCES[sid].review_status != sources.REVIEW_VERIFIED
+    )
+    if fell_back:
+        status = PROVENANCE_UMBRELLA_FALLBACK
+        note = ("Có dữ kiện đầu vào không suy được về bản ghi nguồn có phạm vi, nên rơi về id ô dù. "
+                "Đây là lỗi cần sửa ở lớp nguồn, không phải một trạng thái hợp lệ.")
+    elif unlocked:
+        status = PROVENANCE_SOURCE_PENDING
+        note = ("Provenance đã ghép đủ từ dữ kiện + quy tắc hình học; còn pending vì bản ghi nguồn "
+                "CHÍNH XÁC (" + ", ".join(unlocked) + ") chưa khóa được trang — không phải vì thiếu "
+                "nguồn hay vì đang dùng id ô dù.")
+    else:
+        status = PROVENANCE_LOCKED
+        note = "Mọi bản ghi nguồn có phạm vi đứng sau cấu hình này đều đã khóa ấn bản + trang."
+    return ConfigurationProvenance(
+        configuration_id=configuration_id,
+        input_fact_ids=tuple(fact_ids),
+        derivation_rule_ids=tuple(derivation_rule_ids),
+        source_ids=scoped,
+        provenance_status=status,
+        unlocked_source_ids=unlocked,
+        note=note,
+    )
+
+
+@dataclass(frozen=True)
 class DescriptiveConfiguration:
     """A deterministic, reportable configuration that no source calls a cách.
 
     ``target_palace_ref`` is the flanked cung for a giáp geometry and ``None`` for a conjunction. It
     exists so a reading can say *where*, and it is exactly the field that must never be allowed to
     turn this record into a named pattern: a target here is a location, not a doctrinal anchor.
+
+    S2.7 added ``provenance``. ``source_ids`` is now **read off it** rather than declared beside it,
+    so the record cannot carry an authority its own inputs do not support.
     """
 
     configuration_id: str
@@ -111,6 +263,19 @@ class DescriptiveConfiguration:
     snapshot_id: str
     source_ids: tuple[str, ...] = ()
     detection_rule_id: str = ""
+    provenance: ConfigurationProvenance | None = None
+
+    def __post_init__(self) -> None:
+        if self.provenance is None:
+            raise PatternEngineV2Error(
+                f"{self.configuration_id}: cấu hình mô tả phải mang ConfigurationProvenance — "
+                f"S2.7 §8 không cho phép khai nguồn mà không nêu dữ kiện và quy tắc đã dùng"
+            )
+        if tuple(self.source_ids) != tuple(self.provenance.source_ids):
+            raise PatternEngineV2Error(
+                f"{self.configuration_id}: source_ids không trùng với provenance đã suy ra — "
+                f"nguồn phải được DERIVE từ dữ kiện đầu vào, không được điền thêm"
+            )
 
     @property
     def ontology_type(self) -> str:
@@ -131,12 +296,22 @@ class DescriptiveConfiguration:
             "snapshotId": self.snapshot_id,
             "sourceIds": list(self.source_ids),
             "detectionRuleId": self.detection_rule_id,
+            "provenance": self.provenance.to_dict() if self.provenance else None,
         }
 
 
 @dataclass(frozen=True)
 class PalaceStateRecord:
-    """A property of one cung. Phase 2 already knows it; this record only types and names it."""
+    """A property of one cung. Phase 2 already knows it; this record only types and names it.
+
+    S2.7 gave it ``state_fact_id`` and ``main_star_count``. Before that, the only evidence a vô chính
+    diệu record carried was ``fact_ids`` — **the borrowed stars**, which belong to the facing cung. So
+    the proof of a statement about this cung came from a different one, and the record could not tell
+    "no chính tinh here" apart from "chính tinh over there". It now points at
+    :class:`fate_reader.palace_state.PalaceMainStarStateFact`, which is about this cung and nothing
+    else. The loan is still recorded — as ``borrowed_star_fact_ids``, a reading procedure, kept
+    where it cannot be mistaken for the state's evidence.
+    """
 
     palace_state_id: str
     concept_id: str
@@ -148,6 +323,27 @@ class PalaceStateRecord:
     snapshot_id: str
     source_ids: tuple[str, ...] = ()
     detection_rule_id: str = ""
+    state_fact_id: str = ""
+    main_star_count: int = 0
+    borrowed_star_fact_ids: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.state_fact_id:
+            raise PatternEngineV2Error(
+                f"{self.palace_state_id}: PALACE_STATE phải tham chiếu thẳng một "
+                f"PalaceMainStarStateFact — S2.7 §3 cấm suy trạng thái cung từ sao cung khác"
+            )
+        if self.state_fact_id not in self.fact_ids:
+            raise PatternEngineV2Error(
+                f"{self.palace_state_id}: dữ kiện trạng thái không nằm trong fact_ids, nên bằng "
+                f"chứng của mệnh đề không truy được"
+            )
+        for fact_id in self.borrowed_star_fact_ids:
+            if fact_id in self.fact_ids:
+                raise PatternEngineV2Error(
+                    f"{self.palace_state_id}: sao mượn {fact_id} bị đưa vào bằng chứng của trạng "
+                    f"thái cung — sao mượn là thủ tục luận giải, không phải điều kiện của trạng thái"
+                )
 
     @property
     def ontology_type(self) -> str:
@@ -162,11 +358,15 @@ class PalaceStateRecord:
             "displayNameVi": self.display_name_vi,
             "palaceRef": self.palace_ref.to_dict(),
             "factIds": list(self.fact_ids),
+            "stateFactId": self.state_fact_id,
+            "mainStarCount": self.main_star_count,
+            "borrowedStarFactIds": list(self.borrowed_star_fact_ids),
             "layerSignature": self.layer_signature,
             "snapshotId": self.snapshot_id,
             "sourceIds": list(self.source_ids),
             "detectionRuleId": self.detection_rule_id,
         }
+
 
 
 # --- The set --------------------------------------------------------------------------------------------
@@ -191,6 +391,7 @@ class NatalOntologySet:
     detection_version: str
     manifest: v2.RegistryV2Manifest
     source_ids: tuple[str, ...] = ()
+    main_star_states: tuple[ps.PalaceMainStarStateFact, ...] = ()
 
     def __post_init__(self) -> None:
         seen: set[str] = set()
@@ -230,6 +431,7 @@ class NatalOntologySet:
             "starFamilies": [f.to_dict() for f in self.star_families],
             "descriptiveConfigurations": [d.to_dict() for d in self.descriptive_configurations],
             "palaceStates": [p.to_dict() for p in self.palace_states],
+            "mainStarStates": [s.to_dict() for s in self.main_star_states],
             "sourceIds": list(self.source_ids),
             "counts": {
                 "patternMatches": {
@@ -239,6 +441,7 @@ class NatalOntologySet:
                 "starFamilies": len(self.star_families),
                 "descriptiveConfigurations": len(self.descriptive_configurations),
                 "palaceStates": len(self.palace_states),
+                "mainStarStates": len(self.main_star_states),
             },
         }
 
@@ -264,6 +467,13 @@ class PatternEngineV2(pt.PatternEngine):
         configs: list[DescriptiveConfiguration] = []
         states: list[PalaceStateRecord] = []
         source_ids: list[str] = []
+
+        # S2.7 §4 — built first, for every cung, before any concept is asked about. A concept that
+        # reads the states cannot then be the thing that decides which cung get one, which is how
+        # "checked and has a chính tinh" used to be indistinguishable from "never looked".
+        main_star_states = ps.natal_main_star_states(self.context_set, self.index)
+        self._main_star_states = main_star_states
+        self._states_by_branch = ps.by_branch(main_star_states)
 
         menh = self._menh_branch()
         for concept in v2.ACTIVE_CONCEPTS:
@@ -297,6 +507,7 @@ class PatternEngineV2(pt.PatternEngine):
             detection_version=v2.DETECTION_VERSION_V2,
             manifest=v2.MANIFEST,
             source_ids=tuple(source_ids),
+            main_star_states=main_star_states,
         )
 
     # -- anchors ---------------------------------------------------------------------------------------
@@ -516,7 +727,8 @@ class PatternEngineV2(pt.PatternEngine):
 
     def _named_palace_state(self, concept: v2.ConceptV2, menh: int) -> pt.PatternMatch:
         context = self.by_branch[menh]
-        if not context.borrowed_stars.detail.get("voChinhDieu"):
+        state = self._states_by_branch[int(menh)]
+        if not state.vo_chinh_dieu:
             return self._absent_v2(
                 concept, "cung Mệnh có chính tinh tọa thủ",
                 [{"kind": pt.MISSING_GEOMETRY, "value": v2.GEOM_PALACE_STATE,
@@ -539,16 +751,21 @@ class PatternEngineV2(pt.PatternEngine):
                 "targetBranch": synthesis.BRANCH_CODES[menh % 12],
                 "branchIds": [menh],
                 "branchCodes": [synthesis.BRANCH_CODES[menh % 12]],
+                # S2.7 §3: the named form's own evidence, about cung Mệnh, not about its 對宮.
+                "mainStarStateFactId": state.fact_id,
+                "mainStarCount": state.main_star_count,
             },
             resident_star_fact_ids=(),
             # Borrowed stars are a reading procedure, not a condition of formation — all three
-            # sources agree — so they are recorded and never allowed to complete anything.
+            # sources agree — so they are recorded and never allowed to complete anything. S2.7
+            # finished the job: they are no longer the *proof* either, because ``fact_ids`` is now
+            # the cung's own main-star state fact.
             borrowed_star_fact_ids=borrowed,
             affected_palace_refs=(self._ref(menh),),
             completeness=pt.COMPLETE,
             missing_requirements=(),
-            fact_ids=borrowed,
-            source_ids=(_SRC_STAR,),
+            fact_ids=(state.fact_id,),
+            source_ids=tuple(dict.fromkeys((*state.source_ids,))),
             detection_rule_id=concept.detection_rule_id,
         )
 
@@ -598,11 +815,16 @@ class PatternEngineV2(pt.PatternEngine):
                 continue
             fact_ids = tuple(resident[code] for code in concept.required_stars)
             ref = self._ref(branch)
+            configuration_id = (
+                f"configuration:{self.snapshot_id}:{self.layer_signature}:"
+                f"{concept.concept_id}:{synthesis.BRANCH_CODES[branch % 12]}"
+            )
+            provenance = _configuration_provenance(
+                configuration_id, self.index, fact_ids,
+                (v2.RULE_GEOMETRY_SAME_PALACE, v2.RULE_SAME_LAYER),
+            )
             out.append(DescriptiveConfiguration(
-                configuration_id=(
-                    f"configuration:{self.snapshot_id}:{self.layer_signature}:"
-                    f"{concept.concept_id}:{synthesis.BRANCH_CODES[branch % 12]}"
-                ),
+                configuration_id=configuration_id,
                 concept_id=concept.concept_id,
                 configuration_type=v2.GEOM_SAME_PALACE,
                 display_name_vi=concept.display_name_vi,
@@ -614,8 +836,9 @@ class PatternEngineV2(pt.PatternEngine):
                 target_palace_ref=ref,
                 layer_signature=self.layer_signature,
                 snapshot_id=self.snapshot_id,
-                source_ids=tuple(dict.fromkeys((*concept.source_ids, _SRC_STAR))),
+                source_ids=provenance.source_ids,
                 detection_rule_id=concept.detection_rule_id,
+                provenance=provenance,
             ))
         return out
 
@@ -624,15 +847,21 @@ class PatternEngineV2(pt.PatternEngine):
         out: list[DescriptiveConfiguration] = []
         for branch, ids in self._flank_hits(pair):
             ref = self._ref(branch)
+            fact_ids = tuple(sorted(ids))
+            configuration_id = (
+                f"configuration:{self.snapshot_id}:{self.layer_signature}:"
+                f"{concept.concept_id}:{synthesis.BRANCH_CODES[branch % 12]}"
+            )
+            provenance = _configuration_provenance(
+                configuration_id, self.index, fact_ids,
+                (v2.RULE_GEOMETRY_ADJACENCY_FLANK, v2.RULE_SAME_LAYER),
+            )
             out.append(DescriptiveConfiguration(
-                configuration_id=(
-                    f"configuration:{self.snapshot_id}:{self.layer_signature}:"
-                    f"{concept.concept_id}:{synthesis.BRANCH_CODES[branch % 12]}"
-                ),
+                configuration_id=configuration_id,
                 concept_id=concept.concept_id,
                 configuration_type=v2.GEOM_FLANK,
                 display_name_vi=concept.display_name_vi,
-                fact_ids=tuple(sorted(ids)),
+                fact_ids=fact_ids,
                 geometry={"type": v2.GEOM_FLANK,
                           "flankPair": pair,
                           "branchId": branch,
@@ -641,32 +870,45 @@ class PatternEngineV2(pt.PatternEngine):
                 target_palace_ref=ref,
                 layer_signature=self.layer_signature,
                 snapshot_id=self.snapshot_id,
-                source_ids=tuple(dict.fromkeys((*concept.source_ids, _SRC_FLANK))),
+                source_ids=provenance.source_ids,
                 detection_rule_id=concept.detection_rule_id,
+                provenance=provenance,
             ))
         return out
 
     # -- palace states -------------------------------------------------------------------------------------
 
     def _palace_states(self, concept: v2.ConceptV2) -> list[PalaceStateRecord]:
+        """One record per cung whose **own** main-star state says vô chính diệu.
+
+        S2.7 §3: the condition is read off :class:`palace_state.PalaceMainStarStateFact`, not off the
+        borrow facet. Those two agreed on every chart in the corpus, and that is exactly why the
+        change is safe to make and worth making: the verdict is identical, the *evidence* is now
+        about the cung the sentence is about.
+        """
         out: list[PalaceStateRecord] = []
         for branch, context in sorted(self.by_branch.items()):
-            if not context.borrowed_stars.detail.get("voChinhDieu"):
+            state = self._states_by_branch[int(branch)]
+            if not state.vo_chinh_dieu:
                 continue
+            borrowed = tuple(sorted({f.star_fact_id for f in context.borrowed_star_facts}))
             out.append(PalaceStateRecord(
                 palace_state_id=(
                     f"palace_state:{self.snapshot_id}:{self.layer_signature}:"
                     f"{concept.concept_id}:{synthesis.BRANCH_CODES[branch % 12]}"
                 ),
                 concept_id=concept.concept_id,
-                state="VO_CHINH_DIEU",
+                state=ps.STATE_VO_CHINH_DIEU,
                 display_name_vi=concept.display_name_vi,
                 palace_ref=self._ref(branch),
-                fact_ids=tuple(sorted({f.star_fact_id for f in context.borrowed_star_facts})),
+                fact_ids=(state.fact_id,),
                 layer_signature=self.layer_signature,
                 snapshot_id=self.snapshot_id,
-                source_ids=tuple(dict.fromkeys((*concept.source_ids, _SRC_STAR))),
+                source_ids=tuple(dict.fromkeys((*concept.source_ids, *state.source_ids))),
                 detection_rule_id=concept.detection_rule_id,
+                state_fact_id=state.fact_id,
+                main_star_count=state.main_star_count,
+                borrowed_star_fact_ids=borrowed,
             ))
         return out
 
@@ -819,24 +1061,33 @@ def natal_reading_model_v2(chart: dict, snapshot_id: str = ""
 
 
 def coverage_v2(ontology_set: NatalOntologySet) -> dict:
-    """What the S2.6 acceptance report is built from."""
+    """What the S2.6/S2.7 acceptance report is built from."""
     by_state: dict[str, list[str]] = {state: [] for state in pt.COMPLETENESS_STATES}
     for match in ontology_set.pattern_matches:
         by_state[match.completeness].append(match.pattern_id)
+    configs = ontology_set.descriptive_configurations
     return {
         "detectionVersion": ontology_set.detection_version,
         "registryV2": v2.REGISTRY_V2_ID,
         "registryV2Hash": ontology_set.manifest.hash,
+        "registryV2SemanticHash": ontology_set.manifest.semantic_hash,
         "registryCoverageStatus": _registry_coverage_status(),
         "namedPatternCount": len(ontology_set.pattern_matches),
         "byCompleteness": {state: sorted(ids) for state, ids in by_state.items()},
         "starFamilyIds": [f.family_id for f in ontology_set.star_families],
-        "descriptiveConfigurationIds": sorted(
-            {c.concept_id for c in ontology_set.descriptive_configurations}
-        ),
+        "descriptiveConfigurationIds": sorted({c.concept_id for c in configs}),
         "palaceStateIds": sorted({p.concept_id for p in ontology_set.palace_states}),
         "pendingConceptIds": list(ontology_set.manifest.pending_concept_ids),
         "qualificationStatuses": sorted(
             {match.qualification_status for match in ontology_set.pattern_matches}
         ),
+        # --- S2.7 -------------------------------------------------------------------------------
+        "mainStarStates": ps.audit(ontology_set.main_star_states),
+        "configurationProvenanceStatuses": sorted(
+            {c.provenance.provenance_status for c in configs if c.provenance}
+        ),
+        "legacyUmbrellaProvenanceRemaining": sorted({
+            c.configuration_id for c in configs
+            if LEGACY_UMBRELLA_SOURCE_ID in (c.source_ids or ())
+        }),
     }

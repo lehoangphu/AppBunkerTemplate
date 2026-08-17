@@ -145,6 +145,10 @@ VIOLATION_PATTERN_QUALITY = "PATTERN_QUALITY_WITHOUT_RULE"
 VIOLATION_ONTOLOGY_TYPE = "ONTOLOGY_TYPE_RENDERED_AS_NAMED_PATTERN"
 #: S2.6 — the document used a retired V1 concept name with its old semantics.
 VIOLATION_DEPRECATED_CONCEPT = "DEPRECATED_V1_CONCEPT_ASSERTED"
+#: S2.7 — the document asserted a concept whose reportability policy is ``DIAGNOSTIC_ONLY``. A
+#: separate code because the sentence is otherwise faultless: right type, right wording, real claim.
+#: Existence is not importance, and this is the code that says so.
+VIOLATION_DIAGNOSTIC_ONLY_ASSERTED = "DIAGNOSTIC_ONLY_CONCEPT_ASSERTED"
 
 #: The exact words that make a `PARTIAL` claim a partial one. A document naming a cách that only has
 #: a partial claim behind it must carry this phrase, or it has quietly rendered "some of X is here"
@@ -165,6 +169,7 @@ VIOLATION_CODES = (
     VIOLATION_PATTERN_QUALITY,
     VIOLATION_ONTOLOGY_TYPE,
     VIOLATION_DEPRECATED_CONCEPT,
+    VIOLATION_DIAGNOSTIC_ONLY_ASSERTED,
 )
 
 
@@ -191,6 +196,12 @@ class ApprovedClaim:
     #: thing?" instead of guessing from the wording.
     ontology_type: str = ""
     concept_id: str = ""
+    #: S2.7 §14 — whether the main narrative may see this claim, and why. Carried on the claim
+    #: because the alternative is every consumer re-deriving it from the concept id, and one of them
+    #: eventually not bothering. ``""`` for the kinds that predate the ontology, which are unaffected:
+    #: reportability is a statement about V2 concepts, not about star positions.
+    reportability: str = ""
+    may_reach_main_brief: bool = True
 
     @property
     def token(self) -> str:
@@ -211,6 +222,8 @@ class ApprovedClaim:
             "snapshotId": self.snapshot_id,
             "ontologyType": self.ontology_type,
             "conceptId": self.concept_id,
+            "reportability": self.reportability,
+            "mayReachMainBrief": self.may_reach_main_brief,
         }
 
 
@@ -699,6 +712,13 @@ class ClaimSet:
     rejected: list[RejectedClaim]
     ruleset_id: str = ""
     ruleset_version: str = ""
+    #: S2.7 — facts a claim may cite that the snapshot does not *store* because they are **derived**
+    #: from facts it does. Today that is exactly ``palace_main_star_state``: a count of resident
+    #: chính tinh in one cung, computed from ``star_position`` facts of the same board. They are
+    #: published here rather than waved through in :func:`audit_chain`, so the chain check can do the
+    #: stricter thing — verify each derived fact's own inputs are in the snapshot — instead of the
+    #: looser one of skipping ids whose prefix it recognises.
+    derived_facts: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def get(self, claim_id: str) -> ApprovedClaim | None:
         return self.approved.get(claim_id)
@@ -793,7 +813,7 @@ class ClaimSet:
 
 
 def _ontology_claims(chart: dict, snapshot_id: str
-                     ) -> tuple[list[ApprovedClaim], list[RejectedClaim]]:
+                     ) -> tuple[list[ApprovedClaim], list[RejectedClaim], dict[str, tuple[str, ...]]]:
     """S2.6 — the **only** licence to say anything about a V2 concept, typed by what it is.
 
     Phase 3A.5 established one source of truth for cách cục and this function keeps it. What changed
@@ -817,7 +837,7 @@ def _ontology_claims(chart: dict, snapshot_id: str
     Concepts the registry declares but cannot evaluate get a **rejected** claim, exactly as V1's
     source-pending ones did: silence is indistinguishable from "we checked and it is not there".
     """
-    from . import pattern_engine_v2 as e2, patterns as pt  # noqa: PLC0415 — keeps the graph flat.
+    from . import pattern_engine_v2 as e2, patterns as pt, reportability as rp  # noqa: PLC0415
 
     approved: list[ApprovedClaim] = []
     rejected: list[RejectedClaim] = []
@@ -826,7 +846,13 @@ def _ontology_claims(chart: dict, snapshot_id: str
     except (pt.PatternError, KeyError, ValueError, TypeError):
         # A chart the engine cannot read yields no claims, which means nothing may be asserted about
         # it. That is the safe direction: the failure removes permission.
-        return ([], [])
+        return ([], [], {})
+
+    # S2.7 — the derivation, published rather than assumed. See :func:`audit_chain`.
+    derived_facts = {
+        state.fact_id: tuple(state.resident_main_star_fact_ids)
+        for state in ontology_set.main_star_states
+    }
 
     layer = {"layers": [synthesis.LAYER_NATAL]}
     section = "cách cục"
@@ -871,6 +897,8 @@ def _ontology_claims(chart: dict, snapshot_id: str
             snapshot_id=snapshot_id,
             ontology_type=concept.ontology_type,
             concept_id=concept.concept_id,
+            reportability=rp.reportability(concept.concept_id),
+            may_reach_main_brief=rp.may_reach_main_brief(concept.concept_id),
         ))
 
     # --- Star families ------------------------------------------------------------------------------
@@ -898,6 +926,8 @@ def _ontology_claims(chart: dict, snapshot_id: str
             snapshot_id=snapshot_id,
             ontology_type=concept.ontology_type,
             concept_id=concept.concept_id,
+            reportability=rp.reportability(concept.concept_id),
+            may_reach_main_brief=rp.may_reach_main_brief(concept.concept_id),
         ))
 
     # --- Descriptive configurations --------------------------------------------------------------------
@@ -928,6 +958,8 @@ def _ontology_claims(chart: dict, snapshot_id: str
             snapshot_id=snapshot_id,
             ontology_type=concept.ontology_type,
             concept_id=concept.concept_id,
+            reportability=rp.reportability(concept.concept_id),
+            may_reach_main_brief=rp.may_reach_main_brief(concept.concept_id),
         ))
 
     # --- Palace states --------------------------------------------------------------------------------
@@ -950,6 +982,8 @@ def _ontology_claims(chart: dict, snapshot_id: str
             snapshot_id=snapshot_id,
             ontology_type=concept.ontology_type,
             concept_id=concept.concept_id,
+            reportability=rp.reportability(concept.concept_id),
+            may_reach_main_brief=rp.may_reach_main_brief(concept.concept_id),
         ))
 
     # --- Declared but not evaluated ----------------------------------------------------------------------
@@ -991,7 +1025,7 @@ def _ontology_claims(chart: dict, snapshot_id: str
             refused_text_vi=f"cách {pt.DEFINITIONS[old_id].name_vi}",
             snapshot_id=snapshot_id,
         ))
-    return (approved, rejected)
+    return (approved, rejected, derived_facts)
 
 
 def build(chart: dict, period_index: int | None = None) -> ClaimSet:
@@ -1016,7 +1050,7 @@ def build(chart: dict, period_index: int | None = None) -> ClaimSet:
     synth_ok, synth_no = _synthesis_claims(chart, period_index, snapshot_id, facts["index"])
     approved_list.extend(synth_ok)
 
-    pattern_ok, pattern_no = _ontology_claims(chart, snapshot_id)
+    pattern_ok, pattern_no, derived_facts = _ontology_claims(chart, snapshot_id)
     approved_list.extend(pattern_ok)
 
     rejected = list(synth_no)
@@ -1033,6 +1067,7 @@ def build(chart: dict, period_index: int | None = None) -> ClaimSet:
         rejected=_dedupe(rejected),
         ruleset_id=snapshot["rulesetId"],
         ruleset_version=snapshot["rulesetVersion"],
+        derived_facts=derived_facts,
     )
 
 
@@ -1396,6 +1431,46 @@ def audit_document(sections, claim_set: ClaimSet) -> list[dict]:
             ),
         })
     out.extend(pattern_quality_violations(text))
+    out.extend(reportability_violations(text, claim_set))
+    return out
+
+
+def reportability_violations(text: str, claim_set: ClaimSet) -> list[dict]:
+    """S2.7 §16 — a ``DIAGNOSTIC_ONLY`` concept asserted in the main narrative.
+
+    This is deliberately a **separate** violation from the S2.6 ones above, because it catches a
+    document that did everything else right. "Bộ sao Sát Phá Tham hiện diện tại Mệnh (Tuất)" is
+    correctly typed, correctly worded, carries a real claim and names nothing a cách — and it still
+    must not be in the reading, because the three stars are in that relation on every chart ever
+    cast. Nothing about the *sentence* is wrong; what is wrong is that it is there at all.
+
+    Recording a violation code, rather than silently deleting the line, is §16's other half. A gate
+    whose only output is a shorter document teaches nobody anything, and the S2.6 experience is that
+    the removals are what a reviewer actually reads.
+    """
+    from . import reportability as rp  # noqa: PLC0415 — keeps the import graph flat.
+
+    licensed = licensed_ontology_terms(claim_set)
+    flat = _flatten(text)
+    out: list[dict] = []
+    for term, concept_id in sorted(rp.diagnostic_only_terms().items()):
+        if _flatten(term) not in flat:
+            continue
+        concept = v2.CONCEPTS.get(concept_id)
+        out.append({
+            "code": VIOLATION_DIAGNOSTIC_ONLY_ASSERTED,
+            "assertion": term,
+            "patternId": concept_id,
+            "ontologyType": concept.ontology_type if concept else "",
+            "reportability": rp.reportability(concept_id),
+            "licensed": term in licensed,
+            "message": (
+                f"Tài liệu nêu {term!r}. {rp.POLICY_ID} xếp concept này là "
+                f"{rp.DIAGNOSTIC_ONLY} — {rp.reason(concept_id)} Bản ghi vẫn tồn tại và vẫn nằm "
+                f"trong phụ lục kỹ thuật; nó chỉ không được vào bản luận chính khi chưa có phê "
+                f"duyệt liên quan (relevance) rõ ràng."
+            ),
+        })
     return out
 
 
@@ -1405,24 +1480,38 @@ def audit_chain(claim_set: ClaimSet, canonical_index: dict) -> list[str]:
     ``period:`` ids are the one sanctioned exception and are checked separately: a đại vận boundary
     is a canonical calculation that has no fact family of its own, so it is named with a reserved
     prefix rather than allowed to look like a missing fact.
+
+    S2.7 added a second, narrower one, and made it stricter rather than looser. A **derived** fact —
+    today only ``palace_main_star_state`` — is not stored in the snapshot because it is computed from
+    facts that are. Skipping it by prefix would have been the easy fix and the wrong one: it would
+    let any id starting with the right word through. Instead the derivation is published on the claim
+    set, and each derived fact must both be declared there **and** have every one of its own inputs
+    in the snapshot. A derived fact with a dangling input is reported exactly like a dangling claim.
     """
     problems: list[str] = []
+    derived = claim_set.derived_facts or {}
+
+    def _resolve(owner: str, fact_id: str) -> None:
+        if fact_id.startswith("period:"):
+            return
+        if fact_id in canonical_index:
+            return
+        if fact_id in derived:
+            for source_fact_id in derived[fact_id]:
+                if source_fact_id not in canonical_index:
+                    problems.append(
+                        f"{owner} cites derived fact {fact_id}, whose input {source_fact_id} is not "
+                        f"in the canonical snapshot"
+                    )
+            return
+        problems.append(
+            f"{owner} cites {fact_id}, which is not in the canonical snapshot"
+        )
+
     for claim in claim_set.approved.values():
         for fact_id in claim.fact_ids:
-            if fact_id.startswith("period:"):
-                continue
-            if fact_id not in canonical_index:
-                problems.append(
-                    f"approved claim {claim.claim_id} ({claim.kind}) cites {fact_id}, which is not "
-                    f"in the canonical snapshot"
-                )
+            _resolve(f"approved claim {claim.claim_id} ({claim.kind})", fact_id)
     for record in claim_set.rejected:
         for fact_id in record.fact_ids:
-            if fact_id.startswith("period:"):
-                continue
-            if fact_id not in canonical_index:
-                problems.append(
-                    f"rejected claim {record.claim_id} ({record.violation_code}) cites {fact_id}, "
-                    f"which is not in the canonical snapshot"
-                )
+            _resolve(f"rejected claim {record.claim_id} ({record.violation_code})", fact_id)
     return problems
