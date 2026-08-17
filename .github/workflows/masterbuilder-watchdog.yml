@@ -101,9 +101,19 @@ jobs:
           # Two independent alarms, because they mean different things and want different fixes.
           #
           # `stalled` is the server's own verdict: ready work exists that nothing alive can claim.
-          # It is the precise signal, and it fires even when the age is still small.
+          # It is the precise signal, and it fires even when the age is still small. But it has two
+          # very different causes, and telling someone to check the wrong one wastes the alert:
+          #
+          #   - nothing is parked at all  -> the dispatcher really is down;
+          #   - agents ARE parked         -> they just do not serve that model, so the task was
+          #                                  filed against a model name no workflow runs (a retired
+          #                                  model, or a typo). Restarting the app fixes nothing.
           if [ "$STALLED" = "true" ]; then
-            echo "::error title=MasterBuilder queue stalled::Ready work has no live agent that can claim it (unserved models: ${UNSERVED:-none}). The dispatcher is not running: check that the Copilot app is open and its agent workflows are enabled and scheduled."
+            if [ "$WAITING" -gt 0 ]; then
+              echo "::error title=MasterBuilder model unserved::$WAITING agent(s) are parked, but none can claim the ready work — its model is unserved (${UNSERVED:-none}). The dispatcher is healthy; the task is aimed at a model no workflow runs. Re-file it against a live model, or add a workflow for that one."
+            else
+              echo "::error title=MasterBuilder dispatcher down::Ready work (unserved models: ${UNSERVED:-none}) and NO agent is parked at all. Check that the Copilot app is open and its agent workflows are enabled and scheduled."
+            fi
             exit 1
           fi
 
