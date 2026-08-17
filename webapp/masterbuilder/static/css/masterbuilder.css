@@ -660,29 +660,23 @@
   font-size: 0.78rem;
 }
 
+.mb-when-model {
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.72rem;
+}
+
 .mb-col-dur {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   font-size: 0.82rem;
 }
 
-/* The cost cell stacks the model name over the amount, so both must share the column's alignment.
-   They are left-aligned like every other column and its header: `.mb-table td` (0,1,1) outranks a
-   bare `.mb-col-cost` (0,1,0), so a `text-align` here would never apply to the cell while an
-   alignment set on the inner divs would — which is exactly what left the model name flush right
-   and the amount flush left. Set alignment on the column, never on one of the two rows. */
 .mb-col-cost {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   font-size: 0.82rem;
-}
-
-.mb-cost-model {
-  max-width: 16rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted);
-  font-size: 0.72rem;
 }
 
 .mb-cost-value {

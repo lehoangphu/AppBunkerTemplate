@@ -56,7 +56,9 @@ done by **agents calling the API programmatically** (`POST /api/tasks/claim`, `D
 tasks. The dashboard's own fetches are same-origin, so they are authorised even when a token is set.
 
 The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
-**Completed** — Task, Owner, Completed, Running, Waiting, **Cost**. In every table the **Task** cell shows a
+**Completed** — Task, Owner, Completed, Running, Waiting, **Cost**. In every table the timestamp cell
+stacks the local timestamp over the task's model name (or the any-model label for legacy tasks). The
+**Task** cell shows a
 single line: the **target app name in bold** (from `payload.app`, falling back to `title`), prefixed
 in front of the auto-generated `payload.taskTitle`. Older tasks with no `taskTitle` show just the
 bold app name. A **new app** task also carries a small "new app" badge. The instruction and short
@@ -70,13 +72,9 @@ from **measured** spend is shown exactly (`$4.80`) while a **runtime-estimated**
 `~` and muted (`~$0.35`), so every completed task carries a cost even when the worker reported none.
 When the worker reports total LLM tokens, the count is shown on the same line as the cost (for
 example, `~$0.35 · 12,345 tokens`); older tasks without usage data keep showing only the cost.
-The model used for the task is rendered above the cost in the same cell; legacy any-model tasks show
-the any-model label. **The model name and the amount are two stacked rows of one cell, so alignment
-belongs to the column and never to either row.** `.mb-table td` (specificity 0,1,1) outranks a bare
-`.mb-col-cost` (0,1,0), so a `text-align` written on the column class silently loses on the cell
-while the same declaration on the inner `.mb-cost-model` div wins — which is exactly how the model
-name ended up flush right above an amount flush left. Both now inherit the table's left alignment,
-matching the `Cost` header and every other column.
+The model is shown in the timestamp cell for every board, so it is visible for pending and running
+tasks as well as completed ones. The cost cell contains only the amount, optional token count and
+measured-credit detail.
 
 **Stat** (to the right of Queue) is a read-only dashboard over the whole queue, served by one
 `GET /api/stats` call. At the top, eight **summary cards**: total tasks, pending, running, completed,
