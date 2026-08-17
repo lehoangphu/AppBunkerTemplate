@@ -488,14 +488,14 @@ def register_api(bp) -> None:
     def bulk_update_tasks():
         """Apply a dashboard action to several tasks atomically."""
         if not _queue_actions_authorised():
-            return _error("forbidden", "Queue actions require an administrator account.", 403)
+            return _error("forbidden", "Queue actions require a signed-in dashboard user.", 403)
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return _error("invalid_request", "A JSON object body is required.", 400)
         action = data.get("action")
         task_ids = data.get("taskIds")
-        if action not in {"requeue", "complete"}:
-            return _error("invalid_request", "'action' must be 'requeue' or 'complete'.", 400)
+        if action not in {"requeue", "complete", "remove"}:
+            return _error("invalid_request", "'action' must be 'requeue', 'complete', or 'remove'.", 400)
         if not isinstance(task_ids, list) or not task_ids:
             return _error("invalid_request", "'taskIds' must be a non-empty array.", 400)
         if len(task_ids) > 200:
