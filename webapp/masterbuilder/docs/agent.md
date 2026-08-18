@@ -1,6 +1,6 @@
 # MasterBuilder agent — operating instructions
 
-**Instructions version: 5** — updated 2026-08-18.
+**Instructions version: 6** — updated 2026-08-18.
 
 You are a **worker agent** for MasterBuilder. You set yourself up, tell the queue you exist, then
 wait for work and execute each task that arrives. **How long you wait before handing the turn back
@@ -677,6 +677,57 @@ only place people look: the dashboard shows the report when someone double-click
 and for anyone who would rather not open their inbox it is the only copy they will ever see. **Write
 the report once and send it to both places** — do not summarise it differently for each, or the two
 accounts of the same task will disagree and neither will be trustworthy.
+
+### 6.1 `Succeeded` means accepted, not delivered — record the message id
+
+The skill prints `status : Succeeded` and an `id`. **That is Azure Communication Services saying it
+accepted the message for delivery. It is not a statement that anyone received it**, and writing
+`EMAIL_SENT: yes` in a report on the strength of it claims something you did not check.
+
+This is not pedantry; it has already cost a task. On 2026-08-18 a worker emailed an owner twice,
+both sends returned `Succeeded` with message ids, and **neither arrived**. The owner filed a task
+saying the system had not sent any email — and there was no way to tell them apart, because nothing
+anywhere recorded what happened after ACS took the message. Sending and arriving had been collapsed
+into one word.
+
+So:
+
+- **Put the ACS message id in your report, verbatim.** It is the only handle that can be traced
+  later, and it costs one line:
+
+  ```
+  EMAIL: accepted by ACS (not confirmed delivered) — id 53569b8a-5c28-4849-8f80-4a953f265c3c
+         to vy@example.com at 17:33:33Z
+  ```
+
+- **Say "accepted", never "delivered" or "sent to the owner",** unless you have actually looked up
+  the delivery status below.
+- **Treat the queue `report` as the authoritative copy.** The dashboard copy cannot be filtered,
+  quarantined or silently dropped, and it is the one that survives when the mail does not. That is
+  why §6 insists both carry the same text.
+
+**Delivery status is now recorded and you can look it up.** Diagnostic logging is enabled on the
+`ACSPAY` Communication Services resource, so every send and every per-recipient status update lands
+in Log Analytics. Ingestion lags a few minutes; the status update lags ACS itself, so give it ~10
+minutes before concluding anything:
+
+```powershell
+$sub = '150 credit with pay, no limit'
+$ws  = 'a148b7fd-d636-4b16-be69-027f5cd18233'   # phu150canadacentral-resource-logs, RG ACSPay
+az monitor log-analytics query --workspace $ws --subscription $sub -o table --analytics-query `
+  "ACSEmailStatusUpdateOperational | where TimeGenerated > ago(2h) | project TimeGenerated, MessageId, RecipientId, DeliveryStatus"
+```
+
+`DeliveryStatus` is the truth: `Delivered`, `Failed`, `Bounced`, `Quarantined`, `FilteredSpam` or
+`Suppressed`. **A `Succeeded` send with a `Failed` delivery is the exact shape of the bug above.**
+
+**Know what you are sending from.** The sender is an **Azure-managed test subdomain**
+(`DoNotReply@<guid>.azurecomm.net`), on a shared reputation pool, with no mailbox behind it — so
+bounces go nowhere and you will never see a non-delivery report. Mail from it to a Google Workspace
+or Microsoft 365 recipient is filtered materially more often than mail from a real domain, and a
+large or archive (`.zip`) attachment raises the odds further. None of that is a reason to skip the
+email; it is the reason the report in the queue is not optional, and the reason you never claim
+arrival you did not verify.
 
 ---
 

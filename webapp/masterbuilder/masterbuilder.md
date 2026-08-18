@@ -206,6 +206,39 @@ So the report is stored and shown here too:
 - **It is bounded** at `store.REPORT_MAX_CHARS` (200k), so a looping worker cannot write an
   unbounded blob into a row the dashboard fetches on a double-click.
 
+### The stored report is the copy that cannot silently disappear
+
+The dashboard copy was originally justified as a convenience for someone who would rather not open
+their inbox. On 2026-08-18 it stopped being a convenience and became the reliable half of the pair.
+
+An owner filed a task saying the system had not sent any email when a Fate Reader task finished. It
+had: the worker's own session log shows two sends, at 16:32:53Z and 17:33:33Z, both returning ACS
+`status: Succeeded` with message ids `a00f75ff-…` and `53569b8a-…`. Neither reached the owner.
+Nothing in the platform could tell the two explanations apart, because:
+
+- **MasterBuilder never sends email itself.** There is no mail code in this app, by design — §6 of
+  `agent.md` makes it the worker's step, using the machine's `send-email` skill. So there is no
+  server-side send to inspect, no retry queue, and no log here.
+- **ACS `Succeeded` means accepted, not delivered**, and the `ACSPAY` resource had no diagnostic
+  settings and no Event Grid subscription, so nothing recorded delivery.
+- **The sender is an Azure-managed test subdomain with no mailbox**, so a rejection bounces to
+  nowhere and reaches no human.
+
+Three layers of silence stacked on one another, and the visible result was an owner and a worker
+holding contradictory accounts with no evidence between them. Two things came out of it:
+
+1. **Diagnostic logging is enabled on `ACSPAY`** into Log Analytics, so per-recipient
+   `DeliveryStatus` now exists. `AGENTS.md` has the query and the workspace id.
+2. **`agent.md` §6.1** requires the worker to write the ACS message id into the report and to say
+   *accepted* rather than *sent* unless it looked the delivery up. That is what makes the stored
+   report traceable: the row on the dashboard now carries the handle needed to find out what
+   happened to the mail.
+
+The asymmetry is the point. An email can be filtered, quarantined, rejected or dropped by a party
+none of this code controls; the stored report cannot. **When the two disagree, the dashboard is
+right** — so a report that is merely a summary of the email, rather than the same text, throws away
+the only account that is guaranteed to survive.
+
 
 
 Every task filed through `POST /api/tasks` gets a short **`payload.taskTitle`** stamped by the

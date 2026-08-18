@@ -1223,6 +1223,40 @@ verified sender — the primary's is rejected there. `acs_pool.from_env` therefo
 whose sender is missing**, treating a half-configured backup as no backup rather than a broken one.
 Failing over is invisible to the reader except for the `From` address, which necessarily changes.
 
+##### An accepted email is not a delivered one, and that used to be unobservable
+
+`begin_send(...).result()` returning `Succeeded` means **ACS accepted the message**. It says nothing
+about arrival, and until 2026-08-18 nothing on this platform recorded what happened next: the
+`ACSPAY` resource had **no diagnostic settings and no Event Grid subscription**, so the entire
+post-acceptance life of every message was invisible. A MasterBuilder worker emailed an app owner
+twice, got `Succeeded` and a message id both times, and neither mail arrived — the owner reported
+that the system "did not send any email", and there was no evidence anywhere that could agree or
+disagree with them.
+
+**Diagnostic logging is now enabled on `ACSPAY`** (`EmailSendMailOperational`,
+`EmailStatusUpdateOperational`, `EmailUserEngagementOperational`) into the Log Analytics workspace
+**`phu150canadacentral-resource-logs`** (workspace id `a148b7fd-d636-4b16-be69-027f5cd18233`,
+resource group `ACSPay`, subscription `150 credit with pay, no limit` — the same one the web app is
+in). Per-recipient `DeliveryStatus` is what tells you the truth:
+
+```powershell
+az monitor log-analytics query --workspace a148b7fd-d636-4b16-be69-027f5cd18233 `
+  --subscription '150 credit with pay, no limit' -o table --analytics-query `
+  "ACSEmailStatusUpdateOperational | where TimeGenerated > ago(1d) | project TimeGenerated, MessageId, RecipientId, DeliveryStatus"
+```
+
+Two properties of the setup make this worth keeping rather than treating as a one-off diagnosis:
+
+- **Both resources send from an Azure-managed subdomain** (`DoNotReply@<guid>.azurecomm.net`), which
+  is a shared-reputation *test* domain with **no mailbox behind it**. There is therefore no bounce
+  path at all — a rejection by the receiving server reaches nobody, and the log is the only place it
+  can ever show up.
+- **Ingestion lags.** The status update follows the send by up to a few minutes and Log Analytics
+  adds its own; allow ~10 minutes before reading a missing row as an answer.
+
+Anything that reports on an email it sent must say **accepted** and quote the message id, not claim
+delivery. `webapp/masterbuilder/docs/agent.md` §6.1 makes that a rule for every worker agent.
+
 ##### Why this exists: both primaries were already dead
 
 Discovered while building it, not predicted. The subscription **`MSFT Employee 150 with limit`** is
