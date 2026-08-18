@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from dataclasses import dataclass, field
 
 from . import relations, synthesis
@@ -76,6 +77,8 @@ from .synthesis import (
     RULESET_ID,
     VOID_CODES,
 )
+
+_log = logging.getLogger(__name__)
 
 # --- Families -------------------------------------------------------------------------------------
 
@@ -1288,9 +1291,19 @@ def provenance(chart: dict, period_index: int | None = None) -> dict:
 
     Deliberately small and free of the facts themselves: it is an identity, not a payload, so
     stamping it on every response costs nothing and a mismatch is one comparison.
+
+    **Phase 3C adds the three identities** (:mod:`fate_reader.snapshot`) alongside the original
+    fields. ``snapshotId`` keeps its exact old value and meaning — external consumers hold it — and
+    is deprecated in favour of ``semanticSnapshotId``, which covers the seven deterministic layers
+    it never did and excludes the source evidence it should never have carried. Publishing both is
+    what makes §18's "no silent identity redefinition" true rather than merely intended.
+
+    The unified block degrades to absent rather than failing: a provenance stamp must never be able
+    to cost a reader their chart, which is the same rule ``/api/chart`` already applies to this
+    whole function.
     """
     snapshot = report_snapshot(chart, period_index)
-    return {
+    stamp = {
         "snapshotId": snapshot["snapshotId"],
         "inputHash": snapshot["inputHash"],
         "rulesetId": snapshot["rulesetId"],
@@ -1301,15 +1314,34 @@ def provenance(chart: dict, period_index: int | None = None) -> dict:
         "reportStatus": snapshot["reportStatus"]["status"],
         "mixedLayerSynthesis": snapshot["reportStatus"]["mixedLayerSynthesis"],
     }
+    if period_index is not None:
+        # The unified snapshot is a snapshot of the whole report (§10), so a per-period stamp names
+        # the period it narrowed to and leaves the report-level identity to the report-level call
+        # rather than publishing a second, narrower "semantic snapshot" that would be a different
+        # thing wearing the same name.
+        return stamp
+    from . import snapshot as unified  # noqa: PLC0415 — avoids an import cycle at module load
+
+    try:
+        stamp.update(unified.identity(chart))
+    except Exception:  # noqa: BLE001 — an identity must never cost a reader their chart
+        _log.exception("fate_reader: unified semantic snapshot failed")
+    return stamp
 
 
 #: The keys that must be identical across every consumer of one chart. ``reportStatus`` is in the
 #: list on purpose: a consumer that quietly rendered an AUDITED badge from a DRAFT body would be a
 #: release-gate failure, not a cosmetic one.
+#:
+#: Phase 3C adds the three identities. ``semanticSnapshotId`` is the one that matters now —
+#: ``snapshotId`` is kept and still compared, because a consumer that agreed on the new id while
+#: disagreeing on the old one would mean the migration had left two calculators standing.
 PROVENANCE_KEYS = (
     "snapshotId", "inputHash", "rulesetId", "rulesetVersion",
     "relationRegistryVersion", "relationRegistryHash", "sourceRegistryHash",
     "reportStatus", "mixedLayerSynthesis",
+    "semanticSnapshotId", "snapshotSchemaVersion", "provenanceHash", "reportBuildId",
+    "legacySnapshotId", "componentHashes",
 )
 
 

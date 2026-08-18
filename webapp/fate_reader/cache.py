@@ -266,10 +266,28 @@ def _key(kind: str, lang: str, index, chart: dict) -> str:
     The signature is the chart *brief* the model actually reads — so any two charts that present the
     model with the same facts (and the same kind/index/language) correctly share a cached reading —
     plus the kind, its version, the period/aspect index and the language.
+
+    **And the report build identity** (Phase 3C §19). The brief alone was not enough, and the gap was
+    not theoretical: a reading cached before a doctrine edit, a registry version, a pattern
+    reclassification or a narrative-policy change was served unchanged afterwards, because none of
+    those things appear in the text the model is shown. ``report_build_id`` folds the semantic
+    snapshot, the source-evidence state and the composition versions into one value, so an entry
+    written under one build is **unreachable** under the next rather than merely unlikely to be hit.
+
+    Degrading to the old key when the identity cannot be computed is deliberate: a cache is an
+    optimisation, and it must not be able to cost a reader their reading. The consequence of the
+    fallback is a stale entry, which is exactly the pre-3C behaviour and no worse.
     """
     brief = llm._chart_brief(chart)  # noqa: SLF001 — the brief is the model's exact input.
     version = _KIND_VERSION.get(kind, 1)
-    raw = f"{kind}.v{version}\x1f{llm._norm_lang(lang)}\x1f{index}\x1f{brief}"  # noqa: SLF001
+    try:
+        from . import snapshot as unified  # noqa: PLC0415 — avoids an import cycle at module load
+
+        build = unified.report_build_id(chart)
+    except Exception:  # noqa: BLE001 — never let identity break a cache lookup
+        _log.exception("fate_reader: cache key could not read report_build_id")
+        build = ""
+    raw = f"{kind}.v{version}\x1f{llm._norm_lang(lang)}\x1f{index}\x1f{build}\x1f{brief}"  # noqa: SLF001
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 

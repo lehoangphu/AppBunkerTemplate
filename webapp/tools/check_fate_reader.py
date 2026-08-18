@@ -8440,6 +8440,537 @@ def check_llm_failover() -> None:
                 os.environ[name] = value
 
 
+def check_phase3c_unified_snapshot() -> None:
+    """(38) Phase 3C: one semantic identity, and two other identities it is not.
+
+    Every layer of the engine already stamped ``snapshot_id`` onto its records. Not one of them
+    helped *decide* it. ``canon.report_snapshot`` hashed the canonical facts, the ruleset and the
+    registries, and the seven layers built on top of that — foundation, palace contexts, palace
+    states, Pattern Registry V2 results, star families and descriptive configurations, the
+    qualification pass, and Bát Tự — merely quoted the answer back. So a reading could have changed
+    its pattern matches, its palace states or its whole Bát Tự and kept the *same* snapshot id, and
+    every consistency check in this file would have gone on passing. That is the defect this phase
+    exists to close, and it is invisible by construction: nothing looks wrong when an id that was
+    never going to move does not move.
+
+    Three things are checked here, and the third is the one that makes the first two worth having:
+
+    1. **The id covers everything deterministic.** Each of the eleven components genuinely
+       participates — proved by mutation, not by reading the constant list.
+    2. **The id covers nothing else.** A page number, a display name, a note or a timestamp must not
+       move it; those belong to ``provenance_hash`` and ``report_build_id``, which must move.
+    3. **The identity is not an input to itself.** Every record id in this app is
+       ``<kind>:<snapshot_id>:<layer>:<concept>``, and some of them are nested inside a geometry
+       blob, so a naive hash of the layers would have hashed the very id it was deriving. The build
+       verifies that the components are identical whichever identity the layers carry.
+    """
+    from fate_reader import snapshot as sn  # noqa: PLC0415
+    from fate_reader import (  # noqa: PLC0415
+        cache as fr_cache, pattern_engine_v2 as e2, pattern_registry_v2 as v2, qualification as ql,
+    )
+    import dataclasses  # noqa: PLC0415
+    import os  # noqa: PLC0415
+
+    base_chart = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    sn.clear_cache()
+    base = sn.build(base_chart, verify_binding=True)
+
+    # -- §3/§4: the aggregate exists and every declared component is in it ---------------------------
+    check(
+        base.schema_version == 2 and base.schema_id == "FR_UNIFIED_SEMANTIC_SNAPSHOT",
+        f"3C: snapshot schema phải là FR_UNIFIED_SEMANTIC_SNAPSHOT v2, đang là "
+        f"{base.schema_id} v{base.schema_version}",
+    )
+    for name in sn.SEMANTIC_COMPONENTS:
+        check(
+            bool(base.component_hashes.get(name)),
+            f"3C: component {name} không có hash — không tham gia semantic identity",
+        )
+    for layer in ("foundation_context", "palace_context_set", "ontology_set", "qualification_set"):
+        check(
+            getattr(base, layer) is not None,
+            f"3C: snapshot không giữ lớp {layer} — consumer sẽ phải tự dựng lại (vi phạm §11)",
+        )
+    check(len(base.palace_main_star_states) == 12,
+          f"3C: phải có 12 trạng thái chính tinh, đang có {len(base.palace_main_star_states)}")
+
+    # -- §13: every record carries the unified identity, not a placeholder or a stale one ------------
+    bound_records = [
+        ("NatalPalaceContextSet", base.palace_context_set),
+        ("NatalFoundationContext", base.foundation_context),
+        ("NatalOntologySet", base.ontology_set),
+        ("PatternQualificationSet", base.qualification_set),
+    ]
+    for label, record in bound_records:
+        check(
+            getattr(record, "snapshot_id", "") == base.semantic_snapshot_id,
+            f"3C §13: {label} mang snapshot {getattr(record, 'snapshot_id', '')!r}, "
+            f"phải là {base.semantic_snapshot_id!r}",
+        )
+    for match in base.ontology_set.pattern_matches:
+        check(
+            sn.PENDING_IDENTITY not in match.pattern_match_id,
+            f"3C §13: {match.pattern_id} còn mang identity tạm — snapshot chưa được gắn lại",
+        )
+    for state in base.palace_main_star_states:
+        check(state.snapshot_id == base.semantic_snapshot_id,
+              f"3C §13: PalaceMainStarStateFact mang snapshot khác report")
+
+    # -- §14: Bát Tự is in the same semantic universe ------------------------------------------------
+    check(
+        bool(base.bazi.get("pillars")) and len(base.bazi["pillars"]) == 4,
+        "3C §14: BaziSnapshot phải mang đủ tứ trụ",
+    )
+    check(
+        bool(base.bazi.get("luckRun", {}).get("pillars")),
+        "3C §14: BaziSnapshot phải mang đại vận Bát Tự mà bản luận dùng",
+    )
+    check(
+        base.bazi["rulesets"]["layer"] == layers.BAZI_LAYER,
+        "3C §14: BaziSnapshot phải khai đúng lớp bazi_luck_pillar",
+    )
+    bazi_moved = sn.build(
+        tuvi.build_chart(6, 5, 1987, 10, "nam", 2026).to_dict()
+    ).component_hashes["bazi"]
+    check(
+        bazi_moved != base.component_hashes["bazi"],
+        "3C §14: đổi giới tính không làm đổi hash Bát Tự — đại vận Bát Tự không nằm trong identity",
+    )
+
+    # -- §15: the two ten-year systems stay separate -------------------------------------------------
+    check(
+        set(base.period_refs) == {periods.SYSTEM_TUVI_DECADE, periods.SYSTEM_BAZI_LUCK_PILLAR},
+        f"3C §15: period model phải tách đúng hai hệ, đang là {sorted(base.period_refs)}",
+    )
+    for row in base.period_refs[periods.SYSTEM_TUVI_DECADE]:
+        check(row["ageSystem"] == periods.AGE_TUOI_MU,
+              "3C §15: đại vận Tử Vi phải dùng tuổi mụ trong identity")
+    for row in base.period_refs[periods.SYSTEM_BAZI_LUCK_PILLAR]:
+        check(row["ageSystem"] == periods.AGE_DECIMAL,
+              "3C §15: đại vận Bát Tự phải dùng tuổi thập phân trong identity")
+    # …and a period label is display, so it must not be inside the hash.
+    period_blob = sn.canonical_json(base.period_refs)
+    for prose in ("spanVi", "label"):
+        check(prose not in period_blob,
+              f"3C §5: period identity còn mang {prose} — nhãn hiển thị không được vào semantic id")
+
+    # -- §23 change sensitivity: the id moves when the astrology moves --------------------------------
+    sensitivity = [
+        ("giờ sinh", (6, 5, 1987, 12, "nữ", 2026)),
+        ("giới tính", (6, 5, 1987, 10, "nam", 2026)),
+        ("ngày sinh", (7, 5, 1987, 10, "nữ", 2026)),
+        ("năm xem", (6, 5, 1987, 10, "nữ", 2027)),
+        ("lá số khác", (5, 2, 1992, 5, "nam", 2026)),
+    ]
+    for label, args in sensitivity:
+        other = sn.build(tuvi.build_chart(*args).to_dict())
+        check(
+            other.semantic_snapshot_id != base.semantic_snapshot_id,
+            f"3C §23: đổi {label} không làm đổi semantic_snapshot_id — identity không phủ dữ kiện đó",
+        )
+        check(
+            other.provenance_hash == base.provenance_hash,
+            f"3C §6: đổi {label} làm đổi provenance_hash — bằng chứng nguồn không phụ thuộc lá số",
+        )
+        check(
+            other.report_build_id != base.report_build_id,
+            f"3C §20: đổi {label} không làm đổi report_build_id",
+        )
+
+    # §16 — the viewing year is an annual fact, so it must move the id and only the annual components.
+    annual = sn.build(tuvi.build_chart(6, 5, 1987, 10, "nữ", 2027).to_dict())
+    moved = {n for n in sn.SEMANTIC_COMPONENTS
+             if annual.component_hashes[n] != base.component_hashes[n]}
+    check(
+        "chart_facts" in moved,
+        "3C §16: đổi năm xem không làm đổi chart_facts — dữ kiện lưu niên không nằm trong identity",
+    )
+    check(
+        not (moved - {"input_identity", "chart_facts"}),
+        f"3C §16: đổi năm xem làm xê dịch cả {sorted(moved)} — chỉ lớp lưu niên được đổi",
+    )
+
+    # -- §24 non-semantic stability: the id must NOT move for evidence or wording ---------------------
+    original_sources = dict(canon.FACT_SOURCES)
+    key = sorted(canon.FACT_SOURCES)[0]
+    canon.FACT_SOURCES[key] = f"{canon.FACT_SOURCES[key]}#tr.221"
+    sn.clear_cache()
+    paged = sn.build(base_chart)
+    canon.FACT_SOURCES.clear()
+    canon.FACT_SOURCES.update(original_sources)
+    sn.clear_cache()
+    check(
+        paged.semantic_snapshot_id == base.semantic_snapshot_id,
+        "3C §6/§24 (M5): khóa số trang làm đổi semantic_snapshot_id — nguồn không phải ngữ nghĩa",
+    )
+    check(
+        paged.provenance_hash != base.provenance_hash,
+        "3C §24: khóa số trang KHÔNG làm đổi provenance_hash — bằng chứng không được ghi lại",
+    )
+    check(
+        paged.report_build_id != base.report_build_id,
+        "3C §20: đổi provenance không làm đổi report_build_id",
+    )
+
+    concept_id = sorted(v2.CONCEPTS)[0]
+    concept = v2.CONCEPTS[concept_id]
+    v2.CONCEPTS[concept_id] = dataclasses.replace(
+        concept, display_name_vi=f"{concept.display_name_vi} (đã sửa chữ)"
+    )
+    sn.clear_cache()
+    reworded = sn.build(base_chart)
+    v2.CONCEPTS[concept_id] = concept
+    sn.clear_cache()
+    check(
+        reworded.semantic_snapshot_id == base.semantic_snapshot_id,
+        "3C §24 (M6): đổi tên hiển thị làm đổi semantic_snapshot_id — chữ nghĩa không phải ngữ nghĩa",
+    )
+    check(
+        reworded.provenance_hash != base.provenance_hash,
+        "3C (M13): đổi metadata registry không làm đổi provenance_hash — metadata hash bị bỏ quên",
+    )
+    check(
+        sn.build(base_chart).semantic_snapshot_id == base.semantic_snapshot_id,
+        "3C: bỏ đột biến ra mà identity không quay lại — hash không tất định",
+    )
+
+    # -- §8/§22 clean room: a second, fresh interpreter must agree ------------------------------------
+    import subprocess  # noqa: PLC0415
+
+    probe = (
+        "import sys; sys.path.insert(0, r'%s');"
+        "from fate_reader import tuvi, snapshot as sn;"
+        "s = sn.build(tuvi.build_chart(6,5,1987,10,'nữ',2026).to_dict());"
+        "print(s.semantic_snapshot_id, s.provenance_hash, s.report_build_id);"
+        "print(' '.join(s.component_hashes[n] for n in sn.SEMANTIC_COMPONENTS))"
+        % str(Path(__file__).resolve().parents[1])
+    )
+    runs = []
+    for _ in range(2):
+        result = subprocess.run(  # noqa: S603
+            [sys.executable, "-c", probe],
+            capture_output=True, text=True, encoding="utf-8",
+            env={**os.environ, "PYTHONHASHSEED": "random", "PYTHONIOENCODING": "utf-8"},
+        )
+        check(result.returncode == 0, f"3C §22: clean-room run lỗi: {result.stderr[-400:]}")
+        if result.returncode == 0:
+            runs.append(result.stdout.strip().splitlines())
+    if len(runs) == 2:
+        check(runs[0] == runs[1],
+              f"3C §22: hai tiến trình sạch cho hai kết quả khác nhau: {runs[0]} ≠ {runs[1]}")
+        check(
+            runs[0][0].split()[0] == base.semantic_snapshot_id,
+            f"3C §22: tiến trình sạch cho {runs[0][0].split()[0]}, tiến trình này cho "
+            f"{base.semantic_snapshot_id} — PYTHONHASHSEED đang lọt vào identity",
+        )
+
+    # No wall-clock anywhere in the identity: §8 and §20 both forbid it, and a timestamp is the one
+    # impurity that passes every same-process test and fails in production a day later.
+    identity_blob = sn.canonical_json(
+        {
+            "components": base.component_hashes,
+            "build": base.report_build_components,
+            "input": base.input_identity,
+            "bazi": base.bazi,
+            "periods": base.period_refs,
+        }
+    )
+    for stamp in ("createdAt", "generatedAt", "timestamp", "renderedAt", "builtAt"):
+        check(stamp not in identity_blob, f"3C §8: identity chứa trường thời gian {stamp!r}")
+    check(
+        re.search(r"\d{4}-\d{2}-\d{2}", identity_blob) is None,
+        "3C §8: identity chứa một ngày ISO — cùng một lá số sẽ đổi id vào ngày mai",
+    )
+
+    # -- §25 cross-consumer: every consumer resolves the same identity --------------------------------
+    try:
+        import app as flask_app  # noqa: PLC0415
+    except TypeError as exc:
+        if sys.version_info < (3, 10):
+            print(f"  [skipped] check_phase3c_unified_snapshot: app import needs ≥3.10: {exc}")
+            return
+        raise
+
+    client = flask_app.app.test_client()
+    response = client.post(
+        "/fate_reader/api/chart",
+        json={"day": 6, "month": 5, "year": 1987, "hour": 10, "gender": "nữ", "viewYear": 2026},
+    )
+    check(response.status_code == 200, f"3C §25: /api/chart trả {response.status_code}")
+    api_stamp = ((response.get_json() or {}).get("chart") or {}).get("provenance") or {}
+
+    basis = synthesis.reading_basis(base_chart)
+    claim_set = claims.build(base_chart)
+    from tools import fate_reader_audit_artifacts as artifacts  # noqa: PLC0415
+
+    consumers = {
+        "/api/chart": api_stamp.get("semanticSnapshotId"),
+        "canon.provenance": canon.provenance(base_chart).get("semanticSnapshotId"),
+        "appendix (reading_basis)": (basis.get("provenance") or {}).get("semanticSnapshotId"),
+        "audit artifacts": (
+            artifacts.build()["execution_trace"]["provenance"].get("semanticSnapshotId")
+        ),
+        "claims": claim_set.semantic_snapshot_id,
+        "snapshot.build": base.semantic_snapshot_id,
+    }
+    for name, value in consumers.items():
+        check(
+            value == base.semantic_snapshot_id,
+            f"3C §25 (M9): {name} khai semantic snapshot {value!r}, bản chuẩn là "
+            f"{base.semantic_snapshot_id!r} — hai consumer không cùng một vũ trụ ngữ nghĩa",
+        )
+    for name, value in {
+        "/api/chart": api_stamp.get("reportBuildId"),
+        "appendix": (basis.get("provenance") or {}).get("reportBuildId"),
+    }.items():
+        check(value == base.report_build_id,
+              f"3C §25: {name} khai report_build_id khác bản chuẩn")
+
+    # §21 — the identities are published in the audit appendix, not in the reader's narrative.
+    from fate_reader import api as fr_api  # noqa: PLC0415
+
+    rendered = fr_api._basis_section({"chartData": base_chart, "sections": []}, "vi")  # noqa: SLF001
+    check(rendered is not None, "3C §21: phụ lục không dựng được")
+    if rendered is not None:
+        blob = "\n".join(rendered["lines"])
+        for label, value in (
+            ("semantic snapshot", base.semantic_snapshot_id),
+            ("provenance", base.provenance_hash),
+            ("report build", base.report_build_id),
+        ):
+            check(value in blob, f"3C §21: phụ lục không in {label}")
+        for name in sn.SEMANTIC_COMPONENTS:
+            check(base.component_hashes[name] in blob,
+                  f"3C §9: phụ lục không in component hash {name}")
+
+    # -- §26 stale object: mixing two snapshots is a hard failure -------------------------------------
+    other_chart = tuvi.build_chart(5, 2, 1992, 5, "nam", 2026).to_dict()
+    other = sn.build(other_chart)
+    for label, left, right in (
+        ("PatternMatch A + claim builder B", base.semantic_snapshot_id, other.semantic_snapshot_id),
+        ("BaziSnapshot A + TuVi B", base.component_hashes["bazi"], other.component_hashes["bazi"]),
+    ):
+        raised = False
+        try:
+            sn.assert_same_snapshot(left, right, label)
+        except sn.StaleSnapshotReference:
+            raised = True
+        check(raised, f"3C §26: {label} không bị chặn — bản ghi cũ dùng lại được ở snapshot khác")
+    raised = False
+    try:
+        claims.build(other_chart).assert_bound_to(base.semantic_snapshot_id)
+    except sn.StaleSnapshotReference:
+        raised = True
+    check(raised, "3C §12 (M14): claim của snapshot A được nhận ở snapshot B")
+    # …and an empty binding must fail too, or a degraded build would silently pass every check.
+    raised = False
+    try:
+        sn.assert_same_snapshot("", base.semantic_snapshot_id, "binding rỗng")
+    except sn.StaleSnapshotReference:
+        raised = True
+    check(raised, "3C §12: binding rỗng vẫn qua được assert — hướng suy biến không an toàn")
+    for match in base.ontology_set.pattern_matches[:1]:
+        raised = False
+        try:
+            sn.assert_bound(match, other)
+        except sn.StaleSnapshotReference:
+            raised = True
+        check(raised, "3C §26: PatternMatch của snapshot A không bị chặn ở snapshot B")
+        sn.assert_bound(match, base, "PatternMatch")  # the positive case must not raise
+
+    # -- §19 cache keys ------------------------------------------------------------------------------
+    key_a = fr_cache._key("aspects", "vi", 0, base_chart)  # noqa: SLF001
+    key_b = fr_cache._key("aspects", "vi", 0, other_chart)  # noqa: SLF001
+    check(key_a != key_b, "3C §19: hai lá số dùng chung một cache key")
+    canon.FACT_SOURCES[key] = f"{canon.FACT_SOURCES[key]}#tr.999"
+    sn.clear_cache()
+    key_after = fr_cache._key("aspects", "vi", 0, base_chart)  # noqa: SLF001
+    canon.FACT_SOURCES.clear()
+    canon.FACT_SOURCES.update(original_sources)
+    sn.clear_cache()
+    check(
+        key_after != key_a,
+        "3C §19 (M10): cache key không đổi khi report_build_id đổi — bản luận cũ vẫn phục vụ được "
+        "sau khi đổi học thuyết, đúng lỗi mà key này được sinh ra để chặn",
+    )
+    check(
+        fr_cache._key("aspects", "vi", 0, base_chart) == key_a,  # noqa: SLF001
+        "3C §19: cache key không tất định",
+    )
+
+    # -- §28 mutations M1–M14: each one must be killed by an assertion above or here ------------------
+    #
+    # M1–M4 and M11 are the "is this component really in the id?" family, and they are checked by
+    # *removing* the component's hash from the derivation rather than by reading the constant tuple —
+    # a list that names a component proves nothing about whether the code uses it.
+    for code, component in (
+        ("M1", "palace_contexts"),
+        ("M2", "patterns"),
+        ("M3", "bazi"),
+        ("M4", "periods"),
+        ("M11", "chart_facts"),
+        ("M1b", "palace_states"),
+        ("M2b", "star_families"),
+        ("M2c", "descriptive_configurations"),
+        ("M3b", "qualifications"),
+        ("M4b", "foundation"),
+        ("M11b", "input_identity"),
+    ):
+        omitted = dict(base.component_hashes)
+        omitted[component] = "0000000000000000"
+        check(
+            sn._semantic_id(  # noqa: SLF001
+                omitted, base.ruleset_id, base.ruleset_version
+            ) != base.semantic_snapshot_id,
+            f"3C §28 {code}: bỏ {component} khỏi hash mà semantic_snapshot_id không đổi — "
+            f"lớp này chỉ THAM CHIẾU snapshot chứ không tham gia tạo ra nó",
+        )
+
+    # M2/M13 — the pattern component must carry the registry's *semantic* hash, never its metadata one.
+    patterns_blob = sn.canonical_json(
+        sn._component_patterns(base.ontology_set)  # noqa: SLF001
+    )
+    check(
+        v2.MANIFEST.semantic_hash in patterns_blob,
+        "3C §28 M2: component cách cục không mang semantic hash của registry V2",
+    )
+    check(
+        v2.MANIFEST.hash not in patterns_blob,
+        "3C §28 M13: component cách cục mang METADATA hash của registry — đúng thứ S2.7 đã tách ra, "
+        "và là cách kín đáo nhất để một lần đổi chữ trở thành một lần đổi ngữ nghĩa",
+    )
+    check(
+        v2.MANIFEST.hash in sn.canonical_json(sn._provenance_state()),  # noqa: SLF001
+        "3C §6: metadata hash của registry không nằm trong provenance — nó phải ở đâu đó",
+    )
+
+    # M7 — an astrology fact that moves must move the id. Checked at the fact layer, not the input:
+    # the input tests above could all be satisfied by hashing the birth data alone.
+    facts_only = dict(base.component_hashes)
+    facts_only["chart_facts"] = sn.digest({"mutated": True})
+    check(
+        sn._semantic_id(  # noqa: SLF001
+            facts_only, base.ruleset_id, base.ruleset_version
+        ) != base.semantic_snapshot_id,
+        "3C §28 M7: đổi dữ kiện chuẩn mà semantic_snapshot_id không đổi",
+    )
+
+    # M8 — a stale PatternMatch is structurally detectable, because its id is snapshot-scoped.
+    check(
+        all(base.semantic_snapshot_id in m.pattern_match_id
+            for m in base.ontology_set.pattern_matches),
+        "3C §28 M8: pattern_match_id không mang snapshot — bản ghi cũ không phân biệt được",
+    )
+
+    # M12 — the build id must not contain a timestamp: two builds a moment apart must agree.
+    sn.clear_cache()
+    check(
+        sn.build(base_chart).report_build_id == base.report_build_id,
+        "3C §28 M12: report_build_id đổi giữa hai lần dựng — có dấu thời gian lọt vào",
+    )
+
+    # -- §18 migration map ---------------------------------------------------------------------------
+    mapping = sn.migration_map()
+    check(bool(mapping.get("fields")), "3C §18: không có migration map")
+    legacy = {row["legacy"]: row for row in mapping["fields"]}
+    check(
+        "provenance.snapshotId" in legacy
+        and legacy["provenance.snapshotId"]["meaningChanged"] is False,
+        "3C §18: snapshotId cũ bị định nghĩa lại trong im lặng",
+    )
+    check(
+        base.legacy_snapshot_id == canon.report_snapshot(base_chart)["snapshotId"],
+        "3C §18: legacySnapshotId không còn bằng giá trị cũ — consumer bên ngoài sẽ hỏng",
+    )
+    check(
+        base.legacy_snapshot_id != base.semantic_snapshot_id,
+        "3C: id cũ và id mới trùng nhau — nghĩa là identity mới không phủ thêm gì",
+    )
+    policy = sn.identity_policy()
+    check(
+        set(policy["identities"]) == {
+            "semantic_snapshot_id", "provenance_hash", "report_build_id"
+        },
+        "3C §7: identity policy phải khai đúng ba identity",
+    )
+    check(
+        policy["identities"]["semantic_snapshot_id"]["components"] == list(sn.SEMANTIC_COMPONENTS),
+        "3C §7: policy khai khác với thứ code thực sự dùng",
+    )
+
+    # -- §8 canonicalisation: the serialiser itself ---------------------------------------------------
+    check(
+        sn.digest({"a": 1, "b": 2}) == sn.digest({"b": 2, "a": 1}),
+        "3C §8: thứ tự khóa làm đổi hash",
+    )
+    check(
+        sn.digest({"s": {3, 1, 2}}) == sn.digest({"s": {2, 3, 1}}),
+        "3C §8: thứ tự duyệt set làm đổi hash",
+    )
+    check(sn.digest({"f": 0.0}) == sn.digest({"f": -0.0}), "3C §8: -0.0 và 0.0 cho hai hash")
+    check(
+        sn.digest({"snapshotId": "A", "x": 1}) == sn.digest({"snapshotId": "B", "x": 1}),
+        "3C §8: khóa identity chưa bị loại khỏi hash — id sẽ là đầu vào của chính nó",
+    )
+    raised = False
+    try:
+        sn.digest({"f": float("nan")})
+    except sn.SnapshotError:
+        raised = True
+    check(raised, "3C §8: float không ổn định (nan) không bị từ chối")
+    raised = False
+    try:
+        sn.digest({"o": object()})
+    except sn.SnapshotError:
+        raised = True
+    check(raised, "3C §8: đối tượng không tuần tự hóa được lọt vào hash (địa chỉ bộ nhớ)")
+    check(
+        sn._scrub({"id": "pattern_match:ABC:NATAL:X"}, "ABC")  # noqa: SLF001
+        == {"id": f"pattern_match:{sn.SCOPE_TOKEN}:NATAL:X"},
+        "3C: địa chỉ có gắn snapshot không được trung hòa — vòng lặp identity sẽ quay lại",
+    )
+
+    # -- §27 no astrology drift: the pre-3C answers are untouched --------------------------------------
+    #
+    # The whole phase is identity plumbing, so the surrounding checks in this file are the real
+    # regression gate. What is asserted here is the specific promise §2 makes: the legacy snapshot
+    # and everything under it are byte-identical to what they were, so nothing downstream of them can
+    # have moved either.
+    for day, month, year, hour, gender, view in CASES:
+        chart = tuvi.build_chart(day, month, year, hour, gender, view).to_dict()
+        label = f"{day}/{month}/{year} {hour}h {gender} xem {view}"
+        legacy_snapshot = canon.report_snapshot(chart)
+        unified = sn.build(chart)
+        check(
+            unified.legacy_snapshot_id == legacy_snapshot["snapshotId"],
+            f"3C §27: {label} — snapshot cũ đã xê dịch, phase này không được đụng vào nó",
+        )
+        check(
+            unified.ruleset_id == legacy_snapshot["rulesetId"]
+            and unified.ruleset_version == legacy_snapshot["rulesetVersion"],
+            f"3C §27: {label} — ruleset đã đổi",
+        )
+        # The V2 detection result is the most valuable thing not to have moved, so it is compared
+        # against a set built the old way, outside the snapshot.
+        _, independent = e2.natal_reading_model_v2(chart)
+        check(
+            sorted((m.pattern_id, m.completeness) for m in independent.pattern_matches)
+            == sorted((m.pattern_id, m.completeness)
+                      for m in unified.ontology_set.pattern_matches),
+            f"3C §27: {label} — PatternMatch đi qua snapshot khác với PatternMatch dựng thẳng",
+        )
+        check(
+            unified.qualification_set.counts()["observedIngredients"]
+            == ql.natal_qualification_set(chart, independent).counts()["observedIngredients"],
+            f"3C §27: {label} — số nguyên liệu định phẩm đã đổi",
+        )
+
+    print(
+        f"  phase3c — {len(sn.SEMANTIC_COMPONENTS)} semantic component, "
+        f"semantic {base.semantic_snapshot_id} / provenance {base.provenance_hash} / "
+        f"build {base.report_build_id}, legacy {base.legacy_snapshot_id} giữ nguyên."
+    )
+
 def main() -> int:
     check_llm_failover()
     check_brightness_table()
@@ -8465,6 +8996,7 @@ def main() -> int:
     check_s25_pattern_ontology()
     check_s26_pattern_semantic_correction()
     check_s27_pattern_data_model()
+    check_phase3c_unified_snapshot()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()

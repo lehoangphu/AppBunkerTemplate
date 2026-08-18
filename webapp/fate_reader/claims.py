@@ -61,11 +61,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import unicodedata
 from dataclasses import dataclass, field
 
 from . import canon, patterns, pattern_registry_v2 as v2, relations, sources, synthesis
+
+_log = logging.getLogger(__name__)
 
 # --- Tokens ---------------------------------------------------------------------------------------
 
@@ -712,6 +715,18 @@ class ClaimSet:
     rejected: list[RejectedClaim]
     ruleset_id: str = ""
     ruleset_version: str = ""
+    #: Phase 3C §12 — the unified semantic identity this whole set is bound to.
+    #:
+    #: ``snapshot_id`` above is the legacy ``canon.report_snapshot`` id and keeps its exact meaning,
+    #: because every ``claim_id`` in the set is derived from it and external readers hold those. This
+    #: is the binding that actually answers "may this claim be used in this report?" — the invariant
+    #: is ``claim_set.semantic_snapshot_id == report.semantic_snapshot_id``, and
+    #: :meth:`assert_bound_to` is how a consumer asks rather than assumes. A claim built for one
+    #: semantic state cannot be reused in another even when the two share a legacy id, which is
+    #: possible precisely because the legacy id never covered seven of the layers.
+    semantic_snapshot_id: str = ""
+    #: The evidence state the claims' source citations were resolved against (§6).
+    provenance_hash: str = ""
     #: S2.7 — facts a claim may cite that the snapshot does not *store* because they are **derived**
     #: from facts it does. Today that is exactly ``palace_main_star_state``: a count of resident
     #: chính tinh in one cung, computed from ``star_position`` facts of the same board. They are
@@ -722,6 +737,20 @@ class ClaimSet:
 
     def get(self, claim_id: str) -> ApprovedClaim | None:
         return self.approved.get(claim_id)
+
+    def assert_bound_to(self, semantic_snapshot_id: str) -> None:
+        """§12's invariant, executable: this set may only be rendered into *that* report.
+
+        A hard failure, never a warning. A claim built for snapshot A carries facts that snapshot B
+        may not contain at all, so rendering it into B's document produces a technical assertion with
+        nothing behind it — which is precisely the class of defect the claim layer exists to make
+        impossible, one level up.
+        """
+        from . import snapshot as unified  # noqa: PLC0415 — avoids an import cycle at module load
+
+        unified.assert_same_snapshot(
+            self.semantic_snapshot_id, str(semantic_snapshot_id), "ClaimSet"
+        )
 
     def by_kind(self, kind: str) -> list[ApprovedClaim]:
         return [c for c in self.approved.values() if c.kind == kind]
@@ -1068,7 +1097,35 @@ def build(chart: dict, period_index: int | None = None) -> ClaimSet:
         ruleset_id=snapshot["rulesetId"],
         ruleset_version=snapshot["rulesetVersion"],
         derived_facts=derived_facts,
+        **_unified_binding(chart, period_index),
     )
+
+
+def _unified_binding(chart: dict, period_index: int | None) -> dict:
+    """Phase 3C §12 — the semantic identity and evidence state this claim set is valid for.
+
+    Empty for a per-period set: the unified snapshot is a snapshot of the whole report (§10), so a
+    period-scoped set has no report-level semantic identity of its own and must not borrow one — a
+    claim carrying an identity it does not actually belong to is worse than a claim carrying none,
+    because :meth:`ClaimSet.assert_bound_to` would then pass on it.
+
+    Degrades to empty rather than raising, for the same reason ``canon.provenance`` does: an identity
+    must never be able to cost a reader their reading. An empty binding fails
+    :meth:`assert_bound_to` loudly, which is the safe direction.
+    """
+    if period_index is not None:
+        return {}
+    from . import snapshot as unified  # noqa: PLC0415 — avoids an import cycle at module load
+
+    try:
+        built = unified.build(chart)
+    except Exception:  # noqa: BLE001
+        _log.exception("fate_reader: claim set could not bind to the unified snapshot")
+        return {}
+    return {
+        "semantic_snapshot_id": built.semantic_snapshot_id,
+        "provenance_hash": built.provenance_hash,
+    }
 
 
 # --- The one place prose is still inspected -------------------------------------------------------

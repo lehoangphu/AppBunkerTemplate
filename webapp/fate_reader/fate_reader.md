@@ -28,6 +28,7 @@ webapp/fate_reader/
   relations.py                      # CANONICAL EARTHLY BRANCH RELATIONS: the one table for quan hệ địa chi — lục hợp / lục xung / tam hợp / lục hại / tương hình (tam hình, vô lễ, tự hình) / tương phá — with a declared precedence, a participants[] group model (1–3 branches, so tự hình and tam hình are expressible), directed edges where the doctrine has them, MEMBERSHIP / PARTIAL / COMPLETE formations evaluated against named occurrences, a versioned + content-hashed registry contract (35 groups, counts asserted), and the two questions kept apart: resolve_pair_relations (membership) vs resolve_group_status → RelationGroupMatch (completion on DISTINCT members, delegating to formation_for so there is one completion algorithm). Consumers read view()/relation_codes(), never the headline alone. Imports nothing but the branch names, so every layer can read it
   periods.py                        # the CANONICAL PERIOD: PeriodRef, the one source of every age→year span. TUVI_DECADE runs on tuổi mụ (birth_year + age − 1) and is refused at construction unless it covers exactly 10 ages and 10 years; BAZI_LUCK_PILLAR runs on decimal solar-term age and is a different type, so the two clocks can never be printed into one range
   canon.py                          # the CANONICAL FACT LAYER: locked, structured facts with stable fact_ids — star_position, flanked_branch (geometry only, refuses a palace name at construction), palace_mapping (the only family that names a palace, one per layer, via the one resolver), branch_relation (re-exports relations.py as the canonical API; every fact carries its layerSignature/mixedLayer and its groups' completion status), void_position, transformation — plus pillar_relations (what a chi is to the tứ trụ, the answer that did not exist), transformation_label (the only thing allowed to join a hóa to a star) and report_snapshot (one immutable, content-addressed ReportCalculationSnapshot per report)
+  snapshot.py                       # PHASE 3C — the UNIFIED SEMANTIC SNAPSHOT and the three identities: UnifiedSemanticSnapshot composes all eleven deterministic components (input identity, chart facts, foundation, palace contexts, palace states, Pattern V2 results, star families, descriptive configurations, qualification observations, Bát Tự, periods) and derives semantic_snapshot_id from their hashes — so a layer that used to merely REFERENCE the snapshot now helps decide it. Keeps three identities apart: semantic_snapshot_id (what the chart MEANS), provenance_hash (what evidence supports it — source ids, status, edition, page) and report_build_id (semantics + provenance + composition/narrative/renderer versions). Canonical serialisation strips identity keys at any depth and neutralises snapshot-scoped addresses, so the id is provably not an input to itself; build(verify_binding=True) asserts it. Also owns bazi_snapshot() — Bát Tự had no snapshot object at all before this — plus identity_policy() and migration_map()
   foundation.py                     # PHASE 1 — the foundation facts SECTION 2 rests on: YinYangProfile (âm/dương × giới tính → chiều đại vận), MenhCucRelationFact (the 25-pair ngũ hành matrix), TuViTrangSinhFact (the cục-keyed twelve-stage ring, kept a *different type* from the Bát Tự one), the ContextFacet status vocabulary (PRESENT / ABSENT / NOT_APPLICABLE / NOT_EVALUATED / SOURCE_PENDING) and NatalFoundationContext. References canonical facts; copies none. Also the single source of the Cục → Trường Sinh start table that tuvi.py imports
   section2.py                       # PHASE 1 — "Nền tảng tổng thể" as a four-part section built from those facts, each clause carrying a claim
   palace_context.py                 # PHASE 2 — the READ MODEL for reading one cung: PalaceRef, LayerScope, PalaceFacet, BorrowedStarFact, PalaceReadingContext (bản cung / tam hợp / xung chiếu / giáp cung / tứ hóa / Tuần–Triệt / mượn sao / cách cục), PalaceContextCompleteness and NatalPalaceContextSet (exactly twelve). Cites canonical fact ids, recomputes nothing, and keeps the Tử Vi palace trine a different type from the Bát Tự branch tam hợp
@@ -5162,3 +5163,187 @@ page · `FR_S27_F3` the Kình–Đà transformation-pattern architecture · `FR_
 pattern families · `FR_S27_F5` page locking, which is now the *only* thing between every
 `ConfigurationProvenance` and `LOCKED` · `FR_S27_F6` the unified semantic snapshot · `FR_S27_F7` the
 relevance engine, after which the two star families should be reconsidered.
+
+---
+
+## Phase 3C — one semantic identity: `snapshot.py`
+
+Every layer of this engine already knew how to say *which* snapshot it belonged to. Not one of them
+helped decide **what** that snapshot was.
+
+`canon.report_snapshot` hashed the canonical facts, the ruleset and the registries. Then
+`foundation.py`, `palace_context.py`, `palace_state.py`, `pattern_engine_v2.py`, `qualification.py`
+and `periods.py` each took that id as an *input* and stamped it onto their own records. A reference,
+never a contribution. So the following was true and nothing in the repo could see it:
+
+> A reading could change every PatternMatch, every palace state, every qualification observation and
+> its entire Bát Tự, and keep the **same** `snapshot_id`. Every consistency check in this file went
+> on passing, because they all compared an id that was never going to move.
+
+And the mirror-image defect, which is worse because it fires constantly: `report_snapshot` hashed
+the **source registry**, so locking a page number for one book changed the snapshot id of *every*
+chart ever cast. An identity that both omitted what it had to carry and carried what it must not.
+
+This is `FR_S27_F6`, carried forward from S2.7 and closed here.
+
+### Three identities, because one hash cannot mean three things
+
+| identity | what it means | moves when |
+| -------- | ------------- | ---------- |
+| `semantic_snapshot_id` | what the chart and its calculation **mean** | any deterministic reader-relevant fact moves |
+| `provenance_hash` | what **evidence** supports that meaning | a source id, status, edition, page or authority moves |
+| `report_build_id` | the exact **report build** | either of the above, or a composition / narrative / renderer version |
+
+A star that stays at Mão across a page-lock keeps its `semantic_snapshot_id`; the other two move. A
+star that moves changes all three. That asymmetry is the whole point, and it is the thing a single
+overloaded hash structurally cannot express.
+
+`snapshot.identity_policy()` publishes the field lists as data, so a reviewer can check the policy
+without reading the code, and a later phase that moves a field between identities has to move it
+there too.
+
+### Eleven components, and the id is a hash *of their hashes*
+
+```
+UnifiedSemanticSnapshot
+  input_identity          birth data, hour branch, lunar date, pillars — and the VIEWING YEAR (§16)
+  chart_facts             every canonical fact by factId/family/subject/value/layer
+  foundation              YinYangProfile, MenhCucRelation, Tràng Sinh, natal tứ hóa
+  palace_contexts         twelve reading contexts: geometry, transformations, voids, borrowed stars
+  palace_states           HAS_MAIN_STAR / VO_CHINH_DIEU per cung
+  patterns                Registry V2 SEMANTIC hash + every PatternMatch
+  star_families           StarFamilyMatch
+  descriptive_configurations
+  qualifications          observed ingredients, what stays unresolved, effects
+  bazi                    pillars, ten gods, strength verdict, luck run  ← new object
+  periods                 every PeriodRef, on its own declared clock
+        ↓
+  semantic_snapshot_id = digest(component hashes + schema + ruleset)
+```
+
+Deriving the id from the component hashes rather than from one blob is what turns *"the snapshot
+changed"* into *"the foundation component changed"*. The same comparison that detects a difference
+localises it, with no extra bookkeeping — and it is visible in practice: changing the viewing year
+moves exactly `input_identity` and `chart_facts` and nothing else, which is the annual layer and
+only the annual layer.
+
+### What is deliberately left out
+
+Each component is an explicit **projection**, not a dump of `to_dict()`. Hashing the objects whole
+would have pulled `labelVi`, `spanVi`, `participantsVi`, audit notes, facet prose and — worst — the
+registry's **metadata** hash into the semantic identity. S2.7 split `MANIFEST.semantic_hash` from
+`MANIFEST.hash` precisely so a metadata edit could be proved not to change detection; substituting
+one for the other here would have undone that split one level up. That substitution is mutation M13.
+
+So: prose out, display labels out, source evidence out, composition versions out, timestamps out.
+`PeriodRef` contributes its clock and its boundaries, never its label.
+
+### The identity is not an input to itself
+
+Every record id in this app is `<kind>:<snapshot_id>:<layer>:<concept>` — and some are nested,
+`actual_geometry` on a PatternMatch embeds `palace_main_star_state:<snapshot>:NATAL:HOI` several
+levels down. Hashing the layers naively hashes the very id being derived.
+
+Two mechanisms, and both are needed:
+
+- `IDENTITY_KEYS` strips fields that **are** an identity (`snapshotId` and friends) at any depth;
+- `_scrub()` replaces the bound identity wherever it appears **inside** a value, so a scoped address
+  collapses to `<kind>:<SNAPSHOT>:<layer>:<concept>`.
+
+Doing the second by substitution rather than by naming offending fields means a future layer that
+invents a new scoped address is neutralised automatically. `build()` then does two passes — one at a
+placeholder identity to derive the id, one at the real id so **no record carries a placeholder or a
+stale reference** — and `verify_binding=True` asserts the components are byte-identical across the
+two. That assertion is not decoration: it is what caught the nested geometry address.
+
+### Bát Tự joins the same universe (§14)
+
+There was no `BaziSnapshot` at all. The Bát Tự sections read the chart dict directly, so nothing
+could prove a Tử Vi claim and a Bát Tự fact in one document came from one calculation — the
+precondition for the mandatory cross-check that comes later. `snapshot.bazi_snapshot()` gives them
+one addressable identity. **No Bát Tự rule is touched and the two rulesets are not merged**: only
+the calculation identity is unified. Its prose (`elementBalance.notes`, the strength verdict's
+evidence sentences) is excluded, being generated from the facts already in the component.
+
+### One object with explicit layers, not a three-object chain (§17)
+
+A `Natal → Period → Annual` chain of snapshots was evaluated and rejected, for a reason specific to
+this engine rather than taste: a reading casts **one** lưu niên — the viewing year — and renders
+every decade from a single board, so the chain would manufacture dozens of identity objects per
+report that no consumer asks for, each one another thing that can be quoted in the wrong place. The
+layering that matters is kept and made *visible* instead: `LAYER_MAP` says which component is natal,
+which is period-scoped and which is annual, and the viewing year sits in `input_identity` so the
+2026 and 2027 readings of one birth can never collide.
+
+### Backward compatibility (§18)
+
+Option B. `semantic_snapshot_id` is introduced; `canon.report_snapshot`'s `snapshotId` keeps its
+**exact value and meaning** — external consumers hold it — and is published alongside as
+`legacySnapshotId`, deprecated. `snapshot.migration_map()` records what replaced what. Nothing is
+silently redefined, and the acceptance suite asserts the old id has not moved on any chart in the
+corpus.
+
+### The cache was keyed on nothing that could go stale
+
+`cache._key` hashed the model's chart brief, the kind, its version, the index and the language.
+Not the ruleset version, not a registry hash, not the narrative policy — none of which appear in the
+text the model is shown. A reading cached before a doctrine edit was therefore served unchanged
+after one. `report_build_id` is now part of the key, so an entry written under one build is
+**unreachable** under the next rather than merely unlikely to be hit. That is mutation M10, and it
+was a live defect, not a hypothetical.
+
+### Published, and checked
+
+`canon.provenance()` carries `semanticSnapshotId`, `snapshotSchemaVersion`, `provenanceHash`,
+`reportBuildId`, `legacySnapshotId` and the eleven `componentHashes`; `PROVENANCE_KEYS` compares them
+across consumers. The PDF's basis appendix prints all three identities and every component hash —
+audit appendix, never the reader's narrative (§21). `ClaimSet` carries `semantic_snapshot_id` and
+`provenance_hash`, and `assert_bound_to` makes §12's invariant executable: a claim built for one
+semantic state is a **hard failure** in another, and an empty binding fails too, so a degraded build
+cannot pass by accident. A per-period claim set deliberately carries no identity rather than
+borrowing the report's.
+
+`check_phase3c_unified_snapshot` covers §8 canonicalisation (key order, set order, `-0.0`, `nan`,
+unserialisable objects, identity-key stripping), §13 binding, §14 Bát Tự, §15 the two clocks, §16
+the annual layer, §19 cache keys, §20/§21 the build id and the appendix, §22 clean-room determinism
+across two fresh interpreters with a random `PYTHONHASHSEED`, §23 five change-sensitivity cases, §24
+non-semantic stability, §25 six consumers agreeing, §26 the stale-object hard fail, §27 no astrology
+drift on the corpus, and §28's fourteen mutations — each killed by removing a component from the
+derivation rather than by reading the constant list, because a list that names a component proves
+nothing about whether the code uses it.
+
+### The shipped run
+
+**`GO`**. Against a freeze taken from the pre-migration tree across nine charts:
+`chart_fact_changes`, `foundation_fact_changes`, `palace_context_changes`, `palace_state_changes`,
+`pattern_match_changes`, `star_family_changes`, `descriptive_configuration_changes`,
+`bazi_fact_changes`, `period_changes` and `technical_narrative_fact_changes` are **all 0**, and
+`unexpected_changes = []`. 14/14 mutations killed, suite PASS.
+
+Build the package with:
+
+```powershell
+py -3.11 webapp\tools\fate_reader_phase3c_package.py --freeze before.json   # on the pre-3C tree
+py -3.11 webapp\tools\fate_reader_phase3c_package.py --out <dir> --before before.json --run-tests
+```
+
+### Findings
+
+| # | severity | finding |
+| - | -------- | ------- |
+| F1 | HIGH | Seven deterministic layers only **referenced** `snapshot_id`; none contributed to it |
+| F2 | HIGH | Source evidence was **inside** the semantic identity — a page-lock changed every chart's id |
+| F3 | HIGH | Bát Tự had no snapshot object at all, so no cross-check could ever be proved |
+| F4 | HIGH | The reading cache carried no identity, so a stale reading survived a doctrine edit |
+| F5 | MEDIUM | Scoped record ids are nested inside geometry blobs — a naive hash hashes its own id |
+| F6 | MEDIUM | `report_build_id` was briefly a **constant** for every chart: hashing a dict whose keys were `semanticSnapshotId`/`provenanceHash` had both silently stripped by the canonicaliser. Caught by asserting two charts get two build ids, which a single-chart test never would |
+| F7 | LOW | `PeriodRef.to_dict()` carries display labels; they are excluded from the hash |
+| F8 | INFO | S2.7's semantic/metadata registry split is reused verbatim at snapshot level |
+
+### Carried forward, not solved
+
+Source page locking · Mã đầu đới kiếm doctrine · Cơ Nguyệt Đồng Lương page/geometry · Kình–Đà
+transformation pattern · the four unbuilt pattern families · qualification doctrine · the relevance
+engine · report framework migration · full claim-token narrative migration · and, for Phase 3D,
+deriving `claim_id` from `semantic_snapshot_id` so the claim layer stops needing the legacy id at all.
+

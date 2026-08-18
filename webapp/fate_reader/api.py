@@ -323,6 +323,23 @@ def _basis_section(doc: dict, lang: str) -> dict | None:
             f"{stamp.get('relationRegistryVersion')}/{stamp.get('relationRegistryHash')} · "
             f"sources {stamp.get('sourceRegistryHash')} · {stamp.get('reportStatus')}"
         )
+        # Phase 3C §21 — the three identities, in the audit appendix and nowhere near the narrative.
+        # A printed reading can now be shown to share a *semantic* state with a live page even when
+        # the sources behind it have been re-evidenced since, which the single id above could not
+        # distinguish from a chart that had genuinely changed.
+        if stamp.get("semanticSnapshotId"):
+            lines.append(
+                f"semantic snapshot {stamp.get('semanticSnapshotId')} "
+                f"(schema v{stamp.get('snapshotSchemaVersion')}) · "
+                f"provenance {stamp.get('provenanceHash')} · "
+                f"build {stamp.get('reportBuildId')}"
+            )
+            components = stamp.get("componentHashes") or {}
+            if components:
+                lines.append(
+                    "components: "
+                    + " · ".join(f"{name} {components[name]}" for name in sorted(components))
+                )
     lines.append(f"{label['pipeline']}: " + " → ".join(basis["pipeline"]))
     for module in basis["modules"]:
         lines.append(f"{module['name']} — {module['id']} [{module['status']}]")
