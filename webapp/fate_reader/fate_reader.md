@@ -20,7 +20,8 @@ This document describes the app in enough detail to rebuild it from scratch. It 
 ```
 webapp/fate_reader/
   __init__.py                       # blueprint (/fate_reader), index route, registers the API
-  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/interpret/group, /api/dai-van, /api/dai-van/periods, /api/dai-van/part, /api/dai-van/detail, /api/synthesis, /api/validate, /api/chat, /api/voice, /api/share-email, /api/export-pdf, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
+  api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/interpret/group, /api/dai-van, /api/dai-van/periods, /api/dai-van/part, /api/dai-van/detail, /api/synthesis, /api/validate, /api/chat, /api/voice, /api/share-email, /api/report, /api/export-pdf, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
+  authority.py                      # ROUTE AUTHORITY — the ONE place that decides which report pipeline is served. active_pipeline() is the single reader of FATE_READER_NEW_FRAMEWORK for routing purposes (api.py re-exports the two names as aliases, never a second decision), and build_authoritative_report() is the single entry point every user-facing report path goes through: /api/report for the page and /api/export-pdf for the file, so the two can never end up on different pipelines. The OLD pipeline is passed IN as old_document rather than reimplemented, which is what makes flag-off output provably the pre-wiring code path. Fails CLOSED under flag ON — AuthorityError, never a silent fall back to OLD_REPORT, because a hidden fallback makes authority unverifiable and rollback is a visible flag instead. Carries no astrology: semantic_snapshot_id and provenance_hash are untouched and the flag is deliberately not folded into them
   mailer.py                         # Azure Communication Services email (ACS_EMAIL_*) for the "share by email" panel; separate ACS resource from MeetingApp's chat/calling
   pdf.py                            # the PDF renderer behind /api/export-pdf (fpdf2 + the embedded DejaVu font)
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude (by date, and by Julian date for solving term instants)
@@ -83,6 +84,7 @@ webapp/tools/
   fate_reader_phase4b_package.py    # dev-only: the Phase 4B cut-over package — the same comparison for the ten topics, with per-topic completeness, resolved dependencies, Bát Tự slot state (SELECTED vs the eight correctly EMPTY_DOMAIN), the named conclusions each topic refused, and the frozen semantic identities PINNED rather than printed, so astrology drift exits non-zero as PHASE4B_BLOCKED
   fate_reader_final_cutover_audit.py # dev-only: the final NEW_FRAMEWORK cutover audit — every technical assertion read back out of the RENDERED PDF and traced to its claim, facts, rule and layer; fact accuracy, palace formula, ontology V2, qualification, interpretation, synthesis, Bát Tự cross-check, decade/annual, claim adoption, summaries, health safety, event prediction, provenance, identity, usability and repetition; a 600-chart build-robustness sweep, the deterministic-fallback rebuild, and a COMPUTED verdict. --selftest is the detector negative control (16 cases); --package DIR writes the 31-file review package. Never enables the flag
   fate_reader_hotfix_package.py     # dev-only: the cutover hotfix and its proof — --freeze captures every sweep chart's semantic_snapshot_id / provenance_hash / component hashes BEFORE a change, --package re-captures and diffs them (only "could not build" → "builds" is allowed to move), --sort-regression is §3's missing-requirement ordering cases including their behaviour against the pre-hotfix expression, and --assemble combines the regenerated audit and the hotfix package into one delivery with a DERIVED rerun verdict
+  fate_reader_route_authority.py    # dev-only: the ROUTE AUTHORITY evidence package — serves the seven smoke charts through the real Flask app with FATE_READER_NEW_FRAMEWORK off and then on, and compares what came back: the report route and the PDF route both switch, /config agrees with both, flag-off PDFs are identical to the pre-wiring code path over every byte except the render timestamp, flag-on output equals the frozen NEW build (ids, section set, 8 sections, 10 topics, decade + annual), cache keys cannot cross the pipeline boundary, rollback runs 0 → 1 → 0 in one process, and routing mutations M1–M8 are killed. Writes the 14-file package and a COMPUTED verdict. Never leaves the flag on
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -547,7 +549,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | Method | Path | Purpose | Success | Failure |
 | ------ | ---- | ------- | ------- | ------- |
 | GET  | `/fate_reader/` | The single-page app | 200 HTML | — |
-| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aiBackup, aspects[], aspectGroups[][], voice, speechSdk, ruleset{}, auth, save, email, pdf}` | — |
+| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aiBackup, aspects[], aspectGroups[][], voice, speechSdk, ruleset{}, auth, save, email, pdf, reportComposition{version, registryHash, sections[], futureSections[], newFrameworkAuthoritative, frameworks[], activePipeline}}` | — |
 | POST | `/fate_reader/speech/token` | Mint a short-lived Azure Speech token for in-browser chat dictation | 200 `{token, region}` | 502 · 503 `unavailable` |
 | POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
 | POST | `/fate_reader/api/translate` | English translation of a chart's Vietnamese strings | 200 `{translations{}}` (empty for `lang:vi`) | 400 · 502 `llm` |
@@ -560,7 +562,8 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/voice` | Tidy a dictated chat transcript into one clear question with luna | 200 `{text}` | 400 · 502 `llm` · 503 `unavailable` |
 | POST | `/fate_reader/api/share-email` | Email selected result sections (+ optional chart PNG attachment) to someone | 200 `{ok, id}` | 400 `invalid_request` · 502 `mail` · 503 `unavailable` |
-| POST | `/fate_reader/api/export-pdf` | Render the same selected sections (+ optional chart image) as a PDF file | 200 `application/pdf` (attachment) | 400 `invalid_request` · 502 `pdf` · 503 `unavailable` |
+| POST | `/fate_reader/api/report` | **The authoritative report document**, from whichever pipeline the server routes to. Under `NEW_FRAMEWORK_V1` it carries the composed Sections 1–8 with their deterministic lines; under `OLD_REPORT` it carries the marker and no sections, because the old report has no server-side document | 200 `{framework, newFrameworkAuthoritative, sections[], …}` | 400 `invalid_request` · 502 `report` |
+| POST | `/fate_reader/api/export-pdf` | Render the same selected sections (+ optional chart image) as a PDF file. **Routed through the same authority router**: under `NEW_FRAMEWORK_V1` the posted rows are discarded and the document is recomposed from `chartData`. Answers an `X-Fate-Reader-Framework` header naming the pipeline | 200 `application/pdf` (attachment) | 400 `invalid_request` · 502 `pdf`/`report` · 503 `unavailable` |
 | GET  | `/fate_reader/api/saved` | List the signed-in user's saved charts | 200 `{charts[]}` | 401 · 503 |
 | POST | `/fate_reader/api/saved` | Save the current chart under a name | 200 `{chart}` | 400 · 401 · 503 |
 | GET  | `/fate_reader/api/saved/<id>` | Load one saved chart in full (incl. saved reading `progress`) | 200 `{chart}` | 401 · 404 · 503 |
@@ -5654,6 +5657,8 @@ Every arrow narrows, every narrowing is deterministic, and the model appears onl
 | `section4.py` | §16–§21 — cách cục & điểm nổi bật, with no qualification anywhere. |
 | `tools/fate_reader_phase4a_package.py` | §27 — builds `OLD_REPORT` and `NEW_FRAMEWORK_V1` over a corpus and diffs them. |
 | `tools/fate_reader_phase4a_freeze.py` | §1 — the pre-migration freeze, so §26 is proven rather than asserted. |
+| `authority.py` | The route authority: one pipeline decision, one entry point, fail-closed under flag ON. |
+| `tools/fate_reader_route_authority.py` | The evidence that the flag now selects the served pipeline, on seven charts × both states. |
 
 ### The server owns the report's shape
 
@@ -5864,6 +5869,74 @@ What the same run *did* establish, all green, on commit `af0ba0c`:
 **The next step is a development task, not a cutover one:** make `composition.build_report` the
 source of Sections 1–8 for a served reading when the flag is on, keep `OLD_REPORT` when it is off,
 then run the cutover again unchanged. Until the flag selects a pipeline, it must stay off.
+
+### Route authority wiring, 2026-08-18 — the flag now selects the pipeline
+
+That development task is done. `webapp/fate_reader/authority.py` is the **one** place that decides
+which pipeline a reader is served, and every user-facing report path goes through it. The flag is
+still **off** in production: this task wired the switch, it did not throw it.
+
+| | |
+| - | - |
+| Router | `fate_reader/authority.py` — `active_pipeline()` decides, `build_authoritative_report()` serves |
+| Decision points | exactly one. `api.NEW_FRAMEWORK_FLAG` and `api.new_framework_authoritative` are aliases of the router's, not a second reader |
+| Served paths | `POST /api/report` (the page's document) and `POST /api/export-pdf` (the file) |
+| Fail-closed | `AuthorityError` → `502 report`. **Under flag ON there is no path back to `OLD_REPORT`** |
+| Cache | the pipeline participates in `cache._key`; `OLD` carries the empty token |
+| Rollback | `FATE_READER_NEW_FRAMEWORK=0`/unset. No code revert, verified 0 → 1 → 0 in one process |
+
+**Why the old pipeline is passed *in* rather than reimplemented.** `build_authoritative_report`
+takes the caller's existing old builder as `old_document`. With the flag off it calls exactly the
+code that ran before the router existed and returns what it returned, so "before wiring" and "after
+wiring, flag off" are the same code path with one branch in front of it — which is what makes the
+byte-equality below a proof rather than a hope.
+
+**Why the PDF discards what the browser posted.** The export route has always been handed
+`sections[]` assembled by the page. Under `NEW` that would be the client choosing the pipeline by
+another name, and it is precisely how a page on NEW and a PDF on OLD would ship together with
+nobody able to see it. So under `NEW` the rows are dropped and the document is recomposed from
+`chartData`. The response also carries `X-Fate-Reader-Framework`, so the pipeline behind a served
+file is observable **without changing the file** — flag-off bytes are still the old route's bytes.
+
+**Why `OLD` has an empty cache token.** Both directions are separated either way, because `NEW`
+writes under a key `OLD` cannot form. Leaving `OLD` empty additionally means shipping the wiring
+does not orphan every reading already cached in production — a cache flush charged to real model
+calls, for a change that is supposed to be invisible while the flag is off.
+
+**Routing is not semantics.** `semantic_snapshot_id` and `provenance_hash` are untouched by the
+flag and the flag is deliberately not folded into them; `report_build_id` stays the identity of a
+report implementation. Verified, not asserted — see the semantic diff below.
+
+**Why `share-email` is not in that list.** It does not build a report; it transports the sections
+the reader ticked, as already-formatted HTML. Under `NEW` the page's own picker offers the composed
+report and the old panels are hidden, so what it carries follows the pipeline automatically. It is
+recorded in `route_inventory.json` with `usesAuthorityRouter: false` for exactly that reason —
+stated, not omitted, because an export path nobody listed is how HTML and email drift apart.
+
+Evidence, from `python tools\fate_reader_route_authority.py` (verdict
+`ROUTE_AUTHORITY_WIRING_COMPLETE`), seven smoke charts × both flag states:
+
+| Check | Result |
+| ----- | ------ |
+| Report routes using the router | `/fate_reader/api/report`, `/fate_reader/api/export-pdf` — 2/2, none outside |
+| Served report switches with the flag | 7/7 `OLD_REPORT` → `NEW_FRAMEWORK_V1` |
+| PDF switches with the flag | 7/7, and `config`/report/PDF agree on the pipeline in all 14 servings |
+| Flag OFF equivalence | 7/7 PDFs identical to the pre-wiring path over every byte except the render timestamp |
+| Flag ON equals the frozen NEW build | 7/7 identical `semantic_snapshot_id`, `provenance_hash`, `report_build_id`, section set; 8 sections, 10 topics, decade + annual present |
+| Cache | 7/7 keys distinct across pipelines; the OLD key is unchanged by the wiring |
+| Rollback | `OLD → NEW → OLD` in one process, no code revert |
+| Semantic drift | none |
+| Routing mutations | M1–M8 killed, 8/8 |
+| Build / PDF errors | 0 / 0 |
+| Production flag after deploy | **OFF (unset)** — production still serves `OLD_REPORT` |
+
+The mutations are the point of the exercise, because each one is a way this wiring could have been
+theatre: M1 the flag moving `/config` and nothing else (the defect this replaced), M2/M3 the page
+and the PDF on different pipelines, M4 the client choosing, M5 a `NEW` failure quietly serving
+`OLD`, M6/M7 a cached report crossing the boundary in either direction, M8 the flag leaking into
+`semantic_snapshot_id`.
+
+**Recommended next action:** rerun the existing controlled NEW framework cutover prompt unchanged.
 
 ### What Phase 4A deliberately did not do
 

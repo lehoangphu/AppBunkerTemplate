@@ -118,7 +118,22 @@
     </div>
 
     <div class="fr-readings">
-      <div class="fr-panel">
+      <!-- The authoritative report, when the server says NEW_FRAMEWORK_V1 is the pipeline. Hidden
+           and empty under OLD_REPORT, so a page served by the old pipeline is exactly what it was
+           before the route authority existed. The client never decides which of the two it is
+           showing — it renders whichever the server named. -->
+      <div class="fr-panel fr-report-panel" id="fr-report-panel" hidden>
+        <div class="fr-panel-head">
+          <h2 class="fr-h2" data-i18n="panel.report.title">Báo cáo tổng hợp</h2>
+          <div class="fr-panel-actions">
+            <span class="fr-report-framework" id="fr-report-framework"></span>
+          </div>
+        </div>
+        <div class="fr-report" id="fr-report"></div>
+        <p class="fr-error" id="fr-report-error" hidden></p>
+      </div>
+
+      <div class="fr-panel" id="fr-aspects-panel">
         <div class="fr-panel-head">
           <h2 class="fr-h2" data-i18n="panel.aspects.title">Luận giải theo khía cạnh</h2>
           <div class="fr-panel-actions">
@@ -129,7 +144,7 @@
         <div class="fr-aspects" id="fr-aspects"></div>
       </div>
 
-      <div class="fr-panel">
+      <div class="fr-panel" id="fr-daivan-panel">
         <div class="fr-panel-head">
           <h2 class="fr-h2" data-i18n="panel.daivan.title">Tử vi theo đại vận</h2>
           <div class="fr-panel-actions">

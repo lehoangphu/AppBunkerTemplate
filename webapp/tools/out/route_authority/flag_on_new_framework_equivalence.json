@@ -1,0 +1,85 @@
+{
+  "rows": [
+    {
+      "code": "A",
+      "semanticSnapshotIdIdentical": true,
+      "provenanceHashIdentical": true,
+      "reportBuildIdIdentical": true,
+      "sectionSetIdentical": true,
+      "sectionCount": 8,
+      "topicCount": 10,
+      "hasDecade": true,
+      "hasAnnual": true
+    },
+    {
+      "code": "B",
+      "semanticSnapshotIdIdentical": true,
+      "provenanceHashIdentical": true,
+      "reportBuildIdIdentical": true,
+      "sectionSetIdentical": true,
+      "sectionCount": 8,
+      "topicCount": 10,
+      "hasDecade": true,
+      "hasAnnual": true
+    },
+    {
+      "code": "C",
+      "semanticSnapshotIdIdentical": true,
+      "provenanceHashIdentical": true,
+      "reportBuildIdIdentical": true,
+      "sectionSetIdentical": true,
+      "sectionCount": 8,
+      "topicCount": 10,
+      "hasDecade": true,
+      "hasAnnual": true
+    },
+    {
+      "code": "D",
+      "semanticSnapshotIdIdentical": true,
+      "provenanceHashIdentical": true,
+      "reportBuildIdIdentical": true,
+      "sectionSetIdentical": true,
+      "sectionCount": 8,
+      "topicCount": 10,
+      "hasDecade": true,
+      "hasAnnual": true
+    },
+    {
+      "code": "E",
+      "semanticSnapshotIdIdentical": true,
+      "provenanceHashIdentical": true,
+      "reportBuildIdIdentical": true,
+      "sectionSetIdentical": true,
+      "sectionCount": 8,
+      "topicCount": 10,
+      "hasDecade": true,
+      "hasAnnual": true
+    },
+    {
+      "code": "F",
+      "semanticSnapshotIdIdentical": true,
+      "provenanceHashIdentical": true,
+      "reportBuildIdIdentical": true,
+      "sectionSetIdentical": true,
+      "sectionCount": 8,
+      "topicCount": 10,
+      "hasDecade": true,
+      "hasAnnual": true
+    },
+    {
+      "code": "G",
+      "semanticSnapshotIdIdentical": true,
+      "provenanceHashIdentical": true,
+      "reportBuildIdIdentical": true,
+      "sectionSetIdentical": true,
+      "sectionCount": 8,
+      "topicCount": 10,
+      "hasDecade": true,
+      "hasAnnual": true
+    }
+  ],
+  "allIdentical": true,
+  "allEightSections": true,
+  "allTenTopics": true,
+  "allHaveDecadeAndAnnual": true
+}

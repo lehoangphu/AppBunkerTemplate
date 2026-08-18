@@ -1,0 +1,23 @@
+{
+  "module": "fate_reader/authority.py",
+  "entryPoint": "build_authoritative_report",
+  "decisionFunction": "active_pipeline",
+  "publicFunctions": [
+    "new_framework_authoritative",
+    "active_pipeline",
+    "pipeline_cache_token",
+    "_new_document",
+    "build_authoritative_report",
+    "routing_state"
+  ],
+  "pipelines": [
+    "OLD_REPORT",
+    "NEW_FRAMEWORK_V1"
+  ],
+  "failClosed": true,
+  "oldPipelineIsPassedIn": true,
+  "cacheToken": {
+    "OLD_REPORT": "",
+    "NEW_FRAMEWORK_V1": "NEW_FRAMEWORK_V1"
+  }
+}

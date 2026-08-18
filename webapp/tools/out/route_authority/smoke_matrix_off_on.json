@@ -1,0 +1,716 @@
+{
+  "charts": 7,
+  "rows": [
+    {
+      "code": "A",
+      "label": "main fixture",
+      "fixture": [
+        6,
+        5,
+        1987,
+        10,
+        "nữ"
+      ],
+      "viewYear": 2026,
+      "off": {
+        "code": "A",
+        "label": "main fixture",
+        "fixture": [
+          6,
+          5,
+          1987,
+          10,
+          "nữ"
+        ],
+        "viewYear": 2026,
+        "flagOn": false,
+        "config": {
+          "newFrameworkAuthoritative": false,
+          "activePipeline": "OLD_REPORT",
+          "version": "FR_REPORT_COMPOSITION_v4.0"
+        },
+        "report": {
+          "status": 200,
+          "framework": "OLD_REPORT",
+          "sectionCount": 0,
+          "sectionIds": [],
+          "semanticSnapshotId": null,
+          "provenanceHash": null,
+          "reportBuildId": null,
+          "compositionVersion": null,
+          "linesHash": "4f53cda18c2baa0c"
+        },
+        "pdf": {
+          "status": 200,
+          "framework": "OLD_REPORT",
+          "bytes": 42718,
+          "sha256": "ca5342ab750f3b04d52db8f360d076d98277f5889878bbd7dbffd61c067054f5",
+          "fingerprint": "4dee7ac657970cfc4d3728e03e52676800d85e25d0b578d36b7e5dfd8e575c56",
+          "carriesClientSentinel": true
+        },
+        "cacheKey": "7d7440b2a1d9dffcb43b411915048b28b2328b858e2cfd4eb793370048813d4c"
+      },
+      "on": {
+        "code": "A",
+        "label": "main fixture",
+        "fixture": [
+          6,
+          5,
+          1987,
+          10,
+          "nữ"
+        ],
+        "viewYear": 2026,
+        "flagOn": true,
+        "config": {
+          "newFrameworkAuthoritative": true,
+          "activePipeline": "NEW_FRAMEWORK_V1",
+          "version": "FR_REPORT_COMPOSITION_v4.0"
+        },
+        "report": {
+          "status": 200,
+          "framework": "NEW_FRAMEWORK_V1",
+          "sectionCount": 8,
+          "sectionIds": [
+            "INPUT_AND_STRUCTURE",
+            "FOUNDATION",
+            "CORE_MENH_THAN_PHUC",
+            "PATTERNS_AND_HIGHLIGHTS",
+            "TOPICS",
+            "NATAL_SYNTHESIS",
+            "DECADE",
+            "ANNUAL"
+          ],
+          "semanticSnapshotId": "463fe46fbe7009b7",
+          "provenanceHash": "0a16e798eabf3520",
+          "reportBuildId": "1dd519893f92c4c4",
+          "compositionVersion": "FR_REPORT_COMPOSITION_v4.0",
+          "linesHash": "9ed6c92e00889776"
+        },
+        "pdf": {
+          "status": 200,
+          "framework": "NEW_FRAMEWORK_V1",
+          "bytes": 93475,
+          "sha256": "9fc85d88110425f22d89d0595b271dd0d4a505f8f6d8de287671b7d66a2bf2a6",
+          "fingerprint": "1446c6df51a433fb524ccfba4e73616ecf4b6842cf1892b7609c903cb6e98627",
+          "carriesClientSentinel": false
+        },
+        "cacheKey": "311f4637ed174649bec59f8be765083d52abd673cd872041d05f1135d228d1e5"
+      },
+      "switched": true,
+      "pdfSwitched": true,
+      "buildErrors": [],
+      "pdfErrors": []
+    },
+    {
+      "code": "B",
+      "label": "previous missingRequirements case",
+      "fixture": [
+        5,
+        2,
+        1992,
+        5,
+        "nam"
+      ],
+      "viewYear": 2026,
+      "off": {
+        "code": "B",
+        "label": "previous missingRequirements case",
+        "fixture": [
+          5,
+          2,
+          1992,
+          5,
+          "nam"
+        ],
+        "viewYear": 2026,
+        "flagOn": false,
+        "config": {
+          "newFrameworkAuthoritative": false,
+          "activePipeline": "OLD_REPORT",
+          "version": "FR_REPORT_COMPOSITION_v4.0"
+        },
+        "report": {
+          "status": 200,
+          "framework": "OLD_REPORT",
+          "sectionCount": 0,
+          "sectionIds": [],
+          "semanticSnapshotId": null,
+          "provenanceHash": null,
+          "reportBuildId": null,
+          "compositionVersion": null,
+          "linesHash": "4f53cda18c2baa0c"
+        },
+        "pdf": {
+          "status": 200,
+          "framework": "OLD_REPORT",
+          "bytes": 43186,
+          "sha256": "72c2f9f5f41ae64abe2ac1a7fcc0dbe299f48b0b1632810b0e828782d3c75e1a",
+          "fingerprint": "984a186679d0cb93e600905b2a61ec8fa3daaa68d819713b2e281cd04cebb33e",
+          "carriesClientSentinel": true
+        },
+        "cacheKey": "3dea3aba6fd39b52f80eb76e2f860a055e66721b4b747992ff771109b3f6d377"
+      },
+      "on": {
+        "code": "B",
+        "label": "previous missingRequirements case",
+        "fixture": [
+          5,
+          2,
+          1992,
+          5,
+          "nam"
+        ],
+        "viewYear": 2026,
+        "flagOn": true,
+        "config": {
+          "newFrameworkAuthoritative": true,
+          "activePipeline": "NEW_FRAMEWORK_V1",
+          "version": "FR_REPORT_COMPOSITION_v4.0"
+        },
+        "report": {
+          "status": 200,
+          "framework": "NEW_FRAMEWORK_V1",
+          "sectionCount": 8,
+          "sectionIds": [
+            "INPUT_AND_STRUCTURE",
+            "FOUNDATION",
+            "CORE_MENH_THAN_PHUC",
+            "PATTERNS_AND_HIGHLIGHTS",
+            "TOPICS",
+            "NATAL_SYNTHESIS",
+            "DECADE",
+            "ANNUAL"
+          ],
+          "semanticSnapshotId": "5b77b50dd83e5e66",
+          "provenanceHash": "0a16e798eabf3520",
+          "reportBuildId": "baf3f917ca5f8bbc",
+          "compositionVersion": "FR_REPORT_COMPOSITION_v4.0",
+          "linesHash": "3c88484b0ddab65e"
+        },
+        "pdf": {
+          "status": 200,
+          "framework": "NEW_FRAMEWORK_V1",
+          "bytes": 95387,
+          "sha256": "ac996b19e4018a00743bac5a76fe4da3ef178d8ae78071c60793c836d34b4d2e",
+          "fingerprint": "1a537eae89791be6512db8e39b4575a2868413b9ec709d2b320c975418f71082",
+          "carriesClientSentinel": false
+        },
+        "cacheKey": "98da1e26b8b9297c8e37ea9f18bbbad0a96bffff3e4373e60b4ffc54e164301c"
+      },
+      "switched": true,
+      "pdfSwitched": true,
+      "buildErrors": [],
+      "pdfErrors": []
+    },
+    {
+      "code": "C",
+      "label": "VCD candidate",
+      "fixture": [
+        12,
+        11,
+        1975,
+        3,
+        "nam"
+      ],
+      "viewYear": 2026,
+      "off": {
+        "code": "C",
+        "label": "VCD candidate",
+        "fixture": [
+          12,
+          11,
+          1975,
+          3,
+          "nam"
+        ],
+        "viewYear": 2026,
+        "flagOn": false,
+        "config": {
+          "newFrameworkAuthoritative": false,
+          "activePipeline": "OLD_REPORT",
+          "version": "FR_REPORT_COMPOSITION_v4.0"
+        },
+        "report": {
+          "status": 200,
+          "framework": "OLD_REPORT",
+          "sectionCount": 0,
+          "sectionIds": [],
+          "semanticSnapshotId": null,
+          "provenanceHash": null,
+          "reportBuildId": null,
+          "compositionVersion": null,
+          "linesHash": "4f53cda18c2baa0c"
+        },
+        "pdf": {
+          "status": 200,
+          "framework": "OLD_REPORT",
+          "bytes": 40809,
+          "sha256": "049a60e7c897ebce88cb085e2e328ba0e79ce36527fcfa42493e1e3447f2f3f6",
+          "fingerprint": "3510a30a8d3f4cd2fc80aabc1109120404b647efbdca5d7d03e142b67dd4530d",
+          "carriesClientSentinel": true
+        },
+        "cacheKey": "2446406497b69382b265dfb167f6fddb32c15ebd24450ed059b68f936b00a2f1"
+      },
+      "on": {
+        "code": "C",
+        "label": "VCD candidate",
+        "fixture": [
+          12,
+          11,
+          1975,
+          3,
+          "nam"
+        ],
+        "viewYear": 2026,
+        "flagOn": true,
+        "config": {
+          "newFrameworkAuthoritative": true,
+          "activePipeline": "NEW_FRAMEWORK_V1",
+          "version": "FR_REPORT_COMPOSITION_v4.0"
+        },
+        "report": {
+          "status": 200,
+          "framework": "NEW_FRAMEWORK_V1",
+          "sectionCount": 8,
+          "sectionIds": [
+            "INPUT_AND_STRUCTURE",
+            "FOUNDATION",
+            "CORE_MENH_THAN_PHUC",
+            "PATTERNS_AND_HIGHLIGHTS",
+            "TOPICS",
+            "NATAL_SYNTHESIS",
+            "DECADE",
+            "ANNUAL"
+          ],
+          "semanticSnapshotId": "68f923460fc56935",
+          "provenanceHash": "0a16e798eabf3520",
+          "reportBuildId": "559e8aa953be3aba",
+          "compositionVersion": "FR_REPORT_COMPOSITION_v4.0",
+          "linesHash": "5d8ef4890bee8a11"
+        },
+        "pdf": {
+          "status": 200,
+          "framework": "NEW_FRAMEWORK_V1",
+          "bytes": 93595,
+          "sha256": "19c97e4639c485778ae0b957acf57a6afa2ce6b59e006eb3068758be343a7074",
+          "fingerprint": "af1a12af9cc1fda3dd9294cf513e072549dd5cdb9810222d2c802e614c97a1dd",
+          "carriesClientSentinel": false
+        },
+        "cacheKey": "ea497c4ad94de9a7729d62e3b440a60b561f0945410920c9d8f567b432488dab"
+      },
+      "switched": true,
+      "pdfSwitched": true,
+      "buildErrors": [],
+      "pdfErrors": []
+    },
+    {
+      "code": "D",
+      "label": "Tý/Tỵ regression",
+      "fixture": [
+        23,
+        9,
+        2001,
+        0,
+        "nữ"
+      ],
+      "viewYear": 2026,
+      "off": {
+        "code": "D",
+        "label": "Tý/Tỵ regression",
+        "fixture": [
+          23,
+          9,
+          2001,
+          0,
+          "nữ"
+        ],
+        "viewYear": 2026,
+        "flagOn": false,
+        "config": {
+          "newFrameworkAuthoritative": false,
+          "activePipeline": "OLD_REPORT",
+          "version": "FR_REPORT_COMPOSITION_v4.0"
+        },
+        "report": {
+          "status": 200,
+          "framework": "OLD_REPORT",
+          "sectionCount": 0,
+          "sectionIds": [],
+          "semanticSnapshotId": null,
+          "provenanceHash": null,
+          "reportBuildId": null,
+          "compositionVersion": null,
+          "linesHash": "4f53cda18c2baa0c"
+        },
+        "pdf": {
+          "status": 200,
+          "framework": "OLD_REPORT",
+          "bytes": 40790,
+          "sha256": "a04c8e522163bb6baafb73fd9e7419f968da74c7fa764c8e661bab02249c7d44",
+          "fingerprint": "87032cd47b28604b94ca6800afab366880e4d454e5858bd5da089bbed78b79a7",
+          "carriesClientSentinel": true
+        },
+        "cacheKey": "a91a08ebc56c9be21279e8a46c3f3863220c5929f5e267f295c8c87ebb313594"
+      },
+      "on": {
+        "code": "D",
+        "label": "Tý/Tỵ regression",
+        "fixture": [
+          23,
+          9,
+          2001,
+          0,
+          "nữ"
+        ],
+        "viewYear": 2026,
+        "flagOn": true,
+        "config": {
+          "newFrameworkAuthoritative": true,
+          "activePipeline": "NEW_FRAMEWORK_V1",
+          "version": "FR_REPORT_COMPOSITION_v4.0"
+        },
+        "report": {
+          "status": 200,
+          "framework": "NEW_FRAMEWORK_V1",
+          "sectionCount": 8,
+          "sectionIds": [
+            "INPUT_AND_STRUCTURE",
+            "FOUNDATION",
+            "CORE_MENH_THAN_PHUC",
+            "PATTERNS_AND_HIGHLIGHTS",
+            "TOPICS",
+            "NATAL_SYNTHESIS",
+            "DECADE",
+            "ANNUAL"
+          ],
+          "semanticSnapshotId": "f6d95294cc6555e8",
+          "provenanceHash": "0a16e798eabf3520",
+          "reportBuildId": "eeea445f07c64ffa",
+          "compositionVersion": "FR_REPORT_COMPOSITION_v4.0",
+          "linesHash": "4f113df39c73a7d7"
+        },
+        "pdf": {
+          "status": 200,
+          "framework": "NEW_FRAMEWORK_V1",
+          "bytes": 94202,
+          "sha256": "bf7654c461b19ec16316c82b130530fb95e4eb5e9b33364edf51704b6755dc9c",
+          "fingerprint": "cf50ba9b2c7f5366381b8ac18ad5a08cd855616ef2adfcd840df16dd66c95102",
+          "carriesClientSentinel": false
+        },
+        "cacheKey": "7816f589eae41f2da9effb2c311477d0055b26167774ecc502b268b417b70267"
+      },
+      "switched": true,
+      "pdfSwitched": true,
+      "buildErrors": [],
+      "pdfErrors": []
+    },
+    {
+      "code": "E",
+      "label": "opposite sex / other year",
+      "fixture": [
+        6,
+        5,
+        1987,
+        10,
+        "nam"
+      ],
+      "viewYear": 2031,
+      "off": {
+        "code": "E",
+        "label": "opposite sex / other year",
+        "fixture": [
+          6,
+          5,
+          1987,
+          10,
+          "nam"
+        ],
+        "viewYear": 2031,
+        "flagOn": false,
+        "config": {
+          "newFrameworkAuthoritative": false,
+          "activePipeline": "OLD_REPORT",
+          "version": "FR_REPORT_COMPOSITION_v4.0"
+        },
+        "report": {
+          "status": 200,
+          "framework": "OLD_REPORT",
+          "sectionCount": 0,
+          "sectionIds": [],
+          "semanticSnapshotId": null,
+          "provenanceHash": null,
+          "reportBuildId": null,
+          "compositionVersion": null,
+          "linesHash": "4f53cda18c2baa0c"
+        },
+        "pdf": {
+          "status": 200,
+          "framework": "OLD_REPORT",
+          "bytes": 42591,
+          "sha256": "7e78e5bb0ed99d19b8d62b179019401f658a4a388d178b2800af159b03503d38",
+          "fingerprint": "6935b456173eb8b7396b5e76f40b2544e84daeed15d359e3c3ee28dad83d8327",
+          "carriesClientSentinel": true
+        },
+        "cacheKey": "e974f04004b5ef85d8100dc1b4c7ea1bd0c2a058ee0086dcc6541bdacd3caf55"
+      },
+      "on": {
+        "code": "E",
+        "label": "opposite sex / other year",
+        "fixture": [
+          6,
+          5,
+          1987,
+          10,
+          "nam"
+        ],
+        "viewYear": 2031,
+        "flagOn": true,
+        "config": {
+          "newFrameworkAuthoritative": true,
+          "activePipeline": "NEW_FRAMEWORK_V1",
+          "version": "FR_REPORT_COMPOSITION_v4.0"
+        },
+        "report": {
+          "status": 200,
+          "framework": "NEW_FRAMEWORK_V1",
+          "sectionCount": 8,
+          "sectionIds": [
+            "INPUT_AND_STRUCTURE",
+            "FOUNDATION",
+            "CORE_MENH_THAN_PHUC",
+            "PATTERNS_AND_HIGHLIGHTS",
+            "TOPICS",
+            "NATAL_SYNTHESIS",
+            "DECADE",
+            "ANNUAL"
+          ],
+          "semanticSnapshotId": "01e8471401def14f",
+          "provenanceHash": "0a16e798eabf3520",
+          "reportBuildId": "7960bc0d9b400a46",
+          "compositionVersion": "FR_REPORT_COMPOSITION_v4.0",
+          "linesHash": "d59e38e6981948fc"
+        },
+        "pdf": {
+          "status": 200,
+          "framework": "NEW_FRAMEWORK_V1",
+          "bytes": 93577,
+          "sha256": "e695da56b9c885c4d693a90a1da77a5e3ad5f6ac5ef4f9c9a384fada76e5cd9e",
+          "fingerprint": "cf1671392c72283ac9ddafeedd0baa73ed5e7835a020a5cf6a26c3e980449cff",
+          "carriesClientSentinel": false
+        },
+        "cacheKey": "efa8b5f9ef53656fb9617ab355025af1fc1f07f28e9883d7dd30c18f4d8d064d"
+      },
+      "switched": true,
+      "pdfSwitched": true,
+      "buildErrors": [],
+      "pdfErrors": []
+    },
+    {
+      "code": "F",
+      "label": "Tuần/Triệt candidate",
+      "fixture": [
+        18,
+        7,
+        1968,
+        14,
+        "nữ"
+      ],
+      "viewYear": 2026,
+      "off": {
+        "code": "F",
+        "label": "Tuần/Triệt candidate",
+        "fixture": [
+          18,
+          7,
+          1968,
+          14,
+          "nữ"
+        ],
+        "viewYear": 2026,
+        "flagOn": false,
+        "config": {
+          "newFrameworkAuthoritative": false,
+          "activePipeline": "OLD_REPORT",
+          "version": "FR_REPORT_COMPOSITION_v4.0"
+        },
+        "report": {
+          "status": 200,
+          "framework": "OLD_REPORT",
+          "sectionCount": 0,
+          "sectionIds": [],
+          "semanticSnapshotId": null,
+          "provenanceHash": null,
+          "reportBuildId": null,
+          "compositionVersion": null,
+          "linesHash": "4f53cda18c2baa0c"
+        },
+        "pdf": {
+          "status": 200,
+          "framework": "OLD_REPORT",
+          "bytes": 40796,
+          "sha256": "78d3a5c3e67a33165617be902df55c939a2a2945fb2af9ee04fa51dae995616f",
+          "fingerprint": "8b2877a2593929eba5e66598e6b8de1577bd064b25eee5e290099e7b88d55b6a",
+          "carriesClientSentinel": true
+        },
+        "cacheKey": "1591eebe8c29e8ee493604dcf061b56c238504ed8ad72a19d5118f1fcce23f4b"
+      },
+      "on": {
+        "code": "F",
+        "label": "Tuần/Triệt candidate",
+        "fixture": [
+          18,
+          7,
+          1968,
+          14,
+          "nữ"
+        ],
+        "viewYear": 2026,
+        "flagOn": true,
+        "config": {
+          "newFrameworkAuthoritative": true,
+          "activePipeline": "NEW_FRAMEWORK_V1",
+          "version": "FR_REPORT_COMPOSITION_v4.0"
+        },
+        "report": {
+          "status": 200,
+          "framework": "NEW_FRAMEWORK_V1",
+          "sectionCount": 8,
+          "sectionIds": [
+            "INPUT_AND_STRUCTURE",
+            "FOUNDATION",
+            "CORE_MENH_THAN_PHUC",
+            "PATTERNS_AND_HIGHLIGHTS",
+            "TOPICS",
+            "NATAL_SYNTHESIS",
+            "DECADE",
+            "ANNUAL"
+          ],
+          "semanticSnapshotId": "b1979263cf989c29",
+          "provenanceHash": "0a16e798eabf3520",
+          "reportBuildId": "de8cc340e3c7fa8c",
+          "compositionVersion": "FR_REPORT_COMPOSITION_v4.0",
+          "linesHash": "14115d43ee57fa64"
+        },
+        "pdf": {
+          "status": 200,
+          "framework": "NEW_FRAMEWORK_V1",
+          "bytes": 93188,
+          "sha256": "cf7d0113611d44cec5f8f7ff0ff582058720d7b6d1fe1ac26e5e53328368fce2",
+          "fingerprint": "2a766c15fef2c8098b321d059d26931ea4d6e9f60f28a208e1b244bb60a88e64",
+          "carriesClientSentinel": false
+        },
+        "cacheKey": "2b007eca00e0c3669c9edb886163f94163fbb5b2cf182499c036edbc589fcdcd"
+      },
+      "switched": true,
+      "pdfSwitched": true,
+      "buildErrors": [],
+      "pdfErrors": []
+    },
+    {
+      "code": "G",
+      "label": "source-pending configuration",
+      "fixture": [
+        2,
+        1,
+        1955,
+        21,
+        "nam"
+      ],
+      "viewYear": 2026,
+      "off": {
+        "code": "G",
+        "label": "source-pending configuration",
+        "fixture": [
+          2,
+          1,
+          1955,
+          21,
+          "nam"
+        ],
+        "viewYear": 2026,
+        "flagOn": false,
+        "config": {
+          "newFrameworkAuthoritative": false,
+          "activePipeline": "OLD_REPORT",
+          "version": "FR_REPORT_COMPOSITION_v4.0"
+        },
+        "report": {
+          "status": 200,
+          "framework": "OLD_REPORT",
+          "sectionCount": 0,
+          "sectionIds": [],
+          "semanticSnapshotId": null,
+          "provenanceHash": null,
+          "reportBuildId": null,
+          "compositionVersion": null,
+          "linesHash": "4f53cda18c2baa0c"
+        },
+        "pdf": {
+          "status": 200,
+          "framework": "OLD_REPORT",
+          "bytes": 40783,
+          "sha256": "3a0a510ec6b137996fe038ae53c05ae9cebf6a0562c463136a391b6f51bfc187",
+          "fingerprint": "2563a49fe98f5d0b2a6d02127eb9c7cde6a8dced909370c6e6993666c2bea4d8",
+          "carriesClientSentinel": true
+        },
+        "cacheKey": "cd1e4e2594b97657475dd71bd36d6daf21cb2819ad72b4446f4acb19319f32af"
+      },
+      "on": {
+        "code": "G",
+        "label": "source-pending configuration",
+        "fixture": [
+          2,
+          1,
+          1955,
+          21,
+          "nam"
+        ],
+        "viewYear": 2026,
+        "flagOn": true,
+        "config": {
+          "newFrameworkAuthoritative": true,
+          "activePipeline": "NEW_FRAMEWORK_V1",
+          "version": "FR_REPORT_COMPOSITION_v4.0"
+        },
+        "report": {
+          "status": 200,
+          "framework": "NEW_FRAMEWORK_V1",
+          "sectionCount": 8,
+          "sectionIds": [
+            "INPUT_AND_STRUCTURE",
+            "FOUNDATION",
+            "CORE_MENH_THAN_PHUC",
+            "PATTERNS_AND_HIGHLIGHTS",
+            "TOPICS",
+            "NATAL_SYNTHESIS",
+            "DECADE",
+            "ANNUAL"
+          ],
+          "semanticSnapshotId": "f9f5c5ba0cfc52b8",
+          "provenanceHash": "0a16e798eabf3520",
+          "reportBuildId": "0322ef5be38443e8",
+          "compositionVersion": "FR_REPORT_COMPOSITION_v4.0",
+          "linesHash": "fcbd66a9c7033be4"
+        },
+        "pdf": {
+          "status": 200,
+          "framework": "NEW_FRAMEWORK_V1",
+          "bytes": 92428,
+          "sha256": "47d1aa56f8f59214acbb0c4a7aa88207af79781dffb4255570e9332ffe1ef875",
+          "fingerprint": "1a6a85b00f4e6d8b9ef2f63620cf479bdf267b9f2466e004e3d5536e1473e48d",
+          "carriesClientSentinel": false
+        },
+        "cacheKey": "c112ba2bcb97973d7c01692f00ae6f6e590bc3645a6000bcf7a09583b881bd7c"
+      },
+      "switched": true,
+      "pdfSwitched": true,
+      "buildErrors": [],
+      "pdfErrors": []
+    }
+  ],
+  "allSwitched": true,
+  "allPdfSwitched": true,
+  "buildErrors": 0,
+  "pdfErrors": 0
+}

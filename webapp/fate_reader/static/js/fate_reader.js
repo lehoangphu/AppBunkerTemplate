@@ -21,6 +21,10 @@
     birth: null, // { day, month, year, hour, gender }
     chart: null,
     aiEnabled: false,
+    // Which report pipeline the server said is authoritative (from /config). The client stores the
+    // server's answer and never computes one: routing is a server decision (§4 of the route
+    // authority wiring), and "OLD_REPORT" is what a page assumes when /config could not be read.
+    reportFramework: "OLD_REPORT",
     chatHistory: [],
     saveEnabled: false, // accounts + database both configured
     emailEnabled: false, // ACS email configured -> the share-by-email panel is available
@@ -100,6 +104,9 @@
       "confirm.voice": "🎙️ Sửa bằng giọng nói",
       "panel.aspects.title": "Luận giải theo khía cạnh",
       "panel.aspects.btn": "Xem tóm tắt",
+      "panel.report.title": "Báo cáo tổng hợp",
+      "panel.report.loading": "Đang dựng báo cáo…",
+      "panel.report.fail": "Không dựng được báo cáo theo khung mới.",
       "panel.daivan.title": "Tử vi theo đại vận",
       "panel.daivan.btn": "Xem đại vận",
       "panel.chat.title": "Đối thoại với AI",
@@ -376,6 +383,9 @@
       "confirm.voice": "🎙️ Edit by voice",
       "panel.aspects.title": "Reading by life aspect",
       "panel.aspects.btn": "Show summary",
+      "panel.report.title": "Composed report",
+      "panel.report.loading": "Building the report…",
+      "panel.report.fail": "The new-framework report could not be built.",
       "panel.daivan.title": "Major life periods (đại vận)",
       "panel.daivan.btn": "Show life periods",
       "panel.chat.title": "Chat with the AI",
@@ -1554,6 +1564,9 @@
     toggleAiControls();
     updateSaveUI();
     refreshPickers();
+    // A new chart means a new report. Under OLD_REPORT this is a no-op, so the old page is
+    // unchanged; under NEW_FRAMEWORK_V1 it fetches the server-composed document for this chart.
+    applyReportAuthority();
     // The board above renders with the engine's Vietnamese proper nouns. On the English UI, fetch a
     // professional English translation of every chart string (star names, palaces, branches, the
     // highlights) and re-render just the board/summary/export in place — the readings are untouched.
@@ -2076,6 +2089,19 @@
     // The chart, sent as an image attachment.
     if (state.chart) {
       out.push({ id: "chart", title: t("share.sec.chart"), isChart: true, getText: function () { return ""; } });
+    }
+    // The composed report, when the server is serving NEW_FRAMEWORK_V1. The rows sent for it are a
+    // courtesy only: the export route recomposes the document server-side under NEW and discards
+    // whatever the page posted, because a PDF built from browser-assembled rows is the browser
+    // choosing the pipeline. Offering it here is what stops the picker being empty on NEW, where the
+    // old panels are hidden.
+    var report = $("fr-report");
+    if (state.reportFramework === "NEW_FRAMEWORK_V1" && report && report.querySelector(".fr-report-line")) {
+      out.push({
+        id: "report",
+        title: t("panel.report.title"),
+        getText: function () { return reportText(report); },
+      });
     }
     // The six-aspect readings, if they've been loaded.
     var aspects = $("fr-aspects");
@@ -3119,6 +3145,14 @@
   function loadConfig() {
     fetch(BASE + "/config").then(function (r) { return r.json(); }).then(function (cfg) {
       state.aiEnabled = !!cfg.ai;
+      // Which report pipeline the SERVER says is authoritative. Read, never derived: the client is
+      // told, and a browser that recomputed this would be a second pipeline selector waiting to
+      // disagree with the first. Absent or unrecognised means the old report, which is what every
+      // page did before the route authority existed.
+      var comp = cfg.reportComposition || {};
+      state.reportFramework = comp.activePipeline === "NEW_FRAMEWORK_V1"
+        ? "NEW_FRAMEWORK_V1" : "OLD_REPORT";
+      applyReportAuthority();
       // How the summary layer is split into progressively-loaded groups. Server-owned, so adding an
       // aspect never needs a matching edit here; DEFAULT_ASPECT_GROUPS covers a failed /config.
       if (Array.isArray(cfg.aspectGroups) && cfg.aspectGroups.length) {
@@ -3144,6 +3178,91 @@
       toggleAiControls();
       refreshAuth();
     }).catch(function () {});
+  }
+
+  // --- Route authority: the server chooses the pipeline, the page renders it ----------------
+
+  // Show the pipeline the server named, and hide the panels that belong to the other one. Under
+  // OLD_REPORT this does nothing at all — the report panel stays hidden and empty and every existing
+  // panel keeps its markup, so a page on the old pipeline is byte-for-byte the page that shipped
+  // before this function existed.
+  function applyReportAuthority() {
+    var isNew = state.reportFramework === "NEW_FRAMEWORK_V1";
+    var panel = $("fr-report-panel");
+    if (panel) panel.hidden = !isNew;
+    // The old pipeline's own panels are the old *report*, not chrome, so under NEW they go: a page
+    // showing both would be two reports, and the reader could not tell which one was authoritative.
+    var aspects = $("fr-aspects-panel");
+    if (aspects) aspects.hidden = isNew;
+    var daivan = $("fr-daivan-panel");
+    if (daivan) daivan.hidden = isNew;
+    var stamp = $("fr-report-framework");
+    if (stamp) stamp.textContent = isNew ? state.reportFramework : "";
+    if (isNew && state.chart) loadAuthoritativeReport();
+  }
+
+  // Fetch and render the authoritative report. Only ever called when the server said NEW: under OLD
+  // there is no server-side document to fetch, and asking for one anyway would be the client
+  // shopping for a pipeline.
+  function loadAuthoritativeReport() {
+    if (state.reportFramework !== "NEW_FRAMEWORK_V1" || !state.chart) return;
+    var host = $("fr-report");
+    var err = $("fr-report-error");
+    if (!host) return;
+    if (err) { err.hidden = true; err.textContent = ""; }
+    host.textContent = t("panel.report.loading");
+    postJSON("/api/report", { chart: state.chart, lang: lang })
+      .then(function (res) {
+        if (!res.ok) throw new Error((res.data && res.data.message) || t("panel.report.fail"));
+        renderAuthoritativeReport(res.data || {});
+      })
+      .catch(function (e) {
+        // Fails closed, exactly like the server: no silent redraw of the old panels, because a page
+        // that quietly returns to OLD while the flag says NEW is the failure this whole change is
+        // about. The operator rolls the flag back; the reader sees an honest error until they do.
+        host.textContent = "";
+        if (err) { err.textContent = (e && e.message) || t("panel.report.fail"); err.hidden = false; }
+      });
+  }
+
+  function renderAuthoritativeReport(doc) {
+    var host = $("fr-report");
+    if (!host) return;
+    host.textContent = "";
+    var stamp = $("fr-report-framework");
+    if (stamp) stamp.textContent = doc.framework || state.reportFramework;
+    var legend = doc.legend || [];
+    if (legend.length) host.appendChild(reportBlock("", legend, "fr-report-legend"));
+    (doc.sections || []).forEach(function (section) {
+      host.appendChild(reportBlock(section.title || section.id || "", section.lines || [],
+                                   "fr-report-section"));
+    });
+  }
+
+  // The rendered report as plain text, for the share/PDF pickers.
+  function reportText(host) {
+    var out = [];
+    var nodes = host.querySelectorAll(".fr-report-h, .fr-report-line");
+    for (var i = 0; i < nodes.length; i++) out.push(nodes[i].textContent || "");
+    return out.join("\n");
+  }
+
+  function reportBlock(title, lines, className) {
+    var box = document.createElement("div");
+    box.className = className;
+    if (title) {
+      var h = document.createElement("h3");
+      h.className = "fr-report-h";
+      h.textContent = title;
+      box.appendChild(h);
+    }
+    lines.forEach(function (line) {
+      var p = document.createElement("p");
+      p.className = "fr-report-line";
+      p.textContent = line;
+      box.appendChild(p);
+    });
+    return box;
   }
 
   // --- Accounts & saved charts -------------------------------------------
