@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import base64
 import logging
-import os
 import re
 
 from flask import Response, jsonify, request
@@ -22,7 +21,7 @@ from flask import Response, jsonify, request
 import auth
 
 from . import (
-    cache, canon, claims, compare, composition_registry, llm, mailer, pattern_engine_v2,
+    authority, cache, canon, claims, compare, composition_registry, llm, mailer, pattern_engine_v2,
     pattern_registry_v2 as v2, patterns, pdf, qualification, speech, store, synthesis, translate,
     tuvi,
 )
@@ -33,11 +32,13 @@ _log = logging.getLogger(__name__)
 #: decides whether it is *authoritative* for the served reading. Off by default, because §27 wants
 #: both pipelines generated for corpus comparison before Sections 1–4 change under readers, and a
 #: flag that defaults to on is a cutover nobody chose.
-NEW_FRAMEWORK_FLAG = "FATE_READER_NEW_FRAMEWORK"
-
-
-def new_framework_authoritative() -> bool:
-    return (os.getenv(NEW_FRAMEWORK_FLAG) or "").strip().lower() in ("1", "true", "yes", "on")
+#:
+#: The flag itself now lives in :mod:`fate_reader.authority`, which owns the single routing decision.
+#: These two names stay here because callers and audit tools already import them, but they are
+#: aliases — there is deliberately no second copy of the rule that reads the environment, because two
+#: readers of one flag is how a page and its PDF end up on different pipelines.
+NEW_FRAMEWORK_FLAG = authority.NEW_FRAMEWORK_FLAG
+new_framework_authoritative = authority.new_framework_authoritative
 
 _MIN_YEAR = 1900
 _MAX_YEAR = 2100
@@ -81,6 +82,9 @@ _MSG = {
         "pdf_off": "Xuất PDF chưa sẵn sàng.",
         "pdf_empty": "Chưa chọn nội dung nào để xuất PDF.",
         "pdf_fail": "Không tạo được file PDF. Vui lòng thử lại.",
+        # §10 — the flag is on and the new framework could not build. The old report is deliberately
+        # NOT served here: a hidden fallback would make the cutover unverifiable.
+        "report_fail": "Bản báo cáo theo khung mới không dựng được. Vui lòng thử lại sau.",
     },
     "en": {
         "no_chart": "Chart data is missing.",
@@ -111,6 +115,7 @@ _MSG = {
         "pdf_off": "PDF export is not available.",
         "pdf_empty": "No content was selected to export.",
         "pdf_fail": "The PDF could not be created. Please try again.",
+        "report_fail": "The new-framework report could not be built. Please try again later.",
     },
 }
 
@@ -506,6 +511,11 @@ def register_api(bp) -> None:
                     "futureSections": list(composition_registry.DEFINITION.future_sections),
                     "newFrameworkAuthoritative": new_framework_authoritative(),
                     "frameworks": list(composition_registry.FRAMEWORKS),
+                    # Which pipeline a reading served *right now* comes from. Reported beside the
+                    # flag rather than instead of it, because the two disagreeing is precisely the
+                    # bug this wiring closed: for a whole phase the flag said NEW while every served
+                    # report was OLD, and /config was the only place anyone could have noticed.
+                    "activePipeline": authority.active_pipeline(),
                 },
             }
         )
@@ -1064,6 +1074,58 @@ def register_api(bp) -> None:
             return jsonify({"error": "mail", "message": _MSG[lang]["email_fail"]}), 502
         return jsonify({"ok": True, "id": message_id})
 
+    @bp.route("/api/report", methods=["POST"])
+    def authoritative_report():
+        """**The** served report document, from whichever pipeline the server says is authoritative.
+
+        Body: ``{chart, lang, sections?, topics?, periodIndex?, year?}``. Answers
+        ``{framework, newFrameworkAuthoritative, ...}`` and, under ``NEW_FRAMEWORK_V1``, the composed
+        Sections 1–8 with their deterministic lines.
+
+        This route exists so the page has one server-owned answer to "which report am I showing?".
+        The client may render ``framework`` and must not reconstruct it: routing is a server
+        decision, and a browser that recomputes it is a second pipeline selector that will one day
+        disagree with the first (§4).
+
+        Under ``OLD_REPORT`` this returns the marker and no sections, because the old report has no
+        server-side document — it is assembled by the page from the existing reading routes, exactly
+        as it was before this route existed. That is not the client choosing: the client is being
+        *told* which pipeline to assemble, and under ``NEW`` it is told to render what is here.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        period = data.get("periodIndex")
+        try:
+            decade_index = int(period) if period not in (None, "") else None
+        except (TypeError, ValueError):
+            decade_index = None
+        year = data.get("year")
+        try:
+            year = int(year) if year not in (None, "") else None
+        except (TypeError, ValueError):
+            year = None
+        try:
+            document = authority.build_authoritative_report(
+                chart,
+                old_document=lambda: {"sections": [], "clientAssembled": True},
+                decade_index=decade_index,
+                year=year,
+                requested_sections=data.get("sections"),
+                requested_topics=data.get("topics"),
+            )
+        except authority.AuthorityError:
+            # §10 — fail closed. The old report is not served as a consolation prize; the operator
+            # rolls the flag back and that is a decision someone took, not one this line hid.
+            _log.exception("fate_reader: authoritative report build failed")
+            return jsonify({"error": "report", "message": _MSG[lang]["report_fail"]}), 502
+        except _CHART_ERRORS:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        document["newFrameworkAuthoritative"] = authority.new_framework_authoritative()
+        return jsonify(document)
+
     @bp.route("/api/export-pdf", methods=["POST"])
     def export_pdf():
         """Render the sections the reader ticked as a PDF file and return it as a download.
@@ -1074,6 +1136,12 @@ def register_api(bp) -> None:
         ``data:image/png;base64,…`` URL drawn on a page of its own, and ``chartData`` is the chart
         object itself, which lets the document gate below check the assembled reading as a whole.
 
+        **The pipeline is chosen here by the same router the page uses**, never by the posted rows.
+        Under ``NEW_FRAMEWORK_V1`` the ``sections`` in the body are discarded and the document is
+        recomposed from ``chartData``: a PDF built from rows the browser assembled would be the
+        browser choosing the pipeline, and it is exactly how a page on NEW and a PDF on OLD would
+        ship together unnoticed (§3, §4, §9).
+
         Answers 503 when the renderer is unavailable and 400 when nothing was selected, per the
         platform degradation rule — never a 500.
         """
@@ -1081,8 +1149,35 @@ def register_api(bp) -> None:
         lang = _lang(data)
         if not pdf.is_available():
             return jsonify({"error": "unavailable", "message": _MSG[lang]["pdf_off"]}), 503
-        data = _document_gate(data)
-        data = _with_basis(data, lang)
+        try:
+            # One call, one decision. Note what this route does *not* do: read the flag. It asks the
+            # router and branches on the answer, so the PDF cannot end up on a different pipeline
+            # from the page even if someone later changes how the flag is spelled.
+            document = authority.build_authoritative_report(
+                data.get("chartData"),
+                old_document=lambda: _with_basis(_document_gate(data), lang),
+            )
+        except authority.AuthorityError:
+            _log.exception("fate_reader: authoritative PDF build failed")
+            return jsonify({"error": "report", "message": _MSG[lang]["report_fail"]}), 502
+        except _CHART_ERRORS:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["pdf_empty"]}), 400
+        if document.get("framework") == authority.PIPELINE_NEW:
+            # Keep the reader's presentation envelope (title, chart image, footer) and replace the
+            # body wholesale: under NEW the document *is* Sections 1–8, in composition order, and
+            # the posted rows are discarded rather than merged. A merge would be the browser's
+            # assembly surviving a cutover it was never part of.
+            data = {k: v for k, v in data.items() if k != "sections"}
+            data["sections"] = ([{"title": composition_registry.COMPOSITION_VERSION_ID,
+                                  "lines": list(document.get("legend") or [])}]
+                                if document.get("legend") else [])
+            data["sections"] += [
+                {"title": section.get("title") or section.get("id") or "",
+                 "lines": list(section.get("lines") or [])}
+                for section in document.get("sections") or []
+            ]
+        else:
+            data = document
         try:
             blob = pdf.build(data)
         except pdf.PdfError:
@@ -1098,6 +1193,11 @@ def register_api(bp) -> None:
                 "Content-Disposition": 'attachment; filename="fate-reader.pdf"',
                 "Content-Length": str(len(blob)),
                 "Cache-Control": "no-store",
+                # Which pipeline produced this file. In the header rather than in the PDF so that a
+                # flag-off export is byte-for-byte the file the old route produced, while the served
+                # pipeline is still observable from outside — the property whose absence let a flag
+                # claim NEW for a whole phase while every artefact was OLD.
+                "X-Fate-Reader-Framework": str(document.get("framework") or ""),
             },
         )
 

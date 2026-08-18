@@ -1,0 +1,62 @@
+{
+  "rows": [
+    {
+      "code": "A",
+      "frozenSemanticSnapshotId": "463fe46fbe7009b7",
+      "servedSemanticSnapshotId": "463fe46fbe7009b7",
+      "frozenProvenanceHash": "0a16e798eabf3520",
+      "servedProvenanceHash": "0a16e798eabf3520",
+      "drift": false
+    },
+    {
+      "code": "B",
+      "frozenSemanticSnapshotId": "5b77b50dd83e5e66",
+      "servedSemanticSnapshotId": "5b77b50dd83e5e66",
+      "frozenProvenanceHash": "0a16e798eabf3520",
+      "servedProvenanceHash": "0a16e798eabf3520",
+      "drift": false
+    },
+    {
+      "code": "C",
+      "frozenSemanticSnapshotId": "68f923460fc56935",
+      "servedSemanticSnapshotId": "68f923460fc56935",
+      "frozenProvenanceHash": "0a16e798eabf3520",
+      "servedProvenanceHash": "0a16e798eabf3520",
+      "drift": false
+    },
+    {
+      "code": "D",
+      "frozenSemanticSnapshotId": "f6d95294cc6555e8",
+      "servedSemanticSnapshotId": "f6d95294cc6555e8",
+      "frozenProvenanceHash": "0a16e798eabf3520",
+      "servedProvenanceHash": "0a16e798eabf3520",
+      "drift": false
+    },
+    {
+      "code": "E",
+      "frozenSemanticSnapshotId": "01e8471401def14f",
+      "servedSemanticSnapshotId": "01e8471401def14f",
+      "frozenProvenanceHash": "0a16e798eabf3520",
+      "servedProvenanceHash": "0a16e798eabf3520",
+      "drift": false
+    },
+    {
+      "code": "F",
+      "frozenSemanticSnapshotId": "b1979263cf989c29",
+      "servedSemanticSnapshotId": "b1979263cf989c29",
+      "frozenProvenanceHash": "0a16e798eabf3520",
+      "servedProvenanceHash": "0a16e798eabf3520",
+      "drift": false
+    },
+    {
+      "code": "G",
+      "frozenSemanticSnapshotId": "f9f5c5ba0cfc52b8",
+      "servedSemanticSnapshotId": "f9f5c5ba0cfc52b8",
+      "frozenProvenanceHash": "0a16e798eabf3520",
+      "servedProvenanceHash": "0a16e798eabf3520",
+      "drift": false
+    }
+  ],
+  "semanticDrift": false,
+  "flagInsideSemanticSnapshotId": false
+}

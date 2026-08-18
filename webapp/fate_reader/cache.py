@@ -274,6 +274,14 @@ def _key(kind: str, lang: str, index, chart: dict) -> str:
     snapshot, the source-evidence state and the composition versions into one value, so an entry
     written under one build is **unreachable** under the next rather than merely unlikely to be hit.
 
+    **And the authoritative pipeline** (§12). ``report_build_id`` is the identity of a report
+    *implementation*, and both pipelines can share one — so without this a reading generated while
+    ``NEW_FRAMEWORK_V1`` was authoritative could be served verbatim after a rollback to
+    ``OLD_REPORT``, and the operator's rollback would appear to have done nothing. The token is empty
+    for ``OLD``, which keeps every entry already cached under the old pipeline reachable: shipping
+    the routing wiring must not itself cost a cache flush, and the separation is complete either way
+    because ``NEW`` writes under a key ``OLD`` cannot form.
+
     Degrading to the old key when the identity cannot be computed is deliberate: a cache is an
     optimisation, and it must not be able to cost a reader their reading. The consequence of the
     fallback is a stale entry, which is exactly the pre-3C behaviour and no worse.
@@ -287,7 +295,15 @@ def _key(kind: str, lang: str, index, chart: dict) -> str:
     except Exception:  # noqa: BLE001 — never let identity break a cache lookup
         _log.exception("fate_reader: cache key could not read report_build_id")
         build = ""
-    raw = f"{kind}.v{version}\x1f{llm._norm_lang(lang)}\x1f{index}\x1f{build}\x1f{brief}"  # noqa: SLF001
+    try:
+        from . import authority  # noqa: PLC0415 — avoids an import cycle at module load
+
+        pipeline = authority.pipeline_cache_token()
+    except Exception:  # noqa: BLE001 — same rule: identity must never break a lookup
+        _log.exception("fate_reader: cache key could not read the authoritative pipeline")
+        pipeline = ""
+    raw = (f"{kind}.v{version}\x1f{llm._norm_lang(lang)}\x1f{index}\x1f{build}"  # noqa: SLF001
+           f"{pipeline}\x1f{brief}")
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 

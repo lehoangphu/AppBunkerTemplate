@@ -1367,3 +1367,21 @@
   opacity: 0.85;
   word-break: break-all;
 }
+
+/* --- Route authority: the server-composed report (NEW_FRAMEWORK_V1) ------------------------
+   Hidden entirely under OLD_REPORT, so the old page carries these rules and never renders them. */
+.fr-report-framework {
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  color: var(--fr-muted, #6b7280);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.fr-report-legend {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.6rem;
+  background: rgba(127, 127, 127, 0.08);
+}
+.fr-report-section { margin: 0 0 1.5rem; }
+.fr-report-h { margin: 0 0 0.5rem; font-size: 1rem; font-weight: 600; }
+.fr-report-line { margin: 0 0 0.35rem; line-height: 1.55; }
