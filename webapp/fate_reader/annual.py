@@ -271,7 +271,8 @@ def build_year(ctx: comp.CompositionContext, year: int) -> AnnualComposition:
     steps["11_BAZI_YEAR_CROSS_CHECK"] = pctx.STEP_CHECKED
 
     # 12. The plain summary, from this year's claims only (§21).
-    summary = comp.plain_summary(number, claims[:6])
+    summary = comp.plain_summary(number, claims[:6],
+                                 technical_chars=sum(len(c.text_vi) for c in claims))
     steps["12_PLAIN_SUMMARY"] = pctx.STEP_CHECKED if claims else pctx.STEP_CHECKED_NONE_FOUND
 
     technical_lines = tuple(claim.text_vi for claim in claims)

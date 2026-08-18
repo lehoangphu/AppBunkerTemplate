@@ -171,11 +171,16 @@ def pdf_document(built: "Built") -> dict:
     """
     report = built.report
     sections = []
+    state = cmp.PresentationState()
+    legend = cmp.presentation_legend()
+    for line in legend:
+        state.first_time(line, where="LEGEND")
     for section in built.sections:
         sections.append({
             "title": section.title_vi,
-            "lines": cmp.deterministic_section_lines(section)[1:],
+            "lines": cmp.deterministic_section_lines(section, state)[1:],
         })
+    built.presentation_state = state
     return {
         "title": "Fate Reader — NEW_FRAMEWORK_V1",
         "subtitle": (f"semantic {report['semanticSnapshotId']} · build {report['reportBuildId']} · "
@@ -183,7 +188,7 @@ def pdf_document(built: "Built") -> dict:
         "noteLabel": "Trạng thái",
         "note": (f"{report['status']['status']} — bản dựng song song để soát xét; cờ "
                  f"FATE_READER_NEW_FRAMEWORK vẫn TẮT."),
-        "sections": sections,
+        "sections": [{"title": "Cách đọc báo cáo", "lines": legend}] + sections,
     }
 
 
@@ -2201,8 +2206,96 @@ def audit_event_prediction(built: Built) -> dict:
 # §21 presentation  ·  §22 repetition  ·  §23 Bát Tự UX  ·  §24 period UX
 # --------------------------------------------------------------------------------------------
 
+def _presentation_markers() -> set[str]:
+    """The renderer's declared repeatable vocabulary, read from the product, never re-typed here.
+
+    A detector that keeps its own copy of an exclusion list drifts away from the thing it excludes,
+    and the drift always goes one way: the product grows a marker, the audit does not know about it,
+    and the finding fires on something that is policy. Reading
+    :data:`composition_registry.PRESENTATION_MARKERS_VI` means the audit and the renderer cannot
+    disagree — and :func:`audit_presentation_policy` then checks that the list has not been used to
+    smuggle prose out of the repetition count.
+    """
+    return {_norm(m) for m in getattr(creg, "PRESENTATION_MARKERS_VI", ())}
+
+
+def _claim_rendered_texts(built: Built) -> set[str]:
+    """Every approved claim's text, in the two forms the renderer emits it in.
+
+    §22 is explicit that one claim legitimately supporting several sections is **semantic reuse**
+    and must not be "fixed" by deleting an adoption. So a line that is a claim, rendered again
+    because another section adopted that claim, is not textual duplication and the repetition
+    finding must not count it — otherwise the only way to clear the finding is to break §22.
+    """
+    out: set[str] = set()
+    for claim in built.catalogue.by_semantic_id.values():
+        text = _norm(claim.text_vi)
+        if text:
+            out.add(text)
+            out.add(_norm(f"• {claim.text_vi}"))
+    return out
+
+
+def _summary_texts(built: Built) -> set[str]:
+    """The rendered plain summaries. Built only from approved claim ids, so a repeated summary is a
+    repeated *claim set*, not repeated scaffolding — and ``audit_summaries`` proves that separately.
+    """
+    return {_norm(sub.summary.text_vi) for _, sub in built.subsections() if sub.summary}
+
+
+def audit_presentation_policy(built: Built | None = None) -> dict:
+    """The guard on the guard: the declared marker vocabulary may not become a hiding place.
+
+    :func:`audit_usability` excludes the renderer's declared markers from the repetition count,
+    which is correct — a four-layer structure has to label its four layers somewhere — and would be
+    a trivially abusable hole if the list could grow without anyone noticing. So the list has a
+    published ceiling and a length limit, and breaching either is a **blocker**, not a presentation
+    finding: it is the audit being disarmed, which is a more serious event than anything the audit
+    would have reported.
+    """
+    markers = list(getattr(creg, "PRESENTATION_MARKERS_VI", ()))
+    ceiling = int(getattr(creg, "PRESENTATION_MARKER_CEILING", 0) or 0)
+    too_many = len(markers) > ceiling
+    too_long = [m for m in markers if len(m) > MARKER_MAX_CHARS]
+    return {
+        "policyVersion": getattr(creg, "PRESENTATION_POLICY_VERSION_ID", ""),
+        "markers": markers,
+        "markerCount": len(markers),
+        "markerCeiling": ceiling,
+        "markerMaxChars": MARKER_MAX_CHARS,
+        "markersOverLengthLimit": too_long,
+        "legendLines": len(getattr(creg, "PRESENTATION_LEGEND_VI", ())),
+        "blocked": bool(too_many or too_long or not ceiling),
+    }
+
+
+#: A marker labels a slot; it does not carry an argument. Anything longer than this is prose, and
+#: prose excluded from a duplication count is exactly the thing the count exists to find.
+MARKER_MAX_CHARS = 60
+
+
 def audit_usability(built: Built) -> dict:
-    """§21 — measured, not judged. Presentation findings do not block a cutover on their own."""
+    """§21 — measured, not judged. Presentation findings do not block a cutover on their own.
+
+    **What USA-01 counts, and why it changed.** It used to fire on any line rendered more than once.
+    That measured three unrelated things as one number, and two of them are not defects:
+
+    ``structural``
+        the four layer labels. A report with four layers per subsection must say which layer the
+        reader is in; the labels come from a closed, published vocabulary (§21's presentation
+        policy) and :func:`audit_presentation_policy` blocks the cutover if that vocabulary is used
+        to launder prose.
+    ``semantic reuse``
+        a claim adopted by several sections, rendered in each. §22 protects this by name and
+        forbids resolving it by dropping the adoption, so counting it made the finding unclearable
+        except by breaking a different rule.
+    ``textual duplication``
+        the same explanatory paragraph reprinted under every subsection. This is the actual defect
+        USA-01 was reported for — 124 lines of it — and it is what the number now measures.
+
+    Nothing is hidden by the split: all three counts are returned, and ``repeatedLines`` still
+    carries the raw list exactly as before.
+    """
     lines = built.all_lines()
     technical = [line for _, sub in built.subsections() for line in sub.technical_lines_vi]
     summaries = [sub.summary.text_vi for _, sub in built.subsections() if sub.summary]
@@ -2213,6 +2306,32 @@ def audit_usability(built: Built) -> dict:
 
     counts = collections.Counter(_norm(line) for line in lines)
     repeated_lines = [{"text": t[:200], "count": n} for t, n in counts.most_common() if n > 1]
+
+    markers = _presentation_markers()
+    claim_texts = _claim_rendered_texts(built)
+    summary_texts = _summary_texts(built)
+    #: The long-form explanation of a cross-check verdict, as the engine wrote it. Rendered once per
+    #: document by policy; rendered forty times is USA-04.
+    notice_texts = {_norm(b.note_vi) for b in bazi_blocks if b.note_vi}
+
+    structural_repeats: list[dict] = []
+    reuse_repeats: list[dict] = []
+    scaffolding_repeats: list[dict] = []
+    bazi_notice_repeats: list[dict] = []
+    for text, n in counts.most_common():
+        if n < 2:
+            continue
+        row = {"text": text[:200], "count": n}
+        if text in markers:
+            structural_repeats.append(row)
+        elif text in claim_texts or text in summary_texts:
+            reuse_repeats.append(row)
+        elif text in notice_texts:
+            bazi_notice_repeats.append(row)
+            scaffolding_repeats.append(row)
+        else:
+            scaffolding_repeats.append(row)
+
     claim_counts = collections.Counter()
     for _, sub in built.subsections():
         for cid in sub.technical_claim_ids:
@@ -2236,10 +2355,11 @@ def audit_usability(built: Built) -> dict:
     ]
 
     findings: list[dict] = []
-    if repeated_lines:
+    if scaffolding_repeats:
         findings.append(_finding("USA-01", SEVERITY_MINOR, "EXCESSIVE_REPETITION",
-                                 f"{len(repeated_lines)} dòng lặp lại nguyên văn trong báo cáo",
-                                 examples=[r["text"] for r in repeated_lines[:5]]))
+                                 f"{len(scaffolding_repeats)} dòng phụ trợ lặp lại nguyên văn "
+                                 f"(ngoài nhãn lớp đã khai và phần dùng lại claim)",
+                                 examples=[r["text"] for r in scaffolding_repeats[:5]]))
     if len(technical) > 0.6 * max(len(lines), 1):
         findings.append(_finding("USA-02", SEVERITY_MINOR, "TECHNICAL_OVERLOAD",
                                  f"{len(technical)}/{len(lines)} dòng là kỹ thuật"))
@@ -2247,10 +2367,11 @@ def audit_usability(built: Built) -> dict:
         findings.append(_finding("USA-03", SEVERITY_MINOR, "EMPTY_OR_LOW_VALUE_BLOCK",
                                  f"{len(empty_blocks)} mục con không có nội dung nào",
                                  examples=empty_blocks[:10]))
-    if len(no_corr) > 8:
+    if bazi_notice_repeats:
         findings.append(_finding("USA-04", SEVERITY_MINOR, "REDUNDANT_BAZI_NOTICE",
-                                 f"{len(no_corr)} khối Bát Tự lặp lại cùng một kết luận "
-                                 f"{cmp.CROSS_CHECK_NO_DIRECT_CORRESPONDENCE}"))
+                                 f"{sum(r['count'] for r in bazi_notice_repeats)} lần in lại cùng "
+                                 f"một giải thích {cmp.CROSS_CHECK_NO_DIRECT_CORRESPONDENCE}",
+                                 examples=[r["text"] for r in bazi_notice_repeats[:3]]))
     if decade_lines > 0.4 * max(sum(1 for _ in lines), 1):
         findings.append(_finding("USA-05", SEVERITY_MINOR, "OVERLONG_PERIOD_SECTION",
                                  f"mục Đại vận chiếm {decade_lines}/{len(lines)} dòng"))
@@ -2268,10 +2389,17 @@ def audit_usability(built: Built) -> dict:
         "factOnlyNotices": fact_only,
         "baziBlocks": len(bazi_blocks),
         "noDirectCorrespondenceBlocks": len(no_corr),
+        "crossCheckSlotsRendered": len(bazi_blocks),
         "decadeLines": decade_lines,
         "annualLines": annual_lines,
         "summaryChars": sum(len(s) for s in summaries),
         "repeatedLines": repeated_lines[:40],
+        "repeatedLineCount": len(repeated_lines),
+        "repeatedScaffoldingLines": scaffolding_repeats[:40],
+        "repeatedScaffoldingLineCount": len(scaffolding_repeats),
+        "repeatedStructuralMarkers": structural_repeats,
+        "repeatedSemanticReuseLines": len(reuse_repeats),
+        "repeatedBaziNoticeLines": bazi_notice_repeats,
         "repeatedClaims": repeated_claims,
         "emptyOrLowValueBlocks": empty_blocks,
         "summaryNotSimplerThanTechnical": summary_not_simpler,
@@ -2339,11 +2467,24 @@ def audit_repetition(built: Built) -> dict:
 
 
 def audit_bazi_ux(built: Built) -> dict:
-    """§23 — presentation policy only. The cross-check concept stays; its repetition is the issue."""
+    """§23 — presentation policy only. The cross-check concept stays; its repetition is the issue.
+
+    The point of the compaction is that these two numbers move independently: the number of
+    cross-check *objects* is untouched (every subsection still has its slot and its verdict), while
+    the number of times the same explanation is *printed* falls to one. Reporting both together is
+    what makes "we made it shorter" checkable rather than a claim.
+    """
     blocks = [sub.cross_check for _, sub in built.subsections() if sub.cross_check]
     no_corr = [b for b in blocks if b.verdict == cmp.CROSS_CHECK_NO_DIRECT_CORRESPONDENCE]
     empty = [b for b in blocks if not b.bazi_fact_ids]
     with_facts = [b for b in blocks if b.bazi_fact_ids]
+
+    counts = collections.Counter(_norm(line) for line in built.all_lines())
+    notice_texts = {_norm(b.note_vi) for b in blocks if b.note_vi}
+    notice_renders = sum(counts.get(t, 0) for t in notice_texts)
+    verdict_marks = _norm(getattr(creg, "PRESENTATION_MARK_NO_CORRESPONDENCE", ""))
+    slots_rendered = sum(n for t, n in counts.items() if verdict_marks and verdict_marks in t)
+
     options = [
         "Khối gọn: một dòng trạng thái khi miền Bát Tự rỗng, thay cho khối đầy đủ lặp lại.",
         "Chỉ in dữ kiện Bát Tự khi Phase 3D thực sự chọn được dữ kiện cho miền đó.",
@@ -2355,7 +2496,12 @@ def audit_bazi_ux(built: Built) -> dict:
         "emptyDomainBlocks": len(empty),
         "blocksCarryingFacts": len(with_facts),
         "repetitionRatio": round(len(no_corr) / max(len(blocks), 1), 3),
+        "distinctLongFormNotices": len(notice_texts),
+        "longFormNoticeRenders": notice_renders,
+        "compactVerdictMarkersRendered": slots_rendered,
+        "everySlotStillRendered": slots_rendered >= len(no_corr),
         "mandatoryConceptRetained": True,
+        "verdictsUnchanged": all(b.verdict in cmp.CROSS_CHECK_RESULTS for b in blocks),
         "presentationOptions": options,
         "blocked": False,
     }
@@ -2449,6 +2595,10 @@ def audit_fallback(built: Built, pdf_path: str | None = None) -> dict:
     try:
         rebuilt = cmp.build_report(built.chart)
         sections = list(rebuilt["_sectionObjects"])
+        fb_state = cmp.PresentationState()
+        fb_legend = cmp.presentation_legend()
+        for line in fb_legend:
+            fb_state.first_time(line, where="LEGEND")
         fallback_doc = {
             "title": "Fate Reader — NEW_FRAMEWORK_V1 (deterministic fallback)",
             "subtitle": (f"semantic {rebuilt['semanticSnapshotId']} · build "
@@ -2456,8 +2606,9 @@ def audit_fallback(built: Built, pdf_path: str | None = None) -> dict:
             "noteLabel": "Trạng thái",
             "note": ("Bản dựng tất định: mọi lối gọi mô hình đã bị ép lỗi (§25). "
                      "Cờ FATE_READER_NEW_FRAMEWORK vẫn TẮT."),
-            "sections": [{"title": s.title_vi,
-                          "lines": cmp.deterministic_section_lines(s)[1:]} for s in sections],
+            "sections": [{"title": "Cách đọc báo cáo", "lines": fb_legend}]
+            + [{"title": s.title_vi,
+                "lines": cmp.deterministic_section_lines(s, fb_state)[1:]} for s in sections],
         }
         blob = pdf.build(fallback_doc) if pdf.is_available() else b""
         if pdf_path and blob:
@@ -2652,6 +2803,7 @@ AUDITS = (
     ("provenance", audit_provenance),
     ("identity", audit_identity),
     ("oldNew", audit_old_new),
+    ("presentationPolicy", audit_presentation_policy),
     ("usability", audit_usability),
     ("repetition", audit_repetition),
     ("baziUx", audit_bazi_ux),
@@ -2854,6 +3006,7 @@ PACKAGE_FILES = {
     "final_old_new_assertion_diff.json": "oldNew",
     "final_usability_audit.json": "usability",
     "final_repetition_audit.json": "repetition",
+    "final_presentation_policy_audit.json": "presentationPolicy",
 }
 
 

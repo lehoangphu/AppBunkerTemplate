@@ -91,7 +91,9 @@ def build(ctx: comp.CompositionContext) -> comp.ReportSection:
             for claim in records
         ]
         phase1 = phase1_by_number[number]
-        summary = comp.plain_summary(number, migrated)
+        summary = comp.plain_summary(
+            number, migrated,
+            technical_chars=sum(len(c.text_vi) for c in migrated))
         subsections.append(
             comp.Subsection(
                 number=number,

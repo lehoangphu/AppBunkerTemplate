@@ -5695,6 +5695,62 @@ Phase 4A section is composed *of* claims: shipping the sentence minus its techni
 supplied, then fall back to `deterministic_section_lines`. §32's floor is real — the whole report
 renders with no model in the process, and `render_lines` is that path.
 
+### The presentation policy — short headings, one legend, and what may repeat
+
+`composition_registry.py` declares a **presentation policy** (`PRESENTATION_POLICY_VERSION_ID`,
+currently `FR_REPORT_PRESENTATION_v1.0`) that owns everything about how much scaffolding the report
+reprints, and nothing about what it asserts. It exists because the final cutover audit measured 124
+verbatim-repeated lines in the fixture's report, of which the largest part was the same explanatory
+paragraph printed under all forty subsections.
+
+- The four layer headings are short — `A · Dữ kiện`, `B · Luận giải`, `C · Bát Tự`, `D · Tóm tắt` —
+  and layer B and C carry their state as a compact suffix (` — chỉ dữ kiện` for `FACT_ONLY`,
+  ` — chưa có đối chiếu được cấp phép` for `NO_DIRECT_CORRESPONDENCE`).
+- `PRESENTATION_LEGEND_VI` carries the long explanation of what each layer is and what those two
+  states mean, and `render_lines` prints it **once** at the head of the document. The text still
+  ships in the same words; it moved, it was not deleted.
+- `PresentationState` is document-level memory shared across sections. It de-duplicates standing
+  explanatory copy in **layers B and C only**. Layers A and D are never suppressed: a technical
+  assertion that stops being rendered is a different report, and `audit_technical_assertions` reads
+  every technical line back out of the exported PDF precisely to catch that.
+- The natal synthesis narrative was a verbatim second copy of its own six parts' layer-B lines, so it
+  is now rendered once — the parts keep it, attributed to 6.1–6.6.
+- `plain_summary` compresses **claim by claim**, never by character count. It names whole claims while
+  the result stays inside `SUMMARY_LENGTH_RATIO` of the technical layer it summarises, then says how
+  many remain and where they are. When the technical layer is a single short line, restating it cannot
+  simplify it, so the summary is `PRESENTATION_SUMMARY_REFER_BACK` — it refers back to layer A rather
+  than repeating it. `PlainSummary.claim_ids` is unchanged in every case: *which* claims a summary
+  rests on is semantics, *how many are spelled out* is presentation.
+
+**`RENDERER_VERSION` is bumped whenever this policy changes**, which is what moves `report_build_id`
+while `semantic_snapshot_id` and `provenance_hash` stand still. That asymmetry is the whole of §26 and
+is asserted by `fate_reader_presentation_pass.py`, not assumed.
+
+#### Two audit detectors had to be redefined, and the redefinition is itself audited
+
+`USA-01` used to fire on *any* line rendered more than once, and `USA-04` counted cross-check
+**objects** whose verdict was `NO_DIRECT_CORRESPONDENCE`. Neither could be cleared without breaking a
+rule the same audit enforces: a claim adopted by several sections is legitimately rendered in each of
+them (semantic reuse), and every cross-check object and verdict is mandatory. So they now measure the
+defects they are named for — repeated **textual duplication**, and how many times the same
+explanation is **printed** — while still reporting the raw counts beside them.
+
+An exclusion list is a way to stop measuring, so `PRESENTATION_MARKERS_VI` is closed, published, and
+capped by `PRESENTATION_MARKER_CEILING`, with a per-marker length limit. The audit's
+`presentationPolicy` check treats a breach as a **technical blocker**: the audit being disarmed is a
+more serious event than anything it would have reported.
+
+#### `USA-02` is open, and it is a denominator
+
+Removing the reprinted scaffolding pushed `technicalLines / totalLines` from 0.542 to 0.633, past
+`USA-02`'s 0.6 threshold — with the numerator unchanged at 649. Measured on a basis no renderer change
+can move (technical lines as a share of the object model's own content lines) the report was **0.646
+technical before this pass and 0.646 after**, so it did not become more technical; the old denominator
+was counting duplicated boilerplate as reader-facing material. Clearing it needs a *content* decision —
+§14's technical appendix, or cross-referencing duplicate renderings — which changes which technical
+facts a section shows rather than how they are worded, so it is recorded rather than implemented
+inside a presentation pass.
+
 ### Section 4 says what is present, not how good it is
 
 With zero verified qualification rules, §18 makes this section structural. `qualification_violations`
@@ -6168,7 +6224,18 @@ cd webapp
 py -3.11 tools\fate_reader_final_cutover_audit.py                 # summary to stdout
 py -3.11 tools\fate_reader_final_cutover_audit.py --selftest      # the detector negative control
 py -3.11 tools\fate_reader_final_cutover_audit.py --package DIR   # the 31-file output package
+
+py -3.11 tools\fate_reader_presentation_pass.py --before BEFORE --package AFTER
 ```
+
+`fate_reader_presentation_pass.py` reruns that audit unchanged and then diffs the build against a
+package captured before a presentation change, along the four axes such a change could damage:
+semantic identity, repetition, the Bát Tự cross-check, and the summaries. The semantic diff is the
+strict one — a moved `semantic_snapshot_id`, `provenance_hash` or unique technical assertion set is
+`PRESENTATION_PASS_BLOCKED`, while a moved `report_build_id` is the *expected* signal that the
+renderer changed at all. It writes `presentation_*.json`, `presentation_pass_summary.md`,
+`presentation_test_results.md` (20 properties the pass could have broken) and
+`final_cutover_audit_rerun_verdict.json` alongside the full audit package.
 
 It audits the **product**, not the architecture: the report is built through
 `composition.build_report` → `deterministic_section_lines` → `pdf.build`, and the technical

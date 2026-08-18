@@ -837,30 +837,116 @@ def compose_narrative(draft_fn, *, catalogue: SemanticClaimCatalogue, allowed_cl
             "attempts": attempts}
 
 
-def deterministic_section_lines(section: ReportSection) -> list[str]:
+class PresentationState:
+    """Document-level presentation memory, shared by every section of one rendered document.
+
+    §21's repetition finding is a *document* property, so it cannot be fixed by a function that can
+    only see one section. This carries the two things a compact rendering needs to know: whether the
+    legend has been emitted, and which explanatory lines have already been printed verbatim.
+
+    What it may suppress is deliberately narrow. Layer A (technical) and layer D (the plain summary)
+    are **never** touched, because a technical assertion that stops being rendered is a changed
+    report and not a tidier one — the audit reads every technical line back out of the PDF. Only
+    layers B and C, which carry standing explanatory copy rather than assertions, are de-duplicated,
+    and only after their first occurrence has been printed in full. Nothing is ever dropped that has
+    not already been said.
+    """
+
+    __slots__ = ("legend_emitted", "seen", "suppressed")
+
+    def __init__(self) -> None:
+        self.legend_emitted = False
+        self.seen: set[str] = set()
+        #: Every suppressed line, with where it was suppressed. §23's presentation diff is built
+        #: from this rather than by diffing two renderings and guessing which change was intended.
+        self.suppressed: list[dict] = []
+
+    def first_time(self, line: str, *, where: str) -> bool:
+        """True the first time this exact line is offered; False, and recorded, afterwards."""
+        key = _flatten(line).casefold()
+        if not key:
+            return False
+        if key in self.seen:
+            self.suppressed.append({"where": where, "text": line,
+                                    "class": "REMOVED_DUPLICATE_TEXT"})
+            return False
+        self.seen.add(key)
+        return True
+
+
+def presentation_legend() -> list[str]:
+    """The standing explanatory copy, once per document (§21).
+
+    Everything here used to be reprinted under each of the forty subsections. It is the same text,
+    in the same words — moved, not deleted, which is why the presentation diff classifies it as
+    ``COMPACTED_SCAFFOLDING`` and not as removed content.
+    """
+    return list(cr.PRESENTATION_LEGEND_VI)
+
+
+def deterministic_section_lines(section: ReportSection,
+                                state: "PresentationState | None" = None) -> list[str]:
     """§32 — the whole section, renderable with no model in the process.
 
     Headings, the technical claims as the engine wrote them, the Bát Tự block and the plain summary.
     It is not a degraded mode that gets fixed later; it is the floor every section has to stand on,
     which is why the composition builds it whether or not a model is ever called.
+
+    The four conceptual slots are unchanged and still appear in this order for every subsection, so
+    a reader — and a machine — can always tell a technical fact from an interpretation, a Bát Tự
+    cross-check from a plain summary. What changed in the presentation pass is only how much text
+    each slot spends saying what it is: the headings are short, and the standing explanation of
+    ``FACT_ONLY`` and ``NO_DIRECT_CORRESPONDENCE`` lives in :func:`presentation_legend` instead of
+    being reprinted forty times.
+
+    ``state`` is optional so that every existing caller keeps working. Passing one shared across a
+    document is what makes the de-duplication document-wide; omitting it de-duplicates within the
+    section, which is still correct, just less effective.
     """
+    state = state if state is not None else PresentationState()
     lines: list[str] = [f"{section.title_vi}"]
     for sub in section.subsections:
+        where = f"{section.section_id}/{sub.number}"
         lines.append(f"{sub.number} {sub.title_vi}")
-        lines.append(f"A. {LAYER_TITLES_VI[LAYER_TECHNICAL]}")
+
+        # Layer A — never suppressed, never abbreviated. Every technical assertion, every time.
+        lines.append(cr.PRESENTATION_HEAD_TECHNICAL)
         lines.extend(f"• {text}" for text in sub.technical_lines_vi)
-        lines.append(f"B. {LAYER_TITLES_VI[LAYER_INTERPRETATION]} [{sub.interpretation_status}]")
-        lines.extend(sub.interpretation_lines_vi)
+
+        # Layer B — the status is on the heading, so an empty layer costs one short line instead of
+        # a heading plus a paragraph of disclaimer.
+        mark = (cr.PRESENTATION_MARK_SOURCED
+                if sub.interpretation_status == INTERPRETATION_SOURCED
+                else cr.PRESENTATION_MARK_FACT_ONLY)
+        lines.append(f"{cr.PRESENTATION_HEAD_INTERPRETATION}{mark}")
+        lines.extend(text for text in sub.interpretation_lines_vi
+                     if state.first_time(text, where=f"{where}/B"))
+
+        # Layer C — the slot and its verdict are always rendered. Only the *explanation* of a
+        # verdict that has already been explained is dropped.
         if sub.cross_check is not None:
-            lines.append(f"C. {LAYER_TITLES_VI[LAYER_BAZI]}")
-            lines.extend(sub.cross_check.bazi_lines_vi)
-            if sub.cross_check.note_vi:
+            verdict_mark = (cr.PRESENTATION_MARK_NO_CORRESPONDENCE
+                            if sub.cross_check.verdict == CROSS_CHECK_NO_DIRECT_CORRESPONDENCE
+                            else f" — {sub.cross_check.verdict} ({sub.cross_check.rule_id})")
+            lines.append(f"{cr.PRESENTATION_HEAD_BAZI}{verdict_mark}")
+            lines.extend(text for text in sub.cross_check.bazi_lines_vi
+                         if state.first_time(text, where=f"{where}/C"))
+            if sub.cross_check.note_vi and state.first_time(sub.cross_check.note_vi,
+                                                            where=f"{where}/C"):
                 lines.append(sub.cross_check.note_vi)
+
+        # Layer D — never suppressed. A summary is short by policy now, not by truncation.
         if sub.summary is not None:
-            lines.append(f"D. {LAYER_TITLES_VI[LAYER_SUMMARY]}")
+            lines.append(cr.PRESENTATION_HEAD_SUMMARY)
             lines.append(sub.summary.text_vi)
     if section.synthesis is not None:
-        lines.extend(section.synthesis.narrative_lines_vi)
+        # §21 — the natal synthesis narrative is, by construction, the six parts' own layer-B lines
+        # concatenated. Rendering both prints the whole block twice, which is the largest single
+        # piece of textual duplication in the document and none of it is new content. The parts keep
+        # it, attributed to 6.1–6.6 where a reader can act on it; anything genuinely new here (a
+        # named synthesis rule's output, when one exists) has not been printed before and survives.
+        lines.extend(text for text in section.synthesis.narrative_lines_vi
+                     if state.first_time(text, where=f"{section.section_id}/synthesis"))
     return lines
 
 
@@ -895,25 +981,72 @@ def bazi_cross_check(subsection: str, bazi_set: rel.SectionRelevanceSet, *,
     )
 
 
-def plain_summary(subsection: str, claim_records) -> PlainSummary:
+def plain_summary(subsection: str, claim_records, *, technical_chars: int = 0) -> PlainSummary:
     """§22 — a paraphrase whose vocabulary is bounded by the claims it was given.
 
     It receives claim ids and approved text, never the chart, so there is no path by which it could
     reach a star, a hóa, a palace or a pattern its subsection did not already license. The wording is
     deliberately non-committal: a summary may not raise certainty (§22), so it neither adds a modal
     nor removes the engine's.
+
+    **Compression is claim-aware, never a character count.** §21's USA-06 is that a "plain summary"
+    which restates every technical line verbatim is longer than the thing it summarises, and so is
+    not a summary at all. The fix is to name *whole* claims — never a sentence cut in half — until
+    the summary would grow past the technical layer it belongs to, and then to point at layer A for
+    the rest. ``claim_ids`` is unchanged either way: which claims the summary rests on is semantics
+    and stays exactly as the section approved it, while how many of them are spelled out is
+    presentation. That asymmetry is what lets this run without moving the semantic snapshot.
+
+    ``technical_chars`` is the size of the layer being summarised. Zero means "not told", and the
+    policy then falls back to naming at most :data:`SUMMARY_SOFT_CLAIM_LIMIT` claims — the old
+    behaviour's ceiling, minus the old behaviour's habit of always reaching it.
     """
     records = list(claim_records)
     if not records:
         return PlainSummary(subsection=subsection, claim_ids=(),
                             text_vi="Mục này chưa có dữ kiện đã duyệt để tóm tắt.")
     ids = tuple(record.claim_id for record in records)
-    body = "; ".join(record.text_vi.rstrip(".") for record in records[:6])
-    more = "" if len(records) <= 6 else f" (và {len(records) - 6} dữ kiện nữa trong phần kỹ thuật)"
-    return PlainSummary(
-        subsection=subsection, claim_ids=ids,
-        text_vi=f"Tóm lại, phần này dựa trên các dữ kiện: {body}{more}.",
-    )
+    texts = [record.text_vi.rstrip(".") for record in records]
+
+    # A whole claim at a time, while the rendered result still reads as a simplification of the
+    # layer above it. `budget` is deliberately a fraction: "shorter than the technical layer" is the
+    # floor, and a summary that only just squeaks under it has not simplified anything.
+    budget = int(technical_chars * SUMMARY_LENGTH_RATIO) if technical_chars else 0
+    named: list[str] = []
+    for text in texts[:SUMMARY_SOFT_CLAIM_LIMIT]:
+        candidate = named + [text]
+        if budget and len(_summary_text(candidate, len(texts))) > budget:
+            break
+        named.append(text)
+    return PlainSummary(subsection=subsection, claim_ids=ids,
+                        text_vi=_summary_text(named, len(texts)))
+
+
+#: How many claims a summary may name before it stops being a summary, when nothing else bounds it.
+SUMMARY_SOFT_CLAIM_LIMIT = 6
+
+#: A plain summary aims to be *meaningfully* smaller than the layer it summarises, not merely one
+#: character shorter (§21 USA-06). Two-thirds is a presentation constant and nothing reads it but
+#: the renderer.
+SUMMARY_LENGTH_RATIO = 0.66
+
+
+def _summary_text(named: list[str], total: int) -> str:
+    """The summary sentence for ``named``, saying plainly where the rest of the detail lives.
+
+    ``named`` being empty while ``total`` is not is the case §22 calls "the technical section is
+    itself extremely short": the layer above is one short line, so a plain-language restatement of
+    it is longer than the thing it restates and simplifies nothing. Pointing at layer A is then the
+    honest summary — it refers back rather than repeating, which §22 permits explicitly, and it is
+    the one form that is never a truncation of a claim.
+    """
+    if not named:
+        return (cr.PRESENTATION_SUMMARY_REFER_BACK if total
+                else "Mục này chưa có dữ kiện đã duyệt để tóm tắt.")
+    body = "; ".join(named)
+    rest = total - len(named)
+    more = "" if rest <= 0 else f"; cùng {rest} dữ kiện nữa nêu đầy đủ ở lớp A"
+    return f"Tóm lại, phần này dựa trên các dữ kiện: {body}{more}."
 
 
 # --- Orchestration ------------------------------------------------------------------------------
@@ -1027,8 +1160,16 @@ def build_report(chart: dict, *, claim_set: fr_claims.ClaimSet | None = None,
 
 
 def render_lines(report: dict) -> list[str]:
-    """The whole report as document lines, with no model involved (§32)."""
-    lines: list[str] = []
+    """The whole report as document lines, with no model involved (§32).
+
+    One :class:`PresentationState` for the whole document: the legend is emitted once at the top and
+    the standing explanatory copy underneath it is therefore never reprinted (§21).
+    """
+    state = PresentationState()
+    lines: list[str] = list(presentation_legend())
+    state.legend_emitted = True
+    for line in lines:
+        state.first_time(line, where="LEGEND")
     for section in report["_sectionObjects"]:
-        lines.extend(deterministic_section_lines(section))
+        lines.extend(deterministic_section_lines(section, state))
     return lines

@@ -295,7 +295,8 @@ def build_decade(ctx: comp.CompositionContext, period: pr.PeriodRef, *,
     steps["10_BAZI_PERIOD_CROSS_CHECK"] = pctx.STEP_CHECKED
 
     # 11. The plain summary, from this decade's claims only (§21).
-    summary = comp.plain_summary(number, claims[:6])
+    summary = comp.plain_summary(number, claims[:6],
+                                 technical_chars=sum(len(c.text_vi) for c in claims))
     steps["11_PLAIN_SUMMARY"] = pctx.STEP_CHECKED if claims else pctx.STEP_CHECKED_NONE_FOUND
 
     technical_lines = tuple(claim.text_vi for claim in claims)

@@ -177,7 +177,8 @@ def build(ctx: comp.CompositionContext) -> comp.ReportSection:
             SUBSECTION_STRUCTURES, ctx.bazi(),
             lines_vi=("Bát Tự không cần có một 'cách' tương ứng một-đối-một với Tử Vi; các dữ kiện "
                       "Bát Tự được chọn cho phần này được trình bày riêng.",)),
-        summary=comp.plain_summary(SUBSECTION_STRUCTURES, migrated),
+        summary=comp.plain_summary(SUBSECTION_STRUCTURES, migrated,
+                                   technical_chars=sum(len(line) for line in lines)),
     )
 
     # §20 — the highlights are the relevance engine's own ranking, which is categorical, not a
@@ -209,7 +210,8 @@ def build(ctx: comp.CompositionContext) -> comp.ReportSection:
             "Danh sách này do engine chọn theo cấu trúc (cung nào, hình học nào), không do mô hình "
             "chọn theo cảm nhận cái nào 'quan trọng'.",),
         cross_check=comp.bazi_cross_check(SUBSECTION_HIGHLIGHTS, ctx.bazi()),
-        summary=comp.plain_summary(SUBSECTION_HIGHLIGHTS, highlights),
+        summary=comp.plain_summary(SUBSECTION_HIGHLIGHTS, highlights,
+                                   technical_chars=sum(len(line) for line in highlight_lines)),
     )
 
     summary_ids = tuple(dict.fromkeys(

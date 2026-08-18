@@ -680,7 +680,8 @@ def build_topic(ctx: comp.CompositionContext, slot: cr.TopicSlot,
         if ctx.catalogue.is_adopted_by(claim.claim_id, adopter)
         and ctx.catalogue.legacy_for(claim.claim_id) in summary_allowed
     ]
-    summary = comp.plain_summary(slot.number, summary_claims)
+    summary = comp.plain_summary(slot.number, summary_claims,
+                                 technical_chars=sum(len(c.text_vi) for c in narrated))
     summary_status = SUMMARY_FROM_CLAIMS if summary_claims else SUMMARY_EMPTY
 
     assert_no_qualification(

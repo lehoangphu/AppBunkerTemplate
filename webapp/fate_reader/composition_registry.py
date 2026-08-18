@@ -67,7 +67,83 @@ COMPOSITION_VERSION = "4.0"
 COMPOSITION_VERSION_ID = f"{COMPOSITION_ID}_v{COMPOSITION_VERSION}"
 
 NARRATIVE_POLICY_VERSION = "FR_NARRATIVE_POLICY_v4.0"
-RENDERER_VERSION = "FR_CLAIM_RENDERER_v2.0"
+RENDERER_VERSION = "FR_CLAIM_RENDERER_v3.0"
+
+# --- §21 presentation policy --------------------------------------------------------------------
+#
+# The presentation pass separates two things that used to be welded together: *what* a subsection
+# asserts, and *how much scaffolding is reprinted around it*. Only the second is declared here, and
+# it is declared as data on purpose — the audit reads this vocabulary rather than hard-coding its
+# own copy, so a marker cannot be excluded from the repetition detector without appearing in the
+# published policy first.
+#
+# Nothing in this block can reach a semantic identity. ``report_build_id`` moves because
+# ``RENDERER_VERSION`` moved; ``semantic_snapshot_id`` and ``provenance_hash`` cannot see any of it.
+
+PRESENTATION_POLICY_ID = "FR_REPORT_PRESENTATION"
+PRESENTATION_VERSION = "1.0"
+PRESENTATION_POLICY_VERSION_ID = f"{PRESENTATION_POLICY_ID}_v{PRESENTATION_VERSION}"
+
+#: The four layer headings, as the reader meets them per subsection. Short by policy: the long form
+#: is explained once in the legend, not reprinted under every subsection (§21 USA-01).
+PRESENTATION_HEAD_TECHNICAL = "A · Dữ kiện"
+PRESENTATION_HEAD_INTERPRETATION = "B · Luận giải"
+PRESENTATION_HEAD_BAZI = "C · Bát Tự"
+PRESENTATION_HEAD_SUMMARY = "D · Tóm tắt"
+
+#: Layer B when no sourced doctrine licenses an interpretation, and layer C when no cross-system
+#: rule licenses a correspondence. Both states are *stated*, never hidden — they are simply stated
+#: once in the legend and marked compactly here (§21 USA-04, and §23's "concise convention").
+PRESENTATION_MARK_FACT_ONLY = " — chỉ dữ kiện"
+PRESENTATION_MARK_SOURCED = " — có nguồn"
+PRESENTATION_MARK_NO_CORRESPONDENCE = " — chưa có đối chiếu được cấp phép"
+
+#: §22 — a subsection whose technical layer is a single short line cannot be *simplified* by
+#: restating it, so the plain summary refers back to layer A instead. One declared sentence, so a
+#: reader meets the same convention everywhere it applies.
+PRESENTATION_SUMMARY_REFER_BACK = "Tóm lại: xem dữ kiện ở lớp A."
+
+#: The closed set of lines the renderer is allowed to repeat under every subsection. It is closed,
+#: small, and published, and the repetition audit asserts both properties: an exclusion list that
+#: can grow silently is not a policy, it is a way to stop measuring.
+PRESENTATION_MARKERS_VI = (
+    PRESENTATION_HEAD_TECHNICAL,
+    PRESENTATION_HEAD_INTERPRETATION + PRESENTATION_MARK_FACT_ONLY,
+    PRESENTATION_HEAD_INTERPRETATION + PRESENTATION_MARK_SOURCED,
+    PRESENTATION_HEAD_BAZI,
+    PRESENTATION_HEAD_BAZI + PRESENTATION_MARK_NO_CORRESPONDENCE,
+    PRESENTATION_HEAD_SUMMARY,
+    PRESENTATION_SUMMARY_REFER_BACK,
+)
+
+#: How many distinct markers the policy may declare. The audit checks this, so widening the
+#: exclusion means changing a published ceiling rather than quietly appending a string.
+PRESENTATION_MARKER_CEILING = 8
+
+#: The legend, printed exactly once per document, carrying the explanatory copy that used to be
+#: repeated under all forty subsections. It is the whole of USA-01's fix: the text still ships, and
+#: a reader still meets it — once, where it belongs, instead of forty times where it does not.
+PRESENTATION_LEGEND_VI = (
+    "Cách đọc báo cáo — mỗi mục con được trình bày theo bốn lớp cố định:",
+    f"{PRESENTATION_HEAD_TECHNICAL} — dữ kiện và phân tích kỹ thuật do engine tính ra.",
+    f"{PRESENTATION_HEAD_INTERPRETATION} — luận giải Tử Vi. "
+    f"\"{PRESENTATION_MARK_FACT_ONLY.strip(' —')}\" nghĩa là bộ quy tắc hiện chưa có quy tắc luận "
+    "giải đủ nguồn cho mục đó, nên mục đó chỉ công bố dữ kiện kỹ thuật và không đưa ra nhận định "
+    "hay dự đoán sự kiện.",
+    f"{PRESENTATION_HEAD_BAZI} — đối chiếu Bát Tự. "
+    f"\"{PRESENTATION_MARK_NO_CORRESPONDENCE.strip(' —')}\" nghĩa là NO_DIRECT_CORRESPONDENCE: hai "
+    "hệ được trình bày song song, bộ quy tắc hiện chưa có quy tắc đủ nguồn để hợp nhất chúng thành "
+    "một kết luận chung. Mọi mục vẫn giữ nguyên ô đối chiếu và kết luận của nó trong dữ liệu.",
+    f"{PRESENTATION_HEAD_SUMMARY} — tóm tắt dễ hiểu, chỉ diễn đạt lại các dữ kiện đã nêu ở lớp A; "
+    "chi tiết kỹ thuật nằm ở lớp A chứ không được nhắc lại đầy đủ.",
+    "Hai hệ dùng hai cách tính tuổi khác nhau nên mốc bắt đầu không trùng nhau; phần năm chồng nhau "
+    "chỉ là chồng lấn thời gian, chưa phải là hai hệ nói cùng một điều.",
+    "Các cách cục nguyên cục không được ghép với tứ hóa đại vận để tạo thành cách mới; hai lớp "
+    "được trình bày tách nhau.",
+    "Một dữ kiện có thể được nhiều mục cùng dùng; đó là cùng một claim được nhiều mục viện dẫn, "
+    "không phải hai khẳng định khác nhau.",
+)
+
 
 #: Framework name for the new pipeline, so old and new can be generated side by side (§27).
 FRAMEWORK_NEW = "NEW_FRAMEWORK_V1"

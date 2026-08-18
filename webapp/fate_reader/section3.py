@@ -132,7 +132,8 @@ def _subsection(ctx: comp.CompositionContext, number: str, context: pc.PalaceRea
         claim for claim in migrated
         if ctx.catalogue.legacy_for(claim.claim_id) in summary_allowed
     ]
-    summary = comp.plain_summary(number, summary_records)
+    summary = comp.plain_summary(number, summary_records,
+                                 technical_chars=sum(len(c.text_vi) for c in migrated))
     subsection = comp.Subsection(
         number=number,
         title_vi=SUBSECTION_TITLES[number],

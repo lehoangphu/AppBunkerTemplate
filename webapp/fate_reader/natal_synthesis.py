@@ -315,7 +315,9 @@ def build(ctx: comp.CompositionContext) -> comp.ReportSection:
         ctx.catalogue.by_semantic_id[cid] for cid in technical
         if ctx.catalogue.legacy_for(cid) in summary_allowed
     ]
-    summary = comp.plain_summary(PART_NATURE, summary_claims)
+    summary = comp.plain_summary(
+        PART_NATURE, summary_claims,
+        technical_chars=sum(len(ctx.catalogue.by_semantic_id[cid].text_vi) for cid in technical))
 
     synthesis = comp.CoreProfileSynthesis(
         input_claim_ids=model.input_claim_ids,
