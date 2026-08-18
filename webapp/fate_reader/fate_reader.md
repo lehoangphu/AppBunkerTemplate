@@ -5829,6 +5829,42 @@ registry hash participates, and that the two semantic identities did **not** mov
 The old pipeline is untouched. §29 and §30 hold: no topic section and no đại vận / lưu niên migrates
 in this phase, and the period engine is unchanged.
 
+### The controlled cutover attempt, 2026-08-18 — stopped before enable
+
+A controlled cutover ran to the point of flipping the flag and **stopped there**, verdict
+`CUTOVER_FAILED_BEFORE_ENABLE`. The reason is worth writing down, because everything *around* the
+flag is ready and it is the flag itself that is not:
+
+> **`FATE_READER_NEW_FRAMEWORK` has no consumer.** `api.new_framework_authoritative()` is read in
+> exactly one place — the `/fate_reader/config` response — and `composition.build_report`
+> (`NEW_FRAMEWORK_V1`) has no caller outside `webapp/tools`. No served route, no template and no
+> client script reads either.
+
+So enabling it would make `/fate_reader/config` report `newFrameworkAuthoritative: true` while every
+served reading still came from `OLD_REPORT`. That is not a cutover; it is the config asserting an
+authority the server does not implement — precisely the half-migrated state the field was added to
+make visible, inverted into a false statement about the product. Verified both ways: statically
+(one caller, no production caller of `build_report`) and empirically, by running the frozen build
+locally with the variable at `1` and at `0` — `newFrameworkAuthoritative` flips, and the served
+payload is byte-identical.
+
+What the same run *did* establish, all green, on commit `af0ba0c`:
+
+| Step | Result |
+| ---- | ------ |
+| Rule retirement (above) | `DISABLED_PENDING_DOCTRINE`, proven non-semantic over seven charts |
+| Frozen build | semantic `463fe46fbe7009b7` · provenance `0a16e798eabf3520` · build `1dd519893f92c4c4` · composition `FR_REPORT_COMPOSITION_v4.0` (`07f66e59bbede054`) · renderer `FR_CLAIM_RENDERER_v4.0` · pattern registry `e636abb81d9c7211` · source registry `f46d55a21c38b2ad` |
+| Health | `/health`, `/health/db`, `/fate_reader`, `/fate_reader/config` all 200 |
+| Live smoke | 7 charts (main fixture, missing-requirements, vô chính diệu, Tý/Tỵ Mệnh, opposite sex + other year, Tuần/Triệt, source-pending): 7/7 build, 7/7 export a real PDF, 8 sections, 10 topics, annual present |
+| Live identity | live `semantic_snapshot_id` and `provenance_hash` rebuilt from the *served* chart equal the frozen build's, 7/7 |
+| Containment | 0 containment blockers, 0 safety blockers; the unsupported 5.8 synthesis sentence still absent |
+| Regression | `check_fate_reader.py` OK; 600-chart sweep, 0 build failures; corpus 4/4 |
+| Rollback | flag unset in production; `FATE_READER_NEW_FRAMEWORK=0` restores the reported state with no code revert |
+
+**The next step is a development task, not a cutover one:** make `composition.build_report` the
+source of Sections 1–8 for a served reading when the flag is on, keep `OLD_REPORT` when it is off,
+then run the cutover again unchanged. Until the flag selects a pipeline, it must stay off.
+
 ### What Phase 4A deliberately did not do
 
 - **No interpretation doctrine was added.** Every layer B is `FACT_ONLY`, which is a statement about
