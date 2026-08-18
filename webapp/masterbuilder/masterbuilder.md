@@ -176,7 +176,37 @@ somebody typed.
 > **The one assumption:** that 1 AIU equals 1 Azure AI Credit. If the real Azure bill disagrees it is
 > a single constant, `store.USD_PER_CREDIT`, to adjust.
 
-## Auto-generated task titles
+## Completion reports — the dashboard is a second front door
+
+Every finished task is emailed to its owner by the worker (`agent.md` §6). That is a push
+notification, and it assumes the reader lives in their inbox. Anyone at the dashboard had no way to
+see what a task actually did, and the email was the **only** copy of that account anywhere.
+
+So the report is stored and shown here too:
+
+- **The worker sends it.** `POST /api/tasks/{id}/complete` takes an optional `report` string, and
+  `agent.md` §6/§7 tell the agent to send **the same text it emailed** — written once, not
+  summarised twice, because two accounts of one task that disagree are worse than one.
+- **Double-click a Completed row** to read it. Only completed rows carry the affordance, because
+  only they have a report; the row shows `cursor: pointer` and a tooltip, since a double-click with
+  no visible cue is undiscoverable. It is also reachable by keyboard (the row is focusable, `Enter`
+  or `Space` opens it) — a row that answers only to a double-click cannot be opened without a mouse.
+- **The text is fetched on demand**, from `GET /api/tasks/{id}/report`. List and board responses
+  carry only a `hasReport` boolean: a page can hold 50 rows, and shipping 50 free-form reports on
+  every poll would put kilobytes on the wire to render a cursor change. That endpoint exists rather
+  than reusing `GET /api/tasks/{id}` because the latter hydrates every attached picture as a base64
+  data URL — megabytes of image to read a page of prose.
+- **A task with no report explains itself.** Tasks completed before this existed, or by a worker
+  that sent none, come back `200` with `report: null` and the panel says so. Returning `404` would
+  make "no report" and "no such task" indistinguishable.
+- **The report is rendered as text, never as HTML.** It is written by an agent, so treating it as
+  markup would be an injection path straight into the operator's dashboard. `textContent` with
+  `white-space: pre-wrap` preserves the headings and command output the agent wrote without
+  interpreting any of it.
+- **It is bounded** at `store.REPORT_MAX_CHARS` (200k), so a looping worker cannot write an
+  unbounded blob into a row the dashboard fetches on a double-click.
+
+
 
 Every task filed through `POST /api/tasks` gets a short **`payload.taskTitle`** stamped by the
 server so the Queue tab can represent each task at a glance rather than showing the app name three
@@ -530,6 +560,7 @@ webapp/masterbuilder/
   masterbuilder.md                   # this file, mirrored to %OneDrive%\Phu\g\copilot\docs\masterbuilder.md
 
 ../tools/check_masterbuilder_layout.py  # dev-only Playwright check: the queue pager stays inside its card at every phone viewport and page count
+../tools/check_masterbuilder_report.py  # dev-only Playwright check: double-clicking a Completed row opens the worker's report (and the keyboard path, and the no-report state)
 ../tools/check_masterbuilder_dispatch.py # dev-only: stall detection (stalled/unservedModels across every surface) + the claim-recovery response shape
 ../../.github/workflows/masterbuilder-watchdog.yml  # off-machine: fails every 15 min when the queue is stalled or backing up
 ```
@@ -782,7 +813,8 @@ JSON API under `/masterbuilder/api` (all JSON):
 | `POST /api/tasks/claim` | **Atomic "next task"** — server picks + transitions one. Body may carry `{agentId}` (or `X-MasterBuilder-Agent-ID`), which is stamped on the task and binds its liveness to that agent. Optional `waitSeconds` long-polls exactly like `/wait`. Runs the stale sweep first | `200 {taskId, task:{…}}`; **`204`** when the queue is empty | `401`, `503` |
 | `POST /api/tasks/{taskId}/heartbeat` | **"Still working this."** Refreshes a **running** task's `heartbeat_at`; optional body `{agentId}` is recorded on the task | `200 {taskId, task:{…}}` | **`404`** if the task is not running (completed, or already requeued as stale — the worker must stop); `400 invalid_request` (bad `agentId`); `401`, `503` |
 | `POST /api/tasks/reclaim-stale` | **Requeue abandoned tasks now.** Runs the stale sweep on demand; optional body `{timeoutSeconds}` (≥ one heartbeat interval) overrides the silence threshold | `200 {reclaimed:[{task}], count, timeoutSeconds}` | `400 invalid_request` (non-numeric or below one heartbeat interval); `401`, `503` |
-| `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done`; optional body `{creditsUsed, model, agentId}` records real Azure AI spend and the exact model that completed the task | `200 {taskId, task:{…}}` | `400 invalid_request` (bad `creditsUsed`/`model`/`agentId`); **`403`** if the supplied model disagrees with the registered agent; **`404`** if it was not running (completed, gone, requeued as stale, or an unknown `agentId` was named); `401`, `503` |
+| `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done`; optional body `{creditsUsed, tokensUsed, report, model, agentId}` records real Azure AI spend, the worker's completion report, and the exact model that completed the task | `200 {taskId, task:{…}}` | `400 invalid_request` (bad `creditsUsed`/`tokensUsed`/`report`/`model`/`agentId`); **`403`** if the supplied model disagrees with the registered agent; **`404`** if it was not running (completed, gone, requeued as stale, or an unknown `agentId` was named); `401`, `503` |
+| `GET /api/tasks/{taskId}/report` | The worker's completion report — what the dashboard shows on a double-click, so the email is not the only copy. Its own route because `GET /api/tasks/{id}` hydrates every picture as base64 | `200 {taskId, title, app, owner, instruction, status, model, createdAt, claimedAt, completedAt, report\|null, hasReport}` | **`404`** no such task (a task with *no* report is a `200` with `report: null`); `401`, `503` |
 | `GET /api/tasks/{taskId}` | Inspect without claiming — returns the task **with its description and all attached pictures** | `200 {taskId, task:{…, pictures:[{mimeType,filename,dataUrl}]}}` | `404 not_found`, `401`, `503` |
 | `GET /docs` | **Public** — the API reference rendered as HTML (no token) | `200 text/html` | `404` if the source is missing |
 | `GET /docs/{name}` | **Public** — `<name>.md` serves raw Markdown, a bare `<name>` serves rendered HTML. Allowlisted to `api` and `agent` | `200 text/markdown` / `200 text/html` | `404` for anything not in the allowlist |
@@ -843,6 +875,7 @@ own pings. Blank in `.env.example`.
 | `completed_at` | `DateTime(timezone=True)` NULL, indexed | set when `running → done`; orders the Completed table |
 | `credits_used` | `Float` NULL | Azure AI credits the worker reported spending on the task (1 credit = 1 cent). NULL means "not reported", so the Stat tab falls back to the runtime estimate for that task |
 | `tokens_used` | `Integer` NULL | total LLM tokens the worker reported consuming for the task; NULL means usage was not reported |
+| `report` | `Text` NULL | the worker's account of what it did, the same text it emails the owner. NULL means none was reported — a task finished before this column existed, or by a worker that sent none |
 | `heartbeat_at` | `DateTime(timezone=True)` NULL, indexed | last "still working this" ping from the worker; stamped at claim time. The staleness clock reads this (falling back to `claimed_at`, then `created_at`) |
 | `agent_id` | `String(128)` NULL, indexed | the registered agent holding the task, when the claimer identified itself. Lets an ordinary agent heartbeat keep its tasks alive |
 | `stale_count` | `Integer` NOT NULL DEFAULT `0` | how many times the task has been requeued after its agent went silent; never reset |

@@ -281,6 +281,21 @@
       <div class="mb-fs-body" id="mb-fs-body"></div>
     </div>
   </div>
+
+  <div class="mb-overlay mb-fs" id="mb-report" hidden role="dialog" aria-modal="true"
+    aria-labelledby="mb-report-title">
+    <div class="mb-fs-card">
+      <div class="mb-fs-head">
+        <h2 id="mb-report-title" data-i18n="report.title">Completion report</h2>
+        <button type="button" class="mb-btn mb-btn-icon" id="mb-report-close"
+          aria-label="Close" data-i18n-aria="report.close" title="Close" data-i18n-title="report.close">
+          <span class="mb-fs-icon" aria-hidden="true">✕</span>
+        </button>
+      </div>
+      <div class="mb-report-meta" id="mb-report-meta"></div>
+      <div class="mb-fs-body mb-report-body" id="mb-report-body"></div>
+    </div>
+  </div>
 </main>
 {% endblock %}
 

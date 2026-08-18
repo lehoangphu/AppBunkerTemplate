@@ -98,7 +98,8 @@ Every endpoint that returns a task returns this shape:
   "creditsUsed": null,              // measured Azure AI spend, if the worker reported it (1 credit = 1 cent)
   "tokensUsed": null,               // total LLM tokens consumed, if the worker reported it
   "costUsd": 0.0,                    // this task's cost in USD to 4 decimals: measured spend if reported, else the runtime estimate
-  "costMeasured": false             // true when costUsd came from reported creditsUsed, false when estimated from runtime
+  "costMeasured": false,            // true when costUsd came from reported creditsUsed, false when estimated from runtime
+  "hasReport": true                 // a completion report exists; fetch it from /api/tasks/{id}/report
 }
 ```
 
@@ -463,17 +464,20 @@ before it claims.
 
 Atomic `running → done`. Call this after finishing the work.
 
-- **Body (optional):** `{ "creditsUsed": <number>, "tokensUsed": <integer>, "model": "<exact-model>", "agentId": "<registered-agent>" }`
+- **Body (optional):** `{ "creditsUsed": <number>, "tokensUsed": <integer>, "model": "<exact-model>", "agentId": "<registered-agent>", "report": "<what you did>" }`
   — `creditsUsed` is the Azure AI credit spend you measured for this task (**1 credit = 1 cent**).
   `tokensUsed` is the total number of LLM tokens consumed while working the task.
-  `model` is the exact model that actually finished the task. `agentId` may be sent instead (or in the
+  `report` is your account of what you did — **send the same text you emailed the owner**, because
+  the dashboard shows it when someone double-clicks the completed row, and that is the only copy
+  seen by anyone who does not read the email. `model` is the exact model that actually finished the
+  task. `agentId` may be sent instead (or in the
   `X-MasterBuilder-Agent-ID` header); when present, the server uses that registration's exact model and
   rejects a conflicting explicit `model`. Omit the body entirely if you did not measure cost and do not
   need to override the model; a bare POST still completes the task. When reported, `creditsUsed`
   becomes the task's **real** cost on the Stat tab instead of the runtime estimate, and the exact
   completion model is persisted for the Completed table.
 - **200** `{ "taskId": "…", "task": { … } }` (with `completedAt` and, if reported, `creditsUsed`/`model` set).
-- **400** `invalid_request` — malformed `creditsUsed`, `model`, or `agentId`.
+- **400** `invalid_request` — malformed `creditsUsed`, `tokensUsed`, `report` (must be a string), `model`, or `agentId`.
 - **403** `forbidden` — the supplied `model` does not match the registered `agentId`.
 - **404** `{ "error": "not_found", "taskId": "…" }` — the task was not `running` (already completed,
   never claimed, or gone), or the supplied `agentId` is unknown.
@@ -484,8 +488,40 @@ curl -sS -X POST https://appbunker.org/masterbuilder/api/tasks/$TASK_ID/complete
   -H "Authorization: Bearer $TOKEN"
 ```
 
-### `GET /api/tasks?status=&limit=`  — **list tasks in a state**
+### `GET /api/tasks/{taskId}/report`  — **read a completion report**
 
+The worker's account of what it did, as sent to `POST …/complete`. This is what the dashboard shows
+when someone double-clicks a Completed row, so a person who does not read the notification email can
+still see the same report.
+
+Its own endpoint rather than `GET /api/tasks/{taskId}`, because that one hydrates every attached
+picture as a base64 data URL — megabytes of image to read a page of prose.
+
+- **200**:
+
+  ```jsonc
+  {
+    "taskId": "…",
+    "title": "Timer",
+    "app": "Timer",
+    "owner": "someone@gmail.com",
+    "instruction": "Add a reset button.",  // the original task, to read beside the report
+    "status": "done",
+    "model": "claude-opus-5",
+    "createdAt": "…", "claimedAt": "…", "completedAt": "…",
+    "report": "## What I did\n…",          // null when the task has none
+    "hasReport": true
+  }
+  ```
+- **404** `not_found` — no such task. A task that exists but has **no** report is a `200` with
+  `"report": null`, not a `404`: "finished without a report" is a real state, and collapsing it into
+  a missing-task error would make the two indistinguishable.
+- **401** · **503**.
+
+List and board responses carry a `hasReport` boolean but **not** the report body, so a page of rows
+stays small; fetch the text from here when someone asks for it.
+
+### `GET /api/tasks?status=&limit=`  — **list tasks in a state**
 Lists tasks in one lifecycle state, priority-first then oldest — the order a puller should try them.
 
 - Query params: `status` (`ready` default, or `running`/`done`), `limit` (default 50, max 200), and

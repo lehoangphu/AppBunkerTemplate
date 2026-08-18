@@ -780,6 +780,10 @@ def register_api(bp) -> None:
         tab instead of the runtime estimate. A worker may also send ``{"model": "..."}``, or identify
         itself with ``agentId``/``X-MasterBuilder-Agent-ID`` so the exact registered model used to
         finish the task is recorded even when the task was originally queued as "any model".
+
+        It also accepts ``{"report": "..."}`` — the worker's account of what it did, the same text
+        it emails the owner. Storing it is what lets the dashboard show that account to someone who
+        would rather not open their inbox; until it was stored, the email was the only copy.
         """
         if not _authorised():
             return _error("unauthorized", "A valid bearer token is required.", 401)
@@ -804,6 +808,12 @@ def register_api(bp) -> None:
             if raw_tokens < 0:
                 return _error("invalid_request", "'tokensUsed' must not be negative.", 400)
             tokens_used = raw_tokens
+        report = None
+        if isinstance(data, dict) and data.get("report") is not None:
+            raw_report = data.get("report")
+            if not isinstance(raw_report, str):
+                return _error("invalid_request", "'report' must be a string.", 400)
+            report = raw_report
         try:
             completed_model = _claim_model(data)
         except ValueError as exc:
@@ -821,6 +831,7 @@ def register_api(bp) -> None:
                 credits_used=credits_used,
                 tokens_used=tokens_used,
                 completed_model=completed_model,
+                report=report,
             )
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
@@ -832,6 +843,27 @@ def register_api(bp) -> None:
                 taskId=task_id,
             )
         return jsonify(taskId=task_id, task=task)
+
+    @bp.route("/api/tasks/<task_id>/report", methods=["GET"])
+    def task_report(task_id):
+        """The worker's completion report for one task.
+
+        Its own endpoint rather than reusing ``GET /api/tasks/{id}``, because that hydrates every
+        attached picture as a base64 data URL — megabytes of image to read a page of prose. This
+        returns just the report and the few fields needed to head it.
+
+        ``report`` is ``null`` when the task has none: completed before reports existed, or finished
+        by a worker that did not send one. That is a normal state the UI explains, not an error.
+        """
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        try:
+            report = store.task_report(task_id)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        if report is None:
+            return _error("not_found", "No such task.", 404, taskId=task_id)
+        return jsonify(report)
 
 
 def _db_configured() -> bool:

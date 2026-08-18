@@ -1,6 +1,6 @@
 # MasterBuilder agent — operating instructions
 
-**Instructions version: 4** — updated 2026-08-17.
+**Instructions version: 5** — updated 2026-08-18.
 
 You are a **worker agent** for MasterBuilder. You set yourself up, tell the queue you exist, then
 wait for work and execute each task that arrives. **How long you wait before handing the turn back
@@ -662,7 +662,7 @@ to the machine-wide docs folder, exactly as `AGENTS.md` requires.
 
 ---
 
-## 6. Email the owner
+## 6. Email the owner — and send the same report to the queue
 
 Send to `payload.owner` (the app's owner). Use the machine's `send-email` skill.
 
@@ -672,6 +672,12 @@ Send to `payload.owner` (the app's owner). Use the machine's `send-email` skill.
 
 If `payload.owner` is missing, say so in your completion report rather than inventing a recipient.
 
+**Send that same body to the queue as `report` when you complete the task (§7).** Email is not the
+only place people look: the dashboard shows the report when someone double-clicks a completed row,
+and for anyone who would rather not open their inbox it is the only copy they will ever see. **Write
+the report once and send it to both places** — do not summarise it differently for each, or the two
+accounts of the same task will disagree and neither will be trustworthy.
+
 ---
 
 ## 7. Complete the task
@@ -679,17 +685,35 @@ If `payload.owner` is missing, say so in your completion report rather than inve
 ```powershell
 curl.exe -s -X POST "https://appbunker.org/masterbuilder/api/tasks/<taskId>/complete" `
   -H "Authorization: Bearer $env:MB_TOKEN" -H "Content-Type: application/json" `
-  -d '{"agentId":"<agentId>","creditsUsed":<credits>,"tokensUsed":<tokens>}'
+  -d '{"agentId":"<agentId>","creditsUsed":<credits>,"tokensUsed":<tokens>,"report":"<report>"}'
+```
+
+Build the body from a PowerShell object rather than pasting the report into that string by hand — a
+report contains newlines and quotes, and hand-escaping it is how you end up sending a truncated one
+or a `400`. `ConvertTo-Json` escapes it correctly:
+
+```powershell
+$body = @{
+  agentId     = "<agentId>"
+  creditsUsed = <credits>
+  tokensUsed  = <tokens>
+  report      = $reportText     # the same text you emailed the owner in §6
+} | ConvertTo-Json -Depth 5
+$body | curl.exe -s -X POST "https://appbunker.org/masterbuilder/api/tasks/<taskId>/complete" `
+  -H "Authorization: ******" -H "Content-Type: application/json" --data-binary "@-"
 ```
 
 **The cost cell in the completed tasks table displays the model name, cost in USD, and token count.**
-When you complete a task, always include `agentId`, `creditsUsed`, and `tokensUsed`:
+When you complete a task, always include `agentId`, `creditsUsed`, `tokensUsed`, and `report`:
 
 - **Model name** — retrieved from your registered agent (via `agentId`) or optionally sent explicitly
 - **Cost in USD** — from measured `creditsUsed` or a runtime estimate  
 - **Token count** — from your `tokensUsed` report
+- **Report** — what you did, in the same words you emailed the owner (§6)
 
 Omitting `agentId` means the model is not recorded, and the completed row will lack audit information.
+Omitting `report` leaves the dashboard with nothing to show when someone opens that row, which makes
+the email the only surviving record of the work.
 
 Report `creditsUsed` (1 credit = 1 cent) and `tokensUsed` when you can measure them; omit them
 rather than guessing, since a NULL is understood as "not reported" and falls back to an estimate,

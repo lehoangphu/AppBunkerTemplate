@@ -76,6 +76,11 @@ tasks = Table(
     Column("credits_used", Float, nullable=True),
     # Total LLM tokens consumed while the agent worked the task, reported by the worker on completion.
     Column("tokens_used", Integer, nullable=True),
+    # What the worker did, in its own words — the same report it emails the owner on completion.
+    # Stored so the dashboard can show it to someone who would rather not go to their inbox, which
+    # until now was the only place this text existed. Nullable because it is reported, not derived:
+    # a worker that completes without one, or a task finished before this column existed, has none.
+    Column("report", Text, nullable=True),
 )
 
 # Pictures attached to a task. A task can carry any number of images alongside its text
@@ -135,6 +140,7 @@ _MIGRATIONS = (
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS heartbeat_at TIMESTAMPTZ',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS agent_id VARCHAR(128)',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS stale_count INTEGER NOT NULL DEFAULT 0',
+    f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS report TEXT',
 )
 
 _lock = threading.Lock()

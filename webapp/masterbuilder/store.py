@@ -34,6 +34,12 @@ READY = "ready"
 RUNNING = "running"
 DONE = "done"
 
+# Ceiling on a stored completion report. A report is free-form prose written by a worker, so it
+# needs a bound: without one a looping or confused agent could write an unbounded blob into a row
+# the dashboard fetches on a double-click. 200k characters is far more than a summary plus the
+# original task text it quotes, and still small enough to send to a browser.
+REPORT_MAX_CHARS = 200_000
+
 # A data URL is what the browser produces from a file: "data:image/png;base64,AAAA…". We accept
 # exactly that shape for an attached picture and split it into its MIME type and raw base64 bytes.
 _DATA_URL_RE = re.compile(r"^data:(?P<mime>[\w.+/-]+);base64,(?P<data>[A-Za-z0-9+/=\s]+)$")
@@ -215,8 +221,13 @@ def _pictures_for(conn, task_id: str) -> list[dict]:
     return _picture_rows_to_list(rows)
 
 
-def _row_to_task(row) -> dict:
-    """Shape a table row as the JSON task object the API returns."""
+def _row_to_task(row, include_report: bool = False) -> dict:
+    """Shape a table row as the JSON task object the API returns.
+
+    ``include_report`` carries the worker's completion report in the body. It is off by default
+    because list and board responses return many tasks at once and a report is free-form prose;
+    every caller gets the ``hasReport`` flag either way, and fetches the text when it needs it.
+    """
     try:
         payload = json.loads(row.payload) if row.payload else {}
     except (ValueError, TypeError):
@@ -238,7 +249,7 @@ def _row_to_task(row) -> dict:
         cost_rate_usd_per_hour(),
         credits,
     )
-    return {
+    task = {
         "taskId": row.task_id,
         "title": row.title or "",
         "payload": payload,
@@ -273,7 +284,15 @@ def _row_to_task(row) -> dict:
         # Whether the cost above is real measured spend (True) or the runtime estimate (False), so
         # the UI can mark estimates as approximate.
         "costMeasured": credits is not None,
+        # Whether a completion report exists, without carrying it. The board can list 50 rows a page
+        # and a report is free-form prose, so shipping every one of them on every poll would put
+        # kilobytes on the wire to render a flag. The dashboard shows the flag and fetches the text
+        # only when someone opens a row.
+        "hasReport": bool((getattr(row, "report", None) or "").strip()),
     }
+    if include_report:
+        task["report"] = (getattr(row, "report", None) or None)
+    return task
 
 
 def _normalise_model(value: str | None) -> str | None:
@@ -794,15 +813,64 @@ def get_task(task_id: str) -> dict | None:
     This is the retrieval method a client uses to fetch a task with both its description (in the
     payload) and every picture attached to it: the returned task carries a ``pictures`` list of
     browser-ready ``{"mimeType", "filename", "dataUrl"}`` objects, in the order they were attached.
+    It also carries the worker's completion ``report`` — this is the single-task read, so it is the
+    right place to pay for the full text the list endpoints deliberately leave out.
     """
     schema.ensure_schema()
     with db.get_engine().connect() as conn:
         row = conn.execute(select(tasks).where(tasks.c.task_id == task_id)).first()
         if row is None:
             return None
-        task = _row_to_task(row)
+        task = _row_to_task(row, include_report=True)
         task["pictures"] = _pictures_for(conn, task_id)
     return task
+
+
+def task_report(task_id: str) -> dict | None:
+    """The completion report for one task, plus the few fields needed to head it.
+
+    Returns ``None`` only when the task does not exist. A task that exists but has no report comes
+    back with ``report: None`` — "finished without a report" is a real, explainable state, and
+    collapsing it into a 404 would make a missing task and a missing report look identical.
+    """
+    schema.ensure_schema()
+    with db.get_engine().connect() as conn:
+        row = conn.execute(
+            select(
+                tasks.c.task_id,
+                tasks.c.title,
+                tasks.c.payload,
+                tasks.c.status,
+                tasks.c.model,
+                tasks.c.created_at,
+                tasks.c.claimed_at,
+                tasks.c.completed_at,
+                tasks.c.report,
+            ).where(tasks.c.task_id == task_id)
+        ).first()
+    if row is None:
+        return None
+    try:
+        payload = json.loads(row.payload) if row.payload else {}
+    except (ValueError, TypeError):
+        payload = {}
+    report = (row.report or "").strip() or None
+    return {
+        "taskId": row.task_id,
+        "title": row.title or "",
+        "app": payload.get("app") if isinstance(payload, dict) else None,
+        "owner": payload.get("owner") if isinstance(payload, dict) else None,
+        # The original instruction, so the report can be read beside what was actually asked for
+        # without a second request.
+        "instruction": payload.get("instruction") if isinstance(payload, dict) else None,
+        "status": row.status,
+        "model": row.model,
+        "createdAt": _iso(row.created_at),
+        "claimedAt": _iso(row.claimed_at),
+        "completedAt": _iso(row.completed_at),
+        "report": report,
+        "hasReport": report is not None,
+    }
 
 
 def claim_by_id(task_id: str, model: str | None = None, agent_id: str | None = None) -> dict | None:
@@ -1054,6 +1122,7 @@ def complete_task(
     credits_used: float | None = None,
     tokens_used: int | None = None,
     completed_model: str | None = None,
+    report: str | None = None,
 ) -> dict | None:
     """Mark a running task done. Atomic UPDATE running->done; ``None`` if it was not running.
 
@@ -1067,6 +1136,10 @@ def complete_task(
     ``completed_model`` is the exact model that actually finished the task. When the task was filed
     as "any model", completion is where the queue learns which concrete model really did the work,
     so the Completed table can audit the real model instead of a generic placeholder.
+
+    ``report`` is the worker's account of what it did — the same text it emails the owner. Storing
+    it here is what lets the dashboard show that account to someone who would rather not open their
+    inbox. Optional, so a worker that sends none simply leaves the task without one.
     """
     schema.ensure_schema()
     values = {"status": DONE, "completed_at": _now()}
@@ -1076,6 +1149,11 @@ def complete_task(
         values["tokens_used"] = int(tokens_used)
     if completed_model is not None:
         values["model"] = str(completed_model).strip()[:200] or None
+    if report is not None:
+        # Bounded so a runaway worker cannot write an unbounded blob into a row the dashboard
+        # fetches. Generous enough for a full report plus the original task text it quotes.
+        text_value = str(report).strip()
+        values["report"] = text_value[:REPORT_MAX_CHARS] or None
     with db.get_engine().begin() as conn:
         row = conn.execute(
             update(tasks)

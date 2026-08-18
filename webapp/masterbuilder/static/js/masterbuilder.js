@@ -59,6 +59,14 @@
       "col.tokens": "tokens",
       "col.model": "Model that ran this task",
       "col.modelUnknown": "Model not recorded — the worker completed without identifying itself.",
+      "report.title": "Completion report",
+      "report.close": "Close",
+      "report.openHint": "Double-click to read the completion report",
+      "report.noneHint": "Double-click to open — this task has no completion report",
+      "report.none": "This task has no completion report. It was finished either before reports were recorded, or by a worker that did not send one.",
+      "report.original": "Original task",
+      "report.loading": "Loading the report…",
+      "report.error": "Could not load the report ({status}).",
       "board.pending": "Pending",
       "board.running": "Running",
       "board.completed": "Completed",
@@ -188,6 +196,14 @@
       "col.tokens": "token",
       "col.model": "Mô hình đã chạy công việc này",
       "col.modelUnknown": "Không ghi nhận mô hình — tác nhân hoàn thành mà không khai danh tính.",
+      "report.title": "Báo cáo hoàn thành",
+      "report.close": "Đóng",
+      "report.openHint": "Nhấp đúp để đọc báo cáo hoàn thành",
+      "report.noneHint": "Nhấp đúp để mở — công việc này không có báo cáo hoàn thành",
+      "report.none": "Công việc này không có báo cáo hoàn thành. Nó được hoàn tất trước khi báo cáo được ghi lại, hoặc do một tác nhân không gửi báo cáo.",
+      "report.original": "Nội dung công việc gốc",
+      "report.loading": "Đang tải báo cáo…",
+      "report.error": "Không tải được báo cáo ({status}).",
       "board.pending": "Đang chờ",
       "board.running": "Đang chạy",
       "board.completed": "Đã hoàn thành",
@@ -892,6 +908,29 @@
       }
       tdCost.appendChild(modelLabel);
       tr.appendChild(tdCost);
+
+      // Double-click opens the worker's completion report — the same account it emailed the owner,
+      // for someone who would rather read it here. Only Completed rows have one, so only they get
+      // the affordance. A double-click is invisible on its own, hence the cursor and the tooltip.
+      tr.classList.add("mb-row-report");
+      tr.title = task.hasReport ? t("report.openHint") : t("report.noneHint");
+      tr.addEventListener("dblclick", function () {
+        openReport(task.taskId, tr);
+      });
+      // Keyboard equivalent: a row reachable only by double-click cannot be opened without a mouse.
+      tr.tabIndex = 0;
+      tr.setAttribute("role", "button");
+      tr.setAttribute("aria-label", t("report.openHint"));
+      tr.addEventListener("keydown", function (event) {
+        if (event.key === "Enter" || event.key === " ") {
+          // Not when the focus is on the row's own checkbox — space must still toggle selection.
+          if (event.target !== tr) {
+            return;
+          }
+          event.preventDefault();
+          openReport(task.taskId, tr);
+        }
+      });
     }
 
     return tr;
@@ -2412,6 +2451,130 @@
   document.addEventListener("keydown", function (event) {
     if (event.key === "Escape" && !fsOverlay.hidden) {
       closeFullscreen();
+    }
+  });
+
+  // --- Completion report viewer ---------------------------------------------
+  // A finished task's report is emailed to the owner, which is fine until you are at the dashboard
+  // and would rather not go to your inbox. Double-clicking a completed row opens the same account
+  // here. The report is fetched on demand — the board carries only a `hasReport` flag, because a
+  // page of 50 rows should not drag 50 reports across the wire to render a cursor change.
+  const reportOverlay = document.getElementById("mb-report");
+  const reportBody = document.getElementById("mb-report-body");
+  const reportMeta = document.getElementById("mb-report-meta");
+  const reportCloseBtn = document.getElementById("mb-report-close");
+  let reportLastFocus = null;
+
+  function closeReport() {
+    if (reportOverlay.hidden) {
+      return;
+    }
+    reportOverlay.hidden = true;
+    if (fsOverlay.hidden && confirmOverlay.hidden) {
+      document.body.classList.remove("mb-modal-open");
+    }
+    // Return focus where it came from, so a keyboard user is not dumped at the top of the page.
+    if (reportLastFocus && document.body.contains(reportLastFocus)) {
+      reportLastFocus.focus();
+    }
+    reportLastFocus = null;
+  }
+
+  function metaRow(label, value) {
+    const row = document.createElement("div");
+    row.className = "mb-report-meta-row";
+    const dt = document.createElement("span");
+    dt.className = "mb-report-meta-label";
+    dt.textContent = label;
+    const dd = document.createElement("span");
+    dd.className = "mb-report-meta-value";
+    dd.textContent = value;
+    row.appendChild(dt);
+    row.appendChild(dd);
+    return row;
+  }
+
+  function renderReport(data) {
+    reportMeta.innerHTML = "";
+    reportBody.innerHTML = "";
+
+    reportMeta.appendChild(metaRow(t("confirm.app"), data.app || data.title || "—"));
+    reportMeta.appendChild(metaRow(t("col.owner"), data.owner || "—"));
+    reportMeta.appendChild(metaRow(t("col.model"), data.model || "—"));
+    reportMeta.appendChild(
+      metaRow(t("col.completed"), data.completedAt ? new Date(data.completedAt).toLocaleString() : "—")
+    );
+    reportMeta.appendChild(
+      metaRow(t("col.runDur"), durationBetween(data.claimedAt, data.completedAt) || "—")
+    );
+
+    if (data.report) {
+      // Rendered as pre-wrapped text, not HTML: the report is written by an agent, so treating it
+      // as markup would be an injection path straight into the operator's dashboard.
+      const pre = document.createElement("div");
+      pre.className = "mb-report-text";
+      pre.textContent = data.report;
+      reportBody.appendChild(pre);
+    } else {
+      // Not an error. A task finished before reports existed, or by a worker that sent none, and
+      // saying which is the difference between "nothing here" and "something is broken".
+      const empty = document.createElement("p");
+      empty.className = "mb-report-empty";
+      empty.textContent = t("report.none");
+      reportBody.appendChild(empty);
+    }
+
+    if (data.instruction) {
+      const label = document.createElement("p");
+      label.className = "mb-report-section";
+      label.textContent = t("report.original");
+      const inst = document.createElement("div");
+      inst.className = "mb-report-text mb-report-instruction";
+      inst.textContent = data.instruction;
+      reportBody.appendChild(label);
+      reportBody.appendChild(inst);
+    }
+  }
+
+  async function openReport(taskId, trigger) {
+    reportLastFocus = trigger || document.activeElement;
+    reportMeta.innerHTML = "";
+    reportBody.innerHTML = "";
+    const loading = document.createElement("p");
+    loading.className = "mb-report-empty";
+    loading.textContent = t("report.loading");
+    reportBody.appendChild(loading);
+    reportOverlay.hidden = false;
+    document.body.classList.add("mb-modal-open");
+    reportCloseBtn.focus();
+
+    const { ok, status, body } = await getJson(
+      BASE + "/api/tasks/" + encodeURIComponent(taskId) + "/report"
+    );
+    if (reportOverlay.hidden) {
+      return;   // closed while the request was in flight
+    }
+    if (!ok || !body) {
+      reportBody.innerHTML = "";
+      const err = document.createElement("p");
+      err.className = "mb-report-empty";
+      // Say what failed. A silent empty panel is indistinguishable from a task with no report.
+      err.textContent = (body && body.message) || t("report.error", { status: status });
+      reportBody.appendChild(err);
+      return;
+    }
+    renderReport(body);
+  }
+
+  reportCloseBtn.addEventListener("click", closeReport);
+  reportOverlay.addEventListener("click", function (event) {
+    if (event.target === reportOverlay) {
+      closeReport();
+    }
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && !reportOverlay.hidden) {
+      closeReport();
     }
   });
 
