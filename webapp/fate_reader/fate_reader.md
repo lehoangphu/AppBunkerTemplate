@@ -6152,3 +6152,74 @@ period verdict, an event prediction, and "repeated therefore stronger"). All fif
   sections is the honest state of the rule base, not a placeholder.
 - **No second palace resolver, no second period calculator.** The period modules read through
   `relevance.py` and `periods.py`; the four new public helpers exist so that stays true.
+
+## The final cutover audit — `tools/fate_reader_final_cutover_audit.py`
+
+Phase 4C closed the composition, so the remaining question is no longer "does the new framework
+build" but "may it be switched on". That decision needs one artefact rather than a conversation,
+and this tool is it. It **never enables the flag** — it asserts `newFrameworkAuthoritative = false`
+throughout and records the flag state in the freeze block, because an audit that quietly turned the
+subject on has answered a different question from the one asked.
+
+```powershell
+cd webapp
+py -3.11 tools\fate_reader_final_cutover_audit.py                 # summary to stdout
+py -3.11 tools\fate_reader_final_cutover_audit.py --selftest      # the detector negative control
+py -3.11 tools\fate_reader_final_cutover_audit.py --package DIR   # the 31-file output package
+```
+
+It audits the **product**, not the architecture: the report is built through
+`composition.build_report` → `deterministic_section_lines` → `pdf.build`, and the technical
+assertions are read back out of the **rendered PDF text** with `pypdf`, so a line that traces
+perfectly in memory and vanishes at export is caught. `pypdf` is a development dependency like
+Pillow for the icon generator — it is deliberately **not** in `requirements.txt`, and its absence
+degrades to `pdfTextAvailable: false` rather than to a silent pass.
+
+### Two things it does that a checklist would not
+
+**It filters context, because a Vietnamese keyword search is worse than useless.** The report's own
+containment sentences say things like *"đây là mô tả cấu trúc, không phải dự đoán tốt xấu"* — which
+contains both "tốt" and "xấu" and is the framework refusing to make that judgement. The first run
+of this tool reported 27 qualification violations, 147 unlicensed interpretations and 2 health-safety
+violations, and **every one of them was a disclaimer**. `CONTAINMENT_MARKERS` and `_split_hits` sort
+hits into assertions and containment sentences; both are written to the package, only the first
+blocks. Class C is decided by the product's own `composition.validate_draft` rather than by a second
+definition invented in the audit.
+
+**Its zeros are tested.** Every count in the package is a zero, and a zero has two explanations: the
+product is clean, or the detector is broken — and these detectors were *tuned against a passing
+product*, which is the classic way to tune them down to nothing. `--selftest` shows each detector a
+sentence it must reject and a lookalike it must not (a lunar date `10/10/1975` is not a score out of
+ten; `4.2 điểm nổi bật` is a heading, not a strength score). 16/16 must pass, or the audit's clean
+sheet means nothing.
+
+### What it found: the framework cannot build one chart in ten
+
+The four-chart corpus answers *is the report correct*. It cannot answer *does the report exist*,
+because a chart that raises never becomes a row in any audit — it is simply absent, and absence is
+what a fixture-shaped audit cannot see. `audit_build_robustness` therefore sweeps a 600-chart grid,
+and **60 of them (10%) cannot be built at all**:
+
+| | |
+| - | - |
+| Symptom | `snapshot.build()` raises `TypeError: '<' not supported between instances of 'dict' and 'dict'`, so `composition.build_report()` raises too — there is no report, not a degraded one |
+| Root cause | `pattern_engine_v2.py` builds `PatternMatch.missing_requirements` as a tuple of dicts (`{kind, value, reason}`); `snapshot.py` line 432 calls bare `sorted(match.missing_requirements)`. Python compares dict with dict as soon as a match is missing **two or more** requirements |
+| Why 10% | One missing requirement never compares. Only charts where some pattern misses two or more trip it, and no fixture does |
+| Why nobody noticed | `claims._unified_binding` catches it and degrades to an empty binding, so the **old** framework keeps serving. The defect is invisible in production *because the flag is off* |
+| Recommended fix | Sort with a stable key, or pass it through `_canonicalise` as `requiredGeometry` already is. Every chart that builds today has 0 or 1 entry, so a keyed sort is byte-identical for them — `component_hashes`, `semantic_snapshot_id` and `provenance_hash` do not move |
+
+Per §31 of the audit brief the defect is **recorded, not patched**: it is a semantic/technical
+failure, and the only fixes the brief permits an auditor to make are presentation ones. The verdict
+is therefore **`CUTOVER_BLOCKED`**, and it is *computed* from the blocker lists rather than written,
+so it cannot say READY while a blocker is present.
+
+Everything else passed on all four charts: 649 technical assertions traced to claims with zero
+orphans and zero missing from the rendered PDF, 311 fact references resolved against the snapshot,
+zero wrong-layer / unlicensed interpretation / unlicensed qualification / unlicensed synthesis /
+invented cross-system / event-prediction / health-safety findings, all 8 sections and 10 topics
+complete, 12 đại vận with zero claim leakage, independent Tử Vi and Bát Tự clocks, and a
+deterministic fallback whose technical assertion set is identical with every `llm` entry point
+forced to raise.
+
+The 12 remaining findings are presentation only (`EXCESSIVE_REPETITION`, `REDUNDANT_BAZI_NOTICE`,
+`SUMMARY_NOT_SIMPLER_THAN_TECHNICAL`) and do not block a cutover on their own.
