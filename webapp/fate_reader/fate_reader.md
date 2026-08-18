@@ -81,6 +81,8 @@ webapp/tools/
   fate_reader_phase4a_freeze.py     # dev-only: the pre/post migration FREEZE — semantic_snapshot_id, provenance_hash, report_build_id, component hashes, approved/rejected claim ids, the relevance registry hash and per-section completeness for three fixtures. Run before and after a composition phase; the diff IS the evidence that the astrology did not move (Phase 4A §1/§26, Phase 4B §2)
   fate_reader_phase4a_package.py    # dev-only: the Phase 4A cut-over package — OLD_REPORT vs NEW_FRAMEWORK_V1 over a corpus, the three identities, every technical line and whether a claim carries it, and what was withheld
   fate_reader_phase4b_package.py    # dev-only: the Phase 4B cut-over package — the same comparison for the ten topics, with per-topic completeness, resolved dependencies, Bát Tự slot state (SELECTED vs the eight correctly EMPTY_DOMAIN), the named conclusions each topic refused, and the frozen semantic identities PINNED rather than printed, so astrology drift exits non-zero as PHASE4B_BLOCKED
+  fate_reader_final_cutover_audit.py # dev-only: the final NEW_FRAMEWORK cutover audit — every technical assertion read back out of the RENDERED PDF and traced to its claim, facts, rule and layer; fact accuracy, palace formula, ontology V2, qualification, interpretation, synthesis, Bát Tự cross-check, decade/annual, claim adoption, summaries, health safety, event prediction, provenance, identity, usability and repetition; a 600-chart build-robustness sweep, the deterministic-fallback rebuild, and a COMPUTED verdict. --selftest is the detector negative control (16 cases); --package DIR writes the 31-file review package. Never enables the flag
+  fate_reader_hotfix_package.py     # dev-only: the cutover hotfix and its proof — --freeze captures every sweep chart's semantic_snapshot_id / provenance_hash / component hashes BEFORE a change, --package re-captures and diffs them (only "could not build" → "builds" is allowed to move), --sort-regression is §3's missing-requirement ordering cases including their behaviour against the pre-hotfix expression, and --assemble combines the regenerated audit and the hotfix package into one delivery with a DERIVED rerun verdict
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -6223,3 +6225,77 @@ forced to raise.
 
 The 12 remaining findings are presentation only (`EXCESSIVE_REPETITION`, `REDUNDANT_BAZI_NOTICE`,
 `SUMMARY_NOT_SIMPLER_THAN_TECHNICAL`) and do not block a cutover on their own.
+
+**That blocker is now fixed** — see the next section. The table above is kept as the record of what
+the audit found, because the reason the defect was invisible is the more useful half of it.
+
+## The cutover hotfix — `tools/fate_reader_hotfix_package.py`
+
+The audit's one blocker is repaired in `snapshot.py::_component_patterns`:
+
+```python
+"missingRequirements": sorted(
+    (_canonicalise(requirement) for requirement in match.missing_requirements),
+    key=_stable_key,
+),
+```
+
+Not a hand-written `key=lambda r: (r["kind"], r["value"], r["reason"])`. `_canonicalise` and
+`_stable_key` are the module's **own** canonical serialiser and total order — the same pair already
+used for every `set` and, two lines above, for `requiredGeometry`/`actualGeometry`. Reusing them
+means the ordering covers every semantic field the record carries **including any added later**,
+which a hand-written tuple of three keys silently would not: a fourth field would join the record,
+change nothing about the order, and quietly make two distinct requirements sort equal.
+
+### Why a fix to this line needed a proof, not a test
+
+`missingRequirements` feeds the patterns component, which feeds `semantic_snapshot_id` and
+`provenance_hash`. A change here that reordered, renamed or dropped a field would **re-identify
+every chart in the product** — quietly, and far more expensively than the crash it repairs. So the
+tool captures the identity of all 600 sweep charts *before* the change and requires it back
+afterwards:
+
+```powershell
+cd webapp
+py -3.11 tools\fate_reader_hotfix_package.py --freeze before.json    # BEFORE the fix
+py -3.11 tools\fate_reader_hotfix_package.py --sort-regression       # §3's cases
+py -3.11 tools\fate_reader_hotfix_package.py --package DIR --baseline before.json
+py -3.11 tools\fate_reader_hotfix_package.py --assemble OUT --audit-dir A --hotfix-dir DIR
+```
+
+| Measured | Result |
+| -------- | ------ |
+| Grid sweep, the audit's own 600 charts | **0 build failures**, was 60 |
+| Charts that could not build and now do | **60** |
+| New failures | **0** |
+| Charts whose `semantic_snapshot_id`, `provenance_hash` and full `component_hashes` are byte-identical | **540 of 540** that built before |
+| Corpus charts whose technical assertion set, rendered lines or pattern component moved | **0 of 4** |
+| Sort regression | **5/5**, and every multi-record case raises against the pre-hotfix expression |
+
+The sweep grid is **imported from the audit module**, not restated, so "the sweep the hotfix ran"
+and "the sweep the audit ran" cannot drift apart — which is the entire claim being made.
+
+### The regression has to be able to fail
+
+A test written after a fix usually passes for the wrong reason. Each case therefore also runs the
+*pre-hotfix* expression (`sorted(records)`) against its own records and records the result in the
+artefact, so `hotfix_sort_regression.json` shows that the ≥2 cases raise without the fix rather than
+asserting it. Run against the unfixed tree the regression scores **2/5**; against the fixed tree,
+5/5.
+
+**Order independence is asserted on every case, not tested as one of them.** Each case is serialised
+in up to six input permutations and every permutation must produce the identical canonical list and
+hash. `sorted()` on an already-ordered list is indistinguishable from no sort at all, so the absence
+of an exception proves nothing on its own — reproducibility of the snapshot id is the property that
+matters, and it is a property of the *content*, not of the order the engine happened to append in.
+
+### Verdict after the rerun
+
+`CUTOVER_READY_WITH_MINOR_FIXES` — 0 technical, 0 safety and 0 containment blockers, deterministic
+fallback valid, flag still off. The 12 rows of presentation findings in the verdict are **three
+findings seen on four charts** (`USA-01 EXCESSIVE_REPETITION`, `USA-04 REDUNDANT_BAZI_NOTICE`,
+`USA-06 SUMMARY_NOT_SIMPLER_THAN_TECHNICAL`); none is semantic, and none is implemented here.
+`hotfix_presentation_findings.json` classifies each with the reason it was left: they are policy and
+editorial decisions about reader-facing output — how every subsection is framed, how a mandatory and
+separately-audited cross-check block is compacted — rather than defects, and a blocker hotfix is the
+wrong change to make them in.

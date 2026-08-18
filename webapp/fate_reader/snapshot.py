@@ -429,7 +429,16 @@ def _component_patterns(ontology_set: e2.NatalOntologySet) -> dict:
                     "actualStarFactIds": sorted(match.actual_star_fact_ids),
                     "residentStarFactIds": sorted(match.resident_star_fact_ids),
                     "borrowedStarFactIds": sorted(match.borrowed_star_fact_ids),
-                    "missingRequirements": sorted(match.missing_requirements),
+                    # Canonicalised and ordered by the module's own total-order key, exactly as the
+                    # geometry two lines above and every set in _canonicalise are. A bare sorted()
+                    # here compared dict with dict and raised as soon as a match missed two or more
+                    # requirements — no snapshot, and therefore no report, for ~10% of charts. The
+                    # key covers every semantic field the record carries, so the order is a property
+                    # of the content rather than of the order the engine happened to append in.
+                    "missingRequirements": sorted(
+                        (_canonicalise(requirement) for requirement in match.missing_requirements),
+                        key=_stable_key,
+                    ),
                     "factIds": sorted(match.fact_ids),
                     "detectionRuleId": match.detection_rule_id,
                     "branches": _branches(match.affected_palace_refs),
