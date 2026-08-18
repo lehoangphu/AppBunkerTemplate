@@ -234,6 +234,14 @@ holding contradictory accounts with no evidence between them. Two things came ou
    report traceable: the row on the dashboard now carries the handle needed to find out what
    happened to the mail.
 
+**What the new telemetry then showed, within the same hour:** a traced probe to the very address
+that reported receiving nothing came back `DeliveryStatus: Delivered`, `IsHardBounce: false`, via
+`aspmx.l.google.com`. The platform's mail is *accepted by the recipient's server*. So nothing was
+lost in sending — the messages were filed somewhere the owner was not looking, which is the
+ordinary fate of a `*.azurecomm.net` shared-reputation test sender carrying a `.zip` into Google
+Workspace. **`Delivered` and "I never got it" are not a contradiction**, and the distinction was
+invisible until there was a log to read.
+
 The asymmetry is the point. An email can be filtered, quarantined, rejected or dropped by a party
 none of this code controls; the stored report cannot. **When the two disagree, the dashboard is
 right** — so a report that is merely a summary of the email, rather than the same text, throws away

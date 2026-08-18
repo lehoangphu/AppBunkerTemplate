@@ -1242,8 +1242,15 @@ in). Per-recipient `DeliveryStatus` is what tells you the truth:
 ```powershell
 az monitor log-analytics query --workspace a148b7fd-d636-4b16-be69-027f5cd18233 `
   --subscription '150 credit with pay, no limit' -o table --analytics-query `
-  "ACSEmailStatusUpdateOperational | where TimeGenerated > ago(1d) | project TimeGenerated, MessageId, RecipientId, DeliveryStatus"
+  "ACSEmailStatusUpdateOperational | where TimeGenerated > ago(1d) | where isnotempty(DeliveryStatus) | project TimeGenerated, CorrelationId, RecipientId, DeliveryStatus, IsHardBounce, RecipientMailServerHostName"
 ```
+
+Two things about that query are worth not rediscovering. **The message id the sender printed is
+`CorrelationId`; there is no `MessageId` column**, and Kusto's `project` of a missing column yields
+a blank rather than an error — so the wrong query looks like it worked and tells you nothing. And
+the setting must be **resource-specific** (`--export-to-resource-specific true`, i.e.
+`logAnalyticsDestinationType: Dedicated`) for the `ACSEmail*` tables to exist at all; the CLI
+default is the legacy `AzureDiagnostics` blob, which these queries would silently miss.
 
 Two properties of the setup make this worth keeping rather than treating as a one-off diagnosis:
 

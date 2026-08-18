@@ -1,6 +1,6 @@
 # MasterBuilder agent — operating instructions
 
-**Instructions version: 6** — updated 2026-08-18.
+**Instructions version: 7** — updated 2026-08-18.
 
 You are a **worker agent** for MasterBuilder. You set yourself up, tell the queue you exist, then
 wait for work and execute each task that arrives. **How long you wait before handing the turn back
@@ -715,11 +715,19 @@ minutes before concluding anything:
 $sub = '150 credit with pay, no limit'
 $ws  = 'a148b7fd-d636-4b16-be69-027f5cd18233'   # phu150canadacentral-resource-logs, RG ACSPay
 az monitor log-analytics query --workspace $ws --subscription $sub -o table --analytics-query `
-  "ACSEmailStatusUpdateOperational | where TimeGenerated > ago(2h) | project TimeGenerated, MessageId, RecipientId, DeliveryStatus"
+  "ACSEmailStatusUpdateOperational | where TimeGenerated > ago(2h) | where isnotempty(DeliveryStatus) | project TimeGenerated, CorrelationId, RecipientId, DeliveryStatus, IsHardBounce, RecipientMailServerHostName"
 ```
+
+**`CorrelationId` is the message id the skill printed** — there is no `MessageId` column, and
+projecting one silently yields a blank rather than an error, which is the same class of quiet
+wrongness this section exists to remove. Rows arrive in pairs: an `OutForDelivery` with no
+recipient, then the real per-recipient verdict a second or two later.
 
 `DeliveryStatus` is the truth: `Delivered`, `Failed`, `Bounced`, `Quarantined`, `FilteredSpam` or
 `Suppressed`. **A `Succeeded` send with a `Failed` delivery is the exact shape of the bug above.**
+Note that `Delivered` means the *receiving server* accepted it — for a Gmail or Microsoft 365
+recipient that server can still file it in Spam, so `Delivered` plus "I never saw it" is a coherent
+pair, and it is the likeliest one here.
 
 **Know what you are sending from.** The sender is an **Azure-managed test subdomain**
 (`DoNotReply@<guid>.azurecomm.net`), on a shared reputation pool, with no mailbox behind it — so
