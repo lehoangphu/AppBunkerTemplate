@@ -2082,6 +2082,32 @@ def _tam_phuong_of(ctx: RelevanceContext, palace_id: str) -> tuple[str, ...]:
     return tuple(out)
 
 
+def period_palace_id(ctx: RelevanceContext, layer_signature: str, palace_name: str) -> str:
+    """Public door onto :func:`_period_palace_id`, for the Phase 4C period sections.
+
+    Exposed rather than reimplemented. "Which cung is the đại vận Mệnh" has exactly one answer and
+    it is a lookup in the canonical ``palace_mapping`` facts of that layer; a period module deriving
+    it again would be the second palace resolver §5 forbids, and the two would disagree the first
+    time one was edited.
+    """
+    return _period_palace_id(ctx, layer_signature, palace_name)
+
+
+def layer_facts(ctx: RelevanceContext, layer: str, family: str = "") -> tuple[str, ...]:
+    """Public door onto :func:`_layer_facts` — every fact of one normalised layer, one family."""
+    return _layer_facts(ctx, layer, family)
+
+
+def cycle_id_for(ctx: RelevanceContext, layer_signature: str) -> str:
+    """Public door onto :func:`_cycle_id_for` — the ``sourceCycleId`` a layer runs on (Phase 4C §9)."""
+    return _cycle_id_for(ctx, layer_signature)
+
+
+def tam_phuong_of(ctx: RelevanceContext, palace_id: str) -> tuple[str, ...]:
+    """Public door onto :func:`_tam_phuong_of` — tam hợp + xung, from the palace's own facets."""
+    return _tam_phuong_of(ctx, palace_id)
+
+
 def build_all(snapshot: sn.UnifiedSemanticSnapshot, chart: dict, *,
               claim_set: fr_claims.ClaimSet | None = None,
               decade_index: int | None = None,

@@ -394,14 +394,17 @@ class TopicSectionStatus:
 class TopicComposition:
     """One built topic: its read model, its rendered subsection, its status and its conclusion.
 
-    ``legacy_claim_ids`` maps each claim as this topic issued it back to the claim id Phase 3D
-    admitted, and it is carried rather than recomputed for a reason worth stating. A claim is
-    re-issued once per section that adopts it, and
-    :func:`fate_reader.composition.adopt` records the reverse hop only for the *first* adopter — so
-    a topic reading ``semantic_to_legacy`` backwards gets an answer that is right for whichever
-    section happened to adopt the claim first, and silently wrong for everyone else. The bug that
-    produces is invisible: every topic's summary quietly comes out empty, which reads exactly like a
-    chart with nothing to summarise.
+    ``legacy_claim_ids`` maps each claim this topic adopted back to the claim id Phase 3D admitted.
+    Phase 4B had to *carry* that map because the catalogue could not answer: a claim was re-issued
+    once per adopting section and the reverse hop kept only the first adopter, so a topic reading
+    ``semantic_to_legacy`` backwards got an answer belonging to whichever section adopted it first
+    and silently wrong for everyone else. The bug that produced was invisible — every topic's
+    summary quietly came out empty, which reads exactly like a chart with nothing to summarise.
+
+    Phase 4C §3 fixed that at the source: one claim now has one id, and adoption is a many-to-many
+    relation. The map is still published here because an audit artefact wants it, but it is now
+    *read from* :meth:`fate_reader.composition.SemanticClaimCatalogue.legacy_for` rather than
+    threaded through the build to work around it.
     """
 
     slot: cr.TopicSlot
@@ -501,17 +504,13 @@ def _ordered_claims(ctx: comp.CompositionContext, relevance_set: rel.SectionRele
                     ) -> list[tuple[str, fr_claims.ApprovedClaim, str]]:
     """The topic's admitted claims, in §9's order, each with its legacy id and its tier.
 
-    The legacy id is carried alongside rather than looked up later, and that is not tidiness. A
-    claim is re-issued twice — once by :func:`fate_reader.composition.migrate_claims` and again by
-    :func:`fate_reader.composition.adopt` when a section admits it — so ``semantic_to_legacy`` on a
-    section-adopted id answers with the *first* semantic id, not with the legacy one. Reading the
-    map at the wrong end silently produces an empty intersection with
-    ``summary_allowed_claim_ids``, which looks exactly like a topic that had nothing to summarise.
+    The legacy id comes from :meth:`fate_reader.composition.SemanticClaimCatalogue.legacy_for`,
+    which since Phase 4C §3 answers correctly for every adopter rather than for the first one.
     """
     out: list[tuple[str, fr_claims.ApprovedClaim, str]] = []
     for claim in ctx.claims_for(relevance_set):
-        legacy_id = ctx.catalogue.semantic_to_legacy.get(claim.claim_id, "")
-        out.append((legacy_id, claim, _tier_of(claim, relevance_set)))
+        out.append((ctx.catalogue.legacy_for(claim.claim_id), claim,
+                    _tier_of(claim, relevance_set)))
     out.sort(key=lambda triple: (
         rel.RELEVANCE_ORDER.get(triple[2], len(rel.RELEVANCE_ORDER) + 1),
         triple[1].kind, triple[1].text_vi, triple[1].claim_id,
@@ -649,14 +648,12 @@ def build_topic(ctx: comp.CompositionContext, slot: cr.TopicSlot,
     topic_error = bool(missing_primary) or not required
 
     pairs = _ordered_claims(ctx, relevance_set)
+    adopter = comp._section_role(SECTION_ID, slot.number, comp.LAYER_TECHNICAL)  # noqa: SLF001
     migrated: list[fr_claims.ApprovedClaim] = []
     tiers: dict[str, str] = {}
     legacy_of: dict[str, str] = {}
     for legacy_id, claim, tier in pairs:
-        adopted = comp.adopt(
-            ctx.catalogue, claim,
-            section_role=comp._section_role(SECTION_ID, slot.number,  # noqa: SLF001
-                                            comp.LAYER_TECHNICAL))
+        adopted = comp.adopt(ctx.catalogue, claim, adopter=adopter)
         migrated.append(adopted)
         tiers[adopted.claim_id] = tier
         legacy_of[adopted.claim_id] = legacy_id
@@ -674,9 +671,14 @@ def build_topic(ctx: comp.CompositionContext, slot: cr.TopicSlot,
 
     cross_check, bazi_status = _cross_check(slot, relevance_set)
 
+    # §3 — section-specific adoption membership decides what this topic may summarise: a claim this
+    # topic adopted, whose legacy id Phase 3D admitted to the summary subset. Both halves are
+    # required, and neither is a fallback.
     summary_allowed = set(relevance_set.summary_allowed_claim_ids)
     summary_claims = [
-        claim for claim in migrated if legacy_of.get(claim.claim_id) in summary_allowed
+        claim for claim in migrated
+        if ctx.catalogue.is_adopted_by(claim.claim_id, adopter)
+        and ctx.catalogue.legacy_for(claim.claim_id) in summary_allowed
     ]
     summary = comp.plain_summary(slot.number, summary_claims)
     summary_status = SUMMARY_FROM_CLAIMS if summary_claims else SUMMARY_EMPTY

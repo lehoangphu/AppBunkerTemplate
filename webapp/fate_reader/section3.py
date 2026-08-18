@@ -116,20 +116,23 @@ def _than_palace_id(chart: dict, context_set: pc.NatalPalaceContextSet) -> str:
 def _subsection(ctx: comp.CompositionContext, number: str, context: pc.PalaceReadingContext,
                 extra_claims=()) -> tuple[comp.Subsection, list[fr_claims.ApprovedClaim]]:
     relevance_set = ctx.relevance(RELEVANCE_FOR[number])
+    adopter = comp._section_role(SECTION_ID, number, comp.LAYER_TECHNICAL)  # noqa: SLF001
     records = ctx.claims_for(relevance_set)
-    migrated = [
-        comp.adopt(ctx.catalogue, claim,
-                   section_role=comp._section_role(SECTION_ID, number,  # noqa: SLF001
-                                                   comp.LAYER_TECHNICAL))
-        for claim in records
-    ]
+    migrated = [comp.adopt(ctx.catalogue, claim, adopter=adopter) for claim in records]
     migrated = [*extra_claims, *migrated]
+    # Phase 4C §3 — resolved through the catalogue's reverse map, which is now correct for *every*
+    # adopter, and with no fallback beneath it. Phase 4A wrote an "or the first four claims" default
+    # here, and that default was load-bearing in the worst way: the reverse map answered for the
+    # first adopter, so this list came out empty for the other two subsections and the fallback
+    # quietly summarised an arbitrary prefix instead. A summary built from a set nobody selected is
+    # not a smaller summary, it is an unlicensed one — §3 says remove the fallback, and removing it
+    # is only safe because the lookup beneath it is no longer guessing.
+    summary_allowed = set(relevance_set.summary_allowed_claim_ids)
     summary_records = [
         claim for claim in migrated
-        if ctx.catalogue.semantic_to_legacy.get(claim.claim_id)
-        in set(relevance_set.summary_allowed_claim_ids)
+        if ctx.catalogue.legacy_for(claim.claim_id) in summary_allowed
     ]
-    summary = comp.plain_summary(number, summary_records or migrated[:4])
+    summary = comp.plain_summary(number, summary_records)
     subsection = comp.Subsection(
         number=number,
         title_vi=SUBSECTION_TITLES[number],
@@ -198,8 +201,8 @@ def build(ctx: comp.CompositionContext) -> comp.ReportSection:
                     layer_signature={"layers": [rel.LAYER_NATAL], "mixed": False},
                     section=SUBSECTION_THAN,
                 ),
-                section_role=comp._section_role(SECTION_ID, SUBSECTION_THAN,  # noqa: SLF001
-                                                comp.LAYER_TECHNICAL)),)
+                adopter=comp._section_role(SECTION_ID, SUBSECTION_THAN,  # noqa: SLF001
+                                           comp.LAYER_TECHNICAL)),)
         subsection, migrated = _subsection(ctx, number, context, extra_claims=extra)
         subsections.append(subsection)
         per_subsection[number] = migrated

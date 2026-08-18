@@ -84,8 +84,8 @@ def _claim(catalogue: comp.SemanticClaimCatalogue, key: str, text_vi: str, *,
         section=SUBSECTION,
     )
     return comp.adopt(catalogue, raw,
-                      section_role=comp._section_role(SECTION_ID, SUBSECTION,  # noqa: SLF001
-                                                      comp.LAYER_TECHNICAL))
+                      adopter=comp._section_role(SECTION_ID, SUBSECTION,  # noqa: SLF001
+                                                 comp.LAYER_TECHNICAL))
 
 
 def structure_values(chart: dict) -> dict:

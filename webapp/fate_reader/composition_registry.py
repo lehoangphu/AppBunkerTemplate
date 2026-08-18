@@ -37,6 +37,16 @@ Deliberately *not* here: which palaces a topic reads. That is Phase 3D's
 :data:`fate_reader.relevance.SECTION_DEPENDENCIES`, and Phase 4B §4 is explicit that there must not
 be a second dependency registry. A :class:`TopicSlot` therefore names a relevance section id and
 stops — the palace framework is read through that id, never restated beside it.
+
+Phase 4C fills the last three, and empties ``FUTURE``
+-----------------------------------------------------
+
+Tổng hợp nguyên cục, đại vận and lưu niên become slots 6, 7 and 8, all ``REQUIRED``. Phase 4C §26
+asks for that in as many words — "no FUTURE section remains in NEW_FRAMEWORK composition" — and the
+reason is the same one that made ``FUTURE`` worth declaring in Phase 4A. While a slot was future,
+"this report is complete" meant "complete for the sections that exist", which is a sentence nobody
+can act on. With the list closed it means what it says, and :class:`ReportCompositionStatus` can be
+believed.
 """
 
 from __future__ import annotations
@@ -48,14 +58,15 @@ from dataclasses import dataclass, field
 #: The identity of this registry. ``COMPOSITION_VERSION`` moving is what makes ``report_build_id``
 #: move while ``semantic_snapshot_id`` stands still (§26).
 COMPOSITION_ID = "FR_REPORT_COMPOSITION"
-COMPOSITION_VERSION = "3.0"
+COMPOSITION_VERSION = "4.0"
 
 #: The composition version string carried in the snapshot identity. Phase 3C shipped ``v1.0``
-#: (the old prose pipeline); Phase 4A is ``v2.0`` and Phase 4B ``v3.0``. They are deliberately the
-#: same shape, so the only thing a diff of two report builds shows is that the composition changed.
+#: (the old prose pipeline); Phase 4A is ``v2.0``, Phase 4B ``v3.0`` and Phase 4C ``v4.0``. They are
+#: deliberately the same shape, so the only thing a diff of two report builds shows is that the
+#: composition changed.
 COMPOSITION_VERSION_ID = f"{COMPOSITION_ID}_v{COMPOSITION_VERSION}"
 
-NARRATIVE_POLICY_VERSION = "FR_NARRATIVE_POLICY_v3.0"
+NARRATIVE_POLICY_VERSION = "FR_NARRATIVE_POLICY_v4.0"
 RENDERER_VERSION = "FR_CLAIM_RENDERER_v2.0"
 
 #: Framework name for the new pipeline, so old and new can be generated side by side (§27).
@@ -212,9 +223,12 @@ SECTION_INPUT_AND_STRUCTURE = "INPUT_AND_STRUCTURE"
 SECTION_FOUNDATION = "FOUNDATION"
 SECTION_CORE_MENH_THAN_PHUC = "CORE_MENH_THAN_PHUC"
 SECTION_PATTERNS_AND_HIGHLIGHTS = "PATTERNS_AND_HIGHLIGHTS"
-
-#: Declared but not migrated — Phase 4B (topics) and 4C (periods). §29, §30.
 SECTION_TOPICS = "TOPICS"
+
+#: Phase 4C §4 — the last three slots. Nothing is ``FUTURE`` any more, which is §26's requirement
+#: and not a tidy-up: a composition that still declared a future section would mean the report has a
+#: shape nobody has built, and "the report is complete" could not be said of it.
+SECTION_NATAL_SYNTHESIS = "NATAL_SYNTHESIS"
 SECTION_DECADE = "DECADE"
 SECTION_ANNUAL = "ANNUAL"
 
@@ -264,20 +278,33 @@ SLOTS: tuple[SectionSlot, ...] = (
                 "(§3); phụ thuộc cung đọc từ registry Phase 3D (§4).",
     ),
     SectionSlot(
-        section_id=SECTION_DECADE,
+        section_id=SECTION_NATAL_SYNTHESIS,
         order=6,
-        state=STATE_FUTURE,
-        title_vi="Đại vận",
+        state=STATE_REQUIRED,
+        title_vi="Tổng hợp nguyên cục",
+        relevance_section_ids=("NATAL_SYNTHESIS",),
         phase="4C",
-        note_vi="Engine đại vận không đổi trong Phase 4A (§30).",
+        note_vi="Tổng hợp các claim đã duyệt của mục 2–5. Không tính thêm dữ kiện tử vi nào; khi "
+                "chưa có quy tắc tổng hợp có tên thì chỉ được biên tập, không được kết luận (§5, §6).",
+    ),
+    SectionSlot(
+        section_id=SECTION_DECADE,
+        order=7,
+        state=STATE_REQUIRED,
+        title_vi="Đại vận",
+        relevance_section_ids=("DECADE",),
+        phase="4C",
+        note_vi="Mỗi đại vận đọc qua một DecadeReadingContext, đúng lớp DECADE#n, có đối chiếu Bát "
+                "Tự bắt buộc và tóm tắt riêng (§7–§13).",
     ),
     SectionSlot(
         section_id=SECTION_ANNUAL,
-        order=7,
-        state=STATE_FUTURE,
+        order=8,
+        state=STATE_REQUIRED,
         title_vi="Lưu niên",
+        relevance_section_ids=("ANNUAL",),
         phase="4C",
-        note_vi="Engine lưu niên không đổi trong Phase 4A (§30).",
+        note_vi="Chỉ năm xem, buộc vào đúng đại vận đang hiệu lực, đúng lớp ANNUAL:yyyy (§14–§20).",
     ),
 )
 

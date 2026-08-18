@@ -100,9 +100,27 @@ CROSS_SYSTEM_RULES: dict[str, str] = {}
 #: ``CỤC SINH MỆNH`` or ``Phúc Đức`` into meaning without one, so layer B is FACT_ONLY throughout.
 INTERPRETATION_RULES: dict[str, str] = {}
 
-#: §14 — named synthesis rules for the Mệnh–Thân–Phúc conclusion. Empty: with none, 3.4 may place the
-#: three readings side by side and may not create a technical claim of its own.
+#: §14 — named synthesis rules for the Mệnh–Thân–Phúc conclusion, and since Phase 4C for the natal
+#: synthesis section and every cross-layer join as well. Empty: with none, a section may place
+#: readings side by side and may not create a technical claim of its own.
 SYNTHESIS_RULES: dict[str, str] = {}
+
+#: Phase 4C §17 — named rules that would license a *cross-layer* technical conclusion (natal +
+#: decade + annual → D). Empty, and separate from :data:`SYNTHESIS_RULES` on purpose: selection
+#: across layers is allowed and synthesis across layers is denied by default, so the two permissions
+#: must be refusable independently rather than by one flag somebody could set for the wrong reason.
+CROSS_LAYER_SYNTHESIS_RULES: dict[str, str] = {}
+
+#: Phase 4C §19 — named rules that would license an *event-level* prediction from period facts
+#: (marriage, job loss, illness, …). Empty, and the emptiest of all of them: §19 lists ten events
+#: that may not be predicted from a single annual star, hóa or fact, and the honest state of the
+#: rule base is that none of them may be predicted from any number of them either.
+EVENT_PREDICTION_RULES: dict[str, str] = {}
+
+#: Phase 4C §11 — named PatternDefinitions licensed to complete *across* layers. Empty: the default
+#: is same-layer only, so a natal star and a decade transformation never combine into "đại vận hình
+#: thành cách X".
+PERIOD_PATTERN_RULES: dict[str, str] = {}
 
 #: §24 — how a source status reaches the reader.
 SOURCE_VERIFIED = "VERIFIED"
@@ -111,11 +129,17 @@ SOURCE_FACT_ONLY = "FACT_ONLY"
 SOURCE_PENDING = "SOURCE_PENDING"
 SOURCE_STATUSES = (SOURCE_VERIFIED, SOURCE_LOCKED, SOURCE_FACT_ONLY, SOURCE_PENDING)
 
-#: §25 — the report's overall verdict.
+#: §25 — the report's overall verdict. Phase 4C §26 adds ``COMPLETE_FACT_ONLY``: a report whose
+#: every section was built, whose sources are all locked, and which nevertheless asserted no
+#: interpretation because no licensed rule exists. That is a *finished* report and it used to be
+#: indistinguishable from one still waiting on a page reference, which is the distinction §26 asks
+#: for and the one a reader actually needs.
 STATUS_COMPLETE = "COMPLETE"
+STATUS_COMPLETE_FACT_ONLY = "COMPLETE_FACT_ONLY"
 STATUS_COMPLETE_WITH_SOURCE_PENDING = "COMPLETE_WITH_SOURCE_PENDING"
 STATUS_ERROR = "ERROR"
-REPORT_STATUSES = (STATUS_COMPLETE, STATUS_COMPLETE_WITH_SOURCE_PENDING, STATUS_ERROR)
+REPORT_STATUSES = (STATUS_COMPLETE, STATUS_COMPLETE_FACT_ONLY,
+                   STATUS_COMPLETE_WITH_SOURCE_PENDING, STATUS_ERROR)
 
 #: §18 — words Section 4 may not use about a pattern while no verified qualification rule exists.
 #: Matched on a flattened, lowercased string, so "CÁCH MẠNH" and "cách  mạnh" are the same word.
@@ -150,7 +174,11 @@ class UnknownClaimToken(CompositionError):
 # --- §5: semantic claim ids ---------------------------------------------------------------------
 
 SEMANTIC_CLAIM_PREFIX = "sc_"
-CLAIM_ID_POLICY_VERSION = "FR_SEMANTIC_CLAIM_ID_v1.0"
+#: Phase 4C §3 bumps this: ``section_role`` left the identity, so one proposition is one claim
+#: however many sections adopt it. Versioned rather than edited silently, because every claim id in
+#: an archived Phase 4A/4B artefact was minted under v1.0 and must stay legible as such.
+CLAIM_ID_POLICY_VERSION = "FR_SEMANTIC_CLAIM_ID_v2.0"
+CLAIM_ID_POLICY_VERSION_PREVIOUS = "FR_SEMANTIC_CLAIM_ID_v1.0"
 
 #: What Phase 3D recorded, and what this phase replaces it with. Kept as a pair so the migration is
 #: legible from the code rather than from a changelog.
@@ -159,14 +187,23 @@ CLAIM_ID_MIGRATION_TO = "CLAIM_IDS_DERIVED_FROM_SEMANTIC_SNAPSHOT_ID"
 
 
 def semantic_claim_id(semantic_snapshot_id: str, kind: str, *, fact_ids=(), rule_id: str = "",
-                      layer_signature=None, section_role: str = "") -> str:
+                      layer_signature=None) -> str:
     """§5 — a claim id derived from the semantic payload, not from the legacy snapshot id.
 
-    The six inputs are exactly the ones §5 lists, and the omission is as deliberate as the list: the
-    claim's **text** is not in it. Two claims saying the same thing about the same facts under the
-    same rule are the same claim however they are worded, so a rewording must not renumber the
-    document — that was the property the content-addressed legacy id already had, and losing it in
-    the migration would trade one auditing problem for another.
+    The inputs are exactly the ones Phase 4C §25 lists, and the two omissions are as deliberate as
+    the list.
+
+    The claim's **text** is not in it: two claims saying the same thing about the same facts under
+    the same rule are the same claim however they are worded, so a rewording must not renumber the
+    document — the property the content-addressed legacy id already had, and losing it in the
+    migration would have traded one auditing problem for another.
+
+    The claim's **section** is not in it either, and that is Phase 4C §3. Phase 4A put a section role
+    in the payload, which made "the same proposition, adopted by Section 3 and by two topics" into
+    three different claims with three different ids — the duplication §3 forbids in as many words,
+    and the reason the reverse map could only ever remember one adopter. Adoption is a *relation*
+    between a claim and the sections that use it (:class:`ClaimAdoption`), not part of the claim's
+    name.
     """
     if not semantic_snapshot_id:
         raise CompositionError("semantic claim id cần semantic_snapshot_id — §5 cấm suy từ id cũ")
@@ -178,7 +215,6 @@ def semantic_claim_id(semantic_snapshot_id: str, kind: str, *, fact_ids=(), rule
             "factIds": sorted(str(f) for f in (fact_ids or ())),
             "ruleId": rule_id or "",
             "layerSignature": layer_signature or {},
-            "sectionRole": section_role or "",
         },
         ensure_ascii=False, sort_keys=True, separators=(",", ":"),
     )
@@ -186,12 +222,37 @@ def semantic_claim_id(semantic_snapshot_id: str, kind: str, *, fact_ids=(), rule
 
 
 @dataclass(frozen=True)
-class SemanticClaimCatalogue:
-    """Approved claims re-issued under semantic ids, plus the map back to the legacy ones.
+class ClaimAdoption:
+    """Phase 4C §3 — one claim and **every** section that adopted it.
 
-    Both directions are kept because both are asked for. Forward answers "what is this old id now?"
-    for an auditor holding a Phase 3 artefact; backward answers "where did this come from?" for one
-    reading a Phase 4A report. Dropping either is what breaks audit history (§5).
+    The record exists because the thing it replaces could not be right. Phase 4B found that a claim
+    admitted by several sections was re-issued once per section and the reverse hop kept only the
+    first, so a topic asking "which claim was this?" got an answer belonging to whichever section
+    happened to adopt it first. Nothing raised: the topic's summary simply came out empty, which
+    reads exactly like a chart with nothing to summarise.
+
+    So the direction is inverted. A claim has one id, and ``section_ids`` is a list because a claim
+    being used in four places is the *normal* case, not an anomaly to be collapsed.
+    """
+
+    semantic_claim_id: str
+    section_ids: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict:
+        return {"semanticClaimId": self.semantic_claim_id, "sectionIds": list(self.section_ids)}
+
+
+@dataclass(frozen=True)
+class SemanticClaimCatalogue:
+    """Approved claims re-issued under semantic ids, the map back to the legacy ones, and adoption.
+
+    Both id directions are kept because both are asked for. Forward answers "what is this old id
+    now?" for an auditor holding a Phase 3 artefact; backward answers "where did this come from?"
+    for one reading a Phase 4 report. Dropping either is what breaks audit history (§5).
+
+    Since Phase 4C §3 both maps are genuinely **one-to-one** — a legacy claim is re-issued exactly
+    once, however many sections go on to use it — and the many-to-many lives where it belongs, in
+    :attr:`adoptions`.
     """
 
     semantic_snapshot_id: str
@@ -199,6 +260,13 @@ class SemanticClaimCatalogue:
     by_semantic_id: dict[str, fr_claims.ApprovedClaim] = field(default_factory=dict)
     legacy_to_semantic: dict[str, str] = field(default_factory=dict)
     semantic_to_legacy: dict[str, str] = field(default_factory=dict)
+    #: §3 — semantic claim id → the section ids that adopted it, in adoption order. A ``list`` per
+    #: claim, never a single value: the whole defect being fixed was a container that could only
+    #: hold one.
+    adoptions: dict[str, list[str]] = field(default_factory=dict)
+    #: The same relation read the other way, so a section can resolve *all* the claims it adopted
+    #: without scanning every claim in the catalogue.
+    adopted_by_section: dict[str, list[str]] = field(default_factory=dict)
 
     def get(self, claim_id: str) -> fr_claims.ApprovedClaim | None:
         return self.by_semantic_id.get(claim_id)
@@ -214,9 +282,61 @@ class SemanticClaimCatalogue:
     def semantic_ids_for(self, legacy_claim_ids) -> tuple[str, ...]:
         return tuple(self.semantic_for(cid) for cid in legacy_claim_ids)
 
+    def legacy_for(self, semantic_claim_id: str) -> str:
+        """The legacy id behind a semantic one, or ``""`` for a claim a section authored itself.
+
+        Correct for *every* adopter since §3, which is the whole point: this is the lookup Phase 4B
+        had to route around by carrying the legacy id alongside each claim, because the map answered
+        for the first adopter and silently mis-answered for the rest.
+        """
+        return self.semantic_to_legacy.get(semantic_claim_id, "")
+
+    # --- §3: adoption is a relation, and it is queryable from both ends -------------------------
+
+    def record_adoption(self, semantic_claim_id: str, section_id: str) -> None:
+        """Note that ``section_id`` uses this claim. Idempotent, and never overwrites an earlier one."""
+        if not section_id:
+            return
+        sections = self.adoptions.setdefault(semantic_claim_id, [])
+        if section_id not in sections:
+            sections.append(section_id)
+        claim_ids = self.adopted_by_section.setdefault(section_id, [])
+        if semantic_claim_id not in claim_ids:
+            claim_ids.append(semantic_claim_id)
+
+    def sections_for(self, semantic_claim_id: str) -> tuple[str, ...]:
+        """Every section that adopted this claim — unlimited, unordered by importance."""
+        return tuple(self.adoptions.get(semantic_claim_id, ()))
+
+    def claims_adopted_by(self, section_id: str) -> tuple[str, ...]:
+        """Every claim this section adopted. §3: a section can always resolve its own membership."""
+        return tuple(self.adopted_by_section.get(section_id, ()))
+
+    def is_adopted_by(self, semantic_claim_id: str, section_id: str) -> bool:
+        return semantic_claim_id in self.adopted_by_section.get(section_id, ())
+
+    def adoption_records(self) -> tuple[ClaimAdoption, ...]:
+        return tuple(
+            ClaimAdoption(semantic_claim_id=claim_id, section_ids=tuple(sections))
+            for claim_id, sections in sorted(self.adoptions.items())
+        )
+
+    def adoption_map(self) -> dict:
+        """The relation as data, for the audit appendix and the acceptance checks."""
+        records = self.adoption_records()
+        shared = [r for r in records if len(r.section_ids) > 1]
+        return {
+            "policyVersion": CLAIM_ID_POLICY_VERSION,
+            "claimCount": len(records),
+            "sharedClaimCount": len(shared),
+            "maxSectionsPerClaim": max((len(r.section_ids) for r in records), default=0),
+            "adoptions": [r.to_dict() for r in records],
+        }
+
     def migration_map(self) -> dict:
         return {
             "policyVersion": CLAIM_ID_POLICY_VERSION,
+            "previousPolicyVersion": CLAIM_ID_POLICY_VERSION_PREVIOUS,
             "from": CLAIM_ID_MIGRATION_FROM,
             "to": CLAIM_ID_MIGRATION_TO,
             "semanticSnapshotId": self.semantic_snapshot_id,
@@ -256,17 +376,28 @@ class SemanticClaimCatalogue:
 
 
 def _section_role(section_id: str, subsection: str, layer: str) -> str:
-    """The claim's semantic role in the report — one of §5's six id inputs."""
+    """The id of an *adopter* — a section, or a numbered subsection of one, at a given layer.
+
+    Phase 4A used this string inside the claim id, which is what made a shared claim into several
+    claims (§3). It survives as what it should always have been: the key of an adoption, so
+    "Section 3.1 adopted this" and "topic 5.2 adopted this" are two memberships of one claim rather
+    than two claims.
+    """
     return f"{section_id}/{subsection}/{layer}" if subsection else f"{section_id}/{layer}"
 
 
-def migrate_claims(claim_set: fr_claims.ClaimSet, snapshot: sn.UnifiedSemanticSnapshot,
-                   roles: dict[str, str]) -> SemanticClaimCatalogue:
-    """Re-issue approved claims under semantic ids. ``roles`` maps legacy claim id → section role.
+def migrate_claims(claim_set: fr_claims.ClaimSet,
+                   snapshot: sn.UnifiedSemanticSnapshot) -> SemanticClaimCatalogue:
+    """Re-issue every approved claim under a semantic id. One claim in, one claim out.
 
-    A claim with no role is still migrated, under an empty role: a claim that appears in no Phase 4A
-    section today may appear in one in Phase 4B, and leaving it out of the map would make the
-    migration incomplete in a way nothing would notice.
+    Phase 4A took a ``roles`` map here — legacy claim id → the *first* section that admitted it —
+    and folded that role into the id. Phase 4C §3 deletes the parameter rather than widening it: a
+    claim's identity cannot depend on who reads it first, and adoption is recorded separately as the
+    many-to-many relation it is.
+
+    Every approved claim is migrated whether or not any section goes on to adopt it. A claim that
+    appears in no section today may appear in one tomorrow, and leaving it out of the map would make
+    the migration incomplete in a way nothing would notice.
     """
     claim_set.assert_bound_to(snapshot.semantic_snapshot_id)
     by_semantic: dict[str, fr_claims.ApprovedClaim] = {}
@@ -277,7 +408,6 @@ def migrate_claims(claim_set: fr_claims.ClaimSet, snapshot: sn.UnifiedSemanticSn
             snapshot.semantic_snapshot_id, claim.kind,
             fact_ids=claim.fact_ids, rule_id=claim.rule_id,
             layer_signature=claim.layer_signature,
-            section_role=roles.get(legacy_id, ""),
         )
         if new_id in by_semantic and by_semantic[new_id].text_vi != claim.text_vi:
             raise CompositionError(
@@ -302,7 +432,7 @@ def migrate_claims(claim_set: fr_claims.ClaimSet, snapshot: sn.UnifiedSemanticSn
         )
         by_semantic[new_id] = migrated
         forward[legacy_id] = new_id
-        backward[new_id] = legacy_id
+        backward.setdefault(new_id, legacy_id)
     return SemanticClaimCatalogue(
         semantic_snapshot_id=snapshot.semantic_snapshot_id,
         provenance_hash=snapshot.provenance_hash,
@@ -313,19 +443,33 @@ def migrate_claims(claim_set: fr_claims.ClaimSet, snapshot: sn.UnifiedSemanticSn
 
 
 def adopt(catalogue: SemanticClaimCatalogue, claim: fr_claims.ApprovedClaim, *,
-          section_role: str) -> fr_claims.ApprovedClaim:
-    """Admit a section-authored claim (Section 1's structure facts) into the semantic catalogue.
+          adopter: str) -> fr_claims.ApprovedClaim:
+    """Admit a claim into a section, and record the adoption.
 
-    Section 1 and Section 2 build claims of their own rather than drawing them from
-    :func:`fate_reader.claims.build`, because the structural inputs of a chart are not propositions
-    the legacy claim set ever needed. They still go through one door, so ``every technical assertion
-    → an approved semantic claim`` holds for them exactly as it does for the rest.
+    Two kinds of claim come through this door and both leave with the same guarantee.
+
+    A claim the section *authored* — Section 1's structure facts, Section 3's Thân placement, a
+    period claim — is minted here, so ``every technical assertion → an approved semantic claim``
+    holds for it exactly as for a claim drawn from :func:`fate_reader.claims.build`.
+
+    A claim the section merely *uses* comes back unchanged, under the id it already had, with one
+    more entry in :attr:`SemanticClaimCatalogue.adoptions`. That is Phase 4C §3: adopting a claim a
+    second time adds a membership, never a duplicate claim.
     """
     new_id = semantic_claim_id(
         catalogue.semantic_snapshot_id, claim.kind,
         fact_ids=claim.fact_ids, rule_id=claim.rule_id,
-        layer_signature=claim.layer_signature, section_role=section_role,
+        layer_signature=claim.layer_signature,
     )
+    existing = catalogue.by_semantic_id.get(new_id)
+    if existing is not None and existing.text_vi != claim.text_vi:
+        raise CompositionError(
+            f"va chạm id ngữ nghĩa {new_id} khi nhận claim của {adopter}: "
+            f"cùng dữ kiện/quy tắc/lớp nhưng khác nội dung"
+        )
+    if existing is not None:
+        catalogue.record_adoption(new_id, adopter)
+        return existing
     migrated = fr_claims.ApprovedClaim(
         claim_id=new_id, kind=claim.kind, text_vi=claim.text_vi, fact_ids=claim.fact_ids,
         rule_id=claim.rule_id, rule_version=claim.rule_version, source_ids=claim.source_ids,
@@ -334,13 +478,11 @@ def adopt(catalogue: SemanticClaimCatalogue, claim: fr_claims.ApprovedClaim, *,
         concept_id=claim.concept_id, reportability=claim.reportability,
         may_reach_main_brief=claim.may_reach_main_brief,
     )
-    existing = catalogue.by_semantic_id.get(new_id)
-    if existing is not None and existing.text_vi != migrated.text_vi:
-        raise CompositionError(f"va chạm id ngữ nghĩa {new_id} khi nhận claim của section")
     catalogue.by_semantic_id[new_id] = migrated
     if claim.claim_id and claim.claim_id not in catalogue.legacy_to_semantic:
         catalogue.legacy_to_semantic[claim.claim_id] = new_id
         catalogue.semantic_to_legacy.setdefault(new_id, claim.claim_id)
+    catalogue.record_adoption(new_id, adopter)
     return migrated
 
 
@@ -553,11 +695,18 @@ class ReportCompositionStatus:
 def report_status(sections: "list[ReportSection]",
                   definition: cr.ReportCompositionDefinition | None = None
                   ) -> ReportCompositionStatus:
-    """§25 — source-pending alone does not make a report unusable, a missing section does.
+    """§25/§26 — source-pending alone does not make a report unusable, a missing section does.
 
     The distinction is the whole point. A report that correctly withheld an unsupported assertion is
     *finished*; a report missing SECTION 3 is broken. Collapsing the two would either publish a
     truncated report as healthy or refuse a perfectly good one for citing a page nobody has locked.
+
+    Phase 4C §26 separates a third case out of the middle. A report can be complete, fully sourced,
+    and still assert no interpretation anywhere, because no interpretation rule is licensed. Phase
+    4A reported that as ``COMPLETE_WITH_SOURCE_PENDING`` — via the blocked assertions every section
+    honestly records — which told a reader to wait for a page reference that was never the problem.
+    ``COMPLETE_FACT_ONLY`` says the true thing instead. Blocked assertions are therefore reported
+    but no longer *downgrade* the status: a refusal is a finished decision, not an open one.
     """
     definition = definition or cr.DEFINITION
     built = {section.section_id: section for section in sections}
@@ -575,10 +724,16 @@ def report_status(sections: "list[ReportSection]",
         pending.extend(section.source_pending_components)
         blocked.extend(section.blocked_assertions)
 
+    fact_only = any(
+        sub.interpretation_status == INTERPRETATION_FACT_ONLY
+        for section in sections for sub in section.subsections
+    )
     if incomplete:
         status = STATUS_ERROR
-    elif pending or blocked:
+    elif pending:
         status = STATUS_COMPLETE_WITH_SOURCE_PENDING
+    elif fact_only:
+        status = STATUS_COMPLETE_FACT_ONLY
     else:
         status = STATUS_COMPLETE
     return ReportCompositionStatus(
@@ -807,15 +962,16 @@ class CompositionContext:
 
 
 def build_context(chart: dict, *, claim_set: fr_claims.ClaimSet | None = None,
-                  snapshot: sn.UnifiedSemanticSnapshot | None = None) -> CompositionContext:
+                  snapshot: sn.UnifiedSemanticSnapshot | None = None,
+                  decade_index: int | None = None,
+                  year: int | None = None) -> CompositionContext:
     built = snapshot or sn.build(chart)
     claim_set = claim_set or fr_claims.build(chart)
-    sets = rel.build_all(built, chart, claim_set=claim_set)
-    roles: dict[str, str] = {}
-    for section_id, relevance_set in sets.items():
-        for claim_id in relevance_set.allowed_claim_ids:
-            roles.setdefault(claim_id, _section_role(section_id, "", LAYER_TECHNICAL))
-    catalogue = migrate_claims(claim_set, built, roles)
+    sets = rel.build_all(built, chart, claim_set=claim_set,
+                         decade_index=decade_index, year=year)
+    # §3 — no first-adopter role is computed here any more. Migration is identity; adoption is a
+    # relation each section records as it admits a claim.
+    catalogue = migrate_claims(claim_set, built)
     return CompositionContext(chart=chart, snapshot=built, claim_set=claim_set,
                               relevance_sets=sets, catalogue=catalogue,
                               definition=cr.DEFINITION)
@@ -823,16 +979,18 @@ def build_context(chart: dict, *, claim_set: fr_claims.ClaimSet | None = None,
 
 def build_report(chart: dict, *, claim_set: fr_claims.ClaimSet | None = None,
                  snapshot: sn.UnifiedSemanticSnapshot | None = None,
-                 requested_sections=None, requested_topics=None) -> dict:
-    """``NEW_FRAMEWORK_V1`` — Sections 1–5, composed. The old pipeline is untouched (§27, 4B §32).
+                 requested_sections=None, requested_topics=None,
+                 decade_index: int | None = None, year: int | None = None) -> dict:
+    """``NEW_FRAMEWORK_V1`` — Sections 1–8, composed. The old pipeline is untouched (§27, 4C §28).
 
     Section builders are imported here rather than at module load so that each of them may import
     this module for the shared records without a cycle.
     """
-    from . import section1, section3, section4, topics  # noqa: PLC0415 — see docstring
+    from . import annual, decade, natal_synthesis, section1, section3, section4, topics  # noqa: PLC0415 — see docstring
     from . import section2_adapter
 
-    ctx = build_context(chart, claim_set=claim_set, snapshot=snapshot)
+    ctx = build_context(chart, claim_set=claim_set, snapshot=snapshot,
+                        decade_index=decade_index, year=year)
     order = ctx.definition.assert_client_selection(requested_sections)
     builders = {
         cr.SECTION_INPUT_AND_STRUCTURE: section1.build,
@@ -840,6 +998,9 @@ def build_report(chart: dict, *, claim_set: fr_claims.ClaimSet | None = None,
         cr.SECTION_CORE_MENH_THAN_PHUC: section3.build,
         cr.SECTION_PATTERNS_AND_HIGHLIGHTS: section4.build,
         cr.SECTION_TOPICS: lambda c: topics.build(c, requested_topics=requested_topics),
+        cr.SECTION_NATAL_SYNTHESIS: natal_synthesis.build,
+        cr.SECTION_DECADE: decade.build,
+        cr.SECTION_ANNUAL: annual.build,
     }
     sections: list[ReportSection] = []
     for section_id in order:
@@ -857,6 +1018,7 @@ def build_report(chart: dict, *, claim_set: fr_claims.ClaimSet | None = None,
         "provenanceHash": ctx.snapshot.provenance_hash,
         "reportBuildId": ctx.snapshot.report_build_id,
         "claimIdMigration": ctx.catalogue.migration_map(),
+        "claimAdoption": ctx.catalogue.adoption_map(),
         "sections": [section.to_dict() for section in sections],
         "status": status.to_dict(),
         "_sectionObjects": sections,

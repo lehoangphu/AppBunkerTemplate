@@ -5957,3 +5957,198 @@ count.
   §2 freeze a matter of running a tool rather than an argument.
 - **Đại vận and lưu niên were not migrated**, `PeriodRef` was not touched, and both slots still say
   `FUTURE` with `4C` attached.
+
+## Phase 4C — the last three sections: `natal_synthesis.py`, `decade.py`, `annual.py`
+
+Phase 4A composed Sections 1–4, Phase 4B the ten topics, and both left the same three slots marked
+`FUTURE`. Phase 4C fills them and **closes the composition**: tổng hợp nguyên cục, đại vận and lưu
+niên become sections 6, 7 and 8, all `REQUIRED`, and `future_sections` is now empty (§26). That
+emptiness is the point rather than a tidy-up — while any slot was future, "this report is complete"
+meant "complete for the sections that exist", which is a sentence nobody can act on.
+
+```
+UnifiedSemanticSnapshot → PeriodRef → SectionRelevanceSet → layer-safe PalaceReadingContext
+→ Approved Semantic Claims → (licensed synthesis) → Bát Tự period cross-check
+→ plain summary → ReportSection
+```
+
+### The files
+
+| File | What it owns |
+| ---- | ------------ |
+| `composition_registry.py` | §4 — the full eight-slot manifest at `COMPOSITION_VERSION 4.0`. No `FUTURE` slot remains. |
+| `period_context.py` | §7/§14/§18 — `LayerBinding`, `LayerActivation`, `BaziPeriodCrossCheck`, `DecadeReadingContext`, `AnnualReadingContext`, the period claim minting, and the reading-order step vocabulary. |
+| `natal_synthesis.py` | §5/§6 — SECTION 6, the conservative editorial synthesis and the amplification guard. |
+| `decade.py` | §7–§13, §22 — SECTION 7, one composition per đại vận, the eleven-step record, the verdict/event guards. |
+| `annual.py` | §14–§21, §23 — SECTION 8, the viewing year only, bound to its active decade. |
+| `composition.py` | §3 — `ClaimAdoption`, the many-to-many adoption relation, `adopt(..., adopter=…)`, and §26's `COMPLETE_FACT_ONLY`. |
+| `relevance.py` | four public doors (`period_palace_id`, `layer_facts`, `cycle_id_for`, `tam_phuong_of`) so period modules read facts through the engine that selected them instead of resolving palaces a second time. |
+| `tools/fate_reader_phase4c_package.py` | §29/§30/§40 — the output package, the OLD-vs-NEW classification, and the full eight-section PDF. |
+
+### §3 — the Phase 4B claim-adoption bug, fixed at the source
+
+Phase 4B recorded a defect it had to route around: a claim admitted by several sections was
+**re-issued once per section**, and the reverse map kept only the first adopter. Nothing raised. A
+topic asking "which claim was this?" got an answer belonging to whichever section adopted it first,
+its intersection with `SummaryAllowedClaimSet` came out empty, and every topic summary silently
+looked like a chart with nothing to summarise.
+
+The cause was in the claim's *identity*: Phase 4A's `semantic_claim_id` included a `section_role`,
+so one proposition adopted by four sections was four claims with four ids. §3 forbids exactly that —
+"no duplicate semantic claims should be created merely to avoid many-to-many adoption" — so the fix
+is to take the section out of the identity and put adoption where it belongs:
+
+| Before (4A/4B) | After (4C) |
+| -------------- | ---------- |
+| id = `f(snapshot, kind, facts, rule, layer, **section_role**)` | id = `f(snapshot, kind, facts, rule, layer)` |
+| `legacy → semantic` effectively one-to-many, read back as first-adopter | genuinely one-to-one, correct for **every** adopter |
+| "who used this claim?" unanswerable | `ClaimAdoption {semantic_claim_id, section_ids[]}`, queryable both ways |
+
+`SemanticClaimCatalogue` now carries `adoptions` (claim → sections) and `adopted_by_section`
+(section → claims), with `sections_for`, `claims_adopted_by`, `is_adopted_by` and `legacy_for`.
+`CLAIM_ID_POLICY_VERSION` moves to `v2.0` so an archived Phase 4A artefact stays legible as having
+been minted under the old policy.
+
+Measured on the corpus: **61–66 of ~300 claims are adopted by more than one section, and the most
+shared claim is used by 15**. Before this change that number could not be computed at all.
+
+Two consequences worth stating:
+
+- **Section 3's latent fallback is gone.** It ended its summary lookup with "…or the first four
+  claims", which was load-bearing in the worst way: the lookup beneath it was wrong, so the fallback
+  fired routinely and summarised an arbitrary prefix. A summary built from a set nobody selected is
+  not a smaller summary, it is an unlicensed one. Removing it was only safe *because* the lookup no
+  longer guesses, and a check greps the source so it cannot come back.
+- **Section 6 became possible.** "Which facts do several independent sections read?" is the natal
+  synthesis's core query, and it has no answer under a first-adopter map.
+
+### §9/§16 — layer identity is typed, never textual
+
+The single defect a period section must not have is reading one period's facts under another. Phase
+3D already found adjacent-decade leakage matched by branch text, and the reason is arithmetic: two
+decades ten years apart legitimately share a chi and can share a can, so *any* test that reads the
+text of a period identifies nothing.
+
+`LayerBinding` therefore carries four things — layer type, signature (`DECADE#4` / `ANNUAL:2026`),
+`PeriodRef` and `sourceCycleId` — and `owns_fact()` compares the fact's own `layer` field to the
+signature. That is the only admission test in the module, and there is deliberately no
+"facts near this branch" selector for anyone to reach for.
+
+The layer signature also enters every period claim, which is what makes `DECADE#2` and `DECADE#4`
+different claims even when they carry identical stems. Measured across four charts × twelve decades:
+**zero claims shared between any two decades, and zero facts admitted from a foreign layer.**
+
+### §10 — a natal board is not a decade board
+
+Tử Vi reads a decade *over* the natal chart, so the stars under a decade Mệnh are natal residents
+that the decade activates. Calling them decade residents is one rename away at all times, and it
+turns "Kình Dương ở Ngọ" into "đại vận có Kình Dương" — a sentence about a different object. So the
+four things §10 separates are four record kinds (`FACT_ROLES`), and every natal palace a period
+reaches is carried as a `LayerActivation` with a rule id, never as a resident fact.
+
+`LayerActivation` also fixes a subtler error found while building it. The first draft gave every
+activation the same first few mapping facts of the layer; an auditor following a claim about Quan
+Lộc would have arrived at a fact about a different cung. It surfaced as a claim-id collision — three
+activations citing one fact set collapse to one id with three different sentences — but the
+collision was the symptom and the miscitation was the defect. `mapping_facts_for_palace()` now cites
+the facts of the cung the activation is actually about, and an activation with no such fact is not
+written at all: §18 is a permission, not an obligation.
+
+### §8/§15 — the reading order is a record, not a habit
+
+§8 lists eleven steps for a decade and §15 twelve for a year, and adds that a step may not be skipped
+because the narrative would be shorter. A prose-first pipeline cannot honour that: a step that
+produced no sentence is indistinguishable from a step nobody ran. So each step writes its outcome
+into the read model, and the vocabulary distinguishes `CHECKED`, `CHECKED_NONE_FOUND`,
+`CHECKED_WITHHELD_UNLICENSED` and `NOT_CHECKED` — with the check failing on the last one.
+
+### §13/§34 — two clocks that stay two
+
+A Tử Vi đại vận is ten whole ages on the âm-age clock; a Bát Tự luck pillar starts on a fraction of
+a year off the solar terms. The cross-check block prints both spans with their own boundaries,
+records the overlapping civil years, and stops:
+
+- boundaries are **never** forced to match — rounding a pillar to the decade's start moves it by up
+  to a year for every reader;
+- overlap is arithmetic and is **not** agreement. `verdict` stays `NO_DIRECT_CORRESPONDENCE`
+  because `CROSS_SYSTEM_RULES` is empty, and `BaziPeriodCrossCheck` refuses any other verdict
+  without a named rule, so this is a property of the type rather than of good behaviour;
+- a decade with no overlapping pillar gets an honest empty block, not the nearest pillar.
+
+### §12/§17/§19 — what the period sections will not say
+
+Four rule registries are empty, and each is empty for a different reason so that they can be granted
+independently:
+
+| Registry | Would license | State |
+| -------- | ------------- | ----- |
+| `INTERPRETATION_RULES` | "đại vận này thuận cho…" | empty → every layer B is `FACT_ONLY` |
+| `PERIOD_PATTERN_RULES` | a cách completed across natal + decade | empty → same-layer only, facts presented separately |
+| `CROSS_LAYER_SYNTHESIS_RULES` | natal + decade + annual → a fourth technical claim | empty → selection across layers yes, synthesis no |
+| `EVENT_PREDICTION_RULES` | marriage, job loss, illness, … | empty → no event, from one fact or from many |
+
+Both period modules run every line they emit — including their own fixed copy — through a verdict
+word list and an event word list. These are engine-written sentences, so a hit would be an engine
+bug; the guard exists because "make the period section read less clinically" is exactly the later
+edit that would introduce one.
+
+### §23 — one year, and why not more
+
+The production report renders the **viewing year only**. Generating a decade of annual prose is both
+unrequested and unsafe: every extra year is another surface for the adjacent-year leak §16 forbids.
+`build_year(ctx, year)` takes the year as an argument so an audit tool can sweep a corpus; the
+section's own `rendered_years()` returns exactly one.
+
+An annual reading binds **year + active decade + annual layer** (§16). Two of the three is not
+enough: bound to year alone, 2026 and 2027 share facts the moment their stems repeat; bound to layer
+alone, the year floats free of the decade §14's read model needs to place it. Checked directly —
+2026 and 2027 share **no** claim.
+
+### §26 — a fourth report status, because three collapsed two things
+
+`COMPLETE_FACT_ONLY` is new. A report can be complete, fully sourced, and still assert no
+interpretation anywhere because no interpretation rule is licensed; Phase 4A reported that as
+`COMPLETE_WITH_SOURCE_PENDING` — via the blocked assertions every section honestly records — which
+told a reader to wait for a page reference that was never the problem. Blocked assertions are still
+reported and no longer *downgrade* the status: a refusal is a finished decision, not an open one.
+
+### Identity: one field moved, and it is the right one
+
+| Identity | Phase 4B | Phase 4C | Why |
+| -------- | -------- | -------- | --- |
+| `semantic_snapshot_id` | `463fe46fbe7009b7` | **`463fe46fbe7009b7`** | No astrology fact moved. |
+| `provenance_hash` | `0a16e798eabf3520` | **`0a16e798eabf3520`** | No source registry changed. |
+| `report_build_id` | `9ddcb371b7c2fbf0` | **`5d1c3a1ffb2e7622`** | Composition `3.0 → 4.0` and narrative policy `v3.0 → v4.0` (§27). |
+
+`RENDERER_VERSION` deliberately did **not** move: the renderer did not change, and a version that
+moves for company is a version nobody can read.
+
+### Acceptance, measured
+
+`py -3.11 tools\fate_reader_phase4c_package.py` reports `PHASE4C_COMPLETE` on four charts:
+
+- 8/8 sections built, `future_sections == []`;
+- **0** orphan technical assertions;
+- **0** claims shared between any two decades;
+- **0** unexpected differences in the OLD-vs-NEW classification;
+- the full PDF renders through the production `pdf.build` path — 8 sections, ~1200 lines, and
+  `pdf.verify_complete` reports nothing dropped.
+
+`check_phase4c_periods()` in `tools/check_fate_reader.py` adds the §31–§38 suite, including fifteen
+mutations (first-adopter identity, adjacent-decade leakage, adjacent-year leakage, natal star as
+decade resident, malformed layer signatures, activation without a rule or without a target, a Bát Tự
+pillar forced onto the Tử Vi clock, overlap promoted to `SUPPORTS`, a Tử Vi period in the Bát Tự
+slot, synthesis without a rule, a legacy claim id in a period section, a missing required section, a
+period verdict, an event prediction, and "repeated therefore stronger"). All fifteen are killed.
+
+### What Phase 4C deliberately did not do
+
+- **The flag stays off.** `FATE_READER_NEW_FRAMEWORK` remains default off (§28); `NEW_FRAMEWORK_V1`
+  is built beside `OLD_REPORT` and compared, not switched on.
+- **No astrology engine was touched.** No natal calculation, star placement, tứ hóa table, Bát Tự
+  calculation, `PeriodRef` boundary or `PatternMatch` semantic changed — which is why the identity
+  table above has two unmoved rows.
+- **No rule was added to any of the four registries.** Every "we cannot say that" in the period
+  sections is the honest state of the rule base, not a placeholder.
+- **No second palace resolver, no second period calculator.** The period modules read through
+  `relevance.py` and `periods.py`; the four new public helpers exist so that stays true.

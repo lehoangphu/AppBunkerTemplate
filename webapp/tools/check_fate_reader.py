@@ -9563,10 +9563,11 @@ def check_phase4a_composition() -> None:
 
     definition = creg.DEFINITION
     check(definition.sections == ("INPUT_AND_STRUCTURE", "FOUNDATION", "CORE_MENH_THAN_PHUC",
-                                  "PATTERNS_AND_HIGHLIGHTS", "TOPICS"),
+                                  "PATTERNS_AND_HIGHLIGHTS", "TOPICS", "NATAL_SYNTHESIS",
+                                  "DECADE", "ANNUAL"),
           f"4A §33: thứ tự section do server quyết định, đang là {definition.sections}")
     check(definition.required_sections == definition.sections,
-          "4A §33: cả bốn section của Phase 4A đều phải là bắt buộc")
+          "4A §33: mọi section trong composition đều phải là bắt buộc")
     check([s.section_id for s in report["_sectionObjects"]] == list(definition.sections),
           "4A §33: báo cáo dựng không đúng thứ tự server khai")
 
@@ -9619,13 +9620,20 @@ def check_phase4a_composition() -> None:
           "4A §5: migration map không phủ hết claim đã duyệt — lịch sử audit bị đứt")
     other = sn.build(tuvi.build_chart(5, 2, 1992, 5, "nam", 2026).to_dict())
     same_payload = dict(kind="STAR_POSITION", fact_ids=("f1",), rule_id="R1",
-                        layer_signature={"layers": ["NATAL"]}, section_role="S/1/A")
+                        layer_signature={"layers": ["NATAL"]})
     check(cmp.semantic_claim_id(built.semantic_snapshot_id, **same_payload)
           != cmp.semantic_claim_id(other.semantic_snapshot_id, **same_payload),
           "4A §5: hai lá số khác nhau sinh cùng một semantic claim id — id không suy từ snapshot")
     check(cmp.semantic_claim_id(built.semantic_snapshot_id, **same_payload)
           == cmp.semantic_claim_id(built.semantic_snapshot_id, **same_payload),
           "4A §5: semantic claim id không tất định")
+    # Phase 4C §3 — the section is no longer part of the identity, and this is the check that says
+    # so. Under Phase 4A's policy the same proposition adopted by two sections got two ids, which is
+    # the duplication §3 forbids and the reason a reverse lookup could only ever name one adopter.
+    import inspect  # noqa: PLC0415 — only needed for this one signature assertion
+    check("section_role" not in inspect.signature(cmp.semantic_claim_id).parameters,
+          "4C §3: semantic_claim_id vẫn nhận section_role — id claim không được phụ thuộc vào ai "
+          "đọc nó, nếu không một claim dùng ở bốn mục lại thành bốn claim")
     try:
         cmp.semantic_claim_id("", **same_payload)
         check(False, "4A §5: sinh được claim id khi không có semantic_snapshot_id")
@@ -9968,8 +9976,8 @@ def check_phase4b_topics() -> None:
     check(definition.topic_ids == ("PERSONALITY", "CAREER", "FINANCE", "RELATIONSHIP", "FAMILY",
                                    "CHILDREN", "SOCIAL", "PROPERTY", "HEALTH", "INNER_LIFE"),
           f"4B §1: mười chủ đề phải đúng thứ tự brief, đang là {definition.topic_ids}")
-    check(definition.future_sections == ("DECADE", "ANNUAL"),
-          f"4B §35: đại vận và lưu niên phải còn nguyên cho Phase 4C, đang là "
+    check(definition.future_sections == (),
+          f"4C §26: composition không được còn section FUTURE nào, đang là "
           f"{definition.future_sections}")
     check(len(section.subsections) == 10,
           f"4B §1: TOPICS phải có đủ 10 tiểu mục, đang có {len(section.subsections)}")
@@ -10420,6 +10428,399 @@ def check_phase4b_topics() -> None:
     )
 
 
+def check_phase4c_periods() -> None:
+    """Phase 4C §31–§39 — đại vận, lưu niên, the natal synthesis, and the mutations that must break.
+
+    The order follows the brief. The mutations are again the load-bearing half: a section that
+    happens not to predict a divorce today is not the same object as one that cannot, and §38 asks
+    for the second. Each block below therefore poses the forbidden thing directly and requires a
+    type or a guard to refuse it.
+    """
+    import os  # noqa: PLC0415 — only this check reads the environment
+
+    from fate_reader import (  # noqa: PLC0415 — Phase 4C modules, imported where they are used
+        annual as an, composition as cmp, composition_registry as creg, decade as dec,
+        natal_synthesis as nsyn, period_context as pctx, periods as prd, relevance as rl,
+        snapshot as sn,
+    )
+
+    chart = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    built = sn.build(chart)
+    report = cmp.build_report(chart)
+    ctx = report["_context"]
+    catalogue = ctx.catalogue
+    definition = creg.DEFINITION
+    sections = {s.section_id: s for s in report["_sectionObjects"]}
+    decades = dec.build_decades(ctx)
+    years = an.build_years(ctx)
+    # The fact index the engine itself selected from. ``snapshot.canonical_facts`` is the component
+    # document — families and scope — and only ``["index"]`` under it is keyed by fact id, so a
+    # check reading the outer dict silently finds nothing and passes on an empty set.
+    fact_index = pctx.relevance_context(ctx).fact_index
+
+    # --- §2, §36: the astrology did not move ----------------------------------------------------
+
+    check(built.semantic_snapshot_id == "463fe46fbe7009b7",
+          f"4C §2: semantic_snapshot_id đã đổi ({built.semantic_snapshot_id}) — PHASE4C_BLOCKED, "
+          f"Phase 4C không được đụng vào dữ kiện tử vi")
+    check(built.provenance_hash == "0a16e798eabf3520",
+          f"4C §2: provenance_hash đã đổi ({built.provenance_hash}) mà registry nguồn không đổi")
+    check(built.report_build_id != "9ddcb371b7c2fbf0",
+          "4C §27: report_build_id PHẢI đổi so với Phase 4B vì composition đã đầy đủ tám mục")
+    for section in report["_sectionObjects"]:
+        check(section.semantic_snapshot_id == built.semantic_snapshot_id,
+              f"4C §36: {section.section_id} không gắn cùng một semantic snapshot")
+
+    # --- §3: claim adoption is many-to-many, and there is no first-adopter map -------------------
+
+    import inspect  # noqa: PLC0415 — the signature is the assertion
+
+    check("section_role" not in inspect.signature(cmp.semantic_claim_id).parameters,
+          "4C §3: id claim còn phụ thuộc section — một claim dùng ở nhiều mục lại thành nhiều claim")
+    check("roles" not in inspect.signature(cmp.migrate_claims).parameters,
+          "4C §3: migrate_claims còn nhận bản đồ vai trò 'người nhận đầu tiên'")
+    adoption = catalogue.adoption_map()
+    check(adoption["sharedClaimCount"] > 0,
+          "4C §3: không claim nào được nhiều mục nhận — quan hệ nhiều-nhiều chưa thật sự chạy")
+    check(adoption["maxSectionsPerClaim"] >= 3,
+          f"4C §31: chưa có claim nào được ≥3 mục nhận (đang là "
+          f"{adoption['maxSectionsPerClaim']}) — không kiểm được ca nhiều mục cùng nhận")
+    shared = [r for r in catalogue.adoption_records() if len(r.section_ids) >= 3]
+    for record in shared[:20]:
+        for section_id in record.section_ids:
+            check(record.semantic_claim_id in catalogue.claims_adopted_by(section_id),
+                  f"4C §31: {section_id} nhận claim {record.semantic_claim_id} nhưng không tra "
+                  f"ngược lại được — vẫn còn mô hình người-nhận-đầu-tiên")
+            check(catalogue.is_adopted_by(record.semantic_claim_id, section_id),
+                  f"4C §31: quan hệ nhận claim không đối xứng ở {section_id}")
+        legacy = catalogue.legacy_for(record.semantic_claim_id)
+        if legacy:
+            check(catalogue.semantic_for(legacy) == record.semantic_claim_id,
+                  f"4C §3: bản đồ id cũ ↔ id ngữ nghĩa không còn một-đối-một cho {legacy}")
+    # §3 — the latent Section 3 fallback is gone. Its signature was `summary_records or migrated[:4]`,
+    # which silently summarised the first four claims whenever adoption resolution came back empty.
+    section3_source = (Path(__file__).resolve().parents[1] / "fate_reader" / "section3.py"
+                       ).read_text(encoding="utf-8")
+    check("summary_records or migrated" not in section3_source,
+          "4C §3: Section 3 còn đường dự phòng che lỗi tra cứu adoption")
+
+    # --- §4, §26: the composition is complete, server-owned, and has no FUTURE slot --------------
+
+    check(definition.sections == ("INPUT_AND_STRUCTURE", "FOUNDATION", "CORE_MENH_THAN_PHUC",
+                                  "PATTERNS_AND_HIGHLIGHTS", "TOPICS", "NATAL_SYNTHESIS",
+                                  "DECADE", "ANNUAL"),
+          f"4C §4: composition phải đủ tám mục đúng thứ tự, đang là {definition.sections}")
+    check(definition.future_sections == (),
+          f"4C §26: còn section FUTURE trong composition: {definition.future_sections}")
+    check(report["status"]["status"] in (cmp.STATUS_COMPLETE, cmp.STATUS_COMPLETE_FACT_ONLY,
+                                         cmp.STATUS_COMPLETE_WITH_SOURCE_PENDING),
+          f"4C §26: trạng thái báo cáo {report['status']['status']} không nằm trong bộ cho phép")
+    check(not report["status"]["incompleteSections"],
+          f"4C §26: còn mục chưa dựng {report['status']['incompleteSections']}")
+    check(cmp.STATUS_COMPLETE_FACT_ONLY in cmp.REPORT_STATUSES,
+          "4C §26: thiếu trạng thái COMPLETE_FACT_ONLY")
+    try:
+        definition.assert_client_selection(["INPUT_AND_STRUCTURE", "TOPICS"])
+        check(False, "4C §4: client bỏ được mục bắt buộc")
+    except creg.CompositionError:
+        pass
+
+    # --- §5, §6: the natal synthesis concluded nothing -------------------------------------------
+
+    synthesis_section = sections[creg.SECTION_NATAL_SYNTHESIS]
+    model = nsyn.build_context(ctx)
+    check(model.output_claim_ids == (),
+          "4C §5: tổng hợp nguyên cục sinh claim mới trong khi SYNTHESIS_RULES rỗng")
+    check(model.synthesis_rule_ids == (),
+          "4C §5: SYNTHESIS_RULES không còn rỗng — mọi kết luận tổng hợp phải khai quy tắc")
+    check(len(synthesis_section.subsections) == len(nsyn.PART_ORDER),
+          f"4C §6: tổng hợp phải có đủ {len(nsyn.PART_ORDER)} phần A–F")
+    synth_text = " ".join(
+        line for sub in synthesis_section.subsections
+        for line in (*sub.interpretation_lines_vi, *sub.technical_lines_vi)
+    ).lower()
+    for word in nsyn.AMPLIFYING_WORDS_VI:
+        check(word not in synth_text,
+              f"4C §5: tổng hợp dùng chữ khuếch đại {word!r} — 'lặp lại' không thành 'mạnh hơn'")
+    for word in ("chưa đủ", "chưa có"):
+        check(word in synth_text,
+              "4C §6.F: tổng hợp không nói ra phần chưa đủ căn cứ bằng lời thường")
+    for code in ("SYNTHESIS_RULES_EMPTY", "FACT_ONLY", "SOURCE_PENDING"):
+        check(code not in synth_text,
+              f"4C §6.F: mã nội bộ {code!r} lọt vào văn bản người đọc")
+
+    # --- §7–§9: every decade has a read model, and the layers do not leak ------------------------
+
+    registry_decades = (built.period_refs or {}).get(prd.SYSTEM_TUVI_DECADE) or []
+    check(len(decades) == len(registry_decades),
+          f"4C §22: dựng {len(decades)} đại vận nhưng registry khai {len(registry_decades)} — "
+          f"không được chỉ dựng đại vận hiện hành")
+    check(sum(1 for d in decades if d.is_current) <= 1,
+          "4C §22: nhiều hơn một đại vận được đánh dấu hiện hành")
+    claims_by_layer: dict[str, set[str]] = {}
+    for decade in decades:
+        rc = decade.reading_context
+        signature = rc.binding.signature
+        check(signature == f"{rl.LAYER_DECADE}#{decade.period.index}",
+              f"4C §9: chữ ký lớp {signature} không khớp chỉ số đại vận")
+        check(rc.period_ref.system == prd.SYSTEM_TUVI_DECADE,
+              "4C §6: DecadeReadingContext không mang PeriodRef Tử Vi")
+        check(rc.decade_menh_palace_ref != "",
+              f"4C §8.1: {signature} không xác định được cung Mệnh đại vận")
+        check(rc.natal_palace_under_decade_menh != "",
+              f"4C §8.2: {signature} không xác định được cung nguyên cục bị Mệnh đại vận chồng lên")
+        check(set(rc.steps) == set(pctx.DECADE_STEPS),
+              f"4C §8: {signature} không ghi đủ 11 bước đọc")
+        for step, state in rc.steps.items():
+            check(state in pctx.STEP_STATES, f"4C §8: bước {step} có trạng thái lạ {state!r}")
+            check(state != pctx.STEP_NOT_CHECKED,
+                  f"4C §8: {signature} bỏ qua bước {step} — không được bỏ bước vì văn ngắn hơn")
+        claims_by_layer[signature] = set(decade.subsection.technical_claim_ids)
+        for claim_id in decade.subsection.technical_claim_ids:
+            claim = catalogue.get(claim_id)
+            check(claim is not None, f"4C §24: {signature} dẫn claim {claim_id} không có trong tập")
+            check(claim.layer_signature.get("signature") == signature,
+                  f"4C §9: claim {claim_id} của {signature} mang chữ ký lớp "
+                  f"{claim.layer_signature.get('signature')!r}")
+            check(bool(claim.fact_ids),
+                  f"4C §24: claim {claim_id} của {signature} không dẫn dữ kiện nào")
+            for fact_id in claim.fact_ids:
+                fact = fact_index.get(fact_id) or {}
+                check(str(fact.get("layer")) == signature,
+                      f"4C §9: claim của {signature} dẫn dữ kiện lớp {fact.get('layer')!r}")
+        for fact_id in rc.transformation_fact_refs:
+            fact = fact_index.get(fact_id) or {}
+            check(str(fact.get("layer")) == signature,
+                  f"4C §9: {signature} nhận tứ hóa của lớp {fact.get('layer')!r} — rò rỉ đại vận kề")
+    # §32 — no claim may appear under two decades. This is the adjacent-decade leak, checked on the
+    # finished product rather than on the selector, because that is where it would be visible.
+    layer_ids = list(claims_by_layer)
+    for i, left in enumerate(layer_ids):
+        for right in layer_ids[i + 1:]:
+            shared_claims = claims_by_layer[left] & claims_by_layer[right]
+            check(not shared_claims,
+                  f"4C §9/§32: {left} và {right} dùng chung claim {sorted(shared_claims)[:2]}")
+
+    # --- §10: a natal star is never a decade resident --------------------------------------------
+
+    for decade in decades:
+        for activation in decade.reading_context.activations:
+            check(activation.activation_type in pctx.ACTIVATION_TYPES,
+                  "4C §18: loại kích hoạt chưa khai")
+            check(activation.rule_id != "",
+                  f"4C §18: kích hoạt {activation.activation_id} không có quy tắc")
+            check(bool(activation.fact_ids),
+                  f"4C §18: kích hoạt {activation.activation_id} không dẫn dữ kiện")
+        for claim_id in decade.subsection.technical_claim_ids:
+            claim = catalogue.get(claim_id)
+            check(claim.kind in (pctx.KIND_DECADE_MAPPING, pctx.KIND_DECADE_TRANSFORMATION,
+                                 pctx.KIND_PERIOD_ACTIVATION),
+                  f"4C §10: claim đại vận mang loại {claim.kind!r} — sao nguyên cục không được ghi "
+                  f"thành sao tọa thủ của đại vận")
+
+    # --- §11, §12, §19: no mixed-layer pattern, no verdict, no event ------------------------------
+
+    check(cmp.PERIOD_PATTERN_RULES == {},
+          "4C §11: registry cách cục theo lớp không còn rỗng — mọi cách phải khai quy tắc")
+    check(cmp.CROSS_LAYER_SYNTHESIS_RULES == {},
+          "4C §17: tổng hợp xuyên lớp không còn bị từ chối mặc định")
+    check(cmp.EVENT_PREDICTION_RULES == {},
+          "4C §19: registry dự đoán sự kiện không còn rỗng")
+    period_text = " ".join(
+        line
+        for section_id in (creg.SECTION_DECADE, creg.SECTION_ANNUAL)
+        for sub in sections[section_id].subsections
+        for line in (*sub.technical_lines_vi, *sub.interpretation_lines_vi,
+                     *(sub.cross_check.bazi_lines_vi if sub.cross_check else ()),
+                     (sub.summary.text_vi if sub.summary else ""))
+    ).lower()
+    for word in dec.PERIOD_VERDICT_WORDS_VI:
+        check(word not in period_text,
+              f"4C §12: mục giai đoạn nói {word!r} khi chưa có quy tắc luận giải")
+    for word in dec.EVENT_WORDS_VI:
+        check(word not in period_text,
+              f"4C §19: mục giai đoạn dự đoán sự kiện {word!r} khi chưa có quy tắc")
+    check("hình thành cách" not in period_text,
+          "4C §11: mục giai đoạn nói đại vận/lưu niên 'hình thành cách' bằng cách trộn hai lớp")
+
+    # --- §13, §34: the two clocks stay two --------------------------------------------------------
+
+    for decade in decades:
+        cross = decade.cross_check
+        check(cross.verdict == pctx.CROSS_CHECK_NONE,
+              f"4C §13: đại vận {decade.period.index} kết luận {cross.verdict} khi chưa có quy tắc")
+        check(cross.rule_id == "", "4C §13: viện dẫn quy tắc liên hệ hai hệ không có thật")
+        for pillar in cross.bazi_periods:
+            check(pillar.system == prd.SYSTEM_BAZI_LUCK_PILLAR,
+                  "4C §34: ô đối chiếu nhận period không phải trụ vận Bát Tự")
+            check(pillar.age_system == prd.AGE_DECIMAL,
+                  "4C §34: trụ vận Bát Tự bị ép sang hệ tuổi mụ của Tử Vi")
+            check((pillar.start_year_inclusive, pillar.end_year_inclusive)
+                  != (decade.period.start_year_inclusive, decade.period.end_year_inclusive),
+                  f"4C §34: trụ vận Bát Tự bị ép trùng đúng mốc đại vận Tử Vi "
+                  f"{decade.period.period_id}")
+        if cross.overlap_years:
+            check(cross.verdict == pctx.CROSS_CHECK_NONE,
+                  "4C §34: chồng lấn năm bị nâng thành SUPPORTS")
+    check(any(d.cross_check.bazi_periods for d in decades),
+          "4C §13: không đại vận nào đối chiếu được trụ vận Bát Tự — ô đối chiếu là bắt buộc")
+
+    # --- §14–§16, §23, §33: the annual section is one year, inside one decade ---------------------
+
+    check(len(years) == 1,
+          f"4C §23: báo cáo sản xuất chỉ dựng năm đang xem, đang dựng {len(years)} năm")
+    annual_one = years[0]
+    view_year = ((chart.get("viewYear") or {}).get("year"))
+    check(annual_one.year == int(view_year),
+          f"4C §33: mục lưu niên dựng năm {annual_one.year} thay vì năm xem {view_year}")
+    arc = annual_one.reading_context
+    check(arc.binding.signature == f"{rl.LAYER_ANNUAL}:{annual_one.year}",
+          "4C §16: chữ ký lớp lưu niên không mang đúng năm")
+    check(arc.active_decade_period_ref is not None,
+          "4C §16: lưu niên không buộc được vào đại vận đang hiệu lực")
+    check(arc.active_decade_period_ref.covers_year(annual_one.year),
+          "4C §15.1: năm xem không nằm trong đại vận mà mục này khai")
+    check(arc.annual_menh_palace_ref != "", "4C §15.2: không xác định được Lưu Mệnh")
+    check(set(arc.steps) == set(pctx.ANNUAL_STEPS), "4C §15: không ghi đủ 12 bước đọc lưu niên")
+    for step, state in arc.steps.items():
+        check(state != pctx.STEP_NOT_CHECKED, f"4C §15: bỏ qua bước {step}")
+    for claim_id in annual_one.subsection.technical_claim_ids:
+        claim = catalogue.get(claim_id)
+        check(claim.layer_signature.get("signature") == arc.binding.signature,
+              f"4C §16: claim {claim_id} không mang chữ ký lớp của đúng năm")
+        for fact_id in claim.fact_ids:
+            fact = fact_index.get(fact_id) or {}
+            check(str(fact.get("layer")) == arc.binding.signature,
+                  f"4C §16: claim lưu niên dẫn dữ kiện lớp {fact.get('layer')!r} — rò rỉ năm kề")
+    # §33 — two adjacent years must not share a single annual fact.
+    other_year = an.build_year(ctx, annual_one.year + 1)
+    check(other_year.reading_context.binding.signature != arc.binding.signature,
+          "4C §16: hai năm liền kề dùng chung chữ ký lớp")
+    overlap = set(annual_one.subsection.technical_claim_ids) & set(
+        other_year.subsection.technical_claim_ids)
+    check(not overlap,
+          f"4C §16/§33: {annual_one.year} và {annual_one.year + 1} dùng chung claim "
+          f"{sorted(overlap)[:2]}")
+
+    # --- §17: selection across layers, never synthesis --------------------------------------------
+
+    annual_section = sections[creg.SECTION_ANNUAL]
+    for sub in annual_section.subsections:
+        for claim_id in sub.technical_claim_ids:
+            claim = catalogue.get(claim_id)
+            check(not claim.layer_signature.get("mixed"),
+                  f"4C §17: claim lưu niên {claim_id} khai trộn lớp mà không có quy tắc tổng hợp")
+
+    # --- §37: no orphan technical assertion anywhere in the three new sections -------------------
+
+    for section_id in (creg.SECTION_NATAL_SYNTHESIS, creg.SECTION_DECADE, creg.SECTION_ANNUAL):
+        section = sections[section_id]
+        for sub in section.subsections:
+            approved = {catalogue.get(cid).text_vi for cid in sub.technical_claim_ids
+                        if catalogue.get(cid)}
+            orphans = [line for line in sub.technical_lines_vi if line not in approved]
+            check(not orphans,
+                  f"4C §37: {section_id}/{sub.number} có mệnh đề kỹ thuật không claim nào đỡ: "
+                  f"{orphans[:2]}")
+            if sub.summary is not None:
+                leak = set(sub.summary.claim_ids) - set(sub.approved_claim_ids)
+                check(not leak,
+                      f"4C §21: {section_id}/{sub.number} tóm tắt bằng claim ngoài mục")
+                for word in ("sẽ ", "chắc chắn", "nhất định"):
+                    check(word not in sub.summary.text_vi.lower(),
+                          f"4C §21: tóm tắt {sub.number} nâng mức chắc chắn bằng {word!r}")
+
+    # --- §28: the flag stays off ------------------------------------------------------------------
+
+    from fate_reader import api as fr_api  # noqa: PLC0415 — the flag lives on the blueprint module
+
+    check(not fr_api.new_framework_authoritative()
+          or bool(os.getenv(fr_api.NEW_FRAMEWORK_FLAG)),
+          "4C §28: cờ FATE_READER_NEW_FRAMEWORK phải mặc định TẮT sau Phase 4C")
+
+    # --- §43: determinism, on a second chart ------------------------------------------------------
+
+    again = cmp.build_report(chart)
+    for section_id in (creg.SECTION_NATAL_SYNTHESIS, creg.SECTION_DECADE, creg.SECTION_ANNUAL):
+        first = [s for s in report["sections"] if s["sectionId"] == section_id]
+        second = [s for s in again["sections"] if s["sectionId"] == section_id]
+        check(json.dumps(first, ensure_ascii=False, sort_keys=True)
+              == json.dumps(second, ensure_ascii=False, sort_keys=True),
+              f"4C §43: {section_id} không tất định")
+
+    # --- §38: the fourteen mutations ---------------------------------------------------------------
+
+    def _mutation(label: str, fn) -> None:
+        try:
+            fn()
+        except (pctx.PeriodContextError, dec.DecadeError, an.AnnualError, nsyn.SynthesisError,
+                cmp.CompositionError, creg.CompositionError, rl.RelevanceError, prd.PeriodError):
+            return
+        check(False, f"4C mutation {label}: không bị bắt")
+
+    first_decade = decades[0]
+    binding = first_decade.reading_context.binding
+
+    _mutation("M1 — id claim quay lại phụ thuộc người nhận đầu tiên", lambda: cmp.adopt(
+        catalogue,
+        claims.ApprovedClaim(
+            claim_id="", kind=pctx.KIND_DECADE_MAPPING, text_vi="một nội dung khác hẳn",
+            fact_ids=tuple(catalogue.get(first_decade.subsection.technical_claim_ids[0]).fact_ids),
+            rule_id=pctx.RULE_PERIOD_FACT, rule_version=pctx.RULE_PERIOD_VERSION,
+            layer_signature=binding.layer_signature()),
+        adopter="X/1/A_TECHNICAL"))
+    _mutation("M2 — dữ kiện đại vận kề lọt vào claim", lambda: pctx.period_claim(
+        catalogue, kind=pctx.KIND_DECADE_MAPPING, text_vi="x", fact_ids=(),
+        binding=binding, adopter="X/1/A_TECHNICAL"))
+    _mutation("M3 — lớp lưu niên sai dạng", lambda: pctx.LayerBinding(
+        layer_type=rl.LAYER_ANNUAL, signature="2027"))
+    _mutation("M4 — lớp đại vận mang chữ ký lưu niên", lambda: pctx.LayerBinding(
+        layer_type=rl.LAYER_DECADE, signature=f"{rl.LAYER_ANNUAL}:2026"))
+    _mutation("M5 — kích hoạt không có quy tắc", lambda: pctx.LayerActivation(
+        source_layer=rl.LAYER_DECADE, source_ref="DECADE#1", target_natal_palace_ref="MENH",
+        activation_type=pctx.ACTIVATION_STRUCTURAL_OVERLAY, rule_id=""))
+    _mutation("M6 — kích hoạt không nói rõ cung nào", lambda: pctx.LayerActivation(
+        source_layer=rl.LAYER_DECADE, source_ref="DECADE#1", target_natal_palace_ref="",
+        activation_type=pctx.ACTIVATION_STRUCTURAL_OVERLAY))
+    _mutation("M7 — trụ vận Bát Tự bị ép sang hệ tuổi Tử Vi", lambda: prd.PeriodRef(
+        system=prd.SYSTEM_BAZI_LUCK_PILLAR, age_system=prd.AGE_TUOI_MU, birth_year=1987,
+        start_age=3.4, end_age=13.4))
+    _mutation("M8 — chồng lấn được nâng thành SUPPORTS", lambda: pctx.BaziPeriodCrossCheck(
+        tuvi_period=first_decade.period, bazi_periods=(),
+        verdict=rl.CROSS_CHECK_SUPPORTS, rule_id=""))
+    _mutation("M9 — ô đối chiếu Bát Tự nhận đại vận Tử Vi", lambda: pctx.BaziPeriodCrossCheck(
+        tuvi_period=first_decade.period, bazi_periods=(first_decade.period,)))
+    _mutation("M10 — tổng hợp sinh claim mới mà không có quy tắc",
+              lambda: nsyn.NatalSynthesisContext(
+                  semantic_snapshot_id="s", provenance_hash="p",
+                  output_claim_ids=("sc_aaaaaaaaaaaa",), synthesis_rule_ids=()))
+    _mutation("M11 — mục giai đoạn dùng claim id cũ", lambda: cmp.ReportSection(
+        section_id=creg.SECTION_DECADE, title_vi="x",
+        semantic_snapshot_id=built.semantic_snapshot_id, provenance_hash="p", relevance_set_id="r",
+        technical_claim_ids=("c_5e46f3ed20ee",), completeness=rl.COMPLETE,
+        source_status=cmp.SOURCE_LOCKED))
+    _mutation("M12 — composition thiếu mục bắt buộc",
+              lambda: definition.assert_client_selection(["INPUT_AND_STRUCTURE"]))
+    _mutation("M13 — mệnh đề đại vận không có claim", lambda: dec._assert_period_language(  # noqa: SLF001
+        "test", ("Đại vận này phát tài lớn.",)))
+    _mutation("M14 — lưu niên dự đoán sự kiện", lambda: an._assert_annual_language(  # noqa: SLF001
+        "test", ("Năm nay sẽ kết hôn.",)))
+    # …and the synthesis amplification guard, which is the sentence §5 names outright.
+    _mutation("M15 — 'lặp lại nên mạnh hơn'", lambda: nsyn._assert_no_amplification(  # noqa: SLF001
+        ("Dữ kiện này lặp lại ở ba mục nên càng mạnh.",)))
+
+    print(
+        f"  phase4c — composition {creg.COMPOSITION_VERSION_ID} hash {creg.registry_hash()}, "
+        f"{len(decades)} đại vận + {len(years)} năm lưu niên đã migrate, "
+        f"{sum(len(d.subsection.technical_claim_ids) for d in decades)} claim đại vận, "
+        f"{adoption['sharedClaimCount']}/{adoption['claimCount']} claim được nhiều mục cùng nhận "
+        f"(nhiều nhất {adoption['maxSectionsPerClaim']} mục), "
+        f"{len(sections[creg.SECTION_DECADE].blocked_assertions)} mệnh đề đại vận đã từ chối, "
+        f"{len(cmp.SYNTHESIS_RULES)} quy tắc tổng hợp và "
+        f"{len(cmp.EVENT_PREDICTION_RULES)} quy tắc dự đoán sự kiện."
+    )
+
+
 def main() -> int:
     check_llm_failover()
     check_brightness_table()
@@ -10449,6 +10850,7 @@ def main() -> int:
     check_phase3d_relevance()
     check_phase4a_composition()
     check_phase4b_topics()
+    check_phase4c_periods()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()
@@ -10680,8 +11082,25 @@ def main() -> int:
         "nằm trong số đó) và không verdict nào lên được SUPPORTS khi chưa có quy tắc liên hệ, mục "
         "sức khỏe không gọi tên bệnh / tuổi thọ / tử vong ở mọi lớp khẳng định mà vẫn phải nói rõ "
         "đây không phải chẩn đoán y khoa, tóm tắt không thêm sao / cung / hóa / cách / dự đoán nào "
-        "ngoài SummaryAllowedClaimSet, TopicConclusion từ chối mọi nội dung không dẫn claim, và "
-        "đại vận / lưu niên / PeriodRef không bị đụng tới vì đó là Phase 4C."
+        "ngoài SummaryAllowedClaimSet, TopicConclusion từ chối mọi nội dung không dẫn claim; "
+        "và Phase 4C đã đóng nốt composition — tám mục, không còn slot FUTURE nào, "
+        "semantic_snapshot_id và provenance_hash vẫn đứng yên trong khi report_build_id đổi. Lỗi "
+        "nhận claim của 4B được sửa tận gốc: section_role rời khỏi id claim nên một mệnh đề dùng ở "
+        "bốn mục vẫn là MỘT claim, adoption thành quan hệ nhiều-nhiều tra được cả hai chiều, và "
+        "đường dự phòng âm thầm tóm tắt bừa của Section 3 bị gỡ vì tra cứu bên dưới không còn đoán "
+        "nữa. Tổng hợp nguyên cục chỉ biên tập chứ không kết luận khi SYNTHESIS_RULES còn rỗng — "
+        "'lặp lại ở nhiều mục' không được viết thành 'nên mạnh hơn'. Mọi đại vận đều đi qua một "
+        "DecadeReadingContext với đủ 11 bước đọc được ghi trạng thái (bỏ bước là fail, không phải "
+        "là văn ngắn hơn), lớp nhận diện bằng định danh có kiểu DECADE#n + PeriodRef + "
+        "sourceCycleId nên DECADE#2 và DECADE#4 không dùng chung một claim nào, sao nguyên cục "
+        "dưới cung đại vận được ghi thành kích hoạt có quy tắc chứ không thành sao tọa thủ của đại "
+        "vận, và không cách cục nào được hoàn thành bằng cách trộn hai lớp; lưu niên chỉ dựng đúng "
+        "năm xem, buộc vào đúng đại vận đang hiệu lực, và năm kề không chia được một dữ kiện nào; "
+        "đối chiếu Bát Tự là bắt buộc cho mọi đại vận nhưng hai hệ giữ nguyên mốc của mình — trụ "
+        "vận không bị ép về biên đại vận Tử Vi và chồng lấn năm không được nâng thành SUPPORTS; "
+        "không mục giai đoạn nào nói tốt/xấu hay dự đoán cưới hỏi, mất việc, bệnh tật; và 15 "
+        "mutation M1–M15 đều bị bắt — trong khi cờ FATE_READER_NEW_FRAMEWORK vẫn TẮT mặc định, "
+        "bản NEW_FRAMEWORK chỉ dựng song song để soát."
     )
     return 0
 

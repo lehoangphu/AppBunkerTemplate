@@ -86,8 +86,8 @@ def build(ctx: comp.CompositionContext) -> comp.ReportSection:
         records = sorted(by_number.get(number, ()), key=lambda c: c.text_vi)
         migrated = [
             comp.adopt(catalogue, claim,
-                       section_role=comp._section_role(SECTION_ID, number,  # noqa: SLF001
-                                                       comp.LAYER_TECHNICAL))
+                       adopter=comp._section_role(SECTION_ID, number,  # noqa: SLF001
+                                                  comp.LAYER_TECHNICAL))
             for claim in records
         ]
         phase1 = phase1_by_number[number]

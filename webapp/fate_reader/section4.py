@@ -149,8 +149,8 @@ def build(ctx: comp.CompositionContext) -> comp.ReportSection:
 
     migrated = [
         comp.adopt(ctx.catalogue, claim,
-                   section_role=comp._section_role(SECTION_ID, SUBSECTION_STRUCTURES,  # noqa: SLF001
-                                                   comp.LAYER_TECHNICAL))
+                   adopter=comp._section_role(SECTION_ID, SUBSECTION_STRUCTURES,  # noqa: SLF001
+                                              comp.LAYER_TECHNICAL))
         for claim in admitted
     ]
 
