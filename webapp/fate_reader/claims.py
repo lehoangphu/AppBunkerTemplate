@@ -168,6 +168,11 @@ VIOLATION_EFFECT_IN_FACT_CLAIM = "FACT_CLAIM_CARRIES_EFFECT_PAYLOAD"
 VIOLATION_INTERPRETATION_SOURCE_PENDING = "INTERPRETATION_ASSERTED_ON_PENDING_SOURCE"
 #: A claim built by a producer that is not allowed to build that kind (§8 producer ownership).
 VIOLATION_PRODUCER_NOT_OWNER = "PRODUCER_MAY_NOT_BUILD_THIS_CLAIM_KIND"
+#: The rule that licenses this conclusion has been retired (:data:`synthesis.RULE_STATUSES`). It is a
+#: separate code from the source-pending one on purpose: "the source is not edition-locked" is a fact
+#: about the evidence, while "the rule is withdrawn" is a decision about the product, and an auditor
+#: reading a refusal is entitled to know which of the two stopped it.
+VIOLATION_RULE_RETIRED = "SYNTHESIS_RULE_RETIRED"
 
 #: The exact words that make a `PARTIAL` claim a partial one. A document naming a cách that only has
 #: a partial claim behind it must carry this phrase, or it has quietly rendered "some of X is here"
@@ -193,6 +198,7 @@ VIOLATION_CODES = (
     VIOLATION_EFFECT_IN_FACT_CLAIM,
     VIOLATION_INTERPRETATION_SOURCE_PENDING,
     VIOLATION_PRODUCER_NOT_OWNER,
+    VIOLATION_RULE_RETIRED,
 )
 
 
@@ -982,6 +988,30 @@ def _synthesis_claims(chart: dict, period_index: int | None, snapshot_id: str,
             # ``source_location=SOURCE_PENDING``, under an authority the rule itself labels a product
             # decision rather than doctrine.
             contract = claim_contract_violations(candidate)
+            if not contract and synthesis.rule_is_retired(candidate.rule_id):
+                # The backstop, and the reason retirement is a state rather than a note: today this
+                # rule's conclusion is refused by the contract above, so this branch is unreachable
+                # for it — but "unreachable because something else happens to refuse it" is exactly
+                # the ambiguity the retirement removes. A withdrawn rule may not publish on its own
+                # authority, whatever the evidence gate later decides.
+                #
+                # It is appended *only* when the contract found nothing, so a rule that is both
+                # retired and contract-refused keeps the refusal code and reason it already had.
+                # Retirement is a state change; it is not allowed to reword an existing refusal.
+                contract = [{
+                    "code": VIOLATION_RULE_RETIRED,
+                    "claimId": candidate.claim_id,
+                    "kind": candidate.kind,
+                    "claimClass": claim_class(candidate),
+                    "ruleId": candidate.rule_id,
+                    "reason": (
+                        f"quy tắc {candidate.rule_id} đã được thu hồi "
+                        f"({synthesis.rule_status(candidate.rule_id)}): "
+                        + (synthesis.RULES[candidate.rule_id].retirement_reason
+                           or "không còn hiệu lực")
+                    ),
+                    "textVi": candidate.text_vi[:400],
+                }]
             if not contract:
                 approved.append(candidate)
                 continue

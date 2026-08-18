@@ -836,12 +836,12 @@ def package(outdir: str) -> dict:
         "newFrameworkAuthoritative": False,
         "recommended_cutover_action": (
             "Proceed to a separate, explicit cutover task. FATE_READER_NEW_FRAMEWORK stays OFF: "
-            "this pass repaired containment and did not enable anything. Before that task, decide "
-            "what happens to CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN — it is now refused at the producer "
-            "for resting on FR_CROSS_SOURCE_SYNTHESIS_2.1, which is declared in no registry. Either "
-            "edition-lock that source and let the conclusion publish into layer B, or retire the "
-            "rule. Leaving it in the registry, licensed and never publishable, is the state most "
-            "likely to be misread next time."
+            "this pass repaired containment and did not enable anything. The question this pass "
+            "left open — what happens to CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN, refused at the "
+            "producer for resting on FR_CROSS_SOURCE_SYNTHESIS_2.1, which is declared in no "
+            f"registry — is now answered in the data: its rule state is "
+            f"{syn.rule_status(KNOWN_LEAK_RULE_ID)}. The rule, its id and its provenance stay in "
+            "the registry as history; it can no longer be misread as licensed."
             if ready else
             "Do not cut over. Resolve the blockers listed in containment_blocker_detail first."),
     }
@@ -935,10 +935,14 @@ def _findings(trace, audit, mutations, ten_gods, s1, consistency, identity, cut_
          "where": s1["where"], "classification": "CORRECTED_PROVENANCE_SUMMARY",
          "now": s1["renderedSentenceVi"], "resolved": True},
         {"findingId": "S28-06", "severity": "INFO", "area": "cutover",
-         "detail": ("CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN remains in the rule registry, licensed but "
-                    "not publishable, because FR_CROSS_SOURCE_SYNTHESIS_2.1 is declared in no "
-                    "registry. Either edition-lock it or retire the rule."),
-         "where": "fate_reader/synthesis.py", "resolved": False},
+         "detail": ("CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN remains in the rule registry — its id, "
+                    "provenance and fixture are history and are kept — but it is no longer ACTIVE: "
+                    "the cutover retired it as DISABLED_PENDING_DOCTRINE, because "
+                    "FR_CROSS_SOURCE_SYNTHESIS_2.1 is declared in no registry. The 'licensed but "
+                    "never publishable' state this finding warned about no longer exists."),
+         "where": "fate_reader/synthesis.py",
+         "ruleStatus": syn.rule_status(KNOWN_LEAK_RULE_ID),
+         "resolved": syn.rule_is_retired(KNOWN_LEAK_RULE_ID)},
         {"findingId": "USA-02", "severity": "MINOR", "area": "presentation",
          "detail": "TECHNICAL_OVERLOAD — carried forward, not worked in this task.",
          "resolved": False},

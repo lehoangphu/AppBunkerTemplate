@@ -1228,6 +1228,40 @@ def palace_facts(chart: dict, layer: str = LAYER_NATAL, period_index: int | None
     return out
 
 
+# --- §5.0 The lifecycle state of a named rule ----------------------------------------------------
+#
+# A rule used to have exactly one state: present in :data:`RULES`, therefore live. That was enough
+# while every registered rule could publish, and stopped being enough the moment one could not: a
+# rule whose conclusion the §7 claim contract refuses on every chart is *permanently*
+# unpublishable, yet the registry still described it exactly like a rule that publishes every day.
+# Nothing in the data said which of the two you were looking at, so the answer lived only in the
+# refusal path — which is the same silent ambiguity this codebase removes everywhere else.
+#
+# A rule therefore declares its own state. Retirement is **declarative and additive**: the rule
+# keeps its id, its version, its conditions, its input facts, its provenance and its fixture, and
+# :func:`match_rule` still matches it, so canonical facts, records and pattern matches are
+# untouched. What changes is that the state is now written down, and :mod:`fate_reader.claims`
+# treats a retired rule as unable to license a published conclusion **on its own authority**,
+# independently of whatever else happens to refuse it.
+
+#: A rule that may license a conclusion, subject to every other gate.
+RULE_STATUS_ACTIVE = "ACTIVE"
+#: Withdrawn for good. Kept for history, never published again.
+RULE_STATUS_RETIRED = "RETIRED"
+#: Withdrawn until an edition-locked source is registered for its proposition. Same effect as
+#: ``RETIRED`` today; different intent, and the difference is worth recording rather than losing.
+RULE_STATUS_DISABLED_PENDING_DOCTRINE = "DISABLED_PENDING_DOCTRINE"
+
+RULE_STATUSES = (
+    RULE_STATUS_ACTIVE,
+    RULE_STATUS_RETIRED,
+    RULE_STATUS_DISABLED_PENDING_DOCTRINE,
+)
+
+#: The states in which a rule may never license a published conclusion.
+RULE_STATUSES_UNPUBLISHABLE = (RULE_STATUS_RETIRED, RULE_STATUS_DISABLED_PENDING_DOCTRINE)
+
+
 # --- §5 Named interaction rules: the whitelist ---------------------------------------------------
 
 
@@ -1268,6 +1302,18 @@ class NamedRule:
     school_choice: str = ""
     #: A short title for the appendix — reader-facing, carries no rule id.
     title_vi: str = ""
+    #: The lifecycle state of the rule itself (:data:`RULE_STATUSES`). ``ACTIVE`` unless it has been
+    #: retired, in which case the next two fields say why and when.
+    rule_status: str = RULE_STATUS_ACTIVE
+    #: Why it was retired, in the words a reviewer needs. Empty while ``ACTIVE``.
+    retirement_reason: str = ""
+    #: The date the state changed, ISO ``YYYY-MM-DD``. Empty while ``ACTIVE``.
+    retired_at: str = ""
+
+    @property
+    def publishable(self) -> bool:
+        """Whether this rule's state permits it to license a published conclusion at all."""
+        return self.rule_status not in RULE_STATUSES_UNPUBLISHABLE
 
     def to_dict(self) -> dict:
         return {
@@ -1289,6 +1335,9 @@ class NamedRule:
             "inputFamilies": list(self.input_families),
             "schoolChoice": self.school_choice,
             "titleVi": self.title_vi,
+            "ruleStatus": self.rule_status,
+            "retirementReason": self.retirement_reason,
+            "retiredAt": self.retired_at,
         }
 
 
@@ -1357,6 +1406,16 @@ _CO_CU_MAO = NamedRule(
     combination_status=STATUS_SUPPORTED_SYNTHESIS,
     input_families=("transformation", "void_position", "palace_mapping"),
     title_vi="Cơ – Cự tại Mão, Khoa và Kỵ cùng cung Điền Trạch có Triệt",
+    # Retired 2026-08-18. The rule is real, its input facts are real and its conditions are exact —
+    # what it lacks is an edition-locked source for the *effect* it proposes, so the §7 claim
+    # contract has refused its conclusion on every chart since S2.8. Leaving it ``ACTIVE`` while it
+    # could never publish described it as something it was not; this says so in the data instead.
+    # Nothing else about it moves: id, version, conditions, facts, provenance and fixture all stay.
+    rule_status=RULE_STATUS_DISABLED_PENDING_DOCTRINE,
+    retirement_reason=(
+        "No edition-locked doctrinal support for the effect/synthesis proposition."
+    ),
+    retired_at="2026-08-18",
 )
 
 
@@ -1500,6 +1559,11 @@ _PHU_QUAN_TUAN_SEPARATE_READ = NamedRule(
 
 #: The whole whitelist. Adding an entry is a deliberate act with a source; a combination that is not
 #: here returns :data:`NO_SYNTHESIS_RULE` (§12) and is read layer by layer.
+#:
+#: **A retired rule stays in here.** Deleting it would take its id, its provenance and its fixture
+#: with it, and an id that no longer resolves cannot be audited — the historical claims, records and
+#: refusals that name it would point at nothing. Retirement is a state (:data:`RULE_STATUSES`), not
+#: a deletion.
 RULES: dict[str, NamedRule] = {
     rule.rule_id: rule
     for rule in (
@@ -1511,6 +1575,72 @@ RULES: dict[str, NamedRule] = {
         _PHU_QUAN_TUAN_SEPARATE_READ,
     )
 }
+
+
+#: The migration record for every rule whose state has changed. This is the audit history the
+#: retirement must not lose: what the rule was before, what it is now, why, and what was
+#: deliberately left alone. It is data rather than a comment so a package or a report can print it.
+RULE_RETIREMENTS: tuple[dict, ...] = (
+    {
+        "migrationId": "FR_RULE_RETIREMENT_2026_08_18_01",
+        "ruleId": "CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN",
+        "ruleVersion": "1.0",
+        "fromStatus": RULE_STATUS_ACTIVE,
+        "toStatus": RULE_STATUS_DISABLED_PENDING_DOCTRINE,
+        "reason": "No edition-locked doctrinal support for the effect/synthesis proposition.",
+        "decidedAt": "2026-08-18",
+        "priorAuthorityType": AUTHORITY_CROSS_SOURCE_PRODUCT_SYNTHESIS,
+        "priorSourceId": "FR_CROSS_SOURCE_SYNTHESIS_2.1",
+        "priorSourceLocation": SOURCE_PENDING,
+        "priorCombinationStatus": STATUS_SUPPORTED_SYNTHESIS,
+        "combinationKey": "THIEN_CO_KHOA+CU_MON_KY@MAO_DIEN_TRACH_TRIET",
+        "regressionFixture": "6/5/1987 10:00 nữ — the S2.8 canary chart",
+        # What was deliberately *not* touched, so a later reader can tell an omission from a choice.
+        "preserved": (
+            "rule id", "rule version", "trigger and excluded conditions", "input facts",
+            "result tags", "forbidden claims", "prior provenance (authority, source id, location)",
+            "combination entry", "regression fixture", "match behaviour",
+        ),
+        "semanticEffect": (
+            "None. The conclusion was already refused on every chart by the §7 claim contract "
+            "(INTERPRETATION_ASSERTED_ON_PENDING_SOURCE); retirement records the state and adds an "
+            "independent publication gate that does not depend on that refusal continuing to fire."
+        ),
+    },
+)
+
+
+def rule_status(rule_id: str) -> str:
+    """The declared state of a rule. An unknown id is ``ACTIVE`` — it licenses nothing anyway."""
+    rule = RULES.get(str(rule_id or ""))
+    return rule.rule_status if rule is not None else RULE_STATUS_ACTIVE
+
+
+def rule_is_retired(rule_id: str) -> bool:
+    """Whether this rule's declared state forbids it licensing a published conclusion."""
+    return rule_status(rule_id) in RULE_STATUSES_UNPUBLISHABLE
+
+
+def retired_rules() -> dict[str, dict]:
+    """Every retired rule, with the reason and date — for a package, a report or an audit."""
+    return {
+        rule_id: {
+            "ruleId": rule_id,
+            "ruleStatus": rule.rule_status,
+            "retirementReason": rule.retirement_reason,
+            "retiredAt": rule.retired_at,
+        }
+        for rule_id, rule in RULES.items()
+        if rule.rule_status in RULE_STATUSES_UNPUBLISHABLE
+    }
+
+
+def retirement_record(rule_id: str) -> dict:
+    """The migration record for one retired rule, or ``{}`` if it was never retired."""
+    for record in RULE_RETIREMENTS:
+        if record["ruleId"] == str(rule_id or ""):
+            return dict(record)
+    return {}
 
 #: Which rules :func:`match_rule` may return. The others are matched against canonical facts by
 #: :func:`fate_reader.canon`-fed matchers, so a palace's star list can never fire a geometry rule.

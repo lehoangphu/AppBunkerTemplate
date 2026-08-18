@@ -719,7 +719,38 @@ geometry rules `RULE_KINH_DA_FLANK_PALACE_v1`, `RULE_PALACE_LAYER_RESOLUTION_v1`
 `RULE_BRANCH_LIU_HE_v1`, and the two separate-read directives
 `RULE_HUA_KE_HUA_JI_SAME_PALACE_v1` and `RULE_PHU_QUAN_TUAN_SEPARATE_READ_v1`. The first rule's
 authority is `CROSS_SOURCE_PRODUCT_SYNTHESIS`, **not** `TEXTUAL_DOCTRINE`, because combining a
-Vietnamese brightness table with a Trung Châu tứ hóa is this product's decision.
+Vietnamese brightness table with a Trung Châu tứ hóa is this product's decision — and since the
+cutover that rule is **retired**, see the next paragraph.
+
+**4a — A rule has a declared lifecycle state, and retirement is a state rather than a deletion.**
+`NamedRule.rule_status` is one of `RULE_STATUSES` — `ACTIVE`, `RETIRED` or
+`DISABLED_PENDING_DOCTRINE` — with `retirement_reason` and `retired_at` beside it, and
+`RULE_STATUSES_UNPUBLISHABLE` names the two states in which a rule may never license a published
+conclusion. This exists because one rule ended up in a state the registry could not express.
+`CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN` is refused on every chart by the §7 claim contract
+(`INTERPRETATION_ASSERTED_ON_PENDING_SOURCE`: its `FR_CROSS_SOURCE_SYNTHESIS_2.1` is declared in no
+registry and its `source_location` is `SOURCE_PENDING`), yet it sat in `RULES` described exactly like
+a rule that publishes daily. Permanently-unpublishable-but-`ACTIVE` is not a state anyone can read
+correctly, so it is now `DISABLED_PENDING_DOCTRINE`, reason *"No edition-locked doctrinal support for
+the effect/synthesis proposition."*, dated `2026-08-18`.
+
+Three things about retirement are deliberate:
+
+- **The rule stays in `RULES`.** Deleting it would take its id, provenance and regression fixture with
+  it, and an id that no longer resolves cannot be audited — every historical claim, record and
+  refusal naming it would point at nothing. `RULE_RETIREMENTS` carries the migration record (from/to
+  state, reason, prior authority and source, combination key, fixture, and an explicit list of what
+  was *not* touched), readable through `retired_rules()`, `rule_status()`, `rule_is_retired()` and
+  `retirement_record()`.
+- **Matching is unchanged.** `match_rule` still matches it, so canonical facts, records,
+  `PatternMatches` and every hash stay exactly as they were. Retirement is enforced at *publication*:
+  `claims._synthesis_claims` refuses a retired rule's conclusion with `SYNTHESIS_RULE_RETIRED`.
+- **It cannot reword an existing refusal.** That gate fires **only when the type contract found
+  nothing**, so a rule that is both retired and contract-refused keeps the refusal code and reason it
+  already had. That is what makes the retirement provably non-semantic: measured across seven charts
+  (the cutover smoke matrix), `semantic_snapshot_id`, `provenance_hash`, `report_build_id`, every
+  component hash, the technical assertion set, the rendered body and the exported PDF text were all
+  **byte-identical** before and after. The refused sentence was absent before and is absent after.
 
 **5 — Tuần/Triệt are modifiers, not owners.** No module "owns" a palace, so the old rule "a palace
 with Tuần or Triệt is read the Vietnamese way" is gone, and so is the default that they only ever
