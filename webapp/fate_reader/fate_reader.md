@@ -5062,6 +5062,10 @@ provenance_status        LOCKED | SOURCE_PENDING | LEGACY_UMBRELLA_FALLBACK
 unlocked_source_ids[]    the named records that are not page-locked yet
 ```
 
+`StarFamilyMatch` got the same migration, for the same reason: its members are canonical star
+positions with scoped records of their own, so the family now cites its concept's doctrinal source
+(the relation) **plus** those records (the placements), and never the umbrella.
+
 `DescriptiveConfiguration` refuses to be built if its `source_ids` differ from the provenance's, so
 nothing downstream — least of all a narrative layer — can add one. `ConfigurationProvenance` refuses
 the umbrella id outright unless the status says `LEGACY_UMBRELLA_FALLBACK`, which the S2.7 gate then

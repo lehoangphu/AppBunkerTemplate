@@ -7884,6 +7884,25 @@ def check_s27_pattern_data_model() -> None:
                       f"s2.7 [{label}]: {sid} không phải nguồn AN SAO có phạm vi")
     check(seen_configs > 0, "s2.7: corpus không sinh cấu hình mô tả nào — bài kiểm tra rỗng")
 
+    # §9 applies to every V2 record that cites a placement, not only to configurations. A star
+    # family's members are canonical star positions with scoped records of their own, so the
+    # umbrella has no business on one either.
+    for label, chart in corpus:
+        _, ontology_set = e2.natal_reading_model_v2(chart)
+        for family in ontology_set.star_families:
+            check(umbrella not in family.source_ids,
+                  f"s2.7 [{label}]: bộ sao {family.family_id} vẫn trích {umbrella}")
+            check(any(sid in src.SOURCES for sid in family.source_ids),
+                  f"s2.7 [{label}]: bộ sao {family.family_id} không trích bản ghi an sao có phạm vi "
+                  f"nào cho các thành viên của nó")
+    for label, chart in corpus[:4]:
+        claim_set = claims.build(chart)
+        for claim in claim_set.approved.values():
+            if claim.concept_id:
+                check(umbrella not in claim.source_ids,
+                      f"s2.7 [{label}]: claim {claim.claim_id} ({claim.concept_id}) vẫn mang nguồn "
+                      f"ô dù {umbrella}")
+
     # A configuration may not be constructed with a source its own inputs do not support.
     sample_ref = pc.natal_palace_contexts(exemplar).by_branch(0).palace_ref
     good_prov = e2.ConfigurationProvenance(

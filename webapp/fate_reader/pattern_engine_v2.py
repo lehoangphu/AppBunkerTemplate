@@ -782,13 +782,20 @@ class PatternEngineV2(pt.PatternEngine):
             # "partial family": the record would say nothing a reader could use.
             return None
         codes = tuple(code for code in concept.required_stars if code in found)
+        member_fact_ids = tuple(found[code][0] for code in codes)
+        # S2.7 §9 — the same migration the descriptive configurations got, for the same reason. A
+        # family's record makes two different assertions: *these stars are here*, which the scoped
+        # placement records support, and *they stand in this structural relation*, which is the
+        # concept's own doctrinal source. Neither is supported by the umbrella, so it is dropped in
+        # favour of both halves stated separately.
+        scoped, _fell_back = _scoped_sources_for(self.index, member_fact_ids)
         return StarFamilyMatch(
             star_family_match_id=(
                 f"star_family:{self.snapshot_id}:{self.layer_signature}:{concept.concept_id}"
             ),
             family_id=concept.concept_id,
             display_name_vi=concept.display_name_vi,
-            member_star_fact_ids=tuple(found[code][0] for code in codes),
+            member_star_fact_ids=member_fact_ids,
             member_star_codes=codes,
             structural_relation=concept.structural_relation,
             relevant_palace_refs=tuple(
@@ -796,7 +803,7 @@ class PatternEngineV2(pt.PatternEngine):
             ),
             layer_signature=self.layer_signature,
             snapshot_id=self.snapshot_id,
-            source_ids=tuple(dict.fromkeys((*concept.source_ids, _SRC_STAR))),
+            source_ids=tuple(dict.fromkeys((*concept.source_ids, *scoped))),
             detection_rule_id=concept.detection_rule_id,
         )
 
