@@ -5585,3 +5585,153 @@ forcing an id rewrite would have blocked the Relevance Engine on work it does no
 Also carried forward: a `PRODUCT_POLICY` rule for star families should one ever be approved (§12
 requires it be explicit, with a stable reason code, and reviewed separately), Bát Tự domains for
 relationship, and Phase 4's actual report composition.
+
+## Phase 4A — report composition, claim-first: `composition.py`
+
+Phase 3D answered "which facts does this section read?" and stopped there, deliberately: §26 of that
+brief forbade it from touching the narrative. Phase 4A is the first phase that **composes a report
+out of the answer**, and it migrates the first four sections onto the new path:
+
+```
+UnifiedSemanticSnapshot → SectionRelevanceSet → ApprovedClaims → ReportComposition
+```
+
+Every arrow narrows, every narrowing is deterministic, and the model appears only after the last one
+— as connective tissue between tokens it cannot alter.
+
+### The files
+
+| File | What it owns |
+| ---- | ------------ |
+| `composition_registry.py` | §2 — the section list, versioned as data. **A leaf module**: it imports nothing from `fate_reader`, so `snapshot.py` can read it without a cycle. |
+| `composition.py` | §3–§6, §22, §24, §25, §31, §32 — the records, the semantic claim ids, the strict renderer, the status object, the orchestration. |
+| `section1.py` | §7 — Dữ liệu lá số & cấu trúc. |
+| `section2_adapter.py` | §8, §9 — brings Phase 1's `section2.py` into the composition; does not rewrite it. |
+| `section3.py` | §10–§15 — Mệnh, Thân, Phúc Đức, and the synthesis that is allowed to conclude nothing. |
+| `section4.py` | §16–§21 — cách cục & điểm nổi bật, with no qualification anywhere. |
+| `tools/fate_reader_phase4a_package.py` | §27 — builds `OLD_REPORT` and `NEW_FRAMEWORK_V1` over a corpus and diffs them. |
+| `tools/fate_reader_phase4a_freeze.py` | §1 — the pre-migration freeze, so §26 is proven rather than asserted. |
+
+### The server owns the report's shape
+
+`ReportCompositionDefinition` is built at import, so a malformed registry fails the process rather
+than a request. Its Phase 4A slots are:
+
+| Order | Section | State | Composed from (relevance) |
+| ----- | ------- | ----- | ------------------------- |
+| 1 | `INPUT_AND_STRUCTURE` | REQUIRED | `INPUT_AND_STRUCTURE` |
+| 2 | `FOUNDATION` | REQUIRED | the four `FOUNDATION_*` sets |
+| 3 | `CORE_MENH_THAN_PHUC` | REQUIRED | `CORE_MENH`, `CORE_THAN`, `CORE_PHUC` |
+| 4 | `PATTERNS_AND_HIGHLIGHTS` | REQUIRED | `PATTERNS_AND_HIGHLIGHTS` |
+| 5–7 | `TOPICS`, `DECADE`, `ANNUAL` | **FUTURE** | — (Phase 4B/4C; §29, §30) |
+
+`FUTURE` is a declared state, not a missing key, and a `FUTURE` slot that names a relevance section
+raises — otherwise "not migrated yet" would read as "migrated" to anything walking the registry,
+which is the "looks complete" failure §25 exists to prevent.
+
+`assert_client_selection` is what makes §2 real: a client may *ask* for sections, and the server
+still returns its own list. A duplicate id, an unknown id and a missing required id are all errors;
+the one thing a client can never do is shorten the report.
+
+### Claim ids move to the semantic snapshot — by dual publication
+
+Phase 3D recorded `CLAIM_IDS_STILL_DERIVED_FROM_LEGACY_SNAPSHOT_ID_RECORDED_FOR_PHASE4`. Phase 4A
+resolves it the way §5 permits: **dual publication**, not an in-place rewrite.
+
+Rewriting `claims._claim_id` would renumber every claim in the legacy pipeline — the one still
+serving nine topic sections and every period reading — for no benefit to them. Instead
+`semantic_claim_id()` derives a `sc_…` id from exactly §5's six inputs (`semantic_snapshot_id`,
+kind, sorted `fact_ids`, `rule_id`, layer signature, section semantic role), and
+`SemanticClaimCatalogue` keeps the map **both ways** so audit history survives. New `ReportSection`
+records carry only `sc_…` ids and `ReportSection.__post_init__` refuses anything else.
+
+The claim's **text is deliberately not** an id input: two claims saying the same thing about the same
+facts under the same rule are the same claim however they are worded, so a rewording must not
+renumber the document.
+
+### The four-layer section, and what "checked" means
+
+Every interpretive subsection carries A/B/C/D (§6). Two properties are worth stating because they
+look like omissions:
+
+- **`INTERPRETATION_RULES`, `CROSS_SYSTEM_RULES` and `SYNTHESIS_RULES` are all empty.** So layer B is
+  `FACT_ONLY` everywhere, every cross-check verdict is `NO_DIRECT_CORRESPONDENCE`, and
+  `CoreProfileSynthesis.output_claim_ids` is `()`. `BaziCrossCheck` **raises** if given a verdict
+  other than `NO_DIRECT_CORRESPONDENCE` without a rule id, and `CoreProfileSynthesis` raises if given
+  an output claim without a synthesis rule. The emptiness is enforced, not merely observed.
+- **Facet completeness is data, never prose.** §11 wants proof that all eight facets of the palace
+  formula were checked, and §11 also says `flank = ABSENT` need not be written. Both hold because
+  `Subsection.facets_checked` carries the status map: a test asserts every facet was checked, and the
+  reader is never told about an absence that carries no meaning.
+
+`section3.py` reads `pattern_engine_v2.natal_reading_model_v2`, not the bare Phase 2 context set —
+Phase 2 leaves `pattern_matches` at `NOT_EVALUATED` on purpose, and shipping a section that never
+checked one of its eight facets while looking complete is exactly the defect the facet vocabulary
+exists to prevent. This was caught by the §37 check, not by review.
+
+### An unknown token is a hard failure
+
+`ClaimSet.render` deletes an unknown token and reports it, which is right for a pipeline that checks
+its output afterwards. `SemanticClaimCatalogue.render` **raises `UnknownClaimToken`**, because a
+Phase 4A section is composed *of* claims: shipping the sentence minus its technical clause is the
+"conclusion without premise" defect the render gate already had to be built to catch.
+
+`compose_narrative` implements §31 exactly: reject the draft, retry **once** with the violations
+supplied, then fall back to `deterministic_section_lines`. §32's floor is real — the whole report
+renders with no model in the process, and `render_lines` is that path.
+
+### Section 4 says what is present, not how good it is
+
+With zero verified qualification rules, §18 makes this section structural. `qualification_violations`
+is a blunt substring lint over a flattened string, and it is applied to the engine's *own* output —
+a qualification word in a line the engine wrote would be an engine bug, and it is the kind an edit
+introduces quietly. The lint's bluntness is a feature: it caught the section's own disclaimer quoting
+the forbidden words, which was reworded rather than the lint being made cleverer.
+
+Type-safe wording (§17) is not re-implemented here. S2.6 already gave every V2 concept its own claim
+kind and sentence shape, so this module emits the claim's engine-authored text and never formats a
+concept name itself — the only wording that was type-checked is the only wording that ships.
+
+Highlights (§20) join on the **concept**, not on `RelevanceRecord.claim_ids`, which is empty by
+design: claim admission is tracked in `allowed_claim_ids`. Reading that empty tuple as "nothing was
+selected" produced an empty highlights list on a chart with three, which is why the join is
+documented rather than obvious.
+
+### §26 — one identity moves, two do not
+
+| Identity | Phase 3D | Phase 4A | Why |
+| -------- | -------- | -------- | --- |
+| `semantic_snapshot_id` | `463fe46fbe7009b7` | **`463fe46fbe7009b7`** | No astrology fact moved. |
+| `provenance_hash` | `0a16e798eabf3520` | **`0a16e798eabf3520`** | No source registry changed. |
+| `report_build_id` | `e4929b3ebd203252` | **`99211ecad9038eee`** | Composition and narrative policy both changed. |
+
+`REPORT_COMPOSITION_VERSION` is now read from `composition_registry` (`FR_REPORT_COMPOSITION_v2.0`),
+and `report_build_id` additionally hashes `composition_registry.registry_hash()` — so adding a
+section moves the build id even without a version bump. The check asserts both halves: that the
+registry hash participates, and that the two semantic identities did **not** move. Had they moved,
+§1's `PHASE4A_BLOCKED` condition would have applied.
+
+### Cutover (§27) — both pipelines, flag off
+
+`NEW_FRAMEWORK_V1` is built and tested on every run; the flag only decides whether it is
+*authoritative* for a served reading.
+
+| | |
+| - | - |
+| Env var | `FATE_READER_NEW_FRAMEWORK` (`1`/`true`/`yes`/`on`) |
+| Default | **off** — §27 wants corpus comparison before Sections 1–4 change under readers |
+| Reported at | `GET /fate_reader/config` → `reportComposition.newFrameworkAuthoritative` |
+| Definition at | `GET /fate_reader/composition` |
+
+The old pipeline is untouched. §29 and §30 hold: no topic section and no đại vận / lưu niên migrates
+in this phase, and the period engine is unchanged.
+
+### What Phase 4A deliberately did not do
+
+- **No interpretation doctrine was added.** Every layer B is `FACT_ONLY`, which is a statement about
+  the source registry, not about the pipeline.
+- **No qualification rule was added**, so Section 4 ranks nothing.
+- **No cross-system rule was added**, so every Bát Tự verdict is `NO_DIRECT_CORRESPONDENCE`.
+- **Sections 5+ were not touched**, and their slots say so with a phase attached.
+- **The legacy claim ids were not deleted.** They remain resolvable through the migration map and are
+  never asserted in a Phase 4A section.

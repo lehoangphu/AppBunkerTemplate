@@ -1,0 +1,863 @@
+"""Phase 4A — report composition, owned by the server and assembled claim-first.
+
+What changed, in one sentence
+-----------------------------
+
+Sections 1–4 are no longer prose the engine checks afterwards; they are **compositions of approved
+claims** that a model is allowed to arrange but not to author.
+
+    UnifiedSemanticSnapshot → SectionRelevanceSet → ApprovedClaims → ReportComposition
+
+Every arrow is a narrowing, and every narrowing is deterministic. The model appears only after the
+last one, and only as connective tissue between tokens it cannot alter.
+
+The three things this module refuses to do
+------------------------------------------
+
+**It does not calculate astrology.** Not one value in a :class:`ReportSection` is computed here; each
+is a reference to a canonical fact carried by an approved claim (§3). A section that needed a number
+the snapshot does not have would be a section that cannot be built, and it fails rather than
+deriving one.
+
+**It does not let a client choose the report's shape.** The section list is
+:mod:`fate_reader.composition_registry`, versioned and server-side (§2). A request may name sections;
+the server still answers with its own list, and a missing required section is an error rather than a
+shorter document.
+
+**It does not decide whether a claim exists by reading a sentence.** Unknown token is a hard failure
+(§4, §34), not a best-effort deletion. The old pipeline's habit of removing offending sentences after
+composition is exactly what produced conclusions with their premises deleted, so the order here is
+inverted: reject the draft, retry once with the violations named, then fall back to a deterministic
+rendering that needs no model at all (§31, §32).
+
+Claim ids move to the semantic snapshot (§5)
+--------------------------------------------
+
+Phase 3D recorded that claim ids were still derived upstream from the *legacy* snapshot id, and
+deliberately did not fix it. Phase 4A is the right moment, because this is the first phase whose
+output is composed of claims rather than of prose.
+
+The migration is a **dual publication**, which §5 permits explicitly. Rewriting
+:func:`fate_reader.claims._claim_id` in place would renumber every claim in the legacy pipeline —
+the one that still serves nine topic sections and every period reading — for no benefit to them.
+Instead each claim admitted to a Phase 4A section is re-issued under a semantic id derived from
+``semantic_snapshot_id`` plus the claim's own payload, and :class:`SemanticClaimCatalogue` keeps the
+``legacy → semantic`` map so audit history survives the change. New :class:`ReportSection` records
+carry **only** semantic ids; the legacy ids remain resolvable, and are never asserted.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass, field
+
+from . import claims as fr_claims
+from . import composition_registry as cr
+from . import relevance as rel
+from . import reportability as rp
+from . import snapshot as sn
+
+# --- Vocabulary -------------------------------------------------------------------------------
+#
+# Deliberately re-declared rather than imported from :mod:`fate_reader.section2`: Phase 1's SECTION 2
+# module is a *consumer* of this contract, not its owner, and a section module owning the vocabulary
+# every other section must speak is how the four sections would drift apart.
+
+#: §6 — the four layers every interpretive subsection supports.
+LAYER_TECHNICAL = "A_TECHNICAL"
+LAYER_INTERPRETATION = "B_INTERPRETATION"
+LAYER_BAZI = "C_BAZI_CROSS_CHECK"
+LAYER_SUMMARY = "D_PLAIN_SUMMARY"
+LAYERS = (LAYER_TECHNICAL, LAYER_INTERPRETATION, LAYER_BAZI, LAYER_SUMMARY)
+
+LAYER_TITLES_VI = {
+    LAYER_TECHNICAL: "Dữ kiện / phân tích kỹ thuật",
+    LAYER_INTERPRETATION: "Luận giải Tử Vi",
+    LAYER_BAZI: "Đối chiếu Bát Tự",
+    LAYER_SUMMARY: "Tóm tắt dễ hiểu",
+}
+
+#: §6 — layer B when no sourced doctrine licenses an interpretation.
+INTERPRETATION_FACT_ONLY = "FACT_ONLY"
+INTERPRETATION_SOURCED = "SOURCED"
+INTERPRETATION_STATUSES = (INTERPRETATION_FACT_ONLY, INTERPRETATION_SOURCED)
+
+#: §9, §15, §21 — the cross-check verdicts. ``NO_DIRECT_CORRESPONDENCE`` is the honest default and
+#: the only one reachable while :data:`CROSS_SYSTEM_RULES` is empty.
+CROSS_CHECK_SUPPORTS = rel.CROSS_CHECK_SUPPORTS
+CROSS_CHECK_COMPLEMENTS = rel.CROSS_CHECK_COMPLEMENTS
+CROSS_CHECK_CONTRASTS = rel.CROSS_CHECK_CONTRASTS
+CROSS_CHECK_NO_DIRECT_CORRESPONDENCE = rel.CROSS_CHECK_NO_DIRECT_CORRESPONDENCE
+CROSS_CHECK_RESULTS = rel.CROSS_CHECK_RESULTS
+
+#: Named cross-system rules licensed for Phase 4A. **Empty, and that is a finding rather than a gap.**
+#: §21 forbids inventing "Sát Phá Tham corresponds to Seven Killings"; with no registry entry every
+#: verdict is ``NO_DIRECT_CORRESPONDENCE``, which is what the reader is told.
+CROSS_SYSTEM_RULES: dict[str, str] = {}
+
+#: Named interpretation rules licensed for Phase 4A. Also empty — §8/§13 forbid converting
+#: ``CỤC SINH MỆNH`` or ``Phúc Đức`` into meaning without one, so layer B is FACT_ONLY throughout.
+INTERPRETATION_RULES: dict[str, str] = {}
+
+#: §14 — named synthesis rules for the Mệnh–Thân–Phúc conclusion. Empty: with none, 3.4 may place the
+#: three readings side by side and may not create a technical claim of its own.
+SYNTHESIS_RULES: dict[str, str] = {}
+
+#: §24 — how a source status reaches the reader.
+SOURCE_VERIFIED = "VERIFIED"
+SOURCE_LOCKED = "LOCKED"
+SOURCE_FACT_ONLY = "FACT_ONLY"
+SOURCE_PENDING = "SOURCE_PENDING"
+SOURCE_STATUSES = (SOURCE_VERIFIED, SOURCE_LOCKED, SOURCE_FACT_ONLY, SOURCE_PENDING)
+
+#: §25 — the report's overall verdict.
+STATUS_COMPLETE = "COMPLETE"
+STATUS_COMPLETE_WITH_SOURCE_PENDING = "COMPLETE_WITH_SOURCE_PENDING"
+STATUS_ERROR = "ERROR"
+REPORT_STATUSES = (STATUS_COMPLETE, STATUS_COMPLETE_WITH_SOURCE_PENDING, STATUS_ERROR)
+
+#: §18 — words Section 4 may not use about a pattern while no verified qualification rule exists.
+#: Matched on a flattened, lowercased string, so "CÁCH MẠNH" and "cách  mạnh" are the same word.
+QUALIFICATION_WORDS_VI = (
+    "cách mạnh", "cách yếu", "bị phá", "được nâng", "phú quý", "thành công",
+    "đại phát", "hiển đạt", "tốt đẹp", "xấu xa", "hung hiểm",
+)
+
+#: Violations this module raises. Named so a test can assert *which* failure happened.
+VIOLATION_UNKNOWN_TOKEN = "UNKNOWN_CLAIM_TOKEN"
+VIOLATION_TOKEN_NOT_ALLOWED = "CLAIM_TOKEN_NOT_IN_SECTION_RELEVANCE"
+VIOLATION_LEGACY_TOKEN = "LEGACY_CLAIM_ID_IN_NEW_SECTION"
+VIOLATION_UNCLAIMED_ASSERTION = "TECHNICAL_ASSERTION_WITHOUT_CLAIM"
+VIOLATION_QUALIFICATION = "PATTERN_QUALIFICATION_WITHOUT_RULE"
+VIOLATION_SUMMARY_LEAK = "SUMMARY_CLAIM_NOT_IN_SECTION"
+VIOLATION_SOURCE_PENDING_ASSERTED = "SOURCE_PENDING_ASSERTED"
+VIOLATION_CODES = (
+    VIOLATION_UNKNOWN_TOKEN, VIOLATION_TOKEN_NOT_ALLOWED, VIOLATION_LEGACY_TOKEN,
+    VIOLATION_UNCLAIMED_ASSERTION, VIOLATION_QUALIFICATION, VIOLATION_SUMMARY_LEAK,
+    VIOLATION_SOURCE_PENDING_ASSERTED,
+)
+
+
+class CompositionError(cr.CompositionError):
+    """A report that cannot be composed. Never downgraded to a warning."""
+
+
+class UnknownClaimToken(CompositionError):
+    """§4/§34 — a token with no approved claim behind it. Hard fail, by design."""
+
+
+# --- §5: semantic claim ids ---------------------------------------------------------------------
+
+SEMANTIC_CLAIM_PREFIX = "sc_"
+CLAIM_ID_POLICY_VERSION = "FR_SEMANTIC_CLAIM_ID_v1.0"
+
+#: What Phase 3D recorded, and what this phase replaces it with. Kept as a pair so the migration is
+#: legible from the code rather than from a changelog.
+CLAIM_ID_MIGRATION_FROM = rel.CLAIM_ID_MIGRATION
+CLAIM_ID_MIGRATION_TO = "CLAIM_IDS_DERIVED_FROM_SEMANTIC_SNAPSHOT_ID"
+
+
+def semantic_claim_id(semantic_snapshot_id: str, kind: str, *, fact_ids=(), rule_id: str = "",
+                      layer_signature=None, section_role: str = "") -> str:
+    """§5 — a claim id derived from the semantic payload, not from the legacy snapshot id.
+
+    The six inputs are exactly the ones §5 lists, and the omission is as deliberate as the list: the
+    claim's **text** is not in it. Two claims saying the same thing about the same facts under the
+    same rule are the same claim however they are worded, so a rewording must not renumber the
+    document — that was the property the content-addressed legacy id already had, and losing it in
+    the migration would trade one auditing problem for another.
+    """
+    if not semantic_snapshot_id:
+        raise CompositionError("semantic claim id cần semantic_snapshot_id — §5 cấm suy từ id cũ")
+    payload = json.dumps(
+        {
+            "policy": CLAIM_ID_POLICY_VERSION,
+            "semanticSnapshotId": semantic_snapshot_id,
+            "kind": kind,
+            "factIds": sorted(str(f) for f in (fact_ids or ())),
+            "ruleId": rule_id or "",
+            "layerSignature": layer_signature or {},
+            "sectionRole": section_role or "",
+        },
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    )
+    return SEMANTIC_CLAIM_PREFIX + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+
+
+@dataclass(frozen=True)
+class SemanticClaimCatalogue:
+    """Approved claims re-issued under semantic ids, plus the map back to the legacy ones.
+
+    Both directions are kept because both are asked for. Forward answers "what is this old id now?"
+    for an auditor holding a Phase 3 artefact; backward answers "where did this come from?" for one
+    reading a Phase 4A report. Dropping either is what breaks audit history (§5).
+    """
+
+    semantic_snapshot_id: str
+    provenance_hash: str
+    by_semantic_id: dict[str, fr_claims.ApprovedClaim] = field(default_factory=dict)
+    legacy_to_semantic: dict[str, str] = field(default_factory=dict)
+    semantic_to_legacy: dict[str, str] = field(default_factory=dict)
+
+    def get(self, claim_id: str) -> fr_claims.ApprovedClaim | None:
+        return self.by_semantic_id.get(claim_id)
+
+    def semantic_for(self, legacy_claim_id: str) -> str:
+        try:
+            return self.legacy_to_semantic[legacy_claim_id]
+        except KeyError:
+            raise CompositionError(
+                f"claim {legacy_claim_id!r} chưa được migrate sang id ngữ nghĩa"
+            ) from None
+
+    def semantic_ids_for(self, legacy_claim_ids) -> tuple[str, ...]:
+        return tuple(self.semantic_for(cid) for cid in legacy_claim_ids)
+
+    def migration_map(self) -> dict:
+        return {
+            "policyVersion": CLAIM_ID_POLICY_VERSION,
+            "from": CLAIM_ID_MIGRATION_FROM,
+            "to": CLAIM_ID_MIGRATION_TO,
+            "semanticSnapshotId": self.semantic_snapshot_id,
+            "provenanceHash": self.provenance_hash,
+            "count": len(self.legacy_to_semantic),
+            "map": dict(sorted(self.legacy_to_semantic.items())),
+        }
+
+    def render(self, text: str) -> str:
+        """§4 — substitute every token, and **fail** on one that has no claim.
+
+        The legacy renderer deletes an unknown token and records the problem, which is right for a
+        pipeline whose output is checked afterwards. It is wrong here: a Phase 4A section is composed
+        *of* claims, so a token with nothing behind it means the composition is broken, and shipping
+        the sentence minus its technical clause is the "conclusion without premise" defect that the
+        render gate already had to be built to catch.
+        """
+        out: list[str] = []
+        last = 0
+        for match in fr_claims.CLAIM_TOKEN_RE.finditer(text or ""):
+            claim_id = match.group(1)
+            claim = self.by_semantic_id.get(claim_id)
+            if claim is None:
+                if claim_id in self.semantic_to_legacy or claim_id.startswith(SEMANTIC_CLAIM_PREFIX):
+                    raise UnknownClaimToken(
+                        f"token {claim_id!r} không có claim đã duyệt — §34 buộc FAIL"
+                    )
+                raise UnknownClaimToken(
+                    f"token {claim_id!r} không phải id ngữ nghĩa của Phase 4A "
+                    f"(§5: ReportSection chỉ dùng semantic claim id)"
+                )
+            out.append(text[last:match.start()])
+            out.append(claim.text_vi)
+            last = match.end()
+        out.append(text[last:])
+        return "".join(out)
+
+
+def _section_role(section_id: str, subsection: str, layer: str) -> str:
+    """The claim's semantic role in the report — one of §5's six id inputs."""
+    return f"{section_id}/{subsection}/{layer}" if subsection else f"{section_id}/{layer}"
+
+
+def migrate_claims(claim_set: fr_claims.ClaimSet, snapshot: sn.UnifiedSemanticSnapshot,
+                   roles: dict[str, str]) -> SemanticClaimCatalogue:
+    """Re-issue approved claims under semantic ids. ``roles`` maps legacy claim id → section role.
+
+    A claim with no role is still migrated, under an empty role: a claim that appears in no Phase 4A
+    section today may appear in one in Phase 4B, and leaving it out of the map would make the
+    migration incomplete in a way nothing would notice.
+    """
+    claim_set.assert_bound_to(snapshot.semantic_snapshot_id)
+    by_semantic: dict[str, fr_claims.ApprovedClaim] = {}
+    forward: dict[str, str] = {}
+    backward: dict[str, str] = {}
+    for legacy_id, claim in sorted(claim_set.approved.items()):
+        new_id = semantic_claim_id(
+            snapshot.semantic_snapshot_id, claim.kind,
+            fact_ids=claim.fact_ids, rule_id=claim.rule_id,
+            layer_signature=claim.layer_signature,
+            section_role=roles.get(legacy_id, ""),
+        )
+        if new_id in by_semantic and by_semantic[new_id].text_vi != claim.text_vi:
+            raise CompositionError(
+                f"va chạm id ngữ nghĩa {new_id}: {backward[new_id]!r} và {legacy_id!r} "
+                f"cùng payload nhưng khác nội dung"
+            )
+        migrated = fr_claims.ApprovedClaim(
+            claim_id=new_id,
+            kind=claim.kind,
+            text_vi=claim.text_vi,
+            fact_ids=claim.fact_ids,
+            rule_id=claim.rule_id,
+            rule_version=claim.rule_version,
+            source_ids=claim.source_ids,
+            layer_signature=claim.layer_signature,
+            section=claim.section,
+            snapshot_id=snapshot.semantic_snapshot_id,
+            ontology_type=claim.ontology_type,
+            concept_id=claim.concept_id,
+            reportability=claim.reportability,
+            may_reach_main_brief=claim.may_reach_main_brief,
+        )
+        by_semantic[new_id] = migrated
+        forward[legacy_id] = new_id
+        backward[new_id] = legacy_id
+    return SemanticClaimCatalogue(
+        semantic_snapshot_id=snapshot.semantic_snapshot_id,
+        provenance_hash=snapshot.provenance_hash,
+        by_semantic_id=by_semantic,
+        legacy_to_semantic=forward,
+        semantic_to_legacy=backward,
+    )
+
+
+def adopt(catalogue: SemanticClaimCatalogue, claim: fr_claims.ApprovedClaim, *,
+          section_role: str) -> fr_claims.ApprovedClaim:
+    """Admit a section-authored claim (Section 1's structure facts) into the semantic catalogue.
+
+    Section 1 and Section 2 build claims of their own rather than drawing them from
+    :func:`fate_reader.claims.build`, because the structural inputs of a chart are not propositions
+    the legacy claim set ever needed. They still go through one door, so ``every technical assertion
+    → an approved semantic claim`` holds for them exactly as it does for the rest.
+    """
+    new_id = semantic_claim_id(
+        catalogue.semantic_snapshot_id, claim.kind,
+        fact_ids=claim.fact_ids, rule_id=claim.rule_id,
+        layer_signature=claim.layer_signature, section_role=section_role,
+    )
+    migrated = fr_claims.ApprovedClaim(
+        claim_id=new_id, kind=claim.kind, text_vi=claim.text_vi, fact_ids=claim.fact_ids,
+        rule_id=claim.rule_id, rule_version=claim.rule_version, source_ids=claim.source_ids,
+        layer_signature=claim.layer_signature, section=claim.section,
+        snapshot_id=catalogue.semantic_snapshot_id, ontology_type=claim.ontology_type,
+        concept_id=claim.concept_id, reportability=claim.reportability,
+        may_reach_main_brief=claim.may_reach_main_brief,
+    )
+    existing = catalogue.by_semantic_id.get(new_id)
+    if existing is not None and existing.text_vi != migrated.text_vi:
+        raise CompositionError(f"va chạm id ngữ nghĩa {new_id} khi nhận claim của section")
+    catalogue.by_semantic_id[new_id] = migrated
+    if claim.claim_id and claim.claim_id not in catalogue.legacy_to_semantic:
+        catalogue.legacy_to_semantic[claim.claim_id] = new_id
+        catalogue.semantic_to_legacy.setdefault(new_id, claim.claim_id)
+    return migrated
+
+
+# --- §3, §6: the section records ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BaziCrossCheck:
+    """§9/§15/§21 — layer C. Always present as a slot; often ``NO_DIRECT_CORRESPONDENCE``."""
+
+    subsection: str
+    verdict: str
+    bazi_fact_ids: tuple[str, ...] = ()
+    bazi_lines_vi: tuple[str, ...] = ()
+    rule_id: str = ""
+    note_vi: str = ""
+
+    def __post_init__(self) -> None:
+        if self.verdict not in CROSS_CHECK_RESULTS:
+            raise CompositionError(f"cross-check verdict lạ: {self.verdict!r}")
+        if self.verdict != CROSS_CHECK_NO_DIRECT_CORRESPONDENCE and not self.rule_id:
+            raise CompositionError(
+                f"{self.subsection}: kết luận đối chiếu {self.verdict} mà không có quy tắc "
+                f"liên hệ hai hệ — §21 cấm tự phát hiện tương ứng"
+            )
+
+    def to_dict(self) -> dict:
+        return {"subsection": self.subsection, "verdict": self.verdict, "ruleId": self.rule_id,
+                "baziFactIds": list(self.bazi_fact_ids),
+                "baziLinesVi": list(self.bazi_lines_vi), "noteVi": self.note_vi}
+
+
+@dataclass(frozen=True)
+class PlainSummary:
+    """§22 — layer D. Built from approved claim ids, never from the chart."""
+
+    subsection: str
+    claim_ids: tuple[str, ...] = ()
+    text_vi: str = ""
+
+    def to_dict(self) -> dict:
+        return {"subsection": self.subsection, "claimIds": list(self.claim_ids),
+                "textVi": self.text_vi}
+
+
+@dataclass(frozen=True)
+class Subsection:
+    """§6 — one interpretive subsection with its four layers. Not every layer needs prose."""
+
+    number: str
+    title_vi: str
+    technical_claim_ids: tuple[str, ...] = ()
+    technical_lines_vi: tuple[str, ...] = ()
+    interpretation_claim_ids: tuple[str, ...] = ()
+    interpretation_status: str = INTERPRETATION_FACT_ONLY
+    interpretation_lines_vi: tuple[str, ...] = ()
+    cross_check: BaziCrossCheck | None = None
+    summary: PlainSummary | None = None
+    #: §11 — which facets of the palace formula were *checked*, whatever they found. Completeness is
+    #: proved by the check having happened, not by prose describing an absence.
+    facets_checked: dict = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.interpretation_status not in INTERPRETATION_STATUSES:
+            raise CompositionError(f"{self.number}: interpretation status lạ")
+        if self.interpretation_status == INTERPRETATION_SOURCED and not self.interpretation_claim_ids:
+            raise CompositionError(
+                f"{self.number}: khai SOURCED mà không có claim luận giải nào — §6 cấm"
+            )
+
+    @property
+    def approved_claim_ids(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys((*self.technical_claim_ids, *self.interpretation_claim_ids)))
+
+    def to_dict(self) -> dict:
+        return {
+            "number": self.number,
+            "titleVi": self.title_vi,
+            "technicalClaimIds": list(self.technical_claim_ids),
+            "technicalLinesVi": list(self.technical_lines_vi),
+            "interpretationClaimIds": list(self.interpretation_claim_ids),
+            "interpretationStatus": self.interpretation_status,
+            "interpretationLinesVi": list(self.interpretation_lines_vi),
+            "crossCheck": self.cross_check.to_dict() if self.cross_check else None,
+            "summary": self.summary.to_dict() if self.summary else None,
+            "facetsChecked": dict(sorted(self.facets_checked.items())),
+        }
+
+
+@dataclass(frozen=True)
+class CoreProfileSynthesis:
+    """§14 — the Mệnh–Thân–Phúc conclusion, and what it is allowed to be.
+
+    ``output_claim_ids`` is empty whenever ``synthesis_rule_ids`` is, and that is not a degenerate
+    case — it is the normal one for Phase 4A. With no named synthesis rule, 3.4 may place the three
+    readings side by side; the moment it emits an output claim it has made a technical conclusion,
+    which requires a rule that does not exist yet.
+    """
+
+    input_claim_ids: tuple[str, ...] = ()
+    synthesis_rule_ids: tuple[str, ...] = ()
+    output_claim_ids: tuple[str, ...] = ()
+    narrative_lines_vi: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.output_claim_ids and not self.synthesis_rule_ids:
+            raise CompositionError(
+                "CoreProfileSynthesis sinh claim mới mà không có quy tắc tổng hợp có tên — §14"
+            )
+
+    def to_dict(self) -> dict:
+        return {
+            "inputClaimIds": list(self.input_claim_ids),
+            "synthesisRuleIds": list(self.synthesis_rule_ids),
+            "outputClaimIds": list(self.output_claim_ids),
+            "narrativeLinesVi": list(self.narrative_lines_vi),
+        }
+
+
+@dataclass(frozen=True)
+class ReportSection:
+    """§3 — one composed section, built from a :class:`SectionRelevanceSet` and nothing else."""
+
+    section_id: str
+    title_vi: str
+    semantic_snapshot_id: str
+    provenance_hash: str
+    relevance_set_id: str
+    technical_claim_ids: tuple[str, ...] = ()
+    interpretation_claim_ids: tuple[str, ...] = ()
+    bazi_cross_check: BaziCrossCheck | None = None
+    summary_claim_ids: tuple[str, ...] = ()
+    completeness: str = rel.ERROR
+    source_status: str = SOURCE_PENDING
+    subsections: tuple[Subsection, ...] = ()
+    synthesis: CoreProfileSynthesis | None = None
+    #: Assertions the section refused to make, each with the reason. §25 collects them.
+    blocked_assertions: tuple[str, ...] = ()
+    source_pending_components: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.completeness not in rel.COMPLETENESS_STATES:
+            raise CompositionError(f"{self.section_id}: completeness lạ {self.completeness!r}")
+        if self.source_status not in SOURCE_STATUSES:
+            raise CompositionError(f"{self.section_id}: source status lạ {self.source_status!r}")
+        if not self.semantic_snapshot_id:
+            raise CompositionError(f"{self.section_id}: thiếu semantic_snapshot_id")
+        for claim_id in (*self.technical_claim_ids, *self.interpretation_claim_ids,
+                         *self.summary_claim_ids):
+            if not claim_id.startswith(SEMANTIC_CLAIM_PREFIX):
+                raise CompositionError(
+                    f"{self.section_id}: claim id {claim_id!r} không phải id ngữ nghĩa — "
+                    f"§5 buộc ReportSection mới dùng semantic claim id"
+                )
+        leak = set(self.summary_claim_ids) - set(self.technical_claim_ids) - set(
+            self.interpretation_claim_ids)
+        if leak:
+            raise CompositionError(
+                f"{self.section_id}: tóm tắt dùng claim ngoài section {sorted(leak)} — §22"
+            )
+
+    def to_dict(self) -> dict:
+        return {
+            "sectionId": self.section_id,
+            "titleVi": self.title_vi,
+            "semanticSnapshotId": self.semantic_snapshot_id,
+            "provenanceHash": self.provenance_hash,
+            "relevanceSetId": self.relevance_set_id,
+            "technicalClaimIds": list(self.technical_claim_ids),
+            "interpretationClaimIds": list(self.interpretation_claim_ids),
+            "baziCrossCheck": self.bazi_cross_check.to_dict() if self.bazi_cross_check else None,
+            "summaryClaimIds": list(self.summary_claim_ids),
+            "completeness": self.completeness,
+            "sourceStatus": self.source_status,
+            "subsections": [s.to_dict() for s in self.subsections],
+            "synthesis": self.synthesis.to_dict() if self.synthesis else None,
+            "blockedAssertions": list(self.blocked_assertions),
+            "sourcePendingComponents": list(self.source_pending_components),
+        }
+
+
+@dataclass(frozen=True)
+class ReportCompositionStatus:
+    """§25 — whether the report is complete, and what it withheld."""
+
+    composition_version: str
+    required_sections: tuple[str, ...] = ()
+    completed_sections: tuple[str, ...] = ()
+    incomplete_sections: tuple[str, ...] = ()
+    source_pending_components: tuple[str, ...] = ()
+    blocked_assertions: tuple[str, ...] = ()
+    status: str = STATUS_ERROR
+
+    def __post_init__(self) -> None:
+        if self.status not in REPORT_STATUSES:
+            raise CompositionError(f"report status lạ: {self.status!r}")
+
+    def to_dict(self) -> dict:
+        return {
+            "compositionVersion": self.composition_version,
+            "requiredSections": list(self.required_sections),
+            "completedSections": list(self.completed_sections),
+            "incompleteSections": list(self.incomplete_sections),
+            "sourcePendingComponents": list(self.source_pending_components),
+            "blockedAssertions": list(self.blocked_assertions),
+            "status": self.status,
+        }
+
+
+def report_status(sections: "list[ReportSection]",
+                  definition: cr.ReportCompositionDefinition | None = None
+                  ) -> ReportCompositionStatus:
+    """§25 — source-pending alone does not make a report unusable, a missing section does.
+
+    The distinction is the whole point. A report that correctly withheld an unsupported assertion is
+    *finished*; a report missing SECTION 3 is broken. Collapsing the two would either publish a
+    truncated report as healthy or refuse a perfectly good one for citing a page nobody has locked.
+    """
+    definition = definition or cr.DEFINITION
+    built = {section.section_id: section for section in sections}
+    completed: list[str] = []
+    incomplete: list[str] = []
+    pending: list[str] = []
+    blocked: list[str] = []
+    for section_id in definition.required_sections:
+        section = built.get(section_id)
+        if section is None or section.completeness == rel.ERROR:
+            incomplete.append(section_id)
+            continue
+        completed.append(section_id)
+    for section in sections:
+        pending.extend(section.source_pending_components)
+        blocked.extend(section.blocked_assertions)
+
+    if incomplete:
+        status = STATUS_ERROR
+    elif pending or blocked:
+        status = STATUS_COMPLETE_WITH_SOURCE_PENDING
+    else:
+        status = STATUS_COMPLETE
+    return ReportCompositionStatus(
+        composition_version=definition.version,
+        required_sections=definition.required_sections,
+        completed_sections=tuple(completed),
+        incomplete_sections=tuple(incomplete),
+        source_pending_components=tuple(sorted(set(pending))),
+        blocked_assertions=tuple(sorted(set(blocked))),
+        status=status,
+    )
+
+
+# --- §24: what a source status means for the reader ---------------------------------------------
+
+
+def source_status_for(relevance_set: rel.SectionRelevanceSet) -> str:
+    """§24 — a status the reader can act on, derived; never a code pasted into the prose."""
+    if relevance_set.completeness == rel.ERROR:
+        return SOURCE_PENDING
+    if relevance_set.completeness == rel.PARTIAL_SOURCE_PENDING:
+        return SOURCE_PENDING
+    if relevance_set.completeness == rel.PARTIAL_UNSUPPORTED:
+        return SOURCE_FACT_ONLY
+    return SOURCE_LOCKED
+
+
+# --- §4, §31, §34: draft validation and the deterministic fallback ------------------------------
+
+
+def _flatten(text: str) -> str:
+    import unicodedata  # noqa: PLC0415 — only needed on this path
+    return " ".join(unicodedata.normalize("NFC", (text or "")).lower().split())
+
+
+def qualification_violations(text: str) -> list[str]:
+    """§18 — Section 4 says what is present and where it acts, never how good it is."""
+    flat = _flatten(text)
+    return [word for word in QUALIFICATION_WORDS_VI if word in flat]
+
+
+def validate_draft(text: str, *, catalogue: SemanticClaimCatalogue,
+                   allowed_claim_ids, forbid_qualification: bool = False) -> list[dict]:
+    """Every reason this draft may not ship, named. Empty list means it may.
+
+    Order matters here: the unknown-token check runs first, because a draft that references a claim
+    nobody approved is not a draft with a fixable wording problem — there is no sentence to keep.
+    """
+    problems: list[dict] = []
+    allowed = set(allowed_claim_ids)
+    for claim_id in fr_claims.token_ids(text or ""):
+        if not claim_id.startswith(SEMANTIC_CLAIM_PREFIX):
+            problems.append({"code": VIOLATION_LEGACY_TOKEN, "claimId": claim_id})
+            continue
+        if catalogue.get(claim_id) is None:
+            problems.append({"code": VIOLATION_UNKNOWN_TOKEN, "claimId": claim_id})
+            continue
+        if claim_id not in allowed:
+            problems.append({"code": VIOLATION_TOKEN_NOT_ALLOWED, "claimId": claim_id})
+    if forbid_qualification:
+        for word in qualification_violations(text):
+            problems.append({"code": VIOLATION_QUALIFICATION, "term": word})
+    return problems
+
+
+def compose_narrative(draft_fn, *, catalogue: SemanticClaimCatalogue, allowed_claim_ids,
+                      fallback_lines, forbid_qualification: bool = False) -> dict:
+    """§31/§32 — reject, retry once with the violations, then render deterministically.
+
+    ``draft_fn(violations) -> str`` is the only place a model may appear in a Phase 4A section, and
+    it is optional: pass ``None`` and the section is composed with no model at all, which is what
+    :func:`deterministic_section_lines` relies on. A model failure — an exception, an empty draft, a
+    second invalid attempt — costs the reader connective prose, never a technically valid report.
+    """
+    attempts: list[dict] = []
+    if draft_fn is not None:
+        violations: list[dict] = []
+        for attempt in range(2):
+            try:
+                draft = draft_fn(violations)
+            except Exception as exc:  # noqa: BLE001 — a model failure is never fatal here (§32)
+                attempts.append({"attempt": attempt + 1, "error": str(exc)})
+                break
+            violations = validate_draft(
+                draft, catalogue=catalogue, allowed_claim_ids=allowed_claim_ids,
+                forbid_qualification=forbid_qualification)
+            attempts.append({"attempt": attempt + 1, "violations": list(violations)})
+            if not violations and (draft or "").strip():
+                return {"source": "MODEL", "textVi": catalogue.render(draft),
+                        "raw": draft, "attempts": attempts}
+    lines = tuple(fallback_lines)
+    return {"source": "DETERMINISTIC", "textVi": "\n".join(lines), "raw": "\n".join(lines),
+            "attempts": attempts}
+
+
+def deterministic_section_lines(section: ReportSection) -> list[str]:
+    """§32 — the whole section, renderable with no model in the process.
+
+    Headings, the technical claims as the engine wrote them, the Bát Tự block and the plain summary.
+    It is not a degraded mode that gets fixed later; it is the floor every section has to stand on,
+    which is why the composition builds it whether or not a model is ever called.
+    """
+    lines: list[str] = [f"{section.title_vi}"]
+    for sub in section.subsections:
+        lines.append(f"{sub.number} {sub.title_vi}")
+        lines.append(f"A. {LAYER_TITLES_VI[LAYER_TECHNICAL]}")
+        lines.extend(f"• {text}" for text in sub.technical_lines_vi)
+        lines.append(f"B. {LAYER_TITLES_VI[LAYER_INTERPRETATION]} [{sub.interpretation_status}]")
+        lines.extend(sub.interpretation_lines_vi)
+        if sub.cross_check is not None:
+            lines.append(f"C. {LAYER_TITLES_VI[LAYER_BAZI]}")
+            lines.extend(sub.cross_check.bazi_lines_vi)
+            if sub.cross_check.note_vi:
+                lines.append(sub.cross_check.note_vi)
+        if sub.summary is not None:
+            lines.append(f"D. {LAYER_TITLES_VI[LAYER_SUMMARY]}")
+            lines.append(sub.summary.text_vi)
+    if section.synthesis is not None:
+        lines.extend(section.synthesis.narrative_lines_vi)
+    return lines
+
+
+# --- Bát Tự, once, for every section that needs the slot ----------------------------------------
+
+
+def bazi_cross_check(subsection: str, bazi_set: rel.SectionRelevanceSet, *,
+                     lines_vi=()) -> BaziCrossCheck:
+    """§9/§15/§21 — the slot is mandatory; the verdict is honest.
+
+    The facts come from Phase 3D's ``BAZI_CROSS_CHECK`` selection and nowhere else, so no section
+    can quietly widen what Bát Tự it quotes. With :data:`CROSS_SYSTEM_RULES` empty the verdict is
+    always ``NO_DIRECT_CORRESPONDENCE``, and the note says that in the reader's language rather than
+    printing the enum (§9).
+    """
+    rule_id = CROSS_SYSTEM_RULES.get(subsection, "")
+    fact_ids: list[str] = []
+    for record in bazi_set.bazi_records:
+        for fact_id in record.fact_ids:
+            if fact_id not in fact_ids:
+                fact_ids.append(fact_id)
+    note = ("Hai hệ được trình bày song song; bộ quy tắc hiện chưa có quy tắc đủ nguồn để hợp nhất "
+            "chúng thành một kết luận chung.")
+    return BaziCrossCheck(
+        subsection=subsection,
+        verdict=(CROSS_CHECK_NO_DIRECT_CORRESPONDENCE if not rule_id
+                 else CROSS_CHECK_SUPPORTS),
+        bazi_fact_ids=tuple(fact_ids),
+        bazi_lines_vi=tuple(lines_vi),
+        rule_id=rule_id,
+        note_vi=note if not rule_id else "",
+    )
+
+
+def plain_summary(subsection: str, claim_records) -> PlainSummary:
+    """§22 — a paraphrase whose vocabulary is bounded by the claims it was given.
+
+    It receives claim ids and approved text, never the chart, so there is no path by which it could
+    reach a star, a hóa, a palace or a pattern its subsection did not already license. The wording is
+    deliberately non-committal: a summary may not raise certainty (§22), so it neither adds a modal
+    nor removes the engine's.
+    """
+    records = list(claim_records)
+    if not records:
+        return PlainSummary(subsection=subsection, claim_ids=(),
+                            text_vi="Mục này chưa có dữ kiện đã duyệt để tóm tắt.")
+    ids = tuple(record.claim_id for record in records)
+    body = "; ".join(record.text_vi.rstrip(".") for record in records[:6])
+    more = "" if len(records) <= 6 else f" (và {len(records) - 6} dữ kiện nữa trong phần kỹ thuật)"
+    return PlainSummary(
+        subsection=subsection, claim_ids=ids,
+        text_vi=f"Tóm lại, phần này dựa trên các dữ kiện: {body}{more}.",
+    )
+
+
+# --- Orchestration ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CompositionContext:
+    """Everything a section builder is allowed to read. Note what is *not* here: a model."""
+
+    chart: dict
+    snapshot: sn.UnifiedSemanticSnapshot
+    claim_set: fr_claims.ClaimSet
+    relevance_sets: dict
+    catalogue: SemanticClaimCatalogue
+    definition: cr.ReportCompositionDefinition
+
+    def relevance(self, section_id: str) -> rel.SectionRelevanceSet:
+        try:
+            return self.relevance_sets[section_id]
+        except KeyError:
+            raise CompositionError(f"chưa có SectionRelevanceSet cho {section_id!r}") from None
+
+    def bazi(self) -> rel.SectionRelevanceSet:
+        return self.relevance(rel.SECTION_BAZI_CROSS_CHECK)
+
+    def claims_for(self, relevance_set: rel.SectionRelevanceSet, *, summary: bool = False
+                   ) -> list[fr_claims.ApprovedClaim]:
+        """The section's admitted claims, as semantic records, in a deterministic order.
+
+        Anything the relevance set allowed but that carries a ``DIAGNOSTIC_ONLY`` reportability is
+        dropped here as well as there (§20): the engine has two chances to keep a diagnostic concept
+        out of a narrative, and it takes both.
+        """
+        ids = relevance_set.summary_allowed_claim_ids if summary else relevance_set.allowed_claim_ids
+        out: list[fr_claims.ApprovedClaim] = []
+        for legacy_id in ids:
+            semantic_id = self.catalogue.legacy_to_semantic.get(legacy_id)
+            if semantic_id is None:
+                continue
+            claim = self.catalogue.by_semantic_id[semantic_id]
+            if claim.reportability == rp.DIAGNOSTIC_ONLY or not claim.may_reach_main_brief:
+                continue
+            out.append(claim)
+        out.sort(key=lambda c: (c.kind, c.text_vi, c.claim_id))
+        return out
+
+
+def build_context(chart: dict, *, claim_set: fr_claims.ClaimSet | None = None,
+                  snapshot: sn.UnifiedSemanticSnapshot | None = None) -> CompositionContext:
+    built = snapshot or sn.build(chart)
+    claim_set = claim_set or fr_claims.build(chart)
+    sets = rel.build_all(built, chart, claim_set=claim_set)
+    roles: dict[str, str] = {}
+    for section_id, relevance_set in sets.items():
+        for claim_id in relevance_set.allowed_claim_ids:
+            roles.setdefault(claim_id, _section_role(section_id, "", LAYER_TECHNICAL))
+    catalogue = migrate_claims(claim_set, built, roles)
+    return CompositionContext(chart=chart, snapshot=built, claim_set=claim_set,
+                              relevance_sets=sets, catalogue=catalogue,
+                              definition=cr.DEFINITION)
+
+
+def build_report(chart: dict, *, claim_set: fr_claims.ClaimSet | None = None,
+                 snapshot: sn.UnifiedSemanticSnapshot | None = None,
+                 requested_sections=None) -> dict:
+    """``NEW_FRAMEWORK_V1`` — Sections 1–4, composed. The old pipeline is untouched (§27).
+
+    Section builders are imported here rather than at module load so that each of them may import
+    this module for the shared records without a cycle.
+    """
+    from . import section1, section3, section4  # noqa: PLC0415 — see docstring
+    from . import section2_adapter
+
+    ctx = build_context(chart, claim_set=claim_set, snapshot=snapshot)
+    order = ctx.definition.assert_client_selection(requested_sections)
+    builders = {
+        cr.SECTION_INPUT_AND_STRUCTURE: section1.build,
+        cr.SECTION_FOUNDATION: section2_adapter.build,
+        cr.SECTION_CORE_MENH_THAN_PHUC: section3.build,
+        cr.SECTION_PATTERNS_AND_HIGHLIGHTS: section4.build,
+    }
+    sections: list[ReportSection] = []
+    for section_id in order:
+        build = builders.get(section_id)
+        if build is None:
+            raise CompositionError(f"composition khai section {section_id!r} mà chưa có builder")
+        sections.append(build(ctx))
+
+    status = report_status(sections, ctx.definition)
+    return {
+        "framework": cr.FRAMEWORK_NEW,
+        "composition": ctx.definition.to_dict(),
+        "compositionRegistryHash": cr.registry_hash(),
+        "semanticSnapshotId": ctx.snapshot.semantic_snapshot_id,
+        "provenanceHash": ctx.snapshot.provenance_hash,
+        "reportBuildId": ctx.snapshot.report_build_id,
+        "claimIdMigration": ctx.catalogue.migration_map(),
+        "sections": [section.to_dict() for section in sections],
+        "status": status.to_dict(),
+        "_sectionObjects": sections,
+        "_context": ctx,
+    }
+
+
+def render_lines(report: dict) -> list[str]:
+    """The whole report as document lines, with no model involved (§32)."""
+    lines: list[str] = []
+    for section in report["_sectionObjects"]:
+        lines.extend(deterministic_section_lines(section))
+    return lines

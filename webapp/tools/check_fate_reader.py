@@ -9536,6 +9536,407 @@ def check_phase3d_relevance() -> None:
     )
 
 
+def check_phase4a_composition() -> None:
+    """Phase 4A §33–§39 — the report is composed of claims, and the server owns its shape.
+
+    Every check here is the executable form of one paragraph of the Phase 4A brief, and the ones
+    that look pedantic are the ones that caught something. ``check_section1_no_recalculation`` is the
+    clearest example: it does not assert that Section 1 prints the right ``cục``, it asserts that the
+    printed value *is* the snapshot's value and that mutating the prose cannot move it — because a
+    section which merely happens to agree with the snapshot today is a section that can silently stop
+    agreeing tomorrow.
+    """
+    from fate_reader import (  # noqa: PLC0415 — Phase 4A modules, imported where they are used
+        composition as cmp, composition_registry as creg, palace_context as pc,
+        pattern_registry_v2 as v2, relevance as rl, reportability as rp, section1, section3,
+        section4, snapshot as sn,
+    )
+
+    chart = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    built = sn.build(chart)
+    report = cmp.build_report(chart)
+    sections = {s.section_id: s for s in report["_sectionObjects"]}
+    ctx = report["_context"]
+    catalogue = ctx.catalogue
+
+    # --- §33: the server owns the composition ---------------------------------------------------
+
+    definition = creg.DEFINITION
+    check(definition.sections == ("INPUT_AND_STRUCTURE", "FOUNDATION", "CORE_MENH_THAN_PHUC",
+                                  "PATTERNS_AND_HIGHLIGHTS"),
+          f"4A §33: thứ tự section do server quyết định, đang là {definition.sections}")
+    check(definition.required_sections == definition.sections,
+          "4A §33: cả bốn section của Phase 4A đều phải là bắt buộc")
+    check([s.section_id for s in report["_sectionObjects"]] == list(definition.sections),
+          "4A §33: báo cáo dựng không đúng thứ tự server khai")
+
+    def _rejects(requested, why: str) -> None:
+        try:
+            definition.assert_client_selection(requested)
+        except creg.CompositionError:
+            return
+        check(False, f"4A §33: {why}")
+
+    _rejects(["INPUT_AND_STRUCTURE"], "client bỏ được section bắt buộc")
+    _rejects(list(definition.sections) + ["INPUT_AND_STRUCTURE"], "section id lặp lại vẫn được nhận")
+    _rejects(list(definition.sections) + ["NO_SUCH_SECTION"], "section id lạ vẫn được nhận")
+    check(definition.assert_client_selection(list(reversed(definition.sections)))
+          == definition.sections,
+          "4A §33: client đảo thứ tự mà server không áp lại thứ tự của mình")
+
+    # The composition version has to reach report_build_id, and must reach *nothing else*. §26 wants
+    # exactly one of the three identities to move, so both halves are asserted.
+    check(sn.REPORT_COMPOSITION_VERSION == creg.COMPOSITION_VERSION_ID,
+          "4A §33: snapshot không dùng chung phiên bản composition với registry")
+    baseline = sn.digest({
+        "semantic": built.semantic_snapshot_id, "provenance": built.provenance_hash,
+        "composition": sn.REPORT_COMPOSITION_VERSION, "compositionRegistry": creg.registry_hash(),
+        "narrative": sn.NARRATIVE_POLICY_VERSION, "claimRenderer": sn.CLAIM_RENDERER_VERSION,
+    })
+    moved = sn.digest({
+        "semantic": built.semantic_snapshot_id, "provenance": built.provenance_hash,
+        "composition": sn.REPORT_COMPOSITION_VERSION, "compositionRegistry": "0" * 16,
+        "narrative": sn.NARRATIVE_POLICY_VERSION, "claimRenderer": sn.CLAIM_RENDERER_VERSION,
+    })
+    check(baseline == built.report_build_id,
+          "4A §33: report_build_id không gồm hash registry composition")
+    check(moved != built.report_build_id,
+          "4A §33: đổi nội dung composition mà report_build_id không đổi")
+    # §26 frozen: Phase 3C's identities for this fixture, which Phase 4A must not have moved.
+    check(built.semantic_snapshot_id == "463fe46fbe7009b7",
+          f"4A §26: semantic_snapshot_id đã đổi ({built.semantic_snapshot_id}) — dữ kiện tử vi "
+          f"không được thay đổi trong Phase 4A, phải dừng lại và điều tra")
+    check(built.provenance_hash == "0a16e798eabf3520",
+          f"4A §26: provenance_hash đã đổi ({built.provenance_hash}) mà registry nguồn không đổi")
+    check(built.report_build_id != "e4929b3ebd203252",
+          "4A §26: report_build_id PHẢI đổi vì composition và narrative policy đã đổi")
+
+    # --- §5: claim ids migrated to the semantic snapshot ----------------------------------------
+
+    check(catalogue.semantic_snapshot_id == built.semantic_snapshot_id,
+          "4A §5: catalogue claim không gắn với semantic_snapshot_id hiện hành")
+    check(len(catalogue.legacy_to_semantic) >= len(ctx.claim_set.approved),
+          "4A §5: migration map không phủ hết claim đã duyệt — lịch sử audit bị đứt")
+    other = sn.build(tuvi.build_chart(5, 2, 1992, 5, "nam", 2026).to_dict())
+    same_payload = dict(kind="STAR_POSITION", fact_ids=("f1",), rule_id="R1",
+                        layer_signature={"layers": ["NATAL"]}, section_role="S/1/A")
+    check(cmp.semantic_claim_id(built.semantic_snapshot_id, **same_payload)
+          != cmp.semantic_claim_id(other.semantic_snapshot_id, **same_payload),
+          "4A §5: hai lá số khác nhau sinh cùng một semantic claim id — id không suy từ snapshot")
+    check(cmp.semantic_claim_id(built.semantic_snapshot_id, **same_payload)
+          == cmp.semantic_claim_id(built.semantic_snapshot_id, **same_payload),
+          "4A §5: semantic claim id không tất định")
+    try:
+        cmp.semantic_claim_id("", **same_payload)
+        check(False, "4A §5: sinh được claim id khi không có semantic_snapshot_id")
+    except cmp.CompositionError:
+        pass
+
+    # --- §34: claim-first, and an unknown token is a hard failure -------------------------------
+
+    for section in report["_sectionObjects"]:
+        for claim_id in (*section.technical_claim_ids, *section.summary_claim_ids):
+            check(claim_id.startswith(cmp.SEMANTIC_CLAIM_PREFIX),
+                  f"4A §5: {section.section_id} còn dùng claim id cũ {claim_id}")
+            check(catalogue.get(claim_id) is not None,
+                  f"4A §34: {section.section_id} tham chiếu claim {claim_id} không có trong tập duyệt")
+        for sub in section.subsections:
+            approved_text = {catalogue.get(cid).text_vi for cid in sub.technical_claim_ids}
+            # §34 — no orphan technical assertion. The only line allowed to stand without a claim is
+            # the one that asserts nothing *about the chart*: the note that Phase 3D selected no
+            # highlight, which is a statement about the engine. An exclusion list here is precisely
+            # how an orphan would hide, and one did — the Thân placement shipped as a bare line until
+            # this check stopped forgiving it.
+            extra = [
+                line for line in sub.technical_lines_vi
+                if line not in approved_text
+                and not any(text.rstrip(".") in line for text in approved_text)
+                and line != "Phase 3D chưa chọn cấu trúc nào vào nhóm nổi bật cho lá số này."
+            ]
+            check(not extra,
+                  f"4A §34: {section.section_id}/{sub.number} có mệnh đề kỹ thuật không claim nào "
+                  f"đỡ: {extra[:2]}")
+            if sub.summary is not None:
+                leak = set(sub.summary.claim_ids) - set(sub.approved_claim_ids)
+                check(not leak,
+                      f"4A §22: {section.section_id}/{sub.number} tóm tắt dùng claim ngoài mục "
+                      f"{sorted(leak)}")
+
+    real_id = sections["INPUT_AND_STRUCTURE"].technical_claim_ids[0]
+    check(catalogue.render(f"X {claims.claim_token(real_id)} Y").strip().startswith("X "),
+          "4A §4: renderer không thay được token hợp lệ")
+    for bad in (f"{cmp.SEMANTIC_CLAIM_PREFIX}deadbeefdead", "c_5e46f3ed20ee"):
+        try:
+            catalogue.render(f"Câu có {claims.claim_token(bad)} bên trong.")
+            check(False, f"4A §34: token lạ {bad} không FAIL — renderer đã nuốt mất mệnh đề")
+        except cmp.UnknownClaimToken:
+            pass
+
+    problems = cmp.validate_draft(
+        f"A {claims.claim_token('c_5e46f3ed20ee')} B", catalogue=catalogue,
+        allowed_claim_ids=(real_id,))
+    check(any(p["code"] == cmp.VIOLATION_LEGACY_TOKEN for p in problems),
+          "4A §5: draft dùng claim id cũ mà không bị chặn")
+    problems = cmp.validate_draft(
+        f"A {claims.claim_token(real_id)} B", catalogue=catalogue, allowed_claim_ids=())
+    check(any(p["code"] == cmp.VIOLATION_TOKEN_NOT_ALLOWED for p in problems),
+          "4A §20: draft chèn claim ngoài tập liên quan của section mà không bị chặn")
+
+    # §31/§32 — a model that keeps failing costs prose, never the report.
+    def _always_bad(_violations):
+        return f"Sai {claims.claim_token('c_nope')} rồi."
+
+    out = cmp.compose_narrative(_always_bad, catalogue=catalogue, allowed_claim_ids=(real_id,),
+                                fallback_lines=("Bản dựng tất định.",))
+    check(out["source"] == "DETERMINISTIC" and len(out["attempts"]) == 2,
+          f"4A §31: draft sai phải bị từ chối, thử lại đúng MỘT lần rồi rơi về bản tất định, "
+          f"đang là {out['source']}/{len(out['attempts'])} lượt")
+
+    def _raises(_violations):
+        raise RuntimeError("model down")
+
+    out = cmp.compose_narrative(_raises, catalogue=catalogue, allowed_claim_ids=(real_id,),
+                                fallback_lines=("Bản dựng tất định.",))
+    check(out["source"] == "DETERMINISTIC",
+          "4A §32: mô hình hỏng vẫn phải ra được báo cáo hợp lệ về kỹ thuật")
+    check(all(cmp.deterministic_section_lines(s) for s in report["_sectionObjects"]),
+          "4A §32: có section không dựng được nếu không có mô hình")
+
+    # --- §35: SECTION 1 echoes the snapshot and cannot recalculate -------------------------------
+
+    values = section1.structure_values(chart)
+    identity = built.input_identity
+    check(values["lunarDay"] == identity["lunar"]["day"]
+          and values["lunarMonth"] == identity["lunar"]["month"]
+          and values["lunarYear"] == identity["lunar"]["year"],
+          "4A §35: ngày âm lịch của Section 1 không khớp UnifiedSemanticSnapshot")
+    check(values["hourBranch"] == identity["hourBranch"],
+          "4A §35: chi giờ của Section 1 không khớp snapshot")
+    check(values["gender"] == identity["gender"],
+          "4A §35: giới tính của Section 1 không khớp snapshot")
+    check(values["locationUsed"] is False and values["timezoneUsed"] is False,
+          "4A §7: Section 1 phải nói rõ lá số không dùng kinh độ/múi giờ")
+    check(values["cucName"] == chart["cucName"] and values["cuc"] == chart["cuc"],
+          "4A §35: cục của Section 1 không khớp lá số")
+
+    section_one = sections["INPUT_AND_STRUCTURE"]
+    check(section_one.interpretation_claim_ids == (),
+          "4A §7: Section 1 không được có lớp luận giải")
+    mutated = dict(chart)
+    mutated["highlights"] = dict(chart["highlights"])
+    mutated["highlights"]["menhStars"] = ["KHÔNG PHẢI SAO NÀY"]
+    check(section1.structure_values(mutated)["cucName"] == values["cucName"],
+          "4A §35: đổi phần văn/tóm lược lại đổi được giá trị kỹ thuật của Section 1")
+
+    # --- §36: SECTION 2 ---------------------------------------------------------------------------
+
+    foundation_section = sections["FOUNDATION"]
+    numbers = [sub.number for sub in foundation_section.subsections]
+    check(numbers == ["2.1", "2.2", "2.3", "2.4"],
+          f"4A §8: Section 2 phải có đủ bốn tiểu mục, đang là {numbers}")
+    text_2_1 = " ".join(foundation_section.subsections[0].technical_lines_vi)
+    check("Âm Nữ" in text_2_1 and "thuận" in text_2_1,
+          f"4A §36: YinYangProfile của lá số 6/5/1987 nữ phải là Âm Nữ / thuận, đang là {text_2_1!r}")
+    text_2_2 = " ".join(foundation_section.subsections[1].technical_lines_vi)
+    check("Hỏa" in text_2_2 and "Mộc" in text_2_2,
+          f"4A §36: quan hệ Mệnh–Cục phải nêu đủ hai hành, đang là {text_2_2!r}")
+    check("thuận lợi" not in text_2_2,
+          "4A §8: CỤC SINH MỆNH bị tự động dịch thành 'cuộc đời thuận lợi' mà không có quy tắc")
+    for sub in foundation_section.subsections:
+        check(sub.interpretation_status == cmp.INTERPRETATION_FACT_ONLY,
+              f"4A §36: {sub.number} khai luận giải SOURCED trong khi chưa có quy tắc có nguồn")
+    tu_hoa_claims = [catalogue.get(cid) for cid in foundation_section.subsections[3].technical_claim_ids]
+    for claim in tu_hoa_claims:
+        layers = tuple((claim.layer_signature or {}).get("layers") or ())
+        check(layers == ("NATAL",),
+              f"4A §36: tứ hóa 2.4 lẫn lớp vận — {claim.text_vi!r} mang lớp {layers}")
+    check(all("Chang Sheng" not in line and "Bát Tự" not in line
+              for line in foundation_section.subsections[2].technical_lines_vi),
+          "4A §36: vòng Tràng Sinh Tử Vi bị lẫn Trường Sinh Bát Tự")
+
+    # --- §37: SECTION 3 ---------------------------------------------------------------------------
+
+    core = sections["CORE_MENH_THAN_PHUC"]
+    numbers = [sub.number for sub in core.subsections]
+    check(numbers == ["3.1", "3.2", "3.3", "3.4"],
+          f"4A §10: Section 3 phải có 3.1–3.4, đang là {numbers}")
+    for sub in core.subsections[:3]:
+        checked = sub.facets_checked
+        missing = [name for name in pc.FACET_NAMES if name not in checked]
+        check(not missing,
+              f"4A §11/§37: {sub.number} không chứng minh đã kiểm facet {missing}")
+        not_evaluated = [n for n, status in checked.items() if status == pc.STATUS_NOT_EVALUATED]
+        check(not not_evaluated,
+              f"4A §11: {sub.number} còn facet chưa ai kiểm: {not_evaluated}")
+    than_lines = " ".join(core.subsections[1].technical_lines_vi
+                          + core.subsections[1].interpretation_lines_vi)
+    check("30" not in than_lines or "KHÔNG" in than_lines,
+          "4A §12: Section 3.2 dùng luật cứng 'Mệnh trước 30 / Thân sau 30'")
+    check("THAN_AS_LIFE_AFTER_THIRTY" in core.blocked_assertions,
+          "4A §12: Section 3 không ghi nhận đã từ chối luật mốc 30 tuổi")
+    for blocked in section3.PHUC_BLOCKED_ASSERTIONS:
+        check(blocked in core.blocked_assertions,
+              f"4A §13: Section 3 không ghi nhận đã từ chối kết luận {blocked}")
+    phuc_text = " ".join(core.subsections[2].technical_lines_vi)
+    for forbidden in ("thọ", "tổ tiên", "nghiệp"):
+        check(forbidden not in phuc_text,
+              f"4A §13: Phúc Đức bị tự động chuyển thành kết luận {forbidden!r} mà không có quy tắc")
+    check(core.synthesis is not None and core.synthesis.output_claim_ids == (),
+          "4A §14: 3.4 sinh claim kỹ thuật mới trong khi chưa có quy tắc tổng hợp có tên")
+    check(core.synthesis.synthesis_rule_ids == tuple(sorted(cmp.SYNTHESIS_RULES)),
+          "4A §14: 3.4 khai quy tắc tổng hợp không có trong registry")
+    diagnostic_terms = set(rp.diagnostic_only_terms())
+    core_text = " ".join(
+        line for sub in core.subsections
+        for line in (*sub.technical_lines_vi, *sub.interpretation_lines_vi))
+    for term in diagnostic_terms:
+        check(term not in core_text,
+              f"4A §37: khái niệm DIAGNOSTIC_ONLY {term!r} rò vào Section 3")
+
+    # --- §38: SECTION 4 ---------------------------------------------------------------------------
+
+    patterns_section = sections["PATTERNS_AND_HIGHLIGHTS"]
+    section4_text = " ".join(
+        line for sub in patterns_section.subsections
+        for line in (*sub.technical_lines_vi, *sub.interpretation_lines_vi))
+    for claim_id in patterns_section.technical_claim_ids:
+        claim = catalogue.get(claim_id)
+        if not claim.ontology_type:
+            continue
+        check(claim.ontology_type in section4.NARRATIVE_TYPES,
+              f"4A §38: Section 4 kể loại {claim.ontology_type} không được vào bản luận")
+        check(claim.reportability != rp.DIAGNOSTIC_ONLY,
+              f"4A §38: khái niệm DIAGNOSTIC_ONLY {claim.concept_id} vào bản luận")
+    for term in diagnostic_terms:
+        check(term not in section4_text,
+              f"4A §38: bộ sao chẩn đoán {term!r} vào bản luận Section 4")
+    for term in v2.DEPRECATED_ASSERTION_TERMS:
+        check(term not in section4_text,
+              f"4A §38: tên khái niệm V1 đã nghỉ {term!r} còn trong Section 4")
+    for term in diagnostic_terms:
+        check(not claims.rendered_as_named_pattern(section4_text, term),
+              f"4A §17: {term!r} bị viết như một 'cách'")
+    offending = cmp.qualification_violations(section4_text)
+    check(not offending,
+          f"4A §18: Section 4 dùng chữ định phẩm {offending} khi chưa có quy tắc đã kiểm chứng")
+    for blocked in section4.BLOCKED_ASSERTIONS:
+        check(blocked in patterns_section.blocked_assertions,
+              f"4A §18: Section 4 không ghi nhận đã từ chối {blocked}")
+    check(any(b.startswith("DIAGNOSTIC_ONLY_WITHHELD:") for b in patterns_section.blocked_assertions),
+          "4A §20: Section 4 không công bố các khái niệm DIAGNOSTIC_ONLY đã giữ lại")
+
+    # --- §39: the Bát Tự cross-check is a mandatory slot, and an honest one ----------------------
+
+    bazi_set = ctx.bazi()
+    allowed_bazi = set()
+    for record in bazi_set.bazi_records:
+        allowed_bazi.update(record.fact_ids)
+    for section in report["_sectionObjects"]:
+        check(section.bazi_cross_check is not None,
+              f"4A §39: {section.section_id} thiếu ô đối chiếu Bát Tự bắt buộc")
+        for sub in section.subsections:
+            cross = sub.cross_check
+            check(cross is not None,
+                  f"4A §39: {section.section_id}/{sub.number} thiếu ô đối chiếu Bát Tự")
+            check(cross.verdict == cmp.CROSS_CHECK_NO_DIRECT_CORRESPONDENCE,
+                  f"4A §39: {sub.number} kết luận tương ứng {cross.verdict} trong khi registry "
+                  f"quy tắc liên hệ hai hệ đang rỗng")
+            check(cross.rule_id == "",
+                  f"4A §39: {sub.number} viện dẫn quy tắc liên hệ {cross.rule_id!r} không có thật")
+            stray = set(cross.bazi_fact_ids) - allowed_bazi
+            check(not stray,
+                  f"4A §39: {sub.number} trích dữ kiện Bát Tự ngoài lựa chọn của Phase 3D: "
+                  f"{sorted(stray)[:2]}")
+    check(cmp.CROSS_SYSTEM_RULES == {},
+          "4A §21: registry quy tắc liên hệ hai hệ không còn rỗng — mọi verdict phải khai nguồn")
+
+    # --- §25: the status object tells the two failures apart ------------------------------------
+
+    status = cmp.report_status(report["_sectionObjects"])
+    check(status.status == cmp.STATUS_COMPLETE_WITH_SOURCE_PENDING,
+          f"4A §25: báo cáo giữ đúng các mệnh đề chưa đủ nguồn thì phải là "
+          f"COMPLETE_WITH_SOURCE_PENDING, đang là {status.status}")
+    check(not status.incomplete_sections,
+          f"4A §25: còn section chưa hoàn thành {status.incomplete_sections}")
+    truncated = cmp.report_status([s for s in report["_sectionObjects"]
+                                   if s.section_id != "CORE_MENH_THAN_PHUC"])
+    check(truncated.status == cmp.STATUS_ERROR
+          and "CORE_MENH_THAN_PHUC" in truncated.incomplete_sections,
+          "4A §25: thiếu hẳn một section bắt buộc mà báo cáo vẫn không ERROR")
+
+    # --- Mutations: each one must be caught -----------------------------------------------------
+
+    def _mutation(label: str, fn) -> None:
+        try:
+            fn()
+        except (cmp.CompositionError, creg.CompositionError, rl.RelevanceError):
+            return
+        check(False, f"4A mutation {label}: không bị bắt")
+
+    _mutation("M1 — ReportSection mang claim id cũ", lambda: cmp.ReportSection(
+        section_id="X", title_vi="x", semantic_snapshot_id=built.semantic_snapshot_id,
+        provenance_hash="p", relevance_set_id="r", technical_claim_ids=("c_5e46f3ed20ee",),
+        completeness=rl.COMPLETE, source_status=cmp.SOURCE_LOCKED))
+    _mutation("M2 — tóm tắt dùng claim ngoài section", lambda: cmp.ReportSection(
+        section_id="X", title_vi="x", semantic_snapshot_id=built.semantic_snapshot_id,
+        provenance_hash="p", relevance_set_id="r",
+        technical_claim_ids=(f"{cmp.SEMANTIC_CLAIM_PREFIX}aaaaaaaaaaaa",),
+        summary_claim_ids=(f"{cmp.SEMANTIC_CLAIM_PREFIX}bbbbbbbbbbbb",),
+        completeness=rl.COMPLETE, source_status=cmp.SOURCE_LOCKED))
+    _mutation("M3 — ReportSection không có semantic_snapshot_id", lambda: cmp.ReportSection(
+        section_id="X", title_vi="x", semantic_snapshot_id="", provenance_hash="p",
+        relevance_set_id="r", completeness=rl.COMPLETE, source_status=cmp.SOURCE_LOCKED))
+    _mutation("M4 — tổng hợp sinh claim mới mà không có quy tắc",
+              lambda: cmp.CoreProfileSynthesis(input_claim_ids=("a",), synthesis_rule_ids=(),
+                                               output_claim_ids=("b",)))
+    _mutation("M5 — kết luận tương ứng Bát Tự mà không có quy tắc",
+              lambda: cmp.BaziCrossCheck(subsection="3.1", verdict=cmp.CROSS_CHECK_SUPPORTS))
+    _mutation("M6 — khai SOURCED mà không có claim luận giải",
+              lambda: cmp.Subsection(number="9.9", title_vi="x",
+                                     interpretation_status=cmp.INTERPRETATION_SOURCED))
+    _mutation("M7 — slot FUTURE lại khai relevance section",
+              lambda: creg.SectionSlot(section_id="X", order=99, state=creg.STATE_FUTURE,
+                                       title_vi="x", relevance_section_ids=("CORE_MENH",)))
+    _mutation("M8 — slot đã migrate mà không dựng từ relevance set",
+              lambda: creg.SectionSlot(section_id="X", order=99, state=creg.STATE_REQUIRED,
+                                       title_vi="x"))
+    _mutation("M9 — hai slot trùng thứ tự", lambda: creg.ReportCompositionDefinition(
+        slots=(creg.SectionSlot("A", 1, creg.STATE_REQUIRED, "a", ("CORE_MENH",)),
+               creg.SectionSlot("B", 1, creg.STATE_REQUIRED, "b", ("CORE_PHUC",)))))
+    _mutation("M10 — hai slot trùng id", lambda: creg.ReportCompositionDefinition(
+        slots=(creg.SectionSlot("A", 1, creg.STATE_REQUIRED, "a", ("CORE_MENH",)),
+               creg.SectionSlot("A", 2, creg.STATE_REQUIRED, "b", ("CORE_PHUC",)))))
+    _mutation("M11 — composition không có section bắt buộc nào",
+              lambda: creg.ReportCompositionDefinition(
+                  slots=(creg.SectionSlot("A", 1, creg.STATE_FUTURE, "a"),)))
+    _mutation("M12 — trạng thái báo cáo lạ",
+              lambda: cmp.ReportCompositionStatus(composition_version="2.0", status="FINE"))
+
+    # A second chart, because a composition that only works on the fixture it was written against is
+    # not a composition. Determinism is checked on the same chart built twice.
+    for fixture in ((5, 2, 1992, 5, "nam", 2026), (12, 11, 1975, 3, "nam", 2026)):
+        other_chart = tuvi.build_chart(*fixture).to_dict()
+        other_report = cmp.build_report(other_chart)
+        check(other_report["status"]["status"] in (cmp.STATUS_COMPLETE,
+                                                   cmp.STATUS_COMPLETE_WITH_SOURCE_PENDING),
+              f"4A: lá số {fixture} không dựng được báo cáo hợp lệ")
+        check(len(other_report["sections"]) == 4,
+              f"4A: lá số {fixture} thiếu section")
+        again = cmp.build_report(tuvi.build_chart(*fixture).to_dict())
+        check(json.dumps(again["sections"], ensure_ascii=False, sort_keys=True)
+              == json.dumps(other_report["sections"], ensure_ascii=False, sort_keys=True),
+              f"4A: composition không tất định trên lá số {fixture}")
+
+    print(
+        f"  phase4a — composition {creg.COMPOSITION_VERSION_ID} hash {creg.registry_hash()}, "
+        f"{len(definition.required_sections)} section bắt buộc / "
+        f"{len(definition.future_sections)} section để lại cho 4B–4C, "
+        f"{len(catalogue.legacy_to_semantic)} claim đã migrate sang id ngữ nghĩa, "
+        f"{len(cmp.SYNTHESIS_RULES)} quy tắc tổng hợp và {len(cmp.CROSS_SYSTEM_RULES)} quy tắc "
+        f"liên hệ hai hệ."
+    )
+
+
 def main() -> int:
     check_llm_failover()
     check_brightness_table()
@@ -9563,6 +9964,7 @@ def main() -> int:
     check_s27_pattern_data_model()
     check_phase3c_unified_snapshot()
     check_phase3d_relevance()
+    check_phase4a_composition()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()

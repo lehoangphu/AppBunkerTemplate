@@ -56,6 +56,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import canon, foundation, layers as fr_layers, palace_state as ps, periods as pr, relations
+from . import composition_registry as _cr
 from . import palace_context as pc
 from . import pattern_engine_v2 as e2
 from . import pattern_registry_v2 as v2
@@ -79,9 +80,16 @@ IDENTITY_POLICY_VERSION = "1.0"
 
 #: The report-composition side of :data:`report_build_id`. These are deliberately *not* part of the
 #: semantic identity: changing how a reading is composed or worded cannot change what the chart means.
-REPORT_COMPOSITION_VERSION = "FR_REPORT_COMPOSITION_v1.0"
-NARRATIVE_POLICY_VERSION = "FR_NARRATIVE_POLICY_v1.0"
-CLAIM_RENDERER_VERSION = "FR_CLAIM_RENDERER_v1.0"
+#:
+#: Phase 4A moves all three, and that asymmetry is the whole point of §26 — the report is composed
+#: and worded differently, so ``report_build_id`` must change, while ``semantic_snapshot_id`` and
+#: ``provenance_hash`` are untouched because no astrology fact and no source moved. They are read
+#: from :mod:`fate_reader.composition_registry`, which is a leaf module precisely so this one can
+#: import it: the composition's *content* (its section list) has to reach ``report_build_id`` too,
+#: not just its version string, or a section could be added without the build id noticing.
+REPORT_COMPOSITION_VERSION = _cr.COMPOSITION_VERSION_ID
+NARRATIVE_POLICY_VERSION = _cr.NARRATIVE_POLICY_VERSION
+CLAIM_RENDERER_VERSION = _cr.RENDERER_VERSION
 
 #: The placeholder a layer is built with before the identity exists. It never survives :func:`build`.
 PENDING_IDENTITY = "PENDING_SEMANTIC_IDENTITY"
@@ -878,6 +886,7 @@ def _cache_key(chart: dict) -> str:
             ),
             "composition": (
                 REPORT_COMPOSITION_VERSION, NARRATIVE_POLICY_VERSION, CLAIM_RENDERER_VERSION,
+                _cr.registry_hash(),
             ),
             "sources": digest(_provenance_state()),
         }
@@ -943,6 +952,7 @@ def build(chart: dict, *, verify_binding: bool = False) -> UnifiedSemanticSnapsh
             "semantic": semantic_id,
             "provenance": prov_hash,
             "composition": REPORT_COMPOSITION_VERSION,
+            "compositionRegistry": _cr.registry_hash(),
             "narrative": NARRATIVE_POLICY_VERSION,
             "claimRenderer": CLAIM_RENDERER_VERSION,
         }

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
 import re
 
 from flask import Response, jsonify, request
@@ -21,11 +22,22 @@ from flask import Response, jsonify, request
 import auth
 
 from . import (
-    cache, canon, claims, compare, llm, mailer, pattern_engine_v2, pattern_registry_v2 as v2,
-    patterns, pdf, qualification, speech, store, synthesis, translate, tuvi,
+    cache, canon, claims, compare, composition_registry, llm, mailer, pattern_engine_v2,
+    pattern_registry_v2 as v2, patterns, pdf, qualification, speech, store, synthesis, translate,
+    tuvi,
 )
 
 _log = logging.getLogger(__name__)
+
+#: Phase 4A §27 — the cutover switch. The new framework is built and tested on every run; this only
+#: decides whether it is *authoritative* for the served reading. Off by default, because §27 wants
+#: both pipelines generated for corpus comparison before Sections 1–4 change under readers, and a
+#: flag that defaults to on is a cutover nobody chose.
+NEW_FRAMEWORK_FLAG = "FATE_READER_NEW_FRAMEWORK"
+
+
+def new_framework_authoritative() -> bool:
+    return (os.getenv(NEW_FRAMEWORK_FLAG) or "").strip().lower() in ("1", "true", "yes", "on")
 
 _MIN_YEAR = 1900
 _MAX_YEAR = 2100
@@ -482,8 +494,26 @@ def register_api(bp) -> None:
                 # server-side renderer (fpdf2 + its embedded Unicode font), so it is independent of
                 # ACS email — losing either capability leaves the other's panel working.
                 "pdf": pdf.is_available(),
+                # Phase 4A §27 — the new claim-first composition, and whether it is authoritative
+                # yet. ``newFramework`` is always *buildable* (it needs no configuration at all);
+                # the flag says whether Sections 1–4 of a served reading come from it. Reported so a
+                # cutover can be seen from outside rather than inferred from the prose, which is the
+                # only way anyone would notice a half-migrated report.
+                "reportComposition": {
+                    "version": composition_registry.COMPOSITION_VERSION_ID,
+                    "registryHash": composition_registry.registry_hash(),
+                    "sections": list(composition_registry.DEFINITION.sections),
+                    "futureSections": list(composition_registry.DEFINITION.future_sections),
+                    "newFrameworkAuthoritative": new_framework_authoritative(),
+                    "frameworks": list(composition_registry.FRAMEWORKS),
+                },
             }
         )
+
+    @bp.route("/composition", strict_slashes=False)
+    def composition_definition():
+        """§2 — the section list, so a client can read what the server decided rather than guess."""
+        return jsonify(composition_registry.manifest())
 
     @bp.route("/speech/token", methods=["POST"])
     def speech_token():
