@@ -42,7 +42,10 @@ RULE_INPUT_IDENTITY = rel.RULE_INPUT_IDENTITY
 RULE_STRUCTURE_ECHO = "RULE_STRUCTURE_VALUE_FROM_SNAPSHOT_v1"
 RULE_VERSION = "1.0"
 
-SOURCE_INPUT = "FR_USER_SUPPLIED_BIRTH_DATA"
+#: The reader's own birth data. Defined once in :mod:`fate_reader.claims`, because the provenance
+#: classifier there has to know it is a deterministic derivation rather than an undeclared doctrine
+#: source — two spellings of this id would make SECTION 1 report itself ``UNSUPPORTED``.
+SOURCE_INPUT = fr_claims.SOURCE_USER_BIRTH_DATA
 
 #: §7 — location/timezone. Stated, not silently omitted.
 LOCATION_NOTE_VI = ("Lá số này không dùng kinh độ hay múi giờ: giờ sinh vào bàn theo CHI giờ đã "
@@ -59,12 +62,37 @@ PROFILE_LABELS_VI = {
 
 #: §24 — a source state a reader can act on, in words. ``SOURCE_PENDING`` is deliberately *not*
 #: "incomplete": the report is complete, and what is pending is a page reference behind a doctrine
-#: the report already declined to assert.
+#: the report already declined to assert. Kept for the section-level status (:attr:`source_status`),
+#: which is a statement about the *relevance* engine's completeness; S2.8 §11 moved the reader-facing
+#: provenance sentence onto :data:`SECTION_SOURCE_SENTENCE_VI`, which is computed from the claims.
 SOURCE_STATUS_LABELS_VI = {
     comp.SOURCE_LOCKED: "mọi dữ kiện trong phần này đều đã khóa nguồn",
     comp.SOURCE_VERIFIED: "mọi dữ kiện trong phần này đều đã đối chiếu ấn bản",
     comp.SOURCE_FACT_ONLY: "phần này chỉ công bố dữ kiện, chưa có luận giải nào đủ nguồn",
     comp.SOURCE_PENDING: "một số phần luận còn chờ khóa nguồn nên chưa được khẳng định",
+}
+
+#: S2.8 §11 — the provenance sentence, **computed from the claims this section actually renders**.
+#:
+#: What it replaced said "mọi dữ kiện trong phần này đều đã khóa nguồn" — every fact here is
+#: source-locked — and it was derived from ``comp.source_status_for(relevance_set)``, which answers a
+#: different question entirely: did the relevance engine find every component it wanted? The two
+#: agreed by luck, and an absolute statement about provenance that is computed from something other
+#: than provenance is the same trust failure as the canary one section over.
+#:
+#: The three answers keep apart the two things §11 warns about conflating. Every claim in SECTION 1
+#: rests on ``FR_USER_SUPPLIED_BIRTH_DATA`` — the reader's own birth data, and the derived structure
+#: computed from it. That is *deterministic*: there is no edition and no page, so there is nothing to
+#: lock and nothing that could later come unlocked. Calling it "khóa nguồn" borrows the vocabulary of
+#: an edition check that never happened.
+SECTION_SOURCE_SENTENCE_VI = {
+    fr_claims.SECTION_SOURCE_ALL_LOCKED_DOCTRINE: (
+        "mọi dữ kiện trong phần này đều dựa trên nguồn đã khóa theo ấn bản"),
+    fr_claims.SECTION_SOURCE_ALL_DETERMINISTIC: (
+        "mọi dữ kiện trong phần này là dữ liệu đầu vào và các giá trị suy ra tất định từ đó, "
+        "không phụ thuộc ấn bản nào"),
+    fr_claims.SECTION_SOURCE_MIXED: (
+        "các dữ kiện trong mục này có trạng thái nguồn khác nhau; chi tiết nằm ở phụ lục"),
 }
 
 LAYER_SIGNATURE = {"layers": [rel.LAYER_UNSCOPED], "mixed": False}
@@ -186,9 +214,14 @@ def build(ctx: comp.CompositionContext) -> comp.ReportSection:
         rule_id=RULE_INPUT_IDENTITY))
 
     source_status = comp.source_status_for(relevance_set)
+    # §11 — computed from the claims this section renders, not from the section's completeness. The
+    # provenance claim describes the claims that precede it, so it is deliberately built last and is
+    # not part of its own subject: a sentence that had to describe itself could never be wrong.
+    provenance = fr_claims.section_source_status(records)
     records.append(_claim(
         catalogue, "provenance",
-        f"Trạng thái nguồn của phần này: {SOURCE_STATUS_LABELS_VI[source_status]}",
+        f"Trạng thái nguồn của phần này: "
+        f"{SECTION_SOURCE_SENTENCE_VI[provenance['verdict']]}",
         rule_id=RULE_INPUT_IDENTITY))
 
     summary = comp.plain_summary(SUBSECTION, records)

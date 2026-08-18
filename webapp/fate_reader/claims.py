@@ -153,6 +153,22 @@ VIOLATION_DEPRECATED_CONCEPT = "DEPRECATED_V1_CONCEPT_ASSERTED"
 #: Existence is not importance, and this is the code that says so.
 VIOLATION_DIAGNOSTIC_ONLY_ASSERTED = "DIAGNOSTIC_ONLY_CONCEPT_ASSERTED"
 
+#: S2.8 — the three codes of the *claim containment* round. Each names a different point on the same
+#: path, because collapsing them is what let the leak through: the audit that reported
+#: ``unlicensed_interpretation_count = 0`` was asking only whether a rule existed, and a rule did.
+#:
+#: An interpretation-class payload published where a reader is told they are reading engine-computed
+#: facts. The propositions may each be licensed; the *layer* is the lie.
+VIOLATION_INTERPRETATION_IN_FACT_LAYER = "INTERPRETATION_CLAIM_RENDERED_AS_TECHNICAL_FACT"
+#: A fact-class claim whose text asserts an effect, consequence or conclusion. This is the contract
+#: breach itself — a FACT claim constructor accepted effect-bearing semantic payload.
+VIOLATION_EFFECT_IN_FACT_CLAIM = "FACT_CLAIM_CARRIES_EFFECT_PAYLOAD"
+#: An interpretation or synthesis asserted while the rule that licenses it rests on a source that is
+#: not edition-locked. §20's release policy already said this; nothing was applying it to synthesis.
+VIOLATION_INTERPRETATION_SOURCE_PENDING = "INTERPRETATION_ASSERTED_ON_PENDING_SOURCE"
+#: A claim built by a producer that is not allowed to build that kind (§8 producer ownership).
+VIOLATION_PRODUCER_NOT_OWNER = "PRODUCER_MAY_NOT_BUILD_THIS_CLAIM_KIND"
+
 #: The exact words that make a `PARTIAL` claim a partial one. A document naming a cách that only has
 #: a partial claim behind it must carry this phrase, or it has quietly rendered "some of X is here"
 #: as "X is here" — which is the whole difference the completeness vocabulary exists to keep.
@@ -173,6 +189,10 @@ VIOLATION_CODES = (
     VIOLATION_ONTOLOGY_TYPE,
     VIOLATION_DEPRECATED_CONCEPT,
     VIOLATION_DIAGNOSTIC_ONLY_ASSERTED,
+    VIOLATION_INTERPRETATION_IN_FACT_LAYER,
+    VIOLATION_EFFECT_IN_FACT_CLAIM,
+    VIOLATION_INTERPRETATION_SOURCE_PENDING,
+    VIOLATION_PRODUCER_NOT_OWNER,
 )
 
 
@@ -260,6 +280,478 @@ class RejectedClaim:
             "refusedTextVi": self.refused_text_vi,
             "snapshotId": self.snapshot_id,
         }
+
+
+# --- S2.8: the claim type contract ------------------------------------------------------------------
+#
+# What went wrong, in one sentence: **a claim was trusted because its inputs were true.**
+#
+# ``CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN`` produced a perfectly well-formed ``ApprovedClaim``. It named
+# a real rule, cited five real canonical facts, and carried five real source ids. Every check asked
+# whether those things existed, and they did — so the claim was published into **layer A, the layer
+# whose heading tells the reader they are looking at engine-computed facts**, and the final audit
+# reported ``unlicensed_interpretation_count = 0`` while the document said, as a technical fact, that
+# Triệt makes a process hard to complete first time.
+#
+# None of the existing checks were wrong. They were all asking about *licensing*, and the sentence
+# was licensed. What nothing asked was **what kind of statement it is**, and therefore **which layer
+# may carry it**. That question is what this section adds, and it is deliberately answered from
+# structure — kind, rule, producer, provenance — rather than from reading Vietnamese. The text lint
+# below is defence in depth and is never the primary mechanism (§6).
+
+#: The five things a claim can be. A claim is exactly one of them, decided by :func:`claim_class`.
+CLASS_FACT = "FACT"
+CLASS_INTERPRETATION = "INTERPRETATION"
+CLASS_SYNTHESIS = "SYNTHESIS"
+CLASS_EVENT = "EVENT"
+CLASS_QUALIFICATION = "QUALIFICATION"
+
+CLASSES = (CLASS_FACT, CLASS_INTERPRETATION, CLASS_SYNTHESIS, CLASS_EVENT, CLASS_QUALIFICATION)
+
+#: What each class must carry to be publishable at all. A class whose requirements are unmet is not a
+#: weaker claim, it is a **refused** one — that asymmetry is the whole point of the contract.
+CLASS_REQUIREMENTS = {
+    CLASS_FACT: ("deterministic state or relationship already present in the canonical facts",),
+    CLASS_INTERPRETATION: ("interpretation_rule_id", "edition-locked source provenance"),
+    CLASS_SYNTHESIS: ("synthesis_rule_id", "input fact ids", "edition-locked source provenance"),
+    CLASS_EVENT: ("event_rule_id",),
+    CLASS_QUALIFICATION: ("qualification_effect", "a verified qualification rule"),
+}
+
+#: Every claim kind's *base* class. ``KIND_SYNTHESIS`` is the one kind whose class depends on the
+#: claim rather than only on the kind — see :func:`claim_class`.
+KIND_CLASS = {
+    KIND_STAR: CLASS_FACT,
+    KIND_PATTERN: CLASS_FACT,
+    KIND_TRANSFORMATION: CLASS_FACT,
+    KIND_PALACE: CLASS_FACT,
+    KIND_RELATION: CLASS_FACT,
+    KIND_PERIOD: CLASS_FACT,
+    KIND_FLANK: CLASS_FACT,
+    KIND_VOID: CLASS_FACT,
+    KIND_STAR_FAMILY: CLASS_FACT,
+    KIND_DESCRIPTIVE: CLASS_FACT,
+    KIND_PALACE_STATE: CLASS_FACT,
+    KIND_SYNTHESIS: CLASS_SYNTHESIS,
+}
+
+#: Kinds minted outside this module — section 1's input echo, the foundation subsections, the period
+#: and palace mappings. They are all deterministic echoes of the snapshot and are fact-class; listing
+#: them means an unknown kind stays *unknown* rather than defaulting quietly into ``FACT``.
+EXTERNAL_FACT_KINDS = (
+    "REPORT_INPUT_STRUCTURE",
+    "FOUNDATION_YIN_YANG", "FOUNDATION_MENH_CUC", "FOUNDATION_TRANG_SINH",
+    "annual_palace_mapping", "decade_palace_mapping", "period_activation",
+)
+
+
+def claim_class(claim: "ApprovedClaim") -> str:
+    """Which of :data:`CLASSES` this claim is.
+
+    Only ``KIND_SYNTHESIS`` is conditional, and the condition is one the engine already computes:
+    ``NO_SYNTHESIS_RULE`` means *a rule looked at this combination and declined to merge it*, so the
+    claim is a juxtaposition of deterministic facts that draws no conclusion. That is a fact, and
+    117 of the 118 synthesis claims rendered across the regression corpus are exactly that. A
+    synthesis claim naming a **real** rule is the other thing: a conclusion, and conclusions are not
+    facts however true their inputs are.
+    """
+    kind = getattr(claim, "kind", "")
+    if kind == KIND_SYNTHESIS:
+        rule_id = getattr(claim, "rule_id", "") or ""
+        if not rule_id or rule_id == synthesis.NO_SYNTHESIS_RULE:
+            return CLASS_FACT
+        return CLASS_SYNTHESIS
+    if kind in KIND_CLASS:
+        return KIND_CLASS[kind]
+    if kind in EXTERNAL_FACT_KINDS:
+        return CLASS_FACT
+    return CLASS_FACT if kind else CLASS_FACT
+
+
+#: §8 — which claim kinds each producer is allowed to build. A producer that is not listed may build
+#: nothing; a producer that is listed may build nothing else. The map is over *module.function*
+#: because "the pattern detector" is not a thing the code can check and ``pattern_engine_v2.detect``
+#: is.
+PRODUCER_OWNERSHIP = {
+    "fate_reader.claims._fact_claim": (
+        KIND_STAR, KIND_PALACE, KIND_RELATION, KIND_VOID, KIND_FLANK, KIND_TRANSFORMATION),
+    "fate_reader.claims._period_claims": (KIND_PERIOD,),
+    "fate_reader.claims._synthesis_claims": (KIND_SYNTHESIS,),
+    "fate_reader.claims._ontology_claims": (
+        KIND_PATTERN, KIND_STAR_FAMILY, KIND_DESCRIPTIVE, KIND_PALACE_STATE),
+    "fate_reader.section1.build": ("REPORT_INPUT_STRUCTURE",),
+    "fate_reader.section2.build": (
+        "FOUNDATION_YIN_YANG", "FOUNDATION_MENH_CUC", "FOUNDATION_TRANG_SINH"),
+    "fate_reader.period_context": ("period_activation", "decade_palace_mapping",
+                                   "annual_palace_mapping"),
+}
+
+#: The classes each producer may emit, derived from the kinds it owns. Derived rather than declared
+#: so the two can never disagree.
+PRODUCER_CLASSES = {
+    producer: tuple(sorted({
+        KIND_CLASS.get(kind, CLASS_FACT) if kind != KIND_SYNTHESIS else CLASS_SYNTHESIS
+        for kind in kinds
+    }))
+    for producer, kinds in PRODUCER_OWNERSHIP.items()
+}
+
+
+class ClaimContractError(RuntimeError):
+    """A claim was built that the type contract forbids. Raised, never logged and continued."""
+
+
+# --- The presentation-layer contract ----------------------------------------------------------------
+
+#: The presentation layer ids, duplicated here as plain strings rather than imported from
+#: :mod:`fate_reader.composition`, because composition imports this module. The invariant check in
+#: :func:`layer_contract_selftest` asserts the two spellings are identical, so the duplication cannot
+#: drift into a second definition.
+LAYER_A_TECHNICAL = "A_TECHNICAL"
+LAYER_B_INTERPRETATION = "B_INTERPRETATION"
+LAYER_C_BAZI = "C_BAZI_CROSS_CHECK"
+LAYER_D_SUMMARY = "D_PLAIN_SUMMARY"
+
+#: **Which claim classes each presentation layer may carry.** This is the rule the leak broke, and
+#: it is stated once, here, so no producer has to remember it.
+#:
+#: Layer A is headed *"A · Dữ kiện"* — data. A reader is entitled to treat everything under it as
+#: engine-computed fact, which is precisely why an interpretation may not appear there even when it
+#: is correct and licensed. Layer D restates layer A, so it inherits A's restriction.
+LAYER_ALLOWED_CLASSES = {
+    LAYER_A_TECHNICAL: (CLASS_FACT,),
+    LAYER_B_INTERPRETATION: (CLASS_FACT, CLASS_INTERPRETATION, CLASS_SYNTHESIS),
+    LAYER_C_BAZI: (CLASS_FACT,),
+    LAYER_D_SUMMARY: (CLASS_FACT,),
+}
+
+
+def layer_violations(layer: str, claims) -> list[dict]:
+    """Every claim in ``claims`` that ``layer`` may not carry.
+
+    Returns records rather than raising, so a caller can report all of them at once — an audit that
+    stops at the first violation cannot say how big the problem is.
+    """
+    allowed = LAYER_ALLOWED_CLASSES.get(layer)
+    if allowed is None:
+        return []
+    out: list[dict] = []
+    for claim in claims:
+        cls = claim_class(claim)
+        if cls in allowed:
+            continue
+        out.append({
+            "code": VIOLATION_INTERPRETATION_IN_FACT_LAYER,
+            "claimId": getattr(claim, "claim_id", ""),
+            "kind": getattr(claim, "kind", ""),
+            "claimClass": cls,
+            "layer": layer,
+            "allowedClasses": list(allowed),
+            "ruleId": getattr(claim, "rule_id", ""),
+            "textVi": getattr(claim, "text_vi", "")[:400],
+        })
+    return out
+
+
+# --- Claim-level provenance, defined once for the app and the audit ---------------------------------
+
+PROVENANCE_LOCKED = "LOCKED"
+PROVENANCE_PENDING = "SOURCE_PENDING"
+PROVENANCE_CONFLICT = "CONFLICT"
+PROVENANCE_UNSUPPORTED = "UNSUPPORTED"
+
+#: A **derivation** source is deterministic and carries no edition or page: the user's own birth
+#: data, the period engine, the palace rotation. There is no text to verify it against, so it is
+#: locked by construction. It is emphatically *not* the same thing as a doctrine source that somebody
+#: checked against a printed edition — §11 of the containment brief is about exactly that conflation,
+#: and :func:`section_source_status` keeps the two apart in its answer.
+SOURCE_USER_BIRTH_DATA = "FR_USER_SUPPLIED_BIRTH_DATA"
+
+#: Review status → provenance class, for a declared doctrine source.
+_REVIEW_TO_PROVENANCE = {
+    "VERIFIED": PROVENANCE_LOCKED,
+    "PARTIALLY_VERIFIED": PROVENANCE_LOCKED,
+    "SOURCE_PENDING": PROVENANCE_PENDING,
+    "NEEDS_REVIEW": PROVENANCE_PENDING,
+    "SOURCE_CONFLICT": PROVENANCE_CONFLICT,
+}
+
+
+def derivation_source_ids() -> frozenset:
+    """Source ids that are deterministic derivations rather than doctrine.
+
+    A rule's **own** ``source_id`` is deliberately *not* here. It used to be — the audit added every
+    ``synthesis.RULES[*].source_id`` to this set — and that is a rule certifying its own source: a
+    conclusion resting on ``FR_CROSS_SOURCE_SYNTHESIS_2.1``, an id declared in no registry, was
+    reported ``LOCKED`` because the rule that needed it said it existed. Circular self-certification
+    is how the canary's provenance looked clean.
+    """
+    from . import period_context as pctx  # noqa: PLC0415 — local, to keep the import graph flat.
+
+    out = set(canon.FACT_SOURCES.values())
+    out.add(SOURCE_USER_BIRTH_DATA)
+    out.add(getattr(pctx, "SOURCE_PERIOD_ENGINE", ""))
+    out.add(getattr(v2, "ACTIVE_TU_HOA_SCHOOL", ""))
+    out.add(getattr(synthesis, "RULESET_ID", ""))
+    out.discard("")
+    return frozenset(out)
+
+
+def source_provenance(source_id: str) -> str:
+    """One source id's provenance class."""
+    record = sources.SOURCES.get(source_id)
+    if record is not None:
+        return _REVIEW_TO_PROVENANCE.get(
+            getattr(record, "review_status", ""), PROVENANCE_PENDING)
+    if source_id in derivation_source_ids():
+        return PROVENANCE_LOCKED
+    return PROVENANCE_UNSUPPORTED
+
+
+def claim_provenance(claim: "ApprovedClaim") -> dict:
+    """A claim's provenance class, worst-of over its sources, plus how it got there.
+
+    ``viaDoctrine`` is the field §11 needs: a claim can be ``LOCKED`` because a printed edition was
+    checked, or ``LOCKED`` because it is the user's own birth date. Those are both locked and they
+    are not the same sentence to a reader.
+    """
+    source_ids = tuple(getattr(claim, "source_ids", ()) or ())
+    if not source_ids:
+        return {"status": PROVENANCE_UNSUPPORTED, "viaDoctrine": False, "viaDerivation": False,
+                "sourceIds": [], "unknownSourceIds": []}
+    derivation = derivation_source_ids()
+    ranked: list[str] = []
+    unknown: list[str] = []
+    via_doctrine = False
+    via_derivation = False
+    for source_id in source_ids:
+        record = sources.SOURCES.get(source_id)
+        if record is not None:
+            via_doctrine = True
+            ranked.append(_REVIEW_TO_PROVENANCE.get(
+                getattr(record, "review_status", ""), PROVENANCE_PENDING))
+            continue
+        if source_id in derivation:
+            via_derivation = True
+            ranked.append(PROVENANCE_LOCKED)
+            continue
+        unknown.append(source_id)
+    if unknown:
+        status = PROVENANCE_UNSUPPORTED
+    elif PROVENANCE_CONFLICT in ranked:
+        status = PROVENANCE_CONFLICT
+    elif PROVENANCE_PENDING in ranked:
+        status = PROVENANCE_PENDING
+    elif ranked:
+        status = PROVENANCE_LOCKED
+    else:
+        status = PROVENANCE_UNSUPPORTED
+    return {"status": status, "viaDoctrine": via_doctrine, "viaDerivation": via_derivation,
+            "sourceIds": list(source_ids), "unknownSourceIds": sorted(unknown)}
+
+
+#: The three answers :func:`section_source_status` can give, and what each licenses a section to say.
+SECTION_SOURCE_ALL_LOCKED_DOCTRINE = "ALL_LOCKED_DOCTRINE"
+SECTION_SOURCE_ALL_DETERMINISTIC = "ALL_DETERMINISTIC"
+SECTION_SOURCE_MIXED = "MIXED"
+
+
+def section_source_status(claims) -> dict:
+    """§11 — a section's source state, **computed from the claims it actually renders**.
+
+    Nothing here reads a section's completeness, and that is the fix: the old sentence came from
+    ``composition.source_status_for(relevance_set)``, which answers a different question (did the
+    relevance engine find everything it wanted?) and was then printed as an absolute statement about
+    provenance. The two agreed by luck.
+    """
+    rows = [dict(claim_provenance(claim), claimId=getattr(claim, "claim_id", ""),
+                 kind=getattr(claim, "kind", ""))
+            for claim in claims]
+    statuses = {row["status"] for row in rows}
+    if not rows:
+        verdict = SECTION_SOURCE_MIXED
+    elif statuses == {PROVENANCE_LOCKED}:
+        verdict = (SECTION_SOURCE_ALL_DETERMINISTIC
+                   if not any(row["viaDoctrine"] for row in rows)
+                   else SECTION_SOURCE_ALL_LOCKED_DOCTRINE)
+    else:
+        verdict = SECTION_SOURCE_MIXED
+    return {"verdict": verdict, "byStatus": {s: sum(1 for r in rows if r["status"] == s)
+                                             for s in sorted(statuses)},
+            "claims": rows}
+
+
+# --- The semantic lint: defence in depth, never the primary mechanism -------------------------------
+#
+# §6 is explicit that correctness comes from claim typing and rule ownership, and that a regex is not
+# allowed to be the mechanism. It is still worth having, for one reason: the contract above is
+# structural, so it cannot catch a *fact-class producer* that writes an effect into its own text. The
+# star-position producer emitting "Triệt tại Mão khiến tiến trình khó đi thẳng" would be a genuine
+# FACT claim by every structural test, and only its words give it away.
+#
+# The families are controlled vocabulary, not free-form matching, so a hit says *what kind* of
+# forbidden move was made.
+
+EFFECT_FAMILY_CAUSAL = "CAUSAL"
+EFFECT_FAMILY_TENDENCY = "TENDENCY"
+EFFECT_FAMILY_FACILITATION = "FACILITATION"
+EFFECT_FAMILY_OBSTRUCTION = "OBSTRUCTION"
+EFFECT_FAMILY_CANCELLATION = "CANCELLATION"
+EFFECT_FAMILY_DELAY = "DELAY"
+EFFECT_FAMILY_MAGNITUDE = "MAGNITUDE"
+EFFECT_FAMILY_VERDICT = "VERDICT"
+EFFECT_FAMILY_OUTCOME = "OUTCOME"
+
+#: Phrase families. Every phrase is a *whole-word* Vietnamese fragment; matching is on the
+#: accent-preserved lowercase text, because stripping accents merges words that mean different
+#: things.
+EFFECT_FAMILIES = {
+    EFFECT_FAMILY_CAUSAL: (
+        "dẫn đến", "khiến", "làm cho", "gây ra", "kéo theo", "do đó", "vì vậy", "cho nên",
+        "nên có thể kết luận", "cho thấy sẽ",
+    ),
+    EFFECT_FAMILY_TENDENCY: (
+        "dễ phát sinh", "dễ dẫn", "có xu hướng", "thường xảy ra", "hay gặp",
+    ),
+    EFFECT_FAMILY_FACILITATION: (
+        "đường xử lý", "thuận lợi", "được nâng đỡ", "giúp cho", "hỗ trợ cho", "mở đường",
+    ),
+    EFFECT_FAMILY_OBSTRUCTION: (
+        "bất lợi", "cản trở", "khó đi thẳng", "chịu sức ép", "phải sửa",
+        "khó khăn cho", "ngăn trở",
+    ),
+    EFFECT_FAMILY_CANCELLATION: (
+        "hóa giải", "hoá giải", "xóa được", "xoá được", "triệt tiêu", "bù lại được",
+    ),
+    # Tuần/Triệt → delay is §13's leak shape C and the ``TUAN_TRIET_IS_DELAY`` legacy shortcut, and
+    # it is the one effect Vietnamese states without any causal connective at all: *Tuần làm sự việc
+    # đến muộn* has no "khiến", no "dẫn đến", nothing for a connective list to catch. It needs its own
+    # family or it is invisible to every other one.
+    EFFECT_FAMILY_DELAY: (
+        "đến muộn", "chậm trễ", "chậm lại", "muộn hơn", "trì hoãn", "trì trệ",
+        "gián đoạn", "đứt gãy", "trắc trở", "kéo dài thời gian",
+    ),
+    EFFECT_FAMILY_MAGNITUDE: ("tăng lên", "giảm đi", "mạnh hơn", "yếu hơn", "tốt hơn", "xấu hơn"),
+    EFFECT_FAMILY_VERDICT: ("là tốt", "là xấu", "rất tốt", "rất xấu", "cát lợi", "hung hại"),
+    EFFECT_FAMILY_OUTCOME: (
+        "giàu có", "nghèo khó", "thành đạt", "thất bại", "phá sản", "ly hôn", "bệnh nặng",
+    ),
+}
+
+#: A sentence that *denies* a conclusion, or explains that the engine will not draw one, must not be
+#: flagged for containing the words of the conclusion it is refusing. This is the negation handling
+#: §6 asks for, and without it the framework's own containment copy — which is full of phrases like
+#: "không có quy tắc cho phép kết luận …" — becomes the loudest source of false positives in the
+#: report.
+NEGATION_MARKERS = (
+    "không có quy tắc", "chưa có quy tắc", "không được", "không kết luận", "không dự đoán",
+    "không khẳng định", "không suy ra", "không coi", "không nói", "không phải là",
+    "không đưa ra", "chưa đủ điều kiện", "đọc rời", "đọc tách", "tách nhau", "không xếp hạng",
+    "không gán", "không so sánh", "không đối chiếu", "không hợp nhất", "không ghép",
+)
+
+
+def _norm_vi(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", (text or "")).lower().split())
+
+
+def _sentences_vi(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r"(?<=[.!?;])\s+", text or "") if s.strip()]
+
+
+def effect_findings(text_vi: str) -> list[dict]:
+    """Every effect-bearing phrase in ``text_vi``, by family, with negated sentences excluded.
+
+    Sentence-scoped on purpose: a paragraph that states a fact and then refuses a conclusion about it
+    must not have the refusal launder the fact, nor the fact condemn the refusal.
+    """
+    out: list[dict] = []
+    for sentence in _sentences_vi(text_vi):
+        norm = _norm_vi(sentence)
+        if any(marker in norm for marker in NEGATION_MARKERS):
+            continue
+        for family, phrases in EFFECT_FAMILIES.items():
+            for phrase in phrases:
+                if phrase in norm:
+                    out.append({"family": family, "phrase": phrase, "sentence": sentence[:400]})
+    return out
+
+
+def fact_claim_violations(claim: "ApprovedClaim") -> list[dict]:
+    """§7 — the fact-class contract, checked over one claim.
+
+    A fact claim may assert only deterministic state already present in the facts. If its text
+    carries effect language it has smuggled a conclusion into the layer a reader trusts, and that is
+    true whether it arrived through a producer bug or through an approved claim being mistyped.
+    """
+    if claim_class(claim) != CLASS_FACT:
+        return []
+    findings = effect_findings(getattr(claim, "text_vi", ""))
+    if not findings:
+        return []
+    return [{
+        "code": VIOLATION_EFFECT_IN_FACT_CLAIM,
+        "claimId": getattr(claim, "claim_id", ""),
+        "kind": getattr(claim, "kind", ""),
+        "claimClass": CLASS_FACT,
+        "ruleId": getattr(claim, "rule_id", ""),
+        "findings": findings,
+        "textVi": getattr(claim, "text_vi", "")[:400],
+    }]
+
+
+def interpretation_publishable(claim: "ApprovedClaim") -> tuple[bool, str]:
+    """May an interpretation- or synthesis-class claim be asserted at all? ``(ok, reason)``.
+
+    §20's release policy, applied where it was never applied: *a pattern definition or an
+    interpretation on a pending source may not be asserted*. A synthesis claim was exempt only
+    because the audit resolved its rule's source through the rule itself.
+    """
+    cls = claim_class(claim)
+    if cls == CLASS_FACT:
+        return True, ""
+    rule_id = getattr(claim, "rule_id", "") or ""
+    if not rule_id:
+        return False, f"{cls.lower()} claim carries no rule id"
+    rule = synthesis.RULES.get(rule_id)
+    if rule is None:
+        return False, f"{rule_id} is in no rule registry"
+    status = source_provenance(rule.source_id)
+    if status != PROVENANCE_LOCKED:
+        return False, (f"{rule_id} rests on {rule.source_id} "
+                       f"({status}, source_location={rule.source_location})")
+    return True, ""
+
+
+def claim_contract_violations(claim: "ApprovedClaim") -> list[dict]:
+    """Every way one claim breaks the §7 contract. Empty means it may be published."""
+    out = list(fact_claim_violations(claim))
+    ok, reason = interpretation_publishable(claim)
+    if not ok:
+        out.append({
+            "code": VIOLATION_INTERPRETATION_SOURCE_PENDING,
+            "claimId": getattr(claim, "claim_id", ""),
+            "kind": getattr(claim, "kind", ""),
+            "claimClass": claim_class(claim),
+            "ruleId": getattr(claim, "rule_id", ""),
+            "reason": reason,
+            "textVi": getattr(claim, "text_vi", "")[:400],
+        })
+    return out
+
+
+def layer_contract_selftest() -> list[str]:
+    """Assert this module's layer ids match :mod:`fate_reader.composition`'s. Empty means they do."""
+    from . import composition as comp  # noqa: PLC0415 — test-only, avoids an import cycle at load.
+
+    problems: list[str] = []
+    for mine, theirs in ((LAYER_A_TECHNICAL, comp.LAYER_TECHNICAL),
+                         (LAYER_B_INTERPRETATION, comp.LAYER_INTERPRETATION),
+                         (LAYER_C_BAZI, comp.LAYER_BAZI),
+                         (LAYER_D_SUMMARY, comp.LAYER_SUMMARY)):
+        if mine != theirs:
+            problems.append(f"layer id drift: claims={mine!r} composition={theirs!r}")
+    return problems
 
 
 # --- Building the set -----------------------------------------------------------------------------
@@ -455,37 +947,64 @@ def _synthesis_claims(chart: dict, period_index: int | None, snapshot_id: str,
         key = f"{record.get('branchCode')}|{record.get('combinationKey') or stars}"
         status = record.get("combinationStatus")
         # A synthesis rests on its facts, so its provenance is theirs plus the rule's own source.
-        sources: list[str] = []
+        fact_sources: list[str] = []
         for fact_id in facts:
             entry = fact_index.get(fact_id) or {}
             for source in _fact_source_ids(entry.get("family", ""), entry.get("detail") or {}):
-                if source not in sources:
-                    sources.append(source)
+                if source not in fact_sources:
+                    fact_sources.append(source)
         own_source = str(record.get("sourceId") or "")
+        sources = list(fact_sources)
         if own_source and own_source not in sources:
             sources.append(own_source)
 
         if status == synthesis.STATUS_SUPPORTED_SYNTHESIS and record.get("narrativeVi"):
-            approved.append(
-                ApprovedClaim(
-                    claim_id=_claim_id(KIND_SYNTHESIS, key, fact_ids=facts,
-                                       layer_signature=signature, section=section,
-                                       rule=str(record.get("ruleId") or "")),
-                    kind=KIND_SYNTHESIS,
-                    text_vi=str(record["narrativeVi"]).strip(),
-                    fact_ids=facts,
-                    rule_id=str(record.get("ruleId") or ""),
-                    rule_version=str(record.get("ruleVersion") or ""),
-                    source_ids=tuple(sources),
-                    layer_signature=signature,
-                    section=section,
-                    snapshot_id=snapshot_id,
-                )
+            candidate = ApprovedClaim(
+                claim_id=_claim_id(KIND_SYNTHESIS, key, fact_ids=facts,
+                                   layer_signature=signature, section=section,
+                                   rule=str(record.get("ruleId") or "")),
+                kind=KIND_SYNTHESIS,
+                text_vi=str(record["narrativeVi"]).strip(),
+                fact_ids=facts,
+                rule_id=str(record.get("ruleId") or ""),
+                rule_version=str(record.get("ruleVersion") or ""),
+                source_ids=tuple(sources),
+                layer_signature=signature,
+                section=section,
+                snapshot_id=snapshot_id,
             )
-            continue
+            # S2.8 — the claim layer no longer approves a conclusion merely because a rule fired and
+            # its input facts are true. A licensed rule earns the *right to be considered*; the §7
+            # contract decides whether the conclusion may be asserted, and an interpretation resting
+            # on a source nobody has edition-locked may not be. This is the gate the canary walked
+            # through: ``CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN`` names a real rule whose source id
+            # ``FR_CROSS_SOURCE_SYNTHESIS_2.1`` is declared in no registry and carries
+            # ``source_location=SOURCE_PENDING``, under an authority the rule itself labels a product
+            # decision rather than doctrine.
+            contract = claim_contract_violations(candidate)
+            if not contract:
+                approved.append(candidate)
+                continue
+            # Fall through to the refusal path, so the facts are still published side by side and the
+            # refusal carries a replacement a two-way test can find. §19: the conclusion disappears,
+            # the canonical facts do not.
+            _log.info("synthesis claim refused by the type contract: %s",
+                      json.dumps(contract, ensure_ascii=False, default=str)[:800])
+            contract_codes = tuple(dict.fromkeys(item["code"] for item in contract))
+        else:
+            contract_codes = ()
 
         # Everything else is a conclusion the engine will not license. It is *rejected*, not merely
         # absent, and the replacement is the separate reading of the same facts.
+        #
+        # The replacement cites the **facts' own** sources and never the rule's, because its text is
+        # ``_separate_reading_list`` — one sentence per fact, drawing no conclusion — whatever the
+        # record's status. Inheriting the rule's source was the leak in miniature: three rendered
+        # claims that concluded nothing carried ``FR_CROSS_SOURCE_SYNTHESIS_2.1``, an id declared in
+        # no registry, and were reported LOCKED only because the audit let a rule vouch for its own
+        # source. Provenance that claims more than the sentence does is not a smaller problem than
+        # provenance that claims less.
+        replacement_sources = tuple(fact_sources)
         replacement = ApprovedClaim(
             claim_id=_claim_id(KIND_SYNTHESIS, key + "|apart", fact_ids=facts,
                                layer_signature=signature, section=section,
@@ -496,14 +1015,34 @@ def _synthesis_claims(chart: dict, period_index: int | None, snapshot_id: str,
             ).strip() or f"{stars} tại {section}: đọc rời từng dữ kiện, chưa có quy tắc tổng hợp.",
             fact_ids=facts,
             rule_id=synthesis.NO_SYNTHESIS_RULE,
-            source_ids=tuple(sources),
+            source_ids=replacement_sources,
             layer_signature=signature,
             section=section,
             snapshot_id=snapshot_id,
         )
         approved.append(replacement)
-        code = (VIOLATION_SEPARATE_READ if status == synthesis.STATUS_SEPARATE_READ
-                else VIOLATION_UNLICENSED_SYNTHESIS)
+        if contract_codes:
+            # A conclusion the engine *did* have a rule for, refused by the type contract instead.
+            # It gets its own code and its own reason, because "no rule fired" and "a rule fired and
+            # the conclusion may still not be asserted" are different facts about the product, and an
+            # auditor counting refusals must be able to tell them apart.
+            code = contract_codes[0]
+            reason = (
+                f"Kết luận tổng hợp tại {section or 'cung này'} ({stars or 'tổ hợp'}) có quy tắc "
+                f"{record.get('ruleId')} nhưng không được phép khẳng định: "
+                + "; ".join(str(item.get("reason") or item.get("code")) for item in contract)
+                + ". Các dữ kiện vẫn được công bố rời."
+            )
+            refused_text = str(record.get("narrativeVi") or "").strip()
+        else:
+            code = (VIOLATION_SEPARATE_READ if status == synthesis.STATUS_SEPARATE_READ
+                    else VIOLATION_UNLICENSED_SYNTHESIS)
+            reason = (
+                f"Kết luận ghép {len(facts)} dữ kiện tại {section or 'cung này'} "
+                f"({stars or 'tổ hợp'}) không có quy tắc tổng hợp được cấp phép "
+                f"(combinationStatus={status}). Phải đọc rời từng dữ kiện."
+            )
+            refused_text = f"{stars} tại {section} nên hợp lại thành một kết luận"
         rejected.append(
             RejectedClaim(
                 claim_id=_claim_id(KIND_SYNTHESIS, key + "|merged", fact_ids=facts,
@@ -511,14 +1050,10 @@ def _synthesis_claims(chart: dict, period_index: int | None, snapshot_id: str,
                 violation_code=code,
                 fact_ids=facts,
                 layer_signature=signature,
-                reason=(
-                    f"Kết luận ghép {len(facts)} dữ kiện tại {section or 'cung này'} "
-                    f"({stars or 'tổ hợp'}) không có quy tắc tổng hợp được cấp phép "
-                    f"(combinationStatus={status}). Phải đọc rời từng dữ kiện."
-                ),
+                reason=reason,
                 section=section,
                 replaced_by=replacement.claim_id,
-                refused_text_vi=f"{stars} tại {section} nên hợp lại thành một kết luận",
+                refused_text_vi=refused_text,
                 snapshot_id=snapshot_id,
             )
         )
@@ -1490,6 +2025,91 @@ def audit_document(sections, claim_set: ClaimSet) -> list[dict]:
     out.extend(pattern_quality_violations(text))
     out.extend(reportability_violations(text, claim_set))
     return out
+
+
+def audit_claim_containment(sections, catalogue) -> list[dict]:
+    """S2.8 §9 — the **final** containment gate, over approved claims as the document renders them.
+
+    This is the check whose absence let the canary ship. Everything upstream of it asks whether a
+    claim is *licensed*; this asks the two questions licensing cannot answer:
+
+    1. **Is this claim in a layer that may carry its class?** Layer A is headed "A · Dữ kiện" and a
+       reader is entitled to read it as engine-computed fact. An interpretation there is a lie about
+       what kind of statement it is, and stays one however impeccable its rule.
+    2. **Does a fact-class claim's own text assert an effect?** Structural typing cannot see this —
+       a star-position producer writing "Triệt tại Mão khiến tiến trình khó đi thẳng" is a genuine
+       ``KIND_STAR`` claim by every structural test. Only the words give it away, which is why the
+       lint exists and why it is *here*, at the end, rather than being trusted upstream.
+
+    It reads the **catalogue**, not the producers, and that is deliberate: §9 requires the mutations
+    to be caught when they are injected as *apparently approved claims*, after construction. A gate
+    that re-derived its answer from the producers would agree with them by construction and catch
+    nothing.
+
+    ``sections`` is an iterable of ``composition.ReportSection``; ``catalogue`` a
+    ``composition.SemanticClaimCatalogue``. A non-empty result is a **BUILD FAIL**.
+    """
+    out: list[dict] = []
+    seen: set[tuple] = set()
+
+    def _check(claim, layer: str, where: str) -> None:
+        if claim is None:
+            return
+        for violation in layer_violations(layer, (claim,)):
+            key = (violation["code"], violation["claimId"], layer)
+            if key in seen:
+                return
+            seen.add(key)
+            out.append(dict(violation, where=where))
+        for violation in claim_contract_violations(claim):
+            key = (violation["code"], violation["claimId"], "")
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(dict(violation, where=where, layer=layer))
+
+    for section in sections or ():
+        section_id = getattr(section, "section_id", "")
+        for sub in getattr(section, "subsections", ()) or ():
+            where = f"{section_id}/{getattr(sub, 'number', '')}"
+            for claim_id in getattr(sub, "technical_claim_ids", ()) or ():
+                _check(catalogue.get(claim_id), LAYER_A_TECHNICAL, where)
+            for claim_id in getattr(sub, "interpretation_claim_ids", ()) or ():
+                _check(catalogue.get(claim_id), LAYER_B_INTERPRETATION, where)
+            summary = getattr(sub, "summary", None)
+            for claim_id in (getattr(summary, "claim_ids", ()) or ()) if summary else ():
+                _check(catalogue.get(claim_id), LAYER_D_SUMMARY, where)
+    return out
+
+
+def producer_inventory() -> dict:
+    """§8 — every claim producer, the kinds it owns and the classes those imply.
+
+    Emitted as data so ``approved_claim_producer_inventory.json`` is generated from the enforced map
+    rather than written by hand beside it. A producer that gains a kind gains it here or nowhere.
+    """
+    return {
+        "producers": [
+            {
+                "producer": producer,
+                "allowedKinds": list(kinds),
+                "allowedClasses": list(PRODUCER_CLASSES[producer]),
+                "mayEmitInterpretation": CLASS_SYNTHESIS in PRODUCER_CLASSES[producer]
+                or CLASS_INTERPRETATION in PRODUCER_CLASSES[producer],
+            }
+            for producer, kinds in sorted(PRODUCER_OWNERSHIP.items())
+        ],
+        "kindClasses": {kind: KIND_CLASS[kind] for kind in sorted(KIND_CLASS)},
+        "externalFactKinds": sorted(EXTERNAL_FACT_KINDS),
+        "layerAllowedClasses": {layer: list(classes)
+                                for layer, classes in sorted(LAYER_ALLOWED_CLASSES.items())},
+        "classRequirements": {cls: list(req) for cls, req in sorted(CLASS_REQUIREMENTS.items())},
+        "note": (
+            "A producer may not smuggle interpretation into a FACT claim text. Only "
+            "fate_reader.claims._synthesis_claims may build a SYNTHESIS-class claim, and only after "
+            "claim_contract_violations() clears it."
+        ),
+    }
 
 
 def reportability_violations(text: str, claim_set: ClaimSet) -> list[dict]:

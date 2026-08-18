@@ -442,6 +442,18 @@ def migrate_claims(claim_set: fr_claims.ClaimSet,
     )
 
 
+def _adopter_layer(adopter: str) -> str:
+    """The presentation layer an adopter id names, or ``""`` when it names none.
+
+    :func:`_section_role` builds these as ``section/subsection/layer`` or ``section/layer``, so the
+    layer is always the last component. Reading it back is what lets :func:`adopt` be the one place
+    the layer contract is enforced — every producer already routes through it, and none of them has
+    to remember the rule.
+    """
+    tail = (adopter or "").rsplit("/", 1)[-1]
+    return tail if tail in fr_claims.LAYER_ALLOWED_CLASSES else ""
+
+
 def adopt(catalogue: SemanticClaimCatalogue, claim: fr_claims.ApprovedClaim, *,
           adopter: str) -> fr_claims.ApprovedClaim:
     """Admit a claim into a section, and record the adoption.
@@ -455,7 +467,25 @@ def adopt(catalogue: SemanticClaimCatalogue, claim: fr_claims.ApprovedClaim, *,
     A claim the section merely *uses* comes back unchanged, under the id it already had, with one
     more entry in :attr:`SemanticClaimCatalogue.adoptions`. That is Phase 4C §3: adopting a claim a
     second time adds a membership, never a duplicate claim.
+
+    **S2.8 — the layer contract is enforced here, and this is the only door.** A section may not
+    adopt an interpretation- or synthesis-class claim into layer A, whatever its licence. The check
+    lives at adoption rather than in ``Subsection`` because a subsection holds claim *ids* and cannot
+    resolve them, and rather than in each producer because "every producer remembers" is precisely
+    the assumption the canary disproved: ``topics.build_topic`` put every claim it was handed into
+    ``technical_lines_vi`` and had no reason to think otherwise.
     """
+    layer = _adopter_layer(adopter)
+    if layer:
+        violations = fr_claims.layer_violations(layer, (claim,))
+        if violations:
+            detail = violations[0]
+            raise CompositionError(
+                f"{adopter}: claim {detail['claimId'] or claim.claim_id} thuộc lớp ngữ nghĩa "
+                f"{detail['claimClass']} nhưng được nhận vào lớp trình bày {layer} — lớp này chỉ "
+                f"mang {', '.join(detail['allowedClasses'])}. "
+                f"(kind={detail['kind']}, ruleId={detail['ruleId'] or '-'})"
+            )
     new_id = semantic_claim_id(
         catalogue.semantic_snapshot_id, claim.kind,
         fact_ids=claim.fact_ids, rule_id=claim.rule_id,

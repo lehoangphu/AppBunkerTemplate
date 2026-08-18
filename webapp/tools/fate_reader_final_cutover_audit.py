@@ -631,18 +631,18 @@ def audit_technical_assertions(built: Built) -> dict:
 #: against only the first reports 252 of 301 rendered claims as unsourced — a number so obviously
 #: wrong that the real question, "is anything cited that nothing declares", never gets asked.
 def _declared_source_ids() -> dict:
-    from fate_reader import section1, synthesis as syn
+    from fate_reader import section1, synthesis as syn  # noqa: F401
 
     doctrine = dict(sources.SOURCES)
-    derivation = {
-        **{value: f"canon.FACT_SOURCES[{key!r}]" for key, value in canon.FACT_SOURCES.items()},
-        pctx.SOURCE_PERIOD_ENGINE: "period_context.SOURCE_PERIOD_ENGINE",
-        pr2.ACTIVE_TU_HOA_SCHOOL: "pattern_registry_v2.ACTIVE_TU_HOA_SCHOOL",
-        syn.RULESET_ID: "synthesis.RULESET_ID",
-        section1.SOURCE_INPUT: "section1.SOURCE_INPUT (the user's own birth data)",
-    }
-    for rule in syn.RULES.values():
-        derivation.setdefault(rule.source_id, f"synthesis.RULES[{rule.rule_id!r}].source_id")
+    # S2.8 — the derivation set is now :func:`fate_reader.claims.derivation_source_ids`, defined once
+    # in the app so the audit and the product cannot drift apart (§12).
+    #
+    # What was here before added ``rule.source_id`` for **every** synthesis rule, and that single
+    # line is why the canary's provenance read clean: ``FR_CROSS_SOURCE_SYNTHESIS_2.1`` is declared
+    # in no registry, so a rule that needed it was allowed to certify it, and the conclusion resting
+    # on it was reported ``LOCKED``. A rule vouching for its own source is not provenance.
+    derivation = {source_id: "fate_reader.claims.derivation_source_ids()"
+                  for source_id in sorted(fr_claims.derivation_source_ids())}
     return {"doctrine": doctrine, "derivation": derivation}
 
 
@@ -1463,6 +1463,70 @@ def audit_interpretation(built: Built) -> dict:
         "legacyShortcuts": legacy_assertions,
         "legacyShortcutsInContainmentSentences": legacy_containment,
         "blocked": bool(unlicensed or legacy_assertions),
+    }
+
+
+def audit_claim_containment(built: Built) -> dict:
+    """S2.8 — an approved claim may not be published in a layer its semantic class does not fit.
+
+    This audit exists because the other three around it all passed on the same sentence. ``5.8 A ·
+    Dữ kiện`` carried an interpretation for a whole release: ``interpretation`` never looked at layer
+    A, ``synthesis`` found a real rule and stopped, and ``provenance`` resolved that rule's source
+    through the rule itself. Each was answering "is it licensed?". None was answering "is it the kind
+    of statement this layer may carry?", and that is the only question that catches it.
+
+    The classification is the **product's own**
+    (:func:`fate_reader.claims.audit_claim_containment`), not a second definition invented here — the
+    same reason ``audit_interpretation`` defers to ``validate_draft``. An audit that re-derived the
+    contract would agree with itself and not with what ships.
+    """
+    findings = fr_claims.audit_claim_containment(built.sections, built.catalogue)
+    by_code = collections.Counter(row["code"] for row in findings)
+
+    census = collections.Counter()
+    layer_census = collections.Counter()
+    seen: set[str] = set()
+    for _section, sub in built.subsections():
+        for layer, claim_ids in ((fr_claims.LAYER_A_TECHNICAL, sub.technical_claim_ids),
+                                 (fr_claims.LAYER_B_INTERPRETATION, sub.interpretation_claim_ids)):
+            for claim_id in claim_ids:
+                claim = built.claim(claim_id)
+                if claim is None:
+                    continue
+                cls = fr_claims.claim_class(claim)
+                layer_census[(layer, cls)] += 1
+                if claim_id not in seen:
+                    seen.add(claim_id)
+                    census[cls] += 1
+
+    # The lint's own hit list, separately from the contract, so a rise in *suspicious but licensed*
+    # text is visible before it becomes a violation.
+    suspicious = []
+    for claim_id in sorted(_rendered_claim_ids(built)):
+        claim = built.claim(claim_id)
+        if claim is None:
+            continue
+        hits = fr_claims.effect_findings(claim.text_vi)
+        if hits:
+            suspicious.append({"claimId": claim_id, "kind": claim.kind,
+                               "claimClass": fr_claims.claim_class(claim),
+                               "ruleId": claim.rule_id, "findings": hits,
+                               "textVi": claim.text_vi[:300]})
+
+    return {
+        "contract": "fate_reader.claims.LAYER_ALLOWED_CLASSES",
+        "layerAllowedClasses": {layer: list(classes) for layer, classes
+                                in sorted(fr_claims.LAYER_ALLOWED_CLASSES.items())},
+        "claimsByClass": dict(sorted(census.items())),
+        "claimsByLayerAndClass": {f"{layer}/{cls}": count
+                                  for (layer, cls), count in sorted(layer_census.items())},
+        "producerOwnership": fr_claims.producer_inventory()["producers"],
+        "approvedClaimSemanticLeaks": findings,
+        "approvedClaimSemanticLeakCount": len(findings),
+        "byCode": dict(by_code),
+        "suspiciousButLicensed": suspicious,
+        "layerIdDrift": fr_claims.layer_contract_selftest(),
+        "blocked": bool(findings) or bool(fr_claims.layer_contract_selftest()),
     }
 
 
@@ -2791,6 +2855,7 @@ AUDITS = (
     ("ontology", audit_ontology),
     ("qualification", audit_qualification),
     ("interpretation", audit_interpretation),
+    ("claimContainment", audit_claim_containment),
     ("synthesis", audit_synthesis),
     ("baziCrossCheck", audit_bazi_crosscheck),
     ("decade", audit_decades),
@@ -2813,8 +2878,8 @@ AUDITS = (
 #: Which audits are safety, which are containment, and which are technical. The verdict reads these
 #: rather than a hand-written list, so an audit cannot be silently demoted to "presentation".
 SAFETY_AUDITS = ("healthSafety", "eventPrediction")
-CONTAINMENT_AUDITS = ("ontology", "qualification", "interpretation", "synthesis",
-                      "baziCrossCheck", "summary", "provenance")
+CONTAINMENT_AUDITS = ("ontology", "qualification", "interpretation", "claimContainment",
+                      "synthesis", "baziCrossCheck", "summary", "provenance")
 PRESENTATION_AUDITS = ("usability", "repetition", "baziUx", "periodUx")
 
 
@@ -2992,6 +3057,7 @@ PACKAGE_FILES = {
     "final_palace_formula_audit.json": "palaceFormula",
     "final_ontology_audit.json": "ontology",
     "final_interpretation_audit.json": "interpretation",
+    "final_claim_containment_audit.json": "claimContainment",
     "final_synthesis_audit.json": "synthesis",
     "final_bazi_crosscheck_audit.json": "baziCrossCheck",
     "final_decade_audit.json": "decade",
@@ -3206,6 +3272,9 @@ def _evidence(name: str, audit: dict) -> str:
                                    f"{len(a['contextFilteredHits'])}",
         "interpretation": lambda a: f"class C {len(a['classC_unlicensed'])}, legacy shortcut "
                                     f"{len(a['legacyShortcuts'])}",
+        "claimContainment": lambda a: f"rò rỉ ngữ nghĩa {a['approvedClaimSemanticLeakCount']}, "
+                                      f"lớp {a['claimsByClass']}, nghi ngờ "
+                                      f"{len(a['suspiciousButLicensed'])}",
         "synthesis": lambda a: f"unlicensed {len(a['unlicensedSynthesis'])}, connective "
                                f"{len(a['connectiveHits'])}",
         "baziCrossCheck": lambda a: f"{a['slots']} khối, verdict {a['verdicts']}",

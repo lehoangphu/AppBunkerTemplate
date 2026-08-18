@@ -6366,3 +6366,119 @@ findings seen on four charts** (`USA-01 EXCESSIVE_REPETITION`, `USA-04 REDUNDANT
 editorial decisions about reader-facing output — how every subsection is framed, how a mandatory and
 separately-audited cross-check block is compacted — rather than defects, and a blocker hotfix is the
 wrong change to make them in.
+
+## Source Locking S2.8 — the claim was trusted because its inputs were true
+
+The final presentation PDF carried this under **5.8 Nhà cửa & tài sản, `A · Dữ kiện`** — the layer
+headed *data*, the one a reader is entitled to read as engine-computed fact:
+
+> Việc nhà cửa, tài sản hoặc thỏa thuận gia đình **dễ phát sinh tranh luận** và **phải sửa hồ sơ
+> hoặc phương án**. Thiên Cơ Hóa Khoa **cho đường xử lý** qua kế hoạch, dữ liệu và giấy tờ rõ; Triệt
+> **khiến tiến trình khó đi thẳng** ngay từ lần đầu.
+
+…while the final cutover audit reported `unlicensed_interpretation_count = 0`.
+
+**Both were true, and that is the finding.** The sentence is licensed: it is the `narrative_vi` of
+`CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN`, a named rule citing five real canonical facts. Every detector
+asked whether a rule existed, and one did. Nothing asked **what kind of statement it is**, and
+therefore **which layer may carry it** — so an interpretation walked into the fact layer holding a
+valid passport.
+
+### The trace, in full
+
+| # | Stage | Value |
+| - | ----- | ----- |
+| 1 | PDF line | `5.8 · A · Dữ kiện` · bullet 4 |
+| 2 | rendered token | `Subsection.technical_lines_vi[3]` |
+| 3 | semantic claim | `sc_15caa1357478` (legacy `c_f54330b61e80`) |
+| 4 | kind | `SYNTHESIS` |
+| 5 | rule | `CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN@1.0`, `output_type=TRANSFORMATION_EFFECT` |
+| 6 | source | `FR_CROSS_SOURCE_SYNTHESIS_2.1`, `authority=CROSS_SOURCE_PRODUCT_SYNTHESIS`, `source_location=SOURCE_PENDING`, **declared in no registry** |
+| 7 | claim producer | `claims._synthesis_claims` ← `synthesis.synthesize_chart` |
+| 8 | layer producer | `topics.build_topic`, adopter `TOPICS/5.8/A_TECHNICAL` |
+
+**Why three separate audits all passed it**, each for a different reason — which is why no single
+fix would have found it:
+
+- `audit_interpretation` reads only `interpretation_lines_vi`. It never looks at layer A.
+- `audit_synthesis` checks the claim's `rule_id` against the named registry. The rule is real.
+- `audit_provenance` resolved the rule's source through `_declared_source_ids()`, which added
+  **every synthesis rule's own `source_id`** as a "derivation" source. A rule vouching for its own
+  source is not provenance, and it is how an id declared nowhere was reported `LOCKED`.
+
+### The contract — `claims.py`
+
+Correctness is **structural**: kind, rule, producer, provenance. The text lint is defence in depth
+and is never the primary mechanism.
+
+| Concept | What it says |
+| ------- | ------------ |
+| `claim_class(claim)` | `FACT`, `INTERPRETATION`, `SYNTHESIS`, `EVENT`, `QUALIFICATION`. Only `KIND_SYNTHESIS` is conditional: `NO_SYNTHESIS_RULE` means *a rule looked and declined to merge*, so the claim is a juxtaposition of facts and is fact-class. A synthesis claim naming a **real** rule is a conclusion. |
+| `LAYER_ALLOWED_CLASSES` | Layer A (`Dữ kiện`) and layer D (its summary) carry `FACT` only. Layer B may carry interpretation and synthesis. |
+| `PRODUCER_OWNERSHIP` | producer → the kinds it may build. Only `_synthesis_claims` may build a synthesis claim, and only after the contract clears it. |
+| `interpretation_publishable` | An interpretation or synthesis may be asserted only if its rule's source is edition-locked. This is §20's existing release policy, applied where it was never applied. |
+| `effect_findings` | Nine controlled phrase families (`CAUSAL`, `TENDENCY`, `FACILITATION`, `OBSTRUCTION`, `CANCELLATION`, `DELAY`, `MAGNITUDE`, `VERDICT`, `OUTCOME`), sentence-scoped, with negation markers skipped. |
+| `audit_claim_containment` | The final gate, over the **catalogue** as the document renders it. |
+
+`composition.adopt` is the **one door** that enforces the layer contract, because every producer
+already routes through it and the adopter id (`TOPICS/5.8/A_TECHNICAL`) names the layer. It is not
+in `Subsection`, which holds claim ids it cannot resolve, and not in each producer, because "every
+producer remembers" is exactly the assumption the canary disproved: `topics.build_topic` put every
+claim it was handed into `technical_lines_vi` and had no reason to think otherwise.
+
+### What actually changed in the report
+
+The conclusion is **refused at the producer** and the canonical facts stay. 5.8's layer A keeps
+`Điền Trạch gốc`, `Cự Môn tại địa chi Mão`, `Thiên Cơ tại địa chi Mão`, `Hóa Khoa Thiên Cơ của
+nguyên cục`, `Hóa Kỵ Cự Môn của nguyên cục` and `Triệt tại địa chi Mão`; in place of the conclusion
+it now carries the separate reading of the same facts. **No new rule was created to keep the
+sentence** (§14): the rule that existed rests on a source nobody has locked, and that is the answer.
+
+Two smaller repairs, both of the same shape — a sentence that said more than its data:
+
+- **`section2._bazi_lines`** printed `Thập thần của các can trong tứ trụ: Giáp, Ất, Bính, Đinh, Mậu,
+  Kỷ.` `stemTenGods` is a dict keyed by **all ten heavenly stems**, so iterating it yielded its
+  *keys*, the `isinstance(g, dict)` branch never ran, and `[:6]` cut the table to six. The wording
+  also claimed the four pillars' stems, which are `Đinh, Ất, Ất, Tân`. It now reads
+  `Thập thần của can bốn trụ, so với nhật chủ Ất: Năm Đinh — Thực Thần; Tháng Ất — Tỷ Kiên; Ngày Ất
+  — nhật chủ; Giờ Tân — Thất Sát.` The data was always correct; only the renderer was wrong, so this
+  is `CORRECTED_MISLABELLED_FACT` and does not block cutover.
+- **`section1`** printed `mọi dữ kiện trong phần này đều đã khóa nguồn`, derived from
+  `source_status_for(relevance_set)` — the *relevance engine's completeness*, printed as an absolute
+  statement about provenance. It is now computed by `claims.section_source_status` from SECTION 1's
+  own rendered claims, and it distinguishes the two things §11 warns about conflating: every SECTION
+  1 claim rests on `FR_USER_SUPPLIED_BIRTH_DATA`, which is **deterministic**, not edition-locked.
+  There is no edition and no page, so "khóa nguồn" borrowed the vocabulary of a check that never
+  happened.
+
+### Identity
+
+`semantic_snapshot_id` and `provenance_hash` **do not move** — no canonical fact and no source
+changed, and the refused claim participated in report composition only. `report_build_id` moves
+because `RENDERER_VERSION` moved to `FR_CLAIM_RENDERER_v4.0`, which is exactly what that constant
+exists to record.
+
+### Measured
+
+```powershell
+cd webapp
+python tools\fate_reader_claim_containment.py --mutations
+python tools\fate_reader_claim_containment.py --package claim_containment
+python tools\fate_reader_final_cutover_audit.py
+```
+
+| Measured | Result |
+| -------- | ------ |
+| Rendered claims carrying effect language, before | **1** (the canary, fixture 1) |
+| Rendered claims carrying effect language, after | **0** |
+| Rendered claims by class, after | `FACT` 301, `INTERPRETATION` 0, `SYNTHESIS` 0 |
+| Synthesis rules that ever produce a conclusion in the corpus | **1 of 6** — so the blast radius is exactly the leak |
+| Mutations M1–M10, injected as approved claims *after* construction | **10/10** |
+| Rendered claims citing a source declared in no registry | **0**, was 3 |
+| 600-chart sweep | **600/600 built**, 0 failures |
+| `semantic_snapshot_id` / `provenance_hash` drift | **0 of 4 charts** |
+
+The mutations are injected into the **catalogue** and adopted into a real subsection, not checked at
+construction. A mutation caught at construction proves only that the producer is careful; the point
+of §9 is that the *document* audit catches an upstream mistake it did not make itself.
+

@@ -67,7 +67,11 @@ COMPOSITION_VERSION = "4.0"
 COMPOSITION_VERSION_ID = f"{COMPOSITION_ID}_v{COMPOSITION_VERSION}"
 
 NARRATIVE_POLICY_VERSION = "FR_NARRATIVE_POLICY_v4.0"
-RENDERER_VERSION = "FR_CLAIM_RENDERER_v3.0"
+#: S2.8 bumps this to ``v4.0``. The claim renderer's contract changed: a presentation layer now
+#: declares which *claim classes* it may carry, and layer A carries fact-class claims only. No
+#: astrology fact and no source moved, so ``semantic_snapshot_id`` and ``provenance_hash`` must
+#: stand still while ``report_build_id`` moves — this constant is the designed way to say that.
+RENDERER_VERSION = "FR_CLAIM_RENDERER_v4.0"
 
 # --- §21 presentation policy --------------------------------------------------------------------
 #

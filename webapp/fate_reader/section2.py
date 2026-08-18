@@ -285,12 +285,38 @@ def _bazi_lines(chart: dict, subsection: str) -> tuple[tuple[str, ...], tuple[st
             "nên không được đối chiếu trực tiếp."
         )
     elif subsection == SUBSECTION_TU_HOA:
-        ten_gods = balance.get("stemTenGods") or balance.get("tenGods") or []
-        if ten_gods:
+        # §10 — ``stemTenGods`` maps **all ten heavenly stems** to the Ten God each one is, relative
+        # to the day master. It is a reference table, not a statement about this chart's pillars.
+        #
+        # What shipped read it three ways wrong at once, and every one of them was silent. Iterating
+        # a dict yields its *keys*, so the ``isinstance(g, dict)`` branch never ran and the list was
+        # the stem names; ``[:6]`` then cut the ten-entry table down to six, which is why the sentence
+        # read "Giáp, Ất, Bính, Đinh, Mậu, Kỷ" — the first six stems of the cycle, presented as
+        # though they were Ten Gods. And the wording claimed they were the stems *of the four
+        # pillars*, which they were not either: this chart's pillar stems are Đinh, Ất, Ất, Tân.
+        #
+        # The fix reads the four pillars and maps each stem through the same locked table, so the
+        # sentence says the thing it always claimed to. The day pillar's stem *is* the day master, so
+        # it is named as such rather than as its self-relation.
+        stem_ten_gods = balance.get("stemTenGods") or {}
+        pillars = chart.get("pillars") or []
+        day_master = ((balance.get("dayMaster") or {}).get("can") or "")
+        if stem_ten_gods and pillars:
             fact_ids.append("bazi:ten_gods")
-            labels = [str(g.get("tenGod") or g) if isinstance(g, dict) else str(g)
-                      for g in ten_gods][:6]
-            lines.append("Thập thần của các can trong tứ trụ: " + ", ".join(labels) + ".")
+            parts: list[str] = []
+            for pillar in pillars:
+                can = str(pillar.get("can") or "")
+                entry = stem_ten_gods.get(can) or {}
+                label = str(entry.get("label") or "") if isinstance(entry, dict) else str(entry)
+                if can and can == day_master and str(pillar.get("label") or "") == "Ngày":
+                    parts.append(f"{pillar.get('label')} {can} — nhật chủ")
+                elif label:
+                    parts.append(f"{pillar.get('label')} {can} — {label}")
+            if parts:
+                lines.append(
+                    f"Thập thần của can bốn trụ, so với nhật chủ {day_master}: "
+                    + "; ".join(parts) + "."
+                )
 
     if not lines:
         lines.append("Không có dữ kiện Bát Tự nào được lớp chuẩn công bố cho mục này.")

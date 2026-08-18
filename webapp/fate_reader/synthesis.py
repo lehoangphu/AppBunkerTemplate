@@ -2070,7 +2070,14 @@ def synthesize(facts: Facts, relation_type: str = REL_SAME_LAYER_SAME_PALACE) ->
             combination_key=licence.combination_key,
             combination_status=licence.status,
             synthesis_licence=licence.to_dict(),
-            separate_readings=[] if licence.granted else _separate_reading_list(facts),
+            # S2.8 — always computed, never conditional on the licence. A granted licence used to
+            # mean an empty list, on the reasoning that a merged conclusion needs no fallback. That
+            # held only while "licensed" and "publishable" were the same question. They are not:
+            # :func:`fate_reader.claims.claim_contract_violations` can refuse a licensed conclusion
+            # for resting on a source nobody has edition-locked, and when it does, the reading still
+            # owes the reader the facts. An empty list there produced the wrong sentence — "chưa có
+            # quy tắc tổng hợp", no synthesis rule yet — about a combination that had one.
+            separate_readings=_separate_reading_list(facts),
         )
 
     # No synthesis rule fired: emit the layers separately and say so. This is the branch that must
