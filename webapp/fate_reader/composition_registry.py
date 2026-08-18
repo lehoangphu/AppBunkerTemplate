@@ -1,4 +1,4 @@
-"""Phase 4A §2 — the report's section list, owned by the server and versioned as data.
+"""Phase 4A §2 / Phase 4B §3 — the report's section list, owned by the server and versioned as data.
 
 Why this is a *leaf* module
 ---------------------------
@@ -22,6 +22,21 @@ it is a broken build that must not be published.
 Phase 4A migrates four sections. The rest are declared as ``FUTURE`` so that "not migrated yet" is a
 recorded state with a phase attached, rather than an absence somebody has to infer from a missing
 key — that inference is exactly how a half-migrated report ships looking complete.
+
+Phase 4B fills the TOPICS slot
+------------------------------
+
+The ten topic readings move onto the claim-first pipeline, and §3 says the *server* owns their
+structure: a client may not drop a required topic, duplicate one, reorder the semantic structure or
+inject one of its own. So the topics are declared here as data too — :data:`TOPIC_SLOTS` — for the
+same reason the sections are, and with the same consequence: the list participates in
+:func:`registry_hash`, therefore in ``report_build_id`` (Phase 4B §31), so a topic that is added,
+removed or reordered moves the build id and nothing else.
+
+Deliberately *not* here: which palaces a topic reads. That is Phase 3D's
+:data:`fate_reader.relevance.SECTION_DEPENDENCIES`, and Phase 4B §4 is explicit that there must not
+be a second dependency registry. A :class:`TopicSlot` therefore names a relevance section id and
+stops — the palace framework is read through that id, never restated beside it.
 """
 
 from __future__ import annotations
@@ -33,14 +48,14 @@ from dataclasses import dataclass, field
 #: The identity of this registry. ``COMPOSITION_VERSION`` moving is what makes ``report_build_id``
 #: move while ``semantic_snapshot_id`` stands still (§26).
 COMPOSITION_ID = "FR_REPORT_COMPOSITION"
-COMPOSITION_VERSION = "2.0"
+COMPOSITION_VERSION = "3.0"
 
 #: The composition version string carried in the snapshot identity. Phase 3C shipped ``v1.0``
-#: (the old prose pipeline); Phase 4A is ``v2.0``. They are deliberately the same shape, so the only
-#: thing a diff of two report builds shows is that the composition changed.
+#: (the old prose pipeline); Phase 4A is ``v2.0`` and Phase 4B ``v3.0``. They are deliberately the
+#: same shape, so the only thing a diff of two report builds shows is that the composition changed.
 COMPOSITION_VERSION_ID = f"{COMPOSITION_ID}_v{COMPOSITION_VERSION}"
 
-NARRATIVE_POLICY_VERSION = "FR_NARRATIVE_POLICY_v2.0"
+NARRATIVE_POLICY_VERSION = "FR_NARRATIVE_POLICY_v3.0"
 RENDERER_VERSION = "FR_CLAIM_RENDERER_v2.0"
 
 #: Framework name for the new pipeline, so old and new can be generated side by side (§27).
@@ -108,6 +123,89 @@ class SectionSlot:
         }
 
 
+# --- Phase 4B §3: the topic list, also owned by the server ---------------------------------------
+
+TOPIC_PERSONALITY = "PERSONALITY"
+TOPIC_CAREER = "CAREER"
+TOPIC_FINANCE = "FINANCE"
+TOPIC_RELATIONSHIP = "RELATIONSHIP"
+TOPIC_FAMILY = "FAMILY"
+TOPIC_CHILDREN = "CHILDREN"
+TOPIC_SOCIAL = "SOCIAL"
+TOPIC_PROPERTY = "PROPERTY"
+TOPIC_HEALTH = "HEALTH"
+TOPIC_INNER_LIFE = "INNER_LIFE"
+
+
+class TopicError(CompositionError):
+    """A topic list that is not well formed, or a client trying to choose its own topics."""
+
+
+@dataclass(frozen=True)
+class TopicSlot:
+    """One topic in the report — its stable id, its place, and the relevance section it reads.
+
+    ``topic_id`` is the stable identity §3 asks for and ``title_vi`` is not: the heading is display
+    copy and may be rewritten, while the id is what a claim's section role, a
+    :class:`~fate_reader.topics.TopicSectionStatus` and an audit trail are keyed on. Renaming a
+    heading must therefore never renumber anything, which is only true while the two are separate
+    fields.
+
+    ``relevance_section_id`` is a *reference*, and that is the whole of §4. The palaces this topic
+    reads live in Phase 3D's dependency registry under that id; restating them here would create the
+    second registry §4 forbids, and the two would drift the first time one was edited alone.
+    """
+
+    topic_id: str
+    order: int
+    number: str
+    title_vi: str
+    relevance_section_id: str
+    note_vi: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.topic_id:
+            raise TopicError("topic không có id")
+        if not self.relevance_section_id:
+            raise TopicError(
+                f"{self.topic_id}: topic không khai relevance section — §4 buộc chủ đề phải đọc "
+                f"phụ thuộc từ registry Phase 3D, không tự khai cung"
+            )
+        if not self.number:
+            raise TopicError(f"{self.topic_id}: topic không có số mục")
+
+    def to_dict(self) -> dict:
+        return {
+            "topicId": self.topic_id,
+            "order": self.order,
+            "number": self.number,
+            "titleVi": self.title_vi,
+            "relevanceSectionId": self.relevance_section_id,
+            "noteVi": self.note_vi,
+        }
+
+
+#: §1 — the ten topics Phase 4B migrates, in the order the brief lists them. Đại vận, lưu niên and
+#: the final period synthesis are **not** here; they stay ``FUTURE`` slots owned by Phase 4C.
+TOPIC_SLOTS: tuple[TopicSlot, ...] = (
+    TopicSlot(TOPIC_PERSONALITY, 1, "5.1", "Tính cách & năng lực", "TOPIC_PERSONALITY"),
+    TopicSlot(TOPIC_CAREER, 2, "5.2", "Sự nghiệp", "TOPIC_CAREER"),
+    TopicSlot(TOPIC_FINANCE, 3, "5.3", "Tài chính", "TOPIC_FINANCE"),
+    TopicSlot(TOPIC_RELATIONSHIP, 4, "5.4", "Tình cảm", "TOPIC_RELATIONSHIP"),
+    TopicSlot(TOPIC_FAMILY, 5, "5.5", "Gia đình", "TOPIC_FAMILY"),
+    TopicSlot(TOPIC_CHILDREN, 6, "5.6", "Con cái", "TOPIC_CHILDREN"),
+    TopicSlot(TOPIC_SOCIAL, 7, "5.7", "Bạn bè / cộng sự / xã hội", "TOPIC_SOCIAL"),
+    TopicSlot(TOPIC_PROPERTY, 8, "5.8", "Nhà cửa & tài sản", "TOPIC_PROPERTY"),
+    TopicSlot(TOPIC_HEALTH, 9, "5.9", "Sức khỏe", "TOPIC_HEALTH"),
+    TopicSlot(TOPIC_INNER_LIFE, 10, "5.10", "Nội tâm / Phúc Đức", "TOPIC_INNER_LIFE"),
+)
+
+TOPIC_IDS: tuple[str, ...] = tuple(slot.topic_id for slot in TOPIC_SLOTS)
+TOPIC_RELEVANCE_SECTION_IDS: tuple[str, ...] = tuple(
+    slot.relevance_section_id for slot in TOPIC_SLOTS
+)
+
+
 # --- The Phase 4A composition ------------------------------------------------------------------
 
 SECTION_INPUT_AND_STRUCTURE = "INPUT_AND_STRUCTURE"
@@ -157,11 +255,13 @@ SLOTS: tuple[SectionSlot, ...] = (
     SectionSlot(
         section_id=SECTION_TOPICS,
         order=5,
-        state=STATE_FUTURE,
+        state=STATE_REQUIRED,
         title_vi="Các mục chuyên đề",
+        relevance_section_ids=TOPIC_RELEVANCE_SECTION_IDS,
         phase="4B",
-        note_vi="Sự nghiệp, tài chính, hôn nhân, gia đạo, con cái, giao tế, điền trạch, sức khỏe, "
-                "nội tâm — vẫn chạy trên pipeline cũ cho đến Phase 4B (§29).",
+        note_vi="Mười chủ đề nguyên cục — tính cách, sự nghiệp, tài chính, tình cảm, gia đình, con "
+                "cái, giao tế, điền trạch, sức khỏe, nội tâm. Cấu trúc chủ đề do server sở hữu "
+                "(§3); phụ thuộc cung đọc từ registry Phase 3D (§4).",
     ),
     SectionSlot(
         section_id=SECTION_DECADE,
@@ -191,6 +291,7 @@ class ReportCompositionDefinition:
     narrative_policy_version: str = NARRATIVE_POLICY_VERSION
     renderer_version: str = RENDERER_VERSION
     slots: tuple[SectionSlot, ...] = field(default_factory=lambda: SLOTS)
+    topics: tuple[TopicSlot, ...] = field(default_factory=lambda: TOPIC_SLOTS)
 
     def __post_init__(self) -> None:
         seen: set[str] = set()
@@ -204,6 +305,26 @@ class ReportCompositionDefinition:
             orders.add(slot.order)
         if not self.required_sections:
             raise CompositionError("composition không có section bắt buộc nào")
+        topic_ids: set[str] = set()
+        topic_orders: set[int] = set()
+        for topic in self.topics:
+            if topic.topic_id in topic_ids:
+                raise TopicError(f"topic id trùng trong composition: {topic.topic_id}")
+            topic_ids.add(topic.topic_id)
+            if topic.order in topic_orders:
+                raise TopicError(f"hai chủ đề cùng thứ tự {topic.order}")
+            topic_orders.add(topic.order)
+        # A TOPICS slot that is migrated must compose from exactly the topics declared here. Letting
+        # the two lists disagree is how a topic would be declared and never built — §3's "client
+        # cannot drop a required topic" is worth nothing if the server can drop one by omission.
+        topics_slot = next((s for s in self.slots if s.section_id == SECTION_TOPICS), None)
+        if topics_slot is not None and topics_slot.state is not STATE_FUTURE:
+            declared = tuple(t.relevance_section_id for t in self.ordered_topics)
+            if tuple(topics_slot.relevance_section_ids) != declared:
+                raise TopicError(
+                    f"slot TOPICS dựng từ {topics_slot.relevance_section_ids} nhưng registry chủ đề "
+                    f"khai {declared} — hai danh sách phải là một"
+                )
 
     @property
     def sections(self) -> tuple[str, ...]:
@@ -247,6 +368,57 @@ class ReportCompositionDefinition:
     def relevance_section_ids(self, section_id: str) -> tuple[str, ...]:
         return self.slot(section_id).relevance_section_ids
 
+    # --- Phase 4B §3: topics ---------------------------------------------------------------------
+
+    @property
+    def ordered_topics(self) -> tuple[TopicSlot, ...]:
+        return tuple(sorted(self.topics, key=lambda t: t.order))
+
+    @property
+    def topic_ids(self) -> tuple[str, ...]:
+        return tuple(topic.topic_id for topic in self.ordered_topics)
+
+    def topic(self, topic_id: str) -> TopicSlot:
+        for topic in self.topics:
+            if topic.topic_id == topic_id:
+                return topic
+        raise TopicError(f"topic id không thuộc composition: {topic_id!r}")
+
+    def topic_for_relevance(self, relevance_section_id: str) -> TopicSlot:
+        for topic in self.topics:
+            if topic.relevance_section_id == relevance_section_id:
+                return topic
+        raise TopicError(f"không có chủ đề nào đọc {relevance_section_id!r}")
+
+    def assert_client_topics(self, requested) -> tuple[str, ...]:
+        """§3 — a client may *ask* for topics, and the server still decides.
+
+        Same shape as :meth:`assert_client_selection` and for the same reason: the four things §3
+        forbids — dropping a required topic, duplicating one, reordering the semantic structure and
+        injecting one of its own — are all errors here, and the return value is the server's order
+        regardless of what came in. Reordering is not rejected outright because a *request* for a
+        different order is harmless; what matters is that it cannot take effect.
+        """
+        if requested is None:
+            return self.topic_ids
+        requested = tuple(requested)
+        seen: set[str] = set()
+        for topic_id in requested:
+            if topic_id in seen:
+                raise TopicError(f"topic id lặp lại trong yêu cầu: {topic_id!r}")
+            seen.add(topic_id)
+            if topic_id not in self.topic_ids:
+                raise TopicError(
+                    f"topic id không có trong composition {self.version}: {topic_id!r} — "
+                    f"§3 cấm client tự thêm chủ đề"
+                )
+        missing = [t for t in self.topic_ids if t not in seen]
+        if missing:
+            raise TopicError(
+                f"thiếu chủ đề bắt buộc {missing} — client không được bỏ chủ đề (§3)"
+            )
+        return self.topic_ids
+
     def assert_client_selection(self, requested) -> tuple[str, ...]:
         """§2 — a client may *ask*, and the server still decides.
 
@@ -285,6 +457,8 @@ class ReportCompositionDefinition:
             "narrativePolicyVersion": self.narrative_policy_version,
             "rendererVersion": self.renderer_version,
             "slots": [slot.to_dict() for slot in sorted(self.slots, key=lambda s: s.order)],
+            "topics": [topic.to_dict() for topic in self.ordered_topics],
+            "topicIds": list(self.topic_ids),
         }
 
 

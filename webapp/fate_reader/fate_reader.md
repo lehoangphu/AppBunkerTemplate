@@ -56,6 +56,13 @@ webapp/fate_reader/
   compare.py                        # deterministic tương hợp / xung khắc between two charts (pure maths)
   schema.py                         # the fate_reader_charts table (lazy, concurrency-tolerant; carries per-chart reading progress)
   store.py                          # save/list/get/delete a user's charts, scoped by Google sub; list/read own+others' for comparison
+  composition_registry.py           # PHASE 4A §2 / PHASE 4B §3 — the report's SHAPE as data, owned by the server: SectionSlot (REQUIRED / OPTIONAL / FUTURE, each migrated slot naming the relevance sections it composes from) and TopicSlot (stable topic_id, report number, display heading, and a REFERENCE to a Phase 3D relevance section — never its own palace list, because §4 forbids a second dependency registry). assert_client_selection / assert_client_topics let a client ask and never decide. A leaf module: it imports nothing from fate_reader, so snapshot.py reads it without a cycle, and its registry_hash() reaches report_build_id
+  composition.py                    # PHASE 4A §3–§6, §22, §24, §25, §31, §32 — the composition records (ReportSection, Subsection, BaziCrossCheck, PlainSummary, CoreProfileSynthesis, ReportCompositionStatus), semantic_claim_id + SemanticClaimCatalogue (claim ids re-issued from the semantic snapshot by DUAL publication, both directions kept so audit history survives), a renderer that RAISES on an unknown token rather than deleting the clause, compose_narrative (reject → retry once → deterministic), and build_report
+  section1.py                       # PHASE 4A §7 — "Dữ liệu lá số & cấu trúc"; echoes the snapshot and recalculates nothing
+  section2_adapter.py               # PHASE 4A §8–§9 — brings Phase 1's section2.py into the composition without rewriting it
+  section3.py                       # PHASE 4A §10–§15 — Mệnh, Thân, Phúc Đức, and a synthesis that is allowed to conclude nothing
+  section4.py                       # PHASE 4A §16–§21 — cách cục & điểm nổi bật, with no qualification word anywhere
+  topics.py                         # PHASE 4B §5–§30 — the ten TOPIC readings (tính cách, sự nghiệp, tài chính, tình cảm, gia đình, con cái, giao tế, điền trạch, sức khỏe, nội tâm) composed of claims: TopicReadingContext (a read model of ids only — there is nowhere in it to put a star), TopicConclusion (refuses any content that does not name its claims), TopicSectionStatus (COMPLETE / COMPLETE_FACT_ONLY / COMPLETE_WITH_SOURCE_PENDING / ERROR, where a missing PRIMARY palace is the only unusable state) and the TOPICS section builder. Calls NO model at all; reads every cung through the one PalaceReadingContext and every dependency through Phase 3D. Migrates no đại vận, no lưu niên and no PeriodRef — that is Phase 4C
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
   static/css/fate_reader.css        # all styling, prefixed .fr-
@@ -71,6 +78,9 @@ webapp/tools/
   fate_reader_phase3a_package.py    # dev-only: the Phase 3A review package — the pattern registry and its manifest hash, every definition with its source status, the fixture's chart-level matches, the per-cung references, the twelve mutation results, corpus coverage (Mệnh on all twelve cells), the semantic diff against a baseline fingerprint, the findings and the snapshot reference; exits non-zero unless every acceptance criterion holds
   fate_reader_phase3a5_package.py   # dev-only: the Phase 3A.5 cut-over package — the pattern producer audit (every legacy detector, what it produced, and whether it still reaches production), the fixture's PatternClaims traced to their matches, the legacy/engine disagreements, the narrative diff split into expected corrections and unexpected changes, ten mutation results, and a REGENERATED FIXTURE PDF checked for unlicensed cách cục assertions
   fate_reader_phase3b0_audit.py     # dev-only: the Phase 3B0 doctrine audit — reads the ruleset and reports what a qualification rule could actually cite. Source inventory (0 of 6 modules page-locked), star classification (no cát/sát exists), brightness / tứ hóa / Tuần-Triệt / modifier audits, the four SOURCE_PENDING patterns, a legacy-prose inventory that separates prohibitions from assertions, the proposed PatternQualification schema and effect vocabulary, the Phase 3B test and mutation plan, the decision matrix and the GO/NO_GO. Changes no production logic and invents no page numbers
+  fate_reader_phase4a_freeze.py     # dev-only: the pre/post migration FREEZE — semantic_snapshot_id, provenance_hash, report_build_id, component hashes, approved/rejected claim ids, the relevance registry hash and per-section completeness for three fixtures. Run before and after a composition phase; the diff IS the evidence that the astrology did not move (Phase 4A §1/§26, Phase 4B §2)
+  fate_reader_phase4a_package.py    # dev-only: the Phase 4A cut-over package — OLD_REPORT vs NEW_FRAMEWORK_V1 over a corpus, the three identities, every technical line and whether a claim carries it, and what was withheld
+  fate_reader_phase4b_package.py    # dev-only: the Phase 4B cut-over package — the same comparison for the ten topics, with per-topic completeness, resolved dependencies, Bát Tự slot state (SELECTED vs the eight correctly EMPTY_DOMAIN), the named conclusions each topic refused, and the frozen semantic identities PINNED rather than printed, so astrology drift exits non-zero as PHASE4B_BLOCKED
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -5625,6 +5635,9 @@ than a request. Its Phase 4A slots are:
 | 4 | `PATTERNS_AND_HIGHLIGHTS` | REQUIRED | `PATTERNS_AND_HIGHLIGHTS` |
 | 5–7 | `TOPICS`, `DECADE`, `ANNUAL` | **FUTURE** | — (Phase 4B/4C; §29, §30) |
 
+> Superseded in part by Phase 4B: `TOPICS` is now `REQUIRED` and composes from the ten
+> `TOPIC_*` relevance sets. `DECADE` and `ANNUAL` are still `FUTURE`, still Phase 4C's.
+
 `FUTURE` is a declared state, not a missing key, and a `FUTURE` slot that names a relevance section
 raises — otherwise "not migrated yet" would read as "migrated" to anything walking the registry,
 which is the "looks complete" failure §25 exists to prevent.
@@ -5705,7 +5718,8 @@ documented rather than obvious.
 | `provenance_hash` | `0a16e798eabf3520` | **`0a16e798eabf3520`** | No source registry changed. |
 | `report_build_id` | `e4929b3ebd203252` | **`99211ecad9038eee`** | Composition and narrative policy both changed. |
 
-`REPORT_COMPOSITION_VERSION` is now read from `composition_registry` (`FR_REPORT_COMPOSITION_v2.0`),
+`REPORT_COMPOSITION_VERSION` is now read from `composition_registry` (`FR_REPORT_COMPOSITION_v2.0`,
+bumped to `v3.0` by Phase 4B),
 and `report_build_id` additionally hashes `composition_registry.registry_hash()` — so adding a
 section moves the build id even without a version bump. The check asserts both halves: that the
 registry hash participates, and that the two semantic identities did **not** move. Had they moved,
@@ -5732,6 +5746,214 @@ in this phase, and the period engine is unchanged.
   the source registry, not about the pipeline.
 - **No qualification rule was added**, so Section 4 ranks nothing.
 - **No cross-system rule was added**, so every Bát Tự verdict is `NO_DIRECT_CORRESPONDENCE`.
-- **Sections 5+ were not touched**, and their slots say so with a phase attached.
+- **Sections 5+ were not touched**, and their slots say so with a phase attached. (`TOPICS` was
+  migrated in Phase 4B; `DECADE` and `ANNUAL` remain untouched and belong to Phase 4C.)
 - **The legacy claim ids were not deleted.** They remain resolvable through the migration map and are
   never asserted in a Phase 4A section.
+
+## Phase 4B — the ten topic readings: `topics.py`
+
+Phase 4A composed Sections 1–4 out of claims and left the topics — sự nghiệp, tài chính, tình cảm and
+the rest — on the old prose path, in a slot marked `FUTURE`. Phase 4B fills that slot. Ten topics
+move onto the same pipeline, with one extra arrow that matters:
+
+```
+UnifiedSemanticSnapshot → SectionRelevanceSet → PalaceReadingContext → ApprovedClaims
+→ (licensed interpretation) → Bát Tự cross-check → plain summary → ReportSection
+```
+
+Đại vận, lưu niên and the final period synthesis are **not** migrated (§35). No `PeriodRef` is read
+or written, and the topic readings are natal/core only.
+
+### The files
+
+| File | What it owns |
+| ---- | ------------ |
+| `composition_registry.py` | §3 — `TopicSlot` and `TOPIC_SLOTS`: the topic list, versioned as data alongside the section list, and `assert_client_topics`. |
+| `topics.py` | §5–§30 — `TopicReadingContext`, `TopicConclusion`, `TopicSectionStatus`, the per-topic composition and the TOPICS section builder. |
+| `composition.py` | one new line in `build_report`'s builder table, plus `source_status_for_completeness` split out of `source_status_for`. |
+| `tools/fate_reader_phase4b_package.py` | §32 — both frameworks over a corpus, per-topic completeness, and the §2 drift check pinned rather than printed. |
+| `tools/fate_reader_phase4a_freeze.py` | reused unchanged — it already freezes exactly what §2 freezes, so the before/after diff *is* the evidence. |
+
+### Nothing about the astrology moved, and that is checkable
+
+§2 freezes the semantic snapshot, provenance, component hashes, canonical facts, FoundationFacts,
+`PalaceReadingContext`s, Pattern V2 results, the Bát Tự snapshot, `PeriodRef`s, the
+`SectionRelevanceSet`s, Sections 1–4 and the approved/rejected claim sets. The freeze tool was run
+before and after; across all three fixtures **exactly one field differs**:
+
+| Identity | Phase 4A | Phase 4B | Why |
+| -------- | -------- | -------- | --- |
+| `semantic_snapshot_id` | `463fe46fbe7009b7` | **`463fe46fbe7009b7`** | No astrology fact moved. |
+| `provenance_hash` | `0a16e798eabf3520` | **`0a16e798eabf3520`** | No source registry changed. |
+| `report_build_id` | `99211ecad9038eee` | **`afb7347456652cb5`** | Composition and narrative policy changed (§31). |
+
+Sections 1–4 were checked a second way, because "we did not edit those files" is not evidence: their
+composed JSON was hashed at `HEAD` and again after the migration, on three charts, and the digests
+are identical. `COMPOSITION_VERSION` moved `2.0 → 3.0` and `NARRATIVE_POLICY_VERSION` `v2.0 → v3.0`
+(topic narrative policy is new); `RENDERER_VERSION` deliberately did **not**, because the renderer
+did not change and a version that moves for company is a version nobody can read.
+
+Had either semantic identity moved, §2's `PHASE4B_BLOCKED` would apply — which is why the package
+tool pins the frozen values instead of printing them.
+
+### The server owns the topic structure, and there is still only one dependency registry
+
+`TopicSlot` carries a stable `topic_id`, an order, a report number (`5.1`…`5.10`), a display heading
+and **a reference to a Phase 3D relevance section**. What it deliberately does not carry is which
+palaces the topic reads: that is `relevance.SECTION_DEPENDENCIES`, and §4 forbids a second registry.
+A slot that named its own palaces would be that second registry, and the two would drift the first
+time one was edited alone.
+
+`assert_client_topics` mirrors `assert_client_selection`: a client may ask, and the server answers
+with its own list. Dropping a required topic, duplicating one and injecting one are errors; asking
+for a different order is allowed to be *asked* and cannot take effect. `topic_id` and `title_vi` are
+separate fields precisely so a heading can be rewritten without renumbering anything.
+
+`ReportCompositionDefinition.__post_init__` additionally refuses a `TOPICS` slot whose relevance list
+disagrees with `TOPIC_SLOTS`. §3's "a client cannot drop a topic" is worth nothing if the server can
+drop one by omission.
+
+The registry participates in `registry_hash()`, so it reaches `report_build_id` (§31): adding,
+removing or reordering a topic moves the build id and moves nothing else.
+
+### The brief's framework, and who wins when they disagree
+
+§4 prints an expected palace framework and then says, in terms, that if it differs from Phase 3D the
+**Phase 3D registry wins**. It was compared row by row and it agrees, with one wrinkle worth
+recording: for `INNER_LIFE` the brief lists Thân among the supporting palaces, while the registry
+expresses the same thing as `than_role=CONTEXTUAL` — Thân is not a fixed cung, so a registry cannot
+name it in a palace list without being wrong on every chart but one. No registry edit was made, and
+the check asserts the registry's values rather than the brief's.
+
+That `than_role` is also why the topic reads its palace roles from the **relevance records** rather
+than from `primary_palaces`: on the 6/5/1987 fixture Thân sits in Phu Thê, so `PERSONALITY`'s primary
+palaces resolve to Mệnh, Phúc Đức *and* Phu Thê. The records are where that decision actually landed.
+
+### One palace formula — §5
+
+Every palace any topic reads is a `PalaceReadingContext` from
+`pattern_engine_v2.natal_reading_model_v2`, the same call Section 3 makes and for the same reason
+(the bare Phase 2 set leaves `pattern_matches` at `NOT_EVALUATED`). `topics.py` contains no geometry:
+no tam hợp arithmetic, no opposition lookup, no borrowed-star resolution, no palace-name lookup — even
+`_palace_id` *parses* the subject reference Phase 3D wrote rather than asking the chart, because
+asking the chart would be a second resolver.
+
+`Subsection.facets_checked` carries `PALACE.facet → status` for every palace and all nine facets, so
+the check "CAREER did not read Quan Lộc its own way" is a data assertion rather than a code review.
+
+### Claim-first, and no model at all
+
+A topic is composed **without calling an LLM**. Every technical line is an approved claim's own
+`text_vi`, so §34's deterministic rendering is not a fallback that gets exercised when something
+breaks — it is the only path there is. Across four corpus charts the package tool reports
+**0 technical lines not carried by a claim**.
+
+Ordering is the engine's (§9): each claim takes the strongest relevance tier any record carrying its
+facts was given, and claims are sorted `PRIMARY → DIRECT → STRUCTURAL_SUPPORT → CONTEXTUAL`. Only the
+first three tiers are narrated; `CONTEXTUAL` claims stay in the topic's licensed set — they are
+selected, auditable and available to the summary and the appendix — and the count of what was not
+narrated is stated in layer B. "Do not dump every fact" is an instruction about the narrative, not a
+licence to drop a selection Phase 3D made.
+
+### Two narrowings compose to nothing — the §27 mistake worth recording
+
+`PERSONALITY` reads the same three palaces Section 3 publishes in full, so §27 forbids reprinting the
+block. The first implementation applied **two** narrowings: keep only the primary tier, *and* drop
+every claim Section 3 had already printed. On a real chart the second removed everything the first
+had kept, and the topic came out as a heading, a pointer and no content — which is not what "do not
+duplicate the full technical block" asks for. One mechanism now does the job: `PERSONALITY` narrates
+its primary tier (17 lines against Section 3's 100 on the 6/5/1987 fixture), carries every relevant
+claim id as a reference, and points the reader at Mục 3 in layer B.
+
+### The Bát Tự slot is mandatory; eight of ten are correctly empty
+
+Every topic carries layer C. The facts come from `relevance_set.bazi_records` and nowhere else, so no
+topic can widen what it quotes or recalculate any of it (§24). Only `CAREER` and `FINANCE` declare a
+Bát Tự domain in Phase 3D; the other eight get §25's rendering verbatim:
+
+> Ruleset hiện chưa có đối chiếu Bát Tự được cấp phép cho chủ đề này.
+
+**and that counts as complete.** `HEALTH` and `RELATIONSHIP` are the two the brief singles out, and
+the registry's `undefined_bazi_note` on both says why the silence is deliberate; each topic records
+`BAZI_DOMAIN_UNDEFINED_BY_REGISTRY:<topic>` so a reader can tell "no rule" from "not looked at".
+
+With `CROSS_SYSTEM_RULES` empty every verdict is `NO_DIRECT_CORRESPONDENCE`, and `BaziCrossCheck`
+**raises** on any other verdict without a named rule — so "cannot become `SUPPORTS` without a rule"
+is a property of the type, not of this module's good behaviour. The enum is never printed; the note
+says it in the reader's language.
+
+### What each topic refuses, on the record
+
+A reader cannot tell "the engine had nothing to say" from "the engine refused to say it", and the
+second is what matters when someone asks why the report is quiet about divorce or diagnosis. So every
+topic records its refusals as named codes — 44 in total on a corpus chart — six shared
+(`INTERPRETATION_WITHOUT_LICENSED_RULE`, `BRIGHTNESS_AS_OUTCOME_WITHOUT_RULE`,
+`TRANSFORMATION_AS_OUTCOME_WITHOUT_RULE`, `TUAN_TRIET_AS_DELAY_WITHOUT_RULE`,
+`UNLICENSED_MULTI_PALACE_SYNTHESIS`, `TENDENCY_UPGRADED_TO_CERTAINTY`) plus per-topic ones such as
+`CAREER_AS_EXACT_JOB_TITLE`, `FINANCE_HOA_LOC_AS_WEALTH`, `RELATIONSHIP_AS_DIVORCE_PREDICTION`,
+`CHILDREN_AS_EXACT_COUNT`, `PROPERTY_AS_INHERITANCE_EVENT` and the five health ones.
+
+`HEALTH` is checked hardest (§41): its technical lines, summary and cross-check note may not contain
+`ung thư`, `đột quỵ`, `tâm thần`, `tử vong`, `tuổi thọ`, `chẩn đoán` or `mắc bệnh`, while its layer B
+**must** say `KHÔNG phải chẩn đoán y khoa`. The disclaimer is scanned separately from the assertive
+layers, because a rule that cannot tell a disclaimer from a prediction forces you to delete the
+disclaimer.
+
+### `TopicConclusion` exists and is never used, on purpose
+
+§11 permits a structured conclusion when licensed interpretation exists. `INTERPRETATION_RULES` is
+empty, so none is built — and `TopicConclusion.__post_init__` refuses any strength, risk, condition
+or confidence that does not name the claims it came from. An empty schema is not filled in; it is a
+shape waiting for a rule.
+
+### Completeness — `TopicSectionStatus`
+
+| State | Means |
+| ----- | ----- |
+| `COMPLETE` | Everything resolved and a licensed interpretation applied. |
+| `COMPLETE_FACT_ONLY` | Finished; there was no interpretation rule to apply. |
+| `COMPLETE_WITH_SOURCE_PENDING` | Finished; some component still has an unlocked source. |
+| `ERROR` | A primary palace did not resolve. The only unusable state. |
+
+`status` reports the source-pending case ahead of the fact-only one deliberately: whether an
+interpretation rule existed is already carried verbatim by `interpretation_status`, so letting
+`status` repeat it would cost the record its only chance to say something else. All ten topics
+currently reach `COMPLETE_WITH_SOURCE_PENDING`. §30's closing line — "less prose does not mean
+incomplete" — is why this is two fields and not one number.
+
+### A claim is re-issued twice, and reading the map backwards is silent
+
+The bug this phase actually hit. `migrate_claims` issues `legacy → sc_A`; then every section that
+adopts the claim issues `sc_A → sc_B` with its own section role. `composition.adopt` records the
+reverse hop **only for the first adopter**, so a topic that resolves its claims by reading
+`semantic_to_legacy` backwards gets an answer that is right for whichever section adopted first and
+wrong for everyone else. The symptom is not an exception: the intersection with
+`summary_allowed_claim_ids` comes out empty and every topic's summary silently disappears, which
+reads exactly like a chart with nothing to summarise. Section 3 has the same latent issue, masked by
+a `or migrated[:4]` fallback.
+
+`topics.py` therefore carries the legacy id forward from the point it is still correct, and exposes it
+as `TopicComposition.legacy_claim_ids` so the audit trail and the tests read the same map the builder
+did.
+
+### Cutover (§32) — still both pipelines, still flag off
+
+`FATE_READER_NEW_FRAMEWORK` remains **default off**, and the check asserts it. Phase 4B does not make
+the new framework authoritative; that is a candidate only after Phase 4C and a final end-to-end
+audit. `tools/fate_reader_phase4b_package.py` is how the comparison is read, and §33 governs the
+diff: an old technical statement that is supported migrates through claims, and one that is
+unsupported, wrongly typed or an unlicensed synthesis is corrected or omitted. Correctness beats word
+count.
+
+### What Phase 4B deliberately did not do
+
+- **No interpretation doctrine was added.** All ten layers B are `FACT_ONLY`.
+- **No cross-system rule was added**, so all ten verdicts are `NO_DIRECT_CORRESPONDENCE` and eight
+  Bát Tự domains stay empty.
+- **No synthesis rule was added**, so no topic draws a conclusion from two palaces together.
+- **No qualification rule was added**, so no topic prose ranks anything.
+- **The Phase 3D dependency registry was not edited.** Not one line — which is what made proving the
+  §2 freeze a matter of running a tool rather than an argument.
+- **Đại vận and lưu niên were not migrated**, `PeriodRef` was not touched, and both slots still say
+  `FUTURE` with `4C` attached.

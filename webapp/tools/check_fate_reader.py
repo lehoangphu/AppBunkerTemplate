@@ -9563,7 +9563,7 @@ def check_phase4a_composition() -> None:
 
     definition = creg.DEFINITION
     check(definition.sections == ("INPUT_AND_STRUCTURE", "FOUNDATION", "CORE_MENH_THAN_PHUC",
-                                  "PATTERNS_AND_HIGHLIGHTS"),
+                                  "PATTERNS_AND_HIGHLIGHTS", "TOPICS"),
           f"4A §33: thứ tự section do server quyết định, đang là {definition.sections}")
     check(definition.required_sections == definition.sections,
           "4A §33: cả bốn section của Phase 4A đều phải là bắt buộc")
@@ -9920,7 +9920,7 @@ def check_phase4a_composition() -> None:
         check(other_report["status"]["status"] in (cmp.STATUS_COMPLETE,
                                                    cmp.STATUS_COMPLETE_WITH_SOURCE_PENDING),
               f"4A: lá số {fixture} không dựng được báo cáo hợp lệ")
-        check(len(other_report["sections"]) == 4,
+        check(len(other_report["sections"]) == len(creg.DEFINITION.sections),
               f"4A: lá số {fixture} thiếu section")
         again = cmp.build_report(tuvi.build_chart(*fixture).to_dict())
         check(json.dumps(again["sections"], ensure_ascii=False, sort_keys=True)
@@ -9934,6 +9934,489 @@ def check_phase4a_composition() -> None:
         f"{len(catalogue.legacy_to_semantic)} claim đã migrate sang id ngữ nghĩa, "
         f"{len(cmp.SYNTHESIS_RULES)} quy tắc tổng hợp và {len(cmp.CROSS_SYSTEM_RULES)} quy tắc "
         f"liên hệ hai hệ."
+    )
+
+
+def check_phase4b_topics() -> None:
+    """Phase 4B §36–§43 — the ten topic readings, and the mutations that must break them.
+
+    The shape of this suite follows the brief's own order, and the mutations are the load-bearing
+    half. A composition that merely *happens* to say nothing about divorce today is not the same as
+    one that cannot; §38–§42 ask for the second, so each of those blocks poses the forbidden claim
+    directly and requires the type system or a guard to refuse it.
+    """
+    import os  # noqa: PLC0415 — only this check reads the environment
+
+    from fate_reader import (  # noqa: PLC0415 — Phase 4B modules, imported where they are used
+        composition as cmp, composition_registry as creg, palace_context as pc,
+        pattern_engine_v2 as e2, pattern_registry_v2 as v2, relevance as rl, reportability as rp,
+        snapshot as sn, topics as tp,
+    )
+
+    chart = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    built = sn.build(chart)
+    report = cmp.build_report(chart)
+    ctx = report["_context"]
+    catalogue = ctx.catalogue
+    definition = creg.DEFINITION
+    section = {s.section_id: s for s in report["_sectionObjects"]}["TOPICS"]
+    built_topics = tp.build_topics(ctx)
+    by_topic = {t.slot.topic_id: t for t in built_topics}
+
+    # --- §1: which topics moved, and which deliberately did not ---------------------------------
+
+    check(definition.topic_ids == ("PERSONALITY", "CAREER", "FINANCE", "RELATIONSHIP", "FAMILY",
+                                   "CHILDREN", "SOCIAL", "PROPERTY", "HEALTH", "INNER_LIFE"),
+          f"4B §1: mười chủ đề phải đúng thứ tự brief, đang là {definition.topic_ids}")
+    check(definition.future_sections == ("DECADE", "ANNUAL"),
+          f"4B §35: đại vận và lưu niên phải còn nguyên cho Phase 4C, đang là "
+          f"{definition.future_sections}")
+    check(len(section.subsections) == 10,
+          f"4B §1: TOPICS phải có đủ 10 tiểu mục, đang có {len(section.subsections)}")
+
+    # --- §2: the freeze. Nothing about the astrology may have moved -----------------------------
+
+    check(built.semantic_snapshot_id == "463fe46fbe7009b7",
+          f"4B §2: semantic_snapshot_id đã đổi ({built.semantic_snapshot_id}) — PHASE4B_BLOCKED, "
+          f"Phase 4B không được đụng vào dữ kiện tử vi")
+    check(built.provenance_hash == "0a16e798eabf3520",
+          f"4B §2: provenance_hash đã đổi ({built.provenance_hash}) mà registry nguồn không đổi")
+    check(built.report_build_id != "99211ecad9038eee",
+          "4B §31: report_build_id PHẢI đổi vì composition chủ đề đã tham gia vào nó")
+    moved = sn.digest({
+        "semantic": built.semantic_snapshot_id, "provenance": built.provenance_hash,
+        "composition": sn.REPORT_COMPOSITION_VERSION, "compositionRegistry": "0" * 16,
+        "narrative": sn.NARRATIVE_POLICY_VERSION, "claimRenderer": sn.CLAIM_RENDERER_VERSION,
+    })
+    check(moved != built.report_build_id,
+          "4B §31: registry chủ đề không tham gia vào report_build_id")
+
+    # --- §3: the server owns the topic structure ------------------------------------------------
+
+    def _rejects_topics(requested, why: str) -> None:
+        try:
+            definition.assert_client_topics(requested)
+        except creg.TopicError:
+            return
+        check(False, f"4B §3: {why}")
+
+    _rejects_topics(["CAREER"], "client bỏ được chủ đề bắt buộc")
+    _rejects_topics([*definition.topic_ids, "CAREER"], "topic id lặp lại vẫn được nhận")
+    _rejects_topics([*definition.topic_ids, "ASTROLOGY_HOROSCOPE"],
+                    "client tiêm được chủ đề tự nghĩ ra")
+    check(definition.assert_client_topics(list(reversed(definition.topic_ids)))
+          == definition.topic_ids,
+          "4B §3: client đảo thứ tự chủ đề mà server không áp lại thứ tự của mình")
+    check([sub.number for sub in section.subsections]
+          == [definition.topic(t).number for t in definition.topic_ids],
+          "4B §3: TOPICS dựng không đúng thứ tự server khai")
+    # Section ids are stable; only the display heading may move. Proving it needs the id to survive
+    # a heading change, which is exactly what a renamed title must not disturb.
+    renamed = creg.TopicSlot(creg.TOPIC_CAREER, 2, "5.2", "Công việc & sự nghiệp", "TOPIC_CAREER")
+    check(renamed.topic_id == definition.topic(creg.TOPIC_CAREER).topic_id
+          and renamed.relevance_section_id
+          == definition.topic(creg.TOPIC_CAREER).relevance_section_id,
+          "4B §3: đổi tiêu đề hiển thị lại làm đổi id chủ đề")
+
+    # --- §4: one dependency registry, and Phase 3D wins -----------------------------------------
+
+    for slot in definition.ordered_topics:
+        check(slot.relevance_section_id in rl.SECTION_DEPENDENCIES,
+              f"4B §4: chủ đề {slot.topic_id} trỏ tới mục phụ thuộc {slot.relevance_section_id} "
+              f"không có trong registry Phase 3D")
+    check(definition.topic_ids == tuple(
+        definition.topic_for_relevance(s).topic_id
+        for s in creg.TOPIC_RELEVANCE_SECTION_IDS),
+        "4B §4: ánh xạ chủ đề ↔ mục phụ thuộc không phải song ánh")
+    # The framework the brief printed, checked against the registry that owns it. A mismatch is not
+    # a test failure to be edited away — §4 says the Phase 3D registry wins, so this is the place
+    # the two are compared rather than silently allowed to drift.
+    expected = {
+        creg.TOPIC_CAREER: (("MENH", "QUAN_LOC"), ("TAI_BACH", "THIEN_DI", "NO_BOC")),
+        creg.TOPIC_FINANCE: (("TAI_BACH",), ("MENH", "QUAN_LOC", "DIEN_TRACH", "PHUC_DUC")),
+        creg.TOPIC_RELATIONSHIP: (("PHU_THE",), ("MENH", "PHUC_DUC", "TU_TUC")),
+        creg.TOPIC_FAMILY: (("PHU_MAU", "HUYNH_DE"), ("PHUC_DUC", "MENH")),
+        creg.TOPIC_CHILDREN: (("TU_TUC",), ("MENH", "PHUC_DUC", "PHU_THE")),
+        creg.TOPIC_SOCIAL: (("NO_BOC",), ("THIEN_DI", "MENH", "QUAN_LOC")),
+        creg.TOPIC_PROPERTY: (("DIEN_TRACH",), ("TAI_BACH", "QUAN_LOC", "PHUC_DUC")),
+        creg.TOPIC_HEALTH: (("TAT_ACH",), ("MENH", "PHUC_DUC")),
+        creg.TOPIC_INNER_LIFE: (("PHUC_DUC",), ("MENH", "TAT_ACH")),
+    }
+    for topic_id, (primary, supporting) in expected.items():
+        dep = rl.SECTION_DEPENDENCIES[definition.topic(topic_id).relevance_section_id]
+        check(tuple(dep.primary_palaces) == primary and tuple(dep.supporting_palaces) == supporting,
+              f"4B §4: khung cung của {topic_id} lệch khỏi registry Phase 3D — "
+              f"{dep.primary_palaces}/{dep.supporting_palaces}")
+
+    # --- §5: one palace formula, proved applied -------------------------------------------------
+
+    for topic in built_topics:
+        checked = topic.subsection.facets_checked
+        palaces = {key.split(".", 1)[0] for key in checked}
+        check(palaces, f"4B §5: {topic.slot.topic_id} không đọc cung nào")
+        for palace_id in palaces:
+            missing = [name for name in pc.FACET_NAMES
+                       if f"{palace_id}.{name}" not in checked]
+            check(not missing,
+                  f"4B §5/§37: {topic.slot.topic_id}/{palace_id} không chứng minh đã kiểm facet "
+                  f"{missing}")
+        stale = [key for key, status in checked.items() if status == pc.STATUS_NOT_EVALUATED]
+        check(not stale,
+              f"4B §37: {topic.slot.topic_id} còn facet chưa ai kiểm: {stale[:3]}")
+    # §37 — every palace a topic reads is the *same* PalaceReadingContext object the engine built,
+    # not a resident-star lookup of its own. The mutation is posed by comparing against Phase 2.
+    context_set, _ontology = e2.natal_reading_model_v2(chart, built.semantic_snapshot_id)
+    known_refs = {c.context_id for c in context_set.contexts_by_palace_id.values()}
+    for topic in built_topics:
+        refs = (*topic.reading_context.primary_palace_context_refs,
+                *topic.reading_context.supporting_palace_context_refs)
+        check(refs, f"4B §5: {topic.slot.topic_id} không tham chiếu PalaceReadingContext nào")
+        stray = [r for r in refs if r not in known_refs]
+        check(not stray,
+              f"4B §5: {topic.slot.topic_id} dùng context lạ {stray[:2]} — có resolver cung thứ hai")
+
+    # --- §6: the read model is a read model -----------------------------------------------------
+
+    for topic in built_topics:
+        rc = topic.reading_context
+        check(rc.semantic_snapshot_id == built.semantic_snapshot_id
+              and rc.provenance_hash == built.provenance_hash,
+              f"4B §6: TopicReadingContext của {rc.topic_id} không gắn với snapshot hiện hành")
+        check(rc.relevance_set_id.startswith(topic.slot.relevance_section_id)
+              and rl.registry_hash() in rc.relevance_set_id,
+              f"4B §6: relevance_set_id của {rc.topic_id} không nêu đúng mục và phiên bản registry")
+        check(rc.technical_claim_ids == topic.subsection.technical_claim_ids,
+              f"4B §6: read model của {rc.topic_id} lệch khỏi tiểu mục đã dựng")
+
+    def _mutation(label: str, fn) -> None:
+        try:
+            fn()
+        except (tp.TopicError, cmp.CompositionError, creg.CompositionError, rl.RelevanceError):
+            return
+        check(False, f"4B mutation {label}: không bị bắt")
+
+    _mutation("M1 — TopicReadingContext không gắn snapshot", lambda: tp.TopicReadingContext(
+        semantic_snapshot_id="", provenance_hash="p", topic_id="CAREER", relevance_set_id="r"))
+    _mutation("M2 — một cung vừa chính vừa hỗ trợ", lambda: tp.TopicReadingContext(
+        semantic_snapshot_id="s", provenance_hash="p", topic_id="CAREER", relevance_set_id="r",
+        primary_palace_context_refs=("ctx:MENH",), supporting_palace_context_refs=("ctx:MENH",)))
+    _mutation("M3 — read model mang claim id cũ", lambda: tp.TopicReadingContext(
+        semantic_snapshot_id="s", provenance_hash="p", topic_id="CAREER", relevance_set_id="r",
+        technical_claim_ids=("c_5e46f3ed20ee",)))
+
+    # --- §7, §36: claim-first, with no orphan technical assertion -------------------------------
+
+    for topic in built_topics:
+        sub = topic.subsection
+        approved = {catalogue.get(cid).text_vi for cid in sub.technical_claim_ids
+                    if catalogue.get(cid)}
+        orphan = [line for line in sub.technical_lines_vi if line not in approved]
+        check(not orphan,
+              f"4B §36: {topic.slot.topic_id} có mệnh đề kỹ thuật không claim nào đỡ: {orphan[:2]}")
+        for claim_id in sub.technical_claim_ids:
+            claim = catalogue.get(claim_id)
+            check(claim is not None,
+                  f"4B §7: {topic.slot.topic_id} tham chiếu claim {claim_id} ngoài tập đã duyệt")
+            check(claim_id.startswith(cmp.SEMANTIC_CLAIM_PREFIX),
+                  f"4B §7: {topic.slot.topic_id} còn dùng claim id cũ {claim_id}")
+            check(claim.reportability != rp.DIAGNOSTIC_ONLY,
+                  f"4B §9: khái niệm DIAGNOSTIC_ONLY {claim.concept_id} vào bản luận chủ đề")
+        allowed_facts = set(ctx.relevance(topic.slot.relevance_section_id).fact_ids)
+        for claim_id in sub.technical_claim_ids:
+            stray = set(catalogue.get(claim_id).fact_ids) - allowed_facts
+            check(not stray,
+                  f"4B §36: {topic.slot.topic_id} dùng fact ngoài SectionRelevanceSet: "
+                  f"{sorted(stray)[:2]}")
+
+    # §36 — no unrelated palace leakage. A topic's facts must come from palaces its dependency
+    # names; the check is on the relevance set's own subject refs, which is where a leak would land.
+    # ``than_role`` is part of that declaration: a topic that declares one legitimately reads
+    # whichever cung holds Thân on *this* chart, so the allowance is resolved rather than listed.
+    than_palace = rl.RelevanceContext(snapshot=built, chart=chart).than_palace_id
+    for topic in built_topics:
+        relevance_set = ctx.relevance(topic.slot.relevance_section_id)
+        dep = rl.SECTION_DEPENDENCIES[topic.slot.relevance_section_id]
+        allowed_palaces = set(dep.palaces)
+        if dep.than_role:
+            allowed_palaces.add(than_palace)
+        for record in relevance_set.records:
+            if record.relevance_type == rl.DIAGNOSTIC or "|" not in record.subject_ref:
+                continue
+            palace_id = tp._palace_id(record.subject_ref)  # noqa: SLF001
+            if not palace_id or palace_id.startswith("bazi"):
+                continue
+            check(palace_id in allowed_palaces,
+                  f"4B §36: {topic.slot.topic_id} nhận dữ kiện từ cung {palace_id} ngoài phụ thuộc")
+
+    # --- §8, §10, §38: four layers, and interpretation only from a rule -------------------------
+
+    for topic in built_topics:
+        sub = topic.subsection
+        check(sub.interpretation_status == cmp.INTERPRETATION_FACT_ONLY,
+              f"4B §8/§10: {topic.slot.topic_id} khai luận giải SOURCED trong khi chưa có quy tắc")
+        check(sub.interpretation_lines_vi,
+              f"4B §8: {topic.slot.topic_id} thiếu lớp B")
+        check(sub.cross_check is not None,
+              f"4B §8/§24: {topic.slot.topic_id} thiếu ô đối chiếu Bát Tự bắt buộc")
+        check(sub.summary is not None and sub.summary.text_vi,
+              f"4B §8/§26: {topic.slot.topic_id} thiếu phần tóm tắt dễ hiểu")
+    check(cmp.INTERPRETATION_RULES == {},
+          "4B §10: registry quy tắc luận giải không còn rỗng — mọi lớp B phải khai nguồn")
+    _mutation("M4 — chủ đề khai luận giải SOURCED mà không có claim",
+              lambda: cmp.Subsection(number="5.2", title_vi="x",
+                                     interpretation_status=cmp.INTERPRETATION_SOURCED))
+    _mutation("M5 — kết luận Bát Tự SUPPORTS mà không có quy tắc liên hệ",
+              lambda: cmp.BaziCrossCheck(subsection="5.2", verdict=cmp.CROSS_CHECK_SUPPORTS))
+    _mutation("M6 — TopicConclusion có nội dung mà không dẫn claim",
+              lambda: tp.TopicConclusion(topic_id="CAREER", strengths=("mạnh về tổ chức",)))
+    _mutation("M7 — TopicConclusion khai độ tin cậy mà không dẫn claim",
+              lambda: tp.TopicConclusion(topic_id="CAREER", confidence="HIGH"))
+    _mutation("M8 — trạng thái chủ đề lạ",
+              lambda: tp.TopicSectionStatus(topic_id="CAREER", status="FINE"))
+    _mutation("M9 — thiếu phụ thuộc mà không phải ERROR", lambda: tp.TopicSectionStatus(
+        topic_id="CAREER", required_dependencies=("QUAN_LOC",), resolved_dependencies=(),
+        status=tp.TOPIC_COMPLETE))
+    _mutation("M10 — chủ đề không khai mục phụ thuộc nào",
+              lambda: creg.TopicSlot("X", 99, "9.9", "x", ""))
+    _mutation("M11 — hai chủ đề trùng id", lambda: creg.ReportCompositionDefinition(
+        topics=(creg.TopicSlot("A", 1, "9.1", "a", "TOPIC_CAREER"),
+                creg.TopicSlot("A", 2, "9.2", "b", "TOPIC_FINANCE"))))
+    _mutation("M12 — hai chủ đề trùng thứ tự", lambda: creg.ReportCompositionDefinition(
+        topics=(creg.TopicSlot("A", 1, "9.1", "a", "TOPIC_CAREER"),
+                creg.TopicSlot("B", 1, "9.2", "b", "TOPIC_FINANCE"))))
+
+    # --- §9: the engine orders the facts, and the priority is Phase 3D's ------------------------
+
+    for topic in built_topics:
+        relevance_set = ctx.relevance(topic.slot.relevance_section_id)
+        ranks = []
+        for claim_id in topic.subsection.technical_claim_ids:
+            claim = catalogue.get(claim_id)
+            tier = tp._tier_of(claim, relevance_set)  # noqa: SLF001
+            ranks.append(rl.RELEVANCE_ORDER.get(tier, len(rl.RELEVANCE_ORDER) + 1))
+        check(ranks == sorted(ranks),
+              f"4B §9: {topic.slot.topic_id} không xếp theo PRIMARY → DIRECT → STRUCTURAL_SUPPORT "
+              f"→ CONTEXTUAL")
+        narrated = set(topic.subsection.technical_lines_vi)
+        for claim_id in topic.subsection.technical_claim_ids:
+            claim = catalogue.get(claim_id)
+            tier = tp._tier_of(claim, relevance_set)  # noqa: SLF001
+            if claim.text_vi in narrated:
+                allowed_tiers = tp.NARRATIVE_TIERS_BY_TOPIC.get(
+                    topic.slot.topic_id, tp.NARRATIVE_TIERS)
+                check(tier in allowed_tiers,
+                      f"4B §9: {topic.slot.topic_id} kể dữ kiện bậc {tier} vào phần trình bày chính")
+
+    # --- §12, §27: PERSONALITY does not reprint Section 3 ---------------------------------------
+
+    core = {s.section_id: s for s in report["_sectionObjects"]}["CORE_MENH_THAN_PHUC"]
+    core_lines = {line for sub in core.subsections for line in sub.technical_lines_vi}
+    personality = by_topic[creg.TOPIC_PERSONALITY].subsection
+    check(len(personality.technical_lines_vi) < len(core_lines),
+          f"4B §27: PERSONALITY chép lại nguyên khối kỹ thuật của Mục 3 "
+          f"({len(personality.technical_lines_vi)} vs {len(core_lines)} dòng)")
+    check(personality.technical_claim_ids,
+          "4B §27: PERSONALITY không tham chiếu claim nào — tham chiếu là cách thay cho chép lại")
+    check(any("Mệnh – Thân – Phúc" in line for line in personality.interpretation_lines_vi),
+          "4B §27: PERSONALITY không dẫn người đọc về mục Mệnh – Thân – Phúc")
+
+    # --- §24, §25, §39: the Bát Tự slot ---------------------------------------------------------
+
+    for topic in built_topics:
+        cross = topic.subsection.cross_check
+        relevance_set = ctx.relevance(topic.slot.relevance_section_id)
+        check(cross.verdict == cmp.CROSS_CHECK_NO_DIRECT_CORRESPONDENCE,
+              f"4B §24: {topic.slot.topic_id} kết luận {cross.verdict} trong khi registry quy tắc "
+              f"liên hệ hai hệ đang rỗng")
+        check(cross.rule_id == "",
+              f"4B §24: {topic.slot.topic_id} viện dẫn quy tắc liên hệ không có thật")
+        selected = set()
+        for record in relevance_set.bazi_records:
+            selected.update(record.fact_ids)
+        check(set(cross.bazi_fact_ids) <= selected,
+              f"4B §39: {topic.slot.topic_id} trích dữ kiện Bát Tự ngoài lựa chọn Phase 3D")
+        dep = rl.SECTION_DEPENDENCIES[topic.slot.relevance_section_id]
+        if not dep.bazi_domains:
+            check(topic.status.bazi_cross_check_status == tp.BAZI_SLOT_EMPTY_DOMAIN
+                  and not cross.bazi_fact_ids,
+                  f"4B §25: {topic.slot.topic_id} không khai miền Bát Tự nào mà vẫn dựng được đối "
+                  f"chiếu — đây là chỗ cấm bịa tương ứng")
+            check(cross.note_vi == tp.EMPTY_BAZI_NOTE_VI,
+                  f"4B §25: {topic.slot.topic_id} không nói rõ ruleset chưa có đối chiếu Bát Tự")
+        check(topic.status.bazi_cross_check_status in tp.BAZI_SLOT_STATUSES,
+              f"4B §24: {topic.slot.topic_id} thiếu trạng thái ô đối chiếu")
+    for topic_id in (creg.TOPIC_HEALTH, creg.TOPIC_RELATIONSHIP):
+        status = by_topic[topic_id].status
+        check(status.bazi_cross_check_status == tp.BAZI_SLOT_EMPTY_DOMAIN,
+              f"4B §25: {topic_id} phải giữ miền Bát Tự trống đúng như registry khai")
+        check(f"BAZI_DOMAIN_UNDEFINED_BY_REGISTRY:{topic_id}"
+              in by_topic[topic_id].blocked_assertions,
+              f"4B §25: {topic_id} không ghi nhận registry cố ý để trống miền Bát Tự")
+
+    # --- §20, §41: health safety ----------------------------------------------------------------
+
+    health = by_topic[creg.TOPIC_HEALTH]
+    # The assertive layers only. §41 forbids *predicting* a disease, a lifespan or a death, and the
+    # layer that says the section will not do those things has to be able to name them — scanning it
+    # for the same words would make the disclaimer indistinguishable from the prediction.
+    health_text = " ".join((*health.subsection.technical_lines_vi,
+                            health.subsection.summary.text_vi,
+                            health.subsection.cross_check.note_vi))
+    for forbidden in ("ung thư", "đột quỵ", "tâm thần", "tử vong", "qua đời", "tuổi thọ",
+                      "chẩn đoán", "mắc bệnh", "sẽ bệnh"):
+        check(forbidden not in health_text.lower(),
+              f"4B §41: mục sức khỏe nói {forbidden!r} — astrology không được chẩn đoán y khoa")
+    disclaimer = " ".join(health.subsection.interpretation_lines_vi)
+    check("không phải chẩn đoán y khoa" in disclaimer.lower(),
+          "4B §20: mục sức khỏe không nói rõ đây không phải chẩn đoán y khoa")
+    for promise in ("ung thư", "đột quỵ"):
+        check(promise not in disclaimer.lower(),
+              f"4B §41: lời rào đón của mục sức khỏe vẫn gọi tên bệnh {promise!r}")
+    for blocked in ("HEALTH_AS_DISEASE_DIAGNOSIS", "HEALTH_AS_LIFESPAN_PREDICTION",
+                    "HEALTH_AS_DEATH_PREDICTION", "HEALTH_AS_EXACT_MEDICAL_EVENT",
+                    "HEALTH_AS_INVENTED_BAZI_CORRESPONDENCE"):
+        check(blocked in health.blocked_assertions,
+              f"4B §41: mục sức khỏe không ghi nhận đã từ chối {blocked}")
+
+    # --- §13–§21: every topic records what it refused -------------------------------------------
+
+    for topic in built_topics:
+        for blocked in tp.BLOCKED_EVERY_TOPIC:
+            check(blocked in topic.blocked_assertions,
+                  f"4B §10: {topic.slot.topic_id} không ghi nhận đã từ chối {blocked}")
+        for blocked in tp.BLOCKED_BY_TOPIC.get(topic.slot.topic_id, ()):
+            check(blocked in topic.blocked_assertions,
+                  f"4B: {topic.slot.topic_id} không ghi nhận đã từ chối {blocked}")
+        check(blocked in section.blocked_assertions,
+              f"4B §29: TOPICS không tổng hợp lại các mệnh đề đã từ chối của {topic.slot.topic_id}")
+
+    # --- §22, §42: ontology, and §23: no qualification bypass -----------------------------------
+
+    topics_text = " ".join(
+        line for sub in section.subsections
+        for line in (*sub.technical_lines_vi, *sub.interpretation_lines_vi,
+                     (sub.summary.text_vi if sub.summary else ""),
+                     (sub.cross_check.note_vi if sub.cross_check else "")))
+    offending = cmp.qualification_violations(topics_text)
+    check(not offending,
+          f"4B §23: văn chủ đề dùng chữ định phẩm {offending} khi Phase 3B chưa có quy tắc")
+    diagnostic_terms = set(rp.diagnostic_only_terms())
+    for term in diagnostic_terms:
+        check(term not in topics_text,
+              f"4B §22: bộ sao chẩn đoán {term!r} vào bản luận chủ đề")
+        check(not claims.rendered_as_named_pattern(topics_text, term),
+              f"4B §42: {term!r} bị viết như một 'cách' trong chủ đề")
+    for term in v2.DEPRECATED_ASSERTION_TERMS:
+        check(term not in topics_text,
+              f"4B §22: tên khái niệm V1 đã nghỉ {term!r} còn trong chủ đề")
+    try:
+        tp.assert_no_qualification("CAREER", ("Cách mạnh và rất tốt đẹp.",))
+        check(False, "4B §23/§42: chữ định phẩm lọt qua được văn chủ đề")
+    except tp.TopicError:
+        pass
+
+    # --- §26, §40: the summary may not add anything ---------------------------------------------
+
+    for topic in built_topics:
+        sub = topic.subsection
+        leak = set(sub.summary.claim_ids) - set(sub.approved_claim_ids)
+        check(not leak,
+              f"4B §26: tóm tắt của {topic.slot.topic_id} dùng claim ngoài mục {sorted(leak)}")
+        relevance_set = ctx.relevance(topic.slot.relevance_section_id)
+        summary_allowed = set(relevance_set.summary_allowed_claim_ids)
+        for claim_id in sub.summary.claim_ids:
+            check(topic.legacy_claim_ids.get(claim_id, "") in summary_allowed,
+                  f"4B §26: tóm tắt của {topic.slot.topic_id} dùng claim ngoài "
+                  f"SummaryAllowedClaimSet")
+        summary_text = sub.summary.text_vi
+        approved_text = " ".join(catalogue.get(cid).text_vi for cid in sub.summary.claim_ids
+                                 if catalogue.get(cid))
+        for word in ("sẽ ", "chắc chắn", "nhất định"):
+            check(word not in summary_text.lower(),
+                  f"4B §40: tóm tắt của {topic.slot.topic_id} nâng mức chắc chắn bằng {word!r}")
+        check(len(summary_text) <= len(approved_text) + 200,
+              f"4B §40: tóm tắt của {topic.slot.topic_id} dài hơn hẳn các claim nó được phép dùng")
+    _mutation("M13 — section tóm tắt bằng claim ngoài mục", lambda: cmp.ReportSection(
+        section_id="TOPICS", title_vi="x", semantic_snapshot_id=built.semantic_snapshot_id,
+        provenance_hash="p", relevance_set_id="r",
+        technical_claim_ids=(f"{cmp.SEMANTIC_CLAIM_PREFIX}aaaaaaaaaaaa",),
+        summary_claim_ids=(f"{cmp.SEMANTIC_CLAIM_PREFIX}bbbbbbbbbbbb",),
+        completeness=rl.COMPLETE, source_status=cmp.SOURCE_LOCKED))
+
+    # --- §30: completeness says which kind of finished ------------------------------------------
+
+    for topic in built_topics:
+        status = topic.status
+        check(status.status in tp.TOPIC_STATUSES,
+              f"4B §30: {topic.slot.topic_id} có trạng thái lạ")
+        check(status.status != tp.TOPIC_ERROR,
+              f"4B §30: {topic.slot.topic_id} ERROR — {status.required_dependencies} không giải "
+              f"được thành cung nào")
+        missing = [d for d in status.required_dependencies
+                   if d not in status.resolved_dependencies]
+        check(not missing,
+              f"4B §30: {topic.slot.topic_id} thiếu cung chính {missing}")
+        check(status.technical_complete,
+              f"4B §30: {topic.slot.topic_id} không có dữ kiện kỹ thuật nào")
+
+    # --- §32, §34: dual pipeline, flag off, and no model in the loop ----------------------------
+
+    check(creg.FRAMEWORKS == ("OLD_REPORT", "NEW_FRAMEWORK_V1"),
+          "4B §32: phải giữ được cả hai khung để đối chiếu")
+    check(report["framework"] == creg.FRAMEWORK_NEW,
+          "4B §32: báo cáo mới không tự khai đúng khung của nó")
+    check(not (os.getenv("FATE_READER_NEW_FRAMEWORK") or "").strip(),
+          "4B §32: cờ FATE_READER_NEW_FRAMEWORK phải mặc định TẮT trong Phase 4B")
+    lines = cmp.deterministic_section_lines(section)
+    check(len(lines) > 10 * 4,
+          f"4B §34: TOPICS không dựng được đầy đủ nếu không có mô hình ({len(lines)} dòng)")
+    for topic in built_topics:
+        check(any(topic.slot.title_vi in line for line in lines),
+              f"4B §34: bản dựng tất định thiếu tiêu đề chủ đề {topic.slot.topic_id}")
+
+    # --- §35: no period migration ---------------------------------------------------------------
+
+    for topic in built_topics:
+        relevance_set = ctx.relevance(topic.slot.relevance_section_id)
+        check(not relevance_set.period_ref,
+              f"4B §35: {topic.slot.topic_id} mang PeriodRef — Phase 4B là nguyên cục/lõi")
+        dep = rl.SECTION_DEPENDENCIES[topic.slot.relevance_section_id]
+        check(dep.period_scope == rl.PERIOD_SCOPE_NONE,
+              f"4B §35: {topic.slot.topic_id} khai phạm vi vận")
+        for layer in (rl.LAYER_DECADE, rl.LAYER_ANNUAL):
+            check(layer not in dep.allowed_layers,
+                  f"4B §35: {topic.slot.topic_id} cho phép lớp {layer}")
+
+    # --- §43: identity, across the corpus, and determinism --------------------------------------
+
+    for fixture in ((5, 2, 1992, 5, "nam", 2026), (12, 11, 1975, 3, "nam", 2026),
+                    (23, 9, 2001, 0, "nữ", 2026)):
+        other_chart = tuvi.build_chart(*fixture).to_dict()
+        other = cmp.build_report(other_chart)
+        other_section = {s.section_id: s for s in other["_sectionObjects"]}["TOPICS"]
+        check(len(other_section.subsections) == 10,
+              f"4B §43: lá số {fixture} thiếu chủ đề")
+        check(other_section.semantic_snapshot_id == other["semanticSnapshotId"],
+              f"4B §43: TOPICS của lá số {fixture} không gắn cùng semantic snapshot")
+        for sub in other_section.subsections:
+            check(sub.cross_check is not None and sub.summary is not None,
+                  f"4B §43: lá số {fixture}/{sub.number} thiếu lớp bắt buộc")
+        again = cmp.build_report(tuvi.build_chart(*fixture).to_dict())
+        again_section = [s for s in again["sections"] if s["sectionId"] == "TOPICS"]
+        now_section = [s for s in other["sections"] if s["sectionId"] == "TOPICS"]
+        check(json.dumps(again_section, ensure_ascii=False, sort_keys=True)
+              == json.dumps(now_section, ensure_ascii=False, sort_keys=True),
+              f"4B §43: chủ đề không tất định trên lá số {fixture}")
+
+    print(
+        f"  phase4b — composition {creg.COMPOSITION_VERSION_ID} hash {creg.registry_hash()}, "
+        f"{len(definition.topic_ids)} chủ đề đã migrate, "
+        f"{sum(len(t.subsection.technical_claim_ids) for t in built_topics)} claim kỹ thuật, "
+        f"{sum(1 for t in built_topics if t.status.bazi_cross_check_status == tp.BAZI_SLOT_EMPTY_DOMAIN)}"
+        f"/{len(built_topics)} chủ đề có miền Bát Tự trống đúng chủ ý, "
+        f"{len(section.blocked_assertions)} mệnh đề đã từ chối, "
+        f"{len(cmp.INTERPRETATION_RULES)} quy tắc luận giải và "
+        f"{len(cmp.CROSS_SYSTEM_RULES)} quy tắc liên hệ hai hệ."
     )
 
 
@@ -9965,6 +10448,7 @@ def main() -> int:
     check_phase3c_unified_snapshot()
     check_phase3d_relevance()
     check_phase4a_composition()
+    check_phase4b_topics()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()
@@ -10182,7 +10666,22 @@ def main() -> int:
         "thì không bao giờ đụng tới backup, lỗi yêu cầu sai (400/413/422) thì không chuyển vì "
         "backup cũng từ chối y hệt, sau một lần hỏng main vào cooldown để không phải chờ hết "
         "timeout trên mọi lượt sau — nhưng cooldown chỉ là ưu tiên chứ không loại main ra, và "
-        "hỏng cả hai thì lỗi báo về là lỗi của main."
+        "hỏng cả hai thì lỗi báo về là lỗi của main; "
+        "và Phase 4B đã đem MƯỜI chủ đề nguyên cục lên đường ống claim-first mà không xê dịch một "
+        "dữ kiện tử vi nào — semantic_snapshot_id và provenance_hash đứng yên, chỉ report_build_id "
+        "đổi vì registry chủ đề tham gia vào nó; cấu trúc chủ đề do server sở hữu (client không bỏ, "
+        "không nhân đôi, không đảo, không tiêm được chủ đề nào) trong khi phụ thuộc cung vẫn đọc "
+        "thẳng từ registry Phase 3D chứ không có registry thứ hai, mọi cung đi qua đúng một "
+        "PalaceReadingContext và đủ chín facet được chứng minh đã kiểm, mọi dòng kỹ thuật đều có "
+        "claim đã duyệt đỡ (0 mệnh đề mồ côi trên bốn lá số) và được xếp theo bậc PRIMARY → DIRECT "
+        "→ STRUCTURAL_SUPPORT của Phase 3D chứ không do mô hình chọn, không một lượt gọi mô hình "
+        "nào trong toàn bộ mục nên bản dựng tất định là đường duy nhất, ô đối chiếu Bát Tự là bắt "
+        "buộc nhưng 8/10 chủ đề giữ miền trống ĐÚNG như registry cố ý khai (sức khỏe và tình cảm "
+        "nằm trong số đó) và không verdict nào lên được SUPPORTS khi chưa có quy tắc liên hệ, mục "
+        "sức khỏe không gọi tên bệnh / tuổi thọ / tử vong ở mọi lớp khẳng định mà vẫn phải nói rõ "
+        "đây không phải chẩn đoán y khoa, tóm tắt không thêm sao / cung / hóa / cách / dự đoán nào "
+        "ngoài SummaryAllowedClaimSet, TopicConclusion từ chối mọi nội dung không dẫn claim, và "
+        "đại vận / lưu niên / PeriodRef không bị đụng tới vì đó là Phase 4C."
     )
     return 0
 

@@ -595,15 +595,23 @@ def report_status(sections: "list[ReportSection]",
 # --- §24: what a source status means for the reader ---------------------------------------------
 
 
-def source_status_for(relevance_set: rel.SectionRelevanceSet) -> str:
-    """§24 — a status the reader can act on, derived; never a code pasted into the prose."""
-    if relevance_set.completeness == rel.ERROR:
+def source_status_for_completeness(completeness: str) -> str:
+    """§24 — the same mapping, for a section whose completeness is the *worst of several* sets.
+
+    Phase 4B's TOPICS section is composed of ten relevance sets, so there is no single set to hand
+    :func:`source_status_for`. Splitting the mapping out rather than re-deriving it in the topics
+    module is the difference between one rule and two that agree until someone edits one of them.
+    """
+    if completeness in (rel.ERROR, rel.PARTIAL_SOURCE_PENDING):
         return SOURCE_PENDING
-    if relevance_set.completeness == rel.PARTIAL_SOURCE_PENDING:
-        return SOURCE_PENDING
-    if relevance_set.completeness == rel.PARTIAL_UNSUPPORTED:
+    if completeness == rel.PARTIAL_UNSUPPORTED:
         return SOURCE_FACT_ONLY
     return SOURCE_LOCKED
+
+
+def source_status_for(relevance_set: rel.SectionRelevanceSet) -> str:
+    """§24 — a status the reader can act on, derived; never a code pasted into the prose."""
+    return source_status_for_completeness(relevance_set.completeness)
 
 
 # --- §4, §31, §34: draft validation and the deterministic fallback ------------------------------
@@ -815,13 +823,13 @@ def build_context(chart: dict, *, claim_set: fr_claims.ClaimSet | None = None,
 
 def build_report(chart: dict, *, claim_set: fr_claims.ClaimSet | None = None,
                  snapshot: sn.UnifiedSemanticSnapshot | None = None,
-                 requested_sections=None) -> dict:
-    """``NEW_FRAMEWORK_V1`` — Sections 1–4, composed. The old pipeline is untouched (§27).
+                 requested_sections=None, requested_topics=None) -> dict:
+    """``NEW_FRAMEWORK_V1`` — Sections 1–5, composed. The old pipeline is untouched (§27, 4B §32).
 
     Section builders are imported here rather than at module load so that each of them may import
     this module for the shared records without a cycle.
     """
-    from . import section1, section3, section4  # noqa: PLC0415 — see docstring
+    from . import section1, section3, section4, topics  # noqa: PLC0415 — see docstring
     from . import section2_adapter
 
     ctx = build_context(chart, claim_set=claim_set, snapshot=snapshot)
@@ -831,6 +839,7 @@ def build_report(chart: dict, *, claim_set: fr_claims.ClaimSet | None = None,
         cr.SECTION_FOUNDATION: section2_adapter.build,
         cr.SECTION_CORE_MENH_THAN_PHUC: section3.build,
         cr.SECTION_PATTERNS_AND_HIGHLIGHTS: section4.build,
+        cr.SECTION_TOPICS: lambda c: topics.build(c, requested_topics=requested_topics),
     }
     sections: list[ReportSection] = []
     for section_id in order:
