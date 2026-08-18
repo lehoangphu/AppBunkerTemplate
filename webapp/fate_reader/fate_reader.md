@@ -29,6 +29,7 @@ webapp/fate_reader/
   periods.py                        # the CANONICAL PERIOD: PeriodRef, the one source of every age→year span. TUVI_DECADE runs on tuổi mụ (birth_year + age − 1) and is refused at construction unless it covers exactly 10 ages and 10 years; BAZI_LUCK_PILLAR runs on decimal solar-term age and is a different type, so the two clocks can never be printed into one range
   canon.py                          # the CANONICAL FACT LAYER: locked, structured facts with stable fact_ids — star_position, flanked_branch (geometry only, refuses a palace name at construction), palace_mapping (the only family that names a palace, one per layer, via the one resolver), branch_relation (re-exports relations.py as the canonical API; every fact carries its layerSignature/mixedLayer and its groups' completion status), void_position, transformation — plus pillar_relations (what a chi is to the tứ trụ, the answer that did not exist), transformation_label (the only thing allowed to join a hóa to a star) and report_snapshot (one immutable, content-addressed ReportCalculationSnapshot per report)
   snapshot.py                       # PHASE 3C — the UNIFIED SEMANTIC SNAPSHOT and the three identities: UnifiedSemanticSnapshot composes all eleven deterministic components (input identity, chart facts, foundation, palace contexts, palace states, Pattern V2 results, star families, descriptive configurations, qualification observations, Bát Tự, periods) and derives semantic_snapshot_id from their hashes — so a layer that used to merely REFERENCE the snapshot now helps decide it. Keeps three identities apart: semantic_snapshot_id (what the chart MEANS), provenance_hash (what evidence supports it — source ids, status, edition, page) and report_build_id (semantics + provenance + composition/narrative/renderer versions). Canonical serialisation strips identity keys at any depth and neutralises snapshot-scoped addresses, so the id is provably not an input to itself; build(verify_binding=True) asserts it. Also owns bazi_snapshot() — Bát Tự had no snapshot object at all before this — plus identity_policy() and migration_map()
+  relevance.py                      # PHASE 3D — the DETERMINISTIC RELEVANCE ENGINE, a SELECTION layer and nothing else: 24 canonical section ids, a versioned SectionDependencyDefinition registry (primary/supporting cung, required foundation facets, allowed ontology types, allowed layers, period scope, Bát Tự domains, rules, authority) so dependencies are data rather than prose scattered through prompts, RelevanceRecord (five categorical rungs PRIMARY → DIRECT → STRUCTURAL_SUPPORT → CONTEXTUAL → DIAGNOSTIC and NO score field at all), SectionRelevanceSet with every exclusion carrying one of six reasons, and a four-state completeness so a missing required cung is ERROR rather than a thin COMPLETE. Selects from UnifiedSemanticSnapshot only — it places no star, rotates no palace, derives no tam hợp, computes no tứ hóa and never touches Bát Tự. Ranking reads ONLY which facet of which cung a fact came from; interpretation_lint() walks this module's own AST and fails if it ever reads brightness, tứ hóa polarity, cát/sát, Tuần–Triệt, qualification status or Bát Tự strength. Emits relevance_debug.json / .md and nothing user-facing
   foundation.py                     # PHASE 1 — the foundation facts SECTION 2 rests on: YinYangProfile (âm/dương × giới tính → chiều đại vận), MenhCucRelationFact (the 25-pair ngũ hành matrix), TuViTrangSinhFact (the cục-keyed twelve-stage ring, kept a *different type* from the Bát Tự one), the ContextFacet status vocabulary (PRESENT / ABSENT / NOT_APPLICABLE / NOT_EVALUATED / SOURCE_PENDING) and NatalFoundationContext. References canonical facts; copies none. Also the single source of the Cục → Trường Sinh start table that tuvi.py imports
   section2.py                       # PHASE 1 — "Nền tảng tổng thể" as a four-part section built from those facts, each clause carrying a claim
   palace_context.py                 # PHASE 2 — the READ MODEL for reading one cung: PalaceRef, LayerScope, PalaceFacet, BorrowedStarFact, PalaceReadingContext (bản cung / tam hợp / xung chiếu / giáp cung / tứ hóa / Tuần–Triệt / mượn sao / cách cục), PalaceContextCompleteness and NatalPalaceContextSet (exactly twelve). Cites canonical fact ids, recomputes nothing, and keeps the Tử Vi palace trine a different type from the Bát Tự branch tam hợp
@@ -5347,3 +5348,240 @@ transformation pattern · the four unbuilt pattern families · qualification doc
 engine · report framework migration · full claim-token narrative migration · and, for Phase 3D,
 deriving `claim_id` from `semantic_snapshot_id` so the claim layer stops needing the legacy id at all.
 
+## Phase 3D — the Relevance Engine: `relevance.py`
+
+Phase 3C gave the reading **one semantic identity**. Phase 3D asks the next question, and it is a
+narrower one than it looks:
+
+> Of everything this chart canonically *is*, which parts does **this section** read from?
+
+That is a **selection** question. The reason this phase needs a whole module, a lint and fifteen
+mutations is that selection turns into **interpretation** almost by accident, and when it does there
+is no symptom. An engine that quietly starts letting brightness, Hóa Kỵ, cát/sát or Bát Tự strength
+influence what gets picked still returns a plausible list, still passes every consistency check in
+the suite, and still produces a report nobody can tell from a correct one. It has simply stopped
+answering the question it advertises.
+
+So the boundary is drawn in one sentence and then enforced three ways:
+
+> **Relevance comes from structural relationship to the section. A Hãm star is exactly as relevant to
+> Mệnh as a Miếu one, and a Hóa Kỵ is not automatically more important than anything.**
+
+| Phase 3D answers | Phase 3D does **not** answer |
+| ---------------- | ---------------------------- |
+| which cung this section reads | whether what it finds there is good or bad |
+| which facet of that cung a fact came from | whether a fact is strong or weak |
+| which layer and which period a fact belongs to | what will happen |
+| which Bát Tự domain a topic declares | whether Bát Tự **confirms** the Tử Vi reading |
+
+### It is a selection layer, in the strongest sense
+
+`relevance.py` creates no astrology. It places no star, rotates no palace, derives no tam hợp,
+matches no pattern, computes no tứ hóa and never recalculates a pillar, a Ten God, a strength verdict
+or a luck period. Every value it emits is a **reference** into
+`snapshot.UnifiedSemanticSnapshot` — a `fact_id`, a `claim_id`, a `PalaceRef`, a `PeriodRef` or a
+dotted path into the frozen `bazi` block. The suite checks this directly: every fact id in every
+section of every corpus chart must already exist in the snapshot, or the build fails.
+
+```
+UnifiedSemanticSnapshot
+        ↓
+RelevanceContext          (the snapshot + two chart lookups: the cung Thân sits on, the viewing year)
+        ↓
+SectionDependencyDefinition   (data, versioned, one registry)
+        ↓
+RelevanceRecord[]         (five categorical rungs, no score)
+        ↓
+SectionRelevanceSet       (allowed / excluded claims, every exclusion explained, completeness)
+        ↓
+Phase 4 report composition — which this phase does not touch
+```
+
+### There is no number, and there cannot be one
+
+§9 forbids `relevance_score = astrology_strength × …`, any 1–10 scale and any weighted cát/hung.
+`RelevanceRecord` therefore has **no score, weight, rank or importance field**, and the suite asserts
+none is ever added. The only gradation is a five-rung ladder of *structural positions*:
+
+| rung | what earns it |
+| ---- | ------------- |
+| `PRIMARY` | the section's own cung, its own cell |
+| `DIRECT` | what happens *to* that cell — tứ hóa landing on it, Tuần/Triệt over it, a chính tinh borrowed into it |
+| `STRUCTURAL_SUPPORT` | the geometry read *with* it — tam hợp, xung, giáp, and pattern references |
+| `CONTEXTUAL` | a declared supporting cung, whole; and Bát Tự domain matches |
+| `DIAGNOSTIC` | present for audit, structurally unable to reach the narrative |
+
+The rung is a pure function of `(facet, role)` — a table lookup, nothing else — and the suite pins
+that table **explicitly** rather than asking the module what it says. That distinction cost a
+canary: a test that compares the engine's output against the engine's own table proves only
+self-consistency, and would pass happily against a table edited to rank a facet by brightness.
+
+### The palace formula is preserved (§7)
+
+When a cung is relevant, its **whole** `PalaceReadingContext` is referenced — bản cung → tam hợp →
+xung → giáp → tứ hóa → Tuần/Triệt → VCD/mượn sao → pattern references — never resident stars alone.
+All nine facets emit a record **even when the facet is empty**, because "we looked at the trine and
+it holds nothing" and "nobody looked at the trine" are different states, and a selection layer that
+only emits what it found cannot tell a later reader which one it is. Ranking happens *between* the
+facets; a facet is never dropped to make room.
+
+### Dependencies are data, and they say who decided them
+
+`SECTION_DEPENDENCIES` is one versioned registry keyed by the 24 canonical section ids. Nothing is
+hard-coded in a prompt or a template, because a dependency stated in four places drifts into four
+different dependencies with no single place to test.
+
+Every definition and every rule declares an **authority**, and it is `PRODUCT_POLICY` or
+`FRAMEWORK_POLICY` — never `TEXTUAL_DOCTRINE`. "The career section reads Mệnh + Quan + Tài + Di +
+Nô" is a decision about *this report*; presenting it as a classical requirement would be a
+fabricated citation in the one layer whose entire job is traceability. `AUTHORITY_TEXTUAL_DOCTRINE`
+exists in the vocabulary precisely so `validate_registry()` can refuse it — a vocabulary that omits
+the forbidden value cannot express the mistake it is meant to prevent.
+
+**Thân is not a palace code.** It is not one of the twelve cung; it *stands on* one, and which one
+is a property of the chart. Writing `"THAN"` into a palace list would be a category error that
+happens to be right on no chart at all, so it is declared as a **role** (`than_role`) and resolved
+per chart. The corpus check asserts the resolved cung differs across charts, which is what catches a
+value that has quietly become a constant.
+
+### Layers and periods: what actually leaked
+
+A natal section cannot receive a đại vận or lưu niên fact, a đại vận section receives exactly one
+decade, and a lưu niên section receives exactly one year nested in exactly one decade. Both filters
+read the layer **off the fact**, never off where the fact was used.
+
+The subtlety that produced a real bug: the canonical layer holds **two kinds** of period-scoped fact
+and they must be matched differently.
+
+- `palace_mapping` carries an **exact** layer (`DECADE#4`, `ANNUAL:2026`), one row per branch per
+  board, never deduplicated. Matched on the layer string, full stop.
+- `transformation` carries a **bare** layer (`DECADE`, `ANNUAL`) and *is* deduplicated by cycle —
+  `canon.transformation_facts` refuses to emit one fact twice, so a decade whose palace stem repeats
+  an earlier decade's has no fact carrying its own cycle id. Matched on the cycle recorded on the
+  fact: by **stem** for a decade, by **year** for a lưu niên.
+
+A first cut used stem matching for both. It silently imported **decade 2's twelve palace labels into
+decade 4's section** — the fact ids look plausible, the palace names are real, they are just the
+wrong board. This is exactly the adjacent-decade leakage §32 names, and the test that was supposed
+to catch it did not, because the pool handed to the filter had already been narrowed to the right
+decade. The fix was to hand the filter **every** decade's mappings and let it do the work, so a
+weakened filter changes the record's contents instead of changing nothing. With that, the canary
+bites: `3D §32: mục đại vận rò dữ kiện của đại vận khác: ['DECADE#2']`.
+
+Matching by stem is not a recalculation and cannot import a *different* fact: two decades that match
+there are two decades the fact layer already decided are the same cycle. Refusing to reverse the
+deduplication would instead give half the decades an empty tứ hóa list, which §23 names by
+name — never silently produce a thin section.
+
+### Bát Tự: a domain match is not a verdict
+
+Topic → Bát Tự domain is a declared mapping (`OFFICER`, `WEALTH`, `RESOURCE`, `PEERS`, `OUTPUT`,
+`DAY_MASTER`, `LUCK_PERIOD`), addressed through the `groupId` the Bát Tự layer already publishes —
+never through the Vietnamese group names, which are display strings this module has no business
+hard-coding. Facts are dotted paths into `snapshot.bazi`, resolved generically, and the suite asserts
+every one of them resolves.
+
+`BAZI_DOMAIN_MATCH` means **"these Bát Tự facts belong to the same report topic"**. It does not mean
+"Bát Tự supports the Tử Vi conclusion". The four `CrossCheckResult` values stay exactly where Phase
+3C left them, Phase 3D writes none of them, and the suite greps every serialised set to prove it —
+in particular `NO_DIRECT_CORRESPONDENCE` is never promoted by facts merely being selected next to
+each other.
+
+Two sections declare **no** domain and say why on the record rather than in a comment:
+
+| section | why the domain is empty |
+| ------- | ----------------------- |
+| `TOPIC_RELATIONSHIP` | the framework has not defined one; reading Quan/Sát or Tài as "the spouse" would be a guess. Recorded for review. |
+| `TOPIC_HEALTH` | §19 forbids inventing medical correspondences. Five-element → pathology is exactly what this phase must not do. |
+
+`undefined_bazi_note` carries the reason, so an empty tuple can never be read as an oversight.
+
+### Reportability is obeyed, not renegotiated
+
+`DIAGNOSTIC_ONLY` concepts — both star families, every pattern family, and anything S2.7 has not
+ruled on — become `DIAGNOSTIC` records: present for audit, structurally unable to reach
+`allowed_claim_ids`. §12 forbids Phase 3D inventing a "report the family when it touches Mệnh"
+policy, so there is **no branch that could**. `ALWAYS_REPORT` remains empty and the suite fails if it
+stops being; S2.7's policy is not adjusted to make content appear.
+
+### Every exclusion is explainable, and a broken section says so
+
+A claim is a *candidate* only if it touches a fact the section selected — listing all three hundred
+claims against every section would bury the handful of refusals that mean something. Candidates are
+refused with exactly one of six reasons: `DIAGNOSTIC_ONLY`, `WRONG_LAYER`, `WRONG_PERIOD`,
+`SOURCE_PENDING_ASSERTION`, `NOT_IN_SECTION_DEPENDENCY`, `NO_RELEVANCE_RULE`.
+
+Completeness has four states, and the ordering matters:
+
+| state | meaning |
+| ----- | ------- |
+| `ERROR` | a **required** dependency did not resolve. Career without a Quan Lộc context is `ERROR`, never a short section. |
+| `PARTIAL_UNSUPPORTED` | something declared produced nothing — a missing supporting cung, a domain that resolved to no facts. |
+| `PARTIAL_SOURCE_PENDING` | everything resolved, but rests on a module whose source is still open. Today every palace-reading section is here, which is the same thing the release gate already says about the report. |
+| `COMPLETE` | nothing outstanding. A concept excluded for being `SOURCE_PENDING` does **not** demote a section — §23 says so explicitly. |
+
+### The summary contract (§21), defined and not implemented
+
+`SummaryAllowedClaimSet ⊆ TechnicalRelevantClaimSet`, enforced in `SectionRelevanceSet.__post_init__`
+*and* by `assert_summary_subset`. A claim reaches the summary-safe set only when every fact it rests
+on was selected at `PRIMARY` or `DIRECT`. `PLAIN_LANGUAGE_SUMMARY` itself selects nothing and reports
+`PARTIAL_UNSUPPORTED`: a summary section that quietly selected facts would be the very "raw chart
+facts reach the summary model" leak the contract exists to prevent.
+
+### No LLM, and no narrative migration
+
+§25: no model chooses relevance, and there is no place in `build_section` where one could. §26: the
+production report is not rewritten, no section is reordered, the PDF is untouched. The only outputs
+are `relevance_debug.json` and `relevance_debug.md`, and the suite asserts `pdf.py` and `render.py`
+still contain no reference to this module at all.
+
+### The lint (§8/§35)
+
+`interpretation_lint()` walks this module's own AST and fails if relevance code *reads* an
+interpretation signal — as an identifier (`x.brightness`), a literal subscript (`fact["brightness"]`)
+or a `.get("…")`. Its scope is stated precisely so it cannot be over-read: it does **not** flag prose
+in docstrings, nor a signal name appearing as data. `BAZI_DOMAIN_PATHS` names `dayMasterStrength`
+because §19 lets the finance topic *select* the day-master verdict as a Bát Tự fact, and selecting a
+fact is not the same act as consulting it to rank one. This is also why `_resolve_bazi_path` walks a
+dotted path generically: a literal `bazi["dayMasterStrength"]` in engine code would be an
+interpretation signal in engine code, and the lint would — quite correctly — refuse it.
+
+A lint rather than a convention, because "we simply do not do that" is not a property a build can
+verify, and this particular failure produces no exception and no visibly wrong output.
+
+### What the suite checks
+
+`check_phase3d_relevance` (**39**) covers §3 stable machine-readable ids, §4/§27 the registry and its
+authorities, §6/§28 every topic's exact primary and supporting cung with no unrelated cung pulled in,
+§5 that `CORE_MENH` does not become "all palaces relevant", §7/§29 the complete palace formula and
+that no fact is invented, §11/§12/§30 reportability (`DIAGNOSTIC_ONLY` never reaches an allowed
+claim, both star families stay diagnostic, `ALWAYS_REPORT` stays empty, fact existence unchanged),
+§18/§31 layers (no record mixes two non-`UNSCOPED` layers; natal sections take no đại vận/lưu niên
+fact), §16/§17/§32 periods (the right decade for the viewing year, annual nested in its decade, no
+adjacent-decade or other-year leakage, and the decade's own board actually present so the leak test
+proves something), §19/§20/§33 Bát Tự (every path resolves in the snapshot, no cross-check verdict
+anywhere, health and relationship empty *with a recorded reason*), §21/§34 the summary subset,
+§9/§35 the pinned ladder and the lint, §22 every exclusion explained, §23 all four completeness
+states including a deliberately removed Quan Lộc context, §26 the debug artefacts and the untouched
+renderers, §36 the eight-chart corpus, and §37's fifteen mutations.
+
+### The freeze held (§1)
+
+Phase 3D added one module and one check; it changed no production module. Across the suite the four
+identities are byte-identical to the pre-3D tree — semantic `463fe46fbe7009b7`, provenance
+`0a16e798eabf3520`, build `e4929b3ebd203252`, legacy `a71c7f5ac2e1980c` — and Pattern Registry V2's
+semantic hash `632fc5322ba1743d` did not move. No star placement, tứ hóa, palace geometry,
+`PatternMatch`, Bát Tự, `PeriodRef` or foundation fact changed, so the `PHASE3D_BLOCKED` condition
+was never reached.
+
+### Carried forward, not solved
+
+§24's claim-id migration is **recorded, not attempted**. Claim ids are still derived from the legacy
+snapshot id upstream, and §24 explicitly permits deferring it: every `RelevanceRecord` already binds
+`semantic_snapshot_id` directly, so relevance is in the new universe whatever the claim ids say, and
+forcing an id rewrite would have blocked the Relevance Engine on work it does not need.
+`CLAIM_ID_MIGRATION` names the state on the registry manifest so it cannot be forgotten.
+
+Also carried forward: a `PRODUCT_POLICY` rule for star families should one ever be approved (§12
+requires it be explicit, with a stable reason code, and reviewed separately), Bát Tự domains for
+relationship, and Phase 4's actual report composition.

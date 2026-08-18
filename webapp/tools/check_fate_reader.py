@@ -8971,6 +8971,571 @@ def check_phase3c_unified_snapshot() -> None:
         f"build {base.report_build_id}, legacy {base.legacy_snapshot_id} giữ nguyên."
     )
 
+def check_phase3d_relevance() -> None:
+    """(39) Phase 3D: selection that cannot quietly become interpretation.
+
+    Every layer below this one answers "what is true of this chart?". This one answers "which of
+    those truths does *this section* read?" — and the failure it exists to prevent has no symptom.
+    An engine that starts letting brightness, Hóa Kỵ, cát/sát or Bát Tự strength nudge what gets
+    selected still returns a plausible list, still passes every consistency check in this file, and
+    still produces a report nobody can tell from a correct one. It has simply stopped answering the
+    question it claims to answer.
+
+    So the checks below are arranged around the three ways that could happen:
+
+    1. **By reading something it must not.** §35 — the module is linted for interpretation signals,
+       and the ranking is proved reproducible from the facet/role table *alone*, so nothing else can
+       have contributed to it.
+    2. **By selecting something it must not.** §28–§33 — a section reads exactly its declared cung,
+       a relevant cung is referenced whole rather than reduced to its resident stars, a natal
+       section cannot receive a đại vận fact, a đại vận section cannot receive its neighbour's, and
+       Bát Tự is selected by declared domain rather than by resemblance.
+    3. **By hiding that it failed.** §23 — a section whose required dependency is missing is
+       ``ERROR``, never a thin ``COMPLETE``; and every claim it refuses says which of the six
+       reasons applied.
+    """
+    from fate_reader import relevance as rl  # noqa: PLC0415
+    from fate_reader import claims as fr_claims  # noqa: PLC0415
+    from fate_reader import palace_context as pc  # noqa: PLC0415
+    from fate_reader import (  # noqa: PLC0415
+        pattern_registry_v2 as v2, reportability as rp, snapshot as sn,
+    )
+    import dataclasses  # noqa: PLC0415
+
+    base_chart = tuvi.build_chart(6, 5, 1987, 10, "nữ", 2026).to_dict()
+    sn.clear_cache()
+    snap = sn.build(base_chart)
+    claim_set = fr_claims.build(base_chart)
+    sets = rl.build_all(snap, base_chart, claim_set=claim_set)
+
+    fact_index = snap.canonical_facts["index"]
+    known_facts = set(fact_index) | set(snap.foundation_context.fact_ids)
+    known_facts |= {s.fact_id for s in snap.palace_main_star_states}
+    for context in snap.palace_context_set.contexts_by_palace_id.values():
+        known_facts |= set(context.fact_ids)
+        known_facts |= {b.fact_id for b in context.borrowed_star_facts}
+
+    def _palace_of(subject: str) -> str:
+        """``NATAL|cycle|MENH@TY#tam_hop`` → ``MENH``. Only palace-facet subjects have this shape."""
+        if "|" not in subject or "@" not in subject:
+            return ""
+        return subject.rsplit("|", 1)[-1].split("@")[0]
+
+    def _facet_of(subject: str) -> str:
+        return subject.split("#")[-1] if "#" in subject and "@" in subject else ""
+
+    # -- §3/§4: the registry itself ------------------------------------------------------------------
+    rl.validate_registry()
+    check(len(rl.SECTION_IDS) == len(set(rl.SECTION_IDS)),
+          "3D §3: section id bị trùng — id phải ổn định và duy nhất")
+    check(all(s.isupper() and " " not in s for s in rl.SECTION_IDS),
+          "3D §3: section id phải machine-readable (HOA, không dấu cách)")
+    for definition in rl.SECTION_DEPENDENCIES.values():
+        check(definition.authority in rl.RELEVANCE_AUTHORITIES,
+              f"3D §27: {definition.section_id} khai authority {definition.authority} — phụ thuộc "
+              f"mục là chính sách sản phẩm/khung, không phải học thuyết văn bản")
+        for rule_id in definition.relevance_rules:
+            check(rl.RULES[rule_id].authority != rl.AUTHORITY_TEXTUAL_DOCTRINE,
+                  f"3D §27: quy tắc {rule_id} viện dẫn học thuyết văn bản cho một cách nhóm UX")
+
+    # -- §28: section dependencies, exactly -----------------------------------------------------------
+    expected_topics = {
+        "TOPIC_PERSONALITY": (("MENH", "PHUC_DUC"), ()),
+        "TOPIC_CAREER": (("MENH", "QUAN_LOC"), ("TAI_BACH", "THIEN_DI", "NO_BOC")),
+        "TOPIC_FINANCE": (("TAI_BACH",), ("MENH", "QUAN_LOC", "DIEN_TRACH", "PHUC_DUC")),
+        "TOPIC_RELATIONSHIP": (("PHU_THE",), ("MENH", "PHUC_DUC", "TU_TUC")),
+        "TOPIC_FAMILY": (("PHU_MAU", "HUYNH_DE"), ("PHUC_DUC", "MENH")),
+        "TOPIC_CHILDREN": (("TU_TUC",), ("MENH", "PHUC_DUC", "PHU_THE")),
+        "TOPIC_SOCIAL": (("NO_BOC",), ("THIEN_DI", "MENH", "QUAN_LOC")),
+        "TOPIC_PROPERTY": (("DIEN_TRACH",), ("TAI_BACH", "QUAN_LOC", "PHUC_DUC")),
+        "TOPIC_HEALTH": (("TAT_ACH",), ("MENH", "PHUC_DUC")),
+        "TOPIC_INNER_LIFE": (("PHUC_DUC",), ("MENH", "TAT_ACH")),
+    }
+    for section_id, (primary, support) in expected_topics.items():
+        definition = rl.SECTION_DEPENDENCIES[section_id]
+        check(tuple(definition.primary_palaces) == primary,
+              f"3D §6: {section_id} cung chính phải là {primary}, đang là "
+              f"{definition.primary_palaces}")
+        check(tuple(definition.supporting_palaces) == support,
+              f"3D §6: {section_id} cung hỗ trợ phải là {support}, đang là "
+              f"{definition.supporting_palaces}")
+    check(set(rl.TOPIC_SECTION_IDS) == set(expected_topics),
+          f"3D §6: danh sách chủ đề lệch — {sorted(set(rl.TOPIC_SECTION_IDS) ^ set(expected_topics))}")
+
+    than_palace = rl.RelevanceContext(snapshot=snap, chart=base_chart).than_palace_id
+    check(bool(than_palace), "3D §5: không phân giải được cung an Thân")
+    for section_id, definition in rl.SECTION_DEPENDENCIES.items():
+        if not definition.palaces_select_context or definition.period_scope != rl.PERIOD_SCOPE_NONE:
+            continue
+        selected = {_palace_of(r.subject_ref) for r in sets[section_id].records}
+        selected.discard("")
+        allowed = set(definition.palaces)
+        if definition.than_role:
+            allowed.add(than_palace)
+        check(selected <= allowed,
+              f"3D §28: {section_id} kéo vào cung ngoài phụ thuộc: {sorted(selected - allowed)}")
+        check(set(definition.primary_palaces) <= selected,
+              f"3D §28: {section_id} thiếu cung chính {sorted(set(definition.primary_palaces) - selected)}")
+        check(set(definition.supporting_palaces) <= selected,
+              f"3D §28: {section_id} thiếu cung hỗ trợ "
+              f"{sorted(set(definition.supporting_palaces) - selected)}")
+    check("MENH" not in {_palace_of(r.subject_ref) for r in sets["CORE_MENH"].contextual_records},
+          "3D §5: CORE_MENH không được dựng nhóm 'mọi cung đều liên quan'")
+    check(not sets["CORE_MENH"].contextual_records,
+          "3D §5: CORE_MENH chỉ đọc chính cung Mệnh — không có cung hỗ trợ generic")
+
+    # -- §7/§29: the palace formula survives selection --------------------------------------------------
+    menh_facets = {_facet_of(r.subject_ref) for r in sets["CORE_MENH"].records
+                   if _palace_of(r.subject_ref) == "MENH"}
+    for facet_name in pc.FACET_NAMES:
+        if facet_name == "pattern_matches":
+            continue
+        check(facet_name in menh_facets,
+              f"3D §7/§29: cung Mệnh đã liên quan nhưng không tham chiếu facet {facet_name} — "
+              f"công thức bản cung → tam hợp → xung → giáp → tứ hóa → Tuần/Triệt → VCD bị cắt")
+    check(any(r.reason_code == rl.REASON_PATTERN_AFFECTS_PALACE
+              for r in sets["CORE_MENH"].records),
+          "3D §7: cung Mệnh không có đường tham chiếu cách cục nào")
+    for section_id, relevance_set in sets.items():
+        unknown = [f for f in relevance_set.fact_ids
+                   if not f.startswith("bazi:") and f not in known_facts]
+        check(not unknown,
+              f"3D §2/§29: {section_id} tham chiếu dữ kiện không có trong snapshot {unknown[:3]} — "
+              f"lớp liên quan chỉ được CHỌN, không được tạo dữ kiện mới")
+
+    # -- §30: reportability -----------------------------------------------------------------------------
+    diagnostic_concepts = set(rp.diagnostic_only_concept_ids())
+    check({"SAT_PHA_THAM_FAMILY", "TU_PHU_VU_TUONG_FAMILY"} <= diagnostic_concepts,
+          "3D §12: hai họ sao phải còn DIAGNOSTIC_ONLY — Phase 3D không được tự cấp phép cho chúng")
+    for section_id, relevance_set in sets.items():
+        for claim_id in relevance_set.allowed_claim_ids:
+            claim = claim_set.approved[claim_id]
+            check(claim.reportability != rp.DIAGNOSTIC_ONLY,
+                  f"3D §30: {section_id} cho phép claim DIAGNOSTIC_ONLY {claim_id}")
+            check(claim.may_reach_main_brief,
+                  f"3D §30: {section_id} cho phép claim không được vào bản luận chính {claim_id}")
+        for record in relevance_set.diagnostic_records:
+            for claim_id in relevance_set.allowed_claim_ids:
+                claim = claim_set.approved[claim_id]
+                check(not (set(claim.fact_ids) & set(record.fact_ids) and
+                           not set(claim.fact_ids) <= set(relevance_set.narrative_fact_ids)),
+                      f"3D §30: {section_id} claim {claim_id} tựa vào dữ kiện chỉ có ở nhóm chẩn đoán")
+    always = [cid for cid in v2.CONCEPTS if rp.reportability(cid) == rp.ALWAYS_REPORT]
+    check(not always,
+          f"3D §11: hiện chưa concept nào được ALWAYS_REPORT, đang có {always} — Phase 3D không "
+          f"được đổi chính sách S2.7 chỉ để có nội dung")
+    check(len(snap.canonical_facts["index"]) == len(fact_index),
+          "3D §30: dựng tập liên quan làm đổi số dữ kiện chuẩn — reportability không được đụng vào "
+          "sự tồn tại của dữ kiện")
+
+    # -- §18/§31: layers ---------------------------------------------------------------------------------
+    natal_only = sets["FOUNDATION_NATAL_TRANSFORMATIONS"]
+    for fact_id in natal_only.fact_ids:
+        check(rl.fact_layer(fact_id, fact_index) == rl.LAYER_NATAL,
+              f"3D §14/§31: mục tứ hóa nguyên cục nhận dữ kiện lớp "
+              f"{rl.fact_layer(fact_id, fact_index)} ({fact_id})")
+    for section_id in (*rl.CORE_SECTION_IDS, *rl.TOPIC_SECTION_IDS):
+        definition = rl.SECTION_DEPENDENCIES[section_id]
+        for fact_id in sets[section_id].fact_ids:
+            layer = rl.fact_layer(fact_id, fact_index)
+            check(layer in definition.allowed_layers,
+                  f"3D §31: mục nguyên cục {section_id} nhận dữ kiện lớp {layer} ({fact_id})")
+            check(layer not in (rl.LAYER_DECADE, rl.LAYER_ANNUAL),
+                  f"3D §31: mục nguyên cục {section_id} nhận dữ kiện lớp vận/niên ({fact_id})")
+    for section_id, relevance_set in sets.items():
+        for record in relevance_set.records:
+            layers = {rl.fact_layer(f, fact_index) for f in record.fact_ids}
+            layers.discard(rl.LAYER_UNSCOPED)
+            check(len(layers) <= 1,
+                  f"3D §18: một RelevanceRecord của {section_id} gộp nhiều lớp {sorted(layers)} — "
+                  f"chọn từ nhiều lớp thì phải là nhiều bản ghi, không phải một")
+    check(rl.MIXED_LAYER_SYNTHESIS == "DENY",
+          "3D §18: mixedLayerSynthesis phải còn DENY")
+
+    # -- §16/§17/§32: periods --------------------------------------------------------------------------
+    decade = sets["DECADE"]
+    check(decade.period_ref.get("periodId", "").startswith("TUVI_DECADE:4:"),
+          f"3D §16: đại vận của năm 2026 phải là đại vận 4 (33-42), đang là {decade.period_ref}")
+    decade_layers = {str((fact_index.get(f) or {}).get("layer") or "") for f in decade.fact_ids}
+    leaked = {layer for layer in decade_layers
+              if layer.startswith("DECADE#") and layer != "DECADE#4"}
+    check(not leaked, f"3D §32: mục đại vận rò dữ kiện của đại vận khác: {sorted(leaked)}")
+    check("DECADE#4" in decade_layers,
+          "3D §16: mục đại vận không chứa bàn cung của chính đại vận đó — bộ lọc kỳ hạn đang lọc "
+          "sạch cả thứ đáng lẽ phải giữ, nên phép thử rò rỉ ở trên không chứng minh được gì")
+    check(sum(1 for r in decade.records if r.subject_ref.startswith("period_transformations")) == 1,
+          "3D §16: mục đại vận phải có đúng một bản ghi tứ hóa của chính đại vận đó")
+    decade_hoa = [r for r in decade.records if r.subject_ref.startswith("period_transformations")][0]
+    check(decade_hoa.fact_ids and all(
+        canon.transformation_label(fact_index[f]) for f in decade_hoa.fact_ids),
+        "3D §16/§23: đại vận 4 không có tứ hóa nào — mục mỏng đi trong im lặng")
+    for fact_id in decade_hoa.fact_ids:
+        cycle = (fact_index[fact_id].get("detail") or {}).get("sourceCycleId") or ""
+        check(cycle.rsplit(":", 1)[-1] == "Quý",
+              f"3D §32: tứ hóa đại vận 4 (can Quý) lẫn chu kỳ {cycle}")
+
+    annual = sets["ANNUAL"]
+    check(annual.period_ref.get("annualYear") == 2026,
+          f"3D §17: lưu niên phải buộc vào năm xem 2026, đang là {annual.period_ref}")
+    nested = annual.period_ref.get("decade") or {}
+    check(int(nested.get("startYearInclusive", 0)) <= 2026 <= int(nested.get("endYearInclusive", 0)),
+          f"3D §17/§32: lưu niên 2026 phải lồng trong đại vận chứa nó, đang là {nested}")
+    annual_layers = {str((fact_index.get(f) or {}).get("layer") or "") for f in annual.fact_ids}
+    year_leak = {layer for layer in annual_layers
+                 if layer.startswith("ANNUAL:") and layer != "ANNUAL:2026"}
+    check(not year_leak, f"3D §17: mục lưu niên rò dữ kiện năm khác: {sorted(year_leak)}")
+    decade_leak = {layer for layer in annual_layers
+                   if layer.startswith("DECADE#") and layer != "DECADE#4"}
+    check(not decade_leak,
+          f"3D §32: mục lưu niên rò bàn đại vận khác: {sorted(decade_leak)}")
+
+    other = rl.build_section(snap, "DECADE", base_chart, claim_set=claim_set, decade_index=5)
+    check(other.period_ref.get("periodId", "").startswith("TUVI_DECADE:5:"),
+          "3D §16: không chọn được đại vận theo chỉ số tường minh")
+    check(other.fact_ids != decade.fact_ids,
+          "3D §16: hai đại vận khác nhau cho ra cùng một tập dữ kiện")
+
+    # -- §19/§20/§33: Bát Tự ------------------------------------------------------------------------------
+    bazi_section = sets["BAZI_CROSS_CHECK"]
+    check(bazi_section.bazi_records, "3D §19: mục đối chiếu Bát Tự không chọn được dữ kiện nào")
+    for relevance_set in sets.values():
+        for record in relevance_set.bazi_records:
+            check(record.reason_code == rl.REASON_BAZI_DOMAIN_MATCH,
+                  f"3D §19: bản ghi Bát Tự mang reason {record.reason_code}")
+            check(record.layer_signature == rl.LAYER_BAZI,
+                  "3D §20: bản ghi Bát Tự phải khai lớp BAZI")
+            for fact_id in record.fact_ids:
+                check(fact_id.startswith("bazi:"),
+                      f"3D §20: dữ kiện Bát Tự {fact_id} không trỏ vào snapshot.bazi")
+                path = fact_id.split(":", 1)[1]
+                check(rl._resolve_bazi_path(snap.bazi, path) is not None,  # noqa: SLF001
+                      f"3D §20: đường dẫn Bát Tự {path} không giải được trong snapshot — "
+                      f"dữ kiện Bát Tự phải đến TỪ snapshot, không được tính lại")
+    check(not sets["TOPIC_HEALTH"].bazi_records,
+          "3D §19: mục sức khỏe không được dựng tương ứng Bát Tự — không bịa tương ứng y học")
+    check(rl.SECTION_DEPENDENCIES["TOPIC_HEALTH"].undefined_bazi_note,
+          "3D §19: mục sức khỏe phải GHI RÕ vì sao không có miền Bát Tự, không im lặng")
+    check(not sets["TOPIC_RELATIONSHIP"].bazi_records,
+          "3D §19: quan hệ chưa có miền Bát Tự được khung định nghĩa — không được đoán")
+    check(rl.SECTION_DEPENDENCIES["TOPIC_RELATIONSHIP"].undefined_bazi_note,
+          "3D §19: mục quan hệ phải ghi lại câu hỏi sản phẩm thay vì bịa miền")
+    career_domains = {r.subject_ref for r in sets["TOPIC_CAREER"].bazi_records}
+    check("bazi_domain:OFFICER" in career_domains and "bazi_domain:WEALTH" in career_domains,
+          f"3D §19: sự nghiệp phải chọn Quan/Sát và Tài, đang có {sorted(career_domains)}")
+    for relevance_set in sets.values():
+        blob = json.dumps(relevance_set.to_dict(), ensure_ascii=False)
+        for verdict in rl.CROSS_CHECK_RESULTS:
+            check(verdict not in blob,
+                  f"3D §19: tập liên quan đã ghi kết luận đối chiếu {verdict} — BAZI_DOMAIN_MATCH "
+                  f"chỉ nói 'cùng chủ đề', không nói 'Bát Tự xác nhận Tử Vi'")
+    again = rl.build_all(snap, base_chart, claim_set=claim_set)
+    check(again["TOPIC_CAREER"].to_dict() == sets["TOPIC_CAREER"].to_dict(),
+          "3D §33/§25: hai lần dựng cho ra hai kết quả — lớp liên quan phải tất định")
+
+    # -- §21/§34: the summary contract ------------------------------------------------------------------
+    for section_id, relevance_set in sets.items():
+        check(set(relevance_set.summary_allowed_claim_ids) <= set(relevance_set.allowed_claim_ids),
+              f"3D §21/§34: {section_id} có claim tóm tắt nằm ngoài tập kỹ thuật")
+    check(sets["PLAIN_LANGUAGE_SUMMARY"].completeness == rl.PARTIAL_UNSUPPORTED,
+          "3D §21: mục tóm tắt mới chỉ có hợp đồng — không được báo COMPLETE khi chưa dựng gì")
+    check(not sets["PLAIN_LANGUAGE_SUMMARY"].fact_ids,
+          "3D §21: lớp tóm tắt không được nhận dữ kiện thô")
+
+    # -- §8/§9/§35: relevance is not importance ------------------------------------------------------------
+    check(not rl.interpretation_lint(),
+          f"3D §8/§35: relevance.py đang đọc tín hiệu diễn giải: {rl.interpretation_lint()}")
+    record_fields = {f.name for f in dataclasses.fields(rl.RelevanceRecord)}
+    for banned in ("score", "weight", "rank", "importance", "priority"):
+        check(not any(banned in name for name in record_fields),
+              f"3D §9: RelevanceRecord có trường {banned} — không được có thang điểm nào")
+    check(tuple(rl.RELEVANCE_TYPES) ==
+          ("PRIMARY", "DIRECT", "STRUCTURAL_SUPPORT", "CONTEXTUAL", "DIAGNOSTIC"),
+          f"3D §9: thang phân loại phải đúng 5 bậc đã khai, đang là {rl.RELEVANCE_TYPES}")
+
+    # The ladder itself, pinned. Asking the engine what its own table says and then checking the
+    # output matches it proves only that the engine is self-consistent — a table edited to rank a
+    # facet by something else would satisfy that happily. So the expected mapping is written out
+    # here, once, and every later comparison is made against *this* rather than against the module.
+    expected_facet_types = {
+        "self_palace": rl.PRIMARY,
+        "transformations": rl.DIRECT,
+        "void_modifiers": rl.DIRECT,
+        "borrowed_stars": rl.DIRECT,
+        "tam_hop": rl.STRUCTURAL_SUPPORT,
+        "opposition": rl.STRUCTURAL_SUPPORT,
+        "adjacency": rl.STRUCTURAL_SUPPORT,
+        "flank_patterns": rl.STRUCTURAL_SUPPORT,
+        "pattern_matches": rl.STRUCTURAL_SUPPORT,
+    }
+    check(set(expected_facet_types) == set(pc.FACET_NAMES),
+          "3D §7: bảng xếp hạng facet không phủ đúng 9 facet của công thức bản cung")
+    for facet_name, expected_type in expected_facet_types.items():
+        check(rl.facet_relevance_type(facet_name, rl.PRIMARY) == expected_type,
+              f"3D §15/§35: facet {facet_name} ở cung CHÍNH phải là {expected_type}, đang là "
+              f"{rl.facet_relevance_type(facet_name, rl.PRIMARY)}")
+        check(rl.facet_relevance_type(facet_name, rl.CONTEXTUAL) == rl.CONTEXTUAL,
+              f"3D §6/§35: facet {facet_name} ở cung HỖ TRỢ phải là CONTEXTUAL, đang là "
+              f"{rl.facet_relevance_type(facet_name, rl.CONTEXTUAL)}")
+    for section_id, relevance_set in sets.items():
+        definition = rl.SECTION_DEPENDENCIES[section_id]
+        if not definition.palaces_select_context:
+            continue
+        for record in relevance_set.records:
+            facet_name = _facet_of(record.subject_ref)
+            palace_id = _palace_of(record.subject_ref)
+            if not facet_name or not palace_id:
+                continue
+            role = (rl.PRIMARY if record.reason_code == rl.REASON_PRIMARY_PALACE
+                    or facet_name != "self_palace" and palace_id in definition.primary_palaces
+                    else rl.CONTEXTUAL)
+            if palace_id in definition.primary_palaces or (
+                definition.than_role == rl.PRIMARY and palace_id == than_palace
+            ):
+                role = rl.PRIMARY
+            elif palace_id in definition.supporting_palaces:
+                role = rl.CONTEXTUAL
+            else:
+                continue
+            expected_type = (expected_facet_types[facet_name] if role == rl.PRIMARY
+                             else rl.CONTEXTUAL)
+            check(record.relevance_type == expected_type,
+                  f"3D §35: {section_id}/{record.subject_ref} xếp hạng "
+                  f"{record.relevance_type} nhưng vị trí cấu trúc của nó nói {expected_type} — "
+                  f"có thứ khác đã ảnh hưởng thứ hạng")
+
+    # -- §23: a missing required dependency is ERROR, never a thin section -------------------------------
+    class _MissingPalace:
+        """The context set minus one cung — the shape §23 asks about, without touching the engine."""
+
+        def __init__(self, inner, drop: str) -> None:
+            self.contexts_by_palace_id = {
+                k: v for k, v in inner.contexts_by_palace_id.items() if k != drop
+            }
+            self.layer_signature = inner.layer_signature
+            self.snapshot_id = inner.snapshot_id
+
+        def by_branch(self, branch: int):
+            for context in self.contexts_by_palace_id.values():
+                if context.palace_ref.branch_id == int(branch):
+                    return context
+            raise pc.PalaceContextError(f"không có context cho chi {branch}")
+
+    broken = dataclasses.replace(
+        snap, palace_context_set=_MissingPalace(snap.palace_context_set, "QUAN_LOC")
+    )
+    career_broken = rl.build_section(broken, "TOPIC_CAREER", base_chart)
+    check(career_broken.completeness == rl.ERROR,
+          f"3D §23: thiếu context Quan Lộc mà mục sự nghiệp vẫn báo "
+          f"{career_broken.completeness} — mục mỏng đi trong im lặng")
+    finance_broken = rl.build_section(broken, "TOPIC_FINANCE", base_chart)
+    check(finance_broken.completeness == rl.PARTIAL_UNSUPPORTED,
+          f"3D §23: Quan Lộc là cung HỖ TRỢ của tài chính nên phải là PARTIAL_UNSUPPORTED, "
+          f"đang là {finance_broken.completeness}")
+    check(sets["FOUNDATION_YINYANG"].completeness == rl.COMPLETE,
+          "3D §23: mục âm dương đủ dữ kiện mà không báo COMPLETE")
+    check(sets["CORE_MENH"].completeness == rl.PARTIAL_SOURCE_PENDING,
+          f"3D §23: context cung còn treo nguồn thì mục phải là PARTIAL_SOURCE_PENDING, đang là "
+          f"{sets['CORE_MENH'].completeness}")
+
+    # -- §22: every exclusion is explainable ---------------------------------------------------------------
+    used_reasons: set[str] = set()
+    for relevance_set in sets.values():
+        for claim_id in relevance_set.excluded_claim_ids:
+            check(claim_id in relevance_set.exclusion_reasons,
+                  f"3D §22: {relevance_set.section_id} loại claim {claim_id} mà không nêu lý do")
+        used_reasons |= set(relevance_set.exclusion_reasons.values())
+    check(used_reasons <= set(rl.EXCLUSION_REASONS),
+          f"3D §22: lý do loại trừ ngoài danh mục {sorted(used_reasons - set(rl.EXCLUSION_REASONS))}")
+    check(rl.EXCLUDED_DIAGNOSTIC_ONLY in used_reasons and
+          rl.EXCLUDED_NOT_IN_SECTION_DEPENDENCY in used_reasons,
+          f"3D §22: hai lý do loại trừ chính chưa bao giờ được dùng — đang có {sorted(used_reasons)}")
+
+    # -- §26: nothing user-facing --------------------------------------------------------------------------
+    debug = rl.relevance_debug(sets)
+    check(debug["registryHash"] == rl.registry_hash() and debug["sections"],
+          "3D §26: relevance_debug.json không dựng được")
+    markdown = rl.relevance_debug_markdown(sets)
+    check(markdown.startswith("# Relevance debug") and "CORE_MENH" in markdown,
+          "3D §26: relevance_debug.md không dựng được")
+    check("relevance" not in (Path(__file__).parent.parent / "fate_reader" / "pdf.py")
+          .read_text(encoding="utf-8"),
+          "3D §26: pdf.py đã biết tới lớp liên quan — Phase 3D không được đụng vào bản luận sản phẩm")
+    check("relevance" not in (Path(__file__).parent.parent / "fate_reader" / "render.py")
+          .read_text(encoding="utf-8"),
+          "3D §26: render.py đã biết tới lớp liên quan — Phase 3D chưa được vào khâu soạn bản luận")
+
+    # -- §36: the corpus, so nothing above is true only for 6/5/1987 ------------------------------------------
+    than_palaces: set[str] = set()
+    completeness_seen: set[str] = set()
+    for dd, mm, yy, hour, gender, view in CASES:
+        chart = tuvi.build_chart(dd, mm, yy, hour, gender, view).to_dict()
+        label = f"{dd}/{mm}/{yy} {hour}h {gender} xem {view}"
+        chart_snapshot = sn.build(chart)
+        chart_claims = fr_claims.build(chart)
+        chart_sets = rl.build_all(chart_snapshot, chart, claim_set=chart_claims)
+        check(set(chart_sets) == set(rl.SECTION_IDS),
+              f"3D §36: {label} không dựng đủ mọi mục")
+        chart_index = chart_snapshot.canonical_facts["index"]
+        for section_id, relevance_set in chart_sets.items():
+            completeness_seen.add(relevance_set.completeness)
+            check(relevance_set.semantic_snapshot_id == chart_snapshot.semantic_snapshot_id,
+                  f"3D §10: {label}/{section_id} mang semantic_snapshot_id khác snapshot")
+            check(relevance_set.provenance_hash == chart_snapshot.provenance_hash,
+                  f"3D §10: {label}/{section_id} mang provenance_hash khác snapshot")
+            check(set(relevance_set.summary_allowed_claim_ids)
+                  <= set(relevance_set.allowed_claim_ids),
+                  f"3D §34: {label}/{section_id} tóm tắt rộng hơn phần kỹ thuật")
+            for record in relevance_set.records:
+                layers = {rl.fact_layer(f, chart_index) for f in record.fact_ids
+                          if not f.startswith("bazi:")}
+                layers.discard(rl.LAYER_UNSCOPED)
+                check(len(layers) <= 1,
+                      f"3D §18: {label}/{section_id} có bản ghi trộn lớp {sorted(layers)}")
+        than_palaces.add(
+            rl.RelevanceContext(snapshot=chart_snapshot, chart=chart).than_palace_id
+        )
+        decade_set = chart_sets["DECADE"]
+        check(decade_set.period_ref.get("periodId"),
+              f"3D §36: {label} không buộc được mục đại vận vào một PeriodRef")
+        annual_set = chart_sets["ANNUAL"]
+        check(annual_set.period_ref.get("annualYear") == view,
+              f"3D §36: {label} mục lưu niên buộc sai năm {annual_set.period_ref}")
+    check(len(than_palaces) > 1,
+          f"3D §5/§36: cung an Thân giống nhau trên cả corpus ({than_palaces}) — nghi ngờ bị "
+          f"hard-code thay vì phân giải theo lá số")
+    check({rl.COMPLETE, rl.PARTIAL_SOURCE_PENDING, rl.PARTIAL_UNSUPPORTED} <= completeness_seen,
+          f"3D §23: corpus chưa chạm đủ các trạng thái completeness, mới thấy {completeness_seen}")
+
+    # -- §37: mutations. Each one is a way this layer could stop being a selection layer. -------------------
+    def _mutation(label: str, fn) -> None:
+        try:
+            fn()
+        except (rl.RelevanceError, rl.SectionDependencyError, rl.RelevanceLeak):
+            return
+        check(False, f"3D mutation {label}: KHÔNG bị bắt")
+
+    def _m1() -> None:
+        rl.RelevanceRule("RULE_X", rl.AUTHORITY_TEXTUAL_DOCTRINE, "1.0", "viện dẫn cổ thư")
+
+    def _m2() -> None:
+        rl.RelevanceRecord(
+            relevance_id="r_x", semantic_snapshot_id=snap.semantic_snapshot_id,
+            section_id="CORE_MENH", subject_ref="x", fact_ids=(), claim_ids=(),
+            relevance_type="IMPORTANT", reason_code=rl.REASON_PRIMARY_PALACE,
+            rule_id=rl.RULE_PRIMARY_PALACE, layer_signature=rl.LAYER_NATAL, reportability="",
+            provenance_hash=snap.provenance_hash,
+        )
+
+    def _m3() -> None:
+        rl.RelevanceRecord(
+            relevance_id="r_x", semantic_snapshot_id=snap.semantic_snapshot_id,
+            section_id="CORE_MENH", subject_ref="x", fact_ids=(), claim_ids=(),
+            relevance_type=rl.PRIMARY, reason_code=rl.REASON_PATTERN_AFFECTS_PALACE,
+            rule_id=rl.RULE_ONTOLOGY_ELIGIBILITY, layer_signature=rl.LAYER_NATAL,
+            reportability=rp.DIAGNOSTIC_ONLY, provenance_hash=snap.provenance_hash,
+        )
+
+    def _m4() -> None:
+        rl.assert_summary_subset(("c_a",), ("c_a", "c_b"))
+
+
+    def _m6() -> None:
+        dataclasses.replace(sets["CORE_MENH"], excluded_claim_ids=("c_a",), exclusion_reasons={})
+
+    def _m7() -> None:
+        allowed = sets["CORE_MENH"].allowed_claim_ids
+        dataclasses.replace(
+            sets["CORE_MENH"], excluded_claim_ids=allowed[:1],
+            exclusion_reasons={allowed[0]: rl.EXCLUDED_WRONG_LAYER},
+        )
+
+    def _m8() -> None:
+        rl.SectionDependencyDefinition(section_id="CORE_MENH", primary_palaces=("THAN",))
+
+    def _m9() -> None:
+        rl.RelevanceRecord(
+            relevance_id="r_x", semantic_snapshot_id=snap.semantic_snapshot_id,
+            section_id="CORE_MENH", subject_ref="x", fact_ids=(), claim_ids=(),
+            relevance_type=rl.PRIMARY, reason_code="LOOKS_IMPORTANT",
+            rule_id=rl.RULE_PRIMARY_PALACE, layer_signature=rl.LAYER_NATAL, reportability="",
+            provenance_hash=snap.provenance_hash,
+        )
+
+    def _m10() -> None:
+        rl.fact_layer("mystery_fact:SOMETHING=ELSE", fact_index)
+
+    def _m11() -> None:
+        rl.SectionDependencyDefinition(
+            section_id="TOPIC_HEALTH", primary_palaces=("TAT_ACH",),
+            bazi_domains=(rl.BAZI_DOMAIN_WEALTH,), relevance_rules=(rl.RULE_PRIMARY_PALACE,),
+        )
+        original = rl.SECTION_DEPENDENCIES["TOPIC_HEALTH"]
+        rl.SECTION_DEPENDENCIES["TOPIC_HEALTH"] = dataclasses.replace(
+            original, bazi_domains=(rl.BAZI_DOMAIN_WEALTH,)
+        )
+        try:
+            rl.validate_registry()
+        finally:
+            rl.SECTION_DEPENDENCIES["TOPIC_HEALTH"] = original
+
+    def _m12() -> None:
+        rl.SectionDependencyDefinition(
+            section_id="CORE_MENH", primary_palaces=("MENH",), supporting_palaces=("MENH",)
+        )
+
+    def _m13() -> None:
+        dataclasses.replace(sets["CORE_MENH"], direct_records=sets["CORE_MENH"].primary_records)
+
+    def _m14() -> None:
+        original = rl.SECTION_DEPENDENCIES["CORE_MENH"]
+        rl.SECTION_DEPENDENCIES["CORE_MENH"] = dataclasses.replace(
+            original, period_scope=rl.PERIOD_SCOPE_DECADE
+        )
+        try:
+            rl.validate_registry()
+        finally:
+            rl.SECTION_DEPENDENCIES["CORE_MENH"] = original
+
+    def _m15() -> None:
+        dataclasses.replace(
+            sets["CORE_MENH"],
+            summary_allowed_claim_ids=(*sets["CORE_MENH"].allowed_claim_ids, "c_not_selected"),
+        )
+
+    for label, fn in (
+        ("M1 quy tắc viện dẫn học thuyết văn bản", _m1),
+        ("M2 thang phân loại lạ", _m2),
+        ("M3 concept DIAGNOSTIC_ONLY được nâng hạng", _m3),
+        ("M4 tóm tắt rộng hơn phần kỹ thuật", _m4),
+        ("M6 loại trừ không nêu lý do", _m6),
+        ("M7 claim vừa được phép vừa bị loại", _m7),
+        ("M8 'THAN' làm mã cung", _m8),
+        ("M9 reason code tự chế", _m9),
+        ("M10 dữ kiện không phân loại được lớp", _m10),
+        ("M11 khai miền Bát Tự mà thiếu quy tắc", _m11),
+        ("M12 cung vừa chính vừa hỗ trợ", _m12),
+        ("M13 bản ghi nằm sai nhóm", _m13),
+        ("M14 period_scope không cho phép lớp đại vận", _m14),
+        ("M15 claim tóm tắt chưa được chọn", _m15),
+    ):
+        _mutation(label, fn)
+
+    check(bool(rl.interpretation_lint(source="def rank(f):\n    return f['brightness']\n")),
+          "3D M5: lint không bắt được việc đọc độ sáng trong lớp liên quan")
+    check(bool(rl.interpretation_lint(source="def rank(f):\n    return f.dayMasterStrength\n")),
+          "3D M5: lint không bắt được việc đọc mạnh yếu Bát Tự trong lớp liên quan")
+    check(bool(rl.interpretation_lint(source="relevance_score = 1\n")),
+          "3D M5: lint không bắt được thang điểm liên quan")
+
+    rl.validate_registry()
+    print(
+        f"  phase3d — {len(rl.SECTION_IDS)} mục, registry {rl.REGISTRY_ID}@{rl.REGISTRY_VERSION} "
+        f"hash {rl.registry_hash()}, {len(rl.RULES)} quy tắc "
+        f"({len({r.authority for r in rl.RULES.values()})} loại thẩm quyền, không có "
+        f"TEXTUAL_DOCTRINE), 5 bậc phân loại và 0 thang điểm."
+    )
+
+
 def main() -> int:
     check_llm_failover()
     check_brightness_table()
@@ -8997,6 +9562,7 @@ def main() -> int:
     check_s26_pattern_semantic_correction()
     check_s27_pattern_data_model()
     check_phase3c_unified_snapshot()
+    check_phase3d_relevance()
     check_branch_relation_formations()
     check_branch_relation_consumer_contract()
     check_branch_identity()
