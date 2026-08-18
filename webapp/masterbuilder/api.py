@@ -24,7 +24,7 @@ import os
 from flask import jsonify, request, url_for
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import agentdoc, llm, speech, store
+from . import agentdoc, llm, mailer, speech, store
 
 # get_engine() raises RuntimeError when no connection string is set, which is an ordinary state, not
 # a bug — so it is caught alongside the connectivity errors.
@@ -172,6 +172,14 @@ def register_api(bp) -> None:
             # tell "the formatter is running on its backup" from "the formatter is fine" — the two
             # look identical from the outside, and the first one means a resource needs attention.
             aiBackup=llm.has_backup(),
+            # The owner notification (docs/agent.md §6) is sent by this app, over a pool of ACS
+            # resources that prefers the primary and falls back to the backup on its own. The same
+            # argument as aiBackup applies, only harder: a send that quietly moved to the backup
+            # still arrives, so nothing at all would betray a primary that has been dead for weeks.
+            # `emailResources` is what the pool has learned from real sends — no probe is made here.
+            email=mailer.is_configured(),
+            emailBackup=mailer.has_backup(),
+            emailResources=mailer.resource_status(),
             agentHeartbeatTimeoutSeconds=store.HEARTBEAT_TIMEOUT_SECONDS,
             # The version stamped in docs/agent.md. A parked agent re-checks this and re-reads its
             # instructions when the number moves. Published here (outside /api, no token) so the
@@ -376,6 +384,11 @@ def register_api(bp) -> None:
                 # table of pending rows that looks completely normal.
                 "queue": store.queue_snapshot(None),
                 "waiting": store.waiting_count(),
+                # Email resource health, carried on the same 5-second poll for the same reason as
+                # `queue`: a failover is invisible from the outside because the mail still goes out,
+                # so the only way a dead primary becomes visible is if something says so unprompted.
+                # It makes no network call — it is what the pool learned from the sends it did.
+                "email": _email_health(),
             }
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
@@ -844,6 +857,105 @@ def register_api(bp) -> None:
             )
         return jsonify(taskId=task_id, task=task)
 
+    @bp.route("/api/tasks/<task_id>/notify", methods=["POST"])
+    def notify_owner(task_id):
+        """Email the task's owner the worker's report — through the ACS pool, primary first.
+
+        ``docs/agent.md`` §6 has always required the worker to email the owner when a task finishes.
+        It used to do that with the machine's ``send-email`` skill, which knows one ACS resource and
+        has no idea a backup exists: when that resource was unhealthy the notification simply did
+        not happen, and because it is the last step of a task, nothing noticed.
+
+        So the send lives here now. :mod:`mailer` puts it on :mod:`acs_pool`, which tries the
+        resources in declared order on **every** send — the primary is preferred whenever it is
+        working, and a failure is remembered for a minute rather than paid for by every subsequent
+        caller. The response says which resource actually took the message, so a failover is
+        reported rather than being invisible.
+
+        Body: ``{"report": "...", "subject": "...", "to": "...", "agentId": "..."}``. Only ``report``
+        is required — the recipient defaults to the task's ``payload.owner``, which is the account
+        that filed it, and the subject to the task's title.
+
+        The reply is deliberately worded ``status: "accepted"``: ACS taking a message is not a
+        statement that anyone received it (§6.1). ``messageId`` is the handle that can be traced
+        later in Log Analytics, where it appears as ``CorrelationId``.
+        """
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+
+        data = request.get_json(silent=True)
+        if data is not None and not isinstance(data, dict):
+            return _error("invalid_request", "A JSON object body is required.", 400)
+        data = data or {}
+
+        report = data.get("report")
+        if not isinstance(report, str) or not report.strip():
+            return _error("invalid_request", "'report' must be a non-empty string.", 400)
+        for field in ("subject", "to"):
+            if data.get(field) is not None and not isinstance(data.get(field), str):
+                return _error("invalid_request", f"'{field}' must be a string.", 400)
+
+        try:
+            task = store.task_report(task_id)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "The task queue is unavailable.", 503)
+        if task is None:
+            return _error("not_found", "No such task.", 404, taskId=task_id)
+
+        recipient = (data.get("to") or task.get("owner") or "").strip()
+        if not recipient:
+            # The one failure the worker must not paper over by inventing an address: agent.md tells
+            # it to say so in its completion report instead.
+            return _error(
+                "no_recipient",
+                "That task has no owner, and no 'to' address was given.",
+                400,
+                taskId=task_id,
+            )
+
+        subject = (data.get("subject") or "").strip() or _default_subject(task)
+
+        # Checked before entering the pool so an unconfigured deployment is reported as "the
+        # capability is off", never as "both resources failed" — the worker's fallback differs.
+        if not mailer.is_configured():
+            return _error(
+                "email_unavailable",
+                "No ACS email resource is configured for this deployment.",
+                503,
+                taskId=task_id,
+                email=_email_health(),
+            )
+
+        try:
+            message_id, resource = mailer.send(recipient, subject, report)
+        except mailer.MAIL_ERRORS as exc:
+            # Every configured resource has now been tried and none of them answered. That is an
+            # upstream outage, not a bad request and not an unconfigured app, so it gets its own
+            # status and names the resources it tried — the worker is expected to report that the
+            # mail did not go out rather than quietly claim it did.
+            return _error(
+                "email_failed",
+                f"Every configured ACS email resource failed: {type(exc).__name__}: {exc}"[:500],
+                502,
+                taskId=task_id,
+                to=recipient,
+                email=_email_health(),
+            )
+
+        return jsonify(
+            taskId=task_id,
+            to=recipient,
+            subject=subject,
+            # "accepted", never "sent" or "delivered": ACS has taken the message, and that is all
+            # this call can honestly claim. See docs/agent.md §6.1.
+            status="accepted",
+            messageId=message_id,
+            resource=resource.name,
+            role=resource.role,
+            failedOver=resource.role != "primary",
+            email=_email_health(),
+        )
+
     @bp.route("/api/tasks/<task_id>/report", methods=["GET"])
     def task_report(task_id):
         """The worker's completion report for one task.
@@ -864,6 +976,36 @@ def register_api(bp) -> None:
         if report is None:
             return _error("not_found", "No such task.", 404, taskId=task_id)
         return jsonify(report)
+
+
+def _email_health() -> dict:
+    """A compact view of the email pool for the dashboard and for error bodies.
+
+    ``degraded`` is the field that matters: it is true while any configured resource is inside its
+    cooldown, which is the only outward sign that a send failed over. ``serving`` names the resource
+    the next send would land on, and is **null when every resource has failed** — a send is still
+    attempted then, but nothing is known to be working, and naming a resource there would point the
+    reader at a dead one. Neither makes a network call — this reports what real sends have already
+    taught the pool, so asking is free and can sit on a 5-second poll.
+    """
+    resources = mailer.resource_status()
+    return {
+        "configured": bool(resources),
+        "backup": len(resources) > 1,
+        "degraded": any(not resource["healthy"] for resource in resources),
+        "serving": mailer.healthy_name(),
+        "resources": resources,
+    }
+
+
+def _default_subject(task: dict) -> str:
+    """The subject line for an owner notification when the worker did not supply one."""
+    app = (task.get("app") or "").strip()
+    title = (task.get("title") or "").strip()
+    label = title if title and title != app else app
+    if app and label and label != app:
+        label = f"{app} — {label}"
+    return f"MasterBuilder: {label or 'task'} complete"
 
 
 def _db_configured() -> bool:

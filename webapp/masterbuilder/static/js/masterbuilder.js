@@ -100,6 +100,8 @@
       "board.unavailable": "The queue is unavailable right now.",
       "board.stalledModels": "Nothing is listening. {n} task(s) queued (oldest {mins} min) for {models}, and no agent running that model is alive.",
       "board.stalledNone": "Nothing is listening. {n} task(s) queued (oldest {mins} min) and no agent is alive.",
+      "board.emailDegraded": "Owner email failed over: {down} not answering, so notifications are going out through {serving}. The primary is retried automatically.",
+      "board.emailDown": "Owner email is failing: no ACS resource is answering ({down}), and there is nothing left to fall back to.",
       "err.chooseApp": "Choose an app, or name the new app to create.",
       "err.instructionRequired": "A task instruction is required.",
       "add.success": "Added to the queue.",
@@ -237,6 +239,8 @@
       "board.unavailable": "Hàng đợi hiện không khả dụng.",
       "board.stalledModels": "Không có tác nhân nào đang lắng nghe. {n} công việc đang chờ (lâu nhất {mins} phút) cho {models}, và không có tác nhân nào chạy mô hình đó còn sống.",
       "board.stalledNone": "Không có tác nhân nào đang lắng nghe. {n} công việc đang chờ (lâu nhất {mins} phút) và không có tác nhân nào còn sống.",
+      "board.emailDegraded": "Email cho chủ ứng dụng đã chuyển dự phòng: {down} không phản hồi, nên thông báo đang gửi qua {serving}. Hệ thống sẽ tự thử lại tài nguyên chính.",
+      "board.emailDown": "Email cho chủ ứng dụng đang lỗi: không tài nguyên ACS nào phản hồi ({down}), và không còn tài nguyên dự phòng nào.",
       "err.chooseApp": "Hãy chọn một ứng dụng, hoặc đặt tên cho ứng dụng mới cần tạo.",
       "err.instructionRequired": "Cần có nội dung công việc.",
       "add.success": "Đã thêm vào hàng đợi.",
@@ -334,6 +338,7 @@
   const count = document.getElementById("mb-count");
   const boardError = document.getElementById("mb-board-error");
   const stalledNote = document.getElementById("mb-stalled");
+  const emailNote = document.getElementById("mb-email-health");
   const addForm = document.getElementById("mb-add");
   const addNote = document.getElementById("mb-add-note");
   const appSelect = document.getElementById("mb-app");
@@ -1044,6 +1049,31 @@
     stalledNote.hidden = false;
   }
 
+  // The owner notification is sent by the server over a pool of ACS resources that prefers the
+  // primary and falls back to the backup on its own. That fallback is *silent by construction* —
+  // the mail still goes out — so without this banner a primary could stay dead for weeks with
+  // nothing anywhere to say so. `degraded` is a fact the pool learned from real sends, not a probe.
+  function renderEmailHealth(email) {
+    if (!emailNote) {
+      return;
+    }
+    if (!email || !email.configured || !email.degraded) {
+      emailNote.hidden = true;
+      return;
+    }
+    const down = (email.resources || [])
+      .filter(function (r) {
+        return !r.healthy;
+      })
+      .map(function (r) {
+        return r.name + " (" + r.role + ")";
+      });
+    emailNote.textContent = email.serving
+      ? t("board.emailDegraded", { down: down.join(", "), serving: email.serving })
+      : t("board.emailDown", { down: down.join(", ") });
+    emailNote.hidden = false;
+  }
+
   async function refresh() {
     const params = new URLSearchParams({ perPage: String(PER_PAGE) });
     params.set("pendingPage", String(pageState.pending));
@@ -1058,6 +1088,7 @@
     }
     boardError.hidden = true;
     renderStalled(body.queue);
+    renderEmailHealth(body.email);
     const counts = body.counts || {};
     // The tab badge tracks pending tasks specifically.
     count.textContent = String(counts.ready || 0);

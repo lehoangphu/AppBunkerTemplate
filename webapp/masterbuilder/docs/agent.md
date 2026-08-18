@@ -1,6 +1,6 @@
 # MasterBuilder agent — operating instructions
 
-**Instructions version: 7** — updated 2026-08-18.
+**Instructions version: 8** — updated 2026-08-18.
 
 You are a **worker agent** for MasterBuilder. You set yourself up, tell the queue you exist, then
 wait for work and execute each task that arrives. **How long you wait before handing the turn back
@@ -664,13 +664,43 @@ to the machine-wide docs folder, exactly as `AGENTS.md` requires.
 
 ## 6. Email the owner — and send the same report to the queue
 
-Send to `payload.owner` (the app's owner). Use the machine's `send-email` skill.
+**Send it through the queue: `POST /api/tasks/{taskId}/notify`.** The server mails the task's
+`payload.owner` for you, and — this is the whole reason it exists — it does so over **two** ACS
+resources: the primary is tried first on every send, and the backup takes over only while the
+primary is not answering, moving back on its own a minute later.
+
+```powershell
+$body = @{ report = $reportText } | ConvertTo-Json -Depth 5   # the same text you will send to /complete
+$body | curl.exe -s -w "`n%{http_code}" -X POST "$Base/api/tasks/$taskId/notify" `
+  -H $auth -H "Content-Type: application/json" --data-binary "@-"
+```
+
+`report` is the only required field; `subject` and `to` are optional and default to the task's title
+and its owner. The reply names the resource that actually took the message:
+
+```jsonc
+{ "status": "accepted", "messageId": "53569b8a-…", "to": "…", "resource": "acspay",
+  "role": "primary", "failedOver": false }
+```
+
+**Do not use the machine's `send-email` skill as your first choice any more.** It reads a single
+`ACS_EMAIL_CONNECTION_STRING` and knows nothing about the backup resource, so when that one resource
+is unhealthy the notification simply does not go out — and since the email is the last step of a
+task, nothing notices. Keep it as the fallback for exactly one case: `503 email_unavailable`, which
+means the deployment has no ACS email resource configured at all.
 
 - **Subject:** a short summary of the task.
-- **Body:** a summary of what you did, **how long it took to run and to complete**, then the full
-  original task text.
+- **Body (`report`):** a summary of what you did, **how long it took to run and to complete**, then
+  the full original task text.
 
-If `payload.owner` is missing, say so in your completion report rather than inventing a recipient.
+Handle these answers explicitly rather than treating any of them as "the mail went":
+
+| Status | Meaning | Do |
+| ------ | ------- | -- |
+| `200` | ACS accepted it. `failedOver: true` means the primary was down and the backup served it. | Quote `messageId`, `resource` and, if it failed over, say so in your report. |
+| `400 no_recipient` | The task has no owner and you gave no `to`. | Say so in your completion report. **Never invent a recipient.** |
+| `502 email_failed` | Every configured ACS resource was tried and none answered. | The mail did **not** go out. Say that plainly in the report — the stored report is now the only copy. |
+| `503 email_unavailable` | No ACS email resource is configured here. | Fall back to the machine's `send-email` skill. |
 
 **Send that same body to the queue as `report` when you complete the task (§7).** Email is not the
 only place people look: the dashboard shows the report when someone double-clicks a completed row,
@@ -680,9 +710,10 @@ accounts of the same task will disagree and neither will be trustworthy.
 
 ### 6.1 `Succeeded` means accepted, not delivered — record the message id
 
-The skill prints `status : Succeeded` and an `id`. **That is Azure Communication Services saying it
-accepted the message for delivery. It is not a statement that anyone received it**, and writing
-`EMAIL_SENT: yes` in a report on the strength of it claims something you did not check.
+Both paths say the same word. The endpoint answers `status: "accepted"` and the skill prints
+`status : Succeeded`, and **each of them means Azure Communication Services took the message for
+delivery. Neither is a statement that anyone received it**, so writing `EMAIL_SENT: yes` in a report
+on the strength of one claims something you did not check.
 
 This is not pedantry; it has already cost a task. On 2026-08-18 a worker emailed an owner twice,
 both sends returned `Succeeded` with message ids, and **neither arrived**. The owner filed a task
@@ -718,10 +749,11 @@ az monitor log-analytics query --workspace $ws --subscription $sub -o table --an
   "ACSEmailStatusUpdateOperational | where TimeGenerated > ago(2h) | where isnotempty(DeliveryStatus) | project TimeGenerated, CorrelationId, RecipientId, DeliveryStatus, IsHardBounce, RecipientMailServerHostName"
 ```
 
-**`CorrelationId` is the message id the skill printed** — there is no `MessageId` column, and
-projecting one silently yields a blank rather than an error, which is the same class of quiet
-wrongness this section exists to remove. Rows arrive in pairs: an `OutForDelivery` with no
-recipient, then the real per-recipient verdict a second or two later.
+**`CorrelationId` is the message id** the endpoint returned as `messageId` (or that the skill
+printed) — there is no `MessageId` column, and projecting one silently yields a blank rather than an
+error, which is the same class of quiet wrongness this section exists to remove. Rows arrive in
+pairs: an `OutForDelivery` with no recipient, then the real per-recipient verdict a second or two
+later.
 
 `DeliveryStatus` is the truth: `Delivered`, `Failed`, `Bounced`, `Quarantined`, `FilteredSpam` or
 `Suppressed`. **A `Succeeded` send with a `Failed` delivery is the exact shape of the bug above.**
@@ -731,11 +763,13 @@ pair, and it is the likeliest one here.
 
 **Know what you are sending from.** The sender is an **Azure-managed test subdomain**
 (`DoNotReply@<guid>.azurecomm.net`), on a shared reputation pool, with no mailbox behind it — so
-bounces go nowhere and you will never see a non-delivery report. Mail from it to a Google Workspace
-or Microsoft 365 recipient is filtered materially more often than mail from a real domain, and a
-large or archive (`.zip`) attachment raises the odds further. None of that is a reason to skip the
-email; it is the reason the report in the queue is not optional, and the reason you never claim
-arrival you did not verify.
+bounces go nowhere and you will never see a non-delivery report. **Each ACS resource has its own
+verified sender**, so a send that failed over to the backup legitimately arrives from a different
+`From` address; that is expected, not a symptom. Mail from either to a Google Workspace or Microsoft
+365 recipient is filtered materially more often than mail from a real domain, and a large or archive
+(`.zip`) attachment raises the odds further. None of that is a reason to skip the email; it is the
+reason the report in the queue is not optional, and the reason you never claim arrival you did not
+verify.
 
 ---
 
@@ -843,6 +877,9 @@ Work down this list; each entry is a failure that has actually happened.
 | **A task sat ready for ages and no agent took it** | A worker died while parked. Check `stalled`/`unservedModels` (§3.6) and whether the dead worker left an `mb-claim.*.json` behind. |
 | **You thought you were waiting but were not** | Your host destroyed the backgrounded wait at the end of a turn. This is §0.1 — run the §3.5 check at the start of every turn so you find out in seconds. |
 | **`/api/agents/{id}/queue` returns `404` for your own agentId** | You were dropped from the directory, which can only mean you stopped heartbeating, which means your waiter is not running. Re-register and re-arm. |
+| **`…/notify` returns `502 email_failed`** | Both ACS email resources are down. The mail is not going out — complete the task and say so in the report; do not retry it into existence. |
+| **`…/notify` returns `503 email_unavailable`** | This deployment has no ACS email resource configured. Use the machine's `send-email` skill instead (§6). |
+| **`…/notify` succeeded with `failedOver: true`** | The primary ACS resource is down and the backup served your mail. Normal and self-healing, but **say it in your report** — a failover nobody mentions is a dead primary nobody fixes. |
 
 Two rules that sit above the list:
 
@@ -863,6 +900,7 @@ Two rules that sit above the list:
 | `GET /api/agents/{id}/queue` | Read-only "is there work for me?". |
 | `POST /api/agents/{id}/heartbeat` | Keep yourself and all your tasks alive. Re-registers if dropped. |
 | `GET /api/tasks/{taskId}` | Inspect a task, including attached pictures. |
+| `POST /api/tasks/{taskId}/notify` | **Email the owner your report**, over the ACS pool (primary preferred, backup on failure). |
 | `POST /api/tasks/{taskId}/heartbeat` | Keep one specific task alive. `404` = you lost it. |
 | `POST /api/tasks/{taskId}/complete` | Mark done, report credits and tokens. |
 

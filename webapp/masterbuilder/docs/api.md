@@ -157,6 +157,12 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
   "waitDefaultSeconds": 120,
   "maxWaiters": 6,
   "waiting": 0,
+  "email": true,
+  "emailBackup": true,
+  "emailResources": [
+    {"name": "acspay", "role": "primary", "endpoint": "https://acspay.unitedstates.communication.azure.com", "healthy": true, "cooldownSeconds": 0},
+    {"name": "phublogacs2", "role": "backup", "endpoint": "https://phublogacs2.unitedstates.communication.azure.com", "healthy": true, "cooldownSeconds": 0}
+  ],
   "queue": {
     "ready": 1,
     "readyModels": ["claude-opus-5"],
@@ -182,6 +188,12 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
 - `waitMaxSeconds` / `waitDefaultSeconds` — the ceiling and default for a long poll's `waitSeconds`.
 - `maxWaiters` — how many agents may be parked at once before `/wait` answers `reason: "busy"`.
 - `waiting` — how many are parked right now.
+- `email` / `emailBackup` / `emailResources` — whether the server can send the owner notification
+  (`POST /api/tasks/{taskId}/notify`), whether a **second** ACS resource is configured to fall back
+  to, and what each one's health is. `healthy: false` with a `cooldownSeconds` means that resource
+  failed a recent send and is being skipped until the cooldown expires — which is also how it is
+  retried, so there is nothing to reset. Reported because a failover is otherwise invisible: the
+  mail still arrives, so a primary that died weeks ago would show up nowhere.
 - `queue` — **is anything actually listening?** See [queue health](#queue-health) below. It is on
   this endpoint specifically because this endpoint needs **no token**: the failure it exists to
   expose is every worker having died, and in that state there may be nobody left holding a token to
@@ -488,6 +500,54 @@ curl -sS -X POST https://appbunker.org/masterbuilder/api/tasks/$TASK_ID/complete
   -H "Authorization: Bearer $TOKEN"
 ```
 
+### `POST /api/tasks/{taskId}/notify`  — **email the owner (with automatic ACS failover)**
+
+Sends the owner the report you are about to store, from the server, over a **pool of two ACS email
+resources**: the primary is tried first on every send, and the backup is used only when the primary
+is not answering. A failed resource is skipped for 60 s and then retried automatically, so the
+system moves back to the primary on its own with nothing to reset.
+
+Use this rather than sending the mail yourself: the machine's `send-email` skill reads one
+connection string and has no fallback, so a broken resource means the notification silently does not
+happen. See [`agent.md`](./agent.md) §6.
+
+- **Body:** `{ "report": "<the same text you will send to /complete>", "subject": "<optional>", "to": "<optional>" }`
+  — only `report` is required. The recipient defaults to the task's `payload.owner`, and the subject
+  to the task's title.
+- **200**:
+
+  ```jsonc
+  {
+    "taskId": "…",
+    "to": "someone@gmail.com",
+    "subject": "MasterBuilder: Timer — Add a reset button complete",
+    "status": "accepted",        // ACS took the message. NOT a statement that it was delivered.
+    "messageId": "53569b8a-…",   // trace it later as CorrelationId in Log Analytics
+    "resource": "acspay",        // which ACS resource actually sent it
+    "role": "primary",
+    "failedOver": false,         // true when the primary was down and the backup served it
+    "email": { "configured": true, "backup": true, "degraded": false, "serving": "acspay", "resources": [ … ] }
+  }
+  ```
+
+  **Quote `messageId` verbatim in your report, and say "accepted", not "delivered"** — §6.1 of
+  `agent.md` explains what that distinction has already cost.
+- **400** `invalid_request` — `report` missing or not a non-empty string.
+- **400** `no_recipient` — the task has no `payload.owner` and no `to` was given. Say so in your
+  completion report; do not invent an address.
+- **404** `not_found` — no such task.
+- **502** `email_failed` — every configured resource was tried and none answered. The mail is **not**
+  going out: report that plainly rather than claiming an email that never happened.
+- **503** `email_unavailable` — no ACS email resource is configured on this deployment. Fall back to
+  the machine's `send-email` skill.
+- **401**.
+
+```bash
+jq -n --arg r "$REPORT" '{report:$r}' | curl -sS -X POST \
+  https://appbunker.org/masterbuilder/api/tasks/$TASK_ID/notify \
+  -H "Authorization: Bearer $MB_TOKEN" -H "Content-Type: application/json" --data-binary @-
+```
+
 ### `GET /api/tasks/{taskId}/report`  — **read a completion report**
 
 The worker's account of what it did, as sent to `POST …/complete`. This is what the dashboard shows
@@ -563,11 +623,16 @@ pending, running and completed tables (newest first).
     "completed":{ "items": [ … ], "total": 12, "page": 1, "pages": 3, "perPage": 5 },
     "queue":    { "ready": 3, "readyModels": ["…"], "readyOldestAgeSeconds": 3900,
                   "unservedModels": ["…"], "liveAgentModels": ["…"], "stalled": true },
-    "waiting":  2
+    "waiting":  2,
+    "email":    { "configured": true, "backup": true, "degraded": false,
+                  "serving": "acspay", "resources": [ {name, role, endpoint, healthy, cooldownSeconds}, … ] }
   }
   ```
   `queue` is the [queue health](#queue-health) block, carried here so the dashboard gets it on the
   poll it already makes every 5 seconds and can show a stalled-queue banner without a second request.
+  `email` is the ACS email pool's health, carried for the same reason and shown as its own banner:
+  `degraded: true` means a send failed over, which is otherwise undetectable because the mail still
+  arrives.
 - **401** · **503**.
 
 ### `POST /api/tasks/bulk`  — **apply a dashboard action to selected tasks**
@@ -639,9 +704,12 @@ All errors share one envelope:
 | Status | `error` code        | When                                                            |
 | ------ | ------------------- | --------------------------------------------------------------- |
 | 400    | `invalid_request`   | Malformed body, empty title, non-integer priority              |
+| 400    | `no_recipient`      | `…/notify` on a task with no `payload.owner` and no `to` given  |
 | 401    | `unauthorized`      | Missing/invalid bearer token while `apiAuth` is true           |
 | 403    | `forbidden`         | Create with no owner, or targeting an app you don't own        |
 | 404    | `not_found`         | Task already claimed/gone, or not in the required state        |
+| 502    | `email_failed`      | `…/notify`: every configured ACS email resource failed         |
+| 503    | `email_unavailable` | `…/notify`: no ACS email resource is configured at all         |
 | 503    | `unavailable`       | The queue/database is unreachable (never a 500)                |
 
 **204** (no body) is returned by `POST /api/tasks/claim` when the queue is empty — treat it as

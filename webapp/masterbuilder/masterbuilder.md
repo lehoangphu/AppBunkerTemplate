@@ -247,6 +247,84 @@ none of this code controls; the stored report cannot. **When the two disagree, t
 right** — so a report that is merely a summary of the email, rather than the same text, throws away
 the only account that is guaranteed to survive.
 
+## The owner email is sent by this app now, over two ACS resources
+
+`mailer.py` + `POST /api/tasks/{id}/notify`. This reverses the "MasterBuilder never sends email
+itself" design noted above, and the reason is narrow enough to state in one sentence:
+
+> **A fallback cannot be automatic while the send lives outside the app.**
+
+The worker used to send the §6 notification with the machine's `send-email` skill, which reads a
+single `ACS_EMAIL_CONNECTION_STRING`. It has one Azure Communication Services resource and no idea
+that `ACS_EMAIL_BACKUP_CONNECTION_STRING` exists. So a resource-level outage — the ordinary kind
+here, since the subscription holding `phublogACS2` is disabled and read-only — meant the
+notification did not go out at all, and because the email is the *last* step of a task, nothing
+downstream noticed. That is the same shape as every other failure in this app's history: a silence
+with no observer.
+
+Moving the send in here buys exactly one property, and it is the one the task asked for: **prefer the
+primary, use the backup only when the primary is not working.** `mailer` is a thin layer over the
+platform's `webapp/acs_pool.py`, so it inherits that behaviour rather than reimplementing it:
+
+- **Preference is ordering, not stickiness.** The pool walks its resources in declared order —
+  primary first — on *every* send. There is no "currently selected resource" to get stuck on, so a
+  send never keeps using the backup once the primary is healthy again.
+- **A failure is remembered for `acs_pool.COOLDOWN_SECONDS` (60 s), not rediscovered.** A dead
+  primary is skipped for a minute instead of costing every subsequent send its timeout first. That
+  matters more here than it looks: the App Service runs **one worker with 32 threads for the whole
+  site**, so a resource that *hangs* rather than refusing would park threads every app shares.
+- **The cooldown expiring is the entire fail-back mechanism.** There is no health check to run, no
+  flag to flip and nothing to reset by hand — a minute after the primary recovers, the next send
+  uses it again.
+- **A caller error never fails over.** A missing recipient raises before the pool is entered, so one
+  honest rejection does not become two round trips and the same rejection with both resources marked
+  down.
+
+**The connection string and the sender travel together.** ACS verifies a `From` against one
+resource's own domain, so the backup has its own verified sender and borrowing the primary's would
+be rejected every time. `acs_pool.from_env` drops a resource whose sender is missing, which means a
+half-configured backup counts as **no backup** rather than as a broken one. Failing over is
+invisible to the reader except for the `From` address, which necessarily changes.
+
+**The failover is reported, because it is silent by construction.** A send that quietly moved to the
+backup still arrives, so nothing about the mail itself would ever betray a primary that has been
+dead for weeks — the same trap `aiBackup` exists for on the LLM side, one service over. So:
+
+- `/config` publishes `email`, `emailBackup` and `emailResources` (name, role, endpoint, healthy,
+  cooldownSeconds), computed from what real sends taught the pool — no probe is made;
+- `GET /api/board` carries the same thing as `email:{configured, backup, degraded, serving,
+  resources}` on the poll the dashboard already makes every 5 seconds, and a **banner appears above
+  the Queue tables** naming the resource that is not answering and the one now serving. It sits
+  beside the "nothing is listening" banner, and for the same reason: the state it describes reads as
+  completely normal from every other surface;
+
+- the notify response itself returns `resource`, `role` and `failedOver`, so a worker's report says
+  *which* resource took its mail instead of assuming the primary did.
+
+> **`serving` is the first *healthy* resource, and `null` when every resource is cooling down** —
+> not "the one the pool would try next". `acs_pool` deliberately keeps trying a cooling resource
+> (all-failed and nothing-configured are different states), so the obvious reading names the dead
+> primary, and the banner then tells an operator their mail is going out through a resource that is
+> down. `check_masterbuilder_email.py` asserts both halves of that.
+**The reply says `accepted`, never `sent`.** ACS taking a message is not a statement that anyone
+received it (`agent.md` §6.1), so the endpoint returns `status: "accepted"` with the ACS
+`messageId` — the handle that appears as `CorrelationId` in the Log Analytics
+`ACSEmailStatusUpdateOperational` table, and the only way to find out later what actually happened
+to the mail.
+
+**Both failures are distinguishable, because the worker's response to them differs.** `503
+email_unavailable` means no ACS email resource is configured on this deployment — the worker should
+fall back to the machine's `send-email` skill. `502 email_failed` means every configured resource
+was tried and none answered — the mail is not going out, and the worker must say so in its report
+rather than claim an email that never happened. Collapsing those two into one status would put the
+worker back to guessing, which is how this app got its email problem in the first place.
+
+The body is the worker's report verbatim, in both `plainText` and an HTML `<pre>` — **escaped**,
+exactly as the dashboard renders a report with `textContent`, because the text is written by an
+agent and treating it as markup would be an injection path into the owner's inbox. It is truncated
+at `mailer.BODY_MAX_CHARS` (60k) with a line saying so; the full text always survives on the
+dashboard, which is the copy that cannot be filtered.
+
 
 
 Every task filed through `POST /api/tasks` gets a short **`payload.taskTitle`** stamped by the
@@ -587,6 +665,7 @@ webapp/masterbuilder/
   api.py                             # JSON contract: list / board / bulk actions / stats / create / claim-by-id / atomic claim / complete / inspect / config; speech token + format; token auth; 503 degradation
   speech.py                          # Azure Speech token minting for "Talk to edit" (key stays server-side)
   llm.py                             # gpt-5.6-luna (v1 Responses API) — shapes a dictated transcript into a task instruction
+  mailer.py                          # the owner notification, over an acs_pool of two ACS email resources (primary preferred, backup on failure, automatic fail-back)
   schema.py                          # masterbuilder_tasks + masterbuilder_task_pictures tables, lazy-created, race-tolerant, ADD COLUMN migrations
   store.py                           # DB helpers: list_tasks, counts, page_tasks, stats (per app/user/day/week), add_task, get_task (hydrates pictures), claim_by_id, claim_next, complete_task, normalise_pictures
   templates/masterbuilder/index.html # dashboard: language toggle + Task builder (+ Talk to edit, confirm overlay) + Queue (selectable Pending/Running/Completed with bulk actions) + Stat tabs; static text tagged data-i18n*
@@ -603,6 +682,7 @@ webapp/masterbuilder/
 ../tools/check_masterbuilder_layout.py  # dev-only Playwright check: the queue pager stays inside its card at every phone viewport and page count
 ../tools/check_masterbuilder_report.py  # dev-only Playwright check: double-clicking a Completed row opens the worker's report (and the keyboard path, and the no-report state)
 ../tools/check_masterbuilder_dispatch.py # dev-only: stall detection (stalled/unservedModels across every surface) + the claim-recovery response shape
+../tools/check_masterbuilder_email.py   # dev-only Playwright check: the ACS email failover banner (healthy / failed over / all down), plus the server-side rule that `serving` is null when every resource is cooling
 ../../.github/workflows/masterbuilder-watchdog.yml  # off-machine: fails every 15 min when the queue is stalled or backing up
 ```
 
@@ -835,7 +915,7 @@ Dashboard (human):
 | Method & path | Purpose | Success |
 | --- | --- | --- |
 | `GET /masterbuilder/` | The dashboard page | `200` HTML |
-| `GET /masterbuilder/config` | Capability flags the dashboard reads, and the agent-doc version a waiting agent watches | `200 {apiAuth, persists, talkToEdit, aiBackup, agentDocVersion, agentDocUrl, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting, queue:{ready, readyModels, readyOldestAgeSeconds, unservedModels, stalled}}` — `queue` degrades to nulls (never raises) so the tokenless stall signal survives a database outage |
+| `GET /masterbuilder/config` | Capability flags the dashboard reads, and the agent-doc version a waiting agent watches | `200 {apiAuth, persists, talkToEdit, aiBackup, email, emailBackup, emailResources:[{name,role,endpoint,healthy,cooldownSeconds}], agentDocVersion, agentDocUrl, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting, queue:{ready, readyModels, readyOldestAgeSeconds, unservedModels, stalled}}` — `queue` degrades to nulls (never raises) so the tokenless stall signal survives a database outage; `emailResources` is what the pool learned from real sends, not a probe |
 | `POST /masterbuilder/speech/token` | Mint a short-lived Azure Speech token for in-browser dictation (same-origin/authorised) | `200 {token, region}`; `503`/`502` when Speech is unconfigured/unreachable |
 
 JSON API under `/masterbuilder/api` (all JSON):
@@ -843,7 +923,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 | Method & path | Purpose | Success | Failure |
 | --- | --- | --- | --- |
 | `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt,heartbeatAt,agentId,staleCount,creditsUsed,costUsd,costMeasured}], count}` | `401`, `503` |
-| `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE, queue:{…}, waiting}` where `PAGE = {items:[…], total, page, pages, perPage}` and `queue` is the stall snapshot the Queue banner reads | `401`, `503` |
+| `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE, queue:{…}, waiting, email:{configured,backup,degraded,serving,resources:[…]}}` where `PAGE = {items:[…], total, page, pages, perPage}`, `queue` is the stall snapshot the Queue banner reads, and `email` is the ACS email pool's health the failover banner reads | `401`, `503` |
 | `POST /api/tasks/bulk` | Dashboard action for selected tasks. Body `{taskIds:[…], action:"requeue"|"complete"|"remove"}`; `requeue` resets tasks to `ready`, `complete` marks them `done`, and `remove` permanently deletes them with their attached pictures | `200 {action,count,tasks:[…]}` | `400 invalid_request`, `403 forbidden` (unsigned dashboard session when auth is enabled), `401`, `503` |
 | `GET /api/stats` | Aggregated statistics over the whole queue — powers the Stat tab | `200 {totals:{ready,running,done,total,apps,users,avgCompleteSeconds,costUsd,costRateUsdPerHour}, byApp:[{app,total,ready,running,done,cost}], byUser:[{user,total,done,cost}], byDay:[{date,created,completed}], byWeek:[{week,created,completed}]}`; `cost`/`costUsd` are USD priced from task runtime (see [Task cost](#task-cost)); time buckets are UTC (day series capped to the last 60, week series to the last 26) | `401`, `503` |
 | `POST /api/tasks` | Create a task (optionally with attached pictures) | `201 {taskId,title,payload,priority,status,createdAt,pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
@@ -856,6 +936,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 | `POST /api/tasks/reclaim-stale` | **Requeue abandoned tasks now.** Runs the stale sweep on demand; optional body `{timeoutSeconds}` (≥ one heartbeat interval) overrides the silence threshold | `200 {reclaimed:[{task}], count, timeoutSeconds}` | `400 invalid_request` (non-numeric or below one heartbeat interval); `401`, `503` |
 | `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done`; optional body `{creditsUsed, tokensUsed, report, model, agentId}` records real Azure AI spend, the worker's completion report, and the exact model that completed the task | `200 {taskId, task:{…}}` | `400 invalid_request` (bad `creditsUsed`/`tokensUsed`/`report`/`model`/`agentId`); **`403`** if the supplied model disagrees with the registered agent; **`404`** if it was not running (completed, gone, requeued as stale, or an unknown `agentId` was named); `401`, `503` |
 | `GET /api/tasks/{taskId}/report` | The worker's completion report — what the dashboard shows on a double-click, so the email is not the only copy. Its own route because `GET /api/tasks/{id}` hydrates every picture as base64 | `200 {taskId, title, app, owner, instruction, status, model, createdAt, claimedAt, completedAt, report\|null, hasReport}` | **`404`** no such task (a task with *no* report is a `200` with `report: null`); `401`, `503` |
+| `POST /api/tasks/{taskId}/notify` | **Email the owner**, server-side, through the ACS email pool — primary preferred, backup only when the primary is not answering. Body `{report, subject?, to?}` (`report` required; recipient defaults to the task's `payload.owner`, subject to the task's title) | `200 {taskId, to, subject, status:"accepted", messageId, resource, role, failedOver, email:{…}}` — **`accepted`, never `sent`**: ACS taking the message is not delivery (`agent.md` §6.1), and `messageId` is the `CorrelationId` to trace it by | `400 invalid_request` (missing/non-string `report`), `400 no_recipient` (no owner and no `to`), **`404`** no such task, **`503 email_unavailable`** (nothing configured → use the machine skill), **`502 email_failed`** (every resource tried and none answered → say so in the report), `401` |
 | `GET /api/tasks/{taskId}` | Inspect without claiming — returns the task **with its description and all attached pictures** | `200 {taskId, task:{…, pictures:[{mimeType,filename,dataUrl}]}}` | `404 not_found`, `401`, `503` |
 | `GET /docs` | **Public** — the API reference rendered as HTML (no token) | `200 text/html` | `404` if the source is missing |
 | `GET /docs/{name}` | **Public** — `<name>.md` serves raw Markdown, a bare `<name>` serves rendered HTML. Allowlisted to `api` and `agent` | `200 text/markdown` / `200 text/html` | `404` for anything not in the allowlist |
@@ -1010,6 +1091,10 @@ is fetched only by the retrieval endpoint that asks for it.
 | LLM unconfigured (`AZURE_OPENAI_LUNA_*` **and** `AZURE_OPENAI_LUNA_BACKUP_*` unset) | `talkToEdit: false` → the control is hidden; `POST /api/format` returns `503`. Typing still works. |
 | Main LLM resource down, backup configured | **No user-visible change.** `llm._respond` fails over to `AZURE_OPENAI_LUNA_BACKUP_*` and logs a warning on every call. `talkToEdit` stays `true`; `aiBackup` reports whether a backup exists at all. |
 | `MASTERBUILDER_API_TOKEN` unset | API is open; `/config.apiAuth = false`. |
+| ACS email unconfigured (`ACS_EMAIL_CONNECTION_STRING`/`ACS_EMAIL_SENDER` unset) | `email: false`; `POST /api/tasks/{id}/notify` returns `503 email_unavailable` and the worker falls back to the machine's `send-email` skill. Everything else is untouched. |
+| Backup email resource unconfigured, or configured without `ACS_EMAIL_BACKUP_SENDER` | `emailBackup: false`. Sends still go out on the primary; there is simply nothing to fail over to. A sender-less resource is dropped by `acs_pool.from_env`, so a half-configured backup is *no* backup rather than a broken one. |
+| Primary ACS email resource down, backup configured | **The mail still arrives**, from the backup's `From` address. `email.degraded` goes true on `/config` and on the board poll, and the dashboard shows a banner naming the resource that is not answering — a failover that nothing reported would leave a dead primary invisible for weeks. The primary is retried automatically 60 s later. |
+| Every ACS email resource down | `POST /api/tasks/{id}/notify` returns `502 email_failed` listing the resources tried. The task still completes and the report is still stored — the dashboard copy is the one that cannot disappear. |
 | The stale sweep fails (DB blip mid-housekeeping) | Swallowed: `_maybe_reclaim_stale` never raises, so the read or claim it piggybacks on still succeeds. The task is simply reclaimed on a later call. |
 
 ## PWA / platform
