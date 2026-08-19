@@ -218,8 +218,11 @@
     button.appendChild(title);
     var tile = card.tile || {};
     button.appendChild(make("p", "fru-card-take", tile.purpose || card.takeaway));
-    if (tile.sources) {
-      button.appendChild(make("p", "fru-card-source", tile.sources));
+    // §10 — a card carries one approved highlight *if one exists*. It used to carry the palaces the
+    // topic reads and the number of facts behind it; both were true and neither helped anyone
+    // choose which card to open, which is the only job this face has.
+    if (tile.highlight) {
+      button.appendChild(make("p", "fru-card-highlight", tile.highlight));
     }
     button.appendChild(make("span", "fru-card-more", "Xem chi tiết →"));
     button.addEventListener("click", function () { open(card.id); });
@@ -450,6 +453,17 @@
       block.appendChild(ul);
       body.appendChild(block);
     });
+
+    // §4/§16 — where the methodology went. Last, because it answers "why does it say so little?",
+    // which is a question a reader only has after they have read the evidence above it.
+    if (data.method && data.method.length) {
+      var method = make("div", "fru-evidence-method");
+      method.appendChild(make("h4", null, data.methodTitle || "Phương pháp & giới hạn"));
+      var notes = make("ul");
+      data.method.forEach(function (line) { notes.appendChild(make("li", null, line)); });
+      method.appendChild(notes);
+      body.appendChild(method);
+    }
   }
 
   // --- rendering: decades (§18–§21, §50–§51) -----------------------------------------------------

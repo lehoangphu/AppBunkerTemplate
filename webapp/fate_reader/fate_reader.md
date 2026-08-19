@@ -64,9 +64,15 @@ webapp/fate_reader/
   section3.py                       # PHASE 4A §10–§15 — Mệnh, Thân, Phúc Đức, and a synthesis that is allowed to conclude nothing
   section4.py                       # PHASE 4A §16–§21 — cách cục & điểm nổi bật, with no qualification word anywhere
   topics.py                         # PHASE 4B §5–§30 — the ten TOPIC readings (tính cách, sự nghiệp, tài chính, tình cảm, gia đình, con cái, giao tế, điền trạch, sức khỏe, nội tâm) composed of claims: TopicReadingContext (a read model of ids only — there is nowhere in it to put a star), TopicConclusion (refuses any content that does not name its claims), TopicSectionStatus (COMPLETE / COMPLETE_FACT_ONLY / COMPLETE_WITH_SOURCE_PENDING / ERROR, where a missing PRIMARY palace is the only unusable state) and the TOPICS section builder. Calls NO model at all; reads every cung through the one PalaceReadingContext and every dependency through Phase 3D. Migrates no đại vận, no lưu niên and no PeriodRef — that is Phase 4C
+  user_reading.py                   # USER_READING_MODE — the server-owned read model behind the progressive-disclosure UI: TopicDef/TOPICS (the card catalogue), TopicCard, UserReading, and the composers that turn one composed report into levels 1 and 2. Selects, groups, orders, summarises and re-words; decides nothing. Imports no LLM and makes no network call. Since USER_READING_V2 it also routes methodology out of levels 1–2 through user_copy and into the level-3 evidence block, and exposes level_entries()/level_1_2() so the lint and the audits share one definition of which level a string is on
+  user_copy.py                      # USER_READING_V2 — the level 1–2 copy POLICY: eleven METHODOLOGY_MARKERS naming implementation concepts (fact counts, the dependency frame, layer mechanics, ruleset status, engine words), DOMAIN_TERMS as the §18 guarantee that Tử Vi vocabulary is not engineering vocabulary, CENTRAL_NOTICES for the one sentence §9 allows to name the ruleset, and partition() which splits approved prose a SENTENCE at a time so a good opening line and the ruleset caveat that follows it can go to different levels. A detector, never a sanitiser: lint() reports and classifies (USER_RELEVANT / MOVE_TO_LEVEL_3 / FALSE_POSITIVE), it never edits a string
+  vocabulary.py                     # the presentation vocabulary, one table read in both directions: humanise() rewrites an engine token for a reader, scan() reports any token still present. Tables are taken from the engine's own canonical maps (synthesis, relevance, period_context, ten_gods), never a UI-local copy. Owns PRESENTATION_VERSION, which is presentation identity and deliberately NOT folded into semantic_snapshot_id
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
+  templates/fate_reader/user_reading.html  # the USER_READING_MODE shell (behind FATE_READER_USER_READING_UI, default off)
   static/css/fate_reader.css        # all styling, prefixed .fr-
+  static/css/fate_reader_user.css   # styling for the user reading, prefixed .fru-
+  static/js/fate_reader_user.js     # the user reading client: renders what the server decided, fetches level 3 lazily with readingId binding, and renders the level-3 method notes
   static/js/fate_reader.js          # client logic: voice, flow, chart render, scheduled AI calls (progressive reading panels with a named loading-steps list), export, save, share-by-email and PDF export (one section picker + canvas-drawn chart PNG, shared as a File via Web Share)
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech SDK (classic browser bundle), loaded on demand for chat dictation
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
@@ -85,6 +91,11 @@ webapp/tools/
   fate_reader_final_cutover_audit.py # dev-only: the final NEW_FRAMEWORK cutover audit — every technical assertion read back out of the RENDERED PDF and traced to its claim, facts, rule and layer; fact accuracy, palace formula, ontology V2, qualification, interpretation, synthesis, Bát Tự cross-check, decade/annual, claim adoption, summaries, health safety, event prediction, provenance, identity, usability and repetition; a 600-chart build-robustness sweep, the deterministic-fallback rebuild, and a COMPUTED verdict. --selftest is the detector negative control (16 cases); --package DIR writes the 31-file review package. Never enables the flag
   fate_reader_hotfix_package.py     # dev-only: the cutover hotfix and its proof — --freeze captures every sweep chart's semantic_snapshot_id / provenance_hash / component hashes BEFORE a change, --package re-captures and diffs them (only "could not build" → "builds" is allowed to move), --sort-regression is §3's missing-requirement ordering cases including their behaviour against the pre-hotfix expression, and --assemble combines the regenerated audit and the hotfix package into one delivery with a DERIVED rerun verdict
   fate_reader_route_authority.py    # dev-only: the ROUTE AUTHORITY evidence package — serves the seven smoke charts through the real Flask app with FATE_READER_NEW_FRAMEWORK off and then on, and compares what came back: the report route and the PDF route both switch, /config agrees with both, flag-off PDFs are identical to the pre-wiring code path over every byte except the render timestamp, flag-on output equals the frozen NEW build (ids, section set, 8 sections, 10 topics, decade + annual), cache keys cannot cross the pipeline boundary, rollback runs 0 → 1 → 0 in one process, and routing mutations M1–M8 are killed. Writes the 14-file package and a COMPUTED verdict. Never leaves the flag on
+  check_fate_reader_user_reading.py # dev-only: the PRESENTATION regression — that the user reading is a presentation layer. Binds the audit snapshot/provenance/framework, proves the presentation flag changes no semantics AND no content, zero engine tokens in reader text, no report internals in the payload, the §6 card set, evidence present but never open by default, the current period prioritised, and (since USER_READING_V2) zero unexplained methodology hits in levels 1–2, zero fact counts, Tử Vi vocabulary intact, no takeaway without claims, and every moved sentence landing in level 3. --grid N runs the build+lint sweep
+  fate_reader_user_content_pass.py  # dev-only: the USER_READING_V2 audit package — the interpretation coverage matrix DERIVED from claims.claim_class / interpretation_publishable (never from prose), the level 1 and level 2 content audits, the methodology move map (moved-from AND landed-in, because only the pair means it was moved rather than deleted), the Nói gọn and Bát Tự copy audits, the semantic diff, the N-chart sweep, and a COMPUTED verdict answering §22's bottleneck question. --baseline reads the V1 measurement so the before/after table is two measurements rather than one and a memory
+  fate_reader_user_content_baseline.py # dev-only: measures USER_READING_V1's levels 1–2 with the V2 detector, run inside a detached worktree at the commit that shipped V1. Holds the detector constant and varies only the content, which is the only way the before/after table means anything
+  fate_reader_user_content_screenshots.py # dev-only: the six §20 review screenshots and the browser-side acceptance counts. Not redundant with the server-side pass — the model is what the lint reads, the page is what a reader's eyes land on — and it asserts its own marker list is a SUBSET of user_copy.METHODOLOGY_MARKERS so the two cannot drift
+  fate_reader_ux_screenshots.py     # dev-only: the seventeen-screenshot UX review package and the first-load visual metrics (visible lines, technical panels expanded, interactions to each destination)
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -6682,12 +6693,13 @@ identifier behind.
 
 | Reader-facing thing | Source | Rule it satisfies |
 | ------------------- | ------ | ----------------- |
-| Takeaway | palaces from `facets_checked` + admitted claim count | §10 — editorial summary of FACT claims |
-| Overview | the section's own approved layer-B line, then a deterministic structural sentence naming stars and configurations | §47 — a composer, not three claims concatenated |
-| Nói gọn | 2–4 bullets, each a count or naming of admitted claims | §11 — derives from the allowed claim set only |
-| Bát Tự | up to 3 cross-check lines, prefix-folded, plus one note | §14, §48, §52 |
+| Takeaway | the first licensed interpretation/synthesis claim, **or nothing** | §11 — only if supported (see `USER_READING_V2` below) |
+| Overview | the section's approved layer-B prose with methodology sentences routed out, then a structural axis sentence, then the level-3 pointer | §8/§47 — a composer, not three claims concatenated |
+| Nói gọn | 1–2 structural bullets (or up to 4 licensed conclusions) | §12 — the least technical content in the section |
+| Bát Tự | one compact convention while nothing is merged; the lines and the long note live in level 3 | §15, §48, §52 |
 | Evidence facets | `Subsection.facets_checked`, grouped by palace | §12 — proves each step was *checked* |
 | Evidence groups | admitted claims bucketed by the `kind` the engine already stamped | §12/§37 — a lookup, not a second classifier |
+| Evidence method notes | every sentence `user_copy.partition` routed out of levels 1–2, verbatim | §4/§16 — moved, never deleted |
 
 `facets_checked` deserves the emphasis. It is the engine's record that each of the nine facets of the
 palace formula was examined, **including the ones that found nothing** — and "we looked and found
@@ -6746,10 +6758,184 @@ python tools\fate_reader_ux_package.py
 | `semantic_snapshot_id`, `provenance_hash`, `report_build_id`, registry hash | **unchanged**, flag off vs on, 8 charts |
 | Claim catalogue | **unchanged** |
 | Reader strings audited for engine tokens (8 charts) | **21,524**, leaks **0** |
-| Checks in `check_fate_reader_user_reading.py` | **41/41** |
+| Checks in `check_fate_reader_user_reading.py` | **41/41** at `V1`; the suite is now 47 checks — see `USER_READING_V2` below |
 | Mutations M1–M15 | **15/15 killed** |
 | Existing `check_fate_reader.py` | **passes unchanged** |
 
 Nothing was deleted to achieve the line count. Every technical line the audit document renders is
 still reachable through level 3, grouped, which is the difference between progressive disclosure and
 simply showing less.
+
+---
+
+## `USER_READING_V2` — the level 1–2 content refinement: `user_copy.py`
+
+The UX rebuild above got the *shape* right and left a content problem behind it, and the content
+problem is more interesting than the layout one was.
+
+Read the V1 career card out loud:
+
+> **Sự nghiệp được đọc từ cung Mệnh, Quan Lộc và Nô Bộc (cùng 2 cung nữa), dựa trên 55 dữ kiện đã
+> duyệt trên lá số của bạn.**
+>
+> Mục này đọc Mệnh và Quan Lộc… Không có quy tắc có nguồn nào cho phép suy từ một sao ra một nghề
+> cụ thể, nên mục này không gọi tên nghề.
+>
+> Ngoài các dữ kiện trên, khung phụ thuộc còn chọn 15 dữ kiện thuộc nhóm bối cảnh cho chủ đề này…
+>
+> **Nói gọn** · Các sao được tính đến: Hồng Loan, Thiên Hình, Thiên Phủ và Thiên Tướng. · Phần này
+> dựa trên 55 dữ kiện đã duyệt của lá số.
+
+Every sentence is true and traceable. Not one of them is about the reader. It is a **description of
+the pipeline**, and a card that opens by telling you how many rows it read has answered a question
+nobody asked.
+
+### The measurement, before anything was rewritten
+
+`user_copy.METHODOLOGY_MARKERS` run over V1's levels 1 and 2, on the standard fixture:
+
+| | level 1 | level 2 |
+| --- | ---: | ---: |
+| reader-visible strings | 61 | 234 |
+| methodology lines | **21** | **148** |
+| fact-count references | **21** | **80** |
+| raw technical lists | 0 | 4 |
+
+Those are not estimates. `tools/fate_reader_user_content_baseline.py` runs the **V2 detector**
+against the **V1 model** in a detached worktree at the commit that shipped it, on the same chart and
+therefore the same `semantic_snapshot_id`, so the only thing that differs between the two columns of
+the before/after table is the copy. A before/after where the "before" is a remembered number is not
+a measurement.
+
+### Why the engine's prose looks like this, and why that is not a bug
+
+The engine's own approved layer-B lines have the same two-part shape:
+
+> "Mục này đọc Mệnh và Quan Lộc, … để nói về cách làm việc, môi trường nghề nghiệp, trách nhiệm và
+> nguồn lực cộng tác. **Không có quy tắc có nguồn nào cho phép suy từ một sao ra một nghề cụ thể,
+> nên mục này không gọi tên nghề.**"
+
+Sentence one is a reading. Sentence two is a statement about the ruleset. The line was written for a
+document whose reader is an auditor, and for that reader they belong together.
+
+So the fix is **not** to rewrite the engine's prose, and it is emphatically not to run it through a
+model. It is to **classify it a sentence at a time** and route each sentence to the level that wants
+it — `user_copy.partition()` returns both halves, and the caller puts the second one into the level-3
+evidence block verbatim. That is what makes "moved, not deleted" a property of the code rather than a
+promise in a commit message: `check_fate_reader_user_reading.py` #47 counts the sentences that left
+levels 1–2 and asserts they are present in level 3.
+
+### `user_copy.py` — a detector, never a sanitiser
+
+Eleven markers, each naming an *implementation* concept: how many facts were admitted
+(`approved-fact-count`), which selection frame chose them (`dependency-frame`), which layer they sit
+on (`layer-mechanics`), whether a rule exists to combine them (`ruleset-status`). A hit is
+**classified**, not stripped:
+
+| Classification | Meaning |
+| --- | --- |
+| `USER_RELEVANT` | The copy is *supposed* to say this — §9's one centralised explanation. |
+| `MOVE_TO_LEVEL_3` | Methodology in a level-1/2 slot. The failure being caught. |
+| `FALSE_POSITIVE` | A marker matched ordinary Vietnamese. |
+
+The acceptance condition is *unexplained hits = 0*, not *hits = 0*, and the difference matters. §9
+asks for the fact-only situation to be explained **once**, near the top, in the reader's language —
+and that sentence necessarily contains the words the detector looks for. Suppressing the marker there
+would make the lint lie; classifying the sentence keeps the count meaningful.
+
+The single most important negative requirement: **Tử Vi vocabulary is not engineering vocabulary.**
+Mệnh, Thân, Phúc Đức, Quan Lộc, Tài Bạch, Tứ Hóa, Tuần, Triệt, đại vận and lưu niên are the subject
+matter. `user_copy.DOMAIN_TERMS` records that as data so a test can assert it (#45), and every marker
+is written so it cannot fire on a bare domain term — `lớp lưu niên` is engine framing, `lưu niên` on
+its own is the thing being read. A "clean" reading with no palace names in it would pass every other
+check and be worse than what it replaced.
+
+### What each change actually is
+
+| Slot | V1 | V2 | Why |
+| --- | --- | --- | --- |
+| Card tile | purpose + palaces read + "55 dữ kiện đã duyệt" | purpose + one licensed highlight *if there is one* | §3/§10 — a chooser answers "is this worth opening?" |
+| Takeaway | always a sentence, so always the pipeline one | the first licensed conclusion, else **empty** | §11/§7 — nothing beats a manufactured reading |
+| Reading | approved prose + star inventory + dependency-frame note | user-facing prose + `Trên lá số của bạn, phần này nổi rõ ở trục Mệnh – Quan Lộc – Nô Bộc.` + the level-3 pointer | §8's structural shape |
+| Nói gọn | 4 bullets: palace mapping, star list, structures, fact count | 1–2 structural bullets | §12 — the *least* technical content in the section |
+| Bát Tự | the correspondence architecture, per section | `Bát Tự được xem song song trong phần này.` | §15 — one compact convention |
+| Status | "Phần này hiện được trình bày chủ yếu từ cấu trúc lá số.", ×14 | `Đang đọc ở mức cấu trúc.` + one notice at the top | §9 — a disclaimer printed fourteen times is wallpaper |
+| Annual card | taught NATAL / DECADE / ANNUAL in the default view | shows the year and its decade context; the layer roster is level 3 | §14 |
+
+Two details are worth keeping when this is rebuilt:
+
+- **`_join_vi(count_tail=False)`** for everything at levels 1–2. The "(cùng 2 cung nữa)" tail was
+  there for honesty, and honesty is still owed — it is now paid once, better, by the pointer sentence
+  promising the rest is one tap away, instead of eight times as a parenthetical.
+- **`_activated()` asks "does this bullet name a palace"**, read from
+  `synthesis.PALACE_NAMES_BY_CODE`, not from a phrase list. The decade emits *"Điền Trạch (cung chính
+  của giai đoạn)"* — an area, kept. The annual section emits *"Lưu niên (thời điểm / kích hoạt): năm
+  2026, lớp lưu niên 2026"* — a roster of which layer plays which role, which is exactly the lecture
+  §14 forbids. A phrase list would need rewriting every time the engine reworded a bullet, and would
+  fail open.
+
+`UserReading.level_entries()` labels every reader-visible string with its level, written out field by
+field rather than walked. `reader_text()` walks, because its question — "is any engine token visible
+anywhere?" — has the same answer for every field, so a field it forgets is a hole. `level_entries()`
+answers "*which level* is this on?", which differs per field, and a walk would have to guess it from
+the key name. A guess must not decide whether a sentence counts against a target.
+
+### The finding that outlives the copy change
+
+The coverage matrix is derived from `claims.claim_class()` and `claims.interpretation_publishable()`,
+never from reading the Vietnamese — §5 is explicit about that, and the reason is that the prose is
+convincing. Career's opening line *reads* like an interpretation; every claim behind it is
+fact-class. A human skim classifies it `INTERPRETATION_PARTIAL` and is wrong.
+
+Measured across the whole approved catalogue on the fixture: **576 claims, 576 fact-class. Zero
+interpretation-class, zero synthesis-class, zero qualification-class. All 40 subsections
+`FACT_ONLY`. All 14 topics `FACT_ONLY`.**
+
+So the answer to "what is the remaining bottleneck?" is **BOTH**, and collapsing it to either half
+would be wrong in a different direction each time:
+
+- the **composition** was the visible problem and is now measurably fixed — 0 methodology lines, 0
+  fact counts, 0 internal identifiers across 208 reader-visible strings;
+- the **doctrine** gap was underneath it the whole time. Level 2 answers *"what can the approved
+  rules tell me about this area?"*, and for all fourteen topics the honest answer is still *"the
+  structure of your chart, and no conclusion drawn from it"*. No amount of composition changes that,
+  and §7 forbids disguising it: *"Quan Lộc có Tử Vi – Thiên Tướng"* does not become *"Bạn có tố chất
+  lãnh đạo"* by being written more warmly.
+
+That is why the copy change alone is not a reason to enable anything.
+`FATE_READER_USER_READING_UI` stays **OFF**.
+
+### Measured
+
+```powershell
+cd webapp
+python tools\check_fate_reader_user_reading.py --grid 600
+python tools\fate_reader_user_content_pass.py --grid 600 --baseline .user_content_package\v1_baseline.json
+python tools\fate_reader_user_content_screenshots.py   # needs a dev server with both flags on
+```
+
+| Measure (levels 1–2, fixture) | `V1` | `V2` | Target |
+| --- | ---: | ---: | ---: |
+| Methodology lines, level 1 | 21 | **0** | 0 |
+| Methodology lines, level 2 | 148 | **0** | 0 |
+| Fact-count references | 101 | **0** | 0 |
+| Raw internal identifiers | 0 | **0** | 0 |
+| Raw technical lists | 4 | **0** | — |
+| Characters a reader meets | 28,450 | **11,491** | — |
+| Sentences moved to level 3 | — | **75** | — |
+| Licensed interpretation sentences | 0 | **0** | — |
+
+| Invariant | Result |
+| --- | --- |
+| `semantic_snapshot_id` (`463fe46fbe7009b7`) | **unchanged** |
+| `provenance_hash`, claims (576), PatternMatches, PeriodRefs, Bát Tự facts (77) | **unchanged** |
+| 600-chart `UserReadingViewModel` sweep | **600/600 build, 600/600 lint-clean** |
+| `check_fate_reader_user_reading.py` | **47/47** |
+| `check_fate_reader.py` | **passes unchanged** |
+| Browser acceptance over the six §20 screenshots | **0 methodology hits, 0 fact counts** |
+
+The browser pass is not redundant with the server-side one. The model is what the lint reads; the
+screenshots are what a reader's eyes land on. A field the model carries but the client never renders
+would pass the lint and fail a human, and a technical string hardcoded in the template would do the
+reverse — so the screenshot tool asserts its own marker list is a **subset** of
+`user_copy.METHODOLOGY_MARKERS`, and fails on drift. It caught exactly that on its first run.

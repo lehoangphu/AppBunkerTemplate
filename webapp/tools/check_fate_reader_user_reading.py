@@ -30,6 +30,7 @@ sys.path.insert(0, WEBAPP)
 os.environ.setdefault("FATE_READER_NEW_FRAMEWORK", "1")
 
 from fate_reader import authority, composition, tuvi  # noqa: E402
+from fate_reader import user_copy  # noqa: E402
 from fate_reader import user_reading as ur  # noqa: E402
 from fate_reader import vocabulary as vocab  # noqa: E402
 
@@ -151,13 +152,18 @@ def main() -> int:
           not any(any(ch.isdigit() for ch in g["title"]) for g in payload["navigationGroups"]))
 
     # -- 6. §9/§11/§30/§46/§67 — every card is complete, none is empty -----------------------------
+    #
+    # ``takeaway`` is deliberately *not* required any more. §11 makes it conditional on a licensed
+    # interpretation, and with a fact-only ruleset there is none — the previous contract, which
+    # demanded a sentence from every card, is exactly what forced the pipeline description
+    # ("… được đọc từ 55 dữ kiện đã duyệt") into the one slot a reader looks at first.
     empty = [c["id"] for c in primary + payload["secondaryTopics"]
-             if not c["takeaway"] or not c["overview"] or not c["noiGon"]]
+             if not c["overview"] or not c["noiGon"]]
     check(20, "no card is empty (§30/§46)", not empty, str(empty))
     bad_noigon = [c["id"] for c in primary + payload["secondaryTopics"]
-                  if not (2 <= len(c["noiGon"]) <= 4)]
-    check(21, "Nói gọn is 2–4 bullets everywhere (§11)", not bad_noigon, str(bad_noigon))
-    check(22, "every card offers Bát Tự compactly (§14)",
+                  if not (1 <= len(c["noiGon"]) <= 4)]
+    check(21, "Nói gọn is 1–4 bullets everywhere (§12)", not bad_noigon, str(bad_noigon))
+    check(22, "every card offers Bát Tự compactly (§15)",
           all(c["bazi"]["title"] and len(c["bazi"]["lines"]) <= 3
               for c in primary + payload["secondaryTopics"]))
 
@@ -219,7 +225,43 @@ def main() -> int:
                   if fact_only and "LUẬN GIẢI" in json.dumps(c, ensure_ascii=False)]
     check(39, "no unlicensed interpretation block while FACT-only (M2/§46)", not unlicensed)
 
-    # -- 12. §67 — the sweep -----------------------------------------------------------------------
+    # -- 12. §17/§18/§21 — the methodology lint ----------------------------------------------------
+    hits = user_copy.lint(reading.level_1_2())
+    unexplained = [h for h in hits if h["classification"] == user_copy.MOVE_TO_LEVEL_3]
+    check(42, "zero unexplained methodology hits in levels 1–2 (§17)", not unexplained,
+          f"{len(reading.level_1_2())} strings, {len(hits)} classified hits"
+          + (f"; first: {unexplained[0]['field']} {unexplained[0]['markers']}"
+             if unexplained else ""))
+
+    level1_method = [h for h in unexplained if h["level"] == "level1"]
+    check(43, "methodology lines in level 1 = 0 (§21)", not level1_method, str(len(level1_method)))
+
+    fact_counts = [h for h in hits if h["factCount"]
+                   and h["classification"] == user_copy.MOVE_TO_LEVEL_3]
+    check(44, "fact-count references in levels 1–2 = 0 (§21)", not fact_counts,
+          str([h["field"] for h in fact_counts][:4]))
+
+    # §18 — the lint must not have eaten the subject matter. Tử Vi vocabulary is what the reading is
+    # about; a "clean" reading with no palace names in it would pass every check above and be worse
+    # than the thing it replaced.
+    l12_text = "\n".join(t for _l, _f, t in reading.level_1_2())
+    kept_terms = user_copy.domain_terms_intact(l12_text)
+    check(45, "Tử Vi vocabulary survives the lint (§18)", len(kept_terms) >= 10,
+          ", ".join(kept_terms[:10]))
+
+    # §7 — a fact-only topic must not have acquired a conclusion on the way through presentation.
+    fabricated = [c["id"] for c in primary + payload["secondaryTopics"]
+                  if c["takeaway"] and not c["trace"].get("claimIds")]
+    check(46, "no takeaway without supporting claims (§7/§19)", not fabricated, str(fabricated))
+
+    # §16 — everything the lint moved has to have landed somewhere, or "moved" means "deleted".
+    moved = sum(c["trace"].get("movedToLevel3", 0) for c in primary + payload["secondaryTopics"])
+    landed = sum(len(reading.evidence.get(c["id"], {}).get("method", []))
+                 for c in primary + payload["secondaryTopics"])
+    check(47, "moved methodology lands in level 3 (§4/§16)", moved > 0 and landed >= moved,
+          f"{moved} moved, {landed} present in evidence")
+
+    # -- 13. §67 — the sweep -----------------------------------------------------------------------
     rng = random.Random(20260819)
     failures: list[str] = []
     checked = 0
@@ -242,9 +284,15 @@ def main() -> int:
                 failures.append(f"{label}: missing current period")
                 continue
             bad = [card["id"] for card in p["primaryTopicCards"]
-                   if not card["takeaway"] or not card["overview"] or not card["noiGon"]]
+                   if not card["overview"] or not card["noiGon"]]
             if bad:
                 failures.append(f"{label}: empty cards {bad}")
+                continue
+            leaked = [h for h in user_copy.lint(r.level_1_2())
+                      if h["classification"] == user_copy.MOVE_TO_LEVEL_3]
+            if leaked:
+                failures.append(f"{label}: methodology in {leaked[0]['field']} "
+                                f"{leaked[0]['markers']}")
                 continue
             for line in r.reader_text():
                 found = vocab.scan(line)
@@ -255,16 +303,16 @@ def main() -> int:
                 checked += 1
         except Exception as exc:  # noqa: BLE001 — a sweep reports, it does not crash
             failures.append(f"{label}: {type(exc).__name__}: {exc}")
-    check(40, f"{args.grid}-chart sweep builds with no leaks (§66/§67)",
+    check(48, f"{args.grid}-chart sweep builds clean, with no leaks (§17/§66/§67)",
           not failures, f"{checked}/{args.grid} clean"
           + (f"; first failure: {failures[0]}" if failures else ""))
 
-    # -- 13. flag defaults -------------------------------------------------------------------------
+    # -- 14. flag defaults -------------------------------------------------------------------------
     saved = os.environ.pop(authority.USER_READING_UI_FLAG, None)
     default_off = not authority.user_reading_ui_enabled()
     if saved is not None:
         os.environ[authority.USER_READING_UI_FLAG] = saved
-    check(41, "presentation flag defaults OFF (§40/§69)", default_off)
+    check(49, "presentation flag defaults OFF (§24/§40/§69)", default_off)
 
     elapsed = time.time() - started
     failed = [name for ok, name, _ in _results if not ok]
@@ -288,6 +336,11 @@ def main() -> int:
                 "semanticSnapshotId": audit_snapshot,
                 "readerStringsChecked": len(reader_text),
                 "internalTermsVisible": len(leaks),
+                "level12Strings": len(reading.level_1_2()),
+                "methodologyHits": len(hits),
+                "unexplainedMethodologyHits": len(unexplained),
+                "factCountReferences": len(fact_counts),
+                "presentationVersion": vocab.PRESENTATION_VERSION,
             }, fh, ensure_ascii=False, indent=2)
         print(f"wrote {args.json}")
 

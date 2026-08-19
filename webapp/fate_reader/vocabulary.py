@@ -37,7 +37,12 @@ from . import ten_gods
 #: Bumped whenever the reader-facing wording changes. It is *presentation* identity and is
 #: deliberately not folded into ``semantic_snapshot_id``: rewording a label must never look like a
 #: changed reading, and a changed reading must never hide behind a reworded label.
-PRESENTATION_VERSION = "USER_READING_V1"
+#:
+#: ``V2`` is the level 1–2 content refinement: methodology moved down to level 3, fact counts and
+#: truncation counts removed from the reader's levels, the fact-only situation explained once rather
+#: than per section. No claim, no rule and no snapshot moved — which is exactly why this identity
+#: exists separately from that one.
+PRESENTATION_VERSION = "USER_READING_V2"
 
 
 # --- the canonical tables, read from the engine ---------------------------------------------------

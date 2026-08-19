@@ -50,16 +50,48 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import bazi as bazi_mod
+from . import claims as claims_mod
 from . import composition
 from . import composition_registry as cr
 from . import periods
 from . import snapshot as sn
 from . import synthesis
+from . import user_copy
 from . import vocabulary as vocab
 
 MODE_USER = "USER_READING_MODE"
 MODE_AUDIT = "AUDIT_TECHNICAL_MODE"
 MODES = (MODE_USER, MODE_AUDIT)
+
+#: §9 — the fact-only situation, explained **once**, at the top of the reading.
+#:
+#: The version this replaced explained it fourteen times, once per section, in the engine's own
+#: words ("Bộ quy tắc hiện chưa có quy tắc có nguồn cho…"). Every one of those sentences was true,
+#: and repeating a true disclosure until it becomes wallpaper is its own kind of dishonesty: the
+#: reader stops reading it, so it stops disclosing anything. Said once here and marked with
+#: :data:`STATUS_STRUCTURAL` where it applies, it is read.
+CENTRAL_FACT_ONLY_NOTICE = (
+    "Fate Reader chỉ đưa ra những kết luận có đủ cơ sở trong bộ quy tắc hiện tại. "
+    "Ở những phần chưa đủ cơ sở để luận sâu, ứng dụng sẽ trình bày cấu trúc lá số "
+    "thay vì tự suy diễn."
+)
+
+#: §9's subtle per-section marker. Deliberately four words: it is a status, not a disclaimer.
+STATUS_STRUCTURAL = "Đang đọc ở mức cấu trúc."
+STATUS_PARTLY_STRUCTURAL = "Một phần mục này đang đọc ở mức cấu trúc."
+
+#: §8/§16 — the one sentence that makes moving detail down a *promise* rather than a deletion. It is
+#: the reason §4 can say "do not delete the underlying information" and be satisfied by this module:
+#: every sentence routed to level 3 sits behind this pointer, one tap away.
+POINTER_WITH_PALACES = ("Các dữ kiện chi tiết của những cung này được trình bày trong phần "
+                        "Cơ sở luận giải bên dưới.")
+POINTER_PLAIN = ("Các dữ kiện chi tiết của phần này được trình bày trong phần "
+                 "Cơ sở luận giải bên dưới.")
+
+#: §15 — the single compact Bát Tự convention, used wherever the two systems are merely shown side
+#: by side. The full explanation of *why* they are not merged keeps its place in the Bát Tự section
+#: and in level 3; what it may not do is repeat itself under every heading.
+BAZI_COMPACT_NOTE = "Bát Tự được xem song song trong phần này."
 
 
 class UserReadingError(Exception):
@@ -179,8 +211,16 @@ def _sentences(text: str) -> list[str]:
     return out
 
 
-def _join_vi(items: list[str], *, limit: int = 4, noun: str = "mục") -> str:
-    """``a, b và c``, truncated honestly. Never silently drops the tail without saying so."""
+def _join_vi(items: list[str], *, limit: int = 4, noun: str = "mục",
+             count_tail: bool = True) -> str:
+    """``a, b và c``, truncated honestly. Never silently drops the tail without saying so.
+
+    ``count_tail=False`` is for levels 1 and 2, and it is not a licence to drop the tail quietly —
+    it is the other half of :data:`POINTER_WITH_PALACES`. "(cùng 2 cung nữa)" is a count of rows the
+    engine admitted, printed inside a sentence a reader is trying to read; §3 and §21 want zero of
+    them above level 3. The honesty it provided is provided once, better, by the pointer sentence
+    that promises the rest is one tap away, instead of eight times as a parenthetical.
+    """
     picked = items[:limit]
     rest = len(items) - len(picked)
     if not picked:
@@ -189,7 +229,7 @@ def _join_vi(items: list[str], *, limit: int = 4, noun: str = "mục") -> str:
         head = picked[0]
     else:
         head = ", ".join(picked[:-1]) + " và " + picked[-1]
-    if rest > 0:
+    if rest > 0 and count_tail:
         head += f" (cùng {rest} {noun} nữa)"
     return head
 
@@ -235,12 +275,13 @@ class TopicCard:
     topic_id: str
     title: str
     kicker: str
+    #: §11 — present only when a licensed interpretation supports it. Empty is the honest answer for
+    #: a fact-only section, and §7 forbids filling it with a restated technical fact.
     takeaway: str
-    #: §6 — what the *tile* says at level 1. The full takeaway is a good sentence and a poor tile:
-    #: eight cards each opening "X được đọc từ cung …, dựa trên N dữ kiện" is one sentence printed
-    #: eight times, and a grid of near-identical paragraphs is harder to choose from than a grid of
-    #: short distinct ones. So the tile carries the topic's purpose and a compact source line, and
-    #: the takeaway waits on the detail page where it is the only sentence of its kind.
+    #: §10 — what the *tile* says at level 1: the topic's purpose, plus one approved highlight when
+    #: there is one. It carried a source line and a fact count until §3 ruled both out — a chooser
+    #: answers "is this worth opening?", and eight cards each reciting how many rows they read is
+    #: eight copies of the same non-answer.
     tile: dict
     overview: list[str]
     highlight: str
@@ -385,6 +426,88 @@ class UserReading:
             walk(self.evidence_payload(topic_id))
         return [t for t in out if t]
 
+    # -- levels -------------------------------------------------------------------------------------
+
+    #: Surfaces that are *destinations* for methodology rather than places it leaked to. §4 names
+    #: both by name — "XEM CƠ SỞ LUẬN GIẢI" and "PHƯƠNG PHÁP & NGUỒN" — and §15 sanctions the Bát Tự
+    #: detail explaining why the two systems are not merged. They are labelled rather than skipped so
+    #: a report can show that the text arrived somewhere, and the §21 targets are stated over levels
+    #: 1 and 2 only.
+    DESTINATION_LEVELS = ("method", "detail", "level3")
+
+    def level_entries(self) -> list[tuple[str, str, str]]:
+        """``(level, field, text)`` for every reader-visible string, labelled by disclosure level.
+
+        Written out field by field rather than walked. ``reader_text`` walks the payload because its
+        question — "is any engine token visible anywhere?" — has the same answer for every field, so
+        a field it forgets is a hole. This one answers "*which level* is this on?", which is a
+        different answer per field, and a walk would have to guess it from the key name. A guess is
+        exactly what must not decide whether a sentence counts against §21's targets.
+        """
+        out: list[tuple[str, str, str]] = []
+
+        def add(level: str, field: str, value) -> None:
+            if isinstance(value, str):
+                if value:
+                    out.append((level, field, value))
+            elif isinstance(value, (list, tuple)):
+                for index, item in enumerate(value):
+                    add(level, f"{field}[{index}]", item)
+
+        ov = self.overview
+        add("level1", "overview.takeaway", ov.get("takeaway", ""))
+        add("level1", "overview.paragraphs", ov.get("paragraphs", []))
+        add("level1", "overview.statusNote", ov.get("statusNote", ""))
+
+        for card in self.primary_topic_cards + self.secondary_topics:
+            cid = card.topic_id
+            add("level1", f"card[{cid}].title", card.title)
+            add("level1", f"card[{cid}].tile.purpose", card.tile.get("purpose", ""))
+            add("level1", f"card[{cid}].tile.highlight", card.tile.get("highlight", ""))
+            add("level2", f"card[{cid}].kicker", card.kicker)
+            add("level2", f"card[{cid}].takeaway", card.takeaway)
+            add("level2", f"card[{cid}].overview", card.overview)
+            add("level2", f"card[{cid}].noiGon", card.noi_gon)
+            add("level2", f"card[{cid}].bazi.lines", card.bazi.get("lines", []))
+            add("level2", f"card[{cid}].bazi.note", card.bazi.get("note", ""))
+            add("level2", f"card[{cid}].statusNote", card.status_note)
+
+        for block in self.core_profile.get("blocks", []):
+            add("level2", f"core[{block.get('id', '')}].overview", block.get("overview", []))
+
+        add("level2", "patternOverview.lede", self.pattern_overview.get("lede", ""))
+        add("level2", "patternOverview.items", self.pattern_overview.get("items", []))
+        add("level2", "patternOverview.note", self.pattern_overview.get("note", ""))
+
+        add("level2", "decadeTimeline.lede", self.decade_timeline.get("lede", ""))
+        for entry in self.decade_timeline.get("entries", []):
+            eid = entry.get("id", "")
+            add("level2", f"decade[{eid}].focus", entry.get("focus", ""))
+            add("level2", f"decade[{eid}].overview", entry.get("overview", []))
+
+        for label, block in (("currentDecade", self.current_decade),
+                             ("currentYear", self.current_year)):
+            if not block:
+                continue
+            for key in ("takeaway", "decadeContext", "statusNote"):
+                add("level2", f"{label}.{key}", block.get(key, ""))
+            for key in ("overview", "activated", "noiGon"):
+                add("level2", f"{label}.{key}", block.get(key, []))
+            bazi = block.get("bazi") or {}
+            add("level2", f"{label}.bazi.lines", bazi.get("lines", []))
+            add("level2", f"{label}.bazi.note", bazi.get("note", ""))
+
+        add("detail", "baziAccess.note", self.bazi_access.get("note", ""))
+        add("method", "methodologyAccess.notes", self.methodology_access.get("notes", []))
+        for topic_id, block in self.evidence.items():
+            add("level3", f"evidence[{topic_id}].method", block.get("method", []))
+
+        return out
+
+    def level_1_2(self) -> list[tuple[str, str, str]]:
+        """Only the two levels §21 states its targets over."""
+        return [row for row in self.level_entries() if row[0] in ("level1", "level2")]
+
 
 # --- building ---------------------------------------------------------------------------------------
 
@@ -473,18 +596,6 @@ def _structure_bullets(subs) -> list[str]:
     return _dedupe(out)
 
 
-def _stars(claims, *, limit: int = 6) -> list[str]:
-    names: list[str] = []
-    for claim in claims:
-        if claim.kind != "STAR_POSITION":
-            continue
-        text = _clean(claim.text_vi)
-        name = text.split(" tại ")[0].strip()
-        if name and name not in names:
-            names.append(name)
-    return names[:limit]
-
-
 def _structures(claims) -> list[str]:
     out: list[str] = []
     for claim in claims:
@@ -498,105 +609,173 @@ def _structures(claims) -> list[str]:
     return out
 
 
-def _takeaway(topic: TopicDef, subs, claims) -> str:
-    """One sentence. A deterministic editorial summary of approved FACT claims (§10) and no more.
+def _licensed_lines(claims) -> list[str]:
+    """The approved **interpretation- and synthesis-class** claims this topic may assert.
 
-    It names the palaces the section reads and how much evidence stands behind it. It deliberately
-    does *not* characterise the reader — with the ruleset in its current FACT-only state there is no
-    licensed sentence about what any of it means, and manufacturing one to make the card sound
-    interesting is exactly what §10 forbids.
+    §5 and §19 both turn on this list, and it is deliberately derived from
+    :func:`claims.claim_class` and :func:`claims.interpretation_publishable` rather than from reading
+    the Vietnamese. "Does this section have a reading?" is a question about claim class and source
+    provenance, and answering it from prose is how a presentation layer starts inventing doctrine it
+    does not have.
+
+    On the current ruleset this returns ``[]`` for every topic, and that is the finding, not a bug:
+    all 576 approved claims are fact-class. §7 is explicit that the correct response is a clean
+    structural reading rather than a manufactured one.
+    """
+    out: list[str] = []
+    for claim in claims:
+        if claims_mod.claim_class(claim) == claims_mod.CLASS_FACT:
+            continue
+        ok, _reason = claims_mod.interpretation_publishable(claim)
+        if not ok:
+            continue
+        text = _clean(getattr(claim, "text_vi", ""))
+        if text:
+            out.append(text)
+    return _dedupe(out)
+
+
+def _prose_split(subs) -> tuple[list[str], list[str]]:
+    """``(user_facing, method_only)`` for this section's approved prose, a sentence at a time."""
+    return user_copy.partition(_approved_prose(subs))
+
+
+def _axis(subs) -> str:
+    """§8's structural reading: which axis of the chart this section is read on.
+
+    Palace names are Tử Vi vocabulary, not engine vocabulary (§18), so naming them is reading rather
+    than methodology. What is dropped is everything countable around them.
     """
     palaces = _relevant_palaces(subs)
-    count = len(claims)
-    if palaces:
-        return (f"{topic.title} được đọc từ cung {_join_vi(palaces, limit=3, noun='cung')}, "
-                f"dựa trên {count} dữ kiện đã duyệt trên lá số của bạn.")
-    if count:
-        return f"{topic.title} được đọc từ {count} dữ kiện đã duyệt trên lá số của bạn."
-    return f"{topic.title} — phần này hiện chưa có dữ kiện riêng trên lá số của bạn."
+    if not palaces:
+        return ""
+    return "Trên lá số của bạn, phần này nổi rõ ở trục " + " – ".join(palaces[:3]) + "."
 
 
-def _overview(topic: TopicDef, subs, claims) -> list[str]:
-    """Two to four paragraphs: what the section is about, what stands out, what to read next (§47).
+def _pointer(subs) -> str:
+    return POINTER_WITH_PALACES if _relevant_palaces(subs) else POINTER_PLAIN
 
-    The first paragraph is the engine's own approved layer-B explanation, which already answers "what
-    is this section about?" in the reader's language. The second is a deterministic structural
-    sentence built from FACT claims. Neither is three technical claims stapled together, which is the
-    failure §47 names.
 
-    §46 is why the conservative structural explanation lands *here* rather than under a heading
-    called LUẬN GIẢI: with no licensed interpretation, a block bearing that title and containing only
-    "there is no rule yet" is a worse experience than no block at all.
+def _takeaway(topic: TopicDef, subs, claims) -> str:
+    """§11 — one sentence, **only if a licensed interpretation supports it.**
+
+    The version this replaced always produced a sentence, and with a fact-only ruleset the only
+    sentence it could honestly produce was about the pipeline: *"Sự nghiệp được đọc từ cung Mệnh,
+    Quan Lộc và Nô Bộc (cùng 2 cung nữa), dựa trên 55 dữ kiện đã duyệt."* That is a correct
+    description of how the report was built and it is not a takeaway about the reader, so §11 asks
+    for nothing rather than for that. Returning ``""`` is the honest answer while the ruleset is
+    fact-only, and the moment an interpretation claim is licensed this starts returning it with no
+    further change here.
+    """
+    licensed = _licensed_lines(claims)
+    if not licensed:
+        return ""
+    first = _sentences(licensed[0])
+    return first[0] if first else licensed[0]
+
+
+def _overview(topic: TopicDef, subs, claims, *, pointer: bool = True) -> list[str]:
+    """§11's READING block: licensed interpretation first, otherwise a short structural reading.
+
+    What changed, and why it is a composition change rather than a rewrite. The previous version
+    printed three paragraphs: the engine's approved explanation, a star-and-structure inventory, and
+    a sentence about the dependency frame selecting fifteen context facts. The first was good, the
+    second was a list, and the third was pipeline mechanics. §4 does not ask for any of them to be
+    deleted — it asks for the last two to be **somewhere else**, and :func:`_evidence_block` is
+    where they now are.
+
+    So the shape here is §8's, exactly: what this section is about, which axis of the chart it is
+    read on, and a promise about where the detail went. The star inventory is not lost by moving it;
+    level 3 already lists every star claim under *Sao an tại cung*, in full, with nothing truncated.
     """
     paragraphs: list[str] = []
-    approved = _approved_prose(subs)
-    if approved:
-        paragraphs.append(approved[0])
 
-    stars = _stars(claims)
-    structures = _structures(claims)
-    bits: list[str] = []
-    if stars:
-        bits.append(f"các sao {_join_vi(stars, limit=4, noun='sao')}")
-    if structures:
-        bits.append(f"cấu trúc {_join_vi(structures, limit=2, noun='cấu trúc')}")
-    if bits:
-        paragraphs.append("Trên lá số của bạn, phần này nổi lên " + " và ".join(bits) + ".")
+    licensed = _licensed_lines(claims)
+    paragraphs.extend(licensed[:2])
 
-    if len(approved) > 1:
-        paragraphs.append(approved[1])
+    user_prose, _method = _prose_split(subs)
+    paragraphs.extend(user_prose[:2])
+
+    axis = _axis(subs)
+    if axis:
+        paragraphs.append(axis)
 
     if not paragraphs:
-        # §30/§67 — never an empty card. A section with nothing but its own scaffolding still says
-        # honestly what it is and what it is standing on.
+        # §30/§67 — never an empty card. A section with nothing else to say still says what it is.
         paragraphs.append(topic.lede)
-    return paragraphs[:4]
+
+    paragraphs = _dedupe(paragraphs)[:3]
+    if pointer:
+        paragraphs.append(_pointer(subs))
+    return paragraphs
 
 
-def _noi_gon(topic: TopicDef, subs, claims) -> list[str]:
-    """Two to four short bullets, each derived from this section's allowed claim set (§11).
+def _noi_gon(topic: TopicDef, subs, claims, *, structure: tuple[str, ...] = ()) -> list[str]:
+    """§12 — the least technical content in the section, not the densest.
 
-    Every bullet is a count or a naming of claims the section already admitted. Nothing here adds an
-    inference, which is the whole constraint: "what to remember" has to be a compression of what was
-    said, not a conclusion drawn from it.
+    The bar §12 sets is a question: *what should I remember?* Measured against it the previous
+    version failed on every card. "Các sao được tính đến: Hồng Loan, Thiên Hình, Thiên Phủ và Thiên
+    Tướng." is an inventory, "Phần này dựa trên 55 dữ kiện đã duyệt của lá số." is a row count, and
+    a reader remembers neither. Both are still available, one tap down, where a reader who wants
+    them is looking for them.
+
+    So the order of preference is licensed interpretation, then the chart axis, then whatever
+    structural line the section itself offers — and **two bullets, not four**, while the ruleset is
+    fact-only. §12 says so outright, and it is right: four technical bullets do not become a summary
+    by being short.
     """
-    bullets: list[str] = []
+    licensed = _licensed_lines(claims)
+    if licensed:
+        bullets: list[str] = []
+        for line in licensed:
+            first = _sentences(line)
+            bullets.append(first[0] if first else line)
+        return _dedupe(bullets)[:4]
+
+    bullets = []
     palaces = _relevant_palaces(subs)
     if palaces:
-        bullets.append(f"Trọng tâm khi đọc phần này là cung "
-                       f"{_join_vi(palaces, limit=3, noun='cung')}.")
-
-    stars = _stars(claims, limit=4)
-    if stars:
-        bullets.append(f"Các sao được tính đến: {_join_vi(stars, limit=4, noun='sao')}.")
-
-    structures = _structures(claims)
-    if structures:
-        bullets.append(f"Cấu trúc có mặt: {_join_vi(structures, limit=2, noun='cấu trúc')}.")
-
-    summary_texts = [_clean(sub.summary.text_vi) for sub in subs if sub.summary]
-    if len(bullets) < 2 and summary_texts:
-        first = _sentences(summary_texts[0])
-        if first:
-            bullets.append(first[0])
+        bullets.append("Trọng tâm của phần này nằm ở cung "
+                       + _join_vi(palaces, limit=3, noun="cung", count_tail=False) + ".")
+    bullets.extend(structure)
 
     if len(bullets) < 2:
-        bullets.append(f"Phần này dựa trên {len(claims)} dữ kiện đã duyệt của lá số.")
-    return bullets[:4]
+        structures = _structures(claims)
+        if structures:
+            bullets.append("Trên lá số có cấu trúc "
+                           + _join_vi(structures, limit=2, noun="cấu trúc", count_tail=False) + ".")
+
+    if not bullets:
+        # Only when the section offers no structural line of its own. Reaching for the reading's
+        # opening sentence *before* that would print the same sentence twice on the same screen,
+        # once as prose and once as the thing to remember about it.
+        user_prose, _method = _prose_split(subs)
+        for line in user_prose:
+            first = _sentences(line)
+            if first:
+                bullets.append(first[0])
+            if len(bullets) >= 2:
+                break
+
+    if not bullets:
+        bullets.append(topic.lede)
+    return _dedupe(bullets)[:2]
 
 
-def _bazi_block(subs) -> dict:
-    """§14 — a short selection plus one compact explanation. Not the long note, forty times.
+def _bazi_block(subs) -> tuple[dict, list[str]]:
+    """§15 — one compact convention, and ``(block, moved)`` so nothing is destroyed.
 
-    §52 is the reason the note is carried once per card rather than once per subsection: repeating
-    the same standing disclaimer under every heading is how the audit voice leaks back into a
-    reading.
+    While the two systems are only shown side by side there is exactly one thing to say about that,
+    and the previous version said it at paragraph length under every heading: *"Dữ kiện Bát Tự dưới
+    đây được chọn theo đúng miền mà khung phụ thuộc khai cho chủ đề này; bộ quy tắc hiện chưa có quy
+    tắc liên hệ hai hệ…"*. That is a description of the selection frame and of the ruleset's state —
+    correspondence architecture, which §15 says not to explain repeatedly — wrapped around a
+    genuinely useful fact.
 
-    §48 is the reason the lines are folded. The engine emits one sentence per selected Bát Tự
-    domain — ``Dữ kiện Bát Tự được chọn cho chủ đề này: X.`` three times over, differing only in the
-    last word. Printing all three is technically faithful and reads like a stutter, so identical
-    prefixes are merged into a single sentence with the domains listed. No domain is dropped and no
-    wording is invented: it is the same claim text, said once.
+    So a section with **no licensed correspondence** carries :data:`BAZI_COMPACT_NOTE` and a way in,
+    and its selected Bát Tự lines and the long note go down to level 3 with everything else. A
+    section that ever gains a real correspondence keeps its lines here, because then the two systems
+    are saying something jointly and that is a reading.
     """
     lines: list[str] = []
     note = ""
@@ -610,15 +789,34 @@ def _bazi_block(subs) -> dict:
         if not note and sub.cross_check.note_vi:
             note = _clean(sub.cross_check.note_vi)
     lines = _fold_repeated_prefix(_dedupe(lines))[:3]
-    if not note:
-        note = vocab.status_sentence("NO_DIRECT_CORRESPONDENCE")
+
+    merged = bool(verdict) and verdict != rel_no_correspondence()
+    if merged:
+        return {
+            "title": "Đối chiếu Bát Tự",
+            "lines": lines,
+            "note": note or BAZI_COMPACT_NOTE,
+            "verdictLabel": vocab.CROSS_CHECK_LABELS.get(verdict, ""),
+            "moreLabel": "Xem chi tiết Bát Tự →",
+        }, []
+
+    moved = list(lines)
+    if note:
+        moved.append(note)
     return {
         "title": "Đối chiếu Bát Tự",
-        "lines": lines,
-        "note": note,
-        "verdictLabel": vocab.CROSS_CHECK_LABELS.get(verdict, ""),
+        "lines": [],
+        "note": BAZI_COMPACT_NOTE,
+        "verdictLabel": "",
         "moreLabel": "Xem chi tiết Bát Tự →",
-    }
+    }, moved
+
+
+def rel_no_correspondence() -> str:
+    """The engine's "not merged" verdict id. Read from the engine, never spelled out here."""
+    from . import relevance as rel  # noqa: PLC0415 — module-level import would be a cycle.
+
+    return rel.CROSS_CHECK_NO_DIRECT_CORRESPONDENCE
 
 
 def _fold_repeated_prefix(lines: list[str]) -> list[str]:
@@ -642,21 +840,59 @@ def _fold_repeated_prefix(lines: list[str]) -> list[str]:
 
 
 def _status_note(subs) -> str:
-    """§46 — one small, honest line about how much of this card is structure rather than doctrine."""
+    """§9 — a subtle status, because the explanation itself is given once at the top.
+
+    "Phần này hiện được trình bày chủ yếu từ cấu trúc lá số." was already short, and printed under
+    fourteen sections it was still fourteen disclaimers. The explanation now lives once in
+    :data:`CENTRAL_FACT_ONLY_NOTICE`; what is left here is the marker that says *this section is one
+    of those*, which is the only per-section information there ever was.
+    """
     statuses = {sub.interpretation_status for sub in subs}
     if statuses and statuses <= {composition.INTERPRETATION_FACT_ONLY}:
-        return "Phần này hiện được trình bày chủ yếu từ cấu trúc lá số."
+        return STATUS_STRUCTURAL
     if composition.INTERPRETATION_FACT_ONLY in statuses:
-        return "Một phần của mục này hiện được trình bày từ cấu trúc lá số."
+        return STATUS_PARTLY_STRUCTURAL
     return ""
 
 
-def _evidence_block(topic_title: str, subs, claims) -> dict:
+def _activated(subs) -> tuple[list[str], list[str]]:
+    """``(areas, moved)`` — the palaces a period touches, and everything that is not a palace.
+
+    §13 keeps "areas structurally activated" in the default decade view, and §14 says the annual
+    view must not teach the reader the internal NATAL / DECADE / ANNUAL distinction. Those two
+    survive together only if "area" means what it says. The decade section emits *"Điền Trạch (cung
+    chính của giai đoạn)"* — a palace, an area, kept. The annual section emits *"Lưu niên (thời điểm
+    / kích hoạt): năm 2026, lớp lưu niên 2026"* — a roster of which layer plays which role, which is
+    precisely the lecture §14 names, and which is also already said plainly by the card's own decade
+    context line.
+
+    The test is therefore "does this bullet name a palace", read from the engine's palace table, and
+    not a phrase list. A phrase list would have to be rewritten every time the engine reworded a
+    bullet, and would fail open.
+    """
+    palace_names = tuple(synthesis.PALACE_NAMES_BY_CODE.values())
+    kept: list[str] = []
+    moved: list[str] = []
+    for bullet in _structure_bullets(subs):
+        names_palace = any(name and name in bullet for name in palace_names)
+        (kept if names_palace and user_copy.is_user_facing(bullet) else moved).append(bullet)
+    return kept, moved
+
+
+def _evidence_block(topic_title: str, subs, claims, *,
+                    method_notes: tuple[str, ...] | list[str] = ()) -> dict:
     """§12/§37 — level 3: complete enough to see why the section chose its facts, with no raw ids.
 
     Two halves, because the engine makes two different guarantees. ``facets`` is the palace formula's
     completeness record — proof that each step was *checked*, including the steps that found nothing.
     ``groups`` is the evidence itself, bucketed by the claim kind the engine already stamped.
+
+    ``method`` is the third, and it is what makes §4 truthful. Every sentence
+    :func:`user_copy.partition` routes out of levels 1 and 2 arrives here verbatim: the ruleset's own
+    statement of what it cannot yet conclude, the dependency frame's account of how many context
+    facts it admitted, the cross-layer restrictions, the Bát Tự correspondence note. None of it is
+    rewritten and none of it is dropped — it is a reader's answer to "why does it say so little?",
+    kept in the one place where that is the question being asked.
     """
     facet_groups: list[dict] = []
     index: dict[str, dict] = {}
@@ -688,6 +924,9 @@ def _evidence_block(topic_title: str, subs, claims) -> dict:
         if lines:
             groups.append({"title": title, "lines": lines})
 
+    summaries = [_clean(sub.summary.text_vi) for sub in subs if sub.summary]
+    notes = _dedupe([n for n in list(method_notes) + summaries if n])
+
     return {
         "topicTitle": topic_title,
         "title": f"Cơ sở luận giải — {topic_title}",
@@ -696,24 +935,36 @@ def _evidence_block(topic_title: str, subs, claims) -> dict:
         "facetsTitle": "Các bước đã kiểm",
         "facets": facet_groups,
         "groups": groups,
+        "methodTitle": "Phương pháp & giới hạn của mục này",
+        "method": notes,
     }
 
 
 def _tile(topic: TopicDef, subs, claims) -> dict:
-    """The level-1 card face: what the topic is for, and where on the chart it is read from."""
-    palaces = _relevant_palaces(subs)
-    return {
-        "purpose": topic.lede,
-        "sources": (f"Đọc từ cung {_join_vi(palaces, limit=3, noun='cung')}" if palaces else ""),
-        "evidence": (f"{len(claims)} dữ kiện đã duyệt" if claims else ""),
-    }
+    """§10 — the level-1 card face: what the topic is for, and one approved highlight if there is one.
+
+    The previous face carried two more lines: which palaces the topic reads, and *"55 dữ kiện đã
+    duyệt"*. §3 rules both out — a card in a chooser is answering "is this worth opening?", and a
+    row count is not an answer to it. §10 allows a highlight instead, and only *"IF available"*: with
+    no licensed interpretation there is nothing to highlight, and the card is the topic's purpose and
+    its CTA, which is a perfectly good card.
+    """
+    licensed = _licensed_lines(claims)
+    highlight = ""
+    if licensed:
+        first = _sentences(licensed[0])
+        highlight = first[0] if first else licensed[0]
+    return {"purpose": topic.lede, "highlight": highlight}
 
 
-def _build_card(topic: TopicDef, report: dict, ctx) -> TopicCard:
+def _build_card(topic: TopicDef, report: dict, ctx) -> tuple[TopicCard, dict]:
     section, subs = _subsections(report, topic.section_id, topic.subsections)
     claims = _claims(ctx, subs)
-    evidence = _evidence_block(topic.title, subs, claims)
+    _user_prose, method_prose = _prose_split(subs)
+    bazi, bazi_moved = _bazi_block(subs)
     structures = _structures(claims)
+    evidence = _evidence_block(topic.title, subs, claims,
+                               method_notes=method_prose + bazi_moved)
     return TopicCard(
         topic_id=topic.topic_id,
         title=topic.title,
@@ -723,7 +974,7 @@ def _build_card(topic: TopicDef, report: dict, ctx) -> TopicCard:
         overview=_overview(topic, subs, claims),
         highlight=(structures[0] if structures else ""),
         noi_gon=_noi_gon(topic, subs, claims),
-        bazi=_bazi_block(subs),
+        bazi=bazi,
         status_note=_status_note(subs),
         evidence_available=bool(evidence["groups"] or evidence["facets"]),
         evidence_count=len(evidence["groups"]),
@@ -736,6 +987,8 @@ def _build_card(topic: TopicDef, report: dict, ctx) -> TopicCard:
             "sourceSectionId": section.section_id,
             "sourceRefs": [s.number for s in subs],
             "evidenceAvailable": bool(evidence["groups"]),
+            # §4 — what left levels 1–2 on this card, so the move is auditable rather than asserted.
+            "movedToLevel3": len(method_prose) + len(bazi_moved),
         },
     ), evidence
 
@@ -782,8 +1035,9 @@ def _decade_timeline(report: dict, ctx, decades, current, year: int) -> tuple[di
             continue
         claims = _claims(ctx, [sub])
         is_current = bool(current and period.index == current.index)
-        focus = _join_vi(_structure_bullets([sub]), limit=1) or _join_vi(
-            [p for p in _relevant_palaces([sub])], limit=2)
+        areas, areas_moved = _activated([sub])
+        focus = _join_vi(areas, limit=1, count_tail=False) or _join_vi(
+            [p for p in _relevant_palaces([sub])], limit=2, count_tail=False)
         if not focus:
             focus = f"cung {period.label}" if period.label else ""
         entry = {
@@ -799,7 +1053,7 @@ def _decade_timeline(report: dict, ctx, decades, current, year: int) -> tuple[di
                          f"Giai đoạn {int(period.start_age)}–{int(period.end_age)} tuổi",
                          "Bối cảnh của mười năm này trên lá số.",
                          cr.SECTION_DECADE, (f"7.{index}",)),
-                [sub], claims)[:2],
+                [sub], claims, pointer=False)[:2],
             "trace": {"claimIds": [c.claim_id for c in claims],
                       "sourceSectionId": section.section_id, "sourceRefs": [sub.number]},
         }
@@ -807,7 +1061,10 @@ def _decade_timeline(report: dict, ctx, decades, current, year: int) -> tuple[di
 
         if is_current:
             topic = TopicDef("current-decade", "Giai đoạn hiện tại",
-                             "Mười năm bạn đang ở trong.", cr.SECTION_DECADE, (f"7.{index}",))
+                             "Mười năm bạn đang ở trong, và những cung mà cấu trúc giai đoạn này "
+                             "chạm tới.", cr.SECTION_DECADE, (f"7.{index}",))
+            _user_prose, method_prose = _prose_split([sub])
+            bazi, bazi_moved = _bazi_block([sub])
             current_detail = {
                 "id": "current-decade",
                 "title": "Giai đoạn hiện tại",
@@ -816,11 +1073,13 @@ def _decade_timeline(report: dict, ctx, decades, current, year: int) -> tuple[di
                 "takeaway": _takeaway(topic, [sub], claims),
                 "overview": _overview(topic, [sub], claims),
                 "activatedTitle": "Các lĩnh vực được kích hoạt",
-                "activated": _structure_bullets([sub]),
-                "noiGon": _noi_gon(topic, [sub], claims),
-                "bazi": _bazi_block([sub]),
+                "activated": areas,
+                "noiGon": _noi_gon(topic, [sub], claims, structure=tuple(areas[:2])),
+                "bazi": bazi,
                 "statusNote": _status_note([sub]),
                 "evidenceLabel": "Xem cơ sở đại vận",
+                # §13 — the layer mechanics and the ruleset's own limits, kept for level 3.
+                "methodNotes": method_prose + areas_moved + bazi_moved,
                 "trace": {"claimIds": [c.claim_id for c in claims],
                           "sourceSectionId": section.section_id, "sourceRefs": [sub.number]},
             }
@@ -837,29 +1096,44 @@ def _decade_timeline(report: dict, ctx, decades, current, year: int) -> tuple[di
 
 
 def _current_year(report: dict, ctx, current, year: int) -> dict:
-    """§22 — a prominent card for the viewing year. Never ``ANNUAL:<year>``."""
+    """§22/§14 — a prominent card for the viewing year, and no lecture about layers.
+
+    The engine's annual section opens by teaching the reader the three-layer model: *"Ba lớp dưới
+    đây được trình bày tách nhau: nguyên cục là cấu trúc nền, đại vận là bối cảnh, lưu niên là thời
+    điểm."* The backend goes on enforcing exactly that; §14's point is that a reader looking up their
+    year does not need to be taught the enforcement in order to read it. The card therefore shows the
+    year, the decade it sits inside, whatever areas are named, and nothing about how the three layers
+    relate — that whole explanation, unaltered, is one control away.
+    """
     section, subs = _subsections(report, cr.SECTION_ANNUAL, ())
     if not subs:
         return {}
     sub = subs[0]
     claims = _claims(ctx, [sub])
-    topic = TopicDef("current-year", f"Năm {year}", "Thời điểm đang xem.",
+    topic = TopicDef("current-year", f"Năm {year}", "Thời điểm đang xem trên lá số.",
                      cr.SECTION_ANNUAL, (sub.number,))
+    decade_context = (
+        f"Nằm trong giai đoạn {int(current.start_age)}–{int(current.end_age)} tuổi "
+        f"({current.start_year_inclusive}–{current.end_year_inclusive})" if current else ""
+    )
+    areas, areas_moved = _activated([sub])
+    _user_prose, method_prose = _prose_split([sub])
+    bazi, bazi_moved = _bazi_block([sub])
+    structure = tuple(areas[:2]) or ((f"Năm {year} {decade_context[0].lower()}{decade_context[1:]}.",)
+                                     if decade_context else ())
     return {
         "id": "current-year",
         "title": f"Năm {year}",
-        "decadeContext": (
-            f"Nằm trong giai đoạn {int(current.start_age)}–{int(current.end_age)} tuổi "
-            f"({current.start_year_inclusive}–{current.end_year_inclusive})" if current else ""
-        ),
+        "decadeContext": decade_context,
         "takeaway": _takeaway(topic, [sub], claims),
         "overview": _overview(topic, [sub], claims),
         "activatedTitle": "Các lĩnh vực được kích hoạt",
-        "activated": _structure_bullets([sub]),
-        "noiGon": _noi_gon(topic, [sub], claims),
-        "bazi": _bazi_block([sub]),
+        "activated": areas,
+        "noiGon": _noi_gon(topic, [sub], claims, structure=structure),
+        "bazi": bazi,
         "statusNote": _status_note([sub]),
         "moreLabel": f"Xem chi tiết năm {year} →",
+        "methodNotes": method_prose + areas_moved + bazi_moved,
         "trace": {"claimIds": [c.claim_id for c in claims],
                   "sourceSectionId": section.section_id, "sourceRefs": [sub.number]},
     }
@@ -876,7 +1150,7 @@ def _core_profile(report: dict, ctx) -> dict:
         blocks.append({
             "id": f"core-{sub.number.replace('.', '-')}",
             "title": _clean(sub.title_vi),
-            "overview": _overview(topic, [sub], claims)[:2],
+            "overview": _overview(topic, [sub], claims, pointer=False)[:2],
             "evidenceLabel": "Xem cơ sở →",
             "trace": {"claimIds": [c.claim_id for c in claims],
                       "sourceSectionId": section.section_id, "sourceRefs": [sub.number]},
@@ -966,7 +1240,12 @@ def _methodology(report: dict, chart: dict) -> dict:
 
 
 def _overview_block(cards, identity: dict, current_year: dict) -> dict:
-    """§5 — TỔNG QUAN. A concise orientation, and no raw star list (§5's explicit prohibition)."""
+    """§5 — TỔNG QUAN. A concise orientation, and no raw star list (§5's explicit prohibition).
+
+    §9's centralised explanation lands here, and this is the only place in the whole reading that is
+    allowed to say it. Everywhere else it is a four-word status, because a disclaimer repeated under
+    every heading stops being read — which is the failure this replaced, not a stylistic preference.
+    """
     titles = [c.title for c in cards]
     return {
         "id": "overview",
@@ -976,12 +1255,13 @@ def _overview_block(cards, identity: dict, current_year: dict) -> dict:
             "mỗi chủ đề mở ra phần giải thích riêng, chi tiết kỹ thuật chỉ hiện khi bạn muốn xem."
         ),
         "paragraphs": [
-            f"Bản đọc này gồm {len(titles)} chủ đề chính: {_join_vi(titles, limit=len(titles))}.",
+            f"Bản đọc này gồm {len(titles)} chủ đề chính: "
+            f"{_join_vi(titles, limit=len(titles), count_tail=False)}.",
             (f"Bạn đang ở giai đoạn {identity.get('currentDecadeLabel', '')} và đang xem năm "
              f"{identity.get('viewingYearLabel', '')}."
              if identity.get("currentDecadeLabel") else ""),
         ],
-        "statusNote": "Phần nào chưa đủ cơ sở để kết luận sẽ được nói rõ ngay trong phần đó.",
+        "statusNote": CENTRAL_FACT_ONLY_NOTICE,
     }
 
 
@@ -1031,8 +1311,7 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
             kicker=f"{current_decade['ageLabel']} · {current_decade['yearLabel']}",
             takeaway=current_decade["takeaway"],
             tile={"purpose": "Mười năm bạn đang ở trong.",
-                  "sources": f"{current_decade['ageLabel']} · {current_decade['yearLabel']}",
-                  "evidence": ""},
+                  "highlight": current_decade["takeaway"]},
             overview=current_decade["overview"][:2],
             highlight=(current_decade["activated"][0] if current_decade["activated"] else ""),
             noi_gon=current_decade["noiGon"], bazi=current_decade["bazi"],
@@ -1045,7 +1324,7 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
             kicker=current_year_card["decadeContext"],
             takeaway=current_year_card["takeaway"],
             tile={"purpose": "Thời điểm bạn đang xem.",
-                  "sources": current_year_card["decadeContext"], "evidence": ""},
+                  "highlight": current_year_card["takeaway"]},
             overview=current_year_card["overview"][:2],
             highlight=(current_year_card["activated"][0] if current_year_card["activated"] else ""),
             noi_gon=current_year_card["noiGon"], bazi=current_year_card["bazi"],
@@ -1105,16 +1384,27 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
         "Đại vận", _subsections(doc, cr.SECTION_DECADE, ())[1],
         _claims(ctx, _subsections(doc, cr.SECTION_DECADE, ())[1]))
     reading.evidence["current-decade"] = _decade_evidence(doc, ctx, current)
+    if current_decade.get("methodNotes"):
+        reading.evidence["current-decade"]["method"] = _dedupe(
+            list(current_decade["methodNotes"])
+            + list(reading.evidence["current-decade"].get("method", [])))
+    annual_subs = _subsections(doc, cr.SECTION_ANNUAL, ())[1]
     reading.evidence["current-year"] = _evidence_block(
-        f"Năm {view_year}", _subsections(doc, cr.SECTION_ANNUAL, ())[1],
-        _claims(ctx, _subsections(doc, cr.SECTION_ANNUAL, ())[1]))
+        f"Năm {view_year}", annual_subs, _claims(ctx, annual_subs),
+        method_notes=current_year_card.get("methodNotes", ()))
+    # The moved sentences have reached level 3; they must not also travel in the level-1/2 payload.
+    # ``reader_text`` walks the payload, so leaving them here would make the §17 lint count text the
+    # UI never renders — an audit that fails for a reason a reader could not possibly experience.
+    current_decade.pop("methodNotes", None)
+    current_year_card.pop("methodNotes", None)
     return reading
 
 
 def _decade_evidence(doc: dict, ctx, current) -> dict:
     if current is None:
         return {"topicTitle": "Giai đoạn hiện tại", "title": "Cơ sở đại vận",
-                "intro": "", "facets": [], "groups": []}
+                "intro": "", "facets": [], "groups": [],
+                "methodTitle": "Phương pháp & giới hạn của mục này", "method": []}
     _, subs = _subsections(doc, cr.SECTION_DECADE, (f"7.{current.index}",))
     return _evidence_block("Giai đoạn hiện tại", subs, _claims(ctx, subs))
 

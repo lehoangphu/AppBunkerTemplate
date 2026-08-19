@@ -439,7 +439,8 @@
   font-size: 0.95rem;
 }
 
-.fru-card-source {
+.fru-card-source,
+.fru-card-highlight {
   margin: 0 0 0.6rem;
   font-size: 0.85rem;
   color: var(--fru-ink-faint);
@@ -630,6 +631,31 @@
 }
 
 .fru-evidence-group { margin: 0 0 1.1rem; }
+
+/* §4/§16 — the methodology that levels 1–2 no longer carry. Set apart and quieter than the
+   evidence itself: it is available, not prominent. */
+.fru-evidence-method {
+  margin: 1.2rem 0 0;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--fru-rule, rgba(0, 0, 0, 0.12));
+}
+
+.fru-evidence-method h4 {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--fru-ink-faint);
+  margin: 0 0 0.4rem;
+}
+
+.fru-evidence-method ul { margin: 0; padding-left: 1.1rem; }
+
+.fru-evidence-method li {
+  margin: 0 0 0.35rem;
+  font-size: 0.85rem;
+  color: var(--fru-ink-faint);
+}
 
 .fru-evidence-group h4 {
   font-size: 0.78rem;
