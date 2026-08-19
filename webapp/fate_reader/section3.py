@@ -31,6 +31,7 @@ from __future__ import annotations
 from . import claims as fr_claims, composition as comp, palace_context as pc, relevance as rel
 from . import composition_registry as cr
 from . import pattern_engine_v2 as e2
+from . import product_interpretation
 
 SECTION_ID = cr.SECTION_CORE_MENH_THAN_PHUC
 SECTION_TITLE_VI = "Mệnh – Thân – Phúc"
@@ -113,6 +114,36 @@ def _than_palace_id(chart: dict, context_set: pc.NatalPalaceContextSet) -> str:
     raise comp.CompositionError("không xác định được cung chứa Thân")
 
 
+def _product_claims(ctx: comp.CompositionContext, number: str,
+                    palace_name: str) -> list[fr_claims.ApprovedClaim]:
+    """The product interpretation claims this subsection carries, adopted into layer B.
+
+    Scoped by *palace*, plus the chart-wide Âm Dương profile on the Mệnh subsection — which is the
+    one place a chart-wide statement about how the person develops belongs, because that subsection
+    is where the reader is told who they are.
+
+    Modifiers are admitted here too, since they are scoped to the same palace and would otherwise be
+    the one part of the reading a reader could see nowhere: a Triệt on Phúc Đức is exactly the sort
+    of thing the Phúc Đức subsection exists to say.
+    """
+    firings = product_interpretation.firings_for_palace(ctx.chart, palace_name)
+    if number == SUBSECTION_MENH:
+        firings = firings + [f for f in product_interpretation.evaluate(ctx.chart)
+                             if f.scope == product_interpretation.SCOPE_YIN_YANG]
+    wanted = {(f.rule_id, tuple(sorted(f.fact_ids))) for f in firings}
+    if not wanted:
+        return []
+    adopter = comp._section_role(SECTION_ID, number, comp.LAYER_INTERPRETATION)  # noqa: SLF001
+    out: list[fr_claims.ApprovedClaim] = []
+    for claim in ctx.catalogue.by_semantic_id.values():
+        if claim.kind != fr_claims.KIND_PRODUCT_INTERPRETATION:
+            continue
+        if (getattr(claim, "rule_id", ""), tuple(sorted(claim.fact_ids))) in wanted:
+            out.append(comp.adopt(ctx.catalogue, claim, adopter=adopter))
+    return sorted(out, key=lambda c: (product_interpretation.reading_order(c.rule_id),
+                                      c.rule_id, c.claim_id))
+
+
 def _subsection(ctx: comp.CompositionContext, number: str, context: pc.PalaceReadingContext,
                 extra_claims=()) -> tuple[comp.Subsection, list[fr_claims.ApprovedClaim]]:
     relevance_set = ctx.relevance(RELEVANCE_FOR[number])
@@ -134,13 +165,17 @@ def _subsection(ctx: comp.CompositionContext, number: str, context: pc.PalaceRea
     ]
     summary = comp.plain_summary(number, summary_records,
                                  technical_chars=sum(len(c.text_vi) for c in migrated))
+    product = _product_claims(ctx, number, context.palace_ref.palace_name)
     subsection = comp.Subsection(
         number=number,
         title_vi=SUBSECTION_TITLES[number],
         technical_claim_ids=tuple(c.claim_id for c in migrated),
         technical_lines_vi=tuple(c.text_vi for c in migrated),
-        interpretation_status=comp.INTERPRETATION_FACT_ONLY,
-        interpretation_lines_vi=(INTERPRETATION_VI[number],),
+        interpretation_status=(comp.INTERPRETATION_SOURCED if product
+                               else comp.INTERPRETATION_FACT_ONLY),
+        interpretation_claim_ids=tuple(c.claim_id for c in product),
+        interpretation_lines_vi=(tuple(c.text_vi for c in product) if product
+                                 else (INTERPRETATION_VI[number],)),
         cross_check=comp.bazi_cross_check(number, ctx.bazi(), lines_vi=_bazi_lines(ctx)),
         summary=summary,
         facets_checked=_facet_status_map(context),

@@ -54,6 +54,9 @@ from . import claims as claims_mod
 from . import composition
 from . import composition_registry as cr
 from . import periods
+from . import product_crosscheck
+from . import product_interpretation
+from . import product_synthesis
 from . import snapshot as sn
 from . import synthesis
 from . import user_copy
@@ -116,6 +119,12 @@ class TopicDef:
     primary: bool = False
     group: str = ""
     related: tuple[str, ...] = ()
+    #: Which :mod:`fate_reader.composition_registry` topic the product policy reads this card as.
+    #: Separate from ``topic_id`` because the two vocabularies exist for different jobs — "love" is
+    #: a card a reader clicks, ``RELATIONSHIP`` is a slot the engine composes — and the mismatch
+    #: fails *silently*: a card asking for its own id gets an empty synthesis and simply renders
+    #: without a reading, which is indistinguishable from a chart that had nothing to say.
+    product_topic: str = ""
 
 
 #: §6 — the eight primary cards, and §7's secondary set, in one table so the two can never drift out
@@ -128,42 +137,48 @@ TOPICS: tuple[TopicDef, ...] = (
     TopicDef("identity", "Bạn là ai",
              "Mệnh, Thân và Phúc Đức — nền tính cách và gốc đời sống.",
              cr.SECTION_CORE_MENH_THAN_PHUC, ("3.1", "3.2", "3.3", "3.4"),
-             primary=True, group="self", related=("personality", "inner")),
+             primary=True, group="self", related=("personality", "inner"),
+             product_topic=cr.TOPIC_PERSONALITY),
     TopicDef("personality", "Tính cách & năng lực",
              "Cách bạn phản ứng, làm việc và dùng năng lực của mình.",
-             cr.SECTION_TOPICS, ("5.1",), group="self", related=("identity", "career")),
+             cr.SECTION_TOPICS, ("5.1",), group="self", related=("identity", "career"),
+             product_topic=cr.TOPIC_PERSONALITY),
     TopicDef("inner", "Nội tâm",
              "Đời sống bên trong, nền phúc đức và chỗ dựa tinh thần.",
-             cr.SECTION_TOPICS, ("5.10",), group="self", related=("identity", "health")),
+             cr.SECTION_TOPICS, ("5.10",), group="self", related=("identity", "health"),
+             product_topic=cr.TOPIC_INNER_LIFE),
     TopicDef("career", "Sự nghiệp",
              "Cách làm việc, môi trường nghề nghiệp và nguồn lực cộng tác.",
              cr.SECTION_TOPICS, ("5.2",), primary=True, group="work",
-             related=("finance", "social")),
+             related=("finance", "social"), product_topic=cr.TOPIC_CAREER),
     TopicDef("finance", "Tài chính",
              "Nguồn tiền, cách giữ tiền và các cung liên quan tới tài sản.",
              cr.SECTION_TOPICS, ("5.3",), primary=True, group="work",
-             related=("career", "property")),
+             related=("career", "property"), product_topic=cr.TOPIC_FINANCE),
     TopicDef("love", "Tình cảm",
              "Quan hệ đôi lứa và cung Phu Thê trên lá số.",
              cr.SECTION_TOPICS, ("5.4",), primary=True, group="family",
-             related=("family", "identity")),
+             related=("family", "identity"), product_topic=cr.TOPIC_RELATIONSHIP),
     TopicDef("family", "Gia đình",
              "Cha mẹ, anh em và nền gia đạo.",
              cr.SECTION_TOPICS, ("5.5",), primary=True, group="family",
-             related=("love", "children")),
+             related=("love", "children"), product_topic=cr.TOPIC_FAMILY),
     TopicDef("children", "Con cái",
              "Cung Tử Tức và những gì lá số nói về đời sau.",
-             cr.SECTION_TOPICS, ("5.6",), group="family", related=("family", "love")),
+             cr.SECTION_TOPICS, ("5.6",), group="family", related=("family", "love"),
+             product_topic=cr.TOPIC_CHILDREN),
     TopicDef("social", "Bạn bè / cộng sự",
              "Người đồng hành, cộng sự và môi trường xã hội.",
-             cr.SECTION_TOPICS, ("5.7",), group="family", related=("career", "family")),
+             cr.SECTION_TOPICS, ("5.7",), group="family", related=("career", "family"),
+             product_topic=cr.TOPIC_SOCIAL),
     TopicDef("property", "Nhà cửa & tài sản",
              "Cung Điền Trạch — nơi ở và tài sản cố định.",
-             cr.SECTION_TOPICS, ("5.8",), group="life", related=("finance", "family")),
+             cr.SECTION_TOPICS, ("5.8",), group="life", related=("finance", "family"),
+             product_topic=cr.TOPIC_PROPERTY),
     TopicDef("health", "Sức khỏe",
              "Cung Tật Ách và những điểm cần giữ gìn.",
              cr.SECTION_TOPICS, ("5.9",), primary=True, group="life",
-             related=("inner", "identity")),
+             related=("inner", "identity"), product_topic=cr.TOPIC_HEALTH),
     TopicDef("patterns", "Cấu trúc nổi bật",
              "Những bộ sao và thế giáp có mặt trên lá số này.",
              cr.SECTION_PATTERNS_AND_HIGHLIGHTS, ("4.1", "4.2"), group="explore",
@@ -291,6 +306,15 @@ class TopicCard:
     evidence_available: bool
     evidence_count: int
     related: list[dict]
+    #: §31's reader format. Filled from the product synthesis for this card's topic; empty when the
+    #: policy has nothing approved for it, which is the honest state and renders as absence rather
+    #: than as a placeholder.
+    luan_giai: list[str] = field(default_factory=list)
+    mat_thuan: list[str] = field(default_factory=list)
+    diem_can_luu_y: list[str] = field(default_factory=list)
+    #: §14's practical face — what the approved dimensions suggest doing. Never advice invented for
+    #: the topic; always the practical expression of a dimension this chart actually produced.
+    thuc_hanh: list[str] = field(default_factory=list)
     #: §28 — retained so "why did the UI say this?" is answerable. Never rendered (§13).
     trace: dict = field(default_factory=dict)
 
@@ -302,6 +326,10 @@ class TopicCard:
             "takeaway": self.takeaway,
             "tile": dict(self.tile),
             "overview": list(self.overview),
+            "luanGiai": list(self.luan_giai),
+            "matThuan": list(self.mat_thuan),
+            "diemCanLuuY": list(self.diem_can_luu_y),
+            "thucHanh": list(self.thuc_hanh),
             "highlight": self.highlight,
             "noiGon": list(self.noi_gon),
             "bazi": dict(self.bazi),
@@ -320,6 +348,10 @@ class TopicCard:
         out = [self.title, self.kicker, self.takeaway, self.highlight, self.status_note]
         out.extend(self.tile.values())
         out.extend(self.overview)
+        out.extend(self.luan_giai)
+        out.extend(self.mat_thuan)
+        out.extend(self.diem_can_luu_y)
+        out.extend(self.thuc_hanh)
         out.extend(self.noi_gon)
         out.extend(self.bazi.get("lines", []))
         out.append(self.bazi.get("note", ""))
@@ -647,6 +679,28 @@ def _prose_split(subs) -> tuple[list[str], list[str]]:
     return user_copy.partition(_approved_prose(subs))
 
 
+def _not_already_said(candidates: list[str], said: list[str]) -> list[str]:
+    """Drop a candidate that repeats something already on the card.
+
+    ``_approved_prose`` reads a subsection's ``interpretation_lines_vi``, and those lines are now
+    built *from* the interpretation claims — so the same reading arrives twice: once whole via
+    :func:`_licensed_lines`, and once sentence-split via the prose. ``_dedupe`` cannot see it,
+    because the two strings differ: one is the full paragraph and the other is its first sentence.
+
+    Prefix containment is the right test rather than equality, and it is asymmetric on purpose: a
+    prose sentence that is contained in a licensed line is a fragment of it and adds nothing, while
+    a licensed line that happens to contain a shorter prose sentence is still the fuller statement
+    and is the one to keep.
+    """
+    out: list[str] = []
+    for text in candidates:
+        stripped = _clean(text)
+        if any(stripped and stripped in existing for existing in said):
+            continue
+        out.append(text)
+    return out
+
+
 def _axis(subs) -> str:
     """§8's structural reading: which axis of the chart this section is read on.
 
@@ -673,15 +727,26 @@ def _takeaway(topic: TopicDef, subs, claims) -> str:
     for nothing rather than for that. Returning ``""`` is the honest answer while the ruleset is
     fact-only, and the moment an interpretation claim is licensed this starts returning it with no
     further change here.
+
+    **The first sentence is not always the takeaway.** A product interpretation claim is written as
+    *trạng thái, then luận giải* — "Âm Nữ — Âm Dương Thuận Lý. Cấu trúc này cho thấy…" — so taking
+    sentence one gives a label where a reader expected a statement about themselves. When the
+    opening sentence is short enough to be a label and something follows it, the something is the
+    takeaway.
     """
     licensed = _licensed_lines(claims)
     if not licensed:
         return ""
-    first = _sentences(licensed[0])
-    return first[0] if first else licensed[0]
+    sentences = _sentences(licensed[0])
+    if not sentences:
+        return licensed[0]
+    if len(sentences) > 1 and len(sentences[0]) <= 40:
+        return sentences[1]
+    return sentences[0]
 
 
-def _overview(topic: TopicDef, subs, claims, *, pointer: bool = True) -> list[str]:
+def _overview(topic: TopicDef, subs, claims, *, pointer: bool = True,
+              skip_licensed: bool = False) -> list[str]:
     """§11's READING block: licensed interpretation first, otherwise a short structural reading.
 
     What changed, and why it is a composition change rather than a rewrite. The previous version
@@ -694,14 +759,21 @@ def _overview(topic: TopicDef, subs, claims, *, pointer: bool = True) -> list[st
     So the shape here is §8's, exactly: what this section is about, which axis of the chart it is
     read on, and a promise about where the detail went. The star inventory is not lost by moving it;
     level 3 already lists every star claim under *Sao an tại cung*, in full, with nothing truncated.
+
+    ``skip_licensed`` is set when the card also renders a **Luận giải** block, which carries the same
+    licensed lines. Printing them in both places put the identical paragraph twice on one screen, a
+    few centimetres apart — §48 is explicit that one fact should not have its full explanation
+    repeated in a single view, and two copies of a reading read as a bug rather than as emphasis.
     """
     paragraphs: list[str] = []
 
     licensed = _licensed_lines(claims)
-    paragraphs.extend(licensed[:2])
+    if not skip_licensed:
+        paragraphs.extend(licensed[:2])
 
     user_prose, _method = _prose_split(subs)
-    paragraphs.extend(user_prose[:2])
+    already = paragraphs + (licensed if skip_licensed else [])
+    paragraphs.extend(_not_already_said(user_prose, already)[:2])
 
     axis = _axis(subs)
     if axis:
@@ -956,6 +1028,45 @@ def _tile(topic: TopicDef, subs, claims) -> dict:
     return {"purpose": topic.lede, "highlight": highlight}
 
 
+def _product_blocks(topic: TopicDef, chart: dict, claims) -> tuple[dict, dict]:
+    """§31's four synthesis blocks for one card, plus the trace that shows where they came from.
+
+    The claim ids are resolved from the card's own claim list rather than recomputed, so a block can
+    only be built out of something the card is actually carrying — a synthesis that cited a rule
+    this card never adopted would be a reading assembled behind the presentation layer's back.
+    """
+    if not topic.product_topic:
+        return {}, {}
+    by_rule: dict[str, tuple[str, ...]] = {}
+    for claim in claims:
+        rule_id = getattr(claim, "rule_id", "")
+        if rule_id:
+            by_rule.setdefault(rule_id, ())
+            by_rule[rule_id] = by_rule[rule_id] + (claim.claim_id,)
+    synth = product_synthesis.synthesize_topic(chart, topic.product_topic, by_rule)
+    if synth.is_empty:
+        return {}, {}
+    cross = product_crosscheck.crosscheck(chart, topic.product_topic)
+    blocks = {
+        "luan_giai": _dedupe([synth.core_theme]),
+        "mat_thuan": list(synth.strengths),
+        "diem_can_luu_y": list(synth.challenges),
+        "thuc_hanh": list(synth.practical_expression),
+        "summary": synth.summary,
+        "summary_lines": list(synth.summary_lines),
+        "cross": cross,
+    }
+    trace = {
+        "productTopic": topic.product_topic,
+        "productRuleIds": list(synth.input_rule_ids),
+        "productClaimIds": list(synth.input_interpretation_claim_ids),
+        "productDimensions": list(synth.dimensions),
+        "crossCheckVerdict": cross.verdict,
+        "crossCheckBaziRuleIds": list(cross.bazi_rule_ids),
+    }
+    return blocks, trace
+
+
 def _build_card(topic: TopicDef, report: dict, ctx) -> tuple[TopicCard, dict]:
     section, subs = _subsections(report, topic.section_id, topic.subsections)
     claims = _claims(ctx, subs)
@@ -964,15 +1075,30 @@ def _build_card(topic: TopicDef, report: dict, ctx) -> tuple[TopicCard, dict]:
     structures = _structures(claims)
     evidence = _evidence_block(topic.title, subs, claims,
                                method_notes=method_prose + bazi_moved)
+    blocks, product_trace = _product_blocks(topic, ctx.chart, claims)
+    if blocks.get("cross") is not None and not blocks["cross"].verdict == \
+            product_crosscheck.VERDICT_NO_CLEAR_SIGNAL:
+        cross = blocks["cross"]
+        bazi = dict(bazi)
+        bazi["lines"] = list(bazi.get("lines", [])) + list(cross.bazi_lines_vi)
+        bazi["note"] = f"{cross.verdict_vi}. {cross.explanation_vi}"
+    noi_gon = _noi_gon(topic, subs, claims)
+    if blocks.get("summary_lines"):
+        # Separate bullets, never one joined string — see TopicInterpretation.summary_lines.
+        noi_gon = _dedupe([*blocks["summary_lines"], *noi_gon])[:3]
     return TopicCard(
         topic_id=topic.topic_id,
         title=topic.title,
         kicker=topic.lede,
-        takeaway=_takeaway(topic, subs, claims),
+        takeaway=(blocks.get("summary") or _takeaway(topic, subs, claims)),
         tile=_tile(topic, subs, claims),
-        overview=_overview(topic, subs, claims),
+        overview=_overview(topic, subs, claims, skip_licensed=bool(blocks.get("luan_giai"))),
+        luan_giai=blocks.get("luan_giai", []),
+        mat_thuan=blocks.get("mat_thuan", []),
+        diem_can_luu_y=blocks.get("diem_can_luu_y", []),
+        thuc_hanh=blocks.get("thuc_hanh", []),
         highlight=(structures[0] if structures else ""),
-        noi_gon=_noi_gon(topic, subs, claims),
+        noi_gon=noi_gon,
         bazi=bazi,
         status_note=_status_note(subs),
         evidence_available=bool(evidence["groups"] or evidence["facets"]),
@@ -988,6 +1114,7 @@ def _build_card(topic: TopicDef, report: dict, ctx) -> tuple[TopicCard, dict]:
             "evidenceAvailable": bool(evidence["groups"]),
             # §4 — what left levels 1–2 on this card, so the move is auditable rather than asserted.
             "movedToLevel3": len(method_prose) + len(bazi_moved),
+            **product_trace,
         },
     ), evidence
 
@@ -1064,23 +1191,35 @@ def _decade_timeline(report: dict, ctx, decades, current, year: int) -> tuple[di
                              "chạm tới.", cr.SECTION_DECADE, (f"7.{index}",))
             _user_prose, method_prose = _prose_split([sub])
             bazi, bazi_moved = _bazi_block([sub])
+            period_blocks, period_trace = _period_blocks(
+                ctx.chart, product_synthesis.PERIOD_DECADE, "Giai đoạn hiện tại", [sub], claims, areas)
             current_detail = {
                 "id": "current-decade",
                 "title": "Giai đoạn hiện tại",
                 "ageLabel": f"{int(period.start_age)}–{int(period.end_age)} tuổi",
                 "yearLabel": f"{period.start_year_inclusive}–{period.end_year_inclusive}",
-                "takeaway": _takeaway(topic, [sub], claims),
-                "overview": _overview(topic, [sub], claims),
+                "takeaway": (period_blocks.get("summary")
+                             or _takeaway(topic, [sub], claims)),
+                "overview": _overview(topic, [sub], claims,
+                                      skip_licensed=bool(period_blocks.get("luanGiai"))),
+                "luanGiai": period_blocks.get("luanGiai", []),
+                "matThuan": period_blocks.get("matThuan", []),
+                "diemCanLuuY": period_blocks.get("diemCanLuuY", []),
+                "thucHanh": period_blocks.get("thucHanh", []),
                 "activatedTitle": "Các lĩnh vực được kích hoạt",
                 "activated": areas,
-                "noiGon": _noi_gon(topic, [sub], claims, structure=tuple(areas[:2])),
+                "noiGon": (_dedupe([*period_blocks["summary_lines"],
+                                    *_noi_gon(topic, [sub], claims, structure=tuple(areas[:2]))])[:3]
+                           if period_blocks.get("summary_lines")
+                           else _noi_gon(topic, [sub], claims, structure=tuple(areas[:2]))),
                 "bazi": bazi,
                 "statusNote": _status_note([sub]),
                 "evidenceLabel": "Xem cơ sở đại vận",
                 # §13 — the layer mechanics and the ruleset's own limits, kept for level 3.
                 "methodNotes": method_prose + areas_moved + bazi_moved,
                 "trace": {"claimIds": [c.claim_id for c in claims],
-                          "sourceSectionId": section.section_id, "sourceRefs": [sub.number]},
+                          "sourceSectionId": section.section_id, "sourceRefs": [sub.number],
+                          **period_trace},
             }
 
     timeline = {
@@ -1092,6 +1231,75 @@ def _decade_timeline(report: dict, ctx, decades, current, year: int) -> tuple[di
         "openLabel": "Xem giai đoạn →",
     }
     return timeline, current_detail
+
+
+def _period_blocks(chart: dict, period_kind: str, label: str, subs, claims,
+                   areas: list[str] | None = None) -> tuple[dict, dict]:
+    """§28/§29 — a period read from the natal meanings of the palaces it activates.
+
+    The palaces come from the section's own activation record, so this never derives a period
+    boundary, an age or a date: the engine decides *which* palaces a period touches, and the product
+    policy supplies what those palaces mean. A period reading therefore cannot say anything the natal
+    reading would not, which is precisely the constraint §29 puts on cross-layer synthesis.
+
+    ``areas`` is the engine's activation list — ``"Điền Trạch (cung chính của giai đoạn)"`` — and the
+    palace is the part before the parenthesis. :func:`_relevant_palaces` is the fallback and not the
+    primary source, because it reads ``facets_checked``, which the palace sections fill and the
+    period sections do not: asking it first returned an empty list for every period and made the
+    whole block silently vanish.
+    """
+    palaces = tuple(dict.fromkeys(
+        area.split(" (", 1)[0].strip() for area in (areas or []) if area
+    )) or tuple(_relevant_palaces(subs))
+    palaces = tuple(p for p in palaces if p in product_interpretation.PALACE_NAMES)
+    if not palaces:
+        return {}, {}
+    by_rule: dict[str, tuple[str, ...]] = {}
+    for claim in claims:
+        rule_id = getattr(claim, "rule_id", "")
+        if rule_id:
+            by_rule[rule_id] = by_rule.get(rule_id, ()) + (claim.claim_id,)
+    synth = product_synthesis.synthesize_period(chart, period_kind, label, palaces, by_rule)
+    if synth.is_empty:
+        return {}, {}
+    blocks = {
+        "luanGiai": [synth.core_theme],
+        "matThuan": list(synth.strengths),
+        "diemCanLuuY": list(synth.challenges),
+        "thucHanh": list(synth.navigation),
+        "summary": synth.summary,
+        "summary_lines": list(synth.summary_lines),
+    }
+    trace = {
+        "productPeriodKind": synth.period_kind,
+        "productRuleIds": list(synth.input_rule_ids),
+        "productClaimIds": list(synth.input_interpretation_claim_ids),
+        "productPalaces": list(palaces),
+    }
+    return blocks, trace
+
+
+def _annual_palaces(chart: dict) -> list[str]:
+    """The natal palace the viewing year lands on, plus its tam hợp — read from the engine.
+
+    The annual section does not publish an activation list the way the decade section does, so
+    without this the year card had palaces to interpret on no chart at all and the whole §29 block
+    disappeared silently. Both values come from ``luuNien`` and from the natal palace's own
+    ``tamHopPalaces``; nothing here computes a position.
+    """
+    focus = ((chart.get("luuNien") or {}).get("focus") or {})
+    name = str(focus.get("natalPalace") or "")
+    if not name:
+        return []
+    out = [name]
+    for palace in chart.get("palaces") or []:
+        if str(palace.get("name") or "") != name:
+            continue
+        for entry in palace.get("tamHopPalaces") or []:
+            label = str((entry or {}).get("palace") or "")
+            if label and label not in out:
+                out.append(label)
+    return out
 
 
 def _current_year(report: dict, ctx, current, year: int) -> dict:
@@ -1120,21 +1328,33 @@ def _current_year(report: dict, ctx, current, year: int) -> dict:
     bazi, bazi_moved = _bazi_block([sub])
     structure = tuple(areas[:2]) or ((f"Năm {year} {decade_context[0].lower()}{decade_context[1:]}.",)
                                      if decade_context else ())
+    period_blocks, period_trace = _period_blocks(
+        ctx.chart, product_synthesis.PERIOD_YEAR, f"Năm {year}", [sub], claims,
+        areas or _annual_palaces(ctx.chart))
+    noi_gon = _noi_gon(topic, [sub], claims, structure=structure)
+    if period_blocks.get("summary_lines"):
+        noi_gon = _dedupe([*period_blocks["summary_lines"], *noi_gon])[:3]
     return {
         "id": "current-year",
         "title": f"Năm {year}",
         "decadeContext": decade_context,
-        "takeaway": _takeaway(topic, [sub], claims),
-        "overview": _overview(topic, [sub], claims),
+        "takeaway": (period_blocks.get("summary") or _takeaway(topic, [sub], claims)),
+        "overview": _overview(topic, [sub], claims,
+                              skip_licensed=bool(period_blocks.get("luanGiai"))),
+        "luanGiai": period_blocks.get("luanGiai", []),
+        "matThuan": period_blocks.get("matThuan", []),
+        "diemCanLuuY": period_blocks.get("diemCanLuuY", []),
+        "thucHanh": period_blocks.get("thucHanh", []),
         "activatedTitle": "Các lĩnh vực được kích hoạt",
         "activated": areas,
-        "noiGon": _noi_gon(topic, [sub], claims, structure=structure),
+        "noiGon": noi_gon,
         "bazi": bazi,
         "statusNote": _status_note([sub]),
         "moreLabel": f"Xem chi tiết năm {year} →",
         "methodNotes": method_prose + areas_moved + bazi_moved,
         "trace": {"claimIds": [c.claim_id for c in claims],
-                  "sourceSectionId": section.section_id, "sourceRefs": [sub.number]},
+                  "sourceSectionId": section.section_id, "sourceRefs": [sub.number],
+                  **period_trace},
     }
 
 
@@ -1313,6 +1533,10 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
                   "highlight": current_decade["takeaway"]},
             overview=current_decade["overview"][:2],
             highlight=(current_decade["activated"][0] if current_decade["activated"] else ""),
+            luan_giai=current_decade.get("luanGiai", []),
+            mat_thuan=current_decade.get("matThuan", []),
+            diem_can_luu_y=current_decade.get("diemCanLuuY", []),
+            thuc_hanh=current_decade.get("thucHanh", []),
             noi_gon=current_decade["noiGon"], bazi=current_decade["bazi"],
             status_note=current_decade["statusNote"], evidence_available=True,
             evidence_count=1, related=[{"id": "decades", "label": "Xem toàn bộ đại vận →"}],
@@ -1326,6 +1550,10 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
                   "highlight": current_year_card["takeaway"]},
             overview=current_year_card["overview"][:2],
             highlight=(current_year_card["activated"][0] if current_year_card["activated"] else ""),
+            luan_giai=current_year_card.get("luanGiai", []),
+            mat_thuan=current_year_card.get("matThuan", []),
+            diem_can_luu_y=current_year_card.get("diemCanLuuY", []),
+            thuc_hanh=current_year_card.get("thucHanh", []),
             noi_gon=current_year_card["noiGon"], bazi=current_year_card["bazi"],
             status_note=current_year_card["statusNote"], evidence_available=True,
             evidence_count=1,

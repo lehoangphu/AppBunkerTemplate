@@ -7162,3 +7162,248 @@ Cách cục qualification, cross-layer synthesis, annual event prediction, "Khoa
 Tứ Hóa matrices, benefic/malefic scoring, numeric strength, and any rule taking more than one factor.
 `FATE_READER_USER_READING_UI` stays **OFF**; V1 ships doctrine under the existing model and the new
 presentation stays under human review.
+
+
+## Product Interpretation V1 — the product says what it means: `product_interpretation.py`
+
+`interpretation.py` answered *what may we assert because a named edition says it*, and answered
+honestly: four rules, one scope, and a product in which all fifteen reader topics were `FACT_ONLY`.
+That is the correct answer to a question about **licensing**, and the wrong answer to the question a
+reader is actually asking, which is *"điều này có ý nghĩa gì đối với tôi?"*.
+
+This release adds the product's own answer, under a **separate authority**, and the distinction is
+the whole design:
+
+| Authority | Rests on | Registry |
+| --------- | -------- | -------- |
+| `CANONICAL_FACT` | the deterministic engine | `canon.py` |
+| `SOURCE_BACKED_INTERPRETATION` | a named edition at a locatable page | `interpretation.py` |
+| `PRODUCT_INTERPRETATION` | a named, versioned, reviewed policy rule | `product_interpretation.py` |
+| `PRODUCT_INTERPRETATION_SYNTHESIS` | approved product interpretations of one topic | `product_synthesis.py` |
+| `PRODUCT_CROSSCHECK` | two independent approved interpretations | `product_crosscheck.py` |
+| `UNSUPPORTED` | nothing — refused | `product_safety.py` |
+
+**What a product rule drops is the bibliographic pin, and nothing else.** It still declares the exact
+technical state it reads as data, still fires only on a state the deterministic engine produced,
+still carries a named versioned rule id every reader-facing sentence traces back to, and is still
+closed — the model downstream may rephrase its dimensions and may not add a fifteenth one. Facts stay
+where they were: **interpretation is downstream of fact, and nothing in these modules computes
+astrology.**
+
+### The registry — `FR_PRODUCT_INTERPRETATION_POLICY_v1.0`, 63 rules
+
+| Scope | Rules | Reads |
+| ----- | ----- | ----- |
+| `YIN_YANG_PROFILE` | 4 | `foundation.yin_yang_profile` — all four combinations |
+| `MENH_CUC_RELATION` | 5 | `foundation.menh_cuc_relation` — all five states |
+| `TRANG_SINH_STAGE` | 12 | `foundation.trang_sinh_facts`, scoped to the palace it lands on |
+| `NATAL_TU_HOA` | 4 | `chart["tuHoa"]`, scoped to the palace it lands on |
+| `STAR_AT_MENH` | 14 | every chính tinh resident at natal Mệnh |
+| `THAN_CU` | 6 | Mệnh, Phúc Đức, Quan Lộc, Tài Bạch, Thiên Di, Phu Thê |
+| `PALACE_DOMAIN` | 12 | all twelve palaces |
+| `TUAN_TRIET` | 2 | modifier |
+| `BRIGHTNESS` | 3 | modifier — MIẾU/VƯỢNG/ĐẮC, BÌNH, HÃM |
+| `VO_CHINH_DIEU` | 1 | modifier |
+
+Four things about the shape are load-bearing.
+
+**Every rule fills all six parts of the content model** — cấu trúc, trạng thái, luận giải, mặt thuận,
+điểm cần lưu ý, nói gọn. `ProductRule.__post_init__` refuses a rule missing either half of the
+balance, so a rule that can only say what is good about a configuration (a horoscope) or only what is
+risky (a warning label) cannot exist in the registry even transiently.
+
+**The register is enforced at import time.** `FORBIDDEN_ABSOLUTES` and `FORBIDDEN_SUBJECTS` are
+checked against every string a rule ships, in the constructor. A rule written as a verdict cannot
+reach a reader, and the check is a *test* rather than a style note somebody has to remember. The
+match is a blunt substring, and that costs something worth naming: it also refuses a **denial**. The
+Tật Ách rule originally read "không phải một chẩn đoán" — exactly the right thing to say — and was
+rejected for containing the word. The rule was reworded rather than the check loosened, because a
+negation-aware matcher is a matcher that can be talked around, and the asymmetry is stark: a false
+positive costs one rewording at authoring time; a false negative ships a medical claim.
+
+**Modifiers never lead and never stand alone.** `MODIFIER_SCOPES` marks the three families that
+change *how* a tendency expresses rather than asserting one, they declare no topics, and
+`firings_for_topic` admits them only through the firing they modify. `SCOPE_READING_ORDER` then puts
+them last. That ordering is not cosmetic: sorted by rule id, `PR_BRIGHTNESS_STRONG_v1` sorts before
+everything, and the "Bạn là ai" card opened with *"Mức sáng: Miếu/Vượng/Đắc"* — a remark about how a
+tendency expresses, offered before the tendency itself had been stated.
+
+**Two families take their topics from the chart, not from the rule.** A Tràng Sinh stage and a Tứ Hóa
+transformation mean something about *where they fell*, so one rule feeds Sự nghiệp on one chart and
+Tài chính on another (`PALACE_SCOPED_SCOPES`). The alternative is twelve copies of each rule saying
+the same sentence, which is twelve places for them to drift apart.
+
+### Synthesis — `product_synthesis.py`
+
+`TopicInterpretation` is §16's schema: `core_theme`, `strengths[]`, `challenges[]`, `conditions[]`,
+`practical_expression[]`, `summary`, and the input claim ids. **No scalar anywhere** — no score, no
+fortune number, no ranking — and the absence is structural: no field could hold one.
+
+Synthesis may combine and may not invent, and the mechanism makes violating that hard rather than
+merely forbidden:
+
+* `strengths` / `challenges` / `conditions` are a **verbatim** deduplicated union of the input rules'
+  own lines. There is nothing for a new idea to hide in, and `product_safety.verbatim_violations`
+  checks it exactly.
+* `core_theme`, `summary` and `practical_expression` are assembled from two closed vocabularies —
+  `TOPIC_FRAME` and `DIMENSION_THEME` / `DIMENSION_PRACTICE` — keyed by dimensions a firing actually
+  declared. No dimension, no phrase. A practical line is therefore never advice about the topic in
+  general; it is the practical face of a dimension *this chart* produced.
+
+`SCOPE_PRIORITY` decides which input leads, most specific first: a chính tinh at Mệnh describes the
+person, Thân cư says where attention concentrates, a palace rule frames the domain, a Tứ Hóa marks
+what is emphasised, a Tràng Sinh stage tones it, and the two chart-wide foundations sit last because
+they are true of everything and therefore distinguish nothing. Reading a topic led by the most
+general fact available is how every topic ends up sounding the same.
+
+`summary_lines` exists because two summaries concatenated made a three-clause, two-semicolon
+sentence — exactly the shape `user_copy.is_technical_list` identifies as an engine row-dump, and it
+identified it correctly: the plainest block on the card had become its densest string. They are
+separate bullets now and the joined form is unreachable.
+
+Periods (§28/§29) use the same machinery: `synthesize_period` reads the natal meanings of the palaces
+the engine says a period activates, so **a period reading can never say something the natal reading
+would not**. Nothing here derives a boundary, an age or a date.
+
+### Cross-check — `product_crosscheck.py`
+
+A cross-check is not "Bát Tự data next to Tử Vi data" — that is a juxtaposition, and the product
+already had one. §30 requires two systems to *independently* produce an approved interpretation in
+the same domain, so the Bát Tự side needs approved interpretations of its own: five conservative
+rules over the ten-god groups, speaking the **same closed dimension vocabulary**.
+
+The shared vocabulary is the mechanism. Comparing two systems by reading their Vietnamese compares
+two writing styles; comparing them by the dimensions each declared is a set operation, and it is
+decidable. Verdicts are `REINFORCES` (shared dimension), `DIFFERS` (a contrasting pair),
+`COMPLEMENTS` (disjoint, no contrast) and `NO_CLEAR_SIGNAL` (either side silent) — and
+`CrossCheck.__post_init__` refuses any non-silent verdict that cannot cite both inputs. There is
+deliberately **no `conclusion` field**: §30 forbids deriving anything new from agreement, and the
+cheapest way to enforce that is to give the object nowhere to put it.
+
+`GROUP_THRESHOLD = 2` because a single stem is one quarter of the visible chart and is not a
+tendency of it — a threshold of one makes three or four groups "nổi" on almost every chart, which is
+how a cross-check quietly becomes a horoscope that always agrees with itself. On the product fixture
+that yields `REINFORCES` on three topics and `NO_CLEAR_SIGNAL` on seven, which is the honest answer.
+
+### Safety — `product_safety.py`
+
+Ten categories, each reported by name rather than as a generic refusal: medical conclusion,
+death/lifespan, guaranteed event, specific profession, criminality, absolute wealth/poverty,
+guaranteed marriage/divorce, guaranteed childbirth, unsupported certainty, unsupported dimension.
+
+`unsupported_dimensions` is §33's "validate output against input dimensions", made mechanical by the
+closed vocabulary. **Overlapping phrases resolve in favour of the supported one**, and that is not a
+convenience: the Phúc Đức rule says *"độ ổn định bên trong"* and declares `INNER_STABILITY`, while
+the phrase for `STABILITY` is *"độ ổn định"* — a substring of it. Without the overlap rule every
+chart reported an unsupported `STABILITY` on Nội tâm (6 of 40 charts in the first sweep), and that is
+precisely the noise that gets a real guard switched off.
+
+**The module refuses; it never rewrites.** A validator that repaired its input would make the failure
+invisible and would itself become an unreviewed author of doctrine.
+
+The one exemption is `_safety_disclaimers()`: the health focus line names two blocked substrings in
+order to *promise* it will not cross them. It is exempted by **containment in a whole string imported
+from where it is defined** — so a fragment of a disclaimer is exempt, a disclaimer with a prediction
+appended is not contained and therefore is not, and an exemption for copy nobody displays any more is
+impossible.
+
+### Wiring
+
+`claims.KIND_PRODUCT_INTERPRETATION` → `CLASS_INTERPRETATION`, its own producer
+(`_product_interpretation_claims`), and a third branch in `interpretation_publishable`. It is a
+**separate kind** from `KIND_INTERPRETATION` even though both are interpretation-class, because the
+two answer to different registries and different gates: one must show an edition and a page, the
+other a named ACTIVE policy rule. Merging them would make a single gate guess which question to ask,
+and the cheap guess — fall through to the provenance check — silently refuses every product rule,
+which reads exactly like a registry that is switched off.
+
+`source_ids` is empty on a product claim and that is the point rather than an omission: naming one
+would be a false citation. The gate never asks for one, because it recognises the rule id as
+belonging to the product registry before reaching any provenance check.
+
+Claims land in **layer B only**. Layer A is headed *"A · Dữ kiện"* and a reader is entitled to treat
+everything under it as engine-computed fact.
+
+Adoption happens in three places, and all three match on `(rule_id, fact_ids)` rather than on
+`rule_id` alone — one product rule legitimately fires several times on one chart (`PR_TRIET_v1` on
+two palaces, `PR_BRIGHTNESS_STRONG_v1` on two stars), and keying on the rule alone would admit a
+Triệt scoped to Phúc Đức into a topic only Điền Trạch's Triệt was relevant to:
+
+| Surface | Builder | Carries |
+| ------- | ------- | ------- |
+| §2 Nền lá số | `section2.build_section` + `section2_adapter` | Âm Dương, Mệnh–Cục, Tràng Sinh, Tứ Hóa |
+| §3 Mệnh / Thân / Phúc Đức | `section3._product_claims` | the palace's firings, plus Âm Dương on Mệnh |
+| §5 the ten topics | `topics._product_claims_for` | the topic's firings and their modifiers |
+
+`section2` returns its layer-B claim **objects** (`_productClaims`), not just ids: the composition
+adapter has to find each one in the report catalogue, which is keyed by *semantic* id assigned at
+adoption — so an id from the Phase 1 builder resolves to nothing there, and layer B silently vanished
+from the composed section while the builder's own output looked perfectly correct.
+
+### The reader format (§31)
+
+`TopicCard` gains `luan_giai`, `mat_thuan`, `diem_can_luu_y` and `thuc_hanh`, filled from the topic's
+synthesis and **absent rather than empty** when the policy has nothing approved. `TopicDef` gains
+`product_topic`, because "love" is a card a reader clicks and `RELATIONSHIP` is a slot the engine
+composes; a card asking for its own id gets an empty synthesis and renders without a reading, which
+is indistinguishable from a chart that had nothing to say.
+
+`_overview(..., skip_licensed=True)` is passed when the card also renders **Luận giải**, which
+carries the same lines. Printing both put the identical paragraph twice on one screen a few
+centimetres apart — §48 is explicit that one fact should not have its full explanation repeated in a
+single view, and two copies of a reading read as a bug rather than as emphasis.
+
+`_takeaway` skips a short opening sentence when a longer one follows, because a product claim is
+written *trạng thái, then luận giải* — "Âm Nữ — Âm Dương Thuận Lý. Cấu trúc này cho thấy…" — and
+sentence one is a label where a reader expected a statement about themselves.
+
+### Verification — `tools/fate_reader_product_interpretation_v1.py`
+
+Verdict **`PRODUCT_INTERPRETATION_V1_READY_FOR_REVIEW`**:
+
+| Measure | Result |
+| ------- | ------ |
+| §40 invariants | 10/10 pass |
+| §34 coverage on the fixture | **10/10 topics interpreted**, 0 fact-only |
+| §41 sweep | **600 charts, 0 build failures, 0 safety failures**, 10/10 topics on every chart |
+| Canonical calculation changes | **0** |
+| PatternMatch changes | **0** |
+| PeriodRef changes | **0** |
+| Register | 63/63 rules hedged, 0 absolutes, 0 forbidden subjects |
+| `check_fate_reader` | OK |
+| `check_fate_reader_user_reading` | 48/48, 60/60 charts clean |
+
+The three regression numbers are **measured, not declared**. `--digest` prints a content hash of the
+canonical facts, PatternMatch results and PeriodRefs over a deterministic chart grid, and imports
+only modules that predate this release — so the same file runs against `origin/main` in a throwaway
+worktree and the two digests are compared directly. The previous release's tool hardcoded
+`canonical_calculation_changes: 0`, which is true and unverifiable in the same breath.
+
+Two lint failures this release caused were fixed at the source rather than in the lint, and both are
+worth recording because the lint was right each time:
+
+* the joined `Nói gọn` sentence was a technical list (three semicolon-separated clauses), so the
+  summary became separate bullets;
+* the topic checks in `check_fate_reader` asserted `INTERPRETATION_FACT_ONLY` everywhere, which was
+  the *old* contract. They now assert `SOURCED` **and** that the subsection carries claim ids —
+  asserting the status alone would let a subsection declare a reading it does not have.
+
+### Reviewing it
+
+```powershell
+cd webapp
+python tools\fate_reader_product_interpretation_v1.py --charts 600 --baseline <base digest>.json
+python tools\fate_reader_product_reading_text.py --out ..\.product_interpretation_v1\reading.txt
+# screenshots (review only — production keeps the flag OFF)
+$env:FATE_READER_NEW_FRAMEWORK = "1"; $env:FATE_READER_USER_READING_UI = "1"
+python app.py                       # then, in another shell:
+$env:FR_BASE = "http://127.0.0.1:9007"
+python tools\fate_reader_product_screenshots.py
+```
+
+### What is deliberately absent
+
+Any event, date or outcome; any profession; any medical conclusion; any scalar score, fortune number
+or ranking; automatic "Khoa giải Kỵ" or any other cancellation rule; and any rule keyed to more than
+the one technical state it names. `FATE_READER_USER_READING_UI` stays **OFF** (§42) — the doctrine
+ships, the new presentation stays under human review.

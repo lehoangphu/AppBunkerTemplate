@@ -75,6 +75,7 @@ def build(ctx: comp.CompositionContext) -> comp.ReportSection:
 
     subsections: list[comp.Subsection] = []
     technical: list[str] = []
+    interpretation: list[str] = []
     summary_ids: list[str] = []
     pending: list[str] = []
 
@@ -94,13 +95,26 @@ def build(ctx: comp.CompositionContext) -> comp.ReportSection:
         summary = comp.plain_summary(
             number, migrated,
             technical_chars=sum(len(c.text_vi) for c in migrated))
+        # Layer B comes through from the Phase 1 builder, which is where the product policy was
+        # applied. Adopting it here rather than rebuilding it keeps one source of truth for what the
+        # foundation says; rebuilding would give the adapter its own opinion, and the two would
+        # disagree the first time either changed.
+        product = [
+            comp.adopt(catalogue, claim,
+                       adopter=comp._section_role(SECTION_ID, number,  # noqa: SLF001
+                                                  comp.LAYER_INTERPRETATION))
+            for claim in built["_productClaims"].values()
+            if claim.claim_id in set(phase1.interpretation_claim_ids)
+        ]
         subsections.append(
             comp.Subsection(
                 number=number,
                 title_vi=section2.SUBSECTION_TITLES[number],
                 technical_claim_ids=tuple(c.claim_id for c in migrated),
                 technical_lines_vi=tuple(c.text_vi for c in migrated),
-                interpretation_status=comp.INTERPRETATION_FACT_ONLY,
+                interpretation_status=(comp.INTERPRETATION_SOURCED if product
+                                       else comp.INTERPRETATION_FACT_ONLY),
+                interpretation_claim_ids=tuple(c.claim_id for c in product),
                 interpretation_lines_vi=tuple(phase1.interpretation_lines_vi),
                 cross_check=comp.bazi_cross_check(
                     number, ctx.bazi(), lines_vi=tuple(phase1.cross_check.bazi_lines_vi)),
@@ -108,6 +122,7 @@ def build(ctx: comp.CompositionContext) -> comp.ReportSection:
             )
         )
         technical.extend(c.claim_id for c in migrated)
+        interpretation.extend(c.claim_id for c in product)
         summary_ids.extend(summary.claim_ids)
 
     # The section's own completeness is the weakest of its four — a section is not more complete
@@ -125,7 +140,7 @@ def build(ctx: comp.CompositionContext) -> comp.ReportSection:
         provenance_hash=ctx.snapshot.provenance_hash,
         relevance_set_id="+".join(RELEVANCE_FOR[n] for n in SUBSECTION_ORDER),
         technical_claim_ids=tuple(technical),
-        interpretation_claim_ids=(),
+        interpretation_claim_ids=tuple(dict.fromkeys(interpretation)),
         bazi_cross_check=subsections[0].cross_check,
         summary_claim_ids=tuple(dict.fromkeys(summary_ids)),
         completeness=completeness,

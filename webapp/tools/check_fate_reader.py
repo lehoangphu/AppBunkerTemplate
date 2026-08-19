@@ -4341,6 +4341,16 @@ def check_source_locking_s1() -> None:
                       "họ quy tắc nào trong inventory")
         claim_set = claims.build(chart)
         for claim in claim_set.approved.values():
+            if claim.kind == claims.KIND_PRODUCT_INTERPRETATION:
+                # A product interpretation rests on a named ACTIVE policy rule, not on an edition,
+                # so demanding a source id of it would demand a *false* citation. The equivalent
+                # obligation is checked instead, and it is the stronger of the two: the rule must be
+                # in the registry and must pass the same gate every non-fact claim passes.
+                ok, reason = claims.interpretation_publishable(claim)
+                check(bool(claim.rule_id) and ok,
+                      f"s1[{label}]: claim {claim.claim_id} (PRODUCT_INTERPRETATION) "
+                      f"không hợp lệ: {reason or 'thiếu rule_id'}")
+                continue
             check(bool(claim.source_ids),
                   f"s1[{label}]: claim {claim.claim_id} ({claim.kind}) không có sourceIds")
         for record in canon.fact_objects(chart):
@@ -4591,9 +4601,14 @@ def check_claim_pipeline_closed() -> None:
         "chain: cùng một claim xuất hiện hai lần lại không được gộp",
     )
 
-    # (5) provenance reaches every technical claim that has a fact with a source.
+    # (5) provenance reaches every technical claim that has a fact with a source. A product
+    # interpretation is excluded by *kind*, not by an empty-source special case: it is not a
+    # technical claim, it cites a policy rule rather than an edition, and a blanket rule here would
+    # force every product rule to name a source it does not have.
     sourceless = [c for c in claim_set.approved.values()
-                  if not c.source_ids and any(not f.startswith("period:") for f in c.fact_ids)]
+                  if not c.source_ids
+                  and c.kind != claims.KIND_PRODUCT_INTERPRETATION
+                  and any(not f.startswith("period:") for f in c.fact_ids)]
     check(
         not sourceless,
         f"chain: {len(sourceless)} claim kỹ thuật có sourceIds rỗng dù fact có nguồn: "
@@ -9751,8 +9766,15 @@ def check_phase4a_composition() -> None:
     check("thuận lợi" not in text_2_2,
           "4A §8: CỤC SINH MỆNH bị tự động dịch thành 'cuộc đời thuận lợi' mà không có quy tắc")
     for sub in foundation_section.subsections:
-        check(sub.interpretation_status == cmp.INTERPRETATION_FACT_ONLY,
-              f"4A §36: {sub.number} khai luận giải SOURCED trong khi chưa có quy tắc có nguồn")
+        # §35 inverts what this used to assert. The foundation is now *required* to interpret all
+        # four facets, so "FACT_ONLY everywhere" is the failure and SOURCED is the expectation — and
+        # SOURCED is only meaningful if it is backed by claims whose rules really are publishable,
+        # which is what the second half checks. Asserting the status alone would let a subsection
+        # declare a reading it does not have.
+        check(sub.interpretation_status == cmp.INTERPRETATION_SOURCED,
+              f"4A §35: {sub.number} vẫn FACT_ONLY — phần nền phải có luận giải sản phẩm")
+        check(bool(sub.interpretation_claim_ids),
+              f"4A §35: {sub.number} khai SOURCED nhưng không có claim luận giải nào")
     tu_hoa_claims = [catalogue.get(cid) for cid in foundation_section.subsections[3].technical_claim_ids]
     for claim in tu_hoa_claims:
         layers = tuple((claim.layer_signature or {}).get("layers") or ())
@@ -10160,8 +10182,12 @@ def check_phase4b_topics() -> None:
 
     for topic in built_topics:
         sub = topic.subsection
-        check(sub.interpretation_status == cmp.INTERPRETATION_FACT_ONLY,
-              f"4B §8/§10: {topic.slot.topic_id} khai luận giải SOURCED trong khi chưa có quy tắc")
+        # §34's coverage target, asserted per topic rather than counted in aggregate: a total that
+        # said "9 of 10 interpreted" would pass while the same topic failed on every chart.
+        check(sub.interpretation_status == cmp.INTERPRETATION_SOURCED,
+              f"4B §34: {topic.slot.topic_id} vẫn FACT_ONLY — không đạt mục tiêu phủ luận giải")
+        check(bool(sub.interpretation_claim_ids),
+              f"4B §8/§10: {topic.slot.topic_id} khai SOURCED mà không có claim luận giải")
         check(sub.interpretation_lines_vi,
               f"4B §8: {topic.slot.topic_id} thiếu lớp B")
         check(sub.cross_check is not None,

@@ -43,7 +43,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from . import canon, claims, foundation, synthesis
+from . import canon, claims, foundation, product_interpretation, synthesis
 
 SECTION_ID = "SECTION_2_NEN_TANG_TONG_THE"
 SECTION_TITLE_VI = "Nền tảng tổng thể"
@@ -132,10 +132,14 @@ class Subsection:
     interpretation_lines_vi: tuple[str, ...]
     cross_check: BaziCrossCheck
     summary: PlainLanguageSummary
+    #: Layer B — the product interpretation claims this subsection carries. Separate from
+    #: ``technical_claim_ids`` because layer A may hold facts only, and ``approved_claim_ids`` is the
+    #: union that a reader-facing consumer asks for.
+    interpretation_claim_ids: tuple[str, ...] = ()
 
     @property
     def approved_claim_ids(self) -> tuple[str, ...]:
-        return self.technical_claim_ids
+        return self.technical_claim_ids + self.interpretation_claim_ids
 
     def to_dict(self) -> dict:
         return {
@@ -145,6 +149,7 @@ class Subsection:
             "technicalLinesVi": list(self.technical_lines_vi),
             "interpretationStatus": self.interpretation_status,
             "interpretationLinesVi": list(self.interpretation_lines_vi),
+            "interpretationClaimIds": list(self.interpretation_claim_ids),
             "crossCheck": self.cross_check.to_dict(),
             "summary": self.summary.to_dict(),
         }
@@ -466,11 +471,36 @@ def build_section(chart: dict, snapshot_id: str = "") -> dict:
             "hợp có tên."),
     }
 
+    # §35 — the foundation must produce an actual reading for all four facets. The product policy's
+    # claims are looked up by scope from the chart's own claim set, so the prose below is a fallback
+    # for a ruleset with no product rules rather than the section's permanent state.
+    product_by_scope: dict[str, list[claims.ApprovedClaim]] = {}
+    for claim in claims.build(chart).approved.values():
+        if claim.kind != claims.KIND_PRODUCT_INTERPRETATION:
+            continue
+        rule = product_interpretation.RULES.get(claim.rule_id)
+        if rule is None:
+            continue
+        product_by_scope.setdefault(rule.scope, []).append(claim)
+
+    scope_for = {
+        SUBSECTION_YIN_YANG: product_interpretation.SCOPE_YIN_YANG,
+        SUBSECTION_MENH_CUC: product_interpretation.SCOPE_MENH_CUC,
+        SUBSECTION_TRANG_SINH: product_interpretation.SCOPE_TRANG_SINH,
+        SUBSECTION_TU_HOA: product_interpretation.SCOPE_TU_HOA,
+    }
+
     subsections = []
+    product_claims: dict[str, claims.ApprovedClaim] = {}
     for number in (SUBSECTION_YIN_YANG, SUBSECTION_MENH_CUC, SUBSECTION_TRANG_SINH,
                    SUBSECTION_TU_HOA):
         records = by_section[number]
         summary = plain_summary(number, records)
+        product = sorted(product_by_scope.get(scope_for[number], ()),
+                         key=lambda c: (product_interpretation.reading_order(c.rule_id),
+                                        c.rule_id, c.claim_id))
+        product_claims.update({c.claim_id: c for c in product})
+        lines = tuple(c.text_vi for c in product) if product else (interpretation[number],)
         subsections.append(
             Subsection(
                 number=number,
@@ -478,9 +508,10 @@ def build_section(chart: dict, snapshot_id: str = "") -> dict:
                 technical_claim_ids=tuple(c.claim_id for c in records),
                 technical_lines_vi=tuple(c.text_vi for c in records),
                 interpretation_status=(INTERPRETATION_SOURCED
-                                       if INTERPRETATION_RULES.get(number)
+                                       if product or INTERPRETATION_RULES.get(number)
                                        else INTERPRETATION_FACT_ONLY),
-                interpretation_lines_vi=(interpretation[number],),
+                interpretation_lines_vi=lines,
+                interpretation_claim_ids=tuple(c.claim_id for c in product),
                 cross_check=bazi_cross_check(chart, number),
                 summary=summary,
             )
@@ -496,6 +527,11 @@ def build_section(chart: dict, snapshot_id: str = "") -> dict:
         "_subsectionObjects": subsections,
         "_claimObjects": catalogue,
         "_transformationClaims": {c.claim_id: c for c in natal_transformation_claims},
+        # The layer-B claim *objects*, not just their ids. The composition adapter needs to find each
+        # one in the report catalogue, which is keyed by **semantic** id assigned at adoption — so an
+        # id from here resolves to nothing there, and layer B silently vanished from the composed
+        # section while this builder's own output looked perfectly correct.
+        "_productClaims": product_claims,
     }
 
 

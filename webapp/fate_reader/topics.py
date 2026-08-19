@@ -53,6 +53,7 @@ from . import claims as fr_claims
 from . import composition as comp
 from . import composition_registry as cr
 from . import interpretation
+from . import product_interpretation
 from . import pattern_engine_v2 as e2
 from . import palace_context as pc
 from . import relevance as rel
@@ -654,6 +655,36 @@ def _interpretation_claims_for(ctx: comp.CompositionContext,
     return sorted(out, key=lambda c: c.rule_id)
 
 
+def _product_claims_for(ctx: comp.CompositionContext,
+                        topic_id: str) -> list[fr_claims.ApprovedClaim]:
+    """The product interpretation claims this topic may carry.
+
+    The same two conditions as :func:`_interpretation_claims_for`, with one difference that matters:
+    a topic's product firings include **modifiers** admitted through the firing they modify
+    (:func:`product_interpretation.firings_for_topic`), so a brightness or Triệt reading reaches the
+    reader attached to the tendency it qualifies rather than as a free-standing remark about the
+    chart's machinery.
+
+    Matching is on ``(rule_id, fact_ids)`` rather than on ``rule_id`` alone, because one product rule
+    legitimately fires several times on one chart — ``PR_TRIET_v1`` sits on two palaces, and
+    ``PR_BRIGHTNESS_STRONG_v1`` on two stars. Keying on the rule alone would admit a Triệt reading
+    scoped to Phúc Đức into a topic that only Điền Trạch's Triệt was relevant to.
+    """
+    firings = product_interpretation.firings_for_topic(ctx.chart, topic_id)
+    if not firings:
+        return []
+    wanted = {(f.rule_id, tuple(sorted(f.fact_ids))) for f in firings}
+    out: list[fr_claims.ApprovedClaim] = []
+    for claim in ctx.catalogue.by_semantic_id.values():
+        if claim.kind != fr_claims.KIND_PRODUCT_INTERPRETATION:
+            continue
+        key = (getattr(claim, "rule_id", ""), tuple(sorted(claim.fact_ids)))
+        if key in wanted:
+            out.append(claim)
+    return sorted(out, key=lambda c: (product_interpretation.reading_order(c.rule_id),
+                                      c.rule_id, c.claim_id))
+
+
 def build_topic(ctx: comp.CompositionContext, slot: cr.TopicSlot,
                 context_set: pc.NatalPalaceContextSet) -> TopicComposition:
     """One topic, composed. No model is called and no astrology is computed."""
@@ -695,15 +726,24 @@ def build_topic(ctx: comp.CompositionContext, slot: cr.TopicSlot,
     interp_claims: list[fr_claims.ApprovedClaim] = []
     for claim in _interpretation_claims_for(ctx, slot.topic_id):
         interp_claims.append(comp.adopt(ctx.catalogue, claim, adopter=interp_adopter))
+    # The product policy's own claims, adopted into the same layer and by the same route. They are
+    # kept as a separate list only so the composition can report the two authorities apart; nothing
+    # downstream treats them differently, because both are CLASS_INTERPRETATION and layer B is what
+    # decides who may carry them.
+    product_claims: list[fr_claims.ApprovedClaim] = []
+    for claim in _product_claims_for(ctx, slot.topic_id):
+        product_claims.append(comp.adopt(ctx.catalogue, claim, adopter=interp_adopter))
+
+    layer_b_claims = interp_claims + product_claims
 
     interpretation_lines: list[str] = [FOCUS_VI[slot.topic_id]]
     if slot.topic_id == cr.TOPIC_PERSONALITY:
         interpretation_lines.append(CROSS_REFERENCE_VI)
     if withheld:
         interpretation_lines.append(CONTEXTUAL_NOTE_VI.format(count=withheld))
-    interpretation_lines.extend(c.text_vi for c in interp_claims)
+    interpretation_lines.extend(c.text_vi for c in layer_b_claims)
 
-    interpretation_status = (comp.INTERPRETATION_SOURCED if interp_claims
+    interpretation_status = (comp.INTERPRETATION_SOURCED if layer_b_claims
                              else comp.INTERPRETATION_FACT_ONLY)
 
     cross_check, bazi_status = _cross_check(slot, relevance_set)
@@ -731,7 +771,7 @@ def build_topic(ctx: comp.CompositionContext, slot: cr.TopicSlot,
         title_vi=slot.title_vi,
         technical_claim_ids=tuple(c.claim_id for c in migrated),
         technical_lines_vi=tuple(c.text_vi for c in narrated),
-        interpretation_claim_ids=tuple(c.claim_id for c in interp_claims),
+        interpretation_claim_ids=tuple(c.claim_id for c in layer_b_claims),
         interpretation_status=interpretation_status,
         interpretation_lines_vi=tuple(interpretation_lines),
         cross_check=cross_check,
@@ -777,7 +817,7 @@ def build_topic(ctx: comp.CompositionContext, slot: cr.TopicSlot,
         ontology_concept_refs=tuple(dict.fromkeys(
             claim.concept_id for claim in migrated if claim.concept_id)),
         technical_claim_ids=tuple(c.claim_id for c in migrated),
-        interpretation_claim_ids=tuple(c.claim_id for c in interp_claims),
+        interpretation_claim_ids=tuple(c.claim_id for c in layer_b_claims),
         bazi_relevance_refs=tuple(r.relevance_id for r in relevance_set.bazi_records),
         completeness=relevance_set.completeness,
     )

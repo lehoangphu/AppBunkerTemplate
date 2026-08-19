@@ -130,6 +130,32 @@
 
   // --- rendering: overview ----------------------------------------------------------------------
 
+  /**
+   * One titled block of lines, or nothing at all.
+   *
+   * Returns a document fragment rather than null for an empty list so every call site can append
+   * unconditionally: a renderer that has to remember to null-check each optional block is a renderer
+   * where one forgotten check silently drops a section of the reading.
+   *
+   * @param {string} cls  block class
+   * @param {string} title  heading text
+   * @param {Array<string>} lines  the lines; empty or missing renders nothing
+   * @param {string} [as]  "p" for paragraphs, otherwise a bulleted list
+   */
+  function renderList(cls, title, lines, as) {
+    if (!lines || !lines.length) return document.createDocumentFragment();
+    var box = make("div", cls + " fru-block");
+    box.appendChild(make("h3", "fru-block-title", title));
+    if (as === "p") {
+      lines.forEach(function (line) { box.appendChild(make("p", null, line)); });
+      return box;
+    }
+    var list = make("ul");
+    lines.forEach(function (line) { list.appendChild(make("li", null, line)); });
+    box.appendChild(list);
+    return box;
+  }
+
   function renderIdentity(reading) {
     var id = reading.identity;
     text(el.identityTitle, id.title);
@@ -294,6 +320,15 @@
       card.overview.forEach(function (p) { prose.appendChild(make("p", null, p)); });
       pane.appendChild(prose);
     }
+
+    // §31 — the reader format. Luận giải carries the reading itself; Mặt thuận and Điểm cần lưu ý
+    // are the two halves that make it a reading rather than a horoscope, and they are rendered as
+    // separate blocks because a reader scanning a card looks for one of the two, not for both.
+    // Every block is absent, not empty, when the policy has nothing approved for this topic.
+    pane.appendChild(renderList("fru-luangiai", "Luận giải", card.luanGiai, "p"));
+    pane.appendChild(renderList("fru-matthuan", "Mặt thuận", card.matThuan));
+    pane.appendChild(renderList("fru-luuy", "Điểm cần lưu ý", card.diemCanLuuY));
+    pane.appendChild(renderList("fru-thuchanh", "Có thể làm gì", card.thucHanh));
 
     if (card.highlight) {
       // Not rendered: the structures it names already appear in the overview paragraph and again in
@@ -545,6 +580,12 @@
 
     if (detail.takeaway) box.appendChild(make("p", "fru-takeaway", detail.takeaway));
     (detail.overview || []).forEach(function (p) { box.appendChild(make("p", null, p)); });
+
+    // §28 — the same reader format as a topic card, so a period is read the way everything else is.
+    box.appendChild(renderList("fru-luangiai", "Luận giải", detail.luanGiai, "p"));
+    box.appendChild(renderList("fru-matthuan", "Mặt thuận", detail.matThuan));
+    box.appendChild(renderList("fru-luuy", "Điểm cần lưu ý", detail.diemCanLuuY));
+    box.appendChild(renderList("fru-thuchanh", "Cách đi qua giai đoạn này", detail.thucHanh));
 
     if (detail.activated && detail.activated.length) {
       box.appendChild(make("h4", "fru-bazi-title", detail.activatedTitle));

@@ -510,6 +510,40 @@
 .fru-noigon ul { margin: 0; padding-left: 1.1rem; }
 .fru-noigon li { margin: 0 0 0.35rem; }
 
+/* §31's reader format. Luận giải is prose and reads as the body of the card; the other three are
+ * scannable lists, because a reader who has read the interpretation comes back to them looking for
+ * one specific thing rather than re-reading. Mặt thuận and Điểm cần lưu ý are given opposite accent
+ * edges for the same reason a diff is coloured — the two are read as a pair, and telling them apart
+ * at a glance is most of their value. */
+.fru-block-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fru-muted);
+  margin: 0 0 0.5rem;
+}
+
+.fru-luangiai p { margin: 0 0 0.7rem; line-height: 1.65; }
+
+.fru-matthuan ul,
+.fru-luuy ul,
+.fru-thuchanh ul { margin: 0; padding-left: 1.1rem; }
+
+.fru-matthuan li,
+.fru-luuy li,
+.fru-thuchanh li { margin: 0 0 0.4rem; line-height: 1.55; }
+
+.fru-matthuan,
+.fru-luuy,
+.fru-thuchanh {
+  padding: 0.15rem 0 0.15rem 0.9rem;
+  border-left: 3px solid var(--fru-line);
+}
+
+.fru-matthuan { border-left-color: var(--fru-accent); }
+.fru-luuy { border-left-color: var(--fru-muted); }
+
 .fru-bazi {
   background: var(--fru-bg-soft);
   border: 1px solid var(--fru-line);

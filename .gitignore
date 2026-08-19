@@ -20,3 +20,4 @@ webapp/audit-artifacts/
 .user_content_package/
 # Fate Reader interpretation V1 review package — audit, oracles and mutations, not source.
 .interpretation_v1/
+.product_interpretation_v1/

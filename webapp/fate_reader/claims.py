@@ -71,6 +71,7 @@ from . import (
     interpretation,
     patterns,
     pattern_registry_v2 as v2,
+    product_interpretation,
     relations,
     sources,
     synthesis,
@@ -127,10 +128,19 @@ KIND_PALACE_STATE = "PALACE_STATE"
 #: fact kind is the exact leak :data:`LAYER_ALLOWED_CLASSES` exists to stop.
 KIND_INTERPRETATION = "STAR_AT_MENH_INTERPRETATION"
 
+#: The product's own interpretive policy, as opposed to a source-locked proposition. Kept as a
+#: **separate kind** from :data:`KIND_INTERPRETATION` even though both are ``CLASS_INTERPRETATION``,
+#: because the two answer to different registries and different gates: one must show an edition and
+#: a page, the other must show a named ACTIVE policy rule. Merging them would mean a single gate
+#: had to guess which question to ask, and the cheap guess — fall through to the provenance check —
+#: silently refuses every product rule, which reads exactly like a registry that is switched off.
+KIND_PRODUCT_INTERPRETATION = "PRODUCT_INTERPRETATION"
+
 KINDS = (
     KIND_STAR, KIND_TRANSFORMATION, KIND_PALACE, KIND_RELATION,
     KIND_PERIOD, KIND_FLANK, KIND_VOID, KIND_SYNTHESIS, KIND_PATTERN,
     KIND_STAR_FAMILY, KIND_DESCRIPTIVE, KIND_PALACE_STATE, KIND_INTERPRETATION,
+    KIND_PRODUCT_INTERPRETATION,
 )
 
 #: Which claim kind an ontology type is allowed to be published as. The mapping is total and
@@ -333,7 +343,11 @@ CLASSES = (CLASS_FACT, CLASS_INTERPRETATION, CLASS_SYNTHESIS, CLASS_EVENT, CLASS
 #: weaker claim, it is a **refused** one — that asymmetry is the whole point of the contract.
 CLASS_REQUIREMENTS = {
     CLASS_FACT: ("deterministic state or relationship already present in the canonical facts",),
-    CLASS_INTERPRETATION: ("interpretation_rule_id", "edition-locked source provenance"),
+    CLASS_INTERPRETATION: (
+        "interpretation_rule_id",
+        "either edition-locked source provenance (source-backed) "
+        "or a named ACTIVE product policy rule (product interpretation)",
+    ),
     CLASS_SYNTHESIS: ("synthesis_rule_id", "input fact ids", "edition-locked source provenance"),
     CLASS_EVENT: ("event_rule_id",),
     CLASS_QUALIFICATION: ("qualification_effect", "a verified qualification rule"),
@@ -355,6 +369,7 @@ KIND_CLASS = {
     KIND_PALACE_STATE: CLASS_FACT,
     KIND_SYNTHESIS: CLASS_SYNTHESIS,
     KIND_INTERPRETATION: CLASS_INTERPRETATION,
+    KIND_PRODUCT_INTERPRETATION: CLASS_INTERPRETATION,
 }
 
 #: Kinds minted outside this module — section 1's input echo, the foundation subsections, the period
@@ -402,6 +417,7 @@ PRODUCER_OWNERSHIP = {
     "fate_reader.claims._ontology_claims": (
         KIND_PATTERN, KIND_STAR_FAMILY, KIND_DESCRIPTIVE, KIND_PALACE_STATE),
     "fate_reader.claims._interpretation_claims": (KIND_INTERPRETATION,),
+    "fate_reader.claims._product_interpretation_claims": (KIND_PRODUCT_INTERPRETATION,),
     "fate_reader.section1.build": ("REPORT_INPUT_STRUCTURE",),
     "fate_reader.section2.build": (
         "FOUNDATION_YIN_YANG", "FOUNDATION_MENH_CUC", "FOUNDATION_TRANG_SINH"),
@@ -745,6 +761,13 @@ def interpretation_publishable(claim: "ApprovedClaim") -> tuple[bool, str]:
         return False, f"{cls.lower()} claim carries no rule id"
     if rule_id in interpretation.RULES:
         return interpretation.publishable(rule_id)
+    if rule_id in product_interpretation.RULES:
+        # A third registry, and the *shortest* gate of the three: a product interpretation rests on
+        # a named ACTIVE policy rule rather than on an edition. That is the product decision this
+        # release makes, and it is made visible here rather than by quietly widening the provenance
+        # check — the two questions stay separate, and each rule is asked only the one its registry
+        # can answer.
+        return product_interpretation.publishable(rule_id)
     rule = synthesis.RULES.get(rule_id)
     if rule is None:
         return False, f"{rule_id} is in no rule registry"
@@ -1679,6 +1702,43 @@ def _interpretation_claims(chart: dict, snapshot_id: str) -> list[ApprovedClaim]
     return out
 
 
+def _product_interpretation_claims(chart: dict, snapshot_id: str) -> list[ApprovedClaim]:
+    """The product interpretation claims for one chart — the ones that make a topic readable.
+
+    Same shape as :func:`_interpretation_claims` and deliberately so: both are ``CLASS_INTERPRETATION``,
+    both land in layer B only, and both are asked the same question by
+    :func:`interpretation_publishable`. What differs is only which registry answers.
+
+    ``source_ids`` is empty, and that is the point rather than an omission. A product interpretation
+    does not rest on a source, so naming one would be a false citation — and the gate above never
+    asks it for one, because it recognises the rule id as belonging to the product registry before
+    it reaches any provenance check.
+
+    The claim's text is *trạng thái + luận giải*: the state named, then what the policy holds it to
+    mean. The other four parts of the content model (mặt thuận, điểm cần lưu ý, nói gọn, điều kiện)
+    are not flattened into the claim — they are structured output, and
+    :mod:`fate_reader.product_synthesis` composes them per topic. A claim that concatenated all six
+    would render as one enormous sentence in every surface that prints ``text_vi``.
+    """
+    out: list[ApprovedClaim] = []
+    for firing in product_interpretation.evaluate(chart):
+        rule = firing.rule
+        text = f"{firing.state_vi} {rule.luan_giai_vi}".strip()
+        out.append(ApprovedClaim(
+            claim_id=_claim_id(KIND_PRODUCT_INTERPRETATION, firing.subject_vi,
+                               fact_ids=firing.fact_ids, rule=firing.rule_id),
+            kind=KIND_PRODUCT_INTERPRETATION,
+            text_vi=text,
+            fact_ids=firing.fact_ids,
+            rule_id=firing.rule_id,
+            rule_version=rule.rule_version,
+            source_ids=(),
+            layer_signature={"layer": synthesis.LAYER_SIGNATURE_NATAL},
+            snapshot_id=snapshot_id,
+        ))
+    return out
+
+
 def build(chart: dict, period_index: int | None = None) -> ClaimSet:
     """Every approved and rejected claim for one chart, keyed to one snapshot."""
     snapshot = canon.report_snapshot(chart, period_index)
@@ -1705,6 +1765,7 @@ def build(chart: dict, period_index: int | None = None) -> ClaimSet:
     approved_list.extend(pattern_ok)
 
     approved_list.extend(_interpretation_claims(chart, snapshot_id))
+    approved_list.extend(_product_interpretation_claims(chart, snapshot_id))
 
     rejected = list(synth_no)
     rejected.extend(pattern_no)
