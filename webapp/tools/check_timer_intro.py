@@ -288,21 +288,28 @@ def test_persistence(browser, base_url: str) -> None:
     value = page.eval_on_selector("#tm-intro", "el => el.value")
     check("the introduction is still there after a reload", value == "Lời giới thiệu đã gõ.", value)
 
-    # Loading a chain from the library replaces the whole chain, and the introduction is part of it.
-    page.evaluate("""() => { document.getElementById("tm-tab-library").click(); }""")
+    # Loading a chain from Explore replaces the whole chain, and the introduction is part of it.
+    # There are no built-in chains any more, so this only has something to assert when the database
+    # holds at least one chain someone saved without an introduction.
+    page.evaluate("""() => { document.getElementById("tm-tab-explore").click(); }""")
     page.wait_for_timeout(300)
     loaded = page.evaluate(
         """() => {
-            const btn = document.querySelector("#tm-presets .tm-card-actions button");
+            const cards = [...document.querySelectorAll("#tm-explore .tm-card")];
+            const btn = cards.length ? cards[0].querySelector(".tm-card-actions button") : null;
             if (!btn) { return null; }
             btn.click();
             return document.getElementById("tm-intro").value;
         }"""
     )
     if loaded is None:
-        check("a built-in chain clears the introduction", True, "no presets served; skipped")
+        check("loading a saved chain replaces the introduction", True, "Explore is empty; skipped")
     else:
-        check("loading a built-in chain clears the introduction", loaded == "", repr(loaded))
+        check(
+            "loading a saved chain replaces the introduction",
+            loaded != "Lời giới thiệu đã gõ.",
+            repr(loaded),
+        )
     page.close()
 
 

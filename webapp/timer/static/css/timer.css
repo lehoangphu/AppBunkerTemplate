@@ -496,13 +496,19 @@
   color: var(--accent);
 }
 
-/* --- Library -------------------------------------------------------------- */
+/* --- Yours and Explore ---------------------------------------------------- */
 
 .tm-purpose-filter {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
   margin: 0.5rem 0 0.7rem;
+}
+
+/* The filter is not drawn when there is nothing to filter, so it must not leave its margin
+   behind — an empty control that still pushes the cards down reads as a rendering fault. */
+.tm-purpose-filter:empty {
+  margin: 0;
 }
 
 .tm-chip {

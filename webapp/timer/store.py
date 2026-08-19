@@ -1,9 +1,18 @@
 """Reading and writing saved chains.
 
-One owner's chains are the whole query surface: list them, save one, delete one. Saving is an
-**upsert keyed on (owner, name)** so pressing Save twice with the same name updates the chain the
-user is looking at instead of quietly filling their list with duplicates — which is what "save this
-layout so I can reopen it later" means in practice.
+There are two query surfaces, and the difference between them is the whole of Timer's sharing model:
+
+* **Yours** — :func:`list_chains`, scoped to one owner. These are the chains that owner may edit,
+  overwrite and delete.
+* **Explore** — :func:`list_public_chains`, every chain anyone has saved. It is a read-only view:
+  nothing here can be written through, because both :func:`save_chain` and :func:`delete_chain`
+  carry the owner in their WHERE clause rather than trusting a chain id.
+
+Saving is an **upsert keyed on (owner, name)** so pressing Save twice with the same name updates the
+chain the user is looking at instead of quietly filling their list with duplicates — which is what
+"save this layout so I can reopen it later" means in practice. It is also what makes "use someone
+else's chain" safe: loading a chain from Explore and saving it writes a *new* row under the person
+who saved it, and can never touch the original.
 """
 
 from __future__ import annotations
@@ -32,10 +41,26 @@ MAX_INTRO = 2000
 # running, so a passage longer than about a minute would still be being read when the timer it
 # introduces has finished. 500 characters is roughly that minute at the rate it is read.
 MAX_STEP_INTRO = 500
+# How many chains Explore returns. Explore is "everything in the system", which is unbounded by
+# definition, so it is bounded here rather than in the client: one oversized response would cost
+# every visitor the page's first paint, and nobody scrolls two hundred cards.
+MAX_PUBLIC = 200
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def display_owner(email: str) -> str:
+    """The name shown beside a chain in Explore.
+
+    Only the part before the ``@`` is published. Explore is visible to anyone who opens the app,
+    including signed-out visitors, and a full address on a public page is a mailable address — the
+    point of the credit is "who made this", which the local part answers on its own.
+    """
+    if not isinstance(email, str):
+        return ""
+    return email.split("@", 1)[0][:64]
 
 
 def _clean_text(value, limit: int) -> str:
@@ -75,7 +100,7 @@ def clean_intro(raw) -> str:
     return _clean_text(raw, MAX_INTRO)
 
 
-def _row_to_chain(row) -> dict:
+def _row_to_chain(row, viewer: str = "") -> dict:
     try:
         steps = json.loads(row.steps)
     except (TypeError, ValueError):
@@ -86,6 +111,10 @@ def _row_to_chain(row) -> dict:
         "purpose": row.purpose,
         "intro": row.intro or "",
         "steps": steps if isinstance(steps, list) else [],
+        "owner": display_owner(row.owner_email),
+        # Whether the person looking at this row may edit it. The client uses it to decide which
+        # buttons a card gets; the server never trusts it back, so it is a hint, not a permission.
+        "mine": bool(viewer) and row.owner_email == viewer,
         "createdAt": row.created_at.isoformat() if row.created_at else None,
         "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
     }
@@ -100,7 +129,23 @@ def list_chains(owner: str) -> list[dict]:
         .order_by(schema.chains.c.updated_at.desc())
     )
     with db.get_engine().connect() as connection:
-        return [_row_to_chain(row) for row in connection.execute(statement)]
+        return [_row_to_chain(row, owner) for row in connection.execute(statement)]
+
+
+def list_public_chains(viewer: str = "") -> list[dict]:
+    """Every chain in the system, most recently updated first — what Explore shows.
+
+    ``viewer`` only decides which rows come back marked ``mine``; it never filters. A signed-out
+    visitor sees the same chains as everyone else, which is the point of the section.
+    """
+    schema.ensure_schema()
+    statement = (
+        select(schema.chains)
+        .order_by(schema.chains.c.updated_at.desc())
+        .limit(MAX_PUBLIC)
+    )
+    with db.get_engine().connect() as connection:
+        return [_row_to_chain(row, viewer) for row in connection.execute(statement)]
 
 
 def save_chain(owner: str, name: str, purpose: str, steps: list[dict], intro: str = "") -> dict:
@@ -144,6 +189,8 @@ def save_chain(owner: str, name: str, purpose: str, steps: list[dict], intro: st
         "purpose": purpose,
         "intro": intro,
         "steps": steps,
+        "owner": display_owner(owner),
+        "mine": True,
         "createdAt": created_at.isoformat() if created_at else None,
         "updatedAt": now.isoformat(),
     }

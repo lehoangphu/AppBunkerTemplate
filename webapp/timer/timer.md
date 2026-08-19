@@ -5,7 +5,8 @@ its `+` / `−` buttons, optionally type an **introduction** to be read aloud fi
 once, and the app reads the introduction and then walks the chain: each timer is **announced out
 loud** as it begins, **its own introduction is read slowly**, and when it runs out a **temple bell
 rings for ten seconds** to close it before the next one starts. Chains can be saved by purpose —
-yoga, meditation, a workout — and reopened later.
+yoga, meditation, a workout — reopened later, and **browsed**: **Của bạn / Yours** is what you made
+and may change, **Khám phá / Explore** is what everybody made and may only be used.
 
 Built for the phone: the run controls stick to the top, the **add timer** button is pinned to the
 bottom of the screen, and the whole interface is bilingual (Vietnamese by default, English on a
@@ -23,14 +24,16 @@ on that timer's own card and read as that timer starts, while it counts down.
 webapp/timer/
   __init__.py                 blueprint (url_prefix=/timer, own static folder), registers the API
   api.py                      the JSON endpoints and the capability flags
-  presets.py                  the built-in chains, in code, bilingual
   schema.py                   the one table, created lazily
-  store.py                    queries over it: list / upsert / delete
+  store.py                    queries over it: yours / everyone's / upsert / delete
   timer.md                    this file
   templates/timer/index.html  the page
   static/css/timer.css        every rule prefixed `tm-`
-  static/js/timer.js          the whole app: chain editing, the run engine, the library
+  static/js/timer.js          the whole app: chain editing, the run engine, Yours and Explore
 ```
+
+**There is no `presets.py`.** Timer used to ship seven built-in chains in code; they were removed
+along with the Library tab. See [Yours and Explore](#yours-and-explore).
 
 Verified by two dev-only checks, neither of them in `requirements.txt`:
 
@@ -49,14 +52,14 @@ with the accent `#0e7490`.
 
 **The countdown is entirely client-side.** A chain of timers needs no server to tick, and putting
 the clock on the server would make every step boundary depend on a round trip. So `timer.js` owns
-the whole run, and the server only ever does two things: hand out the built-in chains, and store
-the ones a signed-in user saves. That is also what makes the two capabilities degrade cleanly — with
-no database and no sign-in the app still runs timers perfectly.
+the whole run, and the server only ever stores the chains people save and hands them back. That is
+also what makes the two capabilities degrade cleanly — with no database and no sign-in the app still
+runs timers perfectly.
 
 **A chain is a flat list of steps**, `{label, seconds, intro}`. Interval training (Tabata, HIIT,
-Pomodoro) is expanded into that flat list by `presets._round` rather than modelled as a loop, because
-the flat list is exactly what the user edits and reorders on screen; a loop would be a second concept
-to explain and to render.
+Pomodoro) is built as that flat list rather than modelled as a loop, because the flat list is
+exactly what the user edits and reorders on screen; a loop would be a second concept to explain and
+to render.
 
 ### The run engine is deadline-based, not a decremented counter
 
@@ -293,8 +296,8 @@ or from the reading's completion callback, so there is only one path to get wron
 `localStorage["timer-intro"]`, beside the working chain, so it is not retyped after a reload. It is
 also **part of a saved chain** (`intro` on `timer_chains`): a warm-up routine and a meditation want
 different words said before them, so the introduction belongs to the chain rather than to the user.
-Loading anything from the Library replaces the introduction along with the steps — a built-in chain
-has none, so it clears.
+Loading a chain from Yours or Explore replaces the introduction along with the steps — a chain saved
+without one clears it.
 
 If the browser has no `speechSynthesis` at all, the chain starts immediately and the page says why
 (*"Trình duyệt này không đọc được văn bản, nên chuỗi sẽ chạy ngay."*). A capability may only ever
@@ -309,9 +312,10 @@ All under `/timer`. Everything returns JSON except the page itself.
 | Method | Path | Purpose |
 | ------ | ---- | ------- |
 | `GET` | `/timer` | The page (also `/timer/`, no redirect — `strict_slashes=False`). |
-| `GET` | `/timer/config` | Capabilities + the built-in chains. |
-| `GET` | `/timer/api/chains` | The signed-in user's saved chains, newest first. |
-| `POST` | `/timer/api/chains` | Save (or update) a chain. |
+| `GET` | `/timer/config` | Capabilities and the editor's ceilings. |
+| `GET` | `/timer/api/chains` | **Yours** — the signed-in user's saved chains, newest first. |
+| `GET` | `/timer/api/chains/explore` | **Explore** — every chain in the system, newest first. |
+| `POST` | `/timer/api/chains` | Save (or update) a chain of your own. |
 | `DELETE` | `/timer/api/chains/<chain_id>` | Delete one of your own chains. |
 
 ### `GET /timer/config`
@@ -324,22 +328,40 @@ All under `/timer`. Everything returns JSON except the page itself.
   "maxSteps": 60,
   "maxSeconds": 86399,
   "maxIntro": 2000,           // characters of the chain's spoken introduction
-  "maxStepIntro": 500,        // …and of each timer's own
-  "presets": [ { "id": "yoga", "nameEn": …, "nameVi": …, "purposeEn": …, "purposeVi": …,
-                 "steps": [ {"labelEn": …, "labelVi": …, "seconds": 300} ], "totalSeconds": 2280 } ]
+  "maxStepIntro": 500         // …and of each timer's own
 }
 ```
 
-The presets ride along with the config so a cold start is one request, and so the purpose list can
-render before any storage call has been attempted. Always `200`.
+Always `200`. It carries **no chains** — there are no built-in ones, and both lists are fetched
+separately so a database that is slow or down cannot delay the editor appearing.
 
 ### `GET /timer/api/chains`
 
-`200 { "chains": [ {id, name, purpose, intro, steps, createdAt, updatedAt} ], "canSave": bool }`.
+`200 { "chains": [ {id, name, purpose, intro, steps, owner, mine, createdAt, updatedAt} ],
+"canSave": bool }`.
 
 A signed-out visitor gets `{"chains": [], "canSave": false}` rather than a `401`: to the page,
 "nothing saved" and "cannot save" are the same empty state, and looking is not an error. `503` when
 the database is unreachable.
+
+### `GET /timer/api/chains/explore`
+
+`200 { "chains": [ {…same shape…} ] }`, most recently updated first, capped at **200**
+(`store.MAX_PUBLIC`).
+
+**No sign-in required, deliberately.** Explore is the app's only browsable content now that the
+built-in chains are gone, so requiring an account to *look* would leave a first visit staring at an
+empty screen. Editing is what needs an identity, and that is enforced on the write endpoints.
+
+* `owner` is **only the part before the `@`** of the saving account (`store.display_owner`). Explore
+  is a public page, and a full address on a public page is a mailable address; the credit line only
+  ever needed to answer "who made this".
+* `mine` is `true` for the rows belonging to whoever is asking, and is a **hint for the client's
+  buttons, never a permission** — the server re-derives ownership on every write.
+* `{"chains": []}` when there is no database, rather than a `503`: the section is genuinely empty in
+  that state and the page says so. A real failure while reading still returns `503 unavailable`, and
+  the client keeps those apart — "nobody has made a chain yet" is the one wrong thing to say about a
+  request that failed.
 
 ### `POST /timer/api/chains`
 
@@ -357,7 +379,9 @@ unusable one are the same thing to the page. The same is true of each step's own
 
 **Saving is an upsert keyed on (owner, name)**, so pressing Save twice with the same name updates
 the chain the user is looking at instead of quietly filling their list with duplicates — which is
-what "save this layout so I can reopen it" means in practice.
+what "save this layout so I can reopen it" means in practice. It is also what makes **using someone
+else's chain safe**: the key starts with the owner, so loading a chain from Explore and saving it
+writes a new row under the person who saved it and can never touch the original.
 
 ### `DELETE /timer/api/chains/<chain_id>`
 
@@ -412,8 +436,8 @@ the App Service for this app.
 
 | Capability | Flag | Missing → what the user sees |
 | ---------- | ---- | ---------------------------- |
-| Database | `persists` | Saving and the saved list are unavailable and say so. **Every timer, the built-in chains, and the whole run engine still work** — they never touch the database. |
-| Google sign-in | `signIn` / `signedIn` | Saving is closed ("sign in to save a chain"); the library still offers the built-in chains. Nothing else changes. |
+| Database | `persists` | Saving is unavailable and says so, and **both Yours and Explore are empty** — there are no built-in chains to fall back on any more. **Every timer, the editor and the whole run engine still work**; they never touch the database. |
+| Google sign-in | `signIn` / `signedIn` | Saving is closed ("sign in to save a chain") and Yours says so instead of listing. **Explore still works** — reading everyone's chains needs no identity. Nothing else changes. |
 | Web Audio | — | No closing bell. **The ten-second pause between timers still happens** — it is part of the chain's timing, not of the sound — and the run head still shows it counting down. |
 | Web Speech | — | No spoken announcement when a timer starts, and **neither introduction** — the chain starts immediately and the page says why. The bell, the display and the run are unchanged, and both introductions are still saved and still shown on screen. Also the case on a browser that has voices but none for the interface language — it then reads in whatever the default voice is. |
 | A natural voice | — | Whatever voice the engine has for the language is used; both introductions are still read, still slowly, just in a flatter voice. |
@@ -427,16 +451,56 @@ ones. The language lives in `localStorage["timer-lang"]`.
 
 ---
 
-## The built-in chains
+## Yours and Explore
 
-Seven, in `presets.py`, each carrying both languages so a preset never appears half-translated:
-**Yoga flow**, **Meditation sit**, **Pomodoro ×4**, **Tabata ×8**, **HIIT ×6**, **Evening stretch**
-and **Tea brewing**. Their purposes (Yoga, Meditation, Focus, Workout, Stretching, Kitchen) become
-the filter chips in the Library tab and the suggestions in the Purpose field.
+The page has three tabs: **Chuỗi hẹn giờ / Timer chain** (the editor), **Của bạn / Yours** and
+**Khám phá / Explore**. The last two replaced a single **Thư viện / Library** tab, and the change
+was as much a deletion as an addition.
 
-They ship in code, not in the database, for two reasons: they are the same for everybody, and they
-must still be there when there is no database — a first-time visitor with no storage configured
-should still be able to pick "Meditation" and press Start.
+### The built-in chains were removed
+
+`presets.py` held seven bilingual chains in code — Yoga flow, Meditation sit, Pomodoro ×4, Tabata ×8,
+HIIT ×6, Evening stretch, Tea brewing — and they are **gone, along with the module and the `presets`
+key in `/config`**. What the app offers to browse is now only what people actually made.
+
+That is a real trade, and it is worth being plain about which way it went:
+
+* a starter set nobody wrote is not a library, and with Explore listing everything, seven synthetic
+  chains would have sat permanently at the top of everybody's browsing;
+* the cost is that **with no database there is nothing to browse at all**. The old presets were the
+  one thing that survived a missing database. The editor and the run engine still do — which is the
+  part that matters, since the app's job is running timers — but a storage-less deployment now has
+  two empty tabs rather than a filled one.
+
+There is nothing to purge from the database: the presets only ever existed in code, so removing the
+module removed them entirely. `timer_chains` has only ever held rows people saved.
+
+### Who may change what
+
+| | Yours | Explore |
+| - | ----- | ------- |
+| Shows | the chains this account saved | every chain in the system, capped at 200 |
+| Needs sign-in to view | yes (it is defined by your identity) | no |
+| Buttons on a card | **Sử dụng / Load**, **Xoá / Delete** | **Sử dụng / Load** |
+| Credit line | purpose · steps · duration | purpose · `của <who>` / `by <who>` · steps · duration |
+
+**"Only you can edit yours" is enforced by the queries, not by the buttons.** `save_chain` is keyed
+on `(owner, name)` and `delete_chain` carries `owner_email` in its `WHERE` clause, so there is no
+request a client can make that edits or deletes a row it does not own — the missing Delete button on
+an Explore card is a courtesy, not the control. Loading someone else's chain fills the editor and
+says so (*"lưu lại sẽ tạo bản sao của riêng bạn" / "saving it makes your own copy"*), and saving it
+creates a new row owned by the person who saved it.
+
+### The purpose filter now comes from the data
+
+The filter chips above Explore, and the suggestions in the **Mục đích / Purpose** box, are built
+from the purposes people actually used — the built-in list that used to feed them is gone. The chips
+are **not drawn at all when fewer than two purposes exist**, because a filter over one value can
+only ever be a no-op, and `.tm-purpose-filter:empty` drops its margin so the hidden control leaves
+no gap behind.
+
+Both lists are refreshed together after a save or a delete: a saved chain is public the moment it
+exists, and a deleted one must not linger in Explore offering a Load that would 404.
 
 ---
 
@@ -474,8 +538,6 @@ correct bell look short.
 * **A bell interrupted by Pause does not ring again on Resume.** The remaining seconds of the pause
   still elapse — the chain's timing is unchanged — they are simply silent, because restarting a
   ten-second bell with three seconds left would ring straight over the next timer.
-* **The built-in chains carry no introductions**, of either kind. `presetSteps()` already reads
-  `introVi`/`introEn` per step, so adding them to `presets.py` needs no client change.
 * **A long introduction on a short timer is cut off**, by the bell that ends that timer. A timer's
   introduction is meant to open it, not to fill it.
 * **No spoken announcement on resume.** Only a *start* is announced — the first step on Start and
@@ -487,7 +549,16 @@ correct bell look short.
 * **No notification when the tab is closed.** The clock is in the page; if the browser evicts it
   entirely, nothing fires. The wake lock and the deadline-based clock cover sleeping and
   backgrounding, not termination.
-* **Saved chains are private to their owner** and cannot be shared or exported.
+* **Every saved chain is public.** Saving publishes to Explore; there is no private or unlisted
+  option, and no way to remove one from Explore except by deleting it. A per-chain visibility flag is
+  the obvious next thing to want.
+* **Explore is capped at 200 chains and has no paging or search.** It is ordered by most recently
+  updated, so a busy system would push older chains off the end with no way to reach them. The
+  purpose chips are the only way to narrow it.
+* **Nothing is copied on Load.** Using someone else's chain fills the editor, and it only becomes
+  yours when you press Save; navigating away first loses it, exactly as with any other edit.
+* **The author's local part is shown to everyone.** `demo@example.com` appears as `demo`. It is not
+  a mailable address, but it is not anonymity either, and there is no display name to set instead.
 * **The introduction is read by the device's own voice**, so how natural it sounds is whatever the
   browser has installed. The app controls only pace, phrasing and pauses; it deliberately does not
   call a server voice, which would trade a hard dependency (network, key, latency, cost) for a

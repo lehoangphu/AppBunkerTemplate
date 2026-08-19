@@ -41,8 +41,10 @@
   <div class="tm-tabs" role="tablist" aria-label="Timer views">
     <button class="tm-tab is-active" id="tm-tab-chain" type="button" role="tab"
       aria-selected="true" aria-controls="tm-panel-chain" data-i18n="tab.chain">Chuỗi hẹn giờ</button>
-    <button class="tm-tab" id="tm-tab-library" type="button" role="tab"
-      aria-selected="false" aria-controls="tm-panel-library" data-i18n="tab.library">Thư viện</button>
+    <button class="tm-tab" id="tm-tab-yours" type="button" role="tab"
+      aria-selected="false" aria-controls="tm-panel-yours" data-i18n="tab.yours">Của bạn</button>
+    <button class="tm-tab" id="tm-tab-explore" type="button" role="tab"
+      aria-selected="false" aria-controls="tm-panel-explore" data-i18n="tab.explore">Khám phá</button>
   </div>
 
   <section class="tm-panel" id="tm-panel-chain" role="tabpanel" aria-labelledby="tm-tab-chain">
@@ -87,17 +89,26 @@
     </div>
   </section>
 
-  <section class="tm-panel" id="tm-panel-library" role="tabpanel" aria-labelledby="tm-tab-library" hidden>
-    <h2 class="tm-lib-heading" data-i18n="library.presets">Chuỗi có sẵn theo mục đích</h2>
-    <p class="tm-note" data-i18n="library.presetsHint">Chọn một chuỗi để sử dụng trong trình chỉnh sửa —
-      bạn vẫn sửa được trước khi chạy.</p>
-    <div class="tm-purpose-filter" id="tm-purpose-filter" role="group"
-      data-i18n-aria="library.filterAria" aria-label="Lọc theo mục đích"></div>
-    <ul class="tm-cards" id="tm-presets"></ul>
-
-    <h2 class="tm-lib-heading" data-i18n="library.saved">Chuỗi đã lưu của bạn</h2>
-    <p class="tm-note" id="tm-saved-note"></p>
+  <!-- Your chains: the ones this account saved, and the only ones it may change. Edit and delete
+       live here and nowhere else, which is what keeps Explore a read-only view. -->
+  <section class="tm-panel" id="tm-panel-yours" role="tabpanel" aria-labelledby="tm-tab-yours" hidden>
+    <h2 class="tm-lib-heading" data-i18n="yours.heading">Chuỗi của bạn</h2>
+    <p class="tm-note" data-i18n="yours.hint">Chỉ bạn sửa và xoá được những chuỗi này. Người khác chỉ
+      xem và dùng.</p>
+    <p class="tm-note" id="tm-saved-note" role="status" aria-live="polite"></p>
     <ul class="tm-cards" id="tm-saved"></ul>
+  </section>
+
+  <!-- Explore: every chain anyone has saved. Read-only by construction — a card here offers Load
+       and nothing else, and saving what you loaded writes a copy under your own account. -->
+  <section class="tm-panel" id="tm-panel-explore" role="tabpanel" aria-labelledby="tm-tab-explore" hidden>
+    <h2 class="tm-lib-heading" data-i18n="explore.heading">Chuỗi của mọi người</h2>
+    <p class="tm-note" data-i18n="explore.hint">Tất cả các chuỗi do người dùng tạo ra. Bạn có thể nạp
+      và chạy — lưu lại sẽ tạo bản sao của riêng bạn.</p>
+    <div class="tm-purpose-filter" id="tm-purpose-filter" role="group"
+      data-i18n-aria="explore.filterAria" aria-label="Lọc theo mục đích"></div>
+    <p class="tm-note" id="tm-explore-note" role="status" aria-live="polite"></p>
+    <ul class="tm-cards" id="tm-explore"></ul>
   </section>
 
   <!-- Pinned to the bottom of the screen, as the app was asked for: adding a timer is the one

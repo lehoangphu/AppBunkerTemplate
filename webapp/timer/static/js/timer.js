@@ -18,7 +18,8 @@
     vi: {
       "lede": "Xâu nhiều hẹn giờ lại với nhau và chạy liên tiếp — hết cái này tự sang cái kế tiếp.",
       "tab.chain": "Chuỗi hẹn giờ",
-      "tab.library": "Thư viện",
+      "tab.yours": "Của bạn",
+      "tab.explore": "Khám phá",
       "btn.start": "Bắt đầu",
       "btn.pause": "Tạm dừng",
       "btn.resume": "Tiếp tục",
@@ -70,22 +71,29 @@
       "save.unavailable": "Hiện chưa lưu được — kho lưu trữ không khả dụng.",
       "save.ok": "Đã lưu “{name}”.",
       "save.failed": "Không lưu được chuỗi.",
-      "library.presets": "Chuỗi có sẵn theo mục đích",
-      "library.presetsHint": "Chọn một chuỗi để sử dụng trong trình chỉnh sửa — bạn vẫn sửa được trước khi chạy.",
-      "library.filterAria": "Lọc theo mục đích",
-      "library.saved": "Chuỗi đã lưu của bạn",
-      "library.savedEmpty": "Bạn chưa lưu chuỗi nào.",
-      "library.savedSignIn": "Hãy đăng nhập để lưu và mở lại các chuỗi của bạn.",
-      "library.savedUnavailable": "Chuỗi đã lưu hiện không khả dụng.",
-      "library.all": "Tất cả",
+      "yours.heading": "Chuỗi của bạn",
+      "yours.hint": "Chỉ bạn sửa và xoá được những chuỗi này. Người khác chỉ xem và dùng.",
+      "yours.empty": "Bạn chưa lưu chuỗi nào.",
+      "yours.signIn": "Hãy đăng nhập để lưu và mở lại các chuỗi của bạn.",
+      "yours.unavailable": "Chuỗi đã lưu hiện không khả dụng.",
+      "explore.heading": "Chuỗi của mọi người",
+      "explore.hint": "Tất cả các chuỗi do người dùng tạo ra. Bạn có thể sử dụng và chạy — lưu lại sẽ tạo bản sao của riêng bạn.",
+      "explore.filterAria": "Lọc theo mục đích",
+      "explore.empty": "Chưa có ai tạo chuỗi nào. Hãy là người đầu tiên.",
+      "explore.unavailable": "Hiện chưa xem được các chuỗi trong hệ thống.",
+      "explore.all": "Tất cả",
+      "explore.by": "của {who}",
+      "explore.mine": "của bạn",
       "card.meta": "{n} bước · {time}",
       "confirm.delete": "Xoá chuỗi “{name}”?",
       "loaded": "Đã sử dụng “{name}”.",
+      "loadedCopy": "Đã sử dụng “{name}” — lưu lại sẽ tạo bản sao của riêng bạn.",
     },
     en: {
       "lede": "Chain several timers together and run them back to back — each one starts the next.",
       "tab.chain": "Timer chain",
-      "tab.library": "Library",
+      "tab.yours": "Yours",
+      "tab.explore": "Explore",
       "btn.start": "Start",
       "btn.pause": "Pause",
       "btn.resume": "Resume",
@@ -137,17 +145,23 @@
       "save.unavailable": "Saving is unavailable right now.",
       "save.ok": "Saved “{name}”.",
       "save.failed": "The chain could not be saved.",
-      "library.presets": "Built-in chains by purpose",
-      "library.presetsHint": "Pick one to load it into the editor — you can still change it before running.",
-      "library.filterAria": "Filter by purpose",
-      "library.saved": "Your saved chains",
-      "library.savedEmpty": "You have not saved any chains yet.",
-      "library.savedSignIn": "Sign in to save chains and reopen them later.",
-      "library.savedUnavailable": "Saved chains are unavailable right now.",
-      "library.all": "All",
+      "yours.heading": "Your chains",
+      "yours.hint": "Only you can edit or delete these. Everyone else can view and use them.",
+      "yours.empty": "You have not saved any chains yet.",
+      "yours.signIn": "Sign in to save chains and reopen them later.",
+      "yours.unavailable": "Saved chains are unavailable right now.",
+      "explore.heading": "Everyone's chains",
+      "explore.hint": "Every chain people have made. Load one and run it — saving it makes your own copy.",
+      "explore.filterAria": "Filter by purpose",
+      "explore.empty": "Nobody has made a chain yet. Be the first.",
+      "explore.unavailable": "Chains are unavailable right now.",
+      "explore.all": "All",
+      "explore.by": "by {who}",
+      "explore.mine": "yours",
       "card.meta": "{n} steps · {time}",
       "confirm.delete": "Delete the chain “{name}”?",
       "loaded": "Loaded “{name}”.",
+      "loadedCopy": "Loaded “{name}” — saving it makes your own copy.",
     },
   };
 
@@ -208,15 +222,17 @@
   const saveBtn = document.getElementById("tm-save");
   const saveNote = document.getElementById("tm-save-note");
   const purposeList = document.getElementById("tm-purposes");
-  const presetsEl = document.getElementById("tm-presets");
+  const exploreEl = document.getElementById("tm-explore");
   const savedEl = document.getElementById("tm-saved");
   const savedNote = document.getElementById("tm-saved-note");
+  const exploreNote = document.getElementById("tm-explore-note");
   const filterEl = document.getElementById("tm-purpose-filter");
   const langButtons = Array.prototype.slice.call(document.querySelectorAll(".tm-lang-btn"));
 
   const tabs = {
     chain: { btn: document.getElementById("tm-tab-chain"), panel: document.getElementById("tm-panel-chain") },
-    library: { btn: document.getElementById("tm-tab-library"), panel: document.getElementById("tm-panel-library") },
+    yours: { btn: document.getElementById("tm-tab-yours"), panel: document.getElementById("tm-panel-yours") },
+    explore: { btn: document.getElementById("tm-tab-explore"), panel: document.getElementById("tm-panel-explore") },
   };
 
   // --- State -----------------------------------------------------------------
@@ -237,7 +253,10 @@
   let seq = 0;
   let chain = [];
   let capabilities = { persists: false, signIn: false, signedIn: false };
-  let presets = [];
+  // Every chain in the system, which is what Explore shows. There are no built-in chains any more:
+  // the app browses what people actually made, and nothing else.
+  let exploreChains = [];
+  let exploreState = "loading";
   let savedChains = [];
   let purposeFilter = "";
 
@@ -1409,27 +1428,7 @@
     persistChain();
   }
 
-  // --- Library ---------------------------------------------------------------
-  function presetName(preset) {
-    return lang === "en" ? (preset.nameEn || preset.nameVi) : (preset.nameVi || preset.nameEn);
-  }
-
-  function presetPurpose(preset) {
-    return lang === "en" ? (preset.purposeEn || preset.purposeVi) : (preset.purposeVi || preset.purposeEn);
-  }
-
-  function presetSteps(preset) {
-    return (preset.steps || []).map(function (step) {
-      return {
-        label: lang === "en" ? (step.labelEn || step.labelVi) : (step.labelVi || step.labelEn),
-        // Built-in chains carry no introductions today; reading the field anyway means one can be
-        // added to a preset without touching the client.
-        intro: lang === "en" ? (step.introEn || step.introVi || "") : (step.introVi || step.introEn || ""),
-        seconds: step.seconds,
-      };
-    });
-  }
-
+  // --- Yours and Explore -----------------------------------------------------
   function card(title, meta, actions) {
     const li = document.createElement("li");
     li.className = "tm-card";
@@ -1456,29 +1455,49 @@
     return btn;
   }
 
+  function chainSeconds(item) {
+    return (item.steps || []).reduce(function (sum, step) { return sum + (step.seconds || 0); }, 0);
+  }
+
+  function openChain(item, isCopy) {
+    loadSteps(item.steps, item.intro);
+    saveName.value = item.name;
+    savePurpose.value = item.purpose || "";
+    showTab("chain");
+    note(saveNote, t(isCopy ? "loadedCopy" : "loaded", { name: item.name }), false);
+  }
+
   function renderFilter() {
     filterEl.innerHTML = "";
     const purposes = [];
-    presets.forEach(function (preset) {
-      const purpose = presetPurpose(preset);
+    exploreChains.forEach(function (item) {
+      const purpose = (item.purpose || "").trim();
       if (purpose && purposes.indexOf(purpose) === -1) {
         purposes.push(purpose);
       }
     });
-    const all = [""].concat(purposes);
-    all.forEach(function (purpose) {
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "tm-chip" + (purpose === purposeFilter ? " is-active" : "");
-      chip.textContent = purpose || t("library.all");
-      chip.addEventListener("click", function () {
-        purposeFilter = purpose;
-        renderFilter();
-        renderPresets();
+    // A filter over one purpose — or none — is a control that can only ever be a no-op, so it is
+    // not drawn at all rather than shown as a single dead chip.
+    if (purposes.length < 2) {
+      purposeFilter = "";
+    } else {
+      const all = [""].concat(purposes);
+      all.forEach(function (purpose) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "tm-chip" + (purpose === purposeFilter ? " is-active" : "");
+        chip.textContent = purpose || t("explore.all");
+        chip.addEventListener("click", function () {
+          purposeFilter = purpose;
+          renderFilter();
+          renderExplore();
+        });
+        filterEl.appendChild(chip);
       });
-      filterEl.appendChild(chip);
-    });
+    }
 
+    // The purpose box on the save form suggests what other people have already filed chains under,
+    // which is the only source of purposes now that the built-in ones are gone.
     purposeList.innerHTML = "";
     purposes.forEach(function (purpose) {
       const option = document.createElement("option");
@@ -1487,51 +1506,51 @@
     });
   }
 
-  function renderPresets() {
-    presetsEl.innerHTML = "";
-    presets
-      .filter(function (preset) { return !purposeFilter || presetPurpose(preset) === purposeFilter; })
-      .forEach(function (preset) {
-        const steps = presetSteps(preset);
-        const total = steps.reduce(function (sum, step) { return sum + step.seconds; }, 0);
-        presetsEl.appendChild(card(
-          presetName(preset),
-          presetPurpose(preset) + " · " + t("card.meta", { n: steps.length, time: fmtShort(total) }),
-          [button(t("btn.load"), function () {
-            loadSteps(steps);
-            saveName.value = presetName(preset);
-            savePurpose.value = presetPurpose(preset);
-            showTab("chain");
-            note(saveNote, t("loaded", { name: presetName(preset) }), false);
-          })]
-        ));
-      });
+  function renderExplore() {
+    exploreEl.innerHTML = "";
+    if (!capabilities.persists || exploreState === "error") {
+      exploreNote.textContent = t("explore.unavailable");
+      return;
+    }
+    if (exploreState === "loading") {
+      exploreNote.textContent = "";
+      return;
+    }
+    const visible = exploreChains.filter(function (item) {
+      return !purposeFilter || (item.purpose || "").trim() === purposeFilter;
+    });
+    exploreNote.textContent = exploreChains.length ? "" : t("explore.empty");
+    visible.forEach(function (item) {
+      const who = item.mine ? t("explore.mine") : t("explore.by", { who: item.owner || "?" });
+      exploreEl.appendChild(card(
+        item.name,
+        (item.purpose ? item.purpose + " · " : "") + who + " · "
+          + t("card.meta", { n: (item.steps || []).length, time: fmtShort(chainSeconds(item)) }),
+        // Load and nothing else. Editing someone else's chain is not a button that is hidden here,
+        // it is a thing the server will not do: every write carries the owner in its WHERE clause.
+        [button(t("btn.load"), function () { openChain(item, !item.mine); })]
+      ));
+    });
   }
 
-  function renderSaved() {
+  function renderYours() {
     savedEl.innerHTML = "";
     if (!capabilities.signIn || !capabilities.signedIn) {
-      savedNote.textContent = t("library.savedSignIn");
+      savedNote.textContent = t("yours.signIn");
       return;
     }
     if (!capabilities.persists) {
-      savedNote.textContent = t("library.savedUnavailable");
+      savedNote.textContent = t("yours.unavailable");
       return;
     }
-    savedNote.textContent = savedChains.length ? "" : t("library.savedEmpty");
+    savedNote.textContent = savedChains.length ? "" : t("yours.empty");
     savedChains.forEach(function (item) {
-      const total = (item.steps || []).reduce(function (sum, step) { return sum + (step.seconds || 0); }, 0);
       savedEl.appendChild(card(
         item.name,
-        (item.purpose ? item.purpose + " · " : "") + t("card.meta", { n: (item.steps || []).length, time: fmtShort(total) }),
+        (item.purpose ? item.purpose + " · " : "")
+          + t("card.meta", { n: (item.steps || []).length, time: fmtShort(chainSeconds(item)) }),
         [
-          button(t("btn.load"), function () {
-            loadSteps(item.steps, item.intro);
-            saveName.value = item.name;
-            savePurpose.value = item.purpose || "";
-            showTab("chain");
-            note(saveNote, t("loaded", { name: item.name }), false);
-          }),
+          button(t("btn.load"), function () { openChain(item, false); }),
           button(t("btn.delete"), function () {
             if (!window.confirm(t("confirm.delete", { name: item.name }))) {
               return;
@@ -1539,7 +1558,12 @@
             fetch(BASE + "/api/chains/" + encodeURIComponent(item.id), {
               method: "DELETE",
               headers: { "Accept": "application/json" },
-            }).then(function () { loadSavedChains(); }).catch(function () { /* stays listed */ });
+            }).then(function () {
+              // Both lists move together: a chain deleted here also leaves Explore, and leaving the
+              // stale card there would offer a Load that 404s the moment it is pressed.
+              loadSavedChains();
+              loadExploreChains();
+            }).catch(function () { /* stays listed */ });
           }),
         ]
       ));
@@ -1570,22 +1594,38 @@
         signIn: !!body.signIn,
         signedIn: !!body.signedIn,
       };
-      presets = Array.isArray(body.presets) ? body.presets : [];
     }
     renderFilter();
-    renderPresets();
-    renderSaved();
+    renderExplore();
+    renderYours();
+  }
+
+  async function loadExploreChains() {
+    if (!capabilities.persists) {
+      exploreChains = [];
+      exploreState = "ready";
+      renderFilter();
+      renderExplore();
+      return;
+    }
+    const { ok, body } = await getJson(BASE + "/api/chains/explore");
+    exploreChains = (ok && body && Array.isArray(body.chains)) ? body.chains : [];
+    // A failed fetch is not an empty system, and saying "nobody has made a chain yet" when the
+    // request 503'd is the one wrong answer available here.
+    exploreState = ok ? "ready" : "error";
+    renderFilter();
+    renderExplore();
   }
 
   async function loadSavedChains() {
     if (!capabilities.signedIn || !capabilities.persists) {
       savedChains = [];
-      renderSaved();
+      renderYours();
       return;
     }
     const { ok, body } = await getJson(BASE + "/api/chains");
     savedChains = (ok && body && Array.isArray(body.chains)) ? body.chains : [];
-    renderSaved();
+    renderYours();
   }
 
   async function saveChain() {
@@ -1632,6 +1672,9 @@
     if (res.ok) {
       note(saveNote, t("save.ok", { name: name }), false);
       loadSavedChains();
+      // Saving publishes: the chain is in Explore for everyone the moment it exists, so the list
+      // the saver is looking at must not be the last one to know.
+      loadExploreChains();
     } else {
       note(saveNote, (res.body && res.body.message) || t("save.failed"), true);
     }
@@ -1667,12 +1710,13 @@
     try { window.localStorage.setItem(LANG_KEY, lang); } catch (_e) { /* ignore */ }
     applyStaticI18n();
     reflectLangButtons();
-    // The chain and library are built in JS, so they do not follow `data-i18n` and must be redrawn.
+    // The chain and the two lists are built in JS, so they do not follow `data-i18n` and must be
+    // redrawn.
     renderList();
     renderRun();
     renderFilter();
-    renderPresets();
-    renderSaved();
+    renderExplore();
+    renderYours();
     // The introduction's status line is written at runtime, so it does not follow `data-i18n`
     // either — a language switch mid-reading would otherwise leave the old language on screen.
     if (run.status === "intro") {
@@ -1736,5 +1780,8 @@
   restoreIntro();
   renderList();
   renderRun();
-  loadConfig().then(loadSavedChains);
+  loadConfig().then(function () {
+    loadSavedChains();
+    loadExploreChains();
+  });
 })();

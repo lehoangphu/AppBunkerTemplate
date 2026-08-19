@@ -1,14 +1,20 @@
 """Timer's JSON endpoints.
 
 The countdown itself is entirely client-side — a chain of timers needs no server to tick — so the
-server's only jobs are to hand out the built-in chains and to store the ones a signed-in user saves.
+server's only job is to store the chains people save and hand them back, either as **yours** (one
+owner's, editable) or as **explore** (everyone's, read-only).
+
+There are no built-in chains. Timer used to ship a code-level preset list, and the app now shows
+only what people actually made: a starter set nobody wrote is not a library, and it drowned the
+real chains in Explore. The consequence is deliberate and worth stating — with no database there is
+nothing to browse, and the app is an editor and a runner, which both still work.
 
 Two capabilities, each disabling only itself, following the platform rule:
 
-* no database -> ``persists: false``. Saving and the saved list are unavailable; the built-in
-  chains and every timer still work, because they never touch the database.
+* no database -> ``persists: false``. Saving, your list and Explore are unavailable; the editor and
+  every timer still work, because they never touch the database.
 * no sign-in  -> ``signIn: false``. There is nobody to attribute a saved chain to, so saving is
-  closed; everything else is unaffected.
+  closed. Explore still lists what others saved, because reading it needs no identity.
 
 ``get_engine()`` raises ``RuntimeError`` when no connection string is configured, which is an
 ordinary state rather than a bug, so it is caught alongside the SQLAlchemy errors — a narrower
@@ -23,7 +29,7 @@ from sqlalchemy.exc import SQLAlchemyError
 import auth
 import db
 
-from . import presets, store
+from . import store
 
 STORE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
 
@@ -48,11 +54,7 @@ def _can_persist() -> bool:
 def register_api(bp) -> None:
     @bp.route("/config")
     def config():
-        """Non-secret bootstrap: which capabilities are live, plus the built-in chains.
-
-        The presets ride along with the config so a cold start is one request rather than two, and
-        so the page can render its purpose list before any storage call has been attempted.
-        """
+        """Non-secret bootstrap: which capabilities are live, and the editor's ceilings."""
         owner = _owner()
         return jsonify(
             persists=_can_persist(),
@@ -62,7 +64,6 @@ def register_api(bp) -> None:
             maxSeconds=store.MAX_SECONDS,
             maxIntro=store.MAX_INTRO,
             maxStepIntro=store.MAX_STEP_INTRO,
-            presets=presets.as_payload(),
         )
 
     @bp.route("/api/chains")
@@ -79,6 +80,22 @@ def register_api(bp) -> None:
             return jsonify(chains=store.list_chains(owner), canSave=True)
         except STORE_ERRORS:
             return _error("unavailable", "Saved chains are unavailable right now.", 503)
+
+    @bp.route("/api/chains/explore")
+    def explore_chains():
+        """Every chain anyone has saved — the Explore section.
+
+        Deliberately open to signed-out visitors: Explore is the app's only browsable content now
+        that the built-in chains are gone, and requiring an account to *look* would leave a first
+        visit with an empty screen. Editing is what needs an identity, and that is enforced on the
+        write endpoints rather than here.
+        """
+        if not _can_persist():
+            return jsonify(chains=[])
+        try:
+            return jsonify(chains=store.list_public_chains(_owner()))
+        except STORE_ERRORS:
+            return _error("unavailable", "Chains are unavailable right now.", 503)
 
     @bp.route("/api/chains", methods=["POST"])
     def create_chain():
