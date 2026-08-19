@@ -1,0 +1,860 @@
+/* USER_READING_MODE — the progressive-disclosure reading.
+ *
+ * Mobile-first (§26): the base rules are the phone layout, and the two-then-three column desktop
+ * layout arrives at breakpoints. Everything is prefixed `fru-` so it cannot collide with the
+ * existing `fr-` audit presentation, which stays exactly as it is while the flag is off.
+ *
+ * §54 is the load-bearing rule here: the six layers a reader meets — overview card, reading
+ * content, Nói gọn, Bát Tự, technical evidence, method/source — must not share one typography.
+ * They are separated by weight, size, colour and background, and technical evidence recedes until
+ * it is opened. If every layer looks the same, progressive disclosure is only a click count.
+ */
+
+.fru {
+  --fru-ink: #16181d;
+  --fru-ink-soft: #4a5160;
+  --fru-ink-faint: #6b7280;
+  --fru-line: #e3e6ec;
+  --fru-line-soft: #eef0f4;
+  --fru-bg: #ffffff;
+  --fru-bg-soft: #f7f8fa;
+  --fru-bg-tech: #f2f4f7;
+  --fru-accent: #7b3fa0;
+  --fru-accent-soft: #f3ecf8;
+  --fru-now: #b3541e;
+  --fru-now-soft: #fdf1e8;
+  --fru-radius: 14px;
+  --fru-gap: 1rem;
+
+  color: var(--fru-ink);
+  font-size: 16px;
+  line-height: 1.6;
+  padding: 0 0 4rem;
+}
+
+.fru *:focus-visible {
+  outline: 3px solid var(--fru-accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.fru-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- gate ---------- */
+
+.fru-gate {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 2rem 1.25rem;
+}
+
+.fru-gate-title {
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin: 0 0 0.35rem;
+}
+
+.fru-gate-lede {
+  color: var(--fru-ink-soft);
+  margin: 0 0 1.5rem;
+}
+
+.fru-form-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+
+.fru-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.fru-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--fru-ink-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* 16px minimum is not a style choice: below it, iOS zooms the page on focus regardless of the
+ * platform viewport lock, which is exactly the pinch-zoom behaviour the platform disables. */
+.fru-input {
+  font-size: 16px;
+  font-family: inherit;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid var(--fru-line);
+  border-radius: 10px;
+  background: var(--fru-bg);
+  color: var(--fru-ink);
+  min-height: 44px;
+}
+
+.fru-submit,
+.fru-btn {
+  font-size: 1rem;
+  font-family: inherit;
+  font-weight: 600;
+  min-height: 48px;
+  padding: 0.8rem 1.4rem;
+  border: 0;
+  border-radius: 12px;
+  background: var(--fru-accent);
+  color: #fff;
+  cursor: pointer;
+  width: 100%;
+}
+
+.fru-btn {
+  background: var(--fru-bg-soft);
+  color: var(--fru-ink);
+  border: 1px solid var(--fru-line);
+  width: auto;
+}
+
+/* ---------- loading / error ---------- */
+
+.fru-loading,
+.fru-error {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 4rem 1.25rem;
+  text-align: center;
+}
+
+.fru-spinner {
+  width: 2.4rem;
+  height: 2.4rem;
+  margin: 0 auto 1rem;
+  border: 3px solid var(--fru-line);
+  border-top-color: var(--fru-accent);
+  border-radius: 50%;
+  animation: fru-spin 0.9s linear infinite;
+}
+
+@keyframes fru-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fru-spinner { animation-duration: 3s; }
+}
+
+.fru-loading-text {
+  color: var(--fru-ink-soft);
+}
+
+.fru-error-title {
+  font-size: 1.2rem;
+  margin: 0 0 0.5rem;
+}
+
+.fru-error-text {
+  color: var(--fru-ink-soft);
+  margin: 0 0 1.25rem;
+}
+
+/* ---------- head ---------- */
+
+.fru-head {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: calc(0.7rem + var(--safe-top, 0px)) 1rem 0.7rem;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--fru-line);
+}
+
+.fru-head-id { flex: 1; min-width: 0; }
+
+.fru-head-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fru-head-sub {
+  font-size: 0.82rem;
+  color: var(--fru-ink-faint);
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fru-back,
+.fru-nav-toggle {
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 0.7rem;
+  border: 1px solid var(--fru-line);
+  border-radius: 10px;
+  background: var(--fru-bg);
+  color: var(--fru-ink);
+  cursor: pointer;
+}
+
+.fru-nav-toggle-bars,
+.fru-nav-toggle-bars::before,
+.fru-nav-toggle-bars::after {
+  display: block;
+  width: 17px;
+  height: 2px;
+  background: var(--fru-ink);
+  border-radius: 2px;
+  content: "";
+}
+
+.fru-nav-toggle-bars { position: relative; margin: 0 auto; }
+.fru-nav-toggle-bars::before { position: absolute; top: -5px; }
+.fru-nav-toggle-bars::after { position: absolute; top: 5px; }
+
+/* ---------- layout ---------- */
+
+.fru-body {
+  display: block;
+  max-width: 74rem;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+
+.fru-main { padding: 1.25rem 0 0; }
+
+/* Navigation is a disclosure sheet on a phone and a sticky rail on a desktop. Same markup, same
+ * semantics, so keyboard order and aria state do not need a second implementation. */
+.fru-nav {
+  display: none;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--fru-line);
+}
+
+.fru-nav[data-open="true"] { display: block; }
+
+.fru-nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.fru-nav-group-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fru-ink-faint);
+  margin: 0.9rem 0 0.35rem;
+}
+
+.fru-nav-link {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  font-size: 0.95rem;
+  min-height: 44px;
+  padding: 0.55rem 0.6rem;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--fru-ink);
+  cursor: pointer;
+}
+
+.fru-nav-link:hover { background: var(--fru-bg-soft); }
+
+.fru-nav-link[aria-current="true"] {
+  background: var(--fru-accent-soft);
+  color: var(--fru-accent);
+  font-weight: 600;
+}
+
+.fru-context { display: none; }
+
+/* ---------- identity ---------- */
+
+.fru-identity {
+  background: var(--fru-bg-soft);
+  border: 1px solid var(--fru-line);
+  border-radius: var(--fru-radius);
+  padding: 1rem 1.1rem;
+  margin-bottom: 1.5rem;
+}
+
+.fru-identity-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem 1rem;
+  margin: 0;
+}
+
+.fru-identity-grid dt {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fru-ink-faint);
+}
+
+.fru-identity-grid dd {
+  margin: 0.1rem 0 0;
+  font-size: 1.02rem;
+  font-weight: 600;
+}
+
+.fru-identity-now {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--fru-line);
+}
+
+.fru-now-chip {
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  background: var(--fru-now-soft);
+  color: var(--fru-now);
+  border: 1px solid rgba(179, 84, 30, 0.25);
+}
+
+/* ---------- overview ---------- */
+
+.fru-h2 {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fru-ink-faint);
+  margin: 0 0 0.6rem;
+}
+
+.fru-overview { margin-bottom: 2rem; }
+
+/* The takeaway is the largest text on the page after the title. §45's priority order made visible:
+ * a reader's eye should land on it before anything else in the section. */
+.fru-takeaway {
+  font-size: 1.18rem;
+  line-height: 1.5;
+  font-weight: 600;
+  margin: 0 0 0.9rem;
+}
+
+.fru-prose p {
+  margin: 0 0 0.8rem;
+  color: var(--fru-ink-soft);
+}
+
+.fru-status {
+  font-size: 0.85rem;
+  color: var(--fru-ink-faint);
+  font-style: italic;
+  margin: 0.5rem 0 0;
+}
+
+/* ---------- primary cards ---------- */
+
+.fru-card-grid,
+.fru-chip-grid {
+  list-style: none;
+  margin: 0 0 2rem;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.fru-card-grid { grid-template-columns: 1fr; }
+
+.fru-card {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  background: var(--fru-bg);
+  border: 1px solid var(--fru-line);
+  border-radius: var(--fru-radius);
+  padding: 1rem 1.1rem;
+  cursor: pointer;
+  color: inherit;
+}
+
+.fru-card:hover { border-color: var(--fru-accent); }
+
+.fru-card[data-now="true"] {
+  border-color: rgba(179, 84, 30, 0.4);
+  background: var(--fru-now-soft);
+}
+
+.fru-card-title {
+  font-size: 1.06rem;
+  font-weight: 700;
+  margin: 0 0 0.3rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* "Hiện tại" is a text badge, not a colour. §56 — no meaning may be carried by colour alone. */
+.fru-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.15rem 0.45rem;
+  border-radius: 5px;
+  background: var(--fru-now);
+  color: #fff;
+}
+
+.fru-card-take {
+  margin: 0 0 0.4rem;
+  color: var(--fru-ink-soft);
+  font-size: 0.95rem;
+}
+
+.fru-card-source {
+  margin: 0 0 0.6rem;
+  font-size: 0.85rem;
+  color: var(--fru-ink-faint);
+}
+
+.fru-card-more {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--fru-accent);
+}
+
+.fru-chip-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.fru-chip {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  text-align: left;
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 600;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--fru-line);
+  border-radius: 11px;
+  background: var(--fru-bg-soft);
+  color: var(--fru-ink);
+  cursor: pointer;
+}
+
+.fru-chip:hover { border-color: var(--fru-accent); }
+
+/* ---------- topic detail ---------- */
+
+.fru-topic-title {
+  font-size: 1.55rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin: 0 0 0.2rem;
+}
+
+.fru-topic-kicker {
+  color: var(--fru-ink-faint);
+  margin: 0 0 1.2rem;
+  font-size: 0.95rem;
+}
+
+.fru-block { margin: 0 0 1.6rem; }
+
+/* Nói gọn is visually a distinct object — a bordered panel, not another paragraph — because it is
+ * the one part of a section a reader is meant to be able to take away without reading the rest. */
+.fru-noigon {
+  background: var(--fru-accent-soft);
+  border-left: 4px solid var(--fru-accent);
+  border-radius: 0 var(--fru-radius) var(--fru-radius) 0;
+  padding: 1rem 1.1rem;
+}
+
+.fru-noigon-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fru-accent);
+  margin: 0 0 0.5rem;
+}
+
+.fru-noigon ul { margin: 0; padding-left: 1.1rem; }
+.fru-noigon li { margin: 0 0 0.35rem; }
+
+.fru-bazi {
+  background: var(--fru-bg-soft);
+  border: 1px solid var(--fru-line);
+  border-radius: var(--fru-radius);
+  padding: 0.95rem 1.05rem;
+}
+
+.fru-bazi-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fru-ink-faint);
+  margin: 0 0 0.5rem;
+}
+
+.fru-bazi ul { margin: 0 0 0.6rem; padding-left: 1.1rem; }
+.fru-bazi li { margin: 0 0 0.25rem; font-size: 0.93rem; }
+
+.fru-bazi-note {
+  font-size: 0.85rem;
+  color: var(--fru-ink-faint);
+  margin: 0;
+}
+
+.fru-highlight {
+  font-size: 0.92rem;
+  font-weight: 600;
+  padding: 0.6rem 0.8rem;
+  border-radius: 10px;
+  background: var(--fru-bg-soft);
+  border: 1px dashed var(--fru-line);
+  margin: 0 0 1.2rem;
+}
+
+.fru-related {
+  list-style: none;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.fru-related button {
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-align: left;
+  min-height: 44px;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--fru-line);
+  border-radius: 10px;
+  background: none;
+  color: var(--fru-accent);
+  cursor: pointer;
+  width: 100%;
+}
+
+/* ---------- technical evidence (level 3) ---------- */
+
+/* It recedes: smaller, greyer, on a flat background, and closed. Opening it is a decision the
+ * reader makes, and the styling should make clear it is optional before they make it. */
+.fru-evidence {
+  margin: 1.75rem 0 0;
+  border-top: 1px solid var(--fru-line);
+  padding-top: 1rem;
+}
+
+.fru-evidence-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 600;
+  min-height: 48px;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--fru-line);
+  border-radius: 11px;
+  background: var(--fru-bg-soft);
+  color: var(--fru-ink-soft);
+  cursor: pointer;
+  text-align: left;
+}
+
+.fru-evidence-toggle:hover {
+  border-color: var(--fru-accent);
+  color: var(--fru-ink);
+}
+
+.fru-evidence-caret {
+  display: inline-block;
+  transition: transform 0.15s ease;
+}
+
+.fru-evidence-toggle[aria-expanded="true"] .fru-evidence-caret {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fru-evidence-caret { transition: none; }
+}
+
+.fru-evidence-body {
+  background: var(--fru-bg-tech);
+  border-radius: var(--fru-radius);
+  padding: 1rem 1.05rem;
+  margin-top: 0.5rem;
+  font-size: 0.9rem;
+  color: var(--fru-ink-soft);
+}
+
+.fru-evidence-intro {
+  margin: 0 0 1rem;
+  font-size: 0.85rem;
+  color: var(--fru-ink-faint);
+}
+
+.fru-evidence-group { margin: 0 0 1.1rem; }
+
+.fru-evidence-group h4 {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--fru-ink);
+  margin: 0 0 0.4rem;
+}
+
+.fru-evidence-group ul { margin: 0; padding-left: 1.1rem; }
+.fru-evidence-group li { margin: 0 0 0.22rem; }
+
+.fru-facets-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--fru-ink);
+  margin: 0 0 0.5rem;
+}
+
+.fru-facets {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+  margin: 0 0 1.4rem;
+}
+
+.fru-facet-group {
+  padding: 0.7rem 0.85rem;
+  background: rgba(255, 255, 255, 0.7);
+  border-radius: 10px;
+}
+
+.fru-facet-scope {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--fru-ink);
+  margin: 0 0 0.4rem;
+}
+
+.fru-facet-list { margin: 0; }
+
+.fru-facet {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  font-size: 0.82rem;
+  padding: 0.16rem 0;
+  border-bottom: 1px dotted rgba(0, 0, 0, 0.07);
+}
+
+.fru-facet:last-child { border-bottom: 0; }
+.fru-facet dt { color: var(--fru-ink-soft); }
+.fru-facet dd { margin: 0; }
+.fru-facet-state { color: var(--fru-ink-faint); white-space: nowrap; text-align: right; }
+
+/* ---------- decade timeline ---------- */
+
+/* Horizontal and scrollable on a phone (§26), so the whole life fits on one line and the current
+ * decade can be scrolled to rather than hunted for (§50). */
+.fru-timeline {
+  display: flex;
+  gap: 0.55rem;
+  overflow-x: auto;
+  padding: 0.25rem 0 1rem;
+  margin: 0 -1rem 1.25rem;
+  padding-left: 1rem;
+  padding-right: 1rem;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+}
+
+.fru-tl-item {
+  flex: 0 0 auto;
+  scroll-snap-align: center;
+  min-width: 6.4rem;
+  min-height: 60px;
+  font-family: inherit;
+  text-align: center;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--fru-line);
+  border-radius: 12px;
+  background: var(--fru-bg);
+  color: var(--fru-ink);
+  cursor: pointer;
+}
+
+.fru-tl-item[data-now="true"] {
+  border-color: var(--fru-now);
+  background: var(--fru-now-soft);
+  font-weight: 700;
+}
+
+.fru-tl-item[aria-current="true"] {
+  border-color: var(--fru-accent);
+  box-shadow: inset 0 0 0 1px var(--fru-accent);
+}
+
+.fru-tl-age { display: block; font-size: 0.95rem; font-weight: 700; }
+.fru-tl-years { display: block; font-size: 0.72rem; color: var(--fru-ink-faint); }
+.fru-tl-now { display: block; font-size: 0.66rem; font-weight: 700; color: var(--fru-now); }
+
+.fru-decade-detail {
+  border: 1px solid var(--fru-line);
+  border-radius: var(--fru-radius);
+  padding: 1.1rem;
+}
+
+.fru-decade-detail[data-now="true"] {
+  border-color: rgba(179, 84, 30, 0.4);
+  background: var(--fru-now-soft);
+}
+
+.fru-activated {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.fru-activated li {
+  font-size: 0.85rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: 999px;
+  background: var(--fru-bg);
+  border: 1px solid var(--fru-line);
+}
+
+/* ---------- method & sources ---------- */
+
+.fru-method-rows { margin: 0 0 1.25rem; }
+
+.fru-method-rows div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--fru-line-soft);
+  font-size: 0.92rem;
+}
+
+.fru-method-rows dt { color: var(--fru-ink-faint); }
+.fru-method-rows dd { margin: 0; font-weight: 600; text-align: right; }
+
+.fru-method-notes {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: var(--fru-ink-soft);
+  font-size: 0.9rem;
+}
+
+.fru-method-notes li { margin: 0 0 0.5rem; }
+
+/* ---------- tablet ---------- */
+
+@media (min-width: 40rem) {
+  .fru-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fru-chip-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .fru-identity-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .fru-facets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---------- desktop: nav / reading / context (§25) ---------- */
+
+@media (min-width: 64rem) {
+  .fru-body {
+    display: grid;
+    grid-template-columns: 15rem minmax(0, 1fr) 15rem;
+    gap: 2rem;
+    align-items: start;
+    padding: 0 1.5rem;
+  }
+
+  .fru-nav {
+    display: block;
+    position: sticky;
+    top: 5rem;
+    border-bottom: 0;
+    max-height: calc(100vh - 7rem);
+    overflow-y: auto;
+  }
+
+  .fru-nav-toggle { display: none; }
+
+  .fru-context {
+    display: block;
+    position: sticky;
+    top: 5rem;
+    background: var(--fru-bg-soft);
+    border: 1px solid var(--fru-line);
+    border-radius: var(--fru-radius);
+    padding: 1rem;
+  }
+
+  .fru-context-list { margin: 0; }
+
+  .fru-context-list div {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--fru-line);
+  }
+
+  .fru-context-list div:last-child { border-bottom: 0; }
+
+  .fru-context-list dt {
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--fru-ink-faint);
+  }
+
+  .fru-context-list dd {
+    margin: 0.15rem 0 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+  }
+
+  .fru-main { padding-top: 2rem; }
+  .fru-timeline { margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; }
+  .fru-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fru-topic-title { font-size: 1.9rem; }
+  .fru-takeaway { font-size: 1.28rem; }
+}

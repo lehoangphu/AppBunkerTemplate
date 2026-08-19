@@ -13,3 +13,6 @@ antenv/
 # Fate Reader audit artefacts — regenerate with tools/fate_reader_audit_artifacts.py and
 # tools/fate_reader_cleanroom.py; they are build output, not source.
 webapp/audit-artifacts/
+
+# Fate Reader UX review package — screenshots and reports for human review, not source.
+.ux_package/

@@ -3422,6 +3422,8 @@ existed, and with it a main-resource outage costs nothing.
 | `ACS_EMAIL_SENDER` | the verified sender address emails are sent from | `.env`, App Service |
 | `ACS_EMAIL_BACKUP_CONNECTION_STRING` | a second ACS email resource, used when the primary fails to accept or deliver | `.env`, App Service |
 | `ACS_EMAIL_BACKUP_SENDER` | the backup resource's **own** verified sender — a sender is verified per resource, so this pairs with the line above and the primary's address will not work here | `.env`, App Service |
+| `FATE_READER_NEW_FRAMEWORK` | which **pipeline** computes the astrology. Off by default. | `.env`, App Service |
+| `FATE_READER_USER_READING_UI` | which **presentation** is shown — the overview-first reading (`USER_READING_MODE`) or the existing technical one. Off by default. Presentation only: it cannot change a reading, and it is deliberately a separate variable from the line above so a layout change and a semantics change can never look the same from outside. | `.env`, App Service |
 
 The luna and Azure Speech credentials are already on the App Service, so the reading and the chat's
 server-token voice dictation work in production out of the box. Saving lights up wherever the database
@@ -6622,3 +6624,132 @@ The mutations are injected into the **catalogue** and adopted into a real subsec
 construction. A mutation caught at construction proves only that the producer is careful; the point
 of §9 is that the *document* audit catches an upstream mistake it did not make itself.
 
+
+## The user reading experience — `user_reading.py`, `vocabulary.py`
+
+Everything above makes the report **correct**. This makes it **readable**, and it does so without
+touching any of it.
+
+The problem it solves is measurable rather than aesthetic. On the main fixture the deterministic
+document is **1,034 lines**, of which **300** carry a token written for a machine
+(`[DECADE#4] cung Mệnh an tại MAO`, `• DIEN_TRACH (STRUCTURAL_OVERLAY)`, `DAY_MASTER`) and **266**
+are bare star placements. A reader who wants to know about their career has no route to it. That is
+not a defect in the engine — an auditor needs exactly those tokens — it is the absence of a
+presentation layer.
+
+```
+composition.build_report(chart)            ← the one authoritative semantic report
+        │
+        ├── authority._new_document()      → AUDIT_TECHNICAL_MODE  (/api/report, PDF)
+        │
+        └── user_reading.build()           → USER_READING_MODE     (/api/user-reading)
+                    │
+                    └── vocabulary.humanise()   engine token → reader word
+```
+
+### The rule the whole layer is built on
+
+**It selects, groups, orders, summarises and re-words. It never decides what is true.** Every
+substantive sentence a reader sees is one of exactly three things:
+
+1. an approved claim's own `text_vi`, looked up by claim id;
+2. an approved layer-B interpretation line;
+3. an approved `PlainSummary`;
+
+plus deterministic editorial sentences that only **count and name** those — which is what §10 of the
+brief means by "deterministic editorial summaries of approved FACT claims". There is no fourth
+category, and in particular there is no model: `user_reading.py` imports no LLM and makes no network
+call, so the entire experience is the deterministic floor rather than a narrative with one.
+
+### `vocabulary.py` — one table, read in both directions
+
+`humanise()` rewrites a line for a reader; `scan()` reports any engine token still in it. Both read
+the **same** table, and that symmetry is the point: a term added to the vocabulary is automatically
+audited, and a term the audit can find is automatically translatable. The failure where the UI grows
+a new leak the internal-term test does not know to look for cannot happen quietly.
+
+The tables are taken from the engine's canonical maps — `synthesis.BRANCH_CODES` /
+`BRANCH_NAMES_VI`, `synthesis.PALACE_NAMES_BY_CODE`, `period_context.ACTIVATION_TYPES`,
+`relevance.BAZI_DOMAINS`, `ten_gods.LABELS` — never from a copy written for the UI. A second,
+drifting copy of "what `MENH` is called" is how a presentation layer starts telling a different story
+from the engine underneath it.
+
+One subtlety worth keeping: the token boundary is `(?<![A-Z0-9_])`, not `\b`. `_` is a word
+character, so `\b` cheerfully matches `MENH` inside `CORE_MENH` and leaves a half-translated
+identifier behind.
+
+### Where the content comes from
+
+| Reader-facing thing | Source | Rule it satisfies |
+| ------------------- | ------ | ----------------- |
+| Takeaway | palaces from `facets_checked` + admitted claim count | §10 — editorial summary of FACT claims |
+| Overview | the section's own approved layer-B line, then a deterministic structural sentence naming stars and configurations | §47 — a composer, not three claims concatenated |
+| Nói gọn | 2–4 bullets, each a count or naming of admitted claims | §11 — derives from the allowed claim set only |
+| Bát Tự | up to 3 cross-check lines, prefix-folded, plus one note | §14, §48, §52 |
+| Evidence facets | `Subsection.facets_checked`, grouped by palace | §12 — proves each step was *checked* |
+| Evidence groups | admitted claims bucketed by the `kind` the engine already stamped | §12/§37 — a lookup, not a second classifier |
+
+`facets_checked` deserves the emphasis. It is the engine's record that each of the nine facets of the
+palace formula was examined, **including the ones that found nothing** — and "we looked and found
+nothing" is a different statement from "we did not look". Collapsing them into a blank row would
+quietly downgrade the strongest claim this report makes about itself, so the evidence panel renders
+the state of every facet in words.
+
+### Two levels over the wire, and why
+
+`/api/user-reading` returns levels 1–2 (identity, overview, eight primary cards, secondary set,
+timeline, current decade, current year). It carries **no** `technicalLinesVi`, no subsection layers
+and no claim catalogue — 76 KB against the audit document's 247 KB.
+
+`/api/user-reading/evidence` returns level 3 for one topic, and **checks `readingId`**: a detail
+request that does not match the reading on screen is refused with `409` rather than answered from a
+freshly built one. That check is why this is a separate route rather than a bigger first payload.
+Lazy loading a fragment is only safe if the fragment cannot come from a different reading than the
+overview it appears beneath, and an evidence panel quietly describing another chart would be
+invisible to a reader and to any test that only checks status codes.
+
+Both routes go through `authority.build_authoritative_composition()`, which was added for this and is
+the **only** accessor handing out the composed report's live builder objects. The presentation layer
+deliberately does not call `composition.build_report` itself: that would be a second place deciding
+which pipeline a reader is served, and the two would eventually disagree.
+
+### The flag is presentation, and is not the other flag
+
+`FATE_READER_USER_READING_UI` selects the layout. `FATE_READER_NEW_FRAMEWORK` selects the astrology.
+They are deliberately **not** merged into one "mode", because a single switch that moved both would
+make "we changed the presentation" and "we changed the reading" indistinguishable from outside —
+which is the one thing this codebase has consistently refused to allow.
+
+Default **off**. With it off, `fate_reader.index()` is byte for byte the call that was there before,
+and `/fate_reader/reading` 404s.
+
+### Measured
+
+```powershell
+cd webapp
+python tools\check_fate_reader_user_reading.py --grid 600 --json ..\.ux_package\ux_600_chart_results.json
+python tools\fate_reader_ux_screenshots.py      # needs a dev server with both flags on
+python tools\fate_reader_ux_package.py
+```
+
+| Measured (fixture: nữ 06/05/1987 10:00, viewing 2026) | Current UI | User reading |
+| ----------------------------------------------------- | ---------- | ------------ |
+| Visible lines on first load | 1,034 | **50** |
+| Raw internal terms visible | 300 | **0** |
+| Star facts visible before expansion | 266 | **0** |
+| Primary choices offered | 0 | **8** |
+| Technical panels expanded by default | all | **0** |
+| Interactions to Sự nghiệp / current decade / current year | — | **1 / 1 / 1** |
+
+| Invariant | Result |
+| --------- | ------ |
+| `semantic_snapshot_id`, `provenance_hash`, `report_build_id`, registry hash | **unchanged**, flag off vs on, 8 charts |
+| Claim catalogue | **unchanged** |
+| Reader strings audited for engine tokens (8 charts) | **21,524**, leaks **0** |
+| Checks in `check_fate_reader_user_reading.py` | **41/41** |
+| Mutations M1–M15 | **15/15 killed** |
+| Existing `check_fate_reader.py` | **passes unchanged** |
+
+Nothing was deleted to achieve the line count. Every technical line the audit document renders is
+still reachable through level 3, grouped, which is the difference between progressive disclosure and
+simply showing less.

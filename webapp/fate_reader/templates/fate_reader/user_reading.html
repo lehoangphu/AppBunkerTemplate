@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+
+{#
+  USER_READING_MODE — the progressive-disclosure reading.
+
+  This page renders a server-owned UserReadingViewModel and does not transform the technical report
+  (§27). It fetches /api/user-reading for levels 1–2 and /api/user-reading/evidence for level 3,
+  which is why nothing here needs to know what a claim, a palace or a relevance set is.
+
+  It is served only when FATE_READER_USER_READING_UI is on. With the flag off the app renders
+  fate_reader/index.html exactly as before, untouched.
+#}
+
+{% block title %}Lá số của bạn — Fate Reader{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('fate_reader.static', filename='css/fate_reader_user.css') }}" />
+{% endblock %}
+
+{% block content %}
+<main class="fru" data-screen="form">
+
+  {# ---------- 1. Birth input. Deliberately small: it is a doorway, not a feature. ---------- #}
+  <section class="fru-gate" id="fru-gate" aria-labelledby="fru-gate-title">
+    <h1 id="fru-gate-title" class="fru-gate-title">Lá số của bạn</h1>
+    <p class="fru-gate-lede">Nhập ngày sinh dương lịch, giờ sinh và giới tính để lập lá số.</p>
+
+    <form class="fru-form" id="fru-form" novalidate>
+      <div class="fru-form-row">
+        <label class="fru-field">
+          <span class="fru-label">Ngày</span>
+          <input class="fru-input" id="fru-day" name="day" type="number" inputmode="numeric"
+                 min="1" max="31" value="6" required autocomplete="off" />
+        </label>
+        <label class="fru-field">
+          <span class="fru-label">Tháng</span>
+          <input class="fru-input" id="fru-month" name="month" type="number" inputmode="numeric"
+                 min="1" max="12" value="5" required autocomplete="off" />
+        </label>
+        <label class="fru-field">
+          <span class="fru-label">Năm</span>
+          <input class="fru-input" id="fru-year" name="year" type="number" inputmode="numeric"
+                 min="1900" max="2100" value="1987" required autocomplete="off" />
+        </label>
+      </div>
+      <div class="fru-form-row">
+        <label class="fru-field">
+          <span class="fru-label">Giờ sinh</span>
+          <input class="fru-input" id="fru-hour" name="hour" type="number" inputmode="numeric"
+                 min="0" max="23" value="10" required autocomplete="off" />
+        </label>
+        <label class="fru-field">
+          <span class="fru-label">Giới tính</span>
+          <select class="fru-input" id="fru-gender" name="gender">
+            <option value="nữ" selected>Nữ</option>
+            <option value="nam">Nam</option>
+          </select>
+        </label>
+        <label class="fru-field">
+          <span class="fru-label">Năm xem</span>
+          <input class="fru-input" id="fru-view-year" name="viewYear" type="number"
+                 inputmode="numeric" min="1900" max="2100" value="2026" autocomplete="off" />
+        </label>
+      </div>
+      <button class="fru-submit" type="submit">Lập lá số</button>
+    </form>
+  </section>
+
+  {# ---------- 2. Loading. §57 — reading-oriented, never internal processing steps. ---------- #}
+  <section class="fru-loading" id="fru-loading" hidden aria-live="polite">
+    <div class="fru-spinner" aria-hidden="true"></div>
+    <p class="fru-loading-text">Đang lập lá số và chuẩn bị phần luận giải…</p>
+  </section>
+
+  {# ---------- 3. Error. §58 — controlled, never invented content. ---------- #}
+  <section class="fru-error" id="fru-error" hidden role="alert">
+    <h2 class="fru-error-title">Chưa hiển thị được bản đọc</h2>
+    <p class="fru-error-text" id="fru-error-text"></p>
+    <button class="fru-btn" type="button" id="fru-error-back">Quay lại</button>
+  </section>
+
+  {# ---------- 4. The reading ---------- #}
+  <div class="fru-reading" id="fru-reading" hidden>
+
+    <header class="fru-head">
+      <button class="fru-back" type="button" id="fru-back" hidden>← Tổng quan</button>
+      <div class="fru-head-id">
+        <h1 class="fru-head-title" id="fru-identity-title">Lá số của bạn</h1>
+        <p class="fru-head-sub" id="fru-identity-sub"></p>
+      </div>
+      <button class="fru-nav-toggle" type="button" id="fru-nav-toggle"
+              aria-expanded="false" aria-controls="fru-nav">
+        <span class="fru-nav-toggle-bars" aria-hidden="true"></span>
+        <span class="fru-sr">Mục lục</span>
+      </button>
+    </header>
+
+    <div class="fru-body">
+
+      {# Left — sticky topic navigation on desktop, a slide-down sheet on mobile (§25/§26). #}
+      <nav class="fru-nav" id="fru-nav" aria-label="Mục lục bản đọc">
+        <ol class="fru-nav-list" id="fru-nav-list"></ol>
+      </nav>
+
+      {# Centre — reading content. #}
+      <div class="fru-main" id="fru-main">
+
+        <section class="fru-pane" id="fru-pane-overview" data-pane="overview">
+          <section class="fru-identity" aria-labelledby="fru-ident-h">
+            <h2 class="fru-sr" id="fru-ident-h">Thông tin lá số</h2>
+            <dl class="fru-identity-grid" id="fru-identity-facts"></dl>
+            <div class="fru-identity-now" id="fru-identity-now"></div>
+          </section>
+
+          <section class="fru-overview" aria-labelledby="fru-ov-h">
+            <h2 class="fru-h2" id="fru-ov-h">Tổng quan</h2>
+            <p class="fru-takeaway" id="fru-ov-takeaway"></p>
+            <div class="fru-prose" id="fru-ov-prose"></div>
+            <p class="fru-status" id="fru-ov-status"></p>
+          </section>
+
+          <section class="fru-cards" aria-labelledby="fru-cards-h">
+            <h2 class="fru-h2" id="fru-cards-h">Chọn một chủ đề</h2>
+            <ul class="fru-card-grid" id="fru-card-grid"></ul>
+          </section>
+
+          <section class="fru-secondary" aria-labelledby="fru-sec-h">
+            <h2 class="fru-h2" id="fru-sec-h">Khám phá thêm</h2>
+            <ul class="fru-chip-grid" id="fru-secondary-grid"></ul>
+          </section>
+        </section>
+
+        <section class="fru-pane" id="fru-pane-topic" data-pane="topic" hidden></section>
+        <section class="fru-pane" id="fru-pane-decades" data-pane="decades" hidden></section>
+        <section class="fru-pane" id="fru-pane-method" data-pane="method" hidden></section>
+        <section class="fru-pane" id="fru-pane-chart" data-pane="chart" hidden></section>
+      </div>
+
+      {# Right — a small standing context panel. §25 — never logs, never source ids. #}
+      <aside class="fru-context" id="fru-context" aria-label="Bối cảnh lá số">
+        <dl class="fru-context-list" id="fru-context-list"></dl>
+      </aside>
+    </div>
+  </div>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('fate_reader.static', filename='js/fate_reader_user.js') }}" defer></script>
+{% endblock %}
