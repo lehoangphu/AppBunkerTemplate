@@ -61,6 +61,7 @@ def register_api(bp) -> None:
             maxSteps=store.MAX_STEPS,
             maxSeconds=store.MAX_SECONDS,
             maxIntro=store.MAX_INTRO,
+            maxStepIntro=store.MAX_STEP_INTRO,
             presets=presets.as_payload(),
         )
 

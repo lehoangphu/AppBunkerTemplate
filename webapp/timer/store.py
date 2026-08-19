@@ -27,6 +27,11 @@ MAX_LABEL = 80
 # The introduction is spoken, so its ceiling is a length someone would sit and listen to: 2000
 # characters is roughly three minutes of speech at the rate the page reads it.
 MAX_INTRO = 2000
+# A *timer's* own introduction is shorter, and deliberately so: the chain's is a welcome someone
+# sits and listens to before anything runs, while a timer's opens a countdown that is already
+# running, so a passage longer than about a minute would still be being read when the timer it
+# introduces has finished. 500 characters is roughly that minute at the rate it is read.
+MAX_STEP_INTRO = 500
 
 
 def _now() -> datetime:
@@ -59,6 +64,7 @@ def clean_steps(raw) -> list[dict]:
             continue
         steps.append({
             "label": _clean_text(item.get("label", ""), MAX_LABEL),
+            "intro": _clean_text(item.get("intro", ""), MAX_STEP_INTRO),
             "seconds": min(seconds, MAX_SECONDS),
         })
     return steps

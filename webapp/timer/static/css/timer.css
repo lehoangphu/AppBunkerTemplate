@@ -130,6 +130,17 @@
   opacity: 0.5;
 }
 
+/* The closing bell is a pause between two timers, not a timer, so it reads as quieter: the clock
+   drops back to the ordinary text colour and the bar fills in a muted accent. Without that, ten
+   seconds of bell look exactly like a ten-second step. */
+.tm-run.is-bell .tm-now-time {
+  color: var(--muted);
+}
+
+.tm-run.is-bell .tm-progress-fill {
+  background: color-mix(in srgb, var(--accent) 40%, var(--line));
+}
+
 /* --- Buttons -------------------------------------------------------------- */
 
 .tm-btn {
@@ -343,6 +354,44 @@
   font-size: 0.8rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* --- A timer's own spoken introduction ------------------------------------ */
+
+/* What this timer is for, read aloud slowly when it starts — distinct from the chain's
+   introduction, which is read once before anything runs. It is last in the card because it is the
+   only field that can run to several lines, and putting it above the dials would push the control
+   the user reaches most often off the bottom of a phone screen. */
+.tm-item-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-top: 0.55rem;
+}
+
+.tm-item-intro-label {
+  font-size: 0.7rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tm-item-intro-box {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  /* 16px minimum, like every other field here: a sub-16px input zooms iOS on focus regardless of
+     the platform-wide viewport lock. */
+  font-size: 1rem;
+  line-height: 1.35;
+  padding: 0.45rem 0.55rem;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 3.4rem;
+  color-scheme: light dark;
 }
 
 .tm-empty,

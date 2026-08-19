@@ -2,13 +2,18 @@
 
 A chain of countdowns that run one after another. You build a list of timers, adjust each one with
 its `+` / `−` buttons, optionally type an **introduction** to be read aloud first, press **Start**
-once, and the app reads the introduction and then walks the chain: when a timer reaches zero it
-sounds, the next one begins and is **announced out loud**. Chains can be saved by purpose — yoga,
-meditation, a workout — and reopened later.
+once, and the app reads the introduction and then walks the chain: each timer is **announced out
+loud** as it begins, **its own introduction is read slowly**, and when it runs out a **temple bell
+rings for ten seconds** to close it before the next one starts. Chains can be saved by purpose —
+yoga, meditation, a workout — and reopened later.
 
 Built for the phone: the run controls stick to the top, the **add timer** button is pinned to the
 bottom of the screen, and the whole interface is bilingual (Vietnamese by default, English on a
 toggle).
+
+**There are two introductions and they are different things.** The *chain's* is typed once above
+the list and read before anything runs, and the first countdown waits for it. A *timer's* is typed
+on that timer's own card and read as that timer starts, while it counts down.
 
 ---
 
@@ -27,9 +32,12 @@ webapp/timer/
   static/js/timer.js          the whole app: chain editing, the run engine, the library
 ```
 
-Verified by `webapp/tools/check_timer_intro.py` — dev-only, drives a real Chromium through
-Playwright (**not** in `requirements.txt`). See
-[Reading an introduction before the chain](#reading-an-introduction-before-the-chain).
+Verified by two dev-only checks, neither of them in `requirements.txt`:
+
+| Tool | Covers | Driver |
+| ---- | ------ | ------ |
+| `webapp/tools/check_timer_intro.py` | the **chain's** introduction: the chain waiting for it, Skip, Reset, a silent engine, no engine at all | Playwright |
+| `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing bell**: the reading order and rates, the ten-second wait, one bell after a long sleep, Reset silencing it | Chrome over the DevTools protocol |
 
 Registered in `webapp/app.py` (`app.register_blueprint(timer_bp)`), listed in `webapp/registry.py`
 as a `SubApp` owned by `lequocan2001@gmail.com`, and given the PWA initials `TM` in `webapp/pwa.py`
@@ -45,10 +53,10 @@ the whole run, and the server only ever does two things: hand out the built-in c
 the ones a signed-in user saves. That is also what makes the two capabilities degrade cleanly — with
 no database and no sign-in the app still runs timers perfectly.
 
-**A chain is a flat list of steps**, `{label, seconds}`. Interval training (Tabata, HIIT, Pomodoro)
-is expanded into that flat list by `presets._round` rather than modelled as a loop, because the flat
-list is exactly what the user edits and reorders on screen; a loop would be a second concept to
-explain and to render.
+**A chain is a flat list of steps**, `{label, seconds, intro}`. Interval training (Tabata, HIIT,
+Pomodoro) is expanded into that flat list by `presets._round` rather than modelled as a loop, because
+the flat list is exactly what the user edits and reorders on screen; a loop would be a second concept
+to explain and to render.
 
 ### The run engine is deadline-based, not a decremented counter
 
@@ -68,6 +76,25 @@ advance sets `endsAt += next.seconds * 1000` — carried from the previous deadl
 
 On `visibilitychange` back to visible, `tick()` runs immediately and the wake lock is re-acquired
 (the system drops it when the page is hidden).
+
+#### A run has two phases, and one deadline covers both
+
+`run.phase` is which half of a step the deadline belongs to: `"step"` is the timer itself, `"bell"`
+is the ten-second closing bell that follows it. `advanceOnce()` crosses exactly one boundary —
+step → bell → next step, or step → bell → done for the last one — and `tick()` calls it until the
+deadline is in the future again.
+
+Putting the bell **on the same deadline** rather than on a `setTimeout` is what makes the pause as
+drift-free as the countdown, and what makes a phone that was asleep for two minutes walk out of it
+correctly instead of waking into a bell that should have finished long ago.
+
+**`advanceOnce()` is deliberately silent** — it returns which boundary it crossed and makes no
+sound. `tick()` then rings, or announces, for the boundary it *landed* on. That is the whole reason
+the split exists: a tab throttled through four steps used to fire four transitions, which with a
+ten-second bell would mean four bells struck on top of each other the instant a pocketed phone woke
+up. Only the last one is real, and only the last one is heard.
+
+A zero-second step cannot spin that loop, because the bell always adds ten seconds to the deadline.
 
 ### The dials
 
@@ -107,16 +134,52 @@ Hours, minutes and seconds are three identical `.tm-dial` controls per timer.
 * Countdowns and dial values use `font-variant-numeric: tabular-nums`; without it the clock jitters
   as digit widths change, which is the most noticeable flaw a clock built from a proportional font
   can have.
+* **The closing bell reads as a pause, not a step**: `.tm-run` carries `is-bell`, which drops the
+  clock back to the ordinary text colour and fills the progress bar in a muted accent, and the run
+  head says *"Chuông kết thúc · {timer}"*. The timer that just ended shows as done and nothing is
+  marked current, because the bell sits between two timers rather than inside either. Without that,
+  ten seconds of bell look exactly like a ten-second step.
+* The chain total names **both** numbers — the timers' own total and the total including one bell
+  after each of them. A thirty-step chain is five minutes longer than the sum of its timers, and
+  that is the number someone plans a session around.
 * Every text input is **≥16 px**, or iOS zooms the page on focus regardless of the platform-wide
   viewport lock.
 
 ### Sound and screen
 
-The end of a step is audible (two short beeps; three at the end of the chain) and vibrates where
-supported. The `AudioContext` is created on the **Start click**, never at load: a browser will not
-let a page make noise before a gesture, and a context built at load time stays `suspended`, giving a
-chain that runs in complete silence. A screen wake lock is requested while running and released on
-pause, finish or reset.
+Every timer is closed by a **temple bell that rings for ten seconds**, and the next timer only
+starts once it has rung out — the chain deliberately has that pause in it. It replaced the two short
+beeps that used to mark a step boundary and the three that marked the end of the chain: a beep
+followed by a ten-second bell is clutter, and the bell *is* the boundary now. The last timer is
+closed by one too; the chain simply finishes when it ends.
+
+The `AudioContext` is created on the **Start click**, never at load: a browser will not let a page
+make noise before a gesture, and a context built at load time stays `suspended`, giving a chain that
+runs in complete silence. A screen wake lock is requested while running and released on pause,
+finish or reset.
+
+#### The bell is synthesised, not a file
+
+A struck bronze bell is a set of **inharmonic** partials over a long decay, so `ringBell()` builds
+one: seven partials at the classic bell ratios (`0.5, 1, 1.19, 1.5, 2, 2.66, 3.42` × 220 Hz), each
+with its own decay so the bright ones fall away first and the low hum is what rings on, plus a short
+filtered noise burst for the strike itself.
+
+Three details are load-bearing, and each is a way the same ten seconds can sound wrong:
+
+* **Two oscillators per partial, ±0.6 Hz apart.** Real bells beat slowly as their modes drift
+  against each other; one oscillator per partial is a synthesiser holding a chord.
+* **The strike transient.** Without it the bell fades in rather than being hit, which is the
+  difference between a bell and a drone.
+* **A single sine with a slow release is not a bell at all** — that was the first thing tried.
+
+It is synthesised rather than shipped as an audio file because a ten-second recording is a few
+hundred KB fetched over the network at exactly the moment the app must not be waiting for anything,
+and because the app has no other assets to keep in step with a cache version.
+
+`stopBell()` ramps the whole voice down over 180 ms and stops its nodes, and is called by **pause**
+and **reset**: a ten-second tail that outlives the run it belongs to is the one way this sound could
+become annoying.
 
 ### Saying the start of every timer
 
@@ -136,6 +199,11 @@ each later one as the chain advances to it.
   `vi → vi-VN` and `en → en-US`. A voice is only forced when the engine actually has one for that
   language; assigning a wrong-language voice makes it read Vietnamese with English phonetics, which
   is worse than letting `utterance.lang` steer the default.
+* **A natural voice is preferred.** `voiceScore()` ranks the candidates for that language and puts a
+  voice whose name contains *Natural*, *Neural*, *Premium* or *Enhanced* above even an exact region
+  match, then a non-`localService` voice above a device one. The older formant voices read a
+  paragraph of Vietnamese in a flat, robotic register, which is precisely what an introduction must
+  not sound like — and both introductions go through the same picker, so the chain's benefits too.
 * **Web Speech, not a server voice.** It needs no network, no key and no latency. `getVoices()` is
   asked for once at load and again on `voiceschanged`, because most engines return an empty list
   until they have loaded and the *first* announcement is the one that matters most.
@@ -143,10 +211,36 @@ each later one as the chain advances to it.
   phone; every later announcement comes from a timer with no gesture behind it and would be blocked
   had the engine never been used.
 * A `cancel()` immediately followed by `speak()` is dropped by Chrome, so when something is already
-  talking the new utterance is queued **80 ms** later. Pause and Reset call `stopSpeech()`, so a
-  step that has been abandoned does not keep talking.
+  talking the new utterance is queued **80 ms** later. Pause and Reset call `stopIntro()`, and so
+  does the start of a bell — the timer is over, so an introduction still being read is over with it,
+  and the bell should not have to compete with the tail of a long one.
 * Speech is a nicety and never load-bearing: every call is wrapped, and a browser with no
   `speechSynthesis` runs exactly as before.
+
+### Each timer's own introduction
+
+Every timer card carries a free-text **introduction** — what that timer is for, in the user's own
+words — read aloud **as that timer starts**, right after the announcement and at `INTRO_RATE`. It is
+capped at **500 characters** (`store.MAX_STEP_INTRO`, mirrored as `MAX_STEP_INTRO` in `timer.js`
+and published as `maxStepIntro` on `/timer/config`).
+
+**It is shorter than the chain's 2000 on purpose.** The chain's introduction is a welcome someone
+sits and listens to before anything runs; a timer's opens a countdown that is *already running*, so
+a passage longer than about a minute would still be being read when the timer it introduces has
+finished.
+
+**The announcement and the introduction are one reading, not two.** `announceStart()` builds a
+single chunk list — the announcement first at rate 1, then `chunkIntro()` of the introduction at
+`INTRO_RATE` — and hands it to `speakChunks()`, the same machinery the chain's introduction uses.
+That matters for a reason that is easy to miss: **a chunk's watchdog starts when its utterance is
+queued**, so an introduction started alongside the announcement would spend the announcement's
+several seconds counting down its own patience and could cancel itself mid-sentence. Chained, each
+chunk is spoken only once the one before it has ended.
+
+The field sits at the bottom of its card because it is the only one that can run to several lines,
+and putting it above the dials would push the control reached most often off the bottom of a phone
+screen. It is saved with the chain — in `localStorage` while it is being edited, and in the stored
+steps when the chain is saved — so a chain reopened next week still explains itself.
 
 ### Reading an introduction before the chain
 
@@ -229,7 +323,8 @@ All under `/timer`. Everything returns JSON except the page itself.
   "signedIn": false,          // this visitor is signed in
   "maxSteps": 60,
   "maxSeconds": 86399,
-  "maxIntro": 2000,           // characters of spoken introduction
+  "maxIntro": 2000,           // characters of the chain's spoken introduction
+  "maxStepIntro": 500,        // …and of each timer's own
   "presets": [ { "id": "yoga", "nameEn": …, "nameVi": …, "purposeEn": …, "purposeVi": …,
                  "steps": [ {"labelEn": …, "labelVi": …, "seconds": 300} ], "totalSeconds": 2280 } ]
 }
@@ -248,11 +343,12 @@ the database is unreachable.
 
 ### `POST /timer/api/chains`
 
-Body `{ "name": "...", "purpose": "...", "intro": "...", "steps": [{"label": "...", "seconds": 300}] }`.
+Body `{ "name": "...", "purpose": "...", "intro": "...",
+        "steps": [{"label": "...", "intro": "...", "seconds": 300}] }`.
 
 `intro` is optional and defaults to `""` — a chain with nothing to say simply starts. Anything that
 is not a string is stored as `""` rather than rejected, because an absent introduction and an
-unusable one are the same thing to the page.
+unusable one are the same thing to the page. The same is true of each step's own `intro`.
 
 * `201 { "chain": {...} }`
 * `400 invalid_request` — empty name, or no step with a positive duration
@@ -281,7 +377,9 @@ spoken introduction, `''` when there is none), `steps` (JSON text), `created_at`
 
 The steps are JSON rather than a child table on purpose: a chain is only ever read, written and
 deleted **whole** — nothing ever asks "which chains contain a 90-second step" — so a child table
-would buy nothing and cost a join on every read.
+would buy nothing and cost a join on every read. Each step is `{label, intro, seconds}`, and that is
+why a **timer's** introduction needed no migration at all while the **chain's** did: one is another
+key inside that JSON blob, the other is a column.
 
 `schema.ensure_schema()` creates it **lazily on first use** and caches the result, so the app still
 starts and serves pages when the database is unreachable, and treats "already exists" as success so
@@ -294,10 +392,11 @@ time. The presence of the column is the gate and the statement is `ADD COLUMN IF
 is safe on every start and safe for two workers to run at once; existing rows backfill to `''`.
 
 Ceilings enforced in `store.py` (and mirrored in the client): **60** steps, **86399** seconds per
-step, 120-character names, 80-character labels, **2000**-character introduction (roughly three
-minutes of speech at the rate the page reads it). `store.clean_steps` drops anything unusable — a
-non-integer duration, zero or negative seconds, a non-object — and a chain that ends up with no
-steps is rejected as a client bug rather than stored.
+step, 120-character names, 80-character labels, a **2000**-character chain introduction (roughly
+three minutes of speech at the rate the page reads it) and a **500**-character introduction per
+timer. `store.clean_steps` drops anything unusable — a non-integer duration, zero or negative
+seconds, a non-object — and a chain that ends up with no steps is rejected as a client bug rather
+than stored.
 
 ---
 
@@ -315,8 +414,9 @@ the App Service for this app.
 | ---------- | ---- | ---------------------------- |
 | Database | `persists` | Saving and the saved list are unavailable and say so. **Every timer, the built-in chains, and the whole run engine still work** — they never touch the database. |
 | Google sign-in | `signIn` / `signedIn` | Saving is closed ("sign in to save a chain"); the library still offers the built-in chains. Nothing else changes. |
-| Web Audio | — | No beeps; the chain still advances and the display still updates. |
-| Web Speech | — | No spoken announcement when a timer starts, and **no introduction** — the chain starts immediately and the page says why. The beeps, the display and the run are unchanged. Also the case on a browser that has voices but none for the interface language — it then reads in whatever the default voice is. |
+| Web Audio | — | No closing bell. **The ten-second pause between timers still happens** — it is part of the chain's timing, not of the sound — and the run head still shows it counting down. |
+| Web Speech | — | No spoken announcement when a timer starts, and **neither introduction** — the chain starts immediately and the page says why. The bell, the display and the run are unchanged, and both introductions are still saved and still shown on screen. Also the case on a browser that has voices but none for the interface language — it then reads in whatever the default voice is. |
+| A natural voice | — | Whatever voice the engine has for the language is used; both introductions are still read, still slowly, just in a flatter voice. |
 | Screen Wake Lock | — | The screen may sleep during a run or a reading; the deadline-based clock is still correct when it wakes. |
 | `localStorage` | — | The working chain, the introduction and the language choice are not remembered between visits; everything else is unaffected. |
 
@@ -340,14 +440,48 @@ should still be able to pick "Meditation" and press Start.
 
 ---
 
+## Verifying it
+
+```powershell
+cd webapp
+python app.py                                        # in one shell
+python tools\check_timer_intro.py                    # the chain's introduction (Playwright)
+python tools\check_timer_bell.py http://localhost:8000/timer   # a timer's, and the bell (CDP)
+```
+
+`check_timer_bell.py` drives the page in headless Chrome and asserts the things that cannot be
+checked by reading the code and that all fail quietly: a timer's introduction is read **after** its
+announcement and **at 0.78**, each timer is followed by a **ten-second bell** the next timer waits
+for, and a tab asleep through the whole chain lands on **one** bell rather than one per step. Its
+last section re-checks that the *chain's* introduction still gates the chain, because both readings
+now share `speakChunks()`.
+
+Chrome is driven straight over the DevTools protocol rather than through Playwright because this
+machine's npm registry needs credentials; `websockets` is already a dependency. The page's clock is
+**frozen and moved forward by the test**, not offset from the real one: the round trips between
+steps are worth a second or two, and adding them to the deadline the page is counting to makes a
+correct bell look short.
+
+---
+
 ## Known gaps
 
 * **No reordering.** Timers can be added, edited and removed, but not dragged into a different
   order; rebuilding a step is the workaround.
+* **The bell cannot be turned off or shortened.** Ten seconds after every timer is the app's
+  behaviour, so a 30-round interval chain gains five minutes of bells. A per-chain switch is the
+  obvious next thing to want.
+* **A bell interrupted by Pause does not ring again on Resume.** The remaining seconds of the pause
+  still elapse — the chain's timing is unchanged — they are simply silent, because restarting a
+  ten-second bell with three seconds left would ring straight over the next timer.
+* **The built-in chains carry no introductions**, of either kind. `presetSteps()` already reads
+  `introVi`/`introEn` per step, so adding them to `presets.py` needs no client change.
+* **A long introduction on a short timer is cut off**, by the bell that ends that timer. A timer's
+  introduction is meant to open it, not to fill it.
 * **No spoken announcement on resume.** Only a *start* is announced — the first step on Start and
   each later step as the chain reaches it. Resuming after a pause is not a start, so it is silent.
-* **Nothing is spoken when the chain finishes.** The end is three beeps and the done state; only
-  starts are said aloud.
+* **Nothing is spoken when the chain finishes.** The end is the last timer's bell and the done
+  state; only starts are said aloud.
 * **No repeat/loop step.** Interval chains are expanded into flat steps, so a 30-round chain is 60
   rows.
 * **No notification when the tab is closed.** The clock is in the page; if the browser evicts it
