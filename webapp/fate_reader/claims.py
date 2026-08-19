@@ -66,7 +66,15 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from . import canon, patterns, pattern_registry_v2 as v2, relations, sources, synthesis
+from . import (
+    canon,
+    interpretation,
+    patterns,
+    pattern_registry_v2 as v2,
+    relations,
+    sources,
+    synthesis,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -112,10 +120,17 @@ KIND_STAR_FAMILY = "STAR_FAMILY"
 KIND_DESCRIPTIVE = "DESCRIPTIVE_CONFIGURATION"
 KIND_PALACE_STATE = "PALACE_STATE"
 
+#: The one kind that is **not** a fact. Every kind above states where something sits or what the
+#: engine computed; this one states what a named edition says a configuration *means*. It is a
+#: separate kind rather than a flag on an existing one because :data:`KIND_CLASS` is what decides
+#: which presentation layer may carry a claim, and an interpretation that could arrive wearing a
+#: fact kind is the exact leak :data:`LAYER_ALLOWED_CLASSES` exists to stop.
+KIND_INTERPRETATION = "STAR_AT_MENH_INTERPRETATION"
+
 KINDS = (
     KIND_STAR, KIND_TRANSFORMATION, KIND_PALACE, KIND_RELATION,
     KIND_PERIOD, KIND_FLANK, KIND_VOID, KIND_SYNTHESIS, KIND_PATTERN,
-    KIND_STAR_FAMILY, KIND_DESCRIPTIVE, KIND_PALACE_STATE,
+    KIND_STAR_FAMILY, KIND_DESCRIPTIVE, KIND_PALACE_STATE, KIND_INTERPRETATION,
 )
 
 #: Which claim kind an ontology type is allowed to be published as. The mapping is total and
@@ -339,6 +354,7 @@ KIND_CLASS = {
     KIND_DESCRIPTIVE: CLASS_FACT,
     KIND_PALACE_STATE: CLASS_FACT,
     KIND_SYNTHESIS: CLASS_SYNTHESIS,
+    KIND_INTERPRETATION: CLASS_INTERPRETATION,
 }
 
 #: Kinds minted outside this module — section 1's input echo, the foundation subsections, the period
@@ -385,6 +401,7 @@ PRODUCER_OWNERSHIP = {
     "fate_reader.claims._synthesis_claims": (KIND_SYNTHESIS,),
     "fate_reader.claims._ontology_claims": (
         KIND_PATTERN, KIND_STAR_FAMILY, KIND_DESCRIPTIVE, KIND_PALACE_STATE),
+    "fate_reader.claims._interpretation_claims": (KIND_INTERPRETATION,),
     "fate_reader.section1.build": ("REPORT_INPUT_STRUCTURE",),
     "fate_reader.section2.build": (
         "FOUNDATION_YIN_YANG", "FOUNDATION_MENH_CUC", "FOUNDATION_TRANG_SINH"),
@@ -712,6 +729,13 @@ def interpretation_publishable(claim: "ApprovedClaim") -> tuple[bool, str]:
     §20's release policy, applied where it was never applied: *a pattern definition or an
     interpretation on a pending source may not be asserted*. A synthesis claim was exempt only
     because the audit resolved its rule's source through the rule itself.
+
+    Two registries are consulted, in order, and the order does not matter — a rule id lives in
+    exactly one of them. What matters is that **neither registry may vouch for a rule the other
+    owns**: :mod:`fate_reader.interpretation` applies its own status gate as well as the provenance
+    gate, because "a human accepted this rule" and "the source has an edition and a page" are
+    different questions and a rule needs both answered yes. Falling through to a generic
+    ``PROVENANCE_LOCKED`` check would answer only the second.
     """
     cls = claim_class(claim)
     if cls == CLASS_FACT:
@@ -719,6 +743,8 @@ def interpretation_publishable(claim: "ApprovedClaim") -> tuple[bool, str]:
     rule_id = getattr(claim, "rule_id", "") or ""
     if not rule_id:
         return False, f"{cls.lower()} claim carries no rule id"
+    if rule_id in interpretation.RULES:
+        return interpretation.publishable(rule_id)
     rule = synthesis.RULES.get(rule_id)
     if rule is None:
         return False, f"{rule_id} is in no rule registry"
@@ -1622,6 +1648,37 @@ def _ontology_claims(chart: dict, snapshot_id: str
     return (approved, rejected, derived_facts)
 
 
+def _interpretation_claims(chart: dict, snapshot_id: str) -> list[ApprovedClaim]:
+    """The licensed interpretation claims for one chart. Empty is the normal, healthy answer.
+
+    Everything about which rules exist, which of them may publish, and what each one says lives in
+    :mod:`fate_reader.interpretation`. This function's whole job is to turn a firing into a claim
+    that carries its rule and its source, so the gate in :func:`interpretation_publishable` can be
+    asked the same question about it as about any other non-fact claim.
+
+    The claims are built **only** from :func:`interpretation.evaluate`, which already refuses
+    unpublishable rules. Checking again here would be belt-and-braces on the wrong belt: the useful
+    guard is the one the export path applies to every claim regardless of who produced it, and that
+    is :func:`claim_contract_violations`.
+    """
+    out: list[ApprovedClaim] = []
+    for firing in interpretation.evaluate(chart):
+        rule = interpretation.RULES[firing.rule_id]
+        out.append(ApprovedClaim(
+            claim_id=_claim_id(KIND_INTERPRETATION, firing.star_vi,
+                               fact_ids=firing.fact_ids, rule=firing.rule_id),
+            kind=KIND_INTERPRETATION,
+            text_vi=firing.text_vi,
+            fact_ids=firing.fact_ids,
+            rule_id=firing.rule_id,
+            rule_version=rule.rule_version,
+            source_ids=(rule.source_id,),
+            layer_signature={"layer": synthesis.LAYER_SIGNATURE_NATAL},
+            snapshot_id=snapshot_id,
+        ))
+    return out
+
+
 def build(chart: dict, period_index: int | None = None) -> ClaimSet:
     """Every approved and rejected claim for one chart, keyed to one snapshot."""
     snapshot = canon.report_snapshot(chart, period_index)
@@ -1646,6 +1703,8 @@ def build(chart: dict, period_index: int | None = None) -> ClaimSet:
 
     pattern_ok, pattern_no, derived_facts = _ontology_claims(chart, snapshot_id)
     approved_list.extend(pattern_ok)
+
+    approved_list.extend(_interpretation_claims(chart, snapshot_id))
 
     rejected = list(synth_no)
     rejected.extend(pattern_no)

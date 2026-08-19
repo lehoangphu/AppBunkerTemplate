@@ -52,6 +52,7 @@ from dataclasses import dataclass, field
 from . import claims as fr_claims
 from . import composition as comp
 from . import composition_registry as cr
+from . import interpretation
 from . import pattern_engine_v2 as e2
 from . import palace_context as pc
 from . import relevance as rel
@@ -631,6 +632,28 @@ def _palace_context_refs(context_set: pc.NatalPalaceContextSet, palace_ids) -> t
     return tuple(refs)
 
 
+def _interpretation_claims_for(ctx: comp.CompositionContext,
+                               topic_id: str) -> list[fr_claims.ApprovedClaim]:
+    """The licensed interpretation claims this topic may carry, from the chart's own claim set.
+
+    Two conditions, and both are needed. The rule must declare this topic (§18 — a rule states which
+    topics its proposition supports, and a topic never helps itself to a rule that did not name it),
+    and the claim must be one the claim set actually built, so a rule that fires in the registry but
+    produced no claim cannot become a sentence here.
+
+    Returns ``[]`` for every topic in a ruleset with no licensed rules, which is the state the whole
+    product was in before this existed and the state it must degrade back to cleanly.
+    """
+    wanted = {f.rule_id for f in interpretation.firings_for_topic(ctx.chart, topic_id)}
+    if not wanted:
+        return []
+    out: list[fr_claims.ApprovedClaim] = []
+    for claim in ctx.catalogue.by_semantic_id.values():
+        if getattr(claim, "rule_id", "") in wanted and claim.kind == fr_claims.KIND_INTERPRETATION:
+            out.append(claim)
+    return sorted(out, key=lambda c: c.rule_id)
+
+
 def build_topic(ctx: comp.CompositionContext, slot: cr.TopicSlot,
                 context_set: pc.NatalPalaceContextSet) -> TopicComposition:
     """One topic, composed. No model is called and no astrology is computed."""
@@ -663,11 +686,25 @@ def build_topic(ctx: comp.CompositionContext, slot: cr.TopicSlot,
 
     withheld = len(migrated) - len(narrated)
 
+    # §19 — the licensed interpretation this topic may carry, if the ruleset has any for it. It is
+    # adopted into layer B and never into layer A: an interpretation is not a datum, and
+    # ``claims.LAYER_ALLOWED_CLASSES`` refuses it there. The topic "lights up" from claims rather
+    # than from hard-coded prose, so a topic with no licensed rule stays exactly as it was.
+    interp_adopter = comp._section_role(  # noqa: SLF001
+        SECTION_ID, slot.number, comp.LAYER_INTERPRETATION)
+    interp_claims: list[fr_claims.ApprovedClaim] = []
+    for claim in _interpretation_claims_for(ctx, slot.topic_id):
+        interp_claims.append(comp.adopt(ctx.catalogue, claim, adopter=interp_adopter))
+
     interpretation_lines: list[str] = [FOCUS_VI[slot.topic_id]]
     if slot.topic_id == cr.TOPIC_PERSONALITY:
         interpretation_lines.append(CROSS_REFERENCE_VI)
     if withheld:
         interpretation_lines.append(CONTEXTUAL_NOTE_VI.format(count=withheld))
+    interpretation_lines.extend(c.text_vi for c in interp_claims)
+
+    interpretation_status = (comp.INTERPRETATION_SOURCED if interp_claims
+                             else comp.INTERPRETATION_FACT_ONLY)
 
     cross_check, bazi_status = _cross_check(slot, relevance_set)
 
@@ -694,8 +731,8 @@ def build_topic(ctx: comp.CompositionContext, slot: cr.TopicSlot,
         title_vi=slot.title_vi,
         technical_claim_ids=tuple(c.claim_id for c in migrated),
         technical_lines_vi=tuple(c.text_vi for c in narrated),
-        interpretation_claim_ids=(),
-        interpretation_status=comp.INTERPRETATION_FACT_ONLY,
+        interpretation_claim_ids=tuple(c.claim_id for c in interp_claims),
+        interpretation_status=interpretation_status,
         interpretation_lines_vi=tuple(interpretation_lines),
         cross_check=cross_check,
         summary=summary,
@@ -717,7 +754,7 @@ def build_topic(ctx: comp.CompositionContext, slot: cr.TopicSlot,
         required_dependencies=required,
         resolved_dependencies=tuple(dict.fromkeys(resolved)),
         technical_complete=bool(migrated) and not topic_error,
-        interpretation_status=comp.INTERPRETATION_FACT_ONLY,
+        interpretation_status=interpretation_status,
         bazi_cross_check_status=bazi_status,
         summary_status=summary_status,
         source_pending_components=pending,
@@ -740,7 +777,7 @@ def build_topic(ctx: comp.CompositionContext, slot: cr.TopicSlot,
         ontology_concept_refs=tuple(dict.fromkeys(
             claim.concept_id for claim in migrated if claim.concept_id)),
         technical_claim_ids=tuple(c.claim_id for c in migrated),
-        interpretation_claim_ids=(),
+        interpretation_claim_ids=tuple(c.claim_id for c in interp_claims),
         bazi_relevance_refs=tuple(r.relevance_id for r in relevance_set.bazi_records),
         completeness=relevance_set.completeness,
     )

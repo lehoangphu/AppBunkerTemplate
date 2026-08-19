@@ -7037,3 +7037,128 @@ python webapp\tools\check_speech_failover.py
 Drives the real pool for failover, cooldown, auth-cooldown, the no-failover-on-400 rule and the
 all-cooling case, then mints a live token and synthesizes a line, printing which resource served
 each.
+
+
+## Interpretation Doctrine V1 — the first source-locked interpretation: `interpretation.py`
+
+The measured bottleneck was never the reading UX. `USER_READING_V2` shipped a presentation-clean
+level 1–2, and the coverage matrix still read:
+
+```
+interpretation_rich_topic_count    = 0
+interpretation_partial_topic_count = 0
+fact_only_topic_count              = 15
+```
+
+The reason is worth stating plainly, because it is not a copy problem and no amount of softer
+Vietnamese could have fixed it honestly: **the product could not produce a claim of class
+`INTERPRETATION` at all.** There was no interpretation rule registry, `claims.KIND_CLASS` mapped
+every kind to `FACT` except synthesis, and the source registry held exactly **one**
+interpretation-scope record — `FR_TUAN_TRIET_INTERPRETATION_v1.0`, itself `SOURCE_PENDING` and naming
+no work. Every topic was `FACT_ONLY` **by construction**.
+
+Worse, the whole registry was unlockable: of 28 source records, **zero** were `VERIFIED`, and every
+single one was missing `edition`, `page` *and* `table_or_section`. `interpretation_publishable`
+requires `PROVENANCE_LOCKED`, `PROVENANCE_LOCKED` requires a `VERIFIED` record, and `VERIFIED`
+requires an edition and a page. Nothing could ever have passed that gate.
+
+### What V1 adds
+
+`interpretation.py` is a registry of **atomic doctrinal propositions**, each pinned to one locatable
+passage of one named edition, and each refused publication until that pin exists.
+
+| Thing | Where |
+| ----- | ----- |
+| Rule schema + registry + audit table | `webapp/fate_reader/interpretation.py` |
+| Claim kind / class / producer | `claims.KIND_INTERPRETATION`, `claims._interpretation_claims` |
+| Publication gate | `interpretation.publishable`, consulted by `claims.interpretation_publishable` |
+| Topic admission (layer B) | `topics._interpretation_claims_for`, `topics.build_topic` |
+| Audit, oracles, mutations, package | `webapp/tools/fate_reader_interpretation_v1.py` |
+
+The source is 《紫微斗數全書》 — the classical root text both the declared VDC/TTL hybrid and the
+Trung Châu school descend from — read in the public-domain Chinese Wikisource edition, `卷一`,
+`諸星問答論`. Every `ACTIVE` rule carries the **verbatim passage** it was encoded from, so a reviewer
+checks the rendering against the text rather than against the encoder's memory.
+
+### The audit is data, not prose
+
+All fourteen chính tinh have a row in `STAR_AT_MENH_AUDIT`, including the ten that produced nothing
+publishable. A star absent from a registry looks identical to a star nobody examined.
+
+A proposition becomes `ACTIVE` only if it is **(a)** explicitly scoped to 命 / 身命 in the text,
+**(b)** a disposition rather than an outcome, rank or event, **(c)** free of any second star,
+brightness, transformation or birth-stem condition, and **(d)** safe to say to a reader about
+themselves. All four are required.
+
+| Outcome | Count | Stars |
+| ------- | ----- | ----- |
+| `ACTIVE` | 4 | Thiên Cơ, Thiên Đồng, Thiên Tướng, Thiên Lương |
+| `SOURCE_PENDING` | 4 | Vũ Khúc, Thái Âm, Tử Vi, Thái Dương |
+| `PRODUCT_DECISION_REQUIRED` | 6 | Thiên Phủ, Cự Môn, Thất Sát, Phá Quân, Tham Lang, Liêm Trinh |
+
+Criterion **(a)** does most of the work, and it is §9's rule rather than a preference. 武曲's
+「主於人，性剛果決」 and 太陰's 「其為人也聰明俊秀」 are perfectly good character sentences that never
+say *at which palace* they are read; encoding them as Mệnh rules would assume a generic meaning
+applies in a specific place, which is exactly what the brief prohibits.
+
+The six `PRODUCT_DECISION_REQUIRED` rows are the interesting ones. Their sources are **clear** and
+explicitly Mệnh-scoped — 天府 「命逢終是富」, 破軍 「主人暴凶狡詐」, 七殺 「定歷艱辛……夭折」 — and
+that is the problem: they are wealth verdicts, character insults and lifespan predictions, which
+§12/§16 forbid the product to say. Marking them `ACTIVE` would ship a fortune verdict; deleting them
+would lose the audit finding; **softening them would be expanding the source proposition**, which is
+mutation M4. So they are recorded and withheld, and `PRODUCT_DECISIONS` names the decision.
+
+### It is layer B, and the layer contract proved it
+
+Interpretation claims go to `Subsection.interpretation_claim_ids` and never to
+`technical_claim_ids`. This is not stylistic: `claims.LAYER_ALLOWED_CLASSES` gives layer A
+`(CLASS_FACT,)` only, because layer A is headed *"A · Dữ kiện"* and a reader is entitled to treat
+everything under it as engine-computed fact.
+
+That contract caught a real leak during this change. Relevance is decided from **fact ids**, and a
+licensed interpretation cites exactly the same facts as the star position it reads — so
+`ctx.claims_for()` swept the interpretation claim into layer A and 17 of 60 sweep charts failed with
+`CompositionError`. The fix is one line in `composition.CompositionContext.claims_for`: that accessor
+is what every layer-A builder uses, so it now returns **fact-class only**, and layer B claims are
+fetched deliberately by the one builder that owns them. A claim can no longer reach the fact layer by
+proximity.
+
+`user_reading._claims` was also widened to read `approved_claim_ids` (both layers) rather than
+`technical_claim_ids`. It read layer A alone, which was correct only while layer B was always empty —
+otherwise the coverage matrix is structurally guaranteed to report zero.
+
+### Verifying it
+
+```powershell
+python webapp\tools\fate_reader_interpretation_v1.py --grid 600
+```
+
+Writes the review package to `.interpretation_v1/` at the repo root. Measured, current:
+
+- **oracles 5/5** — four charts where a locked star sits at Mệnh and the rule must fire, plus a
+  near-miss (the product fixture) where it must not. Written against birth data and doctrine, not
+  against the rule table, so they keep meaning if the table is edited.
+- **mutations 14/14** — M1–M14 *performed* against the real gate. A mutation the code cannot express
+  is reported `NOT_APPLICABLE`, never counted as a pass.
+- **600 charts, 0 build failures.** Fire rates 6.2–11.2%; **no universal-firing rule**, which §26
+  requires a human to review.
+- **`canonical_calculation_changes = 0`.** Canonical facts are computed from the chart alone and the
+  registry is read only when claims are built, so no natal calculation can depend on doctrine.
+
+### The number that did not move, and why that is the honest answer
+
+On the product fixture (06/05/1987, 10h, nữ) coverage is **unchanged**: 0 partial, 14 fact-only. Its
+Mệnh holds **Vũ Khúc and Thiên Phủ**, and everything the audited source says about those two at Mệnh
+is a wealth verdict the product may not publish.
+
+So the package reports a second chart as well (06/01/1980, 01h, nam — Thiên Cơ at Mệnh), where the
+same code moves `personality` from `FACT_ONLY` to `INTERPRETATION_PARTIAL` and `fact_only` from 14 to
+13. Reporting only the fixture would hide that the chain works; reporting only the demonstration
+would imply the fixture improved. Both are measured and both are printed.
+
+### What is deliberately absent
+
+Cách cục qualification, cross-layer synthesis, annual event prediction, "Khoa giải Kỵ", brightness ×
+Tứ Hóa matrices, benefic/malefic scoring, numeric strength, and any rule taking more than one factor.
+`FATE_READER_USER_READING_UI` stays **OFF**; V1 ships doctrine under the existing model and the new
+presentation stays under human review.

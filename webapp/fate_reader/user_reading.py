@@ -525,11 +525,18 @@ def _subsections(report: dict, section_id: str, numbers: tuple[str, ...]):
 
 
 def _claims(ctx, subs) -> list:
-    """Every approved claim admitted to these subsections, deduplicated, engine order preserved."""
+    """Every approved claim admitted to these subsections, deduplicated, engine order preserved.
+
+    Both layers, deliberately. This used to read ``technical_claim_ids`` alone, which was correct
+    only while no licensed interpretation existed anywhere in the product: with layer B always empty,
+    "the technical claims" and "the claims" were the same list. They are no longer the same list, and
+    reading only layer A would make a topic's licensed conclusions invisible to the very measurement
+    that exists to count them — a coverage matrix structurally guaranteed to report zero.
+    """
     out = []
     seen: set[str] = set()
     for sub in subs:
-        for claim_id in sub.technical_claim_ids:
+        for claim_id in sub.approved_claim_ids:
             if claim_id in seen:
                 continue
             claim = ctx.catalogue.by_semantic_id.get(claim_id)

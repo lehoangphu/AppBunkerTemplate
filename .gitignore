@@ -18,3 +18,5 @@ webapp/audit-artifacts/
 .ux_package/
 # Fate Reader level 1–2 user content refinement package — same reason.
 .user_content_package/
+# Fate Reader interpretation V1 review package — audit, oracles and mutations, not source.
+.interpretation_v1/

@@ -1109,6 +1109,13 @@ class CompositionContext:
         Anything the relevance set allowed but that carries a ``DIAGNOSTIC_ONLY`` reportability is
         dropped here as well as there (§20): the engine has two chances to keep a diagnostic concept
         out of a narrative, and it takes both.
+
+        **Fact-class only.** This is the accessor every layer-A builder uses to fill
+        ``technical_claim_ids``, so a non-fact claim reaching it is a leak by construction — and it
+        is a leak the relevance set cannot prevent, because relevance is decided from *fact ids* and
+        a licensed interpretation cites exactly the same facts as the star position it reads. Layer B
+        claims are therefore fetched deliberately, by the one builder that owns them
+        (:func:`fate_reader.topics._interpretation_claims_for`), and never swept up by proximity.
         """
         ids = relevance_set.summary_allowed_claim_ids if summary else relevance_set.allowed_claim_ids
         out: list[fr_claims.ApprovedClaim] = []
@@ -1118,6 +1125,8 @@ class CompositionContext:
                 continue
             claim = self.catalogue.by_semantic_id[semantic_id]
             if claim.reportability == rp.DIAGNOSTIC_ONLY or not claim.may_reach_main_brief:
+                continue
+            if fr_claims.claim_class(claim) != fr_claims.CLASS_FACT:
                 continue
             out.append(claim)
         out.sort(key=lambda c: (c.kind, c.text_vi, c.claim_id))
