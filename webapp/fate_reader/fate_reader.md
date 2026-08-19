@@ -6695,7 +6695,7 @@ identifier behind.
 | ------------------- | ------ | ----------------- |
 | Takeaway | the first licensed interpretation/synthesis claim, **or nothing** | §11 — only if supported (see `USER_READING_V2` below) |
 | Overview | the section's approved layer-B prose with methodology sentences routed out, then a structural axis sentence, then the level-3 pointer | §8/§47 — a composer, not three claims concatenated |
-| Nói gọn | 1–2 structural bullets (or up to 4 licensed conclusions) | §12 — the least technical content in the section |
+| Nói gọn | licensed conclusions, or nothing | §12 — the least technical content in the section, never a palace mapping or a star inventory |
 | Bát Tự | one compact convention while nothing is merged; the lines and the long note live in level 3 | §15, §48, §52 |
 | Evidence facets | `Subsection.facets_checked`, grouped by palace | §12 — proves each step was *checked* |
 | Evidence groups | admitted claims bucketed by the `kind` the engine already stamped | §12/§37 — a lookup, not a second classifier |
@@ -6706,6 +6706,35 @@ palace formula was examined, **including the ones that found nothing** — and "
 nothing" is a different statement from "we did not look". Collapsing them into a blank row would
 quietly downgrade the strongest claim this report makes about itself, so the evidence panel renders
 the state of every facet in words.
+
+#### The second pass, and the two things the first one left
+
+The first content pass hit every number §21 asks for — 0 methodology lines at level 1, 0 fact-count
+references, 0 raw identifiers — and an independent audit of the shipped reading still found two
+things §12 and §2 name in as many words. Both are worth recording, because both are the same shape:
+a sentence that *reads* like a reading and is not one.
+
+**`Nói gọn` kept a palace mapping and a star inventory.** The star list and the row count were
+removed, and what remained was *"Trọng tâm của phần này nằm ở cung Mệnh, Quan Lộc và Nô Bộc."* and
+*"Trên lá số có cấu trúc Kình Dương – Đà La tạo thế giáp tại cung Thiên Di (Ngọ)…"*. §12's
+prohibition list has "palace mappings" and "raw star inventories" on it; the first was also a verbatim
+repeat of the reading's own second sentence, sitting directly above it. So the block is now licensed
+conclusions or nothing, and with a fact-only ruleset it is empty on every topic. A period keeps its
+own structural line, because §13 asks for the areas a decade activates to stay in the default view.
+
+**Level 2 opened with the section describing itself, thirteen times per chart.** *"Mục này đọc Mệnh
+và Quan Lộc, có tham chiếu Tài Bạch, Thiên Di và Nô Bộc, để nói về cách làm việc…"* is the engine
+naming the palaces it selected and why the section exists — §2's "how the engine works", at the top
+of nearly every topic. It survived the first pass because it reads like orientation, which is exactly
+why it is worth a marker: `section-self-description`. Nothing is lost, because the very next
+paragraph already says the same thing about the reader's own chart —
+*"Trên lá số của bạn, phần này nổi rõ ở trục Mệnh – Quan Lộc – Nô Bộc."*
+
+That marker is deliberately narrow — `mục này đọc`, `mới dừng ở`, `chỉ dừng ở`. It does **not** match
+`mục này không`, because the sentence that would catch is *"Đây KHÔNG phải chẩn đoán y khoa: mục này
+không gọi tên bệnh, không dự đoán tuổi thọ…"*, which is a safety boundary §8 wants in front of the
+reader rather than an explanation of the pipeline. A lint that quietly removed it would be a
+regression wearing a passing test.
 
 ### Two levels over the wire, and why
 
@@ -6857,7 +6886,7 @@ check and be worse than what it replaced.
 | Card tile | purpose + palaces read + "55 dữ kiện đã duyệt" | purpose + one licensed highlight *if there is one* | §3/§10 — a chooser answers "is this worth opening?" |
 | Takeaway | always a sentence, so always the pipeline one | the first licensed conclusion, else **empty** | §11/§7 — nothing beats a manufactured reading |
 | Reading | approved prose + star inventory + dependency-frame note | user-facing prose + `Trên lá số của bạn, phần này nổi rõ ở trục Mệnh – Quan Lộc – Nô Bộc.` + the level-3 pointer | §8's structural shape |
-| Nói gọn | 4 bullets: palace mapping, star list, structures, fact count | 1–2 structural bullets | §12 — the *least* technical content in the section |
+| Nói gọn | 4 bullets: palace mapping, star list, structures, fact count | licensed conclusions only — today, empty | §12 — the *least* technical content in the section |
 | Bát Tự | the correspondence architecture, per section | `Bát Tự được xem song song trong phần này.` | §15 — one compact convention |
 | Status | "Phần này hiện được trình bày chủ yếu từ cấu trúc lá số.", ×14 | `Đang đọc ở mức cấu trúc.` + one notice at the top | §9 — a disclaimer printed fourteen times is wallpaper |
 | Annual card | taught NATAL / DECADE / ANNUAL in the default view | shows the year and its decade context; the layer roster is level 3 | §14 |

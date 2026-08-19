@@ -106,6 +106,20 @@ METHODOLOGY_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
     _marker("appendix-pointer", r"phụ lục|nêu đầy đủ ở lớp"),
     _marker("technical-proposition", r"mệnh đề kỹ thuật|kết luận kỹ thuật"),
     _marker("brightness-table", r"bảng độ sáng đang dùng"),
+    #: A section narrating its own selection method. "Mục này đọc Mệnh và Quan Lộc, có tham chiếu
+    #: Tài Bạch, Thiên Di và Nô Bộc…" survived the first pass because it reads like orientation, and
+    #: it is the single most repeated methodology sentence left in the reading — thirteen of them per
+    #: chart, one at the top of nearly every level-2 topic. It answers "which palaces did the engine
+    #: pick, and why is this section allowed to exist", which §2 puts at level 3 by default.
+    #:
+    #: Nothing is lost by moving it: the reading already opens with "Trên lá số của bạn, phần này
+    #: nổi rõ ở trục Mệnh – Quan Lộc – Nô Bộc", which tells the reader the same thing about their own
+    #: chart instead of about the section.
+    #:
+    #: Deliberately narrow. ``mục này không`` is **not** matched, because the sentence it would catch
+    #: is "Đây KHÔNG phải chẩn đoán y khoa: mục này không gọi tên bệnh, không dự đoán tuổi thọ…" — a
+    #: safety boundary §8 wants in front of the reader, not an explanation of the engine.
+    _marker("section-self-description", r"mục này đọc|mới dừng ở|chỉ dừng ở"),
 )
 
 #: Anything that *counts* facts or palaces. §21 targets zero of these in levels 1 and 2, and it is

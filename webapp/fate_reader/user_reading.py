@@ -719,10 +719,26 @@ def _noi_gon(topic: TopicDef, subs, claims, *, structure: tuple[str, ...] = ()) 
     a reader remembers neither. Both are still available, one tap down, where a reader who wants
     them is looking for them.
 
-    So the order of preference is licensed interpretation, then the chart axis, then whatever
-    structural line the section itself offers — and **two bullets, not four**, while the ruleset is
-    fact-only. §12 says so outright, and it is right: four technical bullets do not become a summary
-    by being short.
+    So the order of preference is licensed interpretation, then whatever plain structural line the
+    section itself offers — and **two bullets, not four**, while the ruleset is fact-only. §12 says
+    so outright, and it is right: four technical bullets do not become a summary by being short.
+
+    Two candidates that survived the first pass have since been removed, because §12's prohibition
+    list names them in as many words:
+
+    * *"Trọng tâm của phần này nằm ở cung Mệnh, Quan Lộc và Nô Bộc."* is a **palace mapping**. It is
+      also already the second sentence of the reading directly above it, so it was answering "what
+      should I remember?" with a repeat of what the reader had just read.
+    * *"Trên lá số có cấu trúc Kình Dương – Đà La tạo thế giáp tại cung Thiên Di (Ngọ) và Địa Không –
+      Địa Kiếp tạo thế giáp tại cung Nô Bộc (Tỵ)."* is a **raw star inventory** — the densest string
+      on the card, in the block that is meant to be the plainest.
+
+    Which leaves nothing, on every topic, while no interpretation is licensed — and that is the
+    honest outcome rather than a hole to fill. §7 forbids manufacturing a pseudo-reading, and a
+    softened restatement of the same disclaimer under fourteen headings is the repetition §9 asks to
+    remove. The centralised notice and the section's own *Đang đọc ở mức cấu trúc* status already
+    tell the reader why the block is absent, and it fills itself the moment doctrine licenses a
+    conclusion.
     """
     licensed = _licensed_lines(claims)
     if licensed:
@@ -732,33 +748,9 @@ def _noi_gon(topic: TopicDef, subs, claims, *, structure: tuple[str, ...] = ()) 
             bullets.append(first[0] if first else line)
         return _dedupe(bullets)[:4]
 
-    bullets = []
-    palaces = _relevant_palaces(subs)
-    if palaces:
-        bullets.append("Trọng tâm của phần này nằm ở cung "
-                       + _join_vi(palaces, limit=3, noun="cung", count_tail=False) + ".")
-    bullets.extend(structure)
-
-    if len(bullets) < 2:
-        structures = _structures(claims)
-        if structures:
-            bullets.append("Trên lá số có cấu trúc "
-                           + _join_vi(structures, limit=2, noun="cấu trúc", count_tail=False) + ".")
-
-    if not bullets:
-        # Only when the section offers no structural line of its own. Reaching for the reading's
-        # opening sentence *before* that would print the same sentence twice on the same screen,
-        # once as prose and once as the thing to remember about it.
-        user_prose, _method = _prose_split(subs)
-        for line in user_prose:
-            first = _sentences(line)
-            if first:
-                bullets.append(first[0])
-            if len(bullets) >= 2:
-                break
-
-    if not bullets:
-        bullets.append(topic.lede)
+    # A period's own structural line ("Điền Trạch (cung chính của giai đoạn)") is passed in by the
+    # caller and is kept: §13 asks for the areas a period activates to stay in the default view.
+    bullets = [b for b in structure if b and user_copy.is_user_facing(b)]
     return _dedupe(bullets)[:2]
 
 
