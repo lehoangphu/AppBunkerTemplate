@@ -89,13 +89,41 @@ def register_api(bp) -> None:
         that the built-in chains are gone, and requiring an account to *look* would leave a first
         visit with an empty screen. Editing is what needs an identity, and that is enforced on the
         write endpoints rather than here.
+
+        ``?sort=latest|popular`` picks the order, defaulting to ``latest``. An unrecognised value
+        falls back to the default rather than erroring, and the answer always names the sort it
+        actually used, so the client can never draw a control that disagrees with the list under it.
         """
+        sort = store.clean_sort(request.args.get("sort"))
         if not _can_persist():
-            return jsonify(chains=[])
+            return jsonify(chains=[], sort=sort)
         try:
-            return jsonify(chains=store.list_public_chains(_owner()))
+            return jsonify(chains=store.list_public_chains(_owner(), sort), sort=sort)
         except STORE_ERRORS:
             return _error("unavailable", "Chains are unavailable right now.", 503)
+
+    @bp.route("/api/chains/<chain_id>/load", methods=["POST"])
+    def load_chain(chain_id):
+        """Count one load of a chain from Explore — the whole of what "popular" means here.
+
+        No sign-in required, for the same reason Explore itself needs none: the people this
+        ordering is for are the ones browsing, and half of them are signed out. Nothing is
+        attributed to anybody, so there is nothing an identity would protect.
+
+        A store failure is deliberately **not** an error the page has to handle: the chain is
+        already open in the editor by the time this is called, so answering 503 would turn a missed
+        tally into a red message about something that plainly worked. It answers
+        ``counted: false`` instead, and the ordering is one load out of date.
+        """
+        if not _can_persist():
+            return jsonify(loads=None, counted=False)
+        try:
+            loads = store.record_load(chain_id)
+        except STORE_ERRORS:
+            return jsonify(loads=None, counted=False)
+        if loads is None:
+            return _error("not_found", "No such chain.", 404)
+        return jsonify(loads=loads, counted=True)
 
     @bp.route("/api/chains", methods=["POST"])
     def create_chain():

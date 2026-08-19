@@ -105,6 +105,10 @@
     <h2 class="tm-lib-heading" data-i18n="explore.heading">Chuỗi của mọi người</h2>
     <p class="tm-note" data-i18n="explore.hint">Tất cả các chuỗi do người dùng tạo ra. Bạn có thể nạp
       và chạy — lưu lại sẽ tạo bản sao của riêng bạn.</p>
+    <!-- Sort first, then filter: the sort decides what the whole list means, the filter only
+         narrows it. Both are drawn by JS so their active state and the list can never disagree. -->
+    <div class="tm-sort" id="tm-explore-sort" role="group"
+      data-i18n-aria="explore.sortAria" aria-label="Sắp xếp"></div>
     <div class="tm-purpose-filter" id="tm-purpose-filter" role="group"
       data-i18n-aria="explore.filterAria" aria-label="Lọc theo mục đích"></div>
     <p class="tm-note" id="tm-explore-note" role="status" aria-live="polite"></p>

@@ -498,6 +498,19 @@
 
 /* --- Yours and Explore ---------------------------------------------------- */
 
+/* The sort control sits above the purpose filter and reuses the same chip, so the two read as one
+   band of controls rather than two competing designs. */
+.tm-sort {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.5rem 0 0;
+}
+
+.tm-sort:empty {
+  margin: 0;
+}
+
 .tm-purpose-filter {
   display: flex;
   flex-wrap: wrap;

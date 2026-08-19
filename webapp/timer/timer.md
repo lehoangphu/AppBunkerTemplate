@@ -6,7 +6,8 @@ once, and the app reads the introduction and then walks the chain: each timer is
 loud** as it begins, **its own introduction is read slowly**, and when it runs out a **temple bell
 rings for ten seconds** to close it before the next one starts. Chains can be saved by purpose —
 yoga, meditation, a workout — reopened later, and **browsed**: **Của bạn / Yours** is what you made
-and may change, **Khám phá / Explore** is what everybody made and may only be used.
+and may change, **Khám phá / Explore** is what everybody made and may only be used, ordered by
+**Mới nhất / Latest** or **Phổ biến / Popular**.
 
 Built for the phone: the run controls stick to the top, the **add timer** button is pinned to the
 bottom of the screen, and the whole interface is bilingual (Vietnamese by default, English on a
@@ -24,8 +25,8 @@ on that timer's own card and read as that timer starts, while it counts down.
 webapp/timer/
   __init__.py                 blueprint (url_prefix=/timer, own static folder), registers the API
   api.py                      the JSON endpoints and the capability flags
-  schema.py                   the one table, created lazily
-  store.py                    queries over it: yours / everyone's / upsert / delete
+  schema.py                   the two tables, created lazily
+  store.py                    queries over them: yours / everyone's / upsert / delete / load counts
   timer.md                    this file
   templates/timer/index.html  the page
   static/css/timer.css        every rule prefixed `tm-`
@@ -35,12 +36,13 @@ webapp/timer/
 **There is no `presets.py`.** Timer used to ship seven built-in chains in code; they were removed
 along with the Library tab. See [Yours and Explore](#yours-and-explore).
 
-Verified by two dev-only checks, neither of them in `requirements.txt`:
+Verified by three dev-only checks, none of them in `requirements.txt`:
 
 | Tool | Covers | Driver |
 | ---- | ------ | ------ |
 | `webapp/tools/check_timer_intro.py` | the **chain's** introduction: the chain waiting for it, Skip, Reset, a silent engine, no engine at all | Playwright |
 | `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing bell**: the reading order and rates, the ten-second wait, one bell after a long sleep, Reset silencing it | Chrome over the DevTools protocol |
+| `webapp/tools/check_timer_sort.py` | **Explore's ordering**: Latest by default, an unknown sort falling back to it, Popular ordered by load count, a load counted through the endpoint, loads surviving an overwrite and cleared by a delete | the Flask test client and a real database |
 
 Registered in `webapp/app.py` (`app.register_blueprint(timer_bp)`), listed in `webapp/registry.py`
 as a `SubApp` owned by `lequocan2001@gmail.com`, and given the PWA initials `TM` in `webapp/pwa.py`
@@ -314,7 +316,8 @@ All under `/timer`. Everything returns JSON except the page itself.
 | `GET` | `/timer` | The page (also `/timer/`, no redirect — `strict_slashes=False`). |
 | `GET` | `/timer/config` | Capabilities and the editor's ceilings. |
 | `GET` | `/timer/api/chains` | **Yours** — the signed-in user's saved chains, newest first. |
-| `GET` | `/timer/api/chains/explore` | **Explore** — every chain in the system, newest first. |
+| `GET` | `/timer/api/chains/explore` | **Explore** — every chain in the system, newest or most-used first (`?sort=`). |
+| `POST` | `/timer/api/chains/<chain_id>/load` | Count one load of a chain from Explore — what **popular** is made of. |
 | `POST` | `/timer/api/chains` | Save (or update) a chain of your own. |
 | `DELETE` | `/timer/api/chains/<chain_id>` | Delete one of your own chains. |
 
@@ -337,17 +340,38 @@ separately so a database that is slow or down cannot delay the editor appearing.
 
 ### `GET /timer/api/chains`
 
-`200 { "chains": [ {id, name, purpose, intro, steps, owner, mine, createdAt, updatedAt} ],
+`200 { "chains": [ {id, name, purpose, intro, steps, owner, loads, mine, createdAt, updatedAt} ],
 "canSave": bool }`.
 
 A signed-out visitor gets `{"chains": [], "canSave": false}` rather than a `401`: to the page,
 "nothing saved" and "cannot save" are the same empty state, and looking is not an error. `503` when
 the database is unreachable.
 
+`loads` is on **your** chains too, not only on Explore's, so an owner can see whether anybody picked
+theirs up.
+
 ### `GET /timer/api/chains/explore`
 
-`200 { "chains": [ {…same shape…} ] }`, most recently updated first, capped at **200**
+`200 { "chains": [ {…same shape…} ], "sort": "latest" | "popular" }`, capped at **200**
 (`store.MAX_PUBLIC`).
+
+**`?sort=` picks the order and defaults to `latest`.**
+
+| `sort` | Order | |
+| ------ | ----- | - |
+| `latest` (default) | `updated_at` descending | Newest first. |
+| `popular` | load count descending, then `updated_at` descending | Most-loaded first, ties broken by newest. |
+
+* **An unknown value falls back to `latest` rather than erroring** (`store.clean_sort`), and the
+  answer **always names the sort it actually used**. The client adopts that value, so a control can
+  never end up claiming one order while the list under it is in another — a `400` here would only
+  turn an out-of-date client or a hand-typed URL into a broken section for no gain.
+* **The cap is applied after ordering, in SQL.** Sorting the newest 200 client-side would have made
+  "popular" mean "the most-loaded of the newest 200", which is a different and wrong answer the
+  moment the system holds more than 200 chains.
+* **Popular tie-breaks on `updated_at`.** Every chain has zero loads on a fresh install, so without
+  the tie-break Popular would show whatever order the database felt like — the reason the *default*
+  is Latest is the same one.
 
 **No sign-in required, deliberately.** Explore is the app's only browsable content now that the
 built-in chains are gone, so requiring an account to *look* would leave a first visit staring at an
@@ -356,12 +380,36 @@ empty screen. Editing is what needs an identity, and that is enforced on the wri
 * `owner` is **only the part before the `@`** of the saving account (`store.display_owner`). Explore
   is a public page, and a full address on a public page is a mailable address; the credit line only
   ever needed to answer "who made this".
+* `loads` is how many times the chain has been loaded from Explore, `0` for one nobody has picked up.
 * `mine` is `true` for the rows belonging to whoever is asking, and is a **hint for the client's
   buttons, never a permission** — the server re-derives ownership on every write.
-* `{"chains": []}` when there is no database, rather than a `503`: the section is genuinely empty in
-  that state and the page says so. A real failure while reading still returns `503 unavailable`, and
-  the client keeps those apart — "nobody has made a chain yet" is the one wrong thing to say about a
-  request that failed.
+* `{"chains": [], "sort": …}` when there is no database, rather than a `503`: the section is
+  genuinely empty in that state and the page says so. A real failure while reading still returns
+  `503 unavailable`, and the client keeps those apart — "nobody has made a chain yet" is the one
+  wrong thing to say about a request that failed.
+
+### `POST /timer/api/chains/<chain_id>/load`
+
+`200 { "loads": <new total>, "counted": true }` · `404 not_found` when there is no such chain.
+
+**This is the entire definition of "popular".** It is called when somebody presses **Sử dụng /
+Load** on an **Explore** card, and nowhere else:
+
+* **Loading from Yours is not counted.** That is a person reopening their own work, and counting it
+  would let an owner rank their own chain by pressing a button.
+* **No sign-in required**, for the same reason Explore needs none: half the people this ordering is
+  for are signed out, and nothing is attributed to anybody, so there is nothing an identity would
+  protect.
+* **A store failure answers `200 {"loads": null, "counted": false}`, not `503`.** The chain is
+  already open in the editor by the time this fires, so a `503` would put a red message on the
+  screen about something that plainly worked. A missed tally leaves the ordering one load stale,
+  which is the correct price.
+* The existence check and the insert share **one transaction**, so a load can never be counted
+  against a chain being deleted underneath it.
+
+The client is fire-and-forget: it refreshes the count on the card, but **does not reorder the list
+somebody is looking at**. A reshuffle arrives with the next load of the section, where it is
+expected rather than startling.
 
 ### `POST /timer/api/chains`
 
@@ -387,17 +435,31 @@ writes a new row under the person who saved it and can never touch the original.
 
 `200 { "deleted": id }` · `403` not signed in · `404` not yours or gone · `503` unavailable. The
 owner is part of the `WHERE` clause rather than checked first, so there is no window in which a
-chain could change hands between the check and the delete.
+chain could change hands between the check and the delete. **The chain's rows in
+`timer_chain_loads` go in the same transaction** — there is no foreign key to cascade for us, and an
+orphaned count would resurrect itself if a chain id were ever reused.
 
 ---
 
 ## Database
 
-One table, prefixed with the app name like every app's:
+Two tables, both prefixed with the app name like every app's:
 
 **`timer_chains`** — `chain_id` (PK), `owner_email` (indexed), `name`, `purpose`, `intro` (the
 spoken introduction, `''` when there is none), `steps` (JSON text), `created_at`, `updated_at`
 (indexed).
+
+**`timer_chain_loads`** — `id` (PK), `chain_id` (indexed), `loaded_at`. **One row per load of a
+chain from Explore**, and the only thing "popular" is computed from.
+
+*Why a row per event rather than a counter column on the chain:* a counter would make every load a
+write to the chain row itself, contending with the owner's own saves for a number nobody is reading
+transactionally. It is the same shape as the home launcher's `home_app_opens`, for the same reason.
+*Why no foreign key:* the table has to be creatable on an already-deployed database without taking a
+lock on `timer_chains`, and `store.delete_chain` clears the rows itself. `store._load_counts` is a
+**grouped subquery** joined once per listing — one aggregate scan for the whole list, where a
+correlated count would be one scan per row — and it is an **outer** join with a coalesce, because a
+chain nobody has loaded has no rows here at all and an inner join would silently drop it.
 
 The steps are JSON rather than a child table on purpose: a chain is only ever read, written and
 deleted **whole** — nothing ever asks "which chains contain a 90-second step" — so a child table
@@ -407,7 +469,9 @@ key inside that JSON blob, the other is a column.
 
 `schema.ensure_schema()` creates it **lazily on first use** and caches the result, so the app still
 starts and serves pages when the database is unreachable, and treats "already exists" as success so
-concurrent threads can race on the first request.
+concurrent threads can race on the first request. `create_all(checkfirst=True)` is what brings
+`timer_chain_loads` into an already-deployed database — a whole *table* needs no migration, only a
+new *column* does.
 
 **`_migrate()` runs in the same place, and exists because `create_all` only ever creates whole
 tables.** `intro` was added after `timer_chains` had already been deployed, so it existed in the
@@ -482,7 +546,9 @@ module removed them entirely. `timer_chains` has only ever held rows people save
 | Shows | the chains this account saved | every chain in the system, capped at 200 |
 | Needs sign-in to view | yes (it is defined by your identity) | no |
 | Buttons on a card | **Sử dụng / Load**, **Xoá / Delete** | **Sử dụng / Load** |
-| Credit line | purpose · steps · duration | purpose · `của <who>` / `by <who>` · steps · duration |
+| Credit line | purpose · steps · duration · uses | purpose · `của <who>` / `by <who>` · steps · duration · uses |
+| Order | most recently updated first | **Mới nhất / Latest** (default) or **Phổ biến / Popular** |
+| Counts a load | no | yes |
 
 **"Only you can edit yours" is enforced by the queries, not by the buttons.** `save_chain` is keyed
 on `(owner, name)` and `delete_chain` carries `owner_email` in its `WHERE` clause, so there is no
@@ -502,6 +568,35 @@ no gap behind.
 Both lists are refreshed together after a save or a delete: a saved chain is public the moment it
 exists, and a deleted one must not linger in Explore offering a Load that would 404.
 
+### Sorting Explore: Latest and Popular
+
+Two chips above the purpose filter — **Mới nhất / Latest** and **Phổ biến / Popular** — and
+**Latest is the default**.
+
+* **Latest is the default because it is the only order that is right on a system with no history.**
+  Before anyone has loaded anything every chain is equally unpopular, so a popular-by-default
+  Explore would show an arbitrary order and read as broken. Latest always says something true.
+* **The choice is remembered** in `localStorage["timer-explore-sort"]`, so the default applies to a
+  first visit rather than to every visit. An unrecognised stored value falls back to `latest`, and
+  `localStorage` being unavailable is not an error — it just means the default every time.
+* **The reorder is a refetch, not a client-side shuffle**, because the server holds the counts and
+  the 200-chain cap has to be applied after ordering (see the endpoint above). It is the one place
+  this differs from the home launcher's Latest/Popular toggle, which reorders `<li>`s in the page —
+  the launcher's whole list is already on the page, and Explore's deliberately is not.
+* **The chips are drawn only when there are chains to order**, on the same reasoning as the purpose
+  filter: a live control above an empty list reads as a fault. `.tm-sort:empty` drops its margin so
+  the hidden control leaves no gap.
+* **A card shows its use count only once it has one.** A grid of "0 lượt dùng" would say nothing
+  except that the feature is new. The count is shown in *both* sections and in *both* orders,
+  because it is the number Popular is made of — hiding it unless Popular is selected would leave the
+  ordering unexplained.
+
+**What "popular" counts is one specific act: somebody loading the chain from Explore.** Not runs,
+not saves, not views. It is the only thing the server can observe a person do with somebody else's
+chain, and — unlike a view — it means they chose it. Loading your own chain from **Yours** is
+excluded so an owner cannot rank their own chain by pressing a button. See
+`POST /timer/api/chains/<chain_id>/load`.
+
 ---
 
 ## Verifying it
@@ -511,7 +606,13 @@ cd webapp
 python app.py                                        # in one shell
 python tools\check_timer_intro.py                    # the chain's introduction (Playwright)
 python tools\check_timer_bell.py http://localhost:8000/timer   # a timer's, and the bell (CDP)
+python tools\check_timer_sort.py                     # Explore's Latest/Popular ordering
 ```
+
+`check_timer_sort.py` needs **no server** — it drives the Flask test client — but it does need a
+**real database**, because the whole point is the SQL ordering. It writes chains under the purpose
+`zz-check-timer-sort` and sweeps them (and any left by an earlier failed run) at both ends, so run
+it against the local PostgreSQL and not against production data.
 
 `check_timer_bell.py` drives the page in headless Chrome and asserts the things that cannot be
 checked by reading the code and that all fail quietly: a timer's introduction is read **after** its
@@ -552,9 +653,15 @@ correct bell look short.
 * **Every saved chain is public.** Saving publishes to Explore; there is no private or unlisted
   option, and no way to remove one from Explore except by deleting it. A per-chain visibility flag is
   the obvious next thing to want.
-* **Explore is capped at 200 chains and has no paging or search.** It is ordered by most recently
-  updated, so a busy system would push older chains off the end with no way to reach them. The
-  purpose chips are the only way to narrow it.
+* **Explore is capped at 200 chains and has no paging or search.** Latest pushes older chains off
+  the end of a busy system with no way to reach them; Popular does the same to unpopular ones. The
+  purpose chips and the sort are the only ways to narrow it.
+* **"Popular" is loads, all-time, and unguarded.** There is no time window, so an old chain with a
+  long tail outranks a new one everybody is loading this week — the launcher's Popular has the same
+  property. And nothing stops the same person loading a chain repeatedly, or a script POSTing to
+  `/load`: the endpoint needs no sign-in by design, so the count is a signal, not an audit. A
+  window (`loaded_at` is stored, so this is a `WHERE` clause away), a per-visitor dedupe, or rate
+  limiting are each the obvious next thing to want, in that order.
 * **Nothing is copied on Load.** Using someone else's chain fills the editor, and it only becomes
   yours when you press Save; navigating away first loses it, exactly as with any other edit.
 * **The author's local part is shown to everyone.** `demo@example.com` appears as `demo`. It is not

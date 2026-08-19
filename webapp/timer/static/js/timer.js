@@ -12,6 +12,12 @@
   const LANG_KEY = "timer-lang";
   const CHAIN_KEY = "timer-chain";
   const INTRO_KEY = "timer-intro";
+  const SORT_KEY = "timer-explore-sort";
+  // How Explore may be ordered. `latest` is the default and matches the server's own default: on a
+  // system where nothing has been loaded yet every chain is equally unpopular, so a
+  // popular-by-default Explore would show an order that means nothing.
+  const SORTS = ["latest", "popular"];
+  const DEFAULT_SORT = "latest";
   const MAX_INTRO = 2000;
 
   const STRINGS = {
@@ -79,6 +85,10 @@
       "explore.heading": "Chuỗi của mọi người",
       "explore.hint": "Tất cả các chuỗi do người dùng tạo ra. Bạn có thể sử dụng và chạy — lưu lại sẽ tạo bản sao của riêng bạn.",
       "explore.filterAria": "Lọc theo mục đích",
+      "explore.sortAria": "Sắp xếp",
+      "sort.latest": "Mới nhất",
+      "sort.popular": "Phổ biến",
+      "explore.uses": "{n} lượt dùng",
       "explore.empty": "Chưa có ai tạo chuỗi nào. Hãy là người đầu tiên.",
       "explore.unavailable": "Hiện chưa xem được các chuỗi trong hệ thống.",
       "explore.all": "Tất cả",
@@ -153,6 +163,10 @@
       "explore.heading": "Everyone's chains",
       "explore.hint": "Every chain people have made. Load one and run it — saving it makes your own copy.",
       "explore.filterAria": "Filter by purpose",
+      "explore.sortAria": "Sort",
+      "sort.latest": "Latest",
+      "sort.popular": "Popular",
+      "explore.uses": "{n} uses",
       "explore.empty": "Nobody has made a chain yet. Be the first.",
       "explore.unavailable": "Chains are unavailable right now.",
       "explore.all": "All",
@@ -227,6 +241,7 @@
   const savedNote = document.getElementById("tm-saved-note");
   const exploreNote = document.getElementById("tm-explore-note");
   const filterEl = document.getElementById("tm-purpose-filter");
+  const sortEl = document.getElementById("tm-explore-sort");
   const langButtons = Array.prototype.slice.call(document.querySelectorAll(".tm-lang-btn"));
 
   const tabs = {
@@ -259,6 +274,16 @@
   let exploreState = "loading";
   let savedChains = [];
   let purposeFilter = "";
+  // The chosen order, remembered per browser. A preference someone set once and finds reset on
+  // every visit is a control they stop using; the default only applies to a first visit.
+  let exploreSort = (function () {
+    try {
+      const stored = window.localStorage.getItem(SORT_KEY);
+      return SORTS.indexOf(stored) === -1 ? DEFAULT_SORT : stored;
+    } catch (_e) {
+      return DEFAULT_SORT;
+    }
+  })();
 
   // `endsAt` is a wall-clock deadline, not a countdown that is decremented. A decremented counter
   // drifts with every missed frame and stops entirely in a backgrounded tab, which is exactly what
@@ -1459,12 +1484,66 @@
     return (item.steps || []).reduce(function (sum, step) { return sum + (step.seconds || 0); }, 0);
   }
 
-  function openChain(item, isCopy) {
+  function openChain(item, isCopy, countLoad) {
     loadSteps(item.steps, item.intro);
     saveName.value = item.name;
     savePurpose.value = item.purpose || "";
     showTab("chain");
     note(saveNote, t(isCopy ? "loadedCopy" : "loaded", { name: item.name }), false);
+    if (countLoad) {
+      recordLoad(item);
+    }
+  }
+
+  // Loading a chain from Explore is the one thing the server can see somebody do with somebody
+  // else's work, so it is what "popular" counts. It is fire-and-forget on purpose: the chain is
+  // already open by the time this runs, so nothing the tally does — including failing — may reach
+  // the person who loaded it.
+  function recordLoad(item) {
+    if (!capabilities.persists || !item || !item.id) {
+      return;
+    }
+    getJson(BASE + "/api/chains/" + encodeURIComponent(item.id) + "/load", { method: "POST" })
+      .then(function (res) {
+        if (!res.ok || !res.body || typeof res.body.loads !== "number") {
+          return;
+        }
+        item.loads = res.body.loads;
+        // The count on the card is refreshed, but the list is deliberately not reordered under
+        // somebody who is still looking at it — the new order arrives with the next load of the
+        // section, which is where a reshuffle is expected rather than startling.
+        renderExplore();
+      });
+  }
+
+  function renderSort() {
+    sortEl.innerHTML = "";
+    // Nothing to order when there is nothing to show, and a dead control above an empty list reads
+    // as a fault. It comes back with the chains.
+    if (!capabilities.persists || exploreState !== "ready" || !exploreChains.length) {
+      return;
+    }
+    SORTS.forEach(function (sort) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "tm-chip" + (sort === exploreSort ? " is-active" : "");
+      chip.textContent = t("sort." + sort);
+      chip.setAttribute("aria-pressed", sort === exploreSort ? "true" : "false");
+      chip.addEventListener("click", function () { setSort(sort); });
+      sortEl.appendChild(chip);
+    });
+  }
+
+  function setSort(next) {
+    if (SORTS.indexOf(next) === -1 || next === exploreSort) {
+      return;
+    }
+    exploreSort = next;
+    try { window.localStorage.setItem(SORT_KEY, exploreSort); } catch (_e) { /* ignore */ }
+    renderSort();
+    // The order is the server's — it holds the load counts, and the 200-chain cap has to be applied
+    // after ordering or "popular" would only ever be the newest 200 reshuffled.
+    loadExploreChains();
   }
 
   function renderFilter() {
@@ -1507,6 +1586,7 @@
   }
 
   function renderExplore() {
+    renderSort();
     exploreEl.innerHTML = "";
     if (!capabilities.persists || exploreState === "error") {
       exploreNote.textContent = t("explore.unavailable");
@@ -1522,13 +1602,18 @@
     exploreNote.textContent = exploreChains.length ? "" : t("explore.empty");
     visible.forEach(function (item) {
       const who = item.mine ? t("explore.mine") : t("explore.by", { who: item.owner || "?" });
+      // The use count is only shown once a chain has one. A grid of "0 uses" would say nothing
+      // except that the feature is new, and it is the number the Popular order is made of, so it
+      // belongs on the card wherever it exists rather than only when Popular is selected.
+      const uses = item.loads > 0 ? " · " + t("explore.uses", { n: item.loads }) : "";
       exploreEl.appendChild(card(
         item.name,
         (item.purpose ? item.purpose + " · " : "") + who + " · "
-          + t("card.meta", { n: (item.steps || []).length, time: fmtShort(chainSeconds(item)) }),
+          + t("card.meta", { n: (item.steps || []).length, time: fmtShort(chainSeconds(item)) })
+          + uses,
         // Load and nothing else. Editing someone else's chain is not a button that is hidden here,
         // it is a thing the server will not do: every write carries the owner in its WHERE clause.
-        [button(t("btn.load"), function () { openChain(item, !item.mine); })]
+        [button(t("btn.load"), function () { openChain(item, !item.mine, true); })]
       ));
     });
   }
@@ -1608,8 +1693,13 @@
       renderExplore();
       return;
     }
-    const { ok, body } = await getJson(BASE + "/api/chains/explore");
+    const { ok, body } = await getJson(BASE + "/api/chains/explore?sort=" + encodeURIComponent(exploreSort));
     exploreChains = (ok && body && Array.isArray(body.chains)) ? body.chains : [];
+    // The server names the order it actually used, so a sort it does not know cannot leave the
+    // control claiming one thing while the list shows another.
+    if (ok && body && SORTS.indexOf(body.sort) !== -1) {
+      exploreSort = body.sort;
+    }
     // A failed fetch is not an empty system, and saying "nobody has made a chain yet" when the
     // request 503'd is the one wrong answer available here.
     exploreState = ok ? "ready" : "error";

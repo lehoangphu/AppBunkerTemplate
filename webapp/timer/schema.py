@@ -1,4 +1,4 @@
-"""The one table behind Timer's saved chains.
+"""The two tables behind Timer's saved chains.
 
 Every table an app creates is prefixed with the app name, so apps can share one database without
 their data mixing. ``timer_chains`` holds one row per saved chain: its name, the purpose it was
@@ -8,6 +8,12 @@ JSON text.
 The steps are stored as JSON rather than as a child table on purpose. A chain is only ever read,
 written and deleted **whole** — there is no query that asks "which chains contain a 90-second
 step" — so a child table would buy nothing and cost a join on every read.
+
+``timer_chain_loads`` is the one place that is a child table, and for the opposite reason: it holds
+**one row per load** of a chain from Explore, which is what "popular" is counted from. A counter
+column on the chain itself would be a write to the chain on every load — contending with the owner's
+own saves, and losing the ordering a row-per-event keeps — so the events are appended and counted,
+exactly as the home launcher counts app opens in ``home_app_opens``.
 """
 
 from __future__ import annotations
@@ -17,6 +23,7 @@ import threading
 from sqlalchemy import (
     Column,
     DateTime,
+    Integer,
     MetaData,
     String,
     Table,
@@ -52,6 +59,18 @@ chains = Table(
     Column("steps", Text, nullable=False, default="[]"),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False, index=True),
+)
+
+# One row per time somebody loaded a chain from Explore. Counting these is what orders Explore by
+# "popular"; there is no foreign key, so this table can be created on an already-deployed database
+# with no lock on the chains table, and :func:`store.delete_chain` clears a deleted chain's rows
+# itself rather than relying on a cascade.
+chain_loads = Table(
+    f"{TABLE_PREFIX}chain_loads",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("chain_id", String(64), nullable=False, index=True),
+    Column("loaded_at", DateTime(timezone=True), nullable=False),
 )
 
 _lock = threading.Lock()
