@@ -2681,4 +2681,11 @@
       loadAgents();
     }
   }, 5000);
+
+  // The dashboard is up. Clear the inline loading screen (templates/masterbuilder/index.html) —
+  // this is its primary dismissal; the `load` listener and the failsafe timer there only matter if
+  // something above threw before reaching this line.
+  if (window.mbLoading && typeof window.mbLoading.done === "function") {
+    window.mbLoading.done();
+  }
 })();

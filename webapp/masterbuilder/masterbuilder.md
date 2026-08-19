@@ -668,7 +668,7 @@ webapp/masterbuilder/
   mailer.py                          # the owner notification, over an acs_pool of two ACS email resources (primary preferred, backup on failure, automatic fail-back)
   schema.py                          # masterbuilder_tasks + masterbuilder_task_pictures tables, lazy-created, race-tolerant, ADD COLUMN migrations
   store.py                           # DB helpers: list_tasks, counts, page_tasks, stats (per app/user/day/week), add_task, get_task (hydrates pictures), claim_by_id, claim_next, complete_task, normalise_pictures
-  templates/masterbuilder/index.html # dashboard: language toggle + Task builder (+ Talk to edit, confirm overlay) + Queue (selectable Pending/Running/Completed with bulk actions) + Stat tabs; static text tagged data-i18n*
+  templates/masterbuilder/index.html # dashboard: inlined loading screen (critical CSS + #mb-loading + bootstrap) then language toggle + Task builder (+ Talk to edit, confirm overlay) + Queue (selectable Pending/Running/Completed with bulk actions) + Stat tabs; static text tagged data-i18n*
   templates/masterbuilder/docs.html  # public guides, rendered from docs/*.md (extends base.html)
   docs/api.md                        # agent-facing API reference, published at /masterbuilder/docs
   docs/agent.md                      # the agent operating prompt (versioned), published at /masterbuilder/docs/agent.md
@@ -683,6 +683,8 @@ webapp/masterbuilder/
 ../tools/check_masterbuilder_report.py  # dev-only Playwright check: double-clicking a Completed row opens the worker's report (and the keyboard path, and the no-report state)
 ../tools/check_masterbuilder_dispatch.py # dev-only: stall detection (stalled/unservedModels across every surface) + the claim-recovery response shape
 ../tools/check_masterbuilder_email.py   # dev-only Playwright check: the ACS email failover banner (healthy / failed over / all down), plus the server-side rule that `serving` is null when every resource is cooling
+../tools/check_masterbuilder_loading.py # dev-only Playwright check: the loading screen paints with no stylesheet, animates, clears, and the second load is served entirely from the service worker's boot cache
+../static/sw.js                         # platform service worker — carries the opt-in `cache-boot-assets` message this app uses
 ../../.github/workflows/masterbuilder-watchdog.yml  # off-machine: fails every 15 min when the queue is stalled or backing up
 ```
 
@@ -1103,6 +1105,97 @@ Inherits the platform PWA automatically (manifest, service worker, theme colour 
 entry). Optional polish: add icon initials `MB` to `pwa.INITIALS` and regenerate icons with the
 dev-only Pillow script (`python tools\generate_pwa_icons.py`), then commit the PNGs. Not required for
 function.
+
+It also **opts in to the platform service worker's boot-asset cache** — the one thing here that is
+not automatic. See the next section.
+
+## The loading screen
+
+`GET /masterbuilder` paints **"Master Builder Loading"**, animated, before anything else on the page
+exists, and clears itself the moment the dashboard has booted.
+
+It exists because this app's own payload is large — `masterbuilder.css` is 33 KB of
+render-blocking stylesheet and `masterbuilder.js` is 109 KB — and both live under
+`/masterbuilder/static/`, which the platform service worker deliberately leaves to the network so
+app code stays fresh. On a phone that is a visible stretch of nothing.
+
+### It is inlined, and that is the whole design
+
+The screen's CSS and markup are **inlined in `templates/masterbuilder/index.html`**, not linked:
+
+- the `<style>` block sits at the top of `{% block head %}`, before the stylesheet link;
+- the `#mb-loading` overlay and its bootstrap `<script>` sit at the top of `{% block content %}`,
+  before `<main class="mb">`.
+
+Every value in that CSS is a literal or a `var()` with a literal fallback, so it renders correctly
+on its own. **Do not move it into a file.** A linked stylesheet is one more round trip, and it is
+precisely the round trip this screen was added to cover — the failure would be silent, because the
+page still looks perfect once everything has loaded. `check_masterbuilder_loading.py` pins this by
+aborting `masterbuilder.css` outright and asserting the screen still covers the viewport.
+
+| Piece | What it is |
+| ----- | ---------- |
+| `.mb-loading` | `position: fixed; inset: 0`, opaque `--bg`, `z-index: 90`. Centred content, so nothing lands under the Dynamic Island and no `--safe-top` is needed. |
+| `.mb-loading-ch` | One span **per character** of `Master Builder Loading`, each with its own `animation-delay` (`loop.index0 * 55ms`), riding a `mb-loading-wave` keyframe. That is the animation the task asked for; a letter is measured moving ~3 px in the check. |
+| `.mb-loading-mark`, `.mb-loading-bar` | Three pulsing bricks and a sweeping progress bar. Decoration, `aria-hidden`. |
+| `.mb-loading-sr` | The accessible name. The animated letters are `aria-hidden` so a screen reader is not read 22 separate characters; the container is `role="status"` and announces this once. |
+| `prefers-reduced-motion` | Travel is dropped and the line breathes on opacity instead. Motion is the message here, so it is softened rather than removed. |
+
+### Dismissal has one primary path and two backstops
+
+`masterbuilder.js` calls `window.mbLoading.done()` as its last statement, which is the normal path.
+The bootstrap also hides on `window.load` and on a **12 s failsafe timer**, because a loading screen
+that outlives its app is strictly worse than no loading screen — a boot that throws halfway would
+otherwise leave an opaque overlay over a working page with no way past it.
+
+A `MIN_VISIBLE_MS` of 420 ms keeps it from flashing. Once the assets are local the screen would
+otherwise be up for ~30 ms, which reads as a glitch rather than as loading.
+
+### Caching the boot assets — an opt-in the platform service worker now supports
+
+The screen is inline, so it never waits on an asset of its own. What it waits on is the
+**render-blocking stylesheet**: nothing paints, this screen included, until `style.css` (shared,
+already cached under `/static/`) and `masterbuilder.css` have arrived. So the second half of the job
+is to make the app's own assets local.
+
+`webapp/static/sw.js` gained an **opt-in boot cache** for exactly this:
+
+```
+page (after load)  ──postMessage {type:"cache-boot-assets", urls:[…]}──►  service worker
+                                                                          cache.add(…) → proto-boot-v1
+next load:  GET /masterbuilder/static/css/masterbuilder.css  ──►  answered from proto-boot-v1, instantly
+```
+
+- The URL list is built with `url_for` into `data-boot-assets` on `#mb-loading`, so it **cannot
+  drift** from what the page actually links.
+- It is posted **after `load`**, so it never competes with the very fetches it is caching.
+- The worker only accepts same-origin URLs matching `/<app>/static/`, and **only ever answers a
+  request from `proto-boot-v1` if that exact URL is already in it**. An asset nobody asked for is
+  passed to the network and stored nowhere — the platform default ("app code is always fresh") is
+  untouched for every other asset and every other app. The check asserts this by proving the
+  vendored Speech SDK, which is never requested, is absent from the cache.
+- A hit is answered instantly and revalidated in the background: the same one-load-stale trade the
+  `/static/` rule has always made.
+- `proto-boot-v1` is a **separate cache name** on purpose. `activate()` deletes every cache that is
+  not the current `CACHE_VERSION`, so putting boot assets in the versioned cache would throw them
+  away on the next `CACHE_VERSION` bump, silently returning the app to a cold second load.
+
+Verified end to end by reloading with **every** `/masterbuilder/static/` request aborted at the
+network: the stylesheet still applies, and clicking the Queue tab still opens its panel — which only
+the 109 KB script can do.
+
+### Verifying it
+
+```powershell
+pip install playwright && playwright install chromium   # dev-only, not in requirements.txt
+python app.py                                           # in another shell, e.g. PORT=9021
+python tools\check_masterbuilder_loading.py http://127.0.0.1:9021
+```
+
+15 assertions across four claims: it renders with no stylesheet at all, it is up while the script is
+still in flight, the text really moves and the screen really clears, and the second load touches the
+network for nothing. Run it against `http://127.0.0.1` — a service worker needs a secure context, and
+a LAN address is not one.
 
 ## Dispatch — how an agent is given work
 

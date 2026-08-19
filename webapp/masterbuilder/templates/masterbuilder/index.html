@@ -3,10 +3,185 @@
 {% block title %}MasterBuilder — Prototype{% endblock %}
 
 {% block head %}
+{# The loading screen's CSS is inlined, not linked, and that is the whole point of it: it is the
+   one thing on this page that must paint before anything else is fetched, so it may not depend on
+   masterbuilder.css (33 KB), on an image, or on a font. Every value below is a literal or a var()
+   with a literal fallback, so it renders correctly even on its own. Keep it small and keep it
+   here — moving it to a file reintroduces exactly the round trip it exists to avoid. #}
+<style>
+  /* --- MasterBuilder loading screen (critical, inlined — see the note above) ------------------ */
+  .mb-loading {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+    background: var(--bg, #fbfbfa);
+    color: var(--text, #0f0f0f);
+    opacity: 1;
+    transition: opacity 0.28s ease;
+  }
+  /* Belt and braces: style.css carries the `!important` rule, but this screen has to behave even
+     if it is the only stylesheet that arrived. */
+  .mb-loading[hidden] { display: none !important; }
+  .mb-loading.is-gone { opacity: 0; pointer-events: none; }
+
+  .mb-loading-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1.1rem;
+  }
+
+  .mb-loading-mark { display: flex; gap: 0.34rem; }
+  .mb-loading-mark span {
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 2px;
+    background: var(--accent, #e0301e);
+    animation: mb-loading-brick 1.05s ease-in-out infinite;
+  }
+  .mb-loading-mark span:nth-child(2) { animation-delay: 0.12s; }
+  .mb-loading-mark span:nth-child(3) { animation-delay: 0.24s; }
+  @keyframes mb-loading-brick {
+    0%, 100% { transform: translateY(0) scaleY(1); opacity: 0.35; }
+    45%      { transform: translateY(-0.4rem) scaleY(1.18); opacity: 1; }
+  }
+
+  .mb-loading-text {
+    margin: 0;
+    font-size: clamp(1.15rem, 5.2vw, 1.7rem);
+    font-weight: 650;
+    letter-spacing: 0.01em;
+    text-align: center;
+  }
+  .mb-loading-ch {
+    display: inline-block;
+    animation: mb-loading-wave 1.6s ease-in-out infinite;
+  }
+  @keyframes mb-loading-wave {
+    0%, 62%, 100% { transform: translateY(0); opacity: 0.5; }
+    26%           { transform: translateY(-0.24em); opacity: 1; }
+  }
+
+  .mb-loading-bar {
+    width: min(15rem, 66vw);
+    height: 3px;
+    border-radius: 999px;
+    background: var(--line, #e6e4e0);
+    overflow: hidden;
+  }
+  .mb-loading-bar span {
+    display: block;
+    width: 38%;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent, #e0301e);
+    animation: mb-loading-sweep 1.25s ease-in-out infinite;
+  }
+  @keyframes mb-loading-sweep {
+    0%   { transform: translateX(-110%); }
+    100% { transform: translateX(330%); }
+  }
+
+  /* The accessible name, announced once by the role="status" container. The animated letters are
+     aria-hidden so a screen reader is not read 22 separate characters. */
+  .mb-loading-sr {
+    position: absolute;
+    width: 1px; height: 1px;
+    margin: -1px; padding: 0; border: 0;
+    overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Motion is the message here, so it is not removed outright — the letters stop travelling and
+     the whole line breathes instead, which still reads as "working" without moving anything. */
+  @media (prefers-reduced-motion: reduce) {
+    .mb-loading-ch,
+    .mb-loading-mark span,
+    .mb-loading-bar span { animation: none; }
+    .mb-loading-ch { opacity: 1; }
+    .mb-loading-bar span { width: 100%; }
+    .mb-loading-text { animation: mb-loading-breathe 2.4s ease-in-out infinite; }
+  }
+  @keyframes mb-loading-breathe {
+    0%, 100% { opacity: 0.55; }
+    50%      { opacity: 1; }
+  }
+</style>
 <link rel="stylesheet" href="{{ url_for('masterbuilder.static', filename='css/masterbuilder.css') }}" />
 {% endblock %}
 
 {% block content %}
+{% set mb_loading_label = "Master Builder Loading" %}
+{% set mb_boot_assets = [
+     url_for('masterbuilder.static', filename='css/masterbuilder.css'),
+     url_for('masterbuilder.static', filename='js/masterbuilder.js')
+   ] %}
+{# `data-boot-assets` is what the page asks the platform service worker to keep locally (see
+   static/sw.js). Per-app assets are not cached by default, so this is an explicit opt-in and the
+   list is built from url_for rather than written out, so it cannot drift from what is linked. #}
+<div class="mb-loading" id="mb-loading" role="status" aria-live="polite"
+  data-boot-assets='{{ mb_boot_assets|tojson }}'>
+  <div class="mb-loading-inner">
+    <div class="mb-loading-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+    <p class="mb-loading-text" aria-hidden="true">
+      {%- for ch in mb_loading_label -%}
+      <span class="mb-loading-ch" style="animation-delay:{{ loop.index0 * 55 }}ms">{% if ch == " " %}&#160;{% else %}{{ ch }}{% endif %}</span>
+      {%- endfor -%}
+    </p>
+    <span class="mb-loading-sr">{{ mb_loading_label }}</span>
+    <div class="mb-loading-bar" aria-hidden="true"><span></span></div>
+  </div>
+</div>
+<script>
+  (function () {
+    "use strict";
+    var el = document.getElementById("mb-loading");
+    if (!el) return;
+
+    var MIN_VISIBLE_MS = 420;   // below this the animation reads as a flicker, not a loading screen
+    var FAILSAFE_MS = 12000;    // this screen must never be able to trap the page behind it
+    var started = Date.now();
+    var hidden = false;
+
+    function hide() {
+      if (hidden) return;
+      hidden = true;
+      window.setTimeout(function () {
+        el.classList.add("is-gone");
+        window.setTimeout(function () { el.setAttribute("hidden", ""); }, 320);
+      }, Math.max(0, MIN_VISIBLE_MS - (Date.now() - started)));
+    }
+
+    // masterbuilder.js calls this the moment the dashboard has finished booting.
+    window.mbLoading = { done: hide, startedAt: started };
+
+    // Two backstops, because a loading screen that outlives its app is worse than none: `load`
+    // covers a boot that threw before calling done(), and the timer covers a `load` that never
+    // fires because some subresource stalled.
+    window.addEventListener("load", function () { window.setTimeout(hide, 80); });
+    window.setTimeout(hide, FAILSAFE_MS);
+
+    // --- Keep the boot assets locally --------------------------------------------------------
+    // First load pays for masterbuilder.css/js over the network; from then on the service worker
+    // answers them out of Cache Storage, so the render-blocking CSS is already local and this
+    // screen paints as soon as the HTML lands. Asked for after `load` so it never competes with
+    // the very fetches it is caching.
+    var urls = [];
+    try { urls = JSON.parse(el.getAttribute("data-boot-assets") || "[]"); } catch (e) { urls = []; }
+    if (urls.length && "serviceWorker" in navigator) {
+      window.addEventListener("load", function () {
+        navigator.serviceWorker.ready.then(function (reg) {
+          if (reg && reg.active) reg.active.postMessage({ type: "cache-boot-assets", urls: urls });
+        }).catch(function () { /* no service worker: the screen still works, just not cached */ });
+      });
+    }
+  })();
+</script>
+
 <main class="mb">
   <div class="mb-langbar">
     <div class="mb-lang" role="group" aria-label="Language / Ngôn ngữ">

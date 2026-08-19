@@ -332,6 +332,35 @@ dynamic data. Several apps stream realtime audio/chat, so the worker never touch
 
 Bump `CACHE_VERSION` in `sw.js` to invalidate everything on the next visit.
 
+#### An app can opt individual boot assets in — nothing is cached behind its back
+
+`/<app>/static/**` is left to the network by that third rule, which keeps app code fresh but means a
+render-blocking app stylesheet is refetched on every visit — and **nothing paints until it lands**,
+including a loading screen. So the worker takes one message:
+
+```js
+// from the page, after `load` so it never competes with the fetches it is caching
+navigator.serviceWorker.ready.then((reg) =>
+  reg.active.postMessage({ type: "cache-boot-assets", urls: ["/xyz/static/css/xyz.css"] }));
+```
+
+Those URLs go into the **separate `proto-boot-v1` cache** and are afterwards answered from it
+instantly, revalidated in the background. Three properties are load-bearing:
+
+- **Only URLs already in that cache are ever served from it.** An asset nobody opted in is fetched
+  and stored nowhere, so the default is unchanged for every other asset and every other app.
+- **Only same-origin `/<app>/static/` URLs are accepted**, so the message cannot be used to cache a
+  page, an API response or a third-party script.
+- **It is a different cache name from `CACHE_VERSION` on purpose.** `activate()` deletes every cache
+  that is not the current version, so boot assets kept in the versioned cache would be thrown away
+  by the next bump — silently returning every opted-in app to a cold second load.
+
+Build the URL list with `url_for` and hand it to the page in a data attribute, so it cannot drift
+from what the template actually links. MasterBuilder is the reference (`webapp/masterbuilder/
+templates/masterbuilder/index.html`, verified by `webapp/tools/check_masterbuilder_loading.py`).
+Accept the usual stale-while-revalidate trade before opting in: a deploy is picked up on the
+*next* load, so do not opt in an asset that must never be one version behind.
+
 ### Icons are generated, not hand-drawn
 
 `webapp/tools/generate_pwa_icons.py` is a **dev-only** Pillow script (Pillow is **not** a runtime
