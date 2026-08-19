@@ -1175,9 +1175,10 @@ URL shape again — neither `/openai/…` nor the Black Forest Labs path — so 
 #### ACS runs on a pool, not a connection string — `webapp/acs_pool.py`
 
 Every ACS capability is backed by a **primary and a backup resource**. `acs_pool.Pool` picks one,
-remembers which have failed, and moves back on its own. Two apps use it — MeetingApp
-(`meetingapp/acs.py`, identities/tokens/chat) and Fate Reader (`fate_reader/mailer.py`, email) —
-and a third should use it too rather than reading a connection string directly.
+remembers which have failed, and moves back on its own. Three modules use it — MeetingApp
+(`meetingapp/acs.py`, identities/tokens/chat), Fate Reader (`fate_reader/mailer.py`, email) and
+MasterBuilder (`masterbuilder/mailer.py`, the owner notification) — and a fourth must use it too
+rather than reading a connection string directly.
 
 - **A failure is remembered for `COOLDOWN_SECONDS` (60), not rediscovered.** A dead resource retried
   on every request costs every caller its latency first, and the App Service runs **one worker with
@@ -1189,9 +1190,39 @@ and a third should use it too rather than reading a connection string directly.
 - **Only service failures fail over.** `FAILOVER_ERRORS = (AzureError, OSError, ValueError)`. A
   caller's own `PermissionError` or a validation `ValueError` must be raised **before** entering
   `run()`, or one honest rejection becomes two round trips and the same rejection.
+- **Every ACS client must be built with `acs_pool.client_kwargs()`.** This is the one failure the
+  pool could not previously survive: failover triggers on an *error*, and a resource that accepts the
+  connection then goes quiet produces none. azure-core's default read timeout is **300 seconds** —
+  measured against a black-hole socket, not guessed — so one sick resource could park request threads
+  for five minutes each. With 32 threads shared by the whole site, that takes MeetingApp, Fate Reader
+  and MasterBuilder down together. Worse, the cooldown could not help: a resource is only marked
+  failed once the call *returns*, so for those five minutes every new request queued behind the same
+  hang instead of skipping it. Bounding the call turns a hang into a `ServiceResponseTimeoutError`,
+  which is an `AzureError` and therefore already fails over — verified end to end in
+  `webapp/tools/check_acs_failover.py` (5s to fail over, then 0.00s once the cooldown is set).
+- **Bound a long-running operation with `acs_pool.await_operation(poller)`, never a bare
+  `poller.result()`.** It returns `(result, settled)`. `LROPoller.result(timeout=…)` does *not* raise
+  when the wait expires — it returns the last poll, which for an email send is an ordinary body with
+  a non-terminal status like `Running`. Treating that as a failure would fail over and send the
+  message **a second time**, from the backup, for one the primary had already accepted: the owner
+  gets two copies and the logs show a failover that never happened. A *settled* non-success is a real
+  failure and should fail over; an *unsettled* result means "accepted, still in flight" and must not.
+- **An authentication failure is durable, and is treated differently.** `AUTH_ERRORS`
+  (`ClientAuthenticationError`) gets `AUTH_COOLDOWN_SECONDS` (900) instead of 60, and is reported as
+  `needsAttention` with the `lastError` that caused it. A denied credential answers the same way in
+  sixty seconds, so the ordinary cooldown just charges users for a resource no amount of waiting can
+  fix — and leaves it reported as healthy in between, which is exactly how a *configured* backup gets
+  mistaken for a *working* one.
+- **`has_backup()` counts resources that can actually serve, not connection strings.** A backup whose
+  subscription has been disabled is still configured and still listed; answering "yes, there is a
+  backup" in that state is worse than answering no, because it is the reassurance someone accepts
+  instead of going and fixing it.
 - **Both pools report per-resource health** through their app's `…/config` endpoint
   (`acsResources`, `emailResources`). A silent fallback is how a primary that died weeks ago goes
   unnoticed — the feature still works, so nobody looks. That is not hypothetical; see below.
+  **`healthy` is network-free** — it means "not in cooldown", so a resource that has never been
+  called reads as healthy even when its subscription is disabled. It becomes true only once the pool
+  has learned something from real traffic.
 
 ##### An ACS identity is scoped to the resource that minted it — failover is not a key swap
 
@@ -1280,10 +1311,23 @@ it is a write call (`az communication list-key` → `ReadOnlyDisabledSubscriptio
 
 MeetingApp chat/calling and Fate Reader's email share had therefore been **broken in production**
 with nothing reporting it. Restoring that subscription un-breaks Speech and the image models by
-itself; the ACS pool then fails back with no edit. Note the asymmetry that keeps both pools honest:
-chat leads with `phublogACS2` (the original primary, so the arrangement returns to normal on its own)
-while email leads with `ACSPAY` (which answers today, and which the machine's `send-email` skill
-already reads from the golden env file).
+itself; the ACS pool then fails back with no edit.
+
+**Both pools now lead with `ACSPAY`, the resource that actually answers.** Chat used to lead with
+`phublogACS2` on the reasoning that the original arrangement would then restore itself, but leading
+with a resource that is known to be denied means every cold call pays a failure before it can
+succeed — which is a user-visible cost paid to preserve a cosmetic ordering. Fail-back is not lost:
+when the subscription is restored, `phublogACS2` simply becomes a healthy backup again. Leading with
+the working resource also avoids a subtler trap the module warns about — an ACS identity is scoped
+to the resource that minted it, so an ordering that flips back later would start minting identities
+on a *different* resource from the ones already stored. (Verified safe to change at the time:
+`meetingapp_acs_users` and `meetingapp_threads` were both empty, so nothing was stranded.)
+
+**A denied resource is now remembered for 15 minutes, not 60 seconds** (`acs_pool.AUTH_COOLDOWN_SECONDS`).
+A `ClientAuthenticationError` — a disabled subscription, a rotated key — will answer exactly the same
+way in a minute, so retrying it on the ordinary cooldown just charges users for a resource that
+cannot recover on its own. It is also flagged `needsAttention` in every `/config` payload, because
+"unhealthy" reads like a blip and gets ignored, while "this will not fix itself" does not.
 
 ### Mapping, routing and navigation — HERE, not Google
 

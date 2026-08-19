@@ -134,7 +134,9 @@ def _client_for(resource: acs_pool.Resource) -> CommunicationIdentityClient:
     with _lock:
         existing = _clients.get(resource.name)
         if existing is None:
-            existing = CommunicationIdentityClient.from_connection_string(resource.connection)
+            existing = CommunicationIdentityClient.from_connection_string(
+                resource.connection, **acs_pool.client_kwargs()
+            )
             _clients[resource.name] = existing
         return existing
 
@@ -293,7 +295,11 @@ def get_or_create_thread(me_sub: str, other_directory_id: str) -> dict:
         my_token = _client_for(resource).get_token(
             CommunicationUserIdentifier(my_acs), TOKEN_SCOPES
         ).token
-        chat_client = ChatClient(resource.endpoint, CommunicationTokenCredential(my_token))
+        chat_client = ChatClient(
+            resource.endpoint,
+            CommunicationTokenCredential(my_token),
+            **acs_pool.client_kwargs(),
+        )
         topic = other_summary.get("name") or other_summary.get("email") or "Chat"
         create = chat_client.create_chat_thread(
             topic,
@@ -428,7 +434,9 @@ def _thread_client_for(me_sub: str, thread_id: str):
         my_token = _client_for(res).get_token(
             CommunicationUserIdentifier(my_acs), TOKEN_SCOPES
         ).token
-        chat = ChatClient(res.endpoint, CommunicationTokenCredential(my_token))
+        chat = ChatClient(
+            res.endpoint, CommunicationTokenCredential(my_token), **acs_pool.client_kwargs()
+        )
         return chat.get_chat_thread_client(thread_id), my_acs
 
     return pool().run_on(resource, operation)

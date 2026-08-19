@@ -106,12 +106,15 @@ def is_configured() -> bool:
 
 
 def has_backup() -> bool:
-    """True when a *second* resource is configured, i.e. a send can actually fall back.
+    """True when a send can actually fall back — a *usable* second resource, not just a configured one.
 
-    Reported alongside :func:`is_configured` because "email works" and "email survives its resource
-    going down" are different facts, and only the first one is visible from the outside.
+    Counting connection strings was the wrong question. A backup whose subscription has been disabled
+    is still configured, still listed, and still completely unable to take a message; answering "yes,
+    there is a backup" in that state is worse than answering no, because it is the reassurance
+    someone accepts instead of going and fixing it. A resource the pool has *learned* is broken
+    therefore does not count while it is out.
     """
-    return len(pool().all_resources()) > 1
+    return len(pool().usable()) > 1
 
 
 def resource_status() -> list[dict]:
@@ -149,7 +152,9 @@ def _client_for(resource: acs_pool.Resource) -> EmailClient:
     with _lock:
         existing = _clients.get(resource.name)
         if existing is None:
-            existing = EmailClient.from_connection_string(resource.connection)
+            existing = EmailClient.from_connection_string(
+                resource.connection, **acs_pool.client_kwargs()
+            )
             _clients[resource.name] = existing
         return existing
 
@@ -195,11 +200,14 @@ def send(to: str, subject: str, text: str) -> tuple[str, acs_pool.Resource]:
             },
         }
         poller = _client_for(resource).begin_send(message)
-        result = poller.result()
+        result, settled = acs_pool.await_operation(poller)
 
         status = _result_field(result, "status")
-        if status is not None and str(status).lower() != "succeeded":
+        if settled and status is not None and str(status).lower() != "succeeded":
             raise MailError(f"email send did not succeed: {status}")
+        # An unsettled result is ACS still delivering a message it has already accepted. Failing over
+        # here would post the same report from the backup resource and put two copies in the owner's
+        # inbox, so it is reported as accepted — which is all this function ever claimed to mean.
         return str(_result_field(result, "id") or "")
 
     return pool().run(operation)

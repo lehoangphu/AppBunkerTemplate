@@ -41,7 +41,7 @@ import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from azure.core.exceptions import AzureError
+from azure.core.exceptions import AzureError, ClientAuthenticationError
 
 _log = logging.getLogger(__name__)
 
@@ -49,9 +49,81 @@ _log = logging.getLogger(__name__)
 # connection string is a property of the resource's configuration, and the backup deserves its turn.
 FAILOVER_ERRORS = (AzureError, OSError, ValueError)
 
+# Failures that a human has to fix, not ones that pass. A denied credential, an expired key or a
+# subscription that has been disabled will answer exactly the same way in sixty seconds, so retrying
+# on the ordinary cooldown makes every caller pay for a resource that cannot recover on its own — and
+# leaves it reported as healthy in between, which is how a *configured* backup gets mistaken for a
+# *working* one.
+AUTH_ERRORS = (ClientAuthenticationError,)
+
 # How long a resource is skipped after it fails. Long enough that a dead resource is not re-probed by
 # every request, short enough that recovery is picked up without a deploy.
 COOLDOWN_SECONDS = 60.0
+
+# The same, for a failure that needs a human. Long enough to stop costing users, short enough that
+# the fix is picked up without a deploy once someone re-enables the subscription or rotates the key.
+AUTH_COOLDOWN_SECONDS = 900.0
+
+# --- Bounding a resource that hangs rather than fails ---------------------------------------------
+#
+# Failover above only triggers on an *error*. A resource that accepts the TCP connection and then
+# never answers produces no error at all, and the azure-core default read timeout is **300 seconds**
+# — measured, not guessed. That is the one failure mode this module could not previously survive:
+#
+#   * the App Service runs *one worker with 32 threads for the whole site*, so a hanging ACS resource
+#     parks threads every app shares. Enough of them and MeetingApp, Fate Reader and MasterBuilder go
+#     down together because of one sick resource;
+#   * the cooldown does not help, because a resource is only marked failed once the call *returns*.
+#     For those 300 seconds every new request queues up behind the same hang rather than skipping it,
+#     so the protection arrives exactly 300 seconds after it was needed.
+#
+# Bounding the call converts a hang into a `ServiceResponseTimeoutError`, which is an `AzureError` and
+# therefore already in FAILOVER_ERRORS — so the backup takes over and the cooldown starts working as
+# designed. The numbers are deliberately much smaller than anything a healthy resource needs (ACS
+# identity and token calls answer in well under a second).
+CONNECT_TIMEOUT_SECONDS = 5.0
+READ_TIMEOUT_SECONDS = 10.0
+
+# How long to wait for a long-running operation (an email send) to reach a terminal state. Separate
+# from the HTTP timeouts above because it bounds a *poll loop*, not a single request.
+OPERATION_TIMEOUT_SECONDS = 20.0
+
+
+def client_kwargs() -> dict:
+    """Timeout keywords for constructing any ACS SDK client.
+
+    Every client the platform builds must pass these, or it inherits the 300-second default and can
+    park a shared request thread for five minutes. Keeping them here rather than in each caller means
+    one policy, changed in one place.
+    """
+    return {
+        "connection_timeout": CONNECT_TIMEOUT_SECONDS,
+        "read_timeout": READ_TIMEOUT_SECONDS,
+    }
+
+
+def await_operation(poller):
+    """Wait for an SDK long-running operation, bounded. Returns ``(result, settled)``.
+
+    ``settled`` is False when the wait ran out before the operation reached a terminal state.
+
+    The distinction matters more than it looks, and it is the reason this is a helper rather than a
+    `timeout=` argument at each call site. `LROPoller.result(timeout=...)` does **not** raise when the
+    wait expires — it returns whatever the last poll saw, which for an email send is a perfectly
+    ordinary body with a non-terminal status like ``Running``. A caller that treats "not Succeeded" as
+    a failure would then fail over and send the message **a second time**, from the backup resource,
+    for a message the primary had already accepted and was busy delivering. The owner gets two copies
+    of the same report and the logs show a failover that never happened.
+
+    So: a *settled* non-success is a real failure of that resource and should fail over; an *unsettled*
+    result means "accepted, still in flight" and must not.
+    """
+    result = poller.result(timeout=OPERATION_TIMEOUT_SECONDS)
+    try:
+        settled = bool(poller.done())
+    except Exception:  # noqa: BLE001 — a poller that cannot say is treated as settled, never retried.
+        settled = True
+    return result, settled
 
 
 class NotConfigured(RuntimeError):
@@ -167,6 +239,11 @@ class Pool:
         self._resources = list(resources)
         self._lock = threading.Lock()
         self._blocked_until: dict[str, float] = {}
+        # Why a resource is blocked, and whether it is the kind of failure that waits for a human.
+        # Kept beside the cooldown so a diagnostics endpoint can say "denied — check the credentials"
+        # instead of a bare "unhealthy", which reads like a blip and gets ignored.
+        self._last_error: dict[str, str] = {}
+        self._needs_attention: set[str] = set()
 
     # -- shape -----------------------------------------------------------------------------------
 
@@ -210,14 +287,22 @@ class Pool:
         return healthy + cooling
 
     def _mark_failed(self, resource: Resource, exc: BaseException) -> None:
+        needs_attention = isinstance(exc, AUTH_ERRORS)
+        cooldown = AUTH_COOLDOWN_SECONDS if needs_attention else COOLDOWN_SECONDS
         with self._lock:
-            self._blocked_until[resource.name] = time.monotonic() + COOLDOWN_SECONDS
+            self._blocked_until[resource.name] = time.monotonic() + cooldown
+            self._last_error[resource.name] = f"{type(exc).__name__}: {str(exc).splitlines()[0][:120]}"
+            if needs_attention:
+                self._needs_attention.add(resource.name)
+            else:
+                self._needs_attention.discard(resource.name)
         _log.warning(
-            "acs %s: %s resource %s failed, skipping it for %.0fs: %s: %s",
+            "acs %s: %s resource %s failed, skipping it for %.0fs%s: %s: %s",
             self.label,
             resource.role,
             resource.name,
-            COOLDOWN_SECONDS,
+            cooldown,
+            " (needs attention — this will not fix itself)" if needs_attention else "",
             type(exc).__name__,
             str(exc)[:200],
         )
@@ -225,10 +310,24 @@ class Pool:
     def _mark_ok(self, resource: Resource) -> None:
         with self._lock:
             recovered = self._blocked_until.pop(resource.name, None) is not None
+            self._last_error.pop(resource.name, None)
+            self._needs_attention.discard(resource.name)
         if recovered:
             _log.info(
                 "acs %s: %s resource %s is answering again", self.label, resource.role, resource.name
             )
+
+    def usable(self) -> list[Resource]:
+        """Resources not currently known to be broken.
+
+        Optimistic by design: a resource nothing has been learned about counts as usable, because the
+        alternative is refusing to try it. What this excludes is a resource that has actually failed
+        and is still inside its cooldown — which is what makes "do we have a backup?" answerable
+        honestly instead of just counting connection strings.
+        """
+        now = time.monotonic()
+        with self._lock:
+            return [r for r in self._resources if self._blocked_until.get(r.name, 0.0) <= now]
 
     # -- running ---------------------------------------------------------------------------------
 
@@ -287,6 +386,8 @@ def status(pool: Pool) -> list[dict]:
     now = time.monotonic()
     with pool._lock:  # noqa: SLF001 - the pool's own reporting helper
         blocked = dict(pool._blocked_until)  # noqa: SLF001
+        errors = dict(pool._last_error)  # noqa: SLF001
+        attention = set(pool._needs_attention)  # noqa: SLF001
     out = []
     for resource in pool.all_resources():
         until = blocked.get(resource.name, 0.0)
@@ -297,6 +398,11 @@ def status(pool: Pool) -> list[dict]:
                 "endpoint": resource.endpoint,
                 "healthy": until <= now,
                 "cooldownSeconds": max(0, round(until - now)) if until > now else 0,
+                # Why it is down, and whether waiting will help. A denied credential and a dropped
+                # connection both read as "unhealthy", but only one of them clears on its own, and
+                # only one of them means the operator has to go and do something.
+                "lastError": errors.get(resource.name),
+                "needsAttention": resource.name in attention,
             }
         )
     return out

@@ -98,7 +98,9 @@ def _client_for(resource: acs_pool.Resource) -> EmailClient:
     with _lock:
         existing = _clients.get(resource.name)
         if existing is None:
-            existing = EmailClient.from_connection_string(resource.connection)
+            existing = EmailClient.from_connection_string(
+                resource.connection, **acs_pool.client_kwargs()
+            )
             _clients[resource.name] = existing
         return existing
 
@@ -132,11 +134,13 @@ def send(
             message["attachments"] = attachments
 
         poller = _client_for(resource).begin_send(message)
-        result = poller.result()
+        result, settled = acs_pool.await_operation(poller)
 
         status = _result_field(result, "status")
-        if status is not None and str(status).lower() != "succeeded":
+        if settled and status is not None and str(status).lower() != "succeeded":
             raise MailError(f"email send did not succeed: {status}")
+        # Unsettled means ACS accepted the message and is still delivering it. Failing over would
+        # send the same reading twice, so it counts as accepted.
         return str(_result_field(result, "id") or "")
 
     message_id, _resource = pool().run(operation)
