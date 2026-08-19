@@ -157,12 +157,27 @@ def main() -> int:
     # interpretation, and with a fact-only ruleset there is none — the previous contract, which
     # demanded a sentence from every card, is exactly what forced the pipeline description
     # ("… được đọc từ 55 dữ kiện đã duyệt") into the one slot a reader looks at first.
+    # ``noiGon`` has since gone the same way, and for the same reason one level down. Requiring at
+    # least one bullet from every card is what kept a palace mapping ("Trọng tâm của phần này nằm ở
+    # cung Mệnh, Quan Lộc và Nô Bộc.") and a star inventory ("Trên lá số có cấu trúc Kình Dương – Đà
+    # La tạo thế giáp…") in the block §12 says must be the *least* technical in the section — both
+    # are on §12's explicit prohibition list. So a card is complete when it gives the reader a
+    # reading and says what state it is in; Nói gọn is licensed conclusions or nothing.
     empty = [c["id"] for c in primary + payload["secondaryTopics"]
-             if not c["overview"] or not c["noiGon"]]
+             if not c["overview"] or not (c["statusNote"] or c["takeaway"])]
     check(20, "no card is empty (§30/§46)", not empty, str(empty))
+    licensed_ids = {t.topic_id for t in ur.TOPICS
+                    if ur._licensed_lines(ur._claims(
+                        report["_context"],
+                        ur._subsections(report, t.section_id, t.subsections)[1]))}
     bad_noigon = [c["id"] for c in primary + payload["secondaryTopics"]
-                  if not (1 <= len(c["noiGon"]) <= 4)]
-    check(21, "Nói gọn is 1–4 bullets everywhere (§12)", not bad_noigon, str(bad_noigon))
+                  if len(c["noiGon"]) > 4
+                  or (c["id"] in licensed_ids and not c["noiGon"])]
+    check(21, "Nói gọn holds licensed conclusions or nothing, never padding (§12)",
+          not bad_noigon, str(bad_noigon) or f"{len(licensed_ids)} topics license one")
+    banned = [c["id"] for c in primary + payload["secondaryTopics"]
+              for b in c["noiGon"]
+              if not user_copy.is_user_facing(b) or " tại địa chi " in b]
     check(22, "every card offers Bát Tự compactly (§15)",
           all(c["bazi"]["title"] and len(c["bazi"]["lines"]) <= 3
               for c in primary + payload["secondaryTopics"]))
@@ -284,9 +299,14 @@ def main() -> int:
                 failures.append(f"{label}: missing current period")
                 continue
             bad = [card["id"] for card in p["primaryTopicCards"]
-                   if not card["overview"] or not card["noiGon"]]
+                   if not card["overview"] or not (card["statusNote"] or card["takeaway"])]
             if bad:
                 failures.append(f"{label}: empty cards {bad}")
+                continue
+            padded = [b for card in p["primaryTopicCards"] for b in card["noiGon"]
+                      if not user_copy.is_user_facing(b) or " tại địa chi " in b]
+            if padded:
+                failures.append(f"{label}: Nói gọn padding {padded[0][:60]!r}")
                 continue
             leaked = [h for h in user_copy.lint(r.level_1_2())
                       if h["classification"] == user_copy.MOVE_TO_LEVEL_3]
@@ -313,6 +333,13 @@ def main() -> int:
     if saved is not None:
         os.environ[authority.USER_READING_UI_FLAG] = saved
     check(49, "presentation flag defaults OFF (§24/§40/§69)", default_off)
+
+    # -- 15. §12 — Nói gọn is the plainest block, or it is absent ----------------------------------
+    #
+    # Separate from check 21, which counts bullets, because the failure this catches is a bullet
+    # that exists and should not: a palace mapping or a star inventory reads as a summary right up
+    # until you notice it is the densest string on the card. §12 names both outright.
+    check(50, "Nói gọn carries no methodology or star inventory (§12)", not banned, str(banned))
 
     elapsed = time.time() - started
     failed = [name for ok, name, _ in _results if not ok]
