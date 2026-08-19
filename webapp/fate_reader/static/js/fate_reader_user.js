@@ -328,7 +328,7 @@
     pane.appendChild(renderList("fru-luangiai", "Luận giải", card.luanGiai, "p"));
     pane.appendChild(renderList("fru-matthuan", "Mặt thuận", card.matThuan));
     pane.appendChild(renderList("fru-luuy", "Điểm cần lưu ý", card.diemCanLuuY));
-    pane.appendChild(renderList("fru-thuchanh", "Có thể làm gì", card.thucHanh));
+    pane.appendChild(renderList("fru-thuchanh", "Trong thực tế", card.thucHanh));
 
     if (card.highlight) {
       // Not rendered: the structures it names already appear in the overview paragraph and again in
@@ -480,6 +480,23 @@
       body.appendChild(facets);
     }
 
+    // §5/§30 — the approved interpretations the narrative set aside. First among the panels,
+    // because a reader who opened this panel after a focused card is most likely asking "what else
+    // did my chart say?", and that is the one question the rest of the evidence answers only
+    // indirectly. Level 2 presents one theme; this is where the others keep their own words, so
+    // "focus the narrative" never means "throw five approved readings away".
+    if (data.deferred && data.deferred.length) {
+      var extra = make("div", "fru-evidence-deferred");
+      extra.appendChild(make("h4", null, data.deferredTitle || "Các yếu tố bổ sung"));
+      if (data.deferredIntro) {
+        extra.appendChild(make("p", "fru-evidence-intro", data.deferredIntro));
+      }
+      var extraList = make("ul");
+      data.deferred.forEach(function (line) { extraList.appendChild(make("li", null, line)); });
+      extra.appendChild(extraList);
+      body.appendChild(extra);
+    }
+
     (data.groups || []).forEach(function (group) {
       var block = make("div", "fru-evidence-group");
       block.appendChild(make("h4", null, group.title));
@@ -585,7 +602,7 @@
     box.appendChild(renderList("fru-luangiai", "Luận giải", detail.luanGiai, "p"));
     box.appendChild(renderList("fru-matthuan", "Mặt thuận", detail.matThuan));
     box.appendChild(renderList("fru-luuy", "Điểm cần lưu ý", detail.diemCanLuuY));
-    box.appendChild(renderList("fru-thuchanh", "Cách đi qua giai đoạn này", detail.thucHanh));
+    box.appendChild(renderList("fru-thuchanh", "Trong thực tế", detail.thucHanh));
 
     if (detail.activated && detail.activated.length) {
       box.appendChild(make("h4", "fru-bazi-title", detail.activatedTitle));

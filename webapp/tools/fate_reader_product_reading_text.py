@@ -49,7 +49,7 @@ def _card(out: list[str], card) -> None:
     _block(out, "Luận giải", card.luan_giai, bullet="  ")
     _block(out, "Mặt thuận", card.mat_thuan)
     _block(out, "Điểm cần lưu ý", card.diem_can_luu_y)
-    _block(out, "Có thể làm gì", card.thuc_hanh)
+    _block(out, "Trong thực tế", card.thuc_hanh)
     _block(out, "Nói gọn", card.noi_gon)
     bazi = card.bazi or {}
     bazi_lines = [x for x in (bazi.get("lines") or []) if x]
@@ -105,6 +105,31 @@ def render(dd: int, mm: int, yy: int, hour: int, gender: str, year: int) -> str:
 
     for card in list(reading.primary_topic_cards) + list(reading.secondary_topics):
         _card(out, card)
+
+    for detail, heading in ((reading.current_decade, "GIAI ĐOẠN HIỆN TẠI"),
+                            (reading.current_year, f"NĂM {year}")):
+        if not detail:
+            continue
+        out.append(RULE)
+        out.append(heading)
+        for key in ("ageLabel", "yearLabel", "decadeContext"):
+            if detail.get(key):
+                out.append(str(detail[key]))
+        out.append(THIN)
+        if detail.get("takeaway"):
+            out.append(f"Tóm tắt: {detail['takeaway']}")
+            out.append("")
+        _block(out, "Tổng quan", detail.get("overview"), bullet="  ")
+        _block(out, "Luận giải", detail.get("luanGiai"), bullet="  ")
+        _block(out, "Mặt thuận", detail.get("matThuan"))
+        _block(out, "Điểm cần lưu ý", detail.get("diemCanLuuY"))
+        _block(out, "Trong thực tế", detail.get("thucHanh"))
+        _block(out, detail.get("activatedTitle") or "Các lĩnh vực được kích hoạt",
+               detail.get("activated"))
+        _block(out, "Nói gọn", detail.get("noiGon"))
+        if detail.get("statusNote"):
+            out.append(f"[{detail['statusNote']}]")
+            out.append("")
 
     return "\n".join(out).rstrip() + "\n"
 

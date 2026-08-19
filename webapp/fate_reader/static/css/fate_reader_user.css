@@ -666,6 +666,30 @@
 
 .fru-evidence-group { margin: 0 0 1.1rem; }
 
+/* §5/§30 — the approved interpretations the narrative set aside. Given a card of its own rather
+   than a bullet list among the raw evidence, because it is the one block in level 3 written for a
+   reader: these are readings, in the same voice as level 2, that simply were not this chart's main
+   line. Bordered rather than quiet, so a reader who came looking for "what else?" finds it. */
+.fru-evidence-deferred {
+  margin: 0 0 1.3rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--fru-rule, rgba(0, 0, 0, 0.12));
+  border-radius: 0.6rem;
+}
+
+.fru-evidence-deferred h4 {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--fru-ink-faint);
+  margin: 0 0 0.45rem;
+}
+
+.fru-evidence-deferred ul { margin: 0; padding-left: 1.1rem; }
+
+.fru-evidence-deferred li { margin: 0 0 0.4rem; }
+
 /* §4/§16 — the methodology that levels 1–2 no longer carry. Set apart and quieter than the
    evidence itself: it is available, not prominent. */
 .fru-evidence-method {

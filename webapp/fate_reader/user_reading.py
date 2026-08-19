@@ -59,6 +59,7 @@ from . import product_interpretation
 from . import product_synthesis
 from . import snapshot as sn
 from . import synthesis
+from . import topic_narrative
 from . import user_copy
 from . import vocabulary as vocab
 
@@ -818,14 +819,25 @@ def _noi_gon(topic: TopicDef, subs, claims, *, structure: tuple[str, ...] = ()) 
     remove. The centralised notice and the section's own *Đang đọc ở mức cấu trúc* status already
     tell the reader why the block is absent, and it fills itself the moment doctrine licenses a
     conclusion.
+
+    **The screen is now mechanical, and it is applied here too.** Removing the two candidates above
+    by hand fixed the cards that had them; it did not stop the next one arriving. The *Nền tảng lá
+    số* card was still opening its plainest block with *"Bệnh tại Nô Bộc. Ở cung đang xét, đây là
+    nhịp cần chăm…"* — a state label and a scope phrase, exactly the two shapes §11 names — because
+    a licensed line reaches this function whatever it happens to say.
+    :func:`user_copy.is_noi_gon_ready` is that list expressed as a test, so the block cannot
+    reacquire the problem, and the cap is §11's own two rather than four.
     """
     licensed = _licensed_lines(claims)
     if licensed:
         bullets: list[str] = []
         for line in licensed:
             first = _sentences(line)
-            bullets.append(first[0] if first else line)
-        return _dedupe(bullets)[:4]
+            candidate = first[0] if first else line
+            if user_copy.is_noi_gon_ready(candidate):
+                bullets.append(candidate)
+        if bullets:
+            return _dedupe(bullets)[:2]
 
     # A period's own structural line ("Điền Trạch (cung chính của giai đoạn)") is passed in by the
     # caller and is kept: §13 asks for the areas a period activates to stay in the default view.
@@ -951,19 +963,21 @@ def _activated(subs) -> tuple[list[str], list[str]]:
 
 
 def _evidence_block(topic_title: str, subs, claims, *,
-                    method_notes: tuple[str, ...] | list[str] = ()) -> dict:
+                    method_notes: tuple[str, ...] | list[str] = (),
+                    deferred: tuple[str, ...] | list[str] = ()) -> dict:
     """§12/§37 — level 3: complete enough to see why the section chose its facts, with no raw ids.
 
-    Two halves, because the engine makes two different guarantees. ``facets`` is the palace formula's
-    completeness record — proof that each step was *checked*, including the steps that found nothing.
-    ``groups`` is the evidence itself, bucketed by the claim kind the engine already stamped.
+    Three halves now, because the reading makes three different promises. ``facets`` is the palace
+    formula's completeness record — proof that each step was *checked*, including the steps that
+    found nothing. ``groups`` is the evidence itself, bucketed by the claim kind the engine already
+    stamped. ``method`` is the third, and it is what makes §4 truthful: every sentence
+    :func:`user_copy.partition` routes out of levels 1 and 2 arrives here verbatim.
 
-    ``method`` is the third, and it is what makes §4 truthful. Every sentence
-    :func:`user_copy.partition` routes out of levels 1 and 2 arrives here verbatim: the ruleset's own
-    statement of what it cannot yet conclude, the dependency frame's account of how many context
-    facts it admitted, the cross-layer restrictions, the Bát Tự correspondence note. None of it is
-    rewritten and none of it is dropped — it is a reader's answer to "why does it say so little?",
-    kept in the one place where that is the question being asked.
+    ``deferred`` is the fourth and the newest, and it is what makes §5's *"move the rest to
+    evidence"* a promise rather than a deletion. Level 2 now presents one theme and its shadow; the
+    approved interpretations that lost the selection are true, were fired by this chart, and are
+    listed here under **Các yếu tố bổ sung** in their own words. Without it, "focus the narrative"
+    and "throw away five approved readings" would be the same change.
     """
     facet_groups: list[dict] = []
     index: dict[str, dict] = {}
@@ -997,6 +1011,7 @@ def _evidence_block(topic_title: str, subs, claims, *,
 
     summaries = [_clean(sub.summary.text_vi) for sub in subs if sub.summary]
     notes = _dedupe([n for n in list(method_notes) + summaries if n])
+    deferred_lines = _dedupe([_clean(d) for d in list(deferred) if d])
 
     return {
         "topicTitle": topic_title,
@@ -1006,6 +1021,10 @@ def _evidence_block(topic_title: str, subs, claims, *,
         "facetsTitle": "Các bước đã kiểm",
         "facets": facet_groups,
         "groups": groups,
+        "deferredTitle": "Các yếu tố bổ sung",
+        "deferredIntro": ("Những luận giải đã duyệt khác của lá số cho phần này. Chúng đúng nhưng "
+                          "không thuộc trục chính ở trên, nên được để ở đây."),
+        "deferred": deferred_lines,
         "methodTitle": "Phương pháp & giới hạn của mục này",
         "method": notes,
     }
@@ -1029,11 +1048,18 @@ def _tile(topic: TopicDef, subs, claims) -> dict:
 
 
 def _product_blocks(topic: TopicDef, chart: dict, claims) -> tuple[dict, dict]:
-    """§31's four synthesis blocks for one card, plus the trace that shows where they came from.
+    """§31's reader blocks for one card, composed by :mod:`topic_narrative`, plus the trace.
 
     The claim ids are resolved from the card's own claim list rather than recomputed, so a block can
     only be built out of something the card is actually carrying — a synthesis that cited a rule
     this card never adopted would be a reading assembled behind the presentation layer's back.
+
+    What changed here is *which* synthesis fills the blocks. :func:`product_synthesis.synthesize_topic`
+    answers "what may this topic say?" and its answer was shipped whole: six strengths, four
+    challenges and four lines of advice, deduplicated from every rule that fired and ordered by
+    nothing a reader can feel. :func:`topic_narrative.plan_topic` answers "what matters most here?"
+    first, and the blocks are the selected theme's two sides. The unselected material is not lost —
+    it arrives in the evidence block under *Các yếu tố bổ sung* (see :func:`_evidence_block`).
     """
     if not topic.product_topic:
         return {}, {}
@@ -1043,26 +1069,36 @@ def _product_blocks(topic: TopicDef, chart: dict, claims) -> tuple[dict, dict]:
         if rule_id:
             by_rule.setdefault(rule_id, ())
             by_rule[rule_id] = by_rule[rule_id] + (claim.claim_id,)
-    synth = product_synthesis.synthesize_topic(chart, topic.product_topic, by_rule)
-    if synth.is_empty:
+    plan = topic_narrative.plan_topic(chart, topic.product_topic, by_rule)
+    if plan.is_empty:
         return {}, {}
-    cross = product_crosscheck.crosscheck(chart, topic.product_topic)
     blocks = {
-        "luan_giai": _dedupe([synth.core_theme]),
-        "mat_thuan": list(synth.strengths),
-        "diem_can_luu_y": list(synth.challenges),
-        "thuc_hanh": list(synth.practical_expression),
-        "summary": synth.summary,
-        "summary_lines": list(synth.summary_lines),
-        "cross": cross,
+        "luan_giai": list(plan.explanation),
+        "mat_thuan": list(plan.strengths),
+        "diem_can_luu_y": list(plan.challenges),
+        "thuc_hanh": list(plan.practical_expression),
+        "summary": plan.thesis,
+        "summary_lines": list(plan.summary_bullets),
+        "bazi_line": plan.bazi_crosscheck.get("line", ""),
+        "bazi_verdict": plan.bazi_crosscheck.get("verdict", ""),
+        "deferred": list(plan.deferred_strengths) + list(plan.deferred_challenges),
+        "scope_conditions": list(plan.scope_conditions),
     }
     trace = {
         "productTopic": topic.product_topic,
-        "productRuleIds": list(synth.input_rule_ids),
-        "productClaimIds": list(synth.input_interpretation_claim_ids),
-        "productDimensions": list(synth.dimensions),
-        "crossCheckVerdict": cross.verdict,
-        "crossCheckBaziRuleIds": list(cross.bazi_rule_ids),
+        "primaryTheme": plan.primary_theme,
+        "secondaryTheme": plan.secondary_theme_optional,
+        "primaryClaimIds": list(plan.primary_claim_ids),
+        "secondaryClaimIds": list(plan.secondary_claim_ids),
+        "supportingClaimIds": list(plan.supporting_claim_ids),
+        "deferredToEvidenceClaimIds": list(plan.deferred_to_evidence_claim_ids),
+        "productRuleIds": list(plan.primary_rule_ids) + list(plan.secondary_rule_ids),
+        "productClaimIds": list(plan.primary_claim_ids) + list(plan.secondary_claim_ids),
+        "deferredRuleIds": list(plan.deferred_rule_ids),
+        "genericReadingRisk": plan.generic_reading_risk,
+        "crossCheckVerdict": plan.bazi_crosscheck.get("verdict", ""),
+        "crossCheckBaziRuleIds": list(plan.bazi_crosscheck.get("baziRuleIds", [])),
+        "narrativePolicyRef": plan.policy_ref,
     }
     return blocks, trace
 
@@ -1073,19 +1109,19 @@ def _build_card(topic: TopicDef, report: dict, ctx) -> tuple[TopicCard, dict]:
     _user_prose, method_prose = _prose_split(subs)
     bazi, bazi_moved = _bazi_block(subs)
     structures = _structures(claims)
-    evidence = _evidence_block(topic.title, subs, claims,
-                               method_notes=method_prose + bazi_moved)
     blocks, product_trace = _product_blocks(topic, ctx.chart, claims)
-    if blocks.get("cross") is not None and not blocks["cross"].verdict == \
-            product_crosscheck.VERDICT_NO_CLEAR_SIGNAL:
-        cross = blocks["cross"]
+    evidence = _evidence_block(topic.title, subs, claims,
+                               method_notes=method_prose + bazi_moved
+                               + list(blocks.get("scope_conditions", [])),
+                               deferred=blocks.get("deferred", ()))
+    # §21 — one compact sentence, whichever verdict came back. The block this replaced appended every
+    # Bát Tự reading line *and* the verdict *and* its explanation, which on a REINFORCES verdict is a
+    # second mini-reading making the point the Tử Vi side had just made at length.
+    if blocks.get("bazi_line"):
         bazi = dict(bazi)
-        bazi["lines"] = list(bazi.get("lines", [])) + list(cross.bazi_lines_vi)
-        bazi["note"] = f"{cross.verdict_vi}. {cross.explanation_vi}"
-    noi_gon = _noi_gon(topic, subs, claims)
-    if blocks.get("summary_lines"):
-        # Separate bullets, never one joined string — see TopicInterpretation.summary_lines.
-        noi_gon = _dedupe([*blocks["summary_lines"], *noi_gon])[:3]
+        bazi["note"] = blocks["bazi_line"]
+        bazi["lines"] = []
+    noi_gon = list(blocks.get("summary_lines") or []) or _noi_gon(topic, subs, claims)
     return TopicCard(
         topic_id=topic.topic_id,
         title=topic.title,
@@ -1208,8 +1244,7 @@ def _decade_timeline(report: dict, ctx, decades, current, year: int) -> tuple[di
                 "thucHanh": period_blocks.get("thucHanh", []),
                 "activatedTitle": "Các lĩnh vực được kích hoạt",
                 "activated": areas,
-                "noiGon": (_dedupe([*period_blocks["summary_lines"],
-                                    *_noi_gon(topic, [sub], claims, structure=tuple(areas[:2]))])[:3]
+                "noiGon": (list(period_blocks["summary_lines"])
                            if period_blocks.get("summary_lines")
                            else _noi_gon(topic, [sub], claims, structure=tuple(areas[:2]))),
                 "bazi": bazi,
@@ -1235,7 +1270,7 @@ def _decade_timeline(report: dict, ctx, decades, current, year: int) -> tuple[di
 
 def _period_blocks(chart: dict, period_kind: str, label: str, subs, claims,
                    areas: list[str] | None = None) -> tuple[dict, dict]:
-    """§28/§29 — a period read from the natal meanings of the palaces it activates.
+    """§19/§20/§28/§29 — a period read from the natal meanings of the palaces it activates.
 
     The palaces come from the section's own activation record, so this never derives a period
     boundary, an age or a date: the engine decides *which* palaces a period touches, and the product
@@ -1247,6 +1282,11 @@ def _period_blocks(chart: dict, period_kind: str, label: str, subs, claims,
     primary source, because it reads ``facets_checked``, which the palace sections fill and the
     period sections do not: asking it first returned an empty list for every period and made the
     whole block silently vanish.
+
+    §19 asks a decade for a *period thesis* rather than a list of everything it activates, and that
+    is the same problem the topics had one layer up: a decade touching four palaces produced four
+    unrelated readings side by side. The activation list keeps its place — it is still rendered in
+    full under **Các lĩnh vực được kích hoạt** — but it is no longer the reading.
     """
     palaces = tuple(dict.fromkeys(
         area.split(" (", 1)[0].strip() for area in (areas or []) if area
@@ -1259,22 +1299,30 @@ def _period_blocks(chart: dict, period_kind: str, label: str, subs, claims,
         rule_id = getattr(claim, "rule_id", "")
         if rule_id:
             by_rule[rule_id] = by_rule.get(rule_id, ()) + (claim.claim_id,)
-    synth = product_synthesis.synthesize_period(chart, period_kind, label, palaces, by_rule)
-    if synth.is_empty:
+    plan = topic_narrative.plan_period(chart, period_kind, palaces, by_rule)
+    if plan.is_empty:
         return {}, {}
     blocks = {
-        "luanGiai": [synth.core_theme],
-        "matThuan": list(synth.strengths),
-        "diemCanLuuY": list(synth.challenges),
-        "thucHanh": list(synth.navigation),
-        "summary": synth.summary,
-        "summary_lines": list(synth.summary_lines),
+        "luanGiai": list(plan.explanation),
+        "matThuan": list(plan.strengths),
+        "diemCanLuuY": list(plan.challenges),
+        "thucHanh": list(plan.practical_expression),
+        "summary": plan.thesis,
+        "summary_lines": list(plan.summary_bullets),
+        "deferred": list(plan.deferred_strengths) + list(plan.deferred_challenges),
+        "scope_conditions": list(plan.scope_conditions),
     }
     trace = {
-        "productPeriodKind": synth.period_kind,
-        "productRuleIds": list(synth.input_rule_ids),
-        "productClaimIds": list(synth.input_interpretation_claim_ids),
+        "productPeriodKind": period_kind,
+        "primaryTheme": plan.primary_theme,
+        "secondaryTheme": plan.secondary_theme_optional,
+        "productRuleIds": list(plan.primary_rule_ids) + list(plan.secondary_rule_ids),
+        "productClaimIds": list(plan.primary_claim_ids) + list(plan.secondary_claim_ids),
+        "deferredToEvidenceClaimIds": list(plan.deferred_to_evidence_claim_ids),
+        "deferredRuleIds": list(plan.deferred_rule_ids),
+        "genericReadingRisk": plan.generic_reading_risk,
         "productPalaces": list(palaces),
+        "narrativePolicyRef": plan.policy_ref,
     }
     return blocks, trace
 
@@ -1331,9 +1379,8 @@ def _current_year(report: dict, ctx, current, year: int) -> dict:
     period_blocks, period_trace = _period_blocks(
         ctx.chart, product_synthesis.PERIOD_YEAR, f"Năm {year}", [sub], claims,
         areas or _annual_palaces(ctx.chart))
-    noi_gon = _noi_gon(topic, [sub], claims, structure=structure)
-    if period_blocks.get("summary_lines"):
-        noi_gon = _dedupe([*period_blocks["summary_lines"], *noi_gon])[:3]
+    noi_gon = (list(period_blocks["summary_lines"]) if period_blocks.get("summary_lines")
+               else _noi_gon(topic, [sub], claims, structure=structure))
     return {
         "id": "current-year",
         "title": f"Năm {year}",

@@ -252,3 +252,194 @@ def lint(entries) -> list[dict]:
 def domain_terms_intact(text: str) -> list[str]:
     """Which §18 domain terms appear in ``text``. Used to prove the lint never removed one."""
     return [term for term in DOMAIN_TERMS if term in (text or "")]
+
+
+# --- Generic coaching -------------------------------------------------------------------------------
+#
+# The methodology lint above asks "is this sentence about the engine?". This second one asks a
+# different question that the first cannot see at all: **"could this sentence have been written
+# without reading the chart?"**
+#
+# The failure it catches is not an untrue sentence. *"Đặt nhịp nghỉ vào lịch trước khi cần đến nó"*
+# is sound advice, it passed every methodology marker, and it was shipped under **Có thể làm gì** on
+# every card whose chart happened to declare an energy-management dimension. It is also advice a
+# wellness leaflet gives, which means a reader who met it learned nothing about themselves — and a
+# reading made of such sentences is indistinguishable from a horoscope, which is exactly what §28's
+# genericness test is looking for.
+#
+# Two separate checks, because "generic" has two shapes:
+#
+# ``is_descriptive``
+#     Structural. A reading **describes**; a leaflet **instructs**. An instruction is recognised by
+#     its opening verb, so this is a cheap and total test rather than a judgement.
+# ``coaching_lint``
+#     Lexical. The named phrases §22 lists, wherever they appear.
+#
+# Neither is a prohibition. §22 is explicit that a coaching phrase is allowed **when it traces to a
+# concrete approved interpretation dimension** — so both report, and the caller decides. What is
+# forbidden is an *unanchored* one, and that is a property of provenance rather than of wording,
+# which is why it cannot be decided in here.
+
+#: Verbs that open an instruction. Matched at the start of a sentence, and at the start of the clause
+#: after a leading *conditional or temporal* adverbial ("Mỗi lần đổi hướng, **giữ** lại một thứ…"),
+#: which is where half of the old advice table hid its imperative.
+#:
+#: The adverbial list is closed rather than "anything before the first comma", because a general
+#: strip turns the conjunction *nên* ("…, nên bạn hay bị hiểu chậm") into the imperative *nên*
+#: ("Nên chọn…") and refuses a plainly descriptive sentence. Only openers that can actually front an
+#: imperative are stripped.
+#:
+#: The list is blunt on purpose, and it costs the same thing :data:`FORBIDDEN_SUBJECTS` costs: a
+#: descriptive sentence that happens to open with *Tính* or *Làm* is refused and has to be reworded.
+#: That is one rewording at authoring time, against the alternative of a matcher subtle enough to be
+#: talked around at review time.
+IMPERATIVE_OPENERS: tuple[str, ...] = (
+    "hãy", "đừng", "nên", "chớ", "thử", "tránh", "ưu tiên", "chọn", "dùng", "giữ", "đặt", "biến",
+    "xử lý", "tận dụng", "nói rõ", "biết", "chú ý", "làm", "lập", "cân bằng", "bắt đầu", "ghi",
+    "học", "rèn", "hạn chế", "duy trì", "xác định", "tập", "dành", "tạo", "xây", "tìm", "kiểm",
+    "chia", "cắt", "tính", "để ý", "nhớ", "quản lý", "sắp xếp",
+)
+
+_LEADING_CLAUSE = re.compile(
+    r"^(?:khi|mỗi khi|mỗi lần|nếu|trong|sau khi|trước khi|với|ở|lúc)\b[^,]{0,40},\s*",
+    re.IGNORECASE)
+_FIRST_WORDS = re.compile(r"^([\wÀ-ỹ]+(?:\s+[\wÀ-ỹ]+)?)", re.UNICODE)
+
+#: §22's named patterns. Each is advice a reader could be given without a chart in front of them.
+GENERIC_COACHING_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    _marker("rest", r"hãy nghỉ ngơi|nghỉ ngơi (?:đầy đủ|hợp lý|điều độ)|nhịp nghỉ|nạp lại năng lượng"),
+    _marker("planning", r"lập kế hoạch|lên kế hoạch|đặt mục tiêu|xác định mục tiêu"),
+    _marker("time-management", r"quản lý thời gian|sắp xếp thời gian|phân bổ thời gian"),
+    _marker("work-life-balance", r"cân bằng công việc và cuộc sống|cân bằng cuộc sống"),
+    _marker("confidence", r"tự tin hơn|tin vào bản thân|yêu bản thân"),
+    _marker("self-care", r"đừng ép bản thân|chăm sóc bản thân|lắng nghe cơ thể|đừng quá khắt khe"),
+    _marker("positivity", r"suy nghĩ tích cực|giữ thái độ tích cực|lạc quan hơn"),
+    _marker("communication", r"lắng nghe nhiều hơn|cởi mở hơn|giao tiếp nhiều hơn"),
+    _marker("discipline", r"kỷ luật bản thân|rèn luyện thói quen|duy trì thói quen"),
+)
+
+
+def is_descriptive(text: str) -> bool:
+    """Does this sentence describe rather than instruct? §10's test for **Trong thực tế**."""
+    norm = _normalise(text)
+    if not norm:
+        return True
+    for candidate in (norm, _LEADING_CLAUSE.sub("", norm)):
+        match = _FIRST_WORDS.match(candidate)
+        if not match:
+            continue
+        head = match.group(1).lower()
+        first = head.split(" ")[0]
+        if first in IMPERATIVE_OPENERS or head in IMPERATIVE_OPENERS:
+            return False
+    return True
+
+
+def coaching_markers(text: str) -> list[str]:
+    """Every §22 generic-coaching pattern present in ``text``, in table order."""
+    norm = _normalise(text)
+    return [marker_id for marker_id, pattern in GENERIC_COACHING_MARKERS if pattern.search(norm)]
+
+
+def coaching_lint(entries) -> list[dict]:
+    """Run §22's lint over ``(level, field, text, dimensions)`` quadruples.
+
+    ``dimensions`` is what makes a finding decidable: a coaching phrase carried by copy that a
+    declared interpretation dimension produced is **anchored** and allowed; the same phrase with no
+    dimension behind it is the thing §22 asks to remove. An entry may also be a plain triple, in
+    which case it is treated as unanchored — the safe reading, because "nobody recorded a dimension"
+    and "there is no dimension" fail the same way.
+    """
+    out: list[dict] = []
+    for entry in entries or ():
+        level, field, text = entry[0], entry[1], entry[2]
+        dims = list(entry[3]) if len(entry) > 3 and entry[3] else []
+        if not text:
+            continue
+        hits = coaching_markers(text)
+        prescriptive = not is_descriptive(text)
+        if not hits and not prescriptive:
+            continue
+        out.append({
+            "level": level,
+            "field": field,
+            "text": _normalise(text)[:300],
+            "markers": hits,
+            "prescriptive": prescriptive,
+            "dimensions": dims,
+            "anchored": bool(dims),
+        })
+    return out
+
+
+# --- NÓI GỌN screening ------------------------------------------------------------------------------
+#
+# §11 makes Nói gọn the clearest conclusion in the section and then lists, in as many words, what it
+# may not be: a palace name explaining the topic's scope, a raw star name, a technical state, a fact
+# count, or methodology. That list is a screen rather than a style note, because the block is built
+# by *choosing among approved one-liners* — and the approved set contains the TRẠNG THÁI labels too.
+# On the product fixture the career card's third bullet was literally *"Cung Quan Lộc — sự nghiệp,
+# công việc và vai trò xã hội."*: the plainest block on the card answering "what should I remember?"
+# with the definition of a palace.
+
+_PALACE_NAMES: tuple[str, ...] = (
+    "Mệnh", "Phụ Mẫu", "Phúc Đức", "Điền Trạch", "Quan Lộc", "Nô Bộc", "Thiên Di", "Tật Ách",
+    "Tài Bạch", "Tử Tức", "Phu Thê", "Huynh Đệ",
+)
+
+#: A label line: *"Cung X — …"*, *"Sao Y — …"*. The em dash is the tell — it is how the registry
+#: writes a TRẠNG THÁI, and a state label is never a takeaway.
+_LABEL_LINE = re.compile(r"^\s*(?:Cung|Sao)\b|^\s*([\wÀ-ỹ ]{2,18})\s+—", re.UNICODE)
+
+#: Technical states and raw star vocabulary, both named by §11.
+#:
+#: ``sao`` is matched only in a star-naming context. A bare ``\bsao\b`` also fires on *vì sao*, *làm
+#: sao* and *ra sao*, which refused two perfectly ordinary approved lines — the kind of quiet
+#: over-rejection that makes a screen look like it is working while it removes content.
+_TECHNICAL_STATE = re.compile(
+    r"các sao|của sao|chính sao|sao mượn|sao an|sao ở|sao thủ"
+    r"|\bMiếu\b|\bVượng\b|\bĐắc\b|\bHãm\b|\bTuần\b|\bTriệt\b|vô chính diệu"
+    r"|Tràng Sinh|Tứ Hóa|Hóa (?:Lộc|Quyền|Khoa|Kỵ)|cung (?:này|đang xét)|độ sáng",
+    re.IGNORECASE,
+)
+
+
+def noi_gon_problems(text: str) -> list[str]:
+    """Why this line may not stand in Nói gọn. Empty means it may."""
+    norm = _normalise(text)
+    if not norm:
+        return ["empty"]
+    problems: list[str] = []
+    match = _LABEL_LINE.match(norm)
+    if match and (norm.startswith("Cung") or norm.startswith("Sao")
+                  or (match.group(1) or "").strip() in _PALACE_NAMES):
+        problems.append("palace-label")
+    if sum(1 for name in _PALACE_NAMES if name in norm) >= 2:
+        problems.append("palace-inventory")
+    if _TECHNICAL_STATE.search(norm):
+        problems.append("technical-state")
+    problems.extend(markers(norm))
+    if is_technical_list(norm):
+        problems.append("technical-list")
+    return list(dict.fromkeys(problems))
+
+
+def is_noi_gon_ready(text: str) -> bool:
+    """May this approved one-liner be shown as a Nói gọn bullet? §11's screen."""
+    return not noi_gon_problems(text)
+
+
+def is_reader_ready(text: str) -> bool:
+    """May this approved half-line stand as a level-2 bullet (Mặt thuận / Điểm cần lưu ý)?
+
+    Looser than :func:`is_noi_gon_ready` — a level-2 bullet is allowed to be a palace-scoped
+    statement, which a takeaway is not. What it may not be is **an instruction to go and read the
+    chart**: a rule whose risk half is *"Cần đọc kỹ cung xung chiếu và sao mượn thì mới thấy rõ nội
+    dung"* is telling the reader how to do astrology, which §2 puts at level 3 by default.
+    """
+    norm = _normalise(text)
+    if not norm:
+        return False
+    if _TECHNICAL_STATE.search(norm):
+        return False
+    return is_user_facing(norm)

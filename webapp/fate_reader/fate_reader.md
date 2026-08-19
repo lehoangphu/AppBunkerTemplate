@@ -7407,3 +7407,154 @@ Any event, date or outcome; any profession; any medical conclusion; any scalar s
 or ranking; automatic "Khoa giải Kỵ" or any other cancellation rule; and any rule keyed to more than
 the one technical state it names. `FATE_READER_USER_READING_UI` stays **OFF** (§42) — the doctrine
 ships, the new presentation stays under human review.
+
+---
+
+## Topic Narrative V1 — one thesis per topic: `topic_narrative.py`
+
+Product Interpretation V1 above made the product say what it means. This pass is about the sentence
+that came next, which nobody had asked yet: **which of the things it means matters most here?**
+
+### The problem, measured on the fixture
+
+The career card of `06/05/1987 10:00 nữ, 2026` was built from **three** approved firings and shipped
+**six strengths, four challenges and four lines of advice**:
+
+> Khi hợp việc và hợp môi trường, năng lực được dùng đúng chỗ và đi xa. · Hợp với việc rà soát, tinh
+> gọn và giữ chất lượng. · Nhìn được cái đã qua nên quyết định thường điềm tĩnh hơn. · Dễ nhận được
+> hỗ trợ, tài nguyên hoặc cơ hội đúng lúc từ nền tảng sẵn có. · Khởi động một việc mới thường ít tốn
+> sức hơn so với mặt bằng chung. · Có điều kiện đi đường dài vì hậu phương tương đối vững.
+
+Every one of those is approved, sourced and traceable, and they are about five different subjects.
+`product_synthesis` was answering *"what may this topic say?"* — correctly — and the answer was being
+shipped whole. Three more symptoms followed from the same cause: **Có thể làm gì** was keyed to a
+dimension but written as instructions (*"Đặt nhịp nghỉ vào lịch trước khi cần đến nó"* — a wellness
+leaflet, not a reading of this chart), **Nói gọn** could pick up a state label (*"Cung Quan Lộc — sự
+nghiệp, công việc và vai trò xã hội."*), and the Bát Tự block appended a whole second mini-reading.
+
+### The shape of the fix
+
+```
+firings ─► rank_themes()  ─► primary  (+ optional secondary)
+                          └► everything else ──► level 3, "Các yếu tố bổ sung"
+                                    │
+                                    ▼
+              thesis · explanation · strengths · challenges · practical · Nói gọn
+```
+
+`TopicNarrativePlan` is a **presentation synthesis plan**. It calculates no astrology, adds no
+meaning, and cites the claims behind every block it produces. `product_synthesis.py` is untouched —
+it is still the audit path's vocabulary, and leaving it alone is what keeps the semantic diff at
+zero.
+
+### Theme selection is a lexicographic tuple, not a score
+
+A weighted score can be tuned until it says what someone wanted and cannot be read afterwards. The
+ranking is stated instead, most significant first:
+
+| # | Key | Why it is where it is |
+| - | --- | --------------------- |
+| 1 | **discriminating scope** | `PALACE_DOMAIN` fires on **every** chart — every chart has all twelve palaces — so its dimensions are the same for everybody. Letting it lead is the fastest possible way to give every reader the same reading. It stays as the fallback, and a topic that has to use it is flagged `generic_reading_risk`. |
+| 2 | **topic affinity** | `TOPIC_DIMENSION_AFFINITY` is `TOPIC_FRAME`'s *asks* expressed as dimensions. Without it the personality card led on *cách dùng nguồn lực* — approved, supported, and not an answer to "bạn là ai". |
+| 3 | **scope specificity** | Straight from `product_synthesis.SCOPE_PRIORITY`, so a star at Mệnh outranks a chart-wide foundation for the same reason it already does upstream. |
+| 4 | **support** | How many independent firings declared it. |
+| 5 | **the lead rule's own declaration order** | A rule lists its dimensions most-characteristic-first; that is a policy author's judgement, and it beats the alphabet. |
+
+Brightness, any lucky/unlucky notion, text length and model preference are **not reachable** — no
+candidate carries a brightness band, a score or a length. There is no LLM anywhere in this path, so
+§25's prohibitions are structural rather than validated.
+
+Two selection rules were wrong on the first pass and are worth keeping written down:
+
+* **The secondary theme is simply the next best candidate.** Preferring the next candidate carried by
+  a *different rule* sounds like variety and is not: it pushed RELATIONSHIP past *mức gắn bó* — the
+  second-strongest, on-topic axis — down to *cách dùng nguồn lực*, then repeated that same off-topic
+  line on four cards. Redundancy is a property of the explanation, so it is handled there: the
+  secondary paragraph is added only when the secondary's lead rule is not the primary's.
+* **The selected firings are ordered so the rule that produced the thesis speaks first.** Without it
+  the personality card argued for decisiveness and then opened its strengths with *"Đáng tin, giữ
+  được cái đã có"* — both approved, both selected, and the wrong one leading.
+
+### Each block has one job (§23)
+
+| Block | Job | Source |
+| ----- | --- | ------ |
+| Tóm tắt | the thesis | `TOPIC_SUBJECT` + `DIMENSION_THESIS[primary]` |
+| Luận giải | depth | the lead rule's `luan_giai_vi`, then `DIMENSION_DEPTH`, then the secondary rule |
+| Mặt thuận / Điểm cần lưu ý | two sides of **one** idea | the selected firings' own halves, verbatim |
+| Trong thực tế | behaviour | `DIMENSION_MANIFESTATION` — descriptive, never advice |
+| Nói gọn | memory | approved `user_summary_vi`, screened |
+
+`DIMENSION_MANIFESTATION` replaces `DIMENSION_PRACTICE` **in the reader's path only**, and every
+entry is screened by `user_copy.is_descriptive` **at import time** — so an edit that reintroduces an
+instruction cannot even import the module.
+
+### Two new screens in `user_copy.py`
+
+`is_descriptive` is structural: a reading describes, a leaflet instructs, and an instruction is
+recognised by its opening verb. It catches **20/20** entries of the old advice table. The adverbial
+strip in front of it is a closed list (`khi`, `mỗi lần`, `nếu`, …) rather than "anything before the
+first comma", because a general strip turns the conjunction *nên* into the imperative *nên* and
+refuses plainly descriptive sentences.
+
+`is_noi_gon_ready` / `noi_gon_problems` is §11's prohibition list as a test. `is_reader_ready` is its
+looser sibling for level-2 bullets — a bullet may be palace-scoped, but it may not be *an instruction
+to go and read the chart* (`PR_VO_CHINH_DIEU_v1`'s risk half is "Cần đọc kỹ cung xung chiếu và sao
+mượn thì mới thấy rõ nội dung", which tells the reader how to do astrology). Across the whole
+registry the two screens refuse **3 of 259** half-lines and **5 of 63** summaries, all of them
+modifier rules. `sao` is matched only in a star-naming context; a bare `\bsao\b` also fires on *vì
+sao* and refused two ordinary lines.
+
+`coaching_lint` is §22's named patterns, and it reports rather than forbids: a coaching phrase
+carried by copy that a **declared dimension** produced is anchored and allowed; the same phrase with
+no dimension behind it is the finding.
+
+### Two declared text transforms
+
+Third person → second person (*đương số* → *bạn*), and the engine's scope phrase → the topic's own
+words (*"Ở cung đang xét"* → *"Ở phần này"*). Both are substitutions of a **reference**, not of a
+claim: no clause is reordered, nothing is added, nothing is dropped. They are listed in
+`traceability_audit.json` as `declaredTransforms` rather than done quietly, because the rule families
+that can land in any palace have to write scope-neutrally and the result is the palace-inventory
+register §12 asks the main narrative to avoid.
+
+### Nothing is deleted — `Các yếu tố bổ sung`
+
+Every approved interpretation that loses the selection keeps its own words in the level-3 evidence
+block, under its own heading, above the raw evidence. Without it, "focus the narrative" and "throw
+away five approved readings" would be the same change. On the fixture that is **48 lines across the
+four reviewed topics**.
+
+### Results — `tools/fate_reader_topic_narrative_pass.py`
+
+Verdict **`TOPIC_NARRATIVE_READY_FOR_REVIEW`**:
+
+| Measure | Result |
+| ------- | ------ |
+| Topics with a primary theme (fixture) | **10/10** |
+| Strengths, before → after | Personality 6→3, Career 6→2, Finance 3→2, Tình cảm 6→3 |
+| Challenges, before → after | Personality 6→3, Career 4→1, Finance 2→1, Tình cảm 6→3 |
+| Generic coaching findings (unanchored) | **0** |
+| Generic reading risk | **0 topics** |
+| Nói gọn problems | **0** of 26 bullets |
+| Cross-chart distinctiveness (12 charts) | **PASS** — 6/7/4 distinct primary themes, mean sentence overlap 0.07–0.26 |
+| Canonical / interpretation-rule / PatternMatch / PeriodRef / Bát Tự changes | **0** |
+| 600-chart build sweep | **600/600 built, 0 failures**, 6000 topic readings, 0 at genericness risk |
+| `check_fate_reader` | OK |
+| `check_fate_reader_user_reading` | 48/48, 60/60 charts clean |
+
+### Reviewing it
+
+```powershell
+cd webapp
+python tools\fate_reader_topic_narrative_pass.py --grid 600 --charts 12
+python tools\fate_reader_product_reading_text.py --out ..\.topic_narrative_pass\reading.txt
+# screenshots (review only — production keeps the flag OFF)
+$env:FATE_READER_NEW_FRAMEWORK = "1"; $env:FATE_READER_USER_READING_UI = "1"
+python app.py                       # then, in another shell:
+$env:FR_BASE = "http://127.0.0.1:9011"
+python tools\fate_reader_topic_narrative_screenshots.py
+```
+
+`FATE_READER_USER_READING_UI` stays **OFF** (§33). This pass changes what the reading *says*, not
+whether it is served.
