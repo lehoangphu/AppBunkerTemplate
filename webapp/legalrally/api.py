@@ -106,6 +106,7 @@ def register_api(bp) -> None:
             mapsApiKey=here.maps_key(),
             relay=db.is_configured(),
             voice=voice.is_enabled(),
+            voiceResources=voice.resources_status(),
             signedIn=_user() is not None,
             authEnabled=auth.is_configured(),
             user=_user(),

@@ -16,6 +16,10 @@ suspend once it has been unlocked by a user gesture, and gives every driver the 
 The subscription key never leaves the server: unlike the Translator, which needs a token because
 the *browser* talks to Speech, here the browser only ever talks to us and receives MP3 bytes.
 
+Which Speech resource speaks is :mod:`speech_pool`'s decision — a primary and a backup, with the
+backup taking over automatically. Guidance is the one thing on this platform that must not go quiet
+mid-journey, so a single unhealthy resource must not be able to silence it.
+
 Instructions repeat heavily on a single drive ("Turn left.", "Keep right.") and across every drive
 anyone takes, so results are cached in-process. A cache hit is the common case and costs nothing.
 """
@@ -24,9 +28,9 @@ from __future__ import annotations
 
 import os
 import threading
-import urllib.error
-import urllib.request
 from xml.sax.saxutils import escape
+
+import speech_pool
 
 # 24 kHz mono MP3: small enough to fetch on a phone connection between two junctions, and far more
 # than enough for speech. The browser decodes it with the WebAudio decoder it already has.
@@ -84,11 +88,11 @@ def _env(*names: str) -> str | None:
 
 
 def key() -> str | None:
-    return _env("AZURE_SPEECH_KEY", "SPEECH_KEY")
+    return speech_pool.subscription_key()
 
 
 def region() -> str | None:
-    return _env("AZURE_SPEECH_REGION", "SPEECH_REGION")
+    return speech_pool.region()
 
 
 def voice() -> str:
@@ -96,39 +100,44 @@ def voice() -> str:
 
 
 def is_enabled() -> bool:
-    """Both halves are needed. Without them the client falls back to the browser's own voice."""
-    return bool(key() and region())
+    """True when any Speech resource is configured. Without one the client falls back to its own."""
+    return speech_pool.is_enabled()
 
 
-def _ssml(text: str, name: str) -> bytes:
+def resources_status() -> list[dict]:
+    """Per-resource health for ``/config`` — a silent fallback is how a dead primary goes unnoticed."""
+    return speech_pool.status()
+
+
+def _ssml(text: str, name: str) -> str:
     return (
         f'<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US">'
         f'<voice name="{escape(name)}"><prosody rate="{RATE}">{escape(text)}</prosody></voice>'
         f"</speak>"
-    ).encode("utf-8")
+    )
 
 
 def _synthesise(text: str, name: str) -> bytes:
-    current_region = region()
-    url = f"https://{current_region}.tts.speech.microsoft.com/cognitiveservices/v1"
-    request = urllib.request.Request(
-        url,
-        data=_ssml(text, name),
-        method="POST",
-        headers={
-            "Ocp-Apim-Subscription-Key": key() or "",
-            "Content-Type": "application/ssml+xml",
-            "X-Microsoft-OutputFormat": OUTPUT_FORMAT,
-            "User-Agent": "LegalRally",
-        },
-    )
+    """One instruction, spoken by whichever pooled resource answers.
+
+    ``speech_pool`` raises the pool's own :class:`speech_pool.SpeechError`, which carries the same
+    ``status`` this module has always keyed its retry off. It is re-raised as a :class:`VoiceError`
+    so the API layer and :func:`say` are unchanged — and, importantly, a 400 has already been
+    refused by the pool *without* trying the backup, because an unknown voice name is refused
+    identically everywhere.
+    """
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-            return response.read()
-    except urllib.error.HTTPError as exc:
-        raise VoiceError(f"Speech returned HTTP {exc.code}.", status=exc.code) from exc
-    except (urllib.error.URLError, OSError, TimeoutError) as exc:
-        raise VoiceError(f"Could not reach Speech: {exc}", status=None) from exc
+        audio, _resource = speech_pool.synthesize(
+            _ssml(text, name),
+            OUTPUT_FORMAT,
+            user_agent="LegalRally",
+            timeout=TIMEOUT_SECONDS,
+        )
+    except speech_pool.NotConfigured as exc:
+        raise VoiceError("Speech is not configured on the server.", status=None) from exc
+    except speech_pool.SpeechError as exc:
+        raise VoiceError(str(exc), status=exc.status) from exc
+    return audio
 
 
 def say(text: str) -> bytes:
@@ -154,12 +163,14 @@ def say(text: str) -> bytes:
         # Retry ONLY when Speech actively refused the voice *name*, which it answers 400 to. That
         # reply is immediate, so the second attempt is nearly free.
         #
-        # Retrying anything else is worse than useless. `_synthesise` raises the same VoiceError
-        # for a timeout as for a bad voice, so an unconditional retry gives an uncached request a
-        # worst case of 2 x TIMEOUT_SECONDS holding a gunicorn worker — and those 32 threads serve
-        # every app in the process, not just this one — while sending a struggling Speech region a
-        # second request per call. A bad key (401/403), throttling (429), a 5xx and a dead network
-        # (status None) all fail the same way twice, so they propagate on the first attempt.
+        # Retrying anything else is worse than useless, and that is now doubly true: a 400 is the
+        # one status `speech_pool` does *not* fail over on, precisely because an unknown voice name
+        # is refused identically by every resource — so by the time this line runs, a bad key
+        # (401/403), throttling (429), a 5xx and a dead network (status None) have already been
+        # tried on every resource in the pool. Retrying them here would send a struggling Speech
+        # region a second full round of requests and give an uncached call a worst case of
+        # 2 x resources x TIMEOUT_SECONDS holding a gunicorn worker — and those 32 threads serve
+        # every app in the process, not just this one.
         if first.status != RETRY_STATUS or name == FALLBACK_VOICE:
             raise
         audio = _synthesise(text, FALLBACK_VOICE)

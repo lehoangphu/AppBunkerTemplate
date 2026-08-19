@@ -477,6 +477,10 @@ def register_api(bp) -> None:
                 # luna (to tidy the transcript). When off the client falls back to the browser's own
                 # recogniser where available, per the platform degradation rule.
                 "voice": speech.is_enabled() and llm.is_enabled(),
+                # Which Speech resources exist and whether each is answering. Same reasoning as
+                # emailResources below: dictation that quietly moved to the backup still works, so
+                # a primary that has been dead for weeks leaves no other trace.
+                "voiceResources": speech.resources_status(),
                 # The Speech SDK bundle the client loads on demand for Azure recognition.
                 "speechSdk": (
                     _speech_sdk_url() if speech.is_enabled() and llm.is_enabled() else ""

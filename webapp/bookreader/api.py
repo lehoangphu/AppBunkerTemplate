@@ -210,6 +210,7 @@ def register_api(bp) -> None:
         viewer = _viewer()
         return jsonify(
             narration=tts.is_enabled(),
+            narrationResources=tts.resources_status(),
             discussion=realtime.is_enabled(),
             # Full-duplex needs the same credentials as discussion *plus* a WebSocket that survives
             # the proxy. The flag is reported separately so the page can fall back to the one-shot

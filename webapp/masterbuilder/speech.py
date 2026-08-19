@@ -2,73 +2,44 @@
 
 The subscription key stays on the server. The browser only ever receives a short-lived
 authorization token, which is what the Speech SDK actually wants for in-browser recognition.
-Mirrors the pattern the Translator uses (``webapp/vietnamese/speech.py``).
+
+The resource behind that token comes from :mod:`speech_pool`, which holds a primary and a backup
+and moves between them on its own. This module used to read ``AZURE_SPEECH_KEY`` directly, along
+with three near-identical copies of itself in other apps — so one dead resource silently took the
+voice out of every app at once, and each reported it as its own local failure. Everything below is
+now a thin, deliberately boring wrapper: the failover policy lives in one place, and
+``mint_token()`` returns the region of whichever resource actually answered so the page is
+failover-safe with no change of its own.
 """
 
 from __future__ import annotations
 
-import os
-import urllib.error
-import urllib.request
-
-_KEY_VARS = ("AZURE_SPEECH_KEY", "SPEECH_KEY")
-_REGION_VARS = ("AZURE_SPEECH_REGION", "SPEECH_REGION")
-
-_TOKEN_TIMEOUT_SECONDS = 10
-
-
-class SpeechError(RuntimeError):
-    """Raised when the upstream token service cannot be reached."""
-
-
-def _first_env(names: tuple[str, ...]) -> str | None:
-    for name in names:
-        value = os.environ.get(name, "").strip()
-        if value:
-            return value
-    return None
+import speech_pool
+from speech_pool import SpeechError  # noqa: F401 — re-exported; callers catch ``speech.SpeechError``
 
 
 def subscription_key() -> str | None:
-    return _first_env(_KEY_VARS)
+    return speech_pool.subscription_key()
 
 
 def region() -> str | None:
-    return _first_env(_REGION_VARS)
+    return speech_pool.region()
 
 
 def is_enabled() -> bool:
-    """Both halves are required; without them the client hides the "Talk to edit" control."""
-    return bool(subscription_key() and region())
+    """True when any Speech resource is configured; without one the client hides the control."""
+    return speech_pool.is_enabled()
+
+
+def resources_status() -> list[dict]:
+    """Per-resource health for ``/config`` — a silent fallback is how a dead primary goes unnoticed."""
+    return speech_pool.status()
 
 
 def mint_token() -> tuple[str, str]:
-    """Exchange the subscription key for a token valid for roughly ten minutes."""
-    key = subscription_key()
-    current_region = region()
-    if not key or not current_region:
-        raise SpeechError("Speech is not configured on the server.")
+    """Exchange the subscription key for a token valid for roughly ten minutes.
 
-    url = f"https://{current_region}.api.cognitive.microsoft.com/sts/v1.0/issueToken"
-    request = urllib.request.Request(
-        url,
-        data=b"",
-        method="POST",
-        headers={
-            "Ocp-Apim-Subscription-Key": key,
-            "Content-Length": "0",
-        },
-    )
-
-    try:
-        with urllib.request.urlopen(request, timeout=_TOKEN_TIMEOUT_SECONDS) as response:
-            token = response.read().decode("utf-8").strip()
-    except urllib.error.HTTPError as exc:
-        raise SpeechError(f"Token service returned HTTP {exc.code}.") from exc
-    except (urllib.error.URLError, OSError, TimeoutError) as exc:
-        raise SpeechError(f"Could not reach the token service: {exc}") from exc
-
-    if not token:
-        raise SpeechError("Token service returned an empty token.")
-
-    return token, current_region
+    Returns ``(token, region)`` for the resource that served it. A token is only valid in its own
+    region, so those two travel together all the way to the browser.
+    """
+    return speech_pool.mint_token()

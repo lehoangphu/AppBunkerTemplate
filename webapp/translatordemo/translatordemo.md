@@ -542,11 +542,25 @@ inputs.
 
 ### `speech.py`
 
-Reads `AZURE_SPEECH_KEY` / `SPEECH_KEY` and `AZURE_SPEECH_REGION` / `SPEECH_REGION`.
-`is_enabled()` requires **both**. `mint_token()` POSTs to
-`https://{region}.api.cognitive.microsoft.com/sts/v1.0/issueToken` with the key in
-`Ocp-Apim-Subscription-Key` and returns the token — valid roughly ten minutes. Raises
-`SpeechError` on any failure; the API layer turns that into a `502`.
+A thin wrapper over the platform pool in `webapp/speech_pool.py` — it holds no key of its own. The
+pool reads `AZURE_SPEECH_KEY` / `SPEECH_KEY` and `AZURE_SPEECH_REGION` / `SPEECH_REGION` for the
+primary and `AZURE_SPEECH_BACKUP_KEY` / `AZURE_SPEECH_BACKUP_REGION` for the backup.
+`is_enabled()` is true when **any** resource is configured — deliberately not "is it answering",
+because hiding the panel the moment the primary went unhealthy would take the feature away from
+users the backup serves perfectly well.
+
+`mint_token()` POSTs to `https://{region}.api.cognitive.microsoft.com/sts/v1.0/issueToken` with the
+key in `Ocp-Apim-Subscription-Key`, on the first resource that answers, and returns
+**`(token, region)`** for that resource — valid roughly ten minutes. Raises `SpeechError` (the
+pool's, re-exported) when every resource fails; the API layer turns that into a `502`.
+
+**The region in the token reply is the authoritative one.** `static/js/speech.js` already takes it
+from there (`this.region = result.region || this.region`), which is exactly what makes a failover to
+a resource in another region invisible to the page. Do not switch it to the `region` in
+`/speech/config`, which is only a pre-token hint.
+
+`resources_status()` returns the per-resource health the config endpoint publishes as
+`speechResources`. See [Speech runs on a pool](#speech-runs-on-a-pool-primary--backup).
 
 ### `languages.py`
 
@@ -1225,7 +1239,9 @@ Every variable is read **server-side only**. Nothing here is ever sent to a brow
 |---|---|---|
 | `AZURE_SPEECH_KEY` | Azure Speech engine; GPT meeting playback | `SPEECH_KEY` also accepted |
 | `AZURE_SPEECH_REGION` | same | `SPEECH_REGION` also accepted; currently `centralus` |
-| `AZURE_OPENAI_ENDPOINT` | GPT engine | Host of the realtime resource |
+| `AZURE_SPEECH_BACKUP_KEY` | the same, on the backup resource | server-side only. Unset ⇒ no backup, behaviour exactly as before |
+| `AZURE_SPEECH_BACKUP_REGION` | the same | travels with the key — a half-configured resource is dropped |
+| `AZURE_SPEECH_NAME` / `AZURE_SPEECH_BACKUP_NAME` | labelling only | optional; both resources are in `centralus`, so without these the health list cannot tell them apart || `AZURE_OPENAI_ENDPOINT` | GPT engine | Host of the realtime resource |
 | `AZURE_OPENAI_API_KEY` | GPT engine | The real key — server-side only, always |
 | `AZURE_OPENAI_REALTIME_DEPLOYMENT` | GPT engine | Fallback deployment (`gpt-realtime-2.1`), conversational path |
 | `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` | GPT engine | Preferred deployment (`gpt-realtime-translate`), translations path |
@@ -1511,3 +1527,72 @@ service. Cosmetic edits and refactors that leave the contract intact do not.
 
 *Last verified against the deployed app on 2026-07-30: 26/26 production checks green, real
 audio round-tripped through the live site.*
+
+
+---
+
+## Speech runs on a pool (primary + backup)
+
+Browser speech recognition and translation is served by **`speech.py` (token minting for the Azure engine)**, which holds no key of its own: it is a thin wrapper over the
+platform pool in **`webapp/speech_pool.py`**. That pool holds two interchangeable Azure AI Speech
+resources and moves between them by itself.
+
+| Role | Resource | Region | Subscription |
+| ---- | -------- | ------ | ------------ |
+| primary | `PhuAzureSpeech` (`AI-Hub`) | `centralus` | MSFT Employee 150 with limit |
+| backup | `SpeechCentralUS` (`AI_150NoLimit`) | `centralus` | 150 credit with pay, no limit |
+
+**This is a repair, not a precaution.** The primary's subscription is disabled, so its `issueToken`
+answers **401** — measured, not assumed. Before the pool existed this app read `AZURE_SPEECH_KEY`
+directly and had therefore lost its Azure recognition engine, in production, with nothing anywhere reporting it. Six apps
+shared that one key and all six were down together.
+
+### What the pool guarantees
+
+- **A failure is remembered, not rediscovered.** A failed resource is skipped for
+  `COOLDOWN_SECONDS` (60), so exactly one request a minute pays the discovery cost. The App Service
+  runs one worker with 32 threads for the *whole site*, so re-probing a dead resource on every
+  request is a site-wide cost, not a local one. The cooldown expiring **is** the fail-back
+  mechanism — there is no health check to run and nothing to reset by hand.
+- **A denied credential waits for a human.** 401/403 gets `AUTH_COOLDOWN_SECONDS` (900) and is
+  flagged `needsAttention`, because a rotated key or a disabled subscription answers identically in
+  sixty seconds. That is what keeps today's permanently-401 primary down to one round trip per
+  quarter hour per process instead of one a minute.
+- **A 400 is never failed over.** Speech answers 400 to an unknown voice name or invalid SSML, which
+  is the caller's error on every resource. Retrying it elsewhere would double the latency for the
+  same answer.
+- **Everything else fails over**: timeout, connection refused, DNS, 408, 429 and any 5xx.
+- **All resources cooling still results in a call.** "Every resource has failed recently" and "there
+  is nothing to try" are different things, and only one of them is true.
+- **`is_enabled()` asks whether a resource is *configured*, never whether it is answering.** A
+  capability that hid itself the moment its primary went unhealthy would take the feature away from
+  users the backup serves perfectly well.
+
+### Environment
+
+`AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION` (primary) and `AZURE_SPEECH_BACKUP_KEY` +
+`AZURE_SPEECH_BACKUP_REGION` (backup). **Key and region travel together** — a half-configured
+resource is dropped with a warning, because answering "yes, there is a backup" when there is not is
+the reassurance someone accepts instead of going and fixing it. `AZURE_SPEECH_NAME` and
+`AZURE_SPEECH_BACKUP_NAME` are optional labels; both resources are in `centralus`, so without them a
+log line and the health list cannot tell the two apart. With **nothing** configured the capability
+is simply off and this app degrades exactly as it always did.
+
+### Observability
+
+`/translatordemo/speech/config` → `speechResources` publishes one row per resource: `name`, `role`, `region`, `healthy`, `cooldownSeconds`,
+`lastError`, `needsAttention`. A silent fallback is how a primary that died weeks ago goes unnoticed
+— the feature still works, so nobody looks.
+
+`healthy` is **network-free**: it means "not in cooldown", so a resource that has never been called
+reads as healthy until real traffic teaches the pool otherwise.
+
+### Verifying it
+
+```powershell
+python webapp\tools\check_speech_failover.py
+```
+
+Drives the real pool for failover, cooldown, auth-cooldown, the no-failover-on-400 rule and the
+all-cooling case, then mints a live token and synthesizes a line, printing which resource served
+each.

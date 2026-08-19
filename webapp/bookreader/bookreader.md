@@ -1204,7 +1204,9 @@ back out of its text; only `blocks.outline()`'s evenly spaced marks are `generat
 | -------- | ------------ | ----- |
 | `AZURE_SPEECH_KEY` | narration | server-side only |
 | `AZURE_SPEECH_REGION` | narration | the TTS host is derived from it |
-| `AZURE_OPENAI_ENDPOINT` | discussion | shared with the other realtime apps |
+| `AZURE_SPEECH_BACKUP_KEY` | the same, on the backup resource | server-side only. Unset ⇒ no backup, behaviour exactly as before |
+| `AZURE_SPEECH_BACKUP_REGION` | the same | travels with the key — a half-configured resource is dropped |
+| `AZURE_SPEECH_NAME` / `AZURE_SPEECH_BACKUP_NAME` | labelling only | optional; both resources are in `centralus`, so without these the health list cannot tell them apart || `AZURE_OPENAI_ENDPOINT` | discussion | shared with the other realtime apps |
 | `AZURE_OPENAI_API_KEY` | discussion | server-side only |
 | `AZURE_OPENAI_REALTIME_DEPLOYMENT` | discussion | tried first — the conversational model |
 | `AZURE_OPENAI_REALTIME_TRANSLATE_DEPLOYMENT` | discussion | fallback only |
@@ -1939,3 +1941,72 @@ These were established elsewhere in the repo and are not worth re-probing:
   replayed into the model.
 - **The follow-along text is not scrubbed within a block** — seeking is block-granular, so "back ten
   seconds" is not available, only "back one passage".
+
+
+---
+
+## Speech runs on a pool (primary + backup)
+
+Narration (`POST …/narrate`) is served by **`tts.py` (server-side synthesis, cached in Postgres)**, which holds no key of its own: it is a thin wrapper over the
+platform pool in **`webapp/speech_pool.py`**. That pool holds two interchangeable Azure AI Speech
+resources and moves between them by itself.
+
+| Role | Resource | Region | Subscription |
+| ---- | -------- | ------ | ------------ |
+| primary | `PhuAzureSpeech` (`AI-Hub`) | `centralus` | MSFT Employee 150 with limit |
+| backup | `SpeechCentralUS` (`AI_150NoLimit`) | `centralus` | 150 credit with pay, no limit |
+
+**This is a repair, not a precaution.** The primary's subscription is disabled, so its `issueToken`
+answers **401** — measured, not assumed. Before the pool existed this app read `AZURE_SPEECH_KEY`
+directly and had therefore lost narration, in production, with nothing anywhere reporting it. Six apps
+shared that one key and all six were down together.
+
+### What the pool guarantees
+
+- **A failure is remembered, not rediscovered.** A failed resource is skipped for
+  `COOLDOWN_SECONDS` (60), so exactly one request a minute pays the discovery cost. The App Service
+  runs one worker with 32 threads for the *whole site*, so re-probing a dead resource on every
+  request is a site-wide cost, not a local one. The cooldown expiring **is** the fail-back
+  mechanism — there is no health check to run and nothing to reset by hand.
+- **A denied credential waits for a human.** 401/403 gets `AUTH_COOLDOWN_SECONDS` (900) and is
+  flagged `needsAttention`, because a rotated key or a disabled subscription answers identically in
+  sixty seconds. That is what keeps today's permanently-401 primary down to one round trip per
+  quarter hour per process instead of one a minute.
+- **A 400 is never failed over.** Speech answers 400 to an unknown voice name or invalid SSML, which
+  is the caller's error on every resource. Retrying it elsewhere would double the latency for the
+  same answer.
+- **Everything else fails over**: timeout, connection refused, DNS, 408, 429 and any 5xx.
+- **All resources cooling still results in a call.** "Every resource has failed recently" and "there
+  is nothing to try" are different things, and only one of them is true.
+- **`is_enabled()` asks whether a resource is *configured*, never whether it is answering.** A
+  capability that hid itself the moment its primary went unhealthy would take the feature away from
+  users the backup serves perfectly well.
+
+### Environment
+
+`AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION` (primary) and `AZURE_SPEECH_BACKUP_KEY` +
+`AZURE_SPEECH_BACKUP_REGION` (backup). **Key and region travel together** — a half-configured
+resource is dropped with a warning, because answering "yes, there is a backup" when there is not is
+the reassurance someone accepts instead of going and fixing it. `AZURE_SPEECH_NAME` and
+`AZURE_SPEECH_BACKUP_NAME` are optional labels; both resources are in `centralus`, so without them a
+log line and the health list cannot tell the two apart. With **nothing** configured the capability
+is simply off and this app degrades exactly as it always did.
+
+### Observability
+
+`/bookreader/config` → `narrationResources` publishes one row per resource: `name`, `role`, `region`, `healthy`, `cooldownSeconds`,
+`lastError`, `needsAttention`. A silent fallback is how a primary that died weeks ago goes unnoticed
+— the feature still works, so nobody looks.
+
+`healthy` is **network-free**: it means "not in cooldown", so a resource that has never been called
+reads as healthy until real traffic teaches the pool otherwise.
+
+### Verifying it
+
+```powershell
+python webapp\tools\check_speech_failover.py
+```
+
+Drives the real pool for failover, cooldown, auth-cooldown, the no-failover-on-400 rule and the
+all-cooling case, then mints a live token and synthesizes a line, printing which resource served
+each.

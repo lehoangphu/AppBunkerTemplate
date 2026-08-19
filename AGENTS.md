@@ -778,6 +778,7 @@ still load and degrade to an explanatory empty state (see the pattern in the nex
   | Variable | Resource | Resource group | Subscription |
   | -------- | -------- | -------------- | ------------ |
   | `AZURE_SPEECH_KEY` | `PhuAzureSpeech` | `AI-Hub` | MSFT Employee 150 with limit |
+  | `AZURE_SPEECH_BACKUP_KEY` | `SpeechCentralUS` | `AI_150NoLimit` | 150 credit with pay, no limit |
   | `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_LUNA_KEY`, `AZURE_OPENAI_TERRA_KEY`, `AZURE_FLUX_KEY` | `phucredituscentral-resource` | `AI-Hub` | MSFT Employee 150 with limit |
   | `AZURE_MAI_IMAGE_KEY` | `phucredituswest-resource` | `AI-Hub` | MSFT Employee 150 with limit |
   | `AZURE_OPENAI_LUNA_BACKUP_KEY` | `phu150uscentral-resource` | `AI_150NoLimit` | 150 credit with pay, no limit |
@@ -1161,16 +1162,60 @@ URL shape again — neither `/openai/…` nor the Black Forest Labs path — so 
 
 | Service | Purpose | Env vars |
 | ------- | ------- | -------- |
-| **Azure AI Speech** | Speech-to-text, translation, neural TTS | `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` (`centralus`), `AZURE_SPEECH_ENDPOINT` |
+| **Azure AI Speech** | Speech-to-text, translation, neural TTS. Runs on a **pool** (primary + backup) | `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` (`centralus`), `AZURE_SPEECH_ENDPOINT`, `AZURE_SPEECH_NAME`, `AZURE_SPEECH_BACKUP_KEY`, `AZURE_SPEECH_BACKUP_REGION`, `AZURE_SPEECH_BACKUP_NAME` |
 | **Azure Communication Services** | Voice, chat, telephony, SMS | `COMMUNICATION_SERVICES_CONNECTION_STRING`, `COMMUNICATION_SERVICES_BACKUP_CONNECTION_STRING` |
 | **Azure Communication Services — email** | Transactional email (needs a verified sender domain) | `ACS_EMAIL_CONNECTION_STRING`, `ACS_EMAIL_SENDER`, `ACS_EMAIL_BACKUP_CONNECTION_STRING`, `ACS_EMAIL_BACKUP_SENDER` |
 
-- **Azure AI Speech** already backs the Translator. Follow `webapp/translator/speech.py`: the key
-  stays server-side and the browser receives only a ~10-minute token minted from the
-  `issueToken` endpoint.
+- **Azure AI Speech** backs six apps. **Never read `AZURE_SPEECH_KEY` directly** — go through
+  `webapp/speech_pool.py` (below): the key stays server-side and the browser receives only a
+  ~10-minute token minted from the `issueToken` endpoint.
 - Anything reachable through the SDKs for the above (e.g. Communication Services calling/chat) is
   fair game; add the client library to `webapp/requirements.txt` and read its connection string
   from the environment — never inline it.
+
+#### Speech runs on a pool too — `webapp/speech_pool.py`
+
+Every Speech capability — the two translator demos' browser recognition, Fate Reader's dictation,
+MasterBuilder's "Talk to edit", BookReader's narration and LegalRally's turn-by-turn voice — reads
+this pool, not a key. Six apps, one primary (`PhuAzureSpeech`, `AI-Hub`, MSFT Employee 150 with
+limit) and one backup (`SpeechCentralUS`, `AI_150NoLimit`, `150 credit with pay, no limit`, S0,
+`centralus`). The design is `acs_pool.py`'s, and its reasoning transfers verbatim: a failure is
+remembered for `COOLDOWN_SECONDS` (60) rather than rediscovered, and the cooldown expiring **is**
+the fail-back mechanism.
+
+**This was not a precaution — it was a repair.** `PhuAzureSpeech` sits in the disabled subscription,
+so its `issueToken` answers **401** (measured). All six apps had lost their voice in production and
+each reported it as its own local failure. With the pool, every one of them is served by the backup.
+
+- **A 401/403 gets `AUTH_COOLDOWN_SECONDS` (900) and is flagged `needsAttention`**, for the same
+  reason as ACS: a denied key answers identically in sixty seconds, so the ordinary cooldown just
+  charges users for a resource that cannot recover on its own. That is what makes the *current*
+  state — a primary in permanent 401 — cost one round trip per quarter hour per process instead of
+  one per minute.
+- **A 400 is never failed over.** Speech answers 400 to an unknown voice name or invalid SSML, which
+  is the caller's error on every resource. Failing it over would double the latency for the same
+  answer *and* break LegalRally's deliberate "retry once with a known-good voice", which keys off
+  exactly that status. Everything else — timeout, network, 401/403, 408, 429, 5xx — fails over.
+- **A token is scoped to the region that minted it.** `mint_token()` returns `(token, region)`
+  together and every browser client takes its region from that reply rather than from `/config`,
+  which is what makes a cross-region failover invisible to the page. Do not "simplify" that by
+  reading the region from the bootstrap payload.
+- **KEY and REGION travel together.** A half-configured backup is dropped with a warning, because
+  answering "yes, there is a backup" when there is not is the reassurance someone accepts instead of
+  going and fixing it. `AZURE_SPEECH[_BACKUP]_NAME` is optional and only labels the resource — both
+  resources are in `centralus`, so without it the two are indistinguishable in a log line.
+- **Every app reports per-resource health** through its own `…/config` payload —
+  `speechResources` (translator demos, MasterBuilder), `voiceResources` (Fate Reader, LegalRally),
+  `narrationResources` (BookReader). `healthy` is network-free: it means "not in cooldown", so a
+  resource that has never been called reads as healthy until real traffic teaches the pool
+  otherwise. A silent fallback is how a primary that died weeks ago goes unnoticed.
+- **`is_enabled()` asks whether a resource is *configured*, never whether it is answering.** A
+  capability that hid itself the moment its primary went unhealthy would take the feature away from
+  users the backup serves perfectly well.
+
+Verify it with `python webapp\tools\check_speech_failover.py` — it drives the real pool for the
+failover, cooldown and no-failover-on-400 rules, then mints a live token and synthesizes a line,
+printing which resource served each.
 
 #### ACS runs on a pool, not a connection string — `webapp/acs_pool.py`
 
@@ -1304,14 +1349,24 @@ it is a write call (`az communication list-key` → `ReadOnlyDisabledSubscriptio
 
 | Down (that subscription) | Serving the platform |
 | ------------------------ | -------------------- |
-| `PhuAzureSpeech` — Speech (Translator, BookReader TTS) | — no backup |
+| `PhuAzureSpeech` — Speech (both translator demos, Fate Reader dictation, MasterBuilder Talk to edit, BookReader TTS, LegalRally voice) | `SpeechCentralUS` carries all six |
 | `phucredituscentral-resource` — realtime, **Luna main**, terra, FLUX.2-pro | Luna backup carries it |
 | `phucredituswest-resource` — MAI-Image-2.5-Flash | — no backup |
 | `phublogACS2` — ACS chat/calling **and** email | ACSPAY carries both |
 
 MeetingApp chat/calling and Fate Reader's email share had therefore been **broken in production**
-with nothing reporting it. Restoring that subscription un-breaks Speech and the image models by
-itself; the ACS pool then fails back with no edit.
+with nothing reporting it, and so had **every Speech capability on the site** until
+`webapp/speech_pool.py` was added. Restoring that subscription un-breaks the image models by
+itself; the ACS and Speech pools then fail back with no edit.
+
+**Speech keeps `PhuAzureSpeech` first, unlike the ACS pools.** The two cases look alike and are not.
+ACS reordered because an identity is *scoped to the resource that minted it*, so a resource ordering
+that flips later strands stored rows — the cost of leading with a dead resource there was paid
+against a permanent, stateful hazard. A Speech token is stateless and lives ten minutes, so nothing
+is stranded by failing over and back; the only cost is one 401 per `AUTH_COOLDOWN_SECONDS` (900) per
+process, which is a few hundred milliseconds a quarter of an hour. That buys automatic, unattended
+fail-back the moment the subscription is restored, and `needsAttention` in every `/config` payload
+in the meantime, so the dead primary is *visible* rather than quietly demoted.
 
 **Both pools now lead with `ACSPAY`, the resource that actually answers.** Chat used to lead with
 `phublogACS2` on the reasoning that the original arrangement would then restore itself, but leading

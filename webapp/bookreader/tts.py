@@ -9,17 +9,17 @@ generating is the point.
 The subscription key never leaves the server. Unlike the Translator, which mints a browser token for
 the Speech SDK, narration is synthesized here and returned as audio bytes, because the result is
 cached and shared between listeners — synthesizing in the browser would re-bill every play.
+
+Which Speech resource does the work is :mod:`speech_pool`'s decision, not this module's: it holds a
+primary and a backup and moves between them on its own. Narration used to read ``AZURE_SPEECH_KEY``
+directly, so a single unhealthy resource silenced every book in the library at once.
 """
 
 from __future__ import annotations
 
-import os
-import urllib.error
-import urllib.request
 from xml.sax.saxutils import escape
 
-_KEY_VARS = ("AZURE_SPEECH_KEY", "SPEECH_KEY")
-_REGION_VARS = ("AZURE_SPEECH_REGION", "SPEECH_REGION")
+import speech_pool
 
 # MP3 rather than WAV: roughly a tenth the bytes for speech, which matters because every block is
 # stored in Postgres and shipped to the browser. 24 kHz is the sample rate the neural voices are
@@ -135,25 +135,22 @@ class TtsError(RuntimeError):
     """Raised when synthesis fails upstream. The API turns this into a 502."""
 
 
-def _first_env(names: tuple[str, ...]) -> str | None:
-    for name in names:
-        value = os.environ.get(name, "").strip()
-        if value:
-            return value
-    return None
-
-
 def subscription_key() -> str | None:
-    return _first_env(_KEY_VARS)
+    return speech_pool.subscription_key()
 
 
 def region() -> str | None:
-    return _first_env(_REGION_VARS)
+    return speech_pool.region()
 
 
 def is_enabled() -> bool:
-    """Narration needs both halves; without them the player explains itself instead of failing."""
-    return bool(subscription_key() and region())
+    """Narration needs a Speech resource; without one the player explains itself instead of failing."""
+    return speech_pool.is_enabled()
+
+
+def resources_status() -> list[dict]:
+    """Per-resource health for ``/config`` — a silent fallback is how a dead primary goes unnoticed."""
+    return speech_pool.status()
 
 
 def clean_voice(value: str | None) -> str:
@@ -215,16 +212,6 @@ def locale_of(voice: str) -> str:
     return "en-US"
 
 
-def _endpoint(current_region: str) -> str:
-    """The TTS host is derived from the region, not from ``AZURE_SPEECH_ENDPOINT``.
-
-    That variable points at the Cognitive Services control plane
-    (``https://<region>.api.cognitive.microsoft.com/``), which does not serve synthesis. Speech has
-    a separate data plane host per region, and using the wrong one returns 404.
-    """
-    return f"https://{current_region}.tts.speech.microsoft.com/cognitiveservices/v1"
-
-
 def build_ssml(text: str, voice: str) -> str:
     """Wrap the block in SSML.
 
@@ -245,12 +232,11 @@ def build_ssml(text: str, voice: str) -> str:
 
 
 def synthesize(text: str, voice: str | None = None) -> tuple[bytes, str]:
-    """Synthesize one narration block. Returns ``(audio_bytes, mime_type)``."""
-    key = subscription_key()
-    current_region = region()
-    if not key or not current_region:
-        raise TtsError("Speech is not configured on the server.")
+    """Synthesize one narration block. Returns ``(audio_bytes, mime_type)``.
 
+    The resource is chosen by :mod:`speech_pool`, so a block that the primary cannot serve is
+    narrated by the backup instead of failing the play.
+    """
     text = (text or "").strip()
     if not text:
         raise TtsError("Nothing to narrate.")
@@ -258,32 +244,16 @@ def synthesize(text: str, voice: str | None = None) -> tuple[bytes, str]:
     voice = clean_voice(voice)
     ssml = build_ssml(text, voice)
 
-    request = urllib.request.Request(
-        _endpoint(current_region),
-        data=ssml.encode("utf-8"),
-        method="POST",
-        headers={
-            "Ocp-Apim-Subscription-Key": key,
-            "Content-Type": "application/ssml+xml",
-            "X-Microsoft-OutputFormat": AUDIO_FORMAT,
-            "User-Agent": "prototype-bookreader",
-        },
-    )
-
     try:
-        with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
-            audio = response.read()
-    except urllib.error.HTTPError as exc:
-        detail = ""
-        try:
-            detail = exc.read().decode("utf-8", errors="replace")[:200].strip()
-        except OSError:
-            pass
-        raise TtsError(f"Speech returned HTTP {exc.code}. {detail}".strip()) from exc
-    except (urllib.error.URLError, OSError, TimeoutError) as exc:
-        raise TtsError(f"Could not reach the Speech service: {exc}") from exc
-
-    if not audio:
-        raise TtsError("Speech returned no audio.")
+        audio, _resource = speech_pool.synthesize(
+            ssml,
+            AUDIO_FORMAT,
+            user_agent="prototype-bookreader",
+            timeout=_TIMEOUT_SECONDS,
+        )
+    except speech_pool.NotConfigured as exc:
+        raise TtsError("Speech is not configured on the server.") from exc
+    except speech_pool.SpeechError as exc:
+        raise TtsError(str(exc)) from exc
 
     return audio, AUDIO_MIME

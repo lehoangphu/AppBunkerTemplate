@@ -71,6 +71,10 @@ def register_api(bp) -> None:
         return jsonify(
             enabled=enabled,
             region=speech.region() if enabled else None,
+            # Which Speech resources exist and whether each is answering. A failover is invisible to
+            # the page (the token reply carries its own region), so without this a dead primary
+            # leaves no trace at all.
+            speechResources=speech.resources_status(),
             languages=languages.as_client_payload(),
             realtime=realtime.is_enabled(),
             simultaneous=realtime.translates(),

@@ -91,7 +91,13 @@ Set these in the repo-root `.env` locally, and as App Service app settings in Az
 
 ```
 AZURE_SPEECH_KEY=<key>
-AZURE_SPEECH_REGION=eastus
+AZURE_SPEECH_REGION=centralus
+
+# Optional second Speech resource. Every app reads the pool in webapp/speech_pool.py,
+# so when the primary stops answering recognition, dictation, narration and guidance
+# all move here automatically and move back on their own.
+AZURE_SPEECH_BACKUP_KEY=<key>
+AZURE_SPEECH_BACKUP_REGION=centralus
 
 AZURE_OPENAI_ENDPOINT=<https://…services.ai.azure.com>
 AZURE_OPENAI_API_KEY=<key>
@@ -108,7 +114,7 @@ failing whole:
 
 | Missing | Effect |
 | --- | --- |
-| `AZURE_SPEECH_KEY` | Both Azure Speech modes and GPT meeting playback are disabled. **GPT in person still works.** |
+| `AZURE_SPEECH_KEY` **and** `AZURE_SPEECH_BACKUP_KEY` | Both Azure Speech modes and GPT meeting playback are disabled. **GPT in person still works.** Either one alone is enough — the pool uses whichever answers. |
 | Azure OpenAI vars | Both GPT modes are disabled; Azure Speech is unaffected. |
 | `DATABASE_URL` | Meeting mode is disabled for both engines (it needs the relay). **In-person still works** for both. |
 

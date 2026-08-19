@@ -168,6 +168,10 @@ def register_api(bp) -> None:
             apiAuth=bool(api_token()),
             persists=_db_configured(),
             talkToEdit=speech.is_enabled() and llm.is_enabled(),
+            # Speech runs on a pool too (primary + backup), for the same reason as the two below:
+            # a recogniser that quietly moved to the backup still works, so a dead primary is
+            # invisible without this. No probe is made here — it is what the pool has learned.
+            speechResources=speech.resources_status(),
             # Whether a failover copy of the text model is configured. Surfaced so an operator can
             # tell "the formatter is running on its backup" from "the formatter is fine" — the two
             # look identical from the outside, and the first one means a resource needs attention.
