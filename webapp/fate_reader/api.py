@@ -23,7 +23,7 @@ import auth
 from . import (
     authority, cache, canon, claims, compare, composition_registry, llm, mailer, pattern_engine_v2,
     pattern_registry_v2 as v2, patterns, pdf, qualification, speech, store, synthesis, translate,
-    tuvi,
+    tuvi, user_reading,
 )
 
 _log = logging.getLogger(__name__)
@@ -516,6 +516,19 @@ def register_api(bp) -> None:
                     # bug this wiring closed: for a whole phase the flag said NEW while every served
                     # report was OLD, and /config was the only place anyone could have noticed.
                     "activePipeline": authority.active_pipeline(),
+                },
+                # The presentation switch, reported separately from the pipeline switch and never
+                # folded into it. A reader is served one astrology (``activePipeline``) in one of two
+                # layouts (``presentationMode``); collapsing the two into a single "mode" is how a
+                # layout change and a semantics change become indistinguishable from outside.
+                "userReading": {
+                    "enabled": authority.user_reading_ui_enabled(),
+                    "presentationMode": authority.presentation_mode(),
+                    "presentationVersion": user_reading.vocab.PRESENTATION_VERSION,
+                    # Buildable regardless of the flag — the endpoint answers so the experience can
+                    # be reviewed before it is switched on, which is the whole point of shipping it
+                    # dark. Availability is not authority.
+                    "available": True,
                 },
             }
         )
@@ -1125,6 +1138,115 @@ def register_api(bp) -> None:
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         document["newFrameworkAuthoritative"] = authority.new_framework_authoritative()
         return jsonify(document)
+
+    @bp.route("/api/user-reading", methods=["POST"])
+    def user_reading_view():
+        """``USER_READING_MODE`` — the overview-first reading, built and owned by the server.
+
+        Body: ``{chart, year?, periodIndex?}``. Answers the :class:`user_reading.UserReading`
+        payload: identity, overview, navigation, the eight primary cards, the secondary set, the
+        decade timeline, the current decade and the viewing year.
+
+        Three things about this route are deliberate.
+
+        **It is not a second pipeline.** The document is built by ``composition.build_report``
+        through the same authority module as ``/api/report``, so the reading a normal user sees and
+        the one an auditor sees are provably the same document — same ``semanticSnapshotId``, same
+        claims — differing only in what is shown first.
+
+        **It is not the technical report with fields hidden.** The response carries no subsection
+        layers, no technical line arrays and no claim catalogue. Level 3 evidence is a separate
+        request that most readers never make, which is what keeps first paint small (§59).
+
+        **It answers whatever the presentation flag says.** The flag decides which experience the
+        *page* offers, not whether this endpoint works: shipping the code dark is only meaningful if
+        the experience can be reviewed before it is switched on. ``/config`` reports the flag, so a
+        client still has one server-owned answer to "which presentation am I showing?".
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        period = data.get("periodIndex")
+        try:
+            decade_index = int(period) if period not in (None, "") else None
+        except (TypeError, ValueError):
+            decade_index = None
+        year = data.get("year")
+        try:
+            year = int(year) if year not in (None, "") else None
+        except (TypeError, ValueError):
+            year = None
+        try:
+            document = authority.build_authoritative_composition(
+                chart, decade_index=decade_index, year=year)
+            if document is None:
+                # Flag-off (OLD_REPORT) has no server-side document to read, so there is nothing to
+                # present. §58/§70 — say so; never quietly build a second reading from somewhere
+                # else, and never let the UI flag select the astrology pipeline.
+                return jsonify({
+                    "error": "pipeline",
+                    "message": _MSG[lang]["report_fail"],
+                    "activePipeline": authority.active_pipeline(),
+                }), 409
+            reading = user_reading.build(chart, year=year, decade_index=decade_index,
+                                         report=document)
+        except (authority.AuthorityError, user_reading.UserReadingError):
+            _log.exception("fate_reader: user reading build failed")
+            return jsonify({"error": "report", "message": _MSG[lang]["report_fail"]}), 502
+        except _CHART_ERRORS:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        payload = reading.user_payload()
+        payload["activePipeline"] = authority.active_pipeline()
+        payload["userReadingUIAuthoritative"] = authority.user_reading_ui_enabled()
+        return jsonify(payload)
+
+    @bp.route("/api/user-reading/evidence", methods=["POST"])
+    def user_reading_evidence():
+        """Level 3 — the technical basis for one topic, fetched only when a reader opens it.
+
+        Body: ``{chart, topicId, year?, readingId}``. ``readingId`` is the identity the overview was
+        built under, and it is **checked**: a detail request that does not match the reading the
+        page is showing is refused with ``409`` rather than answered from a freshly built one.
+
+        That check is the whole reason this is a separate route rather than a bigger first payload.
+        Lazy loading a fragment of a reading is only safe if the fragment cannot come from a
+        different reading than the overview it appears beneath — §60's invariant, and the failure it
+        prevents (an evidence panel quietly describing another chart) would be invisible to a reader
+        and to every test that only checks status codes.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        topic_id = str(data.get("topicId") or "").strip()
+        if not isinstance(chart, dict) or not topic_id:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        year = data.get("year")
+        try:
+            year = int(year) if year not in (None, "") else None
+        except (TypeError, ValueError):
+            year = None
+        try:
+            document = authority.build_authoritative_composition(chart, year=year)
+            if document is None:
+                return jsonify({"error": "pipeline", "message": _MSG[lang]["report_fail"],
+                                "activePipeline": authority.active_pipeline()}), 409
+            reading = user_reading.build(chart, year=year, report=document)
+        except (authority.AuthorityError, user_reading.UserReadingError):
+            _log.exception("fate_reader: user reading evidence build failed")
+            return jsonify({"error": "report", "message": _MSG[lang]["report_fail"]}), 502
+        except _CHART_ERRORS:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+
+        expected = str(data.get("readingId") or "")
+        if expected and expected != reading.semantic_snapshot_id:
+            return jsonify({"error": "stale_reading",
+                            "message": _MSG[lang]["report_fail"]}), 409
+        payload = reading.evidence_payload(topic_id)
+        if payload is None:
+            return jsonify({"error": "not_found", "message": _MSG[lang]["report_fail"]}), 404
+        return jsonify(payload)
 
     @bp.route("/api/export-pdf", methods=["POST"])
     def export_pdf():

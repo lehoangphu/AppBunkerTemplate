@@ -78,6 +78,37 @@ def active_pipeline() -> str:
     return PIPELINE_NEW if new_framework_authoritative() else PIPELINE_OLD
 
 
+#: The **presentation** switch, and it is a different kind of thing from the one above.
+#:
+#: ``FATE_READER_NEW_FRAMEWORK`` chooses which pipeline computes the astrology.
+#: ``FATE_READER_USER_READING_UI`` chooses only how the *result* is shown — overview-first reading
+#: for a normal person, or the existing technical/audit presentation. Both presentations consume the
+#: same ``NEW_FRAMEWORK_V1`` document, bind the same ``semantic_snapshot_id`` and quote the same
+#: claims, so this flag cannot change a reading. That separation is the entire safety property of
+#: the user-reading work, and it is why the two flags are deliberately not merged into one "mode":
+#: a single switch that moved both would make "we changed the layout" and "we changed the astrology"
+#: indistinguishable from outside, which is the one thing this codebase has consistently refused to
+#: allow.
+USER_READING_UI_FLAG = "FATE_READER_USER_READING_UI"
+
+
+def user_reading_ui_enabled() -> bool:
+    """Whether the progressive-disclosure reading UI is offered. **Presentation only.**
+
+    Read from the environment on every call, for the same reason as the pipeline flag: it is an
+    operator control, and an operator who turns it off expects the next request to obey.
+
+    Default **off**. This flag ships dark: the code is deployed, the endpoint answers, and the live
+    page is untouched until a human has reviewed the screenshots and chosen to enable it.
+    """
+    return (os.getenv(USER_READING_UI_FLAG) or "").strip().lower() in _TRUE
+
+
+def presentation_mode() -> str:
+    """Which presentation a page should render. Never which astrology it should contain."""
+    return "USER_READING_MODE" if user_reading_ui_enabled() else "AUDIT_TECHNICAL_MODE"
+
+
 def pipeline_cache_token() -> str:
     """The cache discriminator for the active pipeline (§12).
 
@@ -91,6 +122,37 @@ def pipeline_cache_token() -> str:
     return "" if active_pipeline() == PIPELINE_OLD else PIPELINE_NEW
 
 
+def build_authoritative_composition(chart: dict, *, decade_index: int | None = None,
+                                    year: int | None = None,
+                                    requested_sections=None, requested_topics=None) -> dict | None:
+    """The raw ``NEW_FRAMEWORK_V1`` composition, or ``None`` when ``OLD`` is authoritative.
+
+    :func:`_new_document` turns a composed report into the *served* document shape, which
+    deliberately drops ``_sectionObjects`` — a JSON response has no business carrying live builder
+    objects. The user-reading presentation needs exactly those objects, so this is the one accessor
+    that hands them out, and it is here rather than in the presentation module for the reason the
+    whole file exists: routing is one decision, taken once. A presentation layer that called
+    ``composition.build_report`` directly would be a second place that decides which pipeline a
+    reader is served, and the two would eventually disagree.
+
+    ``None`` rather than an exception for ``OLD``, because "the old pipeline has no server-side
+    document" is a normal, expected state and not a failure — the caller turns it into an honest
+    answer instead of a 502.
+    """
+    if active_pipeline() != PIPELINE_NEW:
+        return None
+    try:
+        return composition.build_report(
+            chart,
+            requested_sections=requested_sections,
+            requested_topics=requested_topics,
+            decade_index=decade_index,
+            year=year,
+        )
+    except Exception as exc:  # noqa: BLE001 — deliberately wide, and deliberately fatal (§10)
+        raise AuthorityError(str(exc)) from exc
+
+
 def _new_document(chart: dict, *, decade_index: int | None, year: int | None,
                   requested_sections, requested_topics) -> dict:
     """``NEW_FRAMEWORK_V1`` as a served document: Sections 1–8 with their deterministic lines.
@@ -101,16 +163,15 @@ def _new_document(chart: dict, *, decade_index: int | None, year: int | None,
     detail of the export shape and changes no semantics: the same builders, the same state, the same
     order.
     """
-    try:
-        report = composition.build_report(
-            chart,
-            requested_sections=requested_sections,
-            requested_topics=requested_topics,
-            decade_index=decade_index,
-            year=year,
-        )
-    except Exception as exc:  # noqa: BLE001 — deliberately wide, and deliberately fatal (§10)
-        raise AuthorityError(str(exc)) from exc
+    report = build_authoritative_composition(
+        chart,
+        requested_sections=requested_sections,
+        requested_topics=requested_topics,
+        decade_index=decade_index,
+        year=year,
+    )
+    if report is None:  # pragma: no cover — only reachable if a caller bypasses active_pipeline()
+        raise AuthorityError("NEW_FRAMEWORK_V1 không phải pipeline đang hiệu lực")
 
     state = composition.PresentationState()
     legend = list(composition.presentation_legend())
