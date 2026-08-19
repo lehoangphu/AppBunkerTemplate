@@ -66,6 +66,7 @@ webapp/fate_reader/
   topics.py                         # PHASE 4B §5–§30 — the ten TOPIC readings (tính cách, sự nghiệp, tài chính, tình cảm, gia đình, con cái, giao tế, điền trạch, sức khỏe, nội tâm) composed of claims: TopicReadingContext (a read model of ids only — there is nowhere in it to put a star), TopicConclusion (refuses any content that does not name its claims), TopicSectionStatus (COMPLETE / COMPLETE_FACT_ONLY / COMPLETE_WITH_SOURCE_PENDING / ERROR, where a missing PRIMARY palace is the only unusable state) and the TOPICS section builder. Calls NO model at all; reads every cung through the one PalaceReadingContext and every dependency through Phase 3D. Migrates no đại vận, no lưu niên and no PeriodRef — that is Phase 4C
   user_reading.py                   # USER_READING_MODE — the server-owned read model behind the progressive-disclosure UI: TopicDef/TOPICS (the card catalogue), TopicCard, UserReading, and the composers that turn one composed report into levels 1 and 2. Selects, groups, orders, summarises and re-words; decides nothing. Imports no LLM and makes no network call. Since USER_READING_V2 it also routes methodology out of levels 1–2 through user_copy and into the level-3 evidence block, and exposes level_entries()/level_1_2() so the lint and the audits share one definition of which level a string is on
   user_copy.py                      # USER_READING_V2 — the level 1–2 copy POLICY: eleven METHODOLOGY_MARKERS naming implementation concepts (fact counts, the dependency frame, layer mechanics, ruleset status, engine words), DOMAIN_TERMS as the §18 guarantee that Tử Vi vocabulary is not engineering vocabulary, CENTRAL_NOTICES for the one sentence §9 allows to name the ruleset, and partition() which splits approved prose a SENTENCE at a time so a good opening line and the ruleset caveat that follows it can go to different levels. A detector, never a sanitiser: lint() reports and classifies (USER_RELEVANT / MOVE_TO_LEVEL_3 / FALSE_POSITIVE), it never edits a string
+  cards.py                          # the three-level CARD projection: collapse() builds the level-1 face (headline, 2 sentences, one strength, one watch-out, one CTA) by SELECTING whole approved sentences and dropping them from the end until the card fits COLLAPSED_TARGET_WORDS; deep() builds level 2 whole (never level 1 subtracted, or a card whose reading is one paragraph expands to nothing); REPORT_LANGUAGE keeps the pointer, the central notice and any ruleset/version wording off a collapsed face. Writes no prose and truncates no sentence
   vocabulary.py                     # the presentation vocabulary, one table read in both directions: humanise() rewrites an engine token for a reader, scan() reports any token still present. Tables are taken from the engine's own canonical maps (synthesis, relevance, period_context, ten_gods), never a UI-local copy. Owns PRESENTATION_VERSION, which is presentation identity and deliberately NOT folded into semantic_snapshot_id
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
@@ -96,6 +97,8 @@ webapp/tools/
   fate_reader_user_content_baseline.py # dev-only: measures USER_READING_V1's levels 1–2 with the V2 detector, run inside a detached worktree at the commit that shipped V1. Holds the detector constant and varies only the content, which is the only way the before/after table means anything
   fate_reader_user_content_screenshots.py # dev-only: the six §20 review screenshots and the browser-side acceptance counts. Not redundant with the server-side pass — the model is what the lint reads, the page is what a reader's eyes land on — and it asserts its own marker list is a SUBSET of user_copy.METHODOLOGY_MARKERS so the two cannot drift
   fate_reader_ux_screenshots.py     # dev-only: the seventeen-screenshot UX review package and the first-load visual metrics (visible lines, technical panels expanded, interactions to each destination)
+  fate_reader_card_ui_screenshots.py # dev-only: the seventeen §30 card-UI review images and the BROWSER-side acceptance measurement — collapsed words and card height per card, panels open by default, and §32 read the way a reader meets it (scroll to the first card, is it whole and is the next one visible). The obvious version of that last check — is the first card on screen at scroll 0 — measures the header height instead, and failed for exactly that reason
+  fate_reader_card_ui_package.py    # dev-only: the §36 card-UI review package — the information architecture, per-card metrics, the technical move map, the semantic diff (approved sentences vs rendered sentences, classifying anything missing as MOVED TO LEVEL 3 or LOST, because §4 allows the first and forbids the second), the mobile/desktop visual reviews, findings and a COMPUTED verdict
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -7558,3 +7561,106 @@ python tools\fate_reader_topic_narrative_screenshots.py
 
 `FATE_READER_USER_READING_UI` stays **OFF** (§33). This pass changes what the reading *says*, not
 whether it is served.
+
+## The card reading UI — `cards.py`, one major idea per card
+
+The reading was correct and unreadable. On a phone `USER_READING_MODE` arrived as one continuous
+column — calculation, prose, methodology, more calculation — with the technical material carrying
+the same visual weight as the interpretation. The model already had three levels; what it did not
+have was a **level-1 face with a budget**, so every card shipped its whole level-2 body and the
+client rendered all of it the moment the card opened.
+
+`webapp/fate_reader/cards.py` is that face, and the rest of the change is the client rendering it.
+
+### One card, three levels, in place
+
+| Level | What it shows | How it opens |
+| ----- | ------------- | ------------ |
+| 1 | eyebrow, title, **headline**, 2 sentences, one strength, one watch-out | on arrival |
+| 2 | Luận giải sâu, Mặt thuận, Điểm cần lưu ý, Trong thực tế, Nói gọn, Đối chiếu Bát Tự | *Xem luận giải chi tiết* |
+| 3 | cung, chính tinh, phụ tinh, độ sáng, tam hợp, xung chiếu, giáp, Tứ Hóa, Tuần/Triệt, VCD, cấu trúc, Bát Tự mechanics | *Xem cơ sở Tử Vi* |
+
+**Expanding replaces the short reading rather than stacking the deep one under it**, so the same
+sentence is never on screen twice. Level 3 is still a separate snapshot-bound request
+(`POST /api/user-reading/evidence`), so it is not merely hidden — it is not in the payload.
+
+### `cards.py` selects; it never writes
+
+Every string on a card is a sentence that already existed in an approved block, unmodified. There is
+no summariser, no truncation mid-sentence and no rewording: a collapsed card that paraphrased its own
+deep reading would be a second interpretation layer hiding inside a presentation layer.
+
+| Constant | Value | Why |
+| -------- | ----- | --- |
+| `COLLAPSED_MAX_WORDS` | 220 | the policy ceiling for a collapsed face |
+| `COLLAPSED_TARGET_WORDS` | 95 | what actually **fits a phone** — a 122-word card measured 784px tall on a 390×844 viewport, most of a screen for one card |
+| `SHORT_READING_MAX_SENTENCES` | 2 | headline + 2 keeps a card under the "≤4 sentences before the first CTA" rule |
+| `COLLAPSED_STRENGTHS` / `COLLAPSED_WATCHOUTS` | 1 / 1 | one of each; the rest live at level 2 |
+
+The budget is enforced by **dropping whole sentences from the end**, never by shrinking type. Two
+filters decide what may stand on a collapsed face: `user_copy.is_user_facing` keeps engine
+methodology out (structurally — a sentence that would fail the level 1–2 lint can never be
+*selected*), and `cards.REPORT_LANGUAGE` keeps the navigational sentences out — the pointer, the
+central fact-only notice, and anything naming a ruleset or a version. Each of those still renders in
+its own place.
+
+### The feed is server-owned, like everything else here
+
+`UserReading.sections` is the whole information architecture — Tổng quan, Bản thân, Công việc & tài
+chính, Tình cảm & gia đình, Đời sống, Vận, Khám phá thêm — and it holds **card ids**, so a card
+belongs to exactly one section and the client cannot render one twice. `user_payload()["feed"]`
+carries those sections plus only the cards that exist nowhere else (the three core cards, four
+foundation cards, twelve decade cards and the chart-information card); the topic cards already
+travel in `primaryTopicCards`/`secondaryTopics` and the client merges by id. Shipping them twice
+made the user payload *larger than the technical report it is a small view of* — check 14 catches
+exactly that.
+
+### What moved out of the reading
+
+| Was | Now |
+| --- | --- |
+| Bộ quy tắc / phiên bản trình bày, in the feed | the **ⓘ sheet** (header, and a button at the foot) |
+| Bát Tự strength mechanics (đắc lệnh / thấu can / thông căn, rule ids) | level 3 |
+| Cân lượng, Chủ mệnh, Chủ thân, Lai nhân cung | the *Thông tin lá số* card in Khám phá thêm |
+| Nền lá số, one block of four labelled rows | four cards: Âm Dương, Mệnh–Cục, Tràng Sinh, Tứ Hóa |
+| Mệnh / Thân / Phúc Đức, three headings in one section | three cards under Bản thân |
+| the pointer sentence ("Các dữ kiện chi tiết … bên dưới") | gone from collapsed faces; the CTA does that job |
+
+Nothing is deleted. `tools/fate_reader_card_ui_package.py` writes `semantic_diff.json`, which
+classifies every approved sentence as rendered, moved to level 3, or lost — and **lost is 0**.
+
+### Two traps worth not rediscovering
+
+**A level-2 body must never be the level-1 face minus nothing.** The first version subtracted the
+collapsed sentences from the deep block, and on a card whose approved reading is a single
+four-sentence paragraph that left the *expanded* card empty. A reader who taps for more and is shown
+less reads the control as broken. Non-repetition is the client's job — it swaps rather than stacks.
+
+**`luan_giai` and `overview` are concatenated, not chosen between.** They are different things: the
+product policy's reading of the topic, and the structural paragraph saying what this part of the
+chart is and which axis it is read on. Picking one silently dropped every structural paragraph on
+any card that had a licensed reading — six approved sentences, invisible, with nothing failing.
+
+**The platform sign-in pill owns the top-right corner of every app.** `.auth-fixed` is
+`position: fixed` at z-index 50 and 160px wide on a phone; it *intercepts clicks* on anything an app
+draws there. §15 asks for a top-right info button, and one there would have been unpressable — so
+the ⓘ sits on the left of the header beside the menu, and the header title is width-capped rather
+than allowed to run under the pill. This affects every app, not just Fate Reader.
+
+### Verifying it
+
+```powershell
+python webapp\tools\check_fate_reader_user_reading.py --grid 600     # checks 51-61 are the card rules
+$env:FATE_READER_USER_READING_UI = "1"; python webapp\app.py         # review only — production stays OFF
+$env:FR_BASE = "http://127.0.0.1:9012"
+python webapp\tools\fate_reader_card_ui_screenshots.py               # 17 images + browser-side measurement
+python webapp\tools\fate_reader_card_ui_package.py                   # the review package
+```
+
+Checks 51–61 cover the feed shape, one section per card, the word budget, the ≤4-sentence rule,
+report language, internal identifiers, methodology and version in the feed, Bát Tự mechanics on a
+collapsed face, nothing open by default, semantic drift and evidence reachability. They also run
+**inside the 600-chart sweep**, so the budget is a property of every chart rather than of the
+fixture.
+
+`FATE_READER_USER_READING_UI` remains **OFF** in production. This change does not enable it.

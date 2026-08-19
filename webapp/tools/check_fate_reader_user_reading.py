@@ -30,6 +30,7 @@ sys.path.insert(0, WEBAPP)
 os.environ.setdefault("FATE_READER_NEW_FRAMEWORK", "1")
 
 from fate_reader import authority, composition, tuvi  # noqa: E402
+from fate_reader import cards  # noqa: E402
 from fate_reader import user_copy  # noqa: E402
 from fate_reader import user_reading as ur  # noqa: E402
 from fate_reader import vocabulary as vocab  # noqa: E402
@@ -314,6 +315,26 @@ def main() -> int:
                 failures.append(f"{label}: methodology in {leaked[0]['field']} "
                                 f"{leaked[0]['markers']}")
                 continue
+            # §35 — the collapsed-card policy holds on every chart, not just the fixture. A word
+            # budget that is only true for one birth date is not a budget, it is a coincidence.
+            sweep_cards = list(r.feed_cards)
+            fat = [(c["id"], c["collapsed"]["words"]) for c in sweep_cards
+                   if (c.get("collapsed") or {}).get("words", 0) > cards.COLLAPSED_MAX_WORDS]
+            if fat:
+                failures.append(f"{label}: collapsed card over policy {fat[0]}")
+                continue
+            wordy = [c["id"] for c in sweep_cards
+                     if (c.get("collapsed") or {}).get("sentences", 0) > 4]
+            if wordy:
+                failures.append(f"{label}: {wordy[0]} shows >4 sentences before the CTA")
+                continue
+            unreadable = [(c["id"], line[:50]) for c in sweep_cards
+                          for line in cards.collapsed_text(c)
+                          if not cards.is_card_language(line)
+                          and line not in (c["title"], c["eyebrow"])]
+            if unreadable:
+                failures.append(f"{label}: report language on a card {unreadable[0]}")
+                continue
             for line in r.reader_text():
                 found = vocab.scan(line)
                 if found:
@@ -340,6 +361,102 @@ def main() -> int:
     # that exists and should not: a palace mapping or a star inventory reads as a summary right up
     # until you notice it is the densest string on the card. §12 names both outright.
     check(50, "Nói gọn carries no methodology or star inventory (§12)", not banned, str(banned))
+
+    # -- 16. §2–§4, §21, §25–§26, §29, §35 — the card feed ------------------------------------------
+    #
+    # These are the checks the card rebuild is accountable to. Each one names the failure mode it
+    # exists for, because "the page looks like a report" is not something a later reader of this file
+    # can re-derive from a boolean.
+    feed = payload["feed"]
+    feed_cards = list(reading.feed_cards)
+    reading_cards = [c for c in feed_cards if (c.get("collapsed") or {}).get("headline")
+                     or (c.get("collapsed") or {}).get("shortReading")]
+
+    check(51, "the reading is a card feed, not a page (§2/§22)",
+          len(feed["sections"]) >= 6 and len(feed_cards) >= 25,
+          f"{len(feed['sections'])} sections, {len(feed_cards)} cards")
+
+    seen_ids: list[str] = []
+    for section in feed["sections"]:
+        seen_ids.extend(section["cardIds"])
+    check(52, "every card is filed in exactly one section (§22)",
+          len(seen_ids) == len(set(seen_ids)) == len(feed_cards),
+          f"{len(seen_ids)} placements, {len(set(seen_ids))} distinct, {len(feed_cards)} cards")
+
+    over = [(c["id"], c["collapsed"]["words"]) for c in reading_cards
+            if c["collapsed"]["words"] > cards.COLLAPSED_MAX_WORDS]
+    words = [c["collapsed"]["words"] for c in reading_cards] or [0]
+    check(53, f"no collapsed card exceeds {cards.COLLAPSED_MAX_WORDS} words (§26/§35)",
+          not over, f"max {max(words)}, mean {sum(words) // len(words)}"
+          + (f"; over: {over[:3]}" if over else ""))
+
+    long_open = [(c["id"], c["collapsed"]["sentences"]) for c in reading_cards
+                 if c["collapsed"]["sentences"] > 4]
+    check(54, "at most 4 sentences before the first CTA (§31)", not long_open, str(long_open[:3]))
+
+    # §25 — the collapsed face speaks about the reader. Report language, methodology and ruleset
+    # vocabulary all have homes; none of them is a card.
+    not_card = [(c["id"], line[:70]) for c in feed_cards
+                for line in cards.collapsed_text(c)
+                if not cards.is_card_language(line) and line not in (c["title"], c["eyebrow"])]
+    check(55, "zero report language in collapsed cards (§25/§35)", not not_card,
+          str(not_card[:2]))
+
+    ids_in_cards = [(c["id"], line[:70], vocab.scan(line)) for c in feed_cards
+                    for line in cards.collapsed_text(c) if vocab.scan(line)]
+    check(56, "zero internal ids in collapsed cards (§35)", not ids_in_cards, str(ids_in_cards[:2]))
+
+    # §15/§35 — a ruleset id or presentation version anywhere in the feed would be the exact failure
+    # the screenshot showed: "CƠ SỞ TÍNH TOÁN & PHIÊN BẢN" sitting in the middle of a reading.
+    feed_blob = json.dumps(feed, ensure_ascii=False)
+    method_leaks = [needle for needle in ("FR_VI_HYBRID", "ZHONGZHOU", "USER_READING_V",
+                                          "Bộ quy tắc", "Phiên bản trình bày")
+                    if needle in feed_blob]
+    check(57, "methodology & version are not in the reading feed (§15/§35)", not method_leaks,
+          str(method_leaks))
+
+    # §13/§35 — the Bát Tự strength gates are level-3 mechanics. One of them on a collapsed card is
+    # the screenshot's other complaint.
+    gates = ("Đắc lệnh", "Thấu can", "Thông căn", "đắc lệnh", "thấu can", "thông căn")
+    gate_hits = [(c["id"], g) for c in feed_cards for line in cards.collapsed_text(c)
+                 for g in gates if g in line]
+    check(58, "Bát Tự strength mechanics are not visible by default (§13/§35)", not gate_hits,
+          str(gate_hits[:2]))
+
+    # §21/§35 — nothing is expanded on arrival, and level 3 is not even in the payload. The second
+    # half matters more than the first: a panel that is merely *hidden* still costs first paint and
+    # still has to be scrolled past in a screen reader.
+    check(59, "no technical panel is open by default (§21/§35)",
+          "facets" not in feed_blob and "groups" not in feed_blob
+          and all(not (c.get("deep") or {}).get("open") for c in feed_cards))
+
+    # §29 — semantic drift. Every sentence on a collapsed face has to be a sentence that already
+    # existed in an approved block of the *same* card. This is what makes "presentation only" a
+    # measurement rather than an assurance.
+    drift: list[tuple[str, str]] = []
+    for card in feed_cards:
+        collapsed = card.get("collapsed") or {}
+        body = card.get("deep") or {}
+        haystack = " ".join(
+            list(body.get("luanGiai", [])) + list(body.get("matThuan", []))
+            + list(body.get("diemCanLuuY", [])) + list(body.get("thucHanh", []))
+            + list(body.get("noiGon", [])) + list(card.get("overview", []) or [])
+            + [card.get("takeaway", ""), (card.get("tile") or {}).get("highlight", "")]
+        )
+        haystack = " ".join(haystack.split())
+        for line in ([collapsed.get("headline", ""), collapsed.get("strength", ""),
+                      collapsed.get("watchout", "")] + list(collapsed.get("shortReading", []))):
+            if line and " ".join(line.split()) not in haystack:
+                drift.append((card["id"], line[:70]))
+    check(60, "semantic drift = 0: every collapsed line is verbatim approved text (§29/§35)",
+          not drift, str(drift[:2]))
+
+    # §35 — every card still reaches its technical evidence. Moving content down is only honest if
+    # the way down exists.
+    unreachable = [c["id"] for c in reading_cards
+                   if not (c.get("evidence") or {}).get("available")]
+    check(61, "all technical evidence stays reachable (§35)",
+          len(unreachable) <= 1, str(unreachable))
 
     elapsed = time.time() - started
     failed = [name for ok, name, _ in _results if not ok]

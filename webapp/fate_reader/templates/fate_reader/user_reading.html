@@ -83,63 +83,65 @@
   <div class="fru-reading" id="fru-reading" hidden>
 
     <header class="fru-head">
-      <button class="fru-back" type="button" id="fru-back" hidden>← Tổng quan</button>
-      <div class="fru-head-id">
-        <h1 class="fru-head-title" id="fru-identity-title">Lá số của bạn</h1>
-        <p class="fru-head-sub" id="fru-identity-sub"></p>
-      </div>
       <button class="fru-nav-toggle" type="button" id="fru-nav-toggle"
               aria-expanded="false" aria-controls="fru-nav">
         <span class="fru-nav-toggle-bars" aria-hidden="true"></span>
         <span class="fru-sr">Mục lục</span>
       </button>
+      {# §15 — method, ruleset and version live behind this button and nowhere else.
+
+         It sits on the *left* of the header, beside the menu, rather than in the top-right corner
+         §15 suggests. The platform's sign-in pill is `position: fixed` in that corner at z-index 50
+         and covers anything an app puts there — measured, not guessed: a click on a top-right
+         control lands on the Google button instead. A control a reader cannot press is not an
+         alternative location for methodology, it is a way of deleting it. #}
+      <button class="fru-info" type="button" id="fru-info" aria-expanded="false"
+              aria-controls="fru-sheet">
+        <span aria-hidden="true">ⓘ</span>
+        <span class="fru-sr">Phương pháp &amp; nguồn</span>
+      </button>
+      <div class="fru-head-id">
+        <h1 class="fru-head-title" id="fru-identity-title">Lá số của bạn</h1>
+        <p class="fru-head-sub" id="fru-identity-sub"></p>
+      </div>
     </header>
 
     <div class="fru-body">
 
-      {# Left — sticky topic navigation on desktop, a slide-down sheet on mobile (§25/§26). #}
+      {# Left — sticky section navigation on desktop, a slide-down sheet on mobile (§25/§26). #}
       <nav class="fru-nav" id="fru-nav" aria-label="Mục lục bản đọc">
         <ol class="fru-nav-list" id="fru-nav-list"></ol>
       </nav>
 
-      {# Centre — reading content. #}
+      {# Centre — the card feed. One scroll, collapsed cards, grouped into sections (§2/§22). #}
       <div class="fru-main" id="fru-main">
 
-        <section class="fru-pane" id="fru-pane-overview" data-pane="overview">
-          <section class="fru-identity" aria-labelledby="fru-ident-h">
-            <h2 class="fru-sr" id="fru-ident-h">Thông tin lá số</h2>
-            <dl class="fru-identity-grid" id="fru-identity-facts"></dl>
-            <div class="fru-identity-now" id="fru-identity-now"></div>
-          </section>
-
-          <section class="fru-overview" aria-labelledby="fru-ov-h">
-            <h2 class="fru-h2" id="fru-ov-h">Tổng quan</h2>
-            <p class="fru-takeaway" id="fru-ov-takeaway"></p>
-            <div class="fru-prose" id="fru-ov-prose"></div>
-            <p class="fru-status" id="fru-ov-status"></p>
-          </section>
-
-          <section class="fru-cards" aria-labelledby="fru-cards-h">
-            <h2 class="fru-h2" id="fru-cards-h">Chọn một chủ đề</h2>
-            <ul class="fru-card-grid" id="fru-card-grid"></ul>
-          </section>
-
-          <section class="fru-secondary" aria-labelledby="fru-sec-h">
-            <h2 class="fru-h2" id="fru-sec-h">Khám phá thêm</h2>
-            <ul class="fru-chip-grid" id="fru-secondary-grid"></ul>
-          </section>
+        <section class="fru-identity" aria-labelledby="fru-ident-h">
+          <h2 class="fru-sr" id="fru-ident-h">Thông tin lá số</h2>
+          <dl class="fru-identity-grid" id="fru-identity-facts"></dl>
+          <div class="fru-identity-now" id="fru-identity-now"></div>
+          <p class="fru-takeaway" id="fru-ov-takeaway"></p>
         </section>
 
-        <section class="fru-pane" id="fru-pane-topic" data-pane="topic" hidden></section>
-        <section class="fru-pane" id="fru-pane-decades" data-pane="decades" hidden></section>
-        <section class="fru-pane" id="fru-pane-method" data-pane="method" hidden></section>
-        <section class="fru-pane" id="fru-pane-chart" data-pane="chart" hidden></section>
-      </div>
+        <div class="fru-feed" id="fru-feed"></div>
 
-      {# Right — a small standing context panel. §25 — never logs, never source ids. #}
-      <aside class="fru-context" id="fru-context" aria-label="Bối cảnh lá số">
-        <dl class="fru-context-list" id="fru-context-list"></dl>
-      </aside>
+        <p class="fru-status fru-foot-status" id="fru-ov-status"></p>
+
+        {# The second way to the method sheet, at the foot of the reading — §15 offers "top-right
+           info button *or* bottom navigation", and having both costs one line. #}
+        <button class="fru-foot-method" type="button" id="fru-info-foot">
+          ⓘ Phương pháp &amp; nguồn
+        </button>
+      </div>
+    </div>
+
+    {# §15 — Phương pháp & nguồn. Never in the reading feed. #}
+    <div class="fru-sheet" id="fru-sheet" role="dialog" aria-modal="true"
+         aria-label="Phương pháp và nguồn" hidden>
+      <div class="fru-sheet-card">
+        <button class="fru-sheet-close" type="button" id="fru-sheet-close">Đóng</button>
+        <div id="fru-sheet-body"></div>
+      </div>
     </div>
   </div>
 </main>

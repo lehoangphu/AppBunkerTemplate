@@ -50,6 +50,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import bazi as bazi_mod
+from . import cards as cards_mod
 from . import claims as claims_mod
 from . import composition
 from . import composition_registry as cr
@@ -318,15 +319,60 @@ class TopicCard:
     thuc_hanh: list[str] = field(default_factory=list)
     #: §28 — retained so "why did the UI say this?" is answerable. Never rendered (§13).
     trace: dict = field(default_factory=dict)
+    #: The section label a card is filed under. Rendered as the card's small muted eyebrow, so a
+    #: reader scanning a feed always knows which part of their chart they are in.
+    eyebrow: str = ""
+    #: A short standing marker — "Hiện tại" on the period cards. Never colour alone (§56).
+    badge: str = ""
+
+    # -- the three disclosure levels ---------------------------------------------------------------
+    #
+    # Level 1 and level 2 are both computed from the blocks above rather than stored, so a card can
+    # never carry a collapsed face that disagrees with the reading it is a face of.
+
+    def collapsed(self) -> dict:
+        """Level 1. Approved sentences only, chosen and budgeted — never rewritten (§26/§29)."""
+        return cards_mod.collapse(
+            headline_sources=[self.takeaway, (self.tile or {}).get("highlight", ""),
+                              *(self.luan_giai[:1] or self.overview[:1])],
+            reading_sources=(list(self.luan_giai) or []) + list(self.overview),
+            strengths=self.mat_thuan,
+            watchouts=self.diem_can_luu_y,
+        )
+
+    def deep(self, collapsed: dict | None = None) -> dict:
+        """Level 2 — the complete deep reading. Level 1 is swapped out for it, never stacked on it.
+
+        ``luan_giai`` and ``overview`` are concatenated rather than chosen between. They are two
+        different things: the first is the product policy's reading of the topic, the second is the
+        structural paragraph — what this part of the chart is, and which axis it is read on. The
+        page this replaced rendered both, and picking one silently dropped every structural
+        paragraph on any card that had a licensed reading. ``cards.deep`` deduplicates, so a card
+        that has only one of the two is unaffected.
+        """
+        return cards_mod.deep(
+            luan_giai=list(self.luan_giai) + list(self.overview),
+            mat_thuan=self.mat_thuan,
+            diem_can_luu_y=self.diem_can_luu_y,
+            thuc_hanh=self.thuc_hanh,
+            noi_gon=self.noi_gon,
+            bazi=self.bazi,
+            status_note=self.status_note,
+        )
 
     def to_dict(self) -> dict:
+        collapsed = self.collapsed()
         return {
             "id": self.topic_id,
             "title": self.title,
+            "eyebrow": self.eyebrow,
+            "badge": self.badge,
             "kicker": self.kicker,
             "takeaway": self.takeaway,
             "tile": dict(self.tile),
             "overview": list(self.overview),
+            "collapsed": collapsed,
+            "deep": self.deep(collapsed),
             "luanGiai": list(self.luan_giai),
             "matThuan": list(self.mat_thuan),
             "diemCanLuuY": list(self.diem_can_luu_y),
@@ -337,12 +383,13 @@ class TopicCard:
             "statusNote": self.status_note,
             "evidence": {
                 "available": self.evidence_available,
-                "label": "Xem cơ sở luận giải",
+                "label": cards_mod.CTA_TECHNICAL,
                 "groupCount": self.evidence_count,
             },
             "related": list(self.related),
             "trace": dict(self.trace),
         }
+
 
     def reader_text(self) -> list[str]:
         """Every string this card can put in front of a reader. What §31's audit counts."""
@@ -385,6 +432,15 @@ class UserReading:
     methodology_access: dict
     #: Level 3, built but not shipped with the overview. Keyed by topic id.
     evidence: dict = field(default_factory=dict)
+    #: The card feed — every card a reader can see, already collapsed, in one flat list. Ordered and
+    #: grouped by :attr:`sections`, which holds ids rather than cards so a card can appear in exactly
+    #: one place and the client cannot accidentally render one twice.
+    feed_cards: list = field(default_factory=list)
+    #: The subset of :attr:`feed_cards` that exists nowhere else in the payload — the core,
+    #: foundation, decade and chart-information cards. This is what ships; the topic cards are
+    #: already in ``primaryTopicCards`` / ``secondaryTopics`` and the client merges by id.
+    extra_cards: list = field(default_factory=list)
+    sections: list = field(default_factory=list)
     presentation_version: str = vocab.PRESENTATION_VERSION
 
     # -- payloads ---------------------------------------------------------------------------------
@@ -416,6 +472,7 @@ class UserReading:
             "chartAccess": self.chart_access,
             "baziAccess": self.bazi_access,
             "methodologyAccess": self.methodology_access,
+            "feed": {"sections": self.sections, "cards": self.extra_cards},
         }
 
     def evidence_payload(self, topic_id: str) -> dict | None:
@@ -534,6 +591,27 @@ class UserReading:
         add("method", "methodologyAccess.notes", self.methodology_access.get("notes", []))
         for topic_id, block in self.evidence.items():
             add("level3", f"evidence[{topic_id}].method", block.get("method", []))
+
+        # The card feed. Its strings are *selections* from the fields already listed above, so this
+        # is not a second source of reader text — it is the same text, labelled with the level it is
+        # actually rendered at. That distinction is the whole point of the rebuild: a sentence that
+        # used to be somewhere on an open page is now either on a collapsed face (level 1) or behind
+        # a tap (level 2), and §21's targets are stated per level.
+        for card in self.feed_cards:
+            cid = card.get("id", "")
+            collapsed = card.get("collapsed") or {}
+            body = card.get("deep") or {}
+            add("level1", f"feed[{cid}].headline", collapsed.get("headline", ""))
+            add("level1", f"feed[{cid}].shortReading", collapsed.get("shortReading", []))
+            add("level1", f"feed[{cid}].strength", collapsed.get("strength", ""))
+            add("level1", f"feed[{cid}].watchout", collapsed.get("watchout", ""))
+            add("level2", f"feed[{cid}].luanGiai", body.get("luanGiai", []))
+            add("level2", f"feed[{cid}].matThuan", body.get("matThuan", []))
+            add("level2", f"feed[{cid}].diemCanLuuY", body.get("diemCanLuuY", []))
+            add("level2", f"feed[{cid}].thucHanh", body.get("thucHanh", []))
+            add("level2", f"feed[{cid}].noiGon", body.get("noiGon", []))
+            add("level2", f"feed[{cid}].bazi.note", (body.get("bazi") or {}).get("note", ""))
+            add("level2", f"feed[{cid}].statusNote", body.get("statusNote", ""))
 
         return out
 
@@ -1505,6 +1583,196 @@ def _methodology(report: dict, chart: dict) -> dict:
     }
 
 
+def _mini_card(card_id: str, title: str, eyebrow: str, *, headline_sources, reading_sources,
+               strengths=(), watchouts=(), luan_giai=(), noi_gon=(), status_note: str = "",
+               evidence_id: str = "", evidence_label: str = "", badge: str = "",
+               kicker: str = "", trace: dict | None = None) -> dict:
+    """One card in the feed, in the same three-level shape every other card has.
+
+    Written once and reused for the small cards — Mệnh, Thân, Phúc Đức, the four foundation cards and
+    each decade — because §10 and §11 are the same instruction applied to different content: *do not
+    render this as one long block*. A second card shape would have been a second set of rules about
+    what may appear at level 1, and the one thing this rebuild cannot afford is two answers to that.
+    """
+    collapsed = cards_mod.collapse(
+        headline_sources=list(headline_sources or ()),
+        reading_sources=list(reading_sources or ()),
+        strengths=strengths,
+        watchouts=watchouts,
+    )
+    body = cards_mod.deep(
+        luan_giai=list(luan_giai) + [t for t in (reading_sources or ())
+                                     if t not in list(luan_giai)],
+        mat_thuan=strengths,
+        diem_can_luu_y=watchouts,
+        noi_gon=noi_gon,
+        status_note=status_note,
+    )
+    return {
+        "id": card_id,
+        "title": title,
+        "eyebrow": eyebrow,
+        "badge": badge,
+        "kicker": kicker,
+        "collapsed": collapsed,
+        "deep": body,
+        "evidence": {
+            "available": bool(evidence_id),
+            "id": evidence_id,
+            "label": evidence_label or cards_mod.CTA_TECHNICAL,
+            "groupCount": 1 if evidence_id else 0,
+        },
+        "related": [],
+        "trace": dict(trace or {}),
+    }
+
+
+def _core_cards(report: dict, ctx) -> list[dict]:
+    """§11 — Mệnh, Thân and Phúc Đức as three cards, not one section with three headings."""
+    section, subs = _subsections(report, cr.SECTION_CORE_MENH_THAN_PHUC, ("3.1", "3.2", "3.3"))
+    out: list[dict] = []
+    for sub in subs:
+        claims = _claims(ctx, [sub])
+        title = _clean(sub.title_vi)
+        topic = TopicDef(f"core-{sub.number}", title, "", section.section_id, (sub.number,))
+        prose = _overview(topic, [sub], claims, pointer=False)
+        licensed = _licensed_lines(claims)
+        out.append(_mini_card(
+            f"core-{sub.number.replace('.', '-')}", title, "Bản thân",
+            headline_sources=(licensed[:1] or prose[:1]),
+            reading_sources=(licensed or prose),
+            # Both, not one or the other — the licensed reading *and* the structural paragraph. See
+            # TopicCard.deep: choosing between them silently drops the structural half.
+            luan_giai=_dedupe(list(licensed) + list(prose)),
+            evidence_id="identity",
+            trace={"claimIds": [c.claim_id for c in claims],
+                   "sourceSectionId": section.section_id, "sourceRefs": [sub.number]},
+        ))
+    return out
+
+
+def _foundation_cards(report: dict, ctx) -> list[dict]:
+    """§10 — Âm Dương, Mệnh & Cục, Tràng Sinh and Tứ Hóa, one card each.
+
+    "Nền lá số" used to be a single block of four labelled rows, which is a table pretending to be a
+    reading: every row is a different idea, and the one a reader wants is the one they have to find.
+    Each row was already the approved claim of its own subsection, so splitting them is a grouping
+    change and nothing more — no row is rewritten, and none is dropped.
+    """
+    section, subs = _subsections(report, cr.SECTION_FOUNDATION, ("2.1", "2.2", "2.3", "2.4"))
+    out: list[dict] = []
+    for sub in subs:
+        claims = _claims(ctx, [sub])
+        title = _clean(sub.title_vi)
+        topic = TopicDef(f"found-{sub.number}", title, "", section.section_id, (sub.number,))
+        prose = _overview(topic, [sub], claims, pointer=False)
+        licensed = _licensed_lines(claims)
+        texts = [_clean(c.text_vi) for c in claims if getattr(c, "text_vi", "")]
+        out.append(_mini_card(
+            f"foundation-{sub.number.replace('.', '-')}", title, "Khám phá thêm",
+            headline_sources=(licensed[:1] or texts[:1] or prose[:1]),
+            reading_sources=(licensed or texts or prose),
+            luan_giai=_dedupe(list(licensed) + list(texts) + list(prose)),
+            evidence_id="foundation",
+            trace={"claimIds": [c.claim_id for c in claims],
+                   "sourceSectionId": section.section_id, "sourceRefs": [sub.number]},
+        ))
+    return out
+
+
+def _decade_cards(timeline: dict) -> list[dict]:
+    """§23 — each decade is a card, collapsed, with its own two expansions.
+
+    The timeline strip stays: it is how a reader finds a decade. What changes is what sits under it —
+    a stack of collapsed decade cards instead of one detail panel that only ever showed whichever
+    decade was selected, which made the other eleven invisible unless you knew to click.
+    """
+    out: list[dict] = []
+    for entry in timeline.get("entries", []):
+        label = f"{entry.get('ageLabel', '')} tuổi · {entry.get('yearLabel', '')}"
+        overview = list(entry.get("overview", []) or [])
+        focus = entry.get("focus", "")
+        out.append(_mini_card(
+            f"decade-{entry.get('index', 0)}", label, "Vận",
+            headline_sources=([focus] if focus else overview[:1]),
+            reading_sources=overview,
+            # The focus line is what the collapsed face leads with, so it belongs to the card's own
+            # reading rather than sitting outside it. Keeping it out was a real defect: the level-1
+            # headline was then a string that appeared nowhere in the card's level-2 body, which is
+            # indistinguishable — to the §29 drift check and to a reader — from prose written here.
+            luan_giai=(([focus] + overview) if focus else overview),
+            evidence_id="decades",
+            badge=entry.get("currentMark", "") if entry.get("isCurrent") else "",
+            trace=dict(entry.get("trace", {}) or {}),
+        ))
+    return out
+
+
+def _chart_info_card(chart: dict) -> dict:
+    """§14 — Cân lượng, Chủ mệnh, Chủ thân and Lai nhân cung, out of the reading feed.
+
+    These four are chart *facts* with no approved interpretation behind them, so §14's second branch
+    applies: they are not a reading and must not interrupt one. They are not deleted either — they
+    are chart information, and this is the card in *Khám phá thêm* that holds chart information.
+    """
+    rows = [
+        {"label": "Cân lượng", "value": _display(chart.get("canLuong"), "text", "name")},
+        {"label": "Chủ mệnh", "value": _display(chart.get("chuMenh"), "name")},
+        {"label": "Chủ thân", "value": _display(chart.get("chuThan"), "name")},
+        {"label": "Lai nhân cung", "value": _display(chart.get("laiNhanCung"), "name",
+                                                     "branchName")},
+    ]
+    return {
+        "id": "chart-info",
+        "title": "Thông tin lá số",
+        "eyebrow": "Khám phá thêm",
+        "badge": "",
+        "kicker": "",
+        "collapsed": {"headline": "", "shortReading": [], "strengthLabel": "", "strength": "",
+                      "watchoutLabel": "", "watchout": "", "cta": "", "words": 0,
+                      "sentences": 0, "headlineChars": 0},
+        "deep": {},
+        "rows": [r for r in rows if r["value"]],
+        "evidence": {"available": False, "id": "", "label": "", "groupCount": 0},
+        "related": [],
+        "trace": {},
+    }
+
+
+#: §22 — the groups a reader scrolls through, in order. Ids only: a card belongs to exactly one
+#: section, so it can never be rendered twice, and "which section is this card in?" has one answer
+#: on the server rather than one per client.
+SECTION_TITLES: tuple[tuple[str, str], ...] = (
+    ("overview", "Tổng quan"),
+    ("self", "Bản thân"),
+    ("work", "Công việc & tài chính"),
+    ("family", "Tình cảm & gia đình"),
+    ("life", "Đời sống"),
+    ("periods", "Vận"),
+    ("explore", "Khám phá thêm"),
+)
+
+#: Which section each topic card is filed under. Derived from :attr:`TopicDef.group` where there is
+#: one; the period cards and the identity card are placed by hand because neither is a topic.
+SECTION_OF_TOPIC: dict[str, str] = {
+    "identity": "overview",
+    "personality": "self",
+    "inner": "self",
+    "career": "work",
+    "finance": "work",
+    "love": "family",
+    "family": "family",
+    "children": "family",
+    "social": "family",
+    "property": "life",
+    "health": "life",
+    "current-decade": "periods",
+    "current-year": "periods",
+    "patterns": "explore",
+    "foundation": "explore",
+}
+
+
 def _overview_block(cards, identity: dict, current_year: dict) -> dict:
     """§5 — TỔNG QUAN. A concise orientation, and no raw star list (§5's explicit prohibition).
 
@@ -1658,6 +1926,9 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
         "Đại vận", _subsections(doc, cr.SECTION_DECADE, ())[1],
         _claims(ctx, _subsections(doc, cr.SECTION_DECADE, ())[1]))
     reading.evidence["current-decade"] = _decade_evidence(doc, ctx, current)
+    reading.evidence["foundation"] = reading.evidence.get("foundation") or _evidence_block(
+        "Nền lá số", _subsections(doc, cr.SECTION_FOUNDATION, ())[1],
+        _claims(ctx, _subsections(doc, cr.SECTION_FOUNDATION, ())[1]))
     if current_decade.get("methodNotes"):
         reading.evidence["current-decade"]["method"] = _dedupe(
             list(current_decade["methodNotes"])
@@ -1671,6 +1942,55 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
     # UI never renders — an audit that fails for a reason a reader could not possibly experience.
     current_decade.pop("methodNotes", None)
     current_year_card.pop("methodNotes", None)
+
+    # --- the card feed ---------------------------------------------------------------------------
+    #
+    # Built last, from the model above, because a feed assembled from anything else would be a second
+    # reading. ``sections`` is the whole information architecture — which card is where, in what
+    # order — and it is the server's answer, not the client's.
+    #
+    # ``feed.cards`` carries **only the cards that exist nowhere else**: the three core cards, the
+    # four foundation cards, the twelve decade cards and the chart-information card. The topic cards
+    # already travel in ``primaryTopicCards`` / ``secondaryTopics`` and each one now carries its own
+    # ``collapsed`` and ``deep`` faces, so shipping them twice would put the entire reading in the
+    # payload a second time — measurably, it made the user payload larger than the technical report
+    # it is supposed to be a small view of.
+    topic_dicts = [c.to_dict() for c in primary_cards + secondary_cards]
+    extra_cards: list[dict] = []
+    extra_cards.extend(_core_cards(doc, ctx))
+    extra_cards.extend(_foundation_cards(doc, ctx))
+    extra_cards.extend(_decade_cards(timeline))
+    extra_cards.append(_chart_info_card(chart))
+    feed_cards = topic_dicts + extra_cards
+
+    by_section: dict[str, list[str]] = {sid: [] for sid, _title in SECTION_TITLES}
+    for card in feed_cards:
+        cid = card["id"]
+        if cid.startswith("core-"):
+            section_id = "self"
+        elif cid.startswith("foundation-"):
+            section_id = "explore"
+        elif cid.startswith("decade-"):
+            section_id = "periods"
+        elif cid == "chart-info":
+            section_id = "explore"
+        else:
+            section_id = SECTION_OF_TOPIC.get(cid, "explore")
+        card["eyebrow"] = card.get("eyebrow") or dict(SECTION_TITLES).get(section_id, "")
+        by_section[section_id].append(cid)
+
+    # §21 — a card in the feed is collapsed. Nothing is open on arrival, and the only thing the
+    # server marks is *which* card is worth reading first, never how much of it to show.
+    for card in feed_cards:
+        if card["id"] in ("current-decade", "current-year") and not card.get("badge"):
+            card["badge"] = "Hiện tại"
+
+    reading.feed_cards = feed_cards
+    reading.extra_cards = extra_cards
+    reading.sections = [
+        {"id": sid, "title": title, "cardIds": by_section[sid]}
+        for sid, title in SECTION_TITLES if by_section[sid]
+    ]
     return reading
 
 

@@ -942,3 +942,373 @@
   .fru-topic-title { font-size: 1.9rem; }
   .fru-takeaway { font-size: 1.28rem; }
 }
+
+
+/* ==================================================================================================
+   THE CARD FEED (§2–§4, §16–§19, §22, §32)
+   --------------------------------------------------------------------------------------------------
+   The rules above styled a chooser of tiles and a full-page topic view. What follows styles the
+   thing that replaced both: one scrolling feed of collapsed cards, each carrying three levels in
+   place. Only the level-1 face is visible on arrival, and expanding a card swaps its short reading
+   for the deep one rather than stacking them.
+
+   Three decisions here are load-bearing rather than cosmetic:
+
+     - **Whitespace is the separator, not a rule line.** Cards are far enough apart that a thumb can
+       tell where one idea ends. §17 asks for this outright, and it is the single biggest difference
+       between a card feed and a report.
+     - **Inside a card, four type roles and no more**: eyebrow (small, muted), title, headline
+       (largest thing a reader reads), body. Equal-weight paragraphs are what made the old page
+       unscannable.
+     - **Technical content recedes.** Level 3 is smaller, on a flat grey, and never carries the
+       accent — so a reader who scrolls past an opened one can see at a glance that it is not the
+       reading.
+   ================================================================================================ */
+
+.fru-feed { margin: 0; }
+
+.fru-sec { margin: 0 0 2.75rem; }
+
+.fru-sec-title {
+  margin: 0 0 0.9rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--fru-ink-faint);
+}
+
+.fru-cardlist { display: block; }
+
+/* ---------- one card ---------- */
+
+.fru-rc {
+  background: var(--fru-bg);
+  border: 1px solid var(--fru-line);
+  border-radius: var(--fru-radius);
+  padding: 1.15rem 1.15rem 0.35rem;
+  margin: 0 0 1rem;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.fru-rc[data-flash="true"] {
+  border-color: var(--fru-accent);
+  box-shadow: 0 0 0 3px var(--fru-accent-soft);
+}
+
+.fru-rc-eyebrow {
+  margin: 0 0 0.3rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fru-ink-faint);
+}
+
+.fru-rc-title {
+  margin: 0 0 0.55rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--fru-ink-soft);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* §16 — the headline is the largest thing on a collapsed card, because it is the one line a reader
+   is meant to leave with. It outranks the card title on purpose: the title says which part of the
+   chart this is, the headline says what it concluded. */
+.fru-rc-headline {
+  margin: 0 0 0.75rem;
+  font-size: 1.24rem;
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  color: var(--fru-ink);
+}
+
+.fru-rc-short p {
+  margin: 0 0 0.7rem;
+  font-size: 1rem;
+  line-height: 1.7;
+  color: var(--fru-ink-soft);
+}
+
+/* §16/§19 — strength and watch-out are compact rows, not paragraphs and not chips. A reader scans
+   for one of the two; giving them a label and a rule makes that a glance instead of a read. */
+.fru-rc-signals {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0.9rem 0 0.35rem;
+}
+
+.fru-rc-signal {
+  border-left: 3px solid var(--fru-line);
+  padding: 0.1rem 0 0.1rem 0.7rem;
+}
+
+.fru-rc-strength { border-left-color: #3f8f5f; }
+.fru-rc-watch { border-left-color: var(--fru-now); }
+
+.fru-rc-signal-label {
+  margin: 0 0 0.15rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fru-ink-faint);
+}
+
+.fru-rc-strength .fru-rc-signal-label { color: #2f7a4d; }
+.fru-rc-watch .fru-rc-signal-label { color: var(--fru-now); }
+
+.fru-rc-signal-text {
+  margin: 0;
+  font-size: 0.97rem;
+  line-height: 1.55;
+  color: var(--fru-ink-soft);
+}
+
+.fru-rc-rows { margin: 0 0 1rem; }
+
+.fru-rc-rows div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--fru-line-soft);
+}
+
+.fru-rc-rows div:last-child { border-bottom: 0; }
+.fru-rc-rows dt { font-size: 0.85rem; color: var(--fru-ink-faint); }
+.fru-rc-rows dd { margin: 0; font-size: 0.95rem; font-weight: 600; text-align: right; }
+
+/* ---------- the two CTAs ---------- */
+
+.fru-rc-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: calc(100% + 2.3rem);
+  margin: 0.5rem -1.15rem 0;
+  padding: 0.9rem 1.15rem;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--fru-line-soft);
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 650;
+  color: var(--fru-accent);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fru-rc-cta:hover { background: var(--fru-accent-soft); }
+
+.fru-rc-cta-caret { font-size: 0.9rem; }
+
+.fru-rc-cta[aria-expanded="true"] .fru-rc-cta-caret { transform: rotate(180deg); }
+
+/* Level 3's control is deliberately quieter than level 2's: it is an option, not the next step. */
+.fru-rc-cta-tech {
+  width: 100%;
+  margin: 0.4rem 0 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--fru-line);
+  border-radius: 10px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--fru-ink-soft);
+}
+
+.fru-rc-cta-tech:hover { background: var(--fru-bg-tech); }
+
+/* ---------- level 2 ---------- */
+
+.fru-rc-deep { padding: 0.4rem 0 0.9rem; }
+
+/* Expanding swaps rather than stacks, so the same sentences are never on screen twice. */
+.fru-rc[data-level="2"] > .fru-rc-short,
+.fru-rc[data-level="2"] > .fru-rc-signals { display: none; }
+
+.fru-rc[data-level="2"] { border-color: var(--fru-accent); }
+
+.fru-rc-deep .fru-block { margin: 0 0 1.25rem; }
+
+.fru-rc-deep .fru-block-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--fru-ink-faint);
+}
+
+.fru-rc-deep .fru-luangiai p {
+  margin: 0 0 0.85rem;
+  font-size: 1rem;
+  line-height: 1.72;
+}
+
+.fru-rc-deep ul { margin: 0; padding-left: 1.1rem; }
+.fru-rc-deep li { margin: 0 0 0.45rem; line-height: 1.6; }
+
+.fru-rc-deep .fru-bazi {
+  background: var(--fru-bg-soft);
+  border-radius: 10px;
+  padding: 0.9rem 1rem;
+}
+
+.fru-rc-deep .fru-bazi-note { margin: 0; font-size: 0.95rem; line-height: 1.6; }
+
+/* ---------- level 3 ---------- */
+
+.fru-rc .fru-evidence { margin: 1.1rem 0 0; }
+
+.fru-rc .fru-evidence-body {
+  margin: 0.6rem 0 0;
+  padding: 0.9rem 1rem;
+  background: var(--fru-bg-tech);
+  border-radius: 10px;
+  font-size: 0.88rem;
+  line-height: 1.6;
+  color: var(--fru-ink-soft);
+}
+
+.fru-rc .fru-evidence-body h5 {
+  margin: 1rem 0 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--fru-ink-faint);
+}
+
+.fru-rc .fru-evidence-body h5:first-child { margin-top: 0; }
+.fru-rc .fru-evidence-body h6 { margin: 0 0 0.3rem; font-size: 0.75rem; }
+.fru-rc .fru-evidence-body ul { margin: 0; padding-left: 1.05rem; }
+.fru-rc .fru-evidence-body li { margin: 0 0 0.3rem; }
+
+/* ---------- the method sheet (§15) ---------- */
+
+.fru-info {
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid var(--fru-line);
+  border-radius: 999px;
+  background: var(--fru-bg);
+  color: var(--fru-ink-soft);
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+
+.fru-info:hover { border-color: var(--fru-accent); color: var(--fru-accent); }
+
+.fru-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(16, 18, 22, 0.45);
+}
+
+.fru-sheet-card {
+  width: min(40rem, 100%);
+  max-height: 82vh;
+  overflow-y: auto;
+  background: var(--fru-bg);
+  border-radius: 18px 18px 0 0;
+  /* The sheet is bottom-anchored and escapes .shell, so it owns the home-indicator inset itself. */
+  padding: 1.25rem 1.25rem calc(1.5rem + var(--safe-bottom, 0px));
+}
+
+.fru-sheet-close {
+  display: block;
+  margin: 0 0 0.75rem auto;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--fru-line);
+  border-radius: 999px;
+  background: var(--fru-bg);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.fru-sheet-title { margin: 0 0 0.35rem; font-size: 1.3rem; }
+.fru-sheet-lede { margin: 0 0 1.1rem; color: var(--fru-ink-soft); }
+.fru-sheet-h3 { margin: 1.5rem 0 0.4rem; font-size: 1.05rem; }
+
+.fru-foot-status {
+  margin: 1rem 0 0;
+  font-size: 0.85rem;
+  color: var(--fru-ink-faint);
+}
+
+/* ---------- feed layout overrides ---------- */
+
+.fru-identity { margin-bottom: 1.75rem; }
+
+@media (min-width: 40rem) {
+  .fru-rc { padding: 1.4rem 1.4rem 0.4rem; }
+  .fru-rc-cta { width: calc(100% + 2.8rem); margin-left: -1.4rem; margin-right: -1.4rem;
+                padding-left: 1.4rem; padding-right: 1.4rem; }
+  .fru-rc-signals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fru-sheet { align-items: center; }
+  .fru-sheet-card { border-radius: 18px; max-height: 78vh; }
+}
+
+@media (min-width: 64rem) {
+  /* The standing context panel went with the old topic view; the feed is two columns now. */
+  .fru-body { grid-template-columns: 16rem minmax(0, 1fr); }
+  .fru-rc-headline { font-size: 1.32rem; }
+  .fru-sec { max-width: 46rem; }
+}
+
+.fru-foot-method {
+  display: block;
+  width: 100%;
+  margin: 1.25rem 0 0;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--fru-line);
+  border-radius: 12px;
+  background: var(--fru-bg);
+  font: inherit;
+  font-size: 0.92rem;
+  color: var(--fru-ink-soft);
+  cursor: pointer;
+}
+
+.fru-foot-method:hover { background: var(--fru-bg-soft); border-color: var(--fru-accent); }
+
+/* The platform sign-in pill is `position: fixed` at the top-right of every app page (z-index 50),
+   160px wide on a phone. Anything the header draws under it is unreadable and unclickable, so the
+   header reserves that corner instead of competing for it. Measured on a 390px viewport; the pill
+   is narrower once signed in, and the reserved space simply goes unused. */
+.fru-head-id { max-width: 7.5rem; }
+.fru-head-sub { display: none; }
+
+@media (min-width: 30rem) {
+  .fru-head-id { max-width: 11rem; }
+}
+
+@media (min-width: 48rem) {
+  .fru-head-id { max-width: none; padding-right: 13rem; }
+  .fru-head-sub { display: block; }
+}
+
+/* §20 — "compact identity". The orientation sentence is a caption for the whole reading, not a
+   conclusion about the reader, so it must not be set like a headline: at the shared .fru-takeaway
+   size it filled six lines and pushed the first real card off the screen. */
+.fru-identity .fru-takeaway {
+  margin: 0.9rem 0 0;
+  font-size: 0.95rem;
+  font-weight: 400;
+  line-height: 1.6;
+  color: var(--fru-ink-soft);
+}
