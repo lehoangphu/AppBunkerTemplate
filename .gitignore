@@ -16,3 +16,5 @@ webapp/audit-artifacts/
 
 # Fate Reader UX review package — screenshots and reports for human review, not source.
 .ux_package/
+# Fate Reader level 1–2 user content refinement package — same reason.
+.user_content_package/
