@@ -60,6 +60,7 @@ def register_api(bp) -> None:
             signedIn=bool(owner),
             maxSteps=store.MAX_STEPS,
             maxSeconds=store.MAX_SECONDS,
+            maxIntro=store.MAX_INTRO,
             presets=presets.as_payload(),
         )
 
@@ -94,12 +95,14 @@ def register_api(bp) -> None:
         if not name:
             return _error("invalid_request", "A non-empty 'name' is required.", 400)
         purpose = (data.get("purpose") or "").strip()[: store.MAX_NAME] if isinstance(data.get("purpose"), str) else ""
+        # The spoken introduction is optional: a chain with nothing to say simply starts.
+        intro = store.clean_intro(data.get("intro"))
         steps = store.clean_steps(data.get("steps"))
         if not steps:
             return _error("invalid_request", "At least one step with a positive duration is required.", 400)
 
         try:
-            chain = store.save_chain(owner, name, purpose, steps)
+            chain = store.save_chain(owner, name, purpose, steps, intro)
         except STORE_ERRORS:
             return _error("unavailable", "The chain could not be saved right now.", 503)
         return jsonify(chain=chain), 201

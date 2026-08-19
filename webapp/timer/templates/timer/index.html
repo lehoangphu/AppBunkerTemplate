@@ -46,6 +46,20 @@
   </div>
 
   <section class="tm-panel" id="tm-panel-chain" role="tabpanel" aria-labelledby="tm-tab-chain">
+    <!-- The introduction is read aloud before the first countdown, so it sits above the chain:
+         it is the first thing that happens when Start is pressed, and the order on screen is the
+         order in time. Leaving it empty starts the chain immediately, exactly as before. -->
+    <section class="tm-intro">
+      <h2 class="tm-intro-heading" data-i18n="intro.heading">Lời giới thiệu</h2>
+      <p class="tm-note" data-i18n="intro.hint">Nội dung này được đọc chậm rãi trước khi chuỗi bắt
+        đầu. Để trống nếu không cần.</p>
+      <textarea id="tm-intro" class="tm-input tm-textarea" rows="3" maxlength="2000"
+        data-i18n-aria="intro.heading" aria-label="Lời giới thiệu"
+        data-i18n-placeholder="intro.placeholder"
+        placeholder="Ví dụ: Chào mừng bạn đến với buổi tập hôm nay…"></textarea>
+      <p class="tm-note" id="tm-intro-note" role="status" aria-live="polite"></p>
+    </section>
+
     <ol class="tm-list" id="tm-list"></ol>
     <p class="tm-empty" id="tm-empty" data-i18n="chain.empty">Chưa có hẹn giờ nào. Nhấn “Thêm hẹn giờ”
       để bắt đầu.</p>

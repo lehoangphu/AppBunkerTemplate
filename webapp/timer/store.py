@@ -24,6 +24,9 @@ MAX_STEPS = 60
 MAX_SECONDS = 24 * 3600 - 1
 MAX_NAME = 120
 MAX_LABEL = 80
+# The introduction is spoken, so its ceiling is a length someone would sit and listen to: 2000
+# characters is roughly three minutes of speech at the rate the page reads it.
+MAX_INTRO = 2000
 
 
 def _now() -> datetime:
@@ -61,6 +64,11 @@ def clean_steps(raw) -> list[dict]:
     return steps
 
 
+def clean_intro(raw) -> str:
+    """Normalise the spoken introduction: text only, trimmed, and bounded."""
+    return _clean_text(raw, MAX_INTRO)
+
+
 def _row_to_chain(row) -> dict:
     try:
         steps = json.loads(row.steps)
@@ -70,6 +78,7 @@ def _row_to_chain(row) -> dict:
         "id": row.chain_id,
         "name": row.name,
         "purpose": row.purpose,
+        "intro": row.intro or "",
         "steps": steps if isinstance(steps, list) else [],
         "createdAt": row.created_at.isoformat() if row.created_at else None,
         "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
@@ -88,7 +97,7 @@ def list_chains(owner: str) -> list[dict]:
         return [_row_to_chain(row) for row in connection.execute(statement)]
 
 
-def save_chain(owner: str, name: str, purpose: str, steps: list[dict]) -> dict:
+def save_chain(owner: str, name: str, purpose: str, steps: list[dict], intro: str = "") -> dict:
     """Insert the chain, or update the owner's existing chain of the same name."""
     schema.ensure_schema()
     now = _now()
@@ -104,7 +113,7 @@ def save_chain(owner: str, name: str, purpose: str, steps: list[dict]) -> dict:
             connection.execute(
                 update(schema.chains)
                 .where(schema.chains.c.chain_id == existing.chain_id)
-                .values(purpose=purpose, steps=payload, updated_at=now)
+                .values(purpose=purpose, intro=intro, steps=payload, updated_at=now)
             )
             chain_id = existing.chain_id
             created_at = existing.created_at
@@ -117,6 +126,7 @@ def save_chain(owner: str, name: str, purpose: str, steps: list[dict]) -> dict:
                     owner_email=owner,
                     name=name,
                     purpose=purpose,
+                    intro=intro,
                     steps=payload,
                     created_at=now,
                     updated_at=now,
@@ -126,6 +136,7 @@ def save_chain(owner: str, name: str, purpose: str, steps: list[dict]) -> dict:
         "id": chain_id,
         "name": name,
         "purpose": purpose,
+        "intro": intro,
         "steps": steps,
         "createdAt": created_at.isoformat() if created_at else None,
         "updatedAt": now.isoformat(),

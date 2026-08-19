@@ -1,8 +1,9 @@
 # Timer — how it works
 
 A chain of countdowns that run one after another. You build a list of timers, adjust each one with
-its `+` / `−` buttons, press **Start** once, and the app walks the chain: when a timer reaches zero
-it sounds, the next one begins and is **announced out loud**. Chains can be saved by purpose — yoga,
+its `+` / `−` buttons, optionally type an **introduction** to be read aloud first, press **Start**
+once, and the app reads the introduction and then walks the chain: when a timer reaches zero it
+sounds, the next one begins and is **announced out loud**. Chains can be saved by purpose — yoga,
 meditation, a workout — and reopened later.
 
 Built for the phone: the run controls stick to the top, the **add timer** button is pinned to the
@@ -25,6 +26,10 @@ webapp/timer/
   static/css/timer.css        every rule prefixed `tm-`
   static/js/timer.js          the whole app: chain editing, the run engine, the library
 ```
+
+Verified by `webapp/tools/check_timer_intro.py` — dev-only, drives a real Chromium through
+Playwright (**not** in `requirements.txt`). See
+[Reading an introduction before the chain](#reading-an-introduction-before-the-chain).
 
 Registered in `webapp/app.py` (`app.register_blueprint(timer_bp)`), listed in `webapp/registry.py`
 as a `SubApp` owned by `lequocan2001@gmail.com`, and given the PWA initials `TM` in `webapp/pwa.py`
@@ -143,6 +148,64 @@ each later one as the chain advances to it.
 * Speech is a nicety and never load-bearing: every call is wrapped, and a browser with no
   `speechSynthesis` runs exactly as before.
 
+### Reading an introduction before the chain
+
+Above the chain there is a **textarea for an introduction**. Type something into it and pressing
+Start reads it out loud, slowly, and the first countdown only begins **once the reading has
+finished**. Leave it empty and Start behaves exactly as it always did.
+
+The run gains a fourth status for this — `idle → **intro** → running → paused → done`. While it is
+`intro`:
+
+* the run head says *"Đang đọc lời giới thiệu…"*, and the big number shows the **first step's
+  length**, dimmed, because it is not a clock that is ticking;
+* **Start becomes Skip**: the introduction is a courtesy, never a gate, and someone who has heard it
+  twice must be able to get straight to the timers;
+* **Reset stops everything** and returns to idle;
+* the chain is read-only, exactly as while running — the first step is already committed by then.
+
+`beginChain()` is the single place a run actually starts, called either directly (no introduction)
+or from the reading's completion callback, so there is only one path to get wrong.
+
+#### Why it is chunked, slowed, and watched
+
+* **Slower than the step announcements** — `INTRO_RATE = 0.78`. An introduction is *listened to*,
+  not glanced at. Below about 0.7 most engines slur instead of enunciating, which is worse than a
+  normal pace, so it is not turned down further.
+* **Sentence by sentence, with a pause between** (`INTRO_GAP_MS` 320 ms, `INTRO_PARAGRAPH_GAP_MS`
+  750 ms after a line break). One long utterance is read as a single flat breathless run; separate
+  utterances give the engine a real sentence boundary to intone, and the gap is the breath a person
+  takes. This is the whole of what "natural" means here — the voice itself is the platform's.
+* **Chunks are capped at `INTRO_MAX_CHARS` (120).** Chrome stops speaking a single utterance after
+  roughly 15 seconds and simply fires `onend` early, so long text has to be split regardless; 120
+  characters at 0.78 is comfortably inside that. Long sentences are broken at a clause boundary
+  first, then any word boundary, and only mid-word as a last resort.
+* **Nothing may be able to hold the timers back.** `onend` is *not* guaranteed — a throttled tab, an
+  engine that drops its queue, a voice that never loads — and a chain that never starts is worse
+  than no introduction at all, because the user is left on a screen that says it is about to begin.
+  So every chunk carries a watchdog (`2.5 ×` its estimated speaking time `+ 4 s`, capped at 60 s)
+  and the whole reading carries a hard ceiling (`3 ×` the estimate `+ 20 s`, capped at 20 minutes).
+  Both paths are idempotent, so a late `onend` after a watchdog fired changes nothing.
+* **The first utterance is still spoken synchronously inside the Start click**, which is what
+  unlocks speech on a phone — the introduction now takes that job over from the step announcement.
+* **A wake lock is held during the reading too**, and re-acquired on `visibilitychange`, so a long
+  introduction cannot be cut short by the screen sleeping.
+* **The session is cancellable.** Skip and Reset both cancel it *before* starting or stopping the
+  run, and the completion callback re-checks `run.status === "intro"`, so an abandoned reading can
+  never start a chain behind the user a few seconds later.
+
+#### Where it is stored
+
+`localStorage["timer-intro"]`, beside the working chain, so it is not retyped after a reload. It is
+also **part of a saved chain** (`intro` on `timer_chains`): a warm-up routine and a meditation want
+different words said before them, so the introduction belongs to the chain rather than to the user.
+Loading anything from the Library replaces the introduction along with the steps — a built-in chain
+has none, so it clears.
+
+If the browser has no `speechSynthesis` at all, the chain starts immediately and the page says why
+(*"Trình duyệt này không đọc được văn bản, nên chuỗi sẽ chạy ngay."*). A capability may only ever
+disable itself.
+
 ---
 
 ## Routes
@@ -166,6 +229,7 @@ All under `/timer`. Everything returns JSON except the page itself.
   "signedIn": false,          // this visitor is signed in
   "maxSteps": 60,
   "maxSeconds": 86399,
+  "maxIntro": 2000,           // characters of spoken introduction
   "presets": [ { "id": "yoga", "nameEn": …, "nameVi": …, "purposeEn": …, "purposeVi": …,
                  "steps": [ {"labelEn": …, "labelVi": …, "seconds": 300} ], "totalSeconds": 2280 } ]
 }
@@ -176,7 +240,7 @@ render before any storage call has been attempted. Always `200`.
 
 ### `GET /timer/api/chains`
 
-`200 { "chains": [ {id, name, purpose, steps, createdAt, updatedAt} ], "canSave": bool }`.
+`200 { "chains": [ {id, name, purpose, intro, steps, createdAt, updatedAt} ], "canSave": bool }`.
 
 A signed-out visitor gets `{"chains": [], "canSave": false}` rather than a `401`: to the page,
 "nothing saved" and "cannot save" are the same empty state, and looking is not an error. `503` when
@@ -184,7 +248,11 @@ the database is unreachable.
 
 ### `POST /timer/api/chains`
 
-Body `{ "name": "...", "purpose": "...", "steps": [{"label": "...", "seconds": 300}] }`.
+Body `{ "name": "...", "purpose": "...", "intro": "...", "steps": [{"label": "...", "seconds": 300}] }`.
+
+`intro` is optional and defaults to `""` — a chain with nothing to say simply starts. Anything that
+is not a string is stored as `""` rather than rejected, because an absent introduction and an
+unusable one are the same thing to the page.
 
 * `201 { "chain": {...} }`
 * `400 invalid_request` — empty name, or no step with a positive duration
@@ -207,8 +275,9 @@ chain could change hands between the check and the delete.
 
 One table, prefixed with the app name like every app's:
 
-**`timer_chains`** — `chain_id` (PK), `owner_email` (indexed), `name`, `purpose`, `steps` (JSON
-text), `created_at`, `updated_at` (indexed).
+**`timer_chains`** — `chain_id` (PK), `owner_email` (indexed), `name`, `purpose`, `intro` (the
+spoken introduction, `''` when there is none), `steps` (JSON text), `created_at`, `updated_at`
+(indexed).
 
 The steps are JSON rather than a child table on purpose: a chain is only ever read, written and
 deleted **whole** — nothing ever asks "which chains contain a 90-second step" — so a child table
@@ -218,8 +287,15 @@ would buy nothing and cost a join on every read.
 starts and serves pages when the database is unreachable, and treats "already exists" as success so
 concurrent threads can race on the first request.
 
+**`_migrate()` runs in the same place, and exists because `create_all` only ever creates whole
+tables.** `intro` was added after `timer_chains` had already been deployed, so it existed in the
+model and not in the database — every read of it would have failed at runtime rather than at deploy
+time. The presence of the column is the gate and the statement is `ADD COLUMN IF NOT EXISTS`, so it
+is safe on every start and safe for two workers to run at once; existing rows backfill to `''`.
+
 Ceilings enforced in `store.py` (and mirrored in the client): **60** steps, **86399** seconds per
-step, 120-character names, 80-character labels. `store.clean_steps` drops anything unusable — a
+step, 120-character names, 80-character labels, **2000**-character introduction (roughly three
+minutes of speech at the rate the page reads it). `store.clean_steps` drops anything unusable — a
 non-integer duration, zero or negative seconds, a non-object — and a chain that ends up with no
 steps is rejected as a client bug rather than stored.
 
@@ -240,13 +316,14 @@ the App Service for this app.
 | Database | `persists` | Saving and the saved list are unavailable and say so. **Every timer, the built-in chains, and the whole run engine still work** — they never touch the database. |
 | Google sign-in | `signIn` / `signedIn` | Saving is closed ("sign in to save a chain"); the library still offers the built-in chains. Nothing else changes. |
 | Web Audio | — | No beeps; the chain still advances and the display still updates. |
-| Web Speech | — | No spoken announcement when a timer starts; the beeps, the display and the run are unchanged. Also the case on a browser that has voices but none for the interface language — it then reads the announcement in whatever the default voice is. |
-| Screen Wake Lock | — | The screen may sleep during a run; the deadline-based clock is still correct when it wakes. |
-| `localStorage` | — | The working chain and the language choice are not remembered between visits; everything else is unaffected. |
+| Web Speech | — | No spoken announcement when a timer starts, and **no introduction** — the chain starts immediately and the page says why. The beeps, the display and the run are unchanged. Also the case on a browser that has voices but none for the interface language — it then reads in whatever the default voice is. |
+| Screen Wake Lock | — | The screen may sleep during a run or a reading; the deadline-based clock is still correct when it wakes. |
+| `localStorage` | — | The working chain, the introduction and the language choice are not remembered between visits; everything else is unaffected. |
 
-The chain being edited is kept in `localStorage["timer-chain"]` so closing the tab mid-build does
-not throw the layout away. That is deliberately separate from the **saved** chains, which are the
-user's named, deliberate, reopenable ones. The language lives in `localStorage["timer-lang"]`.
+The chain being edited is kept in `localStorage["timer-chain"]` and its introduction in
+`localStorage["timer-intro"]`, so closing the tab mid-build does not throw either away. That is
+deliberately separate from the **saved** chains, which are the user's named, deliberate, reopenable
+ones. The language lives in `localStorage["timer-lang"]`.
 
 ---
 
@@ -277,3 +354,13 @@ should still be able to pick "Meditation" and press Start.
   entirely, nothing fires. The wake lock and the deadline-based clock cover sleeping and
   backgrounding, not termination.
 * **Saved chains are private to their owner** and cannot be shared or exported.
+* **The introduction is read by the device's own voice**, so how natural it sounds is whatever the
+  browser has installed. The app controls only pace, phrasing and pauses; it deliberately does not
+  call a server voice, which would trade a hard dependency (network, key, latency, cost) for a
+  better timbre on a feature that must keep working offline.
+* **The introduction is not read again on Resume**, and there is no way to replay it without
+  resetting the run — same rule as the step announcements: only a start is spoken.
+* **A watchdog can cut a very slow voice short.** The per-chunk ceiling is 2.5× an estimate based on
+  characters, which is generous for every language the app speaks, but an unusually slow voice on an
+  unusually long sentence would be moved on before it finished. Starting the timers late is the one
+  failure this feature may not have, so the trade goes that way on purpose.

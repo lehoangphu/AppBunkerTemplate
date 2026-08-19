@@ -118,6 +118,18 @@
   font-weight: 600;
 }
 
+/* While the introduction is being read the countdown has not started, so the big number is dimmed
+   rather than coloured: it is the length of the first step, not a clock that is ticking. Showing it
+   at full strength reads as a run that is already under way. */
+.tm-run.is-intro .tm-now-label {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.tm-run.is-intro .tm-now-time {
+  opacity: 0.5;
+}
+
 /* --- Buttons -------------------------------------------------------------- */
 
 .tm-btn {
@@ -347,6 +359,31 @@
   margin: 0.8rem 0 0;
   font-size: 0.9rem;
   font-variant-numeric: tabular-nums;
+}
+
+/* --- Introduction --------------------------------------------------------- */
+
+.tm-intro {
+  margin: 0 0 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.7rem 0.8rem 0.8rem;
+  background: var(--surface);
+}
+
+.tm-intro-heading {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+
+.tm-textarea {
+  /* 16px minimum, like every other input on the platform: a smaller one makes iOS zoom on focus
+     even though the viewport is locked. `font: inherit` above would otherwise give a textarea the
+     browser's monospace default. */
+  margin-top: 0.5rem;
+  min-height: 4.5rem;
+  resize: vertical;
+  line-height: 1.45;
 }
 
 /* --- Saving --------------------------------------------------------------- */

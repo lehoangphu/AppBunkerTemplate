@@ -11,6 +11,8 @@
   const BASE = "/timer";
   const LANG_KEY = "timer-lang";
   const CHAIN_KEY = "timer-chain";
+  const INTRO_KEY = "timer-intro";
+  const MAX_INTRO = 2000;
 
   const STRINGS = {
     vi: {
@@ -22,6 +24,7 @@
       "btn.resume": "Tiếp tục",
       "btn.restart": "Chạy lại",
       "btn.reset": "Đặt lại",
+      "btn.skipIntro": "Bỏ qua",
       "btn.add": "＋ Thêm hẹn giờ",
       "btn.save": "Lưu chuỗi",
       "btn.load": "Nạp",
@@ -30,9 +33,15 @@
       "now.idle": "Chưa chạy",
       "now.done": "Đã xong toàn bộ chuỗi",
       "now.paused": "Đang tạm dừng",
+      "now.intro": "Đang đọc lời giới thiệu…",
       "now.step": "Bước {n}/{total}",
       "now.next": "Kế tiếp: {label}",
       "now.last": "Bước cuối",
+      "intro.heading": "Lời giới thiệu",
+      "intro.hint": "Nội dung này được đọc chậm rãi trước khi chuỗi bắt đầu. Để trống nếu không cần.",
+      "intro.placeholder": "Ví dụ: Chào mừng bạn đến với buổi tập hôm nay…",
+      "intro.unavailable": "Trình duyệt này không đọc được văn bản, nên chuỗi sẽ chạy ngay.",
+      "intro.reading": "Đang đọc lời giới thiệu — nhấn “Bỏ qua” để chạy timer ngay.",
       "chain.empty": "Chưa có hẹn giờ nào. Nhấn “Thêm hẹn giờ” để bắt đầu.",
       "chain.total": "Tổng cộng: {time} · {n} hẹn giờ",
       "step.default": "Hẹn giờ {n}",
@@ -78,6 +87,7 @@
       "btn.resume": "Resume",
       "btn.restart": "Run again",
       "btn.reset": "Reset",
+      "btn.skipIntro": "Skip",
       "btn.add": "＋ Add timer",
       "btn.save": "Save chain",
       "btn.load": "Load",
@@ -86,9 +96,15 @@
       "now.idle": "Not running",
       "now.done": "Whole chain finished",
       "now.paused": "Paused",
+      "now.intro": "Reading the introduction…",
       "now.step": "Step {n}/{total}",
       "now.next": "Next: {label}",
       "now.last": "Last step",
+      "intro.heading": "Introduction",
+      "intro.hint": "This is read aloud, slowly, before the chain starts. Leave it empty to skip it.",
+      "intro.placeholder": "e.g. Welcome to today's session…",
+      "intro.unavailable": "This browser cannot read text aloud, so the chain starts straight away.",
+      "intro.reading": "Reading the introduction — press “Skip” to start the timers now.",
       "chain.empty": "No timers yet. Press “Add timer” to start.",
       "chain.total": "Total: {time} · {n} timers",
       "step.default": "Timer {n}",
@@ -177,6 +193,8 @@
   const emptyEl = document.getElementById("tm-empty");
   const totalEl = document.getElementById("tm-total");
   const addBtn = document.getElementById("tm-add");
+  const introEl = document.getElementById("tm-intro");
+  const introNote = document.getElementById("tm-intro-note");
   const saveName = document.getElementById("tm-save-name");
   const savePurpose = document.getElementById("tm-save-purpose");
   const saveBtn = document.getElementById("tm-save");
@@ -291,6 +309,36 @@
       return chain.length > 0;
     } catch (_e) {
       return false;
+    }
+  }
+
+  // The introduction is kept beside the chain for the same reason: it is part of what the user
+  // built, and typing it again after a tab reload would make it not worth typing at all.
+  function introText() {
+    return (introEl.value || "").trim().slice(0, MAX_INTRO);
+  }
+
+  function setIntro(value) {
+    introEl.value = typeof value === "string" ? value.slice(0, MAX_INTRO) : "";
+    persistIntro();
+  }
+
+  function persistIntro() {
+    try {
+      window.localStorage.setItem(INTRO_KEY, introEl.value.slice(0, MAX_INTRO));
+    } catch (_e) {
+      /* storage full or unavailable: the intro simply is not restored next time */
+    }
+  }
+
+  function restoreIntro() {
+    try {
+      const raw = window.localStorage.getItem(INTRO_KEY);
+      if (typeof raw === "string") {
+        introEl.value = raw.slice(0, MAX_INTRO);
+      }
+    } catch (_e) {
+      /* private mode: an empty introduction is fine */
     }
   }
 
@@ -437,6 +485,197 @@
       return;
     }
     try { synth.cancel(); } catch (_e) { /* ignore */ }
+  }
+
+  // --- Reading the introduction ----------------------------------------------
+  // The chain can be preceded by a spoken introduction: the user types it, and pressing Start reads
+  // it out before the first countdown begins. Three things make it sound like a person rather than
+  // a screen reader, and one makes it safe.
+  //
+  // * **Slower than the step announcements.** An introduction is listened to, not glanced at, so it
+  //   is spoken at `INTRO_RATE`. Below about 0.7 most engines start to slur rather than enunciate,
+  //   which is worse than a normal pace, so it is not turned down further.
+  // * **Sentence by sentence, with a pause between.** One long utterance is read as one flat
+  //   breathless run; separate utterances give the engine a real sentence boundary to intone, and
+  //   the gap between them is the pause a person takes. A blank line is a longer pause.
+  // * **Chunks are kept short.** Chrome stops speaking a single utterance after roughly 15 seconds
+  //   and simply fires `onend` early, so anything long has to be split anyway. `INTRO_MAX_CHARS` at
+  //   `INTRO_RATE` is comfortably inside that.
+  // * **Nothing may be able to hold the timers back.** Every chunk carries a watchdog, and the whole
+  //   introduction carries a hard ceiling, because `onend` is not guaranteed to arrive — an engine
+  //   that goes quiet must cost the user a few seconds, never their whole session.
+  const INTRO_RATE = 0.78;
+  const INTRO_MAX_CHARS = 120;
+  const INTRO_GAP_MS = 320;
+  const INTRO_PARAGRAPH_GAP_MS = 750;
+  // Rough speaking speed at rate 1, used only to size the watchdogs. It is deliberately generous:
+  // an over-long watchdog costs a pause after the engine has already stopped, an under-long one
+  // cuts a sentence off mid-word.
+  const INTRO_CHARS_PER_SECOND = 12;
+  const INTRO_HARD_CEILING_MS = 20 * 60 * 1000;
+
+  let introSession = null;
+
+  function splitLongChunk(text, max) {
+    const out = [];
+    let rest = text.trim();
+    while (rest.length > max) {
+      const window_ = rest.slice(0, max + 1);
+      // Break where a speaker would: a clause boundary first, then any word boundary, and only as
+      // a last resort mid-word (a single unbroken 120-character "word" is not real prose).
+      let cut = Math.max(window_.lastIndexOf(", "), window_.lastIndexOf("; "), window_.lastIndexOf(" — "));
+      if (cut < max * 0.4) {
+        cut = window_.lastIndexOf(" ");
+      }
+      if (cut <= 0) {
+        cut = max;
+      }
+      out.push(rest.slice(0, cut + 1).trim());
+      rest = rest.slice(cut + 1).trim();
+    }
+    if (rest) {
+      out.push(rest);
+    }
+    return out;
+  }
+
+  function chunkIntro(raw) {
+    const chunks = [];
+    const paragraphs = String(raw || "").split(/\n\s*\n|\n/);
+    paragraphs.forEach(function (paragraph, index) {
+      const clean = paragraph.trim();
+      if (!clean) {
+        return;
+      }
+      // Sentences, keeping their punctuation so the engine still hears a question or an ellipsis.
+      const sentences = clean.match(/[^.!?…]+[.!?…]*/g) || [clean];
+      sentences.forEach(function (sentence) {
+        splitLongChunk(sentence, INTRO_MAX_CHARS).forEach(function (piece) {
+          if (piece) {
+            chunks.push({ text: piece, gap: INTRO_GAP_MS });
+          }
+        });
+      });
+      if (chunks.length && index < paragraphs.length - 1) {
+        chunks[chunks.length - 1].gap = INTRO_PARAGRAPH_GAP_MS;
+      }
+    });
+    return chunks;
+  }
+
+  function speakingBudgetMs(chars) {
+    return (chars / (INTRO_CHARS_PER_SECOND * INTRO_RATE)) * 1000;
+  }
+
+  function stopIntro() {
+    const session = introSession;
+    introSession = null;
+    if (session) {
+      session.cancelled = true;
+      session.timeouts.forEach(function (id) { clearTimeout(id); });
+      session.timeouts = [];
+    }
+    stopSpeech();
+  }
+
+  /** Read `text` aloud, then call `onDone` exactly once. Returns false when there is nothing to
+   *  read or no engine to read it, in which case `onDone` is never called and the caller starts the
+   *  chain itself — speech is a capability that may only ever disable itself. */
+  function speakIntro(text, onDone) {
+    const synth = speechSynth();
+    const chunks = chunkIntro(text);
+    if (!synth || !chunks.length) {
+      return false;
+    }
+    const tag = SPEECH_LANG[lang] || SPEECH_LANG.vi;
+    const session = { cancelled: false, finished: false, timeouts: [] };
+    introSession = session;
+
+    function finish() {
+      if (session.cancelled || session.finished) {
+        return;
+      }
+      session.finished = true;
+      session.timeouts.forEach(function (id) { clearTimeout(id); });
+      session.timeouts = [];
+      if (introSession === session) {
+        introSession = null;
+      }
+      onDone();
+    }
+
+    function speakChunk(index) {
+      if (session.cancelled || session.finished) {
+        return;
+      }
+      if (index >= chunks.length) {
+        finish();
+        return;
+      }
+      const chunk = chunks[index];
+      let advanced = false;
+
+      function next() {
+        if (advanced || session.cancelled || session.finished) {
+          return;
+        }
+        advanced = true;
+        session.timeouts.push(window.setTimeout(function () { speakChunk(index + 1); }, chunk.gap));
+      }
+
+      try {
+        const u = new window.SpeechSynthesisUtterance(chunk.text);
+        u.lang = tag;
+        u.rate = INTRO_RATE;
+        const voice = pickVoice(tag);
+        if (voice) {
+          u.voice = voice;
+        }
+        u.onend = next;
+        u.onerror = next;
+        synth.speak(u);
+      } catch (_e) {
+        next();
+        return;
+      }
+
+      // `onend` is not guaranteed: a tab that is throttled, an engine that drops the queue, or a
+      // voice that never loads all end in silence with no event. `advanced` makes both paths
+      // idempotent, so a late `onend` after the watchdog fired changes nothing.
+      session.timeouts.push(window.setTimeout(function () {
+        if (advanced || session.cancelled || session.finished) {
+          return;
+        }
+        try { synth.cancel(); } catch (_e2) { /* ignore */ }
+        next();
+      }, Math.min(60000, speakingBudgetMs(chunk.text.length) * 2.5 + 4000)));
+    }
+
+    // The ceiling below the per-chunk watchdogs: if the whole reading somehow stops progressing,
+    // the chain still starts. A release that can itself be held up is not a release.
+    const total = chunks.reduce(function (sum, chunk) { return sum + chunk.text.length + 8; }, 0);
+    session.timeouts.push(window.setTimeout(function () {
+      if (session.cancelled || session.finished) {
+        return;
+      }
+      stopSpeech();
+      finish();
+    }, Math.min(INTRO_HARD_CEILING_MS, speakingBudgetMs(total) * 3 + 20000)));
+
+    try {
+      if (synth.speaking || synth.pending) {
+        // Same Chrome quirk as `say()`: an utterance queued in the same tick as a cancel is
+        // dropped. This path is rare — nothing should be talking when a run starts from idle.
+        synth.cancel();
+        session.timeouts.push(window.setTimeout(function () { speakChunk(0); }, 80));
+        return true;
+      }
+    } catch (_e) {
+      /* fall through and just try to speak */
+    }
+    // Spoken synchronously inside the Start click, which is what unlocks speech on a phone.
+    speakChunk(0);
+    return true;
   }
 
   function announceStart(index) {    const step = chain[index];
@@ -597,8 +836,9 @@
 
   function isLocked() {
     // Editing a step while its chain is counting down would silently change what "Reset" restores
-    // and could move the finish line under the user, so the chain is read-only while running.
-    return run.status === "running";
+    // and could move the finish line under the user, so the chain is read-only while running — and
+    // while the introduction is being read, because the first step is already committed by then.
+    return run.status === "running" || run.status === "intro";
   }
 
   function afterEdit(step, skipPersist) {
@@ -735,6 +975,7 @@
     const step = currentStep();
     runEl.classList.toggle("is-running", run.status === "running");
     runEl.classList.toggle("is-done", run.status === "done");
+    runEl.classList.toggle("is-intro", run.status === "intro");
 
     if (run.status === "done") {
       startLabel.textContent = t("btn.restart");
@@ -742,6 +983,16 @@
       nowTime.textContent = fmtClock(0);
       nowMeta.textContent = "";
       progress.style.width = "100%";
+    } else if (run.status === "intro") {
+      // The chain has not started: the big number is the first step's length, not a countdown, and
+      // Start becomes Skip so the introduction is never something the user has to sit through.
+      startLabel.textContent = t("btn.skipIntro");
+      nowLabel.textContent = t("now.intro");
+      nowTime.textContent = fmtClock(chain.length ? chain[0].seconds : 0);
+      nowMeta.textContent = chain.length
+        ? t("now.next", { label: chain[0].label || defaultLabel(0) })
+        : "";
+      progress.style.width = "0%";
     } else if (run.status === "idle") {
       startLabel.textContent = t("btn.start");
       nowLabel.textContent = t("now.idle");
@@ -809,12 +1060,29 @@
     syncItemStates();
   }
 
+  function beginChain() {
+    run.index = 0;
+    run.status = "running";
+    run.endsAt = Date.now() + chain[0].seconds * 1000;
+    startTicking();
+    acquireWakeLock();
+    // Spoken from inside the Start click when there is no introduction, which is what unlocks
+    // speech on a phone; every later announcement in the chain then comes from a timer with no
+    // gesture behind it. After an introduction, speech is already unlocked.
+    announceStart(0);
+  }
+
   function startRun() {
     if (!chain.length) {
       return;
     }
     ensureAudio();
-    if (run.status === "running") {
+    if (run.status === "intro") {
+      // Skip: stop reading and start the chain now. The introduction is a courtesy, never a gate.
+      stopIntro();
+      note(introNote, "", false);
+      beginChain();
+    } else if (run.status === "running") {
       run.remainingMs = remainingMs();
       run.status = "paused";
       stopTicking();
@@ -826,14 +1094,35 @@
       startTicking();
       acquireWakeLock();
     } else {
+      const intro = introText();
+      // The introduction is read first and the chain waits for it. `speakIntro` answers false when
+      // there is nothing to read or no engine to read it with, and then the chain starts exactly as
+      // it always did — a missing capability disables only itself.
       run.index = 0;
-      run.status = "running";
-      run.endsAt = Date.now() + chain[0].seconds * 1000;
-      startTicking();
-      acquireWakeLock();
-      // Spoken from inside the Start click, which is what unlocks speech on a phone; every later
-      // announcement in the chain then comes from a timer with no gesture behind it.
-      announceStart(0);
+      run.remainingMs = 0;
+      run.endsAt = 0;
+      // Set before speaking, never after: the callback refuses to start a chain the user has since
+      // skipped or reset by testing this, and it must not be able to see a stale "idle".
+      run.status = "intro";
+      const reading = intro
+        ? speakIntro(intro, function () {
+            if (run.status !== "intro") {
+              return;
+            }
+            note(introNote, "", false);
+            beginChain();
+            renderRun();
+            syncItemStates();
+            renderList();
+          })
+        : false;
+      if (reading) {
+        acquireWakeLock();
+        note(introNote, t("intro.reading"), false);
+      } else {
+        note(introNote, (intro && !speechSynth()) ? t("intro.unavailable") : "", false);
+        beginChain();
+      }
     }
     renderRun();
     syncItemStates();
@@ -842,12 +1131,13 @@
 
   function resetRun() {
     stopTicking();
-    stopSpeech();
+    stopIntro();
     releaseWakeLock();
     run.status = "idle";
     run.index = 0;
     run.remainingMs = 0;
     run.endsAt = 0;
+    note(introNote, "", false);
     renderRun();
     syncItemStates();
   }
@@ -866,7 +1156,7 @@
     return step;
   }
 
-  function loadSteps(steps) {
+  function loadSteps(steps, intro) {
     chain = (steps || []).map(function (step) {
       return {
         id: uid(),
@@ -874,6 +1164,9 @@
         seconds: clampSeconds(Number(step.seconds)),
       };
     }).filter(function (step) { return step.seconds > 0; });
+    // Loading replaces the whole chain, and the introduction is part of it — a built-in chain has
+    // none, so it clears, exactly as its steps replace whatever was being edited.
+    setIntro(typeof intro === "string" ? intro : "");
     resetRun();
     renderList();
     persistChain();
@@ -993,7 +1286,7 @@
         (item.purpose ? item.purpose + " · " : "") + t("card.meta", { n: (item.steps || []).length, time: fmtShort(total) }),
         [
           button(t("btn.load"), function () {
-            loadSteps(item.steps);
+            loadSteps(item.steps, item.intro);
             saveName.value = item.name;
             savePurpose.value = item.purpose || "";
             showTab("chain");
@@ -1084,7 +1377,12 @@
     const res = await getJson(BASE + "/api/chains", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
-      body: JSON.stringify({ name: name, purpose: savePurpose.value.trim(), steps: steps }),
+      body: JSON.stringify({
+        name: name,
+        purpose: savePurpose.value.trim(),
+        intro: introText(),
+        steps: steps,
+      }),
     });
     saveBtn.disabled = false;
     if (res.ok) {
@@ -1131,6 +1429,11 @@
     renderFilter();
     renderPresets();
     renderSaved();
+    // The introduction's status line is written at runtime, so it does not follow `data-i18n`
+    // either — a language switch mid-reading would otherwise leave the old language on screen.
+    if (run.status === "intro") {
+      note(introNote, t("intro.reading"), false);
+    }
   }
 
   langButtons.forEach(function (btn) {
@@ -1143,6 +1446,7 @@
     renderList();
   });
   addBtn.addEventListener("click", function () { addStep(); });
+  introEl.addEventListener("input", persistIntro);
   saveBtn.addEventListener("click", saveChain);
 
   // Coming back from a locked screen: the deadline is still right, but the display is stale and the
@@ -1153,6 +1457,10 @@
     }
     if (run.status === "running") {
       tick();
+      acquireWakeLock();
+    } else if (run.status === "intro") {
+      // The reading is driven by speech events and timers, not by the clock, so there is nothing to
+      // catch up — only the wake lock, which the system drops on every hide.
       acquireWakeLock();
     }
   });
@@ -1179,6 +1487,9 @@
     addStep(300, "");
     addStep(60, "");
   }
+  // After the chain, because `addStep` resets the run and would otherwise clear the note; the
+  // introduction itself is never touched by a reset.
+  restoreIntro();
   renderList();
   renderRun();
   loadConfig().then(loadSavedChains);
