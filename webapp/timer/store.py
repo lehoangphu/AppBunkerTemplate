@@ -48,6 +48,12 @@ MAX_INTRO = 2000
 # running, so a passage longer than about a minute would still be being read when the timer it
 # introduces has finished. 500 characters is roughly that minute at the rate it is read.
 MAX_STEP_INTRO = 500
+# The closing sound a timer plays as it runs out. It is stored as an **id**, not a file or a
+# frequency, because the sounds are synthesised in the browser — the server's only job is to carry
+# the choice back unchanged, and an id it does not recognise is a client from a newer or older
+# deployment rather than an error worth rejecting a whole chain over.
+SOUNDS = ("none", "temple", "bowl", "handbell", "chime", "beep")
+DEFAULT_SOUND = "temple"
 # How many chains Explore returns. Explore is "everything in the system", which is unbounded by
 # definition, so it is bounded here rather than in the client: one oversized response would cost
 # every visitor the page's first paint, and nobody scrolls two hundred cards.
@@ -96,6 +102,16 @@ def _clean_text(value, limit: int) -> str:
     return value.strip()[:limit]
 
 
+def clean_sound(raw) -> str:
+    """Normalise a step's closing sound to one of :data:`SOUNDS`.
+
+    A chain saved before the sound was choosable has no ``sound`` key at all, and falls through to
+    the temple bell — which is the one thing every timer used to play, so an old chain reopened
+    after this change sounds exactly as it did.
+    """
+    return raw if raw in SOUNDS else DEFAULT_SOUND
+
+
 def clean_steps(raw) -> list[dict]:
     """Normalise a client's steps into what is stored, dropping anything unusable.
 
@@ -117,6 +133,7 @@ def clean_steps(raw) -> list[dict]:
         steps.append({
             "label": _clean_text(item.get("label", ""), MAX_LABEL),
             "intro": _clean_text(item.get("intro", ""), MAX_STEP_INTRO),
+            "sound": clean_sound(item.get("sound")),
             "seconds": min(seconds, MAX_SECONDS),
         })
     return steps

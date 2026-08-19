@@ -3,11 +3,11 @@
 A chain of countdowns that run one after another. You build a list of timers, adjust each one with
 its `+` / `−` buttons, optionally type an **introduction** to be read aloud first, press **Start**
 once, and the app reads the introduction and then walks the chain: each timer is **announced out
-loud** as it begins, **its own introduction is read slowly**, and when it runs out a **temple bell
-rings for ten seconds** to close it before the next one starts. Chains can be saved by purpose —
-yoga, meditation, a workout — reopened later, and **browsed**: **Của bạn / Yours** is what you made
-and may change, **Khám phá / Explore** is what everybody made and may only be used, ordered by
-**Mới nhất / Latest** or **Phổ biến / Popular**.
+loud** as it begins, **its own introduction is read slowly**, and **ten seconds before it runs out
+it plays a sound** — a temple bell by default, choosable per timer, and switchable off. Chains can
+be saved by purpose — yoga, meditation, a workout — reopened later, and **browsed**: **Của bạn /
+Yours** is what you made and may change, **Khám phá / Explore** is what everybody made and may only
+be used, ordered by **Mới nhất / Latest** or **Phổ biến / Popular**.
 
 Built for the phone: the run controls stick to the top, the **add timer** button is pinned to the
 bottom of the screen, and the whole interface is bilingual (Vietnamese by default, English on a
@@ -41,7 +41,7 @@ Verified by three dev-only checks, none of them in `requirements.txt`:
 | Tool | Covers | Driver |
 | ---- | ------ | ------ |
 | `webapp/tools/check_timer_intro.py` | the **chain's** introduction: the chain waiting for it, Skip, Reset, a silent engine, no engine at all | Playwright |
-| `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing bell**: the reading order and rates, the ten-second wait, one bell after a long sleep, Reset silencing it | Chrome over the DevTools protocol |
+| `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing sound**: the reading order and rates, the sound landing ten seconds before the end and only once, `none` being silent, a different choice being a different sound, no stacked sounds after a long sleep, Reset silencing it, and the choice surviving a reload | Chrome over the DevTools protocol |
 | `webapp/tools/check_timer_sort.py` | **Explore's ordering**: Latest by default, an unknown sort falling back to it, Popular ordered by load count, a load counted through the endpoint, loads surviving an overwrite and cleared by a delete | the Flask test client and a real database |
 
 Registered in `webapp/app.py` (`app.register_blueprint(timer_bp)`), listed in `webapp/registry.py`
@@ -58,8 +58,8 @@ the whole run, and the server only ever stores the chains people save and hands 
 also what makes the two capabilities degrade cleanly — with no database and no sign-in the app still
 runs timers perfectly.
 
-**A chain is a flat list of steps**, `{label, seconds, intro}`. Interval training (Tabata, HIIT,
-Pomodoro) is built as that flat list rather than modelled as a loop, because the flat list is
+**A chain is a flat list of steps**, `{label, seconds, intro, sound}`. Interval training (Tabata,
+HIIT, Pomodoro) is built as that flat list rather than modelled as a loop, because the flat list is
 exactly what the user edits and reorders on screen; a loop would be a second concept to explain and
 to render.
 
@@ -82,24 +82,37 @@ advance sets `endsAt += next.seconds * 1000` — carried from the previous deadl
 On `visibilitychange` back to visible, `tick()` runs immediately and the wake lock is re-acquired
 (the system drops it when the page is hidden).
 
-#### A run has two phases, and one deadline covers both
+#### One step, one deadline — and a latch for the sound
 
-`run.phase` is which half of a step the deadline belongs to: `"step"` is the timer itself, `"bell"`
-is the ten-second closing bell that follows it. `advanceOnce()` crosses exactly one boundary —
-step → bell → next step, or step → bell → done for the last one — and `tick()` calls it until the
-deadline is in the future again.
+`advanceOnce()` crosses exactly one step boundary: to the next timer, or to `done` for the last one.
+`tick()` calls it until the deadline is in the future again.
 
-Putting the bell **on the same deadline** rather than on a `setTimeout` is what makes the pause as
-drift-free as the countdown, and what makes a phone that was asleep for two minutes walk out of it
-correctly instead of waking into a bell that should have finished long ago.
+**The closing sound is not a phase.** It used to be: `run.phase` was `"step"` or `"bell"`, the bell
+was a ten-second span with a deadline of its own, and the next timer did not start until it had rung
+out. That made the bell an **item in the chain** — the run head announced it, the timer that had just
+ended went grey while it played, and the chain total had to carry a second number for it. What was
+wanted was a sound the timer makes as it runs out, so the phase is gone and the sound is played
+*inside* the timer it belongs to, `CUE_SECONDS` = **10** seconds before its deadline. A chain now
+takes exactly as long as its timers add up to.
 
-**`advanceOnce()` is deliberately silent** — it returns which boundary it crossed and makes no
-sound. `tick()` then rings, or announces, for the boundary it *landed* on. That is the whole reason
-the split exists: a tab throttled through four steps used to fire four transitions, which with a
-ten-second bell would mean four bells struck on top of each other the instant a pocketed phone woke
-up. Only the last one is real, and only the last one is heard.
+`run.cued` is the latch that makes it happen once. The display repaints five times a second, so
+"is there under ten seconds left" is true for fifty consecutive frames; `maybeCue()` therefore tests
+the latch first, sets it, and plays. **`advanceOnce()` resets the latch when it moves to a new
+timer** — that placement is what makes a chain of ten timers sound ten times while a chain walked
+through in one throttled tick sounds *at most once*: the steps the loop skipped never have their
+latch tested, because `maybeCue()` runs after the loop, on the step it landed in.
 
-A zero-second step cannot spin that loop, because the bell always adds ten seconds to the deadline.
+**`advanceOnce()` is deliberately silent** — it returns which boundary it crossed and makes no sound.
+`tick()` then announces, or cues, for the step it *landed* on. That is the whole reason the split
+exists: a tab throttled through four steps fires four transitions, and only the last one is real.
+
+A timer **shorter than ten seconds** never has ten seconds left, so it cues at its start rather than
+not at all — "as it runs out" is the promise, and for a five-second timer the whole of it is running
+out. `beginChain()` calls `maybeCue()` directly for the same reason, so a short *first* timer does
+not wait up to 200 ms for the next repaint.
+
+A zero-second step cannot spin the `while` loop: each pass increments `run.index`, so it walks to
+the end of the chain rather than round in circles.
 
 ### The dials
 
@@ -139,51 +152,77 @@ Hours, minutes and seconds are three identical `.tm-dial` controls per timer.
 * Countdowns and dial values use `font-variant-numeric: tabular-nums`; without it the clock jitters
   as digit widths change, which is the most noticeable flaw a clock built from a proportional font
   can have.
-* **The closing bell reads as a pause, not a step**: `.tm-run` carries `is-bell`, which drops the
-  clock back to the ordinary text colour and fills the progress bar in a muted accent, and the run
-  head says *"Chuông kết thúc · {timer}"*. The timer that just ended shows as done and nothing is
-  marked current, because the bell sits between two timers rather than inside either. Without that,
-  ten seconds of bell look exactly like a ten-second step.
-* The chain total names **both** numbers — the timers' own total and the total including one bell
-  after each of them. A thirty-step chain is five minutes longer than the sum of its timers, and
-  that is the number someone plans a session around.
+* **The last ten seconds of a timer are marked**: `.tm-run` carries `is-closing` from the moment the
+  timer enters that window — the moment its sound plays, when it has one — and the clock and the
+  progress bar turn the accent colour. A timer with the sound set to `none` still gets the marker,
+  because it is the same fact said again for anyone with the volume down. It is a colour change
+  rather than a flash or a pulse: this is watched from a mat with eyes half shut. The run head keeps
+  saying *"Bước n/N · {timer}"* throughout, because the timer really is still running.
+* The chain total is **one** number, the timers' own total. It named two while the bell was a phase
+  of its own and a thirty-step chain was five minutes longer than the sum of its timers; now it is
+  not, and a second number would be a lie.
+* Each timer's card carries its **closing sound** on one row between the total and the introduction:
+  a `<select>` and a `▶` preview button. It is one line, so it goes above the introduction, which is
+  the only field in a card that can run to several lines.
 * Every text input is **≥16 px**, or iOS zooms the page on focus regardless of the platform-wide
   viewport lock.
 
 ### Sound and screen
 
-Every timer is closed by a **temple bell that rings for ten seconds**, and the next timer only
-starts once it has rung out — the chain deliberately has that pause in it. It replaced the two short
-beeps that used to mark a step boundary and the three that marked the end of the chain: a beep
-followed by a ten-second bell is clutter, and the bell *is* the boundary now. The last timer is
-closed by one too; the chain simply finishes when it ends.
+**Ten seconds before a timer runs out it plays a sound**, so someone on a mat with their eyes shut
+knows to start finishing. The sound is **per timer and optional**, and there are several to choose
+from — one fixed sound is either right for what you are doing or an irritation for a whole session:
 
-The `AudioContext` is created on the **Start click**, never at load: a browser will not let a page
-make noise before a gesture, and a context built at load time stays `suspended`, giving a chain that
-runs in complete silence. A screen wake lock is requested while running and released on pause,
-finish or reset.
+| id | Vietnamese | English | What it is |
+| -- | ---------- | ------- | ---------- |
+| `none` | Không có | None | Silence, and **no vibration either** |
+| `temple` | Chuông chùa | Temple bell | The default. 220 Hz, ten seconds — its decay ends on the finish |
+| `bowl` | Chuông xoay | Singing bowl | 320 Hz, nine seconds, near-harmonic, slow swell, almost no strike |
+| `handbell` | Chuông nhỏ | Small bell | 660 Hz, three seconds. The one for a timer a ten-second tail would outlast |
+| `chime` | Chuông gió | Wind chime | Four tubes struck in turn over 1.3 s, pentatonic so no two clash |
+| `beep` | Tiếng bíp | Beeps | Three plain 880 Hz tones. For a kitchen, where a bell reads as decoration |
 
-#### The bell is synthesised, not a file
+The choice lives on the step (`step.sound`), so it is saved with the chain, restored from
+`localStorage`, and carried through the API. `soundId()` answers `temple` for anything it does not
+recognise — including a step that has no `sound` at all, which is every chain saved before this
+existed, and the temple bell is exactly what those chains used to play.
 
-A struck bronze bell is a set of **inharmonic** partials over a long decay, so `ringBell()` builds
-one: seven partials at the classic bell ratios (`0.5, 1, 1.19, 1.5, 2, 2.66, 3.42` × 220 Hz), each
-with its own decay so the bright ones fall away first and the low hum is what rings on, plus a short
-filtered noise burst for the strike itself.
+The picker sits on the timer's card with a **`▶` preview**, and changing it plays the new choice
+immediately. That is not only for choosing: a click is the gesture a browser needs before it will
+let a page make any noise, so previewing usually unlocks the `AudioContext` before Start is pressed.
 
-Three details are load-bearing, and each is a way the same ten seconds can sound wrong:
+The `AudioContext` is otherwise created on the **Start click**, never at load: a browser will not let
+a page make noise before a gesture, and a context built at load time stays `suspended`, giving a
+chain that runs in complete silence. A screen wake lock is requested while running and released on
+pause, finish or reset.
+
+`navigator.vibrate` is fired alongside each sound, with its own pattern — and **not at all** for
+`none`, because a "silent" timer that buzzes is not silent.
+
+#### The sounds are synthesised, not files
+
+A struck bronze bell is a set of **inharmonic** partials over a long decay, so each voice is built
+as one: a fundamental, a list of `{ratio, gain, decay}` partials, an attack, and a short filtered
+noise burst for the strike. `strikeVoice()` builds one strike; `playSound()` schedules the voice's
+`strikes` (one for a bell, four for the chime, three for the beeps) into a shared master gain.
+
+Four details are load-bearing, and each is a way the same ten seconds can sound wrong:
 
 * **Two oscillators per partial, ±0.6 Hz apart.** Real bells beat slowly as their modes drift
   against each other; one oscillator per partial is a synthesiser holding a chord.
-* **The strike transient.** Without it the bell fades in rather than being hit, which is the
-  difference between a bell and a drone.
+* **The strike transient.** Without it a bell fades in rather than being hit, which is the
+  difference between a bell and a drone. A bowl is *rubbed* and a beep is not struck at all, so both
+  ask for almost none of it — that, plus the 350 ms attack, is what makes the bowl a bowl.
 * **A single sine with a slow release is not a bell at all** — that was the first thing tried.
+* **Each partial gets its own share of the total decay**, so the bright ones fall away first and the
+  low hum is what rings on.
 
-It is synthesised rather than shipped as an audio file because a ten-second recording is a few
-hundred KB fetched over the network at exactly the moment the app must not be waiting for anything,
-and because the app has no other assets to keep in step with a cache version.
+They are synthesised rather than shipped as audio files because six ten-second recordings would be
+around a megabyte fetched over the network at exactly the moment the app must not be waiting for
+anything, and because the app has no other assets to keep in step with a cache version.
 
-`stopBell()` ramps the whole voice down over 180 ms and stops its nodes, and is called by **pause**
-and **reset**: a ten-second tail that outlives the run it belongs to is the one way this sound could
+`stopSound()` ramps the whole voice down over 180 ms and stops its nodes, and is called by **pause**
+and **reset**: a ten-second tail that outlives the run it belongs to is the one way this could
 become annoying.
 
 ### Saying the start of every timer
@@ -216,9 +255,25 @@ each later one as the chain advances to it.
   phone; every later announcement comes from a timer with no gesture behind it and would be blocked
   had the engine never been used.
 * A `cancel()` immediately followed by `speak()` is dropped by Chrome, so when something is already
-  talking the new utterance is queued **80 ms** later. Pause and Reset call `stopIntro()`, and so
-  does the start of a bell — the timer is over, so an introduction still being read is over with it,
-  and the bell should not have to compete with the tail of a long one.
+  talking the new utterance is queued **80 ms** later. The closing sound does **not** stop a reading
+  — it plays *inside* the timer, ten seconds before the end, and a timer whose introduction is still
+  being read then has not finished with it. A reading is superseded by the **next timer's
+  announcement**, which is where it belongs.
+* **There are two teardowns, and using the wrong one is silent either way.** A chunked reading is
+  driven by each utterance's `onend`, and `synth.cancel()` *fires* `onend` on the utterance it
+  cancels — so cancelling alone does not stop a reading, it advances it, and the abandoned
+  introduction keeps arriving one sentence at a time over whatever replaced it.
+  * `abandonIntro()` marks the session cancelled and clears its timeouts, and **leaves the engine
+    talking**. `announceStart()` calls it, unconditionally, before either branch: the cancel then
+    happens inside `say()` / `speakChunks()`, which know to re-queue 80 ms behind it. Silencing the
+    engine here instead would make `synth.speaking` read false, that re-queue never happen, and the
+    new announcement be the one Chrome drops.
+  * `stopIntro()` is that plus `stopSpeech()`, for **pause, reset and skip** — where nothing is
+    going to be said next and the reading must simply stop.
+
+  This only became load-bearing when the closing bell stopped being a phase. The bell used to call
+  `stopIntro()` at the end of every timer, which ended the reading ten seconds before the next
+  announcement, so nothing was ever superseding anything in the same tick.
 * Speech is a nicety and never load-bearing: every call is wrapped, and a browser with no
   `speechSynthesis` runs exactly as before.
 
@@ -414,11 +469,16 @@ expected rather than startling.
 ### `POST /timer/api/chains`
 
 Body `{ "name": "...", "purpose": "...", "intro": "...",
-        "steps": [{"label": "...", "intro": "...", "seconds": 300}] }`.
+        "steps": [{"label": "...", "intro": "...", "sound": "temple", "seconds": 300}] }`.
 
 `intro` is optional and defaults to `""` — a chain with nothing to say simply starts. Anything that
 is not a string is stored as `""` rather than rejected, because an absent introduction and an
 unusable one are the same thing to the page. The same is true of each step's own `intro`.
+
+`sound` is one of `none`, `temple`, `bowl`, `handbell`, `chime`, `beep`, and **anything else — an
+unrecognised id, or no `sound` key at all — becomes `temple`**. It is not rejected, because a client
+from a newer or older deployment is not a reason to refuse a whole chain, and because `temple` is
+what every step saved before this existed used to play.
 
 * `201 { "chain": {...} }`
 * `400 invalid_request` — empty name, or no step with a positive duration
@@ -463,9 +523,9 @@ chain nobody has loaded has no rows here at all and an inner join would silently
 
 The steps are JSON rather than a child table on purpose: a chain is only ever read, written and
 deleted **whole** — nothing ever asks "which chains contain a 90-second step" — so a child table
-would buy nothing and cost a join on every read. Each step is `{label, intro, seconds}`, and that is
-why a **timer's** introduction needed no migration at all while the **chain's** did: one is another
-key inside that JSON blob, the other is a column.
+would buy nothing and cost a join on every read. Each step is `{label, intro, sound, seconds}`, and
+that is why a **timer's** introduction and its **closing sound** needed no migration at all while
+the **chain's** introduction did: those are more keys inside that JSON blob, the other is a column.
 
 `schema.ensure_schema()` creates it **lazily on first use** and caches the result, so the app still
 starts and serves pages when the database is unreachable, and treats "already exists" as success so
@@ -483,8 +543,8 @@ Ceilings enforced in `store.py` (and mirrored in the client): **60** steps, **86
 step, 120-character names, 80-character labels, a **2000**-character chain introduction (roughly
 three minutes of speech at the rate the page reads it) and a **500**-character introduction per
 timer. `store.clean_steps` drops anything unusable — a non-integer duration, zero or negative
-seconds, a non-object — and a chain that ends up with no steps is rejected as a client bug rather
-than stored.
+seconds, a non-object — normalises the closing sound with `clean_sound`, and a chain that ends up
+with no steps is rejected as a client bug rather than stored.
 
 ---
 
@@ -502,8 +562,8 @@ the App Service for this app.
 | ---------- | ---- | ---------------------------- |
 | Database | `persists` | Saving is unavailable and says so, and **both Yours and Explore are empty** — there are no built-in chains to fall back on any more. **Every timer, the editor and the whole run engine still work**; they never touch the database. |
 | Google sign-in | `signIn` / `signedIn` | Saving is closed ("sign in to save a chain") and Yours says so instead of listing. **Explore still works** — reading everyone's chains needs no identity. Nothing else changes. |
-| Web Audio | — | No closing bell. **The ten-second pause between timers still happens** — it is part of the chain's timing, not of the sound — and the run head still shows it counting down. |
-| Web Speech | — | No spoken announcement when a timer starts, and **neither introduction** — the chain starts immediately and the page says why. The bell, the display and the run are unchanged, and both introductions are still saved and still shown on screen. Also the case on a browser that has voices but none for the interface language — it then reads in whatever the default voice is. |
+| Web Audio | — | No closing sound. Nothing else changes: the sound is played inside the timer, so the chain's timing does not depend on it, and the run head still marks the last ten seconds with `is-closing`. The picker still works and still saves the choice. |
+| Web Speech | — | No spoken announcement when a timer starts, and **neither introduction** — the chain starts immediately and the page says why. The closing sound, the display and the run are unchanged, and both introductions are still saved and still shown on screen. Also the case on a browser that has voices but none for the interface language — it then reads in whatever the default voice is. |
 | A natural voice | — | Whatever voice the engine has for the language is used; both introductions are still read, still slowly, just in a flatter voice. |
 | Screen Wake Lock | — | The screen may sleep during a run or a reading; the deadline-based clock is still correct when it wakes. |
 | `localStorage` | — | The working chain, the introduction and the language choice are not remembered between visits; everything else is unaffected. |
@@ -605,7 +665,7 @@ excluded so an owner cannot rank their own chain by pressing a button. See
 cd webapp
 python app.py                                        # in one shell
 python tools\check_timer_intro.py                    # the chain's introduction (Playwright)
-python tools\check_timer_bell.py http://localhost:8000/timer   # a timer's, and the bell (CDP)
+python tools\check_timer_bell.py http://localhost:8000/timer   # a timer's, and the sound (CDP)
 python tools\check_timer_sort.py                     # Explore's Latest/Popular ordering
 ```
 
@@ -616,16 +676,19 @@ it against the local PostgreSQL and not against production data.
 
 `check_timer_bell.py` drives the page in headless Chrome and asserts the things that cannot be
 checked by reading the code and that all fail quietly: a timer's introduction is read **after** its
-announcement and **at 0.78**, each timer is followed by a **ten-second bell** the next timer waits
-for, and a tab asleep through the whole chain lands on **one** bell rather than one per step. Its
-last section re-checks that the *chain's* introduction still gates the chain, because both readings
-now share `speakChunks()`.
+announcement and **at 0.78**; the closing sound lands **ten seconds before** the timer ends and
+**exactly once**, with the timer still running and the next one not started; a timer set to `none`
+is genuinely silent; a different choice really is a different sound (they are told apart by how many
+oscillators the voice builds — 14 for the temple bell, 32 for the wind chime); a timer shorter than
+the lead time sounds at its start; a tab asleep through the whole chain stacks **no** sounds; Reset
+silences one still ringing; and the choice survives a reload. Its last section re-checks that the
+*chain's* introduction still gates the chain, because both readings now share `speakChunks()`.
 
 Chrome is driven straight over the DevTools protocol rather than through Playwright because this
 machine's npm registry needs credentials; `websockets` is already a dependency. The page's clock is
 **frozen and moved forward by the test**, not offset from the real one: the round trips between
 steps are worth a second or two, and adding them to the deadline the page is counting to makes a
-correct bell look short.
+correct cue look early.
 
 ---
 
@@ -633,18 +696,21 @@ correct bell look short.
 
 * **No reordering.** Timers can be added, edited and removed, but not dragged into a different
   order; rebuilding a step is the workaround.
-* **The bell cannot be turned off or shortened.** Ten seconds after every timer is the app's
-  behaviour, so a 30-round interval chain gains five minutes of bells. A per-chain switch is the
-  obvious next thing to want.
-* **A bell interrupted by Pause does not ring again on Resume.** The remaining seconds of the pause
-  still elapse — the chain's timing is unchanged — they are simply silent, because restarting a
-  ten-second bell with three seconds left would ring straight over the next timer.
-* **A long introduction on a short timer is cut off**, by the bell that ends that timer. A timer's
-  introduction is meant to open it, not to fill it.
+* **The lead time is fixed at ten seconds.** It is per-timer *which* sound plays, and whether one
+  plays at all, but not *when*. A timer that wants thirty seconds of warning cannot ask for it.
+* **There is no chain-wide default.** Setting the same sound on thirty timers is thirty changes; a
+  new timer is always created with the temple bell.
+* **A sound interrupted by Pause does not play again on Resume**, and Resume does not re-arm it: the
+  latch is already set, so a timer paused inside its last ten seconds finishes them silently. The
+  chain's timing is unchanged.
+* **A long introduction on a short timer over-runs it**, and is cut off by the *next* timer's
+  announcement rather than by the end of its own. A timer's introduction is meant to open it, not to
+  fill it.
 * **No spoken announcement on resume.** Only a *start* is announced — the first step on Start and
   each later step as the chain reaches it. Resuming after a pause is not a start, so it is silent.
-* **Nothing is spoken when the chain finishes.** The end is the last timer's bell and the done
-  state; only starts are said aloud.
+* **Nothing marks the end of the chain.** The last timer's closing sound is ten seconds *before* it
+  finishes, so the finish itself is silent — only the done state shows it. When the bell was a phase
+  after each timer, the chain ended on one.
 * **No repeat/loop step.** Interval chains are expanded into flat steps, so a 30-round chain is 60
   rows.
 * **No notification when the tab is closed.** The clock is in the page; if the browser evicts it

@@ -130,15 +130,16 @@
   opacity: 0.5;
 }
 
-/* The closing bell is a pause between two timers, not a timer, so it reads as quieter: the clock
-   drops back to the ordinary text colour and the bar fills in a muted accent. Without that, ten
-   seconds of bell look exactly like a ten-second step. */
-.tm-run.is-bell .tm-now-time {
-  color: var(--muted);
+/* The last ten seconds of a timer — from the moment it enters that window, which is the moment its
+   closing sound plays if it has one. A timer with the sound turned off still gets the marker,
+   because it is the same fact said again for anyone with the volume down, and it is deliberately a
+   colour change rather than a flash or a pulse: this is watched from a mat with eyes half shut. */
+.tm-run.is-closing .tm-now-time {
+  color: var(--accent);
 }
 
-.tm-run.is-bell .tm-progress-fill {
-  background: color-mix(in srgb, var(--accent) 40%, var(--line));
+.tm-run.is-closing .tm-progress-fill {
+  background: var(--accent);
 }
 
 /* --- Buttons -------------------------------------------------------------- */
@@ -354,6 +355,45 @@
   font-size: 0.8rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* --- A timer's closing sound ---------------------------------------------- */
+
+/* One row: what it plays when it is nearly out, and a button to hear it. It sits between the total
+   and the introduction because it is a one-line choice — above the introduction, which is the only
+   field in the card that can run to several lines. */
+.tm-item-sound {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.55rem;
+}
+
+.tm-item-sound-label {
+  font-size: 0.7rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex: 0 0 auto;
+}
+
+.tm-item-sound-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  /* 16px minimum, like every other field here: a sub-16px control zooms iOS on focus regardless of
+     the platform-wide viewport lock. */
+  font-size: 1rem;
+  padding: 0.35rem 0.45rem;
+  color-scheme: light dark;
+}
+
+.tm-item-sound-preview {
+  flex: 0 0 auto;
 }
 
 /* --- A timer's own spoken introduction ------------------------------------ */

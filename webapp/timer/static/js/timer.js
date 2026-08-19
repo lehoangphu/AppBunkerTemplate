@@ -51,11 +51,18 @@
       "intro.reading": "Đang đọc lời giới thiệu — nhấn “Bỏ qua” để chạy timer ngay.",
       "chain.empty": "Chưa có hẹn giờ nào. Nhấn “Thêm hẹn giờ” để bắt đầu.",
       "chain.total": "Tổng cộng: {time} · {n} hẹn giờ",
-      "chain.withBell": "Kèm chuông kết thúc: {time}",
-      "now.bell": "Chuông kết thúc · {label}",
       "step.default": "Hẹn giờ {n}",
       "step.intro": "Giới thiệu hẹn giờ này",
       "step.introPlaceholder": "Nhập lời hướng dẫn — sẽ được đọc chậm rãi khi hẹn giờ này bắt đầu.",
+      "step.sound": "Âm báo sắp hết giờ",
+      "step.soundHint": "Phát khi còn 10 giây",
+      "btn.preview": "Nghe thử",
+      "sound.none": "Không có",
+      "sound.temple": "Chuông chùa",
+      "sound.bowl": "Chuông xoay",
+      "sound.handbell": "Chuông nhỏ",
+      "sound.chime": "Chuông gió",
+      "sound.beep": "Tiếng bíp",
       "unit.hours": "Giờ",
       "unit.minutes": "Phút",
       "unit.seconds": "Giây",
@@ -129,11 +136,18 @@
       "intro.reading": "Reading the introduction — press “Skip” to start the timers now.",
       "chain.empty": "No timers yet. Press “Add timer” to start.",
       "chain.total": "Total: {time} · {n} timers",
-      "chain.withBell": "With closing bells: {time}",
-      "now.bell": "Closing bell · {label}",
       "step.default": "Timer {n}",
       "step.intro": "This timer's introduction",
       "step.introPlaceholder": "Type the guidance — it is read aloud slowly when this timer starts.",
+      "step.sound": "End-of-timer sound",
+      "step.soundHint": "Plays with 10 seconds left",
+      "btn.preview": "Preview",
+      "sound.none": "None",
+      "sound.temple": "Temple bell",
+      "sound.bowl": "Singing bowl",
+      "sound.handbell": "Small bell",
+      "sound.chime": "Wind chime",
+      "sound.beep": "Beeps",
       "unit.hours": "Hours",
       "unit.minutes": "Minutes",
       "unit.seconds": "Seconds",
@@ -261,10 +275,13 @@
   // fast enough that a whole hour is a couple of seconds of holding.
   const HOLD_DELAY_MS = 450;
   const HOLD_REPEAT_MS = 90;
-  // Every timer is closed by a temple bell, and the next one only starts once the bell has rung
-  // out — the chain deliberately has that pause in it rather than cutting straight over.
-  const BELL_SECONDS = 10;
-  const BELL_MS = BELL_SECONDS * 1000;
+  // The closing sound is a *warning*, not a segment: it is played inside the timer it belongs to,
+  // when this many seconds are left, and the next timer still starts the instant the current one
+  // ends. It used to be a ten-second phase of its own that ran *after* each timer, which made the
+  // bell an item in the chain — a thing the run head announced and the total had to account for —
+  // rather than simply a sound the timer makes as it runs out.
+  const CUE_SECONDS = 10;
+  const CUE_MS = CUE_SECONDS * 1000;
   let seq = 0;
   let chain = [];
   let capabilities = { persists: false, signIn: false, signedIn: false };
@@ -289,10 +306,10 @@
   // drifts with every missed frame and stops entirely in a backgrounded tab, which is exactly what
   // happens when the phone locks mid-yoga; a deadline is still correct when the tab wakes up.
   //
-  // `phase` is which half of a step the deadline belongs to: "step" is the timer itself, "bell" is
-  // the closing bell that follows it. One deadline covers both, so the pause is as drift-free as
-  // the countdown and a backgrounded tab walks out of it exactly the same way.
-  const run = { status: "idle", index: 0, phase: "step", endsAt: 0, remainingMs: 0, timerId: 0 };
+  // `cued` is whether this step's closing sound has already been played. It is a latch rather than
+  // a "is the remaining time under ten seconds" test, because the display is repainted five times a
+  // second and that test is true for fifty of those frames — the latch is what makes it one sound.
+  const run = { status: "idle", index: 0, endsAt: 0, remainingMs: 0, timerId: 0, cued: false };
 
 
   function uid() {
@@ -343,7 +360,7 @@
   function persistChain() {
     try {
       window.localStorage.setItem(CHAIN_KEY, JSON.stringify(chain.map(function (step) {
-        return { label: step.label, seconds: step.seconds, intro: step.intro };
+        return { label: step.label, seconds: step.seconds, intro: step.intro, sound: step.sound };
       })));
     } catch (_e) {
       /* storage full or unavailable: the chain simply is not restored next time */
@@ -370,6 +387,9 @@
           id: uid(),
           label: typeof step.label === "string" ? step.label.slice(0, 80) : "",
           intro: typeof step.intro === "string" ? step.intro.slice(0, MAX_STEP_INTRO) : "",
+          // A chain stored before the sound was choosable has no `sound` at all, and `soundId`
+          // answers the temple bell for it — which is exactly what those chains used to do.
+          sound: soundId(step.sound),
           seconds: clampSeconds(Number(step.seconds)),
         };
       }).filter(function (step) { return step.seconds > 0; });
@@ -434,41 +454,142 @@
     }
   }
 
-  // --- The closing bell ------------------------------------------------------
-  // A timer ends with a temple bell that rings for BELL_SECONDS, and the next timer only starts
-  // once it has finished. It replaces the two short beeps that used to mark a step boundary and the
-  // three that marked the end of the chain: a beep and then a ten-second bell is clutter, and the
-  // bell is the boundary now.
+  // --- The closing sound -----------------------------------------------------
+  // Ten seconds before a timer runs out it makes a sound, so someone on a mat with their eyes shut
+  // knows to start finishing. The sound is **per timer and optional** — a chain can have a temple
+  // bell on the sitting and nothing at all on the rest — and there are several to choose from,
+  // because one fixed sound is either right for what you are doing or an irritation for the whole
+  // session.
   //
-  // A struck bronze bell is a set of *inharmonic* partials over a long decay, so it is synthesised
-  // rather than shipped as an audio file — one sine with a slow release sounds like a synthesiser
-  // holding a note, and a 10-second recording would be a few hundred KB fetched over the network
-  // at exactly the moment the app must not be waiting for anything. The ratios below are the
-  // classic bell series (hum, prime, tierce, quint, nominal and two upper partials); each partial
-  // carries its own decay so the bright ones fall away first and the low hum is what rings on.
-  const BELL_FUNDAMENTAL = 220;
-  const BELL_PARTIALS = [
-    { ratio: 0.5, gain: 0.30, decay: 1.00 },
-    { ratio: 1.0, gain: 0.34, decay: 0.92 },
-    { ratio: 1.19, gain: 0.16, decay: 0.62 },
-    { ratio: 1.5, gain: 0.13, decay: 0.48 },
-    { ratio: 2.0, gain: 0.12, decay: 0.40 },
-    { ratio: 2.66, gain: 0.07, decay: 0.24 },
-    { ratio: 3.42, gain: 0.05, decay: 0.16 },
-  ];
+  // Every one of them is *synthesised* rather than shipped as an audio file, for the reason the
+  // temple bell was: a struck bronze bell is a set of **inharmonic** partials over a long decay, so
+  // one sine with a slow release sounds like a synthesiser holding a note; and a handful of
+  // ten-second recordings would be a megabyte fetched over the network at exactly the moment the
+  // app must not be waiting for anything. Each voice below is therefore a partial series — its
+  // ratios against a fundamental, each with its own gain and its own share of the total decay, so
+  // the bright partials fall away first and the low hum is what rings on.
+  const SOUND_IDS = ["none", "temple", "bowl", "handbell", "chime", "beep"];
+  const DEFAULT_SOUND = "temple";
 
-  // Kept so a pause or a reset can silence a bell that is still ringing; a ten-second tail that
-  // outlives the run it belongs to is the one way this sound could become annoying.
-  let bellVoice = null;
+  // `strikes` is how many times the voice is struck and how far apart, which is the whole
+  // difference between a bell (one strike) and a wind chime (several, at different pitches).
+  const SOUNDS = {
+    // The original: the classic bell series (hum, prime, tierce, quint, nominal and two upper
+    // partials). Its ten-second decay is exactly the lead time, so the tail lands on the finish.
+    temple: {
+      fundamental: 220,
+      seconds: 10,
+      strikeRatio: 5,
+      strikeGain: 0.25,
+      attack: 0.012,
+      vibrate: [400, 180, 400],
+      partials: [
+        { ratio: 0.5, gain: 0.30, decay: 1.00 },
+        { ratio: 1.0, gain: 0.34, decay: 0.92 },
+        { ratio: 1.19, gain: 0.16, decay: 0.62 },
+        { ratio: 1.5, gain: 0.13, decay: 0.48 },
+        { ratio: 2.0, gain: 0.12, decay: 0.40 },
+        { ratio: 2.66, gain: 0.07, decay: 0.24 },
+        { ratio: 3.42, gain: 0.05, decay: 0.16 },
+      ],
+    },
+    // A rubbed rim rather than a struck one: nearly harmonic partials, almost no strike, and a
+    // slow swell in. Quieter and rounder than the bell, for anything being done with eyes closed.
+    bowl: {
+      fundamental: 320,
+      seconds: 9,
+      strikeRatio: 3,
+      strikeGain: 0.05,
+      attack: 0.35,
+      vibrate: [300, 200, 300],
+      partials: [
+        { ratio: 1.0, gain: 0.34, decay: 1.00 },
+        { ratio: 2.0, gain: 0.16, decay: 0.72 },
+        { ratio: 2.72, gain: 0.10, decay: 0.50 },
+        { ratio: 4.0, gain: 0.07, decay: 0.34 },
+        { ratio: 5.4, gain: 0.04, decay: 0.20 },
+      ],
+    },
+    // A small handbell: the same inharmonic shape an octave and a half up, over in three seconds.
+    // The one to pick when the timer is short and a ten-second tail would outlast it.
+    handbell: {
+      fundamental: 660,
+      seconds: 3,
+      strikeRatio: 4,
+      strikeGain: 0.22,
+      attack: 0.006,
+      vibrate: [200, 120, 200],
+      partials: [
+        { ratio: 0.5, gain: 0.22, decay: 1.00 },
+        { ratio: 1.0, gain: 0.30, decay: 0.80 },
+        { ratio: 1.18, gain: 0.14, decay: 0.52 },
+        { ratio: 1.5, gain: 0.11, decay: 0.36 },
+        { ratio: 2.4, gain: 0.07, decay: 0.20 },
+      ],
+    },
+    // Four tubes struck in turn, a pentatonic run so no two land on a dissonance. Same voice as the
+    // handbell, thinner, and it is the sequence rather than the timbre that names it.
+    chime: {
+      fundamental: 523.25,
+      seconds: 2.6,
+      strikeRatio: 4,
+      strikeGain: 0.14,
+      attack: 0.005,
+      vibrate: [140, 120, 140, 120, 140],
+      strikes: [
+        { at: 0.00, ratio: 1.0, gain: 1.00 },
+        { at: 0.42, ratio: 1.2, gain: 0.85 },
+        { at: 0.84, ratio: 1.5, gain: 0.90 },
+        { at: 1.26, ratio: 2.0, gain: 0.75 },
+      ],
+      partials: [
+        { ratio: 1.0, gain: 0.26, decay: 1.00 },
+        { ratio: 2.76, gain: 0.10, decay: 0.55 },
+        { ratio: 5.4, gain: 0.05, decay: 0.28 },
+        { ratio: 8.9, gain: 0.03, decay: 0.14 },
+      ],
+    },
+    // Three plain tones. No timbre to like or dislike, which is the point: it is the choice for a
+    // kitchen or a workshop, where a bell reads as decoration and a beep reads as information.
+    beep: {
+      fundamental: 880,
+      seconds: 1.1,
+      strikeRatio: 0,
+      strikeGain: 0,
+      attack: 0.008,
+      vibrate: [120, 140, 120, 140, 120],
+      strikes: [
+        { at: 0.00, ratio: 1.0, gain: 1.0 },
+        { at: 0.32, ratio: 1.0, gain: 1.0 },
+        { at: 0.64, ratio: 1.0, gain: 1.0 },
+      ],
+      partials: [
+        { ratio: 1.0, gain: 0.28, decay: 0.22 },
+        { ratio: 2.0, gain: 0.06, decay: 0.14 },
+      ],
+    },
+  };
 
-  function stopBell() {
+  function soundId(value) {
+    return SOUND_IDS.indexOf(value) >= 0 ? value : DEFAULT_SOUND;
+  }
+
+  function stepSound(step) {
+    return soundId(step && step.sound);
+  }
+
+  // Kept so a pause or a reset can silence a sound that is still ringing; a ten-second tail that
+  // outlives the run it belongs to is the one way this could become annoying.
+  let soundVoice = null;
+
+  function stopSound() {
     const ctx = audioCtx;
-    if (!bellVoice || !ctx) {
-      bellVoice = null;
+    if (!soundVoice || !ctx) {
+      soundVoice = null;
       return;
     }
-    const voice = bellVoice;
-    bellVoice = null;
+    const voice = soundVoice;
+    soundVoice = null;
     try {
       const now = ctx.currentTime;
       voice.master.gain.cancelScheduledValues(now);
@@ -478,49 +599,38 @@
         try { node.stop(now + 0.22); } catch (_e) { /* already stopped */ }
       });
     } catch (_e) {
-      /* the bell is a nicety: never let silencing it break the run */
+      /* the sound is a nicety: never let silencing it break the run */
     }
   }
 
-  function ringBell() {
-    if (navigator.vibrate) {
-      try { navigator.vibrate([400, 180, 400]); } catch (_e) { /* ignore */ }
-    }
-    const ctx = ensureAudio();
-    if (!ctx) {
-      return;
-    }
-    stopBell();
-    const t0 = ctx.currentTime + 0.02;
-    const master = ctx.createGain();
-    // Every partial peaks at the same instant, so the sum of their gains is what reaches the
-    // output: 0.5 keeps the strike below clipping with the transient on top of it.
-    master.gain.setValueAtTime(0.5, t0);
-    master.connect(ctx.destination);
-    const nodes = [];
-
-    BELL_PARTIALS.forEach(function (partial) {
+  /** One strike of `spec` at `t0`, into `master`. Appends its nodes to `nodes`. */
+  function strikeVoice(ctx, spec, master, nodes, t0, frequency, level) {
+    spec.partials.forEach(function (partial) {
       // Two oscillators a fraction of a hertz apart per partial: real bells beat slowly as their
       // modes drift against each other, and a single oscillator per partial sounds sterile.
       [-0.6, 0.6].forEach(function (offset) {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = "sine";
-        osc.frequency.value = (BELL_FUNDAMENTAL * partial.ratio) + offset;
-        const decay = Math.max(0.4, BELL_SECONDS * partial.decay);
+        osc.frequency.value = (frequency * partial.ratio) + offset;
+        const decay = Math.max(0.12, spec.seconds * partial.decay);
         gain.gain.setValueAtTime(0.0001, t0);
-        gain.gain.exponentialRampToValueAtTime(partial.gain / 2, t0 + 0.012);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
+        gain.gain.exponentialRampToValueAtTime((partial.gain * level) / 2, t0 + spec.attack);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + spec.attack + decay);
         osc.connect(gain);
         gain.connect(master);
         osc.start(t0);
-        osc.stop(t0 + decay + 0.05);
+        osc.stop(t0 + spec.attack + decay + 0.05);
         nodes.push(osc);
       });
     });
 
-    // The strike itself: a short filtered noise burst. Without it the bell fades in rather than
-    // being hit, which is the difference between a bell and a drone.
+    // The strike itself: a short filtered noise burst. Without it a bell fades in rather than being
+    // hit, which is the difference between a bell and a drone. A bowl is rubbed and a beep is not
+    // struck at all, so both ask for (almost) none of it.
+    if (!spec.strikeGain) {
+      return;
+    }
     try {
       const length = Math.floor(ctx.sampleRate * 0.25);
       const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
@@ -533,10 +643,10 @@
       strike.buffer = buffer;
       const band = ctx.createBiquadFilter();
       band.type = "bandpass";
-      band.frequency.value = BELL_FUNDAMENTAL * 5;
+      band.frequency.value = frequency * (spec.strikeRatio || 4);
       band.Q.value = 0.8;
       const strikeGain = ctx.createGain();
-      strikeGain.gain.value = 0.25;
+      strikeGain.gain.value = spec.strikeGain * level;
       strike.connect(band);
       band.connect(strikeGain);
       strikeGain.connect(master);
@@ -545,8 +655,35 @@
     } catch (_e) {
       /* no strike transient: the partials alone still read as a bell */
     }
+  }
 
-    bellVoice = { master: master, nodes: nodes };
+  /** Play one of `SOUNDS`. `"none"` — and an unknown id — is silence, including no vibration. */
+  function playSound(which) {
+    const spec = SOUNDS[which];
+    if (!spec) {
+      return;
+    }
+    if (navigator.vibrate && spec.vibrate) {
+      try { navigator.vibrate(spec.vibrate); } catch (_e) { /* ignore */ }
+    }
+    const ctx = ensureAudio();
+    if (!ctx) {
+      return;
+    }
+    stopSound();
+    const t0 = ctx.currentTime + 0.02;
+    const master = ctx.createGain();
+    // Every partial of a strike peaks at the same instant, so the sum of their gains is what
+    // reaches the output: 0.5 keeps it below clipping with the transient on top of it.
+    master.gain.setValueAtTime(0.5, t0);
+    master.connect(ctx.destination);
+    const nodes = [];
+    const strikes = spec.strikes || [{ at: 0, ratio: 1, gain: 1 }];
+    strikes.forEach(function (strike) {
+      strikeVoice(ctx, spec, master, nodes, t0 + strike.at,
+        spec.fundamental * strike.ratio, strike.gain);
+    });
+    soundVoice = { master: master, nodes: nodes };
   }
 
   // --- Speaking the start of a timer -----------------------------------------
@@ -747,7 +884,20 @@
     return (chars / (INTRO_CHARS_PER_SECOND * INTRO_RATE)) * 1000;
   }
 
-  function stopIntro() {
+  /** Abandon the chunk sequencer without silencing the engine.
+   *
+   *  This is the half that matters when one reading **supersedes** another. A chunked reading is
+   *  driven by each utterance's `onend`, and `synth.cancel()` fires `onend` on the utterance it
+   *  cancels — so cancelling alone does not stop the sequence, it *advances* it, and the abandoned
+   *  reading carries on arriving one sentence at a time over whatever replaced it. Marking the
+   *  session cancelled and clearing its timeouts is what actually ends it.
+   *
+   *  Deliberately not `stopSpeech()`: both `say()` and `speakChunks()` already handle "the engine is
+   *  still talking" by cancelling and re-queueing 80 ms later, because Chrome drops an utterance
+   *  queued in the same tick as a cancel. Silencing the engine here would make `synth.speaking`
+   *  read false, that dance never happen, and the new announcement be the one Chrome drops.
+   */
+  function abandonIntro() {
     const session = introSession;
     introSession = null;
     if (session) {
@@ -755,6 +905,12 @@
       session.timeouts.forEach(function (id) { clearTimeout(id); });
       session.timeouts = [];
     }
+  }
+
+  /** Abandon the sequencer *and* silence the engine — for pause, reset and skip, where nothing is
+   *  going to be said next and the reading must simply stop. */
+  function stopIntro() {
+    abandonIntro();
     stopSpeech();
   }
 
@@ -851,7 +1007,9 @@
     try {
       if (synth.speaking || synth.pending) {
         // Same Chrome quirk as `say()`: an utterance queued in the same tick as a cancel is
-        // dropped. This path is rare — nothing should be talking when a run starts from idle.
+        // dropped. This is the ordinary path when one timer's reading supersedes the previous
+        // timer's, which is why `announceStart` abandons the old session without silencing the
+        // engine — the cancel has to happen here, with the re-queue behind it.
         synth.cancel();
         session.timeouts.push(window.setTimeout(function () { speakChunk(0); }, 80));
         return true;
@@ -884,12 +1042,21 @@
     const name = (step.label && step.label.trim()) || defaultLabel(index);
     const line = t("speak.start", { name: name, duration: spokenDuration(step.seconds) });
     const intro = (step.intro || "").trim();
+    // Supersede anything still being read — the previous timer's introduction, or the chain's.
+    // **Unconditionally**, before the branch. A chunked reading is driven by `onend`, and a bare
+    // `synth.cancel()` advances it rather than ending it, so the previous timer's guidance would
+    // arrive one sentence at a time over this one. It used to be ended by the closing bell at the
+    // end of every timer; the bell is no longer a phase between two timers, so a new timer starting
+    // is now the only thing that ends it — which is what it should always have been.
+    //
+    // `abandonIntro()`, not `stopIntro()`: the engine is left talking on purpose, so that `say()`
+    // and `speakChunks()` below take their "something is already speaking" path and re-queue 80 ms
+    // after the cancel. Silencing it here would make Chrome drop the announcement being queued.
+    abandonIntro();
     if (!intro) {
       say(line);
       return;
     }
-    // Supersede anything still being read — the previous timer's introduction, or the chain's.
-    stopIntro();
     const chunks = [{ text: line, gap: INTRO_GAP_MS, rate: 1 }].concat(chunkIntro(intro));
     if (!speakChunks(chunks)) {
       say(line);
@@ -1164,9 +1331,49 @@
       intro.appendChild(introName);
       intro.appendChild(introBox);
 
+      // What this timer plays when it is nearly out, and a button to hear it. Choosing between
+      // several sounds by name alone is guessing, and a preview is the only honest way to pick —
+      // it is also a click, which is the gesture a browser needs before it will let a page make
+      // any noise at all, so the AudioContext is usually already unlocked before Start is pressed.
+      const sound = document.createElement("div");
+      sound.className = "tm-item-sound";
+      const soundName = document.createElement("label");
+      soundName.className = "tm-item-sound-label";
+      soundName.textContent = t("step.sound");
+      soundName.title = t("step.soundHint");
+      const soundSelect = document.createElement("select");
+      soundSelect.className = "tm-item-sound-select";
+      soundSelect.id = "tm-sound-" + step.id;
+      soundName.setAttribute("for", soundSelect.id);
+      SOUND_IDS.forEach(function (id) {
+        const option = document.createElement("option");
+        option.value = id;
+        option.textContent = t("sound." + id);
+        soundSelect.appendChild(option);
+      });
+      soundSelect.value = stepSound(step);
+      soundSelect.addEventListener("change", function () {
+        step.sound = soundId(soundSelect.value);
+        persistChain();
+        // Hearing it the moment it is chosen is the whole point of the control; "none" is silence,
+        // and `playSound` treats it as such rather than needing a special case here.
+        playSound(step.sound);
+      });
+      const preview = document.createElement("button");
+      preview.type = "button";
+      preview.className = "tm-btn tm-btn-icon tm-item-sound-preview";
+      preview.textContent = "▶";
+      preview.setAttribute("aria-label", t("btn.preview"));
+      preview.title = t("btn.preview");
+      preview.addEventListener("click", function () { playSound(stepSound(step)); });
+      sound.appendChild(soundName);
+      sound.appendChild(soundSelect);
+      sound.appendChild(preview);
+
       li.appendChild(head);
       li.appendChild(dials);
       li.appendChild(total);
+      li.appendChild(sound);
       li.appendChild(intro);
       listEl.appendChild(li);
     });
@@ -1181,22 +1388,18 @@
       totalEl.textContent = "";
       return;
     }
-    // Both numbers, because the chain now really does take longer than the sum of its timers: one
-    // closing bell rings after each of them, and a total that quietly omitted five minutes of bells
-    // from a thirty-step chain would be the wrong number to plan a session around.
-    totalEl.textContent = t("chain.total", { time: fmtClock(chainTotal()), n: chain.length })
-      + " · " + t("chain.withBell", { time: fmtClock(chainTotal() + (chain.length * BELL_SECONDS)) });
+    // One number, again. The closing sound is played *inside* the timer it belongs to, so the chain
+    // takes exactly as long as its timers add up to — when the bell was a phase of its own it was
+    // not, and the total had to say so.
+    totalEl.textContent = t("chain.total", { time: fmtClock(chainTotal()), n: chain.length });
   }
 
   function syncItemStates() {
     const items = listEl.children;
     const live = run.status === "running" || run.status === "paused";
     for (let i = 0; i < items.length; i += 1) {
-      // During the closing bell the timer it belongs to is over, so it reads as done and nothing
-      // is highlighted as current — the bell is between two timers, not part of either.
-      const active = live && run.phase === "step" && i === run.index;
-      const done = run.status === "done"
-        || (live && (i < run.index || (run.phase === "bell" && i === run.index)));
+      const active = live && i === run.index;
+      const done = run.status === "done" || (live && i < run.index);
       items[i].classList.toggle("is-current", active);
       items[i].classList.toggle("is-done", done);
     }
@@ -1216,11 +1419,14 @@
 
   function renderRun() {
     const step = currentStep();
-    const ringing = run.phase === "bell" && (run.status === "running" || run.status === "paused");
+    const closing = run.cued && (run.status === "running" || run.status === "paused");
     runEl.classList.toggle("is-running", run.status === "running");
     runEl.classList.toggle("is-done", run.status === "done");
     runEl.classList.toggle("is-intro", run.status === "intro");
-    runEl.classList.toggle("is-bell", ringing);
+    // The last ten seconds of a timer, i.e. from the moment it enters that window — which is the
+    // moment its closing sound is played, when it has one. A timer with the sound turned off still
+    // gets it: it is the same fact, for anyone who has the volume down or cannot hear it.
+    runEl.classList.toggle("is-closing", closing);
 
     if (run.status === "done") {
       startLabel.textContent = t("btn.restart");
@@ -1248,12 +1454,11 @@
       startLabel.textContent = run.status === "running" ? t("btn.pause") : t("btn.resume");
       const name = (step && step.label) || defaultLabel(run.index);
       const prefix = run.status === "paused" ? t("now.paused") + " · " : "";
-      nowLabel.textContent = ringing
-        ? prefix + t("now.bell", { label: name })
-        : prefix + t("now.step", { n: run.index + 1, total: chain.length }) + " · " + name;
+      nowLabel.textContent = prefix + t("now.step", { n: run.index + 1, total: chain.length })
+        + " · " + name;
       const left = remainingMs();
       nowTime.textContent = fmtClock(left / 1000);
-      const span = ringing ? BELL_MS : (step ? step.seconds * 1000 : 0);
+      const span = step ? step.seconds * 1000 : 0;
       progress.style.width = span > 0 ? String(Math.min(100, ((span - left) / span) * 100)) + "%" : "0%";
       const next = chain[run.index + 1];
       nowMeta.textContent = next
@@ -1282,24 +1487,38 @@
 
   // One deadline crossing, as pure state: which boundary was passed, and nothing audible. The
   // sound is left to the caller because a tab that was throttled for a minute can cross several
-  // boundaries in one tick, and only the one it *lands* on should be heard — otherwise a phone
+  // boundaries in one tick, and only the timer it *lands* in should be heard — otherwise a phone
   // coming out of a pocket rings four bells on top of each other.
   function advanceOnce() {
-    if (run.phase === "step") {
-      run.phase = "bell";
-      run.endsAt += BELL_MS;
-      return "bell";
-    }
     if (run.index >= chain.length - 1) {
       run.status = "done";
       run.remainingMs = 0;
-      run.phase = "step";
       return "done";
     }
     run.index += 1;
-    run.phase = "step";
+    // The new timer has not sounded yet. Resetting the latch here rather than at the cue is what
+    // makes a chain of ten timers ring ten times and a chain walked through in one throttled tick
+    // ring at most once — the steps it skipped never get their latch tested.
+    run.cued = false;
     run.endsAt += chain[run.index].seconds * 1000;
     return "step";
+  }
+
+  // The closing sound of the timer that is running now, played once, when CUE_MS is left.
+  //
+  // A timer shorter than the lead time never has ten seconds left, so it sounds at its start
+  // instead of not at all: "as it runs out" is the promise, and for a five-second timer the whole
+  // of it is running out.
+  function maybeCue() {
+    if (run.status !== "running" || run.cued) {
+      return;
+    }
+    const step = currentStep();
+    if (!step || (run.endsAt - Date.now()) > CUE_MS) {
+      return;
+    }
+    run.cued = true;
+    playSound(stepSound(step));
   }
 
   function tick() {
@@ -1308,31 +1527,26 @@
     }
     // A while loop, not an if: a backgrounded tab can come back with several short steps already
     // elapsed, and each of them must be walked through rather than the chain resuming as if only
-    // one had passed. Advancing the deadline by the next span's length (rather than from "now")
-    // also keeps the whole chain — bells included — drift-free. The bell always adds ten seconds,
-    // so a zero-second step cannot spin this loop.
+    // one had passed. Advancing the deadline by the next step's length (rather than from "now")
+    // also keeps the whole chain drift-free.
     let landed = null;
     while (run.status === "running" && Date.now() >= run.endsAt) {
       landed = advanceOnce();
     }
-    if (landed === "bell") {
-      // The timer is over, so anything it was still saying is over with it — the bell must not
-      // have to compete with the tail of a long introduction.
-      stopIntro();
-      ringBell();
-    } else if (landed === "step") {
+    if (landed === "step") {
       announceStart(run.index);
     } else if (landed === "done") {
       stopTicking();
       releaseWakeLock();
     }
+    maybeCue();
     renderRun();
     syncItemStates();
   }
 
   function beginChain() {
     run.index = 0;
-    run.phase = "step";
+    run.cued = false;
     run.status = "running";
     run.endsAt = Date.now() + chain[0].seconds * 1000;
     startTicking();
@@ -1341,6 +1555,9 @@
     // speech on a phone; every later announcement in the chain then comes from a timer with no
     // gesture behind it. After an introduction, speech is already unlocked.
     announceStart(0);
+    // A first timer shorter than the lead time is already inside its own closing window, and
+    // waiting for the next repaint to notice would put the sound up to 200 ms late.
+    maybeCue();
   }
 
   function startRun() {
@@ -1361,7 +1578,7 @@
       // cancelling only the current utterance would leave its remaining sentences to arrive one
       // by one while the chain is paused.
       stopIntro();
-      stopBell();
+      stopSound();
       releaseWakeLock();
     } else if (run.status === "paused") {
       run.endsAt = Date.now() + run.remainingMs;
@@ -1373,9 +1590,9 @@
       // The introduction is read first and the chain waits for it. `speakIntro` answers false when
       // there is nothing to read or no engine to read it with, and then the chain starts exactly as
       // it always did — a missing capability disables only itself.
-      stopBell();
+      stopSound();
       run.index = 0;
-      run.phase = "step";
+      run.cued = false;
       run.remainingMs = 0;
       run.endsAt = 0;
       // Set before speaking, never after: the callback refuses to start a chain the user has since
@@ -1409,11 +1626,11 @@
   function resetRun() {
     stopTicking();
     stopIntro();
-    stopBell();
+    stopSound();
     releaseWakeLock();
     run.status = "idle";
     run.index = 0;
-    run.phase = "step";
+    run.cued = false;
     run.remainingMs = 0;
     run.endsAt = 0;
     note(introNote, "", false);
@@ -1422,11 +1639,12 @@
   }
 
   // --- Chain editing ---------------------------------------------------------
-  function addStep(seconds, label, intro) {
+  function addStep(seconds, label, intro, sound) {
     const step = {
       id: uid(),
       label: label || "",
       intro: intro || "",
+      sound: soundId(sound),
       seconds: clampSeconds(seconds === undefined ? 60 : seconds),
     };
     chain.push(step);
@@ -1442,6 +1660,7 @@
         id: uid(),
         label: typeof step.label === "string" ? step.label : "",
         intro: typeof step.intro === "string" ? step.intro.slice(0, MAX_STEP_INTRO) : "",
+        sound: soundId(step.sound),
         seconds: clampSeconds(Number(step.seconds)),
       };
     }).filter(function (step) { return step.seconds > 0; });
@@ -1739,6 +1958,7 @@
         return {
           label: step.label || defaultLabel(index),
           intro: (step.intro || "").slice(0, MAX_STEP_INTRO),
+          sound: stepSound(step),
           seconds: step.seconds,
         };
       });

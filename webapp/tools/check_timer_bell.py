@@ -1,11 +1,15 @@
-"""Drive the real Timer page in headless Chrome and verify the spoken introduction and the bell.
+"""Drive the real Timer page in headless Chrome and verify the spoken introduction and the sound.
 
-Two behaviours here cannot be checked by reading the code, and both are the kind that fail quietly:
+Three behaviours here cannot be checked by reading the code, and all of them are the kind that fail
+quietly:
 
 * every timer's **introduction** is read aloud when it starts, *after* the announcement and at a
   slower rate — a broken queue leaves the announcement working and silently drops the guidance;
-* every timer is closed by a **ten-second temple bell**, and the next timer only starts once it has
-  rung out — a regression here shows up as a chain that is simply a bit quicker than it should be.
+* every timer plays its **closing sound ten seconds before it ends**, inside the timer rather than
+  after it, so the next timer still starts the instant this one runs out — a regression here shows
+  up as a chain that is simply a bit longer than it should be, or as a sound nobody hears;
+* the sound is **per timer and optional** — `none` really is silent, and a different choice really
+  is a different sound.
 
 So the page is driven in a real browser. Chrome is spoken to straight over the DevTools protocol
 because this machine's npm registry needs credentials, which puts jsdom and Playwright out of
@@ -13,7 +17,7 @@ reach; `websockets` is already a dependency of the web app.
 
 Time is *frozen* and moved forward by the test rather than offset from the real clock: the round
 trips between steps are worth a second or two, and adding them to the deadline the page is counting
-to would make a correct bell look short. The page's own 200 ms repaint interval still runs on real
+to would make a correct cue look early. The page's own 200 ms repaint interval still runs on real
 time, so it is the repaint that walks the chain — exactly as on a phone coming out of a pocket.
 
 Usage — with the app already serving (``python app.py``):
@@ -45,16 +49,24 @@ DEBUG_PORT = int(os.environ.get("TIMER_CHECK_PORT", "9333"))
 PAGE = sys.argv[1] if len(sys.argv) > 1 else os.environ.get(
     "TIMER_BASE_URL", "http://localhost:8000/timer")
 
-# The bell, and the rate an introduction is read at. Both mirror `static/js/timer.js`; if either
+# The cue, and the rate an introduction is read at. Both mirror `static/js/timer.js`; if either
 # constant moves there, this test is where the change is meant to be noticed.
-BELL_SECONDS = 10
+CUE_SECONDS = 10
 INTRO_RATE = 0.78
 STEP_INTRO_MAX = 500
+# How many oscillators one strike of each voice builds: two per partial, once per strike. They are
+# what tells the sounds apart from the outside — a wrong count means the wrong sound was played.
+TEMPLE_OSCILLATORS = 7 * 2
+CHIME_OSCILLATORS = 4 * 2 * 4
 
-# Two timers, the first with an introduction and the second without, so both paths are covered.
+# Three timers, which is the smallest chain that covers every path: one long enough to have a real
+# ten-second cue *inside* it and an introduction to be read over, one with the sound turned off, and
+# one shorter than the lead time with a different sound.
 SEED_CHAIN = [
-    {"label": "Ngồi thiền", "seconds": 5, "intro": "Hít vào thật sâu, thở ra thật chậm."},
-    {"label": "Thư giãn", "seconds": 3, "intro": ""},
+    {"label": "Ngồi thiền", "seconds": 25, "sound": "temple",
+     "intro": "Hít vào thật sâu, thở ra thật chậm."},
+    {"label": "Thư giãn", "seconds": 6, "sound": "none", "intro": ""},
+    {"label": "Kết thúc", "seconds": 4, "sound": "chime", "intro": ""},
 ]
 
 PRELUDE = """
@@ -156,6 +168,12 @@ STATE_JS = """
       (b) => ({ value: b.value, placeholder: b.placeholder, maxLength: b.maxLength })),
     introLabels: Array.prototype.map.call(document.querySelectorAll(".tm-item-intro-label"),
       (s) => s.textContent),
+    sounds: Array.prototype.map.call(document.querySelectorAll(".tm-item-sound-select"),
+      (s) => ({ value: s.value,
+                options: Array.prototype.map.call(s.options, (o) => o.value),
+                labels: Array.prototype.map.call(s.options, (o) => o.textContent) })),
+    soundLabels: Array.prototype.map.call(document.querySelectorAll(".tm-item-sound-label"),
+      (s) => s.textContent),
     spoken: window.__spoken,
     audio: window.__audio,
     errors: window.__errors,
@@ -216,10 +234,10 @@ def find_browser() -> str:
 
 
 async def run(cdp):
-    print(f"\n1. {PAGE} loads and every timer carries an introduction field")
+    print(f"\n1. {PAGE} loads, and every timer carries an introduction and a sound")
     state = await cdp.state()
     check("no page errors", state["errors"] == [], str(state["errors"]))
-    check("two introduction boxes", len(state["intros"]) == 2, str(len(state["intros"])))
+    check("three introduction boxes", len(state["intros"]) == 3, str(len(state["intros"])))
     check("the seeded introduction is shown",
           state["intros"][0]["value"] == SEED_CHAIN[0]["intro"], state["intros"][0]["value"])
     check("the field is capped at 500", state["intros"][0]["maxLength"] == STEP_INTRO_MAX,
@@ -228,8 +246,20 @@ async def run(cdp):
           state["introLabels"][0])
     check("the placeholder says it is read slowly",
           "đọc chậm" in state["intros"][0]["placeholder"], state["intros"][0]["placeholder"])
-    check("the total names both the timers and the bells",
-          "00:00:08" in state["total"] and "00:00:28" in state["total"], state["total"])
+    check("three sound pickers", len(state["sounds"]) == 3, str(len(state["sounds"])))
+    check("each timer keeps its own choice",
+          [s["value"] for s in state["sounds"]] == ["temple", "none", "chime"],
+          str([s["value"] for s in state["sounds"]]))
+    check("the sound can be turned off", "none" in state["sounds"][0]["options"],
+          str(state["sounds"][0]["options"]))
+    check("there are several to choose from", len(state["sounds"][0]["options"]) >= 4,
+          str(len(state["sounds"][0]["options"])))
+    check("and the temple bell is one of them",
+          "Chuông chùa" in state["sounds"][0]["labels"], str(state["sounds"][0]["labels"]))
+    check("the picker says when it plays",
+          state["soundLabels"][0] == "Âm báo sắp hết giờ", state["soundLabels"][0])
+    check("the total is the timers' own total, with nothing added",
+          "00:00:35" in state["total"] and "chuông" not in state["total"].lower(), state["total"])
 
     print("\n2. Start speaks the announcement, then the introduction slowly")
     await cdp.js("document.getElementById('tm-start').click()")
@@ -248,59 +278,84 @@ async def run(cdp):
           spoken[1]["voice"] == "Microsoft HoaiMy Online (Natural) - Vietnamese",
           str(spoken[1]["voice"]))
     check("spoken in the interface language", spoken[0]["lang"] == "vi-VN", spoken[0]["lang"])
-    check("the first timer is running", "Bước 1/2" in state["nowLabel"], state["nowLabel"])
+    check("the first timer is running", "Bước 1/3" in state["nowLabel"], state["nowLabel"])
+    check("and nothing has sounded yet", state["audio"]["oscillators"] == 0,
+          str(state["audio"]["oscillators"]))
 
-    print("\n3. The timer ends into a ten-second closing bell")
-    before = state["audio"]["oscillators"]
-    await cdp.advance(5)
+    print("\n3. Eleven seconds from the end, the timer is still silent")
+    await cdp.advance(14)
     state = await cdp.state()
-    check("the run head says it is the closing bell",
-          "Chuông kết thúc" in state["nowLabel"], state["nowLabel"])
-    check("it counts ten seconds down", state["nowTime"] in ("00:00:10", "00:00:09"),
-          state["nowTime"])
-    check("the bell phase is marked on the run head", "is-bell" in state["runClass"],
+    check("nothing has sounded", state["audio"]["oscillators"] == 0,
+          str(state["audio"]["oscillators"]))
+    check("and the run head is not marked closing", "is-closing" not in state["runClass"],
           state["runClass"])
-    check("a bell was struck, not a beep", state["audio"]["oscillators"] - before == 14,
-          str(state["audio"]["oscillators"] - before))
-    check("with a strike transient", state["audio"]["buffers"] >= 1,
-          str(state["audio"]["buffers"]))
-    check("the finished timer reads as done", "is-done" in (state["item0"] or ""), state["item0"])
-    check("nothing is current during the bell",
-          "is-current" not in (state["item0"] or "") and "is-current" not in (state["item1"] or ""),
-          f'{state["item0"]} | {state["item1"]}')
-    check("the introduction was cut off with the timer", state["spoken"] == spoken,
-          "no new utterance during the bell")
 
-    print("\n4. The next timer starts only after the bell has rung out")
-    await cdp.advance(BELL_SECONDS - 1)
-    state = await cdp.state()
-    check("still ringing a second before the end", "Chuông kết thúc" in state["nowLabel"],
-          state["nowLabel"])
-    check("and the next timer has not started", len(state["spoken"]) == 2,
-          str(len(state["spoken"])))
+    print("\n4. Ten seconds from the end, the temple bell rings inside the timer")
     await cdp.advance(1.5)
     state = await cdp.state()
-    check("then the second timer starts", "Bước 2/2" in state["nowLabel"], state["nowLabel"])
+    check("a bell was struck, not a beep", state["audio"]["oscillators"] == TEMPLE_OSCILLATORS,
+          str(state["audio"]["oscillators"]))
+    check("with a strike transient", state["audio"]["buffers"] >= 1,
+          str(state["audio"]["buffers"]))
+    check("the timer is still the one running", "Bước 1/3" in state["nowLabel"],
+          state["nowLabel"])
+    check("it is still counting its own seconds down",
+          state["nowTime"] in ("00:00:10", "00:00:09"), state["nowTime"])
+    check("the run head is marked closing", "is-closing" in state["runClass"], state["runClass"])
+    check("the timer still reads as current, not done",
+          "is-current" in (state["item0"] or "") and "is-done" not in (state["item0"] or ""),
+          state["item0"])
+    check("the introduction was not cut off by it", state["spoken"] == spoken,
+          "no new utterance at the cue")
+
+    print("\n5. It rings once, not on every repaint")
+    await cdp.advance(4)
+    state = await cdp.state()
+    check("still one bell five seconds later",
+          state["audio"]["oscillators"] == TEMPLE_OSCILLATORS, str(state["audio"]["oscillators"]))
+
+    print("\n6. The next timer starts the instant this one ends — there is no pause")
+    await cdp.advance(5.6)
+    state = await cdp.state()
+    check("the second timer is running", "Bước 2/3" in state["nowLabel"], state["nowLabel"])
     check("it is announced", len(state["spoken"]) == 3, str(len(state["spoken"])))
     check("with no introduction of its own",
           state["spoken"][2]["rate"] == 1 and "Thư giãn" in state["spoken"][2]["text"],
           state["spoken"][2]["text"])
+    check("the finished timer reads as done", "is-done" in (state["item0"] or ""), state["item0"])
+    # Six seconds is *under* the ten-second lead, so the new timer is already inside its own closing
+    # window the moment it starts. The marker follows the timer that is running, not the sound that
+    # was played, which is why it is still on here and was off at the top of the 25-second one.
+    check("the marker follows the new timer, which starts inside its own last ten seconds",
+          "is-closing" in state["runClass"], state["runClass"])
 
-    print("\n5. The last timer is closed by a bell too, and then the chain is done")
+    print("\n7. A timer whose sound is 'none' is silent, even though it is inside the lead time")
     before = state["audio"]["oscillators"]
-    await cdp.advance(3)
+    await cdp.advance(1)
     state = await cdp.state()
-    check("the last timer also ends on the bell", "Chuông kết thúc" in state["nowLabel"],
+    check("six seconds is under the ten-second lead", "Bước 2/3" in state["nowLabel"],
           state["nowLabel"])
-    check("a second bell was struck", state["audio"]["oscillators"] - before == 14,
-          str(state["audio"]["oscillators"] - before))
-    await cdp.advance(BELL_SECONDS + 0.5)
-    state = await cdp.state()
-    check("the chain finishes after it", state["nowLabel"] == "Đã xong toàn bộ chuỗi",
-          state["nowLabel"])
-    check("and offers to run again", state["startLabel"] == "Chạy lại", state["startLabel"])
+    check("and it made no sound at all", state["audio"]["oscillators"] == before,
+          f'{before} -> {state["audio"]["oscillators"]}')
 
-    print("\n6. A tab asleep through the whole chain lands on one bell, not four")
+    print("\n8. A short timer with a sound plays it at its start, and it is a different sound")
+    await cdp.advance(5.1)
+    state = await cdp.state()
+    check("the last timer is running", "Bước 3/3" in state["nowLabel"], state["nowLabel"])
+    check("the wind chime played, not the bell",
+          state["audio"]["oscillators"] - before == CHIME_OSCILLATORS,
+          str(state["audio"]["oscillators"] - before))
+    before = state["audio"]["oscillators"]
+
+    print("\n9. The chain ends the moment the last timer does")
+    await cdp.advance(4.2)
+    state = await cdp.state()
+    check("the chain is finished", state["nowLabel"] == "Đã xong toàn bộ chuỗi", state["nowLabel"])
+    check("and offers to run again", state["startLabel"] == "Chạy lại", state["startLabel"])
+    check("nothing sounded after the last timer", state["audio"]["oscillators"] == before,
+          f'{before} -> {state["audio"]["oscillators"]}')
+
+    print("\n10. A tab asleep through the whole chain lands on no stacked sounds")
     await cdp.js("document.getElementById('tm-reset').click()")
     await cdp.js("window.__spoken = []; window.__audio.oscillators = 0; window.__audio.buffers = 0")
     await cdp.js("document.getElementById('tm-start').click()")
@@ -308,16 +363,16 @@ async def run(cdp):
     await cdp.advance(120)
     state = await cdp.state()
     check("it ends up done", state["nowLabel"] == "Đã xong toàn bộ chuỗi", state["nowLabel"])
-    check("no bell was stacked on another", state["audio"]["oscillators"] == 0,
+    check("no sound was stacked on another", state["audio"]["oscillators"] == 0,
           str(state["audio"]["oscillators"]))
 
-    print("\n7. Reset silences a bell that is still ringing")
+    print("\n11. Reset silences a sound that is still ringing")
     await cdp.js("document.getElementById('tm-reset').click()")
     await cdp.js("document.getElementById('tm-start').click()")
     await asyncio.sleep(0.3)
-    await cdp.advance(5)
+    await cdp.advance(15.5)
     state = await cdp.state()
-    check("the bell is ringing", "is-bell" in state["runClass"], state["runClass"])
+    check("the bell is ringing", "is-closing" in state["runClass"], state["runClass"])
     stops_before = state["audio"]["stops"]
     await cdp.js("document.getElementById('tm-reset').click()")
     await asyncio.sleep(0.3)
@@ -326,7 +381,25 @@ async def run(cdp):
           f'{stops_before} -> {state["audio"]["stops"]}')
     check("and the run head is idle again", state["nowLabel"] == "Chưa chạy", state["nowLabel"])
 
-    print("\n8. Typing an introduction is remembered across a reload")
+    print("\n12. The sound can be previewed and changed, and the choice is remembered")
+    before = state["audio"]["oscillators"]
+    await cdp.js("document.querySelectorAll('.tm-item-sound-preview')[0].click()")
+    await asyncio.sleep(0.3)
+    state = await cdp.state()
+    check("preview plays it without running the chain",
+          state["audio"]["oscillators"] - before == TEMPLE_OSCILLATORS,
+          str(state["audio"]["oscillators"] - before))
+    check("and the chain is still idle", state["nowLabel"] == "Chưa chạy", state["nowLabel"])
+    await cdp.js("""(() => {
+      const sel = document.querySelectorAll('.tm-item-sound-select')[1];
+      sel.value = 'handbell';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()""")
+    await asyncio.sleep(0.2)
+    stored = await cdp.js("window.localStorage.getItem('timer-chain')")
+    check("the choice reaches localStorage", '"handbell"' in (stored or ""), (stored or "")[:200])
+
+    print("\n13. Typing an introduction is remembered across a reload, and so is the sound")
     await cdp.js("""(() => {
       const box = document.querySelectorAll('.tm-item-intro-box')[1];
       box.value = 'Nằm xuống và buông lỏng toàn thân.';
@@ -341,18 +414,25 @@ async def run(cdp):
     check("and comes back on reload",
           state["intros"][1]["value"] == "Nằm xuống và buông lỏng toàn thân.",
           state["intros"][1]["value"])
+    check("with the sound it was given",
+          [s["value"] for s in state["sounds"]] == ["temple", "handbell", "chime"],
+          str([s["value"] for s in state["sounds"]]))
 
-    print("\n9. English reads the same fields in English")
+    print("\n14. English reads the same fields in English")
     await cdp.js("document.querySelector('.tm-lang-btn[data-lang=\\'en\\']').click()")
     await asyncio.sleep(0.3)
     state = await cdp.state()
     check("the field is labelled in English",
           state["introLabels"][0] == "This timer's introduction", state["introLabels"][0])
-    check("the total says 'With closing bells'", "With closing bells" in state["total"],
-          state["total"])
+    check("so is the sound picker", state["soundLabels"][0] == "End-of-timer sound",
+          state["soundLabels"][0])
+    check("and the sounds themselves", "Temple bell" in state["sounds"][0]["labels"],
+          str(state["sounds"][0]["labels"]))
+    check("the total says only Total", state["total"].startswith("Total:")
+          and "bell" not in state["total"].lower(), state["total"])
     check("no errors anywhere in the run", state["errors"] == [], str(state["errors"]))
 
-    print("\n10. The chain's own introduction still gates the chain (it is a separate feature)")
+    print("\n15. The chain's own introduction still gates the chain (it is a separate feature)")
     await cdp.js("document.querySelector('.tm-lang-btn[data-lang=\\'vi\\']').click()")
     await cdp.js("""(() => {
       const box = document.getElementById('tm-intro');
@@ -371,7 +451,7 @@ async def run(cdp):
           json.dumps(state["spoken"], ensure_ascii=False))
     await asyncio.sleep(1.5)
     state = await cdp.state()
-    check("then the first timer starts", "Bước 1/2" in state["nowLabel"], state["nowLabel"])
+    check("then the first timer starts", "Bước 1/3" in state["nowLabel"], state["nowLabel"])
     check("its own introduction is read after its announcement",
           [item["rate"] for item in state["spoken"]][-2:] == [1, INTRO_RATE],
           json.dumps([item["rate"] for item in state["spoken"]]))
