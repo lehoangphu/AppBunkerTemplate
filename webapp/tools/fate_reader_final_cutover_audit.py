@@ -46,8 +46,8 @@ from fate_reader import (  # noqa: E402
     annual as an, api, canon, claims as fr_claims, composition as cmp,
     composition_registry as creg, decade as dec, natal_synthesis as nsyn,
     palace_context as pc, pattern_ontology as po, pattern_registry_v2 as pr2, pdf,
-    period_context as pctx, qualification as qual, relevance as rel, reportability as rp,
-    snapshot as sn, sources, topics, tuvi,
+    period_context as pctx, product_interpretation as fr_product, qualification as qual,
+    relevance as rel, reportability as rp, snapshot as sn, sources, topics, tuvi,
 )
 
 #: The regression corpus. The first entry is the fixture: the chart whose PDF is the main review
@@ -771,11 +771,21 @@ def _claim_source_status(claim, declared: dict) -> tuple[str, set[str]]:
         if source_id in declared["derivation"]:
             ranked.append("LOCKED")
             continue
+        # The third authority. `UNSUPPORTED` means nobody approved the sentence; a rule in
+        # FR_PRODUCT_INTERPRETATION_POLICY was approved, by a named and versioned product decision
+        # rather than by an edition and a page. Before this branch existed the audit reported 41
+        # correct claims as unlicensed assertions — the sort of false alarm that trains a reader to
+        # skim past a true one.
+        if source_id == fr_product.POLICY_ID:
+            ranked.append("PRODUCT_POLICY")
+            continue
         unknown.add(source_id)
     if "CONFLICT" in ranked:
         return "CONFLICT", unknown
     if "SOURCE_PENDING" in ranked:
         return "SOURCE_PENDING", unknown
+    if "PRODUCT_POLICY" in ranked:
+        return "PRODUCT_POLICY", unknown
     if ranked:
         return "LOCKED", unknown
     return "UNSUPPORTED", unknown

@@ -498,6 +498,15 @@ PROVENANCE_LOCKED = "LOCKED"
 PROVENANCE_PENDING = "SOURCE_PENDING"
 PROVENANCE_CONFLICT = "CONFLICT"
 PROVENANCE_UNSUPPORTED = "UNSUPPORTED"
+#: The product policy's own class. It exists because ``UNSUPPORTED`` already means something
+#: specific — *nobody approved this* — and a rule in :mod:`fate_reader.product_interpretation` was
+#: approved, by a named and versioned product decision rather than by a page number.
+#:
+#: Without it the two were indistinguishable, and the existing cutover audit reported **41 correct,
+#: intended claims** as unlicensed assertions on the very first run after Product Interpretation V1
+#: shipped. That is a true sentence in the wrong category, and it is precisely how a real leak comes
+#: to be ignored: an audit whose alarm is known to be wrong stops being read.
+PROVENANCE_PRODUCT_POLICY = "PRODUCT_POLICY"
 
 #: A **derivation** source is deterministic and carries no edition or page: the user's own birth
 #: data, the period engine, the palace rotation. There is no text to verify it against, so it is
@@ -544,6 +553,8 @@ def source_provenance(source_id: str) -> str:
             getattr(record, "review_status", ""), PROVENANCE_PENDING)
     if source_id in derivation_source_ids():
         return PROVENANCE_LOCKED
+    if source_id == product_interpretation.POLICY_ID:
+        return PROVENANCE_PRODUCT_POLICY
     return PROVENANCE_UNSUPPORTED
 
 
@@ -563,6 +574,7 @@ def claim_provenance(claim: "ApprovedClaim") -> dict:
     unknown: list[str] = []
     via_doctrine = False
     via_derivation = False
+    via_product_policy = False
     for source_id in source_ids:
         record = sources.SOURCES.get(source_id)
         if record is not None:
@@ -574,6 +586,10 @@ def claim_provenance(claim: "ApprovedClaim") -> dict:
             via_derivation = True
             ranked.append(PROVENANCE_LOCKED)
             continue
+        if source_id == product_interpretation.POLICY_ID:
+            via_product_policy = True
+            ranked.append(PROVENANCE_PRODUCT_POLICY)
+            continue
         unknown.append(source_id)
     if unknown:
         status = PROVENANCE_UNSUPPORTED
@@ -581,11 +597,17 @@ def claim_provenance(claim: "ApprovedClaim") -> dict:
         status = PROVENANCE_CONFLICT
     elif PROVENANCE_PENDING in ranked:
         status = PROVENANCE_PENDING
+    elif PROVENANCE_PRODUCT_POLICY in ranked:
+        # Ranked below LOCKED and above UNSUPPORTED, deliberately. A claim mixing a locked source
+        # with the product policy is *not* fully locked, and reporting it as locked would be the
+        # quiet upgrade this whole layer exists to prevent.
+        status = PROVENANCE_PRODUCT_POLICY
     elif ranked:
         status = PROVENANCE_LOCKED
     else:
         status = PROVENANCE_UNSUPPORTED
     return {"status": status, "viaDoctrine": via_doctrine, "viaDerivation": via_derivation,
+            "viaProductPolicy": via_product_policy,
             "sourceIds": list(source_ids), "unknownSourceIds": sorted(unknown)}
 
 
@@ -1732,7 +1754,12 @@ def _product_interpretation_claims(chart: dict, snapshot_id: str) -> list[Approv
             fact_ids=firing.fact_ids,
             rule_id=firing.rule_id,
             rule_version=rule.rule_version,
-            source_ids=(),
+            # Name what licensed it. This was empty, on the reasoning that the rule id is recognised
+            # as belonging to the product registry before any provenance check — which is true of
+            # :func:`interpretation_publishable` and false of everything else that reads a claim.
+            # ``claim_provenance`` returns ``UNSUPPORTED`` for a claim with no source id at all, so
+            # the audit had no way to tell an approved product claim from an unlicensed one.
+            source_ids=(product_interpretation.POLICY_ID,),
             layer_signature={"layer": synthesis.LAYER_SIGNATURE_NATAL},
             snapshot_id=snapshot_id,
         ))
