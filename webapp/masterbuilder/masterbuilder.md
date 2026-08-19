@@ -684,6 +684,7 @@ webapp/masterbuilder/
 ../tools/check_masterbuilder_dispatch.py # dev-only: stall detection (stalled/unservedModels across every surface) + the claim-recovery response shape
 ../tools/check_masterbuilder_email.py   # dev-only Playwright check: the ACS email failover banner (healthy / failed over / all down), plus the server-side rule that `serving` is null when every resource is cooling
 ../tools/check_masterbuilder_loading.py # dev-only Playwright check: the loading screen paints with no stylesheet, animates, clears, and the second load is served entirely from the service worker's boot cache
+../tools/check_masterbuilder_paint.py  # dev-only Playwright check: the app stylesheet is non-render-blocking, first paint beats it, the screen lifts only once it has applied, and the failsafe frees the app when it never arrives
 ../static/sw.js                         # platform service worker — carries the opt-in `cache-boot-assets` message this app uses
 ../../.github/workflows/masterbuilder-watchdog.yml  # off-machine: fails every 15 min when the queue is stalled or backing up
 ```
@@ -1184,18 +1185,80 @@ Verified end to end by reloading with **every** `/masterbuilder/static/` request
 network: the stylesheet still applies, and clicking the Queue tab still opens its panel — which only
 the 109 KB script can do.
 
+### …and it was still not enough: a render-blocking stylesheet blocks the loading screen too
+
+The section above names the real constraint — "nothing paints, this screen included, until
+`masterbuilder.css` has arrived" — and then tries to solve it by making that stylesheet **local**.
+That shortens the wait; it does not remove it, because **the paint is still gated on the
+stylesheet**. It was reported as still taking about two seconds, and it was measured doing exactly
+that: with the stylesheet stalled by 2 s, first contentful paint landed at **2064 ms**. The screen
+was in the DOM, fully styled from inline CSS, and unpaintable — the browser had nowhere to draw it.
+
+Caching cannot fix that, for three reasons that all bite on the open the user actually complains
+about:
+
+- the **first** load of a deployment is always a cache miss, and so is the first ever open;
+- a cached answer still comes *through the service worker*, which has to boot first — which is why
+  **navigation preload** is now enabled in `sw.js`;
+- a render-blocking stylesheet blocks first paint whether it takes 800 ms or 8 ms.
+
+So the stylesheet is now fetched **without blocking rendering**:
+
+```html
+<link rel="stylesheet" media="print" onload="this.media='all'" href="…/masterbuilder.css" />
+<noscript><link rel="stylesheet" href="…/masterbuilder.css" /><style>.mb-loading{display:none!important}</style></noscript>
+```
+
+`media="print"` is how a stylesheet is fetched at normal priority without blocking rendering; the
+`onload` handler promotes it to `all` the moment it lands. The `<noscript>` copy keeps the app styled
+with JavaScript off, where that handler never runs — and hides the loading screen there, since
+nothing would ever lift it.
+
+**That inverts what the loading screen is for, and the dismissal had to follow.** It is no longer
+just covering a slow boot; it is covering the *unstyled* page that a non-blocking stylesheet
+necessarily exposes. So `hide()` no longer clears the screen when the app has booted — it waits
+until the stylesheet has **genuinely applied**. `masterbuilder.css` sets `--mb-css: 1` on `:root` and
+the bootstrap polls for it (with `setTimeout`, not `requestAnimationFrame`, which does not fire in a
+background tab). That sentinel is the honest test: true only once the CSSOM really contains those
+rules, whether they came from the network or from `proto-boot-v1`.
+
+Waiting on a stylesheet creates one new way to fail, so note which backstop does what:
+
+| Path | Waits for the stylesheet? |
+| ---- | ------------------------- |
+| `window.mbLoading.done()` (masterbuilder.js) | yes, up to `STYLE_WAIT_MS` (5 s) |
+| `window.load` | yes, same ceiling |
+| **12 s failsafe** | **no — it calls `finish()` directly** |
+
+The failsafe deliberately bypasses the wait. A hard release that could itself be held up waiting for
+a stylesheet that is never coming is not a hard release, and a loading screen must never be able to
+become the outage.
+
+Measured with the stylesheet stalled by 2 s: the screen is on glass while it is still in flight, and
+first paint beats it by **~1916 ms**. Reverting only the `media="print"` attribute puts first paint
+straight back to 2064 ms, which is the counterfactual worth keeping in mind before anyone "tidies"
+that link back to an ordinary one.
+
 ### Verifying it
 
 ```powershell
 pip install playwright && playwright install chromium   # dev-only, not in requirements.txt
 python app.py                                           # in another shell, e.g. PORT=9021
 python tools\check_masterbuilder_loading.py http://127.0.0.1:9021
+python tools\check_masterbuilder_paint.py   http://127.0.0.1:9021
 ```
 
-15 assertions across four claims: it renders with no stylesheet at all, it is up while the script is
-still in flight, the text really moves and the screen really clears, and the second load touches the
-network for nothing. Run it against `http://127.0.0.1` — a service worker needs a secure context, and
-a LAN address is not one.
+`check_masterbuilder_loading.py` — 15 assertions across four claims: it renders with no stylesheet at
+all, it is up while the script is still in flight, the text really moves and the screen really
+clears, and the second load touches the network for nothing.
+
+`check_masterbuilder_paint.py` — the half above: with the stylesheet stalled 2 s the screen covers
+the viewport and its animated wordmark is rendered, `renderBlockingStatus` is **not** `blocking`,
+first paint beats the stylesheet, the screen lifts only once `--mb-css` is set, and — with the
+stylesheet **aborted outright** — the 12 s failsafe still frees the app.
+
+Run both against `http://127.0.0.1` — a service worker needs a secure context, and a LAN address is
+not one.
 
 ## Dispatch — how an agent is given work
 

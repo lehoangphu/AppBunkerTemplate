@@ -1,6 +1,16 @@
 /* MasterBuilder dashboard. Builds on the shared design tokens in static/css/style.css; every class
    is prefixed .mb- so styles cannot leak between apps. */
 
+:root {
+  /* The signal that this stylesheet has actually applied. The page loads it *without* blocking
+     first paint (see templates/masterbuilder/index.html), which is what lets the loading screen
+     appear on HTML arrival — so the loading screen has to wait for something observable before it
+     uncovers the app, or it would reveal the unstyled page. A custom property is the honest test:
+     it is true only once the CSSOM really contains these rules, whether they came from the network
+     or the service worker's boot cache. */
+  --mb-css: 1;
+}
+
 .mb {
   /* `.shell` is a flex column that does not stretch its children, so `main` is shrink-to-fit: it
      takes its *max-content* width and clamps it at 44rem. On a 360px phone that meant a 596px main

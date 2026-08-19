@@ -111,7 +111,24 @@
     50%      { opacity: 1; }
   }
 </style>
-<link rel="stylesheet" href="{{ url_for('masterbuilder.static', filename='css/masterbuilder.css') }}" />
+{# masterbuilder.css is fetched *without blocking rendering*, and that is what finally lets the
+   screen above paint on time. Inlining its CSS (done here already) removes the loading screen's own
+   round trip, but a render-blocking <link> blocks first paint for the whole document — so the
+   browser still could not draw the inlined screen until 33 KB of app stylesheet had arrived. That
+   is why reopening the app was still a blank couple of seconds after the screen was added: not a
+   missing loading screen, a stylesheet nobody could paint around.
+
+   `media="print"` is how a stylesheet is fetched at normal priority without blocking rendering; the
+   onload handler promotes it to `all` the moment it lands. The <noscript> copy keeps the app fully
+   styled with JavaScript off, where that handler never runs. The loading screen covers the unstyled
+   intermediate state, and only lifts once the stylesheet has genuinely applied — see `styled()`
+   below. #}
+<link rel="stylesheet" media="print" onload="this.media='all'"
+  href="{{ url_for('masterbuilder.static', filename='css/masterbuilder.css') }}" />
+<noscript>
+  <link rel="stylesheet" href="{{ url_for('masterbuilder.static', filename='css/masterbuilder.css') }}" />
+  <style>.mb-loading { display: none !important; }</style>
+</noscript>
 {% endblock %}
 
 {% block content %}
@@ -143,11 +160,24 @@
     if (!el) return;
 
     var MIN_VISIBLE_MS = 420;   // below this the animation reads as a flicker, not a loading screen
+    var STYLE_WAIT_MS = 5000;   // ceiling on waiting for a stylesheet that no longer blocks paint
     var FAILSAFE_MS = 12000;    // this screen must never be able to trap the page behind it
     var started = Date.now();
     var hidden = false;
+    var waiting = false;
 
-    function hide() {
+    // masterbuilder.css no longer blocks rendering, which is what lets this screen paint on time —
+    // and is exactly why lifting it is no longer safe the moment the app has booted. Uncovering
+    // before the stylesheet has applied would reveal the unstyled page this screen exists to hide.
+    // `--mb-css` is the sentinel masterbuilder.css sets, and it is the honest test: it is true only
+    // once the CSSOM really contains those rules, whether they came from the network or the service
+    // worker's boot cache.
+    function styled() {
+      return getComputedStyle(document.documentElement)
+        .getPropertyValue("--mb-css").trim() === "1";
+    }
+
+    function finish() {
       if (hidden) return;
       hidden = true;
       window.setTimeout(function () {
@@ -156,14 +186,27 @@
       }, Math.max(0, MIN_VISIBLE_MS - (Date.now() - started)));
     }
 
+    function hide() {
+      if (hidden || waiting) return;
+      waiting = true;
+      var giveUpAt = Date.now() + STYLE_WAIT_MS;
+      // setTimeout rather than requestAnimationFrame: rAF does not fire in a background tab, so an
+      // app restored from one would stay covered indefinitely.
+      (function whenStyled() {
+        if (styled() || Date.now() >= giveUpAt) { finish(); return; }
+        window.setTimeout(whenStyled, 32);
+      })();
+    }
+
     // masterbuilder.js calls this the moment the dashboard has finished booting.
     window.mbLoading = { done: hide, startedAt: started };
 
     // Two backstops, because a loading screen that outlives its app is worse than none: `load`
     // covers a boot that threw before calling done(), and the timer covers a `load` that never
-    // fires because some subresource stalled.
+    // fires because some subresource stalled. The timer calls finish() rather than hide(), so the
+    // hard release cannot itself be held up waiting for a stylesheet that is never coming.
     window.addEventListener("load", function () { window.setTimeout(hide, 80); });
-    window.setTimeout(hide, FAILSAFE_MS);
+    window.setTimeout(finish, FAILSAFE_MS);
 
     // --- Keep the boot assets locally --------------------------------------------------------
     // First load pays for masterbuilder.css/js over the network; from then on the service worker

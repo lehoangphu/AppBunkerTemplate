@@ -37,16 +37,24 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter((k) => k !== CACHE_VERSION && k !== BOOT_CACHE)
-            .map((k) => caches.delete(k))
-        )
-      )
-      .then(() => self.clients.claim())
+    Promise.all([
+      // Navigation preload lets the browser start the page request in parallel with booting this
+      // worker. Without it a cold PWA launch pays the worker's own startup *before* the request is
+      // even made — and the boot cache below makes that worse, not better, because every app asset
+      // is then answered by a worker that has to be running first.
+      self.registration.navigationPreload
+        ? self.registration.navigationPreload.enable().catch(() => {})
+        : Promise.resolve(),
+      caches
+        .keys()
+        .then((keys) =>
+          Promise.all(
+            keys
+              .filter((k) => k !== CACHE_VERSION && k !== BOOT_CACHE)
+              .map((k) => caches.delete(k))
+          )
+        ),
+    ]).then(() => self.clients.claim())
   );
 });
 
@@ -118,8 +126,13 @@ function staleWhileRevalidate(request) {
   );
 }
 
-function networkFirstNavigation(request) {
-  return fetch(request).catch(() => caches.match(OFFLINE_URL));
+function networkFirstNavigation(event) {
+  // event.preloadResponse is undefined when navigation preload is unsupported, and resolves to
+  // undefined when it is enabled but did not run — both fall through to an ordinary fetch.
+  return Promise.resolve(event.preloadResponse)
+    .catch(() => null)
+    .then((preloaded) => preloaded || fetch(event.request))
+    .catch(() => caches.match(OFFLINE_URL));
 }
 
 self.addEventListener("fetch", (event) => {
@@ -133,7 +146,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === "navigate") {
-    event.respondWith(networkFirstNavigation(request));
+    event.respondWith(networkFirstNavigation(event));
     return;
   }
 

@@ -330,6 +330,11 @@ dynamic data. Several apps stream realtime audio/chat, so the worker never touch
   offline (pages themselves are never cached, so app code stays fresh);
 - `/static/**` → stale-while-revalidate.
 
+**Navigation preload is enabled**, so the browser starts the page request in parallel with booting
+the worker instead of after it. Without it a cold PWA launch pays the worker's own startup *before*
+the request is even made — and the boot cache below makes that worse rather than better, because
+every app asset is then answered by a worker that has to be running first.
+
 Bump `CACHE_VERSION` in `sw.js` to invalidate everything on the next visit.
 
 #### An app can opt individual boot assets in — nothing is cached behind its back
@@ -360,6 +365,32 @@ from what the template actually links. MasterBuilder is the reference (`webapp/m
 templates/masterbuilder/index.html`, verified by `webapp/tools/check_masterbuilder_loading.py`).
 Accept the usual stale-while-revalidate trade before opting in: a deploy is picked up on the
 *next* load, so do not opt in an asset that must never be one version behind.
+
+#### Caching that stylesheet is not enough — a render-blocking `<link>` blocks the loading screen too
+
+This is the trap the paragraph above walks right up to and does not close, and it cost a second
+round of work. **A render-blocking stylesheet blocks first paint for the whole document**, so an
+inlined, asset-free loading screen is still unpaintable until it lands. Caching shortens that wait
+and cannot remove it: the first load of a deployment is always a miss, a cached answer still comes
+*through* the worker, and blocking is blocking whether it takes 800 ms or 8 ms. MasterBuilder shipped
+an inlined loading screen, cached its boot assets, and was still measured painting at **2064 ms**.
+
+An app that wants a loading screen must therefore also stop its stylesheet blocking:
+
+```html
+<link rel="stylesheet" media="print" onload="this.media='all'" href="…/xyz.css" />
+<noscript><link rel="stylesheet" href="…/xyz.css" /><style>.xyz-loading{display:none!important}</style></noscript>
+```
+
+That inverts what the loading screen is for — it now covers the *unstyled* page a non-blocking
+stylesheet necessarily exposes — so **do not clear it when the app has booted; clear it when the
+stylesheet has applied**. Have the stylesheet set a sentinel custom property (`--xyz-css: 1`) and
+poll for it with `setTimeout`, not `requestAnimationFrame`, which does not fire in a background tab.
+
+Then give the screen a **hard release that does not wait on the stylesheet at all** — MasterBuilder's
+12 s failsafe calls the hide path directly, while the ordinary paths poll with a 5 s ceiling. A
+release that can itself be held up by a stylesheet that is never coming is not a release, and a
+loading screen must never be able to become the outage.
 
 ### Icons are generated, not hand-drawn
 
