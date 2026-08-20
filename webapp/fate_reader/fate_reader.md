@@ -7805,3 +7805,81 @@ and visually truncates the reading header's title on a narrow viewport. Fate Rea
 around it — the ⓘ sits on the *left* of the header, which is why the hit-test above passes — and it
 is a site-wide constraint rather than a Fate Reader defect, so it is tracked as its own issue and
 was not a cutover blocker.
+
+---
+
+## Saved profiles in `USER_READING_MODE` — restoring what the cutover left behind
+
+The cutover above turned the new presentation on for everyone. It moved the **layout** and not the
+astrology, exactly as designed — but the page it switched to was built as a reading and nothing
+else, so one whole capability of the old page simply stopped being reachable: **saving a chart to
+your account, and getting your saved charts back**. Nothing was deleted. `fate_reader_charts`,
+`store.py` and the six `/api/saved*` routes were untouched and still working the entire time; only
+`fate_reader/index.html` had controls that called them, and after the flag went on nobody was being
+served that page. A feature can be fully present in the server, fully tested, and still gone.
+
+That is the shape to remember: **a presentation cutover can remove a capability without removing
+any code**, and it will not show up in any check that asks whether the endpoints work.
+
+The restoration is therefore **presentation only, and deliberately so**. No route, no table, no
+column, no validator, no prompt and no interpretation module changed — the calculation and the
+reading are byte-for-byte the ones the cutover shipped. The three files touched are
+`templates/fate_reader/user_reading.html`, `static/js/fate_reader_user.js` and
+`static/css/fate_reader_user.css`.
+
+### What a reader gets back
+
+| Surface | Where | What it does |
+| ------- | ----- | ------------ |
+| **Hồ sơ đã lưu** (`#fru-saved`) | the doorway, under the birth form | Their saved profiles, newest first, each with **Mở** / **Đổi tên** / **Xoá** |
+| Filter (`#fru-saved-search`) | inside it, once there is more than one | Case- and diacritic-insensitive name search, so a typed `hang` finds `Hằng` |
+| **Lưu hồ sơ** (`#fru-save`) | the reading, directly under the identity block | Name + save; once saved, the profile's name with **Đổi tên** / **Xoá** |
+| **←** (`#fru-back`) | the reading header | Back to the doorway, which is where the list lives |
+
+The whole thing is hidden unless `GET /fate_reader/config` reports **`save`** — sign-in *and* a
+database both configured. Without either, the page is exactly the reading the cutover shipped, which
+is the platform's degradation rule applied to a capability rather than to a service.
+
+### The four decisions worth keeping
+
+- **Opening a profile re-casts it; it never replays the snapshot.** `openSavedProfile` reads the
+  stored `birth`, POSTs it to `/api/chart`, and only falls back to the stored `chart` if that call
+  fails. This is the same rule the old page followed and it matters more here, because the reading is
+  now built server-side from the chart: replaying a months-old snapshot would serve a *current*
+  interpretation of *stale* figures, and nothing on screen would say so. The fallback is what keeps a
+  saved profile openable when the cast call does not answer.
+- **A profile is an identity the reading carries, not a fact about the birth data.** `state.savedId`
+  is cleared by `loadReading` on every fresh cast, so a chart typed into the form is never shown
+  under the previous profile's name with its rename and delete buttons attached. It is persisted in
+  `sessionStorage` beside the interaction state, so a refresh — which rebuilds the reading from the
+  server (§55) — comes back still knowing which profile it is.
+- **Opening a different profile clears `open` / `openTech` / `evidenceCache`.** Card-open state is
+  keyed by card id and every profile has the same card ids, so keeping it would resume one person's
+  place inside another person's chart.
+- **Rename and delete are offered from both screens, so the status line follows the reader.**
+  `activeStatus()` picks `#fru-save-status` on the reading and `#fru-saved-status` on the doorway.
+  Writing a failure to the hidden one is the same as not reporting it.
+
+Sign-in keeps the old page's two properties, and both are load-bearing: the controls carry
+`target="_top"` because Google refuses to render in the launcher's iframe, and the chart on screen is
+stashed in `localStorage["fate-reader-user-pending-save"]` before the navigation, because signing in
+reloads the page and would otherwise cost the reader the chart they were trying to save.
+
+**Viewing progress is deliberately not wired up.** `store.normalise_progress` validates against the
+old page's aspect keys and đại vận indexes; this layout's state is per-card and does not fit that
+shape, so posting it would be silently dropped on the way in. The column and its endpoint keep
+serving the technical presentation unchanged, and a progress model for this layout is its own change.
+
+### Verified
+
+Twenty-three checks driven against a real browser at **390×844** with the main fixture (6/5/1987,
+nữ, 10h, viewing 2026) and both flags on — the journey, not a description of it: signed out the
+panel offers sign-in and hides the list, and the link is `target="_top"`; signed in the list appears
+empty; a cast renders the reading and its cards; the save block appears with its name form; saving
+replaces it with the profile name and says so; the doorway then lists exactly one profile under that
+name; **Mở** re-opens it, it is recognised as saved, its name comes back and the form is refilled
+from its birth data; deleting it returns the reading to an unsaved chart and empties the list.
+
+A server-side round trip covers the ownership rule the browser cannot: the profile is listed, opened,
+renamed and deleted for its owner, is **404** for a second account and absent from that account's
+list, and **401** when signed out.

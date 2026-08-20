@@ -35,6 +35,10 @@
 
   var BASE = "/fate_reader";
   var STATE_KEY = "fate-reader-user-reading";
+  // The chart a reader was about to save when they were sent to Google. Sign-in is a top-level
+  // navigation that reloads this page and drops every in-memory state, so without this the reader
+  // comes back to an empty form and has to cast the same chart again before they can save it.
+  var PENDING_KEY = "fate-reader-user-pending-save";
 
   var LEVEL_COLLAPSED = 1;
   var LEVEL_DEEP = 2;
@@ -48,6 +52,13 @@
     openTech: {},      // cardId -> true when the technical basis is showing
     evidenceCache: {},
     sheet: "",
+    // --- saved profiles ---
+    saveEnabled: false, // /fate_reader/config `save`: sign-in AND a database are both configured
+    authed: false,
+    savedCharts: [],
+    savedFilter: "",
+    savedId: null,      // the saved profile the reading on screen came from, if any
+    savedName: "",
   };
 
   var el = {};
@@ -85,6 +96,8 @@
           birth: state.birth,
           open: state.open,
           openTech: state.openTech,
+          savedId: state.savedId,
+          savedName: state.savedName,
         })
       );
     } catch (err) {
@@ -123,6 +136,23 @@
         function () {
           throw new Error("request failed");
         }
+      );
+    });
+  }
+
+  // A status-preserving request for the saved-profile calls. `post` above throws on a non-2xx,
+  // which is right for the reading (there is nothing to show without it) and wrong here: a 401 and
+  // a 503 are two different, legitimate answers the panel has to distinguish and explain.
+  function req(method, path, body) {
+    var opts = { method: method, credentials: "same-origin", headers: {} };
+    if (body !== undefined) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    return fetch(BASE + path, opts).then(function (res) {
+      return res.json().then(
+        function (data) { return { ok: res.ok, status: res.status, data: data || {} }; },
+        function () { return { ok: res.ok, status: res.status, data: {} }; }
       );
     });
   }
@@ -610,6 +640,331 @@
     if (on && el.sheetClose && el.sheetClose.focus) el.sheetClose.focus();
   }
 
+  // --- saved profiles -----------------------------------------------------------------------------
+  //
+  // The reader's own charts, kept on their account and queried back by it. Every call here is one of
+  // the owner-scoped /api/saved endpoints, so a profile is only ever listed, opened, renamed or
+  // deleted for the account that saved it — this file never sees another user's data and never asks
+  // for it. Nothing in this block computes or interprets anything: opening a profile re-casts from
+  // its stored birth data and then requests the same reading the form would have produced.
+
+  function savedStatus(node, message, isError) {
+    if (!node) return;
+    if (!message) { node.hidden = true; text(node, ""); return; }
+    text(node, message);
+    node.hidden = false;
+    node.classList.toggle("fru-status-err", !!isError);
+  }
+
+  // Which status line the reader can actually see right now. Rename and delete are offered from
+  // both screens, and writing an error to the hidden one is the same as not reporting it at all.
+  function activeStatus() {
+    var root = document.querySelector(".fru");
+    var onReading = root && root.getAttribute("data-screen") === "reading";
+    return onReading ? el.saveStatus : el.savedStatus;
+  }
+
+  // Diacritic- and case-insensitive, because Vietnamese names are routinely searched without their
+  // tone marks — a filter that only matches "Hằng" for a typed "Hằng" is a filter nobody uses.
+  function fold(value) {
+    var s = String(value == null ? "" : value).toLowerCase();
+    try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (err) { /* older engine */ }
+    return s.replace(/đ/g, "d");
+  }
+
+  function savedDate(iso) {
+    try {
+      var d = new Date(iso);
+      return isNaN(d.getTime()) ? "" : d.toLocaleDateString("vi-VN");
+    } catch (err) {
+      return "";
+    }
+  }
+
+  /** Show the right half of the gate's saved section: nothing, a sign-in prompt, or the list. */
+  function renderSaved() {
+    if (!el.saved) return;
+    show(el.saved, state.saveEnabled);
+    if (!state.saveEnabled) return;
+    show(el.savedSignin, !state.authed);
+    show(el.savedPanel, state.authed);
+    if (!state.authed) return;
+
+    var total = state.savedCharts.length;
+    show(el.savedEmpty, total === 0);
+    show(el.savedFilter, total > 1);
+    if (total === 0) {
+      clear(el.savedList);
+      show(el.savedNomatch, false);
+      return;
+    }
+
+    var query = fold(state.savedFilter).trim();
+    var items = query
+      ? state.savedCharts.filter(function (item) { return fold(item.name).indexOf(query) !== -1; })
+      : state.savedCharts;
+    renderSavedList(items);
+    // "Nothing matches your search" and "you have saved nothing" are different facts, so they get
+    // different lines rather than one ambiguous empty list.
+    show(el.savedNomatch, items.length === 0);
+  }
+
+  function renderSavedList(items) {
+    clear(el.savedList);
+    items.forEach(function (item) {
+      var li = make("li", "fru-saved-item");
+
+      var meta = make("div", "fru-saved-meta");
+      meta.appendChild(make("span", "fru-saved-name", item.name || "—"));
+      var when = savedDate(item.createdAt);
+      if (when) meta.appendChild(make("span", "fru-saved-date", when));
+      li.appendChild(meta);
+
+      var actions = make("div", "fru-saved-actions");
+
+      var openBtn = make("button", "fru-btn fru-btn-primary fru-btn-sm", "Mở");
+      openBtn.type = "button";
+      openBtn.addEventListener("click", function () { openSavedProfile(item.id); });
+      actions.appendChild(openBtn);
+
+      var renameBtn = make("button", "fru-btn fru-btn-sm", "Đổi tên");
+      renameBtn.type = "button";
+      renameBtn.addEventListener("click", function () { renameSavedProfile(item.id, item.name); });
+      actions.appendChild(renameBtn);
+
+      var deleteBtn = make("button", "fru-btn fru-btn-sm", "Xoá");
+      deleteBtn.type = "button";
+      deleteBtn.addEventListener("click", function () { deleteSavedProfile(item.id); });
+      actions.appendChild(deleteBtn);
+
+      li.appendChild(actions);
+      el.savedList.appendChild(li);
+    });
+  }
+
+  function loadSavedList() {
+    if (!state.saveEnabled || !state.authed) {
+      state.savedCharts = [];
+      renderSaved();
+      return Promise.resolve();
+    }
+    return req("GET", "/api/saved?lang=vi").then(function (res) {
+      state.savedCharts = (res.ok && res.data && res.data.charts) ? res.data.charts : [];
+      if (!res.ok) {
+        savedStatus(el.savedStatus, res.data.message || "Chưa tải được danh sách hồ sơ.", true);
+      } else {
+        savedStatus(el.savedStatus, "");
+      }
+      renderSaved();
+    }).catch(function () {
+      state.savedCharts = [];
+      savedStatus(el.savedStatus, "Chưa tải được danh sách hồ sơ.", true);
+      renderSaved();
+    });
+  }
+
+  /**
+   * Open a saved profile.
+   *
+   * The stored chart is re-cast from its birth data rather than replayed, so a profile saved months
+   * ago is read under the *current* engine instead of the snapshot taken when it was saved. Casting
+   * is pure, server-side and normally sub-second; if it fails for any reason the stored snapshot is
+   * used, so a saved profile still opens when the cast call does not answer.
+   */
+  function openSavedProfile(id) {
+    screen("loading");
+    req("GET", "/api/saved/" + encodeURIComponent(id) + "?lang=vi").then(function (res) {
+      if (!res.ok || !res.data || !res.data.birth || !res.data.chart) {
+        fail((res.data && res.data.message) || "Chưa mở được hồ sơ này.");
+        return;
+      }
+      var birth = res.data.birth;
+      var stored = res.data.chart;
+      var name = res.data.name || "";
+      // A profile saved before the reading page existed may carry no viewing year; the form's own
+      // default (this year) is the right answer then, and never overrides a stored one.
+      if (!birth.viewYear) birth.viewYear = new Date().getFullYear();
+
+      function render(chart) {
+        state.birth = birth;
+        state.chart = chart;
+        state.savedId = id;
+        state.savedName = name;
+        // A different profile is a different reading: nothing about which cards were open carries
+        // across, or the reader resumes someone else's place in their own chart.
+        state.open = {};
+        state.openTech = {};
+        state.evidenceCache = {};
+        saveState();
+        fillForm(birth);
+        post("/api/user-reading", { chart: chart, year: birth.viewYear })
+          .then(function (reading) {
+            renderReading(reading);
+            updateSaveUI();
+          })
+          .catch(function (err) { fail(err && err.message); });
+      }
+
+      post("/api/chart", birth)
+        .then(function (cast) { render((cast && cast.chart) || stored); })
+        .catch(function () { render(stored); });
+    }).catch(function () {
+      fail("Chưa mở được hồ sơ này.");
+    });
+  }
+
+  function deleteSavedProfile(id) {
+    var ok = true;
+    try { ok = window.confirm("Xoá hồ sơ này?"); } catch (err) { ok = true; }
+    if (!ok) return;
+    req("DELETE", "/api/saved/" + encodeURIComponent(id) + "?lang=vi").then(function (res) {
+      if (!res.ok) {
+        savedStatus(activeStatus(), res.data.message || "Chưa xoá được hồ sơ.", true);
+        return;
+      }
+      if (id === state.savedId) {
+        // The reading on screen is no longer a saved profile — it is an unsaved chart again.
+        state.savedId = null;
+        state.savedName = "";
+        updateSaveUI();
+      }
+      loadSavedList().then(function () {
+        savedStatus(activeStatus(), "Đã xoá hồ sơ.", false);
+      });
+    }).catch(function () {
+      savedStatus(activeStatus(), "Chưa xoá được hồ sơ.", true);
+    });
+  }
+
+  function renameSavedProfile(id, current) {
+    var next = null;
+    try { next = window.prompt("Tên mới cho hồ sơ này:", current || ""); } catch (err) { next = null; }
+    if (next === null) return;                      // cancelled
+    next = String(next).trim();
+    if (!next || next === (current || "")) return;  // empty or unchanged: nothing to do
+    req("PATCH", "/api/saved/" + encodeURIComponent(id), { name: next, lang: "vi" })
+      .then(function (res) {
+        if (!res.ok) {
+          savedStatus(activeStatus(), res.data.message || "Chưa đổi được tên hồ sơ.", true);
+          return;
+        }
+        if (id === state.savedId) {
+          state.savedName = next;
+          saveState();
+          updateSaveUI();
+        }
+        loadSavedList().then(function () {
+          savedStatus(activeStatus(), "Đã đổi tên hồ sơ.", false);
+        });
+      })
+      .catch(function () {
+        savedStatus(activeStatus(), "Chưa đổi được tên hồ sơ.", true);
+      });
+  }
+
+  /** The save block on the reading screen: hidden, sign-in, name form, or the saved profile. */
+  function updateSaveUI() {
+    if (!el.save) return;
+    var haveChart = !!(state.chart && state.birth);
+    show(el.save, state.saveEnabled && haveChart);
+    if (!state.saveEnabled || !haveChart) return;
+    var isSaved = !!(state.authed && state.savedId);
+    show(el.saveSignin, !state.authed);
+    show(el.saveForm, state.authed && !isSaved);
+    show(el.saveCurrent, isSaved);
+    text(el.saveTitle, isSaved ? "Hồ sơ của lá số này" : "Lưu hồ sơ");
+    if (isSaved) text(el.saveCurrentName, state.savedName || "");
+    if (!isSaved) savedStatus(el.saveStatus, "");
+  }
+
+  function saveCurrentProfile() {
+    if (!state.chart || !state.birth) return;
+    var name = (el.saveName.value || "").trim();
+    if (!name) {
+      savedStatus(el.saveStatus, "Hãy đặt tên cho hồ sơ.", true);
+      if (el.saveName.focus) el.saveName.focus();
+      return;
+    }
+    el.saveBtn.disabled = true;
+    savedStatus(el.saveStatus, "Đang lưu…", false);
+    req("POST", "/api/saved", {
+      name: name, birth: state.birth, chart: state.chart, lang: "vi",
+    }).then(function (res) {
+      el.saveBtn.disabled = false;
+      if (!res.ok) {
+        savedStatus(el.saveStatus, res.data.message || "Chưa lưu được hồ sơ.", true);
+        return;
+      }
+      el.saveName.value = "";
+      state.savedId = (res.data && res.data.id) || null;
+      state.savedName = name;
+      saveState();
+      updateSaveUI();
+      savedStatus(el.saveStatus, "Đã lưu hồ sơ.", false);
+      loadSavedList();
+    }).catch(function () {
+      el.saveBtn.disabled = false;
+      savedStatus(el.saveStatus, "Chưa lưu được hồ sơ.", true);
+    });
+  }
+
+  /**
+   * Stash the chart on screen, then break out of the home launcher's iframe to Google.
+   *
+   * Both halves matter: sign-in reloads this page, so without the stash the reader returns to an
+   * empty form and must cast the same chart again before they can save it; and Google's sign-in
+   * page refuses to render in a frame, so a navigation that stays in the iframe simply fails.
+   */
+  function signInToSave(event) {
+    if (event) event.preventDefault();
+    if (state.birth) {
+      try {
+        window.localStorage.setItem(PENDING_KEY, JSON.stringify({
+          birth: state.birth,
+          name: el.saveName ? el.saveName.value : "",
+        }));
+      } catch (err) { /* a full or disabled store must not block signing in */ }
+    }
+    var url = "/auth/login?next=" + encodeURIComponent(BASE + "/");
+    try { window.top.location.href = url; } catch (err) { window.location.href = url; }
+  }
+
+  /** After sign-in, re-open the chart the reader was about to save and prefill its name. */
+  function restorePending() {
+    if (!state.authed) return false;
+    var raw = null;
+    try { raw = window.localStorage.getItem(PENDING_KEY); } catch (err) { raw = null; }
+    if (!raw) return false;
+    try { window.localStorage.removeItem(PENDING_KEY); } catch (err) { /* ignore */ }
+    var pending = null;
+    try { pending = JSON.parse(raw); } catch (err) { return false; }
+    if (!pending || !pending.birth) return false;
+    fillForm(pending.birth);
+    loadReading(pending.birth);
+    if (pending.name && el.saveName) el.saveName.value = pending.name;
+    return true;
+  }
+
+  /** Learn whether saving is possible here, and whether this visitor is signed in. */
+  function bootAccount() {
+    return fetch(BASE + "/config", { credentials: "same-origin" })
+      .then(function (res) { return res.json(); })
+      .then(function (cfg) { state.saveEnabled = !!(cfg && cfg.save); })
+      .catch(function () { state.saveEnabled = false; })
+      .then(function () {
+        if (!state.saveEnabled) { renderSaved(); updateSaveUI(); return null; }
+        return fetch("/auth/me", { credentials: "same-origin" })
+          .then(function (res) { return res.json(); })
+          .then(function (me) { state.authed = !!(me && me.authenticated); })
+          .catch(function () { state.authed = false; });
+      })
+      .then(function () {
+        renderSaved();
+        updateSaveUI();
+        return loadSavedList();
+      });
+  }
+
   // --- boot ---------------------------------------------------------------------------------------
 
   function renderReading(reading) {
@@ -625,13 +980,21 @@
 
   function loadReading(birth) {
     state.birth = birth;
+    // A chart cast from the form is not a saved profile until the reader saves it. Clearing this
+    // is what stops the previous profile's name (and its rename/delete controls) from being shown
+    // over a completely different chart.
+    state.savedId = null;
+    state.savedName = "";
     screen("loading");
     post("/api/chart", birth)
       .then(function (data) {
         state.chart = data.chart;
         return post("/api/user-reading", { chart: data.chart, year: birth.viewYear });
       })
-      .then(renderReading)
+      .then(function (reading) {
+        renderReading(reading);
+        updateSaveUI();
+      })
       .catch(function (err) {
         fail(err && err.message);
       });
@@ -646,6 +1009,19 @@
       gender: $("fru-gender").value,
       viewYear: Number($("fru-view-year").value) || new Date().getFullYear(),
     };
+  }
+
+  /** Put a birth object back into the form, so the doorway always reflects what is on screen. */
+  function fillForm(birth) {
+    if (!birth) return;
+    ["day", "month", "year", "hour"].forEach(function (key) {
+      var field = $("fru-" + key);
+      if (field && birth[key]) field.value = birth[key];
+    });
+    var viewYear = $("fru-view-year");
+    if (viewYear && birth.viewYear) viewYear.value = birth.viewYear;
+    var gender = $("fru-gender");
+    if (gender && birth.gender) gender.value = birth.gender;
   }
 
   function init() {
@@ -670,6 +1046,29 @@
       ovTakeaway: $("fru-ov-takeaway"),
       ovStatus: $("fru-ov-status"),
       feed: $("fru-feed"),
+      back: $("fru-back"),
+      // saved profiles — the doorway list
+      saved: $("fru-saved"),
+      savedSignin: $("fru-saved-signin"),
+      savedLogin: $("fru-saved-login"),
+      savedPanel: $("fru-saved-panel"),
+      savedEmpty: $("fru-saved-empty"),
+      savedFilter: $("fru-saved-filter"),
+      savedSearch: $("fru-saved-search"),
+      savedList: $("fru-saved-list"),
+      savedNomatch: $("fru-saved-nomatch"),
+      savedStatus: $("fru-saved-status"),
+      // saved profiles — the save block on the reading
+      save: $("fru-save"),
+      saveTitle: $("fru-save-title"),
+      saveSignin: $("fru-save-signin"),
+      saveLogin: $("fru-save-login"),
+      saveForm: $("fru-save-form"),
+      saveName: $("fru-save-name"),
+      saveBtn: $("fru-save-btn"),
+      saveCurrent: $("fru-save-current"),
+      saveCurrentName: $("fru-save-current-name"),
+      saveStatus: $("fru-save-status"),
     };
 
     $("fru-form").addEventListener("submit", function (event) {
@@ -694,19 +1093,70 @@
       if (event.key === "Escape" && state.sheet) openSheet(false);
     });
 
+    // --- saved profiles -------------------------------------------------------------------------
+
+    if (el.back) {
+      el.back.addEventListener("click", function () {
+        // Back to the doorway, and refresh the list on the way so a profile saved or renamed from
+        // the reading is already correct when the reader gets there.
+        screen("form");
+        loadSavedList();
+      });
+    }
+
+    if (el.savedSearch) {
+      el.savedSearch.addEventListener("input", function () {
+        state.savedFilter = el.savedSearch.value || "";
+        renderSaved();
+      });
+    }
+
+    if (el.saveForm) {
+      el.saveForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        saveCurrentProfile();
+      });
+    }
+
+    [el.saveLogin, el.savedLogin].forEach(function (link) {
+      if (link) link.addEventListener("click", signInToSave);
+    });
+
+    var renameBtn = $("fru-save-rename");
+    if (renameBtn) {
+      renameBtn.addEventListener("click", function () {
+        if (state.savedId) renameSavedProfile(state.savedId, state.savedName);
+      });
+    }
+
+    var deleteBtn = $("fru-save-delete");
+    if (deleteBtn) {
+      deleteBtn.addEventListener("click", function () {
+        if (state.savedId) deleteSavedProfile(state.savedId);
+      });
+    }
+
     // A refresh rebuilds from the server; only where the reader *was* is remembered (§55).
     var saved = loadState();
     if (saved && saved.birth) {
       state.open = saved.open || {};
       state.openTech = saved.openTech || {};
-      ["day", "month", "year", "hour", "view-year"].forEach(function (key) {
-        var field = $("fru-" + key);
-        var value = key === "view-year" ? saved.birth.viewYear : saved.birth[key];
-        if (field && value) field.value = value;
-      });
-      if ($("fru-gender") && saved.birth.gender) $("fru-gender").value = saved.birth.gender;
+      fillForm(saved.birth);
       loadReading(saved.birth);
+      if (saved.savedId) {
+        // The reading is being rebuilt from the same birth data, so it is still that profile.
+        state.savedId = saved.savedId;
+        state.savedName = saved.savedName || "";
+      }
     }
+
+    // Saving is additive: it is discovered asynchronously and everything above already works
+    // without it, so a /config or /auth/me that never answers costs the reader nothing but the
+    // saved-profile panel. `restorePending` runs after sign-in is known, because a stashed chart
+    // can only be restored for a reader who actually came back signed in.
+    bootAccount().then(function () {
+      if (!state.birth) restorePending();
+    });
   }
 
   if (document.readyState === "loading") {

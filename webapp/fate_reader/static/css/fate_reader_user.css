@@ -378,6 +378,140 @@
   margin: 0.5rem 0 0;
 }
 
+/* A failure is not an aside. Same line, different colour and weight, so "chưa lưu được" cannot be
+ * mistaken for the ordinary grey commentary the reader has been scrolling past. */
+.fru-status-err {
+  color: #b3261e;
+  font-style: normal;
+  font-weight: 600;
+}
+
+/* ---------- saved profiles ---------- */
+
+.fru-saved {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 0 1.25rem 2rem;
+}
+
+.fru-saved-title,
+.fru-save-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin: 0 0 0.5rem;
+}
+
+.fru-saved-lede,
+.fru-save-lede {
+  color: var(--fru-ink-soft);
+  margin: 0 0 0.75rem;
+}
+
+.fru-saved-empty {
+  color: var(--fru-ink-faint);
+  margin: 0;
+}
+
+.fru-saved-filter { margin: 0 0 0.75rem; }
+.fru-saved-filter .fru-input { width: 100%; box-sizing: border-box; }
+
+.fru-saved-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.fru-saved-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--fru-line);
+  border-radius: var(--fru-radius);
+  background: var(--fru-bg-soft);
+}
+
+.fru-saved-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fru-saved-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fru-saved-date {
+  font-size: 0.8rem;
+  color: var(--fru-ink-faint);
+}
+
+.fru-saved-actions,
+.fru-save-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+/* 44px stays the floor even on the small variant: these are the controls that delete a reader's
+ * saved chart, and a target too small to hit accurately is the wrong place to save vertical space. */
+.fru-btn-sm {
+  font-size: 0.85rem;
+  min-height: 44px;
+  padding: 0.45rem 0.8rem;
+}
+
+.fru-btn-primary {
+  background: var(--fru-accent);
+  color: #fff;
+  border-color: var(--fru-accent);
+}
+
+.fru-saved-nomatch {
+  color: var(--fru-ink-faint);
+  margin: 0.6rem 0 0;
+}
+
+/* ---------- save block on the reading ---------- */
+
+.fru-save {
+  margin: 0 0 1.25rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--fru-line);
+  border-radius: var(--fru-radius);
+  background: var(--fru-bg-soft);
+}
+
+.fru-save-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.fru-save-form .fru-input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.fru-save-btn {
+  background: var(--fru-accent);
+  color: #fff;
+  border-color: var(--fru-accent);
+}
+
+.fru-save-btn[disabled] {
+  opacity: 0.6;
+  cursor: default;
+}
+
 /* ---------- primary cards ---------- */
 
 .fru-card-grid,
