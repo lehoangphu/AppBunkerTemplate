@@ -1256,6 +1256,21 @@ Run against the file as it was before the fix, it fails six assertions — inclu
 verbatim: two announcements started on a stopped context, nothing spoken by the device, and nobody
 would have heard either one.
 
+**It blocks service workers, and that is not tidiness.** The app registers a root-scoped worker on
+`load`, so from the reload onward the page is controlled by it — and **a request that goes through a
+service worker is not seen by `page.route`**. The stubs then silently stop firing: `/timer/config`
+never reaches the handler, the page never learns it has a server voice, and the check either hangs
+or "proves" a fallback that was only ever a missing stub. It is a race between the worker taking
+control and the reload, so it appears against a deployment and never on localhost. Any future
+browser check that stubs a route here wants `service_workers="block"` for the same reason.
+
+It also **waits for `/timer/config` before clicking Start** in the two tests that tell Azure and the
+device apart. That is not a workaround for a bug: Timer only offers the server voice once the config
+has landed, and clicking before then correctly falls back to the device voice — over a network that
+is a coin toss which reads as "the fallback is over-eager". The two tests that do not care say so,
+because a check that fails for a reason it is not about is one people learn to re-run rather than
+read.
+
 ---
 
 ## Known gaps

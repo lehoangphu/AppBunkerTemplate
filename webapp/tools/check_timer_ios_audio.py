@@ -182,20 +182,41 @@ class Voice:
         route.fulfill(status=200, content_type="audio/mpeg", body=self.audio)
 
 
-def _force_server_voice(route) -> None:
-    # The app only offers the server voice when the server says it has one, and a machine running
-    # this check may have no Speech credentials at all.
-    response = route.fetch()
-    body = response.json()
-    body["voice"] = True
-    route.fulfill(response=response, json=body)
+class Config:
+    """The stubbed ``/timer/config``, and a record of when the page has actually been told.
+
+    ``done`` matters more than it looks. The app only offers the server voice once this response
+    has landed, and clicking Start before then **correctly** falls back to the device voice — which
+    against a real deployment turns "the fallback is not over-eager" into a coin toss that reads as
+    an app bug. Localhost hides it entirely by answering too fast to lose the race.
+    """
+
+    def __init__(self) -> None:
+        self.done = False
+
+    def handle(self, route) -> None:
+        # The app only offers the server voice when the server says it has one, and a machine
+        # running this check may have no Speech credentials at all.
+        response = route.fetch()
+        body = response.json()
+        body["voice"] = True
+        route.fulfill(response=response, json=body)
+        self.done = True
 
 
-def open_page(browser, base_url: str, voice: Voice):
-    page = browser.new_page()
+def open_page(browser, base_url: str, voice: Voice, config: Config, *, need_voice: bool = True):
+    # `service_workers="block"` is load-bearing, not tidiness. The app registers a root-scoped
+    # service worker on `load`, so from the reload onward the page is controlled by it — and a
+    # request that goes through a service worker is **not** seen by `page.route`. The stubs then
+    # silently stop firing: `/timer/config` never reaches the handler, the page never learns it has
+    # a server voice, and the check either hangs or "proves" a fallback that was only ever a
+    # missing stub. It is intermittent, because it is a race between the worker taking control and
+    # the reload, which is why it showed up against a deployment and never on localhost.
+    context = browser.new_context(service_workers="block")
+    page = context.new_page()
     page.add_init_script(STUB)
     page.route("**/timer/api/tts*", voice.handle)
-    page.route("**/timer/config", _force_server_voice)
+    page.route("**/timer/config", config.handle)
     page.goto(base_url.rstrip("/") + "/timer", wait_until="domcontentloaded")
     page.wait_for_selector("#tm-start")
     page.evaluate(
@@ -205,8 +226,17 @@ def open_page(browser, base_url: str, voice: Voice):
         }""",
         [CHAIN],
     )
+    config.done = False
     page.reload(wait_until="domcontentloaded")
     page.wait_for_selector("#tm-start")
+    # Only the two tests that tell Azure and the device apart depend on this. Waiting for it in the
+    # others would make them fail on a slow round trip for a reason they do not care about, and a
+    # check that fails for reasons it is not about is a check people learn to re-run rather than read.
+    if need_voice:
+        if not wait_until(lambda: config.done, timeout=30):
+            raise RuntimeError("/timer/config never answered — nothing below would mean anything")
+        # The response has landed; the page parses it on the next microtask.
+        page.wait_for_timeout(100)
     return page
 
 
@@ -217,6 +247,23 @@ def wait_until(predicate, timeout: float = 15.0, step: float = 0.1) -> bool:
             return True
         time.sleep(step)
     return False
+
+
+def close(page) -> None:
+    """Drop the routes before the page, or a request still in flight at close time raises a
+    ``TargetClosedError`` *after* the last PASS line. It is only a teardown artefact, but a stack
+    trace under a green run is how a green run stops being believed. The context goes too, since
+    each page gets its own."""
+    try:
+        page.unroute_all(behavior="ignoreErrors")
+    except Exception:  # noqa: BLE001 - teardown must never decide the result
+        pass
+    context = page.context
+    page.close()
+    try:
+        context.close()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def spoken(page) -> list:
@@ -230,7 +277,8 @@ def running(page) -> bool:
 def test_playback_session_is_claimed(browser, base_url: str) -> None:
     print("\n1. The page asks WebKit for the playback session, so the Ring/Silent switch cannot mute it")
     voice = Voice()
-    page = open_page(browser, base_url, voice)
+    config = Config()
+    page = open_page(browser, base_url, voice, config, need_voice=False)
 
     before = page.evaluate("() => window.__sessionTypes.slice()")
     check("nothing is claimed before a gesture", before == [], str(before))
@@ -244,25 +292,27 @@ def test_playback_session_is_claimed(browser, base_url: str) -> None:
     time.sleep(1.5)
     count = page.evaluate("() => window.__sessionTypes.length")
     check("it is not re-set on every frame", count <= 3, f"{count} assignments")
-    page.close()
+    close(page)
 
 
 def test_healthy_context_still_uses_azure(browser, base_url: str) -> None:
     print("\n2. A context that is running still speaks with Azure — the fallback is not over-eager")
     voice = Voice()
-    page = open_page(browser, base_url, voice)
+    config = Config()
+    page = open_page(browser, base_url, voice, config)
     page.click("#tm-start")
 
     played = wait_until(lambda: page.evaluate("() => window.__starts") >= 1, timeout=10)
     check("the Azure audio was played", played, f"{page.evaluate('() => window.__starts')} sources started")
     check("the device voice was not used", spoken(page) == [], str(spoken(page)))
-    page.close()
+    close(page)
 
 
 def test_interrupted_context_falls_back(browser, base_url: str) -> None:
     print("\n3. A context iOS has interrupted is spoken by the device, not swallowed")
     voice = Voice()
-    page = open_page(browser, base_url, voice)
+    config = Config()
+    page = open_page(browser, base_url, voice, config)
     page.evaluate("() => { window.__ctxState = 'interrupted'; }")
     page.click("#tm-start")
 
@@ -277,13 +327,14 @@ def test_interrupted_context_falls_back(browser, base_url: str) -> None:
     # been locked for a while, is the one a user actually reports as missing.
     said_again = wait_until(lambda: len(spoken(page)) >= 2, timeout=20)
     check("the next timer in the chain is announced too", said_again, str(spoken(page)))
-    page.close()
+    close(page)
 
 
 def test_returning_to_the_page_resumes_it(browser, base_url: str) -> None:
     print("\n4. Coming back from a lock, and a tap, both put the session back")
     voice = Voice()
-    page = open_page(browser, base_url, voice)
+    config = Config()
+    page = open_page(browser, base_url, voice, config, need_voice=False)
     page.evaluate("() => { window.__ctxState = 'interrupted'; }")
     page.click("#tm-start")
     check("the chain is running", wait_until(lambda: running(page), timeout=10), "")
@@ -309,7 +360,7 @@ def test_returning_to_the_page_resumes_it(browser, base_url: str) -> None:
     page.mouse.click(5, 5)
     tapped = wait_until(lambda: page.evaluate("() => window.__resumes") >= 1, timeout=3)
     check("a tap resumes it too", tapped, f"{page.evaluate('() => window.__resumes')} resumes")
-    page.close()
+    close(page)
 
 
 def main() -> int:
@@ -348,3 +399,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
