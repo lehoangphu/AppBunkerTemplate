@@ -208,6 +208,23 @@ def live(chain_id: str) -> None:
             check("…and the link under it is a share link",
                   f"?{share.PARAM}=" in dialog["url"], True)
 
+            # Only a browser proves the blur *applies*. The rule lives inside an `@supports`, so a
+            # typo in the condition leaves the dialog merely dimmed, which is exactly what it looked
+            # like before the blur existed — nothing else on the page changes to give it away.
+            backdrop = page.evaluate(
+                """() => {
+                    const style = getComputedStyle(document.getElementById("tm-share"));
+                    return {
+                        blur: style.backdropFilter || style.webkitBackdropFilter || "",
+                        background: style.backgroundColor,
+                    };
+                }"""
+            )
+            check("the page behind the dialog is blurred, not only dimmed",
+                  "blur(" in backdrop["blur"], True)
+            check("…and the dim is lightened where the blur does the separating",
+                  backdrop["background"], "rgba(0, 0, 0, 0.4)")
+
             page.keyboard.press("Escape")
             check("Escape closes it",
                   page.evaluate("() => document.getElementById('tm-share').hidden"), True)

@@ -1390,6 +1390,14 @@ chain, ready to run.
   (60), the pinned add bar (4) and the shared sign-in pill (50). As an `inset: 0` surface it escapes
   `.shell`, so it carries `--safe-top` / `--safe-bottom` itself; under `viewport-fit=cover` it would
   otherwise be drawn under the Dynamic Island and over the home indicator.
+* **It blurs the page behind it, not only dims it** (`backdrop-filter: blur(8px)`, with the
+  `-webkit-` prefix for Safari). The blur has to sit on the overlay: a `filter` on the page would
+  make that element the containing block for `position: fixed` descendants, and the dialog is a
+  descendant of `main`, so it would be dragged out of the viewport and blurred along with everything
+  else. The dim behind it is the fallback — `rgba(0, 0, 0, 0.55)` where `backdrop-filter` is
+  unsupported, lightened to `0.4` inside the `@supports` block where the blur is doing the
+  separating, since stacked they flatten the page to near-black and throw away the context the blur
+  exists to keep.
 * **A second card tapped while the first request is in flight cannot win.** The dialog carries a
   token, and a late answer for a chain the user is no longer looking at is dropped.
 

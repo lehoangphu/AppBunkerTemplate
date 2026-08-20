@@ -934,6 +934,24 @@ body.tm-dialog-open {
   overflow: auto;
 }
 
+/* Everything behind the dialog is blurred, not just dimmed, so the card is plainly the only thing
+   being asked about — the page underneath stays recognisable as context instead of competing with
+   the QR code for attention. It has to be `backdrop-filter` on the overlay rather than a `filter`
+   on the page: `filter` on an ancestor makes that ancestor the containing block for `position:
+   fixed` descendants, and the dialog is a descendant of `main`, so filtering the page would drag
+   the dialog out of the viewport and blur it along with everything else.
+
+   The dim is the fallback, so it keeps its old 0.55 where there is no blur and lightens to 0.4
+   where the blur is doing the separating — stacked, the two flatten the page to near-black and
+   throw away the context the blur exists to keep. */
+@supports ((backdrop-filter: blur(8px)) or (-webkit-backdrop-filter: blur(8px))) {
+  .tm-share {
+    background: rgba(0, 0, 0, 0.4);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+}
+
 .tm-share[hidden] {
   display: none;
 }
