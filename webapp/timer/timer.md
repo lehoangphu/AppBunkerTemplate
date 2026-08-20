@@ -48,10 +48,11 @@ webapp/timer/
 **There is no `presets.py`.** Timer used to ship seven built-in chains in code; they were removed
 along with the Library tab. See [Yours and Explore](#yours-and-explore).
 
-Verified by seven dev-only checks, none of them in `requirements.txt`:
+Verified by eight dev-only checks, none of them in `requirements.txt`:
 
 | Tool | Covers | Driver |
 | ---- | ------ | ------ |
+| `webapp/tools/check_timer_name.py` | the **chain's name**: one box and no second control, the placeholder saying what it is in the current language, editing after focus, the edit reaching `localStorage` only when focus leaves, the confirmation appearing only on a real change, Enter committing, the name surviving a reload, and Save committing a pending edit before it reads it | Playwright |
 | `webapp/tools/check_timer_intro.py` | the **chain's** introduction: the chain waiting for it, Skip, Reset, a silent engine, no engine at all | Playwright |
 | `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing sound**: the reading order and rates, the sound landing ten seconds before the end and only once, `none` being silent, a different choice being a different sound, no stacked sounds after a long sleep, Reset silencing it, and the choice surviving a reload | Chrome over the DevTools protocol |
 | `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, a 502 falling back to the device voice without retrying every sentence, no engine at all | Playwright |
@@ -185,10 +186,11 @@ Hours, minutes and seconds are three identical `.tm-dial` controls per timer.
   of its own and a thirty-step chain was five minutes longer than the sum of its timers; now it is
   not, and a second number would be a lie.
 * **The chain panel is ordered by what a chain *is*, then what it *says*, then what it *does*:**
-  `.tm-name` (Tên / Mục đích) → `.tm-intro` → the timer list → `.tm-save`. The name card sits above
-  the introduction because it identifies the chain, whereas the introduction is only the first thing
-  it says; both are filled in before a single timer is added. The two are styled as the same kind of
-  bordered card for that reason.
+  `.tm-name` (the name box) → `.tm-intro` → the timer list → `.tm-save`. The name sits above the
+  introduction because it identifies the chain, whereas the introduction is only the first thing it
+  says; both are filled in before a single timer is added. `.tm-name` carries **no border and no
+  background** — it is one input, and a card drawn around a single bordered box is only a second
+  frame — while `.tm-intro` stays a card, because it is a heading, a hint, a box and a toggle.
 * **Saving is a primary button, not a line of text.** `#tm-save` carries `tm-btn-primary` — the same
   `--accent` red and white label as Start — and `.tm-save-actions` stacks it full width with its
   status note underneath. It previously shared a row with that note as an outline `tm-btn`, which
@@ -212,6 +214,44 @@ Hours, minutes and seconds are three identical `.tm-dial` controls per timer.
 * **A finished run head shows the closing line**, which is several sentences rather than a status, so
   `.tm-run.is-done .tm-now-label` is given a larger size and line height and is allowed to wrap. It
   is clipped nowhere: being read is the whole point of it.
+
+### The chain's name is one box, and it saves itself
+
+The top of the chain panel is a **single text box** — `#tm-save-name` — and nothing else. It used to
+be a bordered card holding a heading (*Tên chuỗi / Chain name*), a labelled **Tên / Name** field and
+a second **Mục đích / Purpose** field with a suggestion list. Three controls asked what is really one
+question, and the heading and the label said the same word twice.
+
+* **Empty, it says what it is.** The placeholder *and* the `aria-label` are both `name.heading` —
+  *Tên chuỗi* / **Chain name** — so the box is self-labelling and the label can never drift out of
+  step with the heading above it, because there is no longer a heading above it. Both follow a
+  language switch, through `data-i18n-placeholder` and `data-i18n-aria`.
+* **Focus it and type; leave it and it is saved.** `blur` runs `commitName()`, which trims what is
+  there, writes it back into the box so the user sees exactly what was stored, persists it to
+  `localStorage["timer-name"]`, and writes *Đã lưu tên. / Name saved.* into `#tm-name-note`.
+* **The confirmation only appears on a real change.** `commitName` compares against `committedName`,
+  the last value it committed — **not** against the box's own value a moment earlier, which by then
+  it has already decided and which can therefore only ever answer "unchanged". Focusing the box
+  clears the note again, so the line is never stale.
+* **Enter is the same door.** It `preventDefault`s and calls `blur()` rather than committing in
+  place, because a phone's "done" key *is* a blur and the two must not behave differently.
+* **Saving the chain commits first.** `saveChain()` calls `commitName()` before it reads the name:
+  the save button is a click, so the box may still hold focus and an uncommitted edit, and writing a
+  name to the database that differs from the one on screen is the one failure here that is worse
+  than losing it.
+* **Hiding the page persists too.** A tab closed or a phone locked with the box still focused may
+  never fire `blur`, so `pagehide` and a `hidden` `visibilitychange` both call `persistName()`. That
+  is the exact case the box exists to survive.
+
+**Why blur is "save" at all:** there is no rename endpoint. A chain reaches the database through
+`POST /timer/api/chains` when the save button is pressed, and until then the browser copy *is* the
+name — kept beside the working chain and its introduction, for the same reason those are.
+
+**The purpose box is gone, and the value is not.** Nothing collects a purpose any more, but a chain
+loaded from Explore or Yours keeps the one it was filed under in `loadedPurpose`, and saving sends
+it — a copy that quietly dropped it would empty the Explore filter one save at a time. It is held in
+memory only and never persisted: a value nobody can see or edit must not outlive the chain it came
+from.
 
 ### Sound and screen
 
@@ -771,6 +811,11 @@ Body `{ "name": "...", "purpose": "...", "intro": "...",
 is not a string is stored as `""` rather than rejected, because an absent introduction and an
 unusable one are the same thing to the page. The same is true of each step's own `intro`.
 
+`purpose` is optional and the endpoint is unchanged, but **nothing in the page types one any more**:
+the box was removed with the rest of the naming controls, and the browser now sends the purpose of
+the chain it loaded, or `""`. It is still stored, still shown on a card and still what the Explore
+filter is built from.
+
 `closing` is optional, and **absent is not the same as `[]`**: a missing key is a client that
 predates the feature and becomes `[{"id": "done"}]`, while an explicit empty list means "say nothing
 at the end" and is stored as such. Each item is `{"id": …}`, or `{"id": "custom", "text": …}` for a
@@ -892,10 +937,11 @@ sign-in through `webapp/auth.py`.
 | Web Speech | — | Nothing to fall back *to*. With Azure working, no difference at all. With **both** gone there is no spoken announcement, **neither introduction** and no spoken ending — the chain starts immediately and the page says why. The closing sound, the display and the run are unchanged, both introductions are still saved and still shown on screen, and **the closing words are still shown on the run head**. |
 | A natural device voice | — | Only reachable once Azure is already unavailable: whatever voice the engine has for the language is used, and both introductions and the closing words are still read, still slowly, just in a flatter voice. |
 | Screen Wake Lock | — | The screen may sleep during a run or a reading; the deadline-based clock is still correct when it wakes. |
-| `localStorage` | — | The working chain, the introduction, the closing words and the language choice are not remembered between visits; everything else is unaffected, and the closing words fall back to their default arrangement. |
+| `localStorage` | — | The working chain, its name, the introduction, the closing words and the language choice are not remembered between visits; everything else is unaffected, and the closing words fall back to their default arrangement. |
 
-The chain being edited is kept in `localStorage["timer-chain"]`, its introduction in
-`localStorage["timer-intro"]` and its closing words in `localStorage["timer-closing"]`, so closing
+The chain being edited is kept in `localStorage["timer-chain"]`, its name in
+`localStorage["timer-name"]`, its introduction in `localStorage["timer-intro"]` and its closing words
+in `localStorage["timer-closing"]`, so closing
 the tab mid-build does not throw any of them away. That is
 deliberately separate from the **saved** chains, which are the user's named, deliberate, reopenable
 ones. The language lives in `localStorage["timer-lang"]`.
@@ -946,11 +992,13 @@ creates a new row owned by the person who saved it.
 
 ### The purpose filter now comes from the data
 
-The filter chips above Explore, and the suggestions in the **Mục đích / Purpose** box, are built
-from the purposes people actually used — the built-in list that used to feed them is gone. The chips
-are **not drawn at all when fewer than two purposes exist**, because a filter over one value can
-only ever be a no-op, and `.tm-purpose-filter:empty` drops its margin so the hidden control leaves
-no gap behind.
+The filter chips above Explore are built from the purposes people actually used — the built-in list
+that used to feed them is gone, and so is the **Mục đích / Purpose** box that used to be typed into
+(see [The chain's name](#the-chains-name-is-one-box-and-it-saves-itself)). The only source of new
+purposes now is a chain that already had one being loaded and saved again, which carries its
+original through. The chips are **not drawn at all when fewer than two purposes exist**, because a
+filter over one value can only ever be a no-op, and `.tm-purpose-filter:empty` drops its margin so
+the hidden control leaves no gap behind.
 
 Both lists are refreshed together after a save or a delete: a saved chain is public the moment it
 exists, and a deleted one must not linger in Explore offering a Load that would 404.
@@ -991,6 +1039,7 @@ excluded so an owner cannot rank their own chain by pressing a button. See
 ```powershell
 cd webapp
 python app.py                                        # in one shell
+python tools\check_timer_name.py                     # the chain's name box (Playwright)
 python tools\check_timer_intro.py                    # the chain's introduction (Playwright)
 python tools\check_timer_voice.py                    # the Azure voice (Playwright)
 python tools\check_timer_bell.py http://localhost:8000/timer   # a timer's, and the sound (CDP)
@@ -999,6 +1048,14 @@ python tools\check_timer_fullscreen.py               # full-screen editing of bo
 python tools\check_timer_sort.py                     # Explore's Latest/Popular ordering
 python tools\check_timer_closing_store.py            # the closing words through the database
 ```
+
+`check_timer_name.py` is the only check whose assertions are all about *not* being able to tell from
+the screen. It pins that the section holds exactly one field and no heading, label, purpose box or
+suggestion list; that the empty box carries the placeholder **and** the `aria-label` and both follow
+a language switch; that the typed name is **not** in `localStorage` while the box still has focus and
+**is** the moment it loses it; that the confirmation appears on a real change and stays silent
+otherwise; that Enter both saves and releases focus; that the name survives a reload; and that
+pressing Save with the box still focused commits the pending edit rather than saving a stale name.
 
 `check_timer_sort.py` needs **no server** — it drives the Flask test client — but it does need a
 **real database**, because the whole point is the SQL ordering. It writes chains under the purpose
@@ -1106,6 +1163,14 @@ a round trip. It cleans up the chain it writes at both ends.
   limiting are each the obvious next thing to want, in that order.
 * **Nothing is copied on Load.** Using someone else's chain fills the editor, and it only becomes
   yours when you press Save; navigating away first loses it, exactly as with any other edit.
+* **A chain cannot be renamed where it lives.** The name box edits the chain *being built*; renaming
+  a chain already in **Yours** means loading it, changing the name and saving, which writes a second
+  row under the new name rather than moving the old one. There is no rename endpoint — `save_chain`
+  is keyed on `(owner, name)`, so the name *is* the identity.
+* **A purpose can no longer be set, only inherited.** The box was removed, so a brand-new chain has
+  no purpose and nothing in the page can give it one; only a chain loaded from Explore or Yours
+  carries its original through. The Explore filter therefore stops gaining new values, and will fall
+  below its two-purpose threshold and disappear if the chains that have one are deleted.
 * **The author's local part is shown to everyone.** `demo@example.com` appears as `demo`. It is not
   a mailable address, but it is not anonymity either, and there is no display name to set instead.
 * **The voice now needs the network.** Azure is synthesised per utterance, so a chain started

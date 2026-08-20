@@ -550,14 +550,27 @@ body.tm-fullscreen-open {
 
 /* --- Chain name ----------------------------------------------------------- */
 
-/* Named like the introduction card it sits above, because the two are the same kind of thing: what
-   the chain is, and what it says first. Both are filled in before a single timer is added. */
+/* One box and nothing else. It used to be a bordered card holding a heading and two labelled
+   fields; now that it is a single input, the card's border would only draw a second frame around
+   the box's own — so the wrapper keeps the spacing and drops the chrome. */
 .tm-name {
   margin: 0 0 1rem;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 0.7rem 0.8rem 0.8rem;
-  background: var(--surface);
+}
+
+/* The name is what the chain is, so it reads a step larger than an ordinary field. It stays at or
+   above 16px: anything smaller makes iOS zoom the page on focus, which the platform viewport lock
+   cannot prevent. */
+.tm-name-input {
+  font-size: 1.1rem;
+}
+
+/* Only takes up room once there is something to say. */
+.tm-name .tm-note:empty {
+  display: none;
+}
+
+.tm-name .tm-note {
+  margin: 0.35rem 0 0;
 }
 
 /* --- Closing words -------------------------------------------------------- */
@@ -691,36 +704,9 @@ body.tm-fullscreen-open {
   padding-top: 0.9rem;
 }
 
-.tm-name-heading,
 .tm-lib-heading {
-  margin: 0 0 0.4rem;
+  margin: 1.4rem 0 0.4rem;
   font-size: 1rem;
-}
-
-.tm-name-heading {
-  margin-bottom: 0.5rem;
-}
-
-.tm-lib-heading {
-  margin-top: 1.4rem;
-}
-
-.tm-save-fields {
-  display: flex;
-  gap: 0.6rem;
-  flex-wrap: wrap;
-}
-
-.tm-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  flex: 1 1 12rem;
-}
-
-.tm-field > span {
-  font-size: 0.85rem;
-  color: var(--muted);
 }
 
 .tm-input {

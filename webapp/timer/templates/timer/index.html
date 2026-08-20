@@ -48,24 +48,16 @@
   </div>
 
   <section class="tm-panel" id="tm-panel-chain" role="tabpanel" aria-labelledby="tm-tab-chain">
-    <!-- The chain is named before it is built. The name and purpose are what the chain *is*, so
-         they come first — above the introduction, which is only the first thing it says — and the
-         save action at the foot of the panel merely records what is already filled in here. -->
+    <!-- The chain is named before it is built, and the name is *all* there is to that: one box,
+         which says what it wants when it is empty and keeps what was typed the moment focus leaves
+         it. There is no separate label above it and no second field beside it — a placeholder that
+         is also the label cannot drift out of step with it, and "purpose" was a second thing to
+         fill in before the first timer existed. -->
     <section class="tm-name">
-      <h2 class="tm-name-heading" data-i18n="name.heading">Tên chuỗi</h2>
-      <div class="tm-save-fields">
-        <label class="tm-field">
-          <span data-i18n="save.name">Tên</span>
-          <input id="tm-save-name" class="tm-input" type="text" maxlength="120"
-            data-i18n-placeholder="save.namePlaceholder" placeholder="Ví dụ: Yoga buổi sáng" />
-        </label>
-        <label class="tm-field">
-          <span data-i18n="save.purpose">Mục đích</span>
-          <input id="tm-save-purpose" class="tm-input" type="text" maxlength="120" list="tm-purposes"
-            data-i18n-placeholder="save.purposePlaceholder" placeholder="Yoga, ngồi thiền…" />
-          <datalist id="tm-purposes"></datalist>
-        </label>
-      </div>
+      <input id="tm-save-name" class="tm-input tm-name-input" type="text" maxlength="120"
+        data-i18n-placeholder="name.heading" placeholder="Tên chuỗi"
+        data-i18n-aria="name.heading" aria-label="Tên chuỗi" />
+      <p class="tm-note" id="tm-name-note" role="status" aria-live="polite"></p>
     </section>
 
     <!-- The introduction is read aloud before the first countdown, so it sits above the chain:

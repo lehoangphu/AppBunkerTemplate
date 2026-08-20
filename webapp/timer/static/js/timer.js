@@ -13,6 +13,7 @@
   const CHAIN_KEY = "timer-chain";
   const INTRO_KEY = "timer-intro";
   const CLOSING_KEY = "timer-closing";
+  const NAME_KEY = "timer-name";
   const SORT_KEY = "timer-explore-sort";
   // How Explore may be ordered. `latest` is the default and matches the server's own default: on a
   // system where nothing has been loaded yet every chain is equally unpopular, so a
@@ -95,10 +96,7 @@
       "speak.second": "{n} giây",
       "speak.seconds": "{n} giây",
       "name.heading": "Tên chuỗi",
-      "save.name": "Tên",
-      "save.purpose": "Mục đích",
-      "save.namePlaceholder": "Ví dụ: Yoga buổi sáng",
-      "save.purposePlaceholder": "Yoga, ngồi thiền…",
+      "name.saved": "Đã lưu tên.",
       "save.needName": "Hãy đặt tên cho chuỗi.",
       "save.needSteps": "Hãy thêm ít nhất một hẹn giờ.",
       "save.needSignIn": "Hãy đăng nhập để lưu chuỗi.",
@@ -204,10 +202,7 @@
       "speak.second": "{n} second",
       "speak.seconds": "{n} seconds",
       "name.heading": "Chain name",
-      "save.name": "Name",
-      "save.purpose": "Purpose",
-      "save.namePlaceholder": "e.g. Morning yoga",
-      "save.purposePlaceholder": "Yoga, meditation…",
+      "name.saved": "Name saved.",
       "save.needName": "Give the chain a name.",
       "save.needSteps": "Add at least one timer.",
       "save.needSignIn": "Sign in to save a chain.",
@@ -322,10 +317,9 @@
   const closingPreviewEl = document.getElementById("tm-closing-preview");
   const closingNote = document.getElementById("tm-closing-note");
   const saveName = document.getElementById("tm-save-name");
-  const savePurpose = document.getElementById("tm-save-purpose");
+  const nameNote = document.getElementById("tm-name-note");
   const saveBtn = document.getElementById("tm-save");
   const saveNote = document.getElementById("tm-save-note");
-  const purposeList = document.getElementById("tm-purposes");
   const exploreEl = document.getElementById("tm-explore");
   const savedEl = document.getElementById("tm-saved");
   const savedNote = document.getElementById("tm-saved-note");
@@ -504,6 +498,71 @@
       /* private mode: an empty introduction is fine */
     }
   }
+
+  // --- The chain's name ------------------------------------------------------
+  // One box, and it saves itself. The name used to be typed into a labelled field that was only
+  // read when "Lưu chuỗi" was pressed, so a name typed into a tab that was then closed — or
+  // reclaimed by a phone with the screen off — was simply gone. It is now committed the moment
+  // focus leaves the box, and kept beside the chain and the introduction in localStorage, for
+  // exactly the reason those two are: it is part of what the user built.
+  //
+  // Committing on blur is the whole of "save", because the app has no rename endpoint: a chain is
+  // written to the database by the save button, and until then the browser copy *is* the name.
+  const MAX_NAME = 120;
+  // The last name that was actually committed. "Did this change?" has to be asked against *that*,
+  // not against the box's own value a moment ago: by the time `commitName` runs it has already
+  // decided what the value is, so comparing the two can only ever answer "no".
+  let committedName = "";
+
+  function nameText() {
+    return (saveName.value || "").trim().slice(0, MAX_NAME);
+  }
+
+  function persistName() {
+    try {
+      window.localStorage.setItem(NAME_KEY, nameText());
+    } catch (_e) {
+      /* storage full or unavailable: the name simply is not restored next time */
+    }
+  }
+
+  function setName(value) {
+    saveName.value = typeof value === "string" ? value.slice(0, MAX_NAME) : "";
+    committedName = nameText();
+    note(nameNote, "", false);
+    persistName();
+  }
+
+  /** Commit what is in the box: normalise it, store it, and say so — but only when it actually
+   *  changed. A confirmation that appears every time focus passes through an untouched field is
+   *  noise, and noise is what stops people reading the line that matters. */
+  function commitName() {
+    const text = nameText();
+    const changed = text !== committedName;
+    committedName = text;
+    saveName.value = text;
+    persistName();
+    note(nameNote, changed && text ? t("name.saved") : "", false);
+  }
+
+  function restoreName() {
+    try {
+      const raw = window.localStorage.getItem(NAME_KEY);
+      if (typeof raw === "string") {
+        saveName.value = raw.slice(0, MAX_NAME);
+      }
+    } catch (_e) {
+      /* private mode: an unnamed chain is fine */
+    }
+    committedName = nameText();
+  }
+
+  // The purpose of a chain that was loaded from Explore or from Yours. There is no longer a box for
+  // it — the panel is one field, the name — but a chain someone loads and saves is a *copy*, and a
+  // copy that quietly loses the purpose the original was filed under would empty the Explore filter
+  // one save at a time. It is carried in memory only, and never persisted: a value nobody can see
+  // or edit must not outlive the chain it came from.
+  let loadedPurpose = "";
 
   // --- The closing words -----------------------------------------------------
   // What is shown on the run head and read aloud once every timer has finished. It is a *list the
@@ -2314,8 +2373,8 @@
 
   function openChain(item, isCopy, countLoad) {
     loadSteps(item.steps, item.intro, item.closing);
-    saveName.value = item.name;
-    savePurpose.value = item.purpose || "";
+    setName(item.name);
+    loadedPurpose = (item.purpose || "").trim();
     showTab("chain");
     note(saveNote, t(isCopy ? "loadedCopy" : "loaded", { name: item.name }), false);
     if (countLoad) {
@@ -2402,15 +2461,6 @@
         filterEl.appendChild(chip);
       });
     }
-
-    // The purpose box on the save form suggests what other people have already filed chains under,
-    // which is the only source of purposes now that the built-in ones are gone.
-    purposeList.innerHTML = "";
-    purposes.forEach(function (purpose) {
-      const option = document.createElement("option");
-      option.value = purpose;
-      purposeList.appendChild(option);
-    });
   }
 
   function renderExplore() {
@@ -2550,7 +2600,10 @@
   }
 
   async function saveChain() {
-    const name = saveName.value.trim();
+    // Saving is a click, so the name box may still hold focus and an uncommitted edit. Commit it
+    // first: the name that is saved must be the name the user can see.
+    commitName();
+    const name = nameText();
     if (!capabilities.signedIn) {
       note(saveNote, t("save.needSignIn"), true);
       return;
@@ -2585,7 +2638,7 @@
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
       body: JSON.stringify({
         name: name,
-        purpose: savePurpose.value.trim(),
+        purpose: loadedPurpose,
         intro: introText(),
         // Sent as chosen and arranged. An empty list is sent as an empty list — the server reads
         // that as "say nothing", and only a *missing* key as "this client has no closing words".
@@ -2661,6 +2714,21 @@
   });
   addBtn.addEventListener("click", function () { addStep(); });
   introEl.addEventListener("input", persistIntro);
+  // The name saves itself when focus leaves the box — that is the only "save" it has, so nothing
+  // else may be required of the user. Enter blurs rather than committing in place, because a
+  // phone's "done" key is a blur and the two must not behave differently.
+  saveName.addEventListener("blur", commitName);
+  saveName.addEventListener("focus", function () { note(nameNote, "", false); });
+  saveName.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      saveName.blur();
+    }
+  });
+  // A tab closed or hidden with the box still focused never fires `blur` on some browsers, and the
+  // name typed a second earlier would be the one thing the app forgot. Cheap, and it is the case
+  // the whole box exists to survive.
+  window.addEventListener("pagehide", persistName);
   closingAddCustomBtn.addEventListener("click", addCustomClosing);
   // Enter in the box adds the line, which is what a single field beside one button is expected to
   // do. The field is not in a form, so nothing is submitted and there is nothing to prevent.
@@ -2683,6 +2751,9 @@
   // wake lock was dropped by the system, so both are put back.
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState !== "visible") {
+      // Hidden with the name box still focused may never fire `blur` — and a name typed a second
+      // before the phone locked would be the one thing the app forgot.
+      persistName();
       return;
     }
     if (run.status === "running") {
@@ -2721,6 +2792,7 @@
   // introduction itself is never touched by a reset.
   restoreIntro();
   restoreClosing();
+  restoreName();
   renderList();
   renderClosing();
   renderRun();
