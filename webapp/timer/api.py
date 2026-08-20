@@ -66,6 +66,13 @@ def register_api(bp) -> None:
             maxSeconds=store.MAX_SECONDS,
             maxIntro=store.MAX_INTRO,
             maxStepIntro=store.MAX_STEP_INTRO,
+            # The closing words: which phrase ids this deployment knows, and how many a chain may
+            # carry. The *wording* stays in the page's own string table so it follows the interface
+            # language; the server only ever handles ids, so this is the list the chooser is drawn
+            # from and the list a client may send back.
+            closingPhrases=list(store.CLOSING_PHRASES),
+            maxClosingParts=store.MAX_CLOSING_PARTS,
+            maxClosingText=store.MAX_CLOSING_TEXT,
             # The spoken voice. `voice` false means the page keeps its own Web Speech voice, which
             # is exactly how the app behaved before Azure was wired in.
             voice=voice.is_enabled(),
@@ -178,12 +185,16 @@ def register_api(bp) -> None:
         purpose = (data.get("purpose") or "").strip()[: store.MAX_NAME] if isinstance(data.get("purpose"), str) else ""
         # The spoken introduction is optional: a chain with nothing to say simply starts.
         intro = store.clean_intro(data.get("intro"))
+        # The closing words are optional too, and their *absence* is not the same as an empty list:
+        # a client that predates them gets the line the app always showed, while a client that sends
+        # `[]` has been told to say nothing at the end. `clean_closing` draws that distinction.
+        closing = store.clean_closing(data.get("closing"))
         steps = store.clean_steps(data.get("steps"))
         if not steps:
             return _error("invalid_request", "At least one step with a positive duration is required.", 400)
 
         try:
-            chain = store.save_chain(owner, name, purpose, steps, intro)
+            chain = store.save_chain(owner, name, purpose, steps, intro, closing)
         except STORE_ERRORS:
             return _error("unavailable", "The chain could not be saved right now.", 503)
         return jsonify(chain=chain), 201

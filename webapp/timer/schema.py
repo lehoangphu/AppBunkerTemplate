@@ -2,8 +2,8 @@
 
 Every table an app creates is prefixed with the app name, so apps can share one database without
 their data mixing. ``timer_chains`` holds one row per saved chain: its name, the purpose it was
-filed under (yoga, meditation, …), the introduction read aloud before it starts, and its steps as
-JSON text.
+filed under (yoga, meditation, …), the introduction read aloud before it starts, the closing words
+shown and spoken when it finishes, and its steps as JSON text.
 
 The steps are stored as JSON rather than as a child table on purpose. A chain is only ever read,
 written and deleted **whole** — there is no query that asks "which chains contain a 90-second
@@ -54,6 +54,12 @@ chains = Table(
     # Spoken aloud before the first countdown starts. It belongs to the chain rather than to the
     # user, because a warm-up routine and a meditation want different words said before them.
     Column("intro", Text, nullable=False, default="", server_default=""),
+    # The closing words, JSON-serialised: the phrases the user chose, in the order they arranged
+    # them — [{"id": "done"}, {"id": "custom", "text": "Hẹn gặp lại"}]. Ids rather than sentences,
+    # so the line reads in the language of whoever opens the chain; see :data:`store.CLOSING_PHRASES`.
+    # It belongs to the chain for the same reason the introduction does: a yoga session and a
+    # meditation want different words said at the end of them.
+    Column("closing", Text, nullable=False, default="", server_default=""),
     # The steps, JSON-serialised to text so the column behaves identically on any backend:
     # [{"label": "Warm up", "seconds": 300}, …]
     Column("steps", Text, nullable=False, default="[]"),
@@ -89,14 +95,25 @@ def _migrate(engine) -> None:
     and never in an already-deployed database — every read of it would fail at runtime rather than
     at deploy time. The presence of the column is the gate and the statement is ``IF NOT EXISTS``,
     so this is safe to run on every start and safe for two workers to run at once.
+
+    Each column is checked **on its own**. An early version of this gated the whole function on
+    ``intro`` and returned, which was correct while there was one added column and silently wrong
+    the moment there were two: a database that already had ``intro`` would never be offered
+    ``closing``, and the failure would land on the first read of a chain rather than at deploy.
     """
+    added = {
+        "intro": "TEXT NOT NULL DEFAULT ''",
+        "closing": "TEXT NOT NULL DEFAULT ''",
+    }
     columns = {column["name"] for column in inspect(engine).get_columns(chains.name)}
-    if "intro" in columns:
+    missing = {name: ddl for name, ddl in added.items() if name not in columns}
+    if not missing:
         return
     with engine.begin() as connection:
-        connection.execute(
-            sql_text(f"ALTER TABLE {chains.name} ADD COLUMN IF NOT EXISTS intro TEXT NOT NULL DEFAULT ''")
-        )
+        for name, ddl in missing.items():
+            connection.execute(
+                sql_text(f"ALTER TABLE {chains.name} ADD COLUMN IF NOT EXISTS {name} {ddl}")
+            )
 
 
 def ensure_schema() -> None:

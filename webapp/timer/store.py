@@ -54,6 +54,24 @@ MAX_STEP_INTRO = 500
 # deployment rather than an error worth rejecting a whole chain over.
 SOUNDS = ("none", "temple", "bowl", "handbell", "chime", "beep")
 DEFAULT_SOUND = "temple"
+
+# The closing words shown and spoken when the whole chain has finished. They are stored as **ids**
+# for the same reason the sounds are, and for one more that matters here: the wording of each phrase
+# lives in the browser's own string table, so a chain saved by a Vietnamese user reads in English to
+# an English one. Storing the resolved sentence would freeze the chain into the language whoever
+# saved it happened to be using.
+#
+# ``custom`` is the exception and carries its own ``text``: those are the user's own words, in
+# whatever language they typed them, so there is nothing to translate and the text is what is stored.
+CLOSING_PHRASES = ("done", "wellDone", "breathe", "stretch", "gratitude", "seeYou")
+CUSTOM_PHRASE = "custom"
+# What a chain closes with when it was saved before this existed — the one line the app used to
+# show, so an old chain reopened after this change ends exactly as it did.
+DEFAULT_CLOSING = ({"id": "done"},)
+# Small ceilings, because this is a closing line rather than a second introduction: eight phrases is
+# already longer than anyone listens to at the end of a session, and 200 characters is one sentence.
+MAX_CLOSING_PARTS = 8
+MAX_CLOSING_TEXT = 200
 # How many chains Explore returns. Explore is "everything in the system", which is unbounded by
 # definition, so it is bounded here rather than in the client: one oversized response would cost
 # every visitor the page's first paint, and nobody scrolls two hundred cards.
@@ -144,6 +162,45 @@ def clean_intro(raw) -> str:
     return _clean_text(raw, MAX_INTRO)
 
 
+def clean_closing(raw) -> list[dict]:
+    """Normalise the chosen closing words into what is stored.
+
+    The client sends the chosen phrases **in the order the user arranged them**, so the order of
+    this list is the whole of the arrangement and is preserved exactly.
+
+    Each item is ``{"id": <phrase id>}``, or ``{"id": "custom", "text": "…"}`` for words the user
+    typed. An id this deployment does not know is **dropped**, not defaulted: unlike a sound, there
+    is no phrase that is obviously the right substitute, and saying the wrong thing at the end of
+    somebody's session is worse than saying one thing fewer. A ``custom`` entry with no text is
+    dropped for the same reason — an empty phrase would render as a stray separator.
+
+    ``None``/absent (a client that predates this, or a chain saved before it) returns
+    :data:`DEFAULT_CLOSING`, which is the single line the app used to show. Returning ``[]`` there
+    would silently take the closing line away from every existing chain. An explicit empty list is
+    honoured, because "I want nothing said at the end" is a real choice.
+    """
+    if raw is None:
+        return [dict(part) for part in DEFAULT_CLOSING]
+    if not isinstance(raw, list):
+        return [dict(part) for part in DEFAULT_CLOSING]
+
+    parts: list[dict] = []
+    for item in raw[:MAX_CLOSING_PARTS]:
+        if isinstance(item, str):
+            item = {"id": item}
+        if not isinstance(item, dict):
+            continue
+        phrase_id = item.get("id")
+        if phrase_id == CUSTOM_PHRASE:
+            text = _clean_text(item.get("text"), MAX_CLOSING_TEXT)
+            if text:
+                parts.append({"id": CUSTOM_PHRASE, "text": text})
+            continue
+        if phrase_id in CLOSING_PHRASES:
+            parts.append({"id": phrase_id})
+    return parts
+
+
 def _row_to_chain(row, viewer: str = "") -> dict:
     try:
         steps = json.loads(row.steps)
@@ -154,6 +211,9 @@ def _row_to_chain(row, viewer: str = "") -> dict:
         "name": row.name,
         "purpose": row.purpose,
         "intro": row.intro or "",
+        # A row written before the closing words existed has an empty column, which `clean_closing`
+        # reads as "not specified" and answers with the line the app always used to show.
+        "closing": _closing_from_row(getattr(row, "closing", None)),
         "steps": steps if isinstance(steps, list) else [],
         "owner": display_owner(row.owner_email),
         # How many times this chain has been loaded from Explore. Present on every chain, including
@@ -165,6 +225,21 @@ def _row_to_chain(row, viewer: str = "") -> dict:
         "createdAt": row.created_at.isoformat() if row.created_at else None,
         "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
     }
+
+
+def _closing_from_row(raw) -> list[dict]:
+    """Decode the stored closing words, re-cleaning them on the way out.
+
+    Re-cleaning matters because the column outlives the code: a phrase id retired in a later
+    deployment is dropped on read rather than sent to a client that has no wording for it, which
+    would render as a blank slot in the closing line.
+    """
+    if not raw:
+        return [dict(part) for part in DEFAULT_CLOSING]
+    try:
+        return clean_closing(json.loads(raw))
+    except (TypeError, ValueError):
+        return [dict(part) for part in DEFAULT_CLOSING]
 
 
 # The load count, per chain, as a grouped subquery rather than a correlated count: one aggregate
@@ -257,11 +332,20 @@ def record_load(chain_id: str) -> int | None:
         )
 
 
-def save_chain(owner: str, name: str, purpose: str, steps: list[dict], intro: str = "") -> dict:
+def save_chain(
+    owner: str,
+    name: str,
+    purpose: str,
+    steps: list[dict],
+    intro: str = "",
+    closing: list[dict] | None = None,
+) -> dict:
     """Insert the chain, or update the owner's existing chain of the same name."""
     schema.ensure_schema()
     now = _now()
     payload = json.dumps(steps, ensure_ascii=False)
+    parts = clean_closing(closing)
+    closing_payload = json.dumps(parts, ensure_ascii=False)
     loads = 0
     with db.get_engine().begin() as connection:
         existing = connection.execute(
@@ -274,7 +358,13 @@ def save_chain(owner: str, name: str, purpose: str, steps: list[dict], intro: st
             connection.execute(
                 update(schema.chains)
                 .where(schema.chains.c.chain_id == existing.chain_id)
-                .values(purpose=purpose, intro=intro, steps=payload, updated_at=now)
+                .values(
+                    purpose=purpose,
+                    intro=intro,
+                    closing=closing_payload,
+                    steps=payload,
+                    updated_at=now,
+                )
             )
             chain_id = existing.chain_id
             created_at = existing.created_at
@@ -297,6 +387,7 @@ def save_chain(owner: str, name: str, purpose: str, steps: list[dict], intro: st
                     name=name,
                     purpose=purpose,
                     intro=intro,
+                    closing=closing_payload,
                     steps=payload,
                     created_at=now,
                     updated_at=now,
@@ -307,6 +398,7 @@ def save_chain(owner: str, name: str, purpose: str, steps: list[dict], intro: st
         "name": name,
         "purpose": purpose,
         "intro": intro,
+        "closing": parts,
         "steps": steps,
         "owner": display_owner(owner),
         "loads": loads,

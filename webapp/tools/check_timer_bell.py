@@ -368,7 +368,12 @@ async def run(cdp):
     print("\n9. The chain ends the moment the last timer does")
     await cdp.advance(4.2)
     state = await cdp.state()
-    check("the chain is finished", state["nowLabel"] == "Đã xong toàn bộ chuỗi", state["nowLabel"])
+    # The run head no longer ends on a bare status: it shows the closing words the user chose and
+    # arranged, which begin with that sentence by default. `is-done` is the fact this section is
+    # about; `check_timer_closing.py` owns the wording.
+    check("the chain is finished",
+          "is-done" in state["runClass"] and state["nowLabel"].startswith("Đã xong toàn bộ chuỗi"),
+          f'{state["runClass"]} :: {state["nowLabel"]}')
     check("and offers to run again", state["startLabel"] == "Chạy lại", state["startLabel"])
     check("nothing sounded after the last timer", state["audio"]["oscillators"] == before,
           f'{before} -> {state["audio"]["oscillators"]}')
@@ -380,7 +385,9 @@ async def run(cdp):
     await asyncio.sleep(0.3)
     await cdp.advance(120)
     state = await cdp.state()
-    check("it ends up done", state["nowLabel"] == "Đã xong toàn bộ chuỗi", state["nowLabel"])
+    check("it ends up done",
+          "is-done" in state["runClass"] and state["nowLabel"].startswith("Đã xong toàn bộ chuỗi"),
+          f'{state["runClass"]} :: {state["nowLabel"]}')
     check("no sound was stacked on another", state["audio"]["oscillators"] == 0,
           str(state["audio"]["oscillators"]))
 

@@ -4,7 +4,9 @@ A chain of countdowns that run one after another. You build a list of timers, ad
 its `+` / `−` buttons, optionally type an **introduction** to be read aloud first, press **Start**
 once, and the app reads the introduction and then walks the chain: each timer is **announced out
 loud** as it begins, **its own introduction is read slowly**, and **ten seconds before it runs out
-it plays a sound** — a temple bell by default, choosable per timer, and switchable off. Chains can
+it plays a sound** — a temple bell by default, choosable per timer, and switchable off. When the
+last timer runs out the chain ends on **closing words** you chose and put in order, shown on the run
+head and read aloud. Chains can
 be saved by purpose — yoga, meditation, a workout — reopened later, and **browsed**: **Của bạn /
 Yours** is what you made and may change, **Khám phá / Explore** is what everybody made and may only
 be used, ordered by **Mới nhất / Latest** or **Phổ biến / Popular**.
@@ -16,6 +18,11 @@ toggle).
 **There are two introductions and they are different things.** The *chain's* is typed once above
 the list and read before anything runs, and the first countdown waits for it. A *timer's* is typed
 on that timer's own card and read as that timer starts, while it counts down.
+
+**The closing words are a third thing again, and they are not typed — they are chosen.** They sit
+below the chain, are picked from a set of ready-made lines (plus one you may type yourself), are put
+in whatever order you want, and are shown and spoken once *every* timer has finished. See
+[The closing words](#the-closing-words).
 
 **Everything spoken is Azure AI Speech**, synthesised on the server and played as audio, with the
 browser's own voice kept as a per-utterance fallback — see
@@ -41,7 +48,7 @@ webapp/timer/
 **There is no `presets.py`.** Timer used to ship seven built-in chains in code; they were removed
 along with the Library tab. See [Yours and Explore](#yours-and-explore).
 
-Verified by five dev-only checks, none of them in `requirements.txt`:
+Verified by seven dev-only checks, none of them in `requirements.txt`:
 
 | Tool | Covers | Driver |
 | ---- | ------ | ------ |
@@ -50,6 +57,8 @@ Verified by five dev-only checks, none of them in `requirements.txt`:
 | `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, a 502 falling back to the device voice without retrying every sentence, no engine at all | Playwright |
 | `webapp/tools/check_timer_fullscreen.py` | **full-screen editing** of both introduction boxes: the overlay filling the viewport and covering the pinned chrome, what is typed being saved, Exit and Escape restoring the page, a redraw never stranding the scroll lock, the label following the language, and the safe-area insets | Playwright |
 | `webapp/tools/check_timer_sort.py` | **Explore's ordering**: Latest by default, an unknown sort falling back to it, Popular ordered by load count, a load counted through the endpoint, loads surviving an overwrite and cleared by a delete | the Flask test client and a real database |
+| `webapp/tools/check_timer_closing.py` | the **closing words**: the default arrangement, choosing, typing your own, an empty one refused, arranging really being the order, removing, surviving a reload, the line shown on the run head **and spoken** at the reading pace, the interface language following, and an empty choice staying empty | Chrome over the DevTools protocol |
+| `webapp/tools/check_timer_closing_store.py` | the closing words **through the database**: absent vs empty, an unknown id dropped rather than defaulted, the order surviving, the ceilings, and the `closing` column being added to an already-deployed table | `store.py` and a real database |
 
 **The two browser checks above `check_timer_voice.py` force `voice: false` on `/timer/config`**, by
 routing the response (Playwright) or wrapping `fetch` (CDP). That is not a fiction invented for
@@ -196,6 +205,13 @@ Hours, minutes and seconds are three identical `.tm-dial` controls per timer.
   apply the safe-area insets itself.
 * Every text input is **≥16 px**, or iOS zooms the page on focus regardless of the platform-wide
   viewport lock.
+* **The closing words sit below the chain**, mirroring the introduction above it: the order on
+  screen is the order in time. Their `↑` / `↓` / `✕` controls are 2.25 rem squares — the platform's
+  comfortable touch target — and the chosen line takes the slack so the buttons stay in one column
+  down the list; a column that shifts with each line's length is a column that gets mis-tapped.
+* **A finished run head shows the closing line**, which is several sentences rather than a status, so
+  `.tm-run.is-done .tm-now-label` is given a larger size and line height and is allowed to wrap. It
+  is clipped nowhere: being read is the whole point of it.
 
 ### Sound and screen
 
@@ -464,6 +480,85 @@ If the browser can reach neither Azure nor a `speechSynthesis` engine, the chain
 and the page says why (*"Trình duyệt này không đọc được văn bản, nên chuỗi sẽ chạy ngay."*). A
 capability may only ever disable itself.
 
+### The closing words
+
+Below the chain there is a **Lời kết thúc / Closing words** card. It is what the chain ends *on*:
+when the last timer runs out, the lines chosen there are shown on the run head, in place of the bare
+*"Đã xong toàn bộ chuỗi"* status, and read aloud.
+
+It is deliberately **not** a second introduction textarea. The three verbs it was asked for are
+*choose*, *arrange* and *save*, and each is a control rather than a paragraph:
+
+* **Choose** — six ready-made lines are offered as chips (*"Đã xong toàn bộ chuỗi." · "Bạn đã làm
+  rất tốt." · "Hãy hít thở sâu một lần nữa." · "Từ từ vươn vai và thả lỏng." · "Cảm ơn bạn đã dành
+  thời gian cho chính mình." · "Hẹn gặp lại buổi sau."*), plus a text box for one of your own. Every
+  chip stays offered even once it has been used: repeating a line is a legitimate arrangement, and
+  hiding a chosen one makes the row of buttons jump about as the list is edited.
+* **Arrange** — each chosen line carries `↑` / `↓` and `✕`. **The order of the list is the order it
+  is said in**, and the preview under the card reads back the whole line so that is visible without
+  running the chain. Arrows rather than drag: this is arranged one-handed on a phone, where a drag
+  fights the page's own scrolling, and the buttons are 2.25 rem square for the same reason.
+* **Save** — every edit writes through to `localStorage` immediately, and the arrangement is **part
+  of a saved chain** as well.
+
+**The default is two lines, not one.** `done` is the sentence the run head has always shown at the
+end; a second (`wellDone`) is added beside it, because that is what the feature was asked for — one
+more closing line *added to* the closing line. Someone who wants only the old behaviour removes the
+second one once and it is remembered.
+
+#### They are stored as ids, not as sentences
+
+This is the one decision the whole shape follows from. A chosen line is `{"id": "seeYou"}`, and the
+wording lives in the page's own string table beside every other label — so a chain saved by a
+Vietnamese user reads in English to an English one, and switching language mid-run re-labels a
+finished run head. Storing the resolved sentence would freeze each chain into whichever language
+whoever saved it happened to be using.
+
+`custom` is the exception and carries its own `{"text": "..."}`: those are the user's own words, in
+whatever language they typed them, so there is nothing to translate.
+
+Three consequences, all of them load-bearing:
+
+* **An unknown id is dropped, not defaulted.** Unlike a step's `sound` — where `temple` is obviously
+  the right stand-in — there is no phrase that is obviously the right substitute, and saying the
+  wrong thing at the end of somebody's session is worse than saying one line fewer. A line that
+  cannot be worded would otherwise render as a blank slot.
+* **Absent and empty are different.** `null`/absent means "this predates the feature" and answers the
+  single line the app always showed; `[]` means "say nothing at the end", which is a real choice and
+  is honoured on both sides. Collapsing the two would either take the closing line away from every
+  existing chain, or make "nothing" impossible to express. `store.clean_closing` and the client's
+  `cleanClosing` draw the same distinction, and both checks pin it.
+* **Both ends clean.** The client cleans what it restores from storage and what it receives from the
+  server; the server cleans what it is sent *and what it reads back out of the column*, because the
+  column outlives the code and a phrase retired in a later deployment must not be handed to a client
+  that has no wording for it.
+
+#### Speaking it
+
+`speakClosing()` runs from the one place a run becomes `done` (`tick()`, on `landed === "done"`), so
+there is a single path to get wrong. It reuses the introduction's chunked reader at the same slower
+`INTRO_RATE` — these are words to land on, not a cue to act on — which also means a long arrangement
+is read sentence by sentence with a breath between, and inherits every watchdog that reader carries.
+
+Two details that are easy to get wrong:
+
+* **`abandonIntro()` first, never `stopIntro()`.** The last timer's own introduction may still be
+  being read, and a chunked reading is ended by marking its session cancelled rather than by
+  cancelling an utterance. Silencing the engine here would make Chrome drop the closing line queued
+  behind the cancel — the same trap `announceStart` documents.
+* **The screen joins with `·`, speech joins with a space.** Some engines read a middle dot out loud
+  as a word.
+
+With no engine at all the line is still *shown*; nothing else changes. A capability disables only
+itself.
+
+#### Where it is stored
+
+`localStorage["timer-closing"]`, beside the working chain and its introduction, and **on the chain**
+as `closing` on `timer_chains`. Both, on purpose: the browser copy answers "I set this up and closed
+the tab", and the chain copy answers "this chain ends with these words, whoever runs it". Loading a
+chain from Yours or Explore adopts its ending along with its steps.
+
 ### Writing either introduction full screen
 
 Both introduction boxes carry a toggle beside their label — **Toàn màn hình / Full screen** — that
@@ -544,6 +639,11 @@ All under `/timer`. Everything returns JSON except the page itself.
   "maxSeconds": 86399,
   "maxIntro": 2000,           // characters of the chain's spoken introduction
   "maxStepIntro": 500,        // …and of each timer's own
+  "closingPhrases": [         // the closing lines this deployment knows, by id
+    "done", "wellDone", "breathe", "stretch", "gratitude", "seeYou"
+  ],
+  "maxClosingParts": 8,       // how many lines a closing may carry
+  "maxClosingText": 200,      // …and how long one you typed yourself may be
   "voice": true,              // a Speech resource is configured — the page uses the Azure voice
   "voiceMaxChars": 600,       // the ceiling /timer/api/tts enforces
   "voiceResources": [         // per-resource health, so a dead primary is visible
@@ -560,6 +660,10 @@ separately so a database that is slow or down cannot delay the editor appearing.
 capability that hid itself the moment its primary went unhealthy would take the better voice away
 from users the backup serves perfectly well. `voiceResources` is what makes an unhealthy resource
 visible, because a silent fallback is how a primary that died weeks ago goes unnoticed.
+
+`closingPhrases` carries **ids and no wording**, because the wording is the page's and follows the
+interface language. It is the list the chooser is drawn from and the list a client may send back;
+see [The closing words](#the-closing-words).
 
 ### `GET /timer/api/tts`
 
@@ -582,8 +686,12 @@ identically by every resource.
 
 ### `GET /timer/api/chains`
 
-`200 { "chains": [ {id, name, purpose, intro, steps, owner, loads, mine, createdAt, updatedAt} ],
-"canSave": bool }`.
+`200 { "chains": [ {id, name, purpose, intro, closing, steps, owner, loads, mine, createdAt,
+updatedAt} ], "canSave": bool }`.
+
+`closing` is the arrangement of closing lines — `[{"id": "done"}, {"id": "custom", "text": "…"}]` —
+in the order they are said in. A chain saved before the feature existed reads back as
+`[{"id": "done"}]`, which is the line the app always showed.
 
 A signed-out visitor gets `{"chains": [], "canSave": false}` rather than a `401`: to the page,
 "nothing saved" and "cannot save" are the same empty state, and looking is not an error. `503` when
@@ -656,11 +764,20 @@ expected rather than startling.
 ### `POST /timer/api/chains`
 
 Body `{ "name": "...", "purpose": "...", "intro": "...",
+        "closing": [{"id": "done"}, {"id": "custom", "text": "Hẹn gặp lại."}],
         "steps": [{"label": "...", "intro": "...", "sound": "temple", "seconds": 300}] }`.
 
 `intro` is optional and defaults to `""` — a chain with nothing to say simply starts. Anything that
 is not a string is stored as `""` rather than rejected, because an absent introduction and an
 unusable one are the same thing to the page. The same is true of each step's own `intro`.
+
+`closing` is optional, and **absent is not the same as `[]`**: a missing key is a client that
+predates the feature and becomes `[{"id": "done"}]`, while an explicit empty list means "say nothing
+at the end" and is stored as such. Each item is `{"id": …}`, or `{"id": "custom", "text": …}` for a
+line the user typed; a bare string is accepted as an id. **An id this deployment does not know is
+dropped** — unlike `sound`, there is no obviously-correct substitute, and a line with no wording
+would render as a blank slot. Capped at **8** lines and **200** characters of custom text, and the
+order is preserved exactly, because the order is the feature.
 
 `sound` is one of `none`, `temple`, `bowl`, `handbell`, `chime`, `beep`, and **anything else — an
 unrecognised id, or no `sound` key at all — becomes `temple`**. It is not rejected, because a client
@@ -693,7 +810,8 @@ orphaned count would resurrect itself if a chain id were ever reused.
 Two tables, both prefixed with the app name like every app's:
 
 **`timer_chains`** — `chain_id` (PK), `owner_email` (indexed), `name`, `purpose`, `intro` (the
-spoken introduction, `''` when there is none), `steps` (JSON text), `created_at`, `updated_at`
+spoken introduction, `''` when there is none), `closing` (the chosen closing lines as JSON text,
+`''` on a row written before the feature existed), `steps` (JSON text), `created_at`, `updated_at`
 (indexed).
 
 **`timer_chain_loads`** — `id` (PK), `chain_id` (indexed), `loaded_at`. **One row per load of a
@@ -726,12 +844,21 @@ model and not in the database — every read of it would have failed at runtime 
 time. The presence of the column is the gate and the statement is `ADD COLUMN IF NOT EXISTS`, so it
 is safe on every start and safe for two workers to run at once; existing rows backfill to `''`.
 
+**Each column is checked on its own, and that matters.** The first version gated the whole function
+on `intro` and returned early, which was correct while there was exactly one added column and
+silently wrong the moment there were two: a database that already had `intro` — which is every
+deployed one — would never have been offered `closing`, and the failure would have landed on the
+first read of a chain rather than at deploy time. `_migrate` now walks a map of added columns and
+adds whichever are missing.
+
 Ceilings enforced in `store.py` (and mirrored in the client): **60** steps, **86399** seconds per
 step, 120-character names, 80-character labels, a **2000**-character chain introduction (roughly
-three minutes of speech at the rate the page reads it) and a **500**-character introduction per
-timer. `store.clean_steps` drops anything unusable — a non-integer duration, zero or negative
+three minutes of speech at the rate the page reads it), a **500**-character introduction per
+timer, and **8** closing lines of which any typed one is capped at **200** characters.
+`store.clean_steps` drops anything unusable — a non-integer duration, zero or negative
 seconds, a non-object — normalises the closing sound with `clean_sound`, and a chain that ends up
-with no steps is rejected as a client bug rather than stored.
+with no steps is rejected as a client bug rather than stored. `store.clean_closing` drops an
+unknown phrase id and an empty custom line for the same reason.
 
 ---
 
@@ -761,14 +888,15 @@ sign-in through `webapp/auth.py`.
 | Database | `persists` | Saving is unavailable and says so, and **both Yours and Explore are empty** — there are no built-in chains to fall back on any more. **Every timer, the editor and the whole run engine still work**; they never touch the database. |
 | Google sign-in | `signIn` / `signedIn` | Saving is closed ("sign in to save a chain") and Yours says so instead of listing. **Explore still works** — reading everyone's chains needs no identity. Nothing else changes. |
 | Web Audio | — | No closing sound, **and no Azure voice** — playback and the closing sound share one `AudioContext`, so the page falls back to the device's own `speechSynthesis` for everything spoken. Nothing else changes: the sound is played inside the timer, so the chain's timing does not depend on it, and the run head still marks the last ten seconds with `is-closing`. The picker still works and still saves the choice. |
-| Azure Speech | `voice` | Announcements and both introductions are read by the **device's own voice** instead, exactly as the app sounded before. Nothing on screen changes and nothing is lost but the timbre. Same outcome for a single failed request, which stands the server voice down for 60 s. |
-| Web Speech | — | Nothing to fall back *to*. With Azure working, no difference at all. With **both** gone there is no spoken announcement and **neither introduction** — the chain starts immediately and the page says why. The closing sound, the display and the run are unchanged, and both introductions are still saved and still shown on screen. |
-| A natural device voice | — | Only reachable once Azure is already unavailable: whatever voice the engine has for the language is used, and both introductions are still read, still slowly, just in a flatter voice. |
+| Azure Speech | `voice` | Announcements, both introductions and the closing words are read by the **device's own voice** instead, exactly as the app sounded before. Nothing on screen changes and nothing is lost but the timbre. Same outcome for a single failed request, which stands the server voice down for 60 s. |
+| Web Speech | — | Nothing to fall back *to*. With Azure working, no difference at all. With **both** gone there is no spoken announcement, **neither introduction** and no spoken ending — the chain starts immediately and the page says why. The closing sound, the display and the run are unchanged, both introductions are still saved and still shown on screen, and **the closing words are still shown on the run head**. |
+| A natural device voice | — | Only reachable once Azure is already unavailable: whatever voice the engine has for the language is used, and both introductions and the closing words are still read, still slowly, just in a flatter voice. |
 | Screen Wake Lock | — | The screen may sleep during a run or a reading; the deadline-based clock is still correct when it wakes. |
-| `localStorage` | — | The working chain, the introduction and the language choice are not remembered between visits; everything else is unaffected. |
+| `localStorage` | — | The working chain, the introduction, the closing words and the language choice are not remembered between visits; everything else is unaffected, and the closing words fall back to their default arrangement. |
 
-The chain being edited is kept in `localStorage["timer-chain"]` and its introduction in
-`localStorage["timer-intro"]`, so closing the tab mid-build does not throw either away. That is
+The chain being edited is kept in `localStorage["timer-chain"]`, its introduction in
+`localStorage["timer-intro"]` and its closing words in `localStorage["timer-closing"]`, so closing
+the tab mid-build does not throw any of them away. That is
 deliberately separate from the **saved** chains, which are the user's named, deliberate, reopenable
 ones. The language lives in `localStorage["timer-lang"]`.
 
@@ -866,8 +994,10 @@ python app.py                                        # in one shell
 python tools\check_timer_intro.py                    # the chain's introduction (Playwright)
 python tools\check_timer_voice.py                    # the Azure voice (Playwright)
 python tools\check_timer_bell.py http://localhost:8000/timer   # a timer's, and the sound (CDP)
+python tools\check_timer_closing.py http://localhost:8000/timer # the closing words (CDP)
 python tools\check_timer_fullscreen.py               # full-screen editing of both boxes (Playwright)
 python tools\check_timer_sort.py                     # Explore's Latest/Popular ordering
+python tools\check_timer_closing_store.py            # the closing words through the database
 ```
 
 `check_timer_sort.py` needs **no server** — it drives the Flask test client — but it does need a
@@ -915,6 +1045,21 @@ machine's npm registry needs credentials; `websockets` is already a dependency. 
 steps are worth a second or two, and adding them to the deadline the page is counting to makes a
 correct cue look early.
 
+`check_timer_closing.py` uses the same harness, with one difference worth knowing before it wastes
+an hour: **freezing `Date.now` does not freeze `setTimeout`**, and the chunked reader puts a real
+320 ms between sentences. So it waits for the utterance count to stop moving (`settle_speech`) rather
+than sleeping a fixed amount — a fixed sleep either flakes or is far longer than it needs to be, and
+the first version of it reported a three-line closing as two because the third had not been spoken
+yet. It also reconfigures `sys.stdout` to UTF-8 in `__main__`: the output is Vietnamese, a Windows
+console defaults to cp1252, and setting `PYTHONIOENCODING` from inside the process is too late to
+have any effect, so an encoding slip aborts the run at the first PASS line instead of showing a
+result.
+
+`check_timer_closing_store.py` needs **no server** and no browser — it calls `store.py` directly
+against a real database, which is the only way to prove the `closing` column really is added to an
+already-deployed `timer_chains` and that absent, empty and unknown ids stay distinguishable through
+a round trip. It cleans up the chain it writes at both ends.
+
 ---
 
 ## Known gaps
@@ -933,9 +1078,15 @@ correct cue look early.
   fill it.
 * **No spoken announcement on resume.** Only a *start* is announced — the first step on Start and
   each later step as the chain reaches it. Resuming after a pause is not a start, so it is silent.
-* **Nothing marks the end of the chain.** The last timer's closing sound is ten seconds *before* it
-  finishes, so the finish itself is silent — only the done state shows it. When the bell was a phase
-  after each timer, the chain ended on one.
+* **Nothing *sounds* at the end of the chain.** The last timer's closing sound is ten seconds
+  *before* it finishes, so the finish itself has no bell — the **closing words** now mark it instead,
+  spoken and shown, but there is still no chime on the last second. When the bell was a phase after
+  each timer, the chain ended on one.
+* **The closing words cannot be edited or reordered by dragging**, only chosen, moved with arrows and
+  removed; and a line you typed yourself cannot be corrected in place — it is removed and re-added.
+* **The ready-made closing lines are code, not data.** Adding one is an edit to `store.CLOSING_PHRASES`
+  and both string tables, so a user cannot contribute a phrase for everyone — only one of their own,
+  on their own chain.
 * **No repeat/loop step.** Interval chains are expanded into flat steps, so a 30-round chain is 60
   rows.
 * **No notification when the tab is closed.** The clock is in the page; if the browser evicts it

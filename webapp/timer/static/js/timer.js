@@ -12,6 +12,7 @@
   const LANG_KEY = "timer-lang";
   const CHAIN_KEY = "timer-chain";
   const INTRO_KEY = "timer-intro";
+  const CLOSING_KEY = "timer-closing";
   const SORT_KEY = "timer-explore-sort";
   // How Explore may be ordered. `latest` is the default and matches the server's own default: on a
   // system where nothing has been loaded yet every chain is equally unpopular, so a
@@ -19,6 +20,22 @@
   const SORTS = ["latest", "popular"];
   const DEFAULT_SORT = "latest";
   const MAX_INTRO = 2000;
+  // The closing words, said and shown once every timer has finished. They are held as **ids** into
+  // the string table above rather than as sentences, so the line follows the interface language —
+  // a chain someone saved in Vietnamese reads in English to an English user, exactly like every
+  // other label in the app. `custom` is the one that carries its own text, because those are the
+  // user's own words and there is nothing to translate. Mirrors `store.CLOSING_PHRASES`.
+  const CLOSING_PHRASES = ["done", "wellDone", "breathe", "stretch", "gratitude", "seeYou"];
+  const CUSTOM_PHRASE = "custom";
+  // Two lines by default, not one: `done` is the sentence the run head has always shown at the end,
+  // and a second one is what makes the end of a session feel finished rather than merely stopped.
+  // Someone who wants only the old behaviour removes the second line once and it is remembered.
+  const DEFAULT_CLOSING = ["done", "wellDone"];
+  const MAX_CLOSING_PARTS = 8;
+  const MAX_CLOSING_TEXT = 200;
+  // How the chosen lines are joined when they are shown as one line on the run head. Speech gets a
+  // space-joined version instead: a middle dot is read out as "dot" by some engines.
+  const CLOSING_SEPARATOR = " · ";
 
   const STRINGS = {
     vi: {
@@ -109,6 +126,26 @@
       "confirm.delete": "Xoá chuỗi “{name}”?",
       "loaded": "Đã sử dụng “{name}”.",
       "loadedCopy": "Đã sử dụng “{name}” — lưu lại sẽ tạo bản sao của riêng bạn.",
+      "closing.heading": "Lời kết thúc",
+      "closing.hint": "Hiện lên và được đọc khi cả chuỗi đã xong. Chọn những câu bạn muốn, sắp xếp thứ tự, rồi lưu lại.",
+      "closing.empty": "Chưa chọn câu nào — khi xong sẽ không nói gì thêm.",
+      "closing.addLabel": "Thêm câu",
+      "closing.customLabel": "Câu của bạn",
+      "closing.customPlaceholder": "Ví dụ: Hẹn gặp lại buổi sau.",
+      "closing.addCustom": "Thêm câu của bạn",
+      "closing.needText": "Hãy nhập câu bạn muốn nói.",
+      "closing.full": "Nhiều nhất {n} câu.",
+      "closing.preview": "Sẽ đọc: {text}",
+      "closing.up": "Đưa lên trước",
+      "closing.down": "Đưa xuống sau",
+      "closing.remove": "Bỏ câu này",
+      "closing.custom": "Câu của bạn",
+      "closing.phrase.done": "Đã xong toàn bộ chuỗi.",
+      "closing.phrase.wellDone": "Bạn đã làm rất tốt.",
+      "closing.phrase.breathe": "Hãy hít thở sâu một lần nữa.",
+      "closing.phrase.stretch": "Từ từ vươn vai và thả lỏng.",
+      "closing.phrase.gratitude": "Cảm ơn bạn đã dành thời gian cho chính mình.",
+      "closing.phrase.seeYou": "Hẹn gặp lại buổi sau.",
     },
     en: {
       "lede": "Chain several timers together and run them back to back — each one starts the next.",
@@ -198,6 +235,26 @@
       "confirm.delete": "Delete the chain “{name}”?",
       "loaded": "Loaded “{name}”.",
       "loadedCopy": "Loaded “{name}” — saving it makes your own copy.",
+      "closing.heading": "Closing words",
+      "closing.hint": "Shown and read aloud once every timer has finished. Pick the lines you want, put them in order, then save.",
+      "closing.empty": "Nothing chosen — the chain will end without a word.",
+      "closing.addLabel": "Add a line",
+      "closing.customLabel": "Your own line",
+      "closing.customPlaceholder": "e.g. See you next time.",
+      "closing.addCustom": "Add your line",
+      "closing.needText": "Type the line you want said.",
+      "closing.full": "At most {n} lines.",
+      "closing.preview": "Will read: {text}",
+      "closing.up": "Move earlier",
+      "closing.down": "Move later",
+      "closing.remove": "Remove this line",
+      "closing.custom": "Your own line",
+      "closing.phrase.done": "The whole chain is finished.",
+      "closing.phrase.wellDone": "Well done.",
+      "closing.phrase.breathe": "Take one more deep breath.",
+      "closing.phrase.stretch": "Stretch slowly and let go.",
+      "closing.phrase.gratitude": "Thank you for giving yourself this time.",
+      "closing.phrase.seeYou": "See you next time.",
     },
   };
 
@@ -257,6 +314,13 @@
   const introEl = document.getElementById("tm-intro");
   const introPanel = document.getElementById("tm-intro-panel");
   const introNote = document.getElementById("tm-intro-note");
+  const closingListEl = document.getElementById("tm-closing-list");
+  const closingEmptyEl = document.getElementById("tm-closing-empty");
+  const closingAddEl = document.getElementById("tm-closing-add");
+  const closingTextEl = document.getElementById("tm-closing-text");
+  const closingAddCustomBtn = document.getElementById("tm-closing-add-custom");
+  const closingPreviewEl = document.getElementById("tm-closing-preview");
+  const closingNote = document.getElementById("tm-closing-note");
   const saveName = document.getElementById("tm-save-name");
   const savePurpose = document.getElementById("tm-save-purpose");
   const saveBtn = document.getElementById("tm-save");
@@ -439,6 +503,211 @@
     } catch (_e) {
       /* private mode: an empty introduction is fine */
     }
+  }
+
+  // --- The closing words -----------------------------------------------------
+  // What is shown on the run head and read aloud once every timer has finished. It is a *list the
+  // user arranges* rather than a single box of text, because the ask was to choose and order ready
+  // made lines — and because a list of ids can be translated, where a paragraph someone typed
+  // cannot. `custom` is the escape hatch and carries its own words.
+  //
+  // Kept beside the chain in localStorage, and saved with the chain in the database. Both, on
+  // purpose: the browser copy is the answer to "I set this up and closed the tab", and the chain
+  // copy is the answer to "this chain ends with these words, whoever runs it".
+  let closingParts = DEFAULT_CLOSING.map(function (id) { return { id: id }; });
+
+  function phraseText(part) {
+    if (!part) {
+      return "";
+    }
+    if (part.id === CUSTOM_PHRASE) {
+      return (part.text || "").trim();
+    }
+    return CLOSING_PHRASES.indexOf(part.id) === -1 ? "" : t("closing.phrase." + part.id);
+  }
+
+  /** The chosen lines as one string. `separator` is the visible middle dot on screen and a plain
+   *  space for speech — some engines read a middle dot out loud as a word. */
+  function closingText(separator) {
+    return closingParts
+      .map(phraseText)
+      .filter(function (text) { return !!text; })
+      .join(separator === undefined ? CLOSING_SEPARATOR : separator);
+  }
+
+  /** Normalise anything — storage, the server, a client of another version — into chosen parts.
+   *
+   *  `null`/absent means "not specified", which is a chain saved before this existed, and answers
+   *  the default. An explicit empty array is honoured: choosing to say nothing is a real choice.
+   *  An unknown id is dropped rather than substituted; there is no phrase that is obviously the
+   *  right stand-in, and saying the wrong thing at the end of someone's session is worse than
+   *  saying one line fewer. */
+  function cleanClosing(raw) {
+    if (!Array.isArray(raw)) {
+      return DEFAULT_CLOSING.map(function (id) { return { id: id }; });
+    }
+    const parts = [];
+    raw.slice(0, MAX_CLOSING_PARTS).forEach(function (item) {
+      const part = (typeof item === "string") ? { id: item } : item;
+      if (!part || typeof part !== "object") {
+        return;
+      }
+      if (part.id === CUSTOM_PHRASE) {
+        const text = typeof part.text === "string" ? part.text.trim().slice(0, MAX_CLOSING_TEXT) : "";
+        if (text) {
+          parts.push({ id: CUSTOM_PHRASE, text: text });
+        }
+        return;
+      }
+      if (CLOSING_PHRASES.indexOf(part.id) !== -1) {
+        parts.push({ id: part.id });
+      }
+    });
+    return parts;
+  }
+
+  function persistClosing() {
+    try {
+      window.localStorage.setItem(CLOSING_KEY, JSON.stringify(closingParts));
+    } catch (_e) {
+      /* storage full or unavailable: the choice simply is not restored next time */
+    }
+  }
+
+  function restoreClosing() {
+    let raw = null;
+    try {
+      raw = window.localStorage.getItem(CLOSING_KEY);
+    } catch (_e) {
+      return;
+    }
+    if (typeof raw !== "string" || !raw) {
+      return;
+    }
+    try {
+      // Parsed, then cleaned: an empty array read back from storage must survive as an empty
+      // array, which is why this goes through `cleanClosing` rather than falling back on it.
+      closingParts = cleanClosing(JSON.parse(raw));
+    } catch (_e) {
+      /* unreadable: the default is fine */
+    }
+  }
+
+  function setClosing(raw) {
+    closingParts = cleanClosing(raw);
+    persistClosing();
+    renderClosing();
+    renderRun();
+  }
+
+  function closingChanged() {
+    persistClosing();
+    renderClosing();
+    // The run head shows the closing line when a chain has finished, so editing it while looking at
+    // a finished run must be visible immediately — otherwise the control appears not to work.
+    renderRun();
+  }
+
+  function moveClosing(index, delta) {
+    const target = index + delta;
+    if (target < 0 || target >= closingParts.length) {
+      return;
+    }
+    const moved = closingParts.splice(index, 1)[0];
+    closingParts.splice(target, 0, moved);
+    note(closingNote, "", false);
+    closingChanged();
+  }
+
+  function removeClosing(index) {
+    closingParts.splice(index, 1);
+    note(closingNote, "", false);
+    closingChanged();
+  }
+
+  function addClosing(part) {
+    if (closingParts.length >= MAX_CLOSING_PARTS) {
+      note(closingNote, t("closing.full", { n: MAX_CLOSING_PARTS }), true);
+      return false;
+    }
+    closingParts.push(part);
+    note(closingNote, "", false);
+    closingChanged();
+    return true;
+  }
+
+  function addCustomClosing() {
+    const text = (closingTextEl.value || "").trim().slice(0, MAX_CLOSING_TEXT);
+    if (!text) {
+      note(closingNote, t("closing.needText"), true);
+      closingTextEl.focus();
+      return;
+    }
+    if (addClosing({ id: CUSTOM_PHRASE, text: text })) {
+      closingTextEl.value = "";
+    }
+  }
+
+  function renderClosing() {
+    closingListEl.innerHTML = "";
+    closingParts.forEach(function (part, index) {
+      const li = document.createElement("li");
+      li.className = "tm-closing-item";
+
+      const text = document.createElement("span");
+      text.className = "tm-closing-text";
+      text.textContent = phraseText(part);
+      li.appendChild(text);
+
+      const actions = document.createElement("div");
+      actions.className = "tm-closing-actions";
+      // Arrows rather than drag: this is used on a phone, one-handed, and a two-item reorder by
+      // drag on a touch screen fights the page's own scrolling.
+      [
+        { key: "closing.up", glyph: "↑", delta: -1, disabled: index === 0 },
+        { key: "closing.down", glyph: "↓", delta: 1, disabled: index === closingParts.length - 1 },
+      ].forEach(function (spec) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tm-closing-move";
+        btn.textContent = spec.glyph;
+        btn.setAttribute("aria-label", t(spec.key));
+        btn.title = t(spec.key);
+        btn.disabled = spec.disabled;
+        btn.addEventListener("click", function () { moveClosing(index, spec.delta); });
+        actions.appendChild(btn);
+      });
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "tm-closing-remove";
+      remove.textContent = "✕";
+      remove.setAttribute("aria-label", t("closing.remove"));
+      remove.title = t("closing.remove");
+      remove.addEventListener("click", function () { removeClosing(index); });
+      actions.appendChild(remove);
+
+      li.appendChild(actions);
+      closingListEl.appendChild(li);
+    });
+
+    closingEmptyEl.hidden = closingParts.length > 0;
+
+    // Every preset is offered every time, including ones already chosen: repeating a line is a
+    // legitimate arrangement ("Well done. … Well done."), and hiding a chosen one makes the row of
+    // buttons jump about as the list is edited.
+    closingAddEl.innerHTML = "";
+    CLOSING_PHRASES.forEach(function (id) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tm-closing-chip";
+      btn.textContent = t("closing.phrase." + id);
+      btn.addEventListener("click", function () { addClosing({ id: id }); });
+      closingAddEl.appendChild(btn);
+    });
+
+    const preview = closingText();
+    closingPreviewEl.textContent = preview ? t("closing.preview", { text: preview }) : "";
   }
 
   // --- Sound and screen ------------------------------------------------------
@@ -1271,8 +1540,32 @@
     }
   }
 
-  let wakeLock = null;
+  // Said once, when the last timer has run out. Read at the introduction's slower pace rather than
+  // the announcements' — these are words to land on, not a cue to act on — and through the same
+  // chunked reader, so a long arrangement is spoken sentence by sentence instead of in one breath.
+  //
+  // `abandonIntro()` first, for exactly the reason `announceStart` does it: the last timer's own
+  // introduction may still be being read, and a chunked reading is ended by marking its session
+  // cancelled, not by cancelling an utterance. Silencing the engine here would make Chrome drop the
+  // closing line queued behind the cancel.
+  //
+  // Spoken with a plain space rather than the middle dot the screen uses: some engines read “·” out
+  // loud as a word.
+  function speakClosing() {
+    const text = closingText(" ");
+    if (!text) {
+      return;
+    }
+    abandonIntro();
+    if (!speakIntro(text)) {
+      // No chunked reader — no engine at all, or nothing worth chunking. `say` is a no-op without
+      // a voice, so a device that cannot speak simply shows the line, which is the whole of what
+      // "a capability disables only itself" means here.
+      say(text);
+    }
+  }
 
+  let wakeLock = null;
   async function acquireWakeLock() {
     if (!navigator.wakeLock || wakeLock) {
       return;
@@ -1738,7 +2031,10 @@
 
     if (run.status === "done") {
       startLabel.textContent = t("btn.restart");
-      nowLabel.textContent = t("now.done");
+      // The closing line the user chose and arranged, in place of the bare "finished" status. With
+      // nothing chosen there is still a run head to label, so it falls back to that status —
+      // choosing to say nothing means nothing is *said*, not that the head goes blank.
+      nowLabel.textContent = closingText() || t("now.done");
       nowTime.textContent = fmtClock(0);
       nowMeta.textContent = "";
       progress.style.width = "100%";
@@ -1846,6 +2142,7 @@
     } else if (landed === "done") {
       stopTicking();
       releaseWakeLock();
+      speakClosing();
     }
     maybeCue();
     renderRun();
@@ -1962,7 +2259,7 @@
     return step;
   }
 
-  function loadSteps(steps, intro) {
+  function loadSteps(steps, intro, closing) {
     chain = (steps || []).map(function (step) {
       return {
         id: uid(),
@@ -1975,6 +2272,10 @@
     // Loading replaces the whole chain, and the introduction is part of it — a built-in chain has
     // none, so it clears, exactly as its steps replace whatever was being edited.
     setIntro(typeof intro === "string" ? intro : "");
+    // The closing words are part of the chain too, so loading one adopts its ending. A chain saved
+    // before they existed carries none, and `cleanClosing` answers the default for it rather than
+    // silently leaving the previous chain's ending attached to somebody else's session.
+    setClosing(closing);
     resetRun();
     renderList();
     persistChain();
@@ -2012,7 +2313,7 @@
   }
 
   function openChain(item, isCopy, countLoad) {
-    loadSteps(item.steps, item.intro);
+    loadSteps(item.steps, item.intro, item.closing);
     saveName.value = item.name;
     savePurpose.value = item.purpose || "";
     showTab("chain");
@@ -2286,6 +2587,9 @@
         name: name,
         purpose: savePurpose.value.trim(),
         intro: introText(),
+        // Sent as chosen and arranged. An empty list is sent as an empty list — the server reads
+        // that as "say nothing", and only a *missing* key as "this client has no closing words".
+        closing: closingParts,
         steps: steps,
       }),
     });
@@ -2335,6 +2639,7 @@
     // redrawn.
     renderList();
     renderRun();
+    renderClosing();
     renderFilter();
     renderExplore();
     renderYours();
@@ -2356,6 +2661,14 @@
   });
   addBtn.addEventListener("click", function () { addStep(); });
   introEl.addEventListener("input", persistIntro);
+  closingAddCustomBtn.addEventListener("click", addCustomClosing);
+  // Enter in the box adds the line, which is what a single field beside one button is expected to
+  // do. The field is not in a form, so nothing is submitted and there is nothing to prevent.
+  closingTextEl.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") {
+      addCustomClosing();
+    }
+  });
   // The chain's introduction gets the same toggle as each timer's own, built by the same function so
   // the two can never drift apart. It is appended rather than written into the template because its
   // label depends on state, not on `data-i18n`.
@@ -2407,7 +2720,9 @@
   // After the chain, because `addStep` resets the run and would otherwise clear the note; the
   // introduction itself is never touched by a reset.
   restoreIntro();
+  restoreClosing();
   renderList();
+  renderClosing();
   renderRun();
   loadConfig().then(function () {
     loadSavedChains();

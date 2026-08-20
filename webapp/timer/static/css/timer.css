@@ -116,6 +116,11 @@
 .tm-run.is-done .tm-now-label {
   color: var(--accent);
   font-weight: 600;
+  /* The closing line the user chose stands here instead of a one-word status, so it can be several
+     sentences long. It is given room to wrap and be read rather than being clipped — being read is
+     the whole point of it. */
+  font-size: 0.95rem;
+  line-height: 1.35;
 }
 
 /* While the introduction is being read the countdown has not started, so the big number is dimmed
@@ -553,6 +558,129 @@ body.tm-fullscreen-open {
   border-radius: 10px;
   padding: 0.7rem 0.8rem 0.8rem;
   background: var(--surface);
+}
+
+/* --- Closing words -------------------------------------------------------- */
+
+/* Mirrors the introduction's card, below the chain rather than above it — the order on screen is
+   the order in time. */
+.tm-closing {
+  margin: 1.2rem 0 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.7rem 0.8rem 0.8rem;
+  background: var(--surface);
+}
+
+.tm-closing-heading {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+
+.tm-closing-list {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+/* The chosen line and its controls on one row. The text takes the slack so the buttons stay in the
+   same place down the list — a column of controls that shifts with each line's length is a column
+   that gets mis-tapped. */
+.tm-closing-item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.35rem 0.4rem 0.35rem 0.6rem;
+}
+
+.tm-closing-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+.tm-closing-actions {
+  display: flex;
+  gap: 0.2rem;
+  flex: none;
+}
+
+.tm-closing-move,
+.tm-closing-remove {
+  font: inherit;
+  /* 2.25rem square: the platform's minimum comfortable touch target, and the reason the arrows are
+     buttons rather than a drag handle — this is arranged one-handed on a phone, where a drag fights
+     the page's own scrolling. */
+  width: 2.25rem;
+  height: 2.25rem;
+  line-height: 1;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: inherit;
+  cursor: pointer;
+}
+
+.tm-closing-move:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.tm-closing-remove {
+  color: var(--muted);
+}
+
+.tm-closing-add-label {
+  margin: 0.8rem 0 0.3rem;
+}
+
+.tm-closing-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+/* A chip is a whole sentence, so it wraps rather than being truncated: a closing line the user
+   cannot read in full is one they cannot choose between. */
+.tm-closing-chip {
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.tm-closing-chip:hover {
+  border-color: var(--accent);
+}
+
+.tm-closing-custom {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  margin-top: 0.6rem;
+}
+
+.tm-closing-custom .tm-input {
+  flex: 1;
+  min-width: 12rem;
+}
+
+.tm-closing-preview {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  line-height: 1.4;
 }
 
 /* --- Saving --------------------------------------------------------------- */
