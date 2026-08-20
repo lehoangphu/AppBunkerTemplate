@@ -86,7 +86,7 @@ def main() -> int:
     )
     check(
         "custom text is capped",
-        len(store.clean_closing([{"id": "custom", "text": "x" * 500}])[0]["text"]),
+        len(store.clean_closing([{"id": "custom", "text": "x" * 900}])[0]["text"]),
         store.MAX_CLOSING_TEXT,
     )
     check(

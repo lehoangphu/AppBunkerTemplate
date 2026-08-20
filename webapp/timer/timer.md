@@ -5,8 +5,8 @@ its `+` / `−` buttons, optionally type an **introduction** to be read aloud fi
 once, and the app reads the introduction and then walks the chain: each timer is **announced out
 loud** as it begins, **its own introduction is read slowly**, and **ten seconds before it runs out
 it plays a sound** — a temple bell by default, choosable per timer, and switchable off. When the
-last timer runs out the chain ends on **closing words** you chose and put in order, shown on the run
-head and read aloud. Chains can
+last timer runs out the chain ends on **closing words** you typed, shown on the run head and read
+aloud. Chains can
 be saved by purpose — yoga, meditation, a workout — reopened later, and **browsed**: **Của bạn /
 Yours** is what you made and may change, **Khám phá / Explore** is what everybody made and may only
 be used, ordered by **Mới nhất / Latest** or **Phổ biến / Popular**.
@@ -19,9 +19,10 @@ toggle).
 the list and read before anything runs, and the first countdown waits for it. A *timer's* is typed
 on that timer's own card and read as that timer starts, while it counts down.
 
-**The closing words are a third thing again, and they are not typed — they are chosen.** They sit
-below the chain, are picked from a set of ready-made lines (plus one you may type yourself), are put
-in whatever order you want, and are shown and spoken once *every* timer has finished. See
+**The closing words are a third box, and they read like the other two.** They sit below the chain,
+are typed exactly as either introduction is, and are shown and spoken once *every* timer has
+finished. They used to be *chosen* from ready-made lines and arranged with arrows; that chooser is
+gone, and an ending saved by it is carried into the box. See
 [The closing words](#the-closing-words).
 
 **Everything spoken is Azure AI Speech**, synthesised on the server and played as audio, with the
@@ -52,13 +53,13 @@ Verified by eight dev-only checks, none of them in `requirements.txt`:
 
 | Tool | Covers | Driver |
 | ---- | ------ | ------ |
-| `webapp/tools/check_timer_name.py` | the **chain's name**: one box and no second control, the placeholder saying what it is in the current language, editing after focus, the edit reaching `localStorage` only when focus leaves, the confirmation appearing only on a real change, Enter committing, the name surviving a reload, and Save committing a pending edit before it reads it | Playwright |
+| `webapp/tools/check_timer_name.py` | the **chain's name**: one box and no second control, it being visibly larger and bolder than the ordinary fields, the placeholder saying what it is in the current language, editing after focus, the edit reaching `localStorage` only when focus leaves, the confirmation appearing only on a real change, Enter committing, the name surviving a reload, and Save committing a pending edit before it reads it | Playwright |
 | `webapp/tools/check_timer_intro.py` | the **chain's** introduction: the chain waiting for it, Skip, Reset, a silent engine, no engine at all | Playwright |
 | `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing sound**: the reading order and rates, the sound landing ten seconds before the end and only once, `none` being silent, a different choice being a different sound, no stacked sounds after a long sleep, Reset silencing it, and the choice surviving a reload | Chrome over the DevTools protocol |
 | `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, a 502 falling back to the device voice without retrying every sentence, no engine at all | Playwright |
 | `webapp/tools/check_timer_fullscreen.py` | **full-screen editing** of both introduction boxes: the overlay filling the viewport and covering the pinned chrome, what is typed being saved, Exit and Escape restoring the page, a redraw never stranding the scroll lock, the label following the language, and the safe-area insets | Playwright |
 | `webapp/tools/check_timer_sort.py` | **Explore's ordering**: Latest by default, an unknown sort falling back to it, Popular ordered by load count, a load counted through the endpoint, loads surviving an overwrite and cleared by a delete | the Flask test client and a real database |
-| `webapp/tools/check_timer_closing.py` | the **closing words**: the default arrangement, choosing, typing your own, an empty one refused, arranging really being the order, removing, surviving a reload, the line shown on the run head **and spoken** at the reading pace, the interface language following, and an empty choice staying empty | Chrome over the DevTools protocol |
+| `webapp/tools/check_timer_closing.py` | the **closing words**: one box and none of the old chooser's controls, the default wording and its following the interface language, typing being kept without pressing anything, the language buttons then leaving it alone, surviving a reload, the line shown on the run head **and spoken** at the reading pace, an empty box staying empty, and an ending arranged by the **old** page being carried into the box | Chrome over the DevTools protocol |
 | `webapp/tools/check_timer_closing_store.py` | the closing words **through the database**: absent vs empty, an unknown id dropped rather than defaulted, the order surviving, the ceilings, and the `closing` column being added to an already-deployed table | `store.py` and a real database |
 
 **The two browser checks above `check_timer_voice.py` force `voice: false` on `/timer/config`**, by
@@ -208,9 +209,9 @@ Hours, minutes and seconds are three identical `.tm-dial` controls per timer.
 * Every text input is **≥16 px**, or iOS zooms the page on focus regardless of the platform-wide
   viewport lock.
 * **The closing words sit below the chain**, mirroring the introduction above it: the order on
-  screen is the order in time. Their `↑` / `↓` / `✕` controls are 2.25 rem squares — the platform's
-  comfortable touch target — and the chosen line takes the slack so the buttons stay in one column
-  down the list; a column that shifts with each line's length is a column that gets mis-tapped.
+  screen is the order in time. It is the same box as either introduction — a `.tm-input.tm-textarea`
+  in a bordered card — so the three of them read as one family. The card used to carry a chip row, an
+  arranged list and its `↑` / `↓` / `✕` buttons; all of it is gone, and so are its rules.
 * **A finished run head shows the closing line**, which is several sentences rather than a status, so
   `.tm-run.is-done .tm-now-label` is given a larger size and line height and is allowed to wrap. It
   is clipped nowhere: being read is the whole point of it.
@@ -246,6 +247,27 @@ question, and the heading and the label said the same word twice.
 **Why blur is "save" at all:** there is no rename endpoint. A chain reaches the database through
 `POST /timer/api/chains` when the save button is pressed, and until then the browser copy *is* the
 name — kept beside the working chain and its introduction, for the same reason those are.
+
+#### It is the loudest thing on the panel, and that took a specificity fix
+
+The name is what the chain *is*, so it is set at **1.45 rem and bold** — a step and a half above the
+1 rem `.tm-input` gives every other field, and bold where none of them are. Without that it read as
+the first of a column of identical boxes rather than as the title of the thing being built. The
+placeholder is stepped back down to 1.05 rem and normal weight: at the box's own weight an empty box
+looks like a filled-in name. The same treatment reaches `.tm-card h3`, which is the same name again
+in Yours and Explore, and which was previously barely a step above the `5 bước · 12:00` line under
+it.
+
+**The rule is written `.tm-name .tm-name-input`, and that is not decoration.** `.tm-input` is
+declared *later* in `timer.css` with `font-size: 1rem`, and one class does not beat one class — so
+the plain `.tm-name-input { font-size: 1.1rem }` that lived here before never applied to anything,
+and the box had been rendering at 1 rem for its whole life with a declaration in the stylesheet
+saying otherwise. That is the kind of thing no page shows you, so `check_timer_name.py` now measures
+the box **against the field below it** and against `fontWeight`, rather than trusting that a
+declaration means a pixel.
+
+**The name box stays the largest thing anyone taps here**, which also keeps it well clear of the
+16 px floor below which iOS zooms the page on focus — see `AGENTS.md`.
 
 **The purpose box is gone, and the value is not.** Nothing collects a purpose any more, but a chain
 loaded from Explore or Yours keeps the one it was filed under in `loadedPurpose`, and saving sends
@@ -523,71 +545,91 @@ capability may only ever disable itself.
 ### The closing words
 
 Below the chain there is a **Lời kết thúc / Closing words** card. It is what the chain ends *on*:
-when the last timer runs out, the lines chosen there are shown on the run head, in place of the bare
-*"Đã xong toàn bộ chuỗi"* status, and read aloud.
+when the last timer runs out, what is in it is shown on the run head, in place of the bare *"Đã xong
+toàn bộ chuỗi"* status, and read aloud.
 
-It is deliberately **not** a second introduction textarea. The three verbs it was asked for are
-*choose*, *arrange* and *save*, and each is a control rather than a paragraph:
+**It is one text box**, the same shape as a timer's own *lời hướng dẫn* — type the ending, and that
+is the whole of the interaction. It saves itself on every keystroke, like the introduction above it;
+there is no button to press.
 
-* **Choose** — six ready-made lines are offered as chips (*"Đã xong toàn bộ chuỗi." · "Bạn đã làm
-  rất tốt." · "Hãy hít thở sâu một lần nữa." · "Từ từ vươn vai và thả lỏng." · "Cảm ơn bạn đã dành
-  thời gian cho chính mình." · "Hẹn gặp lại buổi sau."*), plus a text box for one of your own. Every
-  chip stays offered even once it has been used: repeating a line is a legitimate arrangement, and
-  hiding a chosen one makes the row of buttons jump about as the list is edited.
-* **Arrange** — each chosen line carries `↑` / `↓` and `✕`. **The order of the list is the order it
-  is said in**, and the preview under the card reads back the whole line so that is visible without
-  running the chain. Arrows rather than drag: this is arranged one-handed on a phone, where a drag
-  fights the page's own scrolling, and the buttons are 2.25 rem square for the same reason.
-* **Save** — every edit writes through to `localStorage` immediately, and the arrangement is **part
-  of a saved chain** as well.
+#### It used to be a chooser, and that is why the storage format looks the way it does
 
-**The default is two lines, not one.** `done` is the sentence the run head has always shown at the
-end; a second (`wellDone`) is added beside it, because that is what the feature was asked for — one
-more closing line *added to* the closing line. Someone who wants only the old behaviour removes the
-second one once and it is remembered.
+The card previously offered six ready-made lines as chips, an arranged list of what had been chosen
+with `↑` / `↓` / `✕` on every row, a separate box and button for a line of your own, a preview and an
+empty-state note. Seven controls to say one sentence — and anyone who wanted their own words had to
+type them into a box that was already sitting there, which made the chooser a detour around the
+answer. The owner asked for the box and nothing else, so the box is all that is left.
 
-#### They are stored as ids, not as sentences
+**The wire format did not change with it.** A chain still stores a *list of parts*:
 
-This is the one decision the whole shape follows from. A chosen line is `{"id": "seeYou"}`, and the
-wording lives in the page's own string table beside every other label — so a chain saved by a
-Vietnamese user reads in English to an English one, and switching language mid-run re-labels a
-finished run head. Storing the resolved sentence would freeze each chain into whichever language
-whoever saved it happened to be using.
+* `{"id": "custom", "text": "…"}` — what the box writes, always exactly one of them, or none;
+* `{"id": "seeYou"}` — a ready-made line, which only a chain saved by the older page carries.
 
-`custom` is the exception and carries its own `{"text": "..."}`: those are the user's own words, in
-whatever language they typed them, so there is nothing to translate.
+That is what lets this ship without a migration, without a second column, and without a window
+during a rollout where two versions of the page disagree about what a chain means.
 
-Three consequences, all of them load-bearing:
+**Reading an old ending is a real path, not a courtesy.** `partsToText` flattens the stored parts —
+resolving each id through the page's string table — and joins them with a **space** into the box.
+`check_timer_closing.py` §11 drives exactly that, from a `localStorage` copy written in the old
+shape. It is a **one-way door for a given chain**: ids follow the interface language and typed words
+cannot, so once an old ending has been loaded into the box and saved, it is frozen into the language
+it was flattened in. That is the price of a box someone can type in, and it is the trade that was
+asked for.
 
-* **An unknown id is dropped, not defaulted.** Unlike a step's `sound` — where `temple` is obviously
-  the right stand-in — there is no phrase that is obviously the right substitute, and saying the
-  wrong thing at the end of somebody's session is worse than saying one line fewer. A line that
-  cannot be worded would otherwise render as a blank slot.
-* **Absent and empty are different.** `null`/absent means "this predates the feature" and answers the
-  single line the app always showed; `[]` means "say nothing at the end", which is a real choice and
-  is honoured on both sides. Collapsing the two would either take the closing line away from every
-  existing chain, or make "nothing" impossible to express. `store.clean_closing` and the client's
-  `cleanClosing` draw the same distinction, and both checks pin it.
-* **Both ends clean.** The client cleans what it restores from storage and what it receives from the
-  server; the server cleans what it is sent *and what it reads back out of the column*, because the
-  column outlives the code and a phrase retired in a later deployment must not be handed to a client
-  that has no wording for it.
+`store.CLOSING_PHRASES` therefore still exists and is still accepted, `clean_closing` still drops an
+unknown id rather than substituting one, and `/timer/config` still publishes the list. Nothing writes
+ids any more.
+
+#### The default is wording the app wrote, so it follows the language — until it doesn't
+
+An untouched box reads *"Đã xong toàn bộ chuỗi. Bạn đã làm rất tốt."* — the sentence the run head has
+always ended on, plus the one that makes a session feel finished rather than merely stopped.
+
+`closingDefaulted` is the only state here that is not the box's value, and it carries two rules:
+
+* **While it is true the box is re-worded by the language buttons.** It is the app's wording, so
+  switching to English must switch it, exactly as every other label switches.
+* **While it is true nothing is written to `localStorage`.** Storing our own default would freeze it
+  into whichever language happened to be on screen the first time the page was opened — and it would
+  then never move again, because a stored value is by definition the user's.
+
+The first keystroke sets it false for good, and from that moment the language buttons leave the text
+alone. Loading a chain sets it from what the chain carries: absent (a chain saved before the closing
+words existed) is the default, an explicit list — including an empty one — is not.
+
+#### Absent and empty are different, on both sides
+
+`null`/absent means "this predates the feature" and answers the single line the app always showed;
+`[]` means "say nothing at the end", which is a real choice and is honoured. Collapsing the two would
+either take the closing line away from every existing chain, or make "nothing" impossible to express.
+`store.clean_closing` and the client's `cleanClosing` draw the same distinction and both checks pin
+it. An empty box is sent as `[]`, and a **missing** `closing` key is what a client with no closing
+words at all looks like.
+
+The server also cleans **what it reads back out of the column**, not only what it is sent: the column
+outlives the code, and a phrase retired in a later deployment must not be handed to a client that has
+no wording for it.
+
+`MAX_CLOSING_TEXT` is **500**, not the 200 a single chosen sentence used to be. One box now holds the
+entire ending, so an old chain with several lines arranged has to flatten into it without losing a
+word; 500 is a timer introduction's ceiling (`MAX_STEP_INTRO`), which is the same "about a minute of
+speech" judgement. `MAX_CLOSING_PARTS` stays at 8 for reading such a chain back whole.
 
 #### Speaking it
 
 `speakClosing()` runs from the one place a run becomes `done` (`tick()`, on `landed === "done"`), so
 there is a single path to get wrong. It reuses the introduction's chunked reader at the same slower
-`INTRO_RATE` — these are words to land on, not a cue to act on — which also means a long arrangement
-is read sentence by sentence with a breath between, and inherits every watchdog that reader carries.
+`INTRO_RATE` — these are words to land on, not a cue to act on — which also means a long ending is
+read sentence by sentence with a breath between, and inherits every watchdog that reader carries.
 
-Two details that are easy to get wrong:
+One detail that is easy to get wrong: **`abandonIntro()` first, never `stopIntro()`.** The last
+timer's own introduction may still be being read, and a chunked reading is ended by marking its
+session cancelled rather than by cancelling an utterance. Silencing the engine here would make Chrome
+drop the closing line queued behind the cancel — the same trap `announceStart` documents.
 
-* **`abandonIntro()` first, never `stopIntro()`.** The last timer's own introduction may still be
-  being read, and a chunked reading is ended by marking its session cancelled rather than by
-  cancelling an utterance. Silencing the engine here would make Chrome drop the closing line queued
-  behind the cancel — the same trap `announceStart` documents.
-* **The screen joins with `·`, speech joins with a space.** Some engines read a middle dot out loud
-  as a word.
+The screen and the speech now say the identical string, because there is only one. The old middle-dot
+separator is gone with the arranged list, which removes the hazard it existed for — some engines read
+`·` out loud as a word. Stored parts are joined with a plain space for the same reason.
 
 With no engine at all the line is still *shown*; nothing else changes. A capability disables only
 itself.
@@ -597,7 +639,8 @@ itself.
 `localStorage["timer-closing"]`, beside the working chain and its introduction, and **on the chain**
 as `closing` on `timer_chains`. Both, on purpose: the browser copy answers "I set this up and closed
 the tab", and the chain copy answers "this chain ends with these words, whoever runs it". Loading a
-chain from Yours or Explore adopts its ending along with its steps.
+chain from Yours or Explore adopts its ending along with its steps. A browser copy written by the old
+page is flattened into the box on the next load, so an upgrade never silently loses an ending.
 
 ### Writing either introduction full screen
 
@@ -679,11 +722,11 @@ All under `/timer`. Everything returns JSON except the page itself.
   "maxSeconds": 86399,
   "maxIntro": 2000,           // characters of the chain's spoken introduction
   "maxStepIntro": 500,        // …and of each timer's own
-  "closingPhrases": [         // the closing lines this deployment knows, by id
+  "closingPhrases": [         // ids an *older* client's chain may carry; nothing writes them now
     "done", "wellDone", "breathe", "stretch", "gratitude", "seeYou"
   ],
-  "maxClosingParts": 8,       // how many lines a closing may carry
-  "maxClosingText": 200,      // …and how long one you typed yourself may be
+  "maxClosingParts": 8,       // how many such lines one may carry
+  "maxClosingText": 500,      // …and how long the closing words box may be
   "voice": true,              // a Speech resource is configured — the page uses the Azure voice
   "voiceMaxChars": 600,       // the ceiling /timer/api/tts enforces
   "voiceResources": [         // per-resource health, so a dead primary is visible
@@ -702,8 +745,9 @@ from users the backup serves perfectly well. `voiceResources` is what makes an u
 visible, because a silent fallback is how a primary that died weeks ago goes unnoticed.
 
 `closingPhrases` carries **ids and no wording**, because the wording is the page's and follows the
-interface language. It is the list the chooser is drawn from and the list a client may send back;
-see [The closing words](#the-closing-words).
+interface language. The editor is one text box now and never sends them, but the server still accepts
+them and still stores them for every chain saved before that change, so the list stays: it is what a
+client needs to word an old ending. See [The closing words](#the-closing-words).
 
 ### `GET /timer/api/tts`
 
@@ -729,9 +773,10 @@ identically by every resource.
 `200 { "chains": [ {id, name, purpose, intro, closing, steps, owner, loads, mine, createdAt,
 updatedAt} ], "canSave": bool }`.
 
-`closing` is the arrangement of closing lines — `[{"id": "done"}, {"id": "custom", "text": "…"}]` —
-in the order they are said in. A chain saved before the feature existed reads back as
-`[{"id": "done"}]`, which is the line the app always showed.
+`closing` is the closing words as a list of parts — `[{"id": "custom", "text": "…"}]` from the box,
+or the arranged `[{"id": "done"}, …]` of a chain saved by the older page, in the order they are said
+in. A chain saved before the feature existed reads back as `[{"id": "done"}]`, which is the line the
+app always showed.
 
 A signed-out visitor gets `{"chains": [], "canSave": false}` rather than a `401`: to the page,
 "nothing saved" and "cannot save" are the same empty state, and looking is not an error. `503` when
@@ -855,8 +900,9 @@ orphaned count would resurrect itself if a chain id were ever reused.
 Two tables, both prefixed with the app name like every app's:
 
 **`timer_chains`** — `chain_id` (PK), `owner_email` (indexed), `name`, `purpose`, `intro` (the
-spoken introduction, `''` when there is none), `closing` (the chosen closing lines as JSON text,
-`''` on a row written before the feature existed), `steps` (JSON text), `created_at`, `updated_at`
+spoken introduction, `''` when there is none), `closing` (the closing words as JSON text — one
+`custom` part from the box, or the arranged lines of a chain saved by the older page; `''` on a row
+written before the feature existed), `steps` (JSON text), `created_at`, `updated_at`
 (indexed).
 
 **`timer_chain_loads`** — `id` (PK), `chain_id` (indexed), `loaded_at`. **One row per load of a
@@ -937,7 +983,7 @@ sign-in through `webapp/auth.py`.
 | Web Speech | — | Nothing to fall back *to*. With Azure working, no difference at all. With **both** gone there is no spoken announcement, **neither introduction** and no spoken ending — the chain starts immediately and the page says why. The closing sound, the display and the run are unchanged, both introductions are still saved and still shown on screen, and **the closing words are still shown on the run head**. |
 | A natural device voice | — | Only reachable once Azure is already unavailable: whatever voice the engine has for the language is used, and both introductions and the closing words are still read, still slowly, just in a flatter voice. |
 | Screen Wake Lock | — | The screen may sleep during a run or a reading; the deadline-based clock is still correct when it wakes. |
-| `localStorage` | — | The working chain, its name, the introduction, the closing words and the language choice are not remembered between visits; everything else is unaffected, and the closing words fall back to their default arrangement. |
+| `localStorage` | — | The working chain, its name, the introduction, the closing words and the language choice are not remembered between visits; everything else is unaffected, and the closing words box falls back to its default wording. |
 
 The chain being edited is kept in `localStorage["timer-chain"]`, its name in
 `localStorage["timer-name"]`, its introduction in `localStorage["timer-intro"]` and its closing words
@@ -1049,13 +1095,18 @@ python tools\check_timer_sort.py                     # Explore's Latest/Popular 
 python tools\check_timer_closing_store.py            # the closing words through the database
 ```
 
-`check_timer_name.py` is the only check whose assertions are all about *not* being able to tell from
-the screen. It pins that the section holds exactly one field and no heading, label, purpose box or
+`check_timer_name.py` is mostly about *not* being able to tell from the screen. It pins that the
+section holds exactly one field and no heading, label, purpose box or
 suggestion list; that the empty box carries the placeholder **and** the `aria-label` and both follow
 a language switch; that the typed name is **not** in `localStorage` while the box still has focus and
 **is** the moment it loses it; that the confirmation appears on a real change and stays silent
 otherwise; that Enter both saves and releases focus; that the name survives a reload; and that
 pressing Save with the box still focused commits the pending edit rather than saving a stale name.
+
+Its two exceptions are deliberately *about* the screen: the box's **computed** font size measured
+against the field below it, and its **computed** weight. They are computed rather than read out of
+the stylesheet because the rule that was there before lost a cascade fight it looked like it was
+winning — see [It is the loudest thing on the panel](#it-is-the-loudest-thing-on-the-panel-and-that-took-a-specificity-fix).
 
 `check_timer_sort.py` needs **no server** — it drives the Flask test client — but it does need a
 **real database**, because the whole point is the SQL ordering. It writes chains under the purpose
@@ -1139,11 +1190,14 @@ a round trip. It cleans up the chain it writes at both ends.
   *before* it finishes, so the finish itself has no bell — the **closing words** now mark it instead,
   spoken and shown, but there is still no chime on the last second. When the bell was a phase after
   each timer, the chain ended on one.
-* **The closing words cannot be edited or reordered by dragging**, only chosen, moved with arrows and
-  removed; and a line you typed yourself cannot be corrected in place — it is removed and re-added.
-* **The ready-made closing lines are code, not data.** Adding one is an edit to `store.CLOSING_PHRASES`
-  and both string tables, so a user cannot contribute a phrase for everyone — only one of their own,
-  on their own chain.
+* **There are no ready-made closing lines to pick from any more.** The chooser was replaced by one
+  text box at the owner's request, so a blank ending is now typed rather than assembled, and the six
+  phrases in `store.CLOSING_PHRASES` survive only to word a chain saved before that change. The
+  default wording is the only thing offered, and it stops following the interface language the moment
+  the box is edited — a typed sentence is the user's and cannot be re-translated under them.
+* **Loading an old chain flattens its ending irreversibly.** Its arranged ids become one sentence in
+  the box, so saving it again stores that sentence and the chain no longer follows the reader's
+  language. Nothing warns about this, and there is no way back to the ids from the page.
 * **No repeat/loop step.** Interval chains are expanded into flat steps, so a 30-round chain is 60
   rows.
 * **No notification when the tab is closed.** The clock is in the page; if the browser evicts it

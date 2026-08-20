@@ -84,29 +84,21 @@
     <p class="tm-total" id="tm-total"></p>
 
     <!-- The closing words, below the chain for the same reason the introduction is above it: the
-         order on screen is the order in time. These are shown on the run head and read aloud once
-         every timer has finished. The chosen phrases are a list the user arranges, so the order
-         here is exactly the order they will be said in. -->
+         order on screen is the order in time. Shown on the run head and read aloud once every timer
+         has finished.
+
+         **One box, exactly like a timer's own "lời hướng dẫn".** It used to be a list of ready-made
+         lines that were chosen, arranged with arrows and removed again — five controls to say one
+         sentence. Anyone who wanted their own words already had to type them, so the picker was a
+         detour around the box that was there all along. Typing is now the only way in. -->
     <section class="tm-closing">
       <h2 class="tm-closing-heading" data-i18n="closing.heading">Lời kết thúc</h2>
-      <p class="tm-note" data-i18n="closing.hint">Hiện lên và được đọc khi cả chuỗi đã xong. Chọn
-        những câu bạn muốn, sắp xếp thứ tự, rồi lưu lại.</p>
-      <ol class="tm-closing-list" id="tm-closing-list"></ol>
-      <p class="tm-note" id="tm-closing-empty" data-i18n="closing.empty" hidden>Chưa chọn câu nào —
-        khi xong sẽ không nói gì thêm.</p>
-      <p class="tm-closing-add-label tm-note" data-i18n="closing.addLabel">Thêm câu</p>
-      <div class="tm-closing-add" id="tm-closing-add" role="group"
-        data-i18n-aria="closing.addLabel" aria-label="Thêm câu"></div>
-      <div class="tm-closing-custom">
-        <input id="tm-closing-text" class="tm-input" type="text" maxlength="200"
-          data-i18n-aria="closing.customLabel" aria-label="Câu của bạn"
-          data-i18n-placeholder="closing.customPlaceholder"
-          placeholder="Ví dụ: Hẹn gặp lại buổi sau." />
-        <button type="button" class="tm-btn" id="tm-closing-add-custom"
-          data-i18n="closing.addCustom">Thêm câu của bạn</button>
-      </div>
-      <p class="tm-closing-preview" id="tm-closing-preview"></p>
-      <p class="tm-note" id="tm-closing-note" role="status" aria-live="polite"></p>
+      <p class="tm-note" data-i18n="closing.hint">Nội dung này hiện lên và được đọc khi cả chuỗi đã
+        xong. Để trống nếu không cần.</p>
+      <textarea id="tm-closing-text" class="tm-input tm-textarea" rows="2" maxlength="500"
+        data-i18n-aria="closing.heading" aria-label="Lời kết thúc"
+        data-i18n-placeholder="closing.placeholder"
+        placeholder="Ví dụ: Đã xong toàn bộ chuỗi. Bạn đã làm rất tốt."></textarea>
     </section>
 
     <!-- Saving is the end of the flow, so it is a real button with the same weight and colour as

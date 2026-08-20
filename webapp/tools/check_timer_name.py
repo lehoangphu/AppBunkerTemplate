@@ -73,6 +73,10 @@ def test_one_box_only(browser, base_url: str) -> None:
               datalist: !!document.getElementById("tm-purposes"),
               type: document.getElementById("tm-save-name").type,
               fontPx: parseFloat(getComputedStyle(document.getElementById("tm-save-name")).fontSize),
+              weight: getComputedStyle(document.getElementById("tm-save-name")).fontWeight,
+              // What it has to stand out *from*: the box directly below it, which is the largest of
+              // the ordinary fields on the panel.
+              introPx: parseFloat(getComputedStyle(document.getElementById("tm-intro")).fontSize),
             };
         }"""
     )
@@ -84,6 +88,12 @@ def test_one_box_only(browser, base_url: str) -> None:
     # A sub-16px input makes iOS zoom the page on focus, which the platform viewport lock cannot
     # prevent — see AGENTS.md. The box is the first thing anyone taps on this panel.
     check("it is at least 16px, so iOS does not zoom on focus", shape["fontPx"] >= 16, str(shape["fontPx"]))
+    # The name is what the chain *is*, so it is the loudest thing on the panel rather than the first
+    # of a column of identical boxes. Both halves are pinned: a size that is no longer bigger than
+    # the field under it, or a weight that quietly reverts to normal, each undo the ask on their own.
+    check("it is markedly larger than the ordinary fields", shape["fontPx"] >= shape["introPx"] * 1.25,
+          f"{shape['fontPx']} vs {shape['introPx']}")
+    check("and it is bold", int(shape["weight"]) >= 700, str(shape["weight"]))
     page.close()
 
 

@@ -55,23 +55,23 @@ MAX_STEP_INTRO = 500
 SOUNDS = ("none", "temple", "bowl", "handbell", "chime", "beep")
 DEFAULT_SOUND = "temple"
 
-# The closing words shown and spoken when the whole chain has finished. They are stored as **ids**
-# for the same reason the sounds are, and for one more that matters here: the wording of each phrase
-# lives in the browser's own string table, so a chain saved by a Vietnamese user reads in English to
-# an English one. Storing the resolved sentence would freeze the chain into the language whoever
-# saved it happened to be using.
+# The closing words shown and spoken when the whole chain has finished. The client now sends **one
+# box of the user's own text**, as a single ``custom`` part — the ids below are what a chain saved by
+# the older page carries, and they are still read so such a chain keeps its ending.
 #
-# ``custom`` is the exception and carries its own ``text``: those are the user's own words, in
-# whatever language they typed them, so there is nothing to translate and the text is what is stored.
+# ``custom`` carries its own ``text``: those are the user's own words, in whatever language they
+# typed them, so there is nothing to translate and the text is what is stored.
 CLOSING_PHRASES = ("done", "wellDone", "breathe", "stretch", "gratitude", "seeYou")
 CUSTOM_PHRASE = "custom"
 # What a chain closes with when it was saved before this existed — the one line the app used to
 # show, so an old chain reopened after this change ends exactly as it did.
 DEFAULT_CLOSING = ({"id": "done"},)
-# Small ceilings, because this is a closing line rather than a second introduction: eight phrases is
-# already longer than anyone listens to at the end of a session, and 200 characters is one sentence.
+# Eight parts is what an old arranged ending could hold, and is kept so one still reads back whole.
+# The text ceiling is a *timer's introduction's* (:data:`MAX_STEP_INTRO`) rather than the single
+# sentence it used to be: one box now holds the entire ending, so an old chain with several lines
+# chosen has to flatten into it without losing a word.
 MAX_CLOSING_PARTS = 8
-MAX_CLOSING_TEXT = 200
+MAX_CLOSING_TEXT = 500
 # How many chains Explore returns. Explore is "everything in the system", which is unbounded by
 # definition, so it is bounded here rather than in the client: one oversized response would cost
 # every visitor the page's first paint, and nobody scrolls two hundred cards.

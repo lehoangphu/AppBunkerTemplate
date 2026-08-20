@@ -21,22 +21,29 @@
   const SORTS = ["latest", "popular"];
   const DEFAULT_SORT = "latest";
   const MAX_INTRO = 2000;
-  // The closing words, said and shown once every timer has finished. They are held as **ids** into
-  // the string table above rather than as sentences, so the line follows the interface language —
-  // a chain someone saved in Vietnamese reads in English to an English user, exactly like every
-  // other label in the app. `custom` is the one that carries its own text, because those are the
-  // user's own words and there is nothing to translate. Mirrors `store.CLOSING_PHRASES`.
+  // The closing words are now **one box of the user's own text**, exactly like a timer's own
+  // introduction. The ids below are what a chain saved before that change carries, and they are kept
+  // for one job only: turning such a chain — or a browser copy written by the old page — into the
+  // sentence that goes in the box. Nothing writes them any more.
+  //
+  // The wire format is unchanged (`[{id: "custom", text: "…"}]`), so an old chain still reads and a
+  // deployment mid-rollout still agrees with itself. `store.CLOSING_PHRASES` is the same list.
   const CLOSING_PHRASES = ["done", "wellDone", "breathe", "stretch", "gratitude", "seeYou"];
   const CUSTOM_PHRASE = "custom";
-  // Two lines by default, not one: `done` is the sentence the run head has always shown at the end,
-  // and a second one is what makes the end of a session feel finished rather than merely stopped.
-  // Someone who wants only the old behaviour removes the second line once and it is remembered.
+  // What the box says before anyone touches it: the sentence the run head has always ended on, plus
+  // the one that makes a session feel finished rather than merely stopped. It is *not* stored until
+  // the box is edited, so it keeps following the interface language — see `closingDefaulted`.
   const DEFAULT_CLOSING = ["done", "wellDone"];
+  // Still read, never written: how many lines an old chain may carry into the box. Mirrors
+  // `store.MAX_CLOSING_PARTS`.
   const MAX_CLOSING_PARTS = 8;
-  const MAX_CLOSING_TEXT = 200;
-  // How the chosen lines are joined when they are shown as one line on the run head. Speech gets a
-  // space-joined version instead: a middle dot is read out as "dot" by some engines.
-  const CLOSING_SEPARATOR = " · ";
+  // One box holds the whole ending, so the ceiling is a timer's introduction's (`MAX_STEP_INTRO`),
+  // not the old per-line 200: a chain that had several lines chosen must flatten into it without
+  // losing a word. Mirrors `store.MAX_CLOSING_TEXT`.
+  const MAX_CLOSING_TEXT = 500;
+  // How several stored lines are joined into the one box. A plain space, not the old middle dot:
+  // each ready-made line is already a whole sentence, and some engines read “·” out loud as a word.
+  const CLOSING_SEPARATOR = " ";
 
   const STRINGS = {
     vi: {
@@ -125,19 +132,8 @@
       "loaded": "Đã sử dụng “{name}”.",
       "loadedCopy": "Đã sử dụng “{name}” — lưu lại sẽ tạo bản sao của riêng bạn.",
       "closing.heading": "Lời kết thúc",
-      "closing.hint": "Hiện lên và được đọc khi cả chuỗi đã xong. Chọn những câu bạn muốn, sắp xếp thứ tự, rồi lưu lại.",
-      "closing.empty": "Chưa chọn câu nào — khi xong sẽ không nói gì thêm.",
-      "closing.addLabel": "Thêm câu",
-      "closing.customLabel": "Câu của bạn",
-      "closing.customPlaceholder": "Ví dụ: Hẹn gặp lại buổi sau.",
-      "closing.addCustom": "Thêm câu của bạn",
-      "closing.needText": "Hãy nhập câu bạn muốn nói.",
-      "closing.full": "Nhiều nhất {n} câu.",
-      "closing.preview": "Sẽ đọc: {text}",
-      "closing.up": "Đưa lên trước",
-      "closing.down": "Đưa xuống sau",
-      "closing.remove": "Bỏ câu này",
-      "closing.custom": "Câu của bạn",
+      "closing.hint": "Nội dung này hiện lên và được đọc khi cả chuỗi đã xong. Để trống nếu không cần.",
+      "closing.placeholder": "Ví dụ: Đã xong toàn bộ chuỗi. Bạn đã làm rất tốt.",
       "closing.phrase.done": "Đã xong toàn bộ chuỗi.",
       "closing.phrase.wellDone": "Bạn đã làm rất tốt.",
       "closing.phrase.breathe": "Hãy hít thở sâu một lần nữa.",
@@ -231,19 +227,8 @@
       "loaded": "Loaded “{name}”.",
       "loadedCopy": "Loaded “{name}” — saving it makes your own copy.",
       "closing.heading": "Closing words",
-      "closing.hint": "Shown and read aloud once every timer has finished. Pick the lines you want, put them in order, then save.",
-      "closing.empty": "Nothing chosen — the chain will end without a word.",
-      "closing.addLabel": "Add a line",
-      "closing.customLabel": "Your own line",
-      "closing.customPlaceholder": "e.g. See you next time.",
-      "closing.addCustom": "Add your line",
-      "closing.needText": "Type the line you want said.",
-      "closing.full": "At most {n} lines.",
-      "closing.preview": "Will read: {text}",
-      "closing.up": "Move earlier",
-      "closing.down": "Move later",
-      "closing.remove": "Remove this line",
-      "closing.custom": "Your own line",
+      "closing.hint": "Shown and read aloud once every timer has finished. Leave it empty if you don't need it.",
+      "closing.placeholder": "e.g. The whole chain is finished. Well done.",
       "closing.phrase.done": "The whole chain is finished.",
       "closing.phrase.wellDone": "Well done.",
       "closing.phrase.breathe": "Take one more deep breath.",
@@ -309,13 +294,7 @@
   const introEl = document.getElementById("tm-intro");
   const introPanel = document.getElementById("tm-intro-panel");
   const introNote = document.getElementById("tm-intro-note");
-  const closingListEl = document.getElementById("tm-closing-list");
-  const closingEmptyEl = document.getElementById("tm-closing-empty");
-  const closingAddEl = document.getElementById("tm-closing-add");
   const closingTextEl = document.getElementById("tm-closing-text");
-  const closingAddCustomBtn = document.getElementById("tm-closing-add-custom");
-  const closingPreviewEl = document.getElementById("tm-closing-preview");
-  const closingNote = document.getElementById("tm-closing-note");
   const saveName = document.getElementById("tm-save-name");
   const nameNote = document.getElementById("tm-name-note");
   const saveBtn = document.getElementById("tm-save");
@@ -565,15 +544,29 @@
   let loadedPurpose = "";
 
   // --- The closing words -----------------------------------------------------
-  // What is shown on the run head and read aloud once every timer has finished. It is a *list the
-  // user arranges* rather than a single box of text, because the ask was to choose and order ready
-  // made lines — and because a list of ids can be translated, where a paragraph someone typed
-  // cannot. `custom` is the escape hatch and carries its own words.
+  // What is shown on the run head and read aloud once every timer has finished, and it is **one box
+  // of text** — the same shape as a timer's own "lời hướng dẫn", which is what it was asked to be.
+  //
+  // It used to be a list of ready-made lines that were chosen from a row of chips, arranged with
+  // arrows and removed with a cross: five controls, a preview and an empty-state, to say one
+  // sentence. Anyone who wanted their own words had to type them into a box beside all of that
+  // anyway, so the picker was a detour around the box it sat next to.
+  //
+  // **The wire format did not change**: the box is sent as a single `custom` part, and a chain saved
+  // by the old page — a list of phrase ids — is flattened into the box when it is loaded. That is
+  // what lets this ship without a migration, and what keeps a half-rolled-out deployment agreeing
+  // with itself. It is a one-way door for a given chain: ids follow the interface language and
+  // typed words cannot, which is the price of the box and exactly what was asked for.
   //
   // Kept beside the chain in localStorage, and saved with the chain in the database. Both, on
   // purpose: the browser copy is the answer to "I set this up and closed the tab", and the chain
   // copy is the answer to "this chain ends with these words, whoever runs it".
-  let closingParts = DEFAULT_CLOSING.map(function (id) { return { id: id }; });
+  //
+  // `closingDefaulted` is the one piece of state that is not the box's value. While it is true the
+  // box holds wording *we* put there, so it still follows the language buttons and is deliberately
+  // **not** persisted — writing it would freeze the default into whichever language happened to be
+  // on screen the first time the page was opened. The first keystroke ends that for good.
+  let closingDefaulted = true;
 
   function phraseText(part) {
     if (!part) {
@@ -585,22 +578,13 @@
     return CLOSING_PHRASES.indexOf(part.id) === -1 ? "" : t("closing.phrase." + part.id);
   }
 
-  /** The chosen lines as one string. `separator` is the visible middle dot on screen and a plain
-   *  space for speech — some engines read a middle dot out loud as a word. */
-  function closingText(separator) {
-    return closingParts
-      .map(phraseText)
-      .filter(function (text) { return !!text; })
-      .join(separator === undefined ? CLOSING_SEPARATOR : separator);
-  }
-
-  /** Normalise anything — storage, the server, a client of another version — into chosen parts.
+  /** Normalise anything — storage, the server, a client of another version — into stored parts.
    *
-   *  `null`/absent means "not specified", which is a chain saved before this existed, and answers
-   *  the default. An explicit empty array is honoured: choosing to say nothing is a real choice.
-   *  An unknown id is dropped rather than substituted; there is no phrase that is obviously the
-   *  right stand-in, and saying the wrong thing at the end of someone's session is worse than
-   *  saying one line fewer. */
+   *  Only ever *read* now: the box writes a single `custom` part. `null`/absent means "not
+   *  specified", which is a chain saved before the closing words existed, and answers the default.
+   *  An explicit empty array is honoured: choosing to say nothing is a real choice. An unknown id is
+   *  dropped rather than substituted; there is no phrase that is obviously the right stand-in, and
+   *  saying the wrong thing at the end of someone's session is worse than saying one line fewer. */
   function cleanClosing(raw) {
     if (!Array.isArray(raw)) {
       return DEFAULT_CLOSING.map(function (id) { return { id: id }; });
@@ -625,12 +609,52 @@
     return parts;
   }
 
+  /** Stored parts as the one sentence that goes in the box. */
+  function partsToText(parts) {
+    return parts
+      .map(phraseText)
+      .filter(function (text) { return !!text; })
+      .join(CLOSING_SEPARATOR)
+      .slice(0, MAX_CLOSING_TEXT);
+  }
+
+  /** What the box says before anyone touches it, in the language currently on screen. */
+  function defaultClosingText() {
+    return partsToText(DEFAULT_CLOSING.map(function (id) { return { id: id }; }));
+  }
+
+  /** What is in the box: the whole closing line, shown and spoken exactly as typed. */
+  function closingText() {
+    return (closingTextEl.value || "").trim().slice(0, MAX_CLOSING_TEXT);
+  }
+
+  /** What goes on the wire. An empty box is an empty list — the server reads that as "say nothing",
+   *  and only a *missing* key as "this client has no closing words". */
+  function closingParts() {
+    const text = closingText();
+    return text ? [{ id: CUSTOM_PHRASE, text: text }] : [];
+  }
+
   function persistClosing() {
     try {
-      window.localStorage.setItem(CLOSING_KEY, JSON.stringify(closingParts));
+      if (closingDefaulted) {
+        // Nothing of the user's to keep, and storing our own default would freeze its language.
+        window.localStorage.removeItem(CLOSING_KEY);
+      } else {
+        window.localStorage.setItem(CLOSING_KEY, JSON.stringify(closingParts()));
+      }
     } catch (_e) {
-      /* storage full or unavailable: the choice simply is not restored next time */
+      /* storage full or unavailable: the words simply are not restored next time */
     }
+  }
+
+  /** Put a chain's closing words in the box. `raw` absent means "this chain predates them", which
+   *  answers the default rather than silently leaving the previous chain's ending attached. */
+  function setClosing(raw) {
+    closingDefaulted = !Array.isArray(raw);
+    closingTextEl.value = closingDefaulted ? defaultClosingText() : partsToText(cleanClosing(raw));
+    persistClosing();
+    renderRun();
   }
 
   function restoreClosing() {
@@ -638,135 +662,41 @@
     try {
       raw = window.localStorage.getItem(CLOSING_KEY);
     } catch (_e) {
-      return;
+      raw = null;
     }
     if (typeof raw !== "string" || !raw) {
+      // Never set, or set by a page that had nothing of the user's to keep: the default stands, and
+      // stays in step with the language buttons.
+      closingDefaulted = true;
+      closingTextEl.value = defaultClosingText();
       return;
     }
     try {
-      // Parsed, then cleaned: an empty array read back from storage must survive as an empty
-      // array, which is why this goes through `cleanClosing` rather than falling back on it.
-      closingParts = cleanClosing(JSON.parse(raw));
+      // A browser copy written by the old page is a list of phrase ids; one written by this page is
+      // a single custom part. Both flatten the same way, so an upgrade keeps the user's ending.
+      // An empty array read back must survive as an empty box — that is a choice someone made.
+      closingDefaulted = false;
+      closingTextEl.value = partsToText(cleanClosing(JSON.parse(raw)));
     } catch (_e) {
-      /* unreadable: the default is fine */
+      closingDefaulted = true;
+      closingTextEl.value = defaultClosingText();
     }
   }
 
-  function setClosing(raw) {
-    closingParts = cleanClosing(raw);
-    persistClosing();
-    renderClosing();
-    renderRun();
+  /** The language changed. Only wording we wrote follows it — anything typed is the user's. */
+  function refreshClosingDefault() {
+    if (closingDefaulted) {
+      closingTextEl.value = defaultClosingText();
+    }
   }
 
   function closingChanged() {
+    // The first keystroke makes the box the user's, whatever it happens to say at that moment.
+    closingDefaulted = false;
     persistClosing();
-    renderClosing();
     // The run head shows the closing line when a chain has finished, so editing it while looking at
-    // a finished run must be visible immediately — otherwise the control appears not to work.
+    // a finished run must be visible immediately — otherwise the box appears not to work.
     renderRun();
-  }
-
-  function moveClosing(index, delta) {
-    const target = index + delta;
-    if (target < 0 || target >= closingParts.length) {
-      return;
-    }
-    const moved = closingParts.splice(index, 1)[0];
-    closingParts.splice(target, 0, moved);
-    note(closingNote, "", false);
-    closingChanged();
-  }
-
-  function removeClosing(index) {
-    closingParts.splice(index, 1);
-    note(closingNote, "", false);
-    closingChanged();
-  }
-
-  function addClosing(part) {
-    if (closingParts.length >= MAX_CLOSING_PARTS) {
-      note(closingNote, t("closing.full", { n: MAX_CLOSING_PARTS }), true);
-      return false;
-    }
-    closingParts.push(part);
-    note(closingNote, "", false);
-    closingChanged();
-    return true;
-  }
-
-  function addCustomClosing() {
-    const text = (closingTextEl.value || "").trim().slice(0, MAX_CLOSING_TEXT);
-    if (!text) {
-      note(closingNote, t("closing.needText"), true);
-      closingTextEl.focus();
-      return;
-    }
-    if (addClosing({ id: CUSTOM_PHRASE, text: text })) {
-      closingTextEl.value = "";
-    }
-  }
-
-  function renderClosing() {
-    closingListEl.innerHTML = "";
-    closingParts.forEach(function (part, index) {
-      const li = document.createElement("li");
-      li.className = "tm-closing-item";
-
-      const text = document.createElement("span");
-      text.className = "tm-closing-text";
-      text.textContent = phraseText(part);
-      li.appendChild(text);
-
-      const actions = document.createElement("div");
-      actions.className = "tm-closing-actions";
-      // Arrows rather than drag: this is used on a phone, one-handed, and a two-item reorder by
-      // drag on a touch screen fights the page's own scrolling.
-      [
-        { key: "closing.up", glyph: "↑", delta: -1, disabled: index === 0 },
-        { key: "closing.down", glyph: "↓", delta: 1, disabled: index === closingParts.length - 1 },
-      ].forEach(function (spec) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "tm-closing-move";
-        btn.textContent = spec.glyph;
-        btn.setAttribute("aria-label", t(spec.key));
-        btn.title = t(spec.key);
-        btn.disabled = spec.disabled;
-        btn.addEventListener("click", function () { moveClosing(index, spec.delta); });
-        actions.appendChild(btn);
-      });
-
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "tm-closing-remove";
-      remove.textContent = "✕";
-      remove.setAttribute("aria-label", t("closing.remove"));
-      remove.title = t("closing.remove");
-      remove.addEventListener("click", function () { removeClosing(index); });
-      actions.appendChild(remove);
-
-      li.appendChild(actions);
-      closingListEl.appendChild(li);
-    });
-
-    closingEmptyEl.hidden = closingParts.length > 0;
-
-    // Every preset is offered every time, including ones already chosen: repeating a line is a
-    // legitimate arrangement ("Well done. … Well done."), and hiding a chosen one makes the row of
-    // buttons jump about as the list is edited.
-    closingAddEl.innerHTML = "";
-    CLOSING_PHRASES.forEach(function (id) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "tm-closing-chip";
-      btn.textContent = t("closing.phrase." + id);
-      btn.addEventListener("click", function () { addClosing({ id: id }); });
-      closingAddEl.appendChild(btn);
-    });
-
-    const preview = closingText();
-    closingPreviewEl.textContent = preview ? t("closing.preview", { text: preview }) : "";
   }
 
   // --- Sound and screen ------------------------------------------------------
@@ -1601,17 +1531,14 @@
 
   // Said once, when the last timer has run out. Read at the introduction's slower pace rather than
   // the announcements' — these are words to land on, not a cue to act on — and through the same
-  // chunked reader, so a long arrangement is spoken sentence by sentence instead of in one breath.
+  // chunked reader, so a long ending is spoken sentence by sentence instead of in one breath.
   //
   // `abandonIntro()` first, for exactly the reason `announceStart` does it: the last timer's own
   // introduction may still be being read, and a chunked reading is ended by marking its session
   // cancelled, not by cancelling an utterance. Silencing the engine here would make Chrome drop the
   // closing line queued behind the cancel.
-  //
-  // Spoken with a plain space rather than the middle dot the screen uses: some engines read “·” out
-  // loud as a word.
   function speakClosing() {
-    const text = closingText(" ");
+    const text = closingText();
     if (!text) {
       return;
     }
@@ -2090,9 +2017,9 @@
 
     if (run.status === "done") {
       startLabel.textContent = t("btn.restart");
-      // The closing line the user chose and arranged, in place of the bare "finished" status. With
-      // nothing chosen there is still a run head to label, so it falls back to that status —
-      // choosing to say nothing means nothing is *said*, not that the head goes blank.
+      // The closing line the user typed, in place of the bare "finished" status. With an empty box
+      // there is still a run head to label, so it falls back to that status — an empty ending means
+      // nothing is *said*, not that the head goes blank.
       nowLabel.textContent = closingText() || t("now.done");
       nowTime.textContent = fmtClock(0);
       nowMeta.textContent = "";
@@ -2640,9 +2567,10 @@
         name: name,
         purpose: loadedPurpose,
         intro: introText(),
-        // Sent as chosen and arranged. An empty list is sent as an empty list — the server reads
-        // that as "say nothing", and only a *missing* key as "this client has no closing words".
-        closing: closingParts,
+        // Sent as one line of the user's own words. An empty box is sent as an empty list — the
+        // server reads that as "say nothing", and only a *missing* key as "this client has no
+        // closing words".
+        closing: closingParts(),
         steps: steps,
       }),
     });
@@ -2691,8 +2619,10 @@
     // The chain and the two lists are built in JS, so they do not follow `data-i18n` and must be
     // redrawn.
     renderList();
+    // Before the run head: it shows the closing line when a chain has finished, so the box has to be
+    // in the new language before the head is drawn from it.
+    refreshClosingDefault();
     renderRun();
-    renderClosing();
     renderFilter();
     renderExplore();
     renderYours();
@@ -2729,14 +2659,9 @@
   // name typed a second earlier would be the one thing the app forgot. Cheap, and it is the case
   // the whole box exists to survive.
   window.addEventListener("pagehide", persistName);
-  closingAddCustomBtn.addEventListener("click", addCustomClosing);
-  // Enter in the box adds the line, which is what a single field beside one button is expected to
-  // do. The field is not in a form, so nothing is submitted and there is nothing to prevent.
-  closingTextEl.addEventListener("keydown", function (event) {
-    if (event.key === "Enter") {
-      addCustomClosing();
-    }
-  });
+  // The closing words save themselves as they are typed, exactly like the introduction above them:
+  // there is no button to press and nothing to arrange, so a keystroke is the whole of the gesture.
+  closingTextEl.addEventListener("input", closingChanged);
   // The chain's introduction gets the same toggle as each timer's own, built by the same function so
   // the two can never drift apart. It is appended rather than written into the template because its
   // label depends on state, not on `data-i18n`.
@@ -2794,7 +2719,6 @@
   restoreClosing();
   restoreName();
   renderList();
-  renderClosing();
   renderRun();
   loadConfig().then(function () {
     loadSavedChains();

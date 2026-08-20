@@ -66,10 +66,10 @@ def register_api(bp) -> None:
             maxSeconds=store.MAX_SECONDS,
             maxIntro=store.MAX_INTRO,
             maxStepIntro=store.MAX_STEP_INTRO,
-            # The closing words: which phrase ids this deployment knows, and how many a chain may
-            # carry. The *wording* stays in the page's own string table so it follows the interface
-            # language; the server only ever handles ids, so this is the list the chooser is drawn
-            # from and the list a client may send back.
+            # The closing words. `closingPhrases` are the ids a chain saved by the older page may
+            # carry — the editor is one text box now and never sends them, but the list stays because
+            # the server still *accepts* them, and a client that has to render one needs to know
+            # which ids this deployment has wording for. `maxClosingText` is what the box may hold.
             closingPhrases=list(store.CLOSING_PHRASES),
             maxClosingParts=store.MAX_CLOSING_PARTS,
             maxClosingText=store.MAX_CLOSING_TEXT,

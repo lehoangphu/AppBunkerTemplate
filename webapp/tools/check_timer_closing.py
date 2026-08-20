@@ -1,16 +1,20 @@
 """Drive the real Timer page in headless Chrome and verify the closing words.
 
-The feature is "when the whole chain has finished, say the lines the user chose, in the order they
-arranged them, and remember that choice". Every part of that fails quietly:
+The feature is "when the whole chain has finished, say what is in the box, and remember it". It used
+to be a chooser — a row of ready-made lines, an arranged list, arrows, a remove button, a preview —
+and is now **one text box**, the same shape as a timer's own "lời hướng dẫn". That change is what
+this check is mostly about, because every part of it fails quietly:
 
-* the **arrangement** not being the order it is said in — the one thing the controls promise;
-* the choice **not surviving a reload**, which is what makes a preference worth setting at all;
-* the closing line **not reaching the run head**, so the chain ends on the old one-word status;
-* the closing line **not being spoken**, which nothing on screen would show;
-* an **empty** choice being treated as "not chosen" and quietly restored to the default, which would
-  make "say nothing at the end" impossible to express;
-* the lines not following the **interface language**, which is the whole reason they are stored as
-  ids rather than as sentences.
+* the section still carrying **any** of the old controls, which is the whole of what was asked;
+* what is typed **not surviving a reload**, which is what makes a box worth typing in;
+* the line **not reaching the run head**, so the chain ends on the old one-word status;
+* the line **not being spoken**, which nothing on screen would show;
+* an **empty** box being treated as "not set" and quietly restored to the default, which would make
+  "say nothing at the end" impossible to express;
+* the untouched default **not following the interface language** — it is wording the app wrote, so it
+  must, while anything typed is the user's and must not be rewritten under them;
+* a chain or a browser copy written by the **old** page losing its ending, which is the one
+  compatibility hazard in swapping the chooser for a box.
 
 So the page is driven in a real browser, the same way ``check_timer_bell.py`` does it: over the
 DevTools protocol with ``websockets``, which is already a dependency of the web app, with the clock
@@ -48,12 +52,21 @@ PAGE = sys.argv[1] if len(sys.argv) > 1 else os.environ.get(
 
 # Mirrors `static/js/timer.js`. If either moves there, this is where it is meant to be noticed.
 INTRO_RATE = 0.78
-SEPARATOR = " · "
+# Stored lines are joined into the box with a plain space — each is already a whole sentence, and
+# some engines read the middle dot the page used to show out loud as a word.
+SEPARATOR = " "
 DONE_VI = "Đã xong toàn bộ chuỗi."
 WELL_DONE_VI = "Bạn đã làm rất tốt."
 SEE_YOU_VI = "Hẹn gặp lại buổi sau."
 DONE_EN = "The whole chain is finished."
-CUSTOM = "Cảm ơn bạn đã tập cùng tôi."
+WELL_DONE_EN = "Well done."
+DEFAULT_VI = DONE_VI + SEPARATOR + WELL_DONE_VI
+DEFAULT_EN = DONE_EN + SEPARATOR + WELL_DONE_EN
+TYPED = "Cảm ơn bạn đã tập cùng tôi. Hẹn gặp lại."
+# What a browser copy written by the *old* page looks like: chosen ids, arranged, with one line of
+# the user's own words on the end.
+LEGACY = [{"id": "done"}, {"id": "seeYou"}, {"id": "custom", "text": "Cảm ơn bạn."}]
+LEGACY_TEXT = SEPARATOR.join([DONE_VI, SEE_YOU_VI, "Cảm ơn bạn."])
 
 # Two short timers: the smallest chain that still has to *finish* rather than merely start, which is
 # the only moment the closing words exist for.
@@ -64,9 +77,9 @@ SEED_CHAIN = [
 
 PRELUDE = """
 (() => {
-  // Seeded once, not on every navigation: the reload check has to find what the *page* wrote, and
+  // Seeded once, not on every navigation: the reload checks have to find what the *page* wrote, and
   // re-seeding would overwrite it and call a working feature broken. `timer-closing` is
-  // deliberately never seeded — the default arrangement is part of what is under test.
+  // deliberately never seeded here — the default is part of what is under test.
   if (!window.localStorage.getItem("tm-closing-seeded")) {
     window.localStorage.setItem("tm-closing-seeded", "1");
     window.localStorage.setItem("timer-lang", "vi");
@@ -135,26 +148,36 @@ PRELUDE = """
 
 STATE_JS = """
 (() => {
-  const items = Array.prototype.map.call(
-    document.querySelectorAll("#tm-closing-list .tm-closing-item"), (li) => ({
-      text: li.querySelector(".tm-closing-text").textContent,
-      upDisabled: li.querySelectorAll(".tm-closing-move")[0].disabled,
-      downDisabled: li.querySelectorAll(".tm-closing-move")[1].disabled,
-    }));
+  const box = document.getElementById("tm-closing-text");
+  const section = document.querySelector(".tm-closing");
   return JSON.stringify({
-    items: items,
-    chips: Array.prototype.map.call(document.querySelectorAll(".tm-closing-chip"),
-      (b) => b.textContent),
+    tag: box ? box.tagName : null,
+    value: box ? box.value : null,
+    maxLength: box ? box.maxLength : null,
+    placeholder: box ? box.placeholder : null,
+    // Everything the chooser used to be. All of it must be gone, not merely hidden — so this counts
+    // every control in the section and expects to find the one box.
+    controls: section ? section.querySelectorAll("button, input, textarea, ol, ul").length : -1,
+    chips: document.querySelectorAll(".tm-closing-chip").length,
+    list: !!document.getElementById("tm-closing-list"),
+    addCustom: !!document.getElementById("tm-closing-add-custom"),
+    preview: !!document.getElementById("tm-closing-preview"),
     heading: document.querySelector(".tm-closing-heading").textContent,
-    preview: document.getElementById("tm-closing-preview").textContent,
-    emptyHidden: document.getElementById("tm-closing-empty").hidden,
-    note: document.getElementById("tm-closing-note").textContent,
     nowLabel: document.getElementById("tm-now-label").textContent,
     runClass: document.getElementById("tm-run").className,
     stored: window.localStorage.getItem("timer-closing"),
     spoken: window.__spoken,
     errors: window.__errors,
   });
+})()
+"""
+
+TYPE_JS = """
+(() => {
+  const box = document.getElementById("tm-closing-text");
+  box.value = %s;
+  // The page saves on `input`, which is what a keystroke fires — setting `.value` alone does not.
+  box.dispatchEvent(new Event("input", { bubbles: true }));
 })()
 """
 
@@ -188,6 +211,14 @@ class CDP:
     async def state(self):
         return json.loads(await self.js(STATE_JS))
 
+    async def type_closing(self, text):
+        await self.js(TYPE_JS % json.dumps(text))
+        await asyncio.sleep(0.2)
+
+    async def reload(self):
+        await self.call("Page.navigate", {"url": PAGE})
+        await asyncio.sleep(2.5)
+
     async def advance(self, seconds):
         await self.js(f"window.__offset += {int(seconds * 1000)}")
         await asyncio.sleep(0.6)
@@ -197,7 +228,7 @@ class CDP:
 
         The chunked reader puts a real `INTRO_GAP_MS` between sentences, and the page's clock being
         frozen does not freeze `setTimeout` — so a fixed sleep either flakes or is far longer than it
-        needs to be. This polls the stub instead: a closing line of three sentences is finished when
+        needs to be. This polls the stub instead: a closing line of two sentences is finished when
         the count stops moving.
         """
         deadline = asyncio.get_event_loop().time() + timeout
@@ -226,125 +257,92 @@ def find_browser() -> str:
     raise SystemExit("No Chrome or Edge found; this check needs one of them.")
 
 
-async def click_chip(cdp, label):
-    await cdp.js(
-        "Array.prototype.find.call(document.querySelectorAll('.tm-closing-chip'),"
-        f" (b) => b.textContent === {json.dumps(label)}).click()")
-    await asyncio.sleep(0.2)
-
-
 async def run(cdp):
-    print(f"\n1. {PAGE} opens with a closing line already in place")
+    print(f"\n1. {PAGE} offers one box and nothing else")
     state = await cdp.state()
     check("no page errors", state["errors"] == [], str(state["errors"]))
     check("the section is there and named", state["heading"] == "Lời kết thúc", state["heading"])
-    texts = [item["text"] for item in state["items"]]
-    # The ask was to *add* a line to the one the app already ended on, so the default is two.
-    check("two lines by default", texts == [DONE_VI, WELL_DONE_VI], json.dumps(texts, ensure_ascii=False))
-    check("several more are offered", len(state["chips"]) == 6, str(len(state["chips"])))
-    check("including the farewell", SEE_YOU_VI in state["chips"], json.dumps(state["chips"], ensure_ascii=False))
-    check("the preview reads the whole line",
-          DONE_VI in state["preview"] and WELL_DONE_VI in state["preview"], state["preview"])
-    check("the first line cannot move up", state["items"][0]["upDisabled"] is True)
-    check("and the last cannot move down", state["items"][-1]["downDisabled"] is True)
-    check("the empty note is hidden", state["emptyHidden"] is True)
+    check("it is a textarea, like a timer's own guidance box", state["tag"] == "TEXTAREA",
+          str(state["tag"]))
+    check("the section holds exactly one control", state["controls"] == 1, str(state["controls"]))
+    check("the chooser's chips are gone", state["chips"] == 0, str(state["chips"]))
+    check("and its arranged list", not state["list"])
+    check("and its add button", not state["addCustom"])
+    check("and its preview line", not state["preview"])
+    # One box holds the whole ending now, so it takes a timer introduction's length rather than the
+    # single sentence a chosen line used to be.
+    check("it holds a whole ending, not one sentence", state["maxLength"] == 500,
+          str(state["maxLength"]))
+    check("it has something to suggest when empty", bool(state["placeholder"]), state["placeholder"])
 
-    print("\n2. Choosing adds a line, and it is remembered without pressing anything")
-    await click_chip(cdp, SEE_YOU_VI)
-    state = await cdp.state()
-    texts = [item["text"] for item in state["items"]]
-    check("three lines now", texts == [DONE_VI, WELL_DONE_VI, SEE_YOU_VI],
-          json.dumps(texts, ensure_ascii=False))
-    check("the choice reached localStorage", "seeYou" in (state["stored"] or ""),
-          (state["stored"] or "")[:160])
+    print("\n2. It opens with wording already in it, and that wording is not frozen")
+    check("the box says what the app has always said at the end", state["value"] == DEFAULT_VI,
+          json.dumps(state["value"], ensure_ascii=False))
+    # Nothing of the user's has been typed, so nothing may be stored: storing our own default would
+    # freeze it into whichever language happened to be on screen.
+    check("nothing is stored until it is edited", state["stored"] in (None, ""), str(state["stored"]))
 
-    print("\n3. Typing your own line adds it too")
-    await cdp.js(f"(() => {{ const el = document.getElementById('tm-closing-text');"
-                 f" el.value = {json.dumps(CUSTOM)};"
-                 f" document.getElementById('tm-closing-add-custom').click(); }})()")
-    await asyncio.sleep(0.2)
+    print("\n3. The untouched default follows the interface language")
+    await cdp.js("document.querySelector('.tm-lang-btn[data-lang=\"en\"]').click()")
+    await asyncio.sleep(0.3)
     state = await cdp.state()
-    texts = [item["text"] for item in state["items"]]
-    check("your own words are on the end", texts[-1] == CUSTOM, json.dumps(texts, ensure_ascii=False))
-    check("and the box is cleared for the next one",
-          await cdp.js("document.getElementById('tm-closing-text').value") == "")
-    check("stored with its text", '"custom"' in (state["stored"] or "") and "Cảm ơn" in (state["stored"] or ""),
+    check("the box is now English", state["value"] == DEFAULT_EN,
+          json.dumps(state["value"], ensure_ascii=False))
+    check("the section is renamed too", state["heading"] == "Closing words", state["heading"])
+    await cdp.js("document.querySelector('.tm-lang-btn[data-lang=\"vi\"]').click()")
+    await asyncio.sleep(0.3)
+    state = await cdp.state()
+    check("and back", state["value"] == DEFAULT_VI, json.dumps(state["value"], ensure_ascii=False))
+
+    print("\n4. Typing is kept without pressing anything")
+    await cdp.type_closing(TYPED)
+    state = await cdp.state()
+    check("what was typed reached localStorage", TYPED in (state["stored"] or ""),
+          (state["stored"] or "")[:200])
+    check("stored as one line of the user's own words",
+          json.loads(state["stored"]) == [{"id": "custom", "text": TYPED}],
           (state["stored"] or "")[:200])
 
-    print("\n4. An empty line is refused rather than added as a blank")
-    await cdp.js("document.getElementById('tm-closing-add-custom').click()")
-    await asyncio.sleep(0.2)
+    print("\n5. Once typed, the language buttons leave it alone")
+    await cdp.js("document.querySelector('.tm-lang-btn[data-lang=\"en\"]').click()")
+    await asyncio.sleep(0.3)
     state = await cdp.state()
-    check("still four lines", len(state["items"]) == 4, str(len(state["items"])))
-    check("and it says why", "Hãy nhập" in state["note"], state["note"])
+    check("the user's words are not rewritten", state["value"] == TYPED,
+          json.dumps(state["value"], ensure_ascii=False))
+    await cdp.js("document.querySelector('.tm-lang-btn[data-lang=\"vi\"]').click()")
+    await asyncio.sleep(0.3)
 
-    print("\n5. Arranging really is the order")
-    # Move the farewell from third to second: the arrows are what "sắp đặt" means in the UI.
-    await cdp.js("document.querySelectorAll('#tm-closing-list .tm-closing-item')[2]"
-                 ".querySelectorAll('.tm-closing-move')[0].click()")
-    await asyncio.sleep(0.2)
+    print("\n6. It survives a reload")
+    await cdp.reload()
     state = await cdp.state()
-    texts = [item["text"] for item in state["items"]]
-    check("the line moved earlier", texts == [DONE_VI, SEE_YOU_VI, WELL_DONE_VI, CUSTOM],
-          json.dumps(texts, ensure_ascii=False))
-    check("the preview follows the new order",
-          state["preview"].index(SEE_YOU_VI) < state["preview"].index(WELL_DONE_VI), state["preview"])
-
-    print("\n6. Removing takes one out")
-    await cdp.js("document.querySelectorAll('#tm-closing-list .tm-closing-item')[3]"
-                 ".querySelector('.tm-closing-remove').click()")
-    await asyncio.sleep(0.2)
-    state = await cdp.state()
-    texts = [item["text"] for item in state["items"]]
-    check("three left, in the arranged order", texts == [DONE_VI, SEE_YOU_VI, WELL_DONE_VI],
-          json.dumps(texts, ensure_ascii=False))
-
-    print("\n7. The arrangement survives a reload")
-    await cdp.call("Page.navigate", {"url": PAGE})
-    await asyncio.sleep(2.5)
-    state = await cdp.state()
-    texts = [item["text"] for item in state["items"]]
-    check("restored exactly as it was", texts == [DONE_VI, SEE_YOU_VI, WELL_DONE_VI],
-          json.dumps(texts, ensure_ascii=False))
+    check("restored exactly as it was", state["value"] == TYPED,
+          json.dumps(state["value"], ensure_ascii=False))
     check("no page errors", state["errors"] == [], str(state["errors"]))
 
-    print("\n8. When the whole chain ends, the line is shown and spoken")
+    print("\n7. When the whole chain ends, the line is shown and spoken")
     await cdp.js("document.getElementById('tm-start').click()")
     await asyncio.sleep(0.6)
     await cdp.advance(6)
     await cdp.settle_speech()
     state = await cdp.state()
     check("the run is finished", "is-done" in state["runClass"], state["runClass"])
-    check("the run head shows the arranged line",
-          state["nowLabel"] == SEPARATOR.join([DONE_VI, SEE_YOU_VI, WELL_DONE_VI]), state["nowLabel"])
+    check("the run head shows the line", state["nowLabel"] == TYPED, state["nowLabel"])
     said = " ".join(item["text"] for item in state["spoken"])
-    check("every chosen line was spoken",
-          all(part in said for part in (DONE_VI, SEE_YOU_VI, WELL_DONE_VI)), said[-160:])
-    check("in the arranged order",
-          said.find(SEE_YOU_VI) != -1 and said.find(SEE_YOU_VI) < said.find(WELL_DONE_VI), said[-160:])
-    check("and read at the slower, listened-to pace",
-          state["spoken"][-1]["rate"] == INTRO_RATE, str(state["spoken"][-1]["rate"]))
+    check("and it was spoken", "Cảm ơn bạn đã tập cùng tôi" in said, said[-160:])
+    check("read at the slower, listened-to pace", state["spoken"][-1]["rate"] == INTRO_RATE,
+          str(state["spoken"][-1]["rate"]))
     check("with no middle dot to read out loud", "·" not in said, said[-80:])
 
-    print("\n9. The lines follow the interface language")
-    await cdp.js("document.querySelector('.tm-lang-btn[data-lang=\"en\"]').click()")
-    await asyncio.sleep(0.3)
+    print("\n8. Editing while a finished run is on screen is visible at once")
+    await cdp.type_closing("Xong rồi nhé.")
     state = await cdp.state()
-    texts = [item["text"] for item in state["items"]]
-    check("the chosen lines are now English", texts[0] == DONE_EN, json.dumps(texts, ensure_ascii=False))
-    check("and so is the finished run head", DONE_EN in state["nowLabel"], state["nowLabel"])
-    check("the section is renamed too", state["heading"] == "Closing words", state["heading"])
-    await cdp.js("document.querySelector('.tm-lang-btn[data-lang=\"vi\"]').click()")
-    await asyncio.sleep(0.3)
+    check("the run head follows the box", state["nowLabel"] == "Xong rồi nhé.", state["nowLabel"])
 
-    print("\n10. Choosing nothing means nothing is said — and stays chosen")
-    for _ in range(3):
-        await cdp.js("document.querySelector('#tm-closing-list .tm-closing-remove').click()")
-        await asyncio.sleep(0.15)
+    print("\n9. An empty box means nothing is said — and stays empty")
+    await cdp.type_closing("")
     state = await cdp.state()
-    check("no lines left", state["items"] == [], json.dumps(state["items"], ensure_ascii=False))
-    check("it says so", state["emptyHidden"] is False)
-    check("an empty choice is stored as empty", (state["stored"] or "").strip() == "[]", state["stored"])
+    check("an empty box is stored as empty", (state["stored"] or "").strip() == "[]",
+          str(state["stored"]))
     # The run head still has to be labelled, so it falls back to the old status — nothing is *said*,
     # which is the choice that was made.
     check("the run head falls back to the plain status",
@@ -361,11 +359,24 @@ async def run(cdp):
           not any("xong" in item["text"] for item in state["spoken"]),
           json.dumps([i["text"] for i in state["spoken"]], ensure_ascii=False))
 
-    print("\n11. And the empty choice survives a reload rather than reverting")
-    await cdp.call("Page.navigate", {"url": PAGE})
-    await asyncio.sleep(2.5)
+    print("\n10. And the empty box survives a reload rather than reverting to the default")
+    await cdp.reload()
     state = await cdp.state()
-    check("still nothing chosen", state["items"] == [], json.dumps(state["items"], ensure_ascii=False))
+    check("still empty", state["value"] == "", json.dumps(state["value"], ensure_ascii=False))
+    check("no page errors", state["errors"] == [], str(state["errors"]))
+
+    print("\n11. An ending arranged by the old page is carried into the box, not lost")
+    # Exactly what the previous version wrote to localStorage — and the same shape the server still
+    # stores for every chain saved before this change.
+    await cdp.js("window.localStorage.setItem('timer-closing', "
+                 f"{json.dumps(json.dumps(LEGACY, ensure_ascii=False))})")
+    await cdp.reload()
+    state = await cdp.state()
+    check("the chosen lines are now one sentence in the box", state["value"] == LEGACY_TEXT,
+          json.dumps(state["value"], ensure_ascii=False))
+    check("in the order they were arranged in",
+          state["value"].index(SEE_YOU_VI) > state["value"].index(DONE_VI), state["value"])
+    check("including the words that were typed", "Cảm ơn bạn." in state["value"], state["value"])
     check("no page errors", state["errors"] == [], str(state["errors"]))
 
 

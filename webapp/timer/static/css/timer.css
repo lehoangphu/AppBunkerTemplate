@@ -557,11 +557,32 @@ body.tm-fullscreen-open {
   margin: 0 0 1rem;
 }
 
-/* The name is what the chain is, so it reads a step larger than an ordinary field. It stays at or
-   above 16px: anything smaller makes iOS zoom the page on focus, which the platform viewport lock
-   cannot prevent. */
-.tm-name-input {
-  font-size: 1.1rem;
+/* The name is what the chain *is*, so it is the loudest thing on the panel: a step and a half larger
+   than an ordinary field and bold, so it reads as a title someone is filling in rather than as the
+   first of a column of identical boxes. Everything else here — the introduction, each timer's label,
+   the closing words — is set at 1rem by `.tm-input`, so the size difference is what carries it.
+
+   **Written as `.tm-name .tm-name-input`, and that is load-bearing.** `.tm-input` is declared later
+   in this file with `font-size: 1rem`, and a single class beats nothing, so the plain
+   `.tm-name-input` rule that used to live here lost every time — the box has been rendering at 1rem
+   since it was written, and the 1.1rem it asked for never applied to anything. `check_timer_name.py`
+   now measures it against the box below it rather than trusting the declaration.
+
+   It stays well above 16px: anything smaller makes iOS zoom the page on focus, which the platform
+   viewport lock cannot prevent. */
+.tm-name .tm-name-input {
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.3;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+
+/* A placeholder at that weight reads as a filled-in name rather than as a prompt, so it is stepped
+   back down — the box is loud, the invitation to type in it is not. */
+.tm-name .tm-name-input::placeholder {
+  font-weight: 400;
+  font-size: 1.05rem;
 }
 
 /* Only takes up room once there is something to say. */
@@ -576,7 +597,8 @@ body.tm-fullscreen-open {
 /* --- Closing words -------------------------------------------------------- */
 
 /* Mirrors the introduction's card, below the chain rather than above it — the order on screen is
-   the order in time. */
+   the order in time. One box, like a timer's own introduction: the chip row, the arranged list, its
+   arrows, its remove buttons and the preview line are all gone, and so are their rules. */
 .tm-closing {
   margin: 1.2rem 0 0;
   border: 1px solid var(--line);
@@ -588,112 +610,6 @@ body.tm-fullscreen-open {
 .tm-closing-heading {
   margin: 0 0 0.25rem;
   font-size: 1rem;
-}
-
-.tm-closing-list {
-  list-style: none;
-  margin: 0.6rem 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-
-/* The chosen line and its controls on one row. The text takes the slack so the buttons stay in the
-   same place down the list — a column of controls that shifts with each line's length is a column
-   that gets mis-tapped. */
-.tm-closing-item {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 0.35rem 0.4rem 0.35rem 0.6rem;
-}
-
-.tm-closing-text {
-  flex: 1;
-  min-width: 0;
-  font-size: 0.9rem;
-  line-height: 1.35;
-}
-
-.tm-closing-actions {
-  display: flex;
-  gap: 0.2rem;
-  flex: none;
-}
-
-.tm-closing-move,
-.tm-closing-remove {
-  font: inherit;
-  /* 2.25rem square: the platform's minimum comfortable touch target, and the reason the arrows are
-     buttons rather than a drag handle — this is arranged one-handed on a phone, where a drag fights
-     the page's own scrolling. */
-  width: 2.25rem;
-  height: 2.25rem;
-  line-height: 1;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--bg);
-  color: inherit;
-  cursor: pointer;
-}
-
-.tm-closing-move:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-.tm-closing-remove {
-  color: var(--muted);
-}
-
-.tm-closing-add-label {
-  margin: 0.8rem 0 0.3rem;
-}
-
-.tm-closing-add {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
-
-/* A chip is a whole sentence, so it wraps rather than being truncated: a closing line the user
-   cannot read in full is one they cannot choose between. */
-.tm-closing-chip {
-  font: inherit;
-  font-size: 0.85rem;
-  padding: 0.35rem 0.6rem;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--bg);
-  color: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.tm-closing-chip:hover {
-  border-color: var(--accent);
-}
-
-.tm-closing-custom {
-  display: flex;
-  gap: 0.4rem;
-  flex-wrap: wrap;
-  margin-top: 0.6rem;
-}
-
-.tm-closing-custom .tm-input {
-  flex: 1;
-  min-width: 12rem;
-}
-
-.tm-closing-preview {
-  margin: 0.6rem 0 0;
-  font-size: 0.85rem;
-  color: var(--muted);
-  line-height: 1.4;
 }
 
 /* --- Saving --------------------------------------------------------------- */
@@ -805,9 +721,14 @@ body.tm-fullscreen-open {
   padding: 0.7rem 0.8rem;
 }
 
+/* The chain's name again, in the two lists — the same thing as the box at the top of the panel, so
+   it carries the same weight here: it is what someone scans a card for, and it was previously barely
+   a step above the "5 bước · 12:00" line under it. */
 .tm-card h3 {
-  margin: 0 0 0.15rem;
-  font-size: 0.95rem;
+  margin: 0 0 0.2rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.25;
 }
 
 .tm-card-meta {
