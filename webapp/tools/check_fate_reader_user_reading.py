@@ -148,7 +148,15 @@ def main() -> int:
           any(c["id"] == "current-year" for c in primary))
     check(18, "human navigation groups (§8)",
           [g["title"] for g in payload["navigationGroups"]][:3]
-          == ["Tổng quan", "Bản thân", "Công việc & tài chính"])
+          == ["Tổng quan", "Công việc & tài chính", "Tình cảm & gia đình"])
+    # "Bản thân" holds the deeper self-analysis and now sits *after* the life topics and the
+    # periods. The order matters for one specific reason: the overview section ends with "Bạn là
+    # ai" and this one opens with "Tính cách & năng lực", so while they were adjacent they read as
+    # two equally weighted top-level cards asking the same question.
+    check(62, "Bản thân follows the life flow, not Tổng quan (§8)",
+          [g["id"] for g in payload["navigationGroups"]].index("self")
+          > [g["id"] for g in payload["navigationGroups"]].index("periods"),
+          " → ".join(g["id"] for g in payload["navigationGroups"]))
     check(19, "no Section 1–8 numbering in navigation",
           not any(any(ch.isdigit() for ch in g["title"]) for g in payload["navigationGroups"]))
 
@@ -328,6 +336,17 @@ def main() -> int:
             if wordy:
                 failures.append(f"{label}: {wordy[0]} shows >4 sentences before the CTA")
                 continue
+            # The identity/personality deduplication contract, on every chart rather than on the
+            # fixture alone. The two cards are views of one approved topic and used to render the
+            # same synthesis twice — byte for byte, headline, reading, strength and watch-out — so
+            # the thing worth pinning is that the split by role holds for every birth date, not
+            # that it happened to hold for one.
+            sweep_by_id = {c["id"]: c for c in p["primaryTopicCards"] + p["secondaryTopics"]}
+            sweep_ident = (sweep_by_id.get("identity") or {}).get("collapsed") or {}
+            sweep_pers = (sweep_by_id.get("personality") or {}).get("collapsed") or {}
+            if sweep_ident.get("headline") and sweep_ident["headline"] == sweep_pers.get("headline"):
+                failures.append(f"{label}: Bạn là ai repeats the Tính cách headline")
+                continue
             unreadable = [(c["id"], line[:50]) for c in sweep_cards
                           for line in cards.collapsed_text(c)
                           if not cards.is_card_language(line)
@@ -361,6 +380,36 @@ def main() -> int:
     # that exists and should not: a palace mapping or a star inventory reads as a summary right up
     # until you notice it is the densest string on the card. §12 names both outright.
     check(50, "Nói gọn carries no methodology or star inventory (§12)", not banned, str(banned))
+
+    # -- 15b. "Bạn là ai" is not a second copy of "Tính cách & năng lực" ---------------------------
+    #
+    # Both cards are views of the one approved PERSONALITY synthesis, which is correct — they are
+    # different questions about the same material — and both used to ship the *whole* of it, so on
+    # every chart they were identical in headline, short reading, strength and watch-out. The fix is
+    # a split by role, not a second interpretation: the portrait leads with the thesis and says what
+    # Mệnh/Thân/Phúc Đức are, the detail leads with its own explanation of how the person thinks and
+    # works. What must never come back is the two cards saying the same thing in the same words.
+    cards_by_id = {c["id"]: c for c in payload["primaryTopicCards"] + payload["secondaryTopics"]}
+    ident_c = (cards_by_id["identity"]["collapsed"] or {})
+    pers_c = (cards_by_id["personality"]["collapsed"] or {})
+    check(63, "Bạn là ai and Tính cách & năng lực do not share a headline (§dedup)",
+          bool(ident_c.get("headline")) and ident_c["headline"] != pers_c.get("headline"),
+          f"{ident_c.get('headline','')[:48]!r} vs {pers_c.get('headline','')[:48]!r}")
+    check(64, "…nor a short reading (§dedup)",
+          list(ident_c.get("shortReading", [])) != list(pers_c.get("shortReading", [])))
+    # The portrait is a portrait: one strength and one watch-out, and the detail keeps the full set.
+    check(65, "the portrait shows one strength and one watch-out (§dedup)",
+          len(cards_by_id["identity"]["matThuan"]) <= 1
+          and len(cards_by_id["identity"]["diemCanLuuY"]) <= 1,
+          f"{len(cards_by_id['identity']['matThuan'])} strengths, "
+          f"{len(cards_by_id['identity']['diemCanLuuY'])} watch-outs")
+    # Nothing the portrait sets aside may be lost — it has to be reachable at level 3.
+    ident_ev = json.dumps(reading.evidence.get("identity", {}), ensure_ascii=False)
+    dropped = [line for line in cards_by_id["personality"]["matThuan"][1:]
+               + cards_by_id["personality"]["diemCanLuuY"][1:]]
+    check(66, "what the portrait sets aside is still in its evidence (§dedup)",
+          all((line in ident_ev) for line in dropped) if dropped else True,
+          f"{len(dropped)} deferred lines")
 
     # -- 16. §2–§4, §21, §25–§26, §29, §35 — the card feed ------------------------------------------
     #

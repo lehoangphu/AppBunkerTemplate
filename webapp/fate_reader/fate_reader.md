@@ -7664,3 +7664,75 @@ collapsed face, nothing open by default, semantic drift and evidence reachabilit
 fixture.
 
 `FATE_READER_USER_READING_UI` remains **OFF** in production. This change does not enable it.
+
+---
+
+## Identity and personality are two questions, not one card printed twice
+
+`Bạn là ai` and `Tính cách & năng lực` are both views of the one approved `PERSONALITY` synthesis,
+which is correct — they are genuinely different questions about the same material. What shipped was
+not: **both cards took the whole plan, so on every chart they were byte-identical** in headline,
+takeaway, short reading, strength and watch-out. Measured on three fixtures before the fix, all
+three returned `HEADLINES EQUAL: True`. A reader met the same paragraph twice within one screen of
+scrolling and had no way to tell which card was supposed to tell them something new.
+
+The fix is a **split by role, not a second interpretation.** Manufacturing a differently-worded
+reading so two cards look distinct would be the presentation layer inventing astrology to satisfy a
+layout rule, which is the one thing this whole design exists to prevent. So `TopicDef` gained a
+`role`, and the one plan is divided by what each card is *for*:
+
+| Role | Card | Leads with | Keeps | Defers |
+| ---- | ---- | ---------- | ----- | ------ |
+| `ROLE_PORTRAIT` | Bạn là ai | `plan.thesis` — the broad "what kind of person is this?" | its own Mệnh / Thân / Phúc Đức reading as the body, one strength, one watch-out | the explanation, the practical expression and the remaining strengths/challenges |
+| `ROLE_DETAIL` | Tính cách & năng lực | the first sentence of its own `plan.explanation` | everything: the full explanation, all strengths and challenges, the practical expression | the thesis, which the portrait already carries |
+
+Three properties are load-bearing:
+
+* **Every line either card shows is a line the plan already produced.** Nothing is paraphrased,
+  reworded or generated. `_apply_role` only selects.
+* **Nothing is destroyed.** What the portrait sets aside goes to its own level-3 *Các yếu tố bổ
+  sung* through `_evidence_block(deferred=…)` — the evidence block is built from the whole plan,
+  *before* the role narrows it, for exactly this reason. Check 66 asserts it.
+* **`_lead_sentence` is shared with `_takeaway`.** A product line is written as *trạng thái, then
+  luận giải* ("Thiên Phủ thủ Mệnh. Cấu trúc này cho thấy…"), so taking sentence one gives a label
+  where a reader expected a statement about themselves. That rule already existed inside
+  `_takeaway`; it is now named and used by both, rather than reimplemented next to it.
+
+The primary themes may still match, and that is deliberate. When one approved meaning underlies
+both cards the policy is to give the **broad** reading to the portrait and defer the **detailed**
+expression to the personality card — not to reach for a second-ranked theme so a trace field looks
+different. What must never come back is the two cards saying the same thing in the same words, and
+checks 63–66 plus the sweep pin that on every chart rather than on the fixture.
+
+### Bản thân moved below the life flow, and that is part of the same fix
+
+The section order was `Tổng quan → Bản thân → …`, so the last card of Tổng quan (*Bạn là ai*) and
+the first card of Bản thân (*Tính cách & năng lực*) were **adjacent, equally weighted top-level
+cards asking the same question** — which is what made the duplication unmissable. `SECTION_TITLES`
+and `NAV_GROUPS` now read `Tổng quan → Công việc & tài chính → Tình cảm & gia đình → Đời sống →
+Vận → Bản thân → Khám phá thêm`, so the reading opens with what a reader came for (who they are,
+then work, money, relationships, family, health, and where they are now) and the deeper
+self-analysis is somewhere you go next rather than a wall to pass through first.
+
+Two smaller consequences, both in `NAV_GROUPS`:
+
+* *Bạn là ai* is no longer listed under **Khám phá lá số**. It is a top-level card in Tổng quan, and
+  a second route to a card the reader has already scrolled past is not navigation.
+* **Bản thân now lists Mệnh, Thân and Phúc Đức**, via the `core` pseudo-id that expands from the
+  built core profile. Their titles are the report's own subsection titles, so the nav table does not
+  carry a second copy of them.
+
+The navigation and the feed are generated from the same two tables, so they cannot disagree — a
+table of contents in a different order from the thing it indexes is worse than no table of contents.
+
+### Verifying it
+
+```powershell
+python webapp\tools\check_fate_reader_user_reading.py            # 62 (order), 63-66 (dedup), 48 (sweep)
+python webapp\tools\check_fate_reader.py                         # semantics unchanged: drift 0
+```
+
+Check 62 asserts Bản thân sorts after Vận; 63 and 64 assert the two cards share neither headline nor
+short reading; 65 asserts the portrait carries one strength and one watch-out; 66 asserts what it
+set aside is still in its evidence. Check 48's sweep repeats the headline test on every chart it
+builds, because a deduplication that held for one birth date would be a coincidence.

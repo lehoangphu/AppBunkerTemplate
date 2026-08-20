@@ -127,6 +127,28 @@ class TopicDef:
     #: fails *silently*: a card asking for its own id gets an empty synthesis and simply renders
     #: without a reading, which is indistinguishable from a chart that had nothing to say.
     product_topic: str = ""
+    #: Which **role** this card plays when two cards are views of the same ``product_topic``.
+    #:
+    #: Two cards on one topic is not a mistake to be removed — "Bạn là ai" and "Tính cách & năng
+    #: lực" are genuinely different questions — but sharing a synthesis and rendering all of it
+    #: twice is, and that is what shipped: the two cards were **byte-identical** on headline,
+    #: takeaway, short reading, strength and watch-out, on every chart. The policy is not to
+    #: manufacture a second interpretation so they differ; it is to split the one approved meaning
+    #: by role, which is a selection decision and changes no astrology:
+    #:
+    #: * :data:`ROLE_PORTRAIT` — the broad synthesis. Leads with the thesis, keeps one strength and
+    #:   one watch-out, and defers the explanation, the practical expression and the remaining
+    #:   strengths and challenges to the detail card.
+    #: * :data:`ROLE_DETAIL` — the deeper component. Keeps all of that, and leads with the first
+    #:   line of its own explanation instead of the thesis the portrait already carries.
+    #:
+    #: Empty is every other card: the only view of its topic, so it takes the whole plan.
+    role: str = ""
+
+
+#: See :attr:`TopicDef.role`.
+ROLE_PORTRAIT = "portrait"
+ROLE_DETAIL = "detail"
 
 
 #: §6 — the eight primary cards, and §7's secondary set, in one table so the two can never drift out
@@ -140,11 +162,11 @@ TOPICS: tuple[TopicDef, ...] = (
              "Mệnh, Thân và Phúc Đức — nền tính cách và gốc đời sống.",
              cr.SECTION_CORE_MENH_THAN_PHUC, ("3.1", "3.2", "3.3", "3.4"),
              primary=True, group="self", related=("personality", "inner"),
-             product_topic=cr.TOPIC_PERSONALITY),
+             product_topic=cr.TOPIC_PERSONALITY, role=ROLE_PORTRAIT),
     TopicDef("personality", "Tính cách & năng lực",
              "Cách bạn phản ứng, làm việc và dùng năng lực của mình.",
              cr.SECTION_TOPICS, ("5.1",), group="self", related=("identity", "career"),
-             product_topic=cr.TOPIC_PERSONALITY),
+             product_topic=cr.TOPIC_PERSONALITY, role=ROLE_DETAIL),
     TopicDef("inner", "Nội tâm",
              "Đời sống bên trong, nền phúc đức và chỗ dựa tinh thần.",
              cr.SECTION_TOPICS, ("5.10",), group="self", related=("identity", "health"),
@@ -194,15 +216,21 @@ TOPICS: tuple[TopicDef, ...] = (
 TOPICS_BY_ID: dict[str, TopicDef] = {t.topic_id: t for t in TOPICS}
 
 #: §8 — human navigation. Deliberately not the engine's Section 1–8 numbering, which is an audit
-#: ordering and means nothing to a reader.
+#: ordering and means nothing to a reader. It follows :data:`SECTION_TITLES` exactly, because a
+#: table of contents in a different order from the thing it indexes is worse than none.
+#:
+#: ``core`` is not a topic id — it expands to the Mệnh / Thân / Phúc Đức cards, whose titles come
+#: from the report rather than from this table. *Bạn là ai* is listed nowhere here but under Tổng
+#: quan's own card: it is a top-level card in the feed, and repeating it under "Khám phá lá số"
+#: offered a second route to a card the reader had already scrolled past.
 NAV_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("overview", "Tổng quan", ()),
-    ("self", "Bản thân", ("personality", "inner")),
     ("work", "Công việc & tài chính", ("career", "finance")),
     ("family", "Tình cảm & gia đình", ("love", "family", "children", "social")),
     ("life", "Đời sống", ("property", "health")),
     ("periods", "Vận", ("decades", "current-year")),
-    ("explore", "Khám phá lá số", ("identity", "patterns", "foundation", "chart", "bazi")),
+    ("self", "Bản thân", ("personality", "inner", "core")),
+    ("explore", "Khám phá lá số", ("patterns", "foundation", "chart", "bazi")),
     ("method", "Phương pháp & nguồn", ()),
 )
 
@@ -796,6 +824,22 @@ def _pointer(subs) -> str:
     return POINTER_WITH_PALACES if _relevant_palaces(subs) else POINTER_PLAIN
 
 
+def _lead_sentence(text: str) -> str:
+    """The one sentence of an approved paragraph that can stand as a card's lead.
+
+    A product interpretation line is written as *trạng thái, then luận giải* — "Thiên Phủ thủ Mệnh.
+    Cấu trúc này cho thấy…" — so sentence one is often a label, not a statement about the reader.
+    :func:`_takeaway` has always applied that rule to a licensed line; this is the same rule, named,
+    so the role split can reuse it instead of growing a second answer to the same question.
+    """
+    sentences = _sentences(text or "")
+    if not sentences:
+        return text or ""
+    if len(sentences) > 1 and len(sentences[0]) <= 40:
+        return sentences[1]
+    return sentences[0]
+
+
 def _takeaway(topic: TopicDef, subs, claims) -> str:
     """§11 — one sentence, **only if a licensed interpretation supports it.**
 
@@ -816,12 +860,7 @@ def _takeaway(topic: TopicDef, subs, claims) -> str:
     licensed = _licensed_lines(claims)
     if not licensed:
         return ""
-    sentences = _sentences(licensed[0])
-    if not sentences:
-        return licensed[0]
-    if len(sentences) > 1 and len(sentences[0]) <= 40:
-        return sentences[1]
-    return sentences[0]
+    return _lead_sentence(licensed[0])
 
 
 def _overview(topic: TopicDef, subs, claims, *, pointer: bool = True,
@@ -1181,6 +1220,60 @@ def _product_blocks(topic: TopicDef, chart: dict, claims) -> tuple[dict, dict]:
     return blocks, trace
 
 
+def _role_deferred(topic: TopicDef, blocks: dict) -> list[str]:
+    """What :func:`_apply_role` takes off a portrait card, so level 3 still carries it.
+
+    The portrait shows one strength and one watch-out. The rest were selected by the product policy
+    for this chart and are not the detail card's material either — they belong to the same topic —
+    so they go where every other set-aside line goes: *Các yếu tố bổ sung*. Dropping them outright
+    would make the role split lossy, which is the one thing it must not be.
+    """
+    if not blocks or topic.role != ROLE_PORTRAIT:
+        return []
+    return list(blocks.get("mat_thuan", [])[1:]) + list(blocks.get("diem_can_luu_y", [])[1:])
+
+
+def _apply_role(topic: TopicDef, blocks: dict) -> dict:
+    """Split one approved synthesis between a portrait card and a detail card (:attr:`TopicDef.role`).
+
+    Nothing here composes, rewrites or reorders a sentence — every line it keeps is the same line
+    :func:`_product_blocks` produced, and every line it drops is still rendered, on the other card
+    or (for the strengths and challenges beyond the first) in the same card's evidence block. That
+    matters more than it looks: a "deduplication" that paraphrased one of the two cards would be the
+    presentation layer inventing astrology to satisfy a layout rule.
+
+    The division is the one the two questions already imply. *Bạn là ai* asks "what kind of person
+    is this, broadly?", which the thesis answers in one sentence; *Tính cách & năng lực* asks "how
+    do they think, decide and work?", which is precisely the explanation, the practical expression
+    and the full strength/challenge pair. So the portrait keeps the thesis and one of each, and the
+    detail keeps everything else and leads with its own first explanation line.
+    """
+    if not blocks or not topic.role:
+        return blocks
+    out = dict(blocks)
+    if topic.role == ROLE_PORTRAIT:
+        # The portrait's reading body comes from its *own* section — Mệnh, Thân and Phúc Đức — which
+        # ``_overview`` supplies once ``luan_giai`` is empty (see its ``skip_licensed`` argument).
+        # That is what makes this card a synthesis of the three rather than a second personality
+        # analysis: it leads with the broad thesis and then says what the chart's core actually is.
+        out["luan_giai"] = []
+        out["thuc_hanh"] = []
+        out["summary_lines"] = []
+        out["mat_thuan"] = list(blocks.get("mat_thuan", []))[:1]
+        out["diem_can_luu_y"] = list(blocks.get("diem_can_luu_y", []))[:1]
+    elif topic.role == ROLE_DETAIL:
+        # Promote the first explanation line to the card's own lead. It is a sentence this card
+        # already renders, so nothing new is said and nothing is lost — ``cards.collapse`` tracks
+        # what it has already used, so the promoted line is not then repeated as the first line of
+        # the short reading. Falling back to the thesis when there is no explanation is deliberate:
+        # a card with a lead is better than a card without one, and an identical lead on a chart
+        # that produced no detail is an honest tie rather than a manufactured difference.
+        explanation = [line for line in blocks.get("luan_giai", []) if line]
+        if explanation:
+            out["summary"] = _lead_sentence(explanation[0])
+    return out
+
+
 def _build_card(topic: TopicDef, report: dict, ctx) -> tuple[TopicCard, dict]:
     section, subs = _subsections(report, topic.section_id, topic.subsections)
     claims = _claims(ctx, subs)
@@ -1188,10 +1281,14 @@ def _build_card(topic: TopicDef, report: dict, ctx) -> tuple[TopicCard, dict]:
     bazi, bazi_moved = _bazi_block(subs)
     structures = _structures(claims)
     blocks, product_trace = _product_blocks(topic, ctx.chart, claims)
+    # The evidence block is built from the *whole* plan, before the role narrows it, so a strength
+    # the portrait does not show is still one tap away rather than deleted.
     evidence = _evidence_block(topic.title, subs, claims,
                                method_notes=method_prose + bazi_moved
                                + list(blocks.get("scope_conditions", [])),
-                               deferred=blocks.get("deferred", ()))
+                               deferred=(list(blocks.get("deferred", ()))
+                                         + _role_deferred(topic, blocks)))
+    blocks = _apply_role(topic, blocks)
     # §21 — one compact sentence, whichever verdict came back. The block this replaced appended every
     # Bát Tự reading line *and* the verdict *and* its explanation, which on a REINFORCES verdict is a
     # second mini-reading making the point the Tử Vi side had just made at length.
@@ -1742,13 +1839,22 @@ def _chart_info_card(chart: dict) -> dict:
 #: §22 — the groups a reader scrolls through, in order. Ids only: a card belongs to exactly one
 #: section, so it can never be rendered twice, and "which section is this card in?" has one answer
 #: on the server rather than one per client.
+#: The feed's section order, which is the reading's information architecture.
+#:
+#: **Bản thân sits after the life sections, not before them**, and that placement is load-bearing.
+#: The overview section ends with *Bạn là ai* and this section opens with *Tính cách & năng lực*;
+#: with the two adjacent they read as two equally weighted top-level cards asking the same question
+#: — which is exactly what they looked like when they also carried identical text. The top flow a
+#: reader wants is the one they came for: who they are, then work, money, relationships, family,
+#: health, and where they are now. The deeper self-analysis is a place you go next, not a wall you
+#: must pass through first.
 SECTION_TITLES: tuple[tuple[str, str], ...] = (
     ("overview", "Tổng quan"),
-    ("self", "Bản thân"),
     ("work", "Công việc & tài chính"),
     ("family", "Tình cảm & gia đình"),
     ("life", "Đời sống"),
     ("periods", "Vận"),
+    ("self", "Bản thân"),
     ("explore", "Khám phá thêm"),
 )
 
@@ -1877,11 +1983,17 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
     primary_cards.extend(period_cards)
 
     nav = []
+    core_profile = _core_profile(doc, ctx)
     for group_id, title, item_ids in NAV_GROUPS:
         items = []
         for item_id in item_ids:
             if item_id in TOPICS_BY_ID:
                 items.append({"id": item_id, "title": TOPICS_BY_ID[item_id].title})
+            elif item_id == "core":
+                # Mệnh, Thân and Phúc Đức. Their titles are the report's own subsection titles, so
+                # they are read from the built profile rather than repeated in the nav table.
+                items.extend({"id": block["id"], "title": block["title"]}
+                             for block in core_profile.get("blocks", []))
             elif item_id == "decades":
                 items.append({"id": "decades", "title": "Đại vận"})
             elif item_id == "current-year":
@@ -1900,7 +2012,7 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
         identity=identity,
         overview=_overview_block(primary_cards, identity, current_year_card),
         navigation_groups=nav,
-        core_profile=_core_profile(doc, ctx),
+        core_profile=core_profile,
         primary_topic_cards=primary_cards,
         secondary_topics=secondary_cards,
         pattern_overview=_pattern_overview(doc, ctx),
