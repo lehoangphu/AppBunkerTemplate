@@ -48,6 +48,16 @@
   </div>
 
   <section class="tm-panel" id="tm-panel-chain" role="tabpanel" aria-labelledby="tm-tab-chain">
+    <!-- Somebody else's chain, opened from Explore, from Favourites or from a shared link. The
+         panel below is read-only while this is showing — every box renders as text, the dials lose
+         their +/− buttons and Save and Add are gone — because the server would refuse the write
+         anyway and the page used to be the only thing that did not say so. The button is the way
+         out: it takes the chain as the reader's own draft, which is what Explore is for. -->
+    <div class="tm-borrowed" id="tm-borrowed" role="status" hidden>
+      <p class="tm-borrowed-text" id="tm-borrowed-text"></p>
+      <button type="button" class="tm-btn tm-borrowed-copy" id="tm-borrowed-copy"></button>
+    </div>
+
     <!-- The chain is named before it is built, and the name is *all* there is to that: one box,
          which says what it wants when it is empty and keeps what was typed the moment focus leaves
          it. There is no separate label above it and no second field beside it — a placeholder that
@@ -151,6 +161,36 @@
        action reached over and over while building a chain, and it must not scroll away. -->
   <div class="tm-addbar">
     <button type="button" class="tm-btn tm-btn-add" id="tm-add" data-i18n="btn.add">＋ Thêm hẹn giờ</button>
+  </div>
+
+  <!-- Sharing a chain: the link as a QR code to point a phone at, and the same link as text with a
+       button that copies it. Both come from one server answer, so the picture and the text can never
+       disagree about where they point.
+
+       A fixed overlay rather than `<dialog>`: `showModal()` is unevenly supported inside an iframe,
+       and the home launcher frames every app. The safe-area padding is not decoration — the platform
+       viewport is `viewport-fit=cover`, so an `inset: 0` surface is drawn under the Dynamic Island
+       and over the home indicator unless it puts the insets back itself. -->
+  <div class="tm-share" id="tm-share" role="dialog" aria-modal="true"
+    aria-labelledby="tm-share-title" hidden>
+    <div class="tm-share-card">
+      <h2 class="tm-share-title" id="tm-share-title"></h2>
+      <p class="tm-note" data-i18n="share.hint">Quét mã QR để mở chuỗi này, hoặc sao chép đường dẫn
+        rồi gửi cho bạn bè.</p>
+      <div class="tm-share-qr">
+        <!-- The QR arrives as a data URI in the share answer. An `<img>`, not inlined markup: SVG in
+             an image element renders sandboxed, with no script and no external loads. -->
+        <img class="tm-share-img" id="tm-share-img" alt="" hidden />
+      </div>
+      <p class="tm-share-url" id="tm-share-url"></p>
+      <div class="tm-share-actions">
+        <button type="button" class="tm-btn tm-btn-primary" id="tm-share-copy"
+          data-i18n="share.copy">Sao chép đường dẫn</button>
+        <button type="button" class="tm-btn" id="tm-share-close"
+          data-i18n="share.close">Đóng</button>
+      </div>
+      <p class="tm-note" id="tm-share-note" role="status" aria-live="polite"></p>
+    </div>
   </div>
 </main>
 {% endblock %}

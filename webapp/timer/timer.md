@@ -11,6 +11,14 @@ be saved by purpose — yoga, meditation, a workout — reopened later, and **br
 Yours** is what you made and may change, **Khám phá / Explore** is what everybody made and may only
 be used, ordered by **Mới nhất / Latest** or **Phổ biến / Popular**.
 
+**Somebody else's chain opens read-only, and every chain can be shared.** A chain loaded from
+Explore, from a favourite or from a shared link fills the editor as **text** — no editable boxes, no
+dials, no Save — with a banner naming its owner and one button that takes an editable copy. Every
+card carries a share button that opens a full-screen **QR code** plus **Sao chép đường dẫn / Copy
+link**; the link is `/timer?chain=<id>` and opens that chain for whoever follows it. See
+[Somebody else's chain is read-only on screen](#somebody-elses-chain-is-read-only-on-screen) and
+[Sharing a chain: a link and a QR code](#sharing-a-chain-a-link-and-a-qr-code).
+
 Built for the phone: the run controls stick to the top, the **add timer** button is pinned to the
 bottom of the screen, and the whole interface is bilingual (Vietnamese by default, English on a
 toggle).
@@ -38,8 +46,9 @@ webapp/timer/
   __init__.py                 blueprint (url_prefix=/timer, own static folder), registers the API
   api.py                      the JSON endpoints and the capability flags
   voice.py                    Azure AI Speech: SSML, the voices, the retry and the in-process cache
+  share.py                    the share link for a chain, and that link as a QR code
   schema.py                   the three tables, created lazily
-  store.py                    queries over them: yours / everyone's / favourites / upsert / delete / load counts
+  store.py                    queries over them: yours / everyone's / one by id / favourites / upsert / delete / load counts
   timer.md                    this file
   templates/timer/index.html  the page
   static/css/timer.css        every rule prefixed `tm-`
@@ -49,7 +58,7 @@ webapp/timer/
 **There is no `presets.py`.** Timer used to ship seven built-in chains in code; they were removed
 along with the Library tab. See [Yours and Explore](#yours-and-explore).
 
-Verified by eleven dev-only checks, none of them in `requirements.txt`:
+Verified by twelve dev-only checks, none of them in `requirements.txt`:
 
 | Tool | Covers | Driver |
 | ---- | ------ | ------ |
@@ -64,6 +73,7 @@ Verified by eleven dev-only checks, none of them in `requirements.txt`:
 | `webapp/tools/check_timer_closing_store.py` | the closing words **through the database**: absent vs empty, an unknown id dropped rather than defaulted, the order surviving, the ceilings, and the `closing` column being added to an already-deployed table | `store.py` and a real database |
 | `webapp/tools/check_timer_favourites.py` | **favourites through the database**: a star being per reader and not leaking between them, a signed-out visitor still getting Explore, your own chain kept out of your own favourites, starring twice storing one star, un-starring what was never starred not being an error, starring a chain that does not exist, and a deleted chain taking everybody's stars with it | `store.py` and a real database |
 | `webapp/tools/check_timer_stars.py` | the **star on the page**: where it is offered, starring not asking, un-starring asking **and a dismissed confirm sending nothing**, confirming clearing it from both lists at once, the empty state naming where the star is, and no stars at all when signed out | Playwright |
+| `webapp/tools/check_timer_share.py` | **sharing, and read-only**: the QR code decoded back to exactly the link it is shown with, its quiet zone and the three finder patterns, the page and the server agreeing on the `?chain=` parameter, a chain read by id, a 404 for one that has gone, Explore not being shadowed by the new route — then in a real browser: a shared link opening read-only with the banner, every box read-only and drawn as text, the dials, Add and Save gone, typing changing nothing, "make a copy" restoring all of it, the QR dialog drawing an image the browser really decoded, and Escape closing it | `zxing-cpp` + the Flask test client + Playwright |
 
 **The two browser checks above `check_timer_voice.py` force `voice: false` on `/timer/config`**, by
 routing the response (Playwright) or wrapping `fetch` (CDP). That is not a fiction invented for
@@ -827,6 +837,8 @@ All under `/timer`. Everything returns JSON except the page itself.
 | `GET` | `/timer/api/tts` | One spoken line as MP3, in the interface language. |
 | `GET` | `/timer/api/chains` | **Yours** — the signed-in user's saved chains, newest first. |
 | `GET` | `/timer/api/chains/explore` | **Explore** — every chain in the system, newest or most-used first (`?sort=`). |
+| `GET` | `/timer/api/chains/<chain_id>` | One chain by id — what a shared link resolves. No sign-in. |
+| `GET` | `/timer/api/chains/<chain_id>/share` | The link to that chain **and** the same link as a QR code. |
 | `POST` | `/timer/api/chains/<chain_id>/load` | Count one load of a chain from Explore — what **popular** is made of. |
 | `POST` | `/timer/api/chains` | Save (or update) a chain of your own. |
 | `DELETE` | `/timer/api/chains/<chain_id>` | Delete one of your own chains. |
@@ -949,6 +961,57 @@ empty screen. Editing is what needs an identity, and that is enforced on the wri
   genuinely empty in that state and the page says so. A real failure while reading still returns
   `503 unavailable`, and the client keeps those apart — "nobody has made a chain yet" is the one
   wrong thing to say about a request that failed.
+
+### `GET /timer/api/chains/<chain_id>`
+
+`200 { "chain": {…same shape as a row in Explore…} }` · `404 not_found` · `503 unavailable` with no
+database.
+
+**What a shared link resolves.** `/timer?chain=<id>` opens the page, and the page fetches this.
+
+* **No sign-in, and no owner scope.** A link is handed to somebody who does not own the chain and
+  usually is not signed in at all, so scoping this to an owner would make every share fail for
+  exactly the people it was sent to. `store.get_chain` therefore looks a chain up by id alone.
+* `mine` is still filled in for whoever is asking, and is what the page reads to decide whether the
+  editor opens editable or read-only — a **hint for drawing**, never a permission. Every write
+  endpoint still carries the owner in its own `WHERE` clause.
+* **The route is dynamic on the same path as `/api/chains/explore`.** Werkzeug prefers the static
+  rule, so Explore is not shadowed; `check_timer_share.py` asserts it rather than trusting it,
+  because getting that wrong would break the busiest list in the app with no error anywhere.
+
+### `GET /timer/api/chains/<chain_id>/share`
+
+`200 { "chainId": "...", "name": "...", "url": "https://…/timer/?chain=…",
+"qr": "data:image/svg+xml;base64,…" }` · `404 not_found` · `503 unavailable` with no database.
+
+**One answer carries both the link and the picture of it, and that is the point.** They are the same
+thing shown two ways — the QR someone scans and the text they copy — so they are generated from one
+string, once, on the server. Building the link in the browser from `location.origin` would work and
+is still wrong: the code would then be made from one string and the copy button would offer another,
+and nothing anywhere would ever report that they had drifted.
+
+* `share_url()` uses `url_for("timer.index", _external=True)`, so the link carries the host the
+  request actually arrived on. In production that is `https://appbunker.org` **only because
+  `auth.init_app` installs `ProxyFix`** — without it App Service's TLS-terminating proxy would leave
+  every shared link saying `http://`.
+* The chain is looked up **first**, so a card the browser is still showing for a chain somebody has
+  since deleted answers `404` rather than handing out a link that opens nothing.
+* The QR is an **SVG in a `data:` URI**, delivered inside the JSON. It is rendered by the page as an
+  `<img src>`, never as inlined markup: an image element renders SVG sandboxed, with no script and no
+  external loads, so nothing about this can become a way into the page.
+* Three properties of the picture are load-bearing, and each is a way a QR fails while looking
+  perfectly fine — see `share.py`: it is drawn **dark-on-white explicitly** (Timer follows the
+  platform's dark scheme, and an inherited light-on-dark code is one scanners may refuse, with no
+  stylesheet able to reach an image and correct it); the **four-module quiet zone is inside the
+  `viewBox`**, so no layout can crop the margin the specification requires; and it is sized in
+  modules with `shape-rendering="crispEdges"`, so the finder patterns stay square at whatever size
+  the screen gives it.
+* Error correction is level **M**. A share URL is short, so M costs a version or two of size and buys
+  tolerance of a screen photographed at an angle or half-shadowed by a finger.
+
+**`qrcode==8.2`** is the only new dependency — a pure-Python encoder with no runtime dependencies of
+its own. Only its encoder is used, not its image backends: their SVG factories size the picture in
+millimetres, which is meaningless for something scaled by CSS.
 
 ### `POST /timer/api/chains/<chain_id>/load`
 
@@ -1189,11 +1252,13 @@ sign-in through `webapp/auth.py`.
 | Screen Wake Lock | — | The screen may sleep during a run or a reading; the deadline-based clock is still correct when it wakes. |
 | iOS audio session (`navigator.audioSession`, Safari 16.4+) | — | On **older iOS only**, the page cannot ask for the playback session, so Web Audio stays on the ambient one and **the voice and the closing sound are silenced whenever the Ring/Silent switch is on** — with the switch off, everything works. There is no way to detect the switch, so nothing can be said on screen. Turning the ringer on is the whole workaround. Every other iOS version, and every other platform, is unaffected. |
 | A running `AudioContext` | — | A context iOS has interrupted (screen lock, an incoming call, another app taking the session) that does not come back within `AUDIO_RESUME_WAIT_MS` (400 ms) sends that line to the **device's own voice** instead of playing it into nothing. The listener loses the timbre for that line only; the server voice is deliberately **not** stood down, so the next line tries Azure again. |
-| `localStorage` | — | The working chain, its name, the introduction, the closing words and the language choice are not remembered between visits; everything else is unaffected, and the closing words box falls back to its default wording. |
+| `localStorage` | — | The working chain, its name, the introduction, the closing words and the language choice are not remembered between visits; everything else is unaffected, and the closing words box falls back to its default wording. **A borrowed chain also forgets that it was borrowed**, so it comes back editable — saving it still writes a copy under the person who saved it, exactly as the server has always enforced. |
+| Clipboard API | — | **Sao chép đường dẫn** falls back to `execCommand("copy")`, and says so if that fails too. The link is on screen and selectable either way, so a share can always be completed by hand. |
 
 The chain being edited is kept in `localStorage["timer-chain"]`, its name in
-`localStorage["timer-name"]`, its introduction in `localStorage["timer-intro"]` and its closing words
-in `localStorage["timer-closing"]`, so closing
+`localStorage["timer-name"]`, its introduction in `localStorage["timer-intro"]`, its closing words
+in `localStorage["timer-closing"]` and — when it came from somebody else — where it came from in
+`localStorage["timer-source"]`, so closing
 the tab mid-build does not throw any of them away. That is
 deliberately separate from the **saved** chains, which are the user's named, deliberate, reopenable
 ones. The language lives in `localStorage["timer-lang"]`.
@@ -1230,7 +1295,7 @@ module removed them entirely. `timer_chains` has only ever held rows people save
 | - | ----- | ------- |
 | Shows | the chains this account saved, then the ones it has **starred** | every chain in the system, capped at 200 |
 | Needs sign-in to view | yes (it is defined by your identity) | no |
-| Buttons on a card | **Sử dụng / Load**, **Xoá / Delete** — and on a favourite, **Load** and the **star** | **Sử dụng / Load**, and the **star** on anything that is not yours |
+| Buttons on a card | **Sử dụng / Load**, **Chia sẻ / Share**, **Xoá / Delete** — and on a favourite, **Load**, **Share** and the **star** | **Sử dụng / Load**, **Chia sẻ / Share**, and the **star** on anything that is not yours |
 | Credit line | purpose · steps · duration · uses | purpose · `của <who>` / `by <who>` · steps · duration · uses |
 | Order | most recently updated first; favourites by when they were starred | **Mới nhất / Latest** (default) or **Phổ biến / Popular** |
 | Counts a load | no | yes |
@@ -1247,6 +1312,86 @@ request a client can make that edits or deletes a row it does not own — the mi
 an Explore card is a courtesy, not the control. Loading someone else's chain fills the editor and
 says so (*"lưu lại sẽ tạo bản sao của riêng bạn" / "saving it makes your own copy"*), and saving it
 creates a new row owned by the person who saved it.
+
+### Somebody else's chain is read-only on screen
+
+The paragraph above was true and was **not visible**. The editor stayed as editable as ever with a
+borrowed chain in it, so someone could rename it, retime every step and press Save, and the only sign
+that they had made a copy rather than changed the original was one line of grey text under the
+button. The server was never at risk; the user's understanding was.
+
+So the whole chain panel now goes read-only whenever the chain in it came from somebody else:
+
+| | Your own chain | Somebody else's |
+| - | -------------- | --------------- |
+| Name, both introductions, the closing words, every timer's label | editable | `readonly`, drawn as plain text — no border, no fill, no placeholder |
+| The dials | +/− buttons | the numbers only; the buttons are removed and the dial leaves the tab order |
+| The end-of-timer sound | a `select` | the chosen sound as text (`disabled`, styled back to ordinary text) |
+| Remove a timer, **＋ Thêm hẹn giờ**, **Lưu chuỗi** | offered | not offered |
+| Preview the sound, **Bắt đầu**, **Đặt lại**, full-screen reading | offered | **offered** |
+| Banner above the panel | — | *"Đây là chuỗi của {who}. Bạn chạy được nhưng không sửa được."* + **Tạo bản sao để sửa** |
+
+Six details are deliberate:
+
+* **`readonly`, not `disabled`, everywhere it is possible.** A read-only field stays selectable,
+  focusable and readable by a screen reader; a disabled one is skipped by both — and somebody looking
+  at a borrowed chain is *reading* it. The one exception is the sound `select`, which has no
+  read-only state, so it is disabled and then styled back to plain text: greying it out would say
+  "broken" where everything else says "somebody else's".
+* **The box has to stop looking like a box.** `readonly` alone keeps the border and the fill, so the
+  page would still be inviting a tap that does nothing — which is worse than either a plain editor or
+  plain text. `.tm.is-readonly` strips the chrome and hides the placeholders, the resize grips and
+  the two hints that are addressed to an editor.
+* **Running it is untouched.** That is what the reader opened it for, and the run engine never writes
+  to the database.
+* **There is a way out, and it is a button.** *Tạo bản sao để sửa* releases the chain as the reader's
+  own draft — same steps, now editable, and saving writes a new row under their account exactly as it
+  always did. Without it, read-only would have removed the ability to adapt somebody else's chain,
+  which is what Explore is *for*.
+* **It survives a reload.** The chain itself is restored from `localStorage["timer-chain"]` on the
+  next visit, so the source is kept beside it in `localStorage["timer-source"]` (`{id, name, owner}`,
+  absent for your own work). Without that, a borrowed chain would come back fully editable and the
+  whole thing would be undone by pressing F5. It is read **only when a chain was actually restored**,
+  or the two starter timers a first visit is given would open read-only and credited to a stranger.
+* **`isLocked()` is the single gate.** The chain was already locked while running and while the
+  introduction is read; "borrowed" is a third reason for the same answer, so the dials, the remove
+  button and Add consult one function rather than three. Save additionally refuses in code, because
+  "the button was hidden" is not a rule.
+
+### Sharing a chain: a link and a QR code
+
+Every card in **Của bạn** and **Khám phá** — and every favourite — carries a share button beside
+Load. It opens a full-screen dialog holding the chain's name, a large QR code, the link as text, and
+**Sao chép đường dẫn / Copy link**. Anyone who scans the code or follows the link lands on that
+chain, ready to run.
+
+* **The link is `https://appbunker.org/timer?chain=<id>`**, built by the server
+  (`share.share_url`). The parameter name is spelled once in `share.py` and once in `timer.js`;
+  `check_timer_share.py` fails if they ever disagree, because a drifted name would open the app with
+  nothing loaded and no error anywhere.
+* **Following it loads the chain exactly as pressing Load would** — read-only when it is not yours,
+  and it counts a load for the same reason Explore does: a link followed is a chain used. It is
+  allowed to replace whatever was in the editor, because following a link to a chain is an
+  unambiguous request to open *that* chain.
+* **The parameter is then removed from the address bar** (`history.replaceState`). Otherwise a reload
+  would reopen the shared chain over work the reader had since started — most likely the editable
+  copy they took from it, which is the one thing here that cannot be recovered by following the link
+  again. A link that **fails** keeps its parameter, deliberately: it is the only thing the reader
+  could show somebody when asking why.
+* **Sharing needs neither sign-in nor ownership.** The link opens a chain anyone can already see on
+  the very list the button sits in, so requiring an account to hand it on would protect nothing.
+* **Copying falls back rather than failing silently.** `navigator.clipboard` needs a secure context
+  and can reject outright, so a rejection drops to the old `execCommand` path, and if that fails too
+  the note says so — with the link on screen and `user-select: all`, so it can always be copied by
+  hand.
+* **The dialog is a fixed overlay, not `<dialog>`.** `showModal()` is unevenly supported inside an
+  iframe and the home launcher frames every app. It closes on Escape, on the Đóng button and on a tap
+  outside the card, and it is drawn at `z-index: 70` — above the full-screen introduction editor
+  (60), the pinned add bar (4) and the shared sign-in pill (50). As an `inset: 0` surface it escapes
+  `.shell`, so it carries `--safe-top` / `--safe-bottom` itself; under `viewport-fit=cover` it would
+  otherwise be drawn under the Dynamic Island and over the home indicator.
+* **A second card tapped while the first request is in flight cannot win.** The dialog carries a
+  token, and a late answer for a chain the user is no longer looking at is dropped.
 
 ### The purpose filter now comes from the data
 
@@ -1308,7 +1453,16 @@ python tools\check_timer_sort.py                     # Explore's Latest/Popular 
 python tools\check_timer_closing_store.py            # the closing words through the database
 python tools\check_timer_favourites.py              # favourites through the database
 python tools\check_timer_stars.py                   # the star on the page (Playwright)
+py -3.11 tools\check_timer_share.py                 # sharing + read-only (zxing-cpp, Flask, Playwright)
 ```
+
+`check_timer_share.py` is the one that **decodes the picture back**. A QR of the wrong link looks
+exactly like a QR of the right one, so it parses the SVG the server actually returns, rasterises it
+and reads it with an independent decoder (`zxing-cpp`), then insists the text is character-for-
+character the `url` in the same answer. It also checks the quiet zone survived and that the finder
+patterns are at three corners and *not* the fourth — a transposed matrix still draws three finders,
+so the fourth corner is what catches it. The decoder is optional and skipped with a note when it is
+not installed; so is the browser half, which needs `python app.py` running.
 
 `check_timer_name.py` is mostly about *not* being able to tell from the screen. It pins that the
 section holds exactly one field and no heading, label, purpose box or
@@ -1488,7 +1642,19 @@ read.
   system may refuse.
 * **Every saved chain is public.** Saving publishes to Explore; there is no private or unlisted
   option, and no way to remove one from Explore except by deleting it. A per-chain visibility flag is
-  the obvious next thing to want.
+  the obvious next thing to want. **The share link inherits this exactly** — it is a link to
+  something that was already public, so it grants nothing that browsing Explore did not, and equally
+  it cannot be revoked without deleting the chain.
+* **A shared link that is followed replaces the editor's contents.** Whatever was being built is
+  overwritten by the shared chain — it is still in the database if it was saved, and gone if it was
+  not. Nothing warns first. The address bar is cleaned afterwards, so a reload does not do it twice,
+  but the first one is not undoable.
+* **A copy taken from a borrowed chain keeps its name.** Saving it with the name untouched creates a
+  chain of your own with the same title as somebody else's, which is legal (`save_chain` is keyed on
+  `(owner, name)`) and reads as a duplicate in Explore. The name box is focused on taking the copy,
+  which is a nudge and not a rule.
+* **The QR is generated per request and never cached.** It is a few milliseconds and ~3 KB, so this
+  costs nothing today; a chain shared repeatedly re-renders the same picture every time.
 * **Favourites are not counted or shown to the chain's author.** A person can see how many times
   their chain was *loaded* but not how many people kept it, and there is no "most starred" order in
   Explore beside Latest and Popular. Both are one query away; neither was asked for.

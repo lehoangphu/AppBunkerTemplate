@@ -794,6 +794,211 @@ body.tm-fullscreen-open {
   font-weight: 600;
 }
 
+/* --- Somebody else's chain: read-only ------------------------------------- */
+
+/* The panel is read-only whenever the chain in it was loaded from somebody else. The rule the
+   markup cannot express is what these do: **every box has to stop looking like a box**. A `readonly`
+   input keeps its border and its background, so the page would still be inviting a tap that does
+   nothing, which is worse than either a plain editor or plain text.
+
+   `readonly` rather than `disabled` throughout (except the one `select`, which has no read-only
+   state): read-only text stays selectable, focusable and readable by a screen reader, where a
+   disabled control is skipped by both — and somebody looking at a borrowed chain is *reading* it. */
+.tm-borrowed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 0 1rem;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  padding: 0.6rem 0.8rem;
+  background: var(--surface);
+}
+
+/* `display: flex` beats the browser's own `[hidden] { display: none }`, so anything hidden by the
+   attribute and laid out by a class has to say so again. Forgetting it is how a banner that is
+   `hidden` in the DOM is on screen anyway. */
+.tm-borrowed[hidden] {
+  display: none;
+}
+
+.tm-borrowed-text {
+  flex: 1 1 12rem;
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.tm-borrowed-copy {
+  flex: 0 0 auto;
+}
+
+/* Text, not a field. The border and the fill go, the padding stays so nothing shifts when the same
+   chain is copied and becomes editable again. */
+.tm.is-readonly .tm-input,
+.tm.is-readonly .tm-item-label,
+.tm.is-readonly .tm-item-intro-box,
+.tm.is-readonly .tm-item-sound-select {
+  border-color: transparent;
+  background: transparent;
+  /* A read-only field on iOS still shows a caret on tap and can raise the keyboard; this is what
+     makes it behave as the text it is drawn as. */
+  cursor: default;
+}
+
+/* An empty read-only box would otherwise show its placeholder, which reads as an invitation to type
+   in something that cannot be typed in. */
+.tm.is-readonly .tm-input::placeholder,
+.tm.is-readonly .tm-item-label::placeholder,
+.tm.is-readonly .tm-item-intro-box::placeholder {
+  color: transparent;
+}
+
+/* A drag handle on a box nobody can type in is a control that does nothing, and the hints below it
+   are addressed to someone editing — the reader of a borrowed chain is not that person. */
+.tm.is-readonly .tm-textarea,
+.tm.is-readonly .tm-item-intro-box {
+  resize: none;
+}
+
+.tm.is-readonly [data-i18n="intro.hint"],
+.tm.is-readonly [data-i18n="closing.hint"] {
+  display: none;
+}
+
+/* The browser greys a disabled select and, on WebKit, fades its text almost out. The chain is not
+   broken and neither is the control, so it is put back to ordinary text. */
+.tm.is-readonly .tm-item-sound-select {
+  color: var(--text);
+  opacity: 1;
+  -webkit-text-fill-color: var(--text);
+  appearance: none;
+  -webkit-appearance: none;
+  padding-left: 0;
+}
+
+/* The dials keep their numbers — those are what the chain *is* — and lose the buttons that change
+   them. Hidden rather than dimmed: a disabled +/− on every row is six dead controls per timer. */
+.tm.is-readonly .tm-dial-steps,
+.tm.is-readonly .tm-addbar {
+  display: none;
+}
+
+/* Nothing to save while the chain is not yours: the copy button in the banner is the only way
+   forward, and a Save that answers with an error is not a second one. */
+.tm.is-readonly .tm-save {
+  display: none;
+}
+
+/* The add bar is gone, so the room reserved for it goes too. */
+.tm.is-readonly {
+  padding-bottom: calc(1.5rem + var(--safe-bottom));
+}
+
+/* --- Sharing: the QR dialog ----------------------------------------------- */
+
+/* The share button on a card. Sized like the star beside it, for the same reason: a glyph at a
+   word's size is a smaller tap target than the word. */
+.tm-share-btn {
+  min-width: 42px;
+  font-size: 1.05rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tm-share-btn svg {
+  display: block;
+}
+
+body.tm-dialog-open {
+  overflow: hidden;
+}
+
+/* `z-index: 70` — above the full-screen introduction editor (60), the pinned add bar (4) and the
+   shared sign-in pill (50, in `static/css/style.css`). The safe-area padding is load-bearing: an
+   `inset: 0` surface escapes `.shell`, so under `viewport-fit=cover` it is drawn beneath the Dynamic
+   Island and over the home indicator unless it adds the insets back itself. */
+.tm-share {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(1rem + var(--safe-top)) 1rem calc(1rem + var(--safe-bottom));
+  background: rgba(0, 0, 0, 0.55);
+  overflow: auto;
+}
+
+.tm-share[hidden] {
+  display: none;
+}
+
+.tm-share-card {
+  width: min(24rem, 100%);
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+  padding: 1rem;
+  text-align: center;
+}
+
+.tm-share-title {
+  margin: 0 0 0.3rem;
+  font-size: 1.1rem;
+  line-height: 1.3;
+}
+
+/* White, always, and not because of the light theme: a QR code has to be dark modules on a light
+   field or scanners are entitled to refuse it, and the app follows the platform's dark scheme. The
+   image carries its own white field, and this is the frame around it. */
+.tm-share-qr {
+  margin: 0.7rem auto;
+  width: min(15rem, 70vw);
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.tm-share-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  /* The SVG is drawn in whole modules, so nearest-neighbour keeps the edges square at any size —
+     smoothing them is what blurs the finder patterns and costs a scan at small sizes. */
+  image-rendering: pixelated;
+}
+
+/* Same trap as the banner: `display: block` would beat `[hidden]`, and the alt text of an image with
+   no `src` would sit in the middle of the dialog while its QR was still being fetched. */
+.tm-share-img[hidden] {
+  display: none;
+}
+
+/* The link itself, shown so it can be read, checked and — if the clipboard refuses — copied by hand.
+   It breaks anywhere, because a chain id has no spaces and would otherwise widen the dialog. */
+.tm-share-url {
+  margin: 0 0 0.7rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.tm-share-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tm-progress-fill {
     transition: none;

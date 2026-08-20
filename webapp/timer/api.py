@@ -31,7 +31,7 @@ from sqlalchemy.exc import SQLAlchemyError
 import auth
 import db
 
-from . import store, voice
+from . import share, store, voice
 
 STORE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
 
@@ -151,6 +151,50 @@ def register_api(bp) -> None:
             return jsonify(chains=store.list_public_chains(_owner(), sort), sort=sort)
         except STORE_ERRORS:
             return _error("unavailable", "Chains are unavailable right now.", 503)
+
+    @bp.route("/api/chains/<chain_id>")
+    def get_chain(chain_id):
+        """One chain by id — what a shared link resolves.
+
+        Open to signed-out visitors for the same reason Explore is: a link is handed to somebody who
+        does not own the chain and usually is not signed in, so requiring an identity would make
+        every share fail for exactly the people it was sent to. The answer carries ``mine``, which is
+        what the page reads to decide whether the editor opens editable or read-only — and that is a
+        hint for drawing, never a permission: every write endpoint still carries the owner in its
+        own WHERE clause.
+        """
+        if not _can_persist():
+            return _error("unavailable", "Chains are unavailable right now.", 503)
+        try:
+            chain = store.get_chain(chain_id, _owner())
+        except STORE_ERRORS:
+            return _error("unavailable", "Chains are unavailable right now.", 503)
+        if chain is None:
+            return _error("not_found", "No such chain.", 404)
+        return jsonify(chain=chain)
+
+    @bp.route("/api/chains/<chain_id>/share")
+    def share_chain(chain_id):
+        """The link to this chain, and that same link as a QR code.
+
+        One answer carries both because they are one thing shown two ways — the picture people scan
+        and the text they copy. Building the link in the browser from ``location.origin`` would work
+        and is still wrong: the QR would then be generated from one string and the copy button would
+        offer another, and nothing would ever tell you they had drifted.
+
+        The chain is looked up first, so a card for a chain somebody has since deleted answers 404
+        instead of handing out a link that opens nothing.
+        """
+        if not _can_persist():
+            return _error("unavailable", "Chains are unavailable right now.", 503)
+        try:
+            chain = store.get_chain(chain_id)
+        except STORE_ERRORS:
+            return _error("unavailable", "Chains are unavailable right now.", 503)
+        if chain is None:
+            return _error("not_found", "No such chain.", 404)
+        url = share.share_url(chain_id)
+        return jsonify(chainId=chain_id, name=chain["name"], url=url, qr=share.qr_data_uri(url))
 
     @bp.route("/api/chains/<chain_id>/load", methods=["POST"])
     def load_chain(chain_id):

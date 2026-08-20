@@ -14,6 +14,14 @@
   const INTRO_KEY = "timer-intro";
   const CLOSING_KEY = "timer-closing";
   const NAME_KEY = "timer-name";
+  // Where the chain in the editor came from, when it came from somebody else's saved chain. Kept
+  // beside the chain itself because the chain is restored from storage on the next visit, and a
+  // chain that comes back editable when it was borrowed is the whole bug this file now prevents.
+  const SOURCE_KEY = "timer-source";
+  // The query parameter a shared link carries — `/timer?chain=<id>`. It is spelled once here and
+  // once in `share.py`; `check_timer_share.py` fails if the two ever disagree, because a drifted
+  // name makes every shared link open the app with nothing loaded and no error anywhere.
+  const SHARE_PARAM = "chain";
   const SORT_KEY = "timer-explore-sort";
   // How Explore may be ordered. `latest` is the default and matches the server's own default: on a
   // system where nothing has been loaded yet every chain is equally unpopular, so a
@@ -137,6 +145,23 @@
       "star.failed": "Chưa đánh dấu được. Hãy thử lại.",
       "loaded": "Đã sử dụng “{name}”.",
       "loadedCopy": "Đã sử dụng “{name}” — lưu lại sẽ tạo bản sao của riêng bạn.",
+      "share.aria": "Chia sẻ “{name}”",
+      "share.title": "Chia sẻ",
+      "share.heading": "Chia sẻ “{name}”",
+      "share.hint": "Quét mã QR để mở chuỗi này, hoặc sao chép đường dẫn rồi gửi cho bạn bè.",
+      "share.copy": "Sao chép đường dẫn",
+      "share.copied": "Đã sao chép đường dẫn.",
+      "share.copyFailed": "Không sao chép tự động được — hãy chọn đường dẫn ở trên và chép lại.",
+      "share.close": "Đóng",
+      "share.loading": "Đang tạo mã QR…",
+      "share.failed": "Chưa tạo được đường dẫn chia sẻ. Hãy thử lại.",
+      "share.gone": "Chuỗi này không còn nữa.",
+      "share.qrAlt": "Mã QR mở chuỗi “{name}”",
+      "link.loading": "Đang mở chuỗi được chia sẻ…",
+      "link.failed": "Không mở được chuỗi từ đường dẫn này — có thể nó đã bị xoá.",
+      "borrowed.notice": "Đây là chuỗi của {who}. Bạn chạy được nhưng không sửa được.",
+      "borrowed.copy": "Tạo bản sao để sửa",
+      "borrowed.copied": "Đã tạo bản sao — giờ bạn sửa được, và lưu lại sẽ thành chuỗi của riêng bạn.",
       "closing.heading": "Lời kết thúc",
       "closing.hint": "Nội dung này hiện lên và được đọc khi cả chuỗi đã xong. Để trống nếu không cần.",
       "closing.placeholder": "Ví dụ: Đã xong toàn bộ chuỗi. Bạn đã làm rất tốt.",
@@ -238,6 +263,23 @@
       "star.failed": "That could not be saved. Try again.",
       "loaded": "Loaded “{name}”.",
       "loadedCopy": "Loaded “{name}” — saving it makes your own copy.",
+      "share.aria": "Share “{name}”",
+      "share.title": "Share",
+      "share.heading": "Share “{name}”",
+      "share.hint": "Scan the QR code to open this chain, or copy the link and send it to a friend.",
+      "share.copy": "Copy link",
+      "share.copied": "Link copied.",
+      "share.copyFailed": "Could not copy automatically — select the link above and copy it.",
+      "share.close": "Close",
+      "share.loading": "Making the QR code…",
+      "share.failed": "The share link could not be made. Try again.",
+      "share.gone": "That chain no longer exists.",
+      "share.qrAlt": "QR code that opens the chain “{name}”",
+      "link.loading": "Opening the shared chain…",
+      "link.failed": "That link could not be opened — the chain may have been deleted.",
+      "borrowed.notice": "This chain belongs to {who}. You can run it, but not edit it.",
+      "borrowed.copy": "Make a copy to edit",
+      "borrowed.copied": "Copy made — you can edit it now, and saving makes it your own chain.",
       "closing.heading": "Closing words",
       "closing.hint": "Shown and read aloud once every timer has finished. Leave it empty if you don't need it.",
       "closing.placeholder": "e.g. The whole chain is finished. Well done.",
@@ -320,6 +362,17 @@
   const exploreNote = document.getElementById("tm-explore-note");
   const filterEl = document.getElementById("tm-purpose-filter");
   const sortEl = document.getElementById("tm-explore-sort");
+  const tmRoot = document.querySelector(".tm");
+  const borrowedEl = document.getElementById("tm-borrowed");
+  const borrowedText = document.getElementById("tm-borrowed-text");
+  const borrowedCopyBtn = document.getElementById("tm-borrowed-copy");
+  const shareEl = document.getElementById("tm-share");
+  const shareTitle = document.getElementById("tm-share-title");
+  const shareImg = document.getElementById("tm-share-img");
+  const shareUrlEl = document.getElementById("tm-share-url");
+  const shareCopyBtn = document.getElementById("tm-share-copy");
+  const shareCloseBtn = document.getElementById("tm-share-close");
+  const shareNote = document.getElementById("tm-share-note");
   const langButtons = Array.prototype.slice.call(document.querySelectorAll(".tm-lang-btn"));
 
   const tabs = {
@@ -561,6 +614,109 @@
   // one save at a time. It is carried in memory only, and never persisted: a value nobody can see
   // or edit must not outlive the chain it came from.
   let loadedPurpose = "";
+
+  // --- Whose chain is in the editor ------------------------------------------
+  // Timer has always let anyone load anyone's chain, and has always refused to let them *write* to
+  // it — every write endpoint carries the owner in its own WHERE clause. What the page did not do
+  // was say so: the boxes were as editable as ever, so someone could rename a borrowed chain, retime
+  // every step and press Save, and the only sign that they had made a copy rather than changed the
+  // original was one line of grey text.
+  //
+  // So a borrowed chain is now read-only on screen. Every box renders as text (`readonly`, not
+  // `disabled`: read-only text stays selectable, focusable and readable by a screen reader, where a
+  // disabled control is skipped by both), the dials lose their +/− buttons, and Save and Add are
+  // gone. **Running it is untouched** — that is what someone opened it for.
+  //
+  // The one way out is deliberate and is a button: "make a copy to edit" releases the chain into the
+  // editor as the user's own draft. Without it the read-only state would have removed the ability to
+  // adapt somebody else's chain, which is the thing Explore is for.
+  //
+  // `borrowed` is `null` for your own work and `{id, name, owner}` for somebody else's. It is
+  // persisted beside the chain, because the chain itself is restored on the next visit and a
+  // borrowed chain that came back editable would put the whole thing back exactly as it was.
+  let borrowed = null;
+
+  function isReadOnly() {
+    return borrowed !== null;
+  }
+
+  function persistSource() {
+    try {
+      if (borrowed) {
+        window.localStorage.setItem(SOURCE_KEY, JSON.stringify(borrowed));
+      } else {
+        window.localStorage.removeItem(SOURCE_KEY);
+      }
+    } catch (_e) {
+      /* private mode: the chain simply comes back as an ordinary draft */
+    }
+  }
+
+  function restoreSource() {
+    try {
+      const raw = window.localStorage.getItem(SOURCE_KEY);
+      if (!raw) {
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.id === "string" && parsed.id) {
+        borrowed = {
+          id: parsed.id,
+          name: typeof parsed.name === "string" ? parsed.name : "",
+          owner: typeof parsed.owner === "string" ? parsed.owner : "",
+        };
+      }
+    } catch (_e) {
+      /* unreadable: an ordinary editable draft is the safe answer */
+    }
+  }
+
+  /** Record where the chain now in the editor came from. `item` is the chain when it is somebody
+   *  else's, and `null` for the user's own work — including a copy they have just taken. */
+  function setSource(item) {
+    borrowed = item ? { id: item.id, name: item.name || "", owner: item.owner || "" } : null;
+    persistSource();
+    applyReadOnly();
+  }
+
+  function renderBorrowedNotice() {
+    if (!borrowed) {
+      borrowedEl.hidden = true;
+      return;
+    }
+    borrowedEl.hidden = false;
+    borrowedText.textContent = t("borrowed.notice", { who: borrowed.owner || "?" });
+    borrowedCopyBtn.textContent = t("borrowed.copy");
+  }
+
+  /** Put the whole chain panel into — or out of — read-only, and redraw the parts that are built in
+   *  JS. Called whenever the source changes and once at startup. */
+  function applyReadOnly() {
+    const ro = isReadOnly();
+    if (tmRoot) {
+      tmRoot.classList.toggle("is-readonly", ro);
+    }
+    saveName.readOnly = ro;
+    introEl.readOnly = ro;
+    closingTextEl.readOnly = ro;
+    // Hidden *and* disabled. Hidden is what the user sees; disabled is what a keyboard sees, and a
+    // control that is only visually gone is still reachable by Tab.
+    addBtn.disabled = ro;
+    saveBtn.disabled = ro;
+    renderBorrowedNotice();
+    renderList();
+  }
+
+  /** Take a copy of the borrowed chain: the same steps, now the user's own draft. Nothing is sent to
+   *  the server — the copy exists when they press Save, exactly as it always has. */
+  function takeCopy() {
+    if (!borrowed) {
+      return;
+    }
+    setSource(null);
+    note(saveNote, t("borrowed.copied"), false);
+    saveName.focus();
+  }
 
   // --- The closing words -----------------------------------------------------
   // What is shown on the run head and read aloud once every timer has finished, and it is **one box
@@ -1756,8 +1912,20 @@
     plus.className = "tm-dial-step";
     plus.textContent = "+";
     plus.setAttribute("aria-label", t(unitKey) + " +1");
+    // Read-only is a property of the *chain*, and the chain is redrawn whenever it changes, so the
+    // buttons can carry it. Running is not: a run starts without redrawing the list, which is why
+    // `nudge` still asks `isLocked()` at the moment of the press rather than trusting this.
+    minus.disabled = isReadOnly();
+    plus.disabled = isReadOnly();
     steps.appendChild(minus);
     steps.appendChild(plus);
+
+    // Nothing to spin when the value cannot change, so the dial leaves the tab order too — a
+    // spinbutton that answers no key is worse than no spinbutton.
+    if (isReadOnly()) {
+      dial.tabIndex = -1;
+      dial.setAttribute("aria-readonly", "true");
+    }
 
     dial.appendChild(value);
     dial.appendChild(unit);
@@ -1859,7 +2027,11 @@
     // Editing a step while its chain is counting down would silently change what "Reset" restores
     // and could move the finish line under the user, so the chain is read-only while running — and
     // while the introduction is being read, because the first step is already committed by then.
-    return run.status === "running" || run.status === "intro";
+    //
+    // A borrowed chain is locked for a different reason and for as long as it is borrowed: it is
+    // somebody else's work, and the server would refuse the write anyway. Both answers are "this
+    // chain may not be edited right now", which is the only question this function is asked.
+    return run.status === "running" || run.status === "intro" || isReadOnly();
   }
 
   function afterEdit(step, skipPersist) {
@@ -1962,9 +2134,18 @@
   }
 
   // Escape is what everyone reaches for first, and a full-screen editor with no keyboard way out is
-  // a trap on a laptop.
+  // a trap on a laptop. The share dialog is checked first because it is drawn on top of everything,
+  // including a full-screen editor: Escape must close what is actually in front of the user.
   document.addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && fullscreenActive) {
+    if (event.key !== "Escape") {
+      return;
+    }
+    if (!shareEl.hidden) {
+      event.preventDefault();
+      closeShare();
+      return;
+    }
+    if (fullscreenActive) {
       event.preventDefault();
       exitFullscreen();
     }
@@ -1997,6 +2178,7 @@
       label.maxLength = 80;
       label.value = step.label;
       label.placeholder = defaultLabel(index);
+      label.readOnly = isReadOnly();
       label.addEventListener("input", function () {
         step.label = label.value;
         persistChain();
@@ -2012,6 +2194,11 @@
       remove.className = "tm-btn tm-btn-icon";
       remove.textContent = "✕";
       remove.setAttribute("aria-label", t("btn.remove"));
+      // Removing a timer from somebody else's chain is not a thing to grey out, it is a thing that
+      // is not offered: the card is a copy of their work, and the only edit available is to take
+      // your own copy of it first.
+      remove.hidden = isReadOnly();
+      remove.disabled = isReadOnly();
       remove.addEventListener("click", function () {
         if (isLocked()) {
           return;
@@ -2066,6 +2253,7 @@
       introBox.maxLength = MAX_STEP_INTRO;
       introBox.value = step.intro || "";
       introBox.placeholder = t("step.introPlaceholder");
+      introBox.readOnly = isReadOnly();
       introBox.addEventListener("input", function () {
         step.intro = introBox.value;
         persistChain();
@@ -2096,6 +2284,11 @@
         soundSelect.appendChild(option);
       });
       soundSelect.value = stepSound(step);
+      // `select` has no read-only state, so this is the one control that really is disabled. It is
+      // styled back to plain text in read-only, because greying it out would say "broken" where the
+      // rest of the panel says "somebody else's". The preview button beside it stays live: hearing
+      // the bell is not editing anything.
+      soundSelect.disabled = isReadOnly();
       soundSelect.addEventListener("change", function () {
         step.sound = soundId(soundSelect.value);
         persistChain();
@@ -2521,11 +2714,133 @@
     loadSteps(item.steps, item.intro, item.closing);
     setName(item.name);
     loadedPurpose = (item.purpose || "").trim();
+    // `isCopy` is exactly "this is not yours", which is the same question read-only asks — Explore
+    // and Favourites pass `!item.mine`, Yours passes false. Recorded before the tab is shown so the
+    // panel is already read-only by the time it is looked at, rather than editable for a frame.
+    setSource(isCopy ? item : null);
     showTab("chain");
     note(saveNote, t(isCopy ? "loadedCopy" : "loaded", { name: item.name }), false);
     if (countLoad) {
       recordLoad(item);
     }
+  }
+
+  // --- Sharing a chain -------------------------------------------------------
+  // A chain is shared as one link, shown two ways: a full-screen QR code to point a phone at, and
+  // the same link as text with a button that copies it. Both come from **one** server answer
+  // (`/api/chains/<id>/share`), so the picture and the text can never point at different places —
+  // which is precisely what building the link in the browser would risk, and what nothing would
+  // ever report.
+  //
+  // The dialog is a fixed overlay rather than `<dialog>`: `showModal()` is unevenly supported inside
+  // an iframe, and the home launcher frames every app.
+  let shareUrl = "";
+  let shareToken = 0;
+
+  // The share icon: the three-connected-dots glyph everyone already reads as "share". Drawn inline
+  // rather than typed as a character because the Unicode candidates (⤴, ⧉) render as hairline
+  // arrows at this size on most systems — a control nobody recognises is a control nobody presses.
+  // `currentColor`, so it follows the button's own colour and the platform's dark scheme for free.
+  const SHARE_ICON =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" ' +
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+    '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>' +
+    '<path d="M8.6 13.5 15.4 17.5"/><path d="M15.4 6.5 8.6 10.5"/></svg>';
+
+  function shareButton(item) {
+    const btn = button("", function () { openShare(item); });
+    btn.classList.add("tm-share-btn");
+    // A constant string of our own, and the only markup this file writes: there is nothing here a
+    // chain's name or an owner could reach.
+    btn.innerHTML = SHARE_ICON;
+    const label = t("share.aria", { name: item.name });
+    btn.setAttribute("aria-label", label);
+    btn.title = t("share.title");
+    return btn;
+  }
+
+  function openShare(item) {
+    const token = ++shareToken;
+    shareUrl = "";
+    shareEl.hidden = false;
+    document.body.classList.add("tm-dialog-open");
+    shareTitle.textContent = t("share.heading", { name: item.name });
+    shareImg.hidden = true;
+    shareImg.removeAttribute("src");
+    shareImg.alt = t("share.qrAlt", { name: item.name });
+    shareUrlEl.textContent = "";
+    shareCopyBtn.disabled = true;
+    note(shareNote, t("share.loading"), false);
+    // Focus moves into the dialog, so Escape and the buttons are reachable from the keyboard and a
+    // screen reader is not left reading the list behind it.
+    try { shareCloseBtn.focus(); } catch (_e) { /* ignore */ }
+
+    getJson(BASE + "/api/chains/" + encodeURIComponent(item.id) + "/share").then(function (res) {
+      // A second card tapped while the first was in flight: the answers may land in either order,
+      // and the loser must not overwrite the dialog the user is actually looking at.
+      if (token !== shareToken) {
+        return;
+      }
+      if (res.status === 404) {
+        note(shareNote, t("share.gone"), true);
+        return;
+      }
+      if (!res.ok || !res.body || typeof res.body.url !== "string" || typeof res.body.qr !== "string") {
+        note(shareNote, t("share.failed"), true);
+        return;
+      }
+      shareUrl = res.body.url;
+      shareImg.src = res.body.qr;
+      shareImg.hidden = false;
+      shareUrlEl.textContent = shareUrl;
+      shareCopyBtn.disabled = false;
+      note(shareNote, "", false);
+    });
+  }
+
+  function closeShare() {
+    shareToken += 1;
+    shareEl.hidden = true;
+    document.body.classList.remove("tm-dialog-open");
+    shareImg.removeAttribute("src");
+    shareUrl = "";
+  }
+
+  /** Copy the link. `navigator.clipboard` is not always there — it needs a secure context, and it
+   *  can reject outright — so the old `execCommand` path is kept as the fallback rather than left to
+   *  fail silently. If both fail the note says so and the link is on screen to copy by hand, which
+   *  is the one outcome that always works. */
+  function copyShareUrl() {
+    if (!shareUrl) {
+      return;
+    }
+    function fallback() {
+      const box = document.createElement("textarea");
+      box.value = shareUrl;
+      // Off-screen rather than hidden: a `display: none` element cannot be selected, so the copy
+      // would quietly do nothing.
+      box.setAttribute("readonly", "readonly");
+      box.style.position = "fixed";
+      box.style.top = "-1000px";
+      box.style.opacity = "0";
+      document.body.appendChild(box);
+      let ok = false;
+      try {
+        box.select();
+        ok = document.execCommand("copy");
+      } catch (_e) {
+        ok = false;
+      }
+      document.body.removeChild(box);
+      note(shareNote, t(ok ? "share.copied" : "share.copyFailed"), !ok);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(shareUrl).then(function () {
+        note(shareNote, t("share.copied"), false);
+      }, fallback);
+      return;
+    }
+    fallback();
   }
 
   // Loading a chain from Explore is the one thing the server can see somebody do with somebody
@@ -2630,9 +2945,12 @@
       // except that the feature is new, and it is the number the Popular order is made of, so it
       // belongs on the card wherever it exists rather than only when Popular is selected.
       const uses = item.loads > 0 ? " · " + t("explore.uses", { n: item.loads }) : "";
-      // Load and nothing else. Editing someone else's chain is not a button that is hidden here,
-      // it is a thing the server will not do: every write carries the owner in its WHERE clause.
+      // Load, then share. Editing someone else's chain is not a button that is hidden here, it is a
+      // thing the server will not do: every write carries the owner in its WHERE clause.
       const actions = [button(t("btn.load"), function () { openChain(item, !item.mine, true); })];
+      // Sharing needs neither an identity nor ownership — the link opens a chain anyone may already
+      // see on this very list, so requiring sign-in to hand it on would protect nothing.
+      actions.push(shareButton(item));
       // The star needs somewhere to keep it and somebody to keep it for, so it is offered only to a
       // signed-in reader — and never on your own chain, which is already in Yours above the
       // favourites and would otherwise appear twice on that one screen.
@@ -2700,6 +3018,7 @@
           // A copy, exactly as it would be from Explore: this is still somebody else's chain, and
           // starring it changed nothing about who owns it.
           button(t("btn.load"), function () { openChain(item, true, true); }),
+          shareButton(item),
           starButton(item, favNote, function () {
             // Un-starred from inside the list it lives in, so it has to leave it — and Explore's
             // own star for the same chain has to stop being filled.
@@ -2731,6 +3050,7 @@
           + t("card.meta", { n: (item.steps || []).length, time: fmtShort(chainSeconds(item)) }),
         [
           button(t("btn.load"), function () { openChain(item, false); }),
+          shareButton(item),
           button(t("btn.delete"), function () {
             if (!window.confirm(t("confirm.delete", { name: item.name }))) {
               return;
@@ -2824,11 +3144,60 @@
     renderYours();
   }
 
+  /** `/timer?chain=<id>` — somebody followed a shared link.
+   *
+   *  It loads that chain into the editor exactly as pressing Load on its card would, read-only when
+   *  it is not theirs, and counts a load for the same reason Explore does — a link followed is a
+   *  chain used. It is deliberately allowed to replace whatever was in the editor: following a link
+   *  to a chain is an unambiguous request to open *that* chain.
+   *
+   *  The parameter is then removed from the address bar, so a reload does not reopen the shared
+   *  chain over work the reader has since started — most likely the editable copy they took from it,
+   *  which is the one thing here that cannot be recovered by following the link again.
+   */
+  async function openSharedChain() {
+    let id = "";
+    try {
+      id = new URLSearchParams(window.location.search).get(SHARE_PARAM) || "";
+    } catch (_e) {
+      id = "";
+    }
+    if (!id) {
+      return;
+    }
+    showTab("chain");
+    note(saveNote, t("link.loading"), false);
+    const res = await getJson(BASE + "/api/chains/" + encodeURIComponent(id));
+    const item = (res.ok && res.body && res.body.chain) ? res.body.chain : null;
+    if (!item || !Array.isArray(item.steps)) {
+      // Left in the address bar on purpose: the link did not work, and stripping it would remove
+      // the only thing the reader could show somebody when asking why.
+      note(saveNote, t("link.failed"), true);
+      return;
+    }
+    openChain(item, !item.mine, !item.mine);
+    clearShareParam();
+  }
+
+  function clearShareParam() {
+    try {
+      window.history.replaceState(null, "", window.location.pathname);
+    } catch (_e) {
+      /* an old browser keeps the parameter: harmless, it only reloads the same chain */
+    }
+  }
+
   async function saveChain() {
     // Saving is a click, so the name box may still hold focus and an uncommitted edit. Commit it
     // first: the name that is saved must be the name the user can see.
     commitName();
     const name = nameText();
+    // The button is disabled while a borrowed chain is open, so this is unreachable by pointer — it
+    // is here for the keyboard, for a script, and because "the button was hidden" is not a rule.
+    if (isReadOnly()) {
+      note(saveNote, t("borrowed.notice", { who: borrowed.owner || "?" }), true);
+      return;
+    }
     if (!capabilities.signedIn) {
       note(saveNote, t("save.needSignIn"), true);
       return;
@@ -2924,6 +3293,9 @@
     renderFilter();
     renderExplore();
     renderYours();
+    // The banner over a borrowed chain is written at runtime from the owner's name, so it does not
+    // follow `data-i18n` and would otherwise keep the old language until the chain was reloaded.
+    renderBorrowedNotice();
     // The introduction's status line is written at runtime, so it does not follow `data-i18n`
     // either — a language switch mid-reading would otherwise leave the old language on screen.
     if (run.status === "intro") {
@@ -2940,7 +3312,14 @@
     resetRun();
     renderList();
   });
-  addBtn.addEventListener("click", function () { addStep(); });
+  addBtn.addEventListener("click", function () {
+    // Not just "not while running": a borrowed chain has no Add either, and the button is hidden and
+    // disabled for it. This is the keyboard's and the script's copy of the same rule.
+    if (isLocked()) {
+      return;
+    }
+    addStep();
+  });
   introEl.addEventListener("input", persistIntro);
   // The name saves itself when focus leaves the box — that is the only "save" it has, so nothing
   // else may be required of the user. Enter blurs rather than committing in place, because a
@@ -2969,6 +3348,16 @@
     introPanel.querySelector(".tm-intro-head").appendChild(button);
   })();
   saveBtn.addEventListener("click", saveChain);
+  borrowedCopyBtn.addEventListener("click", takeCopy);
+  shareCopyBtn.addEventListener("click", copyShareUrl);
+  shareCloseBtn.addEventListener("click", closeShare);
+  // A tap on the dim area around the card closes it, which is what everyone tries first on a phone.
+  // Guarded on the target, so a tap that lands *inside* the card does not.
+  shareEl.addEventListener("click", function (event) {
+    if (event.target === shareEl) {
+      closeShare();
+    }
+  });
 
   // Coming back from a locked screen: the deadline is still right, but the display is stale and the
   // wake lock was dropped by the system, so both are put back — and on an iPhone the audio session
@@ -3025,17 +3414,27 @@
     // thing that demonstrates what "run one after another" means.
     addStep(300, "");
     addStep(60, "");
+  } else {
+    // Only a *restored* chain can be a borrowed one. Reading the source beside a chain that was not
+    // restored would leave the editor read-only over the two starter timers it just made, with a
+    // banner crediting them to a stranger.
+    restoreSource();
   }
   // After the chain, because `addStep` resets the run and would otherwise clear the note; the
   // introduction itself is never touched by a reset.
   restoreIntro();
   restoreClosing();
   restoreName();
-  renderList();
+  // Draws the list, so it stands in for the `renderList()` that used to be here: the list has to be
+  // built knowing whether the chain may be edited, not corrected afterwards.
+  applyReadOnly();
   renderRun();
   loadConfig().then(function () {
     loadSavedChains();
     loadExploreChains();
+    // Last, and after the config: a shared link replaces whatever the editor was restored with, so
+    // it must not race the restore it is overriding.
+    openSharedChain();
   });
 })();
 

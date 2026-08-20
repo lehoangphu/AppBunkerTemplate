@@ -406,6 +406,22 @@ def list_public_chains(viewer: str = "", sort: str = DEFAULT_SORT) -> list[dict]
         return [_row_to_chain(row, viewer) for row in connection.execute(statement)]
 
 
+def get_chain(chain_id: str, viewer: str = "") -> dict | None:
+    """One chain by id, or ``None`` when there is no such chain.
+
+    Deliberately **not** scoped to an owner, and that is what makes a shared link work: a link is
+    handed to somebody who does not own the chain and usually is not signed in at all, so scoping
+    this would turn every share into a 404 for exactly the people it was sent to. ``viewer`` only
+    decides the ``mine`` and ``starred`` hints on the way out, the same way Explore uses it — and
+    ``mine`` is what the page reads to decide whether the editor opens editable or read-only.
+    """
+    schema.ensure_schema()
+    statement = _chains_with_loads(viewer).where(schema.chains.c.chain_id == chain_id)
+    with db.get_engine().connect() as connection:
+        row = connection.execute(statement).first()
+    return _row_to_chain(row, viewer) if row is not None else None
+
+
 def record_load(chain_id: str) -> int | None:
     """Count one load of a chain from Explore, returning its new total.
 
