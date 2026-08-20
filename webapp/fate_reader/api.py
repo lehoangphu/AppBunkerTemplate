@@ -23,8 +23,8 @@ import auth
 from . import (
     authority, bazi_states, bazi_synthesis, cache, canon, claims, compare, composition_registry,
     llm, mailer, pattern_engine_v2,
-    pattern_registry_v2 as v2, patterns, pdf, qualification, speech, store, synthesis, ten_gods,
-    translate, tuvi, user_reading,
+    pattern_registry_v2 as v2, patterns, pdf, qualification, reading_v2, speech, store, synthesis,
+    ten_gods, translate, tuvi, user_reading,
 )
 
 _log = logging.getLogger(__name__)
@@ -125,6 +125,15 @@ _MSG = {
 # is in there because a hand-posted `daiVan` of non-dicts reaches `p.get(...)` — and a bare 500 with
 # a traceback is exactly what the platform rule says a bad request must never produce.
 _CHART_ERRORS = (AttributeError, IndexError, KeyError, TypeError, ValueError)
+
+
+class _PipelineOff(RuntimeError):
+    """``OLD`` is authoritative, so there is no server-side document to present.
+
+    A private signal rather than a return value because it has to travel out of the builder the V2
+    cache calls — and "the old pipeline has no document" is a normal state, so it must not be
+    reported as a build failure.
+    """
 
 
 def _lang(data: dict) -> str:
@@ -538,6 +547,23 @@ def register_api(bp) -> None:
                     # built, so the client can show the whole list before the first call answers.
                     # Contents, never internal stages; see ``user_reading.section_plan``.
                     "sectionPlan": user_reading.section_plan(),
+                },
+                # The **structure** switch, reported as a third thing again for the same reason the
+                # presentation switch is not folded into the pipeline switch: a reader is served one
+                # astrology, in one presentation, arranged one of two ways. ``available`` is true
+                # regardless of the flag — the endpoints answer so the structure can be reviewed
+                # before it is switched on — and ``authoritative`` is the only line that says what a
+                # reader actually gets.
+                "readingStructure": {
+                    "authoritative": authority.reading_structure_v2_enabled(),
+                    "structure": authority.reading_structure(),
+                    "flag": authority.READING_STRUCTURE_V2_FLAG,
+                    "available": True,
+                    "structureVersion": reading_v2.STRUCTURE_VERSION,
+                    # The information architecture with no chart in front of it: parts, the six
+                    # overview cards, the five axes and which palaces each reads. A client renders
+                    # the server's answer rather than keeping a second copy of the hierarchy.
+                    "manifest": reading_v2.structure_manifest(),
                 },
             }
         )
@@ -1253,6 +1279,110 @@ def register_api(bp) -> None:
             return jsonify({"error": "stale_reading",
                             "message": _MSG[lang]["report_fail"]}), 409
         payload = reading.evidence_payload(topic_id)
+        if payload is None:
+            return jsonify({"error": "not_found", "message": _MSG[lang]["report_fail"]}), 404
+        return jsonify(payload)
+
+    def _v2_reading(data: dict, lang: str):
+        """Build the V2 reading for a posted chart, or return an error response.
+
+        Returns ``(reading, None)`` or ``(None, response)``. One helper for both routes, so the
+        overview and a lazily-loaded node can never be built two different ways — which is the same
+        reasoning that keeps ``build_authoritative_composition`` in one place.
+        """
+        chart = data.get("chart")
+        if not isinstance(chart, dict):
+            return None, (jsonify({"error": "invalid_request",
+                                   "message": _MSG[lang]["no_chart"]}), 400)
+        year = data.get("year")
+        try:
+            year = int(year) if year not in (None, "") else None
+        except (TypeError, ValueError):
+            year = None
+        period = data.get("periodIndex")
+        try:
+            decade_index = int(period) if period not in (None, "") else None
+        except (TypeError, ValueError):
+            decade_index = None
+        try:
+            def produce():
+                document = authority.build_authoritative_composition(
+                    chart, decade_index=decade_index, year=year)
+                if document is None:
+                    raise _PipelineOff()
+                base = user_reading.build(chart, year=year, decade_index=decade_index,
+                                          report=document)
+                return reading_v2.build(chart, year=year, decade_index=decade_index,
+                                        report=document, reading=base)
+
+            # One reading per (chart, year) per process, so the node requests this structure is
+            # built around are answered from memory instead of paying a full rebuild each — the
+            # difference between a tap that feels instant and one that costs several seconds.
+            reading = reading_v2.cached(chart, year=year, produce=produce)
+        except _PipelineOff:
+            return None, (jsonify({"error": "pipeline", "message": _MSG[lang]["report_fail"],
+                                   "activePipeline": authority.active_pipeline()}), 409)
+        except (authority.AuthorityError, user_reading.UserReadingError,
+                reading_v2.ReadingV2Error):
+            _log.exception("fate_reader: reading structure V2 build failed")
+            return None, (jsonify({"error": "report", "message": _MSG[lang]["report_fail"]}), 502)
+        except _CHART_ERRORS:
+            return None, (jsonify({"error": "invalid_request",
+                                   "message": _MSG[lang]["no_chart"]}), 400)
+        return reading, None
+
+    @bp.route("/api/user-reading/v2", methods=["POST"])
+    def user_reading_v2():
+        """``READING_STRUCTURE_V2`` — the life-axis overview. **Level 1 only.**
+
+        Body: ``{chart, year?, periodIndex?}``. Answers Khối 0, the six Part 1 cards, the five life
+        axes and the Part 3 timeline — every one of them collapsed. The deep reading of an axis, a
+        palace drill-down, a Bát Tự dive, a decade and the year are **not** in this payload; each is
+        one ``/api/user-reading/v2/section`` call, made only if a reader asks for it.
+
+        That is the whole point of the route and it is measurable rather than asserted: on the
+        reference chart this payload is ~28 KB against V1's ~248 KB, because V1 ships every card's
+        level-2 body whether or not anyone opens it.
+
+        Like ``/api/user-reading``, it answers whatever the flag says: the flag decides which
+        structure the *page* renders, not whether this endpoint works, because shipping code dark is
+        only meaningful if the result can be reviewed before it is switched on.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        reading, error = _v2_reading(data, lang)
+        if error is not None:
+            return error
+        payload = reading.overview_payload()
+        payload["activePipeline"] = authority.active_pipeline()
+        payload["readingStructureV2Authoritative"] = authority.reading_structure_v2_enabled()
+        return jsonify(payload)
+
+    @bp.route("/api/user-reading/v2/section", methods=["POST"])
+    def user_reading_v2_section():
+        """One lazily-loaded node of a V2 reading — level 2, and nothing above or below it.
+
+        Body: ``{chart, nodeId, readingId, year?}``. ``readingId`` is **checked** against the
+        reading this request rebuilds, and a mismatch is ``409`` rather than an answer from a fresh
+        one. §23 of the brief: a detail may never be shown beside an overview built from a different
+        semantic snapshot, and the failure it prevents — a palace essay describing a slightly
+        different chart — is invisible to a reader and to any test that only reads status codes.
+
+        Unknown node id is ``404``. The overview publishes ``lazy.nodeIds``, so a client never has
+        to guess one, and a node that stops existing is a loud 404 rather than an empty panel.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        node_id = str(data.get("nodeId") or "").strip()
+        if not node_id:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        reading, error = _v2_reading(data, lang)
+        if error is not None:
+            return error
+        expected = str(data.get("readingId") or "")
+        if expected and expected != reading.semantic_snapshot_id:
+            return jsonify({"error": "stale_reading", "message": _MSG[lang]["report_fail"]}), 409
+        payload = reading.node_payload(node_id)
         if payload is None:
             return jsonify({"error": "not_found", "message": _MSG[lang]["report_fail"]}), 404
         return jsonify(payload)

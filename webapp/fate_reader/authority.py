@@ -109,6 +109,38 @@ def presentation_mode() -> str:
     return "USER_READING_MODE" if user_reading_ui_enabled() else "AUDIT_TECHNICAL_MODE"
 
 
+#: The **structure** switch — a third kind of thing again, and deliberately a third flag.
+#:
+#: ``FATE_READER_NEW_FRAMEWORK`` chooses which pipeline computes the astrology.
+#: ``FATE_READER_USER_READING_UI`` chooses whether the reader gets the reading UI or the audit view.
+#: ``FATE_READER_READING_STRUCTURE_V2`` chooses, *within* the reading UI, whether the reading is
+#: arranged as V1's topic feed or as V2's life axes with lazily-loaded detail. It selects a
+#: composition of the same document — same ``semantic_snapshot_id``, same approved claims, same
+#: product rules — so like the presentation flag it cannot change a reading, only its shape and the
+#: moment each part of it is sent.
+#:
+#: Merging it into the presentation flag would have been cheaper and is exactly the mistake the
+#: comment above warns about: "we rearranged the reading" and "we switched readers to the new
+#: reading experience" would become one indistinguishable event, and the second is a decision a
+#: human takes once the first has been reviewed.
+READING_STRUCTURE_V2_FLAG = "FATE_READER_READING_STRUCTURE_V2"
+
+
+def reading_structure_v2_enabled() -> bool:
+    """Whether the life-axis reading structure is offered. **Composition and delivery only.**
+
+    Default **off**, and it ships dark: the endpoints answer, the review URL renders, and every
+    reader keeps the reading they have until a human has reviewed V2 and chosen to enable it. Read
+    from the environment on every call, so a rollback needs no restart.
+    """
+    return (os.getenv(READING_STRUCTURE_V2_FLAG) or "").strip().lower() in _TRUE
+
+
+def reading_structure() -> str:
+    """Which reading structure a page should render. Never which astrology it should contain."""
+    return "READING_STRUCTURE_V2" if reading_structure_v2_enabled() else "READING_STRUCTURE_V1"
+
+
 def pipeline_cache_token() -> str:
     """The cache discriminator for the active pipeline (§12).
 
@@ -248,4 +280,7 @@ def routing_state() -> dict:
         "activePipeline": active_pipeline(),
         "frameworks": list(PIPELINES),
         "flag": NEW_FRAMEWORK_FLAG,
+        "readingStructureV2Authoritative": reading_structure_v2_enabled(),
+        "readingStructure": reading_structure(),
+        "readingStructureFlag": READING_STRUCTURE_V2_FLAG,
     }

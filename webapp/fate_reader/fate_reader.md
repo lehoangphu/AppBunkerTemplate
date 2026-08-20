@@ -8437,3 +8437,143 @@ That test earned its keep immediately, though not the way it was meant to: it fa
 server process left running from an earlier build, which was serving a payload with no Bát Tự
 section at all. A payload assertion against the same stale process would have failed identically —
 but the screenshot run is the one that makes "the reader sees nothing" the literal failure message.
+
+---
+
+## Reading Structure V2 — the life-axis reading, loaded lazily (`reading_v2.py`)
+
+**Flag: `FATE_READER_READING_STRUCTURE_V2`, default OFF. Shipped dark.**
+
+V1 reads a chart as fourteen topics and sends all of them, whole. V2 reads the same chart as **five
+life axes** and sends only what is on screen before the reader taps anything. Two changes, and they
+are deliberately independent of each other and of everything above:
+
+| | V1 (`user_reading.py`) | V2 (`reading_v2.py`) |
+| - | - | - |
+| Unit of interpretation | topic (14 cards) | **life axis** (5), each integrating several palaces |
+| Modifiers (Tuần/Triệt, độ sáng, Tứ Hóa, VCD…) | inputs to a topic reading | inputs to **one axis thesis**; never their own essay |
+| First payload | every card's level-2 body | **collapsed faces only** |
+| Detail | shipped, then hidden | one request per node, snapshot-bound |
+| Measured first payload (reference chart) | 248,355 bytes | **27,476 bytes — 88.9% smaller** |
+
+### It is a composition, not a pipeline
+
+Every substantive sentence comes from where V1 takes it: an approved product rule through
+`product_synthesis`, an approved claim through `composition.build_report`, or the Bát Tự reading.
+The V2 reading binds the **same `semanticSnapshotId`, `provenanceHash` and `reportBuildId`** as the
+audit document and as V1 — `check_fate_reader_reading_v2.py` checks 4–7 — and building it leaves the
+engine's canonical components bit-identical (checks 8–11). Concretely: V1 and V2 of the same chart
+contain the same astrology, arranged differently and delivered differently.
+
+The only thing V2 owns that V1 does not is **which factors are read together**, and that is data:
+`product_synthesis.AXIS_FRAMES`.
+
+### The axis and palace synthesis — additive to the approved policy
+
+`product_synthesis.py` gained three things and changed nothing:
+
+- `synthesize_axis(chart, axis_id)` — the union of the axis's topics *and* its palaces, deduplicated
+  by `(rule_id, palace)`, integrated by the same mechanism `synthesize_topic` already used. Strengths,
+  challenges and conditions stay a verbatim union; `core_theme` still comes from the dimensions the
+  chart's own firings declared, through the same two closed vocabularies. There is nothing here for a
+  new idea to hide in, which is what makes "integrated" safe rather than creative.
+- `synthesize_palace(chart, palace)` — one palace, one thesis. Modifiers are **named** ("Đã tính cả:
+  …") and never explained; the explanation is methodology and lives at level 3.
+- `OPPOSED_DIMENSIONS` — the brief asks for *mâu thuẫn nội tại*, and the only honest way to produce
+  one is to report a tension when the chart declared **both halves** of an opposed pair, and never
+  write one for a chart that declared one.
+
+**An axis is led by its own palaces.** Scope priority alone opened the career axis on Huynh Đệ — a
+real, approved firing that reaches it through the SOCIAL topic — and a sentence about siblings is not
+an answer to "how do you work?". `_lead_key` ranks an off-axis palace last and orders the rest by the
+brief's own palace order.
+
+### The hierarchy, and what each part is for
+
+```
+KHỐI 0   0.1 dữ liệu sinh + độ tin cậy · 0.2 Mệnh/Thân/Cục/âm dương · 0.3 bảng 12 cung
+PHẦN 1   1.1 chân dung · 1.2 cơ chế · 1.3 môi trường · 1.4 cấu trúc · 1.5 nhịp · 1.6 hai mặt
+PHẦN 2   2.1 con người & nội tâm · 2.2 sự nghiệp & xã hội · 2.3 tài chính & tài sản
+         2.4 tình cảm & gia đình · 2.5 sức khỏe & áp lực
+PHẦN 3   3.0 dòng thời gian · 3.1…3.n đại vận (từ PeriodRef) · 3.8 lưu niên · 3.9 lưu nguyệt
+```
+
+Each axis card opens onto: the deep reading → the palaces that carry parts of it → the Bát Tự
+dive → the technical basis. Every one of those is a separate request.
+
+**Part 1's cards must not repeat each other.** 1.1 and 1.2 read the same axis and came out
+byte-identical on headline, short reading, strength and watch-out — the same failure the *identity vs
+personality* work fixed in V1. A card's collapsed face now avoids sentences an earlier Part 1 card
+already used; the deep readings are untouched, and a card left with less renders shorter rather than
+repeating.
+
+### Lazy loading, and the invariant that makes it safe
+
+The overview carries level 1 and nothing else — checked by walking the payload for level-2 keys
+(check 39), not by inspecting the fields anyone remembers. Everything else is a **node**:
+
+| Node | What it is |
+| ---- | ---------- |
+| `overview:<key>` | a Phần 1 card's deep reading |
+| `axis:<AXIS>` | the axis thesis, its tensions, its palace list and its Bát Tự block |
+| `palace:<Tên cung>` | one palace, one thesis |
+| `bazi:<AXIS>` | the independent Bát Tự reading for that axis, then the comparison |
+| `period:<n>` / `year:<yyyy>` | one đại vận / the viewing year |
+| `luu-nguyet:<yyyy>` | the honest empty slot (below) |
+
+`POST /fate_reader/api/user-reading/v2/section` takes `{chart, nodeId, readingId, year?}` and
+**checks `readingId`**: a mismatch is `409`, never an answer from a freshly built reading. An overview
+from snapshot A beside a detail from snapshot B is invisible to a reader and to any test that only
+reads status codes, which is exactly why it is refused rather than reconciled. Unknown node is `404`;
+the overview publishes `lazy.nodeIds` so a client never guesses one.
+
+### Lưu nguyệt is not ready, and says so
+
+There is **no deterministic monthly layer in the engine** — searched for, not assumed. 3.9 therefore
+publishes `LUU_NGUYET_NOT_READY` and a disabled slot, and check 38 asserts no month-shaped sentence
+appears anywhere in levels 1–2. Fabricating monthly astrology to fill a heading is the one failure
+this section is written to make impossible.
+
+### No prose is written in the presentation layer, and that is now a property
+
+Interpretation comes from approved rules. But a few **structural** sentences are genuinely V2's —
+how many đại vận this chart has, which one the reader is in, what a birth hour determines — so they
+are declared as templates (`STRUCTURAL_SENTENCES`) rather than formatted inline. Check 48 asserts the
+complement: every collapsed sentence is approved text **or** one of those templates. Add a sentence
+to the module without declaring it and the check fails. Check 59 does the same over the lazily-loaded
+detail, where invented prose would be least visible — most readers never open most nodes.
+
+### Verification — `python webapp\tools\check_fate_reader_reading_v2.py --grid 600`
+
+**59/59 checks pass**, and the sweep is 600 charts across seventy years of births, both genders,
+every hour, viewing years 2024–2030:
+
+| | |
+| - | - |
+| overviews built | 600/600 |
+| charts where all five axes resolved | 600/600 |
+| charts where the timeline resolved | 600/600 |
+| charts where sampled lazy nodes resolved | 600/600 |
+| charts leaking engine vocabulary | 0 |
+
+Performance on the reference chart (nữ, 06/05/1987, 10h, viewing 2026): initial payload
+**248,355 → 27,476 bytes**, cards rendered before any interaction **46 → 24**, and the V2 composition
+adds **~0.9 s** on top of the shared `build_report` both structures already pay. Nothing accessible
+was deleted — level 2 holds roughly three times as many strings as level 1, one request away.
+
+`check_fate_reader_user_reading.py` still passes unchanged, and check 53 asserts the V2 flag changes
+nothing about V1's payload byte for byte.
+
+### Reviewing it
+
+```powershell
+$env:FATE_READER_NEW_FRAMEWORK="1"; $env:FATE_READER_READING_STRUCTURE_V2="1"
+python webapp\app.py            # then open http://localhost:8000/fate_reader/reading-v2
+python webapp\tools\fate_reader_reading_v2_screenshots.py    # review only
+```
+
+`/fate_reader/reading-v2` is **404 while the flag is off**, like `/fate_reader/reading` before it. The
+two dark launches are independent: V2 can be reviewed without switching the live reading UI, and
+neither flag can turn the other on. `/fate_reader/config` reports `readingStructure.authoritative`,
+`.structure` and the whole information architecture as `.manifest`, so what a reader is being served
+is answerable from outside rather than inferred.

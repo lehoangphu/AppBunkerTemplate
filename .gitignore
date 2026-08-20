@@ -35,3 +35,5 @@ webapp/tools/out/fate_reader_product_reading/
 # Fate Reader Bát Tự sweep + screenshots review package — evidence for human review, not source.
 .bazi_sweep_package/
 .bazi_v15_package/
+# Fate Reader Reading Structure V2 review package — screenshots and reports for human review, not source.
+.reading_v2_package/

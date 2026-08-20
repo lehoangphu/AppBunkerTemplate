@@ -1,0 +1,500 @@
+/* READING_STRUCTURE_V2 — the life-axis reading.
+ *
+ * Two rules shape this file, and both come from what the structure is for:
+ *
+ *   1. Nothing is fetched before a reader asks for it. The overview is one request; every "Xem
+ *      luận giải chi tiết", "Chi tiết cung …", "Xem phân tích Bát Tự" and "Xem cơ sở kỹ thuật" is
+ *      one more, for one node, cached per reading. A node is never prefetched "while idle" — that
+ *      would restore exactly the cost the structure removes, invisibly.
+ *   2. The browser renders; it never composes. Every sentence on screen came from the server in the
+ *      payload it is rendered from. There is no summariser here, no reordering of approved text and
+ *      no client-side interpretation of any kind.
+ *
+ * Snapshot safety: every node request carries `readingId`, and the server refuses a mismatch with
+ * 409. The client treats that as an error rather than retrying without it — a detail from another
+ * reading is worse than no detail.
+ */
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const API = "/fate_reader/api";
+
+  const state = {
+    chart: null,
+    viewYear: 0,
+    readingId: "",
+    nodes: new Map(),   // nodeId -> payload, per reading
+    pending: new Map(), // nodeId -> in-flight promise, so a double tap is one request
+  };
+
+  // --- small DOM helpers -------------------------------------------------------------------------
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  function list(className, items) {
+    const ul = el("ul", className);
+    (items || []).forEach((item) => {
+      if (!item) return;
+      ul.appendChild(el("li", null, item));
+    });
+    return ul;
+  }
+
+  function screen(name) {
+    document.querySelector("main.fru").dataset.screen = name;
+    $("fru-gate").hidden = name !== "form";
+    $("fru-loading").hidden = name !== "loading";
+    $("fru-error").hidden = name !== "error";
+    $("fru-reading").hidden = name !== "reading";
+  }
+
+  function fail(message) {
+    $("fru-error-text").textContent = message || "Không dựng được bản đọc.";
+    screen("error");
+  }
+
+  async function postJSON(path, body) {
+    const response = await fetch(API + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.message || "request failed");
+      error.status = response.status;
+      error.payload = data;
+      throw error;
+    }
+    return data;
+  }
+
+  // --- level 2: one node, fetched once ------------------------------------------------------------
+
+  function loadNode(nodeId) {
+    if (state.nodes.has(nodeId)) return Promise.resolve(state.nodes.get(nodeId));
+    if (state.pending.has(nodeId)) return state.pending.get(nodeId);
+    const promise = postJSON("/user-reading/v2/section", {
+      chart: state.chart,
+      year: state.viewYear,
+      nodeId,
+      readingId: state.readingId,
+    }).then((payload) => {
+      state.nodes.set(nodeId, payload);
+      state.pending.delete(nodeId);
+      return payload;
+    }).catch((error) => {
+      state.pending.delete(nodeId);
+      throw error;
+    });
+    state.pending.set(nodeId, promise);
+    return promise;
+  }
+
+  // --- rendering ---------------------------------------------------------------------------------
+
+  function renderKhoi0(khoi0) {
+    const host = $("frv2-khoi0-body");
+    host.textContent = "";
+
+    const birth = khoi0.birth || {};
+    const b = el("section", "frv2-block");
+    b.appendChild(el("h3", "frv2-sub", `${birth.number} ${birth.title}`));
+    const facts = el("dl", "frv2-facts");
+    [
+      ["Giới tính", birth.genderLabel],
+      ["Ngày sinh", birth.birthLine],
+      ["Giờ sinh", birth.hourLine],
+      ["Năm đang xem", birth.viewingYearLabel],
+    ].forEach(([label, value]) => {
+      if (!value) return;
+      facts.appendChild(el("dt", null, label));
+      facts.appendChild(el("dd", null, value));
+    });
+    b.appendChild(facts);
+    if (birth.confidenceNote) b.appendChild(el("p", "frv2-note", birth.confidenceNote));
+    host.appendChild(b);
+
+    const structure = khoi0.structure || {};
+    const s = el("section", "frv2-block");
+    s.appendChild(el("h3", "frv2-sub", `${structure.number} ${structure.title}`));
+    const rows = el("dl", "frv2-facts");
+    (structure.rows || []).forEach((row) => {
+      rows.appendChild(el("dt", null, row.label));
+      rows.appendChild(el("dd", null, row.value));
+    });
+    s.appendChild(rows);
+    host.appendChild(s);
+
+    const chart = khoi0.chart || {};
+    const c = el("section", "frv2-block");
+    const summary = el("details", "frv2-chart");
+    summary.appendChild(el("summary", "frv2-chart-open",
+      `${chart.number} ${chart.title}`));
+    const grid = el("div", "frv2-grid");
+    (chart.palaces || []).forEach((palace) => {
+      const cell = el("div", "frv2-cell" + (palace.isMenh ? " is-menh" : ""));
+      cell.appendChild(el("p", "frv2-cell-name", palace.name));
+      cell.appendChild(el("p", "frv2-cell-branch", `${palace.can} ${palace.branch}`));
+      if ((palace.mainStars || []).length) {
+        cell.appendChild(el("p", "frv2-cell-main", palace.mainStars.join(", ")));
+      }
+      if ((palace.supportStars || []).length) {
+        cell.appendChild(el("p", "frv2-cell-support", palace.supportStars.join(", ")));
+      }
+      grid.appendChild(cell);
+    });
+    summary.appendChild(grid);
+    c.appendChild(summary);
+    host.appendChild(c);
+  }
+
+  function renderDeepBody(body) {
+    const wrap = el("div", "frv2-deep");
+    const blocks = [
+      ["luanGiaiTitle", "luanGiai"],
+      ["matThuanTitle", "matThuan"],
+      ["diemCanLuuYTitle", "diemCanLuuY"],
+      ["thucHanhTitle", "thucHanh"],
+      ["noiGonTitle", "noiGon"],
+    ];
+    blocks.forEach(([titleKey, itemsKey]) => {
+      const items = (body || {})[itemsKey] || [];
+      if (!items.length) return;
+      wrap.appendChild(el("h4", "frv2-deep-title", body[titleKey]));
+      if (itemsKey === "luanGiai") {
+        items.forEach((text) => wrap.appendChild(el("p", "frv2-p", text)));
+      } else {
+        wrap.appendChild(list("frv2-list", items));
+      }
+    });
+    const bazi = (body || {}).bazi || {};
+    if (bazi.note || (bazi.lines || []).length) {
+      wrap.appendChild(el("h4", "frv2-deep-title", bazi.title));
+      if (bazi.note) wrap.appendChild(el("p", "frv2-p", bazi.note));
+      if ((bazi.lines || []).length) wrap.appendChild(list("frv2-list", bazi.lines));
+    }
+    if ((body || {}).statusNote) {
+      wrap.appendChild(el("p", "frv2-status", body.statusNote));
+    }
+    return wrap;
+  }
+
+  function renderPalaceNode(payload) {
+    const wrap = el("div", "frv2-palace");
+    wrap.appendChild(el("h4", "frv2-palace-title", payload.title));
+    if (payload.about) wrap.appendChild(el("p", "frv2-note", payload.about));
+    wrap.appendChild(renderDeepBody(payload.body));
+    if ((payload.conditions || []).length) {
+      wrap.appendChild(list("frv2-list frv2-conditions", payload.conditions));
+    }
+    return wrap;
+  }
+
+  function renderBaziNode(payload) {
+    const wrap = el("div", "frv2-bazi-detail");
+    (payload.blocks || []).forEach((block) => {
+      wrap.appendChild(el("h4", "frv2-deep-title", block.title));
+      if (block.eyebrow) wrap.appendChild(el("p", "frv2-note", block.eyebrow));
+      wrap.appendChild(renderDeepBody(block.deep));
+    });
+    if ((payload.comparisons || []).length) {
+      wrap.appendChild(el("h4", "frv2-deep-title", payload.comparisonTitle));
+      (payload.comparisons || []).forEach((row) => {
+        const item = el("div", "frv2-compare");
+        const badge = el("span", "frv2-badge", row.badge);
+        item.appendChild(badge);
+        item.appendChild(el("p", "frv2-p", row.explanation));
+        if ((row.baziLines || []).length) item.appendChild(list("frv2-list", row.baziLines));
+        wrap.appendChild(item);
+      });
+    }
+    if (payload.note) wrap.appendChild(el("p", "frv2-status", payload.note));
+    return wrap;
+  }
+
+  function renderNode(payload, host, card) {
+    host.textContent = "";
+    if (payload.kind === "palace") { host.appendChild(renderPalaceNode(payload)); return; }
+    if (payload.kind === "bazi") { host.appendChild(renderBaziNode(payload)); return; }
+
+    host.appendChild(renderDeepBody(payload.body));
+
+    if ((payload.tensions || []).length) {
+      host.appendChild(el("h4", "frv2-deep-title", payload.tensionsTitle));
+      host.appendChild(list("frv2-list", payload.tensions));
+    }
+    if ((payload.activated || []).length) {
+      host.appendChild(el("h4", "frv2-deep-title", payload.activatedTitle));
+      host.appendChild(list("frv2-list", payload.activated));
+    }
+
+    // The three onward routes an axis offers. Each is one more request, and only if tapped.
+    if ((payload.palaces || []).length) {
+      const group = el("div", "frv2-children");
+      group.appendChild(el("h4", "frv2-deep-title", payload.palacesTitle));
+      (payload.palaces || []).forEach((child) => {
+        group.appendChild(disclosure(child.label, child.nodeId, child.role));
+      });
+      host.appendChild(group);
+    }
+    if (payload.bazi && payload.bazi.available) {
+      const group = el("div", "frv2-children");
+      const badge = payload.bazi.badge ? ` · ${payload.bazi.badge}` : "";
+      group.appendChild(el("h4", "frv2-deep-title", payload.bazi.title + badge));
+      (payload.bazi.conclusion || []).forEach((line) => {
+        group.appendChild(el("p", "frv2-p", line));
+      });
+      group.appendChild(disclosure(payload.bazi.cta, payload.bazi.nodeId, ""));
+      host.appendChild(group);
+    }
+    if (payload.evidence && payload.evidence.available) {
+      host.appendChild(evidenceControl(payload.evidence, card));
+    }
+  }
+
+  /** A closed row that fetches its node the first time it is opened, and never again. */
+  function disclosure(label, nodeId, note) {
+    const wrap = el("div", "frv2-disclosure");
+    const button = el("button", "frv2-cta");
+    button.type = "button";
+    button.textContent = label;
+    const body = el("div", "frv2-disclosure-body");
+    body.hidden = true;
+    if (note) wrap.appendChild(el("p", "frv2-role", note));
+    wrap.appendChild(button);
+    wrap.appendChild(body);
+
+    button.addEventListener("click", async () => {
+      if (!body.hidden) { body.hidden = true; button.setAttribute("aria-expanded", "false"); return; }
+      button.setAttribute("aria-expanded", "true");
+      if (!body.dataset.loaded) {
+        button.disabled = true;
+        body.hidden = false;
+        body.textContent = "Đang tải…";
+        try {
+          const payload = await loadNode(nodeId);
+          renderNode(payload, body, wrap);
+          body.dataset.loaded = "1";
+        } catch (error) {
+          body.textContent = error.status === 409
+            ? "Bản đọc đã thay đổi. Hãy lập lại lá số."
+            : "Không tải được phần này.";
+        } finally {
+          button.disabled = false;
+        }
+        return;
+      }
+      body.hidden = false;
+    });
+    return wrap;
+  }
+
+  /** Level 3 — the technical basis, from the endpoint V1 already owns. Never bundled. */
+  function evidenceControl(evidence, card) {
+    const wrap = el("div", "frv2-disclosure");
+    const button = el("button", "frv2-cta frv2-cta-tech");
+    button.type = "button";
+    button.textContent = evidence.title;
+    const body = el("div", "frv2-disclosure-body");
+    body.hidden = true;
+    wrap.appendChild(button);
+    wrap.appendChild(body);
+
+    button.addEventListener("click", async () => {
+      if (!body.hidden) { body.hidden = true; return; }
+      body.hidden = false;
+      if (body.dataset.loaded) return;
+      body.textContent = "Đang tải…";
+      try {
+        const blocks = [];
+        for (const topicId of evidence.topicIds || []) {
+          const payload = await postJSON("/user-reading/evidence", {
+            chart: state.chart, year: state.viewYear, topicId, readingId: state.readingId,
+          });
+          blocks.push(payload);
+        }
+        body.textContent = "";
+        blocks.forEach((payload) => {
+          body.appendChild(el("h4", "frv2-deep-title", payload.title || payload.topicTitle));
+          if (payload.intro) body.appendChild(el("p", "frv2-note", payload.intro));
+          (payload.groups || []).forEach((group) => {
+            body.appendChild(el("h5", "frv2-evidence-title", group.title));
+            body.appendChild(list("frv2-list frv2-evidence", group.lines || group.items || []));
+          });
+          if ((payload.method || []).length) {
+            body.appendChild(el("h5", "frv2-evidence-title", payload.methodTitle));
+            body.appendChild(list("frv2-list frv2-evidence", payload.method));
+          }
+        });
+        body.dataset.loaded = "1";
+      } catch (error) {
+        body.textContent = "Không tải được cơ sở kỹ thuật.";
+      }
+    });
+    return wrap;
+  }
+
+  /** One collapsed card. Level 2 replaces the short reading; it is never stacked on top of it. */
+  function renderCard(card) {
+    const article = el("article", "frv2-card");
+    article.id = `frv2-card-${card.id}`;
+    const head = el("header", "frv2-card-head");
+    const eyebrow = el("p", "frv2-eyebrow");
+    eyebrow.textContent = `${card.number} · ${card.eyebrow}`;
+    head.appendChild(eyebrow);
+    const title = el("h3", "frv2-card-title", card.title);
+    head.appendChild(title);
+    if (card.badge) head.appendChild(el("span", "frv2-badge", card.badge));
+    article.appendChild(head);
+
+    const collapsed = card.collapsed || {};
+    const face = el("div", "frv2-face");
+    if (collapsed.headline) face.appendChild(el("p", "frv2-headline", collapsed.headline));
+    (collapsed.shortReading || []).forEach((text) => face.appendChild(el("p", "frv2-p", text)));
+    if (collapsed.strength) {
+      const row = el("p", "frv2-row frv2-strength");
+      row.appendChild(el("span", "frv2-row-label", collapsed.strengthLabel));
+      row.appendChild(el("span", null, collapsed.strength));
+      face.appendChild(row);
+    }
+    if (collapsed.watchout) {
+      const row = el("p", "frv2-row frv2-watchout");
+      row.appendChild(el("span", "frv2-row-label", collapsed.watchoutLabel));
+      row.appendChild(el("span", null, collapsed.watchout));
+      face.appendChild(row);
+    }
+    article.appendChild(face);
+
+    const detail = card.detail || {};
+    if (!detail.available) return article;
+
+    const body = el("div", "frv2-card-body");
+    body.hidden = true;
+    const button = el("button", "frv2-cta");
+    button.type = "button";
+    button.textContent = detail.label;
+    button.setAttribute("aria-expanded", "false");
+    article.appendChild(button);
+    article.appendChild(body);
+
+    button.addEventListener("click", async () => {
+      const opening = body.hidden;
+      button.setAttribute("aria-expanded", String(opening));
+      if (!opening) {
+        body.hidden = true;
+        face.hidden = false;
+        button.textContent = detail.label;
+        return;
+      }
+      if (!body.dataset.loaded) {
+        button.disabled = true;
+        body.hidden = false;
+        body.textContent = "Đang tải…";
+        try {
+          const payload = await loadNode(detail.nodeId);
+          renderNode(payload, body, article);
+          body.dataset.loaded = "1";
+        } catch (error) {
+          body.textContent = error.status === 409
+            ? "Bản đọc đã thay đổi. Hãy lập lại lá số."
+            : "Không tải được phần này.";
+          button.disabled = false;
+          return;
+        }
+        button.disabled = false;
+      }
+      body.hidden = false;
+      // Level 2 is the whole reading, so the short face is swapped out rather than stacked on.
+      face.hidden = true;
+      button.textContent = "Thu gọn";
+    });
+    return article;
+  }
+
+  function renderTimeline(timeline) {
+    const section = el("section", "frv2-timeline");
+    section.appendChild(el("h3", "frv2-sub", `${timeline.number} ${timeline.title}`));
+    if (timeline.lede) section.appendChild(el("p", "frv2-note", timeline.lede));
+    const track = el("ol", "frv2-track");
+    (timeline.entries || []).forEach((entry) => {
+      const item = el("li", "frv2-tick" + (entry.isCurrent ? " is-current" : ""));
+      item.appendChild(el("span", "frv2-tick-age", `${entry.ageLabel} tuổi`));
+      item.appendChild(el("span", "frv2-tick-year", entry.yearLabel));
+      if (entry.isCurrent) item.appendChild(el("span", "frv2-badge", entry.currentMark || "Hiện tại"));
+      track.appendChild(item);
+    });
+    section.appendChild(track);
+    return section;
+  }
+
+  function renderReading(payload) {
+    state.readingId = payload.readingId;
+    state.nodes = new Map();
+    state.pending = new Map();
+
+    const identity = (payload.khoi0 || {}).birth || {};
+    $("fru-identity-sub").textContent =
+      [identity.birthLine, identity.hourLine, identity.genderLabel].filter(Boolean).join(" · ");
+
+    renderKhoi0(payload.khoi0 || {});
+
+    const host = $("frv2-parts");
+    host.textContent = "";
+    (payload.parts || []).forEach((part) => {
+      const section = el("section", "frv2-part");
+      section.appendChild(el("h2", "frv2-part-title",
+        `${part.number} ${part.title}`));
+      if (part.timeline) section.appendChild(renderTimeline(part.timeline));
+      (part.cards || []).forEach((card) => section.appendChild(renderCard(card)));
+      if (part.luuNguyet) {
+        const slot = el("div", "frv2-card frv2-disabled");
+        slot.appendChild(el("p", "frv2-eyebrow", `${part.luuNguyet.number} · Chưa mở`));
+        slot.appendChild(el("h3", "frv2-card-title", part.luuNguyet.title));
+        slot.appendChild(el("p", "frv2-p", part.luuNguyet.note));
+        section.appendChild(slot);
+      }
+      host.appendChild(section);
+    });
+    screen("reading");
+    window.scrollTo(0, 0);
+  }
+
+  // --- boot ---------------------------------------------------------------------------------------
+
+  async function submit(event) {
+    event.preventDefault();
+    screen("loading");
+    const birth = {
+      day: Number($("fru-day").value),
+      month: Number($("fru-month").value),
+      year: Number($("fru-year").value),
+      hour: Number($("fru-hour").value),
+      gender: $("fru-gender").value,
+      viewYear: Number($("fru-view-year").value) || new Date().getFullYear(),
+    };
+    try {
+      const chartResponse = await postJSON("/chart", birth);
+      state.chart = chartResponse.chart || chartResponse;
+      state.viewYear = birth.viewYear;
+      const payload = await postJSON("/user-reading/v2", {
+        chart: state.chart, year: birth.viewYear,
+      });
+      renderReading(payload);
+    } catch (error) {
+      fail(error.message);
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    $("fru-form").addEventListener("submit", submit);
+    $("fru-error-back").addEventListener("click", () => screen("form"));
+    $("fru-back").addEventListener("click", () => screen("form"));
+  });
+})();

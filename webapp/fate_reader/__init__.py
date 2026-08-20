@@ -48,6 +48,21 @@ def reading():
     return render_template("fate_reader/user_reading.html")
 
 
+@bp.route("/reading-v2", strict_slashes=False)
+def reading_v2_page():
+    """``READING_STRUCTURE_V2`` on its own URL, for controlled review. 404 while the flag is off.
+
+    Same shape as ``/reading`` above and for the same reason. Note which flag it reads: the V2
+    structure is reviewable **without** switching the live reading UI over, so the two dark launches
+    are independent and neither can be turned on by accident while reviewing the other.
+    """
+    from .authority import reading_structure_v2_enabled  # noqa: PLC0415 — avoid an import cycle
+
+    if not reading_structure_v2_enabled():
+        abort(404)
+    return render_template("fate_reader/user_reading_v2.html")
+
+
 from .api import register_api  # noqa: E402  (deferred so the blueprint exists first)
 
 register_api(bp)

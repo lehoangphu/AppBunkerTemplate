@@ -1,0 +1,282 @@
+/* READING_STRUCTURE_V2 — layout for the life-axis reading.
+ *
+ * Additive to fate_reader_user.css, which already owns the shell, the gate, the loading state and
+ * the error state. Only what the V2 hierarchy adds lives here — numbered parts, the collapsed card
+ * face, the disclosure rows and the timeline — so a change to the shared reading chrome is made in
+ * one place and reaches both structures.
+ */
+
+.frv2-main {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 0 1rem 4rem;
+  /* The shared reading shell centres its intro copy; a card is a block of prose and must not
+     inherit that, or a wrapped strength line renders centred under its label. */
+  text-align: left;
+}
+
+.frv2-part {
+  margin: 2.25rem 0 0;
+}
+
+.frv2-part-title {
+  font-size: 1.05rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  margin: 0 0 0.75rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--fr-line, rgba(255, 255, 255, 0.12));
+}
+
+.frv2-num {
+  opacity: 0.6;
+  margin-right: 0.35rem;
+}
+
+.frv2-sub {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin: 1rem 0 0.4rem;
+}
+
+.frv2-block {
+  margin-bottom: 0.9rem;
+}
+
+.frv2-facts {
+  display: grid;
+  grid-template-columns: minmax(6.5rem, auto) 1fr;
+  gap: 0.2rem 0.75rem;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.frv2-facts dt {
+  opacity: 0.62;
+}
+
+.frv2-facts dd {
+  margin: 0;
+}
+
+.frv2-note {
+  font-size: 0.85rem;
+  opacity: 0.7;
+  margin: 0.5rem 0 0;
+}
+
+/* The twelve palaces. Closed by default: it is reference material, not the reading. */
+.frv2-chart-open {
+  cursor: pointer;
+  font-size: 0.92rem;
+  font-weight: 600;
+  padding: 0.5rem 0;
+}
+
+.frv2-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+@media (min-width: 40rem) {
+  .frv2-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+.frv2-cell {
+  border: 1px solid var(--fr-line, rgba(255, 255, 255, 0.12));
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.55rem;
+  font-size: 0.78rem;
+}
+
+.frv2-cell.is-menh {
+  border-color: var(--fr-accent, #c9a227);
+}
+
+.frv2-cell-name { margin: 0; font-weight: 650; }
+.frv2-cell-branch { margin: 0 0 0.3rem; opacity: 0.6; }
+.frv2-cell-main { margin: 0; font-weight: 600; }
+.frv2-cell-support { margin: 0.15rem 0 0; opacity: 0.62; line-height: 1.35; }
+
+/* --- cards ---------------------------------------------------------------------------------- */
+
+.frv2-card {
+  border: 1px solid var(--fr-line, rgba(255, 255, 255, 0.12));
+  border-radius: 0.75rem;
+  padding: 0.9rem 1rem 1rem;
+  margin: 0.7rem 0;
+  background: var(--fr-card, rgba(255, 255, 255, 0.03));
+}
+
+.frv2-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+.frv2-eyebrow {
+  width: 100%;
+  margin: 0 0 0.15rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.55;
+}
+
+.frv2-card-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 650;
+}
+
+.frv2-badge {
+  display: inline-block;
+  font-size: 0.68rem;
+  letter-spacing: 0.05em;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  opacity: 0.8;
+}
+
+.frv2-headline {
+  margin: 0.5rem 0 0.35rem;
+  font-size: 0.98rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.frv2-p {
+  margin: 0.35rem 0;
+  line-height: 1.6;
+  font-size: 0.92rem;
+}
+
+.frv2-row {
+  display: flex;
+  gap: 0.4rem;
+  margin: 0.35rem 0 0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.frv2-row-label {
+  flex: none;
+  font-weight: 650;
+  opacity: 0.75;
+}
+
+.frv2-strength .frv2-row-label { color: var(--fr-good, #6fbf73); }
+.frv2-watchout .frv2-row-label { color: var(--fr-warn, #d8a657); }
+
+.frv2-cta {
+  appearance: none;
+  background: none;
+  border: 1px solid var(--fr-line, rgba(255, 255, 255, 0.18));
+  border-radius: 999px;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.85rem;
+  margin-top: 0.7rem;
+  padding: 0.4rem 0.9rem;
+}
+
+.frv2-cta:hover { border-color: var(--fr-accent, #c9a227); }
+.frv2-cta[disabled] { opacity: 0.5; cursor: progress; }
+.frv2-cta-tech { opacity: 0.8; }
+
+.frv2-card-body,
+.frv2-disclosure-body {
+  margin-top: 0.6rem;
+}
+
+.frv2-deep-title {
+  margin: 0.85rem 0 0.3rem;
+  font-size: 0.82rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.62;
+}
+
+.frv2-list {
+  margin: 0.2rem 0;
+  padding-left: 1.1rem;
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+.frv2-list li { margin: 0.2rem 0; }
+
+.frv2-status {
+  font-size: 0.82rem;
+  opacity: 0.65;
+  margin: 0.6rem 0 0;
+}
+
+.frv2-children {
+  border-top: 1px dashed var(--fr-line, rgba(255, 255, 255, 0.12));
+  margin-top: 0.9rem;
+  padding-top: 0.5rem;
+}
+
+.frv2-disclosure { margin: 0.35rem 0; }
+
+.frv2-role {
+  font-size: 0.82rem;
+  opacity: 0.62;
+  margin: 0.35rem 0 0;
+}
+
+.frv2-palace-title {
+  margin: 0.2rem 0;
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
+.frv2-compare { margin: 0.5rem 0 0.8rem; }
+
+.frv2-evidence { opacity: 0.85; font-size: 0.85rem; }
+.frv2-evidence-title { margin: 0.6rem 0 0.2rem; font-size: 0.85rem; font-weight: 650; }
+
+/* Lưu nguyệt — present, named, and visibly not available. */
+.frv2-disabled {
+  opacity: 0.55;
+  border-style: dashed;
+}
+
+/* --- timeline ------------------------------------------------------------------------------- */
+
+.frv2-timeline { margin: 0.5rem 0 1rem; }
+
+.frv2-track {
+  display: flex;
+  gap: 0.4rem;
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0 0 0.4rem;
+  overflow-x: auto;
+}
+
+.frv2-tick {
+  flex: none;
+  border: 1px solid var(--fr-line, rgba(255, 255, 255, 0.12));
+  border-radius: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.76rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 6.5rem;
+}
+
+.frv2-tick.is-current {
+  border-color: var(--fr-accent, #c9a227);
+  background: rgba(201, 162, 39, 0.08);
+}
+
+.frv2-tick-age { font-weight: 650; }
+.frv2-tick-year { opacity: 0.65; }
