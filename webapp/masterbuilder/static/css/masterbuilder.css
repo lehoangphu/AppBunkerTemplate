@@ -1160,16 +1160,16 @@ body.mb-modal-open {
   }
 }
 
-/* --- Attached pictures ---------------------------------------------------- */
-.mb-field-pictures {
+/* --- Attached files ------------------------------------------------------- */
+.mb-field-files {
   gap: 0.4rem;
 }
 
-.mb-pictures-hint {
+.mb-files-hint {
   margin: 0;
 }
 
-.mb-pictures-controls {
+.mb-files-controls {
   display: flex;
   align-items: center;
   gap: 0.7rem;
@@ -1177,7 +1177,7 @@ body.mb-modal-open {
 }
 
 /* The real file input is hidden; the styled <label> is the visible control. */
-.mb-pictures-input {
+.mb-files-input {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1204,17 +1204,17 @@ body.mb-modal-open {
   background: var(--mb-raised);
 }
 
-.mb-pictures-input:focus-visible + .mb-btn-attach,
+.mb-files-input:focus-visible + .mb-btn-attach,
 .mb-btn-attach:focus-within {
   outline: 2px solid #1f6feb;
   outline-offset: 2px;
 }
 
-.mb-pictures-count {
+.mb-files-count {
   margin: 0;
 }
 
-.mb-pictures-list {
+.mb-files-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1223,16 +1223,16 @@ body.mb-modal-open {
   gap: 0.6rem;
 }
 
-.mb-pic {
+.mb-file {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.25rem;
+  gap: 0.2rem;
   width: 6rem;
 }
 
-.mb-pic-thumb {
+.mb-file-thumb {
   width: 6rem;
   height: 6rem;
   object-fit: cover;
@@ -1241,7 +1241,24 @@ body.mb-modal-open {
   background: var(--mb-raised);
 }
 
-.mb-pic-name {
+/* A non-image attachment has no preview worth showing, so the tile is its type instead: the same
+   6rem square, holding a short glyph (PDF, ♪, ZIP…) so a list of mixed attachments still lines up
+   as a grid rather than collapsing where an image would have been. */
+.mb-file-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  box-sizing: border-box;
+  padding: 0.3rem;
+  text-align: center;
+  overflow: hidden;
+}
+
+.mb-file-name {
   font-size: 0.72rem;
   color: var(--muted);
   max-width: 6rem;
@@ -1250,7 +1267,13 @@ body.mb-modal-open {
   white-space: nowrap;
 }
 
-.mb-pic-remove {
+.mb-file-size {
+  font-size: 0.66rem;
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+.mb-file-remove {
   position: absolute;
   top: -0.4rem;
   right: -0.4rem;
@@ -1265,7 +1288,7 @@ body.mb-modal-open {
   font-size: 1rem;
 }
 
-.mb-pic-remove:hover {
+.mb-file-remove:hover {
   background: var(--mb-raised);
 }
 
@@ -1279,13 +1302,27 @@ body.mb-modal-open {
   gap: 0.6rem;
 }
 
-.mb-confirm-pic {
+.mb-confirm-pic-thumb {
   width: 5rem;
   height: 5rem;
   object-fit: cover;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--mb-raised);
+}
+
+.mb-confirm-pic-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  box-sizing: border-box;
+  padding: 0.3rem;
+  text-align: center;
+  overflow: hidden;
 }
 
 /* --- Stat tab ------------------------------------------------------------------------------- */

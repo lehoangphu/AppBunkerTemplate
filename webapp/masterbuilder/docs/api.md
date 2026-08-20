@@ -107,32 +107,49 @@ Every endpoint that returns a task returns this shape:
 agent should treat `payload.instruction` as the primary work description and `payload.app` /
 `payload.createApp` as the target.
 
-### Attached pictures
+### Attached files
 
-A task may carry any number of **pictures** alongside its text description — screenshots, mockups,
-photos. They are **not** in the payload; they are stored separately so the queue's list/board/claim
-responses stay small, and are returned only by the endpoints that retrieve a single task in full
-(`GET /api/tasks/{taskId}`, and the create response). A task with pictures gains a top-level
-`pictures` array:
+A task may carry any number of **files of any type** alongside its text description — screenshots,
+mockups, a voice memo, a specification PDF, a log. They are **not** in the payload; they are stored
+separately so the queue's list/board/claim responses stay small, and are returned only by the
+endpoints that retrieve a single task in full (`GET /api/tasks/{taskId}`, and the create response).
+A task with attachments gains a top-level `files` array:
 
 ```json
 {
   "taskId": "9f8c1e2a…",
-  "payload": { "app": "LegalRally", "instruction": "Match this mockup." },
-  "pictures": [
+  "payload": { "app": "LegalRally", "instruction": "Match this mockup and follow the voice note." },
+  "files": [
     {
-      "mimeType": "image/png",              // the image's MIME type
+      "mimeType": "image/png",              // the file's MIME type
       "filename": "mockup.png",             // original filename, or null
+      "sizeBytes": 48213,                   // decoded size
       "dataUrl": "data:image/png;base64,iVBOR…"  // browser-ready base64 data URL
+    },
+    {
+      "mimeType": "audio/mpeg",
+      "filename": "walkthrough.mp3",
+      "sizeBytes": 2418176,
+      "dataUrl": "data:audio/mpeg;base64,SUQzB…"
     }
-  ]
+  ],
+  "pictures": [ /* … the image subset of `files`, for older clients … */ ]
 }
 ```
 
-Each picture's `dataUrl` is a complete `data:<mime>;base64,<bytes>` URL, so a client can render or
-save it directly. A task with no pictures returns `"pictures": []` (or omits it on endpoints that
-don't hydrate pictures — see below). To fetch a task **with** its description and all of its
-pictures, use `GET /api/tasks/{taskId}`.
+Each file's `dataUrl` is a complete `data:<mime>;base64,<bytes>` URL, so a client can render, play or
+save it directly. A task with no attachments returns `[]` (or omits the field on endpoints that
+don't hydrate blobs — see below). To fetch a task **with** its description and all of its files, use
+`GET /api/tasks/{taskId}`.
+
+> **`pictures` still works and still means images.** Attachments used to be images-only, so the
+> field is kept and narrowed to the image subset of `files`: a client written before this sees
+> exactly what it saw before, instead of being handed an mp3 it will try to render in an `<img>`.
+> New clients should read `files`.
+
+**Limits:** at most **12** files, each under **16 MB** decoded, and **20 MB** decoded across one
+task. The exact numbers are published on `GET /config` as `maxFiles`, `maxFileBytes` and
+`maxTotalFileBytes`, so a client can check them rather than hardcode them.
 
 ---
 
@@ -157,6 +174,9 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
   "waitDefaultSeconds": 120,
   "maxWaiters": 6,
   "waiting": 0,
+  "maxFiles": 12,
+  "maxFileBytes": 16777216,
+  "maxTotalFileBytes": 20971520,
   "email": true,
   "emailBackup": true,
   "emailResources": [
@@ -188,6 +208,11 @@ Non-secret bootstrap. No auth needed to read it in a browser, but send the heade
 - `waitMaxSeconds` / `waitDefaultSeconds` — the ceiling and default for a long poll's `waitSeconds`.
 - `maxWaiters` — how many agents may be parked at once before `/wait` answers `reason: "busy"`.
 - `waiting` — how many are parked right now.
+- `maxFiles` / `maxFileBytes` / `maxTotalFileBytes` — the attachment limits `POST /api/tasks`
+  enforces: how many files one task may carry, how large each may be decoded, and how large they may
+  be together. **Read these rather than hardcoding them.** Note that the whole request body is also
+  capped at 32 MB site-wide and attachments travel base64 (4/3 larger), so the total is the number
+  that binds in practice.
 - `email` / `emailBackup` / `emailResources` — whether the server can send the owner notification
   (`POST /api/tasks/{taskId}/notify`), whether a **second** ACS resource is configured to fall back
   to, and what each one's health is. `healthy: false` with a `cooldownSeconds` means that resource
@@ -555,7 +580,7 @@ when someone double-clicks a Completed row, so a person who does not read the no
 still see the same report.
 
 Its own endpoint rather than `GET /api/tasks/{taskId}`, because that one hydrates every attached
-picture as a base64 data URL — megabytes of image to read a page of prose.
+file as a base64 data URL — megabytes of image or audio to read a page of prose.
 
 - **200**:
 
@@ -594,15 +619,16 @@ curl -sS "https://appbunker.org/masterbuilder/api/tasks?status=ready&limit=20" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-### `GET /api/tasks/{taskId}`  — **inspect without claiming (returns pictures)**
+### `GET /api/tasks/{taskId}`  — **inspect without claiming (returns attached files)**
 
-The full retrieval method: returns the task **with its description and all attached pictures**. The
-returned task carries a `pictures` array (see [Attached pictures](#attached-pictures)) — every image
-attached to the task, in the order it was added, each as a browser-ready `dataUrl`. A task with no
-pictures returns `"pictures": []`. This is the only endpoint that hydrates the picture blobs; the
+The full retrieval method: returns the task **with its description and every attached file**. The
+returned task carries a `files` array (see [Attached files](#attached-files)) — every file attached
+to the task, in the order it was added, each as a browser-ready `dataUrl` — plus `pictures`, the
+image subset of the same list, for clients written before attachments could be anything else. A task
+with no attachments returns `[]` for both. This is the only endpoint that hydrates the blobs; the
 list, board and claim responses omit them to stay small.
 
-- **200** `{ "taskId": "…", "task": { …, "pictures": [ {mimeType, filename, dataUrl}, … ] } }`
+- **200** `{ "taskId": "…", "task": { …, "files": [ {mimeType, filename, sizeBytes, dataUrl}, … ], "pictures": [ … ] } }`
 - **404** `{ "error": "not_found", "taskId": "…" }`
 - **401** · **503**.
 
@@ -642,7 +668,7 @@ across pages and sends them here. A requeue resets each found task to `ready`, c
 completion and heartbeat timestamps, removes its agent id, and clears reported spend so the next run
 is priced from scratch. Completing sets each found task to `done`, stamps `completedAt` now, and
 clears its heartbeat and agent id; a task that was pending has no `claimedAt`. Removing permanently
-deletes each found task and its attached pictures.
+deletes each found task and its attached files.
 
 - Body: `{ "taskIds": ["<id>", …], "action": "requeue" | "complete" | "remove" }`.
 - `taskIds` is required, must contain 1–200 non-empty strings; duplicate ids are collapsed.
@@ -657,20 +683,27 @@ deletes each found task and its attached pictures.
 
 Usually the human dashboard's job, but available to agents. **Owner rules apply** (see below).
 
-- Body: `{ "title": "<app name>", "payload": { "app": "...", "instruction": "...", "createApp": false }, "priority": 0, "pictures": [ … ] }`
+- Body: `{ "title": "<app name>", "payload": { "app": "...", "instruction": "...", "createApp": false }, "priority": 0, "files": [ … ] }`
   - `title` — required, non-empty string.
   - `payload` — optional JSON object; `app` + `instruction` by convention, `createApp: true` for a
     brand-new app.
   - `priority` — optional integer (higher is claimed first).
-  - `pictures` — optional array of images to attach alongside the description. Each item is either a
-    `data:<image/…>;base64,<bytes>` **string**, or an object `{ "dataUrl": "<data url>", "filename":
-    "photo.png" }`. Only `image/*` types are accepted; **at most 12** pictures, each under **8 MB**
-    decoded. The pictures are stored separately from the payload and come back via `GET
-    /api/tasks/{taskId}`.
-- **201** the created task object (`status: "ready"`), including its `pictures` array.
-- **400** `invalid_request` — bad body/title/priority, or a picture that isn't a valid in-limits
-  image data URL.
+  - `files` — optional array of files to attach alongside the description. Each item is either a
+    `data:<mime>;base64,<bytes>` **string**, or an object `{ "dataUrl": "<data url>", "filename":
+    "walkthrough.mp3" }`. **Any type is accepted** — a picture, an mp3, a PDF, a log; **at most 12**
+    files, each under **16 MB** decoded and **20 MB** in total. A file whose type is empty or
+    `application/octet-stream` is typed from its extension. Any directory part of `filename` is
+    stripped. The files are stored separately from the payload and come back via
+    `GET /api/tasks/{taskId}`.
+  - `pictures` — the older name for `files`, still accepted for compatibility. Send one or the
+    other; `files` wins if both are present.
+- **201** the created task object (`status: "ready"`), including its `files` array (and `pictures`,
+  the image subset of it).
+- **400** `invalid_request` — bad body/title/priority, or a file that isn't a valid in-limits base64
+  data URL.
 - **403** `forbidden` — owner mismatch (see below).
+- **413** — the whole request body exceeded the site-wide 32 MB cap. Because attachments are base64
+  (4/3 larger on the wire), this bites before the 20 MB total does; keep well inside it.
 - **401** · **503**.
 
 ---

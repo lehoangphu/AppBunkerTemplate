@@ -324,18 +324,21 @@
           <span id="mb-talk-status" class="mb-note mb-talk-status" role="status" aria-live="polite"></span>
         </div>
       </div>
-      <div class="mb-field mb-field-pictures">
-        <span class="mb-field-label" data-i18n="field.pictures">Pictures</span>
-        <p class="mb-note mb-pictures-hint" data-i18n="pictures.hint">Attach one or more images (optional).</p>
-        <div class="mb-pictures-controls">
-          <label class="mb-btn mb-btn-attach" for="mb-pictures">
-            <span data-i18n="pictures.add">Add pictures</span>
+      <div class="mb-field mb-field-files">
+        <span class="mb-field-label" data-i18n="field.files">Files</span>
+        <p class="mb-note mb-files-hint" data-i18n="files.hint">Attach one or more files — pictures, audio, PDFs (optional).</p>
+        <div class="mb-files-controls">
+          <label class="mb-btn mb-btn-attach" for="mb-files">
+            <span data-i18n="files.add">Add files</span>
           </label>
-          <input id="mb-pictures" class="mb-pictures-input" type="file" accept="image/*" multiple />
-          <span id="mb-pictures-count" class="mb-note mb-pictures-count" hidden></span>
+          {# No `accept` filter: a task may need to carry anything the worker should look at — a
+             screenshot, a voice memo, a specification PDF, a log. The size caps in store.py are
+             what bound it, not the file type. #}
+          <input id="mb-files" class="mb-files-input" type="file" multiple />
+          <span id="mb-files-count" class="mb-note mb-files-count" hidden></span>
         </div>
-        <ul id="mb-pictures-list" class="mb-pictures-list"></ul>
-        <p id="mb-pictures-error" class="mb-note mb-note-warn" hidden></p>
+        <ul id="mb-files-list" class="mb-files-list"></ul>
+        <p id="mb-files-error" class="mb-note mb-note-warn" hidden></p>
       </div>
       <div class="mb-row">
         <button class="mb-btn mb-btn-primary" type="submit" data-i18n="btn.addTask" {% if auth_enabled and not signed_in %}disabled{% endif %}>Add task</button>
@@ -473,9 +476,9 @@
       </dl>
       <p class="mb-confirm-inst-label" data-i18n="confirm.instruction">Task instruction</p>
       <div class="mb-confirm-inst" id="mb-confirm-instruction"></div>
-      <div class="mb-confirm-pics-wrap" id="mb-confirm-pics-wrap" hidden>
-        <p class="mb-confirm-inst-label" data-i18n="confirm.pictures">Pictures</p>
-        <div class="mb-confirm-pics" id="mb-confirm-pics"></div>
+      <div class="mb-confirm-pics-wrap" id="mb-confirm-files-wrap" hidden>
+        <p class="mb-confirm-inst-label" data-i18n="confirm.files">Files</p>
+        <div class="mb-confirm-pics" id="mb-confirm-files"></div>
       </div>
       <div class="mb-overlay-actions">
         <button class="mb-btn" id="mb-confirm-back" type="button" data-i18n="btn.back">Back to edit</button>

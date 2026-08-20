@@ -83,18 +83,22 @@ tasks = Table(
     Column("report", Text, nullable=True),
 )
 
-# Pictures attached to a task. A task can carry any number of images alongside its text
-# instruction, so they live in their own child table (one row per picture) rather than being
-# stuffed into the JSON payload — that keeps the payload, and the list/board/claim responses that
-# echo it, small, while a picture blob is fetched only by the retrieval endpoint that asks for it.
-# The image bytes are stored base64-encoded as Text so the column behaves identically on any
-# backend, exactly like `payload`.
+# Files attached to a task. A task can carry any number of attachments alongside its text
+# instruction — screenshots, mockups, a voice memo, a specification PDF — so they live in their own
+# child table (one row per file) rather than being stuffed into the JSON payload: that keeps the
+# payload, and the list/board/claim responses that echo it, small, while a blob is fetched only by
+# the retrieval endpoint that asks for it. The bytes are stored base64-encoded as Text so the column
+# behaves identically on any backend, exactly like `payload`.
+#
+# The table is still named `…_task_pictures` because attachments began as images-only. Renaming it
+# would mean migrating every existing row for a name that only this module ever spells, so the name
+# stayed and the meaning widened. `mime_type` is what tells the two apart.
 task_pictures = Table(
     f"{TABLE_PREFIX}task_pictures",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    # The owning task. Indexed so all of a task's pictures are fetched cheaply; ON DELETE CASCADE
-    # so pictures never outlive their task (tasks are never deleted today, but this keeps the
+    # The owning task. Indexed so all of a task's files are fetched cheaply; ON DELETE CASCADE
+    # so attachments never outlive their task (tasks are never deleted today, but this keeps the
     # relationship honest if that ever changes).
     Column(
         "task_id",
@@ -103,12 +107,15 @@ task_pictures = Table(
         nullable=False,
         index=True,
     ),
-    # Preserves the order the user attached them in, so a retrieved task lists its pictures the way
+    # Preserves the order the user attached them in, so a retrieved task lists its files the way
     # they were added.
     Column("position", Integer, nullable=False, default=0),
-    Column("mime_type", String(128), nullable=False, default="image/png"),
+    # Any type, not just images. Defaults to the generic binary type rather than image/png, because
+    # a row with no type is now far more likely to be a file whose type the browser could not name
+    # than a PNG.
+    Column("mime_type", String(128), nullable=False, default="application/octet-stream"),
     Column("filename", String(255), nullable=True),
-    # The image bytes, base64-encoded (no `data:` prefix). Text, like payload, so it is
+    # The file bytes, base64-encoded (no `data:` prefix). Text, like payload, so it is
     # backend-neutral.
     Column("data", Text, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),

@@ -1,6 +1,6 @@
 # MasterBuilder agent — operating instructions
 
-**Instructions version: 8** — updated 2026-08-18.
+**Instructions version: 9** — updated 2026-08-20.
 
 You are a **worker agent** for MasterBuilder. You set yourself up, tell the queue you exist, then
 wait for work and execute each task that arrives. **How long you wait before handing the turn back
@@ -618,8 +618,15 @@ Frame the work to yourself exactly as:
 Then build it, following the repository's `AGENTS.md` — it is authoritative for structure,
 per-app folders, table prefixes, the documentation mirror and the deployment constraints.
 
-If the task has attached pictures, fetch them with `GET /api/tasks/{taskId}` (the claim response
-omits image bytes deliberately, to keep it small).
+If the task has attached files, fetch them with `GET /api/tasks/{taskId}` (the claim response omits
+the bytes deliberately, to keep it small). The task carries a **`files`** array of
+`{mimeType, filename, sizeBytes, dataUrl}` — **any type**, not just images: a screenshot, a voice
+memo, a specification PDF, a log. Read `files`; `pictures` is still returned but holds only the
+image subset, for readers written before attachments could be anything else.
+
+**Look at them, whatever they are.** An mp3 or a PDF was attached because the instruction is
+incomplete without it, and there is no separate note telling you so — a task whose text says "do
+what the recording says" reads as an empty instruction if you only ever looked for pictures.
 
 ### Keeping your claim alive
 
@@ -899,7 +906,7 @@ Two rules that sit above the list:
 | `POST /api/agents/{id}/wait` | **Register + heartbeat + block + claim.** Your main call. |
 | `GET /api/agents/{id}/queue` | Read-only "is there work for me?". |
 | `POST /api/agents/{id}/heartbeat` | Keep yourself and all your tasks alive. Re-registers if dropped. |
-| `GET /api/tasks/{taskId}` | Inspect a task, including attached pictures. |
+| `GET /api/tasks/{taskId}` | Inspect a task, including every attached file (`files`, any type). |
 | `POST /api/tasks/{taskId}/notify` | **Email the owner your report**, over the ACS pool (primary preferred, backup on failure). |
 | `POST /api/tasks/{taskId}/heartbeat` | Keep one specific task alive. `404` = you lost it. |
 | `POST /api/tasks/{taskId}/complete` | Mark done, report credits and tokens. |

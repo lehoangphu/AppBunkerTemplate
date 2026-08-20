@@ -36,16 +36,16 @@
       "placeholder.instruction": "Describe the work the agent should do",
       "talk.label": "Talk to edit",
       "talk.stop": "Stop & format",
-      "field.pictures": "Pictures",
-      "pictures.add": "Add pictures",
-      "pictures.hint": "Attach one or more images (optional).",
-      "pictures.remove": "Remove",
-      "pictures.count": "{count} picture(s) attached",
-      "confirm.pictures": "Pictures",
-      "err.pictureType": "Only image files can be attached.",
-      "err.pictureTooBig": "Each picture must be under 8 MB.",
-      "err.pictureCount": "At most 12 pictures may be attached.",
-      "err.pictureRead": "A picture could not be read.",
+      "field.files": "Files",
+      "files.add": "Add files",
+      "files.hint": "Attach one or more files — pictures, audio, PDFs (optional).",
+      "files.remove": "Remove",
+      "files.count": "{count} file(s) attached",
+      "confirm.files": "Files",
+      "err.fileTooBig": "Each file must be under {mb} MB.",
+      "err.fileTotalTooBig": "All files together must be under {mb} MB.",
+      "err.fileCount": "At most {count} files may be attached.",
+      "err.fileRead": "A file could not be read.",
       "btn.addTask": "Add task",
       "btn.refresh": "Refresh",
       "col.task": "Task",
@@ -175,16 +175,16 @@
       "placeholder.instruction": "Mô tả công việc mà tác nhân cần thực hiện",
       "talk.label": "Nói để chỉnh sửa",
       "talk.stop": "Dừng & định dạng",
-      "field.pictures": "Hình ảnh",
-      "pictures.add": "Thêm hình ảnh",
-      "pictures.hint": "Đính kèm một hoặc nhiều hình ảnh (không bắt buộc).",
-      "pictures.remove": "Gỡ bỏ",
-      "pictures.count": "Đã đính kèm {count} hình ảnh",
-      "confirm.pictures": "Hình ảnh",
-      "err.pictureType": "Chỉ có thể đính kèm tệp hình ảnh.",
-      "err.pictureTooBig": "Mỗi hình ảnh phải nhỏ hơn 8 MB.",
-      "err.pictureCount": "Chỉ có thể đính kèm tối đa 12 hình ảnh.",
-      "err.pictureRead": "Không thể đọc một hình ảnh.",
+      "field.files": "Tệp đính kèm",
+      "files.add": "Thêm tệp",
+      "files.hint": "Đính kèm một hoặc nhiều tệp — hình ảnh, âm thanh, PDF (không bắt buộc).",
+      "files.remove": "Gỡ bỏ",
+      "files.count": "Đã đính kèm {count} tệp",
+      "confirm.files": "Tệp đính kèm",
+      "err.fileTooBig": "Mỗi tệp phải nhỏ hơn {mb} MB.",
+      "err.fileTotalTooBig": "Tổng dung lượng các tệp phải nhỏ hơn {mb} MB.",
+      "err.fileCount": "Chỉ có thể đính kèm tối đa {count} tệp.",
+      "err.fileRead": "Không thể đọc một tệp.",
       "btn.addTask": "Thêm công việc",
       "btn.refresh": "Làm mới",
       "col.task": "Công việc",
@@ -352,17 +352,22 @@
   const confirmModel = document.getElementById("mb-confirm-model");
   const advancedDetails = document.getElementById("mb-advanced");
 
-  // Attached pictures. Each entry: { name, mimeType, dataUrl }. Kept in DOM-independent state so
-  // the same list survives re-renders (language toggle) and is what gets posted with the task.
-  const pictureInput = document.getElementById("mb-pictures");
-  const pictureList = document.getElementById("mb-pictures-list");
-  const pictureCount = document.getElementById("mb-pictures-count");
-  const pictureError = document.getElementById("mb-pictures-error");
-  const confirmPicsWrap = document.getElementById("mb-confirm-pics-wrap");
-  const confirmPics = document.getElementById("mb-confirm-pics");
-  const MAX_PICTURES = 12;
-  const MAX_PICTURE_BYTES = 8 * 1024 * 1024;
-  let attachedPictures = [];
+  // Attached files. Each entry: { name, mimeType, size, dataUrl }. Kept in DOM-independent state
+  // so the same list survives re-renders (language toggle) and is what gets posted with the task.
+  // Any type is allowed — a screenshot, a voice memo, a PDF — so the limits below are about size,
+  // never about what the file is.
+  const fileInput = document.getElementById("mb-files");
+  const fileList = document.getElementById("mb-files-list");
+  const fileCount = document.getElementById("mb-files-count");
+  const fileError = document.getElementById("mb-files-error");
+  const confirmFilesWrap = document.getElementById("mb-confirm-files-wrap");
+  const confirmFiles = document.getElementById("mb-confirm-files");
+  // Defaults that match store.py. Overwritten from /config on load, so the browser and the server
+  // never disagree about what will be accepted (see initTalkToEdit).
+  let maxFiles = 12;
+  let maxFileBytes = 16 * 1024 * 1024;
+  let maxTotalFileBytes = 32 * 1024 * 1024;
+  let attachedFiles = [];
 
   // Talk-to-edit controls (revealed only when the server reports the capability).
   const talkRow = document.getElementById("mb-talk-row");
@@ -1342,10 +1347,12 @@
     statRefresh.addEventListener("click", loadStats);
   }
 
-  // --- Attached pictures ----------------------------------------------------
-  // Pictures are read in the browser to base64 data URLs and posted alongside the instruction, so
-  // a task carries both a description and any number of images. They are kept in `attachedPictures`
-  // and re-rendered as a thumbnail list with per-item remove buttons.
+  // --- Attached files -------------------------------------------------------
+  // Files are read in the browser to base64 data URLs and posted alongside the instruction, so a
+  // task carries both a description and whatever the worker needs to look at. They are kept in
+  // `attachedFiles` and re-rendered as a tile list with per-item remove buttons: an image gets a
+  // thumbnail of itself, anything else gets a glyph naming what it is, because a generic icon plus
+  // the filename is the only honest preview of an mp3 or a PDF.
   function readFileAsDataUrl(file) {
     return new Promise(function (resolve, reject) {
       const reader = new FileReader();
@@ -1355,77 +1362,135 @@
     });
   }
 
-  function renderPictures() {
-    pictureList.innerHTML = "";
-    attachedPictures.forEach(function (pic, index) {
-      const li = document.createElement("li");
-      li.className = "mb-pic";
+  function isImage(mimeType) {
+    return typeof mimeType === "string" && mimeType.indexOf("image/") === 0;
+  }
 
+  // A short glyph standing in for the file. Deliberately text, not an icon font or an SVG sprite:
+  // it costs nothing to load and cannot fail to paint.
+  function fileGlyph(mimeType, name) {
+    const mime = (mimeType || "").toLowerCase();
+    const ext = (name || "").split(".").pop().toLowerCase();
+    if (mime.indexOf("audio/") === 0) { return "♪"; }
+    if (mime.indexOf("video/") === 0) { return "▶"; }
+    if (mime === "application/pdf" || ext === "pdf") { return "PDF"; }
+    if (mime.indexOf("text/") === 0 || mime.indexOf("json") >= 0) { return "TXT"; }
+    if (mime.indexOf("zip") >= 0 || mime.indexOf("compressed") >= 0) { return "ZIP"; }
+    return ext ? ext.slice(0, 4).toUpperCase() : "FILE";
+  }
+
+  function formatBytes(bytes) {
+    if (!bytes && bytes !== 0) { return ""; }
+    if (bytes < 1024) { return bytes + " B"; }
+    if (bytes < 1024 * 1024) { return Math.round(bytes / 1024) + " KB"; }
+    return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function attachedBytes() {
+    return attachedFiles.reduce(function (sum, item) { return sum + (item.size || 0); }, 0);
+  }
+
+  // The tile shown for one attachment, in the composer list and in the confirmation overlay alike,
+  // so the two can never drift into showing different things.
+  function fileTile(item, className) {
+    if (isImage(item.mimeType)) {
       const img = document.createElement("img");
-      img.className = "mb-pic-thumb";
-      img.src = pic.dataUrl;
-      img.alt = pic.name || "";
-      li.appendChild(img);
+      img.className = className + "-thumb";
+      img.src = item.dataUrl;
+      img.alt = item.name || "";
+      return img;
+    }
+    const box = document.createElement("span");
+    box.className = className + "-thumb " + className + "-glyph";
+    box.textContent = fileGlyph(item.mimeType, item.name);
+    box.title = item.mimeType || "";
+    return box;
+  }
+
+  function renderFiles() {
+    fileList.innerHTML = "";
+    attachedFiles.forEach(function (item, index) {
+      const li = document.createElement("li");
+      li.className = "mb-file";
+
+      li.appendChild(fileTile(item, "mb-file"));
 
       const name = document.createElement("span");
-      name.className = "mb-pic-name";
-      name.textContent = pic.name || "";
+      name.className = "mb-file-name";
+      name.textContent = item.name || "";
+      name.title = (item.name || "") + " · " + formatBytes(item.size);
       li.appendChild(name);
+
+      const size = document.createElement("span");
+      size.className = "mb-file-size";
+      size.textContent = formatBytes(item.size);
+      li.appendChild(size);
 
       const remove = document.createElement("button");
       remove.type = "button";
-      remove.className = "mb-btn mb-btn-icon mb-pic-remove";
+      remove.className = "mb-btn mb-btn-icon mb-file-remove";
       remove.textContent = "×";
-      remove.setAttribute("aria-label", t("pictures.remove"));
-      remove.title = t("pictures.remove");
+      remove.setAttribute("aria-label", t("files.remove"));
+      remove.title = t("files.remove");
       remove.addEventListener("click", function () {
-        attachedPictures.splice(index, 1);
-        renderPictures();
+        attachedFiles.splice(index, 1);
+        renderFiles();
       });
       li.appendChild(remove);
 
-      pictureList.appendChild(li);
+      fileList.appendChild(li);
     });
 
-    if (attachedPictures.length) {
-      note(pictureCount, t("pictures.count", { count: attachedPictures.length }), false);
+    if (attachedFiles.length) {
+      note(fileCount, t("files.count", { count: attachedFiles.length }), false);
     } else {
-      note(pictureCount, "", false);
+      note(fileCount, "", false);
     }
   }
 
-  async function onPicturesChosen(files) {
-    note(pictureError, "", true);
+  async function onFilesChosen(files) {
+    note(fileError, "", true);
     const chosen = Array.from(files || []);
     for (let i = 0; i < chosen.length; i += 1) {
       const file = chosen[i];
-      if (!file.type || file.type.indexOf("image/") !== 0) {
-        note(pictureError, t("err.pictureType"), true);
+      // No type check. Anything the user can pick, the queue can carry; the server applies the
+      // same two size limits and nothing else.
+      if (file.size > maxFileBytes) {
+        note(fileError, t("err.fileTooBig", { mb: Math.floor(maxFileBytes / (1024 * 1024)) }), true);
         continue;
       }
-      if (file.size > MAX_PICTURE_BYTES) {
-        note(pictureError, t("err.pictureTooBig"), true);
+      if (attachedBytes() + file.size > maxTotalFileBytes) {
+        note(
+          fileError,
+          t("err.fileTotalTooBig", { mb: Math.floor(maxTotalFileBytes / (1024 * 1024)) }),
+          true
+        );
         continue;
       }
-      if (attachedPictures.length >= MAX_PICTURES) {
-        note(pictureError, t("err.pictureCount"), true);
+      if (attachedFiles.length >= maxFiles) {
+        note(fileError, t("err.fileCount", { count: maxFiles }), true);
         break;
       }
       try {
         const dataUrl = await readFileAsDataUrl(file);
-        attachedPictures.push({ name: file.name, mimeType: file.type, dataUrl: dataUrl });
+        attachedFiles.push({
+          name: file.name,
+          mimeType: file.type,
+          size: file.size,
+          dataUrl: dataUrl,
+        });
       } catch (_e) {
-        note(pictureError, t("err.pictureRead"), true);
+        note(fileError, t("err.fileRead"), true);
       }
     }
-    renderPictures();
+    renderFiles();
     // Reset the input so choosing the same file again still fires a change event.
-    pictureInput.value = "";
+    fileInput.value = "";
   }
 
-  if (pictureInput) {
-    pictureInput.addEventListener("change", function (event) {
-      onPicturesChosen(event.target.files);
+  if (fileInput) {
+    fileInput.addEventListener("change", function (event) {
+      onFilesChosen(event.target.files);
     });
   }
 
@@ -1449,8 +1514,8 @@
     }
 
     // The app name is the task title (so the queue reads at a glance); the instruction and the
-    // new-app flag ride along in the payload the worker acts on. Attached pictures are posted as a
-    // top-level `pictures` array of data URLs, stored separately from the payload.
+    // new-app flag ride along in the payload the worker acts on. Attached files are posted as a
+    // top-level `files` array of data URLs, stored separately from the payload.
     const selectedModel = modelSelect ? modelSelect.value : "";
     const payload = { app: app.name, instruction: instruction };
     if (selectedModel) {
@@ -1460,9 +1525,9 @@
       payload.createApp = true;
     }
     pendingTask = { title: app.name, payload: payload, priority: 0 };
-    if (attachedPictures.length) {
-      pendingTask.pictures = attachedPictures.map(function (pic) {
-        return { dataUrl: pic.dataUrl, filename: pic.name };
+    if (attachedFiles.length) {
+      pendingTask.files = attachedFiles.map(function (item) {
+        return { dataUrl: item.dataUrl, filename: item.name };
       });
     }
 
@@ -1473,18 +1538,14 @@
     confirmApp.textContent = appName;
     confirmModel.textContent = model || t("option.anyModel");
     confirmInstruction.textContent = instruction;
-    confirmPics.innerHTML = "";
-    if (attachedPictures.length) {
-      attachedPictures.forEach(function (pic) {
-        const img = document.createElement("img");
-        img.className = "mb-confirm-pic";
-        img.src = pic.dataUrl;
-        img.alt = pic.name || "";
-        confirmPics.appendChild(img);
+    confirmFiles.innerHTML = "";
+    if (attachedFiles.length) {
+      attachedFiles.forEach(function (item) {
+        confirmFiles.appendChild(fileTile(item, "mb-confirm-pic"));
       });
-      confirmPicsWrap.hidden = false;
+      confirmFilesWrap.hidden = false;
     } else {
-      confirmPicsWrap.hidden = true;
+      confirmFilesWrap.hidden = true;
     }
     confirmOverlay.hidden = false;
     document.body.classList.add("mb-modal-open");
@@ -1548,14 +1609,19 @@
         appSelect.selectedIndex = 0;
       }
       persistApp(appSelect.value);
-      attachedPictures = [];
-      renderPictures();
-      note(pictureError, "", true);
+      attachedFiles = [];
+      renderFiles();
+      note(fileError, "", true);
       syncNewAppField();
       pendingTask = null;
       refresh();
     } else {
-      const message = (body && body.message) || t("add.failure", { status: status });
+      // A 413 comes from the platform's request cap (webapp/app.py), not from this app's own
+      // checks, so its body is a bare {error} with no `message` and its wording is about a file
+      // rather than a task. Name the real cause instead of showing a generic failure.
+      const message = status === 413
+        ? t("err.fileTotalTooBig", { mb: Math.floor(maxTotalFileBytes / (1024 * 1024)) })
+        : (body && (body.message || body.error)) || t("add.failure", { status: status });
       note(addNote, message, true);
     }
   });
@@ -2394,6 +2460,13 @@
     if (ok && body && typeof body.taskStaleTimeoutSeconds === "number") {
       staleTimeoutSeconds = body.taskStaleTimeoutSeconds;
     }
+    // Attachment limits, read from the server for the same reason: the browser must refuse what
+    // the server would refuse, and say so before a 40 MB upload rather than after it.
+    if (ok && body) {
+      if (typeof body.maxFiles === "number") { maxFiles = body.maxFiles; }
+      if (typeof body.maxFileBytes === "number") { maxFileBytes = body.maxFileBytes; }
+      if (typeof body.maxTotalFileBytes === "number") { maxTotalFileBytes = body.maxTotalFileBytes; }
+    }
   }
   // --- Clear the instruction ------------------------------------------------
   // Refilling the box with a fresh dictation meant select-all then delete, which is fiddly on a
@@ -2649,8 +2722,8 @@
     if (!tabs.stat.panel.hidden && statData) {
       renderStats();
     }
-    // Re-render the attached-pictures list so its remove labels and count pick up the new language.
-    renderPictures();
+    // Re-render the attached-files list so its remove labels and count pick up the new language.
+    renderFiles();
   }
 
   langButtons.forEach(function (btn) {

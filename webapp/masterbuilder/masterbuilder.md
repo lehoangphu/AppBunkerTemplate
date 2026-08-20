@@ -55,7 +55,7 @@ select or clear the visible page. Selection is retained across pages. For a sign
 one or more rows reveals an **Action** control with **Requeue**, **Mark as done** and **Remove** choices;
 applying one action posts all selected ids together, then refreshes every table. Requeue resets a task
 to `ready` and clears its run timestamps and measured usage; Mark as done sets `done` and stamps
-completion; Remove permanently deletes the task and its attached pictures after confirmation.
+completion; Remove permanently deletes the task and its attached files after confirmation.
 The pager shows the first page, the last page, the current page and
 its immediate neighbours, with `…` standing in for each skipped run — **never more than seven
 controls**, at any page count (see
@@ -194,8 +194,8 @@ So the report is stored and shown here too:
 - **The text is fetched on demand**, from `GET /api/tasks/{id}/report`. List and board responses
   carry only a `hasReport` boolean: a page can hold 50 rows, and shipping 50 free-form reports on
   every poll would put kilobytes on the wire to render a cursor change. That endpoint exists rather
-  than reusing `GET /api/tasks/{id}` because the latter hydrates every attached picture as a base64
-  data URL — megabytes of image to read a page of prose.
+  than reusing `GET /api/tasks/{id}` because the latter hydrates every attached file as a base64
+  data URL — megabytes of image or audio to read a page of prose.
 - **A task with no report explains itself.** Tasks completed before this existed, or by a worker
   that sent none, come back `200` with `report: null` and the panel says so. Returning `404` would
   make "no report" and "no such task" indistinguishable.
@@ -666,8 +666,8 @@ webapp/masterbuilder/
   speech.py                          # Azure Speech token minting for "Talk to edit" (key stays server-side)
   llm.py                             # gpt-5.6-luna (v1 Responses API) — shapes a dictated transcript into a task instruction
   mailer.py                          # the owner notification, over an acs_pool of two ACS email resources (primary preferred, backup on failure, automatic fail-back)
-  schema.py                          # masterbuilder_tasks + masterbuilder_task_pictures tables, lazy-created, race-tolerant, ADD COLUMN migrations
-  store.py                           # DB helpers: list_tasks, counts, page_tasks, stats (per app/user/day/week), add_task, get_task (hydrates pictures), claim_by_id, claim_next, complete_task, normalise_pictures
+  schema.py                          # masterbuilder_tasks + masterbuilder_task_pictures (any-type attachments) tables, lazy-created, race-tolerant, ADD COLUMN migrations
+  store.py                           # DB helpers: list_tasks, counts, page_tasks, stats (per app/user/day/week), add_task, get_task (hydrates attached files), claim_by_id, claim_next, complete_task, normalise_files
   templates/masterbuilder/index.html # dashboard: inlined loading screen (critical CSS + #mb-loading + bootstrap) then language toggle + Task builder (+ Talk to edit, confirm overlay) + Queue (selectable Pending/Running/Completed with bulk actions) + Stat tabs; static text tagged data-i18n*
   templates/masterbuilder/docs.html  # public guides, rendered from docs/*.md (extends base.html)
   docs/api.md                        # agent-facing API reference, published at /masterbuilder/docs
@@ -685,6 +685,7 @@ webapp/masterbuilder/
 ../tools/check_masterbuilder_email.py   # dev-only Playwright check: the ACS email failover banner (healthy / failed over / all down), plus the server-side rule that `serving` is null when every resource is cooling
 ../tools/check_masterbuilder_loading.py # dev-only Playwright check: the loading screen paints with no stylesheet, animates, clears, and the second load is served entirely from the service worker's boot cache
 ../tools/check_masterbuilder_paint.py  # dev-only Playwright check: the app stylesheet is non-render-blocking, first paint beats it, the screen lifts only once it has applied, and the failsafe frees the app when it never arrives
+../tools/check_masterbuilder_files.py  # dev-only: a task carries files of any type; `pictures` stays images-only for old clients; unknown types are named from the extension; the limits fit inside the 32 MB request cap
 ../static/sw.js                         # platform service worker — carries the opt-in `cache-boot-assets` message this app uses
 ../../.github/workflows/masterbuilder-watchdog.yml  # off-machine: fails every 15 min when the queue is stalled or backing up
 ```
@@ -918,7 +919,7 @@ Dashboard (human):
 | Method & path | Purpose | Success |
 | --- | --- | --- |
 | `GET /masterbuilder/` | The dashboard page | `200` HTML |
-| `GET /masterbuilder/config` | Capability flags the dashboard reads, and the agent-doc version a waiting agent watches | `200 {apiAuth, persists, talkToEdit, aiBackup, email, emailBackup, emailResources:[{name,role,endpoint,healthy,cooldownSeconds}], agentDocVersion, agentDocUrl, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting, queue:{ready, readyModels, readyOldestAgeSeconds, unservedModels, stalled}}` — `queue` degrades to nulls (never raises) so the tokenless stall signal survives a database outage; `emailResources` is what the pool learned from real sends, not a probe |
+| `GET /masterbuilder/config` | Capability flags the dashboard reads, and the agent-doc version a waiting agent watches | `200 {apiAuth, persists, talkToEdit, aiBackup, email, emailBackup, emailResources:[{name,role,endpoint,healthy,cooldownSeconds}], agentDocVersion, agentDocUrl, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting, maxFiles, maxFileBytes, maxTotalFileBytes, queue:{ready, readyModels, readyOldestAgeSeconds, unservedModels, stalled}}` — `queue` degrades to nulls (never raises) so the tokenless stall signal survives a database outage; `emailResources` is what the pool learned from real sends, not a probe; the three `maxFile*` numbers are the attachment limits the Task builder enforces client-side so it refuses exactly what the server would |
 | `POST /masterbuilder/speech/token` | Mint a short-lived Azure Speech token for in-browser dictation (same-origin/authorised) | `200 {token, region}`; `503`/`502` when Speech is unconfigured/unreachable |
 
 JSON API under `/masterbuilder/api` (all JSON):
@@ -927,9 +928,9 @@ JSON API under `/masterbuilder/api` (all JSON):
 | --- | --- | --- | --- |
 | `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt,heartbeatAt,agentId,staleCount,creditsUsed,costUsd,costMeasured}], count}` | `401`, `503` |
 | `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE, queue:{…}, waiting, email:{configured,backup,degraded,serving,resources:[…]}}` where `PAGE = {items:[…], total, page, pages, perPage}`, `queue` is the stall snapshot the Queue banner reads, and `email` is the ACS email pool's health the failover banner reads | `401`, `503` |
-| `POST /api/tasks/bulk` | Dashboard action for selected tasks. Body `{taskIds:[…], action:"requeue"|"complete"|"remove"}`; `requeue` resets tasks to `ready`, `complete` marks them `done`, and `remove` permanently deletes them with their attached pictures | `200 {action,count,tasks:[…]}` | `400 invalid_request`, `403 forbidden` (unsigned dashboard session when auth is enabled), `401`, `503` |
+| `POST /api/tasks/bulk` | Dashboard action for selected tasks. Body `{taskIds:[…], action:"requeue"|"complete"|"remove"}`; `requeue` resets tasks to `ready`, `complete` marks them `done`, and `remove` permanently deletes them with their attached files | `200 {action,count,tasks:[…]}` | `400 invalid_request`, `403 forbidden` (unsigned dashboard session when auth is enabled), `401`, `503` |
 | `GET /api/stats` | Aggregated statistics over the whole queue — powers the Stat tab | `200 {totals:{ready,running,done,total,apps,users,avgCompleteSeconds,costUsd,costRateUsdPerHour}, byApp:[{app,total,ready,running,done,cost}], byUser:[{user,total,done,cost}], byDay:[{date,created,completed}], byWeek:[{week,created,completed}]}`; `cost`/`costUsd` are USD priced from task runtime (see [Task cost](#task-cost)); time buckets are UTC (day series capped to the last 60, week series to the last 26) | `401`, `503` |
-| `POST /api/tasks` | Create a task (optionally with attached pictures) | `201 {taskId,title,payload,priority,status,createdAt,pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `503` |
+| `POST /api/tasks` | Create a task (optionally with attached files of any type) | `201 {taskId,title,payload,priority,status,createdAt,files:[…],pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `413` (over the site-wide 32 MB request cap), `503` |
 | `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
 | `DELETE /api/tasks/{taskId}` | **Claim by id.** Atomic `ready → running`, returns the task | `200 {taskId, task:{…}}` | **`404 {error:"not_found", taskId}`** already claimed/gone; `401`, `503` |
 | `POST /api/agents/{agentId}/wait` | **The agent's one call.** Upserts the registration, refreshes every task the agent holds, then **long-polls** until a claimable task exists and claims it atomically. Body `{name, model, waitSeconds?}` (`waitSeconds` clamped to `[0, waitMaxSeconds]`) | **Always `200`** `{agent, task\|null, taskId\|null, reason, ready, claimable, readyModels, readyOldestAgeSeconds, unservedModels, liveAgentModels, stalled, waiting, warning?, heartbeatEverySeconds, taskStaleTimeoutSeconds, agentDocVersion}`; `reason` ∈ `claimed`/`timeout`/`busy`/`no-wait` | `400 invalid_request` (missing `name`/`model`, non-numeric `waitSeconds`), `401`, `503` |
@@ -938,9 +939,9 @@ JSON API under `/masterbuilder/api` (all JSON):
 | `POST /api/tasks/{taskId}/heartbeat` | **"Still working this."** Refreshes a **running** task's `heartbeat_at`; optional body `{agentId}` is recorded on the task | `200 {taskId, task:{…}}` | **`404`** if the task is not running (completed, or already requeued as stale — the worker must stop); `400 invalid_request` (bad `agentId`); `401`, `503` |
 | `POST /api/tasks/reclaim-stale` | **Requeue abandoned tasks now.** Runs the stale sweep on demand; optional body `{timeoutSeconds}` (≥ one heartbeat interval) overrides the silence threshold | `200 {reclaimed:[{task}], count, timeoutSeconds}` | `400 invalid_request` (non-numeric or below one heartbeat interval); `401`, `503` |
 | `POST /api/tasks/{taskId}/complete` | **Finish.** Atomic `running → done`; optional body `{creditsUsed, tokensUsed, report, model, agentId}` records real Azure AI spend, the worker's completion report, and the exact model that completed the task | `200 {taskId, task:{…}}` | `400 invalid_request` (bad `creditsUsed`/`tokensUsed`/`report`/`model`/`agentId`); **`403`** if the supplied model disagrees with the registered agent; **`404`** if it was not running (completed, gone, requeued as stale, or an unknown `agentId` was named); `401`, `503` |
-| `GET /api/tasks/{taskId}/report` | The worker's completion report — what the dashboard shows on a double-click, so the email is not the only copy. Its own route because `GET /api/tasks/{id}` hydrates every picture as base64 | `200 {taskId, title, app, owner, instruction, status, model, createdAt, claimedAt, completedAt, report\|null, hasReport}` | **`404`** no such task (a task with *no* report is a `200` with `report: null`); `401`, `503` |
+| `GET /api/tasks/{taskId}/report` | The worker's completion report — what the dashboard shows on a double-click, so the email is not the only copy. Its own route because `GET /api/tasks/{id}` hydrates every attached file as base64 | `200 {taskId, title, app, owner, instruction, status, model, createdAt, claimedAt, completedAt, report\|null, hasReport}` | **`404`** no such task (a task with *no* report is a `200` with `report: null`); `401`, `503` |
 | `POST /api/tasks/{taskId}/notify` | **Email the owner**, server-side, through the ACS email pool — primary preferred, backup only when the primary is not answering. Body `{report, subject?, to?}` (`report` required; recipient defaults to the task's `payload.owner`, subject to the task's title) | `200 {taskId, to, subject, status:"accepted", messageId, resource, role, failedOver, email:{…}}` — **`accepted`, never `sent`**: ACS taking the message is not delivery (`agent.md` §6.1), and `messageId` is the `CorrelationId` to trace it by | `400 invalid_request` (missing/non-string `report`), `400 no_recipient` (no owner and no `to`), **`404`** no such task, **`503 email_unavailable`** (nothing configured → use the machine skill), **`502 email_failed`** (every resource tried and none answered → say so in the report), `401` |
-| `GET /api/tasks/{taskId}` | Inspect without claiming — returns the task **with its description and all attached pictures** | `200 {taskId, task:{…, pictures:[{mimeType,filename,dataUrl}]}}` | `404 not_found`, `401`, `503` |
+| `GET /api/tasks/{taskId}` | Inspect without claiming — returns the task **with its description and every attached file** | `200 {taskId, task:{…, files:[{mimeType,filename,sizeBytes,dataUrl}], pictures:[…the image subset…]}}` | `404 not_found`, `401`, `503` |
 | `GET /docs` | **Public** — the API reference rendered as HTML (no token) | `200 text/html` | `404` if the source is missing |
 | `GET /docs/{name}` | **Public** — `<name>.md` serves raw Markdown, a bare `<name>` serves rendered HTML. Allowlisted to `api` and `agent` | `200 text/markdown` / `200 text/html` | `404` for anything not in the allowlist |
 
@@ -950,10 +951,11 @@ JSON API under `/masterbuilder/api` (all JSON):
   `payload`, if present, must be a JSON object (defaults to `{}`); `priority`, if present, must be an
   integer (bools rejected; defaults to `0`). When `payload.instruction` is a non-empty string the
   server stamps `payload.taskTitle` with an auto-generated short title (see
-  [Auto-generated task titles](#auto-generated-task-titles)). `pictures`, if present, must be a list
-  (≤ 12) of image base64 data URLs — each a `data:image/…;base64,…` string or a `{dataUrl, filename}`
-  object, each under 8 MB decoded — normalised by `store.normalise_pictures` (a bad picture is a
-  `400`, never a 500) and stored in the child pictures table.
+  [Auto-generated task titles](#auto-generated-task-titles)). `files` (or its older name `pictures`),
+  if present, must be a list (≤ 12) of base64 data URLs of **any type** — each a
+  `data:<mime>;base64,…` string or a `{dataUrl, filename}` object, each under 16 MB decoded and
+  20 MB in total — normalised by `store.normalise_files` (a bad file is a `400`, never a 500) and
+  stored in the child attachments table.
 - **Semantics:** claiming is **at-most-once per transition**, and a claim is now a **lease**. A worker
   must heartbeat every `taskHeartbeatIntervalSeconds` (10 min); a running task silent for
   `taskStaleTimeoutSeconds` (30 min) is swept back to `ready` for another agent — see
@@ -1053,36 +1055,84 @@ never completed, silently lost. A claim is therefore a **lease**, not a permanen
   Running to Pending is explained before it happens. Both are i18n-tagged (EN/VI); the timeout the
   browser compares against comes from `/config`, not a hardcoded 30.
 
-### Attached pictures — `masterbuilder_task_pictures`
+### Attached files — `masterbuilder_task_pictures`
 
-A task can carry any number of pictures (screenshots, mockups, photos) alongside its text
-description. They live in a **child table**, one row per picture, rather than in the JSON payload —
-that keeps the payload, and the list/board/claim responses that echo it, small, while a picture blob
-is fetched only by the retrieval endpoint that asks for it.
+A task can carry any number of **files of any type** (screenshots, mockups, a voice memo, a
+specification PDF, a log) alongside its text description. They live in a **child table**, one row
+per file, rather than in the JSON payload — that keeps the payload, and the list/board/claim
+responses that echo it, small, while a blob is fetched only by the retrieval endpoint that asks for
+it.
+
+**The table is still named `…_task_pictures` because attachments began as images-only.** Renaming it
+would mean migrating every existing row for a name only `store.py` ever spells, so the name stayed
+and the meaning widened; `mime_type` is what tells a photo from an mp3. Nothing in the schema
+changed when file support landed — the widening is entirely in validation and in what the API calls
+things.
 
 | Column | Type | Notes |
 | --- | --- | --- |
 | `id` | `Integer` PK (autoincrement) | surrogate key |
 | `task_id` | `String(64)` NOT NULL, indexed | FK → `masterbuilder_tasks.task_id` `ON DELETE CASCADE` |
-| `position` | `Integer` NOT NULL | preserves the order pictures were attached (default `0`) |
-| `mime_type` | `String(128)` NOT NULL | the image MIME type (default `image/png`) |
-| `filename` | `String(255)` NULL | original filename, or `NULL` |
-| `data` | `Text` NOT NULL | image bytes, base64-encoded (no `data:` prefix), backend-neutral like `payload` |
+| `position` | `Integer` NOT NULL | preserves the order files were attached (default `0`) |
+| `mime_type` | `String(128)` NOT NULL | any MIME type (default `application/octet-stream`) |
+| `filename` | `String(255)` NULL | original **basename**, or `NULL` — any path is stripped on the way in |
+| `data` | `Text` NOT NULL | file bytes, base64-encoded (no `data:` prefix), backend-neutral like `payload` |
 | `created_at` | `DateTime(timezone=True)` NOT NULL | server time (UTC) when attached |
 
-- **Ingestion.** `POST /api/tasks` accepts an optional `pictures` array — each item a
-  `data:image/…;base64,…` string or a `{dataUrl, filename}` object. `store.normalise_pictures`
-  validates them (image-only, ≤ 12, each < 8 MB decoded; a `PictureError` → `400`) and strips each
-  to `{mimeType, filename, data(base64)}`. `store.add_task` writes the task and all of its pictures
-  in **one transaction**, so a task never lands with a partial set.
+- **Ingestion.** `POST /api/tasks` accepts an optional `files` array — each item a
+  `data:<mime>;base64,…` string or a `{dataUrl, filename}` object. `pictures` is the older name for
+  the same field and is still accepted, so a client written before this keeps working.
+  `store.normalise_files` validates them (**any type**, ≤ `MAX_FILES` 12, each < `MAX_FILE_BYTES`
+  16 MB decoded, and < `MAX_TOTAL_FILE_BYTES` 20 MB decoded across the task; a `FileError` → `400`)
+  and strips each to `{mimeType, filename, data(base64), sizeBytes}`. `store.add_task` writes the
+  task and all of its files in **one transaction**, so a task never lands with a partial set — but
+  as **one INSERT per file**, because the engine sets a 5 s `statement_timeout` and a dozen 16 MB
+  attachments batched into a single statement would share one 5 s budget.
+- **Why the type check went away.** The queue only stores an attachment and hands it back to the
+  worker that claimed the task; the bytes are never executed or rendered by the server. Restricting
+  them to images was the one thing stopping a task from carrying the recording or specification it
+  is *about*, and the size caps — not the file type — are what keep it safe.
+- **Two limits, and the second is not free to choose.** Attachments arrive base64-encoded inside one
+  JSON body, which inflates them by 4/3, and `webapp/app.py` caps a request at 32 MB
+  (`MAX_CONTENT_LENGTH`, a site-wide number this app does not own). The real ceiling on decoded
+  bytes in one task is therefore ~24 MB; `MAX_TOTAL_FILE_BYTES` is **20 MB** so the limit this app
+  states is one a caller can actually reach. Above it, Werkzeug 413s the request before any check
+  here runs — the browser applies the same 20 MB total before uploading, and maps a `413` to the
+  same "all files together must be under 20 MB" message, so the platform cap can never surface as
+  an unexplained failure.
+- **Unknown types are guessed from the extension.** A browser reports an empty type, or the generic
+  `application/octet-stream`, for anything the OS has no association for — Chromium substitutes the
+  latter — so both are treated as "unknown" and fall through to `mimetypes` plus a small table
+  (`store._EXTRA_TYPES`) covering what the standard library misses (`.md`, `.m4a`, `.srt`, `.heic`,
+  `.yaml`…). `mimetypes` reads the Windows registry, so without that table the same file identifies
+  on one host and not another.
 - **Retrieval.** `store.get_task` (behind `GET /api/tasks/{taskId}`) hydrates the task with a
-  `pictures` list of `{mimeType, filename, dataUrl}`, ordered by `position`, each `dataUrl` a
-  browser-ready `data:<mime>;base64,<bytes>` URL rebuilt from the stored bytes. A task with no
-  pictures returns `"pictures": []`. The list/board/claim responses deliberately omit the blobs.
-- **Dashboard.** The Task builder has an "Add pictures" control (`<input type="file" accept="image/*"
-  multiple>`); chosen images are read to base64 data URLs in the browser, shown as a removable
-  thumbnail strip, previewed in the confirm overlay, and posted as the `pictures` array. All static
-  text is i18n-tagged (EN/VI).
+  `files` list of `{mimeType, filename, sizeBytes, dataUrl}`, ordered by `position`, each `dataUrl` a
+  browser-ready `data:<mime>;base64,<bytes>` URL rebuilt from the stored bytes. It **also** returns
+  `pictures` — the *image subset* of that same list — so a reader written before general
+  attachments sees exactly what it saw before, rather than being handed an mp3 it will try to render
+  in an `<img>`. A task with no files returns `[]` for both. The list/board/claim responses
+  deliberately omit the blobs.
+- **Dashboard.** The Task builder has an "Add files" control (`<input type="file" multiple>`, with
+  **no `accept` filter**); chosen files are read to base64 data URLs in the browser, shown as a
+  removable tile strip — an image previews itself, anything else gets a glyph naming its type
+  (`PDF`, `♪`, `ZIP`, the extension) plus its name and size — previewed the same way in the confirm
+  overlay, and posted as the `files` array. The browser reads `maxFiles`, `maxFileBytes` and
+  `maxTotalFileBytes` from `/config` rather than hardcoding them, so it refuses exactly what the
+  server would. All static text is i18n-tagged (EN/VI).
+
+**Verifying it** (24 assertions against the real routes and local Postgres, no browser needed):
+
+```powershell
+python app.py                                    # in another shell, e.g. PORT=9003
+python tools\check_masterbuilder_files.py http://127.0.0.1:9003
+```
+
+It asserts the four ways widening this goes wrong: an old client posting `pictures` still works and
+still gets images-only back; a browser's empty and `application/octet-stream` types both fall
+through to the extension; the per-task total is small enough to be reachable inside the 32 MB
+request cap once base64-inflated; and a filename with a path in it is reduced to its basename. It
+creates its tasks and removes them again, so it leaves the queue as it found it.
 
 ## Degradation matrix (a missing capability disables only itself)
 

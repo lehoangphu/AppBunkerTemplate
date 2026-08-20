@@ -199,6 +199,12 @@ def register_api(bp) -> None:
             waitDefaultSeconds=store.WAIT_DEFAULT_SECONDS,
             maxWaiters=store.MAX_WAITERS,
             waiting=store.waiting_count(),
+            # What the Task builder may attach to a task. Published so the browser enforces the
+            # same limits the server does, and reports them in its own words instead of letting a
+            # user upload a 40 MB file only to be told 400 after the upload.
+            maxFiles=store.MAX_FILES,
+            maxFileBytes=store.MAX_FILE_BYTES,
+            maxTotalFileBytes=store.MAX_TOTAL_FILE_BYTES,
             queue=queue,
         )
 
@@ -489,17 +495,21 @@ def register_api(bp) -> None:
         if isinstance(instruction, str) and instruction.strip():
             payload["taskTitle"] = llm.generate_title(instruction)
 
-        # Optional pictures attached alongside the description. Validated and normalised here (bad
-        # input is a 400, never a 500); stored in the child table, not the payload, so the queue's
-        # list/board/claim responses stay small and only the retrieval endpoint returns the blobs.
+        # Optional files attached alongside the description — pictures, an mp3, a PDF, anything.
+        # Validated and normalised here (bad input is a 400, never a 500); stored in the child
+        # table, not the payload, so the queue's list/board/claim responses stay small and only the
+        # retrieval endpoint returns the blobs. `pictures` is the older name for the same field and
+        # is still accepted, so a client written before this stays working.
         try:
-            pictures = store.normalise_pictures(data.get("pictures"))
-        except store.PictureError as exc:
+            attachments = store.normalise_files(
+                data["files"] if "files" in data else data.get("pictures")
+            )
+        except store.FileError as exc:
             return _error("invalid_request", str(exc), 400)
 
         try:
             task = store.add_task(
-                title=title.strip(), payload=payload, priority=priority, pictures=pictures
+                title=title.strip(), payload=payload, priority=priority, files=attachments
             )
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
