@@ -7883,3 +7883,36 @@ from its birth data; deleting it returns the reading to an unsaved chart and emp
 A server-side round trip covers the ownership rule the browser cannot: the profile is listed, opened,
 renamed and deleted for its owner, is **404** for a second account and absent from that account's
 list, and **401** when signed out.
+
+### The guard that keeps it there — `tools/check_fate_reader_user_profiles.py`
+
+The verification above was driven by hand, once. That is exactly the shape of assurance that let this
+defect exist in the first place: **nothing about saving lives in the presentation layer, so nothing
+about saving breaks when a presentation layer is replaced.** It only goes *absent*, silently, while
+`store.py`, the `fate_reader_charts` table and every `/api/saved…` route keep passing their own
+tests. A second cutover would lose it again the same way, and the same way nobody would notice.
+
+So the round trip is now a committed check that runs in seconds, and it asserts both halves together
+— the controls on the page *and* the ownership rule behind them — because either alone is the bug:
+
+```powershell
+python webapp\tools\check_fate_reader_user_profiles.py
+```
+
+**24 checks.** On the HTML the app actually serves with the flag on (not a template read from disk):
+the gate's `#fru-saved` list and the reading's `#fru-save` panel are present control by control, so a
+failure names the one that went missing; `#fru-back` exists, because without it a profile can be
+saved but never re-opened without a page reload; sign-in is `target="_top"`; both panels are styled.
+On the client: it calls `GET|POST /api/saved` and `GET|PATCH|DELETE /api/saved/<id>` — the endpoints
+that already existed, so a second UI cannot quietly grow a second API — and it reads `/config` and
+`/auth/me`, which is what makes the panels disappear entirely where saving is unconfigured. Then a
+live round trip: signed out is `401` on both list and save; the owner can save, list, open, rename
+and delete; and a second account gets `404` on open, rename and delete and does not see it listed.
+
+Two details are deliberate. It stubs `cache.warm_saved_chart`, because an ownership test has no
+business spending model credits on a reading it never reads. And it deletes its own row in a
+`finally`, because the database it runs against is the real one.
+
+It needs `DATABASE_URL` and `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`; without them it reports that
+it could not run rather than passing vacuously — a suite that goes quiet when its subject is
+unconfigured is the same silence in miniature.
