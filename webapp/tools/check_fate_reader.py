@@ -1293,7 +1293,7 @@ def check_ruleset_declaration() -> None:
         "modules" in tuvi.ruleset() and tuvi.ruleset()["noRuleBehaviour"] == synthesis.NO_SYNTHESIS_RULE,
         "ruleset: lá số không mang bảng module nguồn / hành vi khi không có rule",
     )
-    stamp = pdf._ruleset_stamp()
+    stamp = pdf.ruleset_stamp()
     check(
         synthesis.RULESET_ID in stamp and "FR_CROSS_SOURCE_SYNTHESIS_2.1" in stamp,
         "ruleset: dấu ruleset trên PDF không nêu đủ id và chính sách tổng hợp",

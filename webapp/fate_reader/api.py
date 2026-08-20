@@ -24,7 +24,7 @@ from . import (
     authority, bazi_states, bazi_synthesis, cache, canon, claims, compare, composition_registry,
     llm, mailer, pattern_engine_v2,
     pattern_registry_v2 as v2, patterns, pdf, qualification, reading_v2, speech, store, synthesis,
-    ten_gods, translate, tuvi, user_reading,
+    ten_gods, translate, tuvi, user_pdf, user_reading,
 )
 
 _log = logging.getLogger(__name__)
@@ -1462,18 +1462,89 @@ def register_api(bp) -> None:
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         return jsonify(payload)
 
+    def _reading_year(data: dict, chart) -> int | None:
+        """The viewing year for the export: what the page asked for, else the chart's own.
+
+        ``chart["viewYear"]`` is an object (``{year, age, …}``), so the plain ``int()`` fallback in
+        :func:`user_reading.build` cannot read it — which is why the year is resolved here and passed
+        in explicitly rather than left to be discovered.
+        """
+        for candidate in (data.get("year"),
+                          ((chart or {}).get("viewYear") or {}).get("year")
+                          if isinstance(chart, dict) else None):
+            try:
+                if candidate not in (None, ""):
+                    return int(candidate)
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    def _render_user_reading_pdf(data: dict, lang: str) -> tuple[bytes, str]:
+        """The exported file, composed from **the reading on the reader's screen**.
+
+        This is the whole of "the PDF must be what the website shows". The page renders
+        :mod:`user_reading`; so does this, from the same ``build`` call with the same chart and the
+        same viewing year, and :mod:`user_pdf` walks that payload in the order the page paints it.
+
+        **There is no fallback to the technical report here, deliberately.** Substituting it on
+        failure is what produced the defect: a reader got a document they had never seen, in a
+        different order, with no indication that anything had been swapped. A failed export says so
+        and can be retried; a silently different document cannot even be noticed.
+        """
+        chart = data.get("chartData")
+        if not isinstance(chart, dict):
+            raise _PdfBuildError(400, "invalid_request", _MSG[lang]["pdf_empty"])
+        try:
+            document = authority.build_authoritative_composition(
+                chart, year=_reading_year(data, chart))
+        except authority.AuthorityError as exc:
+            _log.exception("fate_reader: user-reading PDF composition failed")
+            raise _PdfBuildError(502, "report", _MSG[lang]["report_fail"]) from exc
+        except _CHART_ERRORS as exc:
+            raise _PdfBuildError(400, "invalid_request", _MSG[lang]["pdf_empty"]) from exc
+        if document is None:
+            # OLD is authoritative, so there is no user reading to export — and the page cannot
+            # render one either (``/api/user-reading`` answers 409). The caller falls back to the
+            # old document, which on that pipeline *is* what the reader is shown.
+            return b"", ""
+        try:
+            reading = user_reading.build(chart, year=_reading_year(data, chart), report=document)
+        except (authority.AuthorityError, user_reading.UserReadingError) as exc:
+            _log.exception("fate_reader: user-reading PDF build failed")
+            raise _PdfBuildError(502, "report", _MSG[lang]["report_fail"]) from exc
+        except _CHART_ERRORS as exc:
+            raise _PdfBuildError(400, "invalid_request", _MSG[lang]["pdf_empty"]) from exc
+        body = user_pdf.build_document(reading.user_payload(), data)
+        try:
+            blob = pdf.build(body)
+        except pdf.PdfError as exc:
+            raise _PdfBuildError(400, "invalid_request", _MSG[lang]["pdf_empty"]) from exc
+        except Exception as exc:  # noqa: BLE001 - a layout/font failure must degrade, never 500
+            raise _PdfBuildError(502, "pdf", _MSG[lang]["pdf_fail"]) from exc
+        return blob, str(document.get("framework") or "")
+
     def _render_report_pdf(data: dict, lang: str) -> tuple[bytes, str]:
-        """Compose the authoritative report for ``data`` and render it to PDF bytes.
+        """Compose the document for ``data`` and render it to PDF bytes.
 
         Shared by ``/api/export-pdf`` (which returns the file) and ``/api/share-email`` (which
         attaches it), so the downloaded file and the emailed one are the same bytes from the same
         pipeline. Two routes each doing their own compose is exactly how a page on NEW and a PDF on
         OLD ship together unnoticed (§3, §4, §9) — one builder means they cannot disagree.
 
+        **Which document depends on which page the reader is on**, and that is the point. With the
+        user-reading presentation live — production's state — the export is that reading, section for
+        section (:func:`_render_user_reading_pdf`). With it off, the page *is* the technical
+        presentation and the export stays the technical report, unchanged. One rule, read once:
+        export what is on screen.
+
         Raises :class:`_PdfBuildError` carrying the HTTP shape the caller should report.
         """
         if not pdf.is_available():
             raise _PdfBuildError(503, "unavailable", _MSG[lang]["pdf_off"])
+        if authority.user_reading_ui_enabled():
+            blob, framework = _render_user_reading_pdf(data, lang)
+            if blob:
+                return blob, framework
         try:
             # One call, one decision. Note what this does *not* do: read the flag. It asks the
             # router and branches on the answer, so the PDF cannot end up on a different pipeline
@@ -1515,19 +1586,20 @@ def register_api(bp) -> None:
 
     @bp.route("/api/export-pdf", methods=["POST"])
     def export_pdf():
-        """Render the sections the reader ticked as a PDF file and return it as a download.
+        """Render the reading the reader is looking at as a PDF file and return it as a download.
 
         Body: ``{ title, subtitle, note?, noteLabel?, footer?, chartCaption?, sections: [{title,
-        lines: [...]}], chart?, chartData?, lang }`` — the *same* rows the share-email renderers
-        consume, so the PDF and the email are one document in two skins. ``chart`` is an optional
-        ``data:image/png;base64,…`` URL drawn on a page of its own, and ``chartData`` is the chart
-        object itself, which lets the document gate below check the assembled reading as a whole.
+        lines: [...]}], chart?, chartData?, year?, lang }``. ``chart`` is an optional
+        ``data:image/png;base64,…`` URL drawn on a page of its own, ``chartData`` is the chart object
+        itself — the one field the document is actually composed from — and ``year`` is the viewing
+        year the page is showing, so the export cannot land on a different one.
 
-        **The pipeline is chosen here by the same router the page uses**, never by the posted rows.
-        Under ``NEW_FRAMEWORK_V1`` the ``sections`` in the body are discarded and the document is
-        recomposed from ``chartData``: a PDF built from rows the browser assembled would be the
-        browser choosing the pipeline, and it is exactly how a page on NEW and a PDF on OLD would
-        ship together unnoticed (§3, §4, §9).
+        **The document is chosen here, by the same router the page uses**, never by the posted rows.
+        With the user-reading presentation live the file is that reading, in the page's own order;
+        otherwise it is the authoritative report, as before. Either way the ``sections`` in the body
+        are discarded: a PDF built from rows the browser assembled would be the browser choosing the
+        pipeline, and it is exactly how a page on NEW and a PDF on OLD would ship together unnoticed
+        (§3, §4, §9).
 
         Answers 503 when the renderer is unavailable and 400 when nothing was selected, per the
         platform degradation rule — never a 500.

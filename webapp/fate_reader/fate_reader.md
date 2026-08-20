@@ -23,7 +23,8 @@ webapp/fate_reader/
   api.py                            # JSON API: /config, /speech/token, /api/chart, /api/translate, /api/interpret, /api/interpret/group, /api/dai-van, /api/dai-van/periods, /api/dai-van/part, /api/dai-van/detail, /api/synthesis, /api/validate, /api/chat, /api/voice, /api/share-email, /api/report, /api/export-pdf, /api/saved (incl. .../<id>/progress), /api/compare-targets, /api/compare, /api/compare/detail
   authority.py                      # ROUTE AUTHORITY — the ONE place that decides which report pipeline is served. active_pipeline() is the single reader of FATE_READER_NEW_FRAMEWORK for routing purposes (api.py re-exports the two names as aliases, never a second decision), and build_authoritative_report() is the single entry point every user-facing report path goes through: /api/report for the page and /api/export-pdf for the file, so the two can never end up on different pipelines. The OLD pipeline is passed IN as old_document rather than reimplemented, which is what makes flag-off output provably the pre-wiring code path. Fails CLOSED under flag ON — AuthorityError, never a silent fall back to OLD_REPORT, because a hidden fallback makes authority unverifiable and rollback is a visible flag instead. Carries no astrology: semantic_snapshot_id and provenance_hash are untouched and the flag is deliberately not folded into them
   mailer.py                         # Azure Communication Services email (ACS_EMAIL_*) for the "share by email" panel; separate ACS resource from MeetingApp's chat/calling
-  pdf.py                            # the PDF renderer behind /api/export-pdf (fpdf2 + the embedded DejaVu font)
+  pdf.py                            # the PDF renderer behind /api/export-pdf (fpdf2 + the embedded DejaVu font). Rows are prefixed with marks it draws as styling: ▸ card title, ▹ block sub-heading, ★ card headline, ¶ prose paragraph, ◆/◈/◇/◊ the tinted Nói gọn panel, anything else a bullet. `stamp: False` moves the ruleset stamp off the cover (the reader's export carries it under Phương pháp & nguồn instead)
+  user_pdf.py                       # THE EXPORT IS THE PAGE: composes the PDF document from UserReading.user_payload() — the same object the browser renders — in the same order fate_reader_user.js paints it. Cards are written opened (the deep body, not the collapsed face, because on screen the two are alternatives), nothing the page does not render is added, and prose stays prose. Guarded by tools/check_fate_reader_pdf_matches_page.py
   lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude (by date, and by Julian date for solving term instants)
   tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
   relations.py                      # CANONICAL EARTHLY BRANCH RELATIONS: the one table for quan hệ địa chi — lục hợp / lục xung / tam hợp / lục hại / tương hình (tam hình, vô lễ, tự hình) / tương phá — with a declared precedence, a participants[] group model (1–3 branches, so tự hình and tam hình are expressible), directed edges where the doctrine has them, MEMBERSHIP / PARTIAL / COMPLETE formations evaluated against named occurrences, a versioned + content-hashed registry contract (35 groups, counts asserted), and the two questions kept apart: resolve_pair_relations (membership) vs resolve_group_status → RelationGroupMatch (completion on DISTINCT members, delegating to formation_for so there is one completion algorithm). Consumers read view()/relation_codes(), never the headline alone. Imports nothing but the branch names, so every layer can read it
@@ -93,7 +94,8 @@ webapp/tools/
   fate_reader_hotfix_package.py     # dev-only: the cutover hotfix and its proof — --freeze captures every sweep chart's semantic_snapshot_id / provenance_hash / component hashes BEFORE a change, --package re-captures and diffs them (only "could not build" → "builds" is allowed to move), --sort-regression is §3's missing-requirement ordering cases including their behaviour against the pre-hotfix expression, and --assemble combines the regenerated audit and the hotfix package into one delivery with a DERIVED rerun verdict
   fate_reader_route_authority.py    # dev-only: the ROUTE AUTHORITY evidence package — serves the seven smoke charts through the real Flask app with FATE_READER_NEW_FRAMEWORK off and then on, and compares what came back: the report route and the PDF route both switch, /config agrees with both, flag-off PDFs are identical to the pre-wiring code path over every byte except the render timestamp, flag-on output equals the frozen NEW build (ids, section set, 8 sections, 10 topics, decade + annual), cache keys cannot cross the pipeline boundary, rollback runs 0 → 1 → 0 in one process, and routing mutations M1–M8 are killed. Writes the 14-file package and a COMPUTED verdict. Never leaves the flag on
   check_fate_reader_user_reading.py # dev-only: the PRESENTATION regression — that the user reading is a presentation layer. Binds the audit snapshot/provenance/framework, proves the presentation flag changes no semantics AND no content, zero engine tokens in reader text, no report internals in the payload, the §6 card set, evidence present but never open by default, the current period prioritised, and (since USER_READING_V2) zero unexplained methodology hits in levels 1–2, zero fact counts, Tử Vi vocabulary intact, no takeaway without claims, and every moved sentence landing in level 3. --grid N runs the build+lint sweep
-  check_fate_reader_export.py       # dev-only: the EXPORT regression on the routes — /api/export-pdf still renders after the builder was extracted, /api/share-email with attachPdf attaches THAT SAME document (asserted by size ratio, not byte equality: the report embeds a build timestamp), a missing renderer still sends the mail with pdfAttached:false, and a bad address is refused before anything is composed. Replaces mailer.send, so nothing is delivered and no ACS resource is touched. Verified under both OLD_REPORT and NEW_FRAMEWORK_V1
+  check_fate_reader_pdf_matches_page.py # dev-only: the EXPORT-FIDELITY regression — that the exported PDF *is* the reading on the page. Asserts the bands are identity + the feed's sections in the page's order + the closing note + the method sheet; that every string the page can render is in the file (661 on the fixture, by substring, since a collapsed card's short reading is one sentence of a deep paragraph); that no report section id or composition version leaks into the reading body (the method sheet is exempt, it is where they belong); and that the composed document renders and matches the route's bytes. The page-side extractor is written from the JS, not from user_pdf, so the check cannot pass by agreeing with itself
+  check_fate_reader_export.py       # dev-only: the EXPORT regression on the routes — /api/export-pdf still renders after the builder was extracted, /api/share-email with attachPdf attaches THAT SAME document (asserted by size ratio, not byte equality: the report embeds a build timestamp), a missing renderer still sends the mail with pdfAttached:false, and a bad address is refused before anything is composed. Replaces mailer.send, so nothing is delivered and no ACS resource is touched. Verified under both OLD_REPORT and NEW_FRAMEWORK_V1, and under both presentations
   check_fate_reader_export_ui.py    # dev-only (Playwright, not in requirements.txt): the EXPORT regression on the PAGE, which is the half that actually broke — the block is absent on the doorway, present once a reading renders, and compareDocumentPosition proves it sits AFTER the card feed; clicking "Tạo file PDF" catches a real %PDF download; every input is >= 16px (the iOS focus-zoom floor); a bad address is refused in the page. Deliberately never clicks "Gửi email" — a check that mails somebody every run is a check people stop running
   check_fate_reader_loading.py      # dev-only (Playwright, not in requirements.txt): the LOADING regression — that a reading load is a named, moving checklist rather than a spinner. Drives a real load at 390x844 and asserts the whole nine-entry plan is named while the first call is still in flight, no label names an internal stage (57), chart runs before reading, NEVER more than one entry is in progress at once, the box reaches the feed still carrying its ticks, every entry settles, the count climbs, the box goes only after the last entry moves, the level-3 step is named after its card and reaches ready, and the saved-profile route still builds one. Records transitions with a MutationObserver, because the section entries settle in milliseconds and any sampler catches the list mid-cascade and calls a perfect load broken
   fate_reader_user_content_pass.py  # dev-only: the USER_READING_V2 audit package — the interpretation coverage matrix DERIVED from claims.claim_class / interpretation_publishable (never from prose), the level 1 and level 2 content audits, the methodology move map (moved-from AND landed-in, because only the pair means it was moved rather than deleted), the Nói gọn and Bát Tự copy audits, the semantic diff, the N-chart sweep, and a COMPUTED verdict answering §22's bottleneck question. --baseline reads the V1 measurement so the before/after table is two measurements rather than one and a memory
@@ -580,7 +582,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | POST | `/fate_reader/api/voice` | Tidy a dictated chat transcript into one clear question with luna | 200 `{text}` | 400 · 502 `llm` · 503 `unavailable` |
 | POST | `/fate_reader/api/share-email` | Email a reading to someone. Body: `{to, subject?, html, text?, chart?, lang}` plus, since `USER_READING_MODE` got its export block back, `{attachPdf?, chartData?, pdfName?, title?, subtitle?, note?}` — with `attachPdf` **the authoritative report is composed and attached as a PDF**, by the same builder `/api/export-pdf` uses. An attachment that cannot be built never fails the send | 200 `{ok, id, pdfAttached, pdfError}` | 400 `invalid_request` · 502 `mail` · 503 `unavailable` |
 | POST | `/fate_reader/api/report` | **The authoritative report document**, from whichever pipeline the server routes to. Under `NEW_FRAMEWORK_V1` it carries the composed Sections 1–8 with their deterministic lines; under `OLD_REPORT` it carries the marker and no sections, because the old report has no server-side document | 200 `{framework, newFrameworkAuthoritative, sections[], …}` | 400 `invalid_request` · 502 `report` |
-| POST | `/fate_reader/api/export-pdf` | Render the same selected sections (+ optional chart image) as a PDF file. **Routed through the same authority router**: under `NEW_FRAMEWORK_V1` the posted rows are discarded and the document is recomposed from `chartData`. Answers an `X-Fate-Reader-Framework` header naming the pipeline | 200 `application/pdf` (attachment) | 400 `invalid_request` · 502 `pdf`/`report` · 503 `unavailable` |
+| POST | `/fate_reader/api/export-pdf` | **The reading the reader is looking at, as a file.** The posted rows are always discarded and the document is composed from `chartData` + `year` by the same router the page uses: in `USER_READING_MODE` it is the user reading, section for section (`user_pdf`); with the presentation flag off it is the authoritative report, as before. Answers an `X-Fate-Reader-Framework` header naming the pipeline | 200 `application/pdf` (attachment) | 400 `invalid_request` · 502 `pdf`/`report` · 503 `unavailable` |
 | GET  | `/fate_reader/api/saved` | List the signed-in user's saved charts | 200 `{charts[]}` | 401 · 503 |
 | POST | `/fate_reader/api/saved` | Save the current chart under a name | 200 `{chart}` | 400 · 401 · 503 |
 | GET  | `/fate_reader/api/saved/<id>` | Load one saved chart in full (incl. saved reading `progress`) | 200 `{chart}` | 401 · 404 · 503 |
@@ -1120,7 +1122,9 @@ lý / bán hàng" (a career conclusion may only come from the career palace with
   `sections` instead of `text` to check a whole document, including whether the same fact is rendered
   the same way on every page.
 - `pdf.py` stamps the ruleset id + version, the six module sources with their authority levels, and
-  the synthesis policy onto the export and into the PDF metadata.
+  the synthesis policy onto the export and into the PDF metadata. On the technical export it opens
+  the document; on the reader's export it is carried at the end under **Phương pháp & nguồn**
+  (`stamp: False`), because that is where the page keeps ruleset ids.
 - `tools/fate_reader_dependency_report.py` prints (or `--json` emits) the dependency report: removed
   rules and their replacements, every record and span, cross-layer relations, and every combination
   still answering `NO_SYNTHESIS_RULE`.
@@ -3132,16 +3136,20 @@ emailed reading are one document in two skins and a change to how a reading is s
   the browser would cost far more than posting a few kilobytes of text, so the client sends the rows
   and the server draws them.
 - **The request.** `POST /api/export-pdf` with `{title, subtitle, note?, noteLabel?,
-  chartCaption?, sections: [{title, lines: [...]}], chart?, chartData?, lang}` — `lines` are exactly
-  the rows
+  chartCaption?, sections: [{title, lines: [...]}], chart?, chartData?, year?, lang}` — `lines` are
+  exactly the rows
   `sectionLines()` produces, so a `▸` row becomes a bold sub-heading, a `▹` row an indented detail
-  sub-heading, a `◆ ◈ ◇ ◊` run the tinted closing-summary box, and everything else a hanging-indent
-  bullet. **Those markers are read as structure and
+  sub-heading, a `★` row a card headline, a `¶` row a full-width prose paragraph, a `◆ ◈ ◇ ◊` run the
+  tinted closing-summary box, and everything else a hanging-indent bullet. **Those markers are read as
+  structure and
   never drawn**, and the response is the file itself (`application/pdf`, `Content-Disposition:
   attachment`), which is why this one call bypasses `postJSON()` — an error still arrives as JSON,
   which is what the `r.ok` check separates. The client wraps the returned bytes in a `File` named
   `fate-reader-<yyyy>-<mm>-<dd>.pdf`. A legacy **`footer`** field is still accepted and **ignored**
-  (see below), so an older cached client cannot put a credit line back on the file.
+  (see below), so an older cached client cannot put a credit line back on the file. **Posted
+  `sections` are discarded on every served pipeline** — the document is composed on the server (see
+  [The exported PDF is the reading on the page](#the-exported-pdf-is-the-reading-on-the-page--user_pdfpy)),
+  and `year` is the viewing year the page is showing, so the file cannot land on a different one.
 - **`chartData` is the document gate.** The client also posts the chart object it already holds, and
   `api._document_gate` repairs the assembled reading's fact tokens and logs whatever the engine
   cannot arbitrate — this is the one moment a whole document exists in one place on the server, and
@@ -8062,6 +8070,118 @@ runs is a check people stop running.
 Both flags must be on for the UI check (`FATE_READER_USER_READING_UI=1`,
 `FATE_READER_NEW_FRAMEWORK=1`). Without the second, `POST /api/user-reading` answers **409
 `pipeline`** and there is no reading to export — which reads exactly like a broken page and is not.
+
+---
+
+## The exported PDF is the reading on the page — `user_pdf.py`
+
+The section above restored the export. It did **not** make the export the reader's own reading, and
+that gap came back as the owner's next report, again in Vietnamese: *"Tôi muốn pdf đúng nội dung và
+structure hiển thị trên website. Người dùng xem gì hiện lên web thì sẽ pdf đúng nội dung đó"* — **I
+want the PDF to be exactly the content and structure shown on the website; whatever the user sees on
+the web is what the PDF must contain.**
+
+They were right, and again nothing was *broken*:
+
+| | The page renders | The file contained |
+| - | ---------------- | ------------------ |
+| Built by | `user_reading.build` | `authority.build_authoritative_report` |
+| Structure | 8 card sections — Tổng quan, Công việc & tài chính, … Bát Tự | 8 report sections — `INPUT_AND_STRUCTURE`, `FOUNDATION`, … `ANNUAL` |
+| A unit is | a card: headline, Luận giải sâu, Mặt thuận, Điểm cần lưu ý, Nói gọn | a numbered subsection with its claim rows |
+| Opens on | the reader's identity block | the ruleset stamp |
+
+Both documents come from the same chart, the same claims and the same
+`semanticSnapshotId` — so every consistency check the app had was passing while the reader
+downloaded a document they had never seen, in an order they could not navigate, and could not find
+the paragraph they wanted to keep. **"Provably the same content" and "the same document" are not the
+same property**, and only the first was ever being checked.
+
+### The rule
+
+> **What the page renders is what the file contains — same content, same order, same structure.**
+
+`webapp/fate_reader/user_pdf.py` implements exactly that and nothing else. It takes
+`UserReading.user_payload()` — the object the browser is handed, not a second build — and walks it in
+the order `fate_reader_user.js` paints it:
+
+```
+renderIdentity + #fru-ov-takeaway  ─►  band "Thông tin lá số": facts, the two now-chips, the opening line
+renderFeed → renderFeedSection     ─►  one band per feed section, in order; "Vận" opens on the đại vận strip
+  renderCard                       ─►  eyebrow → title(+badge) → rows → headline → the deep body
+#fru-ov-status                     ─►  the closing status line, no band (it has no heading on screen)
+renderMethodSheet                  ─►  band "Phương pháp & nguồn" — the sheet behind ⓘ
+```
+
+### Three things that are easy to get subtly wrong
+
+- **A card is exported open.** On screen a card arrives collapsed and *swaps* its short reading for
+  the deep one; `.fru-rc[data-level="2"]` hides `.fru-rc-short` **and** `.fru-rc-signals`. A file has
+  no tap, so every card is written opened — headline, then the deep body — and the short reading and
+  the two signal rows are written only for a card with no deep body to swap to. Writing both is not a
+  harmless extra: the strength *is* the first line of Mặt thuận, so the card would state it twice
+  under two labels and read as the reading repeating itself.
+- **Nothing is added that the page does not show.** `overview.paragraphs` is in the payload and
+  rendered nowhere, so it is not exported. Level-3 evidence is a separate request the file cannot
+  make, so it is not invented. A superset fails the rule exactly as a subset does.
+- **Prose stays prose.** `pdf.py` gained two row kinds for this: `★` (`LEAD`) is a card's headline,
+  set larger and semibold like `.fru-rc-headline`, and `¶` (`PARAGRAPH`) is a `<p>` — full width, no
+  bullet. Mặt thuận / Điểm cần lưu ý / Trong thực tế really are `<ul>` on the page and stay bullets;
+  Nói gọn opens the tinted `◆` panel, which is `.fru-noigon` exactly. Before this, *every* line was a
+  bullet, so a three-paragraph interpretation read as three unrelated points.
+
+### The ruleset stamp moved; it was not dropped
+
+The technical export opens on `pdf.ruleset_stamp()` — ~200 words of ids and authority levels — for a
+stated reason: an exported reading is the artefact people argue over months later, and a độ sáng can
+only be defended if the file says which table produced it. That reason survives; opening a *reader's*
+reading on it does not, and §15 already says ruleset ids live behind **Phương pháp & nguồn**.
+
+So `pdf.build` gained one field, `stamp` (default `True`, so every existing caller is untouched), and
+the reader's document sets it `False` and appends the same text to the method section under **Bộ quy
+tắc đã dùng**. It is still visible in print, still in the PDF metadata (`/Subject`, `/Keywords`), and
+still reproduces the chart — it is simply no longer the first thing the reader meets.
+
+### Which document a request gets
+
+`api._render_report_pdf` still is the one builder both routes call, and it now asks the same question
+the page asks: `authority.user_reading_ui_enabled()`.
+
+| Presentation | The file |
+| ------------ | -------- |
+| `USER_READING_MODE` (production) | the reading, via `_render_user_reading_pdf` → `user_pdf.build_document` |
+| `AUDIT_TECHNICAL_MODE` (flag off) | the authoritative report, byte for byte as before |
+| `OLD_REPORT` pipeline with the UI flag on | the old document — `build_authoritative_composition` returns `None`, and the page cannot render a user reading either (`/api/user-reading` answers 409) |
+
+**There is no fallback from the reading to the report.** A failed export answers 502 and says so; it
+never substitutes the other document. Substituting is what produced this defect, and a silently
+different document cannot even be noticed.
+
+`year` is now sent by the page (`pdfRequest`, and the `share-email` body) and resolved by
+`_reading_year`, falling back to `chartData.viewYear.year`. That fallback matters: `viewYear` is an
+**object** (`{year, age, …}`), so `user_reading.build`'s own `int()` fallback cannot read it and the
+export would have been composed for a different year than the page — silently, since a reading for
+the wrong year renders perfectly.
+
+### The guard — `tools/check_fate_reader_pdf_matches_page.py`
+
+```powershell
+python webapp\tools\check_fate_reader_pdf_matches_page.py
+```
+
+It casts the fixture chart, fetches `POST /api/user-reading`, composes the document, and asserts four
+things: the bands are identity + the feed's sections in the page's order + the closing note + the
+method sheet; **every** string the page can render (661 of them on the fixture — facts, chips, titles,
+headlines, strengths, watch-outs, deep paragraphs, list items, Bát Tự lines, method rows) is in the
+file, by substring, because a collapsed card's short reading is one *sentence* of a deep paragraph;
+no technical-report section id or composition/structure version leaks into the reading body (the
+method sheet is exempt — that is where they belong); and the whole thing renders through `pdf.build`
+and comes back from the route as the same bytes.
+
+The page-side extractor is written from the JS rather than from `user_pdf`, deliberately: a check
+that walks the same code it is checking proves only that the code is self-consistent.
+
+Measured on the fixture chart (6/5/1987, 10h, nữ, viewing 2026): **27 pages, ~101 KB, 11 bands, 46
+cards**, and `check_fate_reader_export.py` still passes under both presentations.
 
 ---
 

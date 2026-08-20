@@ -1256,9 +1256,10 @@
   /**
    * The request body both the download and the email attachment are built from.
    *
-   * `sections` is sent empty on purpose. Under the authoritative pipeline the server discards posted
-   * rows and composes the document itself, and sending rows this page assembled would be the browser
-   * choosing a pipeline it is not allowed to choose. `chartData` is the one field that matters.
+   * `sections` is sent empty on purpose. The server composes the document itself and discards
+   * posted rows, so sending rows this page assembled would be the browser choosing a pipeline it is
+   * not allowed to choose. `chartData` is the one field that matters — and `year` beside it, so the
+   * file is composed for the year on screen rather than for whichever one the chart defaults to.
    */
   function pdfRequest(note) {
     return {
@@ -1269,6 +1270,7 @@
       chartCaption: "Lá số",
       sections: [],
       chartData: state.chart,
+      year: (state.birth || {}).viewYear,
       lang: "vi",
     };
   }
@@ -1513,6 +1515,7 @@
       // request carries no rows: the composition is the server's, exactly as for the download.
       attachPdf: !!state.pdfEnabled,
       chartData: state.chart,
+      year: (state.birth || {}).viewYear,
       pdfName: pdfFileName(),
       title: ((state.reading || {}).identity || {}).title || "Lá số của bạn",
       subtitle: birthLine(),
