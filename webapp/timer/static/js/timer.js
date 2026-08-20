@@ -115,6 +115,8 @@
       "yours.empty": "Bạn chưa lưu chuỗi nào.",
       "yours.signIn": "Hãy đăng nhập để lưu và mở lại các chuỗi của bạn.",
       "yours.unavailable": "Chuỗi đã lưu hiện không khả dụng.",
+      "yours.favHeading": "Chuỗi ưa thích",
+      "yours.favEmpty": "Chưa có chuỗi ưa thích. Bấm hình ngôi sao ở mục Khám phá để đánh dấu.",
       "explore.heading": "Chuỗi của mọi người",
       "explore.hint": "Tất cả các chuỗi do người dùng tạo ra. Bạn có thể sử dụng và chạy — lưu lại sẽ tạo bản sao của riêng bạn.",
       "explore.filterAria": "Lọc theo mục đích",
@@ -129,6 +131,10 @@
       "explore.mine": "của bạn",
       "card.meta": "{n} bước · {time}",
       "confirm.delete": "Xoá chuỗi “{name}”?",
+      "confirm.unstar": "Bỏ đánh dấu ưa thích cho “{name}”?",
+      "star.add": "Đánh dấu ưa thích",
+      "star.remove": "Bỏ đánh dấu ưa thích",
+      "star.failed": "Chưa đánh dấu được. Hãy thử lại.",
       "loaded": "Đã sử dụng “{name}”.",
       "loadedCopy": "Đã sử dụng “{name}” — lưu lại sẽ tạo bản sao của riêng bạn.",
       "closing.heading": "Lời kết thúc",
@@ -210,6 +216,8 @@
       "yours.empty": "You have not saved any chains yet.",
       "yours.signIn": "Sign in to save chains and reopen them later.",
       "yours.unavailable": "Saved chains are unavailable right now.",
+      "yours.favHeading": "Favourites",
+      "yours.favEmpty": "No favourites yet. Tap the star on a chain in Explore to keep it here.",
       "explore.heading": "Everyone's chains",
       "explore.hint": "Every chain people have made. Load one and run it — saving it makes your own copy.",
       "explore.filterAria": "Filter by purpose",
@@ -224,6 +232,10 @@
       "explore.mine": "yours",
       "card.meta": "{n} steps · {time}",
       "confirm.delete": "Delete the chain “{name}”?",
+      "confirm.unstar": "Remove “{name}” from your favourites?",
+      "star.add": "Add to favourites",
+      "star.remove": "Remove from favourites",
+      "star.failed": "That could not be saved. Try again.",
       "loaded": "Loaded “{name}”.",
       "loadedCopy": "Loaded “{name}” — saving it makes your own copy.",
       "closing.heading": "Closing words",
@@ -302,6 +314,9 @@
   const exploreEl = document.getElementById("tm-explore");
   const savedEl = document.getElementById("tm-saved");
   const savedNote = document.getElementById("tm-saved-note");
+  const favEl = document.getElementById("tm-fav");
+  const favHeading = document.getElementById("tm-fav-heading");
+  const favNote = document.getElementById("tm-fav-note");
   const exploreNote = document.getElementById("tm-explore-note");
   const filterEl = document.getElementById("tm-purpose-filter");
   const sortEl = document.getElementById("tm-explore-sort");
@@ -339,6 +354,10 @@
   let exploreChains = [];
   let exploreState = "loading";
   let savedChains = [];
+  // The chains this reader has starred in Explore, shown in Yours underneath their own. They arrive
+  // in the same answer as `savedChains` on purpose: Yours draws both as one screen, and fetching
+  // them separately would leave a window with half a section on it.
+  let favouriteChains = [];
   let purposeFilter = "";
   // The chosen order, remembered per browser. A preference someone set once and finds reset on
   // every visit is a control they stop using; the default only applies to a first visit.
@@ -2393,6 +2412,68 @@
     return btn;
   }
 
+  /** The star on a card. A toggle, so it is a real `aria-pressed` button rather than two buttons
+   *  that swap places — a control that moves under the finger is one people mis-tap.
+   *
+   *  **Un-starring asks first; starring does not.** That asymmetry is the whole point of the
+   *  confirm: adding a star is free to undo, while removing one destroys a list the reader built by
+   *  hand and there is no way back to it. A confirm on both would be a dialog in the way of the
+   *  cheap direction. */
+  function starButton(item, noteEl, onChanged) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tm-btn tm-btn-icon tm-star";
+    let busy = false;
+
+    function paint() {
+      const on = !!item.starred;
+      btn.classList.toggle("is-on", on);
+      btn.textContent = on ? "★" : "☆";
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      const label = t(on ? "star.remove" : "star.add");
+      btn.setAttribute("aria-label", label);
+      btn.title = label;
+    }
+
+    btn.addEventListener("click", function () {
+      // A second tap while the first is still in flight would send the opposite request and let the
+      // two land in either order, leaving the star showing the loser.
+      if (busy) {
+        return;
+      }
+      const wanted = !item.starred;
+      if (!wanted && !window.confirm(t("confirm.unstar", { name: item.name }))) {
+        return;
+      }
+      busy = true;
+      btn.disabled = true;
+      getJson(BASE + "/api/chains/" + encodeURIComponent(item.id) + "/favourite",
+              { method: wanted ? "POST" : "DELETE" })
+        .then(function (res) {
+          busy = false;
+          btn.disabled = false;
+          if (!res.ok || !res.body || typeof res.body.starred !== "boolean") {
+            // The star is left exactly as it was. Showing it filled because the tap happened, when
+            // the server never agreed, is how someone loses a favourite without being told.
+            // The message goes to the note of the list the button is *in*: the two lists live in
+            // different tabs, so writing it to the other one is the same as saying nothing.
+            note(noteEl, t("star.failed"), true);
+            noteEl.hidden = false;
+            paint();
+            return;
+          }
+          // The server's answer, not the wish: it is the only thing that knows.
+          item.starred = res.body.starred;
+          paint();
+          syncStar(item);
+          onChanged(item);
+        });
+    });
+
+    paint();
+    return btn;
+  }
+
   function chainSeconds(item) {
     return (item.steps || []).reduce(function (sum, step) { return sum + (step.seconds || 0); }, 0);
   }
@@ -2510,14 +2591,83 @@
       // except that the feature is new, and it is the number the Popular order is made of, so it
       // belongs on the card wherever it exists rather than only when Popular is selected.
       const uses = item.loads > 0 ? " · " + t("explore.uses", { n: item.loads }) : "";
+      // Load and nothing else. Editing someone else's chain is not a button that is hidden here,
+      // it is a thing the server will not do: every write carries the owner in its WHERE clause.
+      const actions = [button(t("btn.load"), function () { openChain(item, !item.mine, true); })];
+      // The star needs somewhere to keep it and somebody to keep it for, so it is offered only to a
+      // signed-in reader — and never on your own chain, which is already in Yours above the
+      // favourites and would otherwise appear twice on that one screen.
+      if (canFavourite() && !item.mine) {
+        actions.push(starButton(item, exploreNote, function () {
+          // Yours is where favourites live, so it is refetched rather than patched: the un-starred
+          // card has to leave that list, and a starred one has to arrive in the right position.
+          loadSavedChains();
+        }));
+      }
       exploreEl.appendChild(card(
         item.name,
         (item.purpose ? item.purpose + " · " : "") + who + " · "
           + t("card.meta", { n: (item.steps || []).length, time: fmtShort(chainSeconds(item)) })
           + uses,
-        // Load and nothing else. Editing someone else's chain is not a button that is hidden here,
-        // it is a thing the server will not do: every write carries the owner in its WHERE clause.
-        [button(t("btn.load"), function () { openChain(item, !item.mine, true); })]
+        actions
+      ));
+    });
+  }
+
+  function canFavourite() {
+    return capabilities.persists && capabilities.signIn && capabilities.signedIn;
+  }
+
+  /** The same chain appears in more than one list, as a separate object in each. Starring it in
+   *  Explore therefore has to reach the copy in Favourites, or the two stars on one screen disagree
+   *  about the same chain — which reads as the app losing the change rather than as two lists. */
+  function syncStar(changed) {
+    [exploreChains, favouriteChains, savedChains].forEach(function (list) {
+      list.forEach(function (item) {
+        if (item !== changed && item.id === changed.id) {
+          item.starred = changed.starred;
+        }
+      });
+    });
+  }
+
+  function renderFavourites() {
+    favEl.innerHTML = "";
+    // Hidden outright rather than shown empty. A reader who has never starred anything is not
+    // missing a section; on a first visit an empty "Favourites" heading reads as a fault.
+    if (!canFavourite()) {
+      favHeading.hidden = true;
+      favNote.hidden = true;
+      return;
+    }
+    favHeading.hidden = false;
+    favHeading.textContent = t("yours.favHeading");
+    if (!favouriteChains.length) {
+      // The empty state says where the star is, because it is in the *other* tab — an instruction
+      // nobody can follow from this screen alone is worse than no instruction.
+      note(favNote, t("yours.favEmpty"), false);
+      favNote.hidden = false;
+      return;
+    }
+    favNote.hidden = true;
+    favNote.textContent = "";
+    favouriteChains.forEach(function (item) {
+      favEl.appendChild(card(
+        item.name,
+        (item.purpose ? item.purpose + " · " : "")
+          + t("explore.by", { who: item.owner || "?" }) + " · "
+          + t("card.meta", { n: (item.steps || []).length, time: fmtShort(chainSeconds(item)) }),
+        [
+          // A copy, exactly as it would be from Explore: this is still somebody else's chain, and
+          // starring it changed nothing about who owns it.
+          button(t("btn.load"), function () { openChain(item, true, true); }),
+          starButton(item, favNote, function () {
+            // Un-starred from inside the list it lives in, so it has to leave it — and Explore's
+            // own star for the same chain has to stop being filled.
+            loadSavedChains();
+            renderExplore();
+          }),
+        ]
       ));
     });
   }
@@ -2526,10 +2676,12 @@
     savedEl.innerHTML = "";
     if (!capabilities.signIn || !capabilities.signedIn) {
       savedNote.textContent = t("yours.signIn");
+      renderFavourites();
       return;
     }
     if (!capabilities.persists) {
       savedNote.textContent = t("yours.unavailable");
+      renderFavourites();
       return;
     }
     savedNote.textContent = savedChains.length ? "" : t("yours.empty");
@@ -2549,7 +2701,9 @@
               headers: { "Accept": "application/json" },
             }).then(function () {
               // Both lists move together: a chain deleted here also leaves Explore, and leaving the
-              // stale card there would offer a Load that 404s the moment it is pressed.
+              // stale card there would offer a Load that 404s the moment it is pressed. It leaves
+              // everybody's favourites too — the server drops those rows with the chain — so the
+              // refetch is what keeps this screen honest about it.
               loadSavedChains();
               loadExploreChains();
             }).catch(function () { /* stays listed */ });
@@ -2557,6 +2711,7 @@
         ]
       ));
     });
+    renderFavourites();
   }
 
   function note(el, message, isError) {
@@ -2617,11 +2772,16 @@
   async function loadSavedChains() {
     if (!capabilities.signedIn || !capabilities.persists) {
       savedChains = [];
+      favouriteChains = [];
       renderYours();
       return;
     }
     const { ok, body } = await getJson(BASE + "/api/chains");
     savedChains = (ok && body && Array.isArray(body.chains)) ? body.chains : [];
+    // One answer carries both lists, so Yours can never draw half of itself. A deployment that
+    // predates favourites simply sends no `favourites` key, and the section stays empty rather
+    // than throwing.
+    favouriteChains = (ok && body && Array.isArray(body.favourites)) ? body.favourites : [];
     renderYours();
   }
 
@@ -2839,3 +2999,4 @@
     loadExploreChains();
   });
 })();
+

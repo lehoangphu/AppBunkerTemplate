@@ -28,7 +28,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import and_, delete, func, insert, literal, select, update
 
 import db
 
@@ -222,6 +222,10 @@ def _row_to_chain(row, viewer: str = "") -> dict:
         # Whether the person looking at this row may edit it. The client uses it to decide which
         # buttons a card gets; the server never trusts it back, so it is a hint, not a permission.
         "mine": bool(viewer) and row.owner_email == viewer,
+        # Whether *this viewer* has starred it. It is per-viewer rather than a property of the chain
+        # — that is the whole difference between a favourite and a load count — so a signed-out
+        # visitor always gets `false` and every card draws an empty star.
+        "starred": bool(getattr(row, "starred", False)),
         "createdAt": row.created_at.isoformat() if row.created_at else None,
         "updatedAt": row.updated_at.isoformat() if row.updated_at else None,
     }
@@ -254,33 +258,129 @@ _load_counts = (
 )
 
 
-def _chains_with_loads():
-    """Every chain column plus its load count, zero for a chain nobody has loaded.
+def _chains_with_loads(viewer: str = ""):
+    """Every chain column, its load count, and whether ``viewer`` has starred it.
 
-    The join is an OUTER join and the count is coalesced, because a chain with no loads has no rows
-    in ``timer_chain_loads`` at all — an inner join would silently drop every chain nobody has
-    picked up yet, which is most of them.
+    The load join is an OUTER join and the count is coalesced, because a chain with no loads has no
+    rows in ``timer_chain_loads`` at all — an inner join would silently drop every chain nobody has
+    picked up yet, which is most of them. The favourites join is outer for exactly the same reason,
+    one level up: almost nothing is starred.
+
+    ``starred`` is a **literal false** when nobody is signed in rather than a join that cannot
+    match. Two reasons, and the second is the one that bites: an empty ``viewer`` would otherwise
+    join on ``owner_email = ''`` on every row of the busiest query in the app, and — worse — the
+    column has to exist in the result either way, because :func:`_row_to_chain` reads it for every
+    caller. A shape that changes with who is looking is how a signed-out visitor gets a 500.
     """
+    starred = literal(False).label("starred")
+    joined = schema.chains.outerjoin(
+        _load_counts, _load_counts.c.chain_id == schema.chains.c.chain_id
+    )
+    if viewer:
+        joined = joined.outerjoin(
+            schema.favourites,
+            and_(
+                schema.favourites.c.chain_id == schema.chains.c.chain_id,
+                schema.favourites.c.owner_email == viewer,
+            ),
+        )
+        starred = schema.favourites.c.chain_id.isnot(None).label("starred")
     return select(
         schema.chains,
         func.coalesce(_load_counts.c.loads, 0).label("loads"),
-    ).select_from(
-        schema.chains.outerjoin(
-            _load_counts, _load_counts.c.chain_id == schema.chains.c.chain_id
-        )
-    )
+        starred,
+    ).select_from(joined)
 
 
 def list_chains(owner: str) -> list[dict]:
     """Every chain that owner saved, most recently updated first."""
     schema.ensure_schema()
     statement = (
-        _chains_with_loads()
+        _chains_with_loads(owner)
         .where(schema.chains.c.owner_email == owner)
         .order_by(schema.chains.c.updated_at.desc())
     )
     with db.get_engine().connect() as connection:
         return [_row_to_chain(row, owner) for row in connection.execute(statement)]
+
+
+def list_favourite_chains(owner: str) -> list[dict]:
+    """The chains ``owner`` has starred, most recently starred first.
+
+    **Their own chains are excluded**, and that is a product decision rather than a filter for
+    tidiness: these are shown in Yours *underneath* that person's own chains, so a chain that
+    appeared in both lists would be the same card twice on one screen, with two different buttons
+    on it. Starring your own chain is therefore not offered by the page — and if a row for one ever
+    exists anyway, this is the query that makes it harmless rather than confusing.
+
+    Ordered by when it was starred, not by when the chain was updated: this is a list the reader
+    built, so the order they built it in is the one that means something to them.
+    """
+    schema.ensure_schema()
+    statement = (
+        _chains_with_loads(owner)
+        # `_chains_with_loads` has already outer-joined the favourites **scoped to this owner**, so
+        # requiring the row to exist is what turns that into an inner join. Joining the table a
+        # second time here is the obvious way to write this and is an outright error — Postgres
+        # rejects the duplicate alias — which is a good deal better than the silent cross product it
+        # could have been.
+        .where(
+            schema.favourites.c.chain_id.isnot(None),
+            schema.chains.c.owner_email != owner,
+        )
+        .order_by(schema.favourites.c.created_at.desc())
+        .limit(MAX_PUBLIC)
+    )
+    with db.get_engine().connect() as connection:
+        return [_row_to_chain(row, owner) for row in connection.execute(statement)]
+
+
+def add_favourite(owner: str, chain_id: str) -> bool | None:
+    """Star a chain for ``owner``. ``None`` when there is no such chain.
+
+    Idempotent by construction: the pair is the table's primary key, so starring something already
+    starred is a no-op that answers ``True`` rather than an error. A star is a toggle on a card
+    somebody can double-tap, so "you already did that" is never worth telling them about.
+
+    The existence check and the insert share one transaction, so a chain cannot be starred while it
+    is being deleted underneath — which would leave a favourite pointing at nothing.
+    """
+    schema.ensure_schema()
+    with db.get_engine().begin() as connection:
+        exists = connection.execute(
+            select(schema.chains.c.chain_id).where(schema.chains.c.chain_id == chain_id)
+        ).first()
+        if exists is None:
+            return None
+        already = connection.execute(
+            select(schema.favourites.c.chain_id).where(
+                schema.favourites.c.owner_email == owner,
+                schema.favourites.c.chain_id == chain_id,
+            )
+        ).first()
+        if already is None:
+            connection.execute(
+                insert(schema.favourites).values(
+                    owner_email=owner, chain_id=chain_id, created_at=_now()
+                )
+            )
+        return True
+
+
+def remove_favourite(owner: str, chain_id: str) -> bool:
+    """Un-star a chain. ``False`` when it was not starred by that person in the first place.
+
+    Deliberately **not** an error when there was nothing to remove: the page asks the user to
+    confirm before calling this, and answering 404 to somebody who has just confirmed they want the
+    star gone would be the app arguing with an outcome it already agrees with.
+    """
+    schema.ensure_schema()
+    statement = delete(schema.favourites).where(
+        schema.favourites.c.owner_email == owner,
+        schema.favourites.c.chain_id == chain_id,
+    )
+    with db.get_engine().begin() as connection:
+        return connection.execute(statement).rowcount > 0
 
 
 def list_public_chains(viewer: str = "", sort: str = DEFAULT_SORT) -> list[dict]:
@@ -301,7 +401,7 @@ def list_public_chains(viewer: str = "", sort: str = DEFAULT_SORT) -> list[dict]
         if clean_sort(sort) == SORT_POPULAR
         else [schema.chains.c.updated_at.desc()]
     )
-    statement = _chains_with_loads().order_by(*order).limit(MAX_PUBLIC)
+    statement = _chains_with_loads(viewer).order_by(*order).limit(MAX_PUBLIC)
     with db.get_engine().connect() as connection:
         return [_row_to_chain(row, viewer) for row in connection.execute(statement)]
 
@@ -403,19 +503,28 @@ def save_chain(
         "owner": display_owner(owner),
         "loads": loads,
         "mine": True,
+        # Always false, and not a lookup: a chain you own is one the page never offers a star on,
+        # so the honest answer is fixed. The key is present because every other chain the client
+        # sees carries it, and a card that has to test for the field is a card that will forget to.
+        "starred": False,
         "createdAt": created_at.isoformat() if created_at else None,
         "updatedAt": now.isoformat(),
     }
 
 
 def delete_chain(owner: str, chain_id: str) -> bool:
-    """Delete one of that owner's chains, and the loads counted against it. False when it was not
-    theirs, or never existed.
+    """Delete one of that owner's chains, and the loads and stars counted against it. False when it
+    was not theirs, or never existed.
 
     The owner is part of the WHERE clause rather than checked first, so there is no window in which
     a chain could change hands between the check and the delete. The load rows go in the same
     transaction: there is no foreign key to cascade for us, and orphaned rows would resurrect the
     old count if a new chain ever reused the id.
+
+    **The favourite rows go with them, and that one is not merely tidiness.** A star left behind
+    points at a chain that no longer exists, so somebody else's favourites list would carry a card
+    whose Load button 404s — and if the id were ever reused, it would quietly hand them a stranger's
+    chain under the name they starred.
     """
     schema.ensure_schema()
     statement = delete(schema.chains).where(
@@ -427,5 +536,8 @@ def delete_chain(owner: str, chain_id: str) -> bool:
         if deleted:
             connection.execute(
                 delete(schema.chain_loads).where(schema.chain_loads.c.chain_id == chain_id)
+            )
+            connection.execute(
+                delete(schema.favourites).where(schema.favourites.c.chain_id == chain_id)
             )
         return deleted

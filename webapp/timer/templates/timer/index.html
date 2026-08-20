@@ -121,6 +121,14 @@
       xem và dùng.</p>
     <p class="tm-note" id="tm-saved-note" role="status" aria-live="polite"></p>
     <ul class="tm-cards" id="tm-saved"></ul>
+
+    <!-- Favourites sit *under* the user's own chains, which is the order the section is read in:
+         what you made, then what you kept. The heading and its note are hidden outright when there
+         is nothing to keep — an empty "Favourites" heading on a first visit is a section that looks
+         broken rather than new. Starring is done in Explore; this is only where they live. -->
+    <h3 class="tm-fav-heading" id="tm-fav-heading" data-i18n="yours.favHeading" hidden>Chuỗi ưa thích</h3>
+    <p class="tm-note" id="tm-fav-note" role="status" aria-live="polite" hidden></p>
+    <ul class="tm-cards" id="tm-fav"></ul>
   </section>
 
   <!-- Explore: every chain anyone has saved. Read-only by construction — a card here offers Load

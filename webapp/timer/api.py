@@ -110,16 +110,24 @@ def register_api(bp) -> None:
 
     @bp.route("/api/chains")
     def list_chains():
-        """The signed-in user's saved chains, newest first.
+        """The signed-in user's saved chains, newest first, plus the ones they have starred.
 
         A signed-out visitor gets an empty list rather than a 401: having nothing saved and not
         being able to save are the same empty state to the page, and it is not an error to look.
+
+        Both lists come back in **one** answer because Yours draws them as one screen — the user's
+        own chains, then their favourites underneath. Two endpoints would mean two round trips and a
+        window in which the page had one half of a screen and not the other.
         """
         owner = _owner()
         if not owner or not _can_persist():
-            return jsonify(chains=[], canSave=bool(owner) and _can_persist())
+            return jsonify(chains=[], favourites=[], canSave=bool(owner) and _can_persist())
         try:
-            return jsonify(chains=store.list_chains(owner), canSave=True)
+            return jsonify(
+                chains=store.list_chains(owner),
+                favourites=store.list_favourite_chains(owner),
+                canSave=True,
+            )
         except STORE_ERRORS:
             return _error("unavailable", "Saved chains are unavailable right now.", 503)
 
@@ -166,6 +174,46 @@ def register_api(bp) -> None:
         if loads is None:
             return _error("not_found", "No such chain.", 404)
         return jsonify(loads=loads, counted=True)
+
+    @bp.route("/api/chains/<chain_id>/favourite", methods=["POST", "DELETE"])
+    def favourite_chain(chain_id):
+        """Star or un-star one chain, for the signed-in reader.
+
+        A favourite belongs to the **reader**, not to the chain, which is why this needs an identity
+        where :func:`load_chain` next door deliberately does not: a load is an anonymous tally, a
+        star is a list somebody owns and will come back to.
+
+        Both verbs answer the same shape — ``{chainId, starred}`` — so the page can set the button's
+        state from the reply rather than from what it hoped would happen. It never has to infer the
+        outcome from which method it sent.
+
+        ``POST`` is idempotent (see :func:`store.add_favourite`), and ``DELETE`` deliberately answers
+        ``200`` even when there was nothing to remove: the page asks the user to confirm before
+        calling it, and 404-ing somebody who has just confirmed they want the star gone would be the
+        app arguing with an outcome it already agrees with. **A chain that does not exist is still a
+        404 on POST**, because that is a card the browser is showing for something that has since
+        been deleted, and silently storing a star for it would put a dead card in their list.
+        """
+        owner = _owner()
+        if not owner:
+            return _error("forbidden", "Sign in to keep favourites.", 403)
+        if not _can_persist():
+            return _error("unavailable", "Favourites are unavailable right now.", 503)
+
+        if request.method == "DELETE":
+            try:
+                store.remove_favourite(owner, chain_id)
+            except STORE_ERRORS:
+                return _error("unavailable", "Favourites are unavailable right now.", 503)
+            return jsonify(chainId=chain_id, starred=False)
+
+        try:
+            added = store.add_favourite(owner, chain_id)
+        except STORE_ERRORS:
+            return _error("unavailable", "Favourites are unavailable right now.", 503)
+        if added is None:
+            return _error("not_found", "No such chain.", 404)
+        return jsonify(chainId=chain_id, starred=True)
 
     @bp.route("/api/chains", methods=["POST"])
     def create_chain():

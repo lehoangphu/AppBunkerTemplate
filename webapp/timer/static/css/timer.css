@@ -625,6 +625,35 @@ body.tm-fullscreen-open {
   font-size: 1rem;
 }
 
+/* The favourites heading inside Yours: a level below the section's own heading, and given room
+   above it so the two lists read as "what you made" and then "what you kept" rather than as one
+   long grid. */
+.tm-fav-heading {
+  margin: 1.6rem 0 0.4rem;
+  font-size: 0.95rem;
+  color: var(--muted, #666);
+}
+
+/* The star is a toggle, so it keeps one position and changes only its face. It is sized a little
+   larger than the text buttons beside it because a glyph at their size is a smaller tap target than
+   a word, and this is the control someone uses one-handed on a mat. */
+.tm-star {
+  min-width: 42px;
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.tm-star.is-on {
+  /* The filled star carries the meaning, so the colour is reinforcement rather than the signal —
+     ★ against ☆ is still unambiguous with no colour vision at all. */
+  color: #e0a500;
+  border-color: #e0a500;
+}
+
+.tm-star[disabled] {
+  opacity: 0.5;
+}
+
 .tm-input {
   border: 1px solid var(--line);
   border-radius: 6px;

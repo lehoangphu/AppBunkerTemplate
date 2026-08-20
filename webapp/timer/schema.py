@@ -1,4 +1,4 @@
-"""The two tables behind Timer's saved chains.
+"""The tables behind Timer's saved chains.
 
 Every table an app creates is prefixed with the app name, so apps can share one database without
 their data mixing. ``timer_chains`` holds one row per saved chain: its name, the purpose it was
@@ -14,6 +14,10 @@ step" — so a child table would buy nothing and cost a join on every read.
 column on the chain itself would be a write to the chain on every load — contending with the owner's
 own saves, and losing the ordering a row-per-event keeps — so the events are appended and counted,
 exactly as the home launcher counts app opens in ``home_app_opens``.
+
+``timer_favourites`` is the third: one row per chain a person has starred. It is a table rather than
+a column on the chain for the reason that is easy to get wrong — **a favourite belongs to the
+reader, not to the chain**, and the same chain is starred by different people independently.
 """
 
 from __future__ import annotations
@@ -77,6 +81,27 @@ chain_loads = Table(
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("chain_id", String(64), nullable=False, index=True),
     Column("loaded_at", DateTime(timezone=True), nullable=False),
+)
+
+# One row per chain somebody has starred in Explore. Two columns and a date, because that is the
+# whole of what a favourite is: a person, a chain, and when they marked it.
+#
+# **The pair is the primary key, and that is the uniqueness rule rather than a check in the code.**
+# Starring is a button someone can double-tap on a phone, and two rows for the same pair would show
+# the chain twice in their list and make un-starring appear not to work. A composite key makes that
+# unrepresentable, so :func:`store.add_favourite` can be plainly idempotent instead of guarding.
+#
+# No foreign key, for the same two reasons as ``chain_loads``: it can be created on an
+# already-deployed database with no lock on the chains table, and :func:`store.delete_chain` clears
+# a deleted chain's rows in its own transaction. Orphans matter more here than for loads — a stale
+# row would put a chain nobody can open in somebody's favourites, and a reused id would silently
+# hand them a stranger's chain.
+favourites = Table(
+    f"{TABLE_PREFIX}favourites",
+    metadata,
+    Column("owner_email", String(320), primary_key=True),
+    Column("chain_id", String(64), primary_key=True, index=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
 )
 
 _lock = threading.Lock()

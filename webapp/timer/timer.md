@@ -38,8 +38,8 @@ webapp/timer/
   __init__.py                 blueprint (url_prefix=/timer, own static folder), registers the API
   api.py                      the JSON endpoints and the capability flags
   voice.py                    Azure AI Speech: SSML, the voices, the retry and the in-process cache
-  schema.py                   the two tables, created lazily
-  store.py                    queries over them: yours / everyone's / upsert / delete / load counts
+  schema.py                   the three tables, created lazily
+  store.py                    queries over them: yours / everyone's / favourites / upsert / delete / load counts
   timer.md                    this file
   templates/timer/index.html  the page
   static/css/timer.css        every rule prefixed `tm-`
@@ -49,7 +49,7 @@ webapp/timer/
 **There is no `presets.py`.** Timer used to ship seven built-in chains in code; they were removed
 along with the Library tab. See [Yours and Explore](#yours-and-explore).
 
-Verified by nine dev-only checks, none of them in `requirements.txt`:
+Verified by eleven dev-only checks, none of them in `requirements.txt`:
 
 | Tool | Covers | Driver |
 | ---- | ------ | ------ |
@@ -62,6 +62,8 @@ Verified by nine dev-only checks, none of them in `requirements.txt`:
 | `webapp/tools/check_timer_sort.py` | **Explore's ordering**: Latest by default, an unknown sort falling back to it, Popular ordered by load count, a load counted through the endpoint, loads surviving an overwrite and cleared by a delete | the Flask test client and a real database |
 | `webapp/tools/check_timer_closing.py` | the **closing words**: one box and none of the old chooser's controls, the default wording and its following the interface language, typing being kept without pressing anything, the language buttons then leaving it alone, surviving a reload, the line shown on the run head **and spoken** at the reading pace, an empty box staying empty, and an ending arranged by the **old** page being carried into the box | Chrome over the DevTools protocol |
 | `webapp/tools/check_timer_closing_store.py` | the closing words **through the database**: absent vs empty, an unknown id dropped rather than defaulted, the order surviving, the ceilings, and the `closing` column being added to an already-deployed table | `store.py` and a real database |
+| `webapp/tools/check_timer_favourites.py` | **favourites through the database**: a star being per reader and not leaking between them, a signed-out visitor still getting Explore, your own chain kept out of your own favourites, starring twice storing one star, un-starring what was never starred not being an error, starring a chain that does not exist, and a deleted chain taking everybody's stars with it | `store.py` and a real database |
+| `webapp/tools/check_timer_stars.py` | the **star on the page**: where it is offered, starring not asking, un-starring asking **and a dismissed confirm sending nothing**, confirming clearing it from both lists at once, the empty state naming where the star is, and no stars at all when signed out | Playwright |
 
 **The two browser checks above `check_timer_voice.py` force `voice: false` on `/timer/config`**, by
 routing the response (Playwright) or wrapping `fetch` (CDP). That is not a fiction invented for
@@ -831,20 +833,27 @@ identically by every resource.
 
 ### `GET /timer/api/chains`
 
-`200 { "chains": [ {id, name, purpose, intro, closing, steps, owner, loads, mine, createdAt,
-updatedAt} ], "canSave": bool }`.
+`200 { "chains": [ {id, name, purpose, intro, closing, steps, owner, loads, mine, starred,
+createdAt, updatedAt} ], "favourites": [ {…same shape…} ], "canSave": bool }`.
 
 `closing` is the closing words as a list of parts — `[{"id": "custom", "text": "…"}]` from the box,
 or the arranged `[{"id": "done"}, …]` of a chain saved by the older page, in the order they are said
 in. A chain saved before the feature existed reads back as `[{"id": "done"}]`, which is the line the
 app always showed.
 
-A signed-out visitor gets `{"chains": [], "canSave": false}` rather than a `401`: to the page,
-"nothing saved" and "cannot save" are the same empty state, and looking is not an error. `503` when
-the database is unreachable.
+A signed-out visitor gets `{"chains": [], "favourites": [], "canSave": false}` rather than a `401`:
+to the page, "nothing saved" and "cannot save" are the same empty state, and looking is not an error.
+`503` when the database is unreachable.
 
 `loads` is on **your** chains too, not only on Explore's, so an owner can see whether anybody picked
 theirs up.
+
+**`favourites` is in the same answer on purpose.** Yours draws the two lists as one screen — the
+user's own chains, then their favourites underneath — so two endpoints would mean two round trips
+and a window in which the page had one half of a section and not the other. They are ordered by
+**when they were starred**, newest first, because that is a list the reader built and the order they
+built it in is the one that means something to them. **Their own chains are excluded from it**: a
+chain in both lists would be the same card twice on one screen, with different buttons on each.
 
 ### `GET /timer/api/chains/explore`
 
@@ -907,6 +916,52 @@ The client is fire-and-forget: it refreshes the count on the card, but **does no
 somebody is looking at**. A reshuffle arrives with the next load of the section, where it is
 expected rather than startling.
 
+### `POST|DELETE /timer/api/chains/<chain_id>/favourite`
+
+`200 { "chainId": "...", "starred": true|false }` · `403 forbidden` signed out ·
+`503 unavailable` no database · `404 not_found` on **POST** for a chain that does not exist.
+
+Star or un-star one chain for the signed-in reader. **This needs an identity where `…/load` next
+door deliberately does not**, and the difference is what a favourite is: a load is an anonymous
+tally, a star is a list somebody owns and will come back to.
+
+* **Both verbs answer the same shape**, so the page sets the button from the reply rather than from
+  what it hoped would happen. It never has to infer the outcome from the method it sent.
+* **`POST` is idempotent.** The pair is the table's primary key, so starring something already
+  starred is a no-op that answers `200`. A star is a toggle somebody can double-tap; "you already
+  did that" is never worth telling them.
+* **`DELETE` answers `200` even when there was nothing to remove.** The page asks the user to
+  confirm before calling it, and 404-ing somebody who has just confirmed they want the star gone
+  would be the app arguing with an outcome it already agrees with.
+* **`POST` for a missing chain is still a `404`**, because that is a card the browser is showing for
+  something since deleted, and storing a star for it would put a dead card in their list.
+* Deleting a chain deletes **everybody's** stars for it, in `delete_chain`'s own transaction.
+
+### The star, on the page
+
+The control is one **toggle** with `aria-pressed`, not two buttons that swap places — a control that
+moves under the finger is one people mis-tap. It is offered in **Explore** only, and only on a card
+that is not yours: your own chains are already in Yours above the favourites, so starring one would
+put the same chain on that screen twice.
+
+**Un-starring asks for confirmation; starring does not**, and the asymmetry is the whole point.
+Adding a star is free to undo; removing one destroys a list built by hand with no way back to it. A
+confirm on both would be a dialog in the way of the cheap direction. A **dismissed** confirm sends
+nothing at all — a request that goes anyway and is merely not drawn is a star the reader loses on
+their next visit, which is why `check_timer_stars.py` asserts the network log and not just the
+button.
+
+Three smaller things are load-bearing:
+
+* **The button is disabled while a request is in flight.** A second tap would send the opposite
+  request and let the two land in either order, leaving the star showing the loser.
+* **The state comes from the server's reply, never from the wish.** Filling the star because the tap
+  happened, when the server never agreed, is how somebody loses a favourite without being told; a
+  failure leaves the star as it was and says so.
+* **`syncStar` copies the new state to the same chain in the other lists.** The same chain is a
+  separate object in Explore and in Favourites, so without it one screen shows two different answers
+  about one chain, which reads as the app losing the change.
+
 ### `POST /timer/api/chains`
 
 Body `{ "name": "...", "purpose": "...", "intro": "...",
@@ -958,7 +1013,7 @@ orphaned count would resurrect itself if a chain id were ever reused.
 
 ## Database
 
-Two tables, both prefixed with the app name like every app's:
+Three tables, all prefixed with the app name like every app's:
 
 **`timer_chains`** — `chain_id` (PK), `owner_email` (indexed), `name`, `purpose`, `intro` (the
 spoken introduction, `''` when there is none), `closing` (the closing words as JSON text — one
@@ -968,6 +1023,37 @@ written before the feature existed), `steps` (JSON text), `created_at`, `updated
 
 **`timer_chain_loads`** — `id` (PK), `chain_id` (indexed), `loaded_at`. **One row per load of a
 chain from Explore**, and the only thing "popular" is computed from.
+
+**`timer_favourites`** — `owner_email` + `chain_id` (**composite PK**), `created_at`. One row per
+chain a person has starred in Explore.
+
+*Why a table and not a column on the chain:* a favourite belongs to the **reader**, not to the
+chain. The same chain is starred independently by different people, and getting that backwards is
+the one mistake that looks most like the feature working — one person's star would fill everybody's.
+Everything else follows from it: `starred` is computed **per viewer**, which is why
+`store._chains_with_loads` takes the viewer and outer-joins this table scoped to them.
+
+*Why the pair is the primary key:* starring is a button somebody can double-tap on a phone, and two
+rows for one pair would show the chain twice in their list and make un-starring appear not to work.
+The key makes that unrepresentable, so `store.add_favourite` is plainly idempotent rather than
+guarding. *Why no foreign key:* the same two reasons as `timer_chain_loads` — creatable on an
+already-deployed database with no lock on `timer_chains`, and `store.delete_chain` clears the rows
+in its own transaction. **Orphans matter more here than for loads**: a stale row puts a card in
+somebody's favourites whose Load 404s, and a reused id would hand them a stranger's chain under the
+name they starred.
+
+*Why `starred` is a literal `false` for a signed-out viewer* rather than a join that cannot match:
+an empty viewer would otherwise join on `owner_email = ''` on every row of the busiest query in the
+app — and, more importantly, the column has to be in the result either way, because `_row_to_chain`
+reads it for every caller. A query whose **shape** changes with who is asking is how a signed-out
+visit gets a 500 on Explore.
+
+*Why `list_favourite_chains` does not join the table again:* `_chains_with_loads(owner)` has already
+outer-joined it scoped to that owner, so requiring `favourites.chain_id IS NOT NULL` is what turns
+that into an inner join. Joining it a second time is the obvious way to write it and is an outright
+error — Postgres rejects the duplicate alias — which is a good deal better than the silent cross
+product it could have been. It was written the obvious way first and `check_timer_favourites.py`
+caught it on the first run.
 
 *Why a row per event rather than a counter column on the chain:* a counter would make every load a
 write to the chain row itself, contending with the owner's own saves for a number nobody is reading
@@ -1037,8 +1123,8 @@ sign-in through `webapp/auth.py`.
 
 | Capability | Flag | Missing → what the user sees |
 | ---------- | ---- | ---------------------------- |
-| Database | `persists` | Saving is unavailable and says so, and **both Yours and Explore are empty** — there are no built-in chains to fall back on any more. **Every timer, the editor and the whole run engine still work**; they never touch the database. |
-| Google sign-in | `signIn` / `signedIn` | Saving is closed ("sign in to save a chain") and Yours says so instead of listing. **Explore still works** — reading everyone's chains needs no identity. Nothing else changes. |
+| Database | `persists` | Saving is unavailable and says so, and **both Yours and Explore are empty** — there are no built-in chains to fall back on any more. Favourites go with them: there is nowhere to keep a star, so none is offered. **Every timer, the editor and the whole run engine still work**; they never touch the database. |
+| Google sign-in | `signIn` / `signedIn` | Saving is closed ("sign in to save a chain") and Yours says so instead of listing. **No star is offered and no favourites section is drawn** — a favourite belongs to a person, and there is nobody to keep one for. **Explore still works** — reading everyone's chains needs no identity, and every card simply draws no star. Nothing else changes. |
 | Web Audio | — | No closing sound, **and no Azure voice** — playback and the closing sound share one `AudioContext`, so the page falls back to the device's own `speechSynthesis` for everything spoken. Nothing else changes: the sound is played inside the timer, so the chain's timing does not depend on it, and the run head still marks the last ten seconds with `is-closing`. The picker still works and still saves the choice. |
 | Azure Speech | `voice` | Announcements, both introductions and the closing words are read by the **device's own voice** instead, exactly as the app sounded before. Nothing on screen changes and nothing is lost but the timbre. Same outcome for a single failed request, which stands the server voice down for 60 s. |
 | Web Speech | — | Nothing to fall back *to*. With Azure working, no difference at all. With **both** gone there is no spoken announcement, **neither introduction** and no spoken ending — the chain starts immediately and the page says why. The closing sound, the display and the run are unchanged, both introductions are still saved and still shown on screen, and **the closing words are still shown on the run head**. |
@@ -1085,12 +1171,18 @@ module removed them entirely. `timer_chains` has only ever held rows people save
 
 | | Yours | Explore |
 | - | ----- | ------- |
-| Shows | the chains this account saved | every chain in the system, capped at 200 |
+| Shows | the chains this account saved, then the ones it has **starred** | every chain in the system, capped at 200 |
 | Needs sign-in to view | yes (it is defined by your identity) | no |
-| Buttons on a card | **Sử dụng / Load**, **Xoá / Delete** | **Sử dụng / Load** |
+| Buttons on a card | **Sử dụng / Load**, **Xoá / Delete** — and on a favourite, **Load** and the **star** | **Sử dụng / Load**, and the **star** on anything that is not yours |
 | Credit line | purpose · steps · duration · uses | purpose · `của <who>` / `by <who>` · steps · duration · uses |
-| Order | most recently updated first | **Mới nhất / Latest** (default) or **Phổ biến / Popular** |
+| Order | most recently updated first; favourites by when they were starred | **Mới nhất / Latest** (default) or **Phổ biến / Popular** |
 | Counts a load | no | yes |
+
+**Starring happens in Explore; favourites are *kept* in Yours.** That split is deliberate: Explore is
+where you meet somebody else's chain, and Yours is where the things you have chosen live. The star
+is never offered on your own chain — it is already in Yours, above the favourites, and a chain in
+both lists is the same card twice on one screen. Un-starring asks first, wherever it is done; see
+[The star, on the page](#the-star-on-the-page).
 
 **"Only you can edit yours" is enforced by the queries, not by the buttons.** `save_chain` is keyed
 on `(owner, name)` and `delete_chain` carries `owner_email` in its `WHERE` clause, so there is no
@@ -1157,6 +1249,8 @@ python tools\check_timer_closing.py http://localhost:8000/timer # the closing wo
 python tools\check_timer_fullscreen.py               # full-screen editing of both boxes (Playwright)
 python tools\check_timer_sort.py                     # Explore's Latest/Popular ordering
 python tools\check_timer_closing_store.py            # the closing words through the database
+python tools\check_timer_favourites.py              # favourites through the database
+python tools\check_timer_stars.py                   # the star on the page (Playwright)
 ```
 
 `check_timer_name.py` is mostly about *not* being able to tell from the screen. It pins that the
@@ -1231,6 +1325,22 @@ result.
 against a real database, which is the only way to prove the `closing` column really is added to an
 already-deployed `timer_chains` and that absent, empty and unknown ids stay distinguishable through
 a round trip. It cleans up the chain it writes at both ends.
+
+`check_timer_favourites.py` is the same shape and exists because a star **looks** like a boolean on
+a card, which is exactly the misreading it prevents: it is a boolean *per reader*, so it uses two
+throwaway accounts and asserts that one person's star does not fill the other's. It also covers the
+three things that are invisible from any page — a signed-out visitor still getting Explore at all
+(the query is a different SQL shape for them), a double tap storing one row rather than two, and a
+deleted chain taking everybody's stars with it. It caught a real bug on its first run: the favourites
+listing joined `timer_favourites` a second time on top of the join `_chains_with_loads` already
+makes.
+
+`check_timer_stars.py` covers the half of the feature that only exists in the browser, with every
+endpoint stubbed — which is also what lets "signed in" be a state the check asserts into rather than
+an OAuth round trip. Its most important assertion is the negative one: a **dismissed** confirm must
+send *nothing*, because a request that goes anyway and is merely not drawn is a star the reader
+loses on their next visit. Like `check_timer_ios_audio.py` it blocks service workers, for the reason
+given there.
 
 `check_timer_ios_audio.py` covers the audio *session*, which is the part of playback that has no
 Android equivalent and therefore no natural way of being noticed. Chromium has no
@@ -1322,6 +1432,13 @@ read.
 * **Every saved chain is public.** Saving publishes to Explore; there is no private or unlisted
   option, and no way to remove one from Explore except by deleting it. A per-chain visibility flag is
   the obvious next thing to want.
+* **Favourites are not counted or shown to the chain's author.** A person can see how many times
+  their chain was *loaded* but not how many people kept it, and there is no "most starred" order in
+  Explore beside Latest and Popular. Both are one query away; neither was asked for.
+* **Un-starring uses `window.confirm`.** It is the same dialog Delete uses, so the two are at least
+  consistent, but it is the browser's own — unstyled, untranslatable beyond the message text, and
+  impossible to make match the rest of the app. A dialog of the app's own would be the improvement,
+  and would want to cover both.
 * **Explore is capped at 200 chains and has no paging or search.** Latest pushes older chains off
   the end of a busy system with no way to reach them; Popular does the same to unpopular ones. The
   purpose chips and the sort are the only ways to narrow it.
@@ -1361,3 +1478,4 @@ read.
   language the app speaks — but an unusually slow voice on an unusually long sentence would be moved
   on before it finished. Starting the timers late is the one failure this feature may not have, so
   the trade goes that way on purpose.
+
