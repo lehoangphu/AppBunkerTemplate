@@ -8358,3 +8358,82 @@ over the new surface, and §40 zero Tử Vi drift. `check_fate_reader_user_readi
 
 `_bazi_access()` degrades rather than raises, and check 32 exercises that path with an unreadable
 chart: an optional section may not take a working report down with it.
+## Bát Tự interactions, and the two questions six charts cannot answer
+
+The Bát Tự section shipped reachable, with eleven cards, both periods and a cross-check that
+compares the real policy. Three things the brief asks for were still missing, and they divide neatly
+into one piece of product and two pieces of evidence.
+
+### §9 — five approved ten-god interactions (`bazi_interactions.py`)
+
+The section had five *group* readings — what Tỷ Kiếp being loud means, what Tài being loud means —
+and no reading of what it means when **two** of them are loud together. §9 asks for a small set of
+those, and opens with the sentence that makes them hard:
+
+> Do NOT implement interaction just because two groups both exist.
+
+Almost every chart has two groups present. An interaction registry built on co-presence fires on
+nearly every chart, says something true and unspecific about all of them, and is a horoscope. So
+each of the five rules — Thực/Thương → Tài, Quan/Sát + Ấn, Tài + Quan/Sát, Tỷ/Kiếp + Tài, Ấn +
+Tỷ/Kiếp — carries an explicit condition: **both** groups must reach `PRESENT` or better under the
+locked `BAZI_STRENGTH_CANONICAL_v1.0` ruleset. Nothing is inferred from element counts and no model
+is asked. On the reference chart three of five fire; over 600 charts, 25 charts license none at all,
+which is the answer a chart with one loud group should get.
+
+Each rule ships **three** phrasings, chosen by which side is louder (`BALANCED` / `LEFT_LEADS` /
+`RIGHT_LEADS`). That adds no doctrine — relative prominence is already computed by the locked
+ruleset — and it stops every chart that fires a rule from receiving the identical paragraph.
+
+Each also declares its **limitations**, which render under `Giới hạn của phần này` rather than
+sitting in the record unread: *"Đây là quan hệ giữa hai nhóm thập thần trong lá số gốc, không phải
+một kết luận về mức thu nhập"*. §10 is unchanged: these are `BAZI_PRODUCT_INTERACTION`, and
+`BAZI_STRUCTURE_NOT_CLASSICAL` still stands.
+
+**The interaction leads the topic card's body, before the synthesis explanation** — and that
+ordering is the card's distinctiveness rather than a preference. `explanation` opens with the
+day-master strength rule on *every* topic, because strength is the lead of the whole reading and the
+engine is frozen (§1). A card led by the explanation therefore hands Tính cách, Sự nghiệp and Tài
+chính the same opening two sentences. The interaction is selected per topic — by which of the fired
+rules overlaps most with what that topic led with, ties broken by rule id — so putting it first is
+what makes the topic cards read differently while still quoting only approved text. Measured over
+twelve charts, career distinctiveness moved from 10/12 to 11/12 and finance from 7/12 to 8/12.
+
+### §34 and §38 — `tools/check_fate_reader_bazi_sweep.py`
+
+`check_fate_reader_bazi_reading.py` proves the section is *correct* on a handful of charts, which is
+the right shape of test and cannot answer two questions that only volume can.
+
+**Are the readings actually different?** A card that renders beautifully and says the same thing to
+everyone passes every structural check ever written and is worthless — §34 calls that
+`QUALITY_BLOCKED`. Twelve diverse charts (7 nhật chủ, 3 strength verdicts, 6 distinct lead
+structures), five comparison surfaces:
+
+| Surface | Distinct of 12 |
+| ------- | -------------- |
+| overview | 10 |
+| personality | 10 |
+| career | 11 |
+| finance | 8 |
+| current luck pillar | 12 |
+
+**Does it build for everyone?** 600 charts across eighty years of births, both genders, every hour:
+**600/600** build, the luck pillar card resolves on 600, the year card on 600, and the cross-check
+answers `NO_CLEAR_SIGNAL` 1585 times without ever raising — which is the point, since one side
+having no signal is the *common* case on a random chart rather than an edge one.
+
+Finance is the weakest surface at 8/12 and the cause is named rather than hidden: the frozen V1
+finance rules are coarser than the other topics', and §1 forbids changing them here.
+
+### §39 — `tools/fate_reader_bazi_screenshots.py`
+
+Eleven images, eight mobile and three desktop, plus two measurements a server-side check cannot
+make. The first is §5: the model can be guaranteed free of `Đắc lệnh` and a template can still
+hardcode it, so the collapsed surface is re-scanned **in the browser**. The second is that the Bát
+Tự cards are actually in the DOM under their own heading — a card the server builds and the client
+never places passes every payload assertion and is invisible to the reader, which is precisely the
+failure the Bát Tự card work exists to repair and therefore deserves a test only pixels can satisfy.
+
+That test earned its keep immediately, though not the way it was meant to: it failed against a
+server process left running from an earlier build, which was serving a payload with no Bát Tự
+section at all. A payload assertion against the same stale process would have failed identically —
+but the screenshot run is the one that makes "the reader sees nothing" the literal failure message.

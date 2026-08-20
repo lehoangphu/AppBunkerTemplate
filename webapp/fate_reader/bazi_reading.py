@@ -39,6 +39,7 @@ stub behind.
 
 from __future__ import annotations
 
+from . import bazi_interactions as bix
 from . import bazi_periods as bpd
 from . import bazi_states as bst
 from . import bazi_synthesis as bsy
@@ -243,31 +244,72 @@ def _prefer_new(lines, used: set[str]):
     return fresh or list(lines)
 
 
+def _interactions_group(firings) -> dict:
+    """§9's approved interactions as level-3 evidence — each with the condition that fired it.
+
+    The condition travels with the interaction rather than being described in prose, because §9's
+    requirement is not "say two groups interact", it is that the interaction have *explicit
+    deterministic technical conditions*. A reader at level 3 can therefore check the claim: both
+    groups reached ``có mặt`` or better under the locked strength ruleset, and here are their gate
+    counts.
+    """
+    lines = []
+    for firing in firings:
+        lines.append(f"{firing.title_vi} — điều kiện: {firing.rule.condition_vi} "
+                     f"({' · '.join(firing.evidence_vi)})")
+    return {"title": "Tương tác thập thần đã duyệt", "lines": lines}
+
+
 def _topic_card(card_id: str, eyebrow: str, synth: dict | None, states: dict,
-                used: set[str]) -> dict | None:
+                used: set[str], interactions=()) -> dict | None:
     """One topic card. ``None`` when the synthesis had nothing approved to say about that topic.
 
     ``synth`` is the dict form :func:`fate_reader.bazi_synthesis.reading` publishes, not the
     dataclass — the reading and the API route already agree on that shape, and re-synthesising to get
     the dataclass would build the same interpretation twice per request.
+
+    **The interaction leads the body, before the synthesis explanation** (§9 + §34), and the ordering
+    is the card's distinctiveness rather than a preference. ``explanation`` opens with the day-master
+    strength rule on every topic, because strength is the lead of the whole reading and the engine is
+    frozen — so a card led by the explanation gives Tính cách, Sự nghiệp and Tài chính the same
+    opening two sentences. The interaction is selected *per topic*, so putting it first is what makes
+    the topic cards read differently while still quoting only approved text.
     """
     if not synth or not synth.get("inputInterpretationClaimIds"):
         return None
     explanation = list(synth.get("explanation") or ())
     if not explanation:
         return None
-    strengths = tuple(synth.get("strengths") or ())
-    challenges = tuple(synth.get("challenges") or ())
-    body = _deep(luan_giai=explanation, mat_thuan=strengths, luu_y=challenges,
+
+    relevant = [f for f in interactions if synth.get("topicId") in f.topic_ids]
+    # Several interactions legitimately claim one topic, so "the first in registry order" hands
+    # three cards the identical paragraph — the same flattening, one level down. The one chosen is
+    # whose declared dimensions overlap most with what *this topic* led with; ties by rule id, so the
+    # choice is reproducible.
+    lead_dims = set(tuple(synth.get("dimensions") or ())[:3])
+    relevant.sort(key=lambda f: (-len(lead_dims & set(f.dimensions)), f.rule_id))
+
+    lead_lines = ([f"{relevant[0].title_vi}: {relevant[0].meaning_vi}"] if relevant else [])
+    strengths = (tuple(relevant[0].positive_expression_vi[:1]) if relevant else ()) \
+        + tuple(synth.get("strengths") or ())
+    challenges = (tuple(relevant[0].risk_expression_vi[:1]) if relevant else ()) \
+        + tuple(synth.get("challenges") or ())
+    limitations = ([relevant[0].limitations_vi] if relevant else [])
+
+    body = _deep(luan_giai=lead_lines + explanation, mat_thuan=strengths, luu_y=challenges,
                  thuc_te=tuple(synth.get("practicalExpression") or ()),
+                 limitations=limitations,
                  # The thesis leads the card's face, so it has to exist in the card's own body too:
                  # §29's semantic-drift check requires every collapsed line to be verbatim text the
                  # expanded card also carries, and a headline that appears nowhere below it is a
                  # sentence the reader cannot get back to.
                  noi_gon=(synth.get("thesis", ""),) + tuple(synth.get("summary") or ()))
-    evidence = _evidence(CARD_TITLES[card_id], [_groups_group(states), _elements_group(states)])
+    groups = [_groups_group(states), _elements_group(states)]
+    if relevant:
+        groups.append(_interactions_group(relevant))
+    evidence = _evidence(CARD_TITLES[card_id], groups)
     card = _card(card_id, eyebrow=eyebrow, headline_sources=[synth.get("thesis", "")],
-                 reading_sources=_prefer_new(explanation, used),
+                 reading_sources=_prefer_new(lead_lines + explanation, used),
                  strengths=_prefer_new(strengths, used),
                  watchouts=_prefer_new(challenges, used), deep_body=body, evidence=evidence)
     _remember(card, used)
@@ -306,12 +348,16 @@ def build(chart: dict) -> dict:
     topics = built.get("topics") or {}
     states = built.get("states") or {}
     periods = bpd.periods(chart)
+    # §9 — the approved ten-god interactions this chart licenses. Often empty, and that is the right
+    # answer for a chart with one loud group; a registry that fired on every chart would be saying
+    # nothing about any of them.
+    interactions = bix.evaluate(chart, states)
 
     out = [_overview_card(chart, built)]
     used: set[str] = set()
     _remember(out[0], used)
     for topic_id, card_id, _title, eyebrow in TOPIC_CARDS:
-        out.append(_topic_card(card_id, eyebrow, topics.get(topic_id), states, used))
+        out.append(_topic_card(card_id, eyebrow, topics.get(topic_id), states, used, interactions))
     out.append(_period_card(CARD_PERIOD, periods.get("period"), chart, states))
     out.append(_period_card(CARD_YEAR, periods.get("year"), chart, states))
 
@@ -325,8 +371,9 @@ def build(chart: dict) -> dict:
         "cards": out,
         "cardIds": [c["id"] for c in out],
         "dungThan": (built.get("overview") or {}).get("dungThan", {}),
+        "interactions": [f.to_dict() for f in interactions],
         "policyRefs": [built.get("policyRef", ""), built.get("synthesisVersion", ""),
-                       bpd.PERIOD_POLICY_REF],
+                       bpd.PERIOD_POLICY_REF, bix.INTERACTION_POLICY_REF],
     }
 
 

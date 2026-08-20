@@ -32,3 +32,6 @@ webapp/claim_containment/
 webapp/tools/out/fate_reader_product_reading/
 # Fate Reader card reading UI review package — screenshots and reports for human review, not source.
 .card_ui_package/
+# Fate Reader Bát Tự sweep + screenshots review package — evidence for human review, not source.
+.bazi_sweep_package/
+.bazi_v15_package/
