@@ -21,9 +21,10 @@ from flask import Response, jsonify, request
 import auth
 
 from . import (
-    authority, cache, canon, claims, compare, composition_registry, llm, mailer, pattern_engine_v2,
-    pattern_registry_v2 as v2, patterns, pdf, qualification, speech, store, synthesis, translate,
-    tuvi, user_reading,
+    authority, bazi_states, bazi_synthesis, cache, canon, claims, compare, composition_registry,
+    llm, mailer, pattern_engine_v2,
+    pattern_registry_v2 as v2, patterns, pdf, qualification, speech, store, synthesis, ten_gods,
+    translate, tuvi, user_reading,
 )
 
 _log = logging.getLogger(__name__)
@@ -1254,6 +1255,51 @@ def register_api(bp) -> None:
         payload = reading.evidence_payload(topic_id)
         if payload is None:
             return jsonify({"error": "not_found", "message": _MSG[lang]["report_fail"]}), 404
+        return jsonify(payload)
+
+    @bp.route("/api/bazi-reading", methods=["POST"])
+    def bazi_reading():
+        """The **Bát Tự reading** for one chart — overview, topics, and the technical basis.
+
+        Body: ``{chart}``. Everything is a pure function of that chart, so unlike the Tử Vi user
+        reading there is no ``readingId`` to check and nothing to keep in step: two calls with the
+        same chart return the same bytes, which is the property ``check_fate_reader_bazi.py`` pins.
+
+        The payload is shaped for three disclosure levels, the same model the Tử Vi cards use (§24 —
+        do not invent a second UX paradigm):
+
+        * ``overview`` — Level 1. Nhật chủ, the strength verdict *in words*, a headline, a short
+          reading, one strength, one watch-out, a CTA. Deliberately no ``Đắc lệnh ×`` / ``Thấu can ✓``
+          / ``score``: those are true, they are not a reading, and §5 puts them at Level 3.
+        * ``topics`` — Level 2, one ``BaziTopicInterpretation`` per topic that has rules behind it. A
+          topic with nothing behind it is **absent**, never padded: a paragraph of general advice is
+          worse than a missing card because the reader cannot tell the two apart.
+        * ``states`` — Level 3. The gates, their evidence sentences, the seasonal states, the
+          prominence derivations and both locked ruleset ids.
+
+        ``overview.dungThan`` always reports ``DUNG_THAN_NOT_READY``: this deployment has no
+        deterministic method for it (§10), so no Dụng/Hỷ/Kỵ conclusion is published — and the reader
+        is told that rather than left to assume it was forgotten.
+
+        No model is called on this path, so there is no ``enabled`` flag and no degraded mode: the
+        reading is complete from locked canonical facts alone.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        chart = data.get("chart")
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        try:
+            payload = bazi_synthesis.reading(chart)
+        except (bazi_states.BaziStateError, ten_gods.TenGodLookupError):
+            # A chart whose locked Bát Tự facts are missing or unreadable. 422 rather than 500: the
+            # request was well formed, the chart was not readable at this layer, and the rest of the
+            # page must keep working — a capability disables only itself.
+            _log.exception("fate_reader: bazi reading build failed")
+            return jsonify({"error": "bazi_unavailable",
+                            "message": _MSG[lang]["report_fail"]}), 422
+        except _CHART_ERRORS:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         return jsonify(payload)
 
     @bp.route("/api/export-pdf", methods=["POST"])

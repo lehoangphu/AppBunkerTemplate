@@ -8088,3 +8088,167 @@ contents, so by the time the callback runs the node is already detached.
 `check_fate_reader_user_reading.py` (64/64), `check_fate_reader_user_profiles.py` (24/24) and
 `check_fate_reader.py` were re-run unchanged. **The only Python is `section_plan()` and the one
 `/config` key that serves it** — no calculation, no interpretation, no route behaviour.
+---
+
+## Bát Tự V1 — the interpretation layer (`FR_BAZI_PRODUCT_INTERPRETATION_POLICY_v1.0`)
+
+**The Bát Tự engine has been correct and silent.** It locks all 100 thập thần cells
+(`BAZI_TEN_GODS_CANONICAL_v1.0`), locks the 25-cell seasonal table and the three strength gates
+(`BAZI_STRENGTH_CANONICAL_v1.0`), and computes the luck run from real solar terms. What a normal
+reader was shown was a luck-pillar table and one sentence: *"Bát Tự được xem song song trong phần
+này."* Everything that would let someone answer **what does my Bát Tự say about me** stayed inside
+the engine.
+
+This phase adds the missing layer, and adds **only** that layer:
+
+```
+CANONICAL BAZI FACTS → BAZI TECHNICAL STATES → BAZI PRODUCT INTERPRETATION → BAZI TOPIC SYNTHESIS
+   (already existed)      bazi_states.py        bazi_interpretation.py        bazi_synthesis.py
+```
+
+| Module | What it owns |
+| ------ | ------------ |
+| `webapp/fate_reader/bazi_states.py` | Deterministic **states** derived from published facts: day-master strength, thập thần prominence, element presence, *cấu trúc nổi bật*, and the Dụng Thần gate |
+| `webapp/fate_reader/bazi_interpretation.py` | The **policy** and the 44-rule registry, plus `evaluate(chart) → list[BaziFiring]` |
+| `webapp/fate_reader/bazi_synthesis.py` | `BaziTopicInterpretation`, thesis-first synthesis per topic, and the **BÁT TỰ TỔNG QUAN** overview |
+| `POST /fate_reader/api/bazi-reading` | The whole reading for one chart, in three disclosure levels |
+| `webapp/tools/check_fate_reader_bazi.py` | The verification, including the twelve-chart distinctiveness gate |
+
+**It is a copy of the shape that already works for Tử Vi**, on purpose. `product_interpretation.py`
+is imported for its *closed vocabularies* — dimensions, topic ids, and the two forbidden-language
+lists — and for nothing else. A second copy of those would drift, and a Bát Tự reading that used a
+dimension Tử Vi had never heard of could not be cross-checked against it later.
+
+### The two gates: Dụng Thần and 格局
+
+**Neither exists in this engine, and neither is guessed.** The audit is code, not a note:
+`bazi_states.engine_audit()` reports `dungThan: False` and `classicalStructure: False`, and
+`bazi_interpretation._assert_registry()` **refuses to import** a registry containing a rule that
+reads either. So the gate cannot rot into a comment that someone later works around.
+
+`dung_than_audit()` answers §10's four questions in its payload — does the engine calculate it (no),
+by which method (none: no strength balancing, no 调候, no 格局 selection), are incompatible methods
+mixed (no, there is nothing to mix — worth stating, because two half-methods averaged into a
+confident answer is the failure that question guards against), is there a deterministic canonical
+implementation (no) — and returns `DUNG_THAN_NOT_READY`. **The rest of the reading does not depend
+on it**, so the gate costs a reader nothing else, and the note is shown rather than the section
+silently omitted: a reader who has heard of dụng thần should find out *here* that this reading does
+not conclude one.
+
+For structure, `structure_state()` reports **cấu trúc nổi bật** — which thập thần groups are
+prominent — stamped `BAZI_STRUCTURE_NOT_CLASSICAL` and `isClassicalStructure: False` in its own
+payload, so a downstream layer cannot quietly promote it into a cách cục.
+
+### Prominence is derived from the gates, never from a count
+
+§13 permits `PROMINENT / PRESENT / WEAKLY_EXPRESSED / ABSENT_OR_MINIMAL` **only if deterministically
+derivable**, so the derivation uses no number that is not already a published gate result:
+
+* occurrence 0 → `ABSENT_OR_MINIMAL` (the strength ruleset's `ABSENT`/khuyết, which it is emphatic is
+  not a soft form of weak);
+* `STRONG`, or `LEANING_STRONG` **that is also thấu can** → `PROMINENT`;
+* `LEANING_STRONG` without thấu can, or `LEANING_WEAK` **with** it → `PRESENT`;
+* everything else → `WEAKLY_EXPRESSED`.
+
+Thấu can is load-bearing in that rule: it is the difference between a force visible in the chart's
+stems and one that only exists inside the branches, and a reading that leads on the second is an
+assertion the reader cannot check against the chart on screen. **The occurrence count never decides
+a state** — it travels beside it as evidence, exactly as `strength.RULESET_SOURCE["notCounted"]`
+requires.
+
+### The registry: 44 rules, and no holes
+
+| Family | Count | Fires on |
+| ------ | ----- | -------- |
+| `BAZI_DAY_MASTER_STRENGTH` | 4 | the locked verdict — STRONG / LEANING_STRONG / LEANING_WEAK / WEAK |
+| `BAZI_TEN_GOD_GROUP` | 20 | five groups × four prominence states |
+| `BAZI_DAY_MASTER` | 10 | one per nhật can |
+| `BAZI_TEN_GOD_EXACT` | 10 | one per exact thập thần **visible in a thiên can** |
+
+Every rule carries `rule_id`, `rule_version`, `scope`, `input_fact_types`, `input_conditions` (the
+technical state **as data a test can evaluate**), `dimensions`, `trang_thai_vi`, `luan_giai_vi`,
+`positive_expression_vi`, `risk_expression_vi`, `conditions_vi` and `user_summary_vi`. The
+constructor refuses a rule missing either half of the balance, carrying a dimension outside the
+closed vocabulary, or containing a forbidden absolute or subject — at construction, so an
+overclaiming rule cannot exist in the registry even transiently.
+
+`_assert_registry()` runs at import and refuses a **hole**: a day master, a strength verdict or a
+group/prominence pair with no rule produces a chart that reads as though that part of it did not
+exist, and the missing one is by definition the case nobody looked at.
+
+**Four ordering decisions, each of which was wrong first.**
+
+1. **The strength verdict leads** (`SCOPE_READING_ORDER`). The same Thực Thương means one thing to a
+   day master that can carry it and another to one that cannot.
+2. **The day master's own nature is third**, not first. §6 calls it the baseline, not the reading;
+   leading on it is exactly how every Ất Mộc chart ends up with the same paragraph.
+3. **Firings inside the group family are ordered by `salience`, not by `rule_id`.** Ordering by rule
+   id orders by the alphabet: every chart fires exactly one rule per group, `BPR_GROUP_OFFICER_…`
+   sorts first, and the second theme therefore came from Quan Sát on nearly every chart whether or
+   not Quan Sát was doing anything. Salience is `-prominence rank` then the fixed group order, so it
+   is a fact about the chart and still identical on two runs.
+4. **The primary theme comes from the loudest group, the secondary from the strength verdict.** The
+   thesis says *"lá Bát Tự của bạn nói nhiều nhất về X và Y"*, so X has to be what this chart says
+   most. Measured over the twelve-chart set: first two dimensions of the ordered list gave **2**
+   distinct theme pairs, second-from-a-different-family gave **4**, and this gives **6** with 5/12
+   distinct personality theses.
+
+### Topic synthesis is subtraction
+
+Ten rules fire on a typical chart and every one is true. A reading that prints all ten is the
+registry with the ids removed. `BaziTopicInterpretation` carries §22's field names exactly —
+`topic_id`, `primary_theme`, `secondary_theme_optional`, `input_interpretation_claim_ids`, `thesis`,
+`explanation`, `strengths`, `challenges`, `practical_expression`, `summary` — and the lead firing
+supplies the *meaning* while every other firing supplies only expressions. That asymmetry is the
+whole of thesis-first.
+
+**A topic with no rules behind it is absent, never padded.** A paragraph of general advice is worse
+than a missing card, because the reader cannot tell the two apart.
+
+### Three levels, and what may not lead
+
+`POST /fate_reader/api/bazi-reading` takes `{chart}` and returns `overview` (Level 1), `topics`
+(Level 2) and `states` (Level 3). §5 is explicit about what Level 1 may **not** lead with —
+`Đắc lệnh ×`, `Thấu can ✓`, `score = 4` — and `check_fate_reader_bazi.py` asserts both halves: those
+terms are absent from Level 1 **and** present at Level 3. Hiding the machinery is not deleting it.
+
+The reading is a pure function of the chart, so there is no `readingId` to keep in step and two calls
+return the same bytes. A chart whose locked Bát Tự facts are unreadable answers **422**, never 500 —
+the capability disables only itself.
+
+### The LLM is not on this path at all
+
+§38 says the model may phrase an approved meaning and may not invent one. The cheapest possible
+enforcement is that none of the three modules imports `llm`, so there is no call site to audit, and
+the check proves the behavioural claim rather than the structural one: **the reading is byte-identical
+with the model disabled**, because nothing ever asked it anything.
+
+### Verification — `python webapp\tools\check_fate_reader_bazi.py`
+
+Nine groups, no server, no browser, no database. The distinctiveness gate is the one worth naming:
+twelve diverse births across five decades, both genders and every season, of which four pairs share
+a nhật can. §34's block condition is *"if every Ất Mộc chart gets essentially the same reading:
+QUALITY_BLOCKED"*, so that is asserted directly — charts sharing a nhật chủ must read differently —
+alongside 8 distinct day masters, 3 distinct strength verdicts, 8/12 distinct overview readings and
+12/12 distinct signatures.
+
+`check_fate_reader.py` was re-run unchanged: **no Tử Vi drift.** The check also asserts it
+structurally — the two registries are disjoint, no `BPR_` id is in the Tử Vi registry, no `PR_` id is
+in the Bát Tự one, `product_interpretation.py` does not import the Bát Tự layer (the dependency is
+one-way, so building a Bát Tự reading cannot change a Tử Vi one), and both locked engines still pass
+their own verifiers.
+
+### What V1 deliberately does not ship
+
+Named rather than left as an absence someone has to notice:
+
+* **The card UI** (§23–§25). The payload is shaped for three levels and the endpoint serves it; the
+  cards are not yet rendered in `fate_reader_user.js`, so a reader still reaches this through the
+  API rather than through the page.
+* **Bát Tự luck-pillar and annual interpretation** (§26–§27). The pillars are computed and the
+  reading does not interpret them yet. The invariant that the two clocks stay independent is
+  untouched.
+* **Tử Vi × Bát Tự cross-check** (§29–§32). It is explicitly last in the brief, and it needs both
+  independent readings to exist first — which, as of this phase, they now do.
+* **Ten-god interaction synthesis** (§14). The five groups are interpreted; pairs such as Ấn + Tỷ are
+  not, because a synthesis rule needs its exact technical conditions defined and those are not.
