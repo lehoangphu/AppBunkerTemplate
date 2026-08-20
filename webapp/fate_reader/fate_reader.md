@@ -8723,3 +8723,137 @@ two dark launches are independent: V2 can be reviewed without switching the live
 neither flag can turn the other on. `/fate_reader/config` reports `readingStructure.authoritative`,
 `.structure` and the whole information architecture as `.manifest`, so what a reader is being served
 is answerable from outside rather than inferred.
+
+## Reading Structure V2 — content acceptance, and the four things that made it read like a leaflet
+
+The structure above passed every check it had while producing readings that were **technically
+correct and generically worded**, which is the failure mode no structural check can see. Checks 22,
+23 and 25 assert an axis is one thesis and not one paragraph per factor; they were green while the
+career axis's thesis was, verbatim, §8 of the content brief's *rejected* sentence:
+
+> Về sự nghiệp và chỗ đứng xã hội, lá số của bạn nói nhiều nhất về sức chủ động và phong cách làm
+> việc. **Phần này cho thấy cách đương số làm việc, quan hệ với trách nhiệm và vị trí mà đương số
+> hướng tới trong môi trường nghề nghiệp.**
+
+That is one paragraph, fully traceable, free of engine vocabulary — and it is a definition of what a
+career section is, printed identically on every chart ever built. Four separate mechanisms produced
+it, and they are worth naming because none of them looks wrong at its own call site.
+
+### 1. Palace order outranked scope specificity, so the frame rule led
+
+`_lead_key` sorted by the axis's palace order **before** `_priority`. A `PALACE_DOMAIN` rule is the
+most on-axis input an axis has and the least informative one, so on any axis whose leading palace
+holds no chính tinh, the domain frame won the thesis.
+
+That is exactly why 2.1 read well and 2.2 did not: Mệnh holds Vũ Khúc + Thiên Phủ, so the self axis
+opened on a star. Quan Lộc holds none, so the career axis opened on the definition of Quan Lộc. The
+composition was identical; only which rule spoke first differed.
+
+`FRAME_SCOPES` now sorts first in the key. **A frame may name the subject and may not draw the
+conclusion** — the theme phrase is still built from every input including the frames, because "phong
+cách làm việc" is the right vocabulary for a career headline, and ordering the *theme* by substance
+instead put the career axis under *sắc thái của giai đoạn*, which is true of its Tràng Sinh stages
+and a strange thing to call a career.
+
+### 2. `conditions_vi` is entirely methodology, and both nodes rendered it
+
+The axis node published `tensions = axis.tensions + axis.conditions`, and the palace node published
+`conditions` straight into the page. Every sentence in a rule's `conditions_vi` explains *how to read
+a palace* — "Sao ở Quan Lộc cho biết phong cách làm việc và môi trường hợp với đương số.", "Đọc theo
+cung đang xét, không phải là đánh giá tốt xấu cho cả lá số." So the block headed *Mâu thuẫn / điều
+kiện biểu hiện* delivered three real tensions followed by four lines of methodology.
+
+`product_synthesis.is_methodology()` is a closed-list substring test, deliberately not a heuristic:
+the failure that costs the most is dropping a real interpretation, so the filter can only recognise
+sentences someone listed. It filters **whole blocks only** — a block is dropped when *every* sentence
+in it is methodology. Dropping an individual sentence out of an approved paragraph would leave a
+string that exists nowhere in the approved corpus, and checks 48/59 could no longer tell an edited
+paragraph from an invented one; the strongest property this reading has would have been traded for a
+tidier caveat.
+
+### 3. V2 folded V1's chrome into the period readings
+
+The period and year nodes composed `luanGiai + overview`. For a topic card V1's `overview` *is* the
+reading; for a period it is the section's purpose line plus the pointer at the evidence below it —
+"Mười năm bạn đang ở trong, và những cung mà cấu trúc giai đoạn này chạm tới." and "Các dữ kiện chi
+tiết của phần này được trình bày trong phần Cơ sở luận giải bên dưới." V1 renders both as chrome;
+only V2's fold made them read as the conclusion. The same fold put two palace *definitions* into 1.1,
+the section a reader opens first, via `core_profile`'s blocks for palaces with nothing on them.
+
+### 4. A period was a list of activated palaces, not a life phase
+
+§17–§21 ask what a decade is *about*, what changed against the last one and where the next is going.
+Two blocks were added, both from approved themes and both declared templates:
+
+| Block | Node | What it answers |
+| ----- | ---- | --------------- |
+| `transition` | current đại vận | §19 — the decade before, this one, and the next, each as its **own synthesised theme** |
+| `layers` | lưu niên | §20 — nền lá số → giai đoạn → năm, kept technically separate and shown in that order |
+
+The transition is synthesised per decade rather than read off the timeline, because the timeline's
+`theme` is V1's section blurb — the identical sentence for every decade on every chart. Built from
+it, the transition compared three periods and reported that nothing had changed, which is §19's named
+failure written out in full. Three syntheses, not twelve: the block is only built for the decade the
+reader is in.
+
+The year also had **no activated palaces at all** — the annual section publishes no activation list,
+V1 falls back to the engine's `luuNien` focus plus its tam hợp, and V2 did not. Left alone the list
+was empty on every chart, which reads as "nothing is emphasised this year" rather than as a missing
+lookup.
+
+### How integration is done without letting synthesis write
+
+§4 forbids concatenation, and a deduplicated union of `positive_expression_vi` is concatenation by
+construction. The fix cannot be "write better prose per chart", because a synthesis that may write
+cannot be checked. So integration is done the only other way available: **by stating the relationship
+between two approved facts, in a closed vocabulary, and only when the chart declared it.**
+
+| Relationship | Licensed when | Sentence |
+| ------------ | ------------- | -------- |
+| reinforcement | two on-axis inputs declared the same dimension | `TPL_REINFORCED` |
+| counterbalance | the chart declared both halves of an `OPPOSED_DIMENSIONS` pair | that pair's own sentence |
+| condition of expression | an **on-axis** modifier fired | `TPL_MODIFIER_CONDITION`, attached to the base tendency rather than given its own paragraph |
+| palace contribution | the axis assigned this palace a role | `TPL_PALACE_CONTRIBUTION` — §12's "why did this palace cause the axis conclusion?" |
+
+`SYNTHESIS_TEMPLATES` publishes all four, and `reading_v2.structural_patterns()` includes them, so
+checks 48 and 59 still assert the complement: every sentence is approved text or a declared template.
+`AxisInterpretation` also carries §5's synthesis record as data — `base_tendency`, `thesis`,
+`reinforcing`, `counterbalancing`, `conditions_of_expression`, `strength`, `watch_out`,
+`deferred_subjects` — because auditing prose is guesswork and auditing those is arithmetic. None of it
+is sent to the browser; rule ids belong in the review package, not on the wire.
+
+### Verification — `python webapp\tools\fate_reader_reading_v2_content.py`
+
+Writes `.reading_v2_content/`. Read `fixture_before_after.txt` first: it is the verbatim user-facing
+text of all seven acceptance readings before and after, and **neither side is retyped** — the BEFORE
+is exported by running the same tool against a tree extracted with `git archive HEAD`
+(`--webapp <dir> --export <file>`), so a section cannot be reported as improved because someone
+remembered it that way.
+
+Fixture: nữ, 06/05/1987, 10:00, viewing 2026. §30's six binary criteria, QA only, never shown to a
+reader:
+
+| Section | 6/6 | Factors considered | in prose | deferred |
+| ------- | --- | ------------------ | -------- | -------- |
+| 1.1 Chân dung tổng thể | ✅ | 10 | 4 | 6 |
+| 2.2 Sự nghiệp & xã hội | ✅ | 11 | 5 | 6 |
+| 2.2.2 Chi tiết cung Quan Lộc | ✅ | 2 | 2 | 0 |
+| 2.3 Tài chính & tài sản | ✅ | 7 | 4 | 3 |
+| 2.4 Tình cảm & gia đình | ✅ | 14 | 7 | 7 |
+| Đại vận hiện tại 33–42 | ✅ | 15 | 3 | 12 |
+| Lưu niên 2026 | ✅ | 9 | 2 | 7 |
+
+Generic-prose findings **0**, methodology leaks **0**, fact-list summaries **0**, cross-chart canary
+**pass** over 14 diverse charts, semantic drift **0**.
+
+**Two of the audits were wrong before the content was, and saying so matters more than the score.**
+"Factors selected into synthesis" first counted whether a firing's *subject* appeared in the prose,
+and scored the Quan Lộc drill-down at zero — the section that integrates its inputs most completely,
+since its whole reading is the *meaning* of Suy and the words "Suy tại Quan Lộc" appear nowhere. §15
+says in terms that "CONSIDERED does not require each term to appear in prose", so selection is
+measured by contributed **text**. Likewise COHERENT required twenty words in the lead sentence and
+failed the two sections whose lead is a clean one-line thesis, which is the shape THESIS_FIRST asks
+for; it now asks whether the thesis is *argued*. An audit that rewards padding is worse than no audit.
+
+**The flag stays `OFF`.** This is the last content gate before it can be turned on, and turning it on
+is a separate change.

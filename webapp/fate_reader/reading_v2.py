@@ -104,8 +104,29 @@ TPL_CURRENT_DECADE = "Bạn đang ở đại vận {age} tuổi ({years}), trọ
 TPL_RHYTHM_NOTE = "Mỗi đại vận là một nhịp, không phải một dự báo sự kiện."
 TPL_MODIFIERS_WEIGHED = "Đã tính cả: {subjects}."
 
+#: §19 — the period transition, at the level of approved themes.
+#:
+#: The brief asks the current decade to explain *what changed*, *why it matters* and *what direction
+#: the next one takes*, and is explicit that comparing palace names is not that. Each line is the
+#: adjacent period's own approved theme, so the comparison is between two readings rather than two
+#: labels, and nothing here derives a boundary, an age or a date — those come from ``PeriodRef``.
+TPL_PERIOD_PREV = "Giai đoạn trước ({label}): {theme}"
+TPL_PERIOD_NOW = "Giai đoạn này ({label}): {theme}"
+TPL_PERIOD_NEXT = "Giai đoạn kế ({label}): {theme}"
+
+#: §20 — the three layers a year is read through, kept technically separate and shown in order.
+#:
+#: "2026 kích hoạt Thiên Di, Phu Thê, Phúc Đức, Mệnh" is where the year reading used to stop. The
+#: layers below are the same approved themes it already had, arranged as *nền → giai đoạn → năm* so
+#: the emphasis is read inside its decade instead of beside it. No layer is merged into another.
+TPL_LAYER_NATAL = "Nền lá số: {theme}"
+TPL_LAYER_DECADE = "Trong giai đoạn {label}: {theme}"
+TPL_LAYER_YEAR = "Riêng năm {year}: {theme}"
+
 STRUCTURAL_SENTENCES: tuple[str, ...] = (
     TPL_DECADE_SPAN, TPL_CURRENT_DECADE, TPL_RHYTHM_NOTE, TPL_MODIFIERS_WEIGHED,
+    TPL_PERIOD_PREV, TPL_PERIOD_NOW, TPL_PERIOD_NEXT,
+    TPL_LAYER_NATAL, TPL_LAYER_DECADE, TPL_LAYER_YEAR,
 )
 
 
@@ -114,7 +135,7 @@ def structural_patterns() -> tuple:
     import re  # noqa: PLC0415 — only the audit path needs it
 
     out = []
-    for template in STRUCTURAL_SENTENCES:
+    for template in STRUCTURAL_SENTENCES + ps.SYNTHESIS_TEMPLATES:
         pattern = re.escape(template)
         pattern = re.sub(r"\\\{[a-z_]+\\\}", ".+?", pattern)
         out.append(re.compile("^" + pattern + "$", re.IGNORECASE | re.UNICODE))
@@ -368,13 +389,22 @@ def _axis_readings(chart: dict) -> dict[str, ps.AxisInterpretation]:
 
 
 def _portrait_sources(reading: ur.UserReading, axes: dict) -> tuple[list[str], list[str]]:
-    """1.1 — Mệnh, Thân and Phúc Đức synthesised, plus the self axis's own thesis."""
+    """1.1 — Mệnh, Thân and Phúc Đức synthesised, plus the self axis's own thesis.
+
+    ``core_profile`` carries a block per palace it profiles, and a palace with nothing on it
+    contributes its **domain frame** — "Cung Phu Thê — bạn đời, quan hệ đôi lứa và đời sống chung.
+    Phần này cho thấy kiểu quan hệ gần mà đương số hướng tới…". In a portrait that reads as a
+    definition of a palace rather than a statement about the person, which is §24's rejected shape
+    in the one section a reader opens first. Blocks that are wholly frame are dropped; blocks that
+    merely *end* on a caveat are kept whole (see :func:`_is_all_methodology`).
+    """
     blocks = (reading.core_profile or {}).get("blocks") or []
     core_lines: list[str] = []
     for block in blocks:
         core_lines.extend(block.get("overview") or [])
     self_axis = axes[ps.AXIS_SELF]
-    return _dedupe([self_axis.core_theme] + core_lines), _dedupe(self_axis.summary_lines)
+    return (_dedupe([self_axis.core_theme] + _readable_blocks(core_lines)),
+            _dedupe(self_axis.summary_lines))
 
 
 def _mechanism_sources(chart: dict, axes: dict) -> list[str]:
@@ -605,27 +635,44 @@ def _bazi_node(axis_id: str, chart: dict, bazi_cards: dict) -> dict:
     }
 
 
-def _palace_node(chart: dict, palace: str, axis_id: str) -> dict:
-    """§12 — one palace, one thesis. The per-factor rows stay at level 3."""
-    reading = ps.synthesize_palace(chart, palace)
+def _palace_node(chart: dict, palace: str, axis_id: str, axis_role: str = "",
+                 axis_tensions: tuple[str, ...] = ()) -> dict:
+    """§12 — one palace, one thesis, answering what it contributed. Per-factor rows stay at level 3.
+
+    ``conditions`` used to be rendered straight into the page under the palace body. Every sentence
+    in it is a rule's ``conditions_vi``, and every one of those is methodology — "Sao ở Quan Lộc cho
+    biết phong cách làm việc…", "Đọc theo cung đang xét, không phải là đánh giá tốt xấu cho cả lá
+    số." §24 rejects exactly those, so they are filtered out of the reading and kept on the
+    :class:`~fate_reader.product_synthesis.PalaceInterpretation` for the technical basis.
+
+    ``axis_tensions`` are the axis's own counterbalances, passed down and shown only when *this*
+    palace declared one of the dimensions involved. That is §11's "local mechanism": a palace with a
+    single approved factor still has something to explain if it is one half of the pull the axis
+    above it is holding.
+    """
+    reading = ps.synthesize_palace(chart, palace, axis_role=axis_role)
     lines = _dedupe([reading.core_theme])
     if reading.modifier_subjects:
         # Named, not explained. This says the factor was weighed; the explanation of what each one
         # means is methodology and belongs to the technical basis.
         lines.append(TPL_MODIFIERS_WEIGHED.format(subjects=", ".join(reading.modifier_subjects)))
+    relevant = ps.tensions_for_dimensions(axis_tensions, reading.dimensions)
     return {
         "nodeId": f"{NODE_PALACE}:{palace}",
         "kind": NODE_PALACE,
         "title": f"Cung {palace}",
         "axisId": axis_id,
         "about": reading.about,
+        "role": axis_role,
         "body": cards_mod.deep(
             luan_giai=lines,
             mat_thuan=reading.strengths,
             diem_can_luu_y=reading.challenges,
             noi_gon=reading.summary_lines,
         ),
-        "conditions": list(reading.conditions),
+        "tensionsTitle": "Mâu thuẫn / điều kiện biểu hiện" if relevant else "",
+        "tensions": list(relevant),
+        "conditions": [c for c in reading.conditions if not ps.is_methodology(c)],
         "empty": reading.is_empty,
     }
 
@@ -643,11 +690,13 @@ def _part_2(chart: dict, reading: ur.UserReading, axes: dict, bazi_cards: dict
         frame = ps.AXIS_FRAME[axis_id]
 
         bazi_block = _bazi_block(axis_id, chart, bazi_cards)
+        roles = dict(axis.palace_roles)
         palace_children = []
         for palace in frame.detail_palaces or frame.palaces:
-            palace_node = _palace_node(chart, palace, axis_id)
+            role = roles.get(palace, "")
+            palace_node = _palace_node(chart, palace, axis_id, axis_role=role,
+                                       axis_tensions=axis.tensions)
             nodes[palace_node["nodeId"]] = palace_node
-            role = dict(axis.palace_roles).get(palace, "")
             palace_children.append({
                 "nodeId": palace_node["nodeId"],
                 "title": palace_node["title"],
@@ -680,7 +729,13 @@ def _part_2(chart: dict, reading: ur.UserReading, axes: dict, bazi_cards: dict
                 noi_gon=axis.summary_lines,
             ),
             "tensionsTitle": "Mâu thuẫn / điều kiện biểu hiện",
-            "tensions": list(axis.tensions) + list(axis.conditions),
+            # §22's tensions and §5's conditions of expression — both are readings. What used to be
+            # appended here, ``axis.conditions``, is not: every one of those sentences explains how
+            # to read a palace rather than what this chart says, so the block that promised the
+            # reader a contradiction was delivering four lines of methodology instead (§24). They
+            # remain on the :class:`~fate_reader.product_synthesis.AxisInterpretation`, which is what
+            # the review package and the technical basis read, and are simply not sent to the page.
+            "tensions": list(axis.tensions) + list(axis.conditions_of_expression),
             "palacesTitle": CTA_PALACES,
             "palaces": palace_children,
             "bazi": bazi_block,
@@ -696,10 +751,121 @@ def _part_2(chart: dict, reading: ur.UserReading, axes: dict, bazi_cards: dict
     return cards, nodes
 
 
+def _is_all_methodology(block: str) -> bool:
+    """True when **every** sentence in a block explains the reading rather than gives one.
+
+    Whole blocks, deliberately, and this is the one decision in the filter worth defending. Dropping
+    an individual sentence out of an approved paragraph would leave a string that exists nowhere in
+    the approved corpus, so check 48/59 — the guard that says V2 invents no prose — could no longer
+    tell an edited paragraph from a composed one, and the strongest property this reading has would
+    be traded for a tidier caveat. A paragraph that is *entirely* methodology has no reading to
+    lose; one that merely ends on a caveat keeps it.
+    """
+    from . import user_copy  # noqa: PLC0415 — only the composition path needs it
+
+    parts = [s for s in user_copy.sentences(block or "") if _clean(s)]
+    if not parts:
+        return False
+    return all(ps.is_methodology(s) for s in parts)
+
+
+def _readable_blocks(blocks) -> list[str]:
+    return [b for b in _dedupe(blocks) if not _is_all_methodology(b)]
+
+
 # --- Phần 3 ------------------------------------------------------------------------------------------
 
+TRANSITION_TITLE = "Chuyển giữa các giai đoạn"
+LAYERS_TITLE = "Nền · giai đoạn · năm"
 
-def _part_3(chart: dict, reading: ur.UserReading, view_year: int
+
+def _transition(chart: dict, entries: list[dict], index: int) -> list[str]:
+    """§19 — the current decade beside the one before and the one after, as themes.
+
+    The theme is **synthesised per decade**, not read off the timeline. The timeline's own
+    ``theme`` is V1's section blurb, which is the identical sentence for every decade on every
+    chart — so a transition built from it compared three periods and reported that nothing had
+    changed, which is §19's failure written out in full ("do not compare only palace names").
+    Synthesising gives each decade the meaning of the palace it actually runs on.
+
+    Only the periods that exist are named: the first decade has nothing before it and the last has
+    nothing after, and inventing either would be inventing astrology to fill a heading — the same
+    failure :data:`LUU_NGUYET` exists to avoid. Three syntheses, not twelve: this block is only
+    built for the decade the reader is in.
+    """
+    by_index = {int(e.get("index") or 0): e for e in entries}
+    out: list[str] = []
+    for offset, template in ((-1, TPL_PERIOD_PREV), (0, TPL_PERIOD_NOW), (1, TPL_PERIOD_NEXT)):
+        entry = by_index.get(index + offset)
+        if not entry:
+            continue
+        label = f"{entry.get('ageLabel', '')} tuổi · {entry.get('yearLabel', '')}".strip(" ·")
+        theme = _period_theme(chart, entry)
+        if not theme:
+            continue
+        out.append(template.format(label=label, theme=theme))
+    return out
+
+
+def _period_theme(chart: dict, entry: dict) -> str:
+    """One decade's theme, from the natal meaning of the palace that decade runs on."""
+    palace = _clean(str(entry.get("palace") or ""))
+    if not palace:
+        return ""
+    try:
+        reading = ps.synthesize_period(chart, ps.PERIOD_DECADE,
+                                       str(entry.get("ageLabel") or ""), (palace,))
+    except (KeyError, ValueError):
+        return ""
+    return _clean(reading.summary or "")
+
+
+def _year_layers(chart: dict, axes: dict, entries: list[dict], current_index: int,
+                 year_source: dict, view_year: int) -> list[str]:
+    """§20 — natal baseline, then the decade it sits in, then what the year emphasises.
+
+    The three layers stay technically separate: each line is one layer's own approved theme and no
+    line is derived from another. What is new is only that they are shown *in that order*, which is
+    what turns "2026 activates Thiên Di, Phu Thê…" into a statement about 2026 inside this decade.
+
+    The natal line is the axis the year's own emphasis belongs to, so the baseline shown is the one
+    the year is actually modulating rather than a general summary of the chart.
+    """
+    out: list[str] = []
+    takeaway = _clean(year_source.get("takeaway") or "")
+    natal = _natal_baseline(axes, year_source)
+    if natal:
+        out.append(TPL_LAYER_NATAL.format(theme=natal))
+    current = next((e for e in entries if int(e.get("index") or 0) == current_index), None)
+    decade_theme = _period_theme(chart, current) if current else ""
+    if current and decade_theme:
+        label = f"{current.get('ageLabel', '')} tuổi · {current.get('yearLabel', '')}".strip(" ·")
+        out.append(TPL_LAYER_DECADE.format(label=label, theme=decade_theme))
+    if takeaway:
+        out.append(TPL_LAYER_YEAR.format(year=view_year, theme=takeaway))
+    return out
+
+
+def _natal_baseline(axes: dict, year_source: dict) -> str:
+    """The natal thesis of the axis the year's emphasised palaces belong to.
+
+    Falls back to the self axis, which is the one baseline every chart has. Matching is on the
+    palaces the year activates, so a year that emphasises Phu Thê is read against the relationship
+    axis rather than against whatever happens to be first.
+    """
+    activated = " ".join(str(a) for a in (year_source.get("activated") or []))
+    best: tuple[int, str] = (0, "")
+    for axis_id, axis in (axes or {}).items():
+        hits = sum(1 for palace in ps.AXIS_FRAME[axis_id].palaces if palace in activated)
+        if hits > best[0] and axis.summary:
+            best = (hits, axis.summary)
+    if best[1]:
+        return best[1]
+    self_axis = (axes or {}).get(ps.AXIS_SELF)
+    return _clean(getattr(self_axis, "summary", "") or "")
+
+
+def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | None = None
             ) -> tuple[dict, list[dict], dict, dict[str, dict]]:
     """3.0 the timeline, 3.1…3.n the actual đại vận, 3.8 the year, 3.9 the honest empty slot.
 
@@ -731,6 +897,10 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int
             "theme": theme,
             "startYear": ref.start_year_inclusive if ref is not None else None,
             "endYear": ref.end_year_inclusive if ref is not None else None,
+            # The palace this decade runs on, straight off the engine's own PeriodRef. Carried so
+            # the transition block can synthesise a real theme per decade rather than repeating the
+            # timeline blurb three times.
+            "palace": ref.label if ref is not None else "",
         })
 
     current = reading.current_decade or {}
@@ -752,6 +922,17 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int
             purpose=entry["focus"],
         ))
         body_source = source if source else {}
+        # The deep reading is ``luanGiai`` and **not** ``luanGiai + overview``. For a topic card V1's
+        # ``overview`` is the reading; for a period it is the section's own purpose line plus the
+        # pointer at the evidence below it — "Mười năm bạn đang ở trong, và những cung mà cấu trúc
+        # giai đoạn này chạm tới." and "Các dữ kiện chi tiết của phần này được trình bày trong phần
+        # Cơ sở luận giải bên dưới." Folding those in put §24's two rejected shapes, a section
+        # description and a methodology pointer, inside the interpretation itself. They are V1 chrome
+        # and V1 renders them as chrome; only V2's fold made them read as the conclusion.
+        deep_lines = _readable_blocks([body_source.get("takeaway", "")]
+                                      + list(body_source.get("luanGiai") or []))
+        if not deep_lines:
+            deep_lines = _readable_blocks(body_source.get("overview") or [entry["theme"]])
         nodes[entry["nodeId"]] = {
             "nodeId": entry["nodeId"],
             "kind": NODE_PERIOD,
@@ -760,8 +941,7 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int
             "focus": entry["focus"],
             "isCurrent": is_current,
             "body": cards_mod.deep(
-                luan_giai=(body_source.get("luanGiai") or []) + (body_source.get("overview") or [])
-                or [entry["theme"]],
+                luan_giai=deep_lines,
                 mat_thuan=body_source.get("matThuan") or [],
                 diem_can_luu_y=body_source.get("diemCanLuuY") or [],
                 thuc_hanh=body_source.get("thucHanh") or [],
@@ -769,6 +949,9 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int
                 bazi=body_source.get("bazi") or {},
                 status_note=body_source.get("statusNote", ""),
             ),
+            "transitionTitle": TRANSITION_TITLE if is_current else "",
+            "transition": _transition(chart, timeline_entries, entry["index"]) if is_current
+            else [],
             "activatedTitle": "Các lĩnh vực được kích hoạt",
             "activated": list(body_source.get("activated") or []),
             "baziNodeId": f"{NODE_BAZI}:period" if is_current else "",
@@ -779,6 +962,10 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int
 
     year_source = reading.current_year or {}
     year_node = f"{NODE_YEAR}:{view_year}"
+    year_deep = _readable_blocks([year_source.get("takeaway", "")]
+                                 + list(year_source.get("luanGiai") or []))
+    if not year_deep:
+        year_deep = _readable_blocks(year_source.get("overview") or [])
     year_card = _card(
         "current-year", "3.8", year_source.get("title", f"Năm {view_year}"), "Lưu niên",
         headline_sources=[year_source.get("takeaway", "")],
@@ -795,7 +982,7 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int
         "title": year_source.get("title", f"Năm {view_year}"),
         "decadeContext": year_source.get("decadeContext", ""),
         "body": cards_mod.deep(
-            luan_giai=(year_source.get("luanGiai") or []) + (year_source.get("overview") or []),
+            luan_giai=year_deep,
             mat_thuan=year_source.get("matThuan") or [],
             diem_can_luu_y=year_source.get("diemCanLuuY") or [],
             thuc_hanh=year_source.get("thucHanh") or [],
@@ -803,8 +990,16 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int
             bazi=year_source.get("bazi") or {},
             status_note=year_source.get("statusNote", ""),
         ),
-        "activatedTitle": year_source.get("activatedTitle", ""),
-        "activated": list(year_source.get("activated") or []),
+        "layersTitle": LAYERS_TITLE,
+        "layers": _year_layers(chart, axes, timeline_entries, current_index, year_source,
+                               view_year),
+        "activatedTitle": year_source.get("activatedTitle", "") or "Các lĩnh vực được kích hoạt",
+        # §21 asks which life axis the year emphasises, and the annual section publishes no
+        # activation list — so V1 falls back to the engine's own ``luuNien`` focus plus its tam hợp,
+        # and V2 has to make the same fallback or the year is the one layer that names nothing. Left
+        # to ``year_source`` alone this list was empty on every chart, which reads as "nothing is
+        # emphasised this year" rather than as a missing lookup.
+        "activated": list(year_source.get("activated") or ur._annual_palaces(chart)),
         "baziNodeId": f"{NODE_BAZI}:year",
         "evidence": {"title": CTA_TECHNICAL, "topicIds": ["current-year"], "available": True},
     }
@@ -974,7 +1169,7 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
     khoi_0 = _khoi_0(chart, base)
     part_1_cards, part_1_nodes = _part_1(chart, base, axes, view_year)
     axis_cards, part_2_nodes = _part_2(chart, base, axes, bazi_cards)
-    timeline, period_cards, year_card, part_3_nodes = _part_3(chart, base, view_year)
+    timeline, period_cards, year_card, part_3_nodes = _part_3(chart, base, view_year, axes)
 
     nodes: dict[str, dict] = {}
     nodes.update(part_1_nodes)

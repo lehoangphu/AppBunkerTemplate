@@ -226,6 +226,17 @@
 
     host.appendChild(renderDeepBody(payload.body));
 
+    // §19/§20 — the layer chain and the period transition sit directly under the reading, because
+    // they are what turns "this year activates these palaces" into a statement about the year.
+    if ((payload.layers || []).length) {
+      host.appendChild(el("h4", "frv2-deep-title", payload.layersTitle));
+      host.appendChild(list("frv2-list frv2-layers", payload.layers));
+    }
+    if ((payload.transition || []).length) {
+      host.appendChild(el("h4", "frv2-deep-title", payload.transitionTitle));
+      host.appendChild(list("frv2-list frv2-transition", payload.transition));
+    }
+
     if ((payload.tensions || []).length) {
       host.appendChild(el("h4", "frv2-deep-title", payload.tensionsTitle));
       host.appendChild(list("frv2-list", payload.tensions));

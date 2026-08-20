@@ -67,6 +67,85 @@ def _priority(firing: pi.Firing) -> int:
     return _PRIORITY_INDEX.get(firing.scope, len(SCOPE_PRIORITY))
 
 
+#: Scopes that **frame a domain** rather than say anything about *this* chart.
+#:
+#: A ``PALACE_DOMAIN`` rule answers "what is cung Quan Lộc about?". Every chart with that palace —
+#: which is every chart — gets the identical sentence, so it is definitionally the least specific
+#: input an axis has. It is still needed: it is where the domain's vocabulary and the palace's
+#: ``about`` line come from. What it may not do is **lead**, because a reading led by the one fact
+#: that is true of everybody reads as methodology no matter how well the rest is composed.
+#:
+#: This was not theoretical. :data:`AXIS_FRAMES` orders an axis's palaces, and the lead key sorted by
+#: that order *before* scope specificity — so the career axis, whose Quan Lộc holds no chính tinh,
+#: opened on ``PR_PALACE_QUAN_LOC_v1`` and told the reader "phần này cho thấy cách đương số làm
+#: việc…", which is §8's rejected sentence verbatim. Meanwhile the self axis, whose Mệnh *does* hold
+#: chính tinh, opened on Vũ Khúc + Thiên Phủ and read specifically. The difference between the two
+#: was never the composition — it was which rule got to speak first.
+FRAME_SCOPES: frozenset = frozenset({pi.SCOPE_PALACE_DOMAIN})
+
+
+def _is_frame(firing: pi.Firing) -> bool:
+    """True when this firing describes the *domain* rather than this chart's occupancy of it."""
+    return firing.scope in FRAME_SCOPES
+
+
+# --- Methodology, and why it may never reach a reading ---------------------------------------------
+#
+# §24 of the content brief rejects "Mục này đọc…", "Hệ thống sử dụng…", "Đọc theo cung đang xét…" and
+# their relatives from a *user* reading. They are not wrong and they are not noise — they are how the
+# engine explains its own reading discipline, and they belong to the technical evidence.
+#
+# They reach a reader through one specific route, which is worth naming because it is invisible from
+# the call site: a rule's ``conditions_vi`` is *entirely* made of them ("Sao ở Quan Lộc cho biết…",
+# "Đọc theo cung đang xét, không phải là đánh giá tốt xấu cho cả lá số."), and both the axis node and
+# the palace node rendered that field straight into the page. The result was a "Mâu thuẫn / điều kiện
+# biểu hiện" block whose last four bullets were a lecture on how to read a palace.
+#
+# The predicate is a filter and never a rewriter: a sentence it matches is dropped from prose and
+# kept in the synthesis record, so nothing is lost and the evidence view can still show it.
+
+_METHODOLOGY_MARKERS: tuple[str, ...] = (
+    "phần này cho thấy",       # a palace-domain frame introducing itself
+    "mục này",
+    "đọc theo cung",
+    "đọc kèm",
+    "đọc cùng các phần khác",
+    "cho biết cách",
+    "cho biết kiểu",
+    "cho biết đương số",
+    "cho biết phong cách",
+    "hệ thống sử dụng",
+    "bộ quy tắc",
+    "dữ kiện đã duyệt",
+    "khung phụ thuộc",
+    "là yếu tố điều chỉnh",
+    "đây là quan hệ nền",
+    "là chiều biểu hiện, không phải",
+    "không phải một sự việc",
+    "không phải là đánh giá tốt xấu",
+    "không phải một phán định",
+)
+
+
+def is_methodology(text: str) -> bool:
+    """True when a sentence explains *how the reading is made* rather than what the chart says.
+
+    Deliberately a substring test over a closed list rather than anything cleverer. The alternative —
+    a heuristic on sentence shape — fails in the direction that costs the most: it would eventually
+    drop a real interpretation, and a reading silently missing its conclusion is far worse than one
+    carrying a spare line of methodology.
+    """
+    low = (text or "").strip().casefold()
+    if not low:
+        return False
+    return any(marker in low for marker in _METHODOLOGY_MARKERS)
+
+
+def _readable(items) -> tuple[str, ...]:
+    """``items`` with methodology removed, order and wording otherwise untouched."""
+    return _dedupe(t for t in items if t and not is_methodology(t))
+
+
 # --- The two closed vocabularies -----------------------------------------------------------------------
 
 #: What each topic is *about*, in the reader's terms, and the question its reading has to answer.
@@ -240,16 +319,39 @@ def _dedupe(items) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _ordered_dimensions(firings: list[pi.Firing]) -> tuple[str, ...]:
+def _clean_sentence(text: str) -> str:
+    """One approved sentence, whitespace-normalised. Never rewritten — only trimmed."""
+    return " ".join((text or "").split())
+
+
+def _lower_first(text: str) -> str:
+    """An approved sentence lowercased at its first letter, for use after a colon.
+
+    The only edit any of this makes to approved wording, and it is deliberately the smallest one
+    that exists: a sentence embedded after "Cách biểu hiện có điều kiện:" reads as a fragment, and
+    capitalising mid-clause is the tell that a list was pasted rather than a sentence written.
+    """
+    text = _clean_sentence(text)
+    return (text[:1].lower() + text[1:]) if text else text
+
+
+def _ordered_dimensions(firings: list[pi.Firing], key=None) -> tuple[str, ...]:
     """Dimensions this topic's inputs declared, most specific input first, then by frequency.
 
     Order matters because ``core_theme`` names the first two, and "most specific input first" is
     what stops every topic on every chart opening with *nhịp phát triển* — which is what happens
     when the chart-wide Âm Dương rule is allowed to lead.
+
+    ``key`` lets an axis order its inputs the same way it orders its lead — substance before frame,
+    on-axis before off-axis. Without it the theme is named by whichever rule sorts first on scope
+    alone, which for an axis is a ``PALACE_DOMAIN`` frame: the career axis was announced as being
+    about *sức chủ động và phong cách làm việc* by the Quan Lộc frame rule, i.e. by a sentence that
+    is identical on every chart ever built. Same closed vocabulary either way; only the evidence
+    that gets to vote changes.
     """
     counts: dict[str, int] = {}
     first_seen: dict[str, int] = {}
-    for index, firing in enumerate(sorted(firings, key=_priority)):
+    for index, firing in enumerate(sorted(firings, key=key or _priority)):
         for dim in firing.rule.dimensions:
             counts[dim] = counts.get(dim, 0) + 1
             first_seen.setdefault(dim, index)
@@ -349,6 +451,12 @@ class PeriodInterpretation:
     #: See :attr:`TopicInterpretation.summary_lines` — a period joins its inputs the same way and
     #: would grow the same list-shaped sentence.
     summary_lines: tuple[str, ...] = ()
+    #: §22's counterbalance record, and §5's conditions of expression, at period scope. A decade that
+    #: holds two opposed pulls is the most useful thing a period reading can say, and flattening it
+    #: to whichever pull sorted first is the failure §22 names.
+    tensions: tuple[str, ...] = ()
+    conditions_of_expression: tuple[str, ...] = ()
+    dimensions: tuple[str, ...] = ()
     input_rule_ids: tuple[str, ...] = ()
     input_interpretation_claim_ids: tuple[str, ...] = ()
     authority: str = AUTHORITY
@@ -369,6 +477,9 @@ class PeriodInterpretation:
             "navigation": list(self.navigation),
             "summary": self.summary,
             "summaryLines": list(self.summary_lines),
+            "tensions": list(self.tensions),
+            "conditionsOfExpression": list(self.conditions_of_expression),
+            "dimensions": list(self.dimensions),
             "inputRuleIds": list(self.input_rule_ids),
             "inputInterpretationClaimIds": list(self.input_interpretation_claim_ids),
             "authority": self.authority,
@@ -404,8 +515,11 @@ def synthesize_period(chart: dict, period_kind: str, label: str, palaces: tuple[
                                     emphasised_areas=palaces, strengths=(), challenges=(),
                                     navigation=(), summary="")
 
-    ordered = sorted(firings, key=lambda f: (_priority(f), f.rule_id, f.palace))
-    dims = _ordered_dimensions(firings)
+    ordered = sorted(firings, key=lambda f: (1 if _is_frame(f) else 0, _priority(f),
+                                             f.rule_id, f.palace))
+    substantive = [f for f in ordered if not _is_frame(f)]
+    dims = _ordered_dimensions(firings,
+                               key=lambda f: (1 if _is_frame(f) else 0, _priority(f)))
     theme_bits = [DIMENSION_THEME[d] for d in dims[:2] if d in DIMENSION_THEME]
     lead_in = _PERIOD_LEAD.get(period_kind, label)
 
@@ -413,13 +527,35 @@ def synthesize_period(chart: dict, period_kind: str, label: str, palaces: tuple[
         f"{lead_in} nghiêng về {' và '.join(theme_bits)}." if theme_bits
         else f"{lead_in} được đọc theo các cung được kích hoạt."
     )
-    core_theme += " " + ordered[0].rule.luan_giai_vi
 
-    strengths = _dedupe(s for f in ordered for s in f.rule.positive_expression_vi)
-    challenges = _dedupe(c for f in ordered + modifiers for c in f.rule.risk_expression_vi)
+    # §17–§21: a period must be a *life-phase interpretation*, not a list of activated palaces. The
+    # activated palaces are the input, and the previous reading led on their domain frames — which is
+    # how "giai đoạn này kích hoạt Thiên Di, Phu Thê…" became the reading rather than its evidence.
+    # Leading on what is actually *in* those palaces on this chart turns the same inputs into a
+    # statement about the decade.
+    phase_lines: list[str] = []
+    for firing in (substantive or ordered)[:3]:
+        text = _clean_sentence(firing.rule.user_summary_vi)
+        if text and text not in phase_lines and not is_methodology(text):
+            phase_lines.append(text)
+    modifier_meanings = _readable(f.rule.user_summary_vi for f in modifiers)
+    if modifier_meanings:
+        phase_lines.append(TPL_MODIFIER_CONDITION.format(meaning=modifier_meanings[0]))
+    tension_lines = _tensions(dims)
+    if tension_lines:
+        phase_lines.append(tension_lines[0])
+    core_theme += " " + (" ".join(phase_lines) if phase_lines
+                         else _clean_sentence(ordered[0].rule.luan_giai_vi))
+
+    strengths = _dedupe([s for f in substantive for s in f.rule.positive_expression_vi]
+                        + [s for f in ordered if _is_frame(f)
+                           for s in f.rule.positive_expression_vi])
+    challenges = _dedupe([c for f in substantive + modifiers for c in f.rule.risk_expression_vi]
+                         + [c for f in ordered if _is_frame(f)
+                            for c in f.rule.risk_expression_vi])
     navigation = _dedupe(DIMENSION_PRACTICE[d] for d in dims if d in DIMENSION_PRACTICE)
 
-    summaries = _dedupe(f.rule.user_summary_vi for f in ordered[:2])
+    summaries = _readable(f.rule.user_summary_vi for f in (substantive or ordered)[:2])
     rule_ids = tuple(dict.fromkeys(f.rule_id for f in ordered + modifiers))
     claim_ids: tuple[str, ...] = ()
     if claim_ids_by_rule:
@@ -435,6 +571,9 @@ def synthesize_period(chart: dict, period_kind: str, label: str, palaces: tuple[
         navigation=navigation[:4],
         summary=(summaries[0] if summaries else ""),
         summary_lines=summaries,
+        tensions=tension_lines,
+        conditions_of_expression=modifier_meanings,
+        dimensions=dims,
         input_rule_ids=rule_ids,
         input_interpretation_claim_ids=claim_ids,
     )
@@ -553,6 +692,21 @@ class AxisInterpretation:
     #: is genuinely opposed. Derived from :data:`OPPOSED_DIMENSIONS`, never written per chart.
     tensions: tuple[str, ...] = ()
     palace_roles: tuple[tuple[str, str], ...] = ()
+    #: §5's required synthesis logic, as data. The brief asks for it to *exist* whether or not every
+    #: label is shown, and that is the point: a reading whose base tendency, reinforcement,
+    #: counterbalance and conditions cannot be named separately has not synthesised anything, however
+    #: well the paragraph reads. Auditing prose is guesswork; auditing these is arithmetic.
+    base_tendency: str = ""
+    thesis: str = ""
+    reinforcing: tuple[str, ...] = ()
+    counterbalancing: tuple[str, ...] = ()
+    conditions_of_expression: tuple[str, ...] = ()
+    strength: str = ""
+    watch_out: str = ""
+    #: The subjects that were weighed but did not reach the prose, and why nothing is lost by that:
+    #: they remain here and in the technical evidence. §15's "CONSIDERED does not require each term
+    #: to appear in prose" is only honest if what was considered is recoverable.
+    deferred_subjects: tuple[str, ...] = ()
     input_rule_ids: tuple[str, ...] = ()
     input_interpretation_claim_ids: tuple[str, ...] = ()
     dimensions: tuple[str, ...] = ()
@@ -578,6 +732,14 @@ class AxisInterpretation:
             "summaryLines": list(self.summary_lines),
             "tensions": list(self.tensions),
             "palaceRoles": [{"palace": p, "role": r} for p, r in self.palace_roles],
+            "baseTendency": self.base_tendency,
+            "thesis": self.thesis,
+            "reinforcing": list(self.reinforcing),
+            "counterbalancing": list(self.counterbalancing),
+            "conditionsOfExpression": list(self.conditions_of_expression),
+            "strength": self.strength,
+            "watchOut": self.watch_out,
+            "deferredSubjects": list(self.deferred_subjects),
             "inputRuleIds": list(self.input_rule_ids),
             "inputInterpretationClaimIds": list(self.input_interpretation_claim_ids),
             "dimensions": list(self.dimensions),
@@ -654,6 +816,49 @@ OPPOSED_DIMENSIONS: tuple[tuple[str, str, str], ...] = (
 )
 
 
+# --- Integration: how two approved facts are allowed to become one conclusion ------------------------
+#
+# §4 of the content brief is the whole of this section: *integration is not concatenation*. "Sao A
+# nghĩa là X. Sao B nghĩa là Y. Triệt nghĩa là Z." is three approved facts and no reading, and it is
+# what a deduplicated union of ``positive_expression_vi`` produces by construction — which is exactly
+# what the axis reading was before this.
+#
+# The temptation is to fix it by writing better prose per chart. That is forbidden here for a good
+# reason (a synthesis that may write cannot be checked), so integration is done the only other way
+# available: **by stating the relationship between two approved facts, in a closed vocabulary, and
+# only when the chart itself declared that relationship.**
+#
+# Two relationships are licensed, and they are the two the brief names:
+#
+# * **reinforcement** — two on-axis factors declared the *same* dimension, so the axis says one thing
+#   twice from two directions. That is a stronger signal than either alone and the reader should be
+#   told so, naming both sources.
+# * **counterbalance** — the chart declared both halves of an :data:`OPPOSED_DIMENSIONS` pair. §22 is
+#   emphatic that this is more useful than picking a winner, so nothing here collapses it.
+#
+# A modifier gets a third treatment, and it is the one §4 asks for directly: it does not get its own
+# paragraph, it gets a **clause attached to the base tendency**, so it reads as a condition on how
+# that tendency expresses rather than as another item in a list.
+#
+# All three are declared templates. That is not decoration: :func:`fate_reader.reading_v2.
+# structural_patterns` publishes them, and check 48/59 fails on any composed sentence that is neither
+# approved text nor one of them — so a future edit cannot quietly widen what synthesis may say.
+TPL_REINFORCED = "Hai phần của trục này chỉ cùng một hướng — {theme} — qua {subjects}."
+TPL_MODIFIER_CONDITION = "Cách biểu hiện có điều kiện: {meaning}"
+TPL_PALACE_CONTRIBUTION = "Trong trục này, {palace} là {role}."
+
+#: The suffix :func:`synthesize_axis` puts on a palace role so it reads correctly as a caption
+#: beneath the axis ("phần sức chủ động của trục này"). Inside :data:`TPL_PALACE_CONTRIBUTION` the
+#: axis has already been named, so the suffix is stripped rather than said twice.
+_ROLE_SUFFIX = " của trục này"
+
+#: Every sentence this module composes rather than quotes. Published so the drift check can assert
+#: the complement — see :func:`fate_reader.reading_v2.structural_patterns`.
+SYNTHESIS_TEMPLATES: tuple[str, ...] = (
+    TPL_REINFORCED, TPL_MODIFIER_CONDITION, TPL_PALACE_CONTRIBUTION,
+)
+
+
 def _axis_firings(chart: dict, frame: AxisFrame) -> tuple[list[pi.Firing], list[pi.Firing]]:
     """Every approved firing this axis may read, deduplicated, split into leads and modifiers.
 
@@ -685,6 +890,43 @@ def _tensions(dims: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(text for a, b, text in OPPOSED_DIMENSIONS if a in present and b in present)
 
 
+def _counterbalanced_dims(dims: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+    present = set(dims)
+    return tuple((a, b) for a, b, _ in OPPOSED_DIMENSIONS if a in present and b in present)
+
+
+def tensions_for_dimensions(tensions: tuple[str, ...], dims) -> tuple[str, ...]:
+    """Those of ``tensions`` whose opposed pair touches ``dims``.
+
+    Lets an axis pass its counterbalances down to the palaces that actually produce one of the two
+    pulls, so a drill-down explains its half of the tension rather than repeating the axis's. A
+    palace that declared neither dimension is given nothing, which is the point — a tension shown
+    everywhere means nothing anywhere.
+    """
+    present = set(dims or ())
+    keep: list[str] = []
+    for a, b, text in OPPOSED_DIMENSIONS:
+        if text in (tensions or ()) and (a in present or b in present):
+            keep.append(text)
+    return tuple(keep)
+
+
+def _reinforcement(base: pi.Firing, others: list[pi.Firing]) -> tuple[str, tuple[str, ...]]:
+    """The dimension the base tendency is said *twice* over, and who says it.
+
+    Reinforcement is only claimed when two distinct on-axis inputs declared the same dimension, so a
+    chart whose factors happen to point in different directions is never told they agree. Returns the
+    dimension and the subjects, or ``("", ())`` when nothing genuinely reinforces.
+    """
+    base_dims = tuple(base.rule.dimensions)
+    for dim in base_dims:
+        agreeing = [f for f in others if dim in f.rule.dimensions and f.rule_id != base.rule_id]
+        if agreeing:
+            subjects = _dedupe([base.subject_vi] + [f.subject_vi for f in agreeing])
+            return dim, subjects[:3]
+    return "", ()
+
+
 def synthesize_axis(chart: dict, axis_id: str,
                     claim_ids_by_rule: dict[str, tuple[str, ...]] | None = None
                     ) -> AxisInterpretation:
@@ -701,40 +943,120 @@ def synthesize_axis(chart: dict, axis_id: str,
             palaces=frame.palaces)
 
     # Which firing leads the thesis. Scope priority is the same rule :func:`synthesize_topic` uses,
-    # with one addition an axis needs and a topic does not: a firing from a palace **this axis does
-    # not read** is ranked last. Without it the career axis opened on Huynh Đệ — a real, approved
-    # firing that reaches the axis through the SOCIAL topic, and a sentence about siblings is not an
-    # answer to "how do you work?". Ordering within the axis follows the brief's own palace order, so
-    # the wealth axis leads on Tài Bạch rather than on whichever rule happened to sort first.
+    # with two additions an axis needs and a topic does not.
+    #
+    # The first is the brief's own palace order, so the wealth axis leads on Tài Bạch rather than on
+    # whichever rule happened to sort first, and a firing from a palace **this axis does not read**
+    # is ranked last — without it the career axis opened on Huynh Đệ, a real approved firing that
+    # reaches the axis through the SOCIAL topic, and a sentence about siblings is not an answer to
+    # "how do you work?".
+    #
+    # The second is :data:`FRAME_SCOPES`, and it sorts **before** palace order rather than after.
+    # That ordering is the whole correction: a palace-domain rule is the most on-axis input there is
+    # and also the least informative, so any key that consults position before specificity hands the
+    # thesis to the one sentence every chart shares. Reading it the other way round means the career
+    # axis now opens on what is actually at Quan Lộc on *this* chart.
     palace_order = {palace: index for index, palace in enumerate(frame.palaces)}
 
     def _lead_key(firing: pi.Firing) -> tuple:
         on_axis = 0 if (not firing.palace or firing.palace in palace_order) else 1
-        return (on_axis, palace_order.get(firing.palace, len(palace_order)), _priority(firing),
+        return (1 if _is_frame(firing) else 0, on_axis,
+                palace_order.get(firing.palace, len(palace_order)), _priority(firing),
                 firing.rule_id)
 
     ordered = sorted(leads, key=_lead_key)
+    substantive = [f for f in ordered if not _is_frame(f)]
+    on_axis = [f for f in ordered if not f.palace or f.palace in palace_order]
+    on_axis_substantive = [f for f in substantive
+                           if not f.palace or f.palace in palace_order] or substantive
+    on_axis_modifiers = [f for f in modifiers
+                         if not f.palace or f.palace in palace_order] or modifiers
+
+    # The *theme* is named from every input including the frames, and deliberately so. A frame rule's
+    # dimensions say what the domain is about — phong cách làm việc, quan hệ với môi trường — and that
+    # is exactly the right vocabulary for a headline that promises "what your chart says most about
+    # your career". Ordering the theme by substance instead put the career axis under *sắc thái của
+    # giai đoạn*, a true statement about its Tràng Sinh stages and a strange thing to call a career.
+    # Frames may name the subject; they may not draw the conclusion. Those are different jobs and the
+    # correction only takes the second one away from them.
     dims = _ordered_dimensions(leads)
     theme_bits = [DIMENSION_THEME[d] for d in dims[:2] if d in DIMENSION_THEME]
     core_theme = (
         f"{frame.lead}, lá số của bạn nói nhiều nhất về {' và '.join(theme_bits)}."
         if theme_bits else f"{frame.lead}, đây là phần nói về {frame.noun}."
     )
-    core_theme += " " + ordered[0].rule.luan_giai_vi
 
-    strengths = _dedupe(s for f in ordered for s in f.rule.positive_expression_vi)
-    challenges = _dedupe(c for f in ordered for c in f.rule.risk_expression_vi)
-    strengths += _dedupe(s for f in modifiers for s in f.rule.positive_expression_vi)
-    challenges += _dedupe(c for f in modifiers for c in f.rule.risk_expression_vi)
+    # --- the thesis, built as base ► relationship ► counterpart -------------------------------------
+    #
+    # Each sentence is either approved verbatim or a declared template. What makes the result a
+    # *synthesis* rather than a list is that the middle sentence exists only when the chart declared
+    # the relationship it names, and the sentences either side are the two facts it relates.
+    base = ordered[0]
+    base_tendency = "" if _is_frame(base) else _clean_sentence(base.rule.user_summary_vi)
+    thesis_parts: list[str] = []
+    if base_tendency:
+        thesis_parts.append(base_tendency)
+
+    reinforced_dim, reinforcing = _reinforcement(base, on_axis_substantive[1:]) \
+        if not _is_frame(base) else ("", ())
+    if reinforced_dim and reinforced_dim in DIMENSION_THEME and len(reinforcing) > 1:
+        thesis_parts.append(TPL_REINFORCED.format(theme=DIMENSION_THEME[reinforced_dim],
+                                                  subjects=", ".join(reinforcing)))
+    counter = ""
+    for firing in on_axis_substantive[1:]:
+        text = _clean_sentence(firing.rule.user_summary_vi)
+        if text and text != base_tendency and not is_methodology(text):
+            counter = text
+            break
+    if counter:
+        thesis_parts.append(counter)
+
+    # §4's actual requirement: a modifier changes how the base tendency expresses, so it is attached
+    # to the thesis as a condition rather than given a paragraph of its own further down the page.
+    # Only on-axis modifiers qualify: a Tuần sitting on Huynh Đệ reaches the career axis through the
+    # SOCIAL topic, and "việc của cung này biểu hiện gián tiếp" then reads as a condition on a career
+    # it was never describing.
+    conditions_of_expression = _readable(f.rule.user_summary_vi for f in on_axis_modifiers)
+    if conditions_of_expression:
+        thesis_parts.append(TPL_MODIFIER_CONDITION.format(
+            meaning=_lower_first(conditions_of_expression[0])))
+
+    tension_lines = _tensions(dims)
+    if tension_lines:
+        thesis_parts.append(tension_lines[0])
+
+    if thesis_parts:
+        core_theme += " " + " ".join(thesis_parts)
+    else:
+        # Nothing substantive on this axis — the frame is all there is, and saying so plainly beats
+        # dressing a domain description up as a conclusion.
+        core_theme += " " + _clean_sentence(base.rule.luan_giai_vi)
+
+    # Strengths and challenges stay verbatim, but the order in which they are offered is a content
+    # decision, not a formatting one — a card shows the first of each, so whatever sorts first *is*
+    # the reading for most people. On-axis substance first, then on-axis modifiers, then off-axis
+    # substance, and the domain frames last. A frame rule's "positive expression" is the domain's
+    # generic upside ("khi hợp việc và hợp môi trường, năng lực được dùng đúng chỗ"), which is true
+    # of everyone and was reliably winning that slot.
+    off_axis = [f for f in substantive if f not in on_axis_substantive]
+    strength_order = on_axis_substantive + on_axis_modifiers + off_axis + \
+        [f for f in modifiers if f not in on_axis_modifiers] + [f for f in ordered if _is_frame(f)]
+    strengths = _dedupe(s for f in strength_order for s in f.rule.positive_expression_vi)
+    challenges = _dedupe(c for f in strength_order for c in f.rule.risk_expression_vi)
     conditions = _dedupe(c for f in (ordered + modifiers) for c in f.rule.conditions_vi)
     practical = _dedupe(DIMENSION_PRACTICE[d] for d in dims if d in DIMENSION_PRACTICE)
-    summary_lines = _dedupe(f.rule.user_summary_vi for f in ordered[:2])
+
+    # NÓI GỌN summarises **meaning**, so it is taken from the substantive inputs. Led by a frame rule
+    # it produced §25's rejected shape — a restatement of what the section is about.
+    summary_lines = _readable(f.rule.user_summary_vi
+                              for f in (on_axis_substantive or substantive or ordered)[:2])
 
     # Which palace carries which part of the thesis. Taken from the dimensions that palace's own
     # firings declared, so it is a statement about this chart rather than a caption.
     roles: list[tuple[str, str]] = []
     for palace in frame.detail_palaces or frame.palaces:
-        own = [f for f in leads + modifiers if f.palace == palace and not f.rule.is_modifier]
+        own = [f for f in leads + modifiers
+               if f.palace == palace and not f.rule.is_modifier and not _is_frame(f)]
         own_dims = _ordered_dimensions(own) if own else ()
         bits = [DIMENSION_THEME[d] for d in own_dims[:2] if d in DIMENSION_THEME]
         if bits:
@@ -747,18 +1069,30 @@ def synthesize_axis(chart: dict, axis_id: str,
     if claim_ids_by_rule:
         claim_ids = _dedupe(cid for rid in rule_ids for cid in claim_ids_by_rule.get(rid, ()))
 
+    counter_subjects = _dedupe(
+        f.subject_vi for f in on_axis_substantive
+        if any(d in tuple(f.rule.dimensions) for pair in _counterbalanced_dims(dims) for d in pair))
+
     return AxisInterpretation(
         axis_id=axis_id,
         title_vi=frame.title_vi,
         core_theme=core_theme,
-        strengths=_dedupe(strengths)[:6],
-        challenges=_dedupe(challenges)[:6],
+        strengths=strengths[:6],
+        challenges=challenges[:6],
         conditions=conditions[:4],
         practical_expression=practical[:4],
         summary=(summary_lines[0] if summary_lines else ""),
         summary_lines=summary_lines,
-        tensions=_tensions(dims),
+        tensions=tension_lines,
         palace_roles=tuple(roles),
+        base_tendency=base_tendency,
+        thesis=(" ".join(thesis_parts) if thesis_parts else ""),
+        reinforcing=reinforcing,
+        counterbalancing=counter_subjects,
+        conditions_of_expression=conditions_of_expression,
+        strength=(strengths[0] if strengths else ""),
+        watch_out=(challenges[0] if challenges else ""),
+        deferred_subjects=_dedupe(f.subject_vi for f in ordered + modifiers),
         input_rule_ids=rule_ids,
         input_interpretation_claim_ids=claim_ids,
         dimensions=dims,
@@ -767,8 +1101,16 @@ def synthesize_axis(chart: dict, axis_id: str,
     )
 
 
-def synthesize_palace(chart: dict, palace: str) -> PalaceInterpretation:
-    """One palace, integrated. Modifiers are named, never given a paragraph each (§12/§27)."""
+def synthesize_palace(chart: dict, palace: str, axis_role: str = "") -> PalaceInterpretation:
+    """One palace, integrated. Modifiers are named, never given a paragraph each (§12/§27).
+
+    ``axis_role`` is §12's contract made mechanical. A drill-down must answer *"why did this palace
+    cause the axis conclusion above?"*, not *"what does this palace mean in Tử Vi?"* — and the second
+    question is precisely what a ``PALACE_DOMAIN`` rule answers, which is why it led this reading and
+    why the result opened "Cung Quan Lộc — công việc, sự nghiệp và vai trò xã hội. … Phần này cho
+    thấy cách đương số làm việc…". Passing the role the axis already assigned this palace lets the
+    drill-down open on its contribution instead, with the domain frame demoted to context.
+    """
     firings = pi.firings_for_palace(chart, palace)
     leads = [f for f in firings if not f.rule.is_modifier]
     modifiers = [f for f in firings if f.rule.is_modifier]
@@ -778,21 +1120,43 @@ def synthesize_palace(chart: dict, palace: str) -> PalaceInterpretation:
             palace=palace, about=about, core_theme="", strengths=(), challenges=(), conditions=(),
             summary="", modifier_subjects=_dedupe(f.subject_vi for f in modifiers))
 
-    ordered = sorted(leads, key=lambda f: (_priority(f), f.rule_id))
-    dims = _ordered_dimensions(leads)
+    ordered = sorted(leads, key=lambda f: (1 if _is_frame(f) else 0, _priority(f), f.rule_id))
+    substantive = [f for f in ordered if not _is_frame(f)]
+    dims = _ordered_dimensions(leads, key=lambda f: (1 if _is_frame(f) else 0, _priority(f)))
     theme_bits = [DIMENSION_THEME[d] for d in dims[:2] if d in DIMENSION_THEME]
-    core_theme = (
-        f"Cung {palace} — {about}. " if about else f"Cung {palace}. "
-    )
-    core_theme += (
-        f"Ở lá số này, phần nổi rõ là {' và '.join(theme_bits)}. " if theme_bits else ""
-    )
-    core_theme += ordered[0].rule.luan_giai_vi
 
-    strengths = _dedupe(s for f in ordered + modifiers for s in f.rule.positive_expression_vi)
-    challenges = _dedupe(c for f in ordered + modifiers for c in f.rule.risk_expression_vi)
+    parts: list[str] = []
+    if axis_role:
+        role = axis_role.strip()
+        if role.endswith(_ROLE_SUFFIX):
+            role = role[: -len(_ROLE_SUFFIX)]
+        parts.append(TPL_PALACE_CONTRIBUTION.format(palace=f"cung {palace}", role=role))
+    elif theme_bits:
+        parts.append(f"Cung {palace} — {about}." if about else f"Cung {palace}.")
+
+    lead = (substantive or ordered)[0]
+    lead_meaning = _clean_sentence(lead.rule.user_summary_vi)
+    if lead_meaning and not is_methodology(lead_meaning):
+        parts.append(lead_meaning)
+    for firing in (substantive or ordered)[1:3]:
+        text = _clean_sentence(firing.rule.user_summary_vi)
+        if text and text not in parts and not is_methodology(text):
+            parts.append(text)
+    modifier_meanings = _readable(f.rule.user_summary_vi for f in modifiers)
+    if modifier_meanings:
+        parts.append(TPL_MODIFIER_CONDITION.format(meaning=modifier_meanings[0]))
+    if not parts:
+        parts.append(_clean_sentence(lead.rule.luan_giai_vi))
+    core_theme = " ".join(parts)
+
+    strengths = _dedupe([s for f in substantive + modifiers for s in f.rule.positive_expression_vi]
+                        + [s for f in ordered if _is_frame(f)
+                           for s in f.rule.positive_expression_vi])
+    challenges = _dedupe([c for f in substantive + modifiers for c in f.rule.risk_expression_vi]
+                         + [c for f in ordered if _is_frame(f)
+                            for c in f.rule.risk_expression_vi])
     conditions = _dedupe(c for f in ordered + modifiers for c in f.rule.conditions_vi)
-    summary_lines = _dedupe(f.rule.user_summary_vi for f in ordered[:2])
+    summary_lines = _readable(f.rule.user_summary_vi for f in (substantive or ordered)[:2])
 
     return PalaceInterpretation(
         palace=palace,

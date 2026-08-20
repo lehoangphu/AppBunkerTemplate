@@ -123,28 +123,38 @@ def main() -> int:
         shots.append(_shot(page, "01-mobile-khoi0-and-overview.png"))
         _scroll_to(page, "#frv2-parts .frv2-part:nth-of-type(1)")
         shots.append(_shot(page, "02-mobile-phan-1-cards.png"))
+
+        # §35 of the content brief names the ten views a reviewer must be able to judge content
+        # from **without running the app**. The collapsed/expanded pair for each acceptance section
+        # is the whole point: a card that reads well collapsed and thinly expanded, or the reverse,
+        # is exactly the failure the sample is meant to surface, and neither half shows it alone.
+        _scroll_to(page, "#frv2-card-p1-1")
+        shots.append(_shot(page, "03-mobile-1-1-portrait-collapsed.png"))
+        _open_card(page, "p1-1")
+        shots.append(_shot(page, "04-mobile-1-1-portrait-expanded.png"))
+
         _scroll_to(page, "#frv2-card-axis-self")
-        shots.append(_shot(page, "03-mobile-five-life-axes.png"))
+        shots.append(_shot(page, "05-mobile-five-life-axes.png"))
         _scroll_to(page, "#frv2-card-axis-career")
-        shots.append(_shot(page, "04-mobile-career-collapsed.png"))
+        shots.append(_shot(page, "06-mobile-career-collapsed.png"))
 
         _open_card(page, "axis-career")
-        shots.append(_shot(page, "05-mobile-career-expanded.png"))
+        shots.append(_shot(page, "07-mobile-career-expanded.png"))
         measurements["sectionRequestsAfterOneOpen"] = sum(
             count for url, count in requests.items() if "/v2/section" in url)
 
         if _click_labelled(page, "axis-career", "Chi tiết cung Quan Lộc"):
-            shots.append(_shot(page, "06-mobile-quan-loc-detail.png"))
+            shots.append(_shot(page, "08-mobile-quan-loc-expanded.png"))
         else:
             failures.append("palace-drilldown-missing")
 
         if _click_labelled(page, "axis-career", "Xem phân tích Bát Tự"):
-            shots.append(_shot(page, "07-mobile-bazi-career.png"))
+            shots.append(_shot(page, "09-mobile-bazi-career.png"))
         else:
             failures.append("bazi-dive-missing")
 
         if _click_labelled(page, "axis-career", "Xem cơ sở kỹ thuật"):
-            shots.append(_shot(page, "08-mobile-technical-basis.png"))
+            shots.append(_shot(page, "10-mobile-technical-basis.png"))
         else:
             failures.append("technical-basis-missing")
 
@@ -155,11 +165,29 @@ def main() -> int:
         measurements["refetchOnRetoggle"] = sum(
             count for url, count in requests.items() if "/v2/section" in url) - before
 
+        _scroll_to(page, "#frv2-card-axis-wealth")
+        _open_card(page, "axis-wealth")
+        shots.append(_shot(page, "11-mobile-finance-expanded.png"))
+        _scroll_to(page, "#frv2-card-axis-family")
+        _open_card(page, "axis-family")
+        shots.append(_shot(page, "12-mobile-relationship-expanded.png"))
+
         _scroll_to(page, "#frv2-parts .frv2-timeline")
-        shots.append(_shot(page, "09-mobile-timeline.png"))
+        shots.append(_shot(page, "13-mobile-timeline.png"))
+
+        current = page.locator(".frv2-card[id^='frv2-card-period-'] .frv2-badge").first
+        if current.count():
+            _scroll_to(page, ".frv2-card[id^='frv2-card-period-']:has(.frv2-badge)")
+            shots.append(_shot(page, "14-mobile-current-decade-collapsed.png"))
+            card = page.locator(".frv2-card[id^='frv2-card-period-']:has(.frv2-badge)").first
+            card.locator("> .frv2-cta").first.click()
+            page.wait_for_timeout(900)
+            shots.append(_shot(page, "15-mobile-current-decade-expanded.png"))
+        else:
+            failures.append("current-decade-card-missing")
 
         _open_card(page, "current-year")
-        shots.append(_shot(page, "10-mobile-current-year.png"))
+        shots.append(_shot(page, "16-mobile-2026-expanded.png"))
 
         measurements["luuNguyetVisible"] = page.evaluate(
             "() => { const el = document.querySelector('.frv2-disabled');"
@@ -173,13 +201,13 @@ def main() -> int:
 
         page = browser.new_page(viewport=DESKTOP, device_scale_factor=2)
         _cast(page)
-        shots.append(_shot(page, "11-desktop-overview.png"))
+        shots.append(_shot(page, "17-desktop-overview.png"))
         _open_card(page, "axis-career")
-        shots.append(_shot(page, "12-desktop-career-expanded.png"))
+        shots.append(_shot(page, "18-desktop-career-expanded.png"))
         _scroll_to(page, "#frv2-khoi0")
         page.locator(".frv2-chart-open").first.click()
         page.wait_for_timeout(400)
-        shots.append(_shot(page, "13-desktop-twelve-palaces.png"))
+        shots.append(_shot(page, "19-desktop-twelve-palaces.png"))
         page.close()
         browser.close()
 
