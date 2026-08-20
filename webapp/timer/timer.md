@@ -287,7 +287,7 @@ from — one fixed sound is either right for what you are doing or an irritation
 | id | Vietnamese | English | What it is |
 | -- | ---------- | ------- | ---------- |
 | `none` | Không có | None | Silence, and **no vibration either** |
-| `temple` | Chuông chùa | Temple bell | The default. 220 Hz, ten seconds — its decay ends on the finish |
+| `temple` | Chuông chùa | Temple bell | The default. A **đại hồng chung** — 196 Hz prime over a 98 Hz hum, ten seconds; its decay ends on the finish |
 | `bowl` | Chuông xoay | Singing bowl | 320 Hz, nine seconds, near-harmonic, slow swell, almost no strike |
 | `handbell` | Chuông nhỏ | Small bell | 660 Hz, three seconds. The one for a timer a ten-second tail would outlast |
 | `chime` | Chuông gió | Wind chime | Four tubes struck in turn over 1.3 s, pentatonic so no two clash |
@@ -321,18 +321,75 @@ noise burst for the strike. `strikeVoice()` builds one strike; `playSound()` sch
 
 Four details are load-bearing, and each is a way the same ten seconds can sound wrong:
 
-* **Two oscillators per partial, ±0.6 Hz apart.** Real bells beat slowly as their modes drift
-  against each other; one oscillator per partial is a synthesiser holding a chord.
+* **Two oscillators per partial, a fraction of a hertz apart.** Real bells beat slowly as their modes drift
+  against each other; one oscillator per partial is a synthesiser holding a chord. The gap is
+  **per partial** (`beat`, default 0.6 Hz), because on a bell this size the hum warbles about once a
+  second while the bright partials are a rough cluster — one rate for both is neither. The pair is
+  **72/28, not even**: two equal sines cancel completely at every null, which on a partial that ends
+  up ringing alone is a bell that stops and restarts.
 * **The strike transient.** Without it a bell fades in rather than being hit, which is the
   difference between a bell and a drone. A bowl is *rubbed* and a beep is not struck at all, so both
-  ask for almost none of it — that, plus the 350 ms attack, is what makes the bowl a bowl.
+  ask for almost none of it — that, plus the 350 ms attack, is what makes the bowl a bowl. Its
+  length and bandwidth are per voice too (`strikeSeconds`, `strikeQ`): a temple bell's clang is
+  broad and lasts half a second, a handbell's is a tick.
 * **A single sine with a slow release is not a bell at all** — that was the first thing tried.
 * **Each partial gets its own share of the total decay**, so the bright ones fall away first and the
-  low hum is what rings on.
+  low hum is what rings on. A partial may also take its own `attack`, and **the attack is spent out
+  of that share rather than added to it** — so a voice still lasts exactly `seconds` however slowly
+  its partials come in, and the temple bell's tail still lands on the finish rather than a sixth of
+  a second past it. It may also take an **`end`**, the level its decay ramp finishes on: an
+  exponential ramp is a straight line in decibels, so the endpoint is what sets the rate, and the
+  fixed `0.0001` every partial used to ramp to spends 64 dB — a bell nobody can hear for the last
+  third of its life.
 
 They are synthesised rather than shipped as audio files because six ten-second recordings would be
 around a megabyte fetched over the network at exactly the moment the app must not be waiting for
 anything, and because the app has no other assets to keep in step with a cache version.
+
+##### The temple bell is modelled on a recording, not cut from one
+
+The bell was asked for by name: **[Âm Thanh 1 Tiếng Chuông Chùa (Nhịp Nhanh – 10 Giây)](https://youtu.be/kS0A-vZ6hxI)**,
+one strike of a Vietnamese **đại hồng chung** lasting ten seconds — which is exactly the shape of
+this cue, and the reason the default sound is ten seconds long.
+
+**The audio is not taken from that video, and must not be.** It is a third party's recording
+published on YouTube; extracting and redistributing it inside this app would be an infringement and
+a breach of YouTube's terms whatever it improved. What the recording is used for is a *reference* —
+the voice below was tuned against what it sounds like, which costs nothing and is not anyone's
+property:
+
+| Heard in the reference | What it is in the voice |
+| ---------------------- | ----------------------- |
+| A note far lower than a hand bell, and one that keeps ringing on its own after the clang | Hum at **0.5 × 196 = 98 Hz**, the loudest partial and the only one given the whole ten seconds; the prime is down to 7.2 s and everything above it under 4.2 s |
+| Bright for an instant, dark for the rest | Four upper inharmonic partials (2.55–6.20) at low gain, all gone inside 1.5 s |
+| The bell *blooms* — the low note swells in the moment after the hit rather than with it | Per-partial `attack`: 50 ms on the hum, 25 ms on the prime, 10–15 ms above, against 8 ms for the strike |
+| A slow warble under a sustained note | `beat` 0.9 Hz on the hum, widening to 6 Hz on the top partial |
+| A broad bronze clang rather than a click | `strikeSeconds` 0.6 with `strikeQ` 0.5, centred at 3.6 × the fundamental |
+| Still ringing when the timer runs out | `end` — the floor each ringing partial decays *to* (see above), which is what makes the last four seconds audible at all |
+
+The earlier voice was a 220 Hz bell with a 7-partial series, a 12 ms attack on everything and a
+250 ms strike — a good small bell, and audibly a *small* one. Measured against it, the new tail is
+5–20× louder from four seconds on, and the strike is still the loudest moment of the ten seconds.
+**If it is ever re-tuned again, tune it against the reference by ear and change
+`check_timer_bell.py`'s `TEMPLE_OSCILLATORS` with it** (two oscillators per partial, so nine
+partials is 18): that count is what tells the sounds apart from outside the page, and a partial
+added without it turns a passing test into a failing one for no reason anybody will remember.
+
+##### Two things about the envelope that were wrong for every voice, not just this one
+
+Both were found by rendering the voices offline and measuring them, and both had been inaudible
+problems hiding behind a bell that was simply short:
+
+* **An exponential ramp is a straight line in decibels, so its *endpoint* sets the decay rate.**
+  Every partial used to ramp to a fixed `0.0001` — from a peak of 0.17 that is 64 dB spent over ten
+  seconds, so the bell was 40 dB down by six and inaudible well before the finish. A partial that is
+  meant to ring on now names its own `end` floor, and the "ten-second bell" is one for the first
+  time. It is clamped below the peak, because a floor above it would invert the ramp into a swell.
+* **Two equal sines a beat apart cancel completely twice per cycle.** For the first seven seconds
+  other partials cover the nulls; after that the hum is alone and the bell *stopped and came back*
+  about once a second — the quietest 100 ms of the tail measured a twentieth of the loudest. The
+  pair is now split **72/28**, which leaves a warble about 7 dB deep with a floor under it. Real
+  modes are never evenly matched either.
 
 `stopSound()` ramps the whole voice down over 180 ms and stops its nodes, and is called by **pause**
 and **reset**: a ten-second tail that outlives the run it belongs to is the one way this could

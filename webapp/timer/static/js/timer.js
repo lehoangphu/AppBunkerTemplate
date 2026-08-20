@@ -838,23 +838,37 @@
   // `strikes` is how many times the voice is struck and how far apart, which is the whole
   // difference between a bell (one strike) and a wind chime (several, at different pitches).
   const SOUNDS = {
-    // The original: the classic bell series (hum, prime, tierce, quint, nominal and two upper
-    // partials). Its ten-second decay is exactly the lead time, so the tail lands on the finish.
+    // A đại hồng chung — the big cast-bronze bell hung in a Vietnamese temple — voiced against the
+    // reference recording named in `timer.md`: one strike, ten seconds, nothing else in it. Three
+    // things separate a *large* bell from the small one this used to be, and all three are audible:
+    //
+    //   * the hum is an octave under the prime and **outlasts everything**, so what is left after a
+    //     second or two is a single low note rather than a chord;
+    //   * the strike is a broad metallic clang whose upper partials are gone inside a second — a big
+    //     bell is bright for an instant and dark for the rest of its ring;
+    //   * the hum **blooms after** the strike rather than with it (`attack` per partial), which is
+    //     the difference between a bell being hit and a sample being faded up.
+    //
+    // Its ten-second decay is exactly the lead time, so the tail lands on the finish.
     temple: {
-      fundamental: 220,
+      fundamental: 196,
       seconds: 10,
-      strikeRatio: 5,
-      strikeGain: 0.25,
-      attack: 0.012,
+      strikeRatio: 3.6,
+      strikeGain: 0.45,
+      strikeSeconds: 0.6,
+      strikeQ: 0.5,
+      attack: 0.008,
       vibrate: [400, 180, 400],
       partials: [
-        { ratio: 0.5, gain: 0.30, decay: 1.00 },
-        { ratio: 1.0, gain: 0.34, decay: 0.92 },
-        { ratio: 1.19, gain: 0.16, decay: 0.62 },
-        { ratio: 1.5, gain: 0.13, decay: 0.48 },
-        { ratio: 2.0, gain: 0.12, decay: 0.40 },
-        { ratio: 2.66, gain: 0.07, decay: 0.24 },
-        { ratio: 3.42, gain: 0.05, decay: 0.16 },
+        { ratio: 0.5, gain: 0.34, decay: 1.00, attack: 0.05, beat: 0.9, end: 0.009 },
+        { ratio: 1.0, gain: 0.26, decay: 0.72, attack: 0.025, beat: 1.1, end: 0.005 },
+        { ratio: 1.20, gain: 0.13, decay: 0.42, attack: 0.015, beat: 1.5, end: 0.002 },
+        { ratio: 1.50, gain: 0.11, decay: 0.32, attack: 0.012, beat: 1.9, end: 0.002 },
+        { ratio: 2.00, gain: 0.10, decay: 0.26, attack: 0.010, beat: 2.3, end: 0.002 },
+        { ratio: 2.55, gain: 0.06, decay: 0.14, beat: 2.5 },
+        { ratio: 3.40, gain: 0.05, decay: 0.09, beat: 3.5 },
+        { ratio: 4.55, gain: 0.035, decay: 0.055, beat: 4.5 },
+        { ratio: 6.20, gain: 0.025, decay: 0.035, beat: 6.0 },
       ],
     },
     // A rubbed rim rather than a struck one: nearly harmonic partials, almost no strike, and a
@@ -971,32 +985,56 @@
   function strikeVoice(ctx, spec, master, nodes, t0, frequency, level) {
     spec.partials.forEach(function (partial) {
       // Two oscillators a fraction of a hertz apart per partial: real bells beat slowly as their
-      // modes drift against each other, and a single oscillator per partial sounds sterile.
-      [-0.6, 0.6].forEach(function (offset) {
+      // modes drift against each other, and a single oscillator per partial sounds sterile. A
+      // partial may name its own `beat`, because on a big bell the low hum warbles about once a
+      // second while the bright partials are a rough cluster — one rate for both is neither.
+      const beat = typeof partial.beat === "number" ? partial.beat : 0.6;
+      // …and its own attack. A large bell's hum *blooms after* the strike instead of arriving with
+      // it, which is the difference between a bell being hit and a recording being faded up.
+      const attack = typeof partial.attack === "number" ? partial.attack : spec.attack;
+      // The pair is deliberately **not** an even split. Two equal sines a beat apart cancel
+      // *completely* twice per cycle, and from about seven seconds in the hum is the only partial
+      // still ringing — so an even split is a bell that goes silent and comes back roughly once a
+      // second for the last third of its life. Measured: the quietest 100 ms of the tail fell to a
+      // twentieth of the loudest. Real modes are never that evenly matched; 72/28 leaves a warble
+      // about 7 dB deep with a floor under it, which is a bell breathing rather than stuttering.
+      [{ offset: -beat / 2, share: 0.72 }, { offset: beat / 2, share: 0.28 }].forEach(function (side) {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = "sine";
-        osc.frequency.value = (frequency * partial.ratio) + offset;
-        const decay = Math.max(0.12, spec.seconds * partial.decay);
+        osc.frequency.value = (frequency * partial.ratio) + side.offset;
+        // The attack is spent *out of* the partial's share of the decay, not added to it, so a
+        // voice lasts exactly `seconds` however slowly its partials come in — which is what keeps
+        // the temple bell's tail landing on the finish rather than a sixth of a second past it.
+        const decay = Math.max(0.12, (spec.seconds * partial.decay) - attack);
+        const peak = partial.gain * level * side.share;
+        // Where the decay ramp *ends*, and it matters more than it looks. An exponential ramp is a
+        // straight line in decibels, so running one from 0.17 down to the old fixed 0.0001 spends
+        // 64 dB: two thirds of the way through its ten seconds the bell is 40 dB down and nobody
+        // can hear it, which made "a ten-second bell" true only on paper. A real bell of this size
+        // loses more like 35–40 dB in that time, so a partial that is meant to *ring on* names a
+        // floor instead. Clamped under the peak, because a floor above it would invert the ramp.
+        const floor = Math.min(peak / 2, Math.max(0.0001, (partial.end || 0) * level * side.share));
         gain.gain.setValueAtTime(0.0001, t0);
-        gain.gain.exponentialRampToValueAtTime((partial.gain * level) / 2, t0 + spec.attack);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + spec.attack + decay);
+        gain.gain.exponentialRampToValueAtTime(peak, t0 + attack);
+        gain.gain.exponentialRampToValueAtTime(floor, t0 + attack + decay);
         osc.connect(gain);
         gain.connect(master);
         osc.start(t0);
-        osc.stop(t0 + spec.attack + decay + 0.05);
+        osc.stop(t0 + attack + decay + 0.05);
         nodes.push(osc);
       });
     });
 
     // The strike itself: a short filtered noise burst. Without it a bell fades in rather than being
     // hit, which is the difference between a bell and a drone. A bowl is rubbed and a beep is not
-    // struck at all, so both ask for (almost) none of it.
+    // struck at all, so both ask for (almost) none of it. Its length and bandwidth are per voice:
+    // a temple bell's clang is broad and lasts a good half second, a handbell's is a tick.
     if (!spec.strikeGain) {
       return;
     }
     try {
-      const length = Math.floor(ctx.sampleRate * 0.25);
+      const length = Math.floor(ctx.sampleRate * (spec.strikeSeconds || 0.25));
       const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
       const data = buffer.getChannelData(0);
       for (let i = 0; i < length; i += 1) {
@@ -1008,7 +1046,7 @@
       const band = ctx.createBiquadFilter();
       band.type = "bandpass";
       band.frequency.value = frequency * (spec.strikeRatio || 4);
-      band.Q.value = 0.8;
+      band.Q.value = typeof spec.strikeQ === "number" ? spec.strikeQ : 0.8;
       const strikeGain = ctx.createGain();
       strikeGain.gain.value = spec.strikeGain * level;
       strike.connect(band);
@@ -1037,8 +1075,9 @@
     stopSound();
     const t0 = ctx.currentTime + 0.02;
     const master = ctx.createGain();
-    // Every partial of a strike peaks at the same instant, so the sum of their gains is what
-    // reaches the output: 0.5 keeps it below clipping with the transient on top of it.
+    // The partials of a strike no longer all peak at the same instant — a voice may stagger them
+    // with per-partial attacks — but the sum of their gains is still the ceiling of what can reach
+    // the output, and 0.5 keeps that below clipping with the transient on top of it.
     master.gain.setValueAtTime(0.5, t0);
     master.connect(ctx.destination);
     const nodes = [];

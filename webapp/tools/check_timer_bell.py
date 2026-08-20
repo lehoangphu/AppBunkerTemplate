@@ -56,7 +56,7 @@ INTRO_RATE = 0.78
 STEP_INTRO_MAX = 500
 # How many oscillators one strike of each voice builds: two per partial, once per strike. They are
 # what tells the sounds apart from the outside — a wrong count means the wrong sound was played.
-TEMPLE_OSCILLATORS = 7 * 2
+TEMPLE_OSCILLATORS = 9 * 2
 CHIME_OSCILLATORS = 4 * 2 * 4
 
 # Three timers, which is the smallest chain that covers every path: one long enough to have a real
