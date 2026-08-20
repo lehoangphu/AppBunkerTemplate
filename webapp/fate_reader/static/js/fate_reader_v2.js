@@ -159,6 +159,10 @@
     const wrap = el("div", "frv2-deep");
     const blocks = [
       ["luanGiaiTitle", "luanGiai"],
+      // The synthesis block reads as prose, like luanGiai — it is paragraphs of mechanism and
+      // tension, not a list of traits, and rendering it as bullets would undo exactly the
+      // "endless bullet lists" the content brief rejects.
+      ["chieuSauTitle", "chieuSau"],
       ["matThuanTitle", "matThuan"],
       ["diemCanLuuYTitle", "diemCanLuuY"],
       ["thucHanhTitle", "thucHanh"],
@@ -168,7 +172,7 @@
       const items = (body || {})[itemsKey] || [];
       if (!items.length) return;
       wrap.appendChild(el("h4", "frv2-deep-title", body[titleKey]));
-      if (itemsKey === "luanGiai") {
+      if (itemsKey === "luanGiai" || itemsKey === "chieuSau") {
         items.forEach((text) => wrap.appendChild(el("p", "frv2-p", text)));
       } else {
         wrap.appendChild(list("frv2-list", items));
@@ -191,6 +195,14 @@
     wrap.appendChild(el("h4", "frv2-palace-title", payload.title));
     if (payload.about) wrap.appendChild(el("p", "frv2-note", payload.about));
     wrap.appendChild(renderDeepBody(payload.body));
+    // A palace drill-down is given the half of the axis's tension that *this* palace produces, and
+    // until now the server built that block and nothing ever drew it — so the one thing §29 asks a
+    // drill-down for beyond its own reading, the local mechanism under the axis conclusion, was
+    // invisible on every chart. Rendered here exactly as every other node kind renders it.
+    if ((payload.tensions || []).length) {
+      wrap.appendChild(el("h4", "frv2-deep-title", payload.tensionsTitle));
+      wrap.appendChild(list("frv2-list", payload.tensions));
+    }
     if ((payload.conditions || []).length) {
       wrap.appendChild(list("frv2-list frv2-conditions", payload.conditions));
     }

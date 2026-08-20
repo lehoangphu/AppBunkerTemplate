@@ -89,6 +89,17 @@ def _is_frame(firing: pi.Firing) -> bool:
     return firing.scope in FRAME_SCOPES
 
 
+def is_frame_firing(firing: pi.Firing) -> bool:
+    """:func:`_is_frame`, as a supported name.
+
+    :mod:`fate_reader.deep_interpretation` has to make the same distinction this module does — a
+    palace-domain rule frames a domain and may not be read as evidence about *this* chart — and a
+    second implementation of it there would be a second answer to the same question. Exported rather
+    than reached into so the predicate has one owner.
+    """
+    return _is_frame(firing)
+
+
 # --- Methodology, and why it may never reach a reading ---------------------------------------------
 #
 # §24 of the content brief rejects "Mục này đọc…", "Hệ thống sử dụng…", "Đọc theo cung đang xét…" and
@@ -356,6 +367,16 @@ def _ordered_dimensions(firings: list[pi.Firing], key=None) -> tuple[str, ...]:
             counts[dim] = counts.get(dim, 0) + 1
             first_seen.setdefault(dim, index)
     return tuple(sorted(counts, key=lambda d: (first_seen[d], -counts[d], d)))
+
+
+def ordered_dimensions(firings: list[pi.Firing], key=None) -> tuple[str, ...]:
+    """:func:`_ordered_dimensions`, as a supported name for :mod:`fate_reader.deep_interpretation`.
+
+    The deep layer names a mechanism from the dimensions a scope declared, and it must order them
+    exactly as the synthesis does or a section's mechanism would be about a different pair of
+    dimensions than its own thesis.
+    """
+    return _ordered_dimensions(firings, key)
 
 
 def synthesize_topic(chart: dict, topic_id: str,
@@ -888,6 +909,16 @@ def _axis_firings(chart: dict, frame: AxisFrame) -> tuple[list[pi.Firing], list[
 def _tensions(dims: tuple[str, ...]) -> tuple[str, ...]:
     present = set(dims)
     return tuple(text for a, b, text in OPPOSED_DIMENSIONS if a in present and b in present)
+
+
+def axis_firings(chart: dict, frame: AxisFrame) -> tuple[list[pi.Firing], list[pi.Firing]]:
+    """:func:`_axis_firings`, as a supported name.
+
+    The deep layer reads exactly the firings the axis read — if it re-derived them it could explain
+    a mechanism built from evidence the axis itself never saw, which is the one way a "deeper"
+    reading can end up saying something the reading above it does not.
+    """
+    return _axis_firings(chart, frame)
 
 
 def _counterbalanced_dims(dims: tuple[str, ...]) -> tuple[tuple[str, str], ...]:

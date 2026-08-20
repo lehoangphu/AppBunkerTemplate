@@ -60,6 +60,7 @@ from . import bazi_reading
 from . import cards as cards_mod
 from . import composition
 from . import composition_registry as cr
+from . import deep_interpretation as di
 from . import periods
 from . import product_crosscheck
 from . import product_interpretation as pi
@@ -71,7 +72,7 @@ MODE_V2 = "READING_STRUCTURE_V2"
 #: Bumped when the *shape* of this composition changes — a part, a node kind, a payload key. It is
 #: not a semantic identity and never participates in one: ``semanticSnapshotId`` still says what the
 #: chart means, and this says how it was arranged.
-STRUCTURE_VERSION = "FR_READING_STRUCTURE_V2_v1.0"
+STRUCTURE_VERSION = "FR_READING_STRUCTURE_V2_v1.1"
 
 #: §20 of the brief. The engine has no deterministic lưu nguyệt calculation — searched for, not
 #: assumed — so the slot exists, says so, and stays disabled. Fabricating monthly astrology to fill
@@ -135,7 +136,7 @@ def structural_patterns() -> tuple:
     import re  # noqa: PLC0415 — only the audit path needs it
 
     out = []
-    for template in STRUCTURAL_SENTENCES + ps.SYNTHESIS_TEMPLATES:
+    for template in STRUCTURAL_SENTENCES + ps.SYNTHESIS_TEMPLATES + di.DEEP_TEMPLATES:
         pattern = re.escape(template)
         pattern = re.sub(r"\\\{[a-z_]+\\\}", ".+?", pattern)
         out.append(re.compile("^" + pattern + "$", re.IGNORECASE | re.UNICODE))
@@ -462,6 +463,46 @@ def _balance(axes: dict) -> dict:
     }
 
 
+def _deep_block(record) -> dict:
+    """The deep-interpretation record as node keys, or nothing at all.
+
+    Attached to the node rather than folded into ``body`` because the two answer different
+    questions. ``body`` is what a reader sees; ``deep`` is the same content addressable per field —
+    mechanism, tensions, conditions, development, and the rule ids behind each — which is what §41's
+    traceability and the audit package read. A section with nothing genuinely relatable emits
+    neither key, so an empty record can never be mistaken for a shallow reading of a rich chart.
+    """
+    if record is None or record.is_empty:
+        return {}
+    return {"deep": record.to_dict(), "deepVersion": record.deep_version}
+
+
+def _rhythm_entries(chart: dict, reading: ur.UserReading) -> list[dict]:
+    """Each decade as ``{label, theme}`` — §31's input, and the only thing it is allowed to compare.
+
+    The theme is the decade's *synthesised* meaning, not V1's section blurb: the blurb is the same
+    sentence on every decade of every chart, so a comparison built on it reports that nothing ever
+    changes. That is the identical trap :func:`_transition` documents, one level up.
+
+    The palace each decade runs on comes from :func:`fate_reader.periods.tuvi_decades` — the
+    engine's own ``PeriodRef`` — and not from the timeline entry, which does not carry one. Reading
+    it off the entry produced no theme for any decade, so §31's comparison silently rendered
+    nothing at all while every other part of the section still looked right.
+    """
+    entries = (reading.decade_timeline or {}).get("entries") or []
+    refs = {ref.index: ref for ref in periods.tuvi_decades(chart)}
+    out: list[dict] = []
+    for entry in entries:
+        ref = refs.get(int(entry.get("index") or 0))
+        if ref is None:
+            continue
+        theme = _period_theme(chart, {"palace": ref.label, "ageLabel": entry.get("ageLabel", "")})
+        if not theme:
+            continue
+        out.append({"label": f"{entry.get('ageLabel', '')} tuổi".strip(), "theme": theme})
+    return out
+
+
 def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int
             ) -> tuple[list[dict], dict[str, dict]]:
     """The six overview cards, plus their level-2 nodes."""
@@ -478,30 +519,64 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int
     self_axis = axes[ps.AXIS_SELF]
     said: set[str] = set()
 
+    # §21–§24 — the deep records behind the four overview sections the brief singles out. Each is
+    # built once and used in two places: its ``narrative`` deepens the level-2 body, and the record
+    # itself is attached to the node so the audit package and the traceability check can read the
+    # mechanism, the tensions and their supporting rule ids rather than re-deriving them from prose.
+    #
+    # ``for_chart`` reads every approved firing rather than one axis's, because a tension that lives
+    # between two axes — stability on one and change on another — is invisible from inside either,
+    # and §24 asks precisely for the chart's most meaningful internal pulls.
+    chart_deep = di.for_chart(chart, noun="lá số này")
+    self_deep = di.for_axis(chart, ps.AXIS_SELF, axis=self_axis)
+    career_deep = di.for_axis(chart, ps.AXIS_CAREER, axis=axes[ps.AXIS_CAREER])
+    # 1.2 must not repeat 1.1 (§22), so the portrait keeps the whole-chart record and the mechanism
+    # section keeps the self axis's own — the same discipline the collapsed faces already follow.
+    mechanism_deep = self_deep
+    rhythm_deep = di.rhythm_lines(_rhythm_entries(chart, reading))
+
     plan = {
         "portrait": {
             "headline": [self_axis.core_theme] + portrait_short,
             "reading": portrait_lines,
             "strengths": self_axis.strengths,
             "watchouts": self_axis.challenges,
-            "deep": {"luan_giai": portrait_lines, "mat_thuan": self_axis.strengths,
+            # §21 — the richest high-level portrait: core drive (mechanism), what the structure is
+            # holding together (its primary tension, one of them), how the same structure matures,
+            # and the technical evidence behind it. The full tension unpacking is 1.6's job.
+            "deep": {"luan_giai": portrait_lines, "chieu_sau": list(chart_deep.render(
+                         di.SECTION_MECHANISM, di.SECTION_RELATIONS, di.SECTION_TENSIONS,
+                         di.SECTION_DEVELOPMENT, di.SECTION_ANCHORS, tension_limit=1)),
+                     "mat_thuan": self_axis.strengths,
                      "diem_can_luu_y": self_axis.challenges, "noi_gon": portrait_short},
+            "record": chart_deep,
         },
         "mechanism": {
             "headline": mechanism[:1],
             "reading": mechanism,
             "strengths": axes[ps.AXIS_SELF].strengths,
             "watchouts": axes[ps.AXIS_SELF].challenges,
-            "deep": {"luan_giai": mechanism,
+            # §22 — decision mechanism, reaction to pressure, how competing tendencies get resolved.
+            # The self axis's own record, and explicitly *not* 1.1's: two sections reading the same
+            # chart must not render the same paragraphs.
+            "deep": {"luan_giai": mechanism, "chieu_sau": list(mechanism_deep.render(
+                         di.SECTION_MECHANISM, di.SECTION_RELATIONS, di.SECTION_CONDITIONS,
+                         di.SECTION_TWO_SIDED)),
                      "thuc_hanh": list(ps.synthesize_topic(chart, pi.TOPIC_PERSONALITY)
                                        .practical_expression)},
+            "record": mechanism_deep,
         },
         "environment": {
             "headline": environment[:1],
             "reading": environment,
             "strengths": axes[ps.AXIS_CAREER].strengths[:2],
             "watchouts": axes[ps.AXIS_CAREER].challenges[:2],
-            "deep": {"luan_giai": environment},
+            # §23 asks what the self↔environment relationship means *behaviourally* — does the
+            # person adapt, reshape, resist, need external structure. That is the career axis's
+            # mechanism and its redirects: the axis that actually reads Thiên Di and Nô Bộc.
+            "deep": {"luan_giai": environment, "chieu_sau": list(career_deep.render(
+                di.SECTION_MECHANISM, di.SECTION_RELATIONS, di.SECTION_TWO_SIDED))},
+            "record": career_deep,
         },
         "patterns": {
             "headline": patterns[:1],
@@ -512,15 +587,24 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int
         "rhythm": {
             "headline": rhythm[:1],
             "reading": rhythm,
-            "deep": {"luan_giai": rhythm},
+            # §31 — a longitudinal reading compares periods by theme. The palace names were already
+            # here; what was missing is the comparison between them.
+            "deep": {"luan_giai": rhythm, "chieu_sau": list(rhythm_deep)},
         },
         "balance": {
             "headline": balance["tensions"][:1] or balance["strengths"][:1],
             "reading": balance["strengths"][:1] + balance["challenges"][:1],
             "strengths": balance["strengths"],
             "watchouts": balance["challenges"],
-            "deep": {"luan_giai": balance["tensions"], "mat_thuan": balance["strengths"],
+            # §24 — the section the brief calls "especially important", and the one that gained the
+            # most: each tension now says why both sides exist, how it shows up, when each side
+            # dominates and how the two work together, instead of one line per pair. Tensions and
+            # their conditions only — the mechanism and the development path belong to 1.1.
+            "deep": {"luan_giai": balance["tensions"], "chieu_sau": list(chart_deep.render(
+                         di.SECTION_TENSIONS)),
+                     "mat_thuan": balance["strengths"],
                      "diem_can_luu_y": balance["challenges"]},
+            "record": chart_deep,
         },
     }
 
@@ -542,12 +626,14 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int
         # the *collapsed face* of a later card avoids sentences an earlier one already used, and a
         # card left with nothing renders shorter rather than repeating.
         _remember(cards[-1], said)
+        record = spec.get("record")
         nodes[node_id] = {
             "nodeId": node_id,
             "kind": NODE_OVERVIEW,
             "title": title,
             "number": number,
             "body": cards_mod.deep(**spec["deep"]),
+            **_deep_block(record),
         }
     return cards, nodes
 
@@ -657,6 +743,10 @@ def _palace_node(chart: dict, palace: str, axis_id: str, axis_role: str = "",
         # means is methodology and belongs to the technical basis.
         lines.append(TPL_MODIFIERS_WEIGHED.format(subjects=", ".join(reading.modifier_subjects)))
     relevant = ps.tensions_for_dimensions(axis_tensions, reading.dimensions)
+    # §29 — a drill-down's job is the *mechanism* under the axis thesis, and it is allowed to be
+    # more technical than the axis card. That is exactly the deep record: technical anchor, what it
+    # means here, how other factors modify it, what this palace contributes.
+    deep = di.for_palace(chart, palace, axis_role=axis_role, reading=reading)
     return {
         "nodeId": f"{NODE_PALACE}:{palace}",
         "kind": NODE_PALACE,
@@ -666,6 +756,7 @@ def _palace_node(chart: dict, palace: str, axis_id: str, axis_role: str = "",
         "role": axis_role,
         "body": cards_mod.deep(
             luan_giai=lines,
+            chieu_sau=deep.narrative,
             mat_thuan=reading.strengths,
             diem_can_luu_y=reading.challenges,
             noi_gon=reading.summary_lines,
@@ -674,6 +765,7 @@ def _palace_node(chart: dict, palace: str, axis_id: str, axis_role: str = "",
         "tensions": list(relevant),
         "conditions": [c for c in reading.conditions if not ps.is_methodology(c)],
         "empty": reading.is_empty,
+        **_deep_block(deep),
     }
 
 
@@ -690,6 +782,9 @@ def _part_2(chart: dict, reading: ur.UserReading, axes: dict, bazi_cards: dict
         frame = ps.AXIS_FRAME[axis_id]
 
         bazi_block = _bazi_block(axis_id, chart, bazi_cards)
+        # §25–§28's quality bar for this axis: why the tendency arises, what interacts with what,
+        # which two valid pulls disagree, when each side shows, and how the same structure matures.
+        deep = di.for_axis(chart, axis_id, axis=axis)
         roles = dict(axis.palace_roles)
         palace_children = []
         for palace in frame.detail_palaces or frame.palaces:
@@ -723,6 +818,7 @@ def _part_2(chart: dict, reading: ur.UserReading, axes: dict, bazi_cards: dict
             "title": axis.title_vi,
             "body": cards_mod.deep(
                 luan_giai=[axis.core_theme],
+                chieu_sau=deep.narrative,
                 mat_thuan=axis.strengths,
                 diem_can_luu_y=axis.challenges,
                 thuc_hanh=axis.practical_expression,
@@ -746,6 +842,7 @@ def _part_2(chart: dict, reading: ur.UserReading, axes: dict, bazi_cards: dict
                 "topicIds": list(meta["v1_topics"]),
                 "available": True,
             },
+            **_deep_block(deep),
         }
         nodes[bazi_block["nodeId"]] = _bazi_node(axis_id, chart, bazi_cards)
     return cards, nodes
@@ -865,6 +962,20 @@ def _natal_baseline(axes: dict, year_source: dict) -> str:
     return _clean(getattr(self_axis, "summary", "") or "")
 
 
+def _period_dimensions(chart: dict, palace: str) -> tuple[str, ...]:
+    """The dimensions the palace this period runs on actually declared.
+
+    A period's own emphasis, in the same closed vocabulary the natal reading uses, so §30's "what
+    tension becomes louder" can be an intersection rather than an assertion. An unknown or empty
+    palace yields nothing, which correctly gives that period no deep block at all.
+    """
+    palace = _clean(palace)
+    if not palace:
+        return ()
+    firings = [f for f in pi.firings_for_palace(chart, palace) if not f.rule.is_modifier]
+    return ps.ordered_dimensions(firings) if firings else ()
+
+
 def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | None = None
             ) -> tuple[dict, list[dict], dict, dict[str, dict]]:
     """3.0 the timeline, 3.1…3.n the actual đại vận, 3.8 the year, 3.9 the honest empty slot.
@@ -878,6 +989,10 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
     timeline_src = reading.decade_timeline or {}
     entries = timeline_src.get("entries") or []
     refs = {ref.index: ref for ref in periods.tuvi_decades(chart)}
+    # §20's rule, applied to depth: a period may make an existing structural pull louder, and may
+    # not introduce one. The natal dimension list is therefore the gate every period and the year
+    # are read through.
+    natal_dims = ps.ordered_dimensions([f for f in pi.evaluate(chart) if not f.rule.is_modifier])
 
     timeline_entries = []
     period_cards: list[dict] = []
@@ -933,6 +1048,14 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
                                       + list(body_source.get("luanGiai") or []))
         if not deep_lines:
             deep_lines = _readable_blocks(body_source.get("overview") or [entry["theme"]])
+        # §30 — the current decade is read as natal baseline → what it activates → what tension
+        # becomes louder → what developmental task follows. The first two were already here as the
+        # transition block; the last two are the deep record, and only the *current* decade gets
+        # them: a period nobody is in has no task to emerge, and saying so twelve times would make
+        # the one that matters unfindable.
+        period_deep = di.for_period(
+            chart, _period_dimensions(chart, entry["palace"]), natal_dims,
+            f"{entry['ageLabel']} tuổi") if is_current else None
         nodes[entry["nodeId"]] = {
             "nodeId": entry["nodeId"],
             "kind": NODE_PERIOD,
@@ -942,6 +1065,7 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
             "isCurrent": is_current,
             "body": cards_mod.deep(
                 luan_giai=deep_lines,
+                chieu_sau=(period_deep.narrative if period_deep is not None else ()),
                 mat_thuan=body_source.get("matThuan") or [],
                 diem_can_luu_y=body_source.get("diemCanLuuY") or [],
                 thuc_hanh=body_source.get("thucHanh") or [],
@@ -958,6 +1082,7 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
             "evidence": {"title": CTA_TECHNICAL,
                          "topicIds": ["current-decade" if is_current else "decades"],
                          "available": True},
+            **_deep_block(period_deep),
         }
 
     year_source = reading.current_year or {}
@@ -966,6 +1091,20 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
                                  + list(year_source.get("luanGiai") or []))
     if not year_deep:
         year_deep = _readable_blocks(year_source.get("overview") or [])
+    # §32 — the year is read as natal baseline + current decade + annual emphasis, and the question
+    # it has to answer beyond "which palaces are active" is *which existing tension this year turns
+    # up*. The palaces the year activates are the year's own emphasis, so their dimensions are what
+    # is intersected with the natal ones; a year that emphasises nothing the chart declared gets no
+    # deep block rather than a manufactured one.
+    year_palaces = [_clean(str(a)) for a in (year_source.get("activated")
+                                             or ur._annual_palaces(chart))]
+    year_dims: list[str] = []
+    for palace in year_palaces:
+        for dim in _period_dimensions(chart, palace):
+            if dim not in year_dims:
+                year_dims.append(dim)
+    year_record = di.for_period(chart, tuple(year_dims), natal_dims, str(view_year),
+                                domain=f"năm {view_year}")
     year_card = _card(
         "current-year", "3.8", year_source.get("title", f"Năm {view_year}"), "Lưu niên",
         headline_sources=[year_source.get("takeaway", "")],
@@ -983,6 +1122,7 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
         "decadeContext": year_source.get("decadeContext", ""),
         "body": cards_mod.deep(
             luan_giai=year_deep,
+            chieu_sau=year_record.narrative,
             mat_thuan=year_source.get("matThuan") or [],
             diem_can_luu_y=year_source.get("diemCanLuuY") or [],
             thuc_hanh=year_source.get("thucHanh") or [],
@@ -1002,6 +1142,7 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
         "activated": list(year_source.get("activated") or ur._annual_palaces(chart)),
         "baziNodeId": f"{NODE_BAZI}:year",
         "evidence": {"title": CTA_TECHNICAL, "topicIds": ["current-year"], "available": True},
+        **_deep_block(year_record),
     }
 
     nodes[f"{NODE_LUU_NGUYET}:{view_year}"] = {
@@ -1129,6 +1270,14 @@ def _walk_strings(node) -> list[str]:
     if isinstance(node, dict):
         for key, value in node.items():
             if key in ("readingId", "nodeId", "kind", "axisId", "verdict", "topicIds", "status"):
+                continue
+            # The deep-interpretation record is an *audit* surface, not a reader surface. Its
+            # ``narrative`` is already on the page through ``body.chieuSau``, and the rest of it —
+            # rule ids, claim ids, dimension names, relationship types — is engine vocabulary by
+            # design, so walking it made the level-2 lint report a leak for content no reader is
+            # ever shown. Skipped here rather than sanitised, because the ids being intact is the
+            # entire point of §41's traceability.
+            if key in ("deep", "deepVersion"):
                 continue
             out.extend(_walk_strings(value))
     elif isinstance(node, (list, tuple)):
@@ -1277,3 +1426,4 @@ def structure_manifest() -> dict:
         "luuNguyet": dict(LUU_NGUYET),
         "compositionVersion": cr.COMPOSITION_VERSION_ID,
     }
+

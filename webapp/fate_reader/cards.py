@@ -205,6 +205,7 @@ def collapse(*, headline_sources, reading_sources, strengths=(), watchouts=(),
 
 
 def deep(*, luan_giai=(), mat_thuan=(), diem_can_luu_y=(), thuc_hanh=(), noi_gon=(),
+         chieu_sau=(),
          bazi=None, status_note: str = "", cta: str = CTA_TECHNICAL) -> dict:
     """Build one card's **level 2** body — the deep reading, whole.
 
@@ -234,6 +235,18 @@ def deep(*, luan_giai=(), mat_thuan=(), diem_can_luu_y=(), thuc_hanh=(), noi_gon
     return {
         "luanGiaiTitle": "Luận giải sâu",
         "luanGiai": keep(luan_giai),
+        # The synthesis behind the thesis — why the tendency arises, what interacts with what, which
+        # two valid pulls disagree, when each side shows, and how the same structure matures.
+        #
+        # A **separate block**, not more paragraphs in ``luanGiai``, and the separation is load
+        # bearing in two directions. The reading's own guard (checks 23/25) says an axis thesis is at
+        # most two paragraphs, precisely so integration can never decay back into one paragraph per
+        # factor; appending the deep pass there would have forced that guard to be relaxed to a
+        # number large enough to let the old failure back in. And the two blocks answer different
+        # questions — "what does this say" and "why does it say it" — so a reader can stop after the
+        # first without having been given a truncated version of the second.
+        "chieuSauTitle": "Cơ chế, tương tác và mâu thuẫn",
+        "chieuSau": keep(chieu_sau),
         "matThuanTitle": "Mặt thuận",
         "matThuan": keep(mat_thuan),
         "diemCanLuuYTitle": "Điểm cần lưu ý",
