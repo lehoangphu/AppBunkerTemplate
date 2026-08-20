@@ -7736,3 +7736,72 @@ Check 62 asserts Bản thân sorts after Vận; 63 and 64 assert the two cards s
 short reading; 65 asserts the portrait carries one strength and one watch-out; 66 asserts what it
 set aside is still in its evidence. Check 48's sweep repeats the headline test on every chart it
 builds, because a deduplication that held for one birth date would be a coincidence.
+
+---
+
+## The cutover — `USER_READING_MODE` is what production serves
+
+`FATE_READER_USER_READING_UI` is **ON** in production (App Service `PhuPrototype`, resource group
+`prototype`, subscription `150 credit with pay, no limit`). Everything above about the flag being
+off describes the state each change shipped into, and is left as written; this section is the
+current one.
+
+It was enabled **after** the identity/personality split had deployed, deliberately. Turning it on
+first would have shown every reader the same paragraph twice under two headings, which is precisely
+the defect the split exists to remove — a presentation cutover is only safe once the presentation is
+right.
+
+```powershell
+$sub = '150 credit with pay, no limit'
+az webapp config appsettings set --resource-group prototype --name PhuPrototype `
+  --subscription $sub --settings FATE_READER_USER_READING_UI=1
+```
+
+`FATE_READER_NEW_FRAMEWORK` is unchanged at `1`: **the astrology did not move.** The two flags are
+separate for exactly this reason — one selects the pipeline, the other selects the layout, and a
+change to either must never be able to look like a change to the other.
+
+### What was verified live, and how
+
+`GET /health`, `GET /fate_reader` and `GET /fate_reader/config` all return 200, and the config
+payload reports `reportComposition.newFrameworkAuthoritative: true`, `userReading.enabled: true`,
+`userReading.presentationMode: "USER_READING_MODE"`, `userReading.presentationVersion:
+"USER_READING_V2"` and `activePipeline: "NEW_FRAMEWORK_V1"`.
+
+Beyond the config probe, the live site was driven with the main fixture (6/5/1987, nữ, 10h, viewing
+2026) at a 390×844 viewport — the reading itself, not a description of it. Twenty-one checks, all
+passing: the overview and the 35-card feed load; *Bạn là ai* and *Tính cách & năng lực* share
+neither headline nor short reading and neither contains the other; they sit at feed positions **0
+and 23** rather than adjacent; the sections read *Tổng quan → Công việc & tài chính → Tình cảm & gia
+đình → Đời sống → Vận → Bản thân → Khám phá thêm*; the career card expands to level 2 (385 → 1255
+characters) and then to level 3 evidence; the current decade and current year cards render; no Bát
+Tự strength mechanics, ruleset name, version or internal id appears anywhere in the collapsed feed;
+no technical panel is open on arrival; *Phương pháp & nguồn* opens; the first collapsed card is
+524 px of an 844 px viewport with the next starting at 602 px; and the sign-in pill neither overlaps
+nor hit-tests over the ⓘ control.
+
+`tools/fate_reader_card_ui_screenshots.py` was also run against production rather than only against
+a local server, returning `findings: []` and `panelsOpenByDefault: [0, 0]`.
+
+### Rolling back
+
+**Set the flag to `0`. Nothing else.**
+
+```powershell
+az webapp config appsettings set --resource-group prototype --name PhuPrototype `
+  --subscription '150 credit with pay, no limit' --settings FATE_READER_USER_READING_UI=0
+```
+
+The technical presentation was not removed and is not deprecated — with the flag off, `/fate_reader`
+renders the previous page exactly as before. Do **not** reach for `FATE_READER_NEW_FRAMEWORK` when a
+reading looks wrong in the new layout: that flag changes what the reading *says*, and turning it off
+to fix a layout complaint would swap the astrology underneath a reader while appearing to fix a UI
+bug.
+
+### The one known cosmetic issue, filed rather than fixed here
+
+The platform sign-in pill is `position: fixed` in the top-right corner of every app at `z-index: 50`
+and visually truncates the reading header's title on a narrow viewport. Fate Reader already works
+around it — the ⓘ sits on the *left* of the header, which is why the hit-test above passes — and it
+is a site-wide constraint rather than a Fate Reader defect, so it is tracked as its own issue and
+was not a cutover blocker.
