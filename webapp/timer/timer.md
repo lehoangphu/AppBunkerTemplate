@@ -174,6 +174,17 @@ Hours, minutes and seconds are three identical `.tm-dial` controls per timer.
 * The chain total is **one** number, the timers' own total. It named two while the bell was a phase
   of its own and a thirty-step chain was five minutes longer than the sum of its timers; now it is
   not, and a second number would be a lie.
+* **The chain panel is ordered by what a chain *is*, then what it *says*, then what it *does*:**
+  `.tm-name` (Tên / Mục đích) → `.tm-intro` → the timer list → `.tm-save`. The name card sits above
+  the introduction because it identifies the chain, whereas the introduction is only the first thing
+  it says; both are filled in before a single timer is added. The two are styled as the same kind of
+  bordered card for that reason.
+* **Saving is a primary button, not a line of text.** `#tm-save` carries `tm-btn-primary` — the same
+  `--accent` red and white label as Start — and `.tm-save-actions` stacks it full width with its
+  status note underneath. It previously shared a row with that note as an outline `tm-btn`, which
+  read as a link at the foot of a long panel and was missed. It stays at the **foot** of the panel
+  even though the name it saves under moved to the top: saving is the last thing that happens, and a
+  save button above an empty chain can only answer "add at least one timer".
 * Each timer's card carries its **closing sound** on one row between the total and the introduction:
   a `<select>` and a `▶` preview button. It is one line, so it goes above the introduction, which is
   the only field in a card that can run to several lines.
@@ -384,9 +395,9 @@ steps when the chain is saved — so a chain reopened next week still explains i
 
 ### Reading an introduction before the chain
 
-Above the chain there is a **textarea for an introduction**. Type something into it and pressing
-Start reads it out loud, slowly, and the first countdown only begins **once the reading has
-finished**. Leave it empty and Start behaves exactly as it always did.
+Above the chain there is a **textarea for an introduction**, directly below the chain's name card.
+Type something into it and pressing Start reads it out loud, slowly, and the first countdown only
+begins **once the reading has finished**. Leave it empty and Start behaves exactly as it always did.
 
 The run gains a fourth status for this — `idle → **intro** → running → paused → done`. While it is
 `intro`:

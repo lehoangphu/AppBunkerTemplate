@@ -475,6 +475,18 @@
   line-height: 1.45;
 }
 
+/* --- Chain name ----------------------------------------------------------- */
+
+/* Named like the introduction card it sits above, because the two are the same kind of thing: what
+   the chain is, and what it says first. Both are filled in before a single timer is added. */
+.tm-name {
+  margin: 0 0 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.7rem 0.8rem 0.8rem;
+  background: var(--surface);
+}
+
 /* --- Saving --------------------------------------------------------------- */
 
 .tm-save {
@@ -483,10 +495,14 @@
   padding-top: 0.9rem;
 }
 
-.tm-save-heading,
+.tm-name-heading,
 .tm-lib-heading {
   margin: 0 0 0.4rem;
   font-size: 1rem;
+}
+
+.tm-name-heading {
+  margin-bottom: 0.5rem;
 }
 
 .tm-lib-heading {
@@ -524,12 +540,22 @@
   box-sizing: border-box;
 }
 
+/* Save is the last thing that happens on this panel, so it gets a line of its own and the full
+   width: a button that has to compete for a row with its own status note reads as a link, which is
+   exactly what it used to look like. The note moves underneath, where it is still announced. */
 .tm-save-actions {
   display: flex;
-  align-items: center;
-  gap: 0.7rem;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.5rem;
   margin-top: 0.6rem;
-  flex-wrap: wrap;
+}
+
+/* .tm-btn-primary carries `flex: 1 1 auto` for the Start/Reset row; in this column that would let
+   the button grow taller than its content, so the save button pins its own size. */
+.tm-btn-save {
+  flex: 0 0 auto;
+  width: 100%;
 }
 
 .tm-note-warn {
