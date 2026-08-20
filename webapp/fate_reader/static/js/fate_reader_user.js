@@ -62,6 +62,11 @@
     // §57 — one entry per section of the reading, so the checklist names the parts a reader is
     // getting and not only the two calls that fetch them. Server-owned; null until /config answers.
     sectionPlan: null,
+    // --- take the reading away ---
+    pdfEnabled: false,   // /fate_reader/config `pdf`: the server-side renderer is available
+    emailEnabled: false, // /fate_reader/config `email`: an ACS email resource is configured
+    pdfFile: null,       // {file, key} — a generated PDF, and the chart it belongs to
+    exportKeyShown: null, // the chart the export status messages on screen belong to
   };
 
   var el = {};
@@ -1119,6 +1124,11 @@
       .then(function (res) { return res.json(); })
       .then(function (cfg) {
         state.saveEnabled = !!(cfg && cfg.save);
+        // Exporting is gated per capability, exactly as the technical page gated it: the PDF needs
+        // only the server-side renderer, the email only the ACS email resource, so one being absent
+        // must never hide the other.
+        state.pdfEnabled = !!(cfg && cfg.pdf);
+        state.emailEnabled = !!(cfg && cfg.email);
         // The checklist's section entries ride on this same call rather than fetching /config a
         // second time. Two requests for one payload is how the two readers of it drift apart.
         var plan = ((cfg || {}).userReading || {}).sectionPlan;
@@ -1126,6 +1136,7 @@
       })
       .catch(function () { state.saveEnabled = false; })
       .then(function () {
+        updateExportUI();
         if (!state.saveEnabled) { renderSaved(); updateSaveUI(); return null; }
         return fetch("/auth/me", { credentials: "same-origin" })
           .then(function (res) { return res.json(); })
@@ -1137,6 +1148,394 @@
         updateSaveUI();
         return loadSavedList();
       });
+  }
+
+  // --- take the reading away: PDF export and email ------------------------------------------------
+  //
+  // Both were on the technical presentation and neither survived the move to this one, which is the
+  // whole of the task that brought them back: a reader who has just read fifteen cards wants a copy,
+  // and there was nowhere on the page to get one.
+  //
+  // The two are deliberately **one document in two skins**, and the seam is on the server, not here.
+  // `/api/export-pdf` composes the authoritative report from `chartData` and renders it; the email
+  // asks the *same* route's builder for the *same* bytes and attaches them, so a reading that is
+  // downloaded and a reading that is emailed can never be two different documents. What this file
+  // composes is only the email's covering note — headline, strength, watch-out per card — because a
+  // thousand-line report pasted into a message body is clipped by every mail client with an opinion
+  // about size, and the report is right there as a file.
+  //
+  // Nothing here writes prose. Every sentence in the email comes out of the reading payload exactly
+  // as the cards render it (§27); the only strings this file owns are labels.
+
+  var EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+  /**
+   * The identity of the chart on screen.
+   *
+   * A generated file and a status message belong to the reading they were made from. Once a
+   * different chart is showing they are stale, so they are dropped rather than offered as if they
+   * were the reading being looked at.
+   */
+  function exportKey() {
+    var b = state.birth;
+    if (!b) return "";
+    return [b.year, b.month, b.day, b.hour, b.gender, b.viewYear].join("|");
+  }
+
+  function exportStatus(node, message, isError) {
+    if (!node) return;
+    text(node, message || "");
+    node.hidden = !message;
+    node.classList.toggle("fru-status-err", !!isError);
+  }
+
+  function showPdfActions(on) {
+    show(el.pdfShare, on);
+    show(el.pdfDownload, on);
+  }
+
+  function dropStalePdfFile() {
+    if (state.pdfFile && state.pdfFile.key !== exportKey()) {
+      state.pdfFile = null;
+      showPdfActions(false);
+      exportStatus(el.pdfStatus, "");
+    }
+  }
+
+  /**
+   * Show the export block only when there is something to export and somewhere to send it.
+   *
+   * Each half is gated on its own capability flag, so a deployment with the PDF renderer but no ACS
+   * email resource (or the reverse) keeps the half that works instead of losing both.
+   */
+  function updateExportUI() {
+    if (!el.exportSection) return;
+    var haveChart = !!(state.chart && state.birth);
+    var any = haveChart && (state.pdfEnabled || state.emailEnabled);
+    show(el.exportSection, any);
+    show(el.pdfBlock, haveChart && state.pdfEnabled);
+    show(el.shareBlock, haveChart && state.emailEnabled);
+    if (!any) return;
+    // A status message belongs to the reading it was produced for. Once a different chart is on
+    // screen, "Đã gửi tới …" is about somebody else's reading, so it goes with the stale file.
+    var key = exportKey();
+    if (state.exportKeyShown !== key) {
+      state.exportKeyShown = key;
+      exportStatus(el.pdfStatus, "");
+      exportStatus(el.shareStatus, "");
+    }
+    dropStalePdfFile();
+    // The email cannot promise an attachment the deployment cannot render.
+    text(el.shareLede, state.pdfEnabled
+      ? "Gửi bản tóm tắt tới hộp thư của bạn hoặc của người khác, kèm file PDF bản đọc đầy đủ."
+      : "Gửi bản tóm tắt bản đọc tới hộp thư của bạn hoặc của người khác.");
+  }
+
+  function birthLine() {
+    var id = (state.reading || {}).identity || {};
+    var line = [id.genderLabel, id.birthLine, id.hourLine].filter(Boolean).join(" · ");
+    if (line) return line;
+    var b = state.birth || {};
+    return [b.gender, b.day + "/" + b.month + "/" + b.year, b.hour + "h"].filter(Boolean).join(" · ");
+  }
+
+  function pdfFileName() {
+    var b = state.birth || {};
+    if (!b.year) return "fate-reader.pdf";
+    return "fate-reader-" + b.year + "-" + pad2(b.month) + "-" + pad2(b.day) + ".pdf";
+  }
+
+  /**
+   * The request body both the download and the email attachment are built from.
+   *
+   * `sections` is sent empty on purpose. Under the authoritative pipeline the server discards posted
+   * rows and composes the document itself, and sending rows this page assembled would be the browser
+   * choosing a pipeline it is not allowed to choose. `chartData` is the one field that matters.
+   */
+  function pdfRequest(note) {
+    return {
+      title: ((state.reading || {}).identity || {}).title || "Lá số của bạn",
+      subtitle: birthLine(),
+      note: note || "",
+      noteLabel: "Lời nhắn",
+      chartCaption: "Lá số",
+      sections: [],
+      chartData: state.chart,
+      lang: "vi",
+    };
+  }
+
+  function saveBlob(blob, name) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  // Sharing the *file*, not a link to it. `a.download` on a `blob:` URL leaves iOS holding a URL
+  // that only means anything inside the tab that minted it, so a recipient opens a blank page. Web
+  // Share Level 2 hands the messaging app the bytes; passing no text/url alongside means no stray
+  // link travels with it. The home launcher's iframe already carries `allow="… web-share"`.
+  function makePdfFile(blob, name) {
+    try {
+      return new File([blob], name, { type: "application/pdf" });
+    } catch (err) {
+      return null; // no File constructor — the download fallback still works
+    }
+  }
+
+  function canSharePdf(file) {
+    if (!file || !navigator.share || !navigator.canShare) return false;
+    try {
+      return !!navigator.canShare({ files: [file] });
+    } catch (err) {
+      return false;
+    }
+  }
+
+  // `auto` marks the attempt made straight after generating, which iOS may refuse because the tap
+  // that started it is a round trip ago. That is not a failure worth showing: the Share button is on
+  // screen by then, and one deliberate tap always works.
+  function sharePdf(auto) {
+    dropStalePdfFile();
+    var entry = state.pdfFile;
+    if (!entry || !entry.file) return;
+    var attempt;
+    try {
+      attempt = navigator.share({ files: [entry.file] });
+    } catch (err) {
+      attempt = Promise.reject(err);
+    }
+    attempt.then(function () {
+      exportStatus(el.pdfStatus, "Đã chia sẻ file PDF.");
+    }).catch(function (err) {
+      if (auto || (err && err.name === "AbortError")) {
+        exportStatus(el.pdfStatus, "File PDF đã sẵn sàng.");
+        return;
+      }
+      saveBlob(entry.file, entry.file.name || pdfFileName());
+      exportStatus(el.pdfStatus, "Không chia sẻ được, đã tải file về máy.", true);
+    });
+  }
+
+  function downloadPdf() {
+    dropStalePdfFile();
+    var entry = state.pdfFile;
+    if (!entry || !entry.file) return;
+    saveBlob(entry.file, entry.file.name || pdfFileName());
+    exportStatus(el.pdfStatus, "Đã tải file PDF về máy.");
+  }
+
+  function exportPdf() {
+    if (!state.chart) return;
+    var button = el.pdfExport;
+    if (button) button.disabled = true;
+    state.pdfFile = null;
+    showPdfActions(false);
+    exportStatus(el.pdfStatus, "Đang tạo file PDF… việc này mất khoảng 10–20 giây.");
+
+    // A binary response, so this cannot go through `post`: the body is the file itself, and an
+    // error still arrives as JSON, which is what the ok check separates.
+    fetch(BASE + "/api/export-pdf", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(pdfRequest(el.pdfNote ? el.pdfNote.value : "")),
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          throw new Error(data.message || "Chưa tạo được file PDF.");
+        });
+      }
+      return res.blob();
+    }).then(function (blob) {
+      if (button) button.disabled = false;
+      var name = pdfFileName();
+      var file = makePdfFile(blob, name);
+      if (canSharePdf(file)) {
+        state.pdfFile = { file: file, key: exportKey() };
+        showPdfActions(true);
+        exportStatus(el.pdfStatus, "File PDF đã sẵn sàng.");
+        sharePdf(true); // where the browser still counts the export tap as the gesture
+        return;
+      }
+      saveBlob(blob, name);
+      exportStatus(el.pdfStatus, "Đã tải file PDF về máy.");
+    }).catch(function (err) {
+      if (button) button.disabled = false;
+      exportStatus(el.pdfStatus, (err && err.message) || "Chưa tạo được file PDF.", true);
+    });
+  }
+
+  /**
+   * The email's covering note, assembled from the reading already on screen.
+   *
+   * Level 1 only — headline, the short reading, the strength and the watch-out — because that is the
+   * part of a card that reads as a message. The deep reading and the technical basis are in the
+   * attached PDF, which is the same document the download button produces.
+   */
+  function buildEmailBody(note) {
+    var reading = state.reading || {};
+    var identity = reading.identity || {};
+    var title = identity.title || "Lá số của bạn";
+    var line = birthLine();
+    var htmlParts = [];
+    var textParts = [];
+
+    htmlParts.push('<div style="font-family:\'Segoe UI\',system-ui,Arial,sans-serif;color:#1c1b22;'
+      + 'max-width:640px;margin:0 auto;line-height:1.55;">');
+    htmlParts.push('<h1 style="font-size:22px;color:#b8860b;margin:0 0 4px;">'
+      + escapeHtml(title) + "</h1>");
+    htmlParts.push('<p style="margin:0 0 16px;color:#6b6658;font-size:14px;">'
+      + escapeHtml(line) + "</p>");
+    textParts.push(title);
+    textParts.push(line);
+
+    if (note) {
+      htmlParts.push('<div style="margin:0 0 18px;padding:10px 14px;background:#faf3e0;'
+        + 'border-left:3px solid #b8860b;border-radius:4px;"><b style="color:#b8860b;">Lời nhắn</b>'
+        + "<br>" + escapeHtml(note).replace(/\n/g, "<br>") + "</div>");
+      textParts.push("\nLời nhắn: " + note);
+    }
+
+    var takeaway = (reading.overview || {}).takeaway;
+    if (takeaway) {
+      htmlParts.push('<p style="margin:0 0 18px;font-size:15px;">' + escapeHtml(takeaway) + "</p>");
+      textParts.push("\n" + takeaway);
+    }
+
+    ((reading.feed || {}).sections || []).forEach(function (section) {
+      var cards = (section.cardIds || []).map(function (id) { return state.cardsById[id]; })
+        .filter(Boolean);
+      if (!cards.length) return;
+      htmlParts.push('<h2 style="font-size:18px;color:#b8860b;margin:26px 0 10px;'
+        + 'padding:7px 0 7px 12px;border-left:4px solid #d4a017;background:#faf6ec;'
+        + 'border-radius:0 4px 4px 0;">' + escapeHtml(section.title) + "</h2>");
+      textParts.push("\n" + String(section.title || "").toUpperCase());
+
+      cards.forEach(function (card) {
+        htmlParts.push('<h3 style="font-size:15px;margin:16px 0 4px;">'
+          + escapeHtml(card.title) + "</h3>");
+        textParts.push("\n" + card.title);
+
+        // A chart-information card is a short table of facts, not a reading.
+        if (card.rows && card.rows.length) {
+          htmlParts.push('<ul style="margin:0;padding-left:18px;color:#3c3a44;">');
+          card.rows.forEach(function (row) {
+            htmlParts.push("<li>" + escapeHtml(row.label) + ": " + escapeHtml(row.value) + "</li>");
+            textParts.push("• " + row.label + ": " + row.value);
+          });
+          htmlParts.push("</ul>");
+          return;
+        }
+
+        var collapsed = card.collapsed || {};
+        if (collapsed.headline) {
+          htmlParts.push('<p style="margin:0 0 6px;font-weight:600;">'
+            + escapeHtml(collapsed.headline) + "</p>");
+          textParts.push(collapsed.headline);
+        }
+        (collapsed.shortReading || []).forEach(function (paragraph) {
+          htmlParts.push('<p style="margin:0 0 6px;">' + escapeHtml(paragraph) + "</p>");
+          textParts.push(paragraph);
+        });
+        if (collapsed.strength) {
+          htmlParts.push('<p style="margin:0 0 4px;color:#1f6b43;">'
+            + "<b>" + escapeHtml(collapsed.strengthLabel || "Điểm mạnh") + ":</b> "
+            + escapeHtml(collapsed.strength) + "</p>");
+          textParts.push((collapsed.strengthLabel || "Điểm mạnh") + ": " + collapsed.strength);
+        }
+        if (collapsed.watchout) {
+          htmlParts.push('<p style="margin:0 0 4px;color:#8a5b00;"><b>'
+            + escapeHtml(collapsed.watchoutLabel || "Cần lưu ý") + ":</b> "
+            + escapeHtml(collapsed.watchout) + "</p>");
+          textParts.push((collapsed.watchoutLabel || "Cần lưu ý") + ": " + collapsed.watchout);
+        }
+      });
+    });
+
+    var closing = state.pdfEnabled
+      ? "Bản đọc đầy đủ nằm trong file PDF đính kèm."
+      : "";
+    if (closing) {
+      htmlParts.push('<p style="margin:22px 0 0;color:#6b6658;font-size:13px;font-style:italic;">'
+        + escapeHtml(closing) + "</p>");
+      textParts.push("\n" + closing);
+    }
+    htmlParts.push('<hr style="border:none;border-top:1px solid #ece5d3;margin:22px 0 8px;">');
+    htmlParts.push('<p style="color:#a49f90;font-size:12px;margin:0;">'
+      + escapeHtml("Gửi từ Fate Reader — mang tính văn hoá & tham khảo.") + "</p>");
+    htmlParts.push("</div>");
+    textParts.push("\n— Gửi từ Fate Reader — mang tính văn hoá & tham khảo.");
+
+    var b = state.birth || {};
+    return {
+      subject: "Lá số tử vi — " + b.day + "/" + b.month + "/" + b.year,
+      html: htmlParts.join("\n"),
+      text: textParts.join("\n"),
+    };
+  }
+
+  function sendShareEmail() {
+    if (!state.chart || !state.reading) return;
+    var to = ((el.shareTo || {}).value || "").trim();
+    if (!EMAIL_RE.test(to)) {
+      exportStatus(el.shareStatus, "Địa chỉ email chưa hợp lệ.", true);
+      if (el.shareTo && el.shareTo.focus) el.shareTo.focus();
+      return;
+    }
+
+    var payload = buildEmailBody(((el.shareNote || {}).value || "").trim());
+    var button = el.shareSend;
+    if (button) button.disabled = true;
+    exportStatus(el.shareStatus, state.pdfEnabled
+      ? "Đang gửi… bản đọc đang được đóng gói thành file PDF, việc này mất khoảng 10–20 giây."
+      : "Đang gửi…");
+
+    req("POST", "/api/share-email", {
+      to: to,
+      subject: payload.subject,
+      html: payload.html,
+      text: payload.text,
+      // Ask the server for the same file the download button produces, and let it attach it. The
+      // request carries no rows: the composition is the server's, exactly as for the download.
+      attachPdf: !!state.pdfEnabled,
+      chartData: state.chart,
+      pdfName: pdfFileName(),
+      title: ((state.reading || {}).identity || {}).title || "Lá số của bạn",
+      subtitle: birthLine(),
+      lang: "vi",
+    }).then(function (res) {
+      if (button) button.disabled = false;
+      if (!res.ok || !res.data.ok) {
+        exportStatus(el.shareStatus, res.data.message || "Chưa gửi được email.", true);
+        return;
+      }
+      // "Accepted by the mail service" is not "arrived". Say what actually happened, and say when
+      // the attachment did not make it rather than letting an email that looks the same imply it did.
+      var message = "Đã gửi tới " + to + ".";
+      if (state.pdfEnabled) {
+        message += res.data.pdfAttached
+          ? " File PDF bản đọc đầy đủ đã đính kèm."
+          : " Chưa đính kèm được file PDF, email chỉ có phần tóm tắt.";
+      }
+      exportStatus(el.shareStatus, message, false);
+    }).catch(function () {
+      if (button) button.disabled = false;
+      exportStatus(el.shareStatus, "Chưa gửi được email.", true);
+    });
   }
 
   // --- boot ---------------------------------------------------------------------------------------
@@ -1220,6 +1619,11 @@
     text(el.ovStatus, (reading.overview || {}).statusNote);
     renderNav(reading);
     renderMethodSheet(reading);
+    // The export block needs the reading indexed (the email is built from the cards), so it is
+    // refreshed here rather than beside updateSaveUI at each call site — one place every path
+    // through a rendered reading passes.
+    indexCards(reading);
+    updateExportUI();
 
     if (!steps) {
       renderFeed(reading);
@@ -1346,6 +1750,20 @@
       saveCurrent: $("fru-save-current"),
       saveCurrentName: $("fru-save-current-name"),
       saveStatus: $("fru-save-status"),
+      // take the reading away — PDF export and email, at the foot of the reading
+      exportSection: $("fru-export"),
+      pdfBlock: $("fru-pdf"),
+      pdfNote: $("fru-pdf-note"),
+      pdfExport: $("fru-pdf-export"),
+      pdfShare: $("fru-pdf-share"),
+      pdfDownload: $("fru-pdf-download"),
+      pdfStatus: $("fru-pdf-status"),
+      shareBlock: $("fru-share"),
+      shareLede: $("fru-share-lede"),
+      shareTo: $("fru-share-to"),
+      shareNote: $("fru-share-note"),
+      shareSend: $("fru-share-send"),
+      shareStatus: $("fru-share-status"),
     };
 
     $("fru-form").addEventListener("submit", function (event) {
@@ -1410,6 +1828,18 @@
     if (deleteBtn) {
       deleteBtn.addEventListener("click", function () {
         if (state.savedId) deleteSavedProfile(state.savedId);
+      });
+    }
+
+    // --- take the reading away ---------------------------------------------------------------
+
+    if (el.pdfExport) el.pdfExport.addEventListener("click", exportPdf);
+    if (el.pdfShare) el.pdfShare.addEventListener("click", function () { sharePdf(false); });
+    if (el.pdfDownload) el.pdfDownload.addEventListener("click", downloadPdf);
+    if (el.shareSend) el.shareSend.addEventListener("click", sendShareEmail);
+    if (el.shareTo) {
+      el.shareTo.addEventListener("keydown", function (event) {
+        if (event.key === "Enter") { event.preventDefault(); sendShareEmail(); }
       });
     }
 

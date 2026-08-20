@@ -1114,13 +1114,43 @@ def register_api(bp) -> None:
 
         attachments = _chart_attachment(data.get("chart"))
 
+        # The reading itself, as the same PDF ``/api/export-pdf`` would hand back. The email body is
+        # a readable cover — headline, strengths, watch-outs — and the full report rides with it as a
+        # file, because a thousand-line report pasted into an inbox is clipped by every mail client
+        # that has an opinion about message size.
+        #
+        # It is opportunistic on purpose. A renderer that is unavailable, or a chart the composer
+        # rejects, must cost the reader their attachment and nothing else: the mail still goes, and
+        # ``pdfAttached`` in the reply says plainly which of the two happened, rather than leaving the
+        # sender to infer it from a message that looks identical either way.
+        pdf_attached = False
+        pdf_error = ""
+        if data.get("attachPdf") and isinstance(data.get("chartData"), dict):
+            try:
+                blob, _framework = _render_report_pdf(data, lang)
+            except _PdfBuildError as exc:
+                pdf_error = exc.message
+                _log.warning("fate_reader: share-email PDF attachment skipped: %s", exc.message)
+            else:
+                if len(blob) <= _MAX_ATTACH_BYTES:
+                    attachments.append({
+                        "name": str(data.get("pdfName") or "").strip() or "fate-reader.pdf",
+                        "contentType": "application/pdf",
+                        "contentInBase64": base64.b64encode(blob).decode("ascii"),
+                    })
+                    pdf_attached = True
+                else:
+                    pdf_error = _MSG[lang]["pdf_fail"]
+                    _log.warning("fate_reader: share-email PDF too large (%d bytes)", len(blob))
+
         try:
             message_id = mailer.send(to, subject, html, text, attachments or None)
         except mailer.MailError:
             return jsonify({"error": "mail", "message": _MSG[lang]["email_fail"]}), 502
         except mailer.MAIL_ERRORS:
             return jsonify({"error": "mail", "message": _MSG[lang]["email_fail"]}), 502
-        return jsonify({"ok": True, "id": message_id})
+        return jsonify({"ok": True, "id": message_id, "pdfAttached": pdf_attached,
+                        "pdfError": pdf_error})
 
     @bp.route("/api/report", methods=["POST"])
     def authoritative_report():
@@ -1432,6 +1462,57 @@ def register_api(bp) -> None:
             return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
         return jsonify(payload)
 
+    def _render_report_pdf(data: dict, lang: str) -> tuple[bytes, str]:
+        """Compose the authoritative report for ``data`` and render it to PDF bytes.
+
+        Shared by ``/api/export-pdf`` (which returns the file) and ``/api/share-email`` (which
+        attaches it), so the downloaded file and the emailed one are the same bytes from the same
+        pipeline. Two routes each doing their own compose is exactly how a page on NEW and a PDF on
+        OLD ship together unnoticed (§3, §4, §9) — one builder means they cannot disagree.
+
+        Raises :class:`_PdfBuildError` carrying the HTTP shape the caller should report.
+        """
+        if not pdf.is_available():
+            raise _PdfBuildError(503, "unavailable", _MSG[lang]["pdf_off"])
+        try:
+            # One call, one decision. Note what this does *not* do: read the flag. It asks the
+            # router and branches on the answer, so the PDF cannot end up on a different pipeline
+            # from the page even if someone later changes how the flag is spelled.
+            document = authority.build_authoritative_report(
+                data.get("chartData"),
+                old_document=lambda: _with_basis(_document_gate(data), lang),
+            )
+        except authority.AuthorityError as exc:
+            _log.exception("fate_reader: authoritative PDF build failed")
+            raise _PdfBuildError(502, "report", _MSG[lang]["report_fail"]) from exc
+        except _CHART_ERRORS as exc:
+            raise _PdfBuildError(400, "invalid_request", _MSG[lang]["pdf_empty"]) from exc
+
+        framework = str(document.get("framework") or "")
+        if document.get("framework") == authority.PIPELINE_NEW:
+            # Keep the reader's presentation envelope (title, chart image, footer) and replace the
+            # body wholesale: under NEW the document *is* Sections 1–8, in composition order, and
+            # the posted rows are discarded rather than merged. A merge would be the browser's
+            # assembly surviving a cutover it was never part of.
+            data = {k: v for k, v in data.items() if k != "sections"}
+            data["sections"] = ([{"title": composition_registry.COMPOSITION_VERSION_ID,
+                                  "lines": list(document.get("legend") or [])}]
+                                if document.get("legend") else [])
+            data["sections"] += [
+                {"title": section.get("title") or section.get("id") or "",
+                 "lines": list(section.get("lines") or [])}
+                for section in document.get("sections") or []
+            ]
+        else:
+            data = document
+        try:
+            blob = pdf.build(data)
+        except pdf.PdfError as exc:
+            raise _PdfBuildError(400, "invalid_request", _MSG[lang]["pdf_empty"]) from exc
+        except Exception as exc:  # noqa: BLE001 - a layout/font failure must degrade, never 500
+            raise _PdfBuildError(502, "pdf", _MSG[lang]["pdf_fail"]) from exc
+        return blob, framework
+
     @bp.route("/api/export-pdf", methods=["POST"])
     def export_pdf():
         """Render the sections the reader ticked as a PDF file and return it as a download.
@@ -1453,43 +1534,10 @@ def register_api(bp) -> None:
         """
         data = request.get_json(silent=True) or {}
         lang = _lang(data)
-        if not pdf.is_available():
-            return jsonify({"error": "unavailable", "message": _MSG[lang]["pdf_off"]}), 503
         try:
-            # One call, one decision. Note what this route does *not* do: read the flag. It asks the
-            # router and branches on the answer, so the PDF cannot end up on a different pipeline
-            # from the page even if someone later changes how the flag is spelled.
-            document = authority.build_authoritative_report(
-                data.get("chartData"),
-                old_document=lambda: _with_basis(_document_gate(data), lang),
-            )
-        except authority.AuthorityError:
-            _log.exception("fate_reader: authoritative PDF build failed")
-            return jsonify({"error": "report", "message": _MSG[lang]["report_fail"]}), 502
-        except _CHART_ERRORS:
-            return jsonify({"error": "invalid_request", "message": _MSG[lang]["pdf_empty"]}), 400
-        if document.get("framework") == authority.PIPELINE_NEW:
-            # Keep the reader's presentation envelope (title, chart image, footer) and replace the
-            # body wholesale: under NEW the document *is* Sections 1–8, in composition order, and
-            # the posted rows are discarded rather than merged. A merge would be the browser's
-            # assembly surviving a cutover it was never part of.
-            data = {k: v for k, v in data.items() if k != "sections"}
-            data["sections"] = ([{"title": composition_registry.COMPOSITION_VERSION_ID,
-                                  "lines": list(document.get("legend") or [])}]
-                                if document.get("legend") else [])
-            data["sections"] += [
-                {"title": section.get("title") or section.get("id") or "",
-                 "lines": list(section.get("lines") or [])}
-                for section in document.get("sections") or []
-            ]
-        else:
-            data = document
-        try:
-            blob = pdf.build(data)
-        except pdf.PdfError:
-            return jsonify({"error": "invalid_request", "message": _MSG[lang]["pdf_empty"]}), 400
-        except Exception:  # noqa: BLE001 - a layout/font failure must degrade, never 500
-            return jsonify({"error": "pdf", "message": _MSG[lang]["pdf_fail"]}), 502
+            blob, framework = _render_report_pdf(data, lang)
+        except _PdfBuildError as exc:
+            return jsonify({"error": exc.error, "message": exc.message}), exc.status
         return Response(
             blob,
             mimetype="application/pdf",
@@ -1503,7 +1551,7 @@ def register_api(bp) -> None:
                 # flag-off export is byte-for-byte the file the old route produced, while the served
                 # pipeline is still observable from outside — the property whose absence let a flag
                 # claim NEW for a whole phase while every artefact was OLD.
-                "X-Fate-Reader-Framework": str(document.get("framework") or ""),
+                "X-Fate-Reader-Framework": framework,
             },
         )
 
@@ -1747,6 +1795,21 @@ def register_api(bp) -> None:
         except llm.LLMError as exc:
             return jsonify({"error": "unavailable", "message": str(exc)}), 503
         return jsonify({"detail": detail})
+
+
+class _PdfBuildError(Exception):
+    """A PDF could not be produced, carrying the HTTP shape the route should report.
+
+    It exists so one builder can serve two routes with different failure policies: ``/api/export-pdf``
+    turns it into the response, while ``/api/share-email`` swallows it and sends the mail without the
+    attachment — a capability that is unavailable must disable only itself.
+    """
+
+    def __init__(self, status: int, error: str, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.error = error
+        self.message = message
 
 
 def _chart_attachment(chart) -> list[dict]:

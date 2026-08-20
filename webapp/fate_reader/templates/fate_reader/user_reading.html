@@ -209,6 +209,53 @@
 
         <p class="fru-status fru-foot-status" id="fru-ov-status"></p>
 
+        {# Take the reading away with you — the two things a reader asked to have back, at the foot
+           of the page where they belong: a reading is exported once it has been read, not before.
+
+           Both blocks are hidden until /fate_reader/config says the capability exists, and they are
+           gated independently (`pdf` needs only the server-side renderer, `email` only the ACS email
+           resource), so losing one leaves the other working. #}
+        <section class="fru-export" id="fru-export" hidden aria-labelledby="fru-export-title">
+          <h2 class="fru-export-title" id="fru-export-title">Lưu lại &amp; chia sẻ</h2>
+
+          <div class="fru-export-block" id="fru-pdf" hidden>
+            <h3 class="fru-export-h">Xuất file PDF</h3>
+            <p class="fru-export-lede">
+              Tải toàn bộ bản đọc về máy dưới dạng file PDF để lưu giữ hoặc in ra.
+            </p>
+            <label class="fru-sr" for="fru-pdf-note">Lời nhắn in kèm trong file (không bắt buộc)</label>
+            <textarea class="fru-input fru-export-note" id="fru-pdf-note" rows="2" maxlength="500"
+                      placeholder="Vài dòng ghi chú in kèm trong file PDF…"></textarea>
+            <div class="fru-export-actions">
+              <button class="fru-btn fru-btn-primary" type="button" id="fru-pdf-export">Tạo file PDF</button>
+              {# Web Share Level 2 hands the messaging app the *bytes*. Hidden until there is a file
+                 to share, and only where the platform will actually take a PDF. #}
+              <button class="fru-btn" type="button" id="fru-pdf-share" hidden>Chia sẻ file PDF</button>
+              <button class="fru-btn" type="button" id="fru-pdf-download" hidden>Tải về máy</button>
+            </div>
+            <p class="fru-status fru-export-status" id="fru-pdf-status" role="status"
+               aria-live="polite" hidden></p>
+          </div>
+
+          <div class="fru-export-block" id="fru-share" hidden>
+            <h3 class="fru-export-h">Gửi qua email</h3>
+            <p class="fru-export-lede" id="fru-share-lede">
+              Gửi bản tóm tắt tới hộp thư của bạn hoặc của người khác, kèm file PDF bản đọc đầy đủ.
+            </p>
+            <label class="fru-sr" for="fru-share-to">Email người nhận</label>
+            <input class="fru-input fru-export-to" id="fru-share-to" type="email" inputmode="email"
+                   autocomplete="off" placeholder="ten@vidu.com" />
+            <label class="fru-sr" for="fru-share-note">Lời nhắn (không bắt buộc)</label>
+            <textarea class="fru-input fru-export-note" id="fru-share-note" rows="2" maxlength="500"
+                      placeholder="Vài dòng gửi kèm cho người nhận…"></textarea>
+            <div class="fru-export-actions">
+              <button class="fru-btn fru-btn-primary" type="button" id="fru-share-send">Gửi email</button>
+            </div>
+            <p class="fru-status fru-export-status" id="fru-share-status" role="status"
+               aria-live="polite" hidden></p>
+          </div>
+        </section>
+
         {# The second way to the method sheet, at the foot of the reading — §15 offers "top-right
            info button *or* bottom navigation", and having both costs one line. #}
         <button class="fru-foot-method" type="button" id="fru-info-foot">

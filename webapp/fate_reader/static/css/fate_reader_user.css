@@ -1540,6 +1540,84 @@
 
 .fru-foot-method:hover { background: var(--fru-bg-soft); border-color: var(--fru-accent); }
 
+/* ---------- take the reading away: PDF export and email ----------
+ *
+ * At the foot of the reading, after the last card, because that is when a reader wants a copy. It
+ * matches `.fru-save` rather than inventing a second panel shape: both are "do something with this
+ * reading" boxes and a reader should not have to learn two.
+ *
+ * Every control is full width on a phone and `min-height: 48px`, and the two inputs inherit the
+ * shared `.fru-input` 16px floor — a sub-16px field still triggers the iOS focus-zoom regardless of
+ * the platform's locked viewport.
+ */
+
+.fru-export {
+  margin: 1.75rem 0 0;
+  padding: 1rem;
+  border: 1px solid var(--fru-line);
+  border-radius: var(--fru-radius);
+  background: var(--fru-bg-soft);
+}
+
+.fru-export-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin: 0 0 0.25rem;
+}
+
+.fru-export-block {
+  margin: 1rem 0 0;
+  padding: 0.9rem 0 0;
+  border-top: 1px solid var(--fru-line);
+}
+
+/* The first visible block owns no rule: with only one capability configured the panel would
+   otherwise open on a stray line. `:first-of-type` is wrong here — either block can be the hidden
+   one — so the rule keys off the hidden attribute the capability flags actually set. */
+.fru-export-block:first-of-type,
+.fru-export-block[hidden] + .fru-export-block {
+  margin-top: 0.5rem;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.fru-export-h {
+  font-size: 0.98rem;
+  font-weight: 700;
+  margin: 0 0 0.3rem;
+}
+
+.fru-export-lede {
+  color: var(--fru-ink-soft);
+  font-size: 0.92rem;
+  margin: 0 0 0.7rem;
+}
+
+.fru-export-to,
+.fru-export-note {
+  display: block;
+  width: 100%;
+  margin: 0 0 0.6rem;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.fru-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.fru-export-actions .fru-btn { flex: 1 1 12rem; }
+
+.fru-export-actions .fru-btn[disabled] { opacity: 0.6; cursor: progress; }
+
+.fru-export-status { margin: 0.6rem 0 0; }
+
+@media (min-width: 30rem) {
+  .fru-export-actions .fru-btn { flex: 0 0 auto; }
+}
+
 /* The platform sign-in pill is `position: fixed` at the top-right of every app page (z-index 50),
    160px wide on a phone. Anything the header draws under it is unreadable and unclickable, so the
    header reserves that corner instead of competing for it. Measured on a 390px viewport; the pill

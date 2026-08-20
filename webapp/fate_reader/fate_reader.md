@@ -70,10 +70,10 @@ webapp/fate_reader/
   vocabulary.py                     # the presentation vocabulary, one table read in both directions: humanise() rewrites an engine token for a reader, scan() reports any token still present. Tables are taken from the engine's own canonical maps (synthesis, relevance, period_context, ten_gods), never a UI-local copy. Owns PRESENTATION_VERSION, which is presentation identity and deliberately NOT folded into semantic_snapshot_id
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
-  templates/fate_reader/user_reading.html  # the USER_READING_MODE shell (behind FATE_READER_USER_READING_UI, default off)
+  templates/fate_reader/user_reading.html  # the USER_READING_MODE shell (behind FATE_READER_USER_READING_UI, default off; carries the doorway, the reading, the save block and — at the foot — the #fru-export PDF/email block)
   static/css/fate_reader.css        # all styling, prefixed .fr-
   static/css/fate_reader_user.css   # styling for the user reading, prefixed .fru-
-  static/js/fate_reader_user.js     # the user reading client (incl. the named loading checklist: makeSteps + the server's userReading.sectionPlan, one entry per feed section, ticked as each renders): renders what the server decided, fetches level 3 lazily with readingId binding, and renders the level-3 method notes
+  static/js/fate_reader_user.js     # the user reading client (incl. the named loading checklist: makeSteps + the server's userReading.sectionPlan, one entry per feed section, ticked as each renders): renders what the server decided, fetches level 3 lazily with readingId binding, renders the level-3 method notes, and (at the foot of the reading) the PDF export + email block — the email attaches the same PDF the download produces
   static/js/fate_reader.js          # client logic: voice, flow, chart render, scheduled AI calls (progressive reading panels with a named loading-steps list), export, save, share-by-email and PDF export (one section picker + canvas-drawn chart PNG, shared as a File via Web Share)
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech SDK (classic browser bundle), loaded on demand for chat dictation
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
@@ -93,6 +93,8 @@ webapp/tools/
   fate_reader_hotfix_package.py     # dev-only: the cutover hotfix and its proof — --freeze captures every sweep chart's semantic_snapshot_id / provenance_hash / component hashes BEFORE a change, --package re-captures and diffs them (only "could not build" → "builds" is allowed to move), --sort-regression is §3's missing-requirement ordering cases including their behaviour against the pre-hotfix expression, and --assemble combines the regenerated audit and the hotfix package into one delivery with a DERIVED rerun verdict
   fate_reader_route_authority.py    # dev-only: the ROUTE AUTHORITY evidence package — serves the seven smoke charts through the real Flask app with FATE_READER_NEW_FRAMEWORK off and then on, and compares what came back: the report route and the PDF route both switch, /config agrees with both, flag-off PDFs are identical to the pre-wiring code path over every byte except the render timestamp, flag-on output equals the frozen NEW build (ids, section set, 8 sections, 10 topics, decade + annual), cache keys cannot cross the pipeline boundary, rollback runs 0 → 1 → 0 in one process, and routing mutations M1–M8 are killed. Writes the 14-file package and a COMPUTED verdict. Never leaves the flag on
   check_fate_reader_user_reading.py # dev-only: the PRESENTATION regression — that the user reading is a presentation layer. Binds the audit snapshot/provenance/framework, proves the presentation flag changes no semantics AND no content, zero engine tokens in reader text, no report internals in the payload, the §6 card set, evidence present but never open by default, the current period prioritised, and (since USER_READING_V2) zero unexplained methodology hits in levels 1–2, zero fact counts, Tử Vi vocabulary intact, no takeaway without claims, and every moved sentence landing in level 3. --grid N runs the build+lint sweep
+  check_fate_reader_export.py       # dev-only: the EXPORT regression on the routes — /api/export-pdf still renders after the builder was extracted, /api/share-email with attachPdf attaches THAT SAME document (asserted by size ratio, not byte equality: the report embeds a build timestamp), a missing renderer still sends the mail with pdfAttached:false, and a bad address is refused before anything is composed. Replaces mailer.send, so nothing is delivered and no ACS resource is touched. Verified under both OLD_REPORT and NEW_FRAMEWORK_V1
+  check_fate_reader_export_ui.py    # dev-only (Playwright, not in requirements.txt): the EXPORT regression on the PAGE, which is the half that actually broke — the block is absent on the doorway, present once a reading renders, and compareDocumentPosition proves it sits AFTER the card feed; clicking "Tạo file PDF" catches a real %PDF download; every input is >= 16px (the iOS focus-zoom floor); a bad address is refused in the page. Deliberately never clicks "Gửi email" — a check that mails somebody every run is a check people stop running
   check_fate_reader_loading.py      # dev-only (Playwright, not in requirements.txt): the LOADING regression — that a reading load is a named, moving checklist rather than a spinner. Drives a real load at 390x844 and asserts the whole nine-entry plan is named while the first call is still in flight, no label names an internal stage (57), chart runs before reading, NEVER more than one entry is in progress at once, the box reaches the feed still carrying its ticks, every entry settles, the count climbs, the box goes only after the last entry moves, the level-3 step is named after its card and reaches ready, and the saved-profile route still builds one. Records transitions with a MutationObserver, because the section entries settle in milliseconds and any sampler catches the list mid-cascade and calls a perfect load broken
   fate_reader_user_content_pass.py  # dev-only: the USER_READING_V2 audit package — the interpretation coverage matrix DERIVED from claims.claim_class / interpretation_publishable (never from prose), the level 1 and level 2 content audits, the methodology move map (moved-from AND landed-in, because only the pair means it was moved rather than deleted), the Nói gọn and Bát Tự copy audits, the semantic diff, the N-chart sweep, and a COMPUTED verdict answering §22's bottleneck question. --baseline reads the V1 measurement so the before/after table is two measurements rather than one and a memory
   fate_reader_user_content_baseline.py # dev-only: measures USER_READING_V1's levels 1–2 with the V2 detector, run inside a detached worktree at the commit that shipped V1. Holds the detector constant and varies only the content, which is the only way the before/after table means anything
@@ -576,7 +578,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | POST | `/fate_reader/api/dai-van/detail` | One đại vận's year-by-year detail. `refresh: true` regenerates just that one | 200 `{text}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/voice` | Tidy a dictated chat transcript into one clear question with luna | 200 `{text}` | 400 · 502 `llm` · 503 `unavailable` |
-| POST | `/fate_reader/api/share-email` | Email selected result sections (+ optional chart PNG attachment) to someone | 200 `{ok, id}` | 400 `invalid_request` · 502 `mail` · 503 `unavailable` |
+| POST | `/fate_reader/api/share-email` | Email a reading to someone. Body: `{to, subject?, html, text?, chart?, lang}` plus, since `USER_READING_MODE` got its export block back, `{attachPdf?, chartData?, pdfName?, title?, subtitle?, note?}` — with `attachPdf` **the authoritative report is composed and attached as a PDF**, by the same builder `/api/export-pdf` uses. An attachment that cannot be built never fails the send | 200 `{ok, id, pdfAttached, pdfError}` | 400 `invalid_request` · 502 `mail` · 503 `unavailable` |
 | POST | `/fate_reader/api/report` | **The authoritative report document**, from whichever pipeline the server routes to. Under `NEW_FRAMEWORK_V1` it carries the composed Sections 1–8 with their deterministic lines; under `OLD_REPORT` it carries the marker and no sections, because the old report has no server-side document | 200 `{framework, newFrameworkAuthoritative, sections[], …}` | 400 `invalid_request` · 502 `report` |
 | POST | `/fate_reader/api/export-pdf` | Render the same selected sections (+ optional chart image) as a PDF file. **Routed through the same authority router**: under `NEW_FRAMEWORK_V1` the posted rows are discarded and the document is recomposed from `chartData`. Answers an `X-Fate-Reader-Framework` header naming the pipeline | 200 `application/pdf` (attachment) | 400 `invalid_request` · 502 `pdf`/`report` · 503 `unavailable` |
 | GET  | `/fate_reader/api/saved` | List the signed-in user's saved charts | 200 `{charts[]}` | 401 · 503 |
@@ -3478,9 +3480,9 @@ hides itself.
 | `viewYear` omitted | The lưu tinh (and `viewYear` block) default to the current civil year. |
 | Transient network blip / server restart while casting | `castChart()` retries the idempotent cast up to five times with an 8s per-attempt timeout and exponential backoff, so a stalled request is abandoned and retried quickly and a few seconds of server unavailability is survived; `postJSON` never lets a non-JSON error body reject as a raw "connection error". Only a persistent failure shows `err.conn`. |
 | Signed out | Save panel shows a sign-in prompt; saved-charts list is hidden. Casting, reading and export all work. `/api/saved` → 401. The compare panel likewise shows a sign-in prompt; `/api/compare-targets` and `/api/compare` → 401. |
-| ACS email unconfigured / send fails | `/config` `email:false`; the **share-by-email** panel is hidden entirely. `/api/share-email` → 503 `unavailable` when unconfigured, 400 `invalid_request` on a bad recipient address, 502 `mail` on an ACS failure — never 500. A malformed or oversize chart attachment is dropped silently and the text still sends. Everything else is unaffected. |
+| ACS email unconfigured / send fails | `/config` `email:false`; the **share-by-email** panel is hidden entirely, on the technical page (`#fr-share-panel`) and in `USER_READING_MODE` (`#fru-share`) alike. `/api/share-email` → 503 `unavailable` when unconfigured, 400 `invalid_request` on a bad recipient address, 502 `mail` on an ACS failure — never 500. A malformed or oversize chart attachment is dropped silently and the text still sends. Everything else is unaffected. |
 | luna off but comparing | The comparison still returns its deterministic qualitative breakdown (verdict + harmonies/conflicts); only the AI `analysis` narrative and the expandable **Luận giải chi tiết** are omitted (empty / `/api/compare/detail` → 503), so the compare panel drops just those AI blocks. |
-| PDF renderer unavailable (fpdf2 or a font file missing) | `/config` `pdf:false`; the **Xuất file PDF** panel is hidden entirely. `/api/export-pdf` → 503 `unavailable`, 400 `invalid_request` when nothing was picked, 502 `pdf` on a render failure — never 500. A chart image that cannot be decoded is dropped and the text pages still render. Independent of ACS, so email sharing is unaffected either way. |
+| PDF renderer unavailable (fpdf2 or a font file missing) | `/config` `pdf:false`; the **Xuất file PDF** panel is hidden entirely, on the technical page (`#fr-pdf-panel`) and in `USER_READING_MODE` (`#fru-pdf`) alike. `/api/export-pdf` → 503 `unavailable`, 400 `invalid_request` when nothing was picked, 502 `pdf` on a render failure — never 500. A chart image that cannot be decoded is dropped and the text pages still render. Independent of ACS, so email sharing is unaffected either way: an emailed reading simply arrives with `pdfAttached:false` and its covering note alone. |
 | Web Share unavailable (most desktop browsers, an old WebView, or a frame denied `web-share`) | `canSharePdf()` is false, so the **Chia sẻ file PDF** and **Tải về máy** buttons never appear and `exportPdf()` downloads the file exactly as it always did ("Đã tải file PDF về máy."). A share that is *offered* and then fails on a deliberate tap also falls back to the download and says so ("Không mở được bảng chia sẻ…"); a sheet the reader simply closes (`AbortError`) is not an error and leaves the button ready. |
 | Database down or unconfigured, or Google OAuth unconfigured | `/config` `save:false` (and `auth:false` if OAuth is off); the save panel, saved-charts list **and the compare panel** hide entirely. Saving and comparison routes return 401/503, never 500. Everything else — casting, reading, export — is unaffected. |
 | Reading-progress save fails, or chart isn't a saved profile | Progress is auto-saved only for a signed-in user's **saved** chart (`loadedSavedId` set); an unsaved cast tracks nothing. A failed `PUT /api/saved/<id>/progress` (503/404) is swallowed and never disturbs the reading — the reader just opens sections by hand. A NULL/legacy/corrupt `progress` value loads as empty, so pre-feature charts resume cleanly and start recording on first open. |
@@ -7917,6 +7919,150 @@ business spending model credits on a reading it never reads. And it deletes its 
 It needs `DATABASE_URL` and `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`; without them it reports that
 it could not run rather than passing vacuously — a suite that goes quiet when its subject is
 unconfigured is the same silence in miniature.
+---
+
+## PDF export and email in `USER_READING_MODE` — the third thing the cutover left behind
+
+Same defect, same shape, third instance — and this one was reported by the app's owner, in
+Vietnamese, as *"Tôi đã từng có chức năng xuất pdf và gửi email nhưng trên UI hiện tại đang không
+có"*: **I used to have PDF export and email, and the current UI does not.** They were right, and
+nothing was broken. `pdf.py`, `mailer.py`, `POST /api/export-pdf` and `POST /api/share-email` had
+been working the whole time, `GET /fate_reader/config` was reporting `pdf: true` and `email: true` in
+production, and the only page with controls that called them was `fate_reader/index.html` — which,
+with `FATE_READER_USER_READING_UI` on, nobody is served.
+
+That makes three capabilities lost to one presentation cutover, none of them by deleting anything.
+**Assume there is a fourth.** When a presentation is replaced, walk the *capability* list in
+`/config` (`save`, `email`, `pdf`, `voice`, `ai`) and ask which page the reader reaches each one
+from; a flag that reports `true` while no served page can reach it is precisely how all three of
+these hid.
+
+### What a reader gets back
+
+At the **foot of the reading**, after the last card and before the method link — which is where the
+owner asked for it, and also the only place it belongs: a reading is exported once it has been read.
+
+| Surface | Element | What it does |
+| ------- | ------- | ------------ |
+| **Lưu lại & chia sẻ** | `#fru-export` | The container. Hidden until a chart is on screen *and* at least one capability is configured |
+| **Xuất file PDF** | `#fru-pdf` | Optional in-file note (`#fru-pdf-note`), then **Tạo file PDF** (`#fru-pdf-export`) |
+| — | `#fru-pdf-share` / `#fru-pdf-download` | Revealed only once a file exists, and only where Web Share Level 2 will take a PDF |
+| **Gửi qua email** | `#fru-share` | Recipient (`#fru-share-to`), optional note (`#fru-share-note`), **Gửi email** (`#fru-share-send`) |
+
+The two blocks are gated **independently** — `#fru-pdf` on `/config` `pdf`, `#fru-share` on `email` —
+because the PDF needs only the server-side renderer and the email only the ACS email resource. One
+being unconfigured must never take the other away, and `#fru-export` itself appears if *either* does.
+
+### The one decision that shapes everything else: the email carries the PDF
+
+The old page let a reader tick sections and emailed those sections as the message body. That cannot
+be repeated here, and the reason is not a UI preference:
+
+- **Under `NEW_FRAMEWORK_V1` the posted sections are discarded.** `/api/export-pdf` asks the route
+  authority for the document and, under `NEW`, recomposes it from `chartData` — a section picker
+  would let a reader untick a part and still receive it, which is worse than having no picker.
+- **The authoritative report is ~1,060 lines.** Pasted into a message body that is past the point
+  where Gmail clips a message and hides the rest behind "View entire message".
+
+So the two are one document in two skins, and the seam is now **on the server**:
+
+```
+        ┌─ POST /api/export-pdf   ─┐
+        │                          ├─► _render_report_pdf(data, lang) ─► the same bytes
+        └─ POST /api/share-email  ─┘        (compose via route authority, then pdf.build)
+```
+
+`api._render_report_pdf` is the single builder both routes call. Two routes each doing their own
+compose is exactly how a page on `NEW` and a file on `OLD` would ship together unnoticed (§3, §4,
+§9); with one builder they cannot disagree. The email's **body** is a covering note this page
+assembles from the reading already on screen — headline, short reading, strength, watch-out per card,
+level 1 only — and the full report rides with it as `fate-reader-<yyyy>-<mm>-<dd>.pdf`.
+
+### The API change
+
+`POST /fate_reader/api/share-email` takes four new optional fields. Everything else is unchanged, and
+a client that sends none of them behaves exactly as before.
+
+| Field | Type | Meaning |
+| ----- | ---- | ------- |
+| `attachPdf` | bool | Ask for the reading as an attachment. Ignored unless `chartData` is a chart object |
+| `chartData` | object | The cast chart the document is composed from — the same field `/api/export-pdf` takes |
+| `pdfName` | string | Attachment filename; defaults to `fate-reader.pdf` |
+| `title` / `subtitle` / `note` | string | The document's presentation envelope, as for `/api/export-pdf` |
+
+The reply gains two fields:
+
+```jsonc
+{ "ok": true, "id": "<ACS message id>", "pdfAttached": true, "pdfError": "" }
+```
+
+- **`pdfAttached` is not decoration.** A PDF that could not be built must cost the reader their
+  attachment and nothing else: the mail still goes, because the covering note is worth sending, and
+  `pdfAttached: false` with `pdfError` set is what stops an email that looks identical either way from
+  implying the file was there. The page says so in as many words —
+  *"Chưa đính kèm được file PDF, email chỉ có phần tóm tắt."*
+- **A build failure never fails the send**, and a build larger than `_MAX_ATTACH_BYTES` (8 MB) is
+  dropped the same way rather than being handed to ACS to refuse.
+- **`ok: true` still means accepted, not delivered.** ACS taking a message says nothing about
+  arrival; see the platform note on `ACSEmailStatusUpdateOperational` in `AGENTS.md`.
+
+Because the send now composes a document, it is **slow on purpose**: ~20 s measured end to end
+against the real ACS resource (~11 s of it the compose). The page says which of the two waits the
+reader is in rather than showing a bare "Đang gửi…".
+
+### Degradation
+
+| Missing | What happens |
+| ------- | ------------ |
+| `pdf` false (no fpdf2 / no font) | `#fru-pdf` hidden; the email block stays, drops its "kèm file PDF" promise from `#fru-share-lede`, sends `attachPdf: false` and mails the covering note alone |
+| `email` false (no ACS resource) | `#fru-share` hidden; PDF export unaffected |
+| Both false | `#fru-export` never appears — the reading is exactly what the cutover shipped |
+| Composer rejects the chart | `pdfAttached: false`, mail sent, reason in `pdfError`; `/api/export-pdf` itself still answers 400/502 as before |
+| Bad address | `400 invalid_request`, refused in the page first, and **nothing is composed** — the validation runs before the builder, so a typo cannot cost a compose |
+
+### Two client details that are easy to lose
+
+- **The generated file belongs to the chart it was made from.** `exportKey()` is the birth inputs;
+  `dropStalePdfFile()` and the status-clearing in `updateExportUI()` key off it, so opening a
+  different profile cannot leave the previous reading's file behind the **Chia sẻ** button or its
+  "Đã gửi tới …" on screen.
+- **Sharing hands over bytes, not a link.** `a.download` on a `blob:` URL leaves iOS holding a URL
+  that means nothing outside the tab that minted it, so a recipient opens a blank page.
+  `navigator.share({files:[…]})` is tried first with no `text`/`url` beside it, and the download is
+  the fallback. The launcher's iframe already carries `allow="… web-share"`, so this works framed.
+
+### The guards — `tools/check_fate_reader_export.py` and `tools/check_fate_reader_export_ui.py`
+
+Two checks, because either alone is the bug this section is about. The routes were never broken; the
+*page* was.
+
+```powershell
+python webapp\tools\check_fate_reader_export.py                       # the routes
+C:\Python\Python311\python.exe webapp\tools\check_fate_reader_export_ui.py http://localhost:9002
+```
+
+`check_fate_reader_export.py` casts the fixture chart, downloads a PDF, then sends an email with
+`mailer.send` replaced — nothing is delivered and no ACS resource is touched — and asserts the
+attachment is a real PDF, correctly named, and within 10 % of the downloaded file's size. Byte
+equality is deliberately **not** asserted: the report embeds a build timestamp, so two composes of
+one chart differ in a handful of bytes, and an equality check would fail for a reason that has
+nothing to do with the property being tested. It then forces `pdf.is_available()` false and asserts
+the mail still goes with `pdfAttached: false`, and that a bad address is refused before anything is
+composed. Verified under **both** pipelines: `OLD_REPORT` (42 KB) and `NEW_FRAMEWORK_V1` (101 KB,
+matching production byte for byte in order of magnitude).
+
+`check_fate_reader_export_ui.py` drives a real browser at 390×844: the block is **absent on the
+doorway**, present once a reading renders, and `compareDocumentPosition` proves it sits *after* the
+card feed rather than merely existing somewhere. It clicks **Tạo file PDF** and catches the actual
+download (100,571 bytes, `%PDF`), asserts every input is ≥ 16 px — a sub-16px field triggers the iOS
+focus-zoom regardless of the platform's locked viewport — and asserts a bad address is refused in the
+page. It deliberately does **not** click **Gửi email**: a check that mails somebody every time it
+runs is a check people stop running.
+
+Both flags must be on for the UI check (`FATE_READER_USER_READING_UI=1`,
+`FATE_READER_NEW_FRAMEWORK=1`). Without the second, `POST /api/user-reading` answers **409
+`pipeline`** and there is no reading to export — which reads exactly like a broken page and is not.
+
 ---
 
 ## Named loading steps in `USER_READING_MODE` — the second thing the cutover left behind
