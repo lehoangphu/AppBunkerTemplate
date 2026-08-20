@@ -245,6 +245,27 @@
 .fru-steps-item.is-failed .fru-steps-icon::before { transform: rotate(45deg); }
 .fru-steps-item.is-failed .fru-steps-icon::after { transform: rotate(-45deg); }
 
+/* A part that was never needed — a section the reading produced no cards for. Struck through
+   rather than ticked, because a checklist that reports an empty section as "ready" is telling the
+   reader something arrived when nothing did. */
+.fru-steps-item.is-skipped {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+
+/* Pinned at the head of the feed while the sections are still arriving, so a reader watching the
+   page fill in does not have to chase the checklist down the page. The box is the same node that
+   was on the loading screen, re-parented, so its ticks survive the switch. */
+.fru-feed > .fru-steps {
+  margin: 0 0 1.25rem;
+  max-width: none;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--fru-line);
+  border-radius: var(--fru-radius);
+  background: var(--fru-bg-soft);
+  text-align: left;
+}
+
 .fru-steps-note {
   margin: 0.6rem 0 0;
   color: var(--fru-ink-faint);

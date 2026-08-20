@@ -59,6 +59,9 @@
     savedFilter: "",
     savedId: null,      // the saved profile the reading on screen came from, if any
     savedName: "",
+    // §57 — one entry per section of the reading, so the checklist names the parts a reader is
+    // getting and not only the two calls that fetch them. Server-owned; null until /config answers.
+    sectionPlan: null,
   };
 
   var el = {};
@@ -244,6 +247,11 @@
     show(el.loading, name === "loading");
     show(el.error, name === "error");
     show(el.reading, name === "reading");
+    // The saved-profile panel belongs to the doorway, so it goes with the form. It was left visible
+    // on every screen when it was restored, which put a "Hồ sơ đã lưu" card — and, signed out, a
+    // sign-in prompt — directly above the loading checklist and the error message. `renderSaved`
+    // still owns *whether* there is a panel at all; this only owns *where* it is shown.
+    if (el.saved) show(el.saved, name === "form" && state.saveEnabled);
   }
 
   function fail(message) {
@@ -528,6 +536,11 @@
     })
       .then(function (data) {
         state.evidenceCache[topicId] = data;
+        // Marked ready before the panel is repainted over it. The tick is on screen for only an
+        // instant, but a step that goes from "being fetched" straight to gone leaves the one state
+        // a reader might catch mid-blink saying the wrong thing — and it is the only entry in the
+        // whole checklist that never records having finished.
+        stepDone(steps, "evidence");
         paintEvidence(body, data);
       })
       .catch(function () {
@@ -608,41 +621,73 @@
 
   // --- the feed ---------------------------------------------------------------------------------
 
-  function renderFeed(reading) {
+  /**
+   * Build the by-id card map.
+   *
+   * The topic cards travel in their own payload keys and the feed ships only the cards that exist
+   * nowhere else, so the map is built from both. Shipping them twice would put the whole reading in
+   * the payload a second time.
+   */
+  function indexCards(reading) {
     var feed = reading.feed || { sections: [], cards: [] };
-    // The topic cards travel in their own payload keys and the feed ships only the cards that exist
-    // nowhere else, so the by-id map is built from both. Shipping them twice would put the whole
-    // reading in the payload a second time.
     state.cardsById = {};
     (reading.primaryTopicCards || []).forEach(function (card) { state.cardsById[card.id] = card; });
     (reading.secondaryTopics || []).forEach(function (card) { state.cardsById[card.id] = card; });
     (feed.cards || []).forEach(function (card) { state.cardsById[card.id] = card; });
+  }
 
-    clear(el.feed);
-    (feed.sections || []).forEach(function (section) {
-      var block = make("section", "fru-sec");
-      block.id = "sec-" + section.id;
-      block.appendChild(make("h2", "fru-sec-title", section.title));
+  /**
+   * Render one section of the feed and append it.
+   *
+   * One section at a time, rather than one `renderFeed` that builds all seven, is what lets the
+   * checklist tick a section off *because that section is now on the page* — the state it reports is
+   * the DOM, not a guess. Returns the number of cards it placed, so a section the reading had
+   * nothing for can be marked skipped instead of silently ticked as ready.
+   */
+  function renderFeedSection(reading, section) {
+    var block = make("section", "fru-sec");
+    block.id = "sec-" + section.id;
+    block.appendChild(make("h2", "fru-sec-title", section.title));
 
-      // §23 — the timeline stays. It is how a reader finds a decade; the decade itself is a card.
-      if (section.id === "periods" && reading.decadeTimeline) {
-        block.appendChild(renderTimeline(reading.decadeTimeline));
+    // §23 — the timeline stays. It is how a reader finds a decade; the decade itself is a card.
+    if (section.id === "periods" && reading.decadeTimeline) {
+      block.appendChild(renderTimeline(reading.decadeTimeline));
+    }
+
+    var list = make("div", "fru-cardlist");
+    var placed = 0;
+    (section.cardIds || []).forEach(function (cardId) {
+      var card = state.cardsById[cardId];
+      if (card) {
+        list.appendChild(renderCard(card));
+        placed += 1;
       }
-
-      var list = make("div", "fru-cardlist");
-      (section.cardIds || []).forEach(function (cardId) {
-        var card = state.cardsById[cardId];
-        if (card) list.appendChild(renderCard(card));
-      });
-      block.appendChild(list);
-      el.feed.appendChild(block);
     });
+    block.appendChild(list);
+    el.feed.appendChild(block);
+    return placed;
+  }
 
-    // A reader's own expansions from earlier in this session, restored. Never a default: §21 says
-    // every card arrives collapsed.
+  /**
+   * A reader's own expansions from earlier in this session, restored. Never a default: §21 says
+   * every card arrives collapsed.
+   *
+   * Run once the whole feed is on the page rather than per section, because a card the reader had
+   * open may sit in a section that has not been rendered yet.
+   */
+  function restoreOpenCards() {
     Object.keys(state.open).forEach(function (cardId) {
       if (state.open[cardId] === LEVEL_DEEP) setLevel(cardId, LEVEL_DEEP);
     });
+  }
+
+  function renderFeed(reading) {
+    indexCards(reading);
+    clear(el.feed);
+    ((reading.feed || {}).sections || []).forEach(function (section) {
+      renderFeedSection(reading, section);
+    });
+    restoreOpenCards();
   }
 
   function renderTimeline(tl) {
@@ -776,7 +821,11 @@
   /** Show the right half of the gate's saved section: nothing, a sign-in prompt, or the list. */
   function renderSaved() {
     if (!el.saved) return;
-    show(el.saved, state.saveEnabled);
+    // Only ever shown on the doorway — `screen()` owns that — so this must not reveal it from
+    // under a reading or a loading checklist just because the profile list refreshed.
+    var onForm = (document.querySelector(".fru") || {}).getAttribute
+      ? document.querySelector(".fru").getAttribute("data-screen") === "form" : true;
+    show(el.saved, state.saveEnabled && onForm);
     if (!state.saveEnabled) return;
     show(el.savedSignin, !state.authed);
     show(el.savedPanel, state.authed);
@@ -871,7 +920,8 @@
     steps.add("profile", "Mở hồ sơ đã lưu");
     steps.add("chart", "Lập lại lá số từ ngày sinh đã lưu");
     steps.add("reading", "Dựng bản đọc");
-    steps.count(0, 3);
+    var total = 3 + addSectionSteps(steps);
+    steps.count(0, total);
     stepRunning(steps, "profile");
 
     req("GET", "/api/saved/" + encodeURIComponent(id) + "?lang=vi").then(function (res) {
@@ -881,7 +931,7 @@
         return;
       }
       stepDone(steps, "profile");
-      steps.count(1, 3);
+      steps.count(1, total);
       var birth = res.data.birth;
       var stored = res.data.chart;
       var name = res.data.name || "";
@@ -901,13 +951,13 @@
         state.evidenceCache = {};
         saveState();
         fillForm(birth);
-        steps.count(2, 3);
+        steps.count(2, total);
         stepRunning(steps, "reading");
         post("/api/user-reading", { chart: chart, year: birth.viewYear })
           .then(function (reading) {
             stepDone(steps, "reading");
-            steps.count(3, 3);
-            renderReading(reading);
+            steps.count(3, total);
+            renderReading(reading, steps, 3, total);
             updateSaveUI();
           })
           .catch(function (err) { stepFailed(steps, "reading"); fail(err && err.message); });
@@ -1064,7 +1114,13 @@
   function bootAccount() {
     return fetch(BASE + "/config", { credentials: "same-origin" })
       .then(function (res) { return res.json(); })
-      .then(function (cfg) { state.saveEnabled = !!(cfg && cfg.save); })
+      .then(function (cfg) {
+        state.saveEnabled = !!(cfg && cfg.save);
+        // The checklist's section entries ride on this same call rather than fetching /config a
+        // second time. Two requests for one payload is how the two readers of it drift apart.
+        var plan = ((cfg || {}).userReading || {}).sectionPlan;
+        if (plan && plan.length) state.sectionPlan = plan;
+      })
       .catch(function () { state.saveEnabled = false; })
       .then(function () {
         if (!state.saveEnabled) { renderSaved(); updateSaveUI(); return null; }
@@ -1082,15 +1138,97 @@
 
   // --- boot ---------------------------------------------------------------------------------------
 
-  function renderReading(reading) {
+  /**
+   * Add one checklist entry per section of the reading that is about to be built.
+   *
+   * The two fetch entries above name what the *server* is doing; these name what the reader is
+   * going to get — "Tổng quan", "Công việc & tài chính", "Vận" — so the list doubles as a table of
+   * contents for the page about to appear, and the reader can see which part is being prepared
+   * rather than only that something is. That was the app owner's actual request: show the small
+   * items, and say which one you are on.
+   *
+   * The plan is **server-owned** (`userReading.sectionPlan` on `/config`, from the same
+   * `SECTION_TITLES` the feed is built from) and read at boot, so the whole list is on screen
+   * before the first call answers. The client keeps no copy of the titles: a second copy here is
+   * how the checklist and the page it describes drift apart. With no plan — `/config` unreachable —
+   * nothing is added and the checklist is exactly the two-entry one that shipped before this.
+   */
+  function addSectionSteps(steps) {
+    var plan = state.sectionPlan || [];
+    plan.forEach(function (item) { steps.add("section:" + item.id, item.label); });
+    return plan.length;
+  }
+
+  /**
+   * Paint the feed one section at a time, ticking each off as it actually lands on the page.
+   *
+   * The sections render in milliseconds — this is not a way to make a fast thing look slow, and
+   * there is no artificial delay anywhere in it. It is what makes those entries *true*: a step goes
+   * green because its cards are in the DOM, and a section the reading produced nothing for is
+   * struck through rather than reported as ready.
+   *
+   * `setTimeout`, never `requestAnimationFrame`: rAF does not fire in a background tab, so a reader
+   * who switched away mid-load would come back to a reading frozen half-built, with no error.
+   */
+  function paintSections(reading, steps, sections, index, done, total) {
+    if (index >= sections.length) {
+      restoreOpenCards();
+      steps.note("");
+      steps.remove();
+      return;
+    }
+    var section = sections[index];
+    var stepId = "section:" + section.id;
+    if (!steps.find(stepId)) steps.add(stepId, section.title);
+    stepRunning(steps, stepId);
+
+    window.setTimeout(function () {
+      var placed = 0;
+      try {
+        placed = renderFeedSection(reading, section);
+      } catch (err) {
+        // One section that cannot render must not cost the reader the other six, and it must not
+        // leave its entry sitting on "being prepared" for ever — which is the state a reader reads
+        // as a hang, and the one this list exists to remove.
+        stepFailed(steps, stepId);
+        paintSections(reading, steps, sections, index + 1, done, total);
+        return;
+      }
+      if (placed > 0) steps.set(stepId, "done");
+      else steps.set(stepId, "skipped");
+      done += 1;
+      steps.count(Math.min(done, total), total);
+      paintSections(reading, steps, sections, index + 1, done, total);
+    }, 0);
+  }
+
+  /**
+   * Show the reading.
+   *
+   * With `steps`, the *same* checklist box is re-parented from the loading screen to the head of
+   * the feed rather than rebuilt, so the fetch entries stay ticked across the screen switch — the
+   * moment the reader has most reason to want them — and the sections then fill in beneath it.
+   * Without one (nothing to report against) it renders in a single pass, exactly as before.
+   */
+  function renderReading(reading, steps, done, total) {
     state.reading = reading;
     renderIdentity(reading);
     text(el.ovTakeaway, (reading.overview || {}).takeaway);
     text(el.ovStatus, (reading.overview || {}).statusNote);
-    renderFeed(reading);
     renderNav(reading);
     renderMethodSheet(reading);
+
+    if (!steps) {
+      renderFeed(reading);
+      screen("reading");
+      return;
+    }
+
+    indexCards(reading);
+    clear(el.feed);
+    el.feed.appendChild(steps.el);
     screen("reading");
+    paintSections(reading, steps, ((reading.feed || {}).sections || []), 0, done, total);
   }
 
   function loadReading(birth) {
@@ -1103,25 +1241,27 @@
     screen("loading");
 
     // The two parts a cast actually has, named by what each produces. Both are real network calls
-    // and the second cannot start until the first lands, so the list is also their true order.
+    // and the second cannot start until the first lands, so the list is also their true order —
+    // then one entry per section of the reading they are going to produce.
     var steps = makeSteps(el.loadingSteps);
     steps.add("chart", "Lập lá số");
     steps.add("reading", "Dựng bản đọc");
-    steps.count(0, 2);
+    var total = 2 + addSectionSteps(steps);
+    steps.count(0, total);
 
     stepRunning(steps, "chart");
     post("/api/chart", birth)
       .then(function (data) {
         state.chart = data.chart;
         stepDone(steps, "chart");
-        steps.count(1, 2);
+        steps.count(1, total);
         stepRunning(steps, "reading");
         return post("/api/user-reading", { chart: data.chart, year: birth.viewYear });
       })
       .then(function (reading) {
         stepDone(steps, "reading");
-        steps.count(2, 2);
-        renderReading(reading);
+        steps.count(2, total);
+        renderReading(reading, steps, 2, total);
         updateSaveUI();
       })
       .catch(function (err) {

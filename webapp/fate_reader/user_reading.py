@@ -1858,6 +1858,33 @@ SECTION_TITLES: tuple[tuple[str, str], ...] = (
     ("explore", "Khám phá thêm"),
 )
 
+#: §57 — the sections a reading is built from, named for the loading checklist.
+#:
+#: The checklist that shipped with the loading fix names the two calls a load makes ("Lập lá số",
+#: "Dựng bản đọc"). Those describe what the *server* is doing, and two entries is a thin answer to
+#: "show me the small items and say which one you are on": for the six or seven seconds the second
+#: call takes, one entry is still the only thing moving.
+#:
+#: So the checklist also names the parts of the reading the reader is going to get, and it takes
+#: them from :data:`SECTION_TITLES` — the same table the feed itself is built from, in feed order.
+#: They are **contents, not internal stages**, which is what keeps this inside §57 rather than
+#: against it: "Công việc & tài chính" is a fact about the product, "resolving the semantic
+#: snapshot" would be the engine narrating itself at a reader.
+#:
+#: It lives here rather than in the client for the same reason everything else in this module does:
+#: what a normal user sees has one server-owned answer that a test can read without a browser. A
+#: second copy of these titles in JavaScript is also exactly how the checklist and the page it
+#: describes drift apart.
+def section_plan() -> list[dict]:
+    """The reading's sections as the loading checklist consumes them — ``[{"id", "label"}, …]``.
+
+    Served from ``/fate_reader/config`` so the whole list can be shown *before* the first call
+    answers. A client that cannot reach ``/config`` simply gets no section entries and falls back to
+    the two-call checklist, which is a shorter list rather than a wrong one.
+    """
+    return [{"id": section_id, "label": title} for section_id, title in SECTION_TITLES]
+
+
 #: Which section each topic card is filed under. Derived from :attr:`TopicDef.group` where there is
 #: one; the period cards and the identity card are placed by hand because neither is a topic.
 SECTION_OF_TOPIC: dict[str, str] = {

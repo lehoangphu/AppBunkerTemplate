@@ -73,7 +73,7 @@ webapp/fate_reader/
   templates/fate_reader/user_reading.html  # the USER_READING_MODE shell (behind FATE_READER_USER_READING_UI, default off)
   static/css/fate_reader.css        # all styling, prefixed .fr-
   static/css/fate_reader_user.css   # styling for the user reading, prefixed .fru-
-  static/js/fate_reader_user.js     # the user reading client: renders what the server decided, fetches level 3 lazily with readingId binding, and renders the level-3 method notes
+  static/js/fate_reader_user.js     # the user reading client (incl. the named loading checklist: makeSteps + the server's userReading.sectionPlan, one entry per feed section, ticked as each renders): renders what the server decided, fetches level 3 lazily with readingId binding, and renders the level-3 method notes
   static/js/fate_reader.js          # client logic: voice, flow, chart render, scheduled AI calls (progressive reading panels with a named loading-steps list), export, save, share-by-email and PDF export (one section picker + canvas-drawn chart PNG, shared as a File via Web Share)
   static/vendor/speech.sdk.bundle-min.js  # vendored Azure Speech SDK (classic browser bundle), loaded on demand for chat dictation
   static/fonts/DejaVuSans.ttf, DejaVuSans-Bold.ttf, LICENSE  # embedded in every exported PDF so Vietnamese renders (DejaVu Fonts License)
@@ -93,6 +93,7 @@ webapp/tools/
   fate_reader_hotfix_package.py     # dev-only: the cutover hotfix and its proof — --freeze captures every sweep chart's semantic_snapshot_id / provenance_hash / component hashes BEFORE a change, --package re-captures and diffs them (only "could not build" → "builds" is allowed to move), --sort-regression is §3's missing-requirement ordering cases including their behaviour against the pre-hotfix expression, and --assemble combines the regenerated audit and the hotfix package into one delivery with a DERIVED rerun verdict
   fate_reader_route_authority.py    # dev-only: the ROUTE AUTHORITY evidence package — serves the seven smoke charts through the real Flask app with FATE_READER_NEW_FRAMEWORK off and then on, and compares what came back: the report route and the PDF route both switch, /config agrees with both, flag-off PDFs are identical to the pre-wiring code path over every byte except the render timestamp, flag-on output equals the frozen NEW build (ids, section set, 8 sections, 10 topics, decade + annual), cache keys cannot cross the pipeline boundary, rollback runs 0 → 1 → 0 in one process, and routing mutations M1–M8 are killed. Writes the 14-file package and a COMPUTED verdict. Never leaves the flag on
   check_fate_reader_user_reading.py # dev-only: the PRESENTATION regression — that the user reading is a presentation layer. Binds the audit snapshot/provenance/framework, proves the presentation flag changes no semantics AND no content, zero engine tokens in reader text, no report internals in the payload, the §6 card set, evidence present but never open by default, the current period prioritised, and (since USER_READING_V2) zero unexplained methodology hits in levels 1–2, zero fact counts, Tử Vi vocabulary intact, no takeaway without claims, and every moved sentence landing in level 3. --grid N runs the build+lint sweep
+  check_fate_reader_loading.py      # dev-only (Playwright, not in requirements.txt): the LOADING regression — that a reading load is a named, moving checklist rather than a spinner. Drives a real load at 390x844 and asserts the whole nine-entry plan is named while the first call is still in flight, no label names an internal stage (57), chart runs before reading, NEVER more than one entry is in progress at once, the box reaches the feed still carrying its ticks, every entry settles, the count climbs, the box goes only after the last entry moves, the level-3 step is named after its card and reaches ready, and the saved-profile route still builds one. Records transitions with a MutationObserver, because the section entries settle in milliseconds and any sampler catches the list mid-cascade and calls a perfect load broken
   fate_reader_user_content_pass.py  # dev-only: the USER_READING_V2 audit package — the interpretation coverage matrix DERIVED from claims.claim_class / interpretation_publishable (never from prose), the level 1 and level 2 content audits, the methodology move map (moved-from AND landed-in, because only the pair means it was moved rather than deleted), the Nói gọn and Bát Tự copy audits, the semantic diff, the N-chart sweep, and a COMPUTED verdict answering §22's bottleneck question. --baseline reads the V1 measurement so the before/after table is two measurements rather than one and a memory
   fate_reader_user_content_baseline.py # dev-only: measures USER_READING_V1's levels 1–2 with the V2 detector, run inside a detached worktree at the commit that shipped V1. Holds the detector constant and varies only the content, which is the only way the before/after table means anything
   fate_reader_user_content_screenshots.py # dev-only: the six §20 review screenshots and the browser-side acceptance counts. Not redundant with the server-side pass — the model is what the lint reads, the page is what a reader's eyes land on — and it asserts its own marker list is a SUBSET of user_copy.METHODOLOGY_MARKERS so the two cannot drift
@@ -8008,3 +8009,82 @@ twenty-three saved-profile checks were re-run unchanged as a regression.
 
 **No Python changed here either.** Calculation, interpretation and every route are untouched; the
 diff is the loading markup, the client and the stylesheet.
+
+### Then the list named the calls, not the reading — so it also names the sections
+
+What shipped above is right and is kept; this is the part of the owner's request it did not yet
+answer. They asked for the app to *"hiện lên **các mục nhỏ** cần load … thông báo cho người dùng
+đang load tới **mục nào**"*. Two entries — *Lập lá số*, *Dựng bản đọc* — describe what the **server**
+is doing, and for the six-to-seven seconds `POST /api/user-reading` takes, one of them is still the
+only thing on the page that is moving. The reader is told a call is in progress, not which part of
+their reading is coming.
+
+So the checklist also carries **one entry per section of the feed**, and the load is what fills them
+in:
+
+```
+ ✓  Lập lá số
+ ●  Dựng bản đọc
+ ○  Tổng quan          ○  Đời sống          ○  Khám phá thêm
+ ○  Công việc & tài chính   ○  Vận
+ ○  Tình cảm & gia đình     ○  Bản thân
+    Đã xong 1/9 mục…
+```
+
+- **The section names are server-owned** — `user_reading.section_plan()`, taken from the same
+  `SECTION_TITLES` the feed itself is built from, served on `/fate_reader/config` as
+  `userReading.sectionPlan` and read once by `bootAccount()` (the call that was already being made;
+  a second fetch of one payload is how its two readers drift apart). The client keeps **no copy of
+  the titles**, so the checklist cannot describe a page the server no longer builds.
+- **They are contents, not stages, which is what keeps this inside §57.** "Công việc & tài chính" is
+  a fact about the product; "resolving the semantic snapshot" would be the engine narrating itself
+  at a reader. It also makes the list a table of contents for the page about to appear — the same
+  rule the technical presentation's list follows ("Luận đại vận 3, 4", "Kể lại bằng hình ảnh").
+- **Nothing about them is invented.** `renderFeed` is split into `indexCards` + `renderFeedSection`
+  + `restoreOpenCards`, and `paintSections` renders **one section per turn of the event loop**, so an
+  entry goes green *because its cards are in the DOM*. A section the reading produced no cards for is
+  marked `skipped` — struck through — rather than reported as ready. Sections render in
+  milliseconds; there is no artificial delay anywhere in it, and the point is not to make a fast
+  thing look slow but to make the last seven entries **true**.
+- **`setTimeout`, never `requestAnimationFrame`**, to yield between sections. rAF does not fire in a
+  background tab, so a reader who switched away mid-load would come back to a reading frozen
+  half-built with no error — the platform rule in `AGENTS.md`, and it applies exactly here.
+- **The box is re-parented, not rebuilt.** The same node moves from the loading screen to the head of
+  `#fru-feed`, so *Lập lá số* and *Dựng bản đọc* stay ticked across the screen switch — the moment the
+  reader has most reason to want them — and the sections fill in beneath it. It is removed once
+  everything has settled. `.fru-feed > .fru-steps` is its boxed-in-the-feed form.
+- **Both routes share it**, so opening a saved profile counts to `n/10` and the form to `n/9`, off one
+  list rather than two that can drift.
+
+**Degradation is a shorter list, never a wrong one.** With `/config` unreachable no section entries
+are added at all and the checklist is exactly the two- or three-entry one described above.
+
+Two smaller fixes came with it, both visible in the screenshot that prompted them:
+
+- **The level-3 step is now marked `done` before its panel repaints over it.** It was the only entry
+  in the whole checklist that went from *being fetched* straight to gone, never recording that it had
+  finished.
+- **The saved-profile panel is hidden off the doorway.** `screen()` did not hide `#fru-saved`, so
+  *"Hồ sơ đã lưu"* — and, signed out, a Google sign-in prompt — sat directly above the loading
+  checklist and the error message. `renderSaved()` still owns *whether* there is a panel; `screen()`
+  now owns *where* it is shown, and re-rendering the list can no longer reveal it from under a
+  reading.
+
+**Verified by `webapp/tools/check_fate_reader_loading.py`** (dev-only, Playwright, **not** in
+`requirements.txt`), which drives a real load at 390×844 and asserts: the whole nine-entry plan is
+named while the first call is still in flight; no label contains an engine word; `chart` runs first;
+`reading` runs only after `chart` is ready; **never more than one entry is in progress at once**; the
+box reaches the feed still carrying its ticks; every entry settles; the count climbs (`0/9 … 8/9`);
+the box is removed only after the last entry moves; the level-3 step is named after its card and
+reaches ready; and the saved-profile route still builds a checklist with section entries.
+
+It records transitions with a **MutationObserver rather than polling**, and that is load-bearing: the
+section entries settle in milliseconds, so a sampler at any sane interval catches the list
+mid-cascade and reports a perfect load as broken — the first version of that file did exactly that,
+claiming six steps "left unsettled". For the same reason it files a transition by the step's **id**
+rather than by `closest()`: the level-3 step is marked ready and *then* its panel replaces its own
+contents, so by the time the callback runs the node is already detached.
+
+`check_fate_reader_user_reading.py` (64/64), `check_fate_reader_user_profiles.py` (24/24) and
+`check_fate_reader.py` were re-run unchanged. **The only Python is `section_plan()` and the one
+`/config` key that serves it** — no calculation, no interpretation, no route behaviour.

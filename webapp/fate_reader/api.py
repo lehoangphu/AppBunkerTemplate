@@ -533,6 +533,10 @@ def register_api(bp) -> None:
                     # be reviewed before it is switched on, which is the whole point of shipping it
                     # dark. Availability is not authority.
                     "available": True,
+                    # §57 — the sections the loading checklist names while a reading is being
+                    # built, so the client can show the whole list before the first call answers.
+                    # Contents, never internal stages; see ``user_reading.section_plan``.
+                    "sectionPlan": user_reading.section_plan(),
                 },
             }
         )
