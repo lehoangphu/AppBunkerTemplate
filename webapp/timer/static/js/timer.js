@@ -704,7 +704,47 @@
   // audible. The AudioContext is created on the Start click because a browser will not let a page
   // make noise before a gesture — building it at load time yields a context stuck in "suspended"
   // and a chain that runs in total silence.
+  //
+  // **On an iPhone that is not the whole story, and the rest of it is why a chain ran silent there
+  // while the same chain on Android was fine.** Two iOS behaviours have no Android equivalent:
+  //
+  // 1. **The Ring/Silent switch mutes Web Audio.** WebKit gives a page that only uses the Web Audio
+  //    API the *ambient* audio session, and ambient audio is silenced by the hardware switch. A
+  //    media element is not — which is why BookReader, which narrates through an `<audio>` element,
+  //    was never affected, and why Timer only lost its voice when announcements moved from the
+  //    device's `speechSynthesis` (also unaffected) to Azure audio played through a buffer source.
+  //    A phone kept on silent is the normal state of a phone, so this was not an edge case: it was
+  //    every announcement, every run. `navigator.audioSession.type = "playback"` is the supported
+  //    way to say "this page *is* what the user is listening to", and playback audio ignores the
+  //    switch — which is also what makes it right here rather than merely effective: a timer whose
+  //    whole purpose is to be heard is playback, the same way an alarm is.
+  // 2. **The session is interrupted, not merely suspended.** Locking the screen, a call arriving or
+  //    another app taking the audio session stops the context, and it does **not** come back on its
+  //    own. This app is used with the screen face-down, so that is its ordinary path, and every
+  //    announcement afterwards was being played into a context that could not make a sound.
+  //
+  // Both are handled here rather than at the call sites, because every noise the app makes — the
+  // bells as much as the voice — goes through this one function.
   let audioCtx = null;
+
+  // How long a line waits for an interrupted context to come back before the device speaks it
+  // instead. Polled and bounded on purpose: iOS is allowed to leave `resume()` pending for as long
+  // as the session is interrupted, and a late voice is still a voice while a promise that never
+  // settles is a chain that goes quiet.
+  const AUDIO_RESUME_WAIT_MS = 400;
+
+  function claimPlaybackSession() {
+    // Safari 16.4+, and Safari-only today. Claimed before the context is created and again on every
+    // resume, because an interruption can hand the session back as ambient.
+    try {
+      const session = navigator.audioSession;
+      if (session && session.type !== "playback") {
+        session.type = "playback";
+      }
+    } catch (_e) {
+      /* not supported, or refused: nothing else in the app depends on it */
+    }
+  }
 
   function ensureAudio() {
     try {
@@ -712,16 +752,51 @@
       if (!Ctx) {
         return null;
       }
+      claimPlaybackSession();
       if (!audioCtx) {
         audioCtx = new Ctx();
       }
-      if (audioCtx.state === "suspended") {
-        audioCtx.resume();
+      // "anything but running", not "suspended": `interrupted` is iOS's own state and is not in the
+      // specification, so testing for `suspended` alone silently skips the case this exists for.
+      if (audioCtx.state !== "running") {
+        const resuming = audioCtx.resume();
+        if (resuming && typeof resuming.catch === "function") {
+          resuming.catch(function () { /* no gesture yet; the caller falls back to the device voice */ });
+        }
       }
       return audioCtx;
     } catch (_e) {
       return null;
     }
+  }
+
+  /** Resolves `true` when the context is genuinely running, and `false` when it will not be within
+   *  `AUDIO_RESUME_WAIT_MS`. It polls the state rather than awaiting `resume()` for the reason
+   *  given above, and it exists so that a line is never handed to a context that cannot play it —
+   *  a source started on a stopped context is the worst kind of failure this app has: no sound, no
+   *  error, and `onended` never fires either, so even the watchdog learns nothing. */
+  function audioRunning() {
+    const ctx = ensureAudio();
+    if (!ctx) {
+      return Promise.resolve(false);
+    }
+    if (ctx.state === "running") {
+      return Promise.resolve(true);
+    }
+    return new Promise(function (resolve) {
+      const until = Date.now() + AUDIO_RESUME_WAIT_MS;
+      (function poll() {
+        if (!audioCtx) {
+          resolve(false);
+        } else if (audioCtx.state === "running") {
+          resolve(true);
+        } else if (Date.now() >= until) {
+          resolve(false);
+        } else {
+          window.setTimeout(poll, 40);
+        }
+      })();
+    });
   }
 
   // --- The closing sound -----------------------------------------------------
@@ -1072,29 +1147,53 @@
       onFail();
       return;
     }
-    voiceBuffer(text, style).then(function (buffer) {
-      if (isStale()) {
+    // `onFail` hands the line to the device's own voice, so calling it twice would speak the line
+    // twice. Both paths below can reach it, so it is made once-only here rather than at each.
+    let failed = false;
+    function fallBack() {
+      if (failed || isStale()) {
         return;
       }
-      stopServerVoice();
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.connect(ctx.destination);
-      source.onended = function () {
-        if (voiceSource === source) {
-          voiceSource = null;
+      failed = true;
+      onFail();
+    }
+    voiceBuffer(text, style).then(function (buffer) {
+      if (isStale()) {
+        return null;
+      }
+      // The audio is ready, but on an iPhone the context may have been interrupted since it was
+      // asked for — by the screen locking, which is how this app is normally used. Check late, not
+      // early: this is the last moment before a line becomes irrecoverably silent.
+      return audioRunning().then(function (running) {
+        if (isStale()) {
+          return;
         }
-        onEnd();
-      };
-      voiceSource = source;
-      source.start();
+        if (!running) {
+          // Not a server-voice failure, so the standdown is deliberately *not* set: the device
+          // speaks this line and the next one tries Azure again. On iOS the device voice is on the
+          // media session rather than the muted one, so it is heard where a buffer would not be —
+          // which makes this fallback the difference between a worse voice and no voice at all.
+          fallBack();
+          return;
+        }
+        stopServerVoice();
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        source.onended = function () {
+          if (voiceSource === source) {
+            voiceSource = null;
+          }
+          onEnd();
+        };
+        voiceSource = source;
+        source.start();
+      });
     }).catch(function () {
       // One failure stands the server voice down; the listener keeps their chain, in the device's
       // own voice, and the next chain tries the good one again.
       serverVoiceFailedAt = Date.now();
-      if (!isStale()) {
-        onFail();
-      }
+      fallBack();
     });
   }
 
@@ -2673,7 +2772,11 @@
   saveBtn.addEventListener("click", saveChain);
 
   // Coming back from a locked screen: the deadline is still right, but the display is stale and the
-  // wake lock was dropped by the system, so both are put back.
+  // wake lock was dropped by the system, so both are put back — and on an iPhone the audio session
+  // was stopped too. iOS interrupts the AudioContext when the screen locks and does not restart it,
+  // so without this every announcement for the rest of the chain would be played into a context
+  // that cannot make a sound. `ensureAudio()` also re-claims the playback session, which an
+  // interruption can hand back as ambient — i.e. muted by the Ring/Silent switch again.
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState !== "visible") {
       // Hidden with the name box still focused may never fire `blur` — and a name typed a second
@@ -2682,14 +2785,25 @@
       return;
     }
     if (run.status === "running") {
+      ensureAudio();
       tick();
       acquireWakeLock();
     } else if (run.status === "intro") {
       // The reading is driven by speech events and timers, not by the clock, so there is nothing to
-      // catch up — only the wake lock, which the system drops on every hide.
+      // catch up — only the wake lock, which the system drops on every hide, and the audio session.
+      ensureAudio();
       acquireWakeLock();
     }
   });
+
+  // A tap is the one thing an iPhone always accepts as permission to restart audio, and someone who
+  // cannot hear their chain will tap the screen. Only while something is actually speaking, so a
+  // visitor who never starts a run is never given an AudioContext they did not ask for.
+  document.addEventListener("pointerdown", function () {
+    if (run.status === "running" || run.status === "intro") {
+      ensureAudio();
+    }
+  }, true);
 
   applyStaticI18n();
   reflectLangButtons();

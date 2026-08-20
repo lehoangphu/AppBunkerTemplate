@@ -49,7 +49,7 @@ webapp/timer/
 **There is no `presets.py`.** Timer used to ship seven built-in chains in code; they were removed
 along with the Library tab. See [Yours and Explore](#yours-and-explore).
 
-Verified by eight dev-only checks, none of them in `requirements.txt`:
+Verified by nine dev-only checks, none of them in `requirements.txt`:
 
 | Tool | Covers | Driver |
 | ---- | ------ | ------ |
@@ -57,6 +57,7 @@ Verified by eight dev-only checks, none of them in `requirements.txt`:
 | `webapp/tools/check_timer_intro.py` | the **chain's** introduction: the chain waiting for it, Skip, Reset, a silent engine, no engine at all | Playwright |
 | `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing sound**: the reading order and rates, the sound landing ten seconds before the end and only once, `none` being silent, a different choice being a different sound, no stacked sounds after a long sleep, Reset silencing it, and the choice surviving a reload | Chrome over the DevTools protocol |
 | `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, a 502 falling back to the device voice without retrying every sentence, no engine at all | Playwright |
+| `webapp/tools/check_timer_ios_audio.py` | the **iOS audio session**: the `playback` session claimed on the Start gesture, a context iOS has interrupted falling back to the device voice with nothing started on it, a healthy context still using Azure, and returning to the page or tapping it resuming the session | Playwright |
 | `webapp/tools/check_timer_fullscreen.py` | **full-screen editing** of both introduction boxes: the overlay filling the viewport and covering the pinned chrome, what is typed being saved, Exit and Escape restoring the page, a redraw never stranding the scroll lock, the label following the language, and the safe-area insets | Playwright |
 | `webapp/tools/check_timer_sort.py` | **Explore's ordering**: Latest by default, an unknown sort falling back to it, Popular ordered by load count, a load counted through the endpoint, loads surviving an overwrite and cleared by a delete | the Flask test client and a real database |
 | `webapp/tools/check_timer_closing.py` | the **closing words**: one box and none of the old chooser's controls, the default wording and its following the interface language, typing being kept without pressing anything, the language buttons then leaving it alone, surviving a reload, the line shown on the run head **and spoken** at the reading pace, an empty box staying empty, and an ending arranged by the **old** page being carried into the box | Chrome over the DevTools protocol |
@@ -301,8 +302,10 @@ let a page make any noise, so previewing usually unlocks the `AudioContext` befo
 
 The `AudioContext` is otherwise created on the **Start click**, never at load: a browser will not let
 a page make noise before a gesture, and a context built at load time stays `suspended`, giving a
-chain that runs in complete silence. A screen wake lock is requested while running and released on
-pause, finish or reset.
+chain that runs in complete silence. It is also re-checked whenever the page becomes visible again
+and on any tap while a chain is speaking, because iOS *interrupts* the context rather than merely
+suspending it — see [On an iPhone, "play it" is not enough](#on-an-iphone-play-it-is-not-enough--and-this-is-what-made-the-app-silent-there).
+A screen wake lock is requested while running and released on pause, finish or reset.
 
 `navigator.vibrate` is fired alongside each sound, with its own pattern — and **not at all** for
 `none`, because a "silent" timer that buzzes is not silent.
@@ -451,6 +454,64 @@ The first call of a process is the slow one — measured **2.0 s**, including fa
 primary Speech resource, then **1.2 s** warm and **0.25 s** from the cache. So the very first
 announcement a listener ever hears arrives about a second later than a device voice would have. That
 is the whole cost, it is paid once, and it buys a voice people will listen to for twenty minutes.
+
+#### On an iPhone, "play it" is not enough — and this is what made the app silent there
+
+Moving the voice onto the `AudioContext` bought the good timbre and, on iOS only, cost the whole
+feature a second time. The app was reported as **completely silent on iPhone while the same chain on
+Android was fine**, and the reason is that on iOS a sound is not just a sound, it belongs to an
+**audio session** — a concept Android has no equivalent of, which is why nothing about the change
+looked wrong on the platform it was developed on.
+
+Two of that session's behaviours were biting at once:
+
+1. **The Ring/Silent switch mutes Web Audio.** WebKit gives a page that only uses the Web Audio API
+   the *ambient* session, and ambient audio is **silenced by the hardware switch**. A media element
+   is not — which is exactly why BookReader, which narrates through an `<audio>` element, was never
+   affected, and why Timer only lost its voice when announcements moved off `speechSynthesis` (also
+   unaffected) and onto a buffer source. **A phone kept on silent is the normal state of a phone**,
+   so this was not an edge case: it was every announcement of every run, for every user who had not
+   flipped the switch.
+2. **The session is interrupted, not merely suspended.** Locking the screen, a call arriving or
+   another app taking the session **stops the context, and it does not come back on its own**. This
+   app is used with the screen face-down on a mat, so that is its *ordinary* path, not a rare one.
+
+The fix is three things in `timer.js`, and all of them live in or beside `ensureAudio()` because
+every noise the app makes — the bells as much as the voice — goes through that one function:
+
+* **`navigator.audioSession.type = "playback"`** (`claimPlaybackSession()`), claimed before the
+  context is created and again on every resume, because an interruption can hand the session back
+  as ambient. `playback` is the **only** type that ignores the switch — `ambient`, `transient` and
+  `transient-solo` all respect it — and it is the honest description rather than merely the
+  effective one: a timer whose entire purpose is to be heard is playback, the same way an alarm is.
+  It does mean the chain **interrupts** music the listener had playing, which is the correct trade
+  for a voice they pressed Start to hear. Safari 16.4+; see the gap below.
+* **Resume on the way back in.** `ensureAudio()` now tests `state !== "running"` rather than
+  `state === "suspended"` — `interrupted` is iOS's own state and is **not in the specification**, so
+  the old test silently skipped the one case it was there for — and it is called again on
+  `visibilitychange` and on any `pointerdown` while a chain is speaking. A tap is the one thing an
+  iPhone always accepts as permission to restart audio, and someone who cannot hear their chain
+  taps the screen.
+* **Never hand a line to a context that cannot play it.** `audioRunning()` resolves true only when
+  the context is really running, and `playServerVoice()` checks it *late* — after the audio is
+  fetched, immediately before starting the source — then falls back to the device voice if it is
+  not. On iOS the device voice is on the media session rather than the muted one, so it is heard
+  where a buffer would not be.
+
+That last point is the one worth keeping if the others are ever revisited. **A `BufferSource`
+started on a stopped context throws nothing, plays nothing, and never fires `onended` either**, so
+the failure is invisible from inside the page: even the per-chunk watchdog learns nothing, because
+from its point of view a line that was never heard and a line that played perfectly look identical.
+That is what turned a wrong audio session into *silence with no fallback* rather than a worse voice.
+The fallback deliberately **does not** set `serverVoiceFailedAt`: a stopped context is not Azure's
+failure, so the next line tries the good voice again rather than standing it down for a minute.
+
+`onFail` is made once-only (`fallBack()`) because both the fetch failure and the stopped-context
+path can reach it, and calling it twice would speak the same line twice.
+
+`webapp/tools/check_timer_ios_audio.py` holds this down. Run against the unfixed file it fails six
+assertions, including the report itself: two announcements started on a stopped context, nothing
+spoken by the device, and nobody would have heard either one.
 
 ### Each timer's own introduction
 
@@ -983,6 +1044,8 @@ sign-in through `webapp/auth.py`.
 | Web Speech | — | Nothing to fall back *to*. With Azure working, no difference at all. With **both** gone there is no spoken announcement, **neither introduction** and no spoken ending — the chain starts immediately and the page says why. The closing sound, the display and the run are unchanged, both introductions are still saved and still shown on screen, and **the closing words are still shown on the run head**. |
 | A natural device voice | — | Only reachable once Azure is already unavailable: whatever voice the engine has for the language is used, and both introductions and the closing words are still read, still slowly, just in a flatter voice. |
 | Screen Wake Lock | — | The screen may sleep during a run or a reading; the deadline-based clock is still correct when it wakes. |
+| iOS audio session (`navigator.audioSession`, Safari 16.4+) | — | On **older iOS only**, the page cannot ask for the playback session, so Web Audio stays on the ambient one and **the voice and the closing sound are silenced whenever the Ring/Silent switch is on** — with the switch off, everything works. There is no way to detect the switch, so nothing can be said on screen. Turning the ringer on is the whole workaround. Every other iOS version, and every other platform, is unaffected. |
+| A running `AudioContext` | — | A context iOS has interrupted (screen lock, an incoming call, another app taking the session) that does not come back within `AUDIO_RESUME_WAIT_MS` (400 ms) sends that line to the **device's own voice** instead of playing it into nothing. The listener loses the timbre for that line only; the server voice is deliberately **not** stood down, so the next line tries Azure again. |
 | `localStorage` | — | The working chain, its name, the introduction, the closing words and the language choice are not remembered between visits; everything else is unaffected, and the closing words box falls back to its default wording. |
 
 The chain being edited is kept in `localStorage["timer-chain"]`, its name in
@@ -1088,6 +1151,7 @@ python app.py                                        # in one shell
 python tools\check_timer_name.py                     # the chain's name box (Playwright)
 python tools\check_timer_intro.py                    # the chain's introduction (Playwright)
 python tools\check_timer_voice.py                    # the Azure voice (Playwright)
+python tools\check_timer_ios_audio.py               # the iOS audio session (Playwright)
 python tools\check_timer_bell.py http://localhost:8000/timer   # a timer's, and the sound (CDP)
 python tools\check_timer_closing.py http://localhost:8000/timer # the closing words (CDP)
 python tools\check_timer_fullscreen.py               # full-screen editing of both boxes (Playwright)
@@ -1168,6 +1232,30 @@ against a real database, which is the only way to prove the `closing` column rea
 already-deployed `timer_chains` and that absent, empty and unknown ids stay distinguishable through
 a round trip. It cleans up the chain it writes at both ends.
 
+`check_timer_ios_audio.py` covers the audio *session*, which is the part of playback that has no
+Android equivalent and therefore no natural way of being noticed. Chromium has no
+`navigator.audioSession` at all, so the check installs one and asserts the app sets it to
+`playback` on the Start gesture — **that is the honest limit of it: it proves the app asks WebKit
+for the right session, not that WebKit grants it.** Only a real iPhone can say the latter. What it
+proves properly is the behaviour underneath: it patches `AudioContext.prototype.state` to return
+`interrupted` and makes `resume()` return a promise that **never settles**, which is precisely what
+iOS does while a session is interrupted, and then asserts the announcements come out of the *device*
+voice and that **nothing is started on the stopped context**. It also asserts the opposite — that a
+healthy context still uses Azure — because a fallback that fired when it should not would quietly
+cost every listener the good voice, and would look like a pass.
+
+Two details in it are load-bearing. Only buffers that came from `decodeAudioData` are counted as
+speech: the closing bell's strike transient is a buffer source too, and a chain short enough to
+observe is already inside its closing window, so counting every source measures the bell and calls
+it speech. And the `visibilitychange` assertions read the resume counter **inside the same
+`evaluate` as the dispatch**, because a listener runs synchronously during `dispatchEvent` while
+anything read in a second call could have been bumped in between by the chain's own next
+announcement.
+
+Run against the file as it was before the fix, it fails six assertions — including the user's report
+verbatim: two announcements started on a stopped context, nothing spoken by the device, and nobody
+would have heard either one.
+
 ---
 
 ## Known gaps
@@ -1203,6 +1291,19 @@ a round trip. It cleans up the chain it writes at both ends.
 * **No notification when the tab is closed.** The clock is in the page; if the browser evicts it
   entirely, nothing fires. The wake lock and the deadline-based clock cover sleeping and
   backgrounding, not termination.
+* **On iOS before 16.4 the Ring/Silent switch still silences everything.** `navigator.audioSession`
+  is the only way to ask for a session the switch does not mute, and it does not exist there, so a
+  chain on an older iPhone is inaudible with the ringer off and perfectly normal with it on. **The
+  switch cannot be read from a page**, so the app cannot even say what is wrong — it looks like a
+  broken app rather than a muted phone. Routing the voice through an `<audio>` element the way
+  BookReader does would fix it on every iOS version, at the cost of that element's own quirks and a
+  second playback path to keep in step; the closing bells are synthesised and would still be muted.
+* **A locked iPhone runs nothing at all.** iOS freezes the page's timers while the screen is locked
+  or Safari is backgrounded, so announcements for steps that elapse in the meantime are not spoken
+  late — they are not spoken. The deadline-based clock means the *time* is still right on return and
+  the chain lands on the correct step, but a chain listened to with the phone locked is a chain
+  heard only at its start. The wake lock is what normally prevents this, and it is a request the
+  system may refuse.
 * **Every saved chain is public.** Saving publishes to Explore; there is no private or unlisted
   option, and no way to remove one from Explore except by deleting it. A per-chain visibility flag is
   the obvious next thing to want.
