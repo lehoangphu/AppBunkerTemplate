@@ -157,6 +157,85 @@
     });
   }
 
+  // --- named loading steps ------------------------------------------------------------------------
+  //
+  // Restored from the technical presentation, where it replaced exactly the spinner this page went
+  // back to. The reasoning there still holds and is the whole point of the component:
+  //
+  //   A single spinner collapses everything into "something is happening". You cannot tell a part
+  //   that is nearly done from one that has not started, and a wait with no visible movement reads
+  //   as a hang. Measured against production, casting and building a reading is ~12s and one
+  //   level-3 basis is ~9.5s — both far past the point where silence stops being acceptable.
+  //
+  // So every load declares its parts up front, by the name of what each produces, and each part
+  // shows which of four states it is in: waiting its turn, being built, done, or failed.
+  //
+  // **Nothing here invents progress.** A step moves only because the request it stands for moved.
+  // There is no timer advancing a bar, and no step for work the client does not actually do — a
+  // fake step is worse than a spinner, because it is a spinner the reader cannot tell is lying.
+
+  function makeSteps(target) {
+    clear(target);
+    var box = make("div", "fru-steps");
+    box.setAttribute("role", "status");
+    box.setAttribute("aria-live", "polite");
+    var list = make("ol", "fru-steps-list");
+    box.appendChild(list);
+    var note = make("p", "fru-steps-note");
+    note.hidden = true;
+    box.appendChild(note);
+    target.appendChild(box);
+
+    var api = {
+      el: box,
+      // Declared up front, so the list doubles as a table of contents for what is about to appear.
+      add: function (id, label) {
+        var li = make("li", "fru-steps-item is-waiting");
+        li.setAttribute("data-step", id);
+        var icon = make("span", "fru-steps-icon");
+        icon.setAttribute("aria-hidden", "true");
+        li.appendChild(icon);
+        li.appendChild(make("span", "fru-steps-label", label));
+        list.appendChild(li);
+        return li;
+      },
+      find: function (id) {
+        return list.querySelector('.fru-steps-item[data-step="' + cssEscape(id) + '"]');
+      },
+      set: function (id, statename, label) {
+        var li = api.find(id);
+        if (!li) return null;
+        li.className = "fru-steps-item is-" + statename;
+        if (label) text(li.querySelector(".fru-steps-label"), label);
+        return li;
+      },
+      // One line under the steps: how much of this load is already done.
+      note: function (message) {
+        text(note, message || "");
+        note.hidden = !message;
+      },
+      count: function (done, total) {
+        api.note("Đã xong " + done + "/" + total + " mục…");
+      },
+      remove: function () {
+        if (box.parentNode) box.parentNode.removeChild(box);
+      },
+    };
+    return api;
+  }
+
+  // Attribute-selector-safe ids. Ours are ASCII, but doing it properly costs one line and cannot be
+  // got wrong later by an id that carries a colon or a dot.
+  function cssEscape(value) {
+    var s = String(value);
+    if (window.CSS && CSS.escape) return CSS.escape(s);
+    return s.replace(/[^a-zA-Z0-9_-]/g, function (c) { return "\\" + c; });
+  }
+
+  function stepRunning(steps, id) { if (steps) steps.set(id, "running"); }
+  function stepDone(steps, id) { if (steps) steps.set(id, "done"); }
+  function stepFailed(steps, id) { if (steps) steps.set(id, "failed"); }
+
   // --- screens ----------------------------------------------------------------------------------
 
   function screen(name) {
@@ -423,13 +502,21 @@
   function loadEvidence(topicId, body) {
     if (body.getAttribute("data-loaded") === "true") return;
     clear(body);
-    body.appendChild(make("p", "fru-evidence-intro", "Đang tải cơ sở…"));
 
     var cached = state.evidenceCache[topicId];
     if (cached) {
       paintEvidence(body, cached);
       return;
     }
+
+    // Named after the card it belongs to, because "Đang tải cơ sở…" on a ~9.5s request is the same
+    // uninformative spinner one level down: several cards can be open at once, and without the name
+    // the reader cannot tell which of them is still working.
+    var card = state.cardsById[topicId] || {};
+    var label = (card.title || (card.collapsed || {}).headline || "mục này");
+    var steps = makeSteps(body);
+    steps.add("evidence", "Tìm cơ sở kỹ thuật cho " + label);
+    stepRunning(steps, "evidence");
 
     post("/api/user-reading/evidence", {
       chart: state.chart,
@@ -444,10 +531,15 @@
         paintEvidence(body, data);
       })
       .catch(function () {
-        clear(body);
-        body.appendChild(
-          make("p", "fru-evidence-intro", "Chưa tải được phần cơ sở. Vui lòng thử lại.")
-        );
+        // This part failed, and only this part. Mark it and offer its own retry rather than
+        // replacing the step with a dead sentence — one card's basis failing must not read like
+        // the reading failing, and must not need the whole card closing and reopening to fix.
+        stepFailed(steps, "evidence");
+        steps.note("Chưa tải được phần cơ sở.");
+        var retry = make("button", "fru-btn fru-btn-sm fru-steps-retry", "Thử lại phần này");
+        retry.type = "button";
+        retry.addEventListener("click", function () { loadEvidence(topicId, body); });
+        steps.el.appendChild(retry);
       });
   }
 
@@ -773,11 +865,23 @@
    */
   function openSavedProfile(id) {
     screen("loading");
+    // Opening a profile has three parts, and they are worth naming separately: the reader is told
+    // the chart is being cast *again* rather than replayed, which is what actually happens.
+    var steps = makeSteps(el.loadingSteps);
+    steps.add("profile", "Mở hồ sơ đã lưu");
+    steps.add("chart", "Lập lại lá số từ ngày sinh đã lưu");
+    steps.add("reading", "Dựng bản đọc");
+    steps.count(0, 3);
+    stepRunning(steps, "profile");
+
     req("GET", "/api/saved/" + encodeURIComponent(id) + "?lang=vi").then(function (res) {
       if (!res.ok || !res.data || !res.data.birth || !res.data.chart) {
+        stepFailed(steps, "profile");
         fail((res.data && res.data.message) || "Chưa mở được hồ sơ này.");
         return;
       }
+      stepDone(steps, "profile");
+      steps.count(1, 3);
       var birth = res.data.birth;
       var stored = res.data.chart;
       var name = res.data.name || "";
@@ -797,18 +901,29 @@
         state.evidenceCache = {};
         saveState();
         fillForm(birth);
+        steps.count(2, 3);
+        stepRunning(steps, "reading");
         post("/api/user-reading", { chart: chart, year: birth.viewYear })
           .then(function (reading) {
+            stepDone(steps, "reading");
+            steps.count(3, 3);
             renderReading(reading);
             updateSaveUI();
           })
-          .catch(function (err) { fail(err && err.message); });
+          .catch(function (err) { stepFailed(steps, "reading"); fail(err && err.message); });
       }
 
+      stepRunning(steps, "chart");
       post("/api/chart", birth)
-        .then(function (cast) { render((cast && cast.chart) || stored); })
-        .catch(function () { render(stored); });
+        .then(function (cast) { stepDone(steps, "chart"); render((cast && cast.chart) || stored); })
+        .catch(function () {
+          // The saved snapshot is a real answer, not a failure — say so rather than showing a
+          // cross against a step the reader still got the result of.
+          steps.set("chart", "done", "Dùng lá số đã lưu (không lập lại được)");
+          render(stored);
+        });
     }).catch(function () {
+      stepFailed(steps, "profile");
       fail("Chưa mở được hồ sơ này.");
     });
   }
@@ -986,16 +1101,34 @@
     state.savedId = null;
     state.savedName = "";
     screen("loading");
+
+    // The two parts a cast actually has, named by what each produces. Both are real network calls
+    // and the second cannot start until the first lands, so the list is also their true order.
+    var steps = makeSteps(el.loadingSteps);
+    steps.add("chart", "Lập lá số");
+    steps.add("reading", "Dựng bản đọc");
+    steps.count(0, 2);
+
+    stepRunning(steps, "chart");
     post("/api/chart", birth)
       .then(function (data) {
         state.chart = data.chart;
+        stepDone(steps, "chart");
+        steps.count(1, 2);
+        stepRunning(steps, "reading");
         return post("/api/user-reading", { chart: data.chart, year: birth.viewYear });
       })
       .then(function (reading) {
+        stepDone(steps, "reading");
+        steps.count(2, 2);
         renderReading(reading);
         updateSaveUI();
       })
       .catch(function (err) {
+        // Mark whichever part was still running, so the error screen is not the first hint that
+        // something stopped — the reader can already see *where* it stopped.
+        stepFailed(steps, steps.find("reading") &&
+          steps.find("reading").className.indexOf("is-running") !== -1 ? "reading" : "chart");
         fail(err && err.message);
       });
   }
@@ -1028,6 +1161,7 @@
     el = {
       gate: $("fru-gate"),
       loading: $("fru-loading"),
+      loadingSteps: $("fru-loading-steps"),
       error: $("fru-error"),
       errorText: $("fru-error-text"),
       reading: $("fru-reading"),

@@ -7916,3 +7916,95 @@ business spending model credits on a reading it never reads. And it deletes its 
 It needs `DATABASE_URL` and `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`; without them it reports that
 it could not run rather than passing vacuously — a suite that goes quiet when its subject is
 unconfigured is the same silence in miniature.
+---
+
+## Named loading steps in `USER_READING_MODE` — the second thing the cutover left behind
+
+The technical presentation replaced its spinners with a **named step list** for a stated reason,
+and that reason is worth quoting because the new page reintroduced exactly the thing it was written
+about:
+
+> A single spinner collapses all of that into "something is happening", which is exactly what the
+> app owner objected to — you cannot tell a section that is nearly done from one that has not
+> started, and a wait with no visible movement reads as a hang.
+
+`USER_READING_MODE` shipped with one spinner and one fixed sentence. Measured against **production**,
+not a warm local server, that spinner covers:
+
+| What | Measured |
+| ---- | -------- |
+| `POST /api/chart` | **3.7 s** |
+| `POST /api/user-reading` (cold, never-seen chart) | **8.0 s** |
+| `POST /api/user-reading/evidence` (one level-3 basis) | **9.5 s** |
+
+So a cast is ~12 s of motionless spinner, and every level-3 open is ~9.5 s under the single line
+*"Đang tải cơ sở…"*. Worth knowing while reading that table: **`/api/user-reading` is the
+deterministic composition pipeline, not an LLM call** — a chart the server has never seen still
+builds in 8 s. The time is real work, not a model queue, so it cannot be tuned away; it can only be
+made legible.
+
+### The component
+
+`makeSteps(target)` in `fate_reader_user.js` is the technical page's component, ported to `fru-`.
+Same four states — **waiting its turn, running, done, failed** — same tick-and-cross drawn from the
+icon box itself (no icon font, no SVG), same `add` / `set` / `note` / `remove` API, plus a
+`count(done, total)` helper for the *"Đã xong {done}/{total} mục…"* line.
+
+**Its load-bearing rule is honesty, and it is the reason there is no progress bar.** A step moves
+only because the request it stands for moved. There is no timer advancing anything, and no step for
+work the client does not actually do. A fabricated step is *worse* than a spinner: it is a spinner
+the reader cannot tell is lying.
+
+That rule also decides how many steps each load gets. It would be easy to invent a longer, more
+impressive list by naming the seven feed sections — but the server returns them in **one** response
+and rendering them is instant, so those steps would flash past having measured nothing. The steps
+below are the calls that genuinely happen, and nothing else.
+
+### Every load that waits now says what it is doing
+
+| Load | Steps |
+| ---- | ----- |
+| Casting from the form | *Lập lá số* → *Dựng bản đọc* |
+| Opening a saved profile | *Mở hồ sơ đã lưu* → *Lập lại lá số từ ngày sinh đã lưu* → *Dựng bản đọc* |
+| Opening a level-3 basis | *Tìm cơ sở kỹ thuật cho `<tên mục>`* |
+
+Three details are deliberate:
+
+- **The profile step says the chart is being cast _again_**, because that is what happens (see the
+  saved-profile section above) and a reader watching a "re-cast" step is being told something true
+  about why their saved reading can differ from the one they saved.
+- **Falling back to the stored snapshot is marked _done_, not _failed_** — with its label rewritten
+  to *"Dùng lá số đã lưu (không lập lại được)"*. A cross against a step whose result the reader
+  actually received would be a lie in the other direction.
+- **The level-3 step is named after its card.** Several cards can be open at once, so an unnamed
+  step one level down is the same uninformative spinner again — the reader cannot tell which card
+  is still working.
+
+### A failed part fails alone, and offers its own retry
+
+This is the behaviour that made the technical page's list worth more than a progress indicator, and
+it is restored with it: a level-3 basis that fails marks **that step** failed, writes *"Chưa tải
+được phần cơ sở."* and grows a **"Thử lại phần này"** button in place. The reading stays on screen,
+the other cards are untouched, and fixing it does not mean collapsing and reopening the card. The
+whole-screen error path (§58) is still there for a failure that really does cost the reading; what
+changed is that one card's basis no longer borrows it.
+
+The main load marks whichever part was still running before showing the error screen, so the error
+is not the first hint that something stopped — the reader can already see *where*.
+
+### Verified
+
+**Sixteen checks in a real browser at 390×844**, with the network deliberately delayed by route
+interception, because that is the only way to observe a transition on a warm local server and the
+only way to force the failure path: both parts are named before either runs; the list is a polite
+live region; part 1 is `running` while part 2 is `waiting`; the counter reads 0/2; part 1 becomes
+`done` as part 2 becomes `running` and the counter moves to 1/2; the reading then renders. Then the
+level-3 step is named after its card, an aborted request marks that step failed and offers a retry
+while the reading stays on screen, and the retry loads the basis and clears the failure.
+
+Four more cover the profile path: opening a saved profile declares **three** named parts, one of
+them saying the chart is re-cast, its counter starts at 0/3, and the profile opens. The
+twenty-three saved-profile checks were re-run unchanged as a regression.
+
+**No Python changed here either.** Calculation, interpretation and every route are untouched; the
+diff is the loading markup, the client and the stylesheet.

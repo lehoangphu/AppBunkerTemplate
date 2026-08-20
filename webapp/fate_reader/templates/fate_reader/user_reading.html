@@ -103,10 +103,17 @@
     </div>
   </section>
 
-  {# ---------- 2. Loading. §57 — reading-oriented, never internal processing steps. ---------- #}
-  <section class="fru-loading" id="fru-loading" hidden aria-live="polite">
+  {# ---------- 2. Loading. §57 — reading-oriented, never internal processing steps. ----------
+
+     The steps are named after what is being produced, and each one moves only when the request it
+     stands for moves. A single spinner cannot tell a part that is nearly done from one that has not
+     started, and on production this wait is ~12s — long enough that no visible movement reads as a
+     hang. `#fru-loading-steps` is filled by `makeSteps`, which carries its own role/aria-live, so
+     the section must not also be a live region or every change is announced twice. #}
+  <section class="fru-loading" id="fru-loading" hidden>
     <div class="fru-spinner" aria-hidden="true"></div>
-    <p class="fru-loading-text">Đang lập lá số và chuẩn bị phần luận giải…</p>
+    <p class="fru-loading-text">Đang chuẩn bị bản đọc của bạn…</p>
+    <div class="fru-loading-steps" id="fru-loading-steps"></div>
   </section>
 
   {# ---------- 3. Error. §58 — controlled, never invented content. ---------- #}
