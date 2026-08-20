@@ -176,6 +176,49 @@ def bazi_rules_for_topic(chart: dict, topic_id: str) -> list[TenGodGroupRule]:
     return sorted(out, key=lambda r: r.rule_id)
 
 
+# --- The Bát Tự side, second edition --------------------------------------------------------------------
+#
+# Everything above is the *first* Bát Tự side this module had: five ten-god group readings, gated on
+# two visible stems, written when the engine computed ten gods and nothing else about Bát Tự product
+# meaning. Its own docstring says why it was small — "everything richer … is real doctrine that this
+# engine does not compute, and inventing it here to make the cross-check look better would be
+# manufacturing the second opinion the cross-check exists to obtain."
+#
+# That is no longer true. :mod:`fate_reader.bazi_interpretation` is a full Bát Tự product
+# interpretation policy over the locked canonical states and :mod:`fate_reader.bazi_synthesis`
+# reduces it to one interpretation per topic, so the second opinion exists and does not have to be
+# manufactured. The cross-check now reads *that*, and the registry above is kept as the fallback for
+# a chart whose states cannot be built — a cross-check that raised would take the Tử Vi reading down
+# with it, which is a bad trade for a comparison.
+#
+# §29 is why this is a swap rather than an addition: "Do not compare raw facts directly. Compare
+# approved INTERPRETATION DIMENSIONS." Both sides declare dimensions from the *same* closed
+# vocabulary, so the comparison stays a set operation and stays decidable.
+
+
+def bazi_dimensions_for_topic(chart: dict, topic_id: str) -> tuple[tuple[str, ...], tuple[str, ...],
+                                                                   tuple[str, ...]]:
+    """``(dimensions, rule_ids, lines)`` the Bát Tự side declares for one topic.
+
+    Prefers the full policy and falls back to the legacy group registry, so a chart the states layer
+    cannot read still produces a comparison rather than an exception.
+    """
+    try:
+        from . import bazi_synthesis as bzs
+
+        synth = bzs.synthesize(chart).get(topic_id)
+        if synth is not None and synth.input_interpretation_claim_ids:
+            lines = tuple(line for line in (synth.thesis,) + tuple(synth.explanation) if line)
+            return (tuple(synth.dimensions), tuple(synth.input_interpretation_claim_ids),
+                    lines[:2])
+        return (), (), ()
+    except Exception:  # noqa: BLE001 — a broken comparison must never break the reading
+        rules = bazi_rules_for_topic(chart, topic_id)
+        return (tuple(dict.fromkeys(d for r in rules for d in r.dimensions)),
+                tuple(r.rule_id for r in rules),
+                tuple(r.reading_vi for r in rules))
+
+
 # --- The comparison --------------------------------------------------------------------------------------
 
 
@@ -232,15 +275,26 @@ def _contrasts(a: set[str], b: set[str]) -> list[tuple[str, str]]:
     return out
 
 
+#: How many dimensions the two systems must independently share before the verdict is
+#: ``REINFORCES``. **This number is the difference between a comparison and a rubber stamp.** When
+#: the Bát Tự side was five group readings declaring one or two dimensions each, one shared
+#: dimension was a real coincidence worth reporting. The full policy declares up to twelve for a
+#: topic against Tử Vi's several, so an overlap of one — or two — is close to arithmetically
+#: guaranteed and says nothing about the chart. §30's "do not force agreement" is the rule this
+#: constant implements, and :data:`CONTRASTING_DIMENSIONS` is kept short for exactly the same
+#: reason: a verdict that fires everywhere carries no information.
+REINFORCE_THRESHOLD = 4
+
+
 def crosscheck(chart: dict, topic_id: str) -> CrossCheck:
     """Compare the two systems on one topic. ``NO_CLEAR_SIGNAL`` whenever either side is silent."""
     tuvi_firings = [f for f in pi.firings_for_topic(chart, topic_id) if not f.rule.is_modifier]
-    bazi_rules = bazi_rules_for_topic(chart, topic_id)
+    bazi_dims_t, bazi_rule_ids, bazi_lines = bazi_dimensions_for_topic(chart, topic_id)
 
     tuvi_dims = {d for f in tuvi_firings for d in f.rule.dimensions}
-    bazi_dims = {d for r in bazi_rules for d in r.dimensions}
+    bazi_dims = set(bazi_dims_t)
 
-    if not tuvi_firings or not bazi_rules:
+    if not tuvi_firings or not bazi_rule_ids:
         why = ("Bên Tử Vi chưa có luận giải được duyệt cho phần này."
                if not tuvi_firings else
                "Bên Bát Tự chưa có tín hiệu đủ rõ cho phần này, nên không đối chiếu.")
@@ -248,16 +302,16 @@ def crosscheck(chart: dict, topic_id: str) -> CrossCheck:
             topic_id=topic_id, verdict=VERDICT_NO_CLEAR_SIGNAL,
             verdict_vi=VERDICT_VI[VERDICT_NO_CLEAR_SIGNAL], explanation_vi=why,
             tuvi_rule_ids=tuple(dict.fromkeys(f.rule_id for f in tuvi_firings)),
-            bazi_rule_ids=tuple(r.rule_id for r in bazi_rules),
+            bazi_rule_ids=bazi_rule_ids,
             shared_dimensions=(), tuvi_only_dimensions=(), bazi_only_dimensions=(),
-            bazi_lines_vi=tuple(r.reading_vi for r in bazi_rules))
+            bazi_lines_vi=bazi_lines)
 
     shared = sorted(tuvi_dims & bazi_dims)
     tuvi_only = sorted(tuvi_dims - bazi_dims)
     bazi_only = sorted(bazi_dims - tuvi_dims)
     contrasts = _contrasts(tuvi_dims, bazi_dims)
 
-    if shared:
+    if len(shared) >= REINFORCE_THRESHOLD:
         verdict = VERDICT_REINFORCES
         names = " và ".join(_theme(d) for d in shared[:2])
         explanation = (f"Hai hệ độc lập cùng chỉ về {names}, nên phần này có thể xem là "
@@ -270,8 +324,20 @@ def crosscheck(chart: dict, topic_id: str) -> CrossCheck:
                        f"kết luận nhanh.")
     else:
         verdict = VERDICT_COMPLEMENTS
-        explanation = ("Hai hệ nói về hai mặt khác nhau của cùng một phần, không mâu thuẫn: "
-                       "cộng lại cho một bức tranh rộng hơn từng hệ riêng lẻ.")
+        # §32 — when an actual comparison is available, say what each side actually said rather than
+        # the generic "two different sides" sentence. The generic form is kept for the one case where
+        # neither side declared anything nameable, which is the only case where naming neither is
+        # the honest answer.
+        if shared:
+            explanation = (f"Hai hệ gặp nhau ở {_theme(shared[0])}, còn lại mỗi hệ nói về một mặt "
+                           f"khác: cộng lại rộng hơn từng hệ riêng lẻ.")
+        elif tuvi_only and bazi_only:
+            explanation = (f"Tử Vi nói về {_theme(tuvi_only[0])}, còn Bát Tự nói về "
+                           f"{_theme(bazi_only[0])}. Hai chiều này không mâu thuẫn: cộng lại cho "
+                           f"một bức tranh rộng hơn từng hệ riêng lẻ.")
+        else:
+            explanation = ("Hai hệ nói về hai mặt khác nhau của cùng một phần, không mâu thuẫn: "
+                           "cộng lại cho một bức tranh rộng hơn từng hệ riêng lẻ.")
 
     # A DIFFERS verdict is a statement about two readings, never a resolution of them: nothing here
     # picks a winner, and §30 forbids deriving a third proposition from either agreement or conflict.
@@ -279,10 +345,10 @@ def crosscheck(chart: dict, topic_id: str) -> CrossCheck:
         topic_id=topic_id, verdict=verdict, verdict_vi=VERDICT_VI[verdict],
         explanation_vi=explanation,
         tuvi_rule_ids=tuple(dict.fromkeys(f.rule_id for f in tuvi_firings)),
-        bazi_rule_ids=tuple(r.rule_id for r in bazi_rules),
+        bazi_rule_ids=bazi_rule_ids,
         shared_dimensions=tuple(shared), tuvi_only_dimensions=tuple(tuvi_only),
         bazi_only_dimensions=tuple(bazi_only),
-        bazi_lines_vi=tuple(r.reading_vi for r in bazi_rules))
+        bazi_lines_vi=bazi_lines)
 
 
 def _theme(dimension: str) -> str:

@@ -389,6 +389,9 @@
     body.appendChild(renderList("fru-luuy", deep.diemCanLuuYTitle, deep.diemCanLuuY));
     body.appendChild(renderList("fru-thuchanh", deep.thucHanhTitle, deep.thucHanh));
     body.appendChild(renderList("fru-noigon", deep.noiGonTitle, deep.noiGon));
+    // Limitations, where the reader meets them. A required part of a product interpretation that
+    // renders nowhere is a field, not a limitation — so the Bát Tự cards carry theirs on the card.
+    body.appendChild(renderList("fru-gioihan", deep.gioiHanTitle, deep.gioiHan));
 
     // §13 — the Bát Tự cross-check is one compact reader sentence here. The strength mechanics
     // (đắc lệnh, thấu can, thông căn and the rest) are level 3 and are reached from there.

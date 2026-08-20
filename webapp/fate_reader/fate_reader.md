@@ -8252,3 +8252,109 @@ Named rather than left as an absence someone has to notice:
   independent readings to exist first — which, as of this phase, they now do.
 * **Ten-god interaction synthesis** (§14). The five groups are interpreted; pairs such as Ấn + Tỷ are
   not, because a synthesis rule needs its exact technical conditions defined and those are not.
+
+## Bát Tự Interpretation V1.1 — the reading becomes reachable, and gains time
+
+The phase above gave Bát Tự a real product interpretation: technical states, a rule registry, topic
+synthesis, and `POST /api/bazi-reading` to serve it. Three things were missing, and each of them
+fails **silently** — which is why they are grouped here rather than left as polish.
+
+### 1. Nothing called the route (§23/§24)
+
+`/api/bazi-reading` returned a complete Bát Tự reading and **no page requested it**. A reader opening
+their reading still met the old door — *"Hệ Bát Tự được xem song song với Tử Vi"* — and the reading
+built for them was reachable only by someone holding an HTTP client. From the reader's side, an
+interpretation nobody can navigate to is indistinguishable from one that was never written, and no
+check in the suite could tell those two states apart.
+
+`bazi_reading.py` closes it as a **projection, not a second interpretation**. It takes what
+`bazi_synthesis` already decided and lays it out as eleven cards — overview, eight topics, the two
+periods below — using `cards.collapse()` and `cards.deep()`, the very functions the Tử Vi topic
+cards use (§24 — *do not invent a second UX paradigm*).
+
+The cards join the feed **server-side**: `reading.sections` gains `{"id": "bazi", …}` and the cards
+go into `extra_cards`. The client needed **no** change for this, because `renderFeedSection` looks
+every card up by id and `renderNav` builds its links from the sections. A new section is data.
+
+**Level 3 goes through the existing fetch.** Each card's basis is moved into
+`reading.evidence[<card id>]` — which never ships — and the card keeps a stub the client turns into
+one `/api/user-reading/evidence` call. Shipping it inline is smaller on the wire and still wrong: a
+panel that is merely *hidden* costs first paint and has to be scrolled past in a screen reader.
+It carries the four pillars with tàng can, every gate with its evidence sentence, the ten-god groups,
+the element distribution and the ruleset versions — and **no rule ids or state ids**, because level 3
+is technical, not internal.
+
+**Two presentation defects the checks caught, both about repetition:**
+
+- *Cross-card repetition.* The synthesis correctly leads several topics with the same
+  day-master-strength paragraph — that rule really does feed every topic. As a **feed** it read as
+  one card printed five times, which is §33's generic output, and a reader who scrolls past five
+  identical openings stops reading the sixth. `_prefer_new()` prefers the sentences a card does not
+  share with the cards above it. Nothing is rewritten and level 2 still renders the full approved
+  reading; only the collapsed face is selected differently.
+- *The comparison has to be per sentence.* The first version compared whole blocks and found no
+  duplicates at all while the reader saw nothing but duplicates — a block is a whole paragraph, and
+  the collapsed face renders its first sentence or two. Splitting with the same splitter `cards` uses
+  took the feed from 3 shared openings to **11 distinct of 11**.
+
+**The Dụng Thần note is split by the existing classifier.** Its approved text mixes two registers:
+two sentences addressed to the reader and one addressed to an engineer (*"Engine hiện chưa có một
+phương pháp tất định cho phần đó"*). Check 42 of the user-reading suite flagged the third as
+methodology in levels 1–2, and it was right. Rather than rewording approved text or suppressing the
+gate, the note is split by `user_copy.is_user_facing`: reader sentences on the card, the whole note
+including the methodology at level 3. §10's gate stays visible; §17's lint stays satisfied.
+
+### 2. There was no reading of time (§26–§28)
+
+No luck-pillar and no annual path existed at all. `bazi_periods.py` adds both over one
+`PeriodState`, because §26 asks four questions of a decade and §27 asks the same four of a year —
+a separate annual path would be a second place for the same doctrine to drift.
+
+**§28 is absolute: the Bát Tự clock is Bát Tự's own.** The reference fixture's pillar starts at age
+**30.37** — not a round number, not a Tử Vi đại vận boundary — and this module never imports
+`decade.py` or reads a Tử Vi period. What makes a period reading belong to *this* chart is
+`_natal_note()`: the same Mậu Thân pillar emphasises Tài for everybody alive, and what differs is
+whether Tài was already carrying the chart, already thin, or absent from it.
+
+A period **emphasises**; it does not **cause**. Every emitted reading carries that limitation rather
+than stating it once in a footnote.
+
+### 3. The cross-check was still comparing the old stub (§29–§32)
+
+`product_crosscheck.py` still read its five ten-god-group readings, so it answered
+`NO_CLEAR_SIGNAL` almost everywhere while a full second opinion sat unused. Its own docstring
+explained why it was small — *"inventing it here to make the cross-check look better would be
+manufacturing the second opinion the cross-check exists to obtain"* — and that is no longer true, so
+`bazi_dimensions_for_topic()` reads the real policy and keeps the stub as the fallback for a chart
+whose states cannot be built. A cross-check that raised would take the Tử Vi reading down with it.
+
+**`REINFORCE_THRESHOLD = 4` is the load-bearing number, and it is empirical.** Both sides declare
+dimensions from one closed vocabulary, and the full policy declares up to **twelve** for a topic
+against Tử Vi's several — so "do they overlap at all?" is close to arithmetically guaranteed to be
+yes. Measured at a threshold of one, `REINFORCES` took **nine of ten topics** on the reference chart:
+a verdict that fires everywhere carries no information, and §30 says *do not force agreement*. At
+four, a six-chart sweep gives `COMPLEMENTS 17 / REINFORCES 15 / DIFFERS 15 / NO_CLEAR_SIGNAL 13`.
+
+Check 25 of the new suite pins that as a rule rather than a measurement: **no single verdict may
+take more than half of all cross-checks over the sweep.** `CONTRASTING_DIMENSIONS` is kept short for
+the same reason.
+
+§32's placeholder is gone from the product surface. `BAZI_COMPACT_NOTE` and the section lede no
+longer say *"Bát Tự được xem song song"*; they point at the reading that now exists. The
+`NO_DIRECT_CORRESPONDENCE` status sentence is deliberately **left alone** — it says the two systems
+are not merged into one conclusion, which is a different claim and still true.
+
+### Verification
+
+```powershell
+python webapp\tools\check_fate_reader_bazi_reading.py
+```
+
+33 checks, **33/33**. It deliberately does not repeat `check_fate_reader_bazi.py`: that file already
+proves the interpretation is sound, and this one checks only what shipping it *without a surface*
+left open — reachability, disclosure levels, the periods, the cross-check distribution, §39 safety
+over the new surface, and §40 zero Tử Vi drift. `check_fate_reader_user_reading.py` (64/64),
+`check_fate_reader_bazi.py` and `check_fate_reader.py` were re-run and are green.
+
+`_bazi_access()` degrades rather than raises, and check 32 exercises that path with an unreadable
+chart: an optional section may not take a working report down with it.

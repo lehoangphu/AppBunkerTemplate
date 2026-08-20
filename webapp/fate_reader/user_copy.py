@@ -139,7 +139,10 @@ _TECHNICAL_LIST = re.compile(r"(?:;[^;]{4,}){2,}")
 CENTRAL_NOTICES: tuple[str, ...] = (
     "Fate Reader chỉ đưa ra những kết luận có đủ cơ sở trong bộ quy tắc hiện tại",
     "Đang đọc ở mức cấu trúc",
-    "Bát Tự được xem song song trong phần này",
+    # The old "Bát Tự được xem song song trong phần này" is gone from the product (§32): there is a
+    # real Bát Tự reading now, so the sentence it replaced would be describing a parallelism the
+    # reader can no longer see. Its successor points at that reading instead.
+    "Bản luận Bát Tự riêng nằm ở mục Bát Tự",
 )
 
 

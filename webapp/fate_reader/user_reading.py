@@ -50,6 +50,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import bazi as bazi_mod
+from . import bazi_reading
 from . import cards as cards_mod
 from . import claims as claims_mod
 from . import composition
@@ -96,7 +97,14 @@ POINTER_PLAIN = ("Các dữ kiện chi tiết của phần này được trình 
 #: §15 — the single compact Bát Tự convention, used wherever the two systems are merely shown side
 #: by side. The full explanation of *why* they are not merged keeps its place in the Bát Tự section
 #: and in level 3; what it may not do is repeat itself under every heading.
-BAZI_COMPACT_NOTE = "Bát Tự được xem song song trong phần này."
+#:
+#: **It no longer says "Bát Tự được xem song song".** §32 forbids that sentence as the final product
+#: once an actual comparison exists, and one now does: :mod:`fate_reader.bazi_synthesis` builds an
+#: independent Bát Tự reading and :mod:`fate_reader.product_crosscheck` compares its declared
+#: dimensions against the Tử Vi ones. So what is left is the one case the comparison cannot cover —
+#: this particular card has no merged verdict — and its job is to point at the reading that does
+#: exist rather than to describe a parallelism nobody can see.
+BAZI_COMPACT_NOTE = "Bản luận Bát Tự riêng nằm ở mục Bát Tự."
 
 
 class UserReadingError(Exception):
@@ -1932,6 +1940,48 @@ def _overview_block(cards, identity: dict, current_year: dict) -> dict:
     }
 
 
+def _bazi_access(chart: dict) -> dict:
+    """The Bát Tự section of the reading — a reading of its own, not a door to a data dump.
+
+    ``POST /api/bazi-reading`` has served a real Bát Tự reading since it shipped, and **no page
+    called it**. A reader who opened their reading met the old door and nothing else, so from the
+    reader's side an interpretation nobody can navigate to is indistinguishable from one that was
+    never written. This block carries :func:`fate_reader.bazi_reading.build`'s cards, in the same
+    three-level shape as every other card in the payload.
+
+    **It degrades rather than raises.** A Bát Tự section that failed to build must not take the Tử
+    Vi reading with it — the reader would lose a working report to gain nothing — so the failure
+    path returns the old door and says plainly that the section is unavailable. That is also why the
+    catch is broad: this is presentation of an optional section, and the one outcome that is not
+    acceptable here is an exception escaping into a route that was serving fine without it.
+    """
+    block = {
+        "id": bazi_reading.SECTION_ID,
+        "title": bazi_reading.SECTION_TITLE,
+        "lede": bazi_reading.SECTION_LEDE,
+        "note": "",
+        "openLabel": "Xem bản luận Bát Tự →",
+        "cards": [],
+        "cardIds": [],
+        "available": False,
+    }
+    try:
+        built = bazi_reading.build(chart)
+    except Exception:  # noqa: BLE001 — see the docstring; an optional section may not break a route
+        block["note"] = vocab.status_sentence("NO_DIRECT_CORRESPONDENCE")
+        return block
+    block.update({
+        "cards": built.get("cards", []),
+        "cardIds": built.get("cardIds", []),
+        "available": bool(built.get("cards")),
+        "dungThan": built.get("dungThan", {}),
+        "policyRefs": built.get("policyRefs", []),
+    })
+    if not block["available"]:
+        block["note"] = vocab.status_sentence("NO_DIRECT_CORRESPONDENCE")
+    return block
+
+
 def build(chart: dict, *, year: int | None = None, decade_index: int | None = None,
           report: dict | None = None) -> UserReading:
     """The ``USER_READING_MODE`` model for one chart.
@@ -2052,12 +2102,7 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
             "lede": "Cách trình bày truyền thống, dành cho người muốn xem trực tiếp.",
             "openLabel": "Xem lá số 12 cung",
         },
-        bazi_access={
-            "id": "bazi", "title": "Bát Tự",
-            "lede": "Hệ Bát Tự được xem song song với Tử Vi.",
-            "note": vocab.status_sentence("NO_DIRECT_CORRESPONDENCE"),
-            "openLabel": "Xem chi tiết Bát Tự →",
-        },
+        bazi_access=_bazi_access(chart),
         methodology_access=_methodology(doc, chart),
         evidence=evidence,
     )
@@ -2130,6 +2175,43 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
         {"id": sid, "title": title, "cardIds": by_section[sid]}
         for sid, title in SECTION_TITLES if by_section[sid]
     ]
+
+    # §23/§24 — the Bát Tự reading joins the feed as its own section rather than as a second kind of
+    # surface. The cards were already built for ``baziAccess``; putting the same objects in
+    # ``extra_cards`` and naming them in a section is all the client needs, because the feed renderer
+    # looks every card up by id and the nav builds its links from the sections. A new section is
+    # data, which is why this is here and not in the JS.
+    bazi_cards = (reading.bazi_access or {}).get("cards") or []
+    if bazi_cards:
+        for card in bazi_cards:
+            card["eyebrow"] = card.get("eyebrow") or bazi_reading.SECTION_TITLE
+        reading.extra_cards = extra_cards + bazi_cards
+        reading.feed_cards = feed_cards + bazi_cards
+        reading.sections.append({
+            "id": bazi_reading.SECTION_ID, "title": bazi_reading.SECTION_TITLE,
+            "cardIds": [c["id"] for c in bazi_cards],
+        })
+
+    # §21/M3 — level 3 is not in the level-1 payload, for the Bát Tự cards exactly as for every
+    # other card. Each card's basis moves into the evidence store (which never ships) and the card
+    # keeps a stub the client turns into one ``/api/user-reading/evidence`` call. Shipping it inline
+    # would be smaller on the wire and is still the wrong trade: a panel that is merely hidden costs
+    # first paint and still has to be scrolled past in a screen reader.
+    for card in bazi_cards:
+        basis = card.get("evidence") or {}
+        if basis.get("groups"):
+            reading.evidence[card["id"]] = {
+                "topicTitle": card.get("title", ""),
+                "title": basis.get("title", ""),
+                "intro": basis.get("intro", ""),
+                "facetsTitle": "", "facets": [],
+                "groups": basis.get("groups", []),
+                "deferredTitle": "", "deferredIntro": "", "deferred": [],
+                "methodTitle": basis.get("methodTitle", ""),
+                "method": basis.get("method", []),
+            }
+        card["evidence"] = {"available": bool(basis.get("groups")), "id": card["id"],
+                            "label": basis.get("label", "")}
     return reading
 
 
