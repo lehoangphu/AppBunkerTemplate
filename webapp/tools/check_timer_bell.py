@@ -9,7 +9,10 @@ quietly:
   after it, so the next timer still starts the instant this one runs out — a regression here shows
   up as a chain that is simply a bit longer than it should be, or as a sound nobody hears;
 * the sound is **per timer and optional** — `none` really is silent, and a different choice really
-  is a different sound.
+  is a different sound;
+* the temple bell is a **recording**, and the synthesised voice is still there behind it — the
+  fallback is the whole reason the recording is safe to depend on, and it is invisible from the
+  code: both paths end in "a bell rang", and only what they *build* tells them apart.
 
 So the page is driven in a real browser. Chrome is spoken to straight over the DevTools protocol
 because this machine's npm registry needs credentials, which puts jsdom and Playwright out of
@@ -56,8 +59,16 @@ INTRO_RATE = 0.78
 STEP_INTRO_MAX = 500
 # How many oscillators one strike of each voice builds: two per partial, once per strike. They are
 # what tells the sounds apart from the outside — a wrong count means the wrong sound was played.
+#
+# The temple bell is **played from a recording**, so its own count is what the *fallback* builds:
+# a cue that rings with 18 oscillators means the mp3 never arrived and the synthesised voice stood
+# in for it. A recorded cue builds one buffer source and no oscillators at all, which is exactly how
+# section 4 tells the two apart — and section 16 blocks the fetch to prove the fallback still rings.
 TEMPLE_OSCILLATORS = 9 * 2
 CHIME_OSCILLATORS = 4 * 2 * 4
+# The key the prelude reads to make the recording unreachable, so the fallback can be driven without
+# taking the network away from anything else the page fetches.
+BLOCK_SAMPLE_KEY = "tm-check-block-sample"
 
 # Three timers, which is the smallest chain that covers every path: one long enough to have a real
 # ten-second cue *inside* it and an introduction to be read over, one with the sound turned off, and
@@ -94,6 +105,14 @@ PRELUDE = """
   const realFetch = window.fetch.bind(window);
   window.fetch = function (input, init) {
     const url = (typeof input === "string") ? input : (input && input.url) || "";
+    // The recorded bell, taken away on demand so the synthesised fallback can be driven. Keyed off
+    // localStorage rather than a window flag because it has to survive the navigation that arms it —
+    // the recording is fetched as the page settles, long before any test statement could run.
+    if (url.indexOf("/static/audio/") >= 0
+        && window.localStorage.getItem("tm-check-block-sample") === "1") {
+      window.__audio.samplesBlocked += 1;
+      return Promise.reject(new TypeError("blocked by the test"));
+    }
     if (url.indexOf("/timer/config") === -1) {
       return realFetch(input, init);
     }
@@ -146,7 +165,14 @@ PRELUDE = """
   });
 
   // The real Web Audio graph is used, only counted: the bell is judged by what it builds.
-  window.__audio = { contexts: 0, oscillators: 0, buffers: 0, stops: 0 };
+  //
+  // `buffers` and `stops` now matter as much as `oscillators`, because the temple bell is a
+  // recording: it builds one buffer source and no oscillators, where the synthesised fallback builds
+  // eighteen oscillators and a strike transient. `decoded` is what makes the recorded path testable
+  // without a race — the mp3 is fetched as the page settles and decoded on the first gesture, so a
+  // test that advanced the clock straight to the cue would sometimes measure the fallback instead.
+  window.__audio = { contexts: 0, oscillators: 0, buffers: 0, stops: 0, decoded: 0,
+                     samplesBlocked: 0 };
   const Ctx = window.AudioContext || window.webkitAudioContext;
   window.AudioContext = function () {
     const ctx = new Ctx();
@@ -160,7 +186,27 @@ PRELUDE = """
       return node;
     };
     const buf = ctx.createBufferSource.bind(ctx);
-    ctx.createBufferSource = function () { window.__audio.buffers += 1; return buf(); };
+    ctx.createBufferSource = function () {
+      window.__audio.buffers += 1;
+      const node = buf();
+      // Counted here too, or "reset silences a sound that is still ringing" would pass for a
+      // synthesised bell and quietly stop meaning anything for a recorded one.
+      const stop = node.stop.bind(node);
+      node.stop = function (when) { window.__audio.stops += 1; return stop(when); };
+      return node;
+    };
+    const decode = ctx.decodeAudioData.bind(ctx);
+    ctx.decodeAudioData = function (bytes, ok, fail) {
+      // Chrome answers both ways, so the count is guarded: one decode is one decode.
+      let counted = false;
+      const mark = function () {
+        if (!counted) { counted = true; window.__audio.decoded += 1; }
+      };
+      const out = decode(bytes, function (b) { mark(); if (ok) { ok(b); } },
+                         function (e) { if (fail) { fail(e); } });
+      if (out && typeof out.then === "function") { out.then(mark, function () {}); }
+      return out;
+    };
     return ctx;
   };
   window.webkitAudioContext = window.AudioContext;
@@ -251,6 +297,21 @@ def find_browser() -> str:
     raise SystemExit("No Chrome or Edge found; this check needs one of them.")
 
 
+async def wait_for_sample(cdp, tries: int = 60) -> bool:
+    """Block until the recorded bell has been decoded, so a cue is measured, not raced.
+
+    The mp3 is fetched as the page settles and decoded on the first gesture — both real-time, while
+    the test's clock is frozen. Without this, advancing straight to the cue would sometimes catch the
+    synthesised fallback and report a *correct* app as the wrong sound.
+    """
+    for _ in range(tries):
+        state = await cdp.state()
+        if state["audio"]["decoded"] >= 1:
+            return True
+        await asyncio.sleep(0.25)
+    return False
+
+
 async def run(cdp):
     print(f"\n1. {PAGE} loads, and every timer carries an introduction and a sound")
     state = await cdp.state()
@@ -299,6 +360,8 @@ async def run(cdp):
     check("the first timer is running", "Bước 1/3" in state["nowLabel"], state["nowLabel"])
     check("and nothing has sounded yet", state["audio"]["oscillators"] == 0,
           str(state["audio"]["oscillators"]))
+    check("the recorded bell was decoded on the first gesture", await wait_for_sample(cdp),
+          "decodeAudioData never resolved")
 
     print("\n3. Eleven seconds from the end, the timer is still silent")
     await cdp.advance(14)
@@ -307,14 +370,15 @@ async def run(cdp):
           str(state["audio"]["oscillators"]))
     check("and the run head is not marked closing", "is-closing" not in state["runClass"],
           state["runClass"])
+    buffers_before = state["audio"]["buffers"]
 
-    print("\n4. Ten seconds from the end, the temple bell rings inside the timer")
+    print("\n4. Ten seconds from the end, the recorded temple bell rings inside the timer")
     await cdp.advance(1.5)
     state = await cdp.state()
-    check("a bell was struck, not a beep", state["audio"]["oscillators"] == TEMPLE_OSCILLATORS,
-          str(state["audio"]["oscillators"]))
-    check("with a strike transient", state["audio"]["buffers"] >= 1,
-          str(state["audio"]["buffers"]))
+    check("the recording was played", state["audio"]["buffers"] - buffers_before == 1,
+          str(state["audio"]["buffers"] - buffers_before))
+    check("and nothing was synthesised to stand in for it",
+          state["audio"]["oscillators"] == 0, str(state["audio"]["oscillators"]))
     check("the timer is still the one running", "Bước 1/3" in state["nowLabel"],
           state["nowLabel"])
     check("it is still counting its own seconds down",
@@ -330,7 +394,9 @@ async def run(cdp):
     await cdp.advance(4)
     state = await cdp.state()
     check("still one bell five seconds later",
-          state["audio"]["oscillators"] == TEMPLE_OSCILLATORS, str(state["audio"]["oscillators"]))
+          state["audio"]["buffers"] - buffers_before == 1 and state["audio"]["oscillators"] == 0,
+          f'{state["audio"]["buffers"] - buffers_before} buffers, '
+          f'{state["audio"]["oscillators"]} oscillators')
 
     print("\n6. The next timer starts the instant this one ends — there is no pause")
     await cdp.advance(5.6)
@@ -408,12 +474,15 @@ async def run(cdp):
 
     print("\n12. The sound can be previewed and changed, and the choice is remembered")
     before = state["audio"]["oscillators"]
+    before_buffers = state["audio"]["buffers"]
     await cdp.js("document.querySelectorAll('.tm-item-sound-preview')[0].click()")
     await asyncio.sleep(0.3)
     state = await cdp.state()
     check("preview plays it without running the chain",
-          state["audio"]["oscillators"] - before == TEMPLE_OSCILLATORS,
-          str(state["audio"]["oscillators"] - before))
+          state["audio"]["buffers"] - before_buffers == 1
+          and state["audio"]["oscillators"] == before,
+          f'{state["audio"]["buffers"] - before_buffers} buffers, '
+          f'{state["audio"]["oscillators"] - before} oscillators')
     check("and the chain is still idle", state["nowLabel"] == "Chưa chạy", state["nowLabel"])
     await cdp.js("""(() => {
       const sel = document.querySelectorAll('.tm-item-sound-select')[1];
@@ -481,6 +550,41 @@ async def run(cdp):
           [item["rate"] for item in state["spoken"]][-2:] == [1, INTRO_RATE],
           json.dumps([item["rate"] for item in state["spoken"]]))
     check("still no errors", state["errors"] == [], str(state["errors"]))
+
+    print("\n16. With the recording unreachable, the synthesised bell still rings")
+    # The one thing that makes shipping an audio file safe: a cue that is a slightly different bell
+    # is still a cue, while a cue that is silence is the feature gone. A page opened offline, a
+    # deploy mid-fetch and a browser that will not decode mp3 all land here, and none of them can be
+    # told apart from the outside except by what the page builds.
+    await cdp.js(f"window.localStorage.setItem({json.dumps(BLOCK_SAMPLE_KEY)}, '1')")
+    await cdp.js("""(() => {
+      const box = document.getElementById('tm-intro');
+      box.value = '';
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    })()""")
+    await asyncio.sleep(0.2)
+    await cdp.call("Page.navigate", {"url": PAGE})
+    await asyncio.sleep(2.5)
+    await cdp.js("document.getElementById('tm-start').click()")
+    await asyncio.sleep(0.6)
+    state = await cdp.state()
+    check("the page still loads and runs", "Bước 1/3" in state["nowLabel"], state["nowLabel"])
+    before = state["audio"]["oscillators"]
+    before_buffers = state["audio"]["buffers"]
+    await cdp.advance(15.5)
+    state = await cdp.state()
+    check("the recording was refused", state["audio"]["samplesBlocked"] >= 1,
+          str(state["audio"]["samplesBlocked"]))
+    check("nothing was decoded", state["audio"]["decoded"] == 0,
+          str(state["audio"]["decoded"]))
+    check("and the synthesised bell rang in its place",
+          state["audio"]["oscillators"] - before == TEMPLE_OSCILLATORS,
+          str(state["audio"]["oscillators"] - before))
+    check("with its strike transient", state["audio"]["buffers"] - before_buffers >= 1,
+          str(state["audio"]["buffers"] - before_buffers))
+    check("the run head is marked closing", "is-closing" in state["runClass"], state["runClass"])
+    check("and a missing recording is not an error", state["errors"] == [], str(state["errors"]))
+    await cdp.js(f"window.localStorage.removeItem({json.dumps(BLOCK_SAMPLE_KEY)})")
 
 
 async def main() -> int:

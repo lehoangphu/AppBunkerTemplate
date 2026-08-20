@@ -4,7 +4,7 @@ A chain of countdowns that run one after another. You build a list of timers, ad
 its `+` / `−` buttons, optionally type an **introduction** to be read aloud first, press **Start**
 once, and the app reads the introduction and then walks the chain: each timer is **announced out
 loud** as it begins, **its own introduction is read slowly**, and **ten seconds before it runs out
-it plays a sound** — a temple bell by default, choosable per timer, and switchable off. When the
+it plays a sound** — a recorded temple bell by default, choosable per timer, and switchable off. When the
 last timer runs out the chain ends on **closing words** you typed, shown on the run head and read
 aloud. Chains can
 be saved by purpose — yoga, meditation, a workout — reopened later, and **browsed**: **Của bạn /
@@ -53,6 +53,7 @@ webapp/timer/
   templates/timer/index.html  the page
   static/css/timer.css        every rule prefixed `tm-`
   static/js/timer.js          the whole app: chain editing, the run engine, Yours and Explore
+  static/audio/temple-bell.mp3  the recorded đại hồng chung the default cue plays (94 KB, 10.008 s)
 ```
 
 **There is no `presets.py`.** Timer used to ship seven built-in chains in code; they were removed
@@ -64,7 +65,7 @@ Verified by twelve dev-only checks, none of them in `requirements.txt`:
 | ---- | ------ | ------ |
 | `webapp/tools/check_timer_name.py` | the **chain's name**: one box and no second control, it being visibly larger and bolder than the ordinary fields, the placeholder saying what it is in the current language, editing after focus, the edit reaching `localStorage` only when focus leaves, the confirmation appearing only on a real change, Enter committing, the name surviving a reload, and Save committing a pending edit before it reads it | Playwright |
 | `webapp/tools/check_timer_intro.py` | the **chain's** introduction: the chain waiting for it, Skip, Reset, a silent engine, no engine at all | Playwright |
-| `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing sound**: the reading order and rates, the sound landing ten seconds before the end and only once, `none` being silent, a different choice being a different sound, no stacked sounds after a long sleep, Reset silencing it, and the choice surviving a reload | Chrome over the DevTools protocol |
+| `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing sound**: the reading order and rates, the sound landing ten seconds before the end and only once, `none` being silent, a different choice being a different sound, no stacked sounds after a long sleep, Reset silencing it, the choice surviving a reload — and that the temple cue is the **recording** (one buffer source, no oscillators) while a blocked fetch still rings the **synthesised** bell (18 oscillators) with no error | Chrome over the DevTools protocol |
 | `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, a 502 falling back to the device voice without retrying every sentence, no engine at all | Playwright |
 | `webapp/tools/check_timer_ios_audio.py` | the **iOS audio session**: the `playback` session claimed on the Start gesture, a context iOS has interrupted falling back to the device voice with nothing started on it, a healthy context still using Azure, and returning to the page or tapping it resuming the session | Playwright |
 | `webapp/tools/check_timer_fullscreen.py` | **full-screen editing** of both introduction boxes: the overlay filling the viewport and covering the pinned chrome, what is typed being saved, Exit and Escape restoring the page, a redraw never stranding the scroll lock, the label following the language, and the safe-area insets | Playwright |
@@ -297,7 +298,7 @@ from — one fixed sound is either right for what you are doing or an irritation
 | id | Vietnamese | English | What it is |
 | -- | ---------- | ------- | ---------- |
 | `none` | Không có | None | Silence, and **no vibration either** |
-| `temple` | Chuông chùa | Temple bell | The default. A **đại hồng chung** — 196 Hz prime over a 98 Hz hum, ten seconds; its decay ends on the finish |
+| `temple` | Chuông chùa | Temple bell | The default, and the one sound that is a **recording**: a ten-second **đại hồng chung** supplied by the app's owner. Its decay ends on the finish |
 | `bowl` | Chuông xoay | Singing bowl | 320 Hz, nine seconds, near-harmonic, slow swell, almost no strike |
 | `handbell` | Chuông nhỏ | Small bell | 660 Hz, three seconds. The one for a timer a ten-second tail would outlast |
 | `chime` | Chuông gió | Wind chime | Four tubes struck in turn over 1.3 s, pentatonic so no two clash |
@@ -322,7 +323,64 @@ A screen wake lock is requested while running and released on pause, finish or r
 `navigator.vibrate` is fired alongside each sound, with its own pattern — and **not at all** for
 `none`, because a "silent" timer that buzzes is not silent.
 
-#### The sounds are synthesised, not files
+#### One of them is a recording; the other five are synthesised
+
+**The temple bell plays `static/audio/temple-bell.mp3`.** Every other voice is built in Web Audio.
+That split is not an inconsistency — it is what each case is actually worth:
+
+| | The recording | The synthesis |
+| - | ------------- | ------------- |
+| What it is | 94 KB, 10.008 s, stereo 48 kHz, peak 0.48, struck 200 ms in | a partial series rendered on the fly, nothing to fetch |
+| Why | it is the sound that was asked for, and no model of a bell is the bell | five more recordings would be the best part of a megabyte for sounds nobody asked to be exact |
+
+`SAMPLES` in `timer.js` names the recorded voices — today, one — as `{url, gain}`. `playSound()`
+tries `playSample()` first and falls straight through to the synthesised voice when there is nothing
+decoded to play, so the two paths differ only in what they build:
+
+| | Oscillators | Buffer sources |
+| - | ----------- | -------------- |
+| the recording | 0 | 1 |
+| the synthesised temple bell | 18 | 1 (the strike transient) |
+
+That is exactly how `check_timer_bell.py` tells them apart from outside the page, and why it also
+counts `stop()` on a **buffer source** — otherwise "Reset silences a sound that is still ringing"
+would keep passing while meaning nothing.
+
+##### Three measured facts are why the swap costs nothing
+
+* **10.008 s long** — the cue's lead time to within 8 ms, so the tail still lands on the finish,
+  which is the property the synthesised voice's per-partial decay shares were built to produce. The
+  strike is 200 ms into the file and nothing is trimmed: clipping the onset of a struck bell is
+  audible, and 200 ms of lead is not.
+* **Peak 0.48**, so it is played at `gain: 1.5` — about the ceiling a synthesised strike reaches,
+  rather than being the one sound anybody has to change the volume for. Per-second RMS falls
+  0.075 → 0.008, i.e. it is still audible at the finish, which is the whole point of a ten-second
+  cue.
+* **94 KB.** The argument for synthesising was never about one file.
+
+##### Getting it there in time, and what happens when it is not
+
+The cue can fire **immediately** — a five-second timer is already inside the ten-second lead when it
+starts — so the recording cannot be fetched at the moment it is needed. Three things carry it:
+
+1. **Fetched once the page has settled** (`load`, then `requestIdleCallback`). Deliberately not
+   inline at load: the chain, the config and the saved lists are what the screen is waiting on.
+2. **Decoded on the first gesture**, from `ensureAudio()` — which is also where an iOS interruption
+   is recovered, so a context that comes back gets the bell back with it. `decodeAudioData`
+   *detaches* the buffer it is handed, so it is given a copy; otherwise one failed decode would lose
+   the recording for the rest of the session.
+3. **Kept by the service worker.** `/timer/static/**` is left to the network by design so app code
+   is never a version behind — right for code, wrong for a bell. The URLs are posted to the worker
+   as `{type: "cache-boot-assets"}` **from `SAMPLES` itself**, so what is cached cannot drift from
+   what is played.
+
+**The synthesised temple voice is kept, not replaced**, and it is what rings when none of that
+worked: a page opened offline before the worker had it, a fetch still in flight, a browser that will
+not decode mp3. A cue that is a slightly different bell is still a cue; a cue that is silence is the
+feature gone, and this is a sound someone lying on a mat with their eyes shut is relying on.
+`check_timer_bell.py` §16 blocks the fetch and proves the fallback still rings, with no error.
+
+#### The synthesised voices
 
 A struck bronze bell is a set of **inharmonic** partials over a long decay, so each voice is built
 as one: a fundamental, a list of `{ratio, gain, decay}` partials, an attack, and a short filtered
@@ -352,24 +410,34 @@ Four details are load-bearing, and each is a way the same ten seconds can sound 
   fixed `0.0001` every partial used to ramp to spends 64 dB — a bell nobody can hear for the last
   third of its life.
 
-They are synthesised rather than shipped as audio files because six ten-second recordings would be
-around a megabyte fetched over the network at exactly the moment the app must not be waiting for
-anything, and because the app has no other assets to keep in step with a cache version.
+They are synthesised rather than shipped as audio files because five more ten-second recordings
+would be close to a megabyte fetched over the network at exactly the moment the app must not be
+waiting for anything. One 94 KB file, warmed while the page is idle and kept by the service worker,
+is a different proposition — see above.
 
-##### The temple bell is modelled on a recording, not cut from one
+##### The temple bell used to be modelled on the recording; now it *is* the recording
 
-The bell was asked for by name: **[Âm Thanh 1 Tiếng Chuông Chùa (Nhịp Nhanh – 10 Giây)](https://youtu.be/kS0A-vZ6hxI)**,
-one strike of a Vietnamese **đại hồng chung** lasting ten seconds — which is exactly the shape of
-this cue, and the reason the default sound is ten seconds long.
+The bell was asked for by name: **Âm Thanh 1 Tiếng Chuông Chùa (Nhịp Nhanh – 10 Giây)**, one strike
+of a Vietnamese **đại hồng chung** lasting ten seconds — which is exactly the shape of this cue, and
+the reason the default sound is ten seconds long.
 
-**The audio is not taken from that video, and must not be.** It is a third party's recording
-published on YouTube; extracting and redistributing it inside this app would be an infringement and
-a breach of YouTube's terms whatever it improved. What the recording is used for is a *reference* —
-the voice below was tuned against what it sounds like, which costs nothing and is not anyone's
-property:
+For a while the app could only *approximate* it. The reference was a third party's upload on
+YouTube, and extracting audio from it would have been an infringement whatever it improved, so the
+synthesised voice below was tuned against what it sounds like — which costs nothing and is not
+anyone's property.
 
-| Heard in the reference | What it is in the voice |
-| ---------------------- | ----------------------- |
+**The app's owner has since supplied the recording as a file**, through MasterBuilder, asking for it
+to be used, and `static/audio/temple-bell.mp3` is that upload byte for byte. The provenance of the
+asset is therefore the owner's, not this app's — and that is worth writing down rather than assuming,
+because the file arrived carrying the same title as the video the voice was modelled on. **If it
+turns out not to be licensed for redistribution, delete the mp3 and nothing else breaks**: the
+synthesised voice below is still in the code, still tested, and becomes the cue again the moment the
+file is not there. That is the property to preserve if this section is ever revisited.
+
+The tuning table is kept because the fallback is still what it describes:
+
+| Heard in the reference | What it is in the synthesised voice |
+| ---------------------- | ----------------------------------- |
 | A note far lower than a hand bell, and one that keeps ringing on its own after the clang | Hum at **0.5 × 196 = 98 Hz**, the loudest partial and the only one given the whole ten seconds; the prime is down to 7.2 s and everything above it under 4.2 s |
 | Bright for an instant, dark for the rest | Four upper inharmonic partials (2.55–6.20) at low gain, all gone inside 1.5 s |
 | The bell *blooms* — the low note swells in the moment after the hit rather than with it | Per-partial `attack`: 50 ms on the hum, 25 ms on the prime, 10–15 ms above, against 8 ms for the strike |
@@ -380,10 +448,11 @@ property:
 The earlier voice was a 220 Hz bell with a 7-partial series, a 12 ms attack on everything and a
 250 ms strike — a good small bell, and audibly a *small* one. Measured against it, the new tail is
 5–20× louder from four seconds on, and the strike is still the loudest moment of the ten seconds.
-**If it is ever re-tuned again, tune it against the reference by ear and change
+**If the fallback is ever re-tuned again, tune it against the recording by ear and change
 `check_timer_bell.py`'s `TEMPLE_OSCILLATORS` with it** (two oscillators per partial, so nine
-partials is 18): that count is what tells the sounds apart from outside the page, and a partial
-added without it turns a passing test into a failing one for no reason anybody will remember.
+partials is 18): that count is what §16 uses to prove the fallback rang rather than the recording,
+and a partial added without it turns a passing test into a failing one for no reason anybody will
+remember.
 
 ##### Two things about the envelope that were wrong for every voice, not just this one
 
@@ -1246,6 +1315,7 @@ sign-in through `webapp/auth.py`.
 | Database | `persists` | Saving is unavailable and says so, and **both Yours and Explore are empty** — there are no built-in chains to fall back on any more. Favourites go with them: there is nowhere to keep a star, so none is offered. **Every timer, the editor and the whole run engine still work**; they never touch the database. |
 | Google sign-in | `signIn` / `signedIn` | Saving is closed ("sign in to save a chain") and Yours says so instead of listing. **No star is offered and no favourites section is drawn** — a favourite belongs to a person, and there is nobody to keep one for. **Explore still works** — reading everyone's chains needs no identity, and every card simply draws no star. Nothing else changes. |
 | Web Audio | — | No closing sound, **and no Azure voice** — playback and the closing sound share one `AudioContext`, so the page falls back to the device's own `speechSynthesis` for everything spoken. Nothing else changes: the sound is played inside the timer, so the chain's timing does not depend on it, and the run head still marks the last ten seconds with `is-closing`. The picker still works and still saves the choice. |
+| `static/audio/temple-bell.mp3` | — | Offline before the service worker kept it, a fetch still in flight when the cue fires, a browser that will not decode mp3, or the file simply removed: the **synthesised** temple voice rings in its place. Nothing on screen changes, nothing is logged as an error, and the cue is still ten seconds long ending on the finish. Every other sound is unaffected because none of them is a file. |
 | Azure Speech | `voice` | Announcements, both introductions and the closing words are read by the **device's own voice** instead, exactly as the app sounded before. Nothing on screen changes and nothing is lost but the timbre. Same outcome for a single failed request, which stands the server voice down for 60 s. |
 | Web Speech | — | Nothing to fall back *to*. With Azure working, no difference at all. With **both** gone there is no spoken announcement, **neither introduction** and no spoken ending — the chain starts immediately and the page says why. The closing sound, the display and the run are unchanged, both introductions are still saved and still shown on screen, and **the closing words are still shown on the run head**. |
 | A natural device voice | — | Only reachable once Azure is already unavailable: whatever voice the engine has for the language is used, and both introductions and the closing words are still read, still slowly, just in a flatter voice. |
@@ -1641,13 +1711,19 @@ read.
   switch cannot be read from a page**, so the app cannot even say what is wrong — it looks like a
   broken app rather than a muted phone. Routing the voice through an `<audio>` element the way
   BookReader does would fix it on every iOS version, at the cost of that element's own quirks and a
-  second playback path to keep in step; the closing bells are synthesised and would still be muted.
+  second playback path to keep in step; the closing sounds go through Web Audio too — the recorded
+  temple bell as much as the five synthesised voices — and would still be muted.
 * **A locked iPhone runs nothing at all.** iOS freezes the page's timers while the screen is locked
   or Safari is backgrounded, so announcements for steps that elapse in the meantime are not spoken
   late — they are not spoken. The deadline-based clock means the *time* is still right on return and
   the chain lands on the correct step, but a chain listened to with the phone locked is a chain
   heard only at its start. The wake lock is what normally prevents this, and it is a request the
   system may refuse.
+* **The temple bell is a supplied file, and its licence is not something this repo can verify.** The
+  mp3 came from the app's owner through MasterBuilder, carrying the same title as the YouTube upload
+  the synthesised voice had been tuned against, and it is shipped byte for byte on the owner's say-so.
+  If it turns out not to be licensed for redistribution the fix is one deletion — the synthesised
+  voice is still there, still tested, and becomes the cue again with no other change.
 * **Every saved chain is public.** Saving publishes to Explore; there is no private or unlisted
   option, and no way to remove one from Explore except by deleting it. A per-chain visibility flag is
   the obvious next thing to want. **The share link inherits this exactly** — it is a link to

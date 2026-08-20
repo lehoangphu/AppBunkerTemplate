@@ -939,6 +939,10 @@
           resuming.catch(function () { /* no gesture yet; the caller falls back to the device voice */ });
         }
       }
+      // Every noise the app makes comes through here, so this is where the recorded cue is made
+      // ready: a context has just appeared (or come back from an iOS interruption), and the bell may
+      // be due ten seconds from now.
+      warmSamples(audioCtx);
       return audioCtx;
     } catch (_e) {
       return null;
@@ -1108,6 +1112,110 @@
     return SOUND_IDS.indexOf(value) >= 0 ? value : DEFAULT_SOUND;
   }
 
+  // --- The temple bell is the recording, not a model of it -------------------
+  // Every other voice above is synthesised, for the reasons given there. **The temple bell is not,
+  // any more.** The app's owner supplied the ten-second recording of a đại hồng chung that the
+  // synthesised voice had been tuned against by ear, so the default cue is now that recording and
+  // the synthesis is what plays when it cannot be.
+  //
+  // Three measured facts are why this is a swap rather than a trade:
+  //
+  //   * it is **10.008 s long** — the cue's lead time to within 8 ms — so its tail still lands on
+  //     the finish, which is the property the synthesised voice's per-partial decay shares exist to
+  //     produce. The strike is 200 ms into the file, so the bell is struck 200 ms after the cue;
+  //     nothing is trimmed, because clipping the onset of a struck bell is audible and 200 ms is not.
+  //   * it peaks at **0.48**, so `gain` lifts it to about the ceiling a synthesised strike reaches
+  //     rather than leaving it the one sound anybody has to change the volume for.
+  //   * it is **94 KB**. Six ten-second recordings would have been the megabyte that made
+  //     synthesising all of them right; that argument was never about *one* of them.
+  //
+  // **The synthesised voice is kept, not replaced.** It is what plays when the recording has not
+  // arrived — a first run that reaches the cue before the fetch lands, a page opened offline, a
+  // browser that will not decode mp3. A cue that is a slightly different bell is still a cue; a cue
+  // that is silence is the feature gone, and this is a sound someone lying on a mat is relying on.
+  const SAMPLES = {
+    temple: { url: BASE + "/static/audio/temple-bell.mp3", gain: 1.5 },
+  };
+  // Bounded for the same reason the voice fetch is: a request that never answers must never be able
+  // to hold anything back. Missing the deadline only means this cue is synthesised.
+  const SAMPLE_FETCH_TIMEOUT_MS = 12000;
+
+  const sampleBytes = new Map();    // id -> ArrayBuffer; needs no AudioContext, so it can start early
+  const sampleBuffers = new Map();  // id -> AudioBuffer; decoded as soon as there is a context
+  const sampleFetching = new Set();
+  const sampleDecoding = new Set();
+
+  /** Decode what `fetchSample` collected, once there is a context to decode with.
+   *
+   *  `decodeAudioData` **detaches** the ArrayBuffer it is given, so it is handed a copy — otherwise
+   *  one failed decode, or a context replaced after an iOS interruption, would leave nothing to try
+   *  again with and the recording would be gone for the rest of the session. */
+  function decodeSample(which, ctx) {
+    const bytes = sampleBytes.get(which);
+    if (!ctx || !bytes || sampleBuffers.has(which) || sampleDecoding.has(which)) {
+      return;
+    }
+    sampleDecoding.add(which);
+    const done = function (buffer) {
+      sampleDecoding.delete(which);
+      if (buffer) {
+        sampleBuffers.set(which, buffer);
+      }
+    };
+    try {
+      // The callback form as well as the promise, exactly as the voice path does it: Safari only
+      // grew the promise form recently and is a browser this app is used in.
+      const out = ctx.decodeAudioData(bytes.slice(0), done, function () { done(null); });
+      if (out && typeof out.then === "function") {
+        out.then(done, function () { done(null); });
+      }
+    } catch (_e) {
+      done(null);
+    }
+  }
+
+  /** The bytes for one sample, fetched at most once. It never rejects into anything: a failure
+   *  simply leaves the id undecoded, and every cue falls through to the synthesised voice. */
+  function fetchSample(which) {
+    const spec = SAMPLES[which];
+    if (!spec || sampleBytes.has(which) || sampleFetching.has(which)) {
+      return;
+    }
+    sampleFetching.add(which);
+    const controller = (typeof window.AbortController === "function") ? new window.AbortController() : null;
+    const timer = window.setTimeout(function () {
+      if (controller) { try { controller.abort(); } catch (_e) { /* ignore */ } }
+    }, SAMPLE_FETCH_TIMEOUT_MS);
+    fetch(spec.url, controller ? { signal: controller.signal } : undefined)
+      .then(function (res) {
+        if (!res.ok) {
+          throw new Error("sample " + res.status);
+        }
+        return res.arrayBuffer();
+      })
+      .then(function (bytes) {
+        sampleBytes.set(which, bytes);
+        // Decode straight away if a context already exists, rather than waiting for the next call
+        // into `ensureAudio` — which, mid-run, may not come before the cue does.
+        decodeSample(which, audioCtx);
+      })
+      .catch(function () { /* synthesised instead; never fatal, never silent */ })
+      .then(function () {
+        window.clearTimeout(timer);
+        sampleFetching.delete(which);
+      });
+  }
+
+  /** Get each sample as far as it can go: the bytes need no gesture, the decode needs a context.
+   *  Called once the page has settled and again from `ensureAudio`, because the cue can fire within
+   *  ten seconds of Start and must not be waiting on a network round trip when it does. */
+  function warmSamples(ctx) {
+    Object.keys(SAMPLES).forEach(function (which) {
+      fetchSample(which);
+      decodeSample(which, ctx);
+    });
+  }
+
   function stepSound(step) {
     return soundId(step && step.sound);
   }
@@ -1215,6 +1323,33 @@
     }
   }
 
+  /** Play the recording for `which`, if one is decoded and ready. Returns whether it did, so
+   *  `playSound` can fall through to the synthesised voice when it did not. */
+  function playSample(which, ctx) {
+    const spec = SAMPLES[which];
+    const buffer = spec && sampleBuffers.get(which);
+    if (!buffer) {
+      return false;
+    }
+    try {
+      const t0 = ctx.currentTime + 0.02;
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(spec.gain, t0);
+      master.connect(ctx.destination);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(master);
+      source.start(t0);
+      // The same shape the synthesised voice records, so `stopSound()` silences a recording exactly
+      // as it silences a bell: pause and reset must not leave ten seconds ringing over them.
+      soundVoice = { master: master, nodes: [source] };
+      return true;
+    } catch (_e) {
+      // Never let a sample that will not start cost the cue: the synthesised voice is right here.
+      return false;
+    }
+  }
+
   /** Play one of `SOUNDS`. `"none"` — and an unknown id — is silence, including no vibration. */
   function playSound(which) {
     const spec = SOUNDS[which];
@@ -1229,6 +1364,10 @@
       return;
     }
     stopSound();
+    // The recording when there is one, the voice modelled on it when there is not.
+    if (playSample(which, ctx)) {
+      return;
+    }
     const t0 = ctx.currentTime + 0.02;
     const master = ctx.createGain();
     // The partials of a strike no longer all peak at the same instant — a voice may stagger them
@@ -3436,5 +3575,43 @@
     // it must not race the restore it is overriding.
     openSharedChain();
   });
+
+  // The recorded temple bell, made ready without getting in front of anything the screen is waiting
+  // for. Two separate things, in this order:
+  //
+  //   * **fetch it once the page has settled**, so that pressing Start on a five-second timer —
+  //     whose cue fires immediately — still rings the recording instead of falling back to the
+  //     synthesised voice. It is deliberately not fetched inline at load: the chain, the config and
+  //     the saved lists are what the page is waiting on, and 94 KB of audio must not be ahead of
+  //     them. `ensureAudio` warms it again on the Start click, which covers a page opened and left.
+  //   * **ask the service worker to keep it**, because `/timer/static/**` is left to the network by
+  //     design so app code is never a version behind. That is right for code and wrong for a bell:
+  //     one-load-stale costs a recording nothing, and the alternative is a cue that quietly reverts
+  //     to synthesis the moment the network does. The URLs come from `SAMPLES`, the same place the
+  //     player reads them from, so what is cached cannot drift from what is played.
+  (function readyRecordedSounds() {
+    const warm = function () {
+      const idle = window.requestIdleCallback;
+      if (typeof idle === "function") {
+        idle(function () { warmSamples(audioCtx); }, { timeout: 3000 });
+      } else {
+        window.setTimeout(function () { warmSamples(audioCtx); }, 800);
+      }
+      if (!navigator.serviceWorker) {
+        return;
+      }
+      const urls = Object.keys(SAMPLES).map(function (which) { return SAMPLES[which].url; });
+      navigator.serviceWorker.ready.then(function (reg) {
+        if (reg && reg.active) {
+          reg.active.postMessage({ type: "cache-boot-assets", urls: urls });
+        }
+      }).catch(function () { /* no worker: the HTTP cache and the synthesised voice still cover it */ });
+    };
+    if (document.readyState === "complete") {
+      warm();
+    } else {
+      window.addEventListener("load", warm, { once: true });
+    }
+  })();
 })();
 
