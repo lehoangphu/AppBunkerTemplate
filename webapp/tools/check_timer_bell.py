@@ -86,6 +86,24 @@ PRELUDE = """
   const frozen = Date.now();
   Date.now = () => frozen + window.__offset;
 
+  // Timer now speaks with Azure and keeps `speechSynthesis` as the fallback, so without this the
+  // stub below would never be reached and every utterance assertion would be a no-op. Reporting
+  // `voice: false` is not a fiction invented for the test — it is what the app really does wherever
+  // Speech is unconfigured, and the device-voice path is what this file was written to pin down.
+  // The Azure path has its own check in `check_timer_voice.py`.
+  const realFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    const url = (typeof input === "string") ? input : (input && input.url) || "";
+    if (url.indexOf("/timer/config") === -1) {
+      return realFetch(input, init);
+    }
+    return realFetch(input, init).then((res) => res.json()).then((body) => {
+      body.voice = false;
+      return new Response(JSON.stringify(body),
+                          { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+  };
+
   window.__spoken = [];
   window.__cancels = 0;
   // `speechSynthesis` is a read-only accessor on window, so a plain assignment is silently ignored

@@ -689,10 +689,144 @@
   // --- Speaking the start of a timer -----------------------------------------
   // A chain is watched from a mat, a kitchen or a treadmill, where the screen is often not being
   // looked at, so the start of every timer is also *said* — in whichever language the interface is
-  // in, with the timer's own name and its length. Web Speech is used rather than a server voice
-  // because it needs no network, no key and no latency, and it is absent on some browsers, in
-  // which case the app is exactly as it was before.
+  // in, with the timer's own name and its length.
+  //
+  // **The voice is Azure AI Speech, synthesised on the server and played as ordinary audio.** It
+  // used to be the browser's own `speechSynthesis`, chosen because it needs no network, no key and
+  // no latency — but the cost of that trade was the whole feature. On most phones the default is
+  // the old formant synthesiser, which reads a paragraph of Vietnamese in a flat robotic register,
+  // so an introduction someone wrote to set the tone of a session was being read by the worst voice
+  // on the device.
+  //
+  // Web Speech is kept as the **fallback**, per utterance. Speech unconfigured on the server, a
+  // network that drops mid-chain or a 502 must cost the listener the timbre of the voice and
+  // nothing else: a chain that stops talking is a chain someone stops trusting.
   const SPEECH_LANG = { vi: "vi-VN", en: "en-US" };
+
+  // A fetch that never answers must not be able to hold a chain back, so it is bounded — and one
+  // failure stands the server voice down for a minute rather than paying that bound on every
+  // chunk. A blip then costs the rest of a reading its timbre; it can never cost it its timing.
+  const VOICE_FETCH_TIMEOUT_MS = 12000;
+  const VOICE_STANDDOWN_MS = 60000;
+  // Decoded audio, keyed by request URL. Announcements repeat on every run of a chain, so this is
+  // what makes the second run speak with no network at all — the browser's own HTTP cache backs it
+  // up for a week besides.
+  const VOICE_CACHE_MAX = 60;
+
+  let serverVoice = false;
+  let serverVoiceFailedAt = 0;
+  let voiceSource = null;
+  const voiceCache = new Map();
+
+  function serverVoiceReady() {
+    return serverVoice
+      && !!audioCtx
+      && (Date.now() - serverVoiceFailedAt) > VOICE_STANDDOWN_MS;
+  }
+
+  function voiceUrl(text, style) {
+    return BASE + "/api/tts?lang=" + encodeURIComponent(lang)
+      + "&style=" + encodeURIComponent(style || "announce")
+      + "&text=" + encodeURIComponent(text);
+  }
+
+  /** The decoded audio for one line, fetched at most once. Rejects on anything at all — every
+   *  caller falls back to the device's own voice rather than going quiet. */
+  function voiceBuffer(text, style) {
+    const ctx = audioCtx;
+    if (!ctx) {
+      return Promise.reject(new Error("no audio context"));
+    }
+    const url = voiceUrl(text, style);
+    const cached = voiceCache.get(url);
+    if (cached) {
+      return cached;
+    }
+    const controller = (typeof window.AbortController === "function") ? new window.AbortController() : null;
+    const timer = window.setTimeout(function () {
+      if (controller) { try { controller.abort(); } catch (_e) { /* ignore */ } }
+    }, VOICE_FETCH_TIMEOUT_MS);
+    const pending = fetch(url, controller ? { signal: controller.signal } : undefined)
+      .then(function (res) {
+        if (!res.ok) {
+          throw new Error("tts " + res.status);
+        }
+        return res.arrayBuffer();
+      })
+      .then(function (bytes) {
+        // The callback form as well as the promise: Safari only grew the promise form recently,
+        // and this is exactly the browser whose built-in voice we are trying to get away from.
+        return new Promise(function (resolve, reject) {
+          try {
+            const out = ctx.decodeAudioData(bytes, resolve, reject);
+            if (out && typeof out.then === "function") {
+              out.then(resolve, reject);
+            }
+          } catch (err) {
+            reject(err);
+          }
+        });
+      });
+    pending.then(function () { window.clearTimeout(timer); },
+                 function () { window.clearTimeout(timer); voiceCache.delete(url); });
+    if (voiceCache.size >= VOICE_CACHE_MAX) {
+      voiceCache.delete(voiceCache.keys().next().value);
+    }
+    voiceCache.set(url, pending);
+    return pending;
+  }
+
+  /** Warm the cache for a line that is about to be needed. Failures are the caller's problem when
+   *  it gets there, not now, so nothing is reported here. */
+  function prefetchVoice(chunk) {
+    if (!chunk || !serverVoiceReady()) {
+      return;
+    }
+    voiceBuffer(chunk.text, chunk.style).catch(function () { /* handled when it is played */ });
+  }
+
+  function stopServerVoice() {
+    const source = voiceSource;
+    voiceSource = null;
+    if (source) {
+      try { source.onended = null; } catch (_e) { /* ignore */ }
+      try { source.stop(); } catch (_e) { /* already stopped */ }
+    }
+  }
+
+  /** Speak one line with the server voice. `onEnd` runs when it finishes, `onFail` when it could
+   *  not be spoken at all — and `onFail` is not an error path, it is the fallback path. */
+  function playServerVoice(text, style, isStale, onEnd, onFail) {
+    const ctx = audioCtx;
+    if (!ctx) {
+      onFail();
+      return;
+    }
+    voiceBuffer(text, style).then(function (buffer) {
+      if (isStale()) {
+        return;
+      }
+      stopServerVoice();
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.onended = function () {
+        if (voiceSource === source) {
+          voiceSource = null;
+        }
+        onEnd();
+      };
+      voiceSource = source;
+      source.start();
+    }).catch(function () {
+      // One failure stands the server voice down; the listener keeps their chain, in the device's
+      // own voice, and the next chain tries the good one again.
+      serverVoiceFailedAt = Date.now();
+      if (!isStale()) {
+        onFail();
+      }
+    });
+  }
 
   function speechSynth() {
     try {
@@ -744,7 +878,28 @@
     return bestScore >= 0 ? best : null;
   }
 
+  // Bumped by every announcement, so one whose audio is still being fetched when the next timer
+  // starts is dropped on arrival instead of talking over it.
+  let sayToken = 0;
+
   function say(text) {
+    if (!text) {
+      return;
+    }
+    sayToken += 1;
+    const mine = sayToken;
+    if (serverVoiceReady()) {
+      stopSpeech();
+      playServerVoice(text, "announce",
+                      function () { return mine !== sayToken; },
+                      function () { /* said */ },
+                      function () { sayWithDeviceVoice(text); });
+      return;
+    }
+    sayWithDeviceVoice(text);
+  }
+
+  function sayWithDeviceVoice(text) {
     const synth = speechSynth();
     if (!synth || !text) {
       return;
@@ -797,6 +952,7 @@
   }
 
   function stopSpeech() {
+    stopServerVoice();
     const synth = speechSynth();
     if (!synth) {
       return;
@@ -869,7 +1025,7 @@
       sentences.forEach(function (sentence) {
         splitLongChunk(sentence, INTRO_MAX_CHARS).forEach(function (piece) {
           if (piece) {
-            chunks.push({ text: piece, gap: INTRO_GAP_MS });
+            chunks.push({ text: piece, gap: INTRO_GAP_MS, style: "intro" });
           }
         });
       });
@@ -905,6 +1061,11 @@
       session.timeouts.forEach(function (id) { clearTimeout(id); });
       session.timeouts = [];
     }
+    // The device engine is deliberately left talking (the caller's next `speak()` needs to be the
+    // thing that cancels it, or Chrome drops the utterance queued behind the cancel). Audio has no
+    // such quirk and nothing later would silence it, so a buffer still playing is stopped here —
+    // otherwise the previous timer's introduction plays on over the new timer's announcement.
+    stopServerVoice();
   }
 
   /** Abandon the sequencer *and* silence the engine — for pause, reset and skip, where nothing is
@@ -918,20 +1079,31 @@
    *  nothing to read or no engine to read it, in which case `onDone` is never called and the caller
    *  carries on itself — speech is a capability that may only ever disable itself.
    *
-   *  Each chunk is `{text, gap, rate}`. The rate is per chunk because a timer's introduction is
-   *  read at `INTRO_RATE` but the announcement in front of it is not: putting them in one reading
-   *  is what keeps the watchdogs honest, since a chunk's watchdog starts when that chunk is
-   *  spoken, whereas two independent readings would have the second one's watchdog running while
-   *  the first was still talking. */
+   *  Each chunk is `{text, gap, rate, style}`. The pace is per chunk because a timer's introduction
+   *  is read slower than the announcement in front of it: putting them in one reading is what keeps
+   *  the watchdogs honest, since a chunk's watchdog starts when that chunk is spoken, whereas two
+   *  independent readings would have the second one's watchdog running while the first was still
+   *  talking. `rate` steers the device voice and `style` the server one — they are the same
+   *  instruction expressed in each engine's own units.
+   *
+   *  Each chunk is spoken by the server voice when there is one and by the device otherwise, and
+   *  the choice is made per chunk rather than per reading. A reading that started on Azure and
+   *  loses the network finishes in the device's voice instead of stopping mid-sentence. */
   function speakChunks(chunks, onDone) {
     const synth = speechSynth();
-    if (!synth || !chunks || !chunks.length) {
+    if ((!synth && !serverVoiceReady()) || !chunks || !chunks.length) {
       return false;
     }
     const done = onDone || function () {};
     const tag = SPEECH_LANG[lang] || SPEECH_LANG.vi;
     const session = { cancelled: false, finished: false, timeouts: [] };
+    // A pending announcement must not arrive in the middle of the reading that superseded it.
+    sayToken += 1;
     introSession = session;
+
+    function stale() {
+      return session.cancelled || session.finished;
+    }
 
     function finish() {
       if (session.cancelled || session.finished) {
@@ -965,32 +1137,49 @@
         session.timeouts.push(window.setTimeout(function () { speakChunk(index + 1); }, chunk.gap));
       }
 
-      try {
-        const u = new window.SpeechSynthesisUtterance(chunk.text);
-        u.lang = tag;
-        u.rate = chunk.rate || INTRO_RATE;
-        const voice = pickVoice(tag);
-        if (voice) {
-          u.voice = voice;
+      function withDeviceVoice() {
+        if (!synth) {
+          next();
+          return;
         }
-        u.onend = next;
-        u.onerror = next;
-        synth.speak(u);
-      } catch (_e) {
-        next();
-        return;
+        try {
+          const u = new window.SpeechSynthesisUtterance(chunk.text);
+          u.lang = tag;
+          u.rate = chunk.rate || INTRO_RATE;
+          const voice = pickVoice(tag);
+          if (voice) {
+            u.voice = voice;
+          }
+          u.onend = next;
+          u.onerror = next;
+          synth.speak(u);
+        } catch (_e) {
+          next();
+        }
+      }
+
+      const onServerVoice = serverVoiceReady();
+      if (onServerVoice) {
+        playServerVoice(chunk.text, chunk.style, stale, next, withDeviceVoice);
+        // Synthesise the next sentence while this one is still being spoken, so the gap between
+        // them stays the breath it is meant to be rather than a round trip to Azure.
+        prefetchVoice(chunks[index + 1]);
+      } else {
+        withDeviceVoice();
       }
 
       // `onend` is not guaranteed: a tab that is throttled, an engine that drops the queue, or a
       // voice that never loads all end in silence with no event. `advanced` makes both paths
-      // idempotent, so a late `onend` after the watchdog fired changes nothing.
+      // idempotent, so a late `onend` after the watchdog fired changes nothing. The server voice
+      // is given the fetch bound on top, because its silence can be a request still in flight.
+      const allowance = 4000 + (onServerVoice ? VOICE_FETCH_TIMEOUT_MS : 0);
       session.timeouts.push(window.setTimeout(function () {
         if (advanced || session.cancelled || session.finished) {
           return;
         }
-        try { synth.cancel(); } catch (_e2) { /* ignore */ }
+        stopSpeech();
         next();
-      }, Math.min(60000, speakingBudgetMs(chunk.text.length) * 2.5 + 4000)));
+      }, Math.min(75000, speakingBudgetMs(chunk.text.length) * 2.5 + allowance)));
     }
 
     // The ceiling below the per-chunk watchdogs: if the whole reading somehow stops progressing,
@@ -1004,12 +1193,17 @@
       finish();
     }, Math.min(INTRO_HARD_CEILING_MS, speakingBudgetMs(total) * 3 + 20000)));
 
+    // Whatever was talking is superseded, in either engine. This path is rare — nothing should be
+    // speaking when a run starts from idle.
+    stopServerVoice();
     try {
-      if (synth.speaking || synth.pending) {
+      if (synth && (synth.speaking || synth.pending)) {
+        // Same Chrome quirk as `say()`: an utterance queued in the same tick as a cancel is
         // Same Chrome quirk as `say()`: an utterance queued in the same tick as a cancel is
         // dropped. This is the ordinary path when one timer's reading supersedes the previous
         // timer's, which is why `announceStart` abandons the old session without silencing the
-        // engine — the cancel has to happen here, with the re-queue behind it.
+        // engine — the cancel has to happen here, with the re-queue behind it. Only the device
+        // voice needs the beat; audio is superseded by `stopServerVoice()` above.
         synth.cancel();
         session.timeouts.push(window.setTimeout(function () { speakChunk(0); }, 80));
         return true;
@@ -1017,7 +1211,9 @@
     } catch (_e) {
       /* fall through and just try to speak */
     }
-    // Spoken synchronously inside the Start click, which is what unlocks speech on a phone.
+    // Started synchronously inside the Start click. For the device voice that is what unlocks
+    // speech on a phone; for the server voice it is `ensureAudio()` in `startRun` that does it, and
+    // the fetch begins here.
     speakChunk(0);
     return true;
   }
@@ -1057,7 +1253,7 @@
       say(line);
       return;
     }
-    const chunks = [{ text: line, gap: INTRO_GAP_MS, rate: 1 }].concat(chunkIntro(intro));
+    const chunks = [{ text: line, gap: INTRO_GAP_MS, rate: 1, style: "announce" }].concat(chunkIntro(intro));
     if (!speakChunks(chunks)) {
       say(line);
     }
@@ -1614,7 +1810,7 @@
         acquireWakeLock();
         note(introNote, t("intro.reading"), false);
       } else {
-        note(introNote, (intro && !speechSynth()) ? t("intro.unavailable") : "", false);
+        note(introNote, (intro && !speechSynth() && !serverVoiceReady()) ? t("intro.unavailable") : "", false);
         beginChain();
       }
     }
@@ -1898,6 +2094,9 @@
         signIn: !!body.signIn,
         signedIn: !!body.signedIn,
       };
+      // The server voice is a capability like any other: false here and the page speaks with the
+      // device's own voice, exactly as it did before Azure was wired in.
+      serverVoice = !!body.voice;
     }
     renderFilter();
     renderExplore();

@@ -17,6 +17,10 @@ toggle).
 the list and read before anything runs, and the first countdown waits for it. A *timer's* is typed
 on that timer's own card and read as that timer starts, while it counts down.
 
+**Everything spoken is Azure AI Speech**, synthesised on the server and played as audio, with the
+browser's own voice kept as a per-utterance fallback — see
+[The voice is Azure's, not the device's](#the-voice-is-azures-not-the-devices).
+
 ---
 
 ## File map
@@ -25,6 +29,7 @@ on that timer's own card and read as that timer starts, while it counts down.
 webapp/timer/
   __init__.py                 blueprint (url_prefix=/timer, own static folder), registers the API
   api.py                      the JSON endpoints and the capability flags
+  voice.py                    Azure AI Speech: SSML, the voices, the retry and the in-process cache
   schema.py                   the two tables, created lazily
   store.py                    queries over them: yours / everyone's / upsert / delete / load counts
   timer.md                    this file
@@ -36,13 +41,21 @@ webapp/timer/
 **There is no `presets.py`.** Timer used to ship seven built-in chains in code; they were removed
 along with the Library tab. See [Yours and Explore](#yours-and-explore).
 
-Verified by three dev-only checks, none of them in `requirements.txt`:
+Verified by four dev-only checks, none of them in `requirements.txt`:
 
 | Tool | Covers | Driver |
 | ---- | ------ | ------ |
 | `webapp/tools/check_timer_intro.py` | the **chain's** introduction: the chain waiting for it, Skip, Reset, a silent engine, no engine at all | Playwright |
 | `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing sound**: the reading order and rates, the sound landing ten seconds before the end and only once, `none` being silent, a different choice being a different sound, no stacked sounds after a long sleep, Reset silencing it, and the choice surviving a reload | Chrome over the DevTools protocol |
+| `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, a 502 falling back to the device voice without retrying every sentence, no engine at all | Playwright |
 | `webapp/tools/check_timer_sort.py` | **Explore's ordering**: Latest by default, an unknown sort falling back to it, Popular ordered by load count, a load counted through the endpoint, loads surviving an overwrite and cleared by a delete | the Flask test client and a real database |
+
+**The two browser checks above `check_timer_voice.py` force `voice: false` on `/timer/config`**, by
+routing the response (Playwright) or wrapping `fetch` (CDP). That is not a fiction invented for
+them: it is what the app really does wherever Speech is unconfigured, and the device voice they were
+written to pin down is now the *fallback*. Without it their `speechSynthesis` stubs would never be
+reached and every utterance assertion would quietly become a no-op — a passing suite that tests
+nothing.
 
 Registered in `webapp/app.py` (`app.register_blueprint(timer_bp)`), listed in `webapp/registry.py`
 as a `SubApp` owned by `lequocan2001@gmail.com`, and given the PWA initials `TM` in `webapp/pwa.py`
@@ -240,34 +253,37 @@ each later one as the chain advances to it.
     and always says something, so a 0-second step is still *"0 giây"*. English pluralises
     (`speak.hour` vs `speak.hours`).
 * **The language is the interface language**, not the browser's or the device's: `SPEECH_LANG` maps
-  `vi → vi-VN` and `en → en-US`. A voice is only forced when the engine actually has one for that
-  language; assigning a wrong-language voice makes it read Vietnamese with English phonetics, which
-  is worse than letting `utterance.lang` steer the default.
-* **A natural voice is preferred.** `voiceScore()` ranks the candidates for that language and puts a
-  voice whose name contains *Natural*, *Neural*, *Premium* or *Enhanced* above even an exact region
-  match, then a non-`localService` voice above a device one. The older formant voices read a
-  paragraph of Vietnamese in a flat, robotic register, which is precisely what an introduction must
-  not sound like — and both introductions go through the same picker, so the chain's benefits too.
-* **Web Speech, not a server voice.** It needs no network, no key and no latency. `getVoices()` is
-  asked for once at load and again on `voiceschanged`, because most engines return an empty list
-  until they have loaded and the *first* announcement is the one that matters most.
-* **The first utterance is spoken from inside the Start click**, which is what unlocks speech on a
-  phone; every later announcement comes from a timer with no gesture behind it and would be blocked
-  had the engine never been used.
-* A `cancel()` immediately followed by `speak()` is dropped by Chrome, so when something is already
-  talking the new utterance is queued **80 ms** later. The closing sound does **not** stop a reading
-  — it plays *inside* the timer, ten seconds before the end, and a timer whose introduction is still
-  being read then has not finished with it. A reading is superseded by the **next timer's
-  announcement**, which is where it belongs.
-* **There are two teardowns, and using the wrong one is silent either way.** A chunked reading is
-  driven by each utterance's `onend`, and `synth.cancel()` *fires* `onend` on the utterance it
-  cancels — so cancelling alone does not stop a reading, it advances it, and the abandoned
-  introduction keeps arriving one sentence at a time over whatever replaced it.
-  * `abandonIntro()` marks the session cancelled and clears its timeouts, and **leaves the engine
-    talking**. `announceStart()` calls it, unconditionally, before either branch: the cancel then
-    happens inside `say()` / `speakChunks()`, which know to re-queue 80 ms behind it. Silencing the
-    engine here instead would make `synth.speaking` read false, that re-queue never happen, and the
-    new announcement be the one Chrome drops.
+  `vi → vi-VN` and `en → en-US`, and the same code selects the Azure voice server-side.
+* **The voice is Azure AI Speech, synthesised on the server.** See
+  [The voice is Azure's, not the device's](#the-voice-is-azures-not-the-devices) — this is the one
+  thing about the spoken side that changed, and it changed everything about how it sounds.
+* **The device's own voice is the fallback**, per utterance. When it is used, `voiceScore()` ranks
+  the candidates for that language and puts a voice whose name contains *Natural*, *Neural*,
+  *Premium* or *Enhanced* above even an exact region match, then a non-`localService` voice above a
+  device one. A voice is only forced when the engine actually has one for that language; assigning a
+  wrong-language voice makes it read Vietnamese with English phonetics, which is worse than letting
+  `utterance.lang` steer the default. `getVoices()` is asked for once at load and again on
+  `voiceschanged`, because most engines return an empty list until they have loaded.
+* **Speaking starts from inside the Start click.** For the device voice that click is what unlocks
+  speech on a phone; for the server voice it is `ensureAudio()` at the top of `startRun()` that does
+  it, and the first fetch begins in the same tick. Either way every later announcement comes from a
+  timer with no gesture behind it and would be blocked had nothing been played first.
+* A `cancel()` immediately followed by `speak()` is dropped by Chrome, so when the *device* voice is
+  already talking the new utterance is queued **80 ms** later; audio needs no such beat, and is
+  superseded by stopping its buffer. The closing sound does **not** stop a reading — it plays
+  *inside* the timer, ten seconds before the end, and a timer whose introduction is still being read
+  then has not finished with it. A reading is superseded by the **next timer's announcement**, which
+  is where it belongs.
+* **There are two teardowns, and using the wrong one is silent either way.** A chunked reading on the
+  device voice is driven by each utterance's `onend`, and `synth.cancel()` *fires* `onend` on the
+  utterance it cancels — so cancelling alone does not stop a reading, it advances it, and the
+  abandoned introduction keeps arriving one sentence at a time over whatever replaced it.
+  * `abandonIntro()` marks the session cancelled and clears its timeouts, and **leaves the device
+    engine talking** — but does stop any Azure buffer, which has no such quirk and which nothing
+    later would silence. `announceStart()` calls it, unconditionally, before either branch: the
+    cancel then happens inside `say()` / `speakChunks()`, which know to re-queue 80 ms behind it.
+    Silencing the engine here instead would make `synth.speaking` read false, that re-queue never
+    happen, and the new announcement be the one Chrome drops.
   * `stopIntro()` is that plus `stopSpeech()`, for **pause, reset and skip** — where nothing is
     going to be said next and the reading must simply stop.
 
@@ -275,7 +291,71 @@ each later one as the chain advances to it.
   `stopIntro()` at the end of every timer, which ended the reading ten seconds before the next
   announcement, so nothing was ever superseding anything in the same tick.
 * Speech is a nicety and never load-bearing: every call is wrapped, and a browser with no
-  `speechSynthesis` runs exactly as before.
+  `speechSynthesis` and no reachable Speech runs exactly as before.
+
+#### The voice is Azure's, not the device's
+
+Timer's announcements and both introductions are synthesised by **Azure AI Speech neural TTS** in
+`webapp/timer/voice.py` and played as ordinary audio through the same `AudioContext` the closing
+sound uses.
+The subscription key never leaves the server — the browser only ever talks to us and receives MP3
+bytes — and which Speech resource answers is `speech_pool`'s decision, so an unhealthy primary costs
+a moment rather than a silent session.
+
+It used to be the browser's own `speechSynthesis`, and the trade was written down here at the time:
+no network, no key, no latency, at the cost of "whatever voice the device happens to have". **That
+cost turned out to be the whole feature.** A chain is listened to with the screen face-down, so for
+those minutes the voice is the only thing the app is — and on most phones the default is the old
+formant synthesiser, which reads a paragraph of Vietnamese in a flat robotic register. An
+introduction someone wrote to set the tone of a session was being read by the worst voice on the
+device.
+
+**Which voices, and what "the latest model" actually means here.** Measured against the pool, not
+assumed:
+
+* The **HD tier** (`en-US-Ava:DragonHDLatestNeural` and its siblings) is **not served by either
+  pooled resource**. Both live in `centralus`, and every HD name is refused there with a bare `400` —
+  through the Speech resources and through a multi-service AI Foundry resource in the same region.
+  The region's voice list returns 556 voices and not one of them is HD.
+* So the newest generation actually reachable is **multilingual neural** for English
+  (`en-US-AvaMultilingualNeural`) and **native neural** for Vietnamese (`vi-VN-HoaiMyNeural`).
+  BookReader measured the multilingual voices at 94% intelligibility on Vietnamese against 93.5% for
+  the native ones, so they are the same tier of model; Vietnamese takes the native voice because
+  accent is the point of a native voice, not intelligibility.
+* Both are overridable by `TIMER_VOICE_VI` / `TIMER_VOICE_EN` **for exactly that reason**: the day a
+  pooled resource serves HD, adopting it is a setting rather than a deploy. They are not a per-user
+  preference and there is no UI for them.
+
+Five details are load-bearing:
+
+* **The fallback is per utterance, not per session.** A reading that starts on Azure and loses the
+  network finishes in the device's voice instead of stopping mid-sentence. Speech unconfigured, a
+  502 or a dead network must cost the listener the *timbre* of the voice and nothing else — a chain
+  that stops talking is a chain someone stops trusting.
+* **One failure stands the server voice down for `VOICE_STANDDOWN_MS` (60 s).** Without it a dead
+  Azure would add a bounded-but-real fetch to every sentence of a reading. A blip then costs the
+  rest of that reading its timbre; it can never cost it its timing.
+* **The fetch is bounded** (`VOICE_FETCH_TIMEOUT_MS`, 12 s, via `AbortController`) and the per-chunk
+  watchdog is given that bound on top when the server voice is in play, because its silence can be a
+  request still in flight rather than an engine that died.
+* **The next sentence is fetched while the current one plays**, so the gap between them stays the
+  breath it is meant to be rather than a round trip. Decoded audio is cached in the page
+  (`VOICE_CACHE_MAX`, 60 entries, keyed by request URL) and on the server
+  (`voice.CACHE_MAX_ENTRIES`, 300, keyed by voice+style+text), and the response carries
+  `Cache-Control: private, max-age=604800`. A chain says the same things on every run, so the second
+  run speaks with no network at all.
+* **`private`, not `public`.** The audio depends on `TIMER_VOICE_*`, which is not in the URL, so a
+  shared cache keyed on the URL alone would keep serving the old voice for a week after an operator
+  changed it.
+
+The two paces are the same instruction in each engine's units: the device voice reads an
+introduction at `INTRO_RATE` (0.78) and the server voice at SSML `rate="-12%"`. A neural voice does
+not need slowing as far to stay clear, and below about -20% it drags rather than enunciates.
+
+The first call of a process is the slow one — measured **2.0 s**, including failing over from the
+primary Speech resource, then **1.2 s** warm and **0.25 s** from the cache. So the very first
+announcement a listener ever hears arrives about a second later than a device voice would have. That
+is the whole cost, it is paid once, and it buys a voice people will listen to for twenty minutes.
 
 ### Each timer's own introduction
 
@@ -323,25 +403,32 @@ or from the reading's completion callback, so there is only one path to get wron
 
 #### Why it is chunked, slowed, and watched
 
-* **Slower than the step announcements** — `INTRO_RATE = 0.78`. An introduction is *listened to*,
-  not glanced at. Below about 0.7 most engines slur instead of enunciating, which is worse than a
-  normal pace, so it is not turned down further.
+* **Slower than the step announcements** — `INTRO_RATE = 0.78` for the device voice, SSML
+  `rate="-12%"` for Azure's. An introduction is *listened to*, not glanced at. Below about 0.7 most
+  device engines slur instead of enunciating, and a neural voice drags below about -20%, so neither
+  is turned down further.
 * **Sentence by sentence, with a pause between** (`INTRO_GAP_MS` 320 ms, `INTRO_PARAGRAPH_GAP_MS`
   750 ms after a line break). One long utterance is read as a single flat breathless run; separate
   utterances give the engine a real sentence boundary to intone, and the gap is the breath a person
-  takes. This is the whole of what "natural" means here — the voice itself is the platform's.
+  takes. It is also what makes prefetching possible: the next sentence is synthesised while this one
+  plays, so the breath stays a breath rather than becoming a round trip.
 * **Chunks are capped at `INTRO_MAX_CHARS` (120).** Chrome stops speaking a single utterance after
   roughly 15 seconds and simply fires `onend` early, so long text has to be split regardless; 120
-  characters at 0.78 is comfortably inside that. Long sentences are broken at a clause boundary
-  first, then any word boundary, and only mid-word as a last resort.
-* **Nothing may be able to hold the timers back.** `onend` is *not* guaranteed — a throttled tab, an
-  engine that drops its queue, a voice that never loads — and a chain that never starts is worse
-  than no introduction at all, because the user is left on a screen that says it is about to begin.
-  So every chunk carries a watchdog (`2.5 ×` its estimated speaking time `+ 4 s`, capped at 60 s)
-  and the whole reading carries a hard ceiling (`3 ×` the estimate `+ 20 s`, capped at 20 minutes).
-  Both paths are idempotent, so a late `onend` after a watchdog fired changes nothing.
-* **The first utterance is still spoken synchronously inside the Start click**, which is what
-  unlocks speech on a phone — the introduction now takes that job over from the step announcement.
+  characters at 0.78 is comfortably inside that. The cap is no longer *needed* for the Azure path —
+  audio has no such limit — but the chunking is kept because it is what gives the reading its
+  phrasing, and because the fallback still has the bug. Long sentences are broken at a clause
+  boundary first, then any word boundary, and only mid-word as a last resort.
+* **Nothing may be able to hold the timers back.** Neither ending is guaranteed — `onend` from a
+  throttled tab, an engine that drops its queue, a voice that never loads; or, on the Azure path, a
+  fetch that never answers — and a chain that never starts is worse than no introduction at all,
+  because the user is left on a screen that says it is about to begin. So every chunk carries a
+  watchdog (`2.5 ×` its estimated speaking time `+ 4 s`, plus the 12 s fetch bound when the server
+  voice is in play, capped at 75 s) and the whole reading carries a hard ceiling (`3 ×` the estimate
+  `+ 20 s`, capped at 20 minutes). Both paths are idempotent, so a late ending after a watchdog fired
+  changes nothing.
+* **The first utterance is still started synchronously inside the Start click** — the gesture that
+  unlocks the device voice on a phone, and the same one that resumes the `AudioContext` the server
+  voice plays through.
 * **A wake lock is held during the reading too**, and re-acquired on `visibilitychange`, so a long
   introduction cannot be cut short by the screen sleeping.
 * **The session is cancellable.** Skip and Reset both cancel it *before* starting or stopping the
@@ -356,9 +443,9 @@ different words said before them, so the introduction belongs to the chain rathe
 Loading a chain from Yours or Explore replaces the introduction along with the steps — a chain saved
 without one clears it.
 
-If the browser has no `speechSynthesis` at all, the chain starts immediately and the page says why
-(*"Trình duyệt này không đọc được văn bản, nên chuỗi sẽ chạy ngay."*). A capability may only ever
-disable itself.
+If the browser can reach neither Azure nor a `speechSynthesis` engine, the chain starts immediately
+and the page says why (*"Trình duyệt này không đọc được văn bản, nên chuỗi sẽ chạy ngay."*). A
+capability may only ever disable itself.
 
 ---
 
@@ -370,6 +457,7 @@ All under `/timer`. Everything returns JSON except the page itself.
 | ------ | ---- | ------- |
 | `GET` | `/timer` | The page (also `/timer/`, no redirect — `strict_slashes=False`). |
 | `GET` | `/timer/config` | Capabilities and the editor's ceilings. |
+| `GET` | `/timer/api/tts` | One spoken line as MP3, in the interface language. |
 | `GET` | `/timer/api/chains` | **Yours** — the signed-in user's saved chains, newest first. |
 | `GET` | `/timer/api/chains/explore` | **Explore** — every chain in the system, newest or most-used first (`?sort=`). |
 | `POST` | `/timer/api/chains/<chain_id>/load` | Count one load of a chain from Explore — what **popular** is made of. |
@@ -386,12 +474,42 @@ All under `/timer`. Everything returns JSON except the page itself.
   "maxSteps": 60,
   "maxSeconds": 86399,
   "maxIntro": 2000,           // characters of the chain's spoken introduction
-  "maxStepIntro": 500         // …and of each timer's own
+  "maxStepIntro": 500,        // …and of each timer's own
+  "voice": true,              // a Speech resource is configured — the page uses the Azure voice
+  "voiceMaxChars": 600,       // the ceiling /timer/api/tts enforces
+  "voiceResources": [         // per-resource health, so a dead primary is visible
+    {"name": "PhuAzureSpeech", "role": "primary", "region": "centralus",
+     "healthy": true, "needsAttention": false, "cooldownSeconds": 0, "lastError": null}
+  ]
 }
 ```
 
 Always `200`. It carries **no chains** — there are no built-in ones, and both lists are fetched
 separately so a database that is slow or down cannot delay the editor appearing.
+
+`voice` reports whether Speech is *configured*, never whether it is currently answering: a
+capability that hid itself the moment its primary went unhealthy would take the better voice away
+from users the backup serves perfectly well. `voiceResources` is what makes an unhealthy resource
+visible, because a silent fallback is how a primary that died weeks ago goes unnoticed.
+
+### `GET /timer/api/tts`
+
+`?text=<line>&lang=vi|en&style=announce|intro` → `200` with `audio/mpeg` and
+`Cache-Control: private, max-age=604800`.
+
+A `GET` with the text in the query on purpose: the browser's own HTTP cache then replays a repeated
+announcement with no request at all. `lang` and `style` are validated against fixed sets and fall
+back rather than erroring — an unknown one is not worth a 400 to a page that is mid-chain.
+
+| Status | When |
+| ------ | ---- |
+| `400 invalid_request` | Empty `text`, or longer than `voice.MAX_CHARS` (600). |
+| `503 unavailable` | No Speech resource is configured. Not an error the page shows — it falls back to the device's own voice. |
+| `502 speech_failed` | Every pooled resource was tried and none answered. Same fallback. |
+
+A `400` from Speech itself (an unknown voice name) is retried **once** against
+`voice.FALLBACK_VOICES` for that language and never failed over, because an unknown voice is refused
+identically by every resource.
 
 ### `GET /timer/api/chains`
 
@@ -550,9 +668,20 @@ with no steps is rejected as a client bug rather than stored.
 
 ## Environment variables
 
-**None of its own.** It uses the platform's `DATABASE_URL` through `webapp/db.py` and the
-platform's Google sign-in through `webapp/auth.py`. There is nothing to add to `.env.example` or to
-the App Service for this app.
+| Variable | Required | Meaning |
+| -------- | -------- | ------- |
+| `TIMER_VOICE_VI` | no | The Azure voice Vietnamese is spoken with. Unset → `vi-VN-HoaiMyNeural`. |
+| `TIMER_VOICE_EN` | no | The Azure voice English is spoken with. Unset → `en-US-AvaMultilingualNeural`. |
+
+**Neither is a key and neither is required.** Synthesis rides on the platform's Speech pool
+(`AZURE_SPEECH_KEY` / `AZURE_SPEECH_BACKUP_KEY` via `webapp/speech_pool.py`), so this app adds no
+credential of its own; with Speech unset the page falls back to the device's voice. The two names
+exist so that adopting an HD voice the day a pooled resource serves one is a setting rather than a
+deploy — see [The voice is Azure's](#the-voice-is-azures-not-the-devices). Both are listed in
+`.env.example`; neither needs to be set on the App Service for the app to speak.
+
+Otherwise it uses the platform's `DATABASE_URL` through `webapp/db.py` and the platform's Google
+sign-in through `webapp/auth.py`.
 
 ---
 
@@ -562,9 +691,10 @@ the App Service for this app.
 | ---------- | ---- | ---------------------------- |
 | Database | `persists` | Saving is unavailable and says so, and **both Yours and Explore are empty** — there are no built-in chains to fall back on any more. **Every timer, the editor and the whole run engine still work**; they never touch the database. |
 | Google sign-in | `signIn` / `signedIn` | Saving is closed ("sign in to save a chain") and Yours says so instead of listing. **Explore still works** — reading everyone's chains needs no identity. Nothing else changes. |
-| Web Audio | — | No closing sound. Nothing else changes: the sound is played inside the timer, so the chain's timing does not depend on it, and the run head still marks the last ten seconds with `is-closing`. The picker still works and still saves the choice. |
-| Web Speech | — | No spoken announcement when a timer starts, and **neither introduction** — the chain starts immediately and the page says why. The closing sound, the display and the run are unchanged, and both introductions are still saved and still shown on screen. Also the case on a browser that has voices but none for the interface language — it then reads in whatever the default voice is. |
-| A natural voice | — | Whatever voice the engine has for the language is used; both introductions are still read, still slowly, just in a flatter voice. |
+| Web Audio | — | No closing sound, **and no Azure voice** — playback and the closing sound share one `AudioContext`, so the page falls back to the device's own `speechSynthesis` for everything spoken. Nothing else changes: the sound is played inside the timer, so the chain's timing does not depend on it, and the run head still marks the last ten seconds with `is-closing`. The picker still works and still saves the choice. |
+| Azure Speech | `voice` | Announcements and both introductions are read by the **device's own voice** instead, exactly as the app sounded before. Nothing on screen changes and nothing is lost but the timbre. Same outcome for a single failed request, which stands the server voice down for 60 s. |
+| Web Speech | — | Nothing to fall back *to*. With Azure working, no difference at all. With **both** gone there is no spoken announcement and **neither introduction** — the chain starts immediately and the page says why. The closing sound, the display and the run are unchanged, and both introductions are still saved and still shown on screen. |
+| A natural device voice | — | Only reachable once Azure is already unavailable: whatever voice the engine has for the language is used, and both introductions are still read, still slowly, just in a flatter voice. |
 | Screen Wake Lock | — | The screen may sleep during a run or a reading; the deadline-based clock is still correct when it wakes. |
 | `localStorage` | — | The working chain, the introduction and the language choice are not remembered between visits; everything else is unaffected. |
 
@@ -665,6 +795,7 @@ excluded so an owner cannot rank their own chain by pressing a button. See
 cd webapp
 python app.py                                        # in one shell
 python tools\check_timer_intro.py                    # the chain's introduction (Playwright)
+python tools\check_timer_voice.py                    # the Azure voice (Playwright)
 python tools\check_timer_bell.py http://localhost:8000/timer   # a timer's, and the sound (CDP)
 python tools\check_timer_sort.py                     # Explore's Latest/Popular ordering
 ```
@@ -683,6 +814,21 @@ oscillators the voice builds — 14 for the temple bell, 32 for the wind chime);
 the lead time sounds at its start; a tab asleep through the whole chain stacks **no** sounds; Reset
 silences one still ringing; and the choice survives a reload. Its last section re-checks that the
 *chain's* introduction still gates the chain, because both readings now share `speakChunks()`.
+
+`check_timer_voice.py` covers the Azure path, and stubs **both** engines for opposite reasons.
+`speechSynthesis` is stubbed because a headless Chromium has no voices and because anything it
+records is the *signal that the fallback fired* — so an empty list is how "Azure served every chunk"
+is stated. `/timer/api/tts` is stubbed with a generated WAV of an exact length, because the thing
+under test is sequencing rather than pronunciation, and because a real synthesis costs a second a
+chunk and would make "did the chain wait?" untestable. `decodeAudioData` sniffs the container and
+ignores the declared MIME type, which is why silence in a WAV stands in for Azure's MP3 with no
+binary fixture in the repository.
+
+Chrome is driven straight over the DevTools protocol rather than through Playwright because this
+machine's npm registry needs credentials; `websockets` is already a dependency. The page's clock is
+**frozen and moved forward by the test**, not offset from the real one: the round trips between
+steps are worth a second or two, and adding them to the deadline the page is counting to makes a
+correct bell look short.
 
 Chrome is driven straight over the DevTools protocol rather than through Playwright because this
 machine's npm registry needs credentials; `websockets` is already a dependency. The page's clock is
@@ -732,13 +878,21 @@ correct cue look early.
   yours when you press Save; navigating away first loses it, exactly as with any other edit.
 * **The author's local part is shown to everyone.** `demo@example.com` appears as `demo`. It is not
   a mailable address, but it is not anonymity either, and there is no display name to set instead.
-* **The introduction is read by the device's own voice**, so how natural it sounds is whatever the
-  browser has installed. The app controls only pace, phrasing and pauses; it deliberately does not
-  call a server voice, which would trade a hard dependency (network, key, latency, cost) for a
-  better timbre on a feature that must keep working offline.
+* **The voice now needs the network.** Azure is synthesised per utterance, so a chain started
+  offline speaks in the device's own voice — which is the old behaviour, not a failure, but it does
+  mean how it sounds is no longer constant. There is no pre-synthesis of a whole chain before Start,
+  which is what would make an offline run sound the same as an online one.
+* **The very first announcement of a process is about a second late**, because nothing is cached
+  yet and the primary Speech resource may have to be failed over first. Cached and repeated lines
+  are instant; the cost is paid once and is not recovered.
+* **No voice choice, and no HD.** The voices are per language and set by environment variable, with
+  no UI. HD (`…:DragonHDLatestNeural`) is refused in `centralus`, where both pooled Speech resources
+  live, so adopting it means a Speech resource in another region — a platform change, not a Timer
+  one.
 * **The introduction is not read again on Resume**, and there is no way to replay it without
   resetting the run — same rule as the step announcements: only a start is spoken.
 * **A watchdog can cut a very slow voice short.** The per-chunk ceiling is 2.5× an estimate based on
-  characters, which is generous for every language the app speaks, but an unusually slow voice on an
-  unusually long sentence would be moved on before it finished. Starting the timers late is the one
-  failure this feature may not have, so the trade goes that way on purpose.
+  characters, plus the fetch bound when the server voice is in play, which is generous for every
+  language the app speaks — but an unusually slow voice on an unusually long sentence would be moved
+  on before it finished. Starting the timers late is the one failure this feature may not have, so
+  the trade goes that way on purpose.

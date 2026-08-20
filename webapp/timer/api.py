@@ -15,6 +15,8 @@ Two capabilities, each disabling only itself, following the platform rule:
   every timer still work, because they never touch the database.
 * no sign-in  -> ``signIn: false``. There is nobody to attribute a saved chain to, so saving is
   closed. Explore still lists what others saved, because reading it needs no identity.
+* no Speech   -> ``voice: false``. The page speaks with the browser's own voice instead of Azure's,
+  which is exactly how the app sounded before :mod:`voice` existed.
 
 ``get_engine()`` raises ``RuntimeError`` when no connection string is configured, which is an
 ordinary state rather than a bug, so it is caught alongside the SQLAlchemy errors — a narrower
@@ -23,13 +25,13 @@ except would turn "no database" into a 500 HTML page for a JSON client.
 
 from __future__ import annotations
 
-from flask import jsonify, request
+from flask import current_app, jsonify, request
 from sqlalchemy.exc import SQLAlchemyError
 
 import auth
 import db
 
-from . import store
+from . import store, voice
 
 STORE_ERRORS = (SQLAlchemyError, OSError, RuntimeError)
 
@@ -64,7 +66,40 @@ def register_api(bp) -> None:
             maxSeconds=store.MAX_SECONDS,
             maxIntro=store.MAX_INTRO,
             maxStepIntro=store.MAX_STEP_INTRO,
+            # The spoken voice. `voice` false means the page keeps its own Web Speech voice, which
+            # is exactly how the app behaved before Azure was wired in.
+            voice=voice.is_enabled(),
+            voiceMaxChars=voice.MAX_CHARS,
+            voiceResources=voice.resources_status(),
         )
+
+    @bp.route("/api/tts")
+    def tts():
+        """One spoken line as MP3, in the interface language.
+
+        A `GET` with the text in the query on purpose: the browser's own HTTP cache then replays a
+        repeated announcement with no request at all, which is what makes the second run of a chain
+        speak instantly. `text` is capped and the language and style are validated against fixed
+        sets, so nothing a caller sends reaches the upstream API unchecked.
+        """
+        text = (request.args.get("text") or "").strip()
+        if not text:
+            return _error("invalid_request", "Say what?", 400)
+        if len(text) > voice.MAX_CHARS:
+            return _error("invalid_request", "That is longer than one spoken line.", 400)
+        if not voice.is_enabled():
+            # Not an error the page should show: it simply falls back to the device's own voice.
+            return _error("unavailable", "Speech is not configured.", 503)
+        try:
+            audio = voice.say(text, request.args.get("lang"), request.args.get("style"))
+        except voice.VoiceError as exc:
+            return _error("speech_failed", str(exc), 502)
+        response = current_app.response_class(audio, mimetype=voice.AUDIO_MIME)
+        # `private`, not `public`: the audio depends on TIMER_VOICE_*, which is not in the URL, so a
+        # shared cache keyed on the URL alone would keep serving the old voice for a week after an
+        # operator changed it. The listener's own browser is the cache that matters anyway.
+        response.headers["Cache-Control"] = "private, max-age=604800"
+        return response
 
     @bp.route("/api/chains")
     def list_chains():

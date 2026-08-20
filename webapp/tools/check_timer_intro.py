@@ -106,9 +106,25 @@ def check(name: str, ok: bool, detail: str = "") -> None:
         FAILURES.append(name)
 
 
+def force_device_voice(route) -> None:
+    """Make the page believe the server has no Speech.
+
+    Timer now speaks with Azure by default and keeps ``speechSynthesis`` as the fallback, so
+    without this every assertion below would be a no-op against a stub the app never touches.
+    Reporting ``voice: false`` is not a fiction invented for the test — it is the app's real
+    behaviour wherever Speech is unconfigured, and pinning the fallback path down is exactly what
+    these tests are for. The server voice has its own check in ``check_timer_voice.py``.
+    """
+    response = route.fetch()
+    body = response.json()
+    body["voice"] = False
+    route.fulfill(response=response, json=body)
+
+
 def open_page(browser, base_url: str, *, stub: str = STUB, intro: str = INTRO):
     page = browser.new_page()
     page.add_init_script(stub)
+    page.route("**/timer/config", force_device_voice)
     page.goto(base_url.rstrip("/") + "/timer", wait_until="domcontentloaded")
     page.wait_for_selector("#tm-start")
     # A known two-step chain, so "the chain started" is unambiguous.
