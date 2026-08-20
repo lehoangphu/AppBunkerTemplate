@@ -71,8 +71,12 @@
     <!-- The introduction is read aloud before the first countdown, so it sits above the chain:
          it is the first thing that happens when Start is pressed, and the order on screen is the
          order in time. Leaving it empty starts the chain immediately, exactly as before. -->
-    <section class="tm-intro">
-      <h2 class="tm-intro-heading" data-i18n="intro.heading">Lời giới thiệu</h2>
+    <section class="tm-intro" id="tm-intro-panel">
+      <!-- The heading shares its row with the full-screen toggle, which is appended by JS so its
+           label can follow both the language and whether the box is currently expanded. -->
+      <div class="tm-intro-head">
+        <h2 class="tm-intro-heading" data-i18n="intro.heading">Lời giới thiệu</h2>
+      </div>
       <p class="tm-note" data-i18n="intro.hint">Nội dung này được đọc chậm rãi trước khi chuỗi bắt
         đầu. Để trống nếu không cần.</p>
       <textarea id="tm-intro" class="tm-input tm-textarea" rows="3" maxlength="2000"

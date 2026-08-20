@@ -32,6 +32,10 @@
       "btn.restart": "Chạy lại",
       "btn.reset": "Đặt lại",
       "btn.skipIntro": "Bỏ qua",
+      "btn.fullscreen": "Toàn màn hình",
+      "btn.exitFullscreen": "Thoát",
+      "btn.fullscreenAria": "Mở toàn màn hình để soạn thảo",
+      "btn.exitFullscreenAria": "Thoát toàn màn hình",
       "btn.add": "＋ Thêm hẹn giờ",
       "btn.save": "Lưu chuỗi",
       "btn.load": "Sử dụng",
@@ -117,6 +121,10 @@
       "btn.restart": "Run again",
       "btn.reset": "Reset",
       "btn.skipIntro": "Skip",
+      "btn.fullscreen": "Full screen",
+      "btn.exitFullscreen": "Exit",
+      "btn.fullscreenAria": "Expand to full screen for editing",
+      "btn.exitFullscreenAria": "Exit full screen",
       "btn.add": "＋ Add timer",
       "btn.save": "Save chain",
       "btn.load": "Load",
@@ -228,6 +236,9 @@
     document.querySelectorAll("[data-i18n-aria]").forEach(function (el) {
       el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria")));
     });
+    // The full-screen toggles are labelled from their own state rather than `data-i18n`, because
+    // their text depends on whether the box they own is currently expanded.
+    refreshFullscreenLabels();
   }
 
   // --- Elements --------------------------------------------------------------
@@ -244,6 +255,7 @@
   const totalEl = document.getElementById("tm-total");
   const addBtn = document.getElementById("tm-add");
   const introEl = document.getElementById("tm-intro");
+  const introPanel = document.getElementById("tm-intro-panel");
   const introNote = document.getElementById("tm-intro-note");
   const saveName = document.getElementById("tm-save-name");
   const savePurpose = document.getElementById("tm-save-purpose");
@@ -1434,7 +1446,101 @@
     step.secs = step.seconds % 60;
   }
 
+  // --- Full-screen editing ---------------------------------------------------
+  // Both introductions are free text — the chain's runs to 2000 characters and a timer's to 500 —
+  // and both normally sit in a box a few lines tall, which is a poor place to write a paragraph on
+  // a phone. Each gets a toggle that expands its own box to the whole viewport and turns into an
+  // "Exit" button that puts it back.
+  //
+  // **It is a CSS overlay, not the Fullscreen API, and that is deliberate.** The home launcher
+  // frames every app in an iframe, and a framed document may only go fullscreen if the iframe's
+  // `allow` list says so — Timer's does not. `requestFullscreen()` there rejects its promise and
+  // nothing happens on screen, so the button would appear broken for everyone who opened Timer from
+  // the home page while working perfectly for anyone who opened `/timer` directly. A fixed overlay
+  // fills whatever viewport the app was given, which is the frame when framed and the window when
+  // not, and needs no permission at all.
+  //
+  // Only one box is expanded at a time — the overlay covers the other controls, so there is nothing
+  // else to press — and `exitFullscreen()` is the single way out, shared by the button, the Escape
+  // key and anything that redraws the chain.
+  let fullscreenActive = null;
+
+  function syncFullscreenButton(button, on) {
+    button.textContent = on ? t("btn.exitFullscreen") : t("btn.fullscreen");
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+    const label = on ? t("btn.exitFullscreenAria") : t("btn.fullscreenAria");
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  }
+
+  function refreshFullscreenLabels() {
+    document.querySelectorAll(".tm-fs-toggle").forEach(function (button) {
+      syncFullscreenButton(button, button.getAttribute("aria-pressed") === "true");
+    });
+  }
+
+  function exitFullscreen() {
+    const active = fullscreenActive;
+    if (!active) {
+      return;
+    }
+    fullscreenActive = null;
+    active.container.classList.remove("is-fullscreen");
+    document.body.classList.remove("tm-fullscreen-open");
+    syncFullscreenButton(active.button, false);
+    // Focus follows the box back rather than being dropped on the document: a caret that vanishes
+    // on Exit loses the place the user was editing, which is the one thing this is meant to help.
+    // Guarded, because the card may have been redrawn out from under it.
+    if (document.body.contains(active.box)) {
+      try { active.box.focus(); } catch (_e) { /* nothing focusable: harmless */ }
+    }
+  }
+
+  function enterFullscreen(container, box, button) {
+    exitFullscreen();
+    fullscreenActive = { container: container, box: box, button: button };
+    container.classList.add("is-fullscreen");
+    // The page behind must not scroll under the overlay — on a phone that is the difference between
+    // a full-screen editor and one the user can drag halfway off the screen.
+    document.body.classList.add("tm-fullscreen-open");
+    syncFullscreenButton(button, true);
+    box.focus();
+    // Land the caret at the end of what is already written, which is where someone expanding a box
+    // to keep writing wants it.
+    try { box.setSelectionRange(box.value.length, box.value.length); } catch (_e) { /* ignore */ }
+  }
+
+  function makeFullscreenToggle(container, box) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tm-btn tm-btn-icon tm-fs-toggle";
+    syncFullscreenButton(button, false);
+    button.addEventListener("click", function () {
+      if (fullscreenActive && fullscreenActive.container === container) {
+        exitFullscreen();
+      } else {
+        enterFullscreen(container, box, button);
+      }
+    });
+    return button;
+  }
+
+  // Escape is what everyone reaches for first, and a full-screen editor with no keyboard way out is
+  // a trap on a laptop.
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && fullscreenActive) {
+      event.preventDefault();
+      exitFullscreen();
+    }
+  });
+
   function renderList() {
+    // A card being redrawn takes its textarea with it, so a full-screen editor anchored to one has
+    // to be closed first — otherwise `tm-fullscreen-open` is left on the body with nothing on top
+    // of it, and the page is scroll-locked with no way out.
+    if (fullscreenActive && listEl.contains(fullscreenActive.container)) {
+      exitFullscreen();
+    }
     listEl.innerHTML = "";
     chain.forEach(function (step, index) {
       splitSeconds(step);
@@ -1509,13 +1615,17 @@
       // chain's, which is read once before anything runs. It sits at the bottom of the card
       // because it is the one field that can be several lines long, and pushing the dials down
       // would cost the control that is reached most often.
-      const intro = document.createElement("label");
+      const intro = document.createElement("div");
       intro.className = "tm-item-intro";
-      const introName = document.createElement("span");
+      const introHead = document.createElement("div");
+      introHead.className = "tm-item-intro-head";
+      const introName = document.createElement("label");
       introName.className = "tm-item-intro-label";
       introName.textContent = t("step.intro");
       const introBox = document.createElement("textarea");
       introBox.className = "tm-item-intro-box";
+      introBox.id = "tm-step-intro-" + step.id;
+      introName.setAttribute("for", introBox.id);
       introBox.rows = 2;
       introBox.maxLength = MAX_STEP_INTRO;
       introBox.value = step.intro || "";
@@ -1524,7 +1634,9 @@
         step.intro = introBox.value;
         persistChain();
       });
-      intro.appendChild(introName);
+      introHead.appendChild(introName);
+      introHead.appendChild(makeFullscreenToggle(intro, introBox));
+      intro.appendChild(introHead);
       intro.appendChild(introBox);
 
       // What this timer plays when it is nearly out, and a button to hear it. Choosing between
@@ -2244,6 +2356,14 @@
   });
   addBtn.addEventListener("click", function () { addStep(); });
   introEl.addEventListener("input", persistIntro);
+  // The chain's introduction gets the same toggle as each timer's own, built by the same function so
+  // the two can never drift apart. It is appended rather than written into the template because its
+  // label depends on state, not on `data-i18n`.
+  (function () {
+    const button = makeFullscreenToggle(introPanel, introEl);
+    button.id = "tm-intro-fs";
+    introPanel.querySelector(".tm-intro-head").appendChild(button);
+  })();
   saveBtn.addEventListener("click", saveChain);
 
   // Coming back from a locked screen: the deadline is still right, but the display is stale and the

@@ -41,13 +41,14 @@ webapp/timer/
 **There is no `presets.py`.** Timer used to ship seven built-in chains in code; they were removed
 along with the Library tab. See [Yours and Explore](#yours-and-explore).
 
-Verified by four dev-only checks, none of them in `requirements.txt`:
+Verified by five dev-only checks, none of them in `requirements.txt`:
 
 | Tool | Covers | Driver |
 | ---- | ------ | ------ |
 | `webapp/tools/check_timer_intro.py` | the **chain's** introduction: the chain waiting for it, Skip, Reset, a silent engine, no engine at all | Playwright |
 | `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing sound**: the reading order and rates, the sound landing ten seconds before the end and only once, `none` being silent, a different choice being a different sound, no stacked sounds after a long sleep, Reset silencing it, and the choice surviving a reload | Chrome over the DevTools protocol |
 | `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, a 502 falling back to the device voice without retrying every sentence, no engine at all | Playwright |
+| `webapp/tools/check_timer_fullscreen.py` | **full-screen editing** of both introduction boxes: the overlay filling the viewport and covering the pinned chrome, what is typed being saved, Exit and Escape restoring the page, a redraw never stranding the scroll lock, the label following the language, and the safe-area insets | Playwright |
 | `webapp/tools/check_timer_sort.py` | **Explore's ordering**: Latest by default, an unknown sort falling back to it, Popular ordered by load count, a load counted through the endpoint, loads surviving an overwrite and cleared by a delete | the Flask test client and a real database |
 
 **The two browser checks above `check_timer_voice.py` force `voice: false` on `/timer/config`**, by
@@ -188,6 +189,11 @@ Hours, minutes and seconds are three identical `.tm-dial` controls per timer.
 * Each timer's card carries its **closing sound** on one row between the total and the introduction:
   a `<select>` and a `▶` preview button. It is one line, so it goes above the introduction, which is
   the only field in a card that can run to several lines.
+* **Both introduction boxes share their label's row with a full-screen toggle**, so the control costs
+  no vertical space in a card that is already several controls tall. See
+  [Writing either introduction full screen](#writing-either-introduction-full-screen); the overlay it
+  opens is the only surface in this app that escapes `.shell`, so it is also the only one that has to
+  apply the safe-area insets itself.
 * Every text input is **≥16 px**, or iOS zooms the page on focus regardless of the platform-wide
   viewport lock.
 
@@ -457,6 +463,58 @@ without one clears it.
 If the browser can reach neither Azure nor a `speechSynthesis` engine, the chain starts immediately
 and the page says why (*"Trình duyệt này không đọc được văn bản, nên chuỗi sẽ chạy ngay."*). A
 capability may only ever disable itself.
+
+### Writing either introduction full screen
+
+Both introduction boxes carry a toggle beside their label — **Toàn màn hình / Full screen** — that
+expands *that* box to the whole viewport and turns into **Thoát / Exit**, which puts it back. They
+are the two free-text fields in the app (2000 characters for the chain's, 500 for a timer's) and
+both normally sit in a box two or three lines tall, which is a poor place to write a paragraph on a
+phone. Nothing else about either field changes: it is the same element, the same `input` handler and
+the same storage, so what is typed while expanded is saved exactly as it always was.
+
+**It is a CSS overlay, not the Fullscreen API, and that is the load-bearing decision.** The home
+launcher frames every app in an iframe, and a framed document may only go fullscreen if the
+iframe's `allow` list permits it — `#app-iframe` grants `geolocation`, `screen-wake-lock`,
+`microphone`, `autoplay` and `web-share`, and nothing else. `requestFullscreen()` there rejects its
+promise and **nothing happens on screen**, so the button would be dead for everyone who opened Timer
+from the home page and perfect for anyone who opened `/timer` directly — the worst possible split.
+An overlay fills whatever viewport the app was given, which is the frame when framed and the window
+when not, and asks no permission at all.
+
+What the implementation has to get right, in `timer.js` and `timer.css`:
+
+* **`z-index: 60`.** The page already positions three things that would otherwise draw over it: the
+  sticky run head (`3`), the pinned add bar (`4`) and the shared sign-in pill (`50`, in
+  `webapp/static/css/style.css`). The check asserts the textarea is what `elementFromPoint` finds at
+  its own centre, rather than trusting the number.
+* **`min-height: 0` on the expanded textarea.** A flex item defaults to `min-height: auto`, so
+  without it the box's own minimum wins and it refuses to shrink to a short viewport; its normal
+  `min-height` would equally stop it growing. `resize` is turned off — a drag handle inside
+  something already full screen can only make it worse.
+* **`body.tm-fullscreen-open { overflow: hidden }`**, or the page scrolls underneath the overlay and
+  the user can drag the editor half off the screen.
+* **The safe-area insets.** The platform viewport is `viewport-fit=cover`, so an `inset: 0` surface
+  is drawn *under* the Dynamic Island and the home indicator. `.shell` holds ordinary content clear;
+  a fixed overlay escapes it and pays that itself, with `calc(0.8rem + var(--safe-top))` and the
+  matching bottom. The token, never a bare `env()` — Chromium reports the inset as `0`, so only a
+  variable can be overridden and measured by a test.
+* **A redraw must not strand the page.** Every card is rebuilt by `renderList()` whenever the
+  language changes, a timer is added or removed, or a chain is loaded — which throws away the very
+  textarea the overlay is wrapped around. `renderList()` therefore closes an overlay anchored inside
+  the list *first*; otherwise `tm-fullscreen-open` outlives the thing it was protecting and the page
+  is left scroll-locked with nothing on top of it. That is the one failure here that is worse than
+  not having the feature.
+* **Escape exits**, because it is what everyone tries first and a full-screen editor with no
+  keyboard way out is a trap on a laptop.
+* **The labels come from state, not `data-i18n`**, since the text depends on whether the box is
+  expanded. `applyStaticI18n()` ends by re-labelling every `.tm-fs-toggle` from its own
+  `aria-pressed`, so a language switch relabels an *open* overlay without collapsing it — the
+  chain's panel is static markup, so nothing else would ever redraw it.
+
+Focus is deliberate at both ends: expanding focuses the box and puts the caret after what is already
+written, and Exit returns focus to the same box rather than dropping it on the document, so the
+place someone was editing is never lost.
 
 ---
 
@@ -808,6 +866,7 @@ python app.py                                        # in one shell
 python tools\check_timer_intro.py                    # the chain's introduction (Playwright)
 python tools\check_timer_voice.py                    # the Azure voice (Playwright)
 python tools\check_timer_bell.py http://localhost:8000/timer   # a timer's, and the sound (CDP)
+python tools\check_timer_fullscreen.py               # full-screen editing of both boxes (Playwright)
 python tools\check_timer_sort.py                     # Explore's Latest/Popular ordering
 ```
 
@@ -825,6 +884,15 @@ oscillators the voice builds — 14 for the temple bell, 32 for the wind chime);
 the lead time sounds at its start; a tab asleep through the whole chain stacks **no** sounds; Reset
 silences one still ringing; and the choice survives a reload. Its last section re-checks that the
 *chain's* introduction still gates the chain, because both readings now share `speakChunks()`.
+
+`check_timer_fullscreen.py` covers the two full-screen toggles, and every one of its assertions is
+something invisible in the markup: the overlay really fills the viewport and really is the topmost
+thing at its own centre (`elementFromPoint`, not a reading of `z-index`); the textarea grows to most
+of that height rather than staying at its collapsed minimum; what is typed while expanded reaches
+`localStorage`; Exit and Escape both restore the page **and release the scroll lock**; a language
+switch under an open per-timer overlay leaves nothing stranded; and the safe-area padding really
+moves when `--safe-top`/`--safe-bottom` are overridden — which is only measurable because the CSS
+uses the tokens rather than an inline `env()`, since Chromium reports every inset as `0`.
 
 `check_timer_voice.py` covers the Azure path, and stubs **both** engines for opposite reasons.
 `speechSynthesis` is stubbed because a headless Chromium has no voices and because anything it

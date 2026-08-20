@@ -409,6 +409,15 @@
   margin-top: 0.55rem;
 }
 
+/* The label and the full-screen toggle share one row, so the toggle costs no vertical space in a
+   card that is already several controls tall. */
+.tm-item-intro-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
 .tm-item-intro-label {
   font-size: 0.7rem;
   color: var(--muted);
@@ -460,6 +469,14 @@
   background: var(--surface);
 }
 
+/* The heading and the full-screen toggle on one row, for the same reason as the timer cards. */
+.tm-intro-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
 .tm-intro-heading {
   margin: 0 0 0.25rem;
   font-size: 1rem;
@@ -473,6 +490,57 @@
   min-height: 4.5rem;
   resize: vertical;
   line-height: 1.45;
+}
+
+/* --- Full-screen editing -------------------------------------------------- */
+
+/* Both introductions are free text someone may write several paragraphs of, and both normally live
+   in a box a few lines tall. Expanding one lifts it out of the page and gives it the whole
+   viewport; the same button then reads "Exit" and puts it back.
+
+   It is a plain overlay rather than the Fullscreen API on purpose — see `timer.js`, which explains
+   why `requestFullscreen()` cannot work for anyone who opened Timer from the home launcher.
+
+   `z-index: 60` clears everything that could otherwise sit on top of it: the sticky run head (3),
+   the pinned add bar (4) and the shared sign-in pill (50, in `static/css/style.css`).
+
+   The safe-area padding is not decoration. The platform viewport is `viewport-fit=cover`, so an
+   `inset: 0` surface is drawn *under* the Dynamic Island and the home indicator; `.shell` normally
+   holds ordinary content clear, and a fixed overlay escapes it and has to do the job itself. */
+.tm-fs-toggle {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+body.tm-fullscreen-open {
+  overflow: hidden;
+}
+
+.tm-intro.is-fullscreen,
+.tm-item-intro.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: calc(0.8rem + var(--safe-top)) 1rem calc(0.8rem + var(--safe-bottom));
+}
+
+/* The box takes every pixel the overlay is not using. `min-height: 0` is load-bearing: a flex item
+   defaults to `min-height: auto`, so without it the textarea's own minimum wins and it refuses to
+   shrink to the viewport on a short screen. `resize: none` because a drag handle inside something
+   that is already full screen can only make it worse. */
+.tm-intro.is-fullscreen .tm-textarea,
+.tm-item-intro.is-fullscreen .tm-item-intro-box {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 0;
+  resize: none;
 }
 
 /* --- Chain name ----------------------------------------------------------- */
