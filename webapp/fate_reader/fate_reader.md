@@ -10560,9 +10560,10 @@ Playwright, dev-only, against a server with `FATE_READER_READING_STRUCTURE_V2=1`
 the real page: absent on the doorway, present at the foot and above the export, the box is a
 `<textarea>` ≥16px and materially taller than a slot, a real question reaches `/api/chat` with the
 chart and the history and renders as text, a follow-up carries the earlier turns, maximise moves the
-one box and keeps its content, and — with Chromium's fake audio device and
-`--use-fake-ui-for-media-stream` — pressing **Nói** mints a token, starts recognition, raises the
-waveform and the transcript, and pressing it again stops cleanly.
+one box and keeps its content, **every run of text in the maximised overlay clears 4.5:1 against the
+colour actually painted behind it** (case 4b — see the section below), and — with Chromium's fake
+audio device and `--use-fake-ui-for-media-stream` — pressing **Nói** mints a token, starts
+recognition, raises the waveform and the transcript, and pressing it again stops cleanly.
 
 `tools/check_masterbuilder_talk.py` is its twin on the other side of the shared engine, and asserts
 the one thing a silent dictation must do there: report "no speech" **without** posting to
@@ -10575,6 +10576,67 @@ before the stylesheet) all pass.
 
 **No Python changed.** No route, no model call, no schema and no calculation: this is a control
 coming back onto the page a reader is actually served, and a recogniser moving one folder up.
+
+## The maximised Hỏi đáp was unreadable — a dark card under a light page's ink
+
+Reported in Vietnamese, and the whole bug is in the sentence: *"Mục hỏi đáp với AI phóng lớn ra bị
+vầy, không thấy gì cả"* — enlarge the AI Q&A and you cannot see anything at all. The screenshot
+showed the overlay open, the reader's own questions perfectly crisp in their white bubbles, and the
+answers between them simply **absent**.
+
+They were not absent. They were rendered, correct, the right length, and **the same colour as the
+card behind them**.
+
+### The cause: a token that belongs to the other page
+
+`.frv2-sheet-card` — the overlay's surface, shared by the maximised chat and the method sheet — was
+painted from `--fr-bg` and `--fr-line`. Those are **V1's dark audit tokens**, defined in
+`fate_reader.css` on a page `fate_reader_v2.css` is *never served with*. `user_reading_v2.html` is
+the only template that loads this stylesheet, and it loads `fate_reader_user.css`, whose palette is
+`--fru-*` and is declared on `.fru`, not `:root`.
+
+So `--fr-bg` resolved to nothing and the hard-coded fallback won:
+
+| | Before | After |
+| - | ------ | ----- |
+| Card background | `#14161a` (dark) | `#ffffff` |
+| Answer text on it | `#16181d` — **1.02:1** | **17.76:1** |
+| Section title on it | **1.02:1** | 17.76:1 |
+| Reader's own question | 16.71:1 | 16.71:1 (unchanged) |
+
+Two decimal places apart from its own background. The reader's questions survived because
+`.frv2-chat-msg-me` carries its own light `--fru-bg-soft`, which is precisely why the overlay read
+as *"working, with the answers missing"* rather than as a broken panel — and why it shipped.
+
+### Why nothing caught it, and what now does
+
+**An undefined custom property is not an error.** `var(--fr-bg, #14161a)` is perfectly valid CSS
+that quietly means "dark" forever, so there is no console warning, no failed request, no exception
+and no visual difference in any check that inspects the DOM instead of the pixels. Every existing
+case in `check_fate_reader_v2_chat_ui.py` passed on the broken build — including case 4, which
+proves the conversation was *moved* into the overlay. It was. You just could not read it.
+
+So the guard gained **case 4b**: while maximised, it resolves each run of text against the colour
+actually painted behind it — walking up ancestors to the first opaque background, because the answer
+bubble has none of its own — and holds all four (answer, question, title, question box) to the
+4.5:1 WCAG AA floor. Verified in both directions: it passes at 17.8:1, and with the old declaration
+put back it fails with `the answer is 1.02:1 against its background` while every other case still
+reports OK.
+
+> **"It is in the DOM" is not "it can be read".** A presentation bug that leaves the markup correct
+> is invisible to every structural assertion; only measuring the rendered colour can see it.
+
+`.frv2-cta` was fixed in the same change and for the same reason. It is the method sheet's only
+control, and its border came from that same undefined `--fr-line` — a white line that *looked*
+right only because the card behind it was wrongly dark. Correcting the card without it would have
+traded an unreadable close button for an invisible one.
+
+The remaining `--fr-*` fallbacks elsewhere in `fate_reader_v2.css` are the same latent slip on
+surfaces outside this one and are deliberately left alone here; the rule to apply when touching them
+is simply that **this stylesheet has only ever been served to a light page, so `--fru-*` is its
+palette.**
+
+**No Python changed**, and no markup: two CSS declarations and one new browser assertion.
 
 ## Synthesis priority — what defines a domain, and what only modifies it (`synthesis_roles.py`)
 

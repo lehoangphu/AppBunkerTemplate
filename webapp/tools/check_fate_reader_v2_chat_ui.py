@@ -24,7 +24,11 @@ So it drives the real page in a real browser and asserts what a route check cann
 3. Asking a question really reaches ``/api/chat`` with the chart and the history, and the answer is
    rendered as text — never as markup, because model output is displayed, never executed.
 4. The maximise control **moves** the conversation group into the overlay and back, rather than
-   rendering a second copy: the same textarea, holding the same text, must be inside it.
+   rendering a second copy: the same textarea, holding the same text, must be inside it. And once
+   it is maximised the conversation is **legible** — every run of text in the overlay is measured
+   against the colour actually painted behind it and held to the 4.5:1 WCAG AA floor. That case
+   exists because the overlay shipped with its card painted from a token no page defines, so the
+   answer rendered correctly and invisibly at 1.02:1; "it is in the DOM" is not "it can be read".
 5. The voice control runs on the shared engine (``static/js/dictation.js``): pressing it mints a
    token, starts continuous recognition, shows the waveform and the live transcript, and pressing
    it again stops. Chromium's fake audio device says nothing, so this proves the path up to
@@ -217,6 +221,64 @@ def main() -> int:
             f"{maximised['copies']} question boxes exist — the group was cloned, not moved")
         assert maximised["kept"] == "một câu hỏi đang gõ dở", "maximising lost what was being typed"
         print(f"maximise OK: one box, moved, text kept; log grew to {maximised['logHeight']}px")
+
+        # -- 4b. maximised, the answers are legible ----------------------------------------------------
+        # Case 4 proves the conversation was *moved* into the overlay. It cannot prove it can be read,
+        # and that is exactly how this shipped broken: `.frv2-sheet-card` painted itself from V1's
+        # `--fr-bg`, a token no page that loads this stylesheet defines, so it silently took the
+        # hard-coded dark fallback while the reading's own `--fru-ink` stayed dark. The answer was
+        # rendered, present in the DOM and the right length — and invisible, at 1.02:1.
+        #
+        # An undefined custom property is not an error, so nothing above would ever have caught it.
+        # The only check that can is one that resolves the colours the browser actually used and
+        # measures them, which is what this does.
+        contrast = page.evaluate(
+            """() => {
+                const lin = (c) => { c /= 255;
+                    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+                const rgb = (s) => s.replace(/rgba?\\(/, '').replace(')', '')
+                    .split(',').map((n) => parseFloat(n));
+                const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+                const ratio = (a, b) => { const x = lum(a), y = lum(b);
+                    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+                // The colour actually behind an element: the nearest ancestor that paints something
+                // opaque. A bubble with a transparent background is read against its card, which is
+                // the whole point — the AI answer has no background of its own.
+                const behind = (el) => {
+                    for (let n = el; n; n = n.parentElement) {
+                        const c = rgb(getComputedStyle(n).backgroundColor);
+                        if (c.length < 4 || c[3] > 0.95) return c.slice(0, 3);
+                    }
+                    return [255, 255, 255];
+                };
+                const of = (el) => ratio(rgb(getComputedStyle(el).color).slice(0, 3), behind(el));
+                const log = document.getElementById('frv2-chat-log');
+                const answers = log.querySelectorAll('.frv2-chat-msg-ai');
+                const mine = log.querySelectorAll('.frv2-chat-msg-me');
+                return {
+                    answer: of(answers[answers.length - 1]),
+                    question: of(mine[mine.length - 1]),
+                    title: of(document.getElementById('frv2-chat-fs-title')),
+                    input: of(document.getElementById('frv2-chat-input')),
+                    card: getComputedStyle(
+                        document.querySelector('.frv2-chat-fs-card')).backgroundColor,
+                };
+            }"""
+        )
+        # 4.5:1 is the WCAG AA floor for body text. The answer is prose the reader is meant to read
+        # in full — it is the reason the overlay exists — so it is held to the same bar as the
+        # reading itself.
+        for what, value in (("the answer", contrast["answer"]),
+                            ("the question", contrast["question"]),
+                            ("the title", contrast["title"]),
+                            ("the question box", contrast["input"])):
+            assert value >= 4.5, (
+                f"maximised, {what} is {value:.2f}:1 against its background — unreadable. "
+                f"The overlay card is {contrast['card']}; check that .frv2-sheet-card is painted "
+                f"from the reading's --fru-* tokens and not V1's undefined --fr-* ones.")
+        print(f"legibility OK: on a {contrast['card']} card the answer is "
+              f"{contrast['answer']:.1f}:1, the question {contrast['question']:.1f}:1, "
+              f"the title {contrast['title']:.1f}:1, the box {contrast['input']:.1f}:1")
 
         page.click("#frv2-chat-fs-close")
         page.wait_for_function(

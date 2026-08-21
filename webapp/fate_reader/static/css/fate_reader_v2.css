@@ -476,10 +476,14 @@
 .frv2-strength .frv2-row-label { color: var(--fr-good, #6fbf73); }
 .frv2-watchout .frv2-row-label { color: var(--fr-warn, #d8a657); }
 
+/* The sheet's only control, and the same token slip as `.frv2-sheet-card` above: `--fr-line` is
+   V1's and undefined here, so the border fell back to a **white** line — which was visible only
+   because the card behind it was wrongly dark. Fixing the card without fixing this would have
+   traded an unreadable close button for an invisible one. */
 .frv2-cta {
   appearance: none;
   background: none;
-  border: 1px solid var(--fr-line, rgba(255, 255, 255, 0.18));
+  border: 1px solid var(--fru-line, #e3e6ec);
   border-radius: 999px;
   color: inherit;
   cursor: pointer;
@@ -489,7 +493,7 @@
   padding: 0.4rem 0.9rem;
 }
 
-.frv2-cta:hover { border-color: var(--fr-accent, #c9a227); }
+.frv2-cta:hover { border-color: var(--fru-accent, #7b3fa0); }
 .frv2-cta[disabled] { opacity: 0.5; cursor: progress; }
 .frv2-cta-tech { opacity: 0.8; }
 
@@ -671,9 +675,30 @@
   padding: calc(1rem + var(--safe-top, 0px)) 0.75rem calc(1rem + var(--safe-bottom, 0px));
 }
 
+/* The card is a raised surface on the reading, so it takes the reading's own palette.
+ *
+ * It used to be painted from `--fr-bg` / `--fr-line` — V1's *dark* audit tokens, defined in
+ * `fate_reader.css` on a page this file is never served with. `user_reading_v2.html` is the only
+ * template that loads this stylesheet, and it loads `fate_reader_user.css`, which defines its
+ * tokens as `--fru-*` on `.fru`. So `--fr-bg` resolved to nothing and the hard-coded `#14161a`
+ * fallback won: a **dark** card, with the page's **dark** ink (`--fru-ink`, #16181d) inherited by
+ * everything inside it. Measured at **1.02:1** — text and background the same colour to two
+ * decimal places.
+ *
+ * Nothing about it looked broken from the outside, which is why it shipped: the reader's own
+ * question bubbles carry their own light `--fru-bg-soft` background and stayed perfectly legible at
+ * 16.71:1, so the overlay read as "working, with the answers missing". That is what was reported —
+ * "phóng lớn ra bị vầy, không thấy gì cả" — and it cost the whole answer, not a detail of it.
+ *
+ * A var() fallback cannot warn you about this: an undefined token is not an error, it is silently
+ * the fallback, so a dark-theme fallback on a light page is invisible to every check that does not
+ * measure the pixels. `check_fate_reader_v2_chat_ui.py` case 4b now measures the contrast for
+ * exactly that reason — the sibling rules below this one already use `--fru-*`, and this rule
+ * being the odd one out is the whole bug. */
 .frv2-sheet-card {
-  background: var(--fr-bg, #14161a);
-  border: 1px solid var(--fr-line, rgba(255, 255, 255, 0.16));
+  background: var(--fru-bg, #ffffff);
+  border: 1px solid var(--fru-line, #e3e6ec);
+  color: var(--fru-ink, #16181d);
   border-radius: 0.9rem;
   max-height: 80vh;
   overflow-y: auto;
