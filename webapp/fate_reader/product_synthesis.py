@@ -1440,6 +1440,37 @@ def synthesize_axis(chart: dict, axis_id: str,
     )
 
 
+def palace_firings(chart: dict, palace: str) -> tuple[list[pi.Firing], list[pi.Firing]]:
+    """Every approved firing this palace reads, split into leads and modifiers.
+
+    The resident ``DOMAIN_CORE`` rebuild lives here rather than in each caller so a palace's factor
+    set has exactly one definition. :func:`synthesize_palace` composes the thesis from it and
+    :mod:`fate_reader.palace_mechanism` groups the same firings by role; the two disagreeing about
+    which factors the palace even reads would put a structure in one section of the drill-down and
+    not in the other, which is the class of bug that is invisible until someone reads both.
+    """
+    firings = pi.firings_for_palace(chart, palace)
+    leads = [f for f in firings if not f.rule.is_modifier]
+    modifiers = [f for f in firings if f.rule.is_modifier]
+    if leads and not any(sr.is_domain_core(f) for f in leads):
+        existing = {(f.rule_id, f.palace) for f in leads}
+        core_firings = [f for f in sr.domain_core_firings(chart, palace)
+                        if (f.rule_id, f.palace) not in existing]
+        if core_firings:
+            leads = core_firings + leads
+    return leads, modifiers
+
+
+def palace_meaning(firing: pi.Firing, axis_id: str) -> str:
+    """One approved ``user_summary_vi``, projected into ``axis_id``'s domain and tidied.
+
+    The public form of what :func:`synthesize_palace` does inline, so a second composer reads a
+    factor's meaning through the *same* projection rather than quoting the raw corpus sentence and
+    reintroducing the placeholder voice ("ở lĩnh vực này") the projection layer exists to resolve.
+    """
+    return _clean_sentence(_project_one(firing.rule.user_summary_vi, firing, axis_id))
+
+
 def synthesize_palace(chart: dict, palace: str, axis_role: str = "") -> PalaceInterpretation:
     """One palace, integrated. Modifiers are named, never given a paragraph each (§12/§27).
 
@@ -1450,40 +1481,33 @@ def synthesize_palace(chart: dict, palace: str, axis_role: str = "") -> PalaceIn
     thấy cách đương số làm việc…". Passing the role the axis already assigned this palace lets the
     drill-down open on its contribution instead, with the domain frame demoted to context.
     """
-    firings = pi.firings_for_palace(chart, palace)
-    leads = [f for f in firings if not f.rule.is_modifier]
-    modifiers = [f for f in firings if f.rule.is_modifier]
+    leads, modifiers = palace_firings(chart, palace)
     about = PALACE_FRAME.get(palace, "")
     if not leads:
         return PalaceInterpretation(
             palace=palace, about=about, core_theme="", strengths=(), challenges=(), conditions=(),
             summary="", modifier_subjects=_dedupe(f.subject_vi for f in modifiers))
 
-    ordered = sorted(leads, key=lambda f: (1 if _is_frame(f) else 0, _priority(f), f.rule_id))
     # §10/§13: when the palace's own leading factor is a modifier (a Tràng Sinh stage, a frame)
-    # rather than a resident core, rebuild the missing ``DOMAIN_CORE`` from this palace's resident
-    # chính tinh and let it lead the drill-down. A vô chính diệu palace yields none, so its borrowed
-    # -star reading is untouched (§19).
+    # rather than a resident core, :func:`palace_firings` has already rebuilt the missing
+    # ``DOMAIN_CORE`` from this palace's resident chính tinh so it can lead the drill-down. A vô
+    # chính diệu palace yields none, so its borrowed-star reading is untouched (§19).
     #
-    # The gate is "no **domain** core is present", not "nothing core-ish leads", and that distinction
-    # is the whole of this correction. ``DOMAIN_CORE`` and ``STRUCTURAL_CORE`` answer different
-    # questions — *what is this domain's mechanism* versus *how deeply is this domain embedded in the
-    # life* — so a structural core standing at the front is not evidence that the domain's identity
-    # is already in the reading. It was not: at Phu Thê, Thân cư led and Phá Quân was never admitted
-    # at all, so the reading said the relationship is central and never said what kind of
-    # relationship mechanism the chart actually carries. Reading the gate on the domain core alone
-    # admits both, and :data:`SCOPE_PRIORITY` then composes them identity-first with the embedding
-    # immediately after.
+    # The gate there is "no **domain** core is present", not "nothing core-ish leads", and that
+    # distinction is the whole of this correction. ``DOMAIN_CORE`` and ``STRUCTURAL_CORE`` answer
+    # different questions — *what is this domain's mechanism* versus *how deeply is this domain
+    # embedded in the life* — so a structural core standing at the front is not evidence that the
+    # domain's identity is already in the reading. It was not: at Phu Thê, Thân cư led and Phá Quân
+    # was never admitted at all, so the reading said the relationship is central and never said what
+    # kind of relationship mechanism the chart actually carries. Reading the gate on the domain core
+    # alone admits both, and :data:`SCOPE_PRIORITY` then composes them identity-first with the
+    # embedding immediately after.
+    #
+    # It lives in :func:`palace_firings` rather than here so the drill-down's mechanism sections
+    # group the identical factor set this thesis was composed from.
     composed_cores = False
     lead_reason = ""
-    if ordered and not any(sr.is_domain_core(f) for f in leads):
-        existing = {(f.rule_id, f.palace) for f in leads}
-        core_firings = [f for f in sr.domain_core_firings(chart, palace)
-                        if (f.rule_id, f.palace) not in existing]
-        if core_firings:
-            leads = core_firings + leads
-            ordered = sorted(leads, key=lambda f: (1 if _is_frame(f) else 0, _priority(f),
-                                                   f.rule_id))
+    ordered = sorted(leads, key=lambda f: (1 if _is_frame(f) else 0, _priority(f), f.rule_id))
     # A core led — natively or after the rebuild above. This is what licenses the demotion of timing
     # and transformation modifiers out of the body and into a condition (§12): they say *how* the
     # structure expresses, so they may only be read once the structure has been stated.

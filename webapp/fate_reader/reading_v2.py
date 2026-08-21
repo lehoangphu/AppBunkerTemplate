@@ -66,6 +66,7 @@ from . import cards as cards_mod
 from . import composition
 from . import composition_registry as cr
 from . import deep_interpretation as di
+from . import palace_mechanism as pm
 from . import periods
 from . import product_crosscheck
 from . import product_interpretation as pi
@@ -185,7 +186,7 @@ def structural_patterns() -> tuple:
 
     out = []
     for template in (STRUCTURAL_SENTENCES + ps.SYNTHESIS_TEMPLATES + di.DEEP_TEMPLATES
-                     + arch_syn.ARCHITECTURE_TEMPLATES):
+                     + pm.PALACE_TEMPLATES + arch_syn.ARCHITECTURE_TEMPLATES):
         pattern = re.escape(template)
         pattern = re.sub(r"\\\{[a-z_]+\\\}", ".+?", pattern)
         out.append(re.compile("^" + pattern + "$", re.IGNORECASE | re.UNICODE))
@@ -1091,8 +1092,15 @@ def _bazi_node(axis_id: str, chart: dict, bazi_cards: dict) -> dict:
 
 
 def _palace_node(chart: dict, palace: str, axis_id: str, axis_role: str = "",
-                 axis_tensions: tuple[str, ...] = ()) -> dict:
-    """§12 — one palace, one thesis, answering what it contributed. Per-factor rows stay at level 3.
+                 axis_tensions: tuple[str, ...] = (), arch=None) -> dict:
+    """§12 — one palace, read as a mechanism a reader can follow section by section.
+
+    The body is composed by :mod:`fate_reader.palace_mechanism`, which re-partitions the *same*
+    approved material this function used to hand over as two paragraphs: the resident chính tinh is
+    named with its brightness under **Cơ chế nền**, what reinforces it and what pulls against it get
+    their own headings, and Tứ Hóa / độ sáng / Tuần-Triệt / Tràng Sinh are gathered under *how the
+    mechanism expresses* rather than being listed as further tendencies. Nothing new is said; what
+    changes is that each sentence now arrives labelled with the job it is doing.
 
     ``conditions`` used to be rendered straight into the page under the palace body. Every sentence
     in it is a rule's ``conditions_vi``, and every one of those is methodology — "Sao ở Quan Lộc cho
@@ -1116,6 +1124,12 @@ def _palace_node(chart: dict, palace: str, axis_id: str, axis_role: str = "",
     # more technical than the axis card. That is exactly the deep record: technical anchor, what it
     # means here, how other factors modify it, what this palace contributes.
     deep = di.for_palace(chart, palace, axis_role=axis_role, reading=reading)
+    # §5 of the palace brief — the architecture is read *after* the palace itself, and only the
+    # part that names this cung. Passed in rather than rebuilt: it is one pure read over placement
+    # facts for the whole part.
+    arch_context = arch_syn.context_line(arch, (palace,)) if arch is not None else ""
+    mechanism = pm.build(chart, palace, reading=reading, deep=deep, axis_role=axis_role,
+                         architecture_context=arch_context, axis_tensions=relevant)
     return {
         "nodeId": f"{NODE_PALACE}:{palace}",
         "kind": NODE_PALACE,
@@ -1123,13 +1137,18 @@ def _palace_node(chart: dict, palace: str, axis_id: str, axis_role: str = "",
         "axisId": axis_id,
         "about": reading.about,
         "role": axis_role,
-        "body": cards_mod.deep(
+        "body": cards_mod.sections(
+            mechanism.blocks,
             luan_giai=lines,
             chieu_sau=deep.narrative,
             mat_thuan=reading.strengths,
             diem_can_luu_y=reading.challenges,
             noi_gon=reading.summary_lines,
         ),
+        "mechanism": {"baseStructure": mechanism.base_structure,
+                      "voChinhDieu": mechanism.is_vcd,
+                      "namedSupport": list(mechanism.named_support),
+                      "namedPressure": list(mechanism.named_pressure)},
         "tensionsTitle": "Mâu thuẫn / điều kiện biểu hiện" if relevant else "",
         "tensions": list(relevant),
         "conditions": [c for c in reading.conditions if not ps.is_methodology(c)],
@@ -1172,7 +1191,7 @@ def _part_2(chart: dict, reading: ur.UserReading, axes: dict, bazi_cards: dict,
         for palace in frame.detail_palaces or frame.palaces:
             role = roles.get(palace, "")
             palace_node = _palace_node(chart, palace, axis_id, axis_role=role,
-                                       axis_tensions=axis.tensions)
+                                       axis_tensions=axis.tensions, arch=arch)
             nodes[palace_node["nodeId"]] = palace_node
             palace_children.append({
                 "nodeId": palace_node["nodeId"],

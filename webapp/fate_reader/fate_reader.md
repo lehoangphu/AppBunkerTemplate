@@ -11524,3 +11524,137 @@ semantic snapshot does not move.
   Showing both would put 1.4 back in competition with 1.6 rather than beside it.
 - **`TPL_SIDE_HOLDERS` is the only sentence in the reading that names a bộ**, and it is placement.
   The guard checks that no line naming a declared set also says *cách*.
+
+---
+
+## Phần 2 — a "Chi tiết cung" is a mechanism, not a wall: `palace_mechanism.py`
+
+`synthesize_palace` already decided *what* a palace says and `deep_interpretation` already derived
+*how its factors relate*. Neither decided **what job each sentence does on the page**, so every one
+of the twelve drill-downs arrived as two undifferentiated blocks: one paragraph of thesis, then ten
+sentences of mechanism, interaction, tension, two-sidedness and technical anchor with nothing
+separating them.
+
+The cost is not length — it is that a reader cannot tell a **structure** from a **modifier**. The
+canary, on the reference fixture: Quan Lộc holds Tử Vi (Vượng) + Thiên Tướng (Vượng), and its
+mechanism paragraph opened
+
+> Cơ chế phía sau: **Suy tại Quan Lộc** cùng nhấn vào cách giữ sức…
+
+— a Tràng Sinh stage standing in front of the resident structure that defines the domain, with
+**neither of them named anywhere in the drill-down**. The structure was in the reading; there was no
+way to see that it was. The only place a star name appeared was `Đã tính cả: Suy tại Quan Lộc.`,
+which says a factor was weighed and not what it did.
+
+### The sections, and where each one comes from
+
+`palace_mechanism.build()` re-partitions the *same* approved material into the order a reading
+actually has. Nothing new is said; what changes is that each sentence arrives labelled with its job.
+
+| Section | Source |
+| ------- | ------ |
+| Kết luận cung | the palace's own `summary` — the one carryable approved line |
+| Cơ chế nền | `synthesis_roles.base_structure` as the anchor (**named, with brightness**), then each `DOMAIN_CORE` firing's `user_summary_vi` projected into the palace's domain, then the mechanism that leaves behind |
+| Yếu tố hỗ trợ | `REINFORCES` relations, then the cát tinh resident in the cung |
+| Yếu tố gây áp lực / đối trọng | `LIMITS` relations, then the sát tinh resident in the cung |
+| Cách cơ chế này biểu hiện | the `TRANSFORMATION` / `EXPRESSION` / `TIMING` modifiers — Tứ Hóa, độ sáng, Tuần/Triệt, Tràng Sinh — plus `CHANGES_EXPRESSION` and `CONDITIONS` relations |
+| Bối cảnh ngoài cung | `architecture_synthesis.context_line` for this cung, plus `REDIRECTS` |
+| Mâu thuẫn chính | `deep.tensions` that declared **both** sides, plus the axis tension this palace is half of |
+| Khi biểu hiện thuận / Khi mất cân bằng | `strengths` / `challenges`, capped at three |
+| Nói gọn | one composed sentence, which of two templates depending on whether a counterweight exists |
+| Cơ sở luận giải | the technical anchors, last, so terminology never leads |
+
+### Three decisions that were tempting to get wrong
+
+**A phụ tinh is named and is not given a meaning.** The brief asked for Thiên Khôi, Địa Kiếp,
+Kình Dương and their neighbours to be visible and grouped by the job they do, and they now are —
+grouped by the **cát / hung nature `star_traits` already publishes** and §0.3 already colours the
+board with. What this module refuses to do is attach a sentence of meaning to one of them, because
+**this ruleset has no approved meaning for any minor star**: `sources.py` carries placement rules
+saying *where* Thiên Khôi goes and nothing anywhere says what it does. Writing one here would be the
+presentation layer inventing doctrine. `TPL_MINOR_STAR_NOTE` says so on the page rather than leaving
+a reader to assume the omission is an oversight.
+
+**A dimension may only be named by something that declared one.** A `REINFORCES` relation *is*
+"two factors declared the same dimension", so `TPL_SUPPORT_SYNTHESIS` may say the group reinforces
+that chiều. A star carries a nature and no dimension at all, so it gets `TPL_SUPPORT_NATURE`, which
+reports the classification and stops. The first draft used the dimension sentence for both and
+quietly asserted that Thiên Y reinforces *phong cách làm việc*, which nothing had said.
+
+**The domain is the palace's, not the axis's.** `domain_projection` projects into one of **five
+axes**, which is right for an axis card and too coarse here — Phu Thê and Tử Tức are both `FAMILY`,
+so the same factor reached both in identical words and the two drill-downs differed only in their
+heading. `{domain}` now comes from `PALACE_FRAME`: twelve distinct nouns, already written. A meaning
+about *giữ* arrives as "nguồn tiền và cách bạn dùng nguồn lực" at Tài Bạch and "sức khỏe, áp lực và
+chỗ thường hao trước" at Tật Ách. Check 86 asserts the result: no two palaces share a base mechanism
+once their own names are stripped out.
+
+### Vô chính diệu is a real answer, not a missing one
+
+A VCD palace has no resident structure and a borrowed star is not one, so `Cơ chế nền` says exactly
+that and the palace's own `VO_CHINH_DIEU` rule is read as **part of the base** rather than as a
+modifier on one. The first draft left it in the modifier block, where it rendered as "Tật Ách vô
+chính diệu **đi cùng cấu trúc này**" — pointing at a structure the sentence above had just said does
+not exist. `TPL_MODIFIER_NO_CORE` and `TPL_CORE_VCD_MEANING` exist for that case alone. Check 85
+asserts both halves: a resident chính tinh is always named with its brightness, and a VCD palace
+never names one.
+
+### One factor set, one definition
+
+`product_synthesis.palace_firings()` is the rebuild of the missing resident `DOMAIN_CORE`, extracted
+out of `synthesize_palace` so both composers read the identical set. Two copies would put a
+structure in one section of the drill-down and not in the other — a bug that is invisible until
+somebody reads both.
+
+### The body is ordered, and the flat keys stay
+
+`cards.sections()` adds a `blocks` list — `{title, kind, items}` — and still fills `luanGiai`,
+`chieuSau`, `matThuan`, `diemCanLuuY`, `noiGon`. Both are deliberate: the flat keys are what the
+PDF writer, the review packages and the layout audit read (`luanGiai` *is* the audit's definition of
+"primary interpretation content"), and emptying them would not fix those readers, it would make them
+report a palace as having no content. Nothing is shown twice — `renderDeepBody`, `_deep_rows` and
+`check_fate_reader_pdf_v2_matches_page` all branch on `blocks` and ignore the flat keys when it is
+present. `kind` is safe to carry because `walk_strings` already skips that key, so a layout hint can
+never be mistaken for a sentence somebody wrote.
+
+### BEFORE / AFTER — Cung Quan Lộc, reference fixture
+
+| | |
+| - | - |
+| **Before** | `Trong trục này, cung Quan Lộc là phần phong cách làm việc… Cơ chế phía sau: Suy tại Quan Lộc cùng nhấn vào cách giữ sức… Đã tính cả: Suy tại Quan Lộc.` |
+| **After** | `Cơ chế nền` → **Cấu trúc nền của cung này là Tử Vi (Vượng) + Thiên Tướng (Vượng) tại Quan Lộc**, each projected into *công việc, sự nghiệp và vai trò xã hội*; `Yếu tố gây áp lực` → **Địa Kiếp, Thiên Diêu, Thiên Không, Thiên La, Phục Binh**; `Cách cơ chế này biểu hiện` → **Suy tại Quan Lộc**, now a modifier rather than the thesis |
+
+### Regression, re-run for this pass
+
+| Script | Result |
+| ------ | ------ |
+| `check_fate_reader_reading_v2.py` | **87/87** — 83 existing plus checks 84–87 for this pass |
+| `check_fate_reader_user_reading.py` | **64/64** |
+| `check_fate_reader_deep_interpretation.py` | **27/27** |
+| `check_fate_reader_synthesis_priority.py` | **26/26** |
+| `check_fate_reader_14_architecture.py` | passes, 8 charts |
+| `fate_reader_v2_semantic_freeze.py` | `semanticSnapshotId` still `463fe46fbe7009b7` |
+| `check_fate_reader_pdf_v2_matches_page.py` | passes, ratio 1.000 |
+| `check_fate_reader_pdf_matches_page.py` | passes |
+| `fate_reader_reading_v2_layout_audit.py` | `semantic_drift: 0`, 0 orphans |
+| `check_fate_reader_domain_projection.py` | fails — **byte-identically on baseline with this change stashed**. Pre-existing, untouched |
+
+The four new checks are the four properties this pass exists for, and each one fails *silently*
+without them — the reading stays fluent and approved while ceasing to explain anything:
+
+- **84** every drill-down arrives as ordered sections, in the declared order;
+- **85** the resident chính tinh is named with its brightness, and never invented on a VCD palace;
+- **86** no two palaces share a base mechanism once their names are removed;
+- **87** no pressure factor is stated as a guaranteed event.
+
+### Known gaps from this pass
+
+- **No approved meaning exists for any phụ tinh, so the two star groups name and classify without
+  explaining.** This is the one thing the brief asked for that the ruleset cannot currently support,
+  and closing it is a *doctrine* decision — a rule set for the minor stars with a named source —
+  not a presentation change. Deliberately not invented here.
+- **`MAX_STARS_PER_GROUP` is 5 and the order is the engine's placement order**, not an
+  impact ranking, because nothing sources one. A palace carrying more than five cát tinh shows the
+  first five.
+- **The period reading is untouched.** The same framework applied to đại vận / lưu niên is the
+  obvious next step and was deliberately left for review first.

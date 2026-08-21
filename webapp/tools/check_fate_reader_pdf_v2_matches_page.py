@@ -70,9 +70,18 @@ def collapsed_strings(card: dict) -> list[str]:
 
 
 def deep_strings(node: dict) -> list[str]:
-    """Every string ``renderDeepBody`` paints for one node, long enough to be distinctive."""
+    """Every string ``renderDeepBody`` paints for one node, long enough to be distinctive.
+
+    It follows the renderer's own branch: a body carrying an ordered ``blocks`` list is drawn from
+    that and its flat keys are skipped, so reading the flat keys here would assert the file contains
+    lines the page deliberately does not paint — which is this check's rule pointed backwards.
+    """
     body = node.get("body") or {}
     out: list[str] = []
+    if body.get("blocks"):
+        for block in body.get("blocks") or []:
+            out += [norm(line) for line in (block or {}).get("items") or []]
+        return [s for s in out if len(s) > 24]
     for key in ("luanGiai", "chieuSau", "matThuan", "diemCanLuuY", "thucHanh", "noiGon"):
         out += [norm(line) for line in body.get(key) or []]
     return [s for s in out if len(s) > 24]

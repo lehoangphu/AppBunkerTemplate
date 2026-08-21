@@ -44,6 +44,8 @@ from fate_reader import authority, composition, periods, tuvi  # noqa: E402
 from fate_reader import cards  # noqa: E402
 from fate_reader import composition_registry as cr  # noqa: E402
 from fate_reader import lunar as fr_lunar  # noqa: E402
+from fate_reader import palace_mechanism as pm  # noqa: E402
+from fate_reader import synthesis_roles as sr  # noqa: E402
 from fate_reader import snapshot as sn  # noqa: E402
 from fate_reader import product_interpretation as pi  # noqa: E402
 from fate_reader import product_synthesis as ps  # noqa: E402
@@ -356,6 +358,68 @@ def main() -> int:
           all(len(node["body"]["luanGiai"]) <= 2 for node in palace_nodes.values()))
     check(26, "palace drill-downs carry approved content",
           all(node["body"]["luanGiai"] for node in palace_nodes.values()))
+
+    # -- 6b. the palace drill-down is a mechanism, in sections -------------------------------------
+    #
+    # The four properties the palace rebuild is *for*. Each one failed before it, and each one fails
+    # silently — the reading stays fluent and approved while ceasing to explain anything.
+    palace_blocks = {nid: (node["body"].get("blocks") or []) for nid, node in palace_nodes.items()}
+    ordered_ok = all(
+        [b["title"] for b in blocks] == [t for t in pm.BLOCK_TITLES
+                                         if t in {x["title"] for x in blocks}]
+        for blocks in palace_blocks.values() if blocks)
+    check(84, "every palace drill-down arrives as ordered sections, in the declared order",
+          all(palace_blocks.values()) and ordered_ok,
+          f"{sum(len(b) for b in palace_blocks.values())} blocks over {len(palace_blocks)} palaces")
+
+    # A resident chính tinh must be *named, with its brightness*, under Cơ chế nền — that is the
+    # whole complaint the rebuild answers, and "the structure is in the reading somewhere" is not
+    # the same claim. A vô chính diệu palace must name none: inventing a resident core there is the
+    # regression `resident_chinh_tinh` exists to prevent, and it would be invisible in prose.
+    core_faults: list[str] = []
+    for nid, blocks in palace_blocks.items():
+        palace = nid.split(":", 1)[1]
+        core = next((b for b in blocks if b["title"] == pm.TITLE_CORE), None)
+        text = " ".join((core or {}).get("items") or [])
+        residents = sr.resident_chinh_tinh(chart, palace)
+        if sr.is_vcd(chart, palace):
+            if "vô chính diệu" not in text:
+                core_faults.append(f"{palace}: VCD not declared")
+            if any(norm(s.get("name", "")) in norm(text) for s in residents):
+                core_faults.append(f"{palace}: named a resident core on a VCD palace")
+            continue
+        for star in residents:
+            name, bright = norm(star.get("name", "")), norm(star.get("bright", ""))
+            if name and name not in norm(text):
+                core_faults.append(f"{palace}: {name} not named")
+            elif bright and f"{name} ({bright})" not in norm(text):
+                core_faults.append(f"{palace}: {name} named without its brightness")
+    check(85, "the resident chính tinh is named with its brightness, and never invented on a "
+              "vô chính diệu palace", not core_faults, "; ".join(core_faults[:3]))
+
+    # Six palaces, six mechanisms — not one template with the cung name swapped. Compared on the
+    # Cơ chế nền block with every occurrence of the palace's own name and frame removed, because
+    # leaving those in is precisely how a single template scores as twelve distinct readings.
+    cores: dict[str, str] = {}
+    for nid, blocks in palace_blocks.items():
+        palace = nid.split(":", 1)[1]
+        core = next((b for b in blocks if b["title"] == pm.TITLE_CORE), None)
+        text = norm(" ".join((core or {}).get("items") or []))
+        text = text.replace(norm(palace), "").replace(norm(ps.PALACE_FRAME.get(palace, "")), "")
+        if text:
+            cores[palace] = text
+    check(86, "no two palaces are given the same base mechanism once their names are removed",
+          len(set(cores.values())) == len(cores),
+          f"{len(set(cores.values()))} distinct of {len(cores)}")
+
+    # §9's safety rule, on the one block that could break it. A counterbalance may say a structure
+    # is under pressure; it may never say an event is coming.
+    forbidden = ("chắc chắn sẽ", "sẽ bị", "sẽ mất", "dẫn đến ly hôn", "sẽ mắc", "chắc chắn xảy ra.")
+    event_faults = [item for blocks in palace_blocks.values() for b in blocks
+                    if b["title"] == pm.TITLE_PRESSURE for item in b["items"]
+                    if any(bad in norm(item) for bad in forbidden[:-1])]
+    check(87, "no pressure factor is stated as a guaranteed event", not event_faults,
+          "; ".join(t[:60] for t in event_faults[:3]))
 
     # -- 7. Bát Tự inside each axis ----------------------------------------------------------------
     bazi_nodes = {nid: node for nid, node in reading.nodes.items()

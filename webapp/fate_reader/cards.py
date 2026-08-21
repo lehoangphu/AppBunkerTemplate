@@ -271,6 +271,26 @@ def deep(*, luan_giai=(), mat_thuan=(), diem_can_luu_y=(), thuc_hanh=(), noi_gon
     }
 
 
+def sections(blocks, *, cta: str = CTA_TECHNICAL, status_note: str = "", **flat) -> dict:
+    """A card body that is an **ordered list of titled sections**, plus the flat legacy view.
+
+    :func:`deep` answers "here are the six blocks every card has". That is right for a card whose
+    body is one reading, and wrong for the palace drill-down, whose whole point is that its sentences
+    do *different jobs* and must be labelled with which — a fixed six-block shape can only render
+    those as one undifferentiated "Cơ chế, tương tác và mâu thuẫn".
+
+    So ``blocks`` is the render order and the finer headings, and ``flat`` still populates the
+    original keys. Both are kept deliberately: the legacy keys are what ``user_reading``'s PDF, the
+    review packages and the layout audit read (``luanGiai`` in particular is the audit's definition
+    of "primary interpretation content"), and quietly emptying them would not fix those readers, it
+    would make them silently report a palace as having no content. Nothing is shown twice — the page
+    and the PDF render ``blocks`` when it is present and ignore the flat keys.
+    """
+    body = deep(cta=cta, status_note=status_note, **flat)
+    body["blocks"] = [b if isinstance(b, dict) else b.to_dict() for b in (blocks or ())]
+    return body
+
+
 def block_titles(*extra: str) -> tuple[str, ...]:
     """Every heading a card body can print. Not a reading — a label.
 
@@ -284,9 +304,11 @@ def block_titles(*extra: str) -> tuple[str, ...]:
     ``extra`` takes the per-card overrides a caller passed to :func:`deep`, so a heading is declared
     where it is written rather than copied into the audit.
     """
+    from . import palace_mechanism  # noqa: PLC0415 — only the audit path needs it
+
     fixed = ("Luận giải sâu", "Cơ chế, tương tác và mâu thuẫn", "Mặt thuận", "Điểm cần lưu ý",
              "Trong thực tế", "Nói gọn", "Đối chiếu Bát Tự", "Xem Bát Tự chi tiết")
-    return tuple(dict.fromkeys(fixed + tuple(t for t in extra if t)))
+    return tuple(dict.fromkeys(fixed + palace_mechanism.BLOCK_TITLES + tuple(t for t in extra if t)))
 
 
 def metrics(card: dict) -> dict:

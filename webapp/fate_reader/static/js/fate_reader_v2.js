@@ -1156,7 +1156,29 @@
     return { "Kim": "kim", "Mộc": "moc", "Thủy": "thuy", "Hỏa": "hoa", "Thổ": "tho" }[name] || "na";
   }
 
+  // A body that carries an ordered `blocks` list renders *that*, and its flat keys are ignored.
+  // The palace drill-down is the one body whose sections do different jobs — cơ chế nền, what
+  // reinforces it, what pulls against it, how it expresses — and the six fixed keys below can only
+  // draw those as one undifferentiated block. The flat keys are still sent, because the PDF, the
+  // review packages and the layout audit read them; drawing both would simply show every sentence
+  // twice.
+  function renderOrderedBlocks(blocks) {
+    const wrap = el("div", "frv2-deep");
+    (blocks || []).forEach((block) => {
+      const items = (block || {}).items || [];
+      if (!items.length) return;
+      if (block.title) wrap.appendChild(el("h4", "frv2-deep-title", block.title));
+      if (block.kind === "list") {
+        wrap.appendChild(list("frv2-list", items));
+      } else {
+        items.forEach((text) => wrap.appendChild(el("p", "frv2-p", text)));
+      }
+    });
+    return wrap;
+  }
+
   function renderDeepBody(body) {
+    if (((body || {}).blocks || []).length) return renderOrderedBlocks(body.blocks);
     const wrap = el("div", "frv2-deep");
     const blocks = [
       ["luanGiaiTitle", "luanGiai"],
@@ -1195,16 +1217,21 @@
     const wrap = el("div", "frv2-palace");
     wrap.appendChild(el("h4", "frv2-palace-title", payload.title));
     if (payload.about) wrap.appendChild(el("p", "frv2-note", payload.about));
+    const ordered = (((payload || {}).body || {}).blocks || []).length > 0;
     wrap.appendChild(renderDeepBody(payload.body));
     // A palace drill-down is given the half of the axis's tension that *this* palace produces, and
     // until now the server built that block and nothing ever drew it — so the one thing §29 asks a
     // drill-down for beyond its own reading, the local mechanism under the axis conclusion, was
     // invisible on every chart. Rendered here exactly as every other node kind renders it.
-    if ((payload.tensions || []).length) {
+    //
+    // When the body is ordered, both of these have already been folded into it — the tension into
+    // "Mâu thuẫn chính" and the conditions into "Cơ sở luận giải" — so drawing them again would
+    // give the reader the same lines under a second heading a few pixels lower.
+    if (!ordered && (payload.tensions || []).length) {
       wrap.appendChild(el("h4", "frv2-deep-title", payload.tensionsTitle));
       wrap.appendChild(list("frv2-list", payload.tensions));
     }
-    if ((payload.conditions || []).length) {
+    if (!ordered && (payload.conditions || []).length) {
       wrap.appendChild(list("frv2-list frv2-conditions", payload.conditions));
     }
     return wrap;
