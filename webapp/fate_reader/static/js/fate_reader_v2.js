@@ -887,7 +887,18 @@
 
       const head = el("div", "frv2-pal-head");
       head.appendChild(el("span", "frv2-pal-canchi", cell.canChi));
-      head.appendChild(el("span", "frv2-pal-name", cell.name));
+      // The palace name is coloured by the cung's own ngũ hành, on the same scale as the star
+      // names and the element label below it. A reader of a lá số weighs a cung by its element
+      // before anything else — sinh/khắc against bản mệnh is the first question asked of Nô Bộc,
+      // Quan Lộc or Điền Trạch — and while the board did print that element, it printed it as a
+      // two-character label in the dimmed sub-line, so the fact had to be looked up per cell. The
+      // name itself carrying the colour makes the ring's elements readable at a glance.
+      const nameEl = el("span", "frv2-pal-name"
+        + (cell.elementName ? ` frv2-el-${elementClass(cell.elementName)}` : ""), cell.name);
+      // Same courtesy the star names get: the reason for the colour, spelled out, so nobody has to
+      // infer an element from a hue.
+      if (cell.elementName) nameEl.title = `${cell.name} — ngũ hành cung: ${cell.elementName}`;
+      head.appendChild(nameEl);
       if (cell.startAge !== null && cell.startAge !== undefined) {
         head.appendChild(el("span", "frv2-pal-age", String(cell.startAge)));
       }

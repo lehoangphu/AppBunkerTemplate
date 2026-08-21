@@ -125,6 +125,9 @@
       come from the stored catalogue in `fate_reader_star_traits` — every star has an element and a
       nature, not just the fourteen chính tinh — so a name with no colour now means "this star is
       not in the catalogue", which is a real and rare statement rather than the normal case.
+      **The palace name is coloured the same way**, by the ngũ hành of its own địa chi, so one scale
+      reads across the whole board: the cung's element, its stars' elements, and the legend swatches
+      are all the same five colours.
 */
 .frv2-board-wrap {
   margin-top: 0.6rem;
@@ -182,7 +185,6 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.01em;
-  color: var(--fr-accent, #c9a227);
   text-align: center;
   flex: 1;
   min-width: 0;
@@ -190,6 +192,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The palace name is coloured by the cung's ngũ hành (`frv2-el-*`), so the accent is only the
+   fallback for a cell whose branch has no element. It is written with `:where()`, which carries no
+   specificity at all, so the element class wins on its own merit — relying on the element rules
+   simply appearing later in this file would make the colour depend on the order of two blocks that
+   nothing stops anyone from moving. */
+:where(.frv2-pal-name) { color: var(--fr-accent, #c9a227); }
 .frv2-pal-age { opacity: 0.72; font-variant-numeric: tabular-nums; flex: none; }
 
 .frv2-pal-sub {

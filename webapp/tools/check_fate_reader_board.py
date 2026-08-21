@@ -189,7 +189,7 @@ def main() -> int:
     assert any(cell["goodStars"] for cell in cells.values()), "no cung has a left column"
     assert any(cell["badStars"] for cell in cells.values()), "no cung has a right column"
     assert all(cell["elementName"] in board.ELEMENTS for cell in cells.values()), (
-        "a cung has no unsigned ngũ hành to colour its element label by")
+        "a cung has no unsigned ngũ hành to colour its element label and its palace name by")
     menh_cell = next(c for c in cells.values() if c["isMenh"])
     print(f"columns OK: cát left / hung right, lưu last, Tràng Sinh only in the foot strip; "
           f"Mệnh is {menh_cell['element']} with "
@@ -243,6 +243,19 @@ def main() -> int:
                     .filter(s => !/frv2-el-/.test(s.className)).length,
                   palaceElements: [...document.querySelectorAll('.frv2-pal-el')]
                     .filter(s => /frv2-el-/.test(s.className)).length,
+                  palaceNames: [...document.querySelectorAll('.frv2-pal-name')]
+                    .filter(s => /frv2-el-/.test(s.className)).length,
+                  // The class alone proves nothing: `.frv2-pal-name` also sets a colour of its own,
+                  // so the two rules have equal specificity and whichever the stylesheet happens to
+                  // list last wins. Compare what the browser actually painted against the element
+                  // label in the same cung — that is the claim, and it survives a reordering.
+                  nameMatchesElement: [...document.querySelectorAll('.frv2-pal')].filter((c) => {
+                    const n = c.querySelector('.frv2-pal-name');
+                    const e = c.querySelector('.frv2-pal-el');
+                    return n && e && getComputedStyle(n).color === getComputedStyle(e).color;
+                  }).length,
+                  nameColours: new Set([...document.querySelectorAll('.frv2-pal-name')]
+                    .map(n => getComputedStyle(n).color)).size,
                 };
             }"""
         )
@@ -260,6 +273,16 @@ def main() -> int:
             f"{measured['uncoloured']} star names have no ngũ hành class")
         assert measured["palaceElements"] == 12, (
             f"only {measured['palaceElements']} cung coloured their own ngũ hành")
+        assert measured["palaceNames"] == 12, (
+            f"only {measured['palaceNames']} palace names carry a ngũ hành class")
+        assert measured["nameMatchesElement"] == 12, (
+            f"only {measured['nameMatchesElement']} palace names are painted in their cung's "
+            f"ngũ hành colour — the name is still being overridden by another rule")
+        # Four of the five element colours are visibly different hues; a board whose names all came
+        # out one colour would pass every class check above and still be the bug this asserts away.
+        assert measured["nameColours"] >= 4, (
+            f"the twelve palace names use only {measured['nameColours']} colour(s) — they are not "
+            f"following the ring's ngũ hành")
         assert not errors, f"page errors: {errors}"
         print(f"render OK: {measured}")
         browser.close()

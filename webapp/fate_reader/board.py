@@ -272,8 +272,9 @@ def _cell(palace: dict, chart: dict, traits: dict[str, tuple[str, str]],
         "can": _text(palace.get("can")),
         "canChi": " ".join(p for p in (_text(palace.get("can")), branch) if p),
         "element": element,
-        # The same ngũ hành without its polarity sign, so the cell's element label can be coloured
-        # by it exactly as a star name is. The signed form stays because that is what is printed.
+        # The same ngũ hành without its polarity sign, so the cell's element label **and its palace
+        # name** can be coloured by it exactly as a star name is. The signed form stays because that
+        # is what is printed.
         "elementName": element.lstrip("+-"),
         "ordinal": PALACE_ORDINAL.get(name, 0),
         "ordinalLabel": f"Th.{PALACE_ORDINAL[name]}" if name in PALACE_ORDINAL else "",
@@ -381,9 +382,10 @@ def build(chart: dict, reading=None) -> dict:
             # reader who has not been told them — and a reader who works one out wrongly will
             # mis-read every cung on the page.
             "note": ("Trong mỗi cung: sao tốt (cát) xếp cột trái, sao xấu (hung) xếp cột phải; "
-                     "sao lưu của năm xem đứng sau các sao gốc. Tên sao tô theo ngũ hành của sao, "
-                     "ngũ hành của cung ghi ở đầu cung. Tính chất tốt/xấu và ngũ hành lấy từ bảng "
-                     "sao cố định của hệ thống, không suy ra lại mỗi lần hiển thị."),
+                     "sao lưu của năm xem đứng sau các sao gốc. Tên cung và tên sao đều tô theo "
+                     "ngũ hành — tên cung theo ngũ hành của địa chi cung đó, tên sao theo ngũ hành "
+                     "của sao. Tính chất tốt/xấu và ngũ hành lấy từ bảng sao cố định của hệ thống, "
+                     "không suy ra lại mỗi lần hiển thị."),
             "columns": [
                 {"side": "good", "label": "Cát tinh — cột trái"},
                 {"side": "bad", "label": "Hung tinh — cột phải"},

@@ -8622,7 +8622,7 @@ Two whole groups are deliberately `trung tính`:
 ### What the cell now draws
 
 ```
-Nhâm Tý          MỆNH        3     <- can-chi · palace · đại vận age
+Nhâm Tý          MỆNH        3     <- can-chi · palace (in the cung's ngũ hành colour) · đại vận age
 +Thủy                     Th.1     <- the cung's ngũ hành, coloured by it
 VŨ KHÚC (V)  THIÊN PHỦ (M)         <- chính tinh, in caps, with brightness
 Đào Hoa            Thiên Hình      <- cát left            hung right
@@ -8660,6 +8660,32 @@ The legend under the board now names both rules — the five ngũ hành swatches
 trái" and "Hung tinh — cột phải" — and the note says in Vietnamese that the values come from the
 system's fixed star table and are not re-derived per render. A reader who works the split out
 backwards inverts every cung on the page, so it is not left to be inferred.
+
+#### The palace name takes its cung's ngũ hành too
+
+`.frv2-pal-name` was a single accent gold for all twelve cells. The element **was** on the board, but
+only as a two-character label in the dimmed sub-line, so reading the ring's elements meant reading
+twelve small labels one at a time — and the element of a cung is the first thing asked of it, because
+Nô Bộc, Quan Lộc or Điền Trạch is weighed by how its ngũ hành sits against bản mệnh. The name now
+carries `frv2-el-*` from `cell.elementName` (already published by `board.py` for the element label),
+so the ring's elements are legible at a glance and one colour scale runs across the whole board:
+cung name, cung element, star names and legend swatches.
+
+Two details are load-bearing:
+
+* **The accent fallback is written `:where(.frv2-pal-name) { color: … }`.** `.frv2-pal-name` and
+  `.frv2-el-hoa` have equal specificity, so a plain rule would be decided by which block happens to
+  sit later in the stylesheet — a colour that silently inverts the moment someone reorders two
+  sections. `:where()` carries no specificity at all, so the element class wins on its own merit and
+  the accent applies only to a cell with no element.
+* **Thủy palaces come out ink, not gold**, exactly as Thủy stars and the Thủy element label do. That
+  is the scale being honest rather than a missing colour, and it is what the check below distinguishes.
+
+`check_fate_reader_board.py` asserts it where it can actually be wrong: all twelve names carry an
+element class, the browser's **computed** colour on each name equals the computed colour of that
+cell's element label, and the twelve names use at least four distinct colours. The class check alone
+would pass a board painted one flat colour by a losing specificity battle, which is the exact defect
+the `:where()` exists to prevent.
 
 ### It scrolls; it never reflows
 
