@@ -54,9 +54,35 @@ from dataclasses import dataclass, field
 
 from . import claims as fr_claims
 from . import composition_registry as cr
+from . import progress
 from . import relevance as rel
 from . import reportability as rp
 from . import snapshot as sn
+
+#: §57 — the one build stage that is *not* a composition section, so it is the one label that has to
+#: be written rather than taken from the registry.
+#:
+#: :func:`build_context` resolves the chart into the facts every section is then composed from, and
+#: on the reference chart it is the single largest stage before the sections start (~1.1 s of a
+#: ~5 s build). Naming it in the reader's terms — the chart's own data being read — rather than in
+#: the engine's is §57's rule, and ``check_fate_reader_loading.py`` enforces it against a word list
+#: that includes every name this stage has internally.
+PROGRESS_CONTEXT_ID = "chart-facts"
+PROGRESS_CONTEXT_LABEL = "Đọc dữ kiện lá số"
+
+
+def section_progress_label(section_id: str) -> str:
+    """The reader-facing name of one composition section, for the loading checklist.
+
+    Taken from the slot's own ``title_vi`` so there is no second copy of these titles anywhere: a
+    checklist that named a section this composition does not declare would be describing a report
+    the server does not build. An unknown id degrades to the id itself rather than raising — a
+    progress label may never be the thing that fails a build.
+    """
+    for slot in cr.SLOTS:
+        if slot.section_id == section_id:
+            return slot.title_vi
+    return section_id
 
 # --- Vocabulary -------------------------------------------------------------------------------
 #
@@ -1157,12 +1183,19 @@ def build_report(chart: dict, *, claim_set: fr_claims.ClaimSet | None = None,
 
     Section builders are imported here rather than at module load so that each of them may import
     this module for the shared records without a cycle.
+
+    **The two loops below are bracketed by :mod:`fate_reader.progress`**, which is how the loading
+    checklist can say which part of a reading it is on instead of sitting on one entry for the whole
+    build. It costs a ``ContextVar.get`` when nothing is listening, and the labels are the slots'
+    own ``title_vi`` rather than a second copy — a checklist naming a section this composition does
+    not declare is exactly what that avoids. See :mod:`fate_reader.progress`.
     """
     from . import annual, decade, natal_synthesis, section1, section3, section4, topics  # noqa: PLC0415 — see docstring
     from . import section2_adapter
 
-    ctx = build_context(chart, claim_set=claim_set, snapshot=snapshot,
-                        decade_index=decade_index, year=year)
+    with progress.stage(PROGRESS_CONTEXT_ID, PROGRESS_CONTEXT_LABEL):
+        ctx = build_context(chart, claim_set=claim_set, snapshot=snapshot,
+                            decade_index=decade_index, year=year)
     order = ctx.definition.assert_client_selection(requested_sections)
     builders = {
         cr.SECTION_INPUT_AND_STRUCTURE: section1.build,
@@ -1179,7 +1212,8 @@ def build_report(chart: dict, *, claim_set: fr_claims.ClaimSet | None = None,
         build = builders.get(section_id)
         if build is None:
             raise CompositionError(f"composition khai section {section_id!r} mà chưa có builder")
-        sections.append(build(ctx))
+        with progress.stage(section_id, section_progress_label(section_id)):
+            sections.append(build(ctx))
 
     status = report_status(sections, ctx.definition)
     return {

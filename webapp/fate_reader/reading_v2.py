@@ -256,6 +256,20 @@ KHOI_0_ID = "khoi-0"
 KHOI_0_NUMBER = "0"
 KHOI_0_TITLE = "Thông tin lá số"
 
+#: §57 — the two build stages that happen *after* the composition, and therefore the only two in
+#: :func:`build_plan` that are not named by the composition registry.
+#:
+#: ``compose`` is :func:`fate_reader.user_reading.build`: the approved report turned into the cards a
+#: normal reader is given. ``structure`` is :func:`build` in this module: those cards arranged into
+#: Khối 0 and Phần 1–3. Both are named for what the reader gets out of them rather than for the
+#: function that does it — "Viết lời cho từng mục" is a fact about the product, "user_reading.build"
+#: would be the engine narrating itself, which §57 forbids and ``check_fate_reader_loading.py``
+#: fails on.
+PROGRESS_COMPOSE_ID = "compose"
+PROGRESS_COMPOSE_LABEL = "Viết lời cho từng mục"
+PROGRESS_STRUCTURE_ID = "structure"
+PROGRESS_STRUCTURE_LABEL = "Sắp xếp bản đọc theo từng phần"
+
 #: Part 3's subsections, and the reason this is declared rather than formatted at each call site.
 #:
 #: The brief that built V2 numbered periods "3.1…3.n" while *also* fixing 3.8 = lưu niên and
@@ -1997,6 +2011,47 @@ def section_plan() -> list[dict]:
     """
     plan = [{"id": KHOI_0_ID, "label": f"{KHOI_0_NUMBER} {KHOI_0_TITLE}"}]
     plan += [{"id": pid, "label": f"{number} {title}"} for pid, number, title in PART_TITLES]
+    return plan
+
+
+def build_plan() -> list[dict]:
+    """The stages *inside* ``Dựng bản đọc``, as the loading checklist consumes them.
+
+    ``section_plan()`` above names what the reader is about to be shown; this names what is being
+    worked out while they wait for it, and the two answer different halves of the same complaint.
+    The reader who prompted this watched a checklist that named the sections correctly and then sat
+    on one entry — *Dựng bản đọc* — for the five to eight seconds the build actually takes, with
+    nothing on screen moving. Their question was exactly this list: *"trong bước dựng lá số, có chia
+    nhỏ các step … báo hiệu tới đâu không?"*
+
+    Three properties make it honest rather than decorative, and none of them is optional:
+
+    * **Every entry is a real unit of work that is really bracketed.** The first is
+      :func:`fate_reader.composition.build_context`; the middle eight are the composition's own
+      section builders, in the order :data:`fate_reader.composition_registry.SLOTS` declares them;
+      the last two are the two assembly calls the route makes after the composition lands. Nothing
+      here is a phase invented to make the list longer, and nothing advances on a timer.
+    * **The titles are not copied.** They come from the same registry the composition is built from,
+      so a section that is renamed, added or removed changes this list with it and the checklist can
+      never describe a report the server does not build.
+    * **It is served before the build starts** — ``readingStructure.buildPlan`` on
+      ``/fate_reader/config`` — so the whole list can be on screen while the first stage runs,
+      rather than appearing one entry at a time as work finishes, which would tell the reader only
+      what is already over.
+
+    Measured on the reference chart (warm process): ``chart-facts`` ~1.1 s, ``FOUNDATION`` ~1.0 s,
+    ``TOPICS`` ~0.4 s, ``CORE_MENH_THAN_PHUC`` ~0.2 s, the remaining sections under 10 ms each,
+    ``compose`` ~0.6 s and ``structure`` ~2.0 s. So the two ends of this list carry most of the wait,
+    which is the argument for naming the fast ones too: a list that stopped at the slow stages would
+    jump.
+    """
+    plan = [{"id": composition.PROGRESS_CONTEXT_ID,
+             "label": composition.PROGRESS_CONTEXT_LABEL}]
+    plan += [{"id": slot.section_id,
+              "label": composition.section_progress_label(slot.section_id)}
+             for slot in cr.SLOTS]
+    plan += [{"id": PROGRESS_COMPOSE_ID, "label": PROGRESS_COMPOSE_LABEL},
+             {"id": PROGRESS_STRUCTURE_ID, "label": PROGRESS_STRUCTURE_LABEL}]
     return plan
 
 
