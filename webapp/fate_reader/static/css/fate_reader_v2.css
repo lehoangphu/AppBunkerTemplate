@@ -754,3 +754,28 @@
    stay there — a sub-16px control still triggers the iOS focus-zoom the viewport lock cannot
    suppress in a Safari tab. */
 #frv2-match-select { width: 100%; margin: 0.5rem 0 0; }
+
+/* "Làm mới" — one per section, at the end of the reading it regenerates.
+   Quieter than .frv2-cta on purpose: it is an escape hatch from the cache, not a way on to more
+   reading, so it must not compete with the disclosures that are. */
+.frv2-refresh {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.9rem;
+}
+
+.frv2-refresh-btn {
+  appearance: none;
+  background: none;
+  border: 1px solid var(--fr-line, rgba(255, 255, 255, 0.14));
+  border-radius: 999px;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.78rem;
+  opacity: 0.7;
+  padding: 0.3rem 0.75rem;
+}
+
+.frv2-refresh-btn:hover { border-color: var(--fr-accent, #c9a227); opacity: 1; }
+.frv2-refresh-btn[disabled] { cursor: progress; opacity: 0.45; }

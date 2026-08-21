@@ -53,6 +53,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import os
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -1875,14 +1876,64 @@ _CACHE_MAX = 32
 _cache: "OrderedDict[str, ReadingV2]" = OrderedDict()
 _cache_lock = threading.Lock()
 
+#: The modules whose source actually decides what a reading *says*.
+#:
+#: Named rather than derived, because "affects the logic" is a judgement and the whole point of this
+#: list is that it is one somebody made on purpose. A module missing from it is a module whose edit
+#: can be served from a stale cache; a module wrongly in it costs one rebuild after a deploy that
+#: did not need one. Those two mistakes are not symmetric, so when in doubt, add it.
+LOGIC_MODULES: tuple[str, ...] = (
+    "reading_v2.py", "user_reading.py", "cards.py", "composition.py", "composition_registry.py",
+    "deep_interpretation.py", "product_interpretation.py", "product_synthesis.py",
+    "product_crosscheck.py", "topic_narrative.py", "periods.py", "decade.py", "annual.py",
+    "natal_synthesis.py", "section1.py", "section2.py", "section2_adapter.py", "section3.py",
+    "section4.py", "topics.py", "user_copy.py", "vocabulary.py",
+)
+
+
+def _logic_version() -> str:
+    """A digest of the source of every module in :data:`LOGIC_MODULES`, computed once at import.
+
+    Why this exists, given that :data:`STRUCTURE_VERSION` and ``COMPOSITION_VERSION_ID`` are already
+    in the key: **both are constants somebody has to remember to bump.** A deploy that changes what a
+    reading says and does not touch either one is answered from a cache built by the previous
+    deploy — and it fails silently, because a stale reading is a perfectly well-formed reading. That
+    is the same shape as every other silent-staleness bug in this codebase, one layer out.
+
+    Hashing the source makes the answer automatic and, more usefully, makes it *negative* too: a
+    deploy that changes nothing about the logic leaves the digest alone, so a reader's cached reading
+    survives it. That is the half the requirement actually asks for — "cache it so the next visit is
+    fast, and refresh it when a deploy changes the logic".
+
+    Read once, at import: a per-request stat of two dozen files would be a syscall storm for an
+    answer that cannot change inside a process. A file that cannot be read is folded in by name, so
+    the digest still changes if it comes back.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    digest = hashlib.sha256()
+    for name in sorted(LOGIC_MODULES):
+        digest.update(name.encode("utf-8"))
+        try:
+            with open(os.path.join(here, name), "rb") as handle:
+                digest.update(handle.read())
+        except OSError:
+            digest.update(b"<unreadable>")
+    return digest.hexdigest()[:12]
+
+
+#: What the reader's browser is told to key its own cache on, and what the server keys its own on.
+#: One value for both, so the two can never disagree about which deploy a reading belongs to.
+LOGIC_VERSION = _logic_version()
+
 
 def cache_key(chart: dict, year: int) -> str:
     body = json.dumps(chart, sort_keys=True, ensure_ascii=False, default=str)
     digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:32]
-    return f"{digest}:{year}:{STRUCTURE_VERSION}:{cr.COMPOSITION_VERSION_ID}"
+    return (f"{digest}:{year}:{STRUCTURE_VERSION}:{cr.COMPOSITION_VERSION_ID}"
+            f":{LOGIC_VERSION}")
 
 
-def cached(chart: dict, *, year: int, produce) -> ReadingV2:
+def cached(chart: dict, *, year: int, produce, refresh: bool = False) -> ReadingV2:
     """The reading for this chart and year, built at most once per process while it stays hot.
 
     ``produce`` is called outside the lock: it takes seconds, and holding a process-wide lock across
@@ -1890,13 +1941,18 @@ def cached(chart: dict, *, year: int, produce) -> ReadingV2:
     meeting rooms follow about never doing slow work under a lock. Two concurrent misses therefore
     build twice and the second wins, which costs one duplicate build and cannot produce a wrong
     answer, since both builds of the same chart are the same reading.
+
+    ``refresh`` skips the *read* and not the write: the reader who pressed the button pays for a
+    fresh build and everyone after them gets it. Skipping the write instead would make the button
+    a way to disable the cache for as long as someone keeps pressing it.
     """
     key = cache_key(chart, year)
-    with _cache_lock:
-        hit = _cache.get(key)
-        if hit is not None:
-            _cache.move_to_end(key)
-            return hit
+    if not refresh:
+        with _cache_lock:
+            hit = _cache.get(key)
+            if hit is not None:
+                _cache.move_to_end(key)
+                return hit
     reading = produce()
     with _cache_lock:
         _cache[key] = reading
@@ -1914,7 +1970,7 @@ def cache_clear() -> None:
 
 def cache_stats() -> dict:
     with _cache_lock:
-        return {"entries": len(_cache), "max": _CACHE_MAX}
+        return {"entries": len(_cache), "max": _CACHE_MAX, "logicVersion": LOGIC_VERSION}
 
 
 def section_plan() -> list[dict]:

@@ -50,6 +50,114 @@
   // again before they can keep it.
   const PENDING_KEY = "fate-reader-v2-pending-save";
 
+  // --- the reading store: fast on the second visit, and never stale ---------------------------------
+  //
+  // `state.nodes` makes a section instant for the rest of *this* visit and is gone on reload, so
+  // coming back to a reading meant paying for the whole thing again — several seconds before
+  // anything appears, for text that had not changed.
+  //
+  // So a loaded reading is also written to localStorage, under a key carrying `logicVersion`: the
+  // server's digest of the modules that decide what a reading says (`reading_v2.LOGIC_VERSION`). A
+  // deploy that changes the logic changes the digest, so every stored reading is orphaned at once
+  // and rebuilt from the server; a deploy that changes nothing leaves it alone and the visit stays
+  // instant. That is the requirement in one line, and it is why the version is a source digest
+  // rather than a constant somebody has to remember to bump.
+  //
+  // The key also carries `readingId` (the semantic snapshot). A stored entry therefore belongs to
+  // one chart *and* one snapshot, which is the same guarantee the server's 409 gives — a cached
+  // node can never be shown beside an overview built from a different snapshot.
+  const STORE_PREFIX = "frv2-read:";
+  const STORE_MAX = 24;            // entries; a reading is tens of KB and quota is ~5 MB
+  const storeState = { version: "", ok: true };
+
+  function storage() {
+    if (!storeState.ok) return null;
+    try {
+      const ls = window.localStorage;
+      if (!ls) { storeState.ok = false; return null; }
+      return ls;
+    } catch (err) {
+      // Private mode / disabled storage. Cache off, everything else unchanged.
+      storeState.ok = false;
+      return null;
+    }
+  }
+
+  function storeKey(kind, id) {
+    return `${STORE_PREFIX}${storeState.version}:${kind}:${id}`;
+  }
+
+  /**
+   * Drop every stored reading that is not from this deploy.
+   *
+   * Called the moment a `logicVersion` is known. Without it the old entries are merely unreachable
+   * (the key changed) and sit there consuming the quota that the new ones need — which shows up
+   * later as writes silently failing, i.e. a cache that quietly stops caching.
+   */
+  function storePrune(version) {
+    storeState.version = version || "";
+    const ls = storage();
+    if (!ls || !storeState.version) return;
+    const keep = `${STORE_PREFIX}${storeState.version}:`;
+    const doomed = [];
+    try {
+      for (let i = 0; i < ls.length; i += 1) {
+        const key = ls.key(i);
+        if (key && key.startsWith(STORE_PREFIX) && !key.startsWith(keep)) doomed.push(key);
+      }
+      doomed.forEach((key) => ls.removeItem(key));
+    } catch (err) { /* a prune that fails must never stop the reading rendering */ }
+  }
+
+  function storeGet(kind, id) {
+    const ls = storage();
+    if (!ls || !storeState.version) return null;
+    try {
+      const raw = ls.getItem(storeKey(kind, id));
+      if (!raw) return null;
+      const entry = JSON.parse(raw);
+      return entry && entry.payload ? entry.payload : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function storeSet(kind, id, payload) {
+    const ls = storage();
+    if (!ls || !storeState.version) return;
+    const key = storeKey(kind, id);
+    const body = JSON.stringify({ at: Date.now(), payload });
+    try {
+      ls.setItem(key, body);
+    } catch (err) {
+      // Quota. Evict the oldest entries of this version and try once more; if it still will not
+      // fit, give up quietly — a cache is an optimisation and must never break the page.
+      try {
+        const mine = [];
+        for (let i = 0; i < ls.length; i += 1) {
+          const other = ls.key(i);
+          if (!other || !other.startsWith(STORE_PREFIX)) continue;
+          let at = 0;
+          try { at = (JSON.parse(ls.getItem(other)) || {}).at || 0; } catch (e) { at = 0; }
+          mine.push({ key: other, at });
+        }
+        mine.sort((a, b) => a.at - b.at);
+        mine.slice(0, Math.max(1, mine.length - STORE_MAX + 1))
+          .forEach((row) => ls.removeItem(row.key));
+        ls.setItem(key, body);
+      } catch (e) { /* full and unprunable — carry on without a stored copy */ }
+    }
+  }
+
+  /** The stored identity of one chart+year overview. Not the chart itself — it is far too big. */
+  function overviewId(chart, year) {
+    const lunar = (chart && chart.lunar) || {};
+    const view = (chart && chart.viewYear) || {};
+    return [lunar.day, lunar.month, lunar.year, lunar.leap ? "n" : "-",
+            (chart && chart.gender) || "", (chart && chart.hourBranch),
+            view.year || year, year].join("|");
+  }
+
   // --- small DOM helpers -------------------------------------------------------------------------
 
   function el(tag, className, text) {
@@ -385,7 +493,7 @@
 
     try {
       stepRunning(steps, "reading");
-      const payload = await postJSON("/user-reading/v2", { chart, year: birth.viewYear });
+      const payload = await loadOverview(chart, birth.viewYear);
       stepDone(steps, "reading");
       steps.count(3, total);
       renderReading(payload, steps, 3, total);
@@ -551,8 +659,15 @@
     } catch (err) {
       state.saveEnabled = false;
     }
-    // One /config call, three readers: saving, the export capability and the checklist's section
-    // plan. Each keeps its own fetch as a fallback, and none of them makes a second request here.
+    // One /config call, four readers: saving, the export capability, the checklist's section plan
+    // and the reading store's deploy version. Each keeps its own fetch as a fallback, and none of
+    // them makes a second request here.
+    //
+    // The store is settled *before* any reading is asked for, which is the whole point: until it
+    // knows which deploy it is on it cannot safely read a stored entry, so learning the version
+    // only from the first reading's payload would mean the first visit of every page load paid full
+    // price. `loadOverview` still corrects it from the payload, for a `/config` that did not answer.
+    storePrune(((cfg || {}).readingStructure || {}).logicVersion || "");
     await loadCapabilities(cfg);
     await loadSectionPlan(cfg);
     if (state.saveEnabled) {
@@ -571,23 +686,42 @@
 
   // --- level 2: one node, fetched once ------------------------------------------------------------
 
-  function loadNode(nodeId) {
-    if (state.nodes.has(nodeId)) return Promise.resolve(state.nodes.get(nodeId));
-    if (state.pending.has(nodeId)) return state.pending.get(nodeId);
+  /**
+   * One node, fetched once per visit and remembered across visits.
+   *
+   * Three layers, in order: `state.nodes` (this visit), the reading store (previous visits, dropped
+   * automatically when a deploy changes the logic — see `storePrune`), then the server.
+   *
+   * `refresh` is the "Làm mới" button. It skips both caches *and* tells the server to rebuild, so
+   * the reader gets a genuinely regenerated reading rather than the same bytes from one layer down —
+   * which is the only thing that would make the button worth having.
+   */
+  function loadNode(nodeId, refresh) {
+    if (!refresh) {
+      if (state.nodes.has(nodeId)) return Promise.resolve(state.nodes.get(nodeId));
+      if (state.pending.has(nodeId)) return state.pending.get(nodeId);
+      const stored = storeGet("node", `${state.readingId}:${nodeId}`);
+      if (stored) {
+        state.nodes.set(nodeId, stored);
+        return Promise.resolve(stored);
+      }
+    }
     const promise = postJSON("/user-reading/v2/section", {
       chart: state.chart,
       year: state.viewYear,
       nodeId,
       readingId: state.readingId,
+      refresh: !!refresh,
     }).then((payload) => {
       state.nodes.set(nodeId, payload);
       state.pending.delete(nodeId);
+      storeSet("node", `${state.readingId}:${nodeId}`, payload);
       return payload;
     }).catch((error) => {
       state.pending.delete(nodeId);
       throw error;
     });
-    state.pending.set(nodeId, promise);
+    if (!refresh) state.pending.set(nodeId, promise);
     return promise;
   }
 
@@ -941,10 +1075,47 @@
     return wrap;
   }
 
+  /**
+   * "Làm mới" — rebuild this section's reading, ignoring every cache between here and the engine.
+   *
+   * One control, added by `renderNode`, so it appears on every section that has a reading rather
+   * than on whichever ones somebody remembered to wire it into. It is the escape hatch the store
+   * above needs: caching is only comfortable when the reader can always overrule it.
+   */
+  function refreshControl(nodeId, host, card) {
+    const wrap = el("div", "frv2-refresh");
+    const button = el("button", "frv2-refresh-btn", "↻ Làm mới");
+    button.type = "button";
+    button.title = "Tạo lại luận giải mới, không dùng bản đã lưu";
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      const previous = button.textContent;
+      button.textContent = "Đang tạo lại…";
+      try {
+        const payload = await loadNode(nodeId, true);
+        renderNode(payload, host, card);
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = previous;
+        const note = el("p", "frv2-status", nodeFailText(error));
+        wrap.appendChild(note);
+      }
+    });
+    wrap.appendChild(button);
+    return wrap;
+  }
+
   function renderNode(payload, host, card) {
     host.textContent = "";
-    if (payload.kind === "palace") { host.appendChild(renderPalaceNode(payload)); return; }
-    if (payload.kind === "bazi") { host.appendChild(renderBaziNode(payload)); return; }
+    const nodeId = payload && payload.nodeId;
+    // Appended after the content in every branch, so "làm mới" sits at the end of the reading it
+    // regenerates rather than above it competing with the heading.
+    const withRefresh = (node) => {
+      if (node) host.appendChild(node);
+      if (nodeId) host.appendChild(refreshControl(nodeId, host, card));
+    };
+    if (payload.kind === "palace") { withRefresh(renderPalaceNode(payload)); return; }
+    if (payload.kind === "bazi") { withRefresh(renderBaziNode(payload)); return; }
 
     host.appendChild(renderDeepBody(payload.body));
 
@@ -990,6 +1161,7 @@
     if (payload.evidence && payload.evidence.available) {
       host.appendChild(evidenceControl(payload.evidence, card, payload.title));
     }
+    withRefresh(null);
   }
 
   /** A closed row that fetches its node the first time it is opened, and never again. */
@@ -2087,9 +2259,7 @@
 
       stage = "reading";
       stepRunning(steps, "reading");
-      const payload = await postJSON("/user-reading/v2", {
-        chart: state.chart, year: birth.viewYear,
-      });
+      const payload = await loadOverview(state.chart, birth.viewYear);
       stepDone(steps, "reading");
       steps.count(2, total);
       renderReading(payload, steps, 2, total);
@@ -2099,6 +2269,36 @@
       stepFailed(steps, stage);
       fail(error.message);
     }
+  }
+
+  /**
+   * The arrival payload, from the store when this deploy already built it for this chart.
+   *
+   * This is the half of the requirement that a reader actually feels: the overview is the several
+   * seconds between pressing "Xem" and seeing anything, and on a second visit to the same chart
+   * none of it is new work. The stored copy is keyed on `logicVersion`, so it survives an ordinary
+   * deploy and is dropped by one that changes what a reading says.
+   *
+   * `logicVersion` is read *out of the payload* rather than from `/config`, because the payload is
+   * the thing being stored — keying it on a version fetched at some other moment is how an entry
+   * ends up filed under a deploy that did not build it.
+   */
+  async function loadOverview(chart, year, refresh) {
+    const id = overviewId(chart, year);
+    if (!refresh && storeState.version) {
+      const stored = storeGet("overview", id);
+      if (stored) return stored;
+    }
+    const payload = await postJSON("/user-reading/v2", {
+      chart, year, refresh: !!refresh,
+    });
+    // First answer of the visit teaches the store which deploy it is on, and evicts every entry
+    // from any other.
+    if (payload && payload.logicVersion && payload.logicVersion !== storeState.version) {
+      storePrune(payload.logicVersion);
+    }
+    storeSet("overview", id, payload);
+    return payload;
   }
 
   document.addEventListener("DOMContentLoaded", () => {

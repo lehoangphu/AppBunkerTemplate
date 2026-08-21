@@ -575,6 +575,10 @@ def register_api(bp) -> None:
                     "flag": authority.READING_STRUCTURE_V2_FLAG,
                     "available": True,
                     "structureVersion": reading_v2.STRUCTURE_VERSION,
+                    # The digest of the modules that decide what a reading says. The page keys its
+                    # own stored readings on it, so a deploy that changes the logic drops them and a
+                    # deploy that does not leaves them alone. See ``reading_v2._logic_version``.
+                    "logicVersion": reading_v2.LOGIC_VERSION,
                     # §57 — the sections the loading checklist names while a V2 reading is being
                     # built. Reported here rather than reused from ``userReading.sectionPlan``
                     # above: that plan lists the V1 feed's sections, and a checklist naming parts
@@ -1368,7 +1372,12 @@ def register_api(bp) -> None:
             # One reading per (chart, year) per process, so the node requests this structure is
             # built around are answered from memory instead of paying a full rebuild each — the
             # difference between a tap that feels instant and one that costs several seconds.
-            reading = reading_v2.cached(chart, year=year, produce=produce)
+            #
+            # ``refresh`` is the reader pressing "Làm mới" on a section. It is read here rather than
+            # at each route so the overview and a node cannot disagree about whether they are looking
+            # at a rebuilt reading — the same reason this helper exists at all.
+            reading = reading_v2.cached(chart, year=year, produce=produce,
+                                        refresh=bool(data.get("refresh")))
         except _PipelineOff:
             return None, (jsonify({"error": "pipeline", "message": _MSG[lang]["report_fail"],
                                    "activePipeline": authority.active_pipeline()}), 409)
@@ -1406,6 +1415,10 @@ def register_api(bp) -> None:
         payload = reading.overview_payload()
         payload["activePipeline"] = authority.active_pipeline()
         payload["readingStructureV2Authoritative"] = authority.reading_structure_v2_enabled()
+        # What the browser keys its own cache on. Sent with the reading rather than only from
+        # ``/config`` so a payload can never be stored under a version that does not describe it —
+        # the two calls can be minutes apart, and a deploy can land between them.
+        payload["logicVersion"] = reading_v2.LOGIC_VERSION
         return jsonify(payload)
 
     @bp.route("/api/user-reading/v2/section", methods=["POST"])
@@ -1435,6 +1448,8 @@ def register_api(bp) -> None:
         payload = reading.node_payload(node_id)
         if payload is None:
             return jsonify({"error": "not_found", "message": _MSG[lang]["report_fail"]}), 404
+        payload = dict(payload)
+        payload["logicVersion"] = reading_v2.LOGIC_VERSION
         return jsonify(payload)
 
     @bp.route("/api/bazi-reading", methods=["POST"])

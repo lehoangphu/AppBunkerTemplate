@@ -9515,6 +9515,85 @@ two decades carrying the same paragraph is still a real duplicate and must not f
 `STRUCTURE_VERSION` is `FR_READING_STRUCTURE_V2_v2.1` — the payload shape changed (`periods`,
 `sections`), the semantics did not.
 
+### Refreshing a section, and keeping one between visits
+
+Two controls that pull in opposite directions, which is why they are one feature: a reader can
+**refresh** any section, and a reading they have already been given is **kept** so the next visit is
+immediate. Neither is safe without the other — a cache nobody can overrule is a bug you cannot
+clear, and a refresh button on a page that never caches is a button that does nothing.
+
+#### `reading_v2.LOGIC_VERSION` — what makes "keep it until the logic changes" true
+
+The server already cached a whole reading per `(chart, year)` in an in-process LRU, keyed on
+`STRUCTURE_VERSION` and `COMPOSITION_VERSION_ID`. **Both of those are constants somebody has to
+remember to bump.** A deploy that changes what a reading says and touches neither is answered from
+the previous deploy's cache — silently and indefinitely, because a stale reading is a perfectly
+well-formed reading. That is this codebase's recurring failure shape one layer out, and it becomes
+much more expensive the moment the browser caches too.
+
+So `_logic_version()` hashes the **source of the modules that decide what a reading says** —
+`LOGIC_MODULES`, a named list — once at import, and the digest joins the cache key. Named rather than
+derived, because "affects the logic" is a judgement: a module missing from the list is one whose edit
+can be served stale, a module wrongly on it costs one rebuild. Those are not symmetric, so when in
+doubt, add it.
+
+It answers both halves of the requirement, and the second half is the one a hand-bumped constant
+cannot give: a deploy that changes nothing about the logic leaves the digest **alone**, so every
+reader keeps their instant page load through it.
+
+| Surface | Field |
+| --- | --- |
+| `GET /fate_reader/config` | `readingStructure.logicVersion` |
+| `POST /api/user-reading/v2` | `logicVersion` on the payload |
+| `POST /api/user-reading/v2/section` | `logicVersion` on the node |
+
+It is on the *payloads* as well as on `/config` because the two calls can be minutes apart and a
+deploy can land between them: a reading filed under a version that did not build it is exactly the
+mixing this is meant to prevent.
+
+#### Refresh — `{"refresh": true}` on either V2 route
+
+Read in `_v2_reading`, so the overview and a node cannot disagree about whether they are looking at a
+rebuilt reading. It skips the cache **read** and not the write: the reader who pressed the button
+pays for the rebuild and everyone after them gets it. Skipping the write instead would turn the
+button into a way to disable the cache for as long as someone keeps pressing.
+
+On the page, `refreshControl()` is appended by `renderNode`, so **every section that has a reading
+has the control** rather than the ones somebody remembered to wire it into. It calls
+`loadNode(nodeId, true)`, which bypasses `state.nodes`, bypasses the store *and* sends
+`refresh: true` — a control that returns the bytes already on screen looks like it worked and is
+worthless.
+
+#### The reading store — `localStorage`, keyed on the deploy
+
+`state.nodes` only ever made a section instant for the rest of that visit. A loaded overview and
+every loaded node are now also written to `localStorage` under
+`frv2-read:<logicVersion>:<kind>:<id>`, where a node's id also carries the `readingId` — so a stored
+entry belongs to one chart *and* one semantic snapshot, the same guarantee the route's `409` gives.
+
+`storePrune()` runs as soon as a version is known (from `/config` at boot, corrected from the first
+payload if `/config` did not answer) and **deletes every entry from any other version**. Not just
+tidiness: entries under an old key are unreachable but still consume the quota the new ones need,
+which surfaces later as writes failing — a cache that quietly stops caching. Writes that hit quota
+evict the oldest entries and retry once, then give up silently, because a cache is an optimisation
+and must never break the page. Storage being unavailable at all (private mode) sets `storeState.ok`
+false and the page behaves exactly as it did before this existed.
+
+Measured on the reference chart: a first visit posts one overview request and builds; a second visit
+to the same chart posts **none** and neither does re-opening a section it already has; after a
+logic-version change it rebuilds and the previous deploy's entries are gone.
+
+#### Verification — `python webapp\tools\check_fate_reader_v2_refresh_cache.py [base_url]`
+
+**29 checks**, in two halves. The first needs neither browser nor server: it asserts the version is
+published and in the cache key, that editing `topic_narrative.py` changes it and editing `mailer.py`
+does not (both directions — one failure serves last week's reading for ever, the other throws away a
+cache that was correct), that `refresh=True` rebuilds while an ordinary call does not, and that the
+page is wired to both features. The second drives the real page in Chromium: the control appears on
+an opened section, pressing it re-requests with `refresh: true`, a second visit asks the server for
+nothing, and a simulated deploy makes it rebuild and drops the superseded entries. Pass `--no-ui` to
+run only the first half.
+
 ### The đại vận section presents eight periods, and reads all of them
 
 Two things were asked for together, and they turn out to be one change: **stop at đại vận 8**, and
