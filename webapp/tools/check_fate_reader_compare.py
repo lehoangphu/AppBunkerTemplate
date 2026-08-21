@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 WEBAPP = Path(__file__).resolve().parents[1]
@@ -39,7 +40,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 import app as webapp_app  # noqa: E402
-from fate_reader import store  # noqa: E402
+from fate_reader import llm, store  # noqa: E402
 
 USER = {"sub": "check-compare-user", "email": "check@example.com", "name": "Người kiểm tra"}
 OTHER_BIRTH = {"day": 6, "month": 5, "year": 1987, "hour": 10, "gender": "nữ", "viewYear": 2026}
@@ -56,6 +57,7 @@ PAGE_IDS = [
     "frv2-match-select",
     "frv2-match-btn",
     "frv2-match-refresh",
+    "frv2-match-steps",      # the named checklist that replaced the bare "Đang so sánh…"
     "frv2-match-result",
     "fru-save",              # the saved-profile panel the picker depends on
 ]
@@ -134,8 +136,46 @@ def main() -> int:
         print(f"compare OK: verdict “{comparison['verdict']}”, {reasons} named relationship(s), "
               f"signals={comparison.get('signals')}")
 
+        # --- the two-step comparison the page actually runs ------------------------------------
+        #
+        # The breakdown and the narrative have wildly different costs, so the page asks for them
+        # separately and names a checklist step for each. Both halves are asserted here because the
+        # split is only worth anything if the fast half really is fast and really is complete on its
+        # own — a "breakdown-only" response that still waited for luna would be the same single
+        # spinner wearing a checklist.
+        fast_started = time.monotonic()
+        fast = client.post("/fate_reader/api/compare", json={
+            "chart": my_chart, "otherId": saved_id, "lang": "vi", "analysis": False,
+        })
+        fast_seconds = time.monotonic() - fast_started
+        if fast.status_code != 200:
+            fail(f"/api/compare analysis=false returned {fast.status_code}: "
+                 f"{fast.get_data(as_text=True)[:200]}")
+        fast_body = fast.get_json()
+        if fast_body.get("analysis"):
+            fail("analysis=false still returned a narrative — the fast half is not fast")
+        if (fast_body.get("comparison") or {}).get("verdict") != comparison.get("verdict"):
+            fail("the breakdown changed when the narrative was skipped")
+        if "analysisAvailable" not in fast_body:
+            fail("analysisAvailable is missing — the page cannot tell 'model off' from 'not asked'")
+        if bool(fast_body["analysisAvailable"]) != bool(llm.is_enabled()):
+            fail(f"analysisAvailable={fast_body['analysisAvailable']} but llm.is_enabled()="
+                 f"{llm.is_enabled()}")
+        print(f"split OK: breakdown alone in {fast_seconds:.2f}s, same verdict, "
+              f"analysisAvailable={fast_body['analysisAvailable']}")
+
         if body.get("analysis"):
             print(f"analysis OK: {len(body['analysis'])} chars of narrative from the model")
+            narrative = client.post("/fate_reader/api/compare/analysis", json={
+                "chart": my_chart, "otherId": saved_id, "lang": "vi",
+            })
+            if narrative.status_code != 200:
+                fail(f"/api/compare/analysis returned {narrative.status_code}: "
+                     f"{narrative.get_data(as_text=True)[:200]}")
+            second = (narrative.get_json() or {}).get("analysis") or ""
+            if second != body["analysis"]:
+                fail("the split narrative differs from the bundled one — two answers for one pair")
+            print(f"analysis step OK: {len(second)} chars, identical to the bundled narrative")
             detail = client.post("/fate_reader/api/compare/detail", json={
                 "chart": my_chart, "otherId": saved_id, "lang": "vi",
             })
@@ -149,14 +189,29 @@ def main() -> int:
         else:
             print("analysis SKIPPED: the model is unconfigured, and the breakdown still arrived — "
                   "which is the documented degradation")
+            narrative = client.post("/fate_reader/api/compare/analysis", json={
+                "chart": my_chart, "otherId": saved_id, "lang": "vi",
+            })
+            if narrative.status_code != 503:
+                fail(f"/api/compare/analysis returned {narrative.status_code} with no model, "
+                     "expected 503")
+            print("analysis step OK: with luna off the narrative route says so rather than hanging")
 
-        # Another account's chart id must resolve to a 404, never to a comparison.
+        # Another account's chart id must resolve to a 404, never to a comparison — on both routes,
+        # because the split added a second door into the same pair of charts.
         stranger = client.post("/fate_reader/api/compare", json={
             "chart": my_chart, "otherId": "0" * 32, "lang": "vi",
         })
         if stranger.status_code != 404:
             fail(f"an unknown target returned {stranger.status_code}, expected 404")
-        print("scope OK: a chart that is not yours is a 404")
+        if llm.is_enabled():
+            stranger_analysis = client.post("/fate_reader/api/compare/analysis", json={
+                "chart": my_chart, "otherId": "0" * 32, "lang": "vi",
+            })
+            if stranger_analysis.status_code != 404:
+                fail(f"/api/compare/analysis on an unknown target returned "
+                     f"{stranger_analysis.status_code}, expected 404")
+        print("scope OK: a chart that is not yours is a 404, on both compare routes")
     finally:
         store.delete_chart(USER["sub"], saved_id)
 

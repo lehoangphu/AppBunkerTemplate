@@ -27,6 +27,7 @@
     viewYear: 0,
     readingId: "",
     pdfEnabled: false,  // /fate_reader/config `pdf`: the server-side renderer is available
+    aiEnabled: false,   // /fate_reader/config `ai`: luna is configured, so a narrative step is real
     pdfFile: null,      // {file, key} — a generated PDF, and the chart it belongs to
     nodes: new Map(),   // nodeId -> payload, per reading
     pending: new Map(), // nodeId -> in-flight promise, so a double tap is one request
@@ -1619,13 +1620,47 @@
       matchGroup("Ghi chú", comparison.neutral, "frv2-match-trung"),
     ].forEach((group) => { if (group) host.appendChild(group); });
 
-    if (data.analysis) {
-      host.appendChild(el("h4", "frv2-deep-title", "Luận giải của AI"));
-      renderMatchText(host.appendChild(el("div", "frv2-match-analysis")), data.analysis);
-      host.appendChild(matchDetailControl());
-    }
+    if (data.analysis) renderMatchAnalysis(data.analysis);
   }
 
+  /**
+   * Append the model's narrative under the breakdown already on screen.
+   *
+   * Split out of `renderMatchResult` because the two halves now arrive in two requests: the
+   * deterministic breakdown paints immediately and this lands seconds later, into the same host,
+   * rather than both waiting for the slower one.
+   */
+  function renderMatchAnalysis(analysis) {
+    const host = $("frv2-match-result");
+    if (!host || !analysis) return;
+    host.appendChild(el("h4", "frv2-deep-title", "Luận giải của AI"));
+    renderMatchText(host.appendChild(el("div", "frv2-match-analysis")), analysis);
+    host.appendChild(matchDetailControl());
+    // Only worth offering once there is a narrative to re-roll: the breakdown is deterministic and
+    // identical every time.
+    $("frv2-match-refresh").hidden = false;
+  }
+
+  /**
+   * Compare the chart on screen with a saved one, as a **named checklist of two real requests**.
+   *
+   * What this replaced was one request behind one line of text — "Đang so sánh…" — for the whole
+   * wait. That is the single spinner the rest of this app was written to get rid of, and it was the
+   * worst place left for one: the two halves of a comparison have wildly different costs. The
+   * classical breakdown is pure Python over two cast charts and answers in milliseconds; the
+   * narrative is a luna call of several seconds. Bundled, the reader waited for the slow half to
+   * see the fast one, with nothing on screen able to say which half it was on.
+   *
+   * So the breakdown is asked for on its own (`analysis: false`) and painted the moment it lands,
+   * and the narrative is a second request and a second checklist entry. Both steps stand for a real
+   * request — nothing here advances on a timer — and the narrative step is only *named* when
+   * `/config` says luna is configured, because a step for work that will never happen is a spinner
+   * the reader cannot tell is lying.
+   *
+   * A failed narrative leaves the breakdown standing and offers a retry for that half alone: the
+   * comparison itself is complete without it, which is the same degradation rule `/api/compare`
+   * has always followed on the server.
+   */
   async function runCompare(refresh) {
     const select = $("frv2-match-select");
     const otherId = select ? select.value : "";
@@ -1635,22 +1670,58 @@
     const host = $("frv2-match-result");
     host.hidden = true;
     host.textContent = "";
+    $("frv2-match-refresh").hidden = true;
     // A refreshed comparison must not redisplay the deep reading it just asked to be redone.
     if (refresh || otherId !== state.compareId) state.compareDetail = "";
-    busy(button, true, "Đang so sánh…");
-    matchStatus("frv2-match-status", refresh ? "Đang tạo lại…" : "Đang so sánh…", false);
+    matchStatus("frv2-match-status", "", false);
+    busy(button, true, refresh ? "Đang tạo lại…" : "Đang so sánh…");
+
+    const steps = makeSteps($("frv2-match-steps"));
+    steps.add("compare", "Đối chiếu hai lá số");
+    if (state.aiEnabled) steps.add("analysis", "Luận giải của AI");
+    const total = state.aiEnabled ? 2 : 1;
+    steps.count(0, total);
+
+    stepRunning(steps, "compare");
+    let data;
     try {
-      const data = await postJSON("/compare", {
+      data = await postJSON("/compare", {
+        chart: state.chart, otherId, lang: LANG, refresh: !!refresh, analysis: false,
+      });
+    } catch (error) {
+      stepFailed(steps, "compare");
+      steps.note(error.message || "Không so sánh được. Vui lòng thử lại.");
+      busy(button, false);
+      return;
+    }
+    state.compareId = otherId;
+    stepDone(steps, "compare");
+    steps.count(1, total);
+    renderMatchResult(data);
+
+    // The server answers whether a narrative is possible at all, so a deployment with luna off
+    // finishes here with a complete comparison rather than a step nothing will ever settle.
+    if (!data.analysisAvailable) {
+      steps.remove();
+      busy(button, false);
+      return;
+    }
+    if (!steps.find("analysis")) steps.add("analysis", "Luận giải của AI");
+    stepRunning(steps, "analysis");
+    try {
+      const more = await postJSON("/compare/analysis", {
         chart: state.chart, otherId, lang: LANG, refresh: !!refresh,
       });
-      state.compareId = otherId;
-      matchStatus("frv2-match-status", "", false);
-      renderMatchResult(data);
-      // Only worth offering once there is a narrative to re-roll: the breakdown is deterministic and
-      // identical every time.
-      $("frv2-match-refresh").hidden = !data.analysis;
+      stepDone(steps, "analysis");
+      steps.count(total, total);
+      steps.remove();
+      renderMatchAnalysis(more.analysis);
     } catch (error) {
-      matchStatus("frv2-match-status", error.message || "Không so sánh được. Vui lòng thử lại.", true);
+      stepFailed(steps, "analysis");
+      steps.note(error.message || "Chưa dựng được luận giải của AI. Phần đối chiếu ở trên vẫn đầy đủ.");
+      const retry = el("button", "fru-btn fru-btn-sm fru-steps-retry", "Thử lại phần này");
+      retry.addEventListener("click", () => runCompare(refresh));
+      steps.el.appendChild(retry);
     } finally {
       busy(button, false);
     }
@@ -1669,6 +1740,8 @@
     state.compareDetail = "";
     const host = $("frv2-match-result");
     if (host) { host.hidden = true; host.textContent = ""; }
+    const steps = $("frv2-match-steps");
+    if (steps) steps.textContent = "";
     const refresh = $("frv2-match-refresh");
     if (refresh) refresh.hidden = true;
     matchStatus("frv2-match-status", "", false);
@@ -1880,6 +1953,10 @@
    * `pdf` is the server-side renderer and `save` is the saved-chart store; they are independent, so
    * losing one leaves the other working. A capability that cannot be confirmed stays off rather than
    * being guessed — a control that cannot work is worse than an absent one.
+   *
+   * `ai` is read here for one reason: the comparison checklist must not name a "Luận giải của AI"
+   * step on a deployment where luna is unconfigured. A step for work that will never happen is the
+   * fabricated progress `makeSteps` is written not to do.
    */
   async function loadCapabilities(config) {
     try {
@@ -1889,9 +1966,11 @@
         { credentials: "same-origin" })).json();
       state.pdfEnabled = !!(cfg && cfg.pdf);
       state.saveEnabled = !!(cfg && cfg.save);
+      state.aiEnabled = !!(cfg && cfg.ai);
     } catch (error) {
       state.pdfEnabled = false;
       state.saveEnabled = false;
+      state.aiEnabled = false;
     }
     updateExportUI();
     updateMatchUI();

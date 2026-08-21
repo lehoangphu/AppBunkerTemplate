@@ -247,6 +247,10 @@
             </div>
             <p class="fru-status fru-export-status" id="frv2-match-status" role="status"
                aria-live="polite" hidden></p>
+            {# The named checklist, same component and same stylesheet as every other wait in this
+               app. It replaces the bare "Đang so sánh…" line above, which said only that something
+               was happening — for the several seconds the model half of the comparison takes. #}
+            <div id="frv2-match-steps"></div>
             <div class="frv2-match-result" id="frv2-match-result" hidden></div>
           </div>
         </section>

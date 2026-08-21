@@ -599,7 +599,8 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | DELETE | `/fate_reader/api/saved/<id>` | Delete one saved chart | 200 `{ok:true}` | 401 · 404 · 503 |
 | PUT | `/fate_reader/api/saved/<id>/progress` | Save which interpretation sections the reader has opened | 200 `{ok:true}` | 400 · 401 · 404 · 503 |
 | GET  | `/fate_reader/api/compare-targets` | List the caller's **own** saved charts to compare against | 200 `{charts[]}` | 401 · 503 |
-| POST | `/fate_reader/api/compare` | Compare the current chart with one of the caller's **own** saved charts. `refresh: true` regenerates the AI narrative and the deep reading behind it | 200 `{comparison, analysis, other}` | 400 · 401 · 404 · 503 |
+| POST | `/fate_reader/api/compare` | Compare the current chart with one of the caller's **own** saved charts. `analysis: false` returns the fast deterministic breakdown alone (the page's first step). `refresh: true` regenerates the AI narrative and the deep reading behind it | 200 `{comparison, analysis, analysisAvailable, other}` | 400 · 401 · 404 · 503 |
+| POST | `/fate_reader/api/compare/analysis` | The AI narrative for that comparison on its own — the page's second step, so the breakdown need not wait for luna | 200 `{analysis}` | 400 · 401 · 404 · 503 |
 | POST | `/fate_reader/api/compare/detail` | Deep đại-vận-based interpretation of a comparison (click-to-expand). `refresh: true` regenerates just that one | 200 `{detail}` | 400 · 401 · 404 · 503 |
 
 ### `POST /api/chart`
@@ -2739,16 +2740,36 @@ accounts' charts are **never listed** here. The full chart is never listed, only
 comparison. `owner` is the saver's own display name (or the localised “anonymous reader” string for
 rows saved before `owner_name` existed).
 
-`POST /api/compare` takes `{ "chart": <current chart>, "otherId": <id>, "lang": "vi"|"en" }` (a
-missing `otherId` is **400** `no_other`). It reads the target chart's full data server-side via
+`POST /api/compare` takes `{ "chart": <current chart>, "otherId": <id>, "lang": "vi"|"en",
+"analysis": true|false }` (a missing `otherId` is **400** `no_other`). It reads the target chart's
+full data server-side via
 `store.get_compare_target`, which is **scoped to the caller** — only the user's **own** saved chart
 resolves, so another account's id (or a deleted one) is **404** `other_not_found` and can never be
 compared, even if the id is supplied directly. It runs `compare.compare()` for the deterministic
 result, then asks luna for a grounded narrative. It returns `{comparison: {verdict, harmonies[],
-conflicts[], neutral[], summary}, analysis: "<AI prose or ''>", other: {id, name, owner, self}}`. The
+conflicts[], neutral[], summary}, analysis: "<AI prose or ''>", analysisAvailable: <bool>,
+other: {id, name, owner, self}}`. The
 deterministic `comparison` is always present; **there is deliberately no numeric compatibility
 percentage** (see the Compare feature below); `analysis` is `""` when luna is off or a model call
 fails, so the route degrades to 200 with the qualitative breakdown rather than erroring.
+
+`analysis: false` asks for the **breakdown alone** and defaults to `true`, so a caller that says
+nothing gets exactly what it always got. It exists because the two halves cost wildly different
+amounts — the breakdown is pure Python over two cast charts (**0.4s** measured) and the narrative is
+a luna call of several seconds — and the V2 page now asks for them separately; see
+[the two-step comparison](#the-comparison-is-two-named-steps-not-one-wait). `analysisAvailable` is
+answered either way, because a client that skipped the narrative cannot otherwise tell "the model is
+off" from "you did not ask" — and a checklist step named for work that will never happen is exactly
+the fabricated progress the loading rule forbids.
+
+`POST /api/compare/analysis` is the other half: the same `{ "chart", "otherId", "lang", "refresh" }`
+in, `{analysis: "<AI prose>"}` out. It recomputes the deterministic breakdown for the pair rather
+than trusting one posted by the browser — the narrative is grounded in those classical
+relationships, and accepting them from the client would let a caller ground a model reply in
+relationships this engine never derived. Recomputing is cheap, which is what makes the split worth
+making. Unlike `/api/compare`, a model failure here is a **503** rather than a swallowed `""`: this
+route has nothing else to return, and a checklist entry that quietly settles with no narrative is
+the fabricated progress again. Same **401**/**503**/**400**/**404** gates as the rest.
 
 Both AI halves are **cached** (`cache.compare_reading`, keyed by both charts + language), so a
 comparison the reader has already loaded comes back instantly instead of costing another 2–6s call,
@@ -9825,6 +9846,7 @@ is compared once it has been read, not on the doorway.
 | ----- | -- | ------------ |
 | Sign-in prompt | `#frv2-match-signin` | Signed out. `target="_top"`, because Google refuses to render in the launcher's iframe |
 | **So sánh với lá số đã lưu** | `#frv2-match-compare` | Picker of the reader's own saved charts, **So sánh**, and **Làm mới** |
+| The wait | `#frv2-match-steps` | The named checklist — one entry per real request, same component as every other wait in the app |
 | The result | `#frv2-match-result` | Verdict, the named harmonies/conflicts/notes, the AI narrative, and a disclosure that fetches the đại-vận deep reading |
 
 **Saving is not repeated here**, and that is the thing to keep straight when reading this alongside
@@ -9861,6 +9883,47 @@ saved-profile path has to know the comparison exists, and the picker cannot go s
   node, and two different things called "compare" on one page is how a later edit styles the wrong
   one.
 
+### The comparison is two named steps, not one wait
+
+The comparison shipped with its whole wait behind one line of text — *"Đang so sánh…"* on the button
+and again underneath it — and the owner reported it as *"lâu quá, và không đi theo nguyên tắc loading
+chúng ta đã thống nhất"*. Both halves of that are the same finding: it was the single spinner the
+rest of this app was written to remove, in the worst place left for one.
+
+**The two halves of a comparison cost wildly different amounts.** `compare.compare()` is pure Python
+over two already-cast charts and answers in **0.4s**; the narrative is a luna call of several
+seconds, plus a background warm of the deep reading. Bundled into one request, the reader waited for
+the slow half in order to see the fast one, behind a line of text that could not say which half it
+was on — so a comparison that was nearly done looked exactly like one that had not started.
+
+So the page asks for them separately:
+
+| Step | Request | What it is |
+| ---- | ------- | ---------- |
+| `Đối chiếu hai lá số` | `POST /api/compare` with `analysis: false` | The classical breakdown. On screen in ~0.4s |
+| `Luận giải của AI` | `POST /api/compare/analysis` | The model's narrative, appended under it |
+
+Four properties are the reason this is a checklist rather than two spinners in a row:
+
+- **Every step stands for a real request.** Nothing advances on a timer, which is `makeSteps`'
+  founding rule; the checklist is the same component and the same `.fru-steps*` stylesheet the
+  reading load, each lazily-loaded node and the technical basis already use.
+- **The narrative step is only named when it can happen.** `state.aiEnabled` comes from
+  `/fate_reader/config` `ai`, and the server confirms it per request as `analysisAvailable`. With
+  luna unconfigured the checklist is one entry, finishes, and takes itself away — rather than
+  leaving an entry nothing will ever settle, which is a spinner the reader cannot tell is lying.
+- **A failed narrative leaves the comparison standing.** The breakdown is already on screen and
+  complete; the step fails, says so, and offers *Thử lại phần này* for that half alone. That is the
+  platform's "a capability that is unavailable disables only itself" applied inside one panel.
+- **The narrative route reports a model failure as `503` instead of an empty string.** `/api/compare`
+  can swallow it because it still has a breakdown to return; `/api/compare/analysis` has nothing
+  else, and a step that settles green with no narrative behind it is the fabricated progress again.
+
+`/api/compare/analysis` recomputes the breakdown rather than accepting one from the browser — see
+[the route reference](#get-apicompare-targets--post-apicompare) for why — and the narrative is keyed
+in the same cache, so the split call and the old bundled one return byte-identical prose. The check
+asserts exactly that, because two doors into one narrative that disagree is worse than one slow door.
+
 ### Verified
 
 `python webapp\tools\check_fate_reader_compare.py` — the page **and** the routes, because either
@@ -9869,7 +9932,10 @@ served and carries every compare control plus the `#fru-save` panel the picker d
 first paint; signed out `/api/compare-targets` is `401`; then end to end against the real database
 and ruleset — cast, save, listed as a target, compared (verdict *"Khá hợp"*, 3 named relationships),
 1090 chars of narrative, 9492 chars of đại-vận deep reading — and an unknown target id is a `404`,
-never somebody else's chart.
+never somebody else's chart, on **both** compare routes. It also drives the split: the breakdown
+alone answers in **0.41s** with the same verdict and no narrative, `analysisAvailable` matches
+`llm.is_enabled()`, and `/api/compare/analysis` returns prose byte-identical to the bundled call (or
+`503` when luna is off).
 
 `python webapp\tools\check_fate_reader_compare_ui.py` — a real browser at **390×844**, asserting the
 *visibility transitions* rather than the markup: absent on the doorway, present at the foot of the
@@ -9877,12 +9943,20 @@ reading (`compareDocumentPosition`), sign-in only while signed out, the picker o
 forged Flask session cookie — Google's OAuth cannot be automated, and the cookie is the one
 `/auth/callback` sets), a real save through **Lưu hồ sơ** which must both refresh the picker and drop
 the profile it just created from it, a real comparison with a verdict on screen, every control ≥16px,
-and no page errors.
+and no page errors. Since the split it also asserts the wait itself: the checklist names *Đối chiếu
+hai lá số* and *Luận giải của AI* **up front** with only the first running, the verdict is on screen
+while the second is still going, and the box is removed once the narrative lands and **Làm mới**
+appears.
+
+`python webapp\tools\check_fate_reader_loading.py http://localhost:9003` is re-run on the merged
+tree, because the comparison now uses the same checklist component as the reading load and a
+regression in one would be a regression in both: 0 findings.
 
 #213's `check_fate_reader_v2_export_ui.py` is re-run on the merged tree too, because the two changes
 share the foot of the same page and the same boot path: closed 50423 bytes, one axis open 55842,
 collapsed back to 50423.
 
-**No Python changed.** Calculation, interpretation, composition, every route and every table are
-exactly what shipped before; the diff is `templates/fate_reader/user_reading_v2.html`,
-`static/js/fate_reader_v2.js`, `static/css/fate_reader_v2.css` and the two check tools.
+**No Python changed** *when this section was first written*. The two-step comparison above is the
+exception and says so: it added `analysis` / `analysisAvailable` to `POST /api/compare` and the new
+`POST /api/compare/analysis`. Calculation, interpretation, composition and every table are still
+exactly what shipped before.

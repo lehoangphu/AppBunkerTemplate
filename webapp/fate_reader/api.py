@@ -153,6 +153,21 @@ def _wants_refresh(data: dict) -> bool:
     return bool(value)
 
 
+def _wants_analysis(data: dict) -> bool:
+    """Did the client ask for the AI narrative alongside the deterministic result?
+
+    Defaults to **true**, so a caller that says nothing gets exactly what it always got. Only the
+    page's own two-step comparison sends ``false``, and it does so to get the fast half on screen
+    without waiting for the slow one.
+    """
+    value = (data or {}).get("analysis")
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes"}
+    return bool(value)
+
+
 def _speech_sdk_url() -> str:
     """URL of the vendored Speech SDK bundle the client loads on demand for Azure recognition."""
     from flask import url_for
@@ -1875,6 +1890,18 @@ def register_api(bp) -> None:
         narrative (``analysis``) when luna is configured — mirroring the app's degradation rule so
         the comparison still works with the reading layer off. Another account's chart id is never a
         valid target (the load is scoped to the caller), so it resolves to a 404.
+
+        ``analysis: false`` asks for the **breakdown alone**, and exists because the two halves have
+        wildly different costs: the breakdown is pure Python over two cast charts and answers in
+        milliseconds, while the narrative is a luna call of several seconds. Bundled, the reader
+        waits for the slow half to see the fast one, behind a single "Đang so sánh…" that cannot say
+        which half it is on. The page now asks for them separately and names each step, so the
+        classical relationships are on screen almost immediately and the narrative arrives into a
+        checklist entry of its own (see :func:`compare_analysis`).
+
+        ``analysisAvailable`` is answered either way, because a client that skipped the narrative
+        cannot otherwise tell "the model is off" from "you did not ask" — and a step named for work
+        that will never happen is exactly the fabricated progress the loading rule forbids.
         """
         data = request.get_json(silent=True) or {}
         lang = _lang(data)
@@ -1899,12 +1926,15 @@ def register_api(bp) -> None:
         result = compare.compare(chart, other["chart"], lang)
         # "Làm mới": the reader wants this comparison produced again rather than served from the
         # cache — the narrative and the deep reading behind it both, since the panel is one thing.
+        # Invalidating here even when the narrative is not asked for is deliberate: this is the call
+        # that carries the reader's "Làm mới", and the narrative request that follows must not be
+        # answered from the cache it just asked to be cleared.
         if _wants_refresh(data):
             cache.invalidate_compare(chart, other["chart"], lang)
         # The AI narrative is a bonus on top of the always-available deterministic result. A model
         # failure must not sink the comparison, so it is best-effort.
         analysis = ""
-        if llm.is_enabled():
+        if _wants_analysis(data) and llm.is_enabled():
             try:
                 analysis = cache.compare_reading(
                     "compare", lang, chart, other["chart"],
@@ -1919,6 +1949,7 @@ def register_api(bp) -> None:
             {
                 "comparison": result,
                 "analysis": analysis,
+                "analysisAvailable": llm.is_enabled(),
                 "other": {
                     "id": other["id"],
                     "name": other["name"],
@@ -1927,6 +1958,56 @@ def register_api(bp) -> None:
                 },
             }
         )
+
+    @bp.route("/api/compare/analysis", methods=["POST"])
+    def compare_analysis():
+        """The AI narrative for a comparison, on its own, so the breakdown need not wait for it.
+
+        The second half of the split described on :func:`compare_charts`. It recomputes the
+        deterministic breakdown for the same pair rather than trusting one posted by the browser:
+        the narrative is grounded in those classical relationships, and accepting them from the
+        client would let a caller ground a model reply in relationships this engine never derived.
+        Recomputing is cheap — it is the reason the split is worth making at all.
+
+        Unlike ``/api/compare``, a model failure here is reported as a ``503`` instead of being
+        swallowed: this route has nothing else to return, and a checklist entry that quietly settles
+        with no narrative is the fabricated progress that the loading rule exists to prevent. It is
+        the same shape ``/api/compare/detail`` already answers with for the same reason.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        user = auth.current_user()
+        if not user or not user.get("sub"):
+            return jsonify({"error": "unauthorized", "message": _MSG[lang]["need_login"]}), 401
+        if not store.is_configured():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        chart = data.get("chart")
+        other_id = str(data.get("otherId") or "").strip()
+        if not isinstance(chart, dict):
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}), 400
+        if not other_id:
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_other"]}), 400
+        if not llm.is_enabled():
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["ai_off_read"]}), 503
+        try:
+            other = store.get_compare_target(user["sub"], other_id)
+        except store.SAVE_ERRORS:
+            return jsonify({"error": "unavailable", "message": _MSG[lang]["save_off"]}), 503
+        if other is None or not isinstance(other.get("chart"), dict):
+            return jsonify({"error": "not_found", "message": _MSG[lang]["other_not_found"]}), 404
+
+        result = compare.compare(chart, other["chart"], lang)
+        if _wants_refresh(data):
+            cache.invalidate_compare(chart, other["chart"], lang)
+        try:
+            analysis = cache.compare_reading(
+                "compare", lang, chart, other["chart"],
+                lambda: llm.compare_charts(chart, other["chart"], result, lang),
+            )
+        except llm.LLMError as exc:
+            return jsonify({"error": "unavailable", "message": str(exc)}), 503
+        cache.warm_compare_detail(chart, other["chart"], result, lang)
+        return jsonify({"analysis": analysis})
 
     @bp.route("/api/compare/detail", methods=["POST"])
     def compare_detail():

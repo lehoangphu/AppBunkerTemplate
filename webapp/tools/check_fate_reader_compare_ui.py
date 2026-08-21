@@ -177,7 +177,30 @@ def main() -> int:
             print(f"save OK: “{saved_name}”; picker refreshed and self-exclusion holds "
                   f"({len(after)} target)")
 
+            # --- the named checklist ----------------------------------------------------------
+            #
+            # The comparison used to be one request behind one line of text ("Đang so sánh…") for
+            # the whole wait, which is the single spinner the rest of this app was written to
+            # remove. It is now two named steps over two requests, so this asserts the checklist
+            # names both up front, that the breakdown lands on screen while the model half is still
+            # running, and that the box is taken away once the narrative arrives.
             page.click("#frv2-match-btn")
+            page.wait_for_selector("#frv2-match-steps .fru-steps-item", timeout=30_000)
+            named = page.evaluate(
+                """() => [...document.querySelectorAll('#frv2-match-steps .fru-steps-item')]
+                     .map((li) => [li.dataset.step,
+                                   li.querySelector('.fru-steps-label').textContent,
+                                   li.className])"""
+            )
+            if [n[0] for n in named] != ["compare", "analysis"]:
+                print(f"FAIL: the checklist named {named}, expected ['compare', 'analysis']")
+                return 1
+            if "is-running" not in named[0][2]:
+                print(f"FAIL: the first step was not running when the wait began: {named[0]}")
+                return 1
+            print(f"steps OK: checklist names {[n[1] for n in named]} up front, "
+                  "with only the first running")
+
             page.wait_for_selector("#frv2-match-result:not([hidden])", timeout=300_000)
             verdict = page.locator(".frv2-match-verdict-val").inner_text()
             if not verdict.strip():
@@ -185,6 +208,18 @@ def main() -> int:
                 return 1
             reasons = page.locator(".frv2-match-group li").count()
             print(f"compare OK: verdict “{verdict}”, {reasons} named relationship(s) on screen")
+
+            # The narrative is a second request, so it arrives after the breakdown is readable.
+            page.wait_for_selector(".frv2-match-analysis", timeout=300_000)
+            page.wait_for_function(
+                "() => !document.querySelector('#frv2-match-steps .fru-steps-item')",
+                timeout=300_000,
+            )
+            if not page.locator("#frv2-match-refresh").is_visible():
+                print("FAIL: 'Làm mới' stayed hidden after a narrative arrived")
+                return 1
+            print("analysis OK: narrative arrived as its own step, checklist cleared, "
+                  "“Làm mới” offered")
 
             # Every text control at 16px or larger, or iOS zooms on focus regardless of the
             # platform viewport lock.
