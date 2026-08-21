@@ -34,16 +34,20 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEBAPP = os.path.dirname(HERE)
 sys.path.insert(0, WEBAPP)
+sys.path.insert(0, HERE)
 
 os.environ.setdefault("FATE_READER_NEW_FRAMEWORK", "1")
 
 from fate_reader import authority, composition, periods, tuvi  # noqa: E402
+from fate_reader import cards  # noqa: E402
 from fate_reader import snapshot as sn  # noqa: E402
 from fate_reader import product_interpretation as pi  # noqa: E402
 from fate_reader import product_synthesis as ps  # noqa: E402
 from fate_reader import reading_v2 as v2  # noqa: E402
 from fate_reader import user_reading as ur  # noqa: E402
 from fate_reader import vocabulary as vocab  # noqa: E402
+
+import fate_reader_reading_v2_layout_audit as layout_audit  # noqa: E402
 
 FIXTURE = {"day": 6, "month": 5, "year": 1987, "hour": 10, "gender": "nữ", "viewYear": 2026}
 
@@ -336,7 +340,7 @@ def main() -> int:
           f"{v1_bytes} → {v2_bytes} bytes ({reduction:.1f}% smaller)")
     v1_cards = len(v1_payload["primaryTopicCards"]) + len(v1_payload["secondaryTopics"]) + \
         len(v1_payload["feed"]["cards"])
-    v2_cards = len(reading.collapsed_cards())
+    v2_cards = len(reading.overview_cards())
     check(45, "fewer narratives are rendered before the reader interacts", v2_cards <= v1_cards,
           f"V1 {v1_cards} cards vs V2 {v2_cards}")
     check(46, "V2 composition is a small addition to the shared build",
@@ -411,7 +415,56 @@ def main() -> int:
           json.dumps(v1_with_flag, sort_keys=True, ensure_ascii=False)
           == json.dumps(v1_without_flag, sort_keys=True, ensure_ascii=False))
 
-    # -- 15. the sweep -----------------------------------------------------------------------------
+    # -- 15. the layout reset ----------------------------------------------------------------------
+    #
+    # Everything above this point was true of the structure *before* the layout reset too. These are
+    # the properties the reset itself added, and each one is a shape the old build actually had: all
+    # twelve decades expanded on arrival, an axis conclusion reprinted under a decade heading, Bát Tự
+    # reachable from one place only, and a method sheet that was composed and then never rendered.
+    part_3 = parts["phan-3"]
+    arrival_numbers = [c["number"] for c in part_3["cards"]]
+    current_entries = [e for e in part_3["timeline"]["entries"] if e["isCurrent"]]
+    current_number = f"3.{current_entries[0]['index']}" if current_entries else ""
+    check(60, "Phần 3 arrives as timeline + current đại vận + year, nothing else",
+          arrival_numbers == [current_number, "3.8"], ", ".join(arrival_numbers))
+    non_current = [e for e in part_3["timeline"]["entries"] if not e["isCurrent"]]
+    check(61, "every non-selected đại vận is a node, not a rendered card",
+          all(reading.node_payload(e["cardNodeId"]) is not None for e in non_current),
+          f"{len(non_current)} periods off the arrival payload")
+    check(62, "selecting a đại vận costs one request and returns a usable card",
+          all((reading.node_payload(e["cardNodeId"]) or {}).get("card", {})
+              .get("collapsed", {}).get("headline") for e in non_current))
+    check(63, "a non-selected đại vận frames its period instead of repeating an axis conclusion",
+          all(any(pattern.match((reading.node_payload(e["cardNodeId"]) or {})
+                                .get("card", {}).get("collapsed", {}).get("headline", "").strip())
+                  for pattern in v2.structural_patterns())
+              for e in non_current))
+    explore = overview.get("baziExplore") or {}
+    check(64, "§9A Bát Tự has a second entry point, linking the axes' own nodes",
+          len(explore.get("entries") or []) == len(ps.AXIS_IDS)
+          and all(reading.node_payload(entry["nodeId"]) is not None
+                  for entry in explore.get("entries") or []),
+          f"{len(explore.get('entries') or [])} entries")
+    method = overview.get("method") or {}
+    check(65, "§18 method and sources are a separate sheet, not appended to the reading",
+          bool(method.get("rows"))
+          and not any("bộ quy tắc" in norm(t) for card in reading.overview_cards()
+                      for t in cards.collapsed_text(card)))
+
+    # The layout audit computes the acceptance numbers §31 asks for; running it here means the check
+    # suite and the review report cannot disagree about them.
+    metrics = layout_audit.metrics_for(chart)
+    check(66, "content ownership map has no orphan block",
+          metrics["orphan_content_block_count"] == 0)
+    check(67, "duplicate primary interpretation content = 0",
+          metrics["duplicate_primary_content_count"] == 0)
+    check(68, "no palace card and no technical factor is primary navigation",
+          metrics["palace_cards_in_main_feed"] == 0
+          and metrics["technical_factors_in_primary_navigation"] == 0)
+    check(69, "the layout audit's own verdict is ready-for-review",
+          metrics["verdict"] == "READING_V2_LAYOUT_READY_FOR_REVIEW", metrics["verdict"])
+
+    # -- 16. the sweep -----------------------------------------------------------------------------
     rng = random.Random(20260820)
     failures: list[str] = []
     axis_failures = 0

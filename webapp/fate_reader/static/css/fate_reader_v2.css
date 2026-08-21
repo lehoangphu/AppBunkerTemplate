@@ -19,13 +19,23 @@
   margin: 2.25rem 0 0;
 }
 
+/* §6 — a PHẦN heading must be obvious before a word of it is read. It is the only thing on the
+   page with this weight, and the rule under it runs the full column. */
 .frv2-part-title {
-  font-size: 1.05rem;
+  font-size: 1.35rem;
+  font-weight: 750;
+  letter-spacing: 0.005em;
+  margin: 0 0 0.85rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 2px solid var(--fr-accent, #c9a227);
+}
+
+.frv2-khoi0 .frv2-part-title {
+  /* Khối 0 is information, not a reading part, so it is deliberately quieter than PHẦN 1–3. */
+  font-size: 1.02rem;
   font-weight: 650;
-  letter-spacing: 0.01em;
-  margin: 0 0 0.75rem;
-  padding-bottom: 0.4rem;
-  border-bottom: 1px solid var(--fr-line, rgba(255, 255, 255, 0.12));
+  border-bottom-width: 1px;
+  border-bottom-color: var(--fr-line, rgba(255, 255, 255, 0.12));
 }
 
 .frv2-num {
@@ -108,6 +118,34 @@
   padding: 0.9rem 1rem 1rem;
   margin: 0.7rem 0;
   background: var(--fr-card, rgba(255, 255, 255, 0.03));
+}
+
+/* §6/§8 — a life axis is a *major* card and has to look like one: a heavier frame, a left rule in
+   the accent, and a title a step larger than a Part 1 card's. §21 caps it, too — a collapsed major
+   card is meant to be roughly 250–450px on a 390px screen so the next one is partly visible, which
+   is the single cheapest signal that a list continues. */
+.frv2-card-axis {
+  border-width: 1px 1px 1px 3px;
+  border-left-color: var(--fr-accent, #c9a227);
+  padding: 1rem 1.05rem 1.1rem;
+  margin: 0.9rem 0;
+}
+
+.frv2-card-axis .frv2-card-title {
+  font-size: 1.14rem;
+  font-weight: 700;
+}
+
+.frv2-card-period {
+  border-style: solid;
+  background: var(--fr-card, rgba(255, 255, 255, 0.02));
+}
+
+/* A child card — a palace, a Bát Tự dive — is visibly subordinate to the axis it hangs under. */
+.frv2-children .frv2-disclosure {
+  border-left: 2px solid var(--fr-line, rgba(255, 255, 255, 0.12));
+  padding-left: 0.7rem;
+  margin: 0.45rem 0;
 }
 
 .frv2-card-head {
@@ -265,18 +303,120 @@
   flex: none;
   border: 1px solid var(--fr-line, rgba(255, 255, 255, 0.12));
   border-radius: 0.5rem;
-  padding: 0.4rem 0.6rem;
+  font-size: 0.76rem;
+  min-width: 6.5rem;
+  /* §11 — a tick is the navigation for Part 3, so it has to look pressable rather than printed.
+     The shared line token is very light by design, which is right for a card edge and wrong for a
+     control, so the tick carries its own tint as well. */
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+
+/* §11 — the timeline is Part 3's navigation, so a tick is a control, not a label. */
+.frv2-tick-btn {
+  appearance: none;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
   font-size: 0.76rem;
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
-  min-width: 6.5rem;
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+}
+
+.frv2-tick-btn.is-selected {
+  outline: 2px solid var(--fr-accent, #c9a227);
+  outline-offset: -2px;
+  border-radius: 0.5rem;
 }
 
 .frv2-tick.is-current {
   border-color: var(--fr-accent, #c9a227);
-  background: rgba(201, 162, 39, 0.08);
+  background: color-mix(in srgb, var(--fr-accent, #c9a227) 12%, transparent);
 }
 
 .frv2-tick-age { font-weight: 650; }
 .frv2-tick-year { opacity: 0.65; }
+
+/* The selected đại vận renders here, replacing whatever was selected before. */
+.frv2-period-slot {
+  margin-top: 0.6rem;
+}
+
+/* --- §9A the Bát Tự directory, and §18 the method sheet -------------------------------------- */
+
+.frv2-explore {
+  margin: 2.25rem 0 0;
+  opacity: 0.95;
+}
+
+.frv2-explore .frv2-part-title {
+  border-bottom-style: dashed;
+  border-bottom-color: var(--fr-line, rgba(255, 255, 255, 0.18));
+}
+
+.frv2-explore-row {
+  border-top: 1px solid var(--fr-line, rgba(255, 255, 255, 0.1));
+  padding: 0.5rem 0 0.2rem;
+}
+
+.frv2-explore-label {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 650;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.frv2-info {
+  appearance: none;
+  background: none;
+  border: 1px solid var(--fr-line, rgba(255, 255, 255, 0.25));
+  border-radius: 999px;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.85rem;
+  line-height: 1;
+  flex: none;
+  padding: 0.5rem 1rem;
+}
+
+.frv2-footer {
+  margin: 2rem 0 1rem;
+  display: flex;
+  justify-content: center;
+}
+
+.frv2-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  /* The sheet escapes .shell, so it owns the safe-area insets itself. */
+  padding: calc(1rem + var(--safe-top, 0px)) 0.75rem calc(1rem + var(--safe-bottom, 0px));
+}
+
+.frv2-sheet-card {
+  background: var(--fr-bg, #14161a);
+  border: 1px solid var(--fr-line, rgba(255, 255, 255, 0.16));
+  border-radius: 0.9rem;
+  max-height: 80vh;
+  overflow-y: auto;
+  padding: 1rem 1.1rem 1.2rem;
+  width: min(34rem, 100%);
+}
+
+.frv2-method-title {
+  margin: 0 0 0.3rem;
+  font-size: 1.05rem;
+  font-weight: 700;
+}

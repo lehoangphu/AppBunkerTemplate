@@ -8724,7 +8724,8 @@ are deliberately independent of each other and of everything above:
 | Modifiers (Tuần/Triệt, độ sáng, Tứ Hóa, VCD…) | inputs to a topic reading | inputs to **one axis thesis**; never their own essay |
 | First payload | every card's level-2 body | **collapsed faces only** |
 | Detail | shipped, then hidden | one request per node, snapshot-bound |
-| Measured first payload (reference chart) | 248,355 bytes | **27,476 bytes — 88.9% smaller** |
+| Đại vận on arrival | all twelve, expanded down the page | **the current one**; the rest are one tap from the timeline |
+| Measured first payload (reference chart) | 248,355 bytes | **24,349 bytes — 90.2% smaller** |
 
 ### It is a composition, not a pipeline
 
@@ -8766,6 +8767,7 @@ PHẦN 1   1.1 chân dung · 1.2 cơ chế · 1.3 môi trường · 1.4 cấu tr
 PHẦN 2   2.1 con người & nội tâm · 2.2 sự nghiệp & xã hội · 2.3 tài chính & tài sản
          2.4 tình cảm & gia đình · 2.5 sức khỏe & áp lực
 PHẦN 3   3.0 dòng thời gian · 3.1…3.n đại vận (từ PeriodRef) · 3.8 lưu niên · 3.9 lưu nguyệt
+         ↑ on arrival Phần 3 carries 3.0, the **current** đại vận and 3.8 only — see the reset below
 ```
 
 Each axis card opens onto: the deep reading → the palaces that carry parts of it → the Bát Tự
@@ -8789,6 +8791,7 @@ The overview carries level 1 and nothing else — checked by walking the payload
 | `palace:<Tên cung>` | one palace, one thesis |
 | `bazi:<AXIS>` | the independent Bát Tự reading for that axis, then the comparison |
 | `period:<n>` / `year:<yyyy>` | one đại vận / the viewing year |
+| `period-card:<n>` | the **collapsed face** of a đại vận nobody has selected yet (§12) |
 | `luu-nguyet:<yyyy>` | the honest empty slot (below) |
 
 `POST /fate_reader/api/user-reading/v2/section` takes `{chart, nodeId, readingId, year?}` and
@@ -8813,9 +8816,77 @@ complement: every collapsed sentence is approved text **or** one of those templa
 to the module without declaring it and the check fails. Check 59 does the same over the lazily-loaded
 detail, where invented prose would be least visible — most readers never open most nodes.
 
+### The layout reset — one idea, one home, and a Part 3 that is a timeline
+
+The structure above got the *hierarchy* right and still read as a continuous report, because three
+things it did not control were doing the damage. All three are fixed here, and each is now a number
+`fate_reader_reading_v2_layout_audit.py` computes rather than an adjective in a review.
+
+**1. Part 3 was expanding every đại vận.** The overview shipped all twelve collapsed period cards, so
+a reader who wanted to know about *now* scrolled past eleven decades to reach it — 24 cards on
+arrival, of which 13 were about time. Part 3 is now **timeline-first**: the arrival payload carries
+3.0, the current đại vận and 3.8, and nothing else. Every other decade is a `period-card:<n>` node
+one tap from its tick, and its reading is a second tap after that. Measured in the browser: **1**
+period card on arrival (was 12), **1** request to select another, and selecting a second one
+**replaces** the first rather than stacking it.
+
+**2. The same interpretation had several homes.** `CONTENT_OWNERSHIP` now declares which section owns
+each block, and the collapsed faces are deduplicated in **ownership order rather than render order** —
+Part 2 → Part 3 → Part 1. That inversion is the fix: Part 1 renders first but reads *across* the
+chart, so left to render order it claimed each axis's thesis and Part 2 repeated it a screen later.
+Three re-homings followed from it, and each removed a real duplicate:
+
+| Was | Now | Because |
+| --- | --- | --- |
+| 1.1 led on the self axis's thesis | leads on the Mệnh/Thân/Phúc Đức portrait blocks | §3 puts the axis thesis at 2.1.1; the portrait is what 1.1 owns |
+| 1.2 led on the personality/inner *core themes* | leads on their **practical expression** | the core themes are the same claim as 2.1's, in different words |
+| 1.6 rendered the cross-axis strength/watch-out roll-up on its face | renders the **tensions**; the roll-up stays in its deep body | every bullet was already on the axis card that owns it |
+
+Sentence-identical dedup was not enough and this is the reason the count used to read zero while the
+duplication was plainly visible: *"Về con người bạn, lá số của bạn nói nhiều nhất về cách dùng nguồn
+lực và độ ổn định."* and *"Về con người **và nội tâm** bạn, lá số của bạn nói nhiều nhất về cách dùng
+nguồn lực và độ ổn định."* are different strings and the same statement. `_near` therefore matches at
+a similarity ratio of `NEAR_RATIO` (0.90), and claims carry the section that made them so a section is
+never stripped of its own content by its own earlier claim.
+
+**A đại vận nobody is living in has no approved reading of its own.** V1 fills those cards with one
+generic blurb — "Bối cảnh của mười năm này trên lá số." — the identical sentence on all twelve, which
+is a section description standing where a conclusion belongs. The only chart-specific thing available
+is the natal meaning of the palace the decade runs on, and that already has a home on the life axis
+that owns the palace. So the card **frames and points**: `TPL_PERIOD_THEME` names the decade and its
+palace, `TPL_PERIOD_OWNER` names the section the reading lives in. Both are declared structural
+sentences, so check 48 still holds and the metric cannot be gamed by wrapping a conclusion in a
+template — only the template's own fixed words match.
+
+Neither pointer carries a section *number*, and that is not cosmetic: `cards.collapse` selects by
+sentence and its splitter reads the dot in "mục 2.1 Con người" as a full stop, so a numbered pointer
+rendered on the card as "…được luận ở mục 2." followed by a stray "1 Con người và nội tâm.".
+
+**3. Two things existed and were never rendered.** Bát Tự was reachable only from inside a life axis,
+and `method` was composed into every payload and shown nowhere. §9A's directory (`baziExplore`) now
+lists all five axes and links **the very same `bazi:<AXIS>` nodes** — a second route, never a second
+copy — and §18's *Phương pháp & nguồn* opens as a sheet from one control at the foot of the reading.
+Not in the header: the platform sign-in pill is `position: fixed` in the top-right of every app
+(`.auth-fixed`) and covers that whole strip, so a control placed there is visible and not clickable
+for a signed-out reader. Playwright found that in seconds; nobody would have found it by reading CSS.
+
+**Known limitation — the numbering collides past seven đại vận.** The brief numbers periods "3.1…3.n"
+and *also* fixes 3.8 = lưu niên and 3.9 = lưu nguyệt, which cannot both hold for a chart with twelve
+decades. The payload keeps the brief's numbers literally; the two are never confusable on screen
+because only one đại vận renders at a time and it carries the "ĐẠI VẬN" eyebrow and an age range
+while 3.8 carries "LƯU NIÊN" and the year. The audit keeps them apart internally (`Đ<n>`), so a real
+duplicate cannot hide behind the collision. Worth a decision from the reviewer before the flag is
+turned on.
+
+**The reading is layout-only.** `semantic_snapshot_id`, `provenance_hash`, `report_build_id`,
+PatternMatch, PeriodRef and every canonical component are unchanged (checks 4–11); what moved is
+which section a sentence appears in and when it is sent. `STRUCTURE_VERSION` is bumped to
+`FR_READING_STRUCTURE_V2_v2.0` — it says how the reading was arranged and never participates in a
+semantic identity.
+
 ### Verification — `python webapp\tools\check_fate_reader_reading_v2.py --grid 600`
 
-**59/59 checks pass**, and the sweep is 600 charts across seventy years of births, both genders,
+**69/69 checks pass**, and the sweep is 600 charts across seventy years of births, both genders,
 every hour, viewing years 2024–2030:
 
 | | |
@@ -8826,10 +8897,21 @@ every hour, viewing years 2024–2030:
 | charts where sampled lazy nodes resolved | 600/600 |
 | charts leaking engine vocabulary | 0 |
 
+Checks 60–69 are the layout reset's own: Part 3 arrives as timeline + current đại vận + year and
+nothing else (60), every non-selected decade is a node rather than a rendered card (61–62), a
+non-selected decade frames its period instead of repeating an axis conclusion (63), Bát Tự has a
+second entry point that links the axes' own nodes (64), method and sources are a sheet rather than
+an appendix to the reading (65), and 66–69 assert the layout audit's own numbers — no orphan block,
+zero duplicate primary content, no palace card or technical factor in primary navigation, and a
+ready-for-review verdict. 66–69 call `fate_reader_reading_v2_layout_audit.metrics_for()` directly, so
+the check suite and the review report cannot disagree about a number.
+
 Performance on the reference chart (nữ, 06/05/1987, 10h, viewing 2026): initial payload
-**248,355 → 27,476 bytes**, cards rendered before any interaction **46 → 24**, and the V2 composition
-adds **~0.9 s** on top of the shared `build_report` both structures already pay. Nothing accessible
-was deleted — level 2 holds roughly three times as many strings as level 1, one request away.
+**248,355 → 24,349 bytes (90.2% smaller)**, cards rendered before any interaction **46 → 13**, and
+the V2 composition adds **~1.3 s** on top of the shared `build_report` both structures already pay —
+the extra ~0.4 s is twelve `synthesize_period` calls, which is what buys each đại vận a theme of its
+own instead of one blurb repeated twelve times. Nothing accessible was deleted — level 2 holds
+roughly three times as many strings as level 1, one request away.
 
 `check_fate_reader_user_reading.py` still passes unchanged, and check 53 asserts the V2 flag changes
 nothing about V1's payload byte for byte.
@@ -8839,8 +8921,17 @@ nothing about V1's payload byte for byte.
 ```powershell
 $env:FATE_READER_NEW_FRAMEWORK="1"; $env:FATE_READER_READING_STRUCTURE_V2="1"
 python webapp\app.py            # then open http://localhost:8000/fate_reader/reading-v2
-python webapp\tools\fate_reader_reading_v2_screenshots.py    # review only
+python webapp\tools\fate_reader_reading_v2_screenshots.py    # review only — 20 images
+python webapp\tools\fate_reader_reading_v2_layout_audit.py   # ownership map + §31 metrics
 ```
+
+The screenshot run is not only a camera: it measures in the browser what no payload assertion can —
+that **1** đại vận card is on screen at arrival, that selecting another costs exactly **1** request
+and replaces rather than stacks, that no deep block is in the DOM before it is asked for, that a
+re-toggle refetches nothing, and that the Lưu nguyệt slot is visibly present. Each of those failing
+fails the run. The audit writes `webapp/tools/out/reading_v2_layout/{ownership_map.md,layout_audit.json}`
+— the ownership map is the §27 deliverable: every user-facing block of the previous structure, its
+one primary home, and any section allowed to refer to it.
 
 `/fate_reader/reading-v2` is **404 while the flag is off**, like `/fate_reader/reading` before it. The
 two dark launches are independent: V2 can be reviewed without switching the live reading UI, and
