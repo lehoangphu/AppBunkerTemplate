@@ -166,6 +166,21 @@ def _deep_rows(deep: dict, *, gioi_han: bool = True) -> list[str]:
     """
     deep = deep or {}
     rows: list[str] = []
+    # A body that carries an ordered ``blocks`` list is written from that, exactly as
+    # ``renderDeepBody`` draws it, and its flat keys are skipped. Writing both would put every
+    # sentence in the file twice — and this module's whole rule is that the file shows what the
+    # reader saw, neither more nor less.
+    if deep.get("blocks"):
+        for block in deep.get("blocks") or ():
+            items = (block or {}).get("items") or []
+            if not items:
+                continue
+            if block.get("title"):
+                rows.append(SUBHEADING + _text(block.get("title")))
+            rows.extend(_rows(items, PARAGRAPH if block.get("kind") != "list" else ""))
+        if deep.get("statusNote"):
+            rows.append(PARAGRAPH + _text(deep.get("statusNote")))
+        return rows
     if deep.get("luanGiai"):
         rows.append(SUBHEADING + _text(deep.get("luanGiaiTitle")))
         rows.extend(_rows(deep.get("luanGiai"), PARAGRAPH))
@@ -626,10 +641,16 @@ def _node_rows(node: dict, open_state: _Open) -> list[str]:
         if _text(node.get("about")):
             rows.append(PARAGRAPH + _text(node.get("about")))
         rows.extend(_deep_rows(node.get("body"), gioi_han=False))
-        if node.get("tensions"):
+        # Both are already inside an ordered body — the tension under "Mâu thuẫn chính", the
+        # conditions under "Cơ sở luận giải" — and ``renderPalaceNode`` stops drawing them for
+        # exactly that reason. Writing them here anyway would put in the file a heading the reader
+        # never saw, holding lines they had already read.
+        ordered = bool(((node.get("body") or {}).get("blocks")))
+        if not ordered and node.get("tensions"):
             rows.append(SUBHEADING + _text(node.get("tensionsTitle")))
             rows.extend(_rows(node.get("tensions"), ""))
-        rows.extend(_rows(node.get("conditions"), ""))
+        if not ordered:
+            rows.extend(_rows(node.get("conditions"), ""))
         return rows
 
     if kind == KIND_BAZI:
