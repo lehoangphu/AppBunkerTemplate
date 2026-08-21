@@ -69,6 +69,8 @@ webapp/fate_reader/
   user_copy.py                      # USER_READING_V2 — the level 1–2 copy POLICY: eleven METHODOLOGY_MARKERS naming implementation concepts (fact counts, the dependency frame, layer mechanics, ruleset status, engine words), DOMAIN_TERMS as the §18 guarantee that Tử Vi vocabulary is not engineering vocabulary, CENTRAL_NOTICES for the one sentence §9 allows to name the ruleset, and partition() which splits approved prose a SENTENCE at a time so a good opening line and the ruleset caveat that follows it can go to different levels. A detector, never a sanitiser: lint() reports and classifies (USER_RELEVANT / MOVE_TO_LEVEL_3 / FALSE_POSITIVE), it never edits a string
   cards.py                          # the three-level CARD projection: collapse() builds the level-1 face (headline, 2 sentences, one strength, one watch-out, one CTA) by SELECTING whole approved sentences and dropping them from the end until the card fits COLLAPSED_TARGET_WORDS; deep() builds level 2 whole (never level 1 subtracted, or a card whose reading is one paragraph expands to nothing); REPORT_LANGUAGE keeps the pointer, the central notice and any ruleset/version wording off a collapsed face. Writes no prose and truncates no sentence
   vocabulary.py                     # the presentation vocabulary, one table read in both directions: humanise() rewrites an engine token for a reader, scan() reports any token still present. Tables are taken from the engine's own canonical maps (synthesis, relevance, period_context, ten_gods), never a UI-local copy. Owns PRESENTATION_VERSION, which is presentation identity and deliberately NOT folded into semantic_snapshot_id
+  reading_v2.py                     # READING_STRUCTURE_V2 — the life-axis reading composed on the server and loaded lazily: Khối 0, six overview cards, five axis cards, the timeline, and every deeper unit (axis, palace, Bát Tự dive, decade, year) as a NODE fetched on demand and bound to this reading's semanticSnapshotId. STRUCTURAL_SENTENCES declares every sentence it composes itself, so checks 48/59 can assert the complement — everything else is approved text
+  deep_interpretation.py            # the DEEP INTERPRETATION layer over reading_v2: mechanism (why a tendency arises), the closed six-member interaction vocabulary (REINFORCES / LIMITS / CHANGES_EXPRESSION / CONDITIONS / TENSION / REDIRECTS), InterpretationTension (both sides, how it shows, when each side dominates, how they work together), expression conditions, the two sides of ONE structure, the development path and short technical anchors. Introduces no meaning — only a RELATIONSHIP between two meanings the chart already declared, and only when the chart declared both sides, so a frame rule can never hold up a tension and a firing missing its risk half yields no development. Every record carries supporting_rule_ids / supporting_claim_ids / affected_dimension / scope. DEEP_TEMPLATES is published through reading_v2.structural_patterns() so the no-invented-prose guard covers it unchanged; the narrative ships as body.chieuSau, a separate block, so the two-paragraph cap on a thesis stays exactly where it was
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
   templates/fate_reader/user_reading.html  # the USER_READING_MODE shell (behind FATE_READER_USER_READING_UI, default off; carries the doorway, the reading, the save block and — at the foot — the #fru-export PDF/email block)
@@ -104,6 +106,8 @@ webapp/tools/
   fate_reader_ux_screenshots.py     # dev-only: the seventeen-screenshot UX review package and the first-load visual metrics (visible lines, technical panels expanded, interactions to each destination)
   fate_reader_card_ui_screenshots.py # dev-only: the seventeen §30 card-UI review images and the BROWSER-side acceptance measurement — collapsed words and card height per card, panels open by default, and §32 read the way a reader meets it (scroll to the first card, is it whole and is the next one visible). The obvious version of that last check — is the first card on screen at scroll 0 — measures the header height instead, and failed for exactly that reason
   fate_reader_card_ui_package.py    # dev-only: the §36 card-UI review package — the information architecture, per-card metrics, the technical move map, the semantic diff (approved sentences vs rendered sentences, classifying anything missing as MOVED TO LEVEL 3 or LOST, because §4 allows the first and forbids the second), the mobile/desktop visual reviews, findings and a COMPUTED verdict
+  check_fate_reader_deep_interpretation.py # dev-only: the DEEP INTERPRETATION guard. Word counts are what this pass must NOT be judged by, so it checks the two properties a padded reading cannot have — that every deepened section is RELATIONAL (a mechanism, an interaction or a tension, varying across a twelve-chart canary rather than one template with different nouns) and TRACEABLE (every tension, relation and development step names approved rule ids, and cites no rule the chart never fired). Also guards the four defects the pass itself introduced: a tension held up by a domain frame every chart shares, one factor named on both sides of a tension, the same structure read twice as "two sides" and as "development", and a template slot landing lower-case after a full stop — none of which any existing check could see. Asserts the two-paragraph thesis cap is still respected, so the depth block and that guard cannot be traded against each other
+  fate_reader_deep_interpretation_package.py # dev-only: the §44 BEFORE/AFTER package for the review fixture. BEFORE is the same reading with the deep block removed, built in the same process — not a stored snapshot, which would drift silently and then show a "before" that never existed. Prints each §38 section's thesis, its synthesis block, and the machinery behind it (mechanism, every relation with its rule ids, every tension with the factors naming each side, development steps, technical anchors)
 ```
 
 The app is **stateless for casting a chart** — the client holds the chart and posts it back on every
@@ -9068,3 +9072,153 @@ for; it now asks whether the thesis is *argued*. An audit that rewards padding i
 
 **The flag stays `OFF`.** This is the last content gate before it can be turned on, and turning it on
 is a separate change.
+
+## Reading Structure V2 — the deep interpretation pass: `deep_interpretation.py`
+
+The content acceptance above proved the reading was **coherent**. It did not make it **interesting**,
+and those are different properties. A section that had passed every gate still read:
+
+```
+FACTS → one thesis → strengths → challenges.
+```
+
+Every sentence in that is approved and every one of them is true, and a reader finished it knowing a
+list of traits. What a skilled reader supplies and that shape cannot is four things — *cơ chế* (why
+does this arise), *tương tác* (how do several factors change each other), *mâu thuẫn / điều kiện*
+(which two valid pulls disagree, and when each side shows) and *sự phát triển* (how the same
+structure matures). `deep_interpretation.py` derives all four **from the firings that were already
+approved**.
+
+It is a synthesis layer, not a second interpretation layer: it never introduces a meaning, only a
+**relationship between two meanings the chart already declared**. Canonical calculation, star
+placement, brightness, Tứ Hóa, Tuần/Triệt, Mệnh/Thân/Cục, Tràng Sinh, `PatternMatch`, `PeriodRef`,
+the Bát Tự canon and the interpretation rule registry are all untouched — the module is downstream
+of everything the semantic snapshot covers, so drift is zero by construction rather than by test.
+
+### What it may say, and the three things it may say it with
+
+Every user-facing string is exactly one of:
+
+| Source | Example |
+| ------ | ------- |
+| **Approved text**, verbatim from a `ProductRule` | `user_summary_vi`, `positive_expression_vi`, `risk_expression_vi` |
+| **A declared template** in `DEEP_TEMPLATES` | `TPL_MECHANISM_PAIR`, `TPL_TENSION_WHEN_A`, `TPL_DEVELOPMENT` |
+| **Per-pair copy** in `TENSION_DETAIL` | one closed table keyed by an opposed dimension pair |
+
+`reading_v2.structural_patterns()` compiles `DEEP_TEMPLATES` alongside its own, so checks 48/59 —
+"every sentence is approved text or a declared structural sentence" — cover this layer with no
+change to what they assert. A sentence added here without its template fails them.
+
+**The templates are deliberately distinctive.** A template like `"{a} — {b}"` compiles to a regex
+matching almost anything, which would quietly widen what the layer is allowed to say while the guard
+still reported green; each one carries a fixed recognisable stem instead (`Cơ chế phía sau:`,
+`Căn cứ kỹ thuật — `, `Hai bên đều có căn cứ:`).
+
+### Nothing is emitted unless the chart declared both sides
+
+This is the rule that keeps §3's schema from being filled with invention:
+
+- a **tension** needs both dimensions of an opposed pair, *and* a substantive (non-frame) factor
+  naming each side. A `PALACE_DOMAIN` frame declares dimensions like any other rule and every chart
+  has the same frames, so a tension resting on one would read identically on every chart ever built;
+- a **development step** needs the same firing to have both a risk half and a positive half, because
+  §19 requires development to derive from the two-sided reading of *one* structure rather than from
+  invented growth stages;
+- a **reinforcement** needs two distinct rule ids declaring the same dimension;
+- a **period** may make an existing natal pull louder and may never introduce one — `for_period`
+  intersects the period's dimensions with the natal set and reads nothing outside it.
+
+### The closed vocabulary of interactions (§5)
+
+| Type | Derived from |
+| ---- | ------------ |
+| `REINFORCES` | two distinct rules declaring the same dimension |
+| `LIMITS` | the two halves of an opposed pair, each named by the factor that declared it |
+| `CHANGES_EXPRESSION` | a modifier landing on a palace where a substantive firing sits |
+| `CONDITIONS` | a modifier with nothing on its palace to attach to — it conditions the whole reading |
+| `TENSION` | both halves of an opposed pair that also has approved detail copy |
+| `REDIRECTS` | a firing reaching this axis from a palace the axis does not own |
+
+Every record carries `supporting_rule_ids`, `supporting_claim_ids`, `affected_dimension` and `scope`
+(§41). `check_fate_reader_deep_interpretation.py` asserts that no record cites a rule the chart never
+fired, which is the mechanical form of "no free-form psychological invention".
+
+### It is a separate block, and that is load-bearing
+
+The synthesis is rendered as `body.chieuSau` ("Cơ chế, tương tác và mâu thuẫn"), **not** as more
+paragraphs in `luanGiai`. Checks 23/25 of the V2 suite cap an axis or palace thesis at two paragraphs
+precisely so integration cannot decay back into one paragraph per factor; appending the deep pass
+there would have forced that cap to be relaxed to a number large enough to let the original failure
+back in. The two blocks also answer different questions — *what does this say* and *why does it say
+it* — so a reader can stop after the first without having been given a truncated version of the
+second. `check 10` of the deep suite asserts the cap is still respected, so the two guards cannot be
+traded against each other later.
+
+`cards.deep()` gained `chieu_sau=`; `fate_reader_v2.js` renders it as prose (like `luanGiai`, not as
+bullets — §35 rejects endless bullet lists); `user_pdf.py` writes it in the same position, because
+the export's contract is that it *is* the reading and a block that renders on screen and vanishes
+from the file is exactly the failure that function's guard exists to catch.
+
+### Sections, and which part of the record each one takes
+
+`DeepInterpretation.render(*sections)` exists because 1.1 and 1.6 read the same chart-wide record and
+§22's "do not repeat 1.1" only holds if each takes the part that answers its own question. Unknown
+section names raise rather than render nothing — a typo that silently emptied a block would remove
+depth while every word-count check still passed.
+
+| Section | Record | Parts taken |
+| ------- | ------ | ----------- |
+| 1.1 Chân dung tổng thể | `for_chart` | mechanism, relations, **one** tension, development, anchors |
+| 1.2 Cơ chế bản thân | `for_axis(SELF)` | mechanism, relations, conditions, two sides |
+| 1.3 Quan hệ với môi trường | `for_axis(CAREER)` | mechanism, relations, two sides |
+| 1.5 Nhịp cuộc đời | `rhythm_lines` | consecutive decades compared by *theme* |
+| 1.6 Mâu thuẫn | `for_chart` | **every** tension, in full |
+| 2.1–2.5 axes | `for_axis` | the whole narrative |
+| palace drill-downs | `for_palace` | the whole narrative, more technical (§29) |
+| current đại vận, lưu niên | `for_period` | which natal tension the period makes louder, and the task that follows |
+
+### Four defects this pass introduced, and what each of them cost to find
+
+Worth recording because none was visible to any check that already existed, and three were found only
+by reading the output:
+
+1. **A template slot after a full stop.** `TPL_MECHANISM_PAIR` puts `{noun}` at the head of its
+   second sentence and an axis noun is stored lower-case, producing "…(Suy tại Quan Lộc). cách bạn
+   làm việc…". No word count, drift check or lint can see it; a reader sees nothing else.
+   `_sentence_start` fixes it and deep-check 20 guards it.
+2. **A theme spliced mid-sentence.** A decade theme is a *complete* approved sentence, terminal
+   punctuation included, so `"…chuyển từ {from_theme} sang {to_theme}."` produced a broken sentence
+   made entirely of approved text. Themes are now quoted after a colon.
+3. **The same structure read twice.** §18's two-sided reading and §19's development path are built
+   from the same two approved halves of a firing, so given the same firing they emit the same
+   sentences in a different order a few lines apart. `_development(avoid=…)` takes a different
+   structure; deep-check 18 guards it.
+4. **One factor on both sides of a tension.** A Tràng Sinh stage can genuinely declare initiative and
+   energy management at once, but naming it on both sides makes the sentence contradict itself rather
+   than describe a pull. Side A keeps it and side B is named from what is left.
+
+Two more were pre-existing and surfaced here: **`renderPalaceNode` never drew `payload.tensions`**, so
+the one thing §29 asks a drill-down for beyond its own reading — its half of the axis's pull — was
+built server-side and invisible on every chart; and `_rhythm_entries` read the palace off the timeline
+entry, which does not carry one, so §31's comparison silently rendered nothing.
+
+### Verification
+
+| Suite | Result |
+| ----- | ------ |
+| `check_fate_reader_reading_v2.py --grid 600` | 59/59, semantic drift 0, no invented prose |
+| `check_fate_reader_deep_interpretation.py --charts 12` | 26/26 |
+| `check_fate_reader.py` (engine) | pass |
+| `check_fate_reader_user_reading.py` | 64/64 |
+| `check_fate_reader_pdf_matches_page.py` | pass |
+| `check_fate_reader_bazi_reading.py` | 33/33 |
+
+`tools/fate_reader_deep_interpretation_package.py` writes the §44 BEFORE/AFTER package for the review
+fixture (nữ, 06/05/1987, 10:00, năm 2026). BEFORE is not a stored snapshot — it is the same reading
+with the deep block removed, built in the same process, so the diff is the pass and nothing else. All
+15 §38 sections carry a synthesis block; 22 explicit interactions, 20 tensions and 16 development
+steps on that chart.
+
+**The flag stays `OFF`.** This pass changes what `READING_STRUCTURE_V2` says when it is enabled; it
+does not enable it.
+

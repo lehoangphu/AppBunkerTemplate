@@ -166,7 +166,8 @@ def _card_rows(card: dict, *, section_title: str = "") -> list[str]:
     collapsed = card.get("collapsed") or {}
     deep = card.get("deep") or {}
     has_deep = any(deep.get(key) for key in
-                   ("luanGiai", "matThuan", "diemCanLuuY", "thucHanh", "noiGon", "gioiHan")) \
+                   ("luanGiai", "chieuSau", "matThuan", "diemCanLuuY", "thucHanh", "noiGon",
+                    "gioiHan")) \
         or bool((deep.get("bazi") or {}).get("note")) \
         or bool((deep.get("bazi") or {}).get("lines"))
 
@@ -190,6 +191,13 @@ def _card_rows(card: dict, *, section_title: str = "") -> list[str]:
     if deep.get("luanGiai"):
         rows.append(SUBHEADING + _text(deep.get("luanGiaiTitle")))
         rows.extend(_rows(deep.get("luanGiai"), PARAGRAPH))
+    # The synthesis block, in the same place and the same shape the page gives it: a subheading
+    # followed by prose. It is written here rather than left out because the export's whole contract
+    # is that it *is* the reading — a block that renders on screen and silently vanishes from the
+    # file is the one failure this function's guard exists to catch.
+    if deep.get("chieuSau"):
+        rows.append(SUBHEADING + _text(deep.get("chieuSauTitle")))
+        rows.extend(_rows(deep.get("chieuSau"), PARAGRAPH))
     for title_key, body_key in (("matThuanTitle", "matThuan"),
                                 ("diemCanLuuYTitle", "diemCanLuuY"),
                                 ("thucHanhTitle", "thucHanh")):
