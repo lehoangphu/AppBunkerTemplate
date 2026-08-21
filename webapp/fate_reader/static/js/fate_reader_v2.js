@@ -354,7 +354,13 @@
 
   /** One collapsed card. Level 2 replaces the short reading; it is never stacked on top of it. */
   function renderCard(card) {
-    const article = el("article", "frv2-card");
+    // §6 — hierarchy has to be legible without reading the text, so the section a card belongs to
+    // is a class rather than a font size chosen at the call site.
+    const number = card.number || "";
+    const level = number.startsWith("2.") ? "axis"
+      : number.startsWith("3.") ? "period"
+        : "overview";
+    const article = el("article", `frv2-card frv2-card-${level}`);
     article.id = `frv2-card-${card.id}`;
     const head = el("header", "frv2-card-head");
     const eyebrow = el("p", "frv2-eyebrow");
@@ -429,20 +435,104 @@
     return article;
   }
 
-  function renderTimeline(timeline) {
+  function renderTimeline(timeline, host) {
     const section = el("section", "frv2-timeline");
     section.appendChild(el("h3", "frv2-sub", `${timeline.number} ${timeline.title}`));
     if (timeline.lede) section.appendChild(el("p", "frv2-note", timeline.lede));
+
+    // The slot the selected đại vận renders into. One at a time, replacing whatever was there —
+    // the point of the reset is that selecting 43–52 does not stack it under 33–42.
+    const slot = el("div", "frv2-period-slot");
+    slot.hidden = true;
+
     const track = el("ol", "frv2-track");
     (timeline.entries || []).forEach((entry) => {
       const item = el("li", "frv2-tick" + (entry.isCurrent ? " is-current" : ""));
-      item.appendChild(el("span", "frv2-tick-age", `${entry.ageLabel} tuổi`));
-      item.appendChild(el("span", "frv2-tick-year", entry.yearLabel));
-      if (entry.isCurrent) item.appendChild(el("span", "frv2-badge", entry.currentMark || "Hiện tại"));
+      const button = el("button", "frv2-tick-btn");
+      button.type = "button";
+      button.setAttribute("aria-pressed", "false");
+      button.appendChild(el("span", "frv2-tick-age", `${entry.ageLabel} tuổi`));
+      button.appendChild(el("span", "frv2-tick-year", entry.yearLabel));
+      if (entry.isCurrent) {
+        button.appendChild(el("span", "frv2-badge", entry.currentMark || "Hiện tại"));
+      }
+      button.addEventListener("click", () => selectPeriod(entry, slot, track, button));
+      item.appendChild(button);
       track.appendChild(item);
     });
     section.appendChild(track);
+    section.appendChild(slot);
+    host.appendChild(section);
     return section;
+  }
+
+  /** §13 — one tap shows this đại vận's collapsed card; its reading is a second tap inside it. */
+  async function selectPeriod(entry, slot, track, button) {
+    track.querySelectorAll(".frv2-tick-btn").forEach((other) => {
+      other.setAttribute("aria-pressed", String(other === button));
+      other.classList.toggle("is-selected", other === button);
+    });
+    if (entry.isCurrent) {
+      // The current decade is already on the page — never fetched, never duplicated beneath itself.
+      slot.hidden = true;
+      slot.textContent = "";
+      const card = document.getElementById("frv2-card-period-" + entry.index);
+      if (card) card.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    slot.hidden = false;
+    slot.textContent = "Đang tải…";
+    try {
+      const payload = await loadNode(entry.cardNodeId);
+      slot.textContent = "";
+      slot.appendChild(renderCard(payload.card || {}));
+    } catch (error) {
+      slot.textContent = error.status === 409
+        ? "Bản đọc đã thay đổi. Hãy lập lại lá số."
+        : "Không tải được đại vận này.";
+    }
+  }
+
+  /** §9A — a directory into the Bát Tự nodes each life axis already owns. Never a second report. */
+  function renderBaziExplore(explore, host) {
+    if (!explore || !(explore.entries || []).length) return;
+    const section = el("section", "frv2-explore");
+    section.appendChild(el("h2", "frv2-part-title", explore.title));
+    if (explore.lede) section.appendChild(el("p", "frv2-note", explore.lede));
+    (explore.entries || []).forEach((entry) => {
+      const row = el("div", "frv2-explore-row");
+      const label = el("p", "frv2-explore-label", `${entry.number} · ${entry.title}`);
+      if (entry.badge) label.appendChild(el("span", "frv2-badge", entry.badge));
+      row.appendChild(label);
+      row.appendChild(disclosure(entry.label, entry.nodeId, ""));
+      section.appendChild(row);
+    });
+    host.appendChild(section);
+  }
+
+  /** §18 — method and sources, behind one info control, never appended to the reading. */
+  function renderMethod(method) {
+    const button = $("frv2-method-open");
+    const sheet = $("frv2-method");
+    if (!button || !sheet) return;
+    if (!method || !(method.rows || []).length) {
+      button.hidden = true;
+      return;
+    }
+    button.hidden = false;
+    const body = $("frv2-method-body");
+    body.textContent = "";
+    body.appendChild(el("h2", "frv2-method-title", method.title || "Phương pháp & nguồn"));
+    if (method.lede) body.appendChild(el("p", "frv2-note", method.lede));
+    const rows = el("dl", "frv2-facts");
+    (method.rows || []).forEach((row) => {
+      rows.appendChild(el("dt", null, row.label));
+      rows.appendChild(el("dd", null, row.value));
+    });
+    body.appendChild(rows);
+    if ((method.notes || []).length) body.appendChild(list("frv2-list", method.notes));
+    button.onclick = () => { sheet.hidden = false; };
+    $("frv2-method-close").onclick = () => { sheet.hidden = true; };
   }
 
   function renderReading(payload) {
@@ -462,7 +552,7 @@
       const section = el("section", "frv2-part");
       section.appendChild(el("h2", "frv2-part-title",
         `${part.number} ${part.title}`));
-      if (part.timeline) section.appendChild(renderTimeline(part.timeline));
+      if (part.timeline) renderTimeline(part.timeline, section);
       (part.cards || []).forEach((card) => section.appendChild(renderCard(card)));
       if (part.luuNguyet) {
         const slot = el("div", "frv2-card frv2-disabled");
@@ -473,6 +563,8 @@
       }
       host.appendChild(section);
     });
+    renderBaziExplore(payload.baziExplore, host);
+    renderMethod(payload.method);
     screen("reading");
     window.scrollTo(0, 0);
   }

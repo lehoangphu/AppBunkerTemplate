@@ -1,0 +1,378 @@
+{
+  "metrics": {
+    "verdict": "READING_V2_LAYOUT_READY_FOR_REVIEW",
+    "part1_major_card_count": 6,
+    "part2_life_axis_count": 5,
+    "palace_cards_in_main_feed": 0,
+    "duplicate_primary_content_count": 0,
+    "orphan_content_block_count": 0,
+    "bazi_placement_correct": true,
+    "period_timeline_first": true,
+    "nonselected_periods_loaded_on_arrival": 0,
+    "technical_factors_in_primary_navigation": 0,
+    "lazy_loading_preserved": true,
+    "initial_payload_bytes": 24738,
+    "initial_card_count": 13,
+    "deep_nodes_loaded_on_arrival": 0,
+    "requests_to_open_career": 1,
+    "requests_to_open_quan_loc": 2,
+    "requests_to_open_bazi_career": 2,
+    "requests_to_open_a_nonselected_decade": 1,
+    "semantic_drift": 0,
+    "readingStructureV2Authoritative": false,
+    "newFrameworkAuthoritative": false,
+    "rollup_overlap": 2,
+    "current_period_index": 4,
+    "node_count": 53,
+    "structure_version": "FR_READING_STRUCTURE_V2_v2.0"
+  },
+  "ownership": [
+    {
+      "old": "identity",
+      "title": "Bạn là ai",
+      "home": "1.1",
+      "secondary": "",
+      "orphan": false
+    },
+    {
+      "old": "career",
+      "title": "Sự nghiệp",
+      "home": "2.2.1",
+      "secondary": "2.2.2",
+      "orphan": false
+    },
+    {
+      "old": "finance",
+      "title": "Tài chính",
+      "home": "2.3.1",
+      "secondary": "2.3.2",
+      "orphan": false
+    },
+    {
+      "old": "love",
+      "title": "Tình cảm",
+      "home": "2.4.2",
+      "secondary": "2.4.1",
+      "orphan": false
+    },
+    {
+      "old": "family",
+      "title": "Gia đình",
+      "home": "2.4.4",
+      "secondary": "2.4.1",
+      "orphan": false
+    },
+    {
+      "old": "health",
+      "title": "Sức khỏe",
+      "home": "2.5.1",
+      "secondary": "2.5.2",
+      "orphan": false
+    },
+    {
+      "old": "current-decade",
+      "title": "Giai đoạn hiện tại",
+      "home": "3.x",
+      "secondary": "3.0",
+      "orphan": false
+    },
+    {
+      "old": "current-year",
+      "title": "Năm 2026",
+      "home": "3.8",
+      "secondary": "3.x",
+      "orphan": false
+    },
+    {
+      "old": "personality",
+      "title": "Tính cách & năng lực",
+      "home": "1.2",
+      "secondary": "2.1",
+      "orphan": false
+    },
+    {
+      "old": "inner",
+      "title": "Nội tâm",
+      "home": "2.1",
+      "secondary": "1.2",
+      "orphan": false
+    },
+    {
+      "old": "children",
+      "title": "Con cái",
+      "home": "2.4.3",
+      "secondary": "2.4.1",
+      "orphan": false
+    },
+    {
+      "old": "social",
+      "title": "Bạn bè / cộng sự",
+      "home": "2.2.4",
+      "secondary": "2.2.1",
+      "orphan": false
+    },
+    {
+      "old": "property",
+      "title": "Nhà cửa & tài sản",
+      "home": "2.3.3",
+      "secondary": "2.3.1",
+      "orphan": false
+    },
+    {
+      "old": "patterns",
+      "title": "Cấu trúc nổi bật",
+      "home": "1.4",
+      "secondary": "L3",
+      "orphan": false
+    },
+    {
+      "old": "foundation",
+      "title": "Nền lá số",
+      "home": "L3",
+      "secondary": "1.3",
+      "orphan": false
+    },
+    {
+      "old": "core-3-1",
+      "title": "Mệnh",
+      "home": "2.1.2",
+      "secondary": "",
+      "orphan": false
+    },
+    {
+      "old": "core-3-2",
+      "title": "Thân",
+      "home": "0.2",
+      "secondary": "",
+      "orphan": false
+    },
+    {
+      "old": "core-3-3",
+      "title": "Phúc Đức",
+      "home": "2.1.3",
+      "secondary": "",
+      "orphan": false
+    },
+    {
+      "old": "foundation-2-1",
+      "title": "Âm Dương thuận/nghịch",
+      "home": "1.3",
+      "secondary": "L3",
+      "orphan": false
+    },
+    {
+      "old": "foundation-2-2",
+      "title": "Quan hệ Mệnh – Cục",
+      "home": "1.3",
+      "secondary": "L3",
+      "orphan": false
+    },
+    {
+      "old": "foundation-2-3",
+      "title": "Vòng Tràng Sinh Tử Vi",
+      "home": "L3",
+      "secondary": "",
+      "orphan": false
+    },
+    {
+      "old": "foundation-2-4",
+      "title": "Tứ Hóa nguyên cục",
+      "home": "L3",
+      "secondary": "",
+      "orphan": false
+    },
+    {
+      "old": "decade-1",
+      "title": "3–12 tuổi · 1989–1998",
+      "home": "3.1",
+      "secondary": "3.0",
+      "orphan": false
+    },
+    {
+      "old": "decade-2",
+      "title": "13–22 tuổi · 1999–2008",
+      "home": "3.2",
+      "secondary": "3.0",
+      "orphan": false
+    },
+    {
+      "old": "decade-3",
+      "title": "23–32 tuổi · 2009–2018",
+      "home": "3.3",
+      "secondary": "3.0",
+      "orphan": false
+    },
+    {
+      "old": "decade-4",
+      "title": "33–42 tuổi · 2019–2028",
+      "home": "3.4",
+      "secondary": "3.0",
+      "orphan": false
+    },
+    {
+      "old": "decade-5",
+      "title": "43–52 tuổi · 2029–2038",
+      "home": "3.5",
+      "secondary": "3.0",
+      "orphan": false
+    },
+    {
+      "old": "decade-6",
+      "title": "53–62 tuổi · 2039–2048",
+      "home": "3.6",
+      "secondary": "3.0",
+      "orphan": false
+    },
+    {
+      "old": "decade-7",
+      "title": "63–72 tuổi · 2049–2058",
+      "home": "3.7",
+      "secondary": "3.0",
+      "orphan": false
+    },
+    {
+      "old": "decade-8",
+      "title": "73–82 tuổi · 2059–2068",
+      "home": "3.8",
+      "secondary": "3.0",
+      "orphan": false
+    },
+    {
+      "old": "decade-9",
+      "title": "83–92 tuổi · 2069–2078",
+      "home": "3.9",
+      "secondary": "3.0",
+      "orphan": false
+    },
+    {
+      "old": "decade-10",
+      "title": "93–102 tuổi · 2079–2088",
+      "home": "3.10",
+      "secondary": "3.0",
+      "orphan": false
+    },
+    {
+      "old": "decade-11",
+      "title": "103–112 tuổi · 2089–2098",
+      "home": "3.11",
+      "secondary": "3.0",
+      "orphan": false
+    },
+    {
+      "old": "decade-12",
+      "title": "113–122 tuổi · 2099–2108",
+      "home": "3.12",
+      "secondary": "3.0",
+      "orphan": false
+    },
+    {
+      "old": "chart-info",
+      "title": "Thông tin lá số",
+      "home": "0.1",
+      "secondary": "0.3",
+      "orphan": false
+    },
+    {
+      "old": "bazi-overview",
+      "title": "Bát Tự tổng quan",
+      "home": "Khám phá Bát Tự",
+      "secondary": "",
+      "orphan": false
+    },
+    {
+      "old": "bazi-personality",
+      "title": "Tính cách",
+      "home": "2.1",
+      "secondary": "Khám phá Bát Tự",
+      "orphan": false
+    },
+    {
+      "old": "bazi-career",
+      "title": "Sự nghiệp",
+      "home": "2.2",
+      "secondary": "Khám phá Bát Tự",
+      "orphan": false
+    },
+    {
+      "old": "bazi-finance",
+      "title": "Tài chính",
+      "home": "2.3",
+      "secondary": "Khám phá Bát Tự",
+      "orphan": false
+    },
+    {
+      "old": "bazi-relationship",
+      "title": "Tình cảm",
+      "home": "2.4",
+      "secondary": "Khám phá Bát Tự",
+      "orphan": false
+    },
+    {
+      "old": "bazi-family",
+      "title": "Gia đình",
+      "home": "2.4",
+      "secondary": "Khám phá Bát Tự",
+      "orphan": false
+    },
+    {
+      "old": "bazi-social",
+      "title": "Quan hệ xã hội",
+      "home": "2.2",
+      "secondary": "Khám phá Bát Tự",
+      "orphan": false
+    },
+    {
+      "old": "bazi-inner",
+      "title": "Nội tâm",
+      "home": "2.1",
+      "secondary": "Khám phá Bát Tự",
+      "orphan": false
+    },
+    {
+      "old": "bazi-health",
+      "title": "Sức khỏe",
+      "home": "2.5",
+      "secondary": "Khám phá Bát Tự",
+      "orphan": false
+    },
+    {
+      "old": "bazi-period",
+      "title": "Đại vận Bát Tự",
+      "home": "3.x",
+      "secondary": "",
+      "orphan": false
+    },
+    {
+      "old": "bazi-year",
+      "title": "Năm hiện tại",
+      "home": "3.8",
+      "secondary": "",
+      "orphan": false
+    }
+  ],
+  "orphans": [],
+  "unpublished_homes": [],
+  "duplicates": [],
+  "rollup_overlap": [
+    {
+      "kind": "exact",
+      "ratio": 1.0,
+      "sections": [
+        "2.4.1",
+        "3.8"
+      ],
+      "text": "Coi trọng quan hệ gần, đầu tư thật cho đời sống chung.",
+      "against": "Coi trọng quan hệ gần, đầu tư thật cho đời sống chung."
+    },
+    {
+      "kind": "exact",
+      "ratio": 1.0,
+      "sections": [
+        "2.4.1",
+        "3.8"
+      ],
+      "text": "Dễ đặt nhiều kỳ vọng vào một người, nên biến động trong quan hệ tác động mạnh.",
+      "against": "Dễ đặt nhiều kỳ vọng vào một người, nên biến động trong quan hệ tác động mạnh."
+    }
+  ]
+}

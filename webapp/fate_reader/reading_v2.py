@@ -50,6 +50,7 @@ it. See :data:`LUU_NGUYET`.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import threading
@@ -71,7 +72,10 @@ MODE_V2 = "READING_STRUCTURE_V2"
 #: Bumped when the *shape* of this composition changes — a part, a node kind, a payload key. It is
 #: not a semantic identity and never participates in one: ``semanticSnapshotId`` still says what the
 #: chart means, and this says how it was arranged.
-STRUCTURE_VERSION = "FR_READING_STRUCTURE_V2_v1.0"
+STRUCTURE_VERSION = "FR_READING_STRUCTURE_V2_v2.0"
+
+#: Two sentences are the same statement at or above this similarity. See :func:`_near`.
+NEAR_RATIO = 0.90
 
 #: §20 of the brief. The engine has no deterministic lưu nguyệt calculation — searched for, not
 #: assumed — so the slot exists, says so, and stays disabled. Fabricating monthly astrology to fill
@@ -123,10 +127,36 @@ TPL_LAYER_NATAL = "Nền lá số: {theme}"
 TPL_LAYER_DECADE = "Trong giai đoạn {label}: {theme}"
 TPL_LAYER_YEAR = "Riêng năm {year}: {theme}"
 
+#: §19 — what a *secondary* copy is replaced with.
+#:
+#: The layout reset gives every interpretation exactly one primary home (:data:`CONTENT_OWNERSHIP`).
+#: A card that would otherwise have repeated a sentence another card owns says where it lives
+#: instead. It is a pointer, never a second telling, and it is declared here for the same reason the
+#: other structural sentences are: so the "no invented prose" audit can tell a cross-reference from a
+#: paragraph somebody composed.
+#:
+#: **The section number is deliberately not in the sentence.** ``cards.collapse`` selects by
+#: sentence, and its splitter reads the dot in "mục 2.1 Con người" as a full stop — so a pointer
+#: carrying a number rendered on the card as "…được luận ở mục 2." followed by a stray "1 Con người
+#: và nội tâm.". The title alone is unambiguous and is what the heading actually says.
+TPL_SEE_SECTION = "Nội dung này được trình bày ở mục {title}."
+
+#: §13/§19 — how a đại vận nobody is living in presents itself.
+#:
+#: A decade that is not the current one has **no approved reading of its own** in the engine: V1
+#: renders those cards with a single generic blurb ("Bối cảnh của mười năm này trên lá số."), which
+#: is the same sentence on all twelve. The only chart-specific thing available is the natal meaning
+#: of the palace the decade runs on — and that meaning already has a primary home, on the life axis
+#: that owns the palace. So the card frames it as a period and points at the axis, rather than
+#: reprinting the axis's conclusion under a second heading.
+TPL_PERIOD_THEME = "Giai đoạn {label} chạy trên cung {palace}."
+TPL_PERIOD_OWNER = "Nền của giai đoạn này được luận ở mục {title}."
+
 STRUCTURAL_SENTENCES: tuple[str, ...] = (
     TPL_DECADE_SPAN, TPL_CURRENT_DECADE, TPL_RHYTHM_NOTE, TPL_MODIFIERS_WEIGHED,
     TPL_PERIOD_PREV, TPL_PERIOD_NOW, TPL_PERIOD_NEXT,
     TPL_LAYER_NATAL, TPL_LAYER_DECADE, TPL_LAYER_YEAR,
+    TPL_SEE_SECTION, TPL_PERIOD_THEME, TPL_PERIOD_OWNER,
 )
 
 
@@ -140,7 +170,8 @@ def structural_patterns() -> tuple:
         pattern = re.sub(r"\\\{[a-z_]+\\\}", ".+?", pattern)
         out.append(re.compile("^" + pattern + "$", re.IGNORECASE | re.UNICODE))
     # The confidence notes are fixed strings rather than templates, and are declared the same way.
-    for text in (CONFIDENCE_WITH_HOUR, CONFIDENCE_WITHOUT_HOUR, LUU_NGUYET["note"]):
+    for text in (CONFIDENCE_WITH_HOUR, CONFIDENCE_WITHOUT_HOUR, LUU_NGUYET["note"],
+                 BAZI_EXPLORE_LEDE):
         out.append(re.compile("^" + re.escape(text) + "$", re.IGNORECASE | re.UNICODE))
     return tuple(out)
 
@@ -151,6 +182,17 @@ CONFIDENCE_WITH_HOUR = ("Giờ sinh quyết định vị trí cung Thân và m�
                         "Nếu giờ sinh chưa chắc, phần liên quan tới Thân nên được xem lại trước.")
 CONFIDENCE_WITHOUT_HOUR = ("Chưa có giờ sinh, nên phần liên quan tới cung Thân và các sao an theo "
                            "giờ không được kết luận.")
+
+#: §9A — the second entry point into Bát Tự.
+#:
+#: Bát Tự is *not* a second report appended to the reading: its primary home is inside the life axis
+#: it deepens (§9B, :func:`_bazi_block`). This directory is an alternative *route* to those very same
+#: nodes — the same ``bazi:<axis>`` payloads, listed in one place for a reader who came looking for
+#: Bát Tự rather than for a life question. Because it links nodes instead of copying them, adding it
+#: cannot create a second primary home for anything.
+BAZI_EXPLORE_LEDE = ("Bát Tự được đọc độc lập rồi mới đối chiếu với Tử Vi. Mỗi mục dưới đây mở phần "
+                     "Bát Tự của đúng trục cuộc sống tương ứng.")
+BAZI_EXPLORE_TITLE = "Khám phá Bát Tự"
 
 
 class ReadingV2Error(Exception):
@@ -243,8 +285,63 @@ NODE_PALACE = "palace"
 NODE_BAZI = "bazi"
 NODE_OVERVIEW = "overview"
 NODE_PERIOD = "period"
+#: §12 — the *collapsed face* of a đại vận nobody has selected yet.
+#:
+#: Kept apart from :data:`NODE_PERIOD`, which is that period's deep reading. A reader who taps a tick
+#: on the timeline gets this — a headline and a short overview — and only a second tap loads the
+#: reading. Before the reset the overview shipped all twelve collapsed period cards at once, which is
+#: the "expand every decade" shape §12 rejects: eleven readings nobody asked for, in a continuous
+#: feed, drowning the two periods that are actually about now.
+NODE_PERIOD_CARD = "period-card"
 NODE_YEAR = "year"
 NODE_LUU_NGUYET = "luu-nguyet"
+
+#: §3 and §27 — **one idea has one home**, declared rather than left implicit.
+#:
+#: Each entry is ``block key -> (section number, section title)``. Two things read it: the collapsed
+#: faces, which are deduplicated in *this* order so a section can never be stripped of the content it
+#: owns by a section that merely mentions it; and the layout audit, which reports any user-facing
+#: block that has no home (an orphan) or two homes (a duplicate).
+#:
+#: The order is ownership order, **not render order**, and the difference is the whole fix. Part 1
+#: renders first but reads across the chart, so left to render order it claimed each axis's thesis
+#: and Part 2 — where §3 puts the axis theses — repeated it a screen later. Claiming is therefore
+#: done Part 2 → Part 3 → Part 1, and Part 1's cards are composed from what they alone own: the
+#: portrait blocks, the decision mechanism, the environment rules, the pattern overview, the
+#: structural rhythm sentences and the cross-axis tensions.
+CONTENT_OWNERSHIP: tuple[tuple[str, str, str], ...] = (
+    ("axis-thesis", "2.x.1", "Kết luận trục"),
+    ("palace-mechanism", "2.x.n", "Chi tiết cung"),
+    ("bazi-axis", "2.x", "Đào sâu bằng Bát Tự"),
+    ("period-reading", "3.x", "Đại vận"),
+    ("year-reading", "3.8", "Lưu niên"),
+    ("portrait", "1.1", "Chân dung tổng thể"),
+    ("mechanism", "1.2", "Cơ chế bản thân"),
+    ("environment", "1.3", "Quan hệ với môi trường sống"),
+    ("patterns", "1.4", "Cấu trúc nổi bật của lá số"),
+    ("rhythm", "1.5", "Nhịp cuộc đời"),
+    ("balance", "1.6", "Điểm mạnh, điểm dễ mất cân bằng, mâu thuẫn"),
+    ("birth-data", "0.1", "Dữ liệu sinh và độ tin cậy"),
+    ("chart-structure", "0.2", "Mệnh, Thân, Cục, âm dương thuận nghịch"),
+    ("chart-table", "0.3", "Bảng 12 cung"),
+    ("technical-evidence", "L3", "Cơ sở luận giải"),
+    ("method", "i", "Phương pháp & nguồn"),
+)
+
+#: Where a Part 1 card's content lives when Parts 2/3 already claimed all of it.
+#:
+#: Only ever used for the cross-reference in :data:`TPL_SEE_SECTION`, and only when a card would
+#: otherwise render empty — which on the reference chart happens to none of them. It is derived from
+#: the axis frames rather than typed out, so an axis that is renamed cannot leave a pointer aimed at
+#: a heading that no longer exists.
+OWNER_BY_KEY: dict[str, tuple[str, str]] = {
+    "portrait": (AXIS_META[ps.AXIS_SELF]["number"], ps.AXIS_FRAME[ps.AXIS_SELF].title_vi),
+    "mechanism": (AXIS_META[ps.AXIS_SELF]["number"], ps.AXIS_FRAME[ps.AXIS_SELF].title_vi),
+    "environment": (AXIS_META[ps.AXIS_CAREER]["number"], ps.AXIS_FRAME[ps.AXIS_CAREER].title_vi),
+    "patterns": ("0.3", "Bảng 12 cung"),
+    "rhythm": ("3.0", "Dòng thời gian tổng quan"),
+    "balance": (AXIS_META[ps.AXIS_SELF]["number"], ps.AXIS_FRAME[ps.AXIS_SELF].title_vi),
+}
 
 
 def _clean(text: str) -> str:
@@ -264,8 +361,40 @@ def _dedupe(items) -> list[str]:
     return out
 
 
-def _unsaid(blocks, said: set[str]) -> list[str]:
-    """The same blocks with sentences an earlier card already showed removed.
+def _near(text: str, said: dict[str, str], owner: str, ratio: float = NEAR_RATIO) -> bool:
+    """Has a **different** section already claimed this sentence, exactly or near enough?
+
+    Exact matching is not enough and this is not a theoretical worry — it is what the reset was
+    filed about. "Về con người bạn, lá số của bạn nói nhiều nhất về cách dùng nguồn lực và độ ổn
+    định." and "Về con người và nội tâm bạn, lá số của bạn nói nhiều nhất về cách dùng nguồn lực và
+    độ ổn định." are different strings and the same claim, so sentence-identical dedup let the reader
+    meet it twice a screen apart and reported zero duplicates while doing it.
+
+    ``owner`` is what makes this safe to run in any order. Claims are tagged with the section that
+    made them, so a section is never stripped of its own content by its own earlier claim — which is
+    what lets ownership be declared (:data:`CONTENT_OWNERSHIP`) instead of being an accident of which
+    part happens to be composed first.
+    """
+    key = _clean(text).casefold()
+    if not key:
+        return False
+    holder = said.get(key)
+    if holder is not None:
+        return holder != owner
+    for other, other_owner in said.items():
+        if other_owner == owner:
+            continue
+        # Cheap length gate first: two sentences whose lengths differ by more than a quarter cannot
+        # reach the ratio, and this runs over every candidate sentence in the reading.
+        if abs(len(other) - len(key)) > max(len(other), len(key)) * 0.25:
+            continue
+        if difflib.SequenceMatcher(None, other, key).ratio() >= ratio:
+            return True
+    return False
+
+
+def _unsaid(blocks, said: dict[str, str], owner: str = "") -> list[str]:
+    """The same blocks with sentences **another** section already claimed removed.
 
     Sentence-level rather than block-level, because the approved blocks overlap partially: two cards
     reading the same axis share a lead sentence and then diverge, and dropping the whole block would
@@ -277,20 +406,26 @@ def _unsaid(blocks, said: set[str]) -> list[str]:
 
     out: list[str] = []
     for block in blocks or ():
-        kept = [s for s in user_copy.sentences(block or "")
-                if _clean(s).casefold() not in said]
+        kept = [s for s in user_copy.sentences(block or "") if not _near(s, said, owner)]
         text = " ".join(_clean(s) for s in kept)
         if text:
             out.append(text)
     return out
 
 
-def _remember(card: dict, said: set[str]) -> None:
-    for text in cards_mod.collapsed_text(card):
-        from . import user_copy  # noqa: PLC0415
+def _claim(blocks, said: dict[str, str], owner: str) -> None:
+    """Record every sentence in ``blocks`` as belonging to ``owner``. First claim wins."""
+    from . import user_copy  # noqa: PLC0415
 
-        for sentence in user_copy.sentences(text):
-            said.add(_clean(sentence).casefold())
+    for block in blocks or ():
+        for sentence in user_copy.sentences(block or ""):
+            key = _clean(sentence).casefold()
+            if key:
+                said.setdefault(key, owner)
+
+
+def _remember(card: dict, said: dict[str, str], owner: str = "") -> None:
+    _claim(cards_mod.collapsed_text(card), said, owner or card.get("number", ""))
 
 
 def _card(card_id: str, number: str, title: str, eyebrow: str, *, headline_sources,          reading_sources, strengths=(), watchouts=(), detail_node: str = "",
@@ -389,7 +524,7 @@ def _axis_readings(chart: dict) -> dict[str, ps.AxisInterpretation]:
 
 
 def _portrait_sources(reading: ur.UserReading, axes: dict) -> tuple[list[str], list[str]]:
-    """1.1 — Mệnh, Thân and Phúc Đức synthesised, plus the self axis's own thesis.
+    """1.1 — Mệnh, Thân and Phúc Đức synthesised into one portrait of the person.
 
     ``core_profile`` carries a block per palace it profiles, and a palace with nothing on it
     contributes its **domain frame** — "Cung Phu Thê — bạn đời, quan hệ đôi lứa và đời sống chung.
@@ -397,21 +532,40 @@ def _portrait_sources(reading: ur.UserReading, axes: dict) -> tuple[list[str], l
     definition of a palace rather than a statement about the person, which is §24's rejected shape
     in the one section a reader opens first. Blocks that are wholly frame are dropped; blocks that
     merely *end* on a caveat are kept whole (see :func:`_is_all_methodology`).
+
+    **The self axis's own thesis is deliberately not the lead any more.** It used to be, and that one
+    line was the single most visible duplication in the reading: §3 gives the axis thesis its home at
+    2.1.1, so leading 1.1 with it made the first card the reader sees and the first card of Part 2
+    open on the same sentence. The portrait blocks are what 1.1 owns; the axis thesis is kept only as
+    a **fallback**, for a chart whose core profile is entirely domain frame and would otherwise leave
+    the opening card blank.
     """
     blocks = (reading.core_profile or {}).get("blocks") or []
     core_lines: list[str] = []
     for block in blocks:
         core_lines.extend(block.get("overview") or [])
     self_axis = axes[ps.AXIS_SELF]
-    return (_dedupe([self_axis.core_theme] + _readable_blocks(core_lines)),
-            _dedupe(self_axis.summary_lines))
+    owned = _dedupe(_readable_blocks(core_lines))
+    if not owned:
+        owned = _dedupe([self_axis.core_theme])
+    return owned, _dedupe(self_axis.summary_lines)
 
 
 def _mechanism_sources(chart: dict, axes: dict) -> list[str]:
-    """1.2 — how the person decides, works and recovers, from the dimensions that fired."""
+    """1.2 — how the person decides, works and recovers, from the dimensions that fired.
+
+    **Practical expression leads, the topic core themes only back it up.** Both topics here feed the
+    self axis, so a core theme phrased "Về con người bạn, lá số của bạn nói nhiều nhất về …" and
+    2.1's "Về con người và nội tâm bạn, lá số của bạn nói nhiều nhất về …" are the same statement in
+    two wordings — different strings, so sentence dedup never caught them, and the reader saw the
+    identical claim twice a screen apart. That was the single worst remaining near-duplicate in the
+    reading. §3 gives 1.2 the *decision mechanism*, which is precisely what
+    ``practical_expression`` says and what a core theme does not.
+    """
     personality = ps.synthesize_topic(chart, pi.TOPIC_PERSONALITY)
     inner = ps.synthesize_topic(chart, pi.TOPIC_INNER_LIFE)
-    return _dedupe([personality.core_theme, inner.core_theme, *personality.practical_expression])
+    return _dedupe([*personality.practical_expression, *inner.practical_expression,
+                    personality.core_theme, inner.core_theme])
 
 
 def _environment_sources(chart: dict, reading: ur.UserReading) -> list[str]:
@@ -440,7 +594,9 @@ def _rhythm_sources(reading: ur.UserReading, view_year: int) -> list[str]:
         lines.append(TPL_CURRENT_DECADE.format(
             age=current.get("ageLabel", ""), years=current.get("yearLabel", ""),
             focus=current.get("focus", "")))
-        lines.extend(current.get("overview") or [])
+        # Filtered, for the same reason the period cards no longer lead on it: the timeline's
+        # ``overview`` is V1 chrome describing what the section is, not what this life's rhythm is.
+        lines.extend(_readable_blocks(current.get("overview") or []))
     lines.append(TPL_RHYTHM_NOTE)
     return _dedupe(lines)
 
@@ -462,9 +618,15 @@ def _balance(axes: dict) -> dict:
     }
 
 
-def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int
-            ) -> tuple[list[dict], dict[str, dict]]:
-    """The six overview cards, plus their level-2 nodes."""
+def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int,
+            said: dict[str, str] | None = None) -> tuple[list[dict], dict[str, dict]]:
+    """The six overview cards, plus their level-2 nodes.
+
+    ``said`` arrives already holding every sentence Parts 2 and 3 claimed, because those sections own
+    the axis theses and the period readings (:data:`CONTENT_OWNERSHIP`). Part 1 is composed last for
+    exactly that reason and is composed from what it alone owns, so "the same interpretation appears
+    several times" cannot survive being built this way round.
+    """
     cards: list[dict] = []
     nodes: dict[str, dict] = {}
     eyebrow = "Tổng quan"
@@ -476,11 +638,11 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int
     rhythm = _rhythm_sources(reading, view_year)
     balance = _balance(axes)
     self_axis = axes[ps.AXIS_SELF]
-    said: set[str] = set()
+    said = said if said is not None else {}
 
     plan = {
         "portrait": {
-            "headline": [self_axis.core_theme] + portrait_short,
+            "headline": portrait_lines,
             "reading": portrait_lines,
             "strengths": self_axis.strengths,
             "watchouts": self_axis.challenges,
@@ -514,11 +676,13 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int
             "reading": rhythm,
             "deep": {"luan_giai": rhythm},
         },
+        # §3 gives 1.6 the *internal tensions*, and only those, at level 1. The aggregated strengths
+        # and watch-outs stay in its deep body as an explicit roll-up: every one of them is already a
+        # strength or watch-out row on the axis card that owns it, so rendering them on the collapsed
+        # face put five axes' worth of bullets in front of the reader twice.
         "balance": {
-            "headline": balance["tensions"][:1] or balance["strengths"][:1],
-            "reading": balance["strengths"][:1] + balance["challenges"][:1],
-            "strengths": balance["strengths"],
-            "watchouts": balance["challenges"],
+            "headline": balance["tensions"][:1],
+            "reading": balance["tensions"],
             "deep": {"luan_giai": balance["tensions"], "mat_thuan": balance["strengths"],
                      "diem_can_luu_y": balance["challenges"]},
         },
@@ -527,12 +691,20 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int
     for card_id, number, title, key in OVERVIEW_CARDS:
         spec = plan[key]
         node_id = f"{NODE_OVERVIEW}:{key}"
+        headline = _unsaid(spec.get("headline", []), said, number)
+        short = _unsaid(spec.get("reading", []), said, number)
+        if not headline and not short:
+            # §19 — the card is not deleted and its content is not repeated. It says where the
+            # content lives, in the one declared cross-reference sentence.
+            owner = OWNER_BY_KEY.get(key)
+            if owner:
+                headline = [TPL_SEE_SECTION.format(number=owner[0], title=owner[1])]
         cards.append(_card(
             card_id, number, title, eyebrow,
-            headline_sources=_unsaid(spec.get("headline", []), said),
-            reading_sources=_unsaid(spec.get("reading", []), said),
-            strengths=_unsaid(spec.get("strengths", []), said),
-            watchouts=_unsaid(spec.get("watchouts", []), said),
+            headline_sources=headline,
+            reading_sources=short,
+            strengths=_unsaid(spec.get("strengths", []), said, number),
+            watchouts=_unsaid(spec.get("watchouts", []), said, number),
             detail_node=node_id,
         ))
         # §dedup, learned the expensive way in V1: two cards that are different questions must not
@@ -677,11 +849,17 @@ def _palace_node(chart: dict, palace: str, axis_id: str, axis_role: str = "",
     }
 
 
-def _part_2(chart: dict, reading: ur.UserReading, axes: dict, bazi_cards: dict
-            ) -> tuple[list[dict], dict[str, dict]]:
-    """The five life-axis cards, and every node that hangs beneath them."""
+def _part_2(chart: dict, reading: ur.UserReading, axes: dict, bazi_cards: dict,
+            said: dict[str, str] | None = None) -> tuple[list[dict], dict[str, dict], list[dict]]:
+    """The five life-axis cards, every node beneath them, and the §9A Bát Tự directory.
+
+    Composed **first**, because §3 gives the axis thesis its primary home here. Each card's collapsed
+    face is recorded in ``said`` as it is built, so Part 1 — composed last — cannot repeat it.
+    """
     cards: list[dict] = []
     nodes: dict[str, dict] = {}
+    explore: list[dict] = []
+    said = said if said is not None else {}
 
     for axis_id in ps.AXIS_IDS:
         axis = axes[axis_id]
@@ -714,6 +892,7 @@ def _part_2(chart: dict, reading: ur.UserReading, axes: dict, bazi_cards: dict
             purpose=frame.noun,
             badge=bazi_block["badge"],
         ))
+        _remember(cards[-1], said)
 
         nodes[node_id] = {
             "nodeId": node_id,
@@ -748,7 +927,16 @@ def _part_2(chart: dict, reading: ur.UserReading, axes: dict, bazi_cards: dict
             },
         }
         nodes[bazi_block["nodeId"]] = _bazi_node(axis_id, chart, bazi_cards)
-    return cards, nodes
+        if bazi_block["available"]:
+            explore.append({
+                "axisId": axis_id,
+                "number": meta["number"],
+                "title": axis.title_vi,
+                "nodeId": bazi_block["nodeId"],
+                "badge": bazi_block["badge"],
+                "label": f"Bát Tự · {axis.title_vi}",
+            })
+    return cards, nodes, explore
 
 
 def _is_all_methodology(block: str) -> bool:
@@ -777,6 +965,22 @@ def _readable_blocks(blocks) -> list[str]:
 
 TRANSITION_TITLE = "Chuyển giữa các giai đoạn"
 LAYERS_TITLE = "Nền · giai đoạn · năm"
+
+
+def _axis_owning(palace: str) -> tuple[str, str] | None:
+    """``(section number, title)`` of the life axis that owns a palace, or ``None``.
+
+    Read straight off :data:`fate_reader.product_synthesis.AXIS_FRAME`, so the pointer a decade card
+    prints can never name an axis that does not in fact read that palace.
+    """
+    name = _clean(palace)
+    if not name:
+        return None
+    for axis_id in ps.AXIS_IDS:
+        frame = ps.AXIS_FRAME[axis_id]
+        if name in (frame.detail_palaces or frame.palaces):
+            return AXIS_META[axis_id]["number"], frame.title_vi
+    return None
 
 
 def _transition(chart: dict, entries: list[dict], index: int) -> list[str]:
@@ -865,16 +1069,23 @@ def _natal_baseline(axes: dict, year_source: dict) -> str:
     return _clean(getattr(self_axis, "summary", "") or "")
 
 
-def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | None = None
-            ) -> tuple[dict, list[dict], dict, dict[str, dict]]:
+def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | None = None,
+            said: dict[str, str] | None = None) -> tuple[dict, list[dict], dict, dict[str, dict]]:
     """3.0 the timeline, 3.1…3.n the actual đại vận, 3.8 the year, 3.9 the honest empty slot.
 
     Every period comes from :func:`fate_reader.periods.tuvi_decades` — the engine's own
     :class:`PeriodRef` list — so no age range is written here. The brief is explicit that the
     example range it quotes must not be hard-coded, and the way to guarantee that is to have no age
     arithmetic in this module at all.
+
+    **Only the current period's collapsed card is returned for the overview** (§12). Every other
+    period's card is a :data:`NODE_PERIOD_CARD` node, fetched when a reader taps its tick on the
+    timeline, and its *reading* is a second tap after that. The periods still all exist, are all on
+    the timeline and are all reachable; what changed is that eleven of them are no longer rendered at
+    a reader who asked about now.
     """
     nodes: dict[str, dict] = {}
+    said = said if said is not None else {}
     timeline_src = reading.decade_timeline or {}
     entries = timeline_src.get("entries") or []
     refs = {ref.index: ref for ref in periods.tuvi_decades(chart)}
@@ -885,32 +1096,60 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
         index = int(entry.get("index") or 0)
         ref = refs.get(index)
         node_id = f"{NODE_PERIOD}:{index}"
-        theme = (entry.get("overview") or [""])[0]
-        timeline_entries.append({
+        item = {
             "index": index,
             "nodeId": node_id,
+            # §13 — the tick's own first tap. The collapsed card for this period, and nothing more.
+            "cardNodeId": f"{NODE_PERIOD_CARD}:{index}",
             "ageLabel": entry.get("ageLabel", ""),
             "yearLabel": entry.get("yearLabel", ""),
             "isCurrent": bool(entry.get("isCurrent")),
             "currentMark": entry.get("currentMark", ""),
             "focus": entry.get("focus", ""),
-            "theme": theme,
             "startYear": ref.start_year_inclusive if ref is not None else None,
             "endYear": ref.end_year_inclusive if ref is not None else None,
             # The palace this decade runs on, straight off the engine's own PeriodRef. Carried so
             # the transition block can synthesise a real theme per decade rather than repeating the
             # timeline blurb three times.
             "palace": ref.label if ref is not None else "",
-        })
+        }
+        # The decade's own theme, synthesised from the palace it runs on. **Not** the timeline's
+        # ``overview`` line: that is V1's section blurb — "Bối cảnh của mười năm này trên lá số." —
+        # which is the identical sentence for every decade on every chart. Used as a headline it put
+        # one generic string on twelve cards, which is §19's duplication and §24's "section
+        # description as interpretation" in the same sentence.
+        item["theme"] = _period_theme(chart, item) or _clean((entry.get("overview") or [""])[0])
+        timeline_entries.append(item)
 
     current = reading.current_decade or {}
     current_index = int(timeline_src.get("currentIndex") or 0)
     for entry in timeline_entries:
         is_current = entry["isCurrent"]
         source = current if is_current else {}
-        headline = [source.get("takeaway", "")] if source else [entry["theme"]]
-        reading_lines = (source.get("overview") or [])[:2] if source else [entry["theme"]]
-        period_cards.append(_card(
+        if source:
+            owner_key = f"3.{entry['index']}"
+            # The collapsed reading comes from ``luanGiai``, not ``overview``. For a topic card V1's
+            # ``overview`` *is* the reading; for a period it is the section's own purpose line plus a
+            # pointer at the evidence — "Mười năm bạn đang ở trong, và những cung mà cấu trúc giai
+            # đoạn này chạm tới." That is a description of the section, which §24 rejects and which
+            # the review saw sitting where this decade's conclusion belongs. V1 renders it as chrome;
+            # only V2 promoting it to the card face made it read as the interpretation.
+            body_lines = _readable_blocks(list(source.get("luanGiai") or [])) \
+                or _readable_blocks(source.get("overview") or [])
+            headline = _unsaid([source.get("takeaway", "")], said, owner_key) \
+                or [source.get("takeaway", "")]
+            reading_lines = _unsaid(body_lines[:2], said, owner_key) or body_lines[:1]
+        else:
+            # §19 — frame, then point. The theme itself belongs to the life axis that owns this
+            # palace, so repeating it here would give one statement two primary homes; naming the
+            # decade and the palace it runs on, and saying where the reading lives, does not.
+            label = f"{entry['ageLabel']} tuổi · {entry['yearLabel']}".strip(" ·")
+            owner = _axis_owning(entry["palace"])
+            headline = [TPL_PERIOD_THEME.format(label=label, palace=entry["palace"])]
+            reading_lines = list(headline)
+            if owner:
+                reading_lines.append(TPL_PERIOD_OWNER.format(number=owner[0], title=owner[1]))
+        card = _card(
             f"period-{entry['index']}", f"3.{entry['index']}",
             f"{entry['ageLabel']} tuổi · {entry['yearLabel']}", "Đại vận",
             headline_sources=headline,
@@ -920,7 +1159,19 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
             detail_node=entry["nodeId"],
             badge=entry["currentMark"] or ("Hiện tại" if is_current else ""),
             purpose=entry["focus"],
-        ))
+        )
+        period_cards.append(card)
+        if is_current:
+            # The one period that is about now claims its sentences, so 1.5 cannot open on them too.
+            _remember(card, said)
+        else:
+            # §12/§22 — off the arrival payload entirely, reachable in one tap from its tick.
+            nodes[entry["cardNodeId"]] = {
+                "nodeId": entry["cardNodeId"],
+                "kind": NODE_PERIOD_CARD,
+                "index": entry["index"],
+                "card": card,
+            }
         body_source = source if source else {}
         # The deep reading is ``luanGiai`` and **not** ``luanGiai + overview``. For a topic card V1's
         # ``overview`` is the reading; for a period it is the section's own purpose line plus the
@@ -932,7 +1183,11 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
         deep_lines = _readable_blocks([body_source.get("takeaway", "")]
                                       + list(body_source.get("luanGiai") or []))
         if not deep_lines:
-            deep_lines = _readable_blocks(body_source.get("overview") or [entry["theme"]])
+            # A decade the reader is not in has no approved reading of its own, so it says what it
+            # runs on and where that is read — the same framing as its card. The alternative is
+            # printing the owning axis's conclusion a second time under a decade heading, which is
+            # exactly the duplication this reset removes.
+            deep_lines = list(_dedupe(reading_lines))
         nodes[entry["nodeId"]] = {
             "nodeId": entry["nodeId"],
             "kind": NODE_PERIOD,
@@ -966,16 +1221,27 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
                                  + list(year_source.get("luanGiai") or []))
     if not year_deep:
         year_deep = _readable_blocks(year_source.get("overview") or [])
+    # Level 2 obeys the same one-home rule as the collapsed face. The annual reading quotes the natal
+    # Thân/Phu Thê statement to explain why 2026 lands where it does; that statement's home is 1.1,
+    # so the year keeps what is about the year and the natal line is read where it lives.
+    year_deep = _unsaid(year_deep, said, "3.8") or year_deep
     year_card = _card(
         "current-year", "3.8", year_source.get("title", f"Năm {view_year}"), "Lưu niên",
-        headline_sources=[year_source.get("takeaway", "")],
-        reading_sources=(year_source.get("overview") or [])[:2],
+        headline_sources=(_unsaid([year_source.get("takeaway", "")], said, "3.8")
+                          or [year_source.get("takeaway", "")]),
+        # §19 — the year's job is 2026, so a *natal* sentence that 1.1 owns is dropped here rather
+        # than printed under a second heading. Sourced from the reading rather than from
+        # ``overview``, whose first line is the section's purpose ("Thời điểm đang xem trên lá số.")
+        # and not a statement about the year. The fallback keeps the card from going blank.
+        reading_sources=(_unsaid(year_deep[:2], said, "3.8") or year_deep[:1]
+                         or (year_source.get("overview") or [])[:1]),
         strengths=year_source.get("matThuan") or [],
         watchouts=year_source.get("diemCanLuuY") or [],
         detail_node=year_node,
         badge="Hiện tại",
         purpose=year_source.get("decadeContext", ""),
     )
+    _remember(year_card, said, "3.8")
     nodes[year_node] = {
         "nodeId": year_node,
         "kind": NODE_YEAR,
@@ -1020,6 +1286,8 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
         "lede": timeline_src.get("lede", ""),
         "currentIndex": current_index,
         "entries": timeline_entries,
+        # §11 — the timeline *is* the navigation for Part 3, so it has to say so to the client.
+        "selectLabel": "Xem đại vận này",
     }
     return timeline, period_cards, year_card, nodes
 
@@ -1042,10 +1310,32 @@ class ReadingV2:
     period_cards: list[dict]
     year_card: dict
     view_year: int
+    #: §9A — the Bát Tự directory. Entries point at the very same ``bazi:<axis>`` nodes the life
+    #: axes link to, so this is a second *route*, never a second copy.
+    bazi_explore: list[dict] = field(default_factory=list)
     #: Level 2, keyed by node id. **Never shipped with the overview** — that is the whole feature.
     nodes: dict = field(default_factory=dict)
     method: dict = field(default_factory=dict)
     structure_version: str = STRUCTURE_VERSION
+
+    # -- Part 3's arrival slice -----------------------------------------------------------------
+
+    @property
+    def current_period_card(self) -> dict | None:
+        """The one đại vận card the overview ships (§12). ``None`` if no period is current."""
+        for card, entry in zip(self.period_cards, self.timeline.get("entries") or []):
+            if entry.get("isCurrent"):
+                return card
+        return None
+
+    def part_3_cards(self) -> list[dict]:
+        """Timeline-first: the current decade, then the year. Nothing else is expanded on arrival."""
+        current = self.current_period_card
+        return ([current] if current else []) + [self.year_card]
+
+    def overview_cards(self) -> list[dict]:
+        """Every collapsed card a reader actually receives before tapping anything."""
+        return list(self.part_1_cards) + list(self.axis_cards) + self.part_3_cards()
 
     def overview_payload(self) -> dict:
         """Level 1 only: Khối 0, six collapsed Part 1 cards, five collapsed axes, the timeline."""
@@ -1062,11 +1352,21 @@ class ReadingV2:
                 {
                     "id": PART_3, "number": "3", "title": "Đại vận và thời điểm",
                     "timeline": self.timeline,
-                    "cards": self.period_cards + [self.year_card],
+                    # §12 — the current decade and the year, and no other decade. The rest are
+                    # ``period-card:<i>`` nodes, one tap from their tick on the timeline above.
+                    "cards": self.part_3_cards(),
                     "luuNguyet": dict(LUU_NGUYET,
                                       nodeId=f"{NODE_LUU_NGUYET}:{self.view_year}"),
                 },
             ],
+            # §9A — an optional directory, deliberately outside the three numbered parts so it
+            # cannot read as a fourth section of the reading.
+            "baziExplore": {
+                "id": "bazi-explore",
+                "title": BAZI_EXPLORE_TITLE,
+                "lede": BAZI_EXPLORE_LEDE,
+                "entries": self.bazi_explore,
+            },
             "method": self.method,
             "lazy": {
                 "nodeCount": len(self.nodes),
@@ -1167,9 +1467,20 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
     axes = _axis_readings(chart)
 
     khoi_0 = _khoi_0(chart, base)
-    part_1_cards, part_1_nodes = _part_1(chart, base, axes, view_year)
-    axis_cards, part_2_nodes = _part_2(chart, base, axes, bazi_cards)
-    timeline, period_cards, year_card, part_3_nodes = _part_3(chart, base, view_year, axes)
+    # Ownership order, not render order — see CONTENT_OWNERSHIP. Parts 2 and 3 own the axis theses
+    # and the period readings, so they are composed first and claim their sentences; Part 1 is
+    # composed last from what it alone owns. Building it the other way round is precisely what made
+    # the same interpretation appear under Tổng quan and again under its own trục.
+    #
+    # The one thing claimed *before* Part 3 is the natal portrait, because 1.1 owns the natal
+    # statement and 3.8 owns the year. Without this the annual card opened on "Thân cư Phu Thê. Vị
+    # trí này cho thấy quan hệ đôi lứa … trở thành một trục quan trọng của đời sống." — a fact about
+    # the birth chart, not about 2026, and the reader's second sighting of it.
+    said: dict[str, str] = {}
+    axis_cards, part_2_nodes, bazi_explore = _part_2(chart, base, axes, bazi_cards, said)
+    _claim(_portrait_sources(base, axes)[0], said, OVERVIEW_CARDS[0][1])
+    timeline, period_cards, year_card, part_3_nodes = _part_3(chart, base, view_year, axes, said)
+    part_1_cards, part_1_nodes = _part_1(chart, base, axes, view_year, said)
 
     nodes: dict[str, dict] = {}
     nodes.update(part_1_nodes)
@@ -1188,6 +1499,7 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
         period_cards=period_cards,
         year_card=year_card,
         view_year=view_year,
+        bazi_explore=bazi_explore,
         nodes=nodes,
         method=dict(base.methodology_access or {}),
     )
@@ -1272,8 +1584,11 @@ def structure_manifest() -> dict:
                   "topics": list(ps.AXIS_FRAME[axis_id].topic_ids),
                   "baziCards": list(AXIS_META[axis_id]["bazi_cards"])}
                  for axis_id in ps.AXIS_IDS],
-        "nodeKinds": [NODE_OVERVIEW, NODE_AXIS, NODE_PALACE, NODE_BAZI, NODE_PERIOD, NODE_YEAR,
-                      NODE_LUU_NGUYET],
+        "nodeKinds": [NODE_OVERVIEW, NODE_AXIS, NODE_PALACE, NODE_BAZI, NODE_PERIOD,
+                      NODE_PERIOD_CARD, NODE_YEAR, NODE_LUU_NGUYET],
+        "contentOwnership": [{"block": key, "number": number, "title": title}
+                             for key, number, title in CONTENT_OWNERSHIP],
+        "baziEntryPoints": ["axis", "explore"],
         "luuNguyet": dict(LUU_NGUYET),
         "compositionVersion": cr.COMPOSITION_VERSION_ID,
     }

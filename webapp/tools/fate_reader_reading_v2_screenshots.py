@@ -93,6 +93,17 @@ def _click_labelled(page, card_id: str, text: str) -> bool:
     return True
 
 
+def _select_tick(page, index: int) -> bool:
+    """§13 — tap a đại vận on the timeline. One request, one card, replacing the last."""
+    tick = page.locator(".frv2-track .frv2-tick").nth(index)
+    if not tick.count():
+        return False
+    tick.scroll_into_view_if_needed()
+    tick.locator(".frv2-tick-btn").click()
+    page.wait_for_timeout(1200)
+    return True
+
+
 def main() -> int:
     shots: list[str] = []
     measurements: dict = {}
@@ -114,47 +125,53 @@ def main() -> int:
             "() => document.querySelectorAll('.frv2-deep').length")
         measurements["cardsAtArrival"] = page.evaluate(
             "() => document.querySelectorAll('.frv2-card').length")
+        # §12 — the reset's headline number. One đại vận card on arrival, not twelve.
+        measurements["periodCardsAtArrival"] = page.evaluate(
+            "() => document.querySelectorAll(\"[id^='frv2-card-period-']\").length")
+        measurements["timelineTicks"] = page.evaluate(
+            "() => document.querySelectorAll('.frv2-track .frv2-tick').length")
         measurements["sectionRequestsAtArrival"] = sum(
             count for url, count in requests.items() if "/v2/section" in url)
         for pattern, name in FAIL_PATTERNS:
             if re.search(pattern, arrival):
                 failures.append(name + "@arrival")
 
-        shots.append(_shot(page, "01-mobile-khoi0-and-overview.png"))
-        _scroll_to(page, "#frv2-parts .frv2-part:nth-of-type(1)")
-        shots.append(_shot(page, "02-mobile-phan-1-cards.png"))
-
-        # §35 of the content brief names the ten views a reviewer must be able to judge content
-        # from **without running the app**. The collapsed/expanded pair for each acceptance section
-        # is the whole point: a card that reads well collapsed and thinly expanded, or the reverse,
-        # is exactly the failure the sample is meant to surface, and neither half shows it alone.
+        # -- §25's fourteen mobile views ------------------------------------------------------------
+        shots.append(_shot(page, "01-mobile-home-top.png"))
         _scroll_to(page, "#frv2-card-p1-1")
-        shots.append(_shot(page, "03-mobile-1-1-portrait-collapsed.png"))
-        _open_card(page, "p1-1")
-        shots.append(_shot(page, "04-mobile-1-1-portrait-expanded.png"))
-
+        shots.append(_shot(page, "02-mobile-part-1-overview.png"))
         _scroll_to(page, "#frv2-card-axis-self")
-        shots.append(_shot(page, "05-mobile-five-life-axes.png"))
+        shots.append(_shot(page, "03-mobile-part-2-five-life-axes.png"))
         _scroll_to(page, "#frv2-card-axis-career")
-        shots.append(_shot(page, "06-mobile-career-collapsed.png"))
+        shots.append(_shot(page, "04-mobile-career-collapsed.png"))
 
         _open_card(page, "axis-career")
-        shots.append(_shot(page, "07-mobile-career-expanded.png"))
+        shots.append(_shot(page, "05-mobile-career-expanded.png"))
         measurements["sectionRequestsAfterOneOpen"] = sum(
             count for url, count in requests.items() if "/v2/section" in url)
 
+        # §8 — the child palace cards appear only once the axis is open, and only as children.
+        _scroll_to(page, "#frv2-card-axis-career .frv2-children")
+        shots.append(_shot(page, "06-mobile-career-child-palaces.png"))
+        measurements["childPalaceRows"] = page.evaluate(
+            "() => document.querySelectorAll('#frv2-card-axis-career .frv2-children"
+            " .frv2-disclosure').length")
+
         if _click_labelled(page, "axis-career", "Chi tiết cung Quan Lộc"):
-            shots.append(_shot(page, "08-mobile-quan-loc-expanded.png"))
+            shots.append(_shot(page, "07-mobile-quan-loc-expanded.png"))
         else:
             failures.append("palace-drilldown-missing")
 
+        # §9B — the preview sits under the axis; the dive is one more tap.
+        _scroll_to(page, "#frv2-card-axis-career .frv2-children:last-of-type")
+        shots.append(_shot(page, "08-mobile-bazi-career-preview.png"))
         if _click_labelled(page, "axis-career", "Xem phân tích Bát Tự"):
-            shots.append(_shot(page, "09-mobile-bazi-career.png"))
+            shots.append(_shot(page, "09-mobile-bazi-career-expanded.png"))
         else:
             failures.append("bazi-dive-missing")
 
         if _click_labelled(page, "axis-career", "Xem cơ sở kỹ thuật"):
-            shots.append(_shot(page, "10-mobile-technical-basis.png"))
+            shots.append(_shot(page, "10-mobile-technical-evidence.png"))
         else:
             failures.append("technical-basis-missing")
 
@@ -165,29 +182,56 @@ def main() -> int:
         measurements["refetchOnRetoggle"] = sum(
             count for url, count in requests.items() if "/v2/section" in url) - before
 
-        _scroll_to(page, "#frv2-card-axis-wealth")
-        _open_card(page, "axis-wealth")
-        shots.append(_shot(page, "11-mobile-finance-expanded.png"))
-        _scroll_to(page, "#frv2-card-axis-family")
-        _open_card(page, "axis-family")
-        shots.append(_shot(page, "12-mobile-relationship-expanded.png"))
-
         _scroll_to(page, "#frv2-parts .frv2-timeline")
-        shots.append(_shot(page, "13-mobile-timeline.png"))
+        shots.append(_shot(page, "11-mobile-part-3-timeline.png"))
 
-        current = page.locator(".frv2-card[id^='frv2-card-period-'] .frv2-badge").first
+        # §13 — select a decade nobody is living in. Exactly one request, and the slot replaces
+        # rather than appends, which is the behaviour the "do not expand all decades" rule is about.
+        before_select = sum(count for url, count in requests.items() if "/v2/section" in url)
+        if _select_tick(page, 0):
+            measurements["requestsToSelectADecade"] = sum(
+                count for url, count in requests.items() if "/v2/section" in url) - before_select
+            _select_tick(page, 1)
+            measurements["periodCardsAfterTwoSelections"] = page.evaluate(
+                "() => document.querySelectorAll(\"[id^='frv2-card-period-']\").length")
+            shots.append(_shot(page, "12a-mobile-selected-decade.png"))
+        else:
+            failures.append("timeline-tick-not-selectable")
+
+        current = page.locator(".frv2-card[id^='frv2-card-period-']:has(.frv2-badge)").first
         if current.count():
             _scroll_to(page, ".frv2-card[id^='frv2-card-period-']:has(.frv2-badge)")
-            shots.append(_shot(page, "14-mobile-current-decade-collapsed.png"))
-            card = page.locator(".frv2-card[id^='frv2-card-period-']:has(.frv2-badge)").first
-            card.locator("> .frv2-cta").first.click()
+            shots.append(_shot(page, "12-mobile-current-decade.png"))
+            current.locator("> .frv2-cta").first.click()
             page.wait_for_timeout(900)
-            shots.append(_shot(page, "15-mobile-current-decade-expanded.png"))
+            shots.append(_shot(page, "12b-mobile-current-decade-expanded.png"))
         else:
             failures.append("current-decade-card-missing")
 
         _open_card(page, "current-year")
-        shots.append(_shot(page, "16-mobile-2026-expanded.png"))
+        shots.append(_shot(page, "13-mobile-2026.png"))
+
+        # §18 — method and sources, behind one info control.
+        info = page.locator("#frv2-method-open")
+        if info.count() and info.is_visible():
+            info.scroll_into_view_if_needed()
+            page.wait_for_timeout(200)
+            info.click()
+            page.wait_for_timeout(400)
+            shots.append(_shot(page, "14-mobile-method-and-sources.png"))
+            measurements["methodSheetText"] = page.evaluate(
+                "() => { const el = document.querySelector('#frv2-method-body');"
+                " return el ? el.innerText.slice(0, 120) : ''; }")
+            page.click("#frv2-method-close")
+            page.wait_for_timeout(200)
+        else:
+            failures.append("method-sheet-missing")
+
+        # §9A — the Bát Tự directory, the second entry point.
+        _scroll_to(page, ".frv2-explore")
+        shots.append(_shot(page, "14b-mobile-kham-pha-bat-tu.png"))
+        measurements["baziExploreRows"] = page.evaluate(
+            "() => document.querySelectorAll('.frv2-explore-row').length")
 
         measurements["luuNguyetVisible"] = page.evaluate(
             "() => { const el = document.querySelector('.frv2-disabled');"
@@ -199,15 +243,14 @@ def main() -> int:
                 failures.append(name + "@expanded")
         page.close()
 
+        # -- §25's three desktop views ---------------------------------------------------------------
         page = browser.new_page(viewport=DESKTOP, device_scale_factor=2)
         _cast(page)
-        shots.append(_shot(page, "17-desktop-overview.png"))
+        shots.append(_shot(page, "15-desktop-navigation-structure.png"))
         _open_card(page, "axis-career")
-        shots.append(_shot(page, "18-desktop-career-expanded.png"))
-        _scroll_to(page, "#frv2-khoi0")
-        page.locator(".frv2-chart-open").first.click()
-        page.wait_for_timeout(400)
-        shots.append(_shot(page, "19-desktop-twelve-palaces.png"))
+        shots.append(_shot(page, "16-desktop-career-expanded.png"))
+        _scroll_to(page, "#frv2-parts .frv2-timeline")
+        shots.append(_shot(page, "17-desktop-part-3-timeline.png"))
         page.close()
         browser.close()
 
@@ -219,6 +262,15 @@ def main() -> int:
         failures.append("node-refetched-on-retoggle")
     if not measurements.get("luuNguyetVisible"):
         failures.append("luu-nguyet-slot-invisible")
+    # §12 — this is the acceptance condition of the whole reset, so it fails the run, not a note.
+    if measurements.get("periodCardsAtArrival") != 1:
+        failures.append("nonselected-decades-rendered-on-arrival")
+    if measurements.get("periodCardsAfterTwoSelections") not in (None, 2):
+        failures.append("selected-decades-stack-instead-of-replacing")
+    if measurements.get("requestsToSelectADecade") not in (None, 1):
+        failures.append("selecting-a-decade-is-not-one-request")
+    if not measurements.get("baziExploreRows"):
+        failures.append("bazi-explore-directory-missing")
 
     report = {"base": BASE, "out": OUT, "screenshots": shots, "measurements": measurements,
               "requests": requests, "failures": failures,
