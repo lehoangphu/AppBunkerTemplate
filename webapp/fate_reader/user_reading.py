@@ -60,6 +60,7 @@ from . import product_crosscheck
 from . import product_interpretation
 from . import product_synthesis
 from . import snapshot as sn
+from . import structure_gloss
 from . import synthesis
 from . import topic_narrative
 from . import user_copy
@@ -603,6 +604,10 @@ class UserReading:
 
         add("level2", "patternOverview.lede", self.pattern_overview.get("lede", ""))
         add("level2", "patternOverview.items", self.pattern_overview.get("items", []))
+        # The explained form, which is what the opened section renders. Listed as its own field
+        # rather than folded into ``items`` so the lint reports which of the two a hit came from.
+        add("level2", "patternOverview.entries",
+            [entry.get("line", "") for entry in self.pattern_overview.get("entries", [])])
         add("level2", "patternOverview.note", self.pattern_overview.get("note", ""))
 
         add("level2", "decadeTimeline.lede", self.decade_timeline.get("lede", ""))
@@ -750,16 +755,48 @@ def _structure_bullets(subs) -> list[str]:
     return _dedupe(out)
 
 
-def _structures(claims) -> list[str]:
-    out: list[str] = []
+def _structure_claims(claims) -> list:
+    """The claims 1.4 is built from, deduplicated by the clause they render as.
+
+    Split out of :func:`_structures` so the same selection feeds both the short list and the
+    explained one. Two functions choosing which structures count would eventually choose
+    differently, and the reader would get an explanation for a structure that is not on the list —
+    or, worse, a structure with no explanation beside five that have one.
+    """
+    out: list = []
+    seen: set[str] = set()
     for claim in claims:
         if claim.kind not in ("DESCRIPTIVE_CONFIGURATION", "STAR_FAMILY", "PATTERN",
                               "PALACE_STATE", "FLANKED_BRANCH", "VOID_POSITION"):
             continue
-        text = _clean(claim.text_vi)
-        head = text.split(" — ")[0].strip()
-        if head and head not in out:
-            out.append(head)
+        head = _clean(claim.text_vi).split(" — ")[0].strip()
+        if not head or head in seen:
+            continue
+        seen.add(head)
+        out.append(claim)
+    return out
+
+
+def _structures(claims) -> list[str]:
+    return [_clean(c.text_vi).split(" — ")[0].strip() for c in _structure_claims(claims)]
+
+
+def _structure_entries(claims) -> list[dict]:
+    """Each structure with the one sentence that says what its shape means.
+
+    ``line`` is the joined paragraph rather than something a consumer assembles, so the page, the
+    payload and the PDF cannot end up joining the two halves differently — and so the sentence a
+    reader actually sees exists in this read model, where the "nothing is composed downstream"
+    audits can find it.
+    """
+    out: list[dict] = []
+    structures = [(claim.kind, _clean(claim.text_vi).split(" — ")[0].strip())
+                  for claim in _structure_claims(claims)]
+    by_branch = structure_gloss.palace_by_branch(structures)
+    for kind, text in structures:
+        meaning = structure_gloss.gloss(kind, text, by_branch)
+        out.append({"text": text, "meaning": meaning,
+                    "line": structure_gloss.line(text, meaning)})
     return out
 
 
@@ -1645,15 +1682,24 @@ def _foundation_compact(report: dict, ctx, chart: dict) -> dict:
 
 
 def _pattern_overview(report: dict, ctx) -> dict:
-    """§17 — natural wording only. Never an ontology type name."""
+    """§17 — natural wording only. Never an ontology type name.
+
+    ``items`` is the bare structure clause and ``entries`` is the same list with one explanatory
+    sentence each. Both ship, because they answer different questions: a collapsed face wants the
+    shortest honest form of "what is on this chart", while the opened section is where a reader
+    asks what *giáp* or *vô chính diệu* actually describes. See :mod:`structure_gloss` for what
+    that sentence is allowed to say — geometry and place, never a verdict.
+    """
     section, subs = _subsections(report, cr.SECTION_PATTERNS_AND_HIGHLIGHTS, ())
     claims = _claims(ctx, subs)
-    items = _structures(claims)
+    entries = _structure_entries(claims)
+    items = [entry["text"] for entry in entries]
     return {
         "id": "patterns",
         "title": "Cấu trúc nổi bật",
         "lede": "Những bộ sao và thế giáp có mặt trên lá số này.",
         "items": items,
+        "entries": entries,
         "note": ("Đây là mô tả cấu trúc có mặt, không phải xếp hạng hơn kém."
                  if items else "Lá số này chưa ghi nhận cấu trúc nổi bật nào đủ cơ sở để nêu."),
         "trace": {"claimIds": [c.claim_id for c in claims],

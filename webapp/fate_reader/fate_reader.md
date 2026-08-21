@@ -69,6 +69,7 @@ webapp/fate_reader/
   user_copy.py                      # USER_READING_V2 — the level 1–2 copy POLICY: eleven METHODOLOGY_MARKERS naming implementation concepts (fact counts, the dependency frame, layer mechanics, ruleset status, engine words), DOMAIN_TERMS as the §18 guarantee that Tử Vi vocabulary is not engineering vocabulary, CENTRAL_NOTICES for the one sentence §9 allows to name the ruleset, and partition() which splits approved prose a SENTENCE at a time so a good opening line and the ruleset caveat that follows it can go to different levels. A detector, never a sanitiser: lint() reports and classifies (USER_RELEVANT / MOVE_TO_LEVEL_3 / FALSE_POSITIVE), it never edits a string
   cards.py                          # the three-level CARD projection: collapse() builds the level-1 face (headline, 2 sentences, one strength, one watch-out, one CTA) by SELECTING whole approved sentences and dropping them from the end until the card fits COLLAPSED_TARGET_WORDS; deep() builds level 2 whole (never level 1 subtracted, or a card whose reading is one paragraph expands to nothing); REPORT_LANGUAGE keeps the pointer, the central notice and any ruleset/version wording off a collapsed face. Writes no prose and truncates no sentence
   vocabulary.py                     # the presentation vocabulary, one table read in both directions: humanise() rewrites an engine token for a reader, scan() reports any token still present. Tables are taken from the engine's own canonical maps (synthesis, relevance, period_context, ten_gods), never a UI-local copy. Owns PRESENTATION_VERSION, which is presentation identity and deliberately NOT folded into semantic_snapshot_id
+  structure_gloss.py                # one explanatory sentence per notable structure in 1.4 — what "tạo thế giáp tại cung Thiên Di", "đồng cung" or "vô chính diệu" DESCRIBES, plus what that palace is about (borrowed verbatim from product_synthesis.PALACE_FRAME). Keyed on the claim's KIND and its humanised text, never on the chart, so the same geometry always gets the same sentence. Says nothing about good/bad/strong/weak and attaches no meaning to a star — those need a named rule and a source, and this ruleset has neither. GLOSS_TEMPLATES declares every sentence it can produce
   reading_v2.py                     # READING_STRUCTURE_V2 — the life-axis reading composed on the server and loaded lazily: Khối 0, six overview cards, five axis cards, the timeline, and every deeper unit (axis, palace, Bát Tự dive, decade, year) as a NODE fetched on demand and bound to this reading's semanticSnapshotId. STRUCTURAL_SENTENCES declares every sentence it composes itself, so checks 48/59 can assert the complement — everything else is approved text
   deep_interpretation.py            # the DEEP INTERPRETATION layer over reading_v2: mechanism (why a tendency arises), the closed six-member interaction vocabulary (REINFORCES / LIMITS / CHANGES_EXPRESSION / CONDITIONS / TENSION / REDIRECTS), InterpretationTension (both sides, how it shows, when each side dominates, how they work together), expression conditions, the two sides of ONE structure, the development path and short technical anchors. Introduces no meaning — only a RELATIONSHIP between two meanings the chart already declared, and only when the chart declared both sides, so a frame rule can never hold up a tension and a firing missing its risk half yields no development. Every record carries supporting_rule_ids / supporting_claim_ids / affected_dimension / scope. DEEP_TEMPLATES is published through reading_v2.structural_patterns() so the no-invented-prose guard covers it unchanged; the narrative ships as body.chieuSau, a separate block, so the two-paragraph cap on a thesis stays exactly where it was
   fate_reader.md                    # this file
@@ -9219,6 +9220,61 @@ are declared as templates (`STRUCTURAL_SENTENCES`) rather than formatted inline.
 complement: every collapsed sentence is approved text **or** one of those templates. Add a sentence
 to the module without declaring it and the check fails. Check 59 does the same over the lazily-loaded
 detail, where invented prose would be least visible — most readers never open most nodes.
+
+### 1.4 explains each structure it lists — `structure_gloss.py`
+
+1.4 listed its structures and said nothing about any of them:
+
+```
+Kình Dương – Đà La tạo thế giáp tại cung Thiên Di (Ngọ)
+Thiên Khôi – Thiên Việt tạo thế giáp tại cung Phu Thê (Tuất)
+Kình Dương – Đà La giáp địa chi Ngọ
+```
+
+Every line is an approved claim and every line is unreadable to the person the reading is for: it
+names two stars, a geometry word and a place, then relies on the reader already knowing what *giáp*
+describes and what Thiên Di covers. A reader who knows both did not need the section. So each
+structure now carries **one** sentence saying what its shape means, and the section reads:
+
+```
+Kình Dương – Đà La tạo thế giáp tại cung Thiên Di (Ngọ). Hai sao đứng ở hai cung liền kề hai bên
+và kẹp cung Thiên Di vào giữa, tức phần lá số nói về môi trường bên ngoài và cách bạn ở giữa nó.
+```
+
+**What the sentence may contain is the whole design.** It explains the *geometry* — what giáp,
+đồng cung or vô chính diệu actually describes — and the *place*, taken verbatim from
+`product_synthesis.PALACE_FRAME`, the product's existing purpose copy, so there is no second answer
+to "what is Thiên Di". It never says a structure is good, bad, strong, weak or fortunate and never
+attaches a meaning to a star: those are doctrinal claims needing a named rule and a source, and this
+ruleset has neither — which is exactly what 1.4's own `Nói gọn` already tells the reader
+(*"Đây là mô tả cấu trúc có mặt, không phải xếp hạng hơn kém."*).
+
+It is keyed on the **claim kind** and on the palace **named in the claim**, never on the chart, so
+two charts with the same geometry get the same sentence and there is nothing here that can grow into
+a per-chart reading. A kind with no sentence gets **no gloss**, and renders as the bare clause it
+always did.
+
+Two details are load-bearing and were each found the expensive way:
+
+* **It reads the humanised clause, not the raw `text_vi`.** The raw form carries a branch *code* on a
+  palace-level claim (`… (NGO)`) and a branch *name* on a branch-level one (`… địa chi Ngọ`), so a
+  gloss reading the raw text cannot tell that those are the same place. Humanised, both say `Ngọ` —
+  which is also what the reader sees.
+* **The joined paragraph lives in the read model.** `patternOverview.entries[].line` is the exact
+  string the page renders, composed once in `user_reading` rather than in each consumer. That keeps
+  the payload, the page and the PDF from joining the two halves differently, and it is what lets
+  checks 48/59 still assert that `reading_v2` composed nothing: the sentence is V1 text that V2
+  selected, exactly like every other line in a node body.
+
+`items` (the bare clauses) still ships and is still what the collapsed face shows — §26 gives that
+face a word budget, and a glance wants the shortest honest form. The explained list is the opened
+body, which is where a reader asks what the words mean.
+
+One consequence worth naming: the engine approves both the palace-keyed flank and the branch-keyed
+one underneath it, so the same pair of stars appears twice. Shown without explanation that reads as
+the section repeating itself; the branch-keyed entry therefore says so —
+*"Vẫn là thế kẹp ở trên, nói theo địa chi Ngọ thay vì theo tên cung Thiên Di."* — which is the
+difference between a list with six things on it and a list with three.
 
 ### The layout reset — one idea, one home, and a Part 3 that is a timeline
 

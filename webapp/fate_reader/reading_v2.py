@@ -757,6 +757,9 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int,
     mechanism = _mechanism_sources(chart, axes)
     environment = _environment_sources(chart, reading)
     patterns = (reading.pattern_overview or {}).get("items") or []
+    pattern_lines = [entry.get("line", "") for entry
+                     in ((reading.pattern_overview or {}).get("entries") or [])
+                     if entry.get("line")]
     patterns_note = (reading.pattern_overview or {}).get("note", "")
     rhythm = _rhythm_sources(reading, view_year)
     balance = _balance(axes)
@@ -825,8 +828,13 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int,
         "patterns": {
             "headline": patterns[:1],
             "reading": patterns[:3],
-            "deep": {"luan_giai": list(patterns), "noi_gon": [patterns_note] if patterns_note
-                     else []},
+            # The collapsed face keeps the bare clauses — it is a glance, and §26 gives it a word
+            # budget. The opened body takes the explained form, because a structure nobody can read
+            # is not deepened by listing three more of them: what 1.4 was missing is one sentence
+            # saying what "tạo thế giáp tại cung Thiên Di" describes. Both come from
+            # ``patternOverview``; nothing is composed here.
+            "deep": {"luan_giai": pattern_lines or list(patterns),
+                     "noi_gon": [patterns_note] if patterns_note else []},
         },
         "rhythm": {
             "headline": rhythm[:1],
