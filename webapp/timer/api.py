@@ -83,6 +83,13 @@ def register_api(bp) -> None:
             voice=voice.is_enabled(),
             voiceMaxChars=voice.MAX_CHARS,
             voiceResources=voice.resources_status(),
+            # The reading-speed steps the +/− control moves through, and what each one is shown as.
+            # Published rather than hard-coded in the client for the reason every other ceiling here
+            # is: the server is what actually honours them, so a client that invented its own would
+            # ask for a pace this deployment silently rounds back to the default.
+            readingSpeeds=[{"step": step, "factor": factor}
+                           for step, factor in sorted(voice.SPEEDS.items())],
+            defaultReadingSpeed=voice.DEFAULT_SPEED,
         )
 
     @bp.route("/api/tts")
@@ -103,7 +110,8 @@ def register_api(bp) -> None:
             # Not an error the page should show: it simply falls back to the device's own voice.
             return _error("unavailable", "Speech is not configured.", 503)
         try:
-            audio = voice.say(text, request.args.get("lang"), request.args.get("style"))
+            audio = voice.say(text, request.args.get("lang"), request.args.get("style"),
+                              request.args.get("speed"))
         except voice.VoiceError as exc:
             return _error("speech_failed", str(exc), 502)
         response = current_app.response_class(audio, mimetype=voice.AUDIO_MIME)
@@ -286,6 +294,9 @@ def register_api(bp) -> None:
         # a client that predates them gets the line the app always showed, while a client that sends
         # `[]` has been told to say nothing at the end. `clean_closing` draws that distinction.
         closing = store.clean_closing(data.get("closing"))
+        # The pace this chain starts its readings at. Absent means the app's own, which is what
+        # every chain saved before this existed carries.
+        intro_speed = store.clean_speed(data.get("introSpeed"))
         steps = store.clean_steps(data.get("steps"))
         if not steps:
             return _error("invalid_request", "At least one step with a positive duration is required.", 400)
@@ -311,7 +322,7 @@ def register_api(bp) -> None:
                 )
 
         try:
-            chain = store.save_chain(owner, name, purpose, steps, intro, closing)
+            chain = store.save_chain(owner, name, purpose, steps, intro, closing, intro_speed)
         except STORE_ERRORS:
             return _error("unavailable", "The chain could not be saved right now.", 503)
         return jsonify(chain=chain), 201

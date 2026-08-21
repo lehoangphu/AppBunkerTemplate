@@ -80,8 +80,27 @@ RETRY_STATUS = 400
 # *listened to*. The client's Web Speech path uses rate 0.78 for the same reason — a neural voice
 # does not need to be slowed as far to stay clear, and below about -20% it starts to drag rather
 # than enunciate, so this is the equivalent, not the same number.
-RATES = {"announce": "+0%", "intro": "-12%"}
+#
+# These are **multipliers** rather than the SSML percentage strings they used to be, because the
+# reader can now speed the reading up or slow it down (:data:`SPEEDS`) and the two have to compose.
+# One number multiplied by another is a rate anyone can reason about; two percentages added
+# together is a rate that has to be worked out.
+BASE_RATES = {"announce": 1.0, "intro": 0.88}
 DEFAULT_STYLE = "announce"
+
+# Reading speed, as the **+ / − control on the run head** moves it. The step is the wire format: a
+# small signed integer, so 0 always means "as the app would read it anyway" whatever the two base
+# rates above happen to be, and a client from a different deployment cannot ask for a pace this one
+# has never heard of.
+#
+# The factors are what the reader is shown (0.8×, 1.0×, 1.3×), which is why they are round numbers
+# rather than the percentages that reach Azure. Five steps, not a slider: this is pressed while a
+# reading is under way, often on a phone, and a control you can hit without looking beats one you
+# can tune precisely. The slowest is deliberately not slower than 0.8 — combined with the intro
+# base that is already about -30%, and past roughly -40% a neural voice drags rather than
+# enunciates, which is worse than it is slow.
+SPEEDS = {-2: 0.8, -1: 0.9, 0: 1.0, 1: 1.15, 2: 1.3}
+DEFAULT_SPEED = 0
 
 # One chunk of an introduction, capped by the client at 120 characters, plus headroom for an
 # announcement built from a long timer name. This endpoint is reachable by anyone, so it is also
@@ -120,7 +139,35 @@ def clean_lang(value: str | None) -> str:
 
 def clean_style(value: str | None) -> str:
     style = (value or "").strip().lower()
-    return style if style in RATES else DEFAULT_STYLE
+    return style if style in BASE_RATES else DEFAULT_STYLE
+
+
+def clean_speed(value) -> int:
+    """Normalise a requested reading speed to one of :data:`SPEEDS`.
+
+    Falls back to the default rather than erroring, for the same reason ``clean_sort`` does: an
+    unrecognised step is a client from another deployment or a hand-typed URL, and there is an
+    obviously correct answer. It must never raise — this runs on the path that produces the voice,
+    and a 500 here is a chain that goes silent mid-reading.
+    """
+    try:
+        step = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_SPEED
+    return step if step in SPEEDS else DEFAULT_SPEED
+
+
+def prosody_rate(style: str, speed: int) -> str:
+    """The SSML ``rate`` for one style at one speed, e.g. ``-30%``.
+
+    Composed rather than tabulated: the base rate says what kind of speech this is and the speed
+    says how fast the reader wants it, and a table of every pair would have to be kept true by hand.
+    Clamped because SSML takes a relative percentage and a wild one is refused with a 400 — which
+    would be silence in the middle of a reading with nothing on screen to explain it.
+    """
+    multiplier = BASE_RATES.get(style, BASE_RATES[DEFAULT_STYLE]) * SPEEDS.get(speed, 1.0)
+    percent = max(-50, min(100, round((multiplier - 1) * 100)))
+    return f"{percent:+d}%"
 
 
 def voice_for(lang: str) -> str:
@@ -144,7 +191,7 @@ def resources_status() -> list[dict]:
     return speech_pool.status()
 
 
-def build_ssml(text: str, name: str, lang: str, style: str) -> str:
+def build_ssml(text: str, name: str, lang: str, style: str, speed: int = DEFAULT_SPEED) -> str:
     """Wrap one utterance in SSML.
 
     ``escape`` is doing real work: an introduction is free text someone typed, so a single ``&``
@@ -155,15 +202,15 @@ def build_ssml(text: str, name: str, lang: str, style: str) -> str:
         '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" '
         f'xml:lang="{LOCALES[lang]}">'
         f'<voice name="{escape(name)}">'
-        f'<prosody rate="{RATES[style]}">{escape(text)}</prosody>'
+        f'<prosody rate="{prosody_rate(style, speed)}">{escape(text)}</prosody>'
         "</voice></speak>"
     )
 
 
-def _synthesise(text: str, name: str, lang: str, style: str) -> bytes:
+def _synthesise(text: str, name: str, lang: str, style: str, speed: int) -> bytes:
     try:
         audio, _resource = speech_pool.synthesize(
-            build_ssml(text, name, lang, style),
+            build_ssml(text, name, lang, style, speed),
             OUTPUT_FORMAT,
             user_agent="prototype-timer",
             timeout=TIMEOUT_SECONDS,
@@ -175,7 +222,7 @@ def _synthesise(text: str, name: str, lang: str, style: str) -> bytes:
     return audio
 
 
-def say(text: str, lang: str | None = None, style: str | None = None) -> bytes:
+def say(text: str, lang: str | None = None, style: str | None = None, speed=None) -> bytes:
     """MP3 for one spoken line. Cached, because a chain says the same things every time."""
     text = (text or "").strip()
     if not text:
@@ -187,21 +234,26 @@ def say(text: str, lang: str | None = None, style: str | None = None) -> bytes:
 
     lang = clean_lang(lang)
     style = clean_style(style)
+    speed = clean_speed(speed)
     name = voice_for(lang)
 
-    cache_key = (name, style, text)
+    # Speed is part of the key, not a variation of one entry: the same sentence at two paces is two
+    # different pieces of audio. Leaving it out would serve whichever pace was asked for first and
+    # make the +/- control do nothing at all for every line already in the cache — a bug that would
+    # look exactly like the buttons not being wired up.
+    cache_key = (name, style, speed, text)
     with _cache_lock:
         hit = _cache.get(cache_key)
     if hit is not None:
         return hit
 
     try:
-        audio = _synthesise(text, name, lang, style)
+        audio = _synthesise(text, name, lang, style, speed)
     except VoiceError as first:
         fallback = FALLBACK_VOICES.get(lang, "")
         if first.status != RETRY_STATUS or not fallback or name == fallback:
             raise
-        audio = _synthesise(text, fallback, lang, style)
+        audio = _synthesise(text, fallback, lang, style, speed)
 
     if not audio:
         raise VoiceError("Speech returned no audio.")

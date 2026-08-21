@@ -145,6 +145,23 @@ def over_absolute_limit(value) -> bool:
     return isinstance(value, str) and len(value) > MAX_TEXT_ABSOLUTE
 
 
+def clean_speed(raw) -> int:
+    """Normalise a chain's stored reading speed to one of ``voice.SPEEDS``' steps.
+
+    Lives here rather than being imported from ``voice`` at module scope on purpose: ``store`` is
+    about what a chain *is*, and it must keep working on a deployment with no Speech configured at
+    all — where the chain still has a pace, the browser's own voice still honours it, and only the
+    server-side audio is absent.
+    """
+    from . import voice  # noqa: PLC0415 — kept local so store never hard-depends on Speech
+
+    try:
+        step = int(raw)
+    except (TypeError, ValueError):
+        return voice.DEFAULT_SPEED
+    return step if step in voice.SPEEDS else voice.DEFAULT_SPEED
+
+
 def clean_sound(raw) -> str:
     """Normalise a step's closing sound to one of :data:`SOUNDS`.
 
@@ -242,6 +259,9 @@ def _row_to_chain(row, viewer: str = "") -> dict:
         "name": row.name,
         "purpose": row.purpose,
         "intro": row.intro or "",
+        # A row written before the reading speed was configurable has no column at all — `getattr`
+        # answers 0, which is the app's own pace, so such a chain reads exactly as it always did.
+        "introSpeed": clean_speed(getattr(row, "intro_speed", 0)),
         # A row written before the closing words existed has an empty column, which `clean_closing`
         # reads as "not specified" and answers with the line the app always used to show.
         "closing": _closing_from_row(getattr(row, "closing", None)),
@@ -486,6 +506,7 @@ def save_chain(
     steps: list[dict],
     intro: str = "",
     closing: list[dict] | None = None,
+    intro_speed: int = 0,
 ) -> dict:
     """Insert the chain, or update the owner's existing chain of the same name."""
     schema.ensure_schema()
@@ -509,6 +530,7 @@ def save_chain(
                     purpose=purpose,
                     intro=intro,
                     closing=closing_payload,
+                    intro_speed=intro_speed,
                     steps=payload,
                     updated_at=now,
                 )
@@ -535,6 +557,7 @@ def save_chain(
                     purpose=purpose,
                     intro=intro,
                     closing=closing_payload,
+                    intro_speed=intro_speed,
                     steps=payload,
                     created_at=now,
                     updated_at=now,
@@ -545,6 +568,7 @@ def save_chain(
         "name": name,
         "purpose": purpose,
         "intro": intro,
+        "introSpeed": intro_speed,
         "closing": parts,
         "steps": steps,
         "owner": display_owner(owner),

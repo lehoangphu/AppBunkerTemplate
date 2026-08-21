@@ -67,6 +67,7 @@ Verified by twelve dev-only checks, none of them in `requirements.txt`:
 | `webapp/tools/check_timer_intro.py` | the **chain's** introduction: the chain waiting for it, Skip, Reset, a silent engine, no engine at all, and (§8) that neither introduction has a length limit — 5,600 characters typed, reloaded and still 5,600, with no `maxlength` on either box | Playwright |
 | `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing sound**: the reading order and rates, the sound landing ten seconds before the end and only once, `none` being silent, a different choice being a different sound, no stacked sounds after a long sleep, Reset silencing it, the choice surviving a reload — and that the temple cue is the **recording** (one buffer source, no oscillators) while a blocked fetch still rings the **synthesised** bell (18 oscillators) with no error | Chrome over the DevTools protocol |
 | `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, a 502 falling back to the device voice without retrying every sentence, no engine at all | Playwright |
+| `webapp/tools/check_timer_speed.py` | the **reading-speed control**: both controls present and stopping at the ends of the range, the pace surviving a reload, `speed=` reaching `/api/tts` for introductions and `0` for announcements, the device voice's `rate` dropping, a mid-reading nudge NOT rewriting what the chain is saved as, and a fresh run starting at the chain's configured pace | Playwright |
 | `webapp/tools/check_timer_ios_audio.py` | the **iOS audio session**: the `playback` session claimed on the Start gesture, a context iOS has interrupted falling back to the device voice with nothing started on it, a healthy context still using Azure, and returning to the page or tapping it resuming the session | Playwright |
 | `webapp/tools/check_timer_fullscreen.py` | **full-screen editing** of both introduction boxes: the overlay filling the viewport and covering the pinned chrome, what is typed being saved, Exit and Escape restoring the page, a redraw never stranding the scroll lock, the label following the language, and the safe-area insets | Playwright |
 | `webapp/tools/check_timer_sort.py` | **Explore's ordering**: Latest by default, an unknown sort falling back to it, Popular ordered by load count, a load counted through the endpoint, loads surviving an overwrite and cleared by a delete | the Flask test client and a real database |
@@ -586,7 +587,9 @@ Five details are load-bearing:
 
 The two paces are the same instruction in each engine's units: the device voice reads an
 introduction at `INTRO_RATE` (0.78) and the server voice at SSML `rate="-12%"`. A neural voice does
-not need slowing as far to stay clear, and below about -20% it drags rather than enunciates.
+not need slowing as far to stay clear, and below about -20% it drags rather than enunciates. Both
+are then scaled by whatever the reader has set the **reading speed** to — see that section; the two
+numbers here are step 0, the pace the app reads at when nobody has touched it.
 
 The first call of a process is the slow one — measured **2.0 s**, including failing over from the
 primary Speech resource, then **1.2 s** warm and **0.25 s** from the cache. So the very first
@@ -650,6 +653,70 @@ path can reach it, and calling it twice would speak the same line twice.
 `webapp/tools/check_timer_ios_audio.py` holds this down. Run against the unfixed file it fails six
 assertions, including the report itself: two announcements started on a stopped context, nothing
 spoken by the device, and nobody would have heard either one.
+
+### Reading speed — the +/− control
+
+Every reading in the app runs at a pace the reader can move: the chain's introduction, each timer's
+own, and the closing words. There are **two controls, for two different facts**, and keeping them
+apart is the whole design.
+
+| | Where | What it does | Saved |
+| - | ----- | ------------ | ----- |
+| **Setup** (`#tm-speed-setup`) | in the introduction panel, under the box | where **this chain's** readings begin | with the chain (`introSpeed`) and in `localStorage["timer-intro-speed"]` |
+| **Run** (`#tm-speed-run`) | on the run head, while a run is under way | the pace of the reading **being heard** | nowhere — it lasts the run |
+
+The run one is on the run head rather than beside each box because that is where the reader is
+looking when they decide it is too fast, and because a timer's own introduction is read *while the
+chain runs*, so it has nowhere of its own to be adjusted from. One control paces all of them. It is
+hidden while the run is idle or done: a control that cannot change anything you are hearing is
+noise.
+
+**A nudge during a reading does not rewrite what the chain is saved as**, and `startRun` sets
+`runSpeed = chainSpeed` on every run. Collapsing the two is the obvious wrong implementation and it
+is wrong in a way nobody would report: speeding one reading up because you are in a hurry this once
+would quietly become how that chain sounds forever.
+
+**Five steps, not a slider.** `voice.SPEEDS` — `{-2: 0.8, -1: 0.9, 0: 1.0, 1: 1.15, 2: 1.3}` — and
+the stored and transmitted value is the **signed step**, not the factor. Three reasons: the server
+is what honours it on the Azure path, so two independent notions of "1.15×" would drift; a chain
+saved today still means the same thing if the factors are ever retuned; and a control pressed
+mid-session on a phone should be hittable without looking. `/timer/config` publishes the table as
+`readingSpeeds`, and the client falls back to a built-in copy of it so the buttons work even when
+that call fails — a control that renders but does nothing is worse than a slower voice.
+
+**Both engines, in their own units.** The device voice gets `rate = INTRO_RATE × factor`, floored at
+0.5 because most device voices stop enunciating below that and some refuse the utterance outright.
+The server voice gets `speed=` on `/timer/api/tts`, and `voice.prosody_rate(style, speed)` composes
+it with the base rate into one SSML percentage — composed rather than tabulated, so there is no
+table of pairs to keep true by hand, and clamped because Azure answers 400 to a wild one, which
+would be silence mid-reading with nothing on screen to explain it.
+
+**Speed is part of the audio cache key**, on the server (`(name, style, speed, text)`) and in the
+URL the browser caches by. Leaving it out would serve whichever pace was asked for first and make
+the buttons do nothing at all for every line already cached — a bug that looks exactly like the
+control not being wired up.
+
+**It applies to introductions, not to announcements.** "Bước một, 1 phút 30 giây bắt đầu" is a cue
+to act on rather than prose to listen to, it is two seconds long, and the device path speaks it at
+its own rate 1 regardless — so pacing it on the server only would make the two engines disagree
+about the one line they both say on every timer.
+
+**The watchdogs move with it, and this is the part that silently breaks.** `speakingBudgetMs` is
+divided by the factor in force, because a reading slowed to 0.8× genuinely takes a quarter longer
+and every watchdog in `speakChunks` is sized from it. Without that division the per-chunk watchdog
+fires while the engine is still mid-sentence, cuts the chunk off and advances — so *slowing the
+reading down would make it skip*, in a feature the speed control never appears to touch.
+
+**A change takes effect on the next chunk, not the current one.** The audio for a chunk is already
+synthesised at its pace, and restarting the reading would repeat a sentence the listener has just
+heard on every press. A chunk is one sentence or about 120 characters, so it arrives within a few
+seconds, and the label moves at once — which is what tells them the press registered.
+
+`check_timer_speed.py` guards all of it: the range and its ends, the pace surviving a reload,
+`speed=` reaching `/api/tts` for introductions and `0` for announcements, the device rate dropping,
+the nudge not rewriting the chain, and a fresh run starting at the chain's configured pace.
+
+---
 
 ### Each timer's own introduction
 
@@ -969,6 +1036,11 @@ All under `/timer`. Everything returns JSON except the page itself.
   "maxClosingText": 500,      // …and how long the closing words box may be
   "voice": true,              // a Speech resource is configured — the page uses the Azure voice
   "voiceMaxChars": 600,       // the ceiling /timer/api/tts enforces
+  "readingSpeeds": [          // the +/- control's steps, and what each is shown as
+    {"step": -2, "factor": 0.8}, {"step": -1, "factor": 0.9}, {"step": 0, "factor": 1.0},
+    {"step": 1, "factor": 1.15}, {"step": 2, "factor": 1.3}
+  ],
+  "defaultReadingSpeed": 0,
   "voiceResources": [         // per-resource health, so a dead primary is visible
     {"name": "PhuAzureSpeech", "role": "primary", "region": "centralus",
      "healthy": true, "needsAttention": false, "cooldownSeconds": 0, "lastError": null}
@@ -991,12 +1063,14 @@ client needs to word an old ending. See [The closing words](#the-closing-words).
 
 ### `GET /timer/api/tts`
 
-`?text=<line>&lang=vi|en&style=announce|intro` → `200` with `audio/mpeg` and
+`?text=<line>&lang=vi|en&style=announce|intro&speed=-2..2` → `200` with `audio/mpeg` and
 `Cache-Control: private, max-age=604800`.
 
 A `GET` with the text in the query on purpose: the browser's own HTTP cache then replays a repeated
-announcement with no request at all. `lang` and `style` are validated against fixed sets and fall
-back rather than erroring — an unknown one is not worth a 400 to a page that is mid-chain.
+announcement with no request at all. `lang`, `style` and `speed` are validated against fixed sets and
+fall back rather than erroring — an unknown one is not worth a 400 to a page that is mid-chain.
+`speed` is part of the cache key on both sides, because the same sentence at two paces is two
+different pieces of audio.
 
 | Status | When |
 | ------ | ---- |
@@ -1318,7 +1392,9 @@ on `intro` and returned early, which was correct while there was exactly one add
 silently wrong the moment there were two: a database that already had `intro` — which is every
 deployed one — would never have been offered `closing`, and the failure would have landed on the
 first read of a chain rather than at deploy time. `_migrate` now walks a map of added columns and
-adds whichever are missing.
+adds whichever are missing — `intro`, `closing` and, since the reading-speed control, `intro_speed`
+(`INTEGER NOT NULL DEFAULT 0`). A chain saved before that column existed reads back at step 0, which
+is the pace the app has always read at, so nothing sounds different until somebody changes it.
 
 Ceilings enforced in `store.py` (and mirrored in the client): **60** steps, **86399** seconds per
 step, 120-character names, 80-character labels, and **8** closing lines of which any typed one is

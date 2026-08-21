@@ -13,6 +13,7 @@
   const CHAIN_KEY = "timer-chain";
   const INTRO_KEY = "timer-intro";
   const CLOSING_KEY = "timer-closing";
+  const SPEED_KEY = "timer-intro-speed";
   const NAME_KEY = "timer-name";
   // Where the chain in the editor came from, when it came from somebody else's saved chain. Kept
   // beside the chain itself because the chain is restored from storage on the next visit, and a
@@ -28,8 +29,7 @@
   // popular-by-default Explore would show an order that means nothing.
   const SORTS = ["latest", "popular"];
   const DEFAULT_SORT = "latest";
-  // The chain's introduction has **no length limit**, so there is no `MAX_INTRO` here any more and
-  // no `maxlength` on the box. Both used to exist and both were the same mistake: the browser cap
+  // The chain's introduction has **no length limit**, so there is no `MAX_INTRO` here any more and  // no `maxlength` on the box. Both used to exist and both were the same mistake: the browser cap
   // stopped the keyboard mid-sentence, and every read of the box `.slice()`d what was already
   // there, so text pasted in before the cap arrived was quietly shortened on the next save. What
   // someone writes to introduce their own session is their decision. `store.MAX_TEXT_ABSOLUTE` is
@@ -93,6 +93,10 @@
       "intro.placeholder": "Ví dụ: Chào mừng bạn đến với buổi tập hôm nay…",
       "intro.unavailable": "Trình duyệt này không đọc được văn bản, nên chuỗi sẽ chạy ngay.",
       "intro.reading": "Đang đọc lời giới thiệu — nhấn “Bỏ qua” để chạy timer ngay.",
+      "speed.label": "Tốc độ đọc",
+      "speed.slower": "Đọc chậm hơn",
+      "speed.faster": "Đọc nhanh hơn",
+      "speed.hint": "Áp dụng cho lời giới thiệu chung và lời giới thiệu của từng hẹn giờ.",
       "chain.empty": "Chưa có hẹn giờ nào. Nhấn “Thêm hẹn giờ” để bắt đầu.",
       "chain.total": "Tổng cộng: {time} · {n} hẹn giờ",
       "step.default": "Hẹn giờ {n}",
@@ -211,6 +215,10 @@
       "intro.placeholder": "e.g. Welcome to today's session…",
       "intro.unavailable": "This browser cannot read text aloud, so the chain starts straight away.",
       "intro.reading": "Reading the introduction — press “Skip” to start the timers now.",
+      "speed.label": "Reading speed",
+      "speed.slower": "Read more slowly",
+      "speed.faster": "Read faster",
+      "speed.hint": "Applies to the chain's introduction and to each timer's own.",
       "chain.empty": "No timers yet. Press “Add timer” to start.",
       "chain.total": "Total: {time} · {n} timers",
       "step.default": "Timer {n}",
@@ -381,6 +389,14 @@
   const shareCloseBtn = document.getElementById("tm-share-close");
   const shareNote = document.getElementById("tm-share-note");
   const langButtons = Array.prototype.slice.call(document.querySelectorAll(".tm-lang-btn"));
+  const speedSetupBox = document.getElementById("tm-speed-setup");
+  const speedSetupValue = document.getElementById("tm-speed-value");
+  const speedSetupDown = document.getElementById("tm-speed-down");
+  const speedSetupUp = document.getElementById("tm-speed-up");
+  const speedRunBox = document.getElementById("tm-speed-run");
+  const speedRunValue = document.getElementById("tm-speed-run-value");
+  const speedRunDown = document.getElementById("tm-speed-run-down");
+  const speedRunUp = document.getElementById("tm-speed-run-up");
 
   const tabs = {
     chain: { btn: document.getElementById("tm-tab-chain"), panel: document.getElementById("tm-panel-chain") },
@@ -718,6 +734,9 @@
     saveBtn.disabled = ro;
     renderBorrowedNotice();
     renderList();
+    // The setup pair follows the same rule as Add and Save: a borrowed chain is not the reader's
+    // to configure, so both buttons are disabled rather than merely ignored.
+    renderSpeed();
   }
 
   /** Take a copy of the borrowed chain: the same steps, now the user's own draft. Nothing is sent to
@@ -1436,8 +1455,18 @@
   }
 
   function voiceUrl(text, style) {
+    const kind = style || "announce";
+    // The pace applies to **introductions**, which is what the control is for and what was asked
+    // for. An announcement ("Bước một, 1 phút 30 giây bắt đầu") is a cue to act on rather than
+    // prose to listen to, it is two seconds long, and the device-voice path speaks it at its own
+    // rate 1 regardless — so sending a speed here would make the two engines disagree about the
+    // one line they both say on every timer.
+    const speed = kind === "intro" ? clampSpeed(runSpeed) : 0;
     return BASE + "/api/tts?lang=" + encodeURIComponent(lang)
-      + "&style=" + encodeURIComponent(style || "announce")
+      + "&style=" + encodeURIComponent(kind)
+      // The pace is part of the URL, so a line at two speeds is two cache entries in the browser's
+      // own HTTP cache and in `voiceCache` — the same reason it is part of the server's key.
+      + "&speed=" + encodeURIComponent(String(speed))
       + "&text=" + encodeURIComponent(text);
   }
 
@@ -1713,6 +1742,68 @@
   //   introduction carries a hard ceiling, because `onend` is not guaranteed to arrive — an engine
   //   that goes quiet must cost the user a few seconds, never their whole session.
   const INTRO_RATE = 0.78;
+  // --- Reading speed ---------------------------------------------------------
+  //
+  // One pace for every reading in the app: the chain's introduction, each timer's own, and the
+  // closing words. It is a signed **step**, not a multiplier, because the server is what honours it
+  // on the Azure path (`voice.SPEEDS`) and two independent notions of "1.15×" would drift; the
+  // factor below is what the reader is shown and what the device voice is scaled by.
+  //
+  // `/timer/config` publishes the real table and `applyConfig` replaces this one with it. What is
+  // here is the same set, so a page whose `/config` call fails still has working buttons rather
+  // than none — a control that is present but inert is worse than a slower pace.
+  const DEFAULT_SPEEDS = { "-2": 0.8, "-1": 0.9, "0": 1, "1": 1.15, "2": 1.3 };
+  let speedFactors = DEFAULT_SPEEDS;
+  // The pace in force right now. `chainSpeed` is what this chain starts at (saved with it and set
+  // in the builder); `runSpeed` is what the +/− pair on the run head has moved it to for the
+  // reading under way. They are separate on purpose: nudging a reading faster because this once you
+  // are in a hurry must not silently rewrite what the chain is saved as.
+  let chainSpeed = 0;
+  let runSpeed = 0;
+
+  function speedSteps() {
+    return Object.keys(speedFactors)
+      .map(function (key) { return parseInt(key, 10); })
+      .filter(function (n) { return !isNaN(n); })
+      .sort(function (a, b) { return a - b; });
+  }
+
+  function clampSpeed(step) {
+    const steps = speedSteps();
+    if (!steps.length) { return 0; }
+    const n = Math.round(Number(step) || 0);
+    return Math.max(steps[0], Math.min(steps[steps.length - 1], n));
+  }
+
+  function speedFactor(step) {
+    const factor = Number(speedFactors[String(clampSpeed(step))]);
+    return factor > 0 ? factor : 1;
+  }
+
+  /** What the reader sees: "1,0×" in Vietnamese, "1.0×" in English. */
+  function speedLabel(step) {
+    const factor = speedFactor(step);
+    const text = (Math.round(factor * 100) / 100).toFixed(2).replace(/0$/, "").replace(/\.$/, "");
+    return (lang === "vi" ? text.replace(".", ",") : text) + "×";
+  }
+
+  /** The device voice's rate for a chunk, at the pace in force.
+   *
+   *  Scoped to introduction chunks for the same reason `voiceUrl` scopes it: the announcement in
+   *  front of a timer's introduction keeps its own pace on both engines.
+   *
+   *  Floored at 0.5 rather than left to the engine: `SpeechSynthesisUtterance.rate` below about
+   *  0.5 is where most device voices stop enunciating and start dragging, and a few refuse the
+   *  utterance outright — which is silence in the middle of a reading.
+   */
+  function deviceRate(chunk) {
+    const base = (chunk && chunk.rate) || INTRO_RATE;
+    if (!chunk || chunk.style !== "intro") {
+      return base;
+    }
+    return Math.max(0.5, Math.min(2, base * speedFactor(runSpeed)));
+  }
+
   const INTRO_MAX_CHARS = 120;
   const INTRO_GAP_MS = 320;
   const INTRO_PARAGRAPH_GAP_MS = 750;
@@ -1782,7 +1873,12 @@
   }
 
   function speakingBudgetMs(chars) {
-    return (chars / (INTRO_CHARS_PER_SECOND * INTRO_RATE)) * 1000;
+    // Divided by the pace in force, because a reading slowed to 0.8× genuinely takes a quarter
+    // longer — and every watchdog in `speakChunks` is sized from this. Leaving it out is the
+    // subtle way a speed control breaks a feature it never touches: the per-chunk watchdog would
+    // fire while the engine was still mid-sentence, cut the chunk off and advance, so slowing the
+    // reading down would make it skip. Nothing on screen would say why.
+    return (chars / (INTRO_CHARS_PER_SECOND * INTRO_RATE * speedFactor(runSpeed))) * 1000;
   }
 
   /** Abandon the chunk sequencer without silencing the engine.
@@ -1890,7 +1986,7 @@
         try {
           const u = new window.SpeechSynthesisUtterance(chunk.text);
           u.lang = tag;
-          u.rate = chunk.rate || INTRO_RATE;
+          u.rate = deviceRate(chunk);
           const voice = pickVoice(tag);
           if (voice) {
             u.voice = voice;
@@ -2504,6 +2600,79 @@
   }
 
   // --- The run engine --------------------------------------------------------
+
+  // --- Reading speed: the two controls ---------------------------------------
+  //
+  // The setup one decides where this chain's readings begin and is saved with the chain; the run
+  // one moves the reading actually under way. Both draw the same value when they agree, which they
+  // do until somebody nudges the run — after that the run head shows the pace being heard and the
+  // builder still shows what the chain is saved as, because those really are two different facts.
+
+  function renderSpeed() {
+    if (speedSetupValue) { speedSetupValue.textContent = speedLabel(chainSpeed); }
+    if (speedRunValue) { speedRunValue.textContent = speedLabel(runSpeed); }
+    const steps = speedSteps();
+    const lowest = steps.length ? steps[0] : 0;
+    const highest = steps.length ? steps[steps.length - 1] : 0;
+    if (speedSetupDown) { speedSetupDown.disabled = isReadOnly() || chainSpeed <= lowest; }
+    if (speedSetupUp) { speedSetupUp.disabled = isReadOnly() || chainSpeed >= highest; }
+    if (speedRunDown) { speedRunDown.disabled = runSpeed <= lowest; }
+    if (speedRunUp) { speedRunUp.disabled = runSpeed >= highest; }
+    if (speedRunBox) {
+      // Shown while anything can be read: the introduction phase, and the run itself (each timer's
+      // own introduction is read as that timer starts).
+      speedRunBox.hidden = !(run.status === "intro" || run.status === "running"
+                             || run.status === "paused");
+    }
+  }
+
+  function persistChainSpeed() {
+    try {
+      window.localStorage.setItem(SPEED_KEY, String(chainSpeed));
+    } catch (_e) {
+      /* storage full or unavailable: the pace simply is not restored next time */
+    }
+  }
+
+  function restoreChainSpeed() {
+    try {
+      const raw = window.localStorage.getItem(SPEED_KEY);
+      if (raw !== null) { chainSpeed = clampSpeed(parseInt(raw, 10)); }
+    } catch (_e) {
+      /* private mode: the default pace is fine */
+    }
+    runSpeed = chainSpeed;
+  }
+
+  /** Move the chain's configured pace. Also moves the live one while nothing is being read, so the
+   *  next run starts where the builder says — otherwise setting it up would appear to do nothing
+   *  until the page was reloaded. */
+  function nudgeChainSpeed(delta) {
+    if (isReadOnly()) { return; }
+    const next = clampSpeed(chainSpeed + delta);
+    if (next === chainSpeed) { return; }
+    chainSpeed = next;
+    if (run.status === "idle" || run.status === "done") { runSpeed = next; }
+    persistChainSpeed();
+    renderSpeed();
+  }
+
+  /** Move the pace of the reading under way.
+   *
+   *  It takes effect on the **next chunk**, not the current one, and that is a deliberate choice
+   *  rather than a limitation worth hiding. The audio for a chunk is already synthesised at its
+   *  pace, and the alternative — restarting the reading at the new speed — would repeat a sentence
+   *  the listener has just heard every time they pressed the button. A chunk is one sentence or
+   *  about 120 characters, so the change arrives within a few seconds and the label moves at once,
+   *  which is what tells them the press registered.
+   */
+  function nudgeRunSpeed(delta) {
+    const next = clampSpeed(runSpeed + delta);
+    if (next === runSpeed) { return; }
+    runSpeed = next;
+    renderSpeed();
+  }
+
   function currentStep() {
     return chain[run.index] || null;
   }
@@ -2525,6 +2694,11 @@
     // moment its closing sound is played, when it has one. A timer with the sound turned off still
     // gets it: it is the same fact, for anyone who has the volume down or cannot hear it.
     runEl.classList.toggle("is-closing", closing);
+
+    // The +/− pair is offered whenever a reading can be under way: while the chain's introduction
+    // is being read, and for the whole run, because each timer's own introduction is read as that
+    // timer starts. Idle and done have nothing to pace.
+    renderSpeed();
 
     if (run.status === "done") {
       startLabel.textContent = t("btn.restart");
@@ -2689,6 +2863,11 @@
       acquireWakeLock();
     } else {
       const intro = introText();
+      // Every run begins at the pace the chain is configured with, whatever the +/− pair was moved
+      // to during the last one. "Bắt đầu ở tốc độ đọc mặc định" is the request, and it is also the
+      // only arrangement that does not surprise: a nudge made once for one reading should not
+      // quietly become how this chain sounds forever.
+      runSpeed = clampSpeed(chainSpeed);
       // The introduction is read first and the chain waits for it. `speakIntro` answers false when
       // there is nothing to read or no engine to read it with, and then the chain starts exactly as
       // it always did — a missing capability disables only itself.
@@ -2873,6 +3052,13 @@
 
   function openChain(item, isCopy, countLoad) {
     loadSteps(item.steps, item.intro, item.closing);
+    // The pace travels with the chain, like its introduction: a chain saved before this existed
+    // has no `introSpeed` at all, and `clampSpeed` answers 0 — the app's own pace, which is
+    // exactly how such a chain has always been read.
+    chainSpeed = clampSpeed(item.introSpeed);
+    runSpeed = chainSpeed;
+    persistChainSpeed();
+    renderSpeed();
     setName(item.name);
     loadedPurpose = (item.purpose || "").trim();
     // `isCopy` is exactly "this is not yours", which is the same question read-only asks — Explore
@@ -3261,6 +3447,23 @@
       // The server voice is a capability like any other: false here and the page speaks with the
       // device's own voice, exactly as it did before Azure was wired in.
       serverVoice = !!body.voice;
+      // The pace table is the server's, because the server is what honours it on the Azure path.
+      // Only replaced when it parses to something usable — a deployment that answers nothing here
+      // leaves the built-in table in place, so the buttons still work rather than going inert.
+      if (Array.isArray(body.readingSpeeds) && body.readingSpeeds.length) {
+        const table = {};
+        body.readingSpeeds.forEach(function (entry) {
+          if (entry && typeof entry.step === "number" && Number(entry.factor) > 0) {
+            table[String(entry.step)] = Number(entry.factor);
+          }
+        });
+        if (Object.keys(table).length) {
+          speedFactors = table;
+          chainSpeed = clampSpeed(chainSpeed);
+          runSpeed = clampSpeed(runSpeed);
+        }
+      }
+      renderSpeed();
     }
     renderFilter();
     renderExplore();
@@ -3399,6 +3602,10 @@
         // server reads that as "say nothing", and only a *missing* key as "this client has no
         // closing words".
         closing: closingParts(),
+        // The pace this chain's readings start at, so whoever loads it hears it as its author
+        // meant it to sound. What the +/− pair on the run head was nudged to is deliberately NOT
+        // sent: that paced one reading, it is not what the chain is.
+        introSpeed: clampSpeed(chainSpeed),
         steps: steps,
       }),
     });
@@ -3462,6 +3669,9 @@
     if (run.status === "intro") {
       note(introNote, t("intro.reading"), false);
     }
+    // "1,0×" in Vietnamese and "1.0×" in English: the separator follows the language, and the
+    // value is written at runtime, so it is redrawn here for the same reason as the line above.
+    renderSpeed();
   }
 
   langButtons.forEach(function (btn) {
@@ -3482,6 +3692,21 @@
     addStep();
   });
   introEl.addEventListener("input", persistIntro);
+  // Reading speed. Two pairs of buttons for two different jobs, and both are plain clicks rather
+  // than the hold-to-repeat the duration dials use: there are five steps, so a hold would run off
+  // the end before a finger lifted.
+  if (speedSetupDown) {
+    speedSetupDown.addEventListener("click", function () { nudgeChainSpeed(-1); });
+  }
+  if (speedSetupUp) {
+    speedSetupUp.addEventListener("click", function () { nudgeChainSpeed(1); });
+  }
+  if (speedRunDown) {
+    speedRunDown.addEventListener("click", function () { nudgeRunSpeed(-1); });
+  }
+  if (speedRunUp) {
+    speedRunUp.addEventListener("click", function () { nudgeRunSpeed(1); });
+  }
   // The name saves itself when focus leaves the box — that is the only "save" it has, so nothing
   // else may be required of the user. Enter blurs rather than committing in place, because a
   // phone's "done" key is a blur and the two must not behave differently.
@@ -3586,6 +3811,9 @@
   restoreIntro();
   restoreClosing();
   restoreName();
+  // After the introduction, because the pace is a property of it: the chain being restored is the
+  // one whose speed was saved beside it. Before `applyReadOnly`, which draws the run head.
+  restoreChainSpeed();
   // Draws the list, so it stands in for the `renderList()` that used to be here: the list has to be
   // built knowing whether the chain may be edited, not corrected afterwards.
   applyReadOnly();

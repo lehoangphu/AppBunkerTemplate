@@ -36,6 +36,22 @@
       <div class="tm-progress" aria-hidden="true"><span class="tm-progress-fill" id="tm-progress"></span></div>
       <p class="tm-now-meta" id="tm-now-meta"></p>
     </div>
+
+    <!-- Reading speed, while something is being read. It lives on the run head rather than beside
+         each box because that is where the reader is looking when they decide it is too fast: the
+         chain's introduction and every timer's own introduction are both read from here, so one
+         control paces all of them and there is nothing to hunt for mid-session. Hidden while the
+         run is idle — a control that cannot change anything you are hearing is noise. -->
+    <div class="tm-speed tm-speed-run" id="tm-speed-run" hidden>
+      <span class="tm-speed-label" data-i18n="speed.label">Tốc độ đọc</span>
+      <div class="tm-speed-ctl" role="group" data-i18n-aria="speed.label" aria-label="Tốc độ đọc">
+        <button type="button" class="tm-btn tm-speed-btn" id="tm-speed-run-down"
+          data-i18n-aria="speed.slower" aria-label="Đọc chậm hơn">−</button>
+        <output class="tm-speed-value" id="tm-speed-run-value">1,0×</output>
+        <button type="button" class="tm-btn tm-speed-btn" id="tm-speed-run-up"
+          data-i18n-aria="speed.faster" aria-label="Đọc nhanh hơn">+</button>
+      </div>
+    </div>
   </div>
 
   <div class="tm-tabs" role="tablist" aria-label="Timer views">
@@ -87,6 +103,24 @@
         placeholder="Ví dụ: Chào mừng bạn đến với buổi tập hôm nay…"></textarea>
       <p class="tm-note" id="tm-intro-note" role="status" aria-live="polite"></p>
     </section>
+
+    <!-- The reading speed this chain starts at. It sits inside the introduction panel because that
+         is what it paces, and it is a *setup* control: the +/− pair on the run head moves the pace
+         of the reading actually under way, while this one decides where every reading of this chain
+         begins — including each timer's own introduction, which is read while the chain runs and so
+         has nowhere of its own to be configured from. Saved with the chain, so somebody who loads it
+         hears it at the pace its author chose. -->
+    <div class="tm-speed" id="tm-speed-setup">
+      <span class="tm-speed-label" data-i18n="speed.label">Tốc độ đọc</span>
+      <div class="tm-speed-ctl" role="group" data-i18n-aria="speed.label" aria-label="Tốc độ đọc">
+        <button type="button" class="tm-btn tm-speed-btn" id="tm-speed-down"
+          data-i18n-aria="speed.slower" aria-label="Đọc chậm hơn">−</button>
+        <output class="tm-speed-value" id="tm-speed-value" for="tm-speed-down tm-speed-up">1,0×</output>
+        <button type="button" class="tm-btn tm-speed-btn" id="tm-speed-up"
+          data-i18n-aria="speed.faster" aria-label="Đọc nhanh hơn">+</button>
+      </div>
+    </div>
+  </section>
 
     <ol class="tm-list" id="tm-list"></ol>
     <p class="tm-empty" id="tm-empty" data-i18n="chain.empty">Chưa có hẹn giờ nào. Nhấn “Thêm hẹn giờ”

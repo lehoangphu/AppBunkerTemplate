@@ -487,6 +487,61 @@
   font-size: 1rem;
 }
 
+/* --- Reading speed --------------------------------------------------------
+   Two instances of one control: inside the introduction panel (what this chain starts at) and on
+   the run head (the reading under way). Same markup and same class, so they cannot look like two
+   different features — and the run one is laid out flat rather than in a card because the run head
+   is already a card and a nested one would read as a second panel. */
+.tm-speed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin: 0.7rem 0 0;
+}
+
+.tm-speed-label {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.tm-speed-ctl {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+/* Square-ish, and never smaller than the 44px touch target the rest of the app keeps to: this is
+   pressed mid-session, often without looking. */
+.tm-speed-btn {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0.35rem 0.7rem;
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.tm-speed-btn[disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Tabular figures so the row does not jump a pixel sideways as the value changes, and a fixed
+   minimum width for the same reason — "1,3×" is narrower than "1,15×". */
+.tm-speed-value {
+  min-width: 3.4rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.95rem;
+}
+
+.tm-speed-run {
+  padding: 0 var(--pad, 0);
+  margin-top: 0.5rem;
+  justify-content: center;
+}
+
 .tm-textarea {
   /* 16px minimum, like every other input on the platform: a smaller one makes iOS zoom on focus
      even though the viewport is locked. `font: inherit` above would otherwise give a textarea the

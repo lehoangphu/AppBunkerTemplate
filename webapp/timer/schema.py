@@ -64,6 +64,11 @@ chains = Table(
     # It belongs to the chain for the same reason the introduction does: a yoga session and a
     # meditation want different words said at the end of them.
     Column("closing", Text, nullable=False, default="", server_default=""),
+    # The reading speed this chain starts at, as one of `voice.SPEEDS`' signed steps (0 = the app's
+    # own pace). An integer rather than a multiplier so the stored value cannot drift out of the set
+    # the server will actually honour, and so a chain saved today still means the same thing if the
+    # factors behind those steps are ever retuned.
+    Column("intro_speed", Integer, nullable=False, default=0, server_default="0"),
     # The steps, JSON-serialised to text so the column behaves identically on any backend:
     # [{"label": "Warm up", "seconds": 300}, …]
     Column("steps", Text, nullable=False, default="[]"),
@@ -129,6 +134,7 @@ def _migrate(engine) -> None:
     added = {
         "intro": "TEXT NOT NULL DEFAULT ''",
         "closing": "TEXT NOT NULL DEFAULT ''",
+        "intro_speed": "INTEGER NOT NULL DEFAULT 0",
     }
     columns = {column["name"] for column in inspect(engine).get_columns(chains.name)}
     missing = {name: ddl for name, ddl in added.items() if name not in columns}
