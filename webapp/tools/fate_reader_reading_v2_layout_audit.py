@@ -96,8 +96,8 @@ OWNERSHIP: dict[str, tuple[str, str]] = {
     "children": ("2.4.3", "2.4.1"),
     "health": ("2.5.1", "2.5.2"),
     # -- periods -----------------------------------------------------------------------------------
-    "current-decade": ("3.x", "3.0"),
-    "current-year": ("3.8", "3.x"),
+    "current-decade": ("3.1.x", "3.0"),
+    "current-year": ("3.2", "3.1.x"),
     # -- Bát Tự, under the axis it deepens, reachable from the directory too ------------------------
     "bazi-overview": ("Khám phá Bát Tự", ""),
     "bazi-personality": ("2.1", "Khám phá Bát Tự"),
@@ -108,8 +108,8 @@ OWNERSHIP: dict[str, tuple[str, str]] = {
     "bazi-relationship": ("2.4", "Khám phá Bát Tự"),
     "bazi-family": ("2.4", "Khám phá Bát Tự"),
     "bazi-health": ("2.5", "Khám phá Bát Tự"),
-    "bazi-period": ("3.x", ""),         # inside the current đại vận's own body
-    "bazi-year": ("3.8", ""),           # inside the year's own body
+    "bazi-period": ("3.1.x", ""),       # inside the current đại vận's own body
+    "bazi-year": ("3.2", ""),           # inside the year's own body
 }
 
 #: Every decade card maps to its numbered section; declared as a rule so a chart with a different
@@ -151,14 +151,16 @@ def section_of(node_id: str, reading: v2.ReadingV2) -> str:
     if kind == v2.NODE_PALACE:
         return f"palace.{rest}"
     if kind == v2.NODE_PERIOD:
-        # Distinct from the year's "3.8": with twelve đại vận, period index 8 and the Lưu niên
-        # section share a number in the brief's own scheme, and folding them together here would
-        # hide a real duplicate behind a numbering collision.
+        # Each đại vận is its own section (3.1.1, 3.1.2, …), so they are kept apart here rather than
+        # folded onto the 3.1 parent — two decades carrying the same paragraph is a real duplicate.
+        # The internal ``Đ<n>`` key predates the 3.1.n scheme, which removed the collision this
+        # comment used to describe; it is kept because it is keyed on the PeriodRef index and so
+        # cannot be confused with a published number.
         return f"Đ{rest}"
     if kind == v2.NODE_YEAR:
-        return "3.8"
+        return v2.PART_3_YEAR_NUMBER
     if kind == v2.NODE_LUU_NGUYET:
-        return "3.9"
+        return v2.PART_3_LUU_NGUYET_NUMBER
     return node_id
 
 
@@ -267,13 +269,20 @@ def audit(chart: dict, view_year: int = 0) -> dict:
     # -- §27 the content ownership map --------------------------------------------------------------
     rows: list[dict] = []
     orphans: list[str] = []
+    # A V1 decade card's home is the 3.1.n the composition actually gave that decade, read off the
+    # composed cards rather than formatted from the chart's index. The two agreed while the scheme
+    # was a flat "3.<index>"; under 3.1.n the number is an *ordinal*, so deriving it a second way
+    # here is how the map would quietly start naming sections the reading does not publish.
+    decade_homes = {card.get("id", "")[len("period-"):]: card.get("number", "")
+                    for card in reading.period_cards}
     for card in v1.feed_cards:
         cid = card.get("id", "")
         title = card.get("title", "")
         if cid.startswith(DECADE_PREFIX):
             index = cid[len(DECADE_PREFIX):]
-            rows.append({"old": cid, "title": title, "home": f"3.{index}",
-                         "secondary": "3.0", "orphan": False})
+            home = decade_homes.get(index, f"{v2.PART_3_PERIODS_NUMBER}.x")
+            rows.append({"old": cid, "title": title, "home": home,
+                         "secondary": v2.PART_3_TIMELINE_NUMBER, "orphan": False})
             continue
         home, secondary = OWNERSHIP.get(cid, ("", ""))
         if not home:
@@ -285,7 +294,8 @@ def audit(chart: dict, view_year: int = 0) -> dict:
     # steps, so the numbers are checked against the composed payload rather than trusted.
     published = {c["number"] for c in reading.overview_cards()}
     published |= {c["number"] for c in reading.period_cards}
-    published |= {"0.1", "0.2", "0.3", "3.0", "3.9", "L3", "i", "3.x",
+    published |= {number for _sid, number, _title in v2.PART_3_SECTIONS}
+    published |= {"0.1", "0.2", "0.3", "L3", "i", f"{v2.PART_3_PERIODS_NUMBER}.x",
                   "Khám phá Bát Tự"}
     for axis_id in ps.AXIS_IDS:
         number = v2.AXIS_META[axis_id]["number"]
@@ -331,6 +341,57 @@ def audit(chart: dict, view_year: int = 0) -> dict:
     walk_keys(overview, keys)
     smuggled = sorted(level_2_keys & keys)
 
+    # -- the numbering, measured ---------------------------------------------------------------------
+    #
+    # A collision is two *different* sections publishing the same number. Every number the reading
+    # puts in front of a reader is collected — Khối 0, the three parts, Part 3's timeline, its 3.1
+    # group heading, its year card, its lưu nguyệt slot and every đại vận — and a number appearing
+    # twice is one collision per extra owner. Under the old flat scheme this read 2 on any chart with
+    # nine or more decades (period 8 against lưu niên, period 9 against lưu nguyệt); it must now be 0
+    # on every chart.
+    #
+    # ``part["sections"]`` is deliberately **not** in the corpus. It is a table of contents: it names
+    # the same four sections the surfaces below implement, so counting it would report every section
+    # as a duplicate of its own entry. That it agrees with them is a separate property, asserted by
+    # the check suite rather than smuggled into this count.
+    khoi0 = overview.get("khoi0") or {}
+    numbered: list[tuple[str, str]] = [
+        (str((khoi0.get(block) or {}).get("number", "")), f"khoi0.{block}")
+        for block in ("birth", "structure", "chart")
+    ]
+    for part in overview["parts"]:
+        numbered.append((str(part.get("number", "")), f"part.{part['id']}"))
+        if part.get("periods"):
+            numbered.append((str(part["periods"].get("number", "")), f"group.{part['id']}"))
+    for card in reading.overview_cards():
+        numbered.append((str(card.get("number", "")), f"card.{card.get('id', '')}"))
+    for card in reading.period_cards:
+        numbered.append((str(card.get("number", "")), f"card.{card.get('id', '')}"))
+    numbered.append((str(timeline.get("number", "")), "timeline"))
+    numbered.append((str(parts["phan-3"]["luuNguyet"].get("number", "")), "luu-nguyet"))
+    owners: dict[str, set[str]] = {}
+    for number, owner in numbered:
+        if number:
+            owners.setdefault(number, set()).add(owner)
+    numbering_collisions = [{"number": number, "owners": sorted(who)}
+                            for number, who in sorted(owners.items()) if len(who) > 1]
+    period_numbers = [c.get("number", "") for c in reading.period_cards]
+    expected_period_numbers = [v2.period_number(n) for n in range(1, len(period_numbers) + 1)]
+    current_entries = [e for e in timeline["entries"] if e.get("isCurrent")]
+    # The table of contents against the surfaces it describes. A ToC that drifts is worse than none,
+    # because it is the thing a review reads instead of the page.
+    year_card = part_3[-1] if part_3 else {}
+    declared_sections = {(str(s.get("number", "")), str(s.get("title", "")))
+                         for s in parts["phan-3"].get("sections") or ()}
+    rendered_sections = {
+        (str(timeline.get("number", "")), str(timeline.get("title", ""))),
+        (str((parts["phan-3"].get("periods") or {}).get("number", "")),
+         str((parts["phan-3"].get("periods") or {}).get("title", ""))),
+        (str(year_card.get("number", "")), str(year_card.get("eyebrow", ""))),
+        (str(parts["phan-3"]["luuNguyet"].get("number", "")),
+         str(parts["phan-3"]["luuNguyet"].get("title", ""))),
+    }
+
     metrics = {
         "verdict": "",
         "part1_major_card_count": len(part_1),
@@ -346,6 +407,14 @@ def audit(chart: dict, view_year: int = 0) -> dict:
         and len(part_3) <= 2,
         "nonselected_periods_loaded_on_arrival": nonselected_loaded,
         "technical_factors_in_primary_navigation": technical_in_nav,
+        # §3.1 — the numbering, as three numbers rather than an assurance.
+        "numbering_collision_count": len(numbering_collisions),
+        "numbering_collisions": numbering_collisions,
+        "period_count": len(reading.period_cards),
+        "period_numbers_contiguous": period_numbers == expected_period_numbers,
+        "part3_sections_match_surfaces": declared_sections == rendered_sections,
+        "current_period_highlighted": len(current_entries) == 1
+        and bool((reading.current_period_card or {}).get("badge")),
         "lazy_loading_preserved": not smuggled and bool(reading.nodes),
         "initial_payload_bytes": len(json.dumps(overview, ensure_ascii=False).encode("utf-8")),
         "initial_card_count": len(reading.overview_cards()),
@@ -371,6 +440,10 @@ def audit(chart: dict, view_year: int = 0) -> dict:
           and metrics["period_timeline_first"]
           and metrics["nonselected_periods_loaded_on_arrival"] == 0
           and metrics["technical_factors_in_primary_navigation"] == 0
+          and metrics["numbering_collision_count"] == 0
+          and metrics["period_numbers_contiguous"]
+          and metrics["part3_sections_match_surfaces"]
+          and metrics["current_period_highlighted"]
           and metrics["lazy_loading_preserved"])
     metrics["verdict"] = ("READING_V2_LAYOUT_READY_FOR_REVIEW" if ok
                           else "READING_V2_LAYOUT_NEEDS_CORRECTION")

@@ -364,6 +364,11 @@
     return wrap;
   }
 
+  /** A đại vận's section number — "3.1.4" — as opposed to 3.0/3.2/3.3, which are whole sections. */
+  function isPeriodNumber(number) {
+    return /^3\.1\.\d+$/.test(String(number || ""));
+  }
+
   /** One collapsed card. Level 2 replaces the short reading; it is never stacked on top of it. */
   function renderCard(card) {
     // §6 — hierarchy has to be legible without reading the text, so the section a card belongs to
@@ -463,6 +468,15 @@
       const button = el("button", "frv2-tick-btn");
       button.type = "button";
       button.setAttribute("aria-pressed", "false");
+      // §3.1 — the tick *shows* an age range and a year range, because that is what a reader
+      // navigates by; the subsection number is spoken rather than printed, so a screen reader can
+      // still say which đại vận of how many this is without the number competing with the ages.
+      button.setAttribute("aria-label", [
+        entry.number ? `Đại vận ${entry.number}` : "Đại vận",
+        `${entry.ageLabel} tuổi`,
+        entry.yearLabel,
+        entry.isCurrent ? (entry.currentMark || "Hiện tại") : "",
+      ].filter(Boolean).join(" · "));
       button.appendChild(el("span", "frv2-tick-age", `${entry.ageLabel} tuổi`));
       button.appendChild(el("span", "frv2-tick-year", entry.yearLabel));
       if (entry.isCurrent) {
@@ -565,6 +579,14 @@
       section.appendChild(el("h2", "frv2-part-title",
         `${part.number} ${part.title}`));
       if (part.timeline) renderTimeline(part.timeline, section);
+      // §3.1 — the đại vận cards are children of a section (3.1), so that section's own heading is
+      // rendered once, ahead of them. Without it a card eyebrow reading "3.1.4 · Đại vận" names a
+      // parent that appears nowhere. Only 3.1 gets a heading: 3.2 and 3.3 are a single card each and
+      // carry their number in their own eyebrow, so a heading there would be the same number twice.
+      if (part.periods && (part.cards || []).some((c) => isPeriodNumber(c.number))) {
+        section.appendChild(el("h3", "frv2-sub",
+          `${part.periods.number} ${part.periods.title}`));
+      }
       (part.cards || []).forEach((card) => section.appendChild(renderCard(card)));
       if (part.luuNguyet) {
         const slot = el("div", "frv2-card frv2-disabled");

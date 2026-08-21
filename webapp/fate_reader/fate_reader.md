@@ -8766,8 +8766,8 @@ KHỐI 0   0.1 dữ liệu sinh + độ tin cậy · 0.2 Mệnh/Thân/Cục/âm 
 PHẦN 1   1.1 chân dung · 1.2 cơ chế · 1.3 môi trường · 1.4 cấu trúc · 1.5 nhịp · 1.6 hai mặt
 PHẦN 2   2.1 con người & nội tâm · 2.2 sự nghiệp & xã hội · 2.3 tài chính & tài sản
          2.4 tình cảm & gia đình · 2.5 sức khỏe & áp lực
-PHẦN 3   3.0 dòng thời gian · 3.1…3.n đại vận (từ PeriodRef) · 3.8 lưu niên · 3.9 lưu nguyệt
-         ↑ on arrival Phần 3 carries 3.0, the **current** đại vận and 3.8 only — see the reset below
+PHẦN 3   3.0 dòng thời gian · 3.1 đại vận (3.1.1…3.1.n, từ PeriodRef) · 3.2 lưu niên · 3.3 lưu nguyệt
+         ↑ on arrival Phần 3 carries 3.0, the **current** đại vận and 3.2 only — see the reset below
 ```
 
 Each axis card opens onto: the deep reading → the palaces that carry parts of it → the Bát Tự
@@ -8802,7 +8802,7 @@ the overview publishes `lazy.nodeIds` so a client never guesses one.
 
 ### Lưu nguyệt is not ready, and says so
 
-There is **no deterministic monthly layer in the engine** — searched for, not assumed. 3.9 therefore
+There is **no deterministic monthly layer in the engine** — searched for, not assumed. 3.3 therefore
 publishes `LUU_NGUYET_NOT_READY` and a disabled slot, and check 38 asserts no month-shaped sentence
 appears anywhere in levels 1–2. Fabricating monthly astrology to fill a heading is the one failure
 this section is written to make impossible.
@@ -8825,7 +8825,7 @@ things it did not control were doing the damage. All three are fixed here, and e
 **1. Part 3 was expanding every đại vận.** The overview shipped all twelve collapsed period cards, so
 a reader who wanted to know about *now* scrolled past eleven decades to reach it — 24 cards on
 arrival, of which 13 were about time. Part 3 is now **timeline-first**: the arrival payload carries
-3.0, the current đại vận and 3.8, and nothing else. Every other decade is a `period-card:<n>` node
+3.0, the current đại vận and 3.2, and nothing else. Every other decade is a `period-card:<n>` node
 one tap from its tick, and its reading is a second tap after that. Measured in the browser: **1**
 period card on arrival (was 12), **1** request to select another, and selecting a second one
 **replaces** the first rather than stacking it.
@@ -8870,13 +8870,47 @@ Not in the header: the platform sign-in pill is `position: fixed` in the top-rig
 (`.auth-fixed`) and covers that whole strip, so a control placed there is visible and not clickable
 for a signed-out reader. Playwright found that in seconds; nobody would have found it by reading CSS.
 
-**Known limitation — the numbering collides past seven đại vận.** The brief numbers periods "3.1…3.n"
-and *also* fixes 3.8 = lưu niên and 3.9 = lưu nguyệt, which cannot both hold for a chart with twelve
-decades. The payload keeps the brief's numbers literally; the two are never confusable on screen
-because only one đại vận renders at a time and it carries the "ĐẠI VẬN" eyebrow and an age range
-while 3.8 carries "LƯU NIÊN" and the year. The audit keeps them apart internally (`Đ<n>`), so a real
-duplicate cannot hide behind the collision. Worth a decision from the reviewer before the flag is
-turned on.
+**The numbering collided past seven đại vận, and Part 3 is now one level deeper.** The brief numbered
+periods "3.1…3.n" and *also* fixed 3.8 = lưu niên and 3.9 = lưu nguyệt, which cannot both hold for a
+chart with twelve decades: period 8 and the year were both "3.8", period 9 and lưu nguyệt were both
+"3.9". The first build shipped that literally and left it for a reviewer to decide. The decision is
+**đại vận is a section, not a run of sibling numbers**:
+
+```
+3.0  Dòng thời gian tổng quan
+3.1  Đại vận
+       3.1.1 … 3.1.n     ← one per PeriodRef, in PeriodRef order
+3.2  Lưu niên
+3.3  Lưu nguyệt          ← still LUU_NGUYET_NOT_READY
+```
+
+Three properties make it hold rather than merely look tidier:
+
+- **A decade's number is its ordinal position in `periods.tuvi_decades(chart)`**, never the chart's
+  own `index` and never an age. A chart whose `daiVan` entries are numbered from zero — or not
+  contiguously — still gets 3.1.1…3.1.n, and no age range is hard-coded anywhere (check 34 still
+  greps the module for one).
+- **The number is composed once, onto the timeline entry**, and the card, the navigation and the
+  accessibility label all read it from there. Formatting it a second time at a call site is exactly
+  how the two schemes drifted apart before.
+- **The collision is now a measured number, not an assurance.** The audit collects every number the
+  reading publishes — Khối 0, the three parts, the 3.1 group heading, the timeline, every đại vận,
+  the year card and the lưu nguyệt slot — and reports `numbering_collision_count`, which is `0` on
+  the fixture and on all 600 sweep charts (check 73, check 75). `part3Sections` in the manifest is a
+  *table of contents* and is deliberately outside that corpus, since a section is not a duplicate of
+  its own entry; `part3_sections_match_surfaces` asserts the two agree instead.
+
+Two smaller consequences. `3.1 Đại vận` is rendered as a heading **once**, above the đại vận cards,
+because a child number whose parent appears nowhere reads as a typo; 3.2 and 3.3 get no heading, as
+each is a single card carrying its number in its own eyebrow and a heading there would print the same
+number twice. And the timeline still shows **ages and years**, never subsection numbers — the number
+is on the tick's `aria-label` only, so a screen reader can say which đại vận this is without the
+number competing with the thing a reader actually navigates by.
+
+The audit keeps decades apart internally as `Đ<n>` (keyed on the PeriodRef index), which is unchanged:
+two decades carrying the same paragraph is still a real duplicate and must not fold together.
+`STRUCTURE_VERSION` is `FR_READING_STRUCTURE_V2_v2.1` — the payload shape changed (`periods`,
+`sections`), the semantics did not.
 
 **The reading is layout-only.** `semantic_snapshot_id`, `provenance_hash`, `report_build_id`,
 PatternMatch, PeriodRef and every canonical component are unchanged (checks 4–11); what moved is
@@ -8897,14 +8931,20 @@ every hour, viewing years 2024–2030:
 | charts where sampled lazy nodes resolved | 600/600 |
 | charts leaking engine vocabulary | 0 |
 
-Checks 60–69 are the layout reset's own: Part 3 arrives as timeline + current đại vận + year and
+Checks 60–75 are the layout reset's own: Part 3 arrives as timeline + current đại vận + year and
 nothing else (60), every non-selected decade is a node rather than a rendered card (61–62), a
 non-selected decade frames its period instead of repeating an axis conclusion (63), Bát Tự has a
 second entry point that links the axes' own nodes (64), method and sources are a sheet rather than
 an appendix to the reading (65), and 66–69 assert the layout audit's own numbers — no orphan block,
 zero duplicate primary content, no palace card or technical factor in primary navigation, and a
-ready-for-review verdict. 66–69 call `fate_reader_reading_v2_layout_audit.metrics_for()` directly, so
-the check suite and the review report cannot disagree about a number.
+ready-for-review verdict. 70–75 are the Part 3 numbering: the four subsections are 3.0/3.1/3.2/3.3
+(70), 3.1 is published as the parent of its decades (71), the decades are 3.1.1…3.1.n in PeriodRef
+order (72), no two sections publish the same number (73), the current đại vận is still highlighted
+(74), and the whole numbering is contiguous and collision-free on **every** chart in the sweep (75) —
+which matters because the collision it replaced only ever appeared on charts with nine or more
+decades, a shape no single-fixture check can see. 66–69 and 73–74 call
+`fate_reader_reading_v2_layout_audit.metrics_for()` directly, so the check suite and the review report
+cannot disagree about a number.
 
 Performance on the reference chart (nữ, 06/05/1987, 10h, viewing 2026): initial payload
 **248,355 → 24,349 bytes (90.2% smaller)**, cards rendered before any interaction **46 → 13**, and

@@ -235,6 +235,14 @@ def main() -> int:
           axis_numbers == ["2.1", "2.2", "2.3", "2.4", "2.5"], ", ".join(axis_numbers))
     check(17, "Phần 3 opens with the 3.0 timeline",
           parts["phan-3"]["timeline"]["number"] == "3.0")
+    part_3_sections = [(s["number"], s["title"]) for s in parts["phan-3"].get("sections") or []]
+    check(70, "Phần 3 is 3.0 / 3.1 / 3.2 / 3.3, one level deeper than the flat scheme",
+          part_3_sections == [("3.0", "Dòng thời gian tổng quan"), ("3.1", "Đại vận"),
+                              ("3.2", "Lưu niên"), ("3.3", "Lưu nguyệt")],
+          ", ".join(n for n, _t in part_3_sections))
+    check(71, "3.1 Đại vận is published as the parent of its decades",
+          (parts["phan-3"].get("periods") or {}).get("number") == "3.1"
+          and (parts["phan-3"].get("periods") or {}).get("title") == "Đại vận")
 
     # -- 4. the five axes resolve, integrated ------------------------------------------------------
     axes = {axis_id: ps.synthesize_axis(chart, axis_id) for axis_id in ps.AXIS_IDS}
@@ -300,14 +308,19 @@ def main() -> int:
           not re.search(r"\b3\s*[–-]\s*12\b", source))
     period_nodes = [nid for nid in reading.nodes if nid.startswith("period:")]
     check(35, "every period has a node", len(period_nodes) == len(refs), str(len(period_nodes)))
+    period_numbers = [card["number"] for card in reading.period_cards]
+    check(72, "đại vận are numbered 3.1.1…3.1.n from the PeriodRef order",
+          period_numbers == [v2.period_number(n) for n in range(1, len(refs) + 1)],
+          ", ".join(period_numbers))
 
     # -- 9. current year, and an honest Lưu Nguyệt -------------------------------------------------
     year_card = parts["phan-3"]["cards"][-1]
-    check(36, "3.8 names the viewing year",
-          year_card["number"] == "3.8" and "2026" in year_card["title"], year_card["title"])
+    check(36, "3.2 names the viewing year",
+          year_card["number"] == "3.2" and "2026" in year_card["title"], year_card["title"])
     luu = parts["phan-3"]["luuNguyet"]
-    check(37, "3.9 Lưu nguyệt reports LUU_NGUYET_NOT_READY",
-          luu["status"] == v2.LUU_NGUYET_NOT_READY and luu["available"] is False)
+    check(37, "3.3 Lưu nguyệt reports LUU_NGUYET_NOT_READY",
+          luu["number"] == "3.3" and luu["status"] == v2.LUU_NGUYET_NOT_READY
+          and luu["available"] is False)
     check(38, "no fabricated monthly astrology",
           not any(re.search(r"tháng\s*\d{1,2}", norm(t)) for t in level_1 + level_2))
 
@@ -424,9 +437,9 @@ def main() -> int:
     part_3 = parts["phan-3"]
     arrival_numbers = [c["number"] for c in part_3["cards"]]
     current_entries = [e for e in part_3["timeline"]["entries"] if e["isCurrent"]]
-    current_number = f"3.{current_entries[0]['index']}" if current_entries else ""
+    current_number = current_entries[0]["number"] if current_entries else ""
     check(60, "Phần 3 arrives as timeline + current đại vận + year, nothing else",
-          arrival_numbers == [current_number, "3.8"], ", ".join(arrival_numbers))
+          arrival_numbers == [current_number, "3.2"], ", ".join(arrival_numbers))
     non_current = [e for e in part_3["timeline"]["entries"] if not e["isCurrent"]]
     check(61, "every non-selected đại vận is a node, not a rendered card",
           all(reading.node_payload(e["cardNodeId"]) is not None for e in non_current),
@@ -463,6 +476,12 @@ def main() -> int:
           and metrics["technical_factors_in_primary_navigation"] == 0)
     check(69, "the layout audit's own verdict is ready-for-review",
           metrics["verdict"] == "READING_V2_LAYOUT_READY_FOR_REVIEW", metrics["verdict"])
+    check(73, "no two sections publish the same number",
+          metrics["numbering_collision_count"] == 0,
+          json.dumps(metrics["numbering_collisions"], ensure_ascii=False))
+    check(74, "the current đại vận is still highlighted",
+          metrics["current_period_highlighted"] and metrics["period_count"] == len(refs),
+          f"{metrics['period_count']} periods")
 
     # -- 16. the sweep -----------------------------------------------------------------------------
     rng = random.Random(20260820)
@@ -471,6 +490,7 @@ def main() -> int:
     timeline_failures = 0
     node_failures = 0
     leak_failures = 0
+    numbering_failures = 0
     built = 0
     sweep_started = time.time()
     for _ in range(args.grid):
@@ -495,6 +515,15 @@ def main() -> int:
             axis_failures += 1
         if not sweep_parts["phan-3"]["timeline"]["entries"]:
             timeline_failures += 1
+        # The numbering has to hold on *every* chart, because the collision it replaced only ever
+        # appeared on charts with nine or more đại vận — a property no single-fixture check can see.
+        sweep_period_numbers = [c["number"] for c in sweep.period_cards]
+        section_numbers = [n for _sid, n, _t in v2.PART_3_SECTIONS]
+        if (sweep_period_numbers != [v2.period_number(n)
+                                     for n in range(1, len(sweep_period_numbers) + 1)]
+                or len(set(sweep_period_numbers + section_numbers))
+                != len(sweep_period_numbers) + len(section_numbers)):
+            numbering_failures += 1
         sample = [nid for nid in payload["lazy"]["nodeIds"]
                   if nid.startswith(("axis:", "palace:", "period:"))][:6]
         if any(sweep.node_payload(nid) is None for nid in sample):
@@ -514,6 +543,8 @@ def main() -> int:
           f"{node_failures} charts with an unresolvable node")
     check(58, "no engine vocabulary leaked on any chart", leak_failures == 0,
           f"{leak_failures} charts with a leak")
+    check(75, "Phần 3 numbering is contiguous and collision-free on every chart",
+          numbering_failures == 0, f"{numbering_failures} charts with a numbering fault")
 
     passed = sum(1 for ok, _n, _d in _results if ok)
     total = len(_results)

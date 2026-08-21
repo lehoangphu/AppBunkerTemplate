@@ -73,7 +73,7 @@ MODE_V2 = "READING_STRUCTURE_V2"
 #: Bumped when the *shape* of this composition changes — a part, a node kind, a payload key. It is
 #: not a semantic identity and never participates in one: ``semanticSnapshotId`` still says what the
 #: chart means, and this says how it was arranged.
-STRUCTURE_VERSION = "FR_READING_STRUCTURE_V2_v2.0"
+STRUCTURE_VERSION = "FR_READING_STRUCTURE_V2_v2.1"
 
 #: Two sentences are the same statement at or above this similarity. See :func:`_near`.
 NEAR_RATIO = 0.90
@@ -85,7 +85,7 @@ LUU_NGUYET_NOT_READY = "LUU_NGUYET_NOT_READY"
 
 LUU_NGUYET = {
     "id": "luu-nguyet",
-    "number": "3.9",
+    "number": "3.3",
     "title": "Lưu nguyệt",
     "status": LUU_NGUYET_NOT_READY,
     "available": False,
@@ -233,6 +233,58 @@ PART_TITLES: tuple[tuple[str, str, str], ...] = (
     (PART_3, "3", "Đại vận và thời điểm"),
 )
 
+#: Part 3's subsections, and the reason this is declared rather than formatted at each call site.
+#:
+#: The brief that built V2 numbered periods "3.1…3.n" while *also* fixing 3.8 = lưu niên and
+#: 3.9 = lưu nguyệt. Those cannot both hold: this engine gives most charts twelve đại vận, so period
+#: 8 and the year were both "3.8", and period 9 and lưu nguyệt were both "3.9". The old code shipped
+#: that collision literally and the audit worked around it internally (``Đ<n>``), which kept a real
+#: duplicate from hiding behind it but left two headings sharing a number on the page.
+#:
+#: Part 3 is therefore one level deeper. Đại vận is a **section** (3.1) whose children are the
+#: individual decades (3.1.1…3.1.n), so lưu niên and lưu nguyệt get the next two section numbers and
+#: nothing can collide however many decades a chart has:
+#:
+#: * ``3.0`` dòng thời gian tổng quan — the timeline, which is also Part 3's navigation
+#: * ``3.1`` đại vận — ``3.1.1 … 3.1.n``, numbered from :func:`fate_reader.periods.tuvi_decades`
+#: * ``3.2`` lưu niên
+#: * ``3.3`` lưu nguyệt — the honest empty slot, still ``LUU_NGUYET_NOT_READY``
+PART_3_TIMELINE_NUMBER = "3.0"
+PART_3_PERIODS_NUMBER = "3.1"
+PART_3_YEAR_NUMBER = "3.2"
+PART_3_LUU_NGUYET_NUMBER = LUU_NGUYET["number"]
+
+#: ``(id, number, title)`` per Part 3 subsection. The manifest publishes it, so a review can read the
+#: information architecture back without a chart in front of it.
+PART_3_SECTIONS: tuple[tuple[str, str, str], ...] = (
+    ("timeline", PART_3_TIMELINE_NUMBER, "Dòng thời gian tổng quan"),
+    ("dai-van", PART_3_PERIODS_NUMBER, "Đại vận"),
+    ("luu-nien", PART_3_YEAR_NUMBER, "Lưu niên"),
+    ("luu-nguyet", PART_3_LUU_NGUYET_NUMBER, "Lưu nguyệt"),
+)
+
+#: The 3.1 group heading, rendered once above the đại vận cards.
+#:
+#: It exists because 3.1.1…3.1.n are *children* of something, and a child number with no parent on
+#: the page reads as a typo. It carries no interpretation and no age range — the timeline above it
+#: already prioritises real ages and years (and must keep doing so), so this is a label only.
+PART_3_PERIOD_GROUP = {
+    "id": "dai-van",
+    "number": PART_3_PERIODS_NUMBER,
+    "title": "Đại vận",
+}
+
+
+def period_number(ordinal: int) -> str:
+    """``3.1.k`` for the *k*-th đại vận, counting from 1 in ``PeriodRef`` order.
+
+    ``ordinal`` is a position in :func:`fate_reader.periods.tuvi_decades`, never a chart-supplied
+    index and never an age. Deriving it from the PeriodRef order is what keeps the numbering
+    contiguous and collision-free on a chart whose ``daiVan`` entries are numbered from zero, or
+    from something else entirely.
+    """
+    return f"{PART_3_PERIODS_NUMBER}.{int(ordinal)}"
+
 #: Part 1's six cards. ``source`` names where each one's approved content comes from, so a card can
 #: never quietly change which part of the reading it is a view of.
 OVERVIEW_CARDS: tuple[tuple[str, str, str, str], ...] = (
@@ -331,8 +383,8 @@ CONTENT_OWNERSHIP: tuple[tuple[str, str, str], ...] = (
     ("axis-thesis", "2.x.1", "Kết luận trục"),
     ("palace-mechanism", "2.x.n", "Chi tiết cung"),
     ("bazi-axis", "2.x", "Đào sâu bằng Bát Tự"),
-    ("period-reading", "3.x", "Đại vận"),
-    ("year-reading", "3.8", "Lưu niên"),
+    ("period-reading", f"{PART_3_PERIODS_NUMBER}.x", "Đại vận"),
+    ("year-reading", PART_3_YEAR_NUMBER, "Lưu niên"),
     ("portrait", "1.1", "Chân dung tổng thể"),
     ("mechanism", "1.2", "Cơ chế bản thân"),
     ("environment", "1.3", "Quan hệ với môi trường sống"),
@@ -1211,12 +1263,15 @@ def _period_dimensions(chart: dict, palace: str) -> tuple[str, ...]:
 
 def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | None = None,
             said: dict[str, str] | None = None) -> tuple[dict, list[dict], dict, dict[str, dict]]:
-    """3.0 the timeline, 3.1…3.n the actual đại vận, 3.8 the year, 3.9 the honest empty slot.
+    """3.0 the timeline, 3.1 đại vận (3.1.1…3.1.n), 3.2 the year, 3.3 the honest empty slot.
 
     Every period comes from :func:`fate_reader.periods.tuvi_decades` — the engine's own
     :class:`PeriodRef` list — so no age range is written here. The brief is explicit that the
     example range it quotes must not be hard-coded, and the way to guarantee that is to have no age
-    arithmetic in this module at all.
+    arithmetic in this module at all. **The section numbers come from that same list**: a decade's
+    number is its *ordinal position* in it, never the chart's own ``index`` and never an age, which
+    is what makes 3.1.1…3.1.n contiguous and free of the collision the flat 3.1…3.n scheme had with
+    lưu niên and lưu nguyệt (see :data:`PART_3_SECTIONS`).
 
     **Only the current period's collapsed card is returned for the overview** (§12). Every other
     period's card is a :data:`NODE_PERIOD_CARD` node, fetched when a reader taps its tick on the
@@ -1228,7 +1283,12 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
     said = said if said is not None else {}
     timeline_src = reading.decade_timeline or {}
     entries = timeline_src.get("entries") or []
-    refs = {ref.index: ref for ref in periods.tuvi_decades(chart)}
+    decades = periods.tuvi_decades(chart)
+    refs = {ref.index: ref for ref in decades}
+    # §3.1's ordinals, straight off the PeriodRef order. A chart whose ``daiVan`` entries are
+    # numbered from zero — or not numbered contiguously at all — still gets 3.1.1…3.1.n, because the
+    # number is a position in this list rather than anything the chart supplied.
+    ordinals = {ref.index: position for position, ref in enumerate(decades, start=1)}
     # §20's rule, applied to depth: a period may make an existing structural pull louder, and may
     # not introduce one. The natal dimension list is therefore the gate every period and the year
     # are read through.
@@ -1236,12 +1296,18 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
 
     timeline_entries = []
     period_cards: list[dict] = []
-    for entry in entries:
+    for position, entry in enumerate(entries, start=1):
         index = int(entry.get("index") or 0)
         ref = refs.get(index)
         node_id = f"{NODE_PERIOD}:{index}"
         item = {
             "index": index,
+            # §3.1 — this tick's section number. Carried so the card, the navigation and the
+            # accessibility label all read it from one place instead of each formatting its own.
+            # ``ordinals`` is keyed by the PeriodRef index; ``position`` is the fallback for a
+            # timeline entry the engine emitted without a matching ref, which keeps the numbering
+            # contiguous rather than leaving a hole.
+            "number": period_number(ordinals.get(index, position)),
             "nodeId": node_id,
             # §13 — the tick's own first tap. The collapsed card for this period, and nothing more.
             "cardNodeId": f"{NODE_PERIOD_CARD}:{index}",
@@ -1271,7 +1337,7 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
         is_current = entry["isCurrent"]
         source = current if is_current else {}
         if source:
-            owner_key = f"3.{entry['index']}"
+            owner_key = entry["number"]
             # The collapsed reading comes from ``luanGiai``, not ``overview``. For a topic card V1's
             # ``overview`` *is* the reading; for a period it is the section's own purpose line plus a
             # pointer at the evidence — "Mười năm bạn đang ở trong, và những cung mà cấu trúc giai
@@ -1294,7 +1360,7 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
             if owner:
                 reading_lines.append(TPL_PERIOD_OWNER.format(number=owner[0], title=owner[1]))
         card = _card(
-            f"period-{entry['index']}", f"3.{entry['index']}",
+            f"period-{entry['index']}", entry["number"],
             f"{entry['ageLabel']} tuổi · {entry['yearLabel']}", "Đại vận",
             headline_sources=headline,
             reading_sources=reading_lines,
@@ -1378,7 +1444,7 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
     # Level 2 obeys the same one-home rule as the collapsed face. The annual reading quotes the natal
     # Thân/Phu Thê statement to explain why 2026 lands where it does; that statement's home is 1.1,
     # so the year keeps what is about the year and the natal line is read where it lives.
-    year_deep = _unsaid(year_deep, said, "3.8") or year_deep
+    year_deep = _unsaid(year_deep, said, PART_3_YEAR_NUMBER) or year_deep
     # §32 — the year is read as natal baseline + current decade + annual emphasis, and the question
     # it has to answer beyond "which palaces are active" is *which existing tension this year turns
     # up*. The palaces the year activates are the year's own emphasis, so their dimensions are what
@@ -1394,14 +1460,14 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
     year_record = di.for_period(chart, tuple(year_dims), natal_dims, str(view_year),
                                 domain=f"năm {view_year}")
     year_card = _card(
-        "current-year", "3.8", year_source.get("title", f"Năm {view_year}"), "Lưu niên",
-        headline_sources=(_unsaid([year_source.get("takeaway", "")], said, "3.8")
+        "current-year", PART_3_YEAR_NUMBER, year_source.get("title", f"Năm {view_year}"), "Lưu niên",
+        headline_sources=(_unsaid([year_source.get("takeaway", "")], said, PART_3_YEAR_NUMBER)
                           or [year_source.get("takeaway", "")]),
         # §19 — the year's job is 2026, so a *natal* sentence that 1.1 owns is dropped here rather
         # than printed under a second heading. Sourced from the reading rather than from
         # ``overview``, whose first line is the section's purpose ("Thời điểm đang xem trên lá số.")
         # and not a statement about the year. The fallback keeps the card from going blank.
-        reading_sources=(_unsaid(year_deep[:2], said, "3.8") or year_deep[:1]
+        reading_sources=(_unsaid(year_deep[:2], said, PART_3_YEAR_NUMBER) or year_deep[:1]
                          or (year_source.get("overview") or [])[:1]),
         strengths=year_source.get("matThuan") or [],
         watchouts=year_source.get("diemCanLuuY") or [],
@@ -1409,7 +1475,7 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
         badge="Hiện tại",
         purpose=year_source.get("decadeContext", ""),
     )
-    _remember(year_card, said, "3.8")
+    _remember(year_card, said, PART_3_YEAR_NUMBER)
     nodes[year_node] = {
         "nodeId": year_node,
         "kind": NODE_YEAR,
@@ -1451,7 +1517,7 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
 
     timeline = {
         "id": "timeline",
-        "number": "3.0",
+        "number": PART_3_TIMELINE_NUMBER,
         "title": "Dòng thời gian tổng quan",
         "lede": timeline_src.get("lede", ""),
         "currentIndex": current_index,
@@ -1522,6 +1588,13 @@ class ReadingV2:
                 {
                     "id": PART_3, "number": "3", "title": "Đại vận và thời điểm",
                     "timeline": self.timeline,
+                    # §3.1 — the parent of 3.1.1…3.1.n. Rendered once, above the đại vận cards, so a
+                    # child number is never shown without the section it belongs to.
+                    "periods": dict(PART_3_PERIOD_GROUP),
+                    # The subsection list, so navigation and a review read the same four numbers the
+                    # manifest publishes rather than each inferring them from what happens to render.
+                    "sections": [{"id": sid, "number": number, "title": title}
+                                 for sid, number, title in PART_3_SECTIONS],
                     # §12 — the current decade and the year, and no other decade. The rest are
                     # ``period-card:<i>`` nodes, one tap from their tick on the timeline above.
                     "cards": self.part_3_cards(),
@@ -1654,7 +1727,7 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
     # the same interpretation appear under Tổng quan and again under its own trục.
     #
     # The one thing claimed *before* Part 3 is the natal portrait, because 1.1 owns the natal
-    # statement and 3.8 owns the year. Without this the annual card opened on "Thân cư Phu Thê. Vị
+    # statement and 3.2 owns the year. Without this the annual card opened on "Thân cư Phu Thê. Vị
     # trí này cho thấy quan hệ đôi lứa … trở thành một trục quan trọng của đời sống." — a fact about
     # the birth chart, not about 2026, and the reader's second sighting of it.
     said: dict[str, str] = {}
@@ -1767,6 +1840,11 @@ def structure_manifest() -> dict:
                  for axis_id in ps.AXIS_IDS],
         "nodeKinds": [NODE_OVERVIEW, NODE_AXIS, NODE_PALACE, NODE_BAZI, NODE_PERIOD,
                       NODE_PERIOD_CARD, NODE_YEAR, NODE_LUU_NGUYET],
+        # Part 3 is the one part whose subsections are not one-per-card, so it publishes them: 3.1
+        # is a section with n children, and a review that cannot see that reads 3.1.4 as a typo.
+        "part3Sections": [{"id": sid, "number": number, "title": title}
+                          for sid, number, title in PART_3_SECTIONS],
+        "periodNumberPattern": f"{PART_3_PERIODS_NUMBER}.n",
         "contentOwnership": [{"block": key, "number": number, "title": title}
                              for key, number, title in CONTENT_OWNERSHIP],
         "baziEntryPoints": ["axis", "explore"],

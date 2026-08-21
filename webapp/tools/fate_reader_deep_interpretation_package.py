@@ -55,7 +55,7 @@ SECTIONS: tuple[tuple[str, str], ...] = (
     ("2.4 Tình cảm & gia đình", "axis:FAMILY"),
     ("2.4.2 Chi tiết cung Phu Thê", "palace:Phu Thê"),
     ("2.5 Sức khỏe & áp lực", "axis:HEALTH"),
-    ("3.8 Lưu niên", ""),          # resolved at run time from the view year
+    ("3.2 Lưu niên", ""),          # resolved at run time from the view year
 )
 
 
@@ -89,7 +89,7 @@ def render(reading, view_year: int) -> tuple[str, list[dict]]:
     rows: list[dict] = []
     sections = [(title, nid) for title, nid in SECTIONS if nid]
     sections.insert(-0 or len(sections), ("Đại vận hiện tại", current_period_node(reading)))
-    sections.append((f"3.8 Lưu niên {view_year}", f"year:{view_year}"))
+    sections.append((f"3.2 Lưu niên {view_year}", f"year:{view_year}"))
 
     out.append("FATE READER — V2 DEEP INTERPRETATION PASS")
     out.append("BEFORE / AFTER, on the review fixture: nữ, 06/05/1987, 10:00, viewing year "

@@ -143,8 +143,8 @@ def sections(reading, view_year: int) -> list[dict]:
         ("2.3", "2.3 Tài chính & tài sản", "fixture_2_3_finance", "axis-wealth", "axis:WEALTH"),
         ("2.4", "2.4 Tình cảm & gia đình", "fixture_2_4_relationship", "axis-family",
          "axis:FAMILY"),
-        ("3.x", "Đại vận hiện tại", "fixture_current_decade", period_card, period_node),
-        ("3.8", f"Lưu niên {view_year}", "fixture_2026", "current-year", f"year:{view_year}"),
+        ("3.1.x", "Đại vận hiện tại", "fixture_current_decade", period_card, period_node),
+        ("3.2", f"Lưu niên {view_year}", "fixture_2026", "current-year", f"year:{view_year}"),
     ]
     out: list[dict] = []
     for number, title, filename, card_id, node_id in spec:
