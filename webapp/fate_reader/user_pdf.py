@@ -49,6 +49,17 @@ rule in the same way a subset does — the reader asked for *what they saw*.
 Trong thực tế / Nói gọn as lists, so the rows carry :data:`fate_reader.pdf.PARAGRAPH` and plain
 bullets respectively, and Nói gọn opens the tinted panel it is drawn in on screen. Structure is half
 of "the same document"; a reading whose every line is a bullet is not the reading that was read.
+
+The same rule under ``READING_STRUCTURE_V2``
+============================================
+
+V2 made the rule harder to keep rather than changing it. Its page ships level 1 only and fetches
+every deep reading, palace, Bát Tự dive, đại vận and technical basis on demand, so "what the page
+renders" is now a *moving* set — and the second half of the owner's instruction is about exactly
+that: **what has not been loaded onto the screen is not exported.** :func:`build_document_v2` takes
+the overview payload plus the nodes the reader actually has open and writes only those, with each
+opened card swapping its collapsed face for its deep reading precisely as the page does. See the
+comment block above :data:`KIND_PALACE` for why the browser sends ids and never content.
 """
 
 from __future__ import annotations
@@ -141,6 +152,49 @@ def _panel(title: str, items) -> list[str]:
     return [PANEL + (_text(title) or "Nói gọn")] + [PANEL_ITEM + i for i in items]
 
 
+def _deep_rows(deep: dict, *, gioi_han: bool = True) -> list[str]:
+    """A ``cards.deep`` body as rows, block for block in the order the page paints it.
+
+    Shared by the V1 card writer and the V2 node writer, because both pages render the same object
+    with the same renderer shape — ``renderCard``'s deep half and ``renderDeepBody``. One writer
+    means a block that is prose on one page cannot become a bullet list in the other's file.
+
+    ``gioi_han`` is the one genuine difference and it is not cosmetic: ``fate_reader_user.js``
+    renders ``gioiHan``, ``fate_reader_v2.js`` does not. Exporting it on V2 would put a block in the
+    file that the reader never saw, which fails this module's rule in the same direction as dropping
+    one.
+    """
+    deep = deep or {}
+    rows: list[str] = []
+    if deep.get("luanGiai"):
+        rows.append(SUBHEADING + _text(deep.get("luanGiaiTitle")))
+        rows.extend(_rows(deep.get("luanGiai"), PARAGRAPH))
+    if deep.get("chieuSau"):
+        rows.append(SUBHEADING + _text(deep.get("chieuSauTitle")))
+        rows.extend(_rows(deep.get("chieuSau"), PARAGRAPH))
+    for title_key, body_key in (("matThuanTitle", "matThuan"),
+                                ("diemCanLuuYTitle", "diemCanLuuY"),
+                                ("thucHanhTitle", "thucHanh")):
+        if deep.get(body_key):
+            rows.append(SUBHEADING + _text(deep.get(title_key)))
+            rows.extend(_rows(deep.get(body_key), ""))
+    rows.extend(_panel(deep.get("noiGonTitle"), deep.get("noiGon")))
+    if gioi_han and deep.get("gioiHan"):
+        rows.append(SUBHEADING + _text(deep.get("gioiHanTitle")))
+        rows.extend(_rows(deep.get("gioiHan"), ""))
+
+    bazi = deep.get("bazi") or {}
+    if bazi.get("note") or bazi.get("lines"):
+        rows.append(SUBHEADING + _text(bazi.get("title")))
+        if bazi.get("note"):
+            rows.append(PARAGRAPH + _text(bazi.get("note")))
+        rows.extend(_rows(bazi.get("lines"), ""))
+
+    if deep.get("statusNote"):
+        rows.append(PARAGRAPH + _text(deep.get("statusNote")))
+    return rows
+
+
 def _card_rows(card: dict, *, section_title: str = "") -> list[str]:
     """One card, in the order ``renderCard`` builds it, in its opened state."""
     card = card or {}
@@ -188,36 +242,7 @@ def _card_rows(card: dict, *, section_title: str = "") -> list[str]:
 
     # The deep body, block for block in ``renderCard``'s order. Luận giải is prose; the other three
     # are lists on the page and stay lists here.
-    if deep.get("luanGiai"):
-        rows.append(SUBHEADING + _text(deep.get("luanGiaiTitle")))
-        rows.extend(_rows(deep.get("luanGiai"), PARAGRAPH))
-    # The synthesis block, in the same place and the same shape the page gives it: a subheading
-    # followed by prose. It is written here rather than left out because the export's whole contract
-    # is that it *is* the reading — a block that renders on screen and silently vanishes from the
-    # file is the one failure this function's guard exists to catch.
-    if deep.get("chieuSau"):
-        rows.append(SUBHEADING + _text(deep.get("chieuSauTitle")))
-        rows.extend(_rows(deep.get("chieuSau"), PARAGRAPH))
-    for title_key, body_key in (("matThuanTitle", "matThuan"),
-                                ("diemCanLuuYTitle", "diemCanLuuY"),
-                                ("thucHanhTitle", "thucHanh")):
-        if deep.get(body_key):
-            rows.append(SUBHEADING + _text(deep.get(title_key)))
-            rows.extend(_rows(deep.get(body_key), ""))
-    rows.extend(_panel(deep.get("noiGonTitle"), deep.get("noiGon")))
-    if deep.get("gioiHan"):
-        rows.append(SUBHEADING + _text(deep.get("gioiHanTitle")))
-        rows.extend(_rows(deep.get("gioiHan"), ""))
-
-    bazi = deep.get("bazi") or {}
-    if bazi.get("note") or bazi.get("lines"):
-        rows.append(SUBHEADING + _text(bazi.get("title")))
-        if bazi.get("note"):
-            rows.append(PARAGRAPH + _text(bazi.get("note")))
-        rows.extend(_rows(bazi.get("lines"), ""))
-
-    if deep.get("statusNote"):
-        rows.append(PARAGRAPH + _text(deep.get("statusNote")))
+    rows.extend(_deep_rows(deep))
     return rows
 
 
@@ -353,5 +378,400 @@ def build_document(payload: dict, base: dict | None = None) -> dict:
     document["sections"] = sections(payload)
     # The cover is the reading, not the ruleset. The stamp is carried at the end instead, under the
     # method heading — see :func:`_method_section`.
+    document["stamp"] = False
+    return document
+
+
+# --- READING_STRUCTURE_V2 ---------------------------------------------------------------------------
+#
+# V2 is the same rule under a structure that makes it harder to keep: the page no longer *has* the
+# whole reading. ``/api/user-reading/v2`` ships level 1 only — Khối 0, six collapsed Part 1 cards,
+# five collapsed axes, the timeline — and every deep reading, palace drill-down, Bát Tự dive, đại vận
+# and technical basis is a separate request made only when the reader taps for it.
+#
+# So "the file is the page" acquires a second half, and it is the half the owner asked for: **a node
+# the reader never opened is not on their screen, and must not be in their file.** Exporting the
+# whole reading would be as wrong as exporting the technical report was — it would hand back a
+# document they had never seen, just a longer one.
+#
+# The browser therefore tells the server *which* nodes are open, and nothing else. It sends ids; the
+# server rebuilds the reading from ``chartData`` and composes the text itself, so the rule that made
+# ``_render_report_pdf`` discard posted rows still holds — a browser that could post content could
+# put anything in a confidential file. An id that does not resolve is skipped in silence rather than
+# failing the export: a stale id is the reader's page being slightly ahead of ours, not an error
+# worth taking their document away for.
+
+#: Node kinds, spelled here rather than imported from :mod:`fate_reader.reading_v2`, so composing a
+#: document never drags the whole reading engine into a module that only formats one.
+KIND_PALACE = "palace"
+KIND_BAZI = "bazi"
+KIND_PERIOD_CARD = "period-card"
+
+#: Khối 0's three sub-blocks are numbered on screen (0.1, 0.2, 0.3) and the file keeps the numbers:
+#: they are how a reader refers to a part of their own chart.
+KHOI_0_TITLE = "Thông tin lá số"
+
+
+def _numbered(number, title) -> str:
+    """``0.1 Dữ liệu sinh`` — the page prints the number beside the title, so the file does too."""
+    return " ".join(p for p in (_text(number), _text(title)) if p)
+
+
+def _khoi_0_section(khoi0: dict) -> dict:
+    """Khối 0 as ``renderKhoi0`` paints it: birth facts, the structure rows, the twelve palaces.
+
+    The palace grid lives inside a ``<details>`` on screen. It is written here anyway, because it
+    arrives with the overview and is on the page — the disclosure is a way of folding content the
+    reader already has, not a request they have not made. Only a *lazily fetched* node is absent
+    from a file when it is absent from the screen.
+    """
+    khoi0 = khoi0 or {}
+    lines: list[str] = []
+
+    birth = khoi0.get("birth") or {}
+    if any(birth.get(k) for k in ("genderLabel", "birthLine", "hourLine", "viewingYearLabel")):
+        lines.append(SUBHEADING + _numbered(birth.get("number"), birth.get("title")))
+        lines.extend(_labelled([
+            {"label": "Giới tính", "value": birth.get("genderLabel")},
+            {"label": "Ngày sinh", "value": birth.get("birthLine")},
+            {"label": "Giờ sinh", "value": birth.get("hourLine")},
+            {"label": "Năm đang xem", "value": birth.get("viewingYearLabel")},
+        ]))
+        if _text(birth.get("confidenceNote")):
+            lines.append(PARAGRAPH + _text(birth.get("confidenceNote")))
+
+    structure = khoi0.get("structure") or {}
+    if structure.get("rows"):
+        lines.append(SUBHEADING + _numbered(structure.get("number"), structure.get("title")))
+        lines.extend(_labelled(structure.get("rows")))
+
+    chart = khoi0.get("chart") or {}
+    palaces = chart.get("palaces") or []
+    if palaces:
+        lines.append(SUBHEADING + _numbered(chart.get("number"), chart.get("title")))
+        for palace in palaces:
+            if not isinstance(palace, dict):
+                continue
+            head = " ".join(p for p in (_text(palace.get("name")),
+                                        _text(palace.get("can")),
+                                        _text(palace.get("branch"))) if p)
+            stars = ", ".join(_text(s) for s in
+                              list(palace.get("mainStars") or []) + list(palace.get("supportStars")
+                                                                         or []) if _text(s))
+            lines.append(f"{head}: {stars}" if stars else head)
+
+    return {"title": KHOI_0_TITLE, "lines": lines}
+
+
+def _evidence_rows(payload: dict) -> list[str]:
+    """One level-3 technical basis panel, as ``evidenceControl`` renders it.
+
+    Level 3 is in the file only when the reader opened it. That is a change from V1, where the
+    evidence panels were deliberately left out — there, they were a request the file could not make;
+    here they are a request the reader has already made, and leaving them out would drop content
+    from their screen.
+    """
+    payload = payload or {}
+    rows: list[str] = []
+    title = _text(payload.get("title")) or _text(payload.get("topicTitle"))
+    if title:
+        rows.append(SUBHEADING + title)
+    if _text(payload.get("intro")):
+        rows.append(PARAGRAPH + _text(payload.get("intro")))
+    for group in payload.get("groups") or ():
+        if not isinstance(group, dict):
+            continue
+        if _text(group.get("title")):
+            rows.append(SUBHEADING + _text(group.get("title")))
+        rows.extend(_rows(group.get("lines") or group.get("items"), ""))
+    if payload.get("method"):
+        rows.append(SUBHEADING + _text(payload.get("methodTitle")))
+        rows.extend(_rows(payload.get("method"), ""))
+    return rows
+
+
+class _Open:
+    """What the reader has open, and the only thing the browser is allowed to choose.
+
+    ``nodes`` and ``evidence`` are resolved payloads keyed by id, already filtered to this reading —
+    the caller looks each id up on the rebuilt reading, so an id the browser invented resolves to
+    nothing and simply never arrives here.
+
+    ``taken`` exists because the same node is reachable by more than one route: a Bát Tự node hangs
+    under its axis *and* under the §9A directory, and a palace under whichever axis owns it. It is
+    written once, where the page first shows it, so a reader who explored both ways gets one copy
+    rather than a file that repeats itself.
+    """
+
+    def __init__(self, nodes: dict | None = None, evidence: dict | None = None):
+        self.nodes = dict(nodes or {})
+        self.evidence = dict(evidence or {})
+        self.taken: set[str] = set()
+
+    def take(self, node_id: str) -> dict | None:
+        node_id = _text(node_id)
+        if not node_id or node_id in self.taken:
+            return None
+        node = self.nodes.get(node_id)
+        if node is None:
+            return None
+        self.taken.add(node_id)
+        return node
+
+
+def _node_rows(node: dict, open_state: _Open) -> list[str]:
+    """One opened node, in the order ``renderNode`` paints it — children nested underneath it."""
+    node = node or {}
+    kind = _text(node.get("kind"))
+
+    if kind == KIND_PERIOD_CARD:
+        # §13 — a đại vận picked off the timeline arrives as a whole collapsed card in the slot.
+        return _v2_card_rows(node.get("card") or {}, open_state)
+
+    rows: list[str] = []
+    if kind == KIND_PALACE:
+        if _text(node.get("title")):
+            rows.append(SUBHEADING + _text(node.get("title")))
+        if _text(node.get("about")):
+            rows.append(PARAGRAPH + _text(node.get("about")))
+        rows.extend(_deep_rows(node.get("body"), gioi_han=False))
+        if node.get("tensions"):
+            rows.append(SUBHEADING + _text(node.get("tensionsTitle")))
+            rows.extend(_rows(node.get("tensions"), ""))
+        rows.extend(_rows(node.get("conditions"), ""))
+        return rows
+
+    if kind == KIND_BAZI:
+        for block in node.get("blocks") or ():
+            if not isinstance(block, dict):
+                continue
+            if _text(block.get("title")):
+                rows.append(SUBHEADING + _text(block.get("title")))
+            if _text(block.get("eyebrow")):
+                rows.append(PARAGRAPH + _text(block.get("eyebrow")))
+            rows.extend(_deep_rows(block.get("deep"), gioi_han=False))
+        if node.get("comparisons"):
+            rows.append(SUBHEADING + _text(node.get("comparisonTitle")))
+            for row in node.get("comparisons") or ():
+                if not isinstance(row, dict):
+                    continue
+                badge, explanation = _text(row.get("badge")), _text(row.get("explanation"))
+                if badge or explanation:
+                    rows.append(PARAGRAPH + " · ".join(p for p in (badge, explanation) if p))
+                rows.extend(_rows(row.get("baziLines"), ""))
+        if _text(node.get("note")):
+            rows.append(PARAGRAPH + _text(node.get("note")))
+        return rows
+
+    # Every other node kind — an axis, an overview card's reading, a đại vận, the year.
+    rows.extend(_deep_rows(node.get("body"), gioi_han=False))
+    for title_key, body_key in (("layersTitle", "layers"),
+                                ("transitionTitle", "transition"),
+                                ("tensionsTitle", "tensions"),
+                                ("activatedTitle", "activated")):
+        if node.get(body_key):
+            rows.append(SUBHEADING + _text(node.get(title_key)))
+            rows.extend(_rows(node.get(body_key), ""))
+
+    # The three onward routes. Each is a closed button on screen until it is tapped, so the label is
+    # written only when the node behind it is open — a row saying "Chi tiết cung Mệnh" with nothing
+    # under it would promise the file has a section it does not.
+    for child in node.get("palaces") or ():
+        if not isinstance(child, dict):
+            continue
+        opened = open_state.take(child.get("nodeId"))
+        if opened is not None:
+            rows.append(SUBHEADING + (_text(child.get("label")) or _text(child.get("title"))))
+            if _text(child.get("role")):
+                rows.append(PARAGRAPH + _text(child.get("role")))
+            rows.extend(_node_rows(opened, open_state))
+
+    bazi = node.get("bazi") or {}
+    if bazi.get("available"):
+        # The axis's Bát Tự conclusion is level 2 — it is drawn as soon as the axis is open, above
+        # the CTA — so it travels with the axis, and only the dive behind the CTA is conditional.
+        badge = _text(bazi.get("badge"))
+        title = _text(bazi.get("title"))
+        if title:
+            rows.append(SUBHEADING + (f"{title} · {badge}" if badge else title))
+        rows.extend(_rows(bazi.get("conclusion"), PARAGRAPH))
+        opened = open_state.take(bazi.get("nodeId"))
+        if opened is not None:
+            rows.extend(_node_rows(opened, open_state))
+
+    evidence = node.get("evidence") or {}
+    if evidence.get("available"):
+        for topic_id in evidence.get("topicIds") or ():
+            payload = open_state.evidence.get(_text(topic_id))
+            if payload:
+                rows.extend(_evidence_rows(payload))
+    return rows
+
+
+def _v2_card_rows(card: dict, open_state: _Open) -> list[str]:
+    """One V2 card, exactly as ``renderCard`` has it *at this moment*.
+
+    The card is written open or closed to match the screen, and that is the whole feature. A card
+    whose detail node has been fetched shows its deep reading **instead of** its collapsed face —
+    ``face.hidden = true`` — so the file does the same; a card the reader left alone contributes its
+    face and nothing more.
+    """
+    card = card or {}
+    rows: list[str] = []
+
+    eyebrow = " · ".join(p for p in (_text(card.get("number")), _text(card.get("eyebrow"))) if p)
+    if eyebrow:
+        rows.append(SUBHEADING + eyebrow)
+    title, badge = _text(card.get("title")), _text(card.get("badge"))
+    if title:
+        rows.append(HEADING + (f"{title} · {badge}" if badge else title))
+
+    detail = card.get("detail") or {}
+    opened = open_state.take(detail.get("nodeId")) if detail.get("available") else None
+    if opened is not None:
+        rows.extend(_node_rows(opened, open_state))
+        return rows
+
+    collapsed = card.get("collapsed") or {}
+    if _text(collapsed.get("headline")):
+        rows.append(LEAD + _text(collapsed.get("headline")))
+    rows.extend(_rows(collapsed.get("shortReading"), PARAGRAPH))
+    rows.extend(_signal(collapsed.get("strengthLabel"), collapsed.get("strength")))
+    rows.extend(_signal(collapsed.get("watchoutLabel"), collapsed.get("watchout")))
+    return rows
+
+
+def _v2_timeline_rows(timeline: dict) -> list[str]:
+    """The đại vận track — a row of ticks on screen, one line here, same ages and years."""
+    timeline = timeline or {}
+    entries = []
+    for entry in timeline.get("entries") or ():
+        if not isinstance(entry, dict):
+            continue
+        label = " · ".join(p for p in (f"{_text(entry.get('ageLabel'))} tuổi"
+                                       if _text(entry.get("ageLabel")) else "",
+                                       _text(entry.get("yearLabel"))) if p)
+        if not label:
+            continue
+        mark = _text(entry.get("currentMark")) if entry.get("isCurrent") else ""
+        entries.append(f"{label} ({mark})" if mark else label)
+    if not entries:
+        return []
+    rows = [SUBHEADING + _numbered(timeline.get("number"), timeline.get("title"))]
+    if _text(timeline.get("lede")):
+        rows.append(PARAGRAPH + _text(timeline.get("lede")))
+    rows.append(PARAGRAPH + " — ".join(entries))
+    return rows
+
+
+def _v2_method_section(method: dict) -> dict:
+    """Phương pháp & nguồn, as ``renderMethod`` fills the sheet, with the ruleset stamp at the end.
+
+    The sheet is closed on arrival, but its contents come down with the overview and are written
+    into the page — it is folded, not unfetched — so it is exported for the same reason Khối 0's
+    palace grid is. The stamp lands here rather than on the cover, exactly as it does for V1.
+    """
+    method = method or {}
+    lines: list[str] = []
+    if _text(method.get("lede")):
+        lines.append(PARAGRAPH + _text(method.get("lede")))
+    lines.extend(_labelled(method.get("rows")))
+    lines.extend(_rows(method.get("notes"), ""))
+    try:
+        stamp = pdf.ruleset_stamp()
+    except Exception:  # noqa: BLE001 — provenance must never cost the reader their reading
+        stamp = ""
+    if stamp:
+        lines.append(SUBHEADING + STAMP_TITLE)
+        lines.extend(PARAGRAPH + _text(part) for part in stamp.split("\n") if _text(part))
+    return {"title": _text(method.get("title")) or "Phương pháp & nguồn", "lines": lines}
+
+
+def subtitle_v2(overview: dict) -> str:
+    """The page's own sub-header — ``birthLine · hourLine · genderLabel`` (``renderReading``)."""
+    birth = ((overview or {}).get("khoi0") or {}).get("birth") or {}
+    return " · ".join(p for p in (_text(birth.get("birthLine")),
+                                  _text(birth.get("hourLine")),
+                                  _text(birth.get("genderLabel"))) if p)
+
+
+def sections_v2(overview: dict, *, nodes: dict | None = None,
+                evidence: dict | None = None) -> list[dict]:
+    """Every ``{title, lines}`` block the V2 page is showing, in the order it shows them."""
+    overview = overview or {}
+    open_state = _Open(nodes, evidence)
+
+    out = [_khoi_0_section(overview.get("khoi0"))]
+
+    for part in overview.get("parts") or ():
+        if not isinstance(part, dict):
+            continue
+        lines: list[str] = []
+        if part.get("timeline"):
+            lines.extend(_v2_timeline_rows(part.get("timeline")))
+        periods = part.get("periods") or {}
+        cards = [c for c in (part.get("cards") or []) if isinstance(c, dict)]
+        # §3.1 — the đại vận group heading is rendered once, above its numbered children, so a card
+        # eyebrow reading "3.1.4 · Đại vận" never names a section that appears nowhere.
+        if periods and any(str(c.get("number") or "").startswith("3.1.") for c in cards):
+            lines.append(SUBHEADING + _numbered(periods.get("number"), periods.get("title")))
+        for card in cards:
+            lines.extend(_v2_card_rows(card, open_state))
+        # A đại vận opened off the timeline renders in the slot beneath the track. It is written
+        # after this part's own cards, which is where the reader met it — and only under the part
+        # that owns a timeline, since that is the only part with a slot to render into.
+        if part.get("timeline"):
+            for node_id, node in list(open_state.nodes.items()):
+                if _text(node.get("kind")) != KIND_PERIOD_CARD:
+                    continue
+                taken = open_state.take(node_id)
+                if taken is not None:
+                    lines.extend(_node_rows(taken, open_state))
+        luu_nguyet = part.get("luuNguyet") or {}
+        if _text(luu_nguyet.get("title")):
+            lines.append(SUBHEADING + _numbered(luu_nguyet.get("number"),
+                                                luu_nguyet.get("title")))
+            if _text(luu_nguyet.get("note")):
+                lines.append(PARAGRAPH + _text(luu_nguyet.get("note")))
+        if lines:
+            out.append({"title": _numbered(part.get("number"), part.get("title")), "lines": lines})
+
+    explore = overview.get("baziExplore") or {}
+    entries = [e for e in (explore.get("entries") or []) if isinstance(e, dict)]
+    if entries:
+        lines = []
+        if _text(explore.get("lede")):
+            lines.append(PARAGRAPH + _text(explore.get("lede")))
+        for entry in entries:
+            head = " · ".join(p for p in (_text(entry.get("number")),
+                                          _text(entry.get("title"))) if p)
+            badge = _text(entry.get("badge"))
+            if head:
+                lines.append(SUBHEADING + (f"{head} · {badge}" if badge else head))
+            opened = open_state.take(entry.get("nodeId"))
+            if opened is not None:
+                lines.extend(_node_rows(opened, open_state))
+        if lines:
+            out.append({"title": _text(explore.get("title")) or "Khám phá Bát Tự", "lines": lines})
+
+    method = _v2_method_section(overview.get("method"))
+    if method["lines"]:
+        out.append(method)
+
+    return [section for section in out if section["lines"]]
+
+
+def build_document_v2(overview: dict, base: dict | None = None, *, nodes: dict | None = None,
+                      evidence: dict | None = None) -> dict:
+    """The body for :func:`fate_reader.pdf.build`, from the V2 reading as the reader has it open.
+
+    ``base`` is the request's presentation envelope — the reader's own note, the chart image, the
+    caption — and its ``sections`` are replaced rather than merged, for the same reason V1's are.
+    """
+    document = dict(base or {})
+    document.pop("sections", None)
+    document["title"] = _text(document.get("title")) or "Lá số của bạn"
+    document["subtitle"] = subtitle_v2(overview) or _text(document.get("subtitle"))
+    document["sections"] = sections_v2(overview, nodes=nodes, evidence=evidence)
     document["stamp"] = False
     return document

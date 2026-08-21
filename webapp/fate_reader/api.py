@@ -1528,6 +1528,93 @@ def register_api(bp) -> None:
             raise _PdfBuildError(502, "pdf", _MSG[lang]["pdf_fail"]) from exc
         return blob, str(document.get("framework") or "")
 
+    #: How many opened nodes and evidence panels one export may name. A reader cannot open more than
+    #: a few dozen; the cap is here so a malformed or hostile body cannot make the server resolve an
+    #: unbounded list on a request thread the whole site shares.
+    _MAX_OPEN = 200
+
+    def _open_ids(data: dict, key: str) -> list[str]:
+        """The ids the browser says are open, cleaned. Order preserved, duplicates dropped."""
+        raw = data.get(key)
+        if not isinstance(raw, list):
+            return []
+        out: list[str] = []
+        seen: set[str] = set()
+        for item in raw[:_MAX_OPEN]:
+            value = str(item or "").strip()
+            if value and value not in seen:
+                seen.add(value)
+                out.append(value)
+        return out
+
+    def _render_user_reading_v2_pdf(data: dict, lang: str) -> tuple[bytes, str]:
+        """The exported file for ``READING_STRUCTURE_V2`` — **what the reader has open, and no more.**
+
+        V1's export could take the whole payload because the page had the whole payload. V2's page
+        does not: it arrives with level 1 and fetches a node at a time, so a file built from the
+        whole reading would hand back pages the reader has never seen. The owner asked for the
+        opposite — "xuất đúng content được load lên trên màn hình, những gì không được load lên thì
+        không xuất" — so the body carries ``openNodeIds`` and ``openTopicIds``, the ids the page is
+        currently showing.
+
+        **Ids in, text out.** Each id is resolved against the reading this request rebuilds, so the
+        browser chooses the *subset* and the server still composes every word — the same division
+        that makes ``_render_report_pdf`` discard posted ``sections``. An id that does not resolve is
+        skipped rather than refused: it means the page is a moment out of step with this rebuild,
+        which is not worth taking a reader's document away for.
+
+        There is no fallback to another document here, for the reason :func:`_render_user_reading_pdf`
+        gives: a silently different file cannot even be noticed.
+        """
+        chart = data.get("chartData")
+        if not isinstance(chart, dict):
+            raise _PdfBuildError(400, "invalid_request", _MSG[lang]["pdf_empty"])
+        year = _reading_year(data, chart)
+        reading, error = _v2_reading({"chart": chart, "year": year}, lang)
+        if error is not None:
+            # ``_v2_reading`` answers in the shape a route returns. Here it has to become the
+            # builder's own error type, so ``/api/share-email`` can swallow it exactly as it
+            # swallows every other failed attachment.
+            response, status = error
+            payload = response.get_json(silent=True) or {}
+            raise _PdfBuildError(status, str(payload.get("error") or "report"),
+                                 str(payload.get("message") or _MSG[lang]["report_fail"]))
+
+        nodes: dict[str, dict] = {}
+        for node_id in _open_ids(data, "openNodeIds"):
+            node = reading.node_payload(node_id)
+            if node is not None:
+                nodes[node_id] = node
+
+        evidence: dict[str, dict] = {}
+        topic_ids = _open_ids(data, "openTopicIds")
+        if topic_ids:
+            # Level 3 lives on the V1 reading, which is where ``/api/user-reading/evidence`` reads
+            # it too — one evidence store, so an exported panel and an on-screen panel are the same
+            # answer. Built only when a panel is actually open, because it is a second composition.
+            try:
+                document = authority.build_authoritative_composition(chart, year=year)
+                base = (user_reading.build(chart, year=year, report=document)
+                        if document is not None else None)
+            except (authority.AuthorityError, user_reading.UserReadingError, *_CHART_ERRORS):
+                _log.exception("fate_reader: V2 export could not build the evidence store")
+                base = None
+            if base is not None:
+                for topic_id in topic_ids:
+                    payload = base.evidence_payload(topic_id)
+                    if payload is not None:
+                        evidence[topic_id] = payload
+
+        body = user_pdf.build_document_v2(reading.overview_payload(), data,
+                                          nodes=nodes, evidence=evidence)
+        try:
+            blob = pdf.build(body)
+        except pdf.PdfError as exc:
+            raise _PdfBuildError(400, "invalid_request", _MSG[lang]["pdf_empty"]) from exc
+        except Exception as exc:  # noqa: BLE001 - a layout/font failure must degrade, never 500
+            raise _PdfBuildError(502, "pdf", _MSG[lang]["pdf_fail"]) from exc
+        return blob, str(reading.framework or "")
+
     def _render_report_pdf(data: dict, lang: str) -> tuple[bytes, str]:
         """Compose the document for ``data`` and render it to PDF bytes.
 
@@ -1536,16 +1623,21 @@ def register_api(bp) -> None:
         pipeline. Two routes each doing their own compose is exactly how a page on NEW and a PDF on
         OLD ship together unnoticed (§3, §4, §9) — one builder means they cannot disagree.
 
-        **Which document depends on which page the reader is on**, and that is the point. With the
-        user-reading presentation live — production's state — the export is that reading, section for
-        section (:func:`_render_user_reading_pdf`). With it off, the page *is* the technical
-        presentation and the export stays the technical report, unchanged. One rule, read once:
-        export what is on screen.
+        **Which document depends on which page the reader is on**, and that is the point. With
+        ``READING_STRUCTURE_V2`` authoritative — production's state — the export is the V2 reading as
+        the reader currently has it open (:func:`_render_user_reading_v2_pdf`). With only the
+        user-reading presentation live the export is that reading, section for section
+        (:func:`_render_user_reading_pdf`). With both off, the page *is* the technical presentation
+        and the export stays the technical report, unchanged. One rule, read once: export what is on
+        screen. The order of these three branches is the same order ``fate_reader.index()`` picks a
+        template in, so the file and the page cannot land on different structures.
 
         Raises :class:`_PdfBuildError` carrying the HTTP shape the caller should report.
         """
         if not pdf.is_available():
             raise _PdfBuildError(503, "unavailable", _MSG[lang]["pdf_off"])
+        if authority.reading_structure_v2_enabled():
+            return _render_user_reading_v2_pdf(data, lang)
         if authority.user_reading_ui_enabled():
             blob, framework = _render_user_reading_pdf(data, lang)
             if blob:
@@ -1594,10 +1686,16 @@ def register_api(bp) -> None:
         """Render the reading the reader is looking at as a PDF file and return it as a download.
 
         Body: ``{ title, subtitle, note?, noteLabel?, footer?, chartCaption?, sections: [{title,
-        lines: [...]}], chart?, chartData?, year?, lang }``. ``chart`` is an optional
-        ``data:image/png;base64,…`` URL drawn on a page of its own, ``chartData`` is the chart object
-        itself — the one field the document is actually composed from — and ``year`` is the viewing
-        year the page is showing, so the export cannot land on a different one.
+        lines: [...]}], chart?, chartData?, year?, openNodeIds?, openTopicIds?, lang }``. ``chart``
+        is an optional ``data:image/png;base64,…`` URL drawn on a page of its own, ``chartData`` is
+        the chart object itself — the one field the document is actually composed from — and ``year``
+        is the viewing year the page is showing, so the export cannot land on a different one.
+
+        ``openNodeIds`` and ``openTopicIds`` are how a lazily-loaded page says what it is *currently
+        showing*: under ``READING_STRUCTURE_V2`` the reader has fetched only the nodes they opened,
+        and the file is those and nothing else. They name ids, never content — the document's words
+        are always the server's (see :func:`_render_user_reading_v2_pdf`). Sent by a V1 page they are
+        simply unused.
 
         **The document is chosen here, by the same router the page uses**, never by the posted rows.
         With the user-reading presentation live the file is that reading, in the page's own order;

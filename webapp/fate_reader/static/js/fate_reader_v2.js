@@ -18,12 +18,16 @@
   "use strict";
 
   const $ = (id) => document.getElementById(id);
-  const API = "/fate_reader/api";
+  const BASE = "/fate_reader";
+  const API = BASE + "/api";
 
   const state = {
     chart: null,
+    birth: null,
     viewYear: 0,
     readingId: "",
+    pdfEnabled: false,  // /fate_reader/config `pdf`: the server-side renderer is available
+    pdfFile: null,      // {file, key} — a generated PDF, and the chart it belongs to
     nodes: new Map(),   // nodeId -> payload, per reading
     pending: new Map(), // nodeId -> in-flight promise, so a double tap is one request
     sectionPlan: null,  // §57 — server-owned, read once at boot; see loadSectionPlan()
@@ -433,7 +437,12 @@
           body,
           `Dựng ${label}`,
           () => loadNode(nodeId),
-          (payload) => { renderNode(payload, body, wrap); body.dataset.loaded = "1"; },
+          (payload) => {
+            renderNode(payload, body, wrap);
+            // The export reads these two attributes and nothing else — see `openNodeIds`.
+            body.dataset.nodeId = nodeId;
+            body.dataset.loaded = "1";
+          },
           nodeFailText,
         );
         button.disabled = false;
@@ -491,6 +500,7 @@
     steps.count(0, topicIds.length);
 
     const blocks = [];
+    const landed = [];
     let failed = 0;
     for (const topicId of topicIds) {
       stepRunning(steps, stepId(topicId));
@@ -500,6 +510,7 @@
         });
         stepDone(steps, stepId(topicId), payload.title || payload.topicTitle);
         blocks.push(payload);
+        landed.push(topicId);
       } catch (error) {
         stepFailed(steps, stepId(topicId));
         failed += 1;
@@ -532,6 +543,9 @@
     if (failed) {
       body.appendChild(el("p", "frv2-status", "Một phần cơ sở kỹ thuật chưa tải được."));
     }
+    // Only the topics that actually rendered. A panel the reader cannot see must not be exported,
+    // and one that failed to land is exactly that.
+    body.dataset.topicIds = landed.join(",");
     body.dataset.loaded = "1";
   }
 
@@ -605,7 +619,11 @@
           body,
           `Dựng luận giải chi tiết cho ${nodeLabel(card.title, article)}`,
           () => loadNode(detail.nodeId),
-          (payload) => { renderNode(payload, body, article); body.dataset.loaded = "1"; },
+          (payload) => {
+            renderNode(payload, body, article);
+            body.dataset.nodeId = detail.nodeId;
+            body.dataset.loaded = "1";
+          },
           nodeFailText,
         );
         button.disabled = false;
@@ -669,17 +687,28 @@
       // The current decade is already on the page — never fetched, never duplicated beneath itself.
       slot.hidden = true;
       slot.textContent = "";
+      slot.dataset.nodeId = "";
+      delete slot.dataset.loaded;
       const card = document.getElementById("frv2-card-period-" + entry.index);
       if (card) card.scrollIntoView({ block: "nearest" });
       return;
     }
     slot.hidden = false;
+    slot.dataset.nodeId = "";
+    delete slot.dataset.loaded;
     button.disabled = true;
     await loadNamed(
       slot,
       `Dựng luận giải đại vận ${entry.ageLabel} tuổi (${entry.yearLabel})`,
       () => loadNode(entry.cardNodeId),
-      (payload) => { slot.textContent = ""; slot.appendChild(renderCard(payload.card || {})); },
+      (payload) => {
+        slot.textContent = "";
+        slot.appendChild(renderCard(payload.card || {}));
+        // One đại vận at a time: the slot replaces whatever was in it, so the export sees exactly
+        // the one on screen rather than every one the reader has ever tapped.
+        slot.dataset.nodeId = entry.cardNodeId;
+        slot.dataset.loaded = "1";
+      },
       (error) => (error && error.status === 409
         ? "Bản đọc đã thay đổi. Hãy lập lại lá số."
         : "Không tải được đại vận này."),
@@ -810,6 +839,9 @@
     state.readingId = payload.readingId;
     state.nodes = new Map();
     state.pending = new Map();
+    // The export block depends only on the chart and the renderer's availability, so it is settled
+    // here rather than at the end of a paint that has two shapes (checklist and single-pass).
+    updateExportUI();
 
     const identity = (payload.khoi0 || {}).birth || {};
     $("fru-identity-sub").textContent =
@@ -847,6 +879,219 @@
     screen("reading");
     window.scrollTo(0, 0);
     paintSections(payload, steps, jobs, 0, done, total);
+  }
+
+  // --- take the reading away: the PDF export ------------------------------------------------------
+  //
+  // The control was on V1's reading and did not survive the cutover to this structure — the fourth
+  // capability a presentation change has removed without removing any code. `/api/export-pdf` and
+  // the renderer kept working the whole time; this page simply had no button that called them.
+  //
+  // What is different here, and it is the point of the task: this page does not hold the whole
+  // reading. It arrives with level 1 and fetches a node at a time, so exporting "the reading" would
+  // hand the reader pages they have never seen. Instead the file is **what is open right now**, and
+  // this file's only job in deciding that is to say which node ids are on screen. Every word in the
+  // document is still composed on the server from the chart — the browser chooses the subset, never
+  // the content, exactly as `sections: []` has always said.
+
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+  /** True while every ancestor up to the reading is unhidden — i.e. the reader can see this. */
+  function onScreen(node) {
+    for (let el = node; el && el !== document.body; el = el.parentElement) {
+      if (el.hidden) return false;
+    }
+    return true;
+  }
+
+  /**
+   * The nodes the reader currently has open, in the order the page shows them.
+   *
+   * Read off the DOM rather than off `state.nodes`, and the difference matters: `state.nodes` is a
+   * cache of everything ever fetched, including a card the reader has since collapsed and a đại vận
+   * the timeline slot has replaced. Neither is on screen, so neither belongs in the file.
+   */
+  function openNodeIds() {
+    const out = [];
+    document.querySelectorAll("#frv2-main [data-node-id]").forEach((node) => {
+      const id = node.dataset.nodeId;
+      if (!id || node.dataset.loaded !== "1" || !onScreen(node)) return;
+      if (out.indexOf(id) === -1) out.push(id);
+    });
+    return out;
+  }
+
+  /** The level-3 evidence panels that are open, by topic id. Same rule, different endpoint. */
+  function openTopicIds() {
+    const out = [];
+    document.querySelectorAll("#frv2-main [data-topic-ids]").forEach((node) => {
+      if (node.dataset.loaded !== "1" || !onScreen(node)) return;
+      (node.dataset.topicIds || "").split(",").forEach((id) => {
+        const value = id.trim();
+        if (value && out.indexOf(value) === -1) out.push(value);
+      });
+    });
+    return out;
+  }
+
+  function exportKey() {
+    const b = state.birth;
+    if (!b) return "";
+    return [b.year, b.month, b.day, b.hour, b.gender, b.viewYear].join("|");
+  }
+
+  function pdfFileName() {
+    const b = state.birth || {};
+    if (!b.year) return "fate-reader.pdf";
+    return "fate-reader-" + b.year + "-" + pad2(b.month) + "-" + pad2(b.day) + ".pdf";
+  }
+
+  function pdfStatus(message, isError) {
+    const node = $("frv2-pdf-status");
+    if (!node) return;
+    node.textContent = message || "";
+    node.hidden = !message;
+    node.classList.toggle("fru-status-err", !!isError);
+  }
+
+  function showPdfActions(on) {
+    const share = $("frv2-pdf-share");
+    const download = $("frv2-pdf-download");
+    if (share) share.hidden = !on;
+    if (download) download.hidden = !on;
+  }
+
+  function updateExportUI() {
+    const section = $("frv2-export");
+    if (!section) return;
+    section.hidden = !(state.pdfEnabled && state.chart);
+    // A generated file belongs to the reading it was made from; once a different chart is showing it
+    // is somebody else's document, so it is dropped rather than offered.
+    if (state.pdfFile && state.pdfFile.key !== exportKey()) {
+      state.pdfFile = null;
+      showPdfActions(false);
+      pdfStatus("");
+    }
+  }
+
+  function saveBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // Sharing the *file*, not a link to it: `a.download` on a `blob:` URL leaves iOS holding a URL
+  // that means nothing outside the tab that minted it, so a recipient opens a blank page.
+  function makePdfFile(blob, name) {
+    try {
+      return new File([blob], name, { type: "application/pdf" });
+    } catch (error) {
+      return null; // no File constructor — the download fallback still works
+    }
+  }
+
+  function canSharePdf(file) {
+    if (!file || !navigator.share || !navigator.canShare) return false;
+    try {
+      return !!navigator.canShare({ files: [file] });
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function sharePdf(auto) {
+    const entry = state.pdfFile;
+    if (!entry || !entry.file) return;
+    let attempt;
+    try {
+      attempt = navigator.share({ files: [entry.file] });
+    } catch (error) {
+      attempt = Promise.reject(error);
+    }
+    attempt.then(() => pdfStatus("Đã chia sẻ file PDF.")).catch((error) => {
+      // `auto` is the attempt made straight after generating, which iOS may refuse because the tap
+      // that started it is a round trip ago. Not worth showing: the Share button is on screen.
+      if (auto || (error && error.name === "AbortError")) {
+        pdfStatus("File PDF đã sẵn sàng.");
+        return;
+      }
+      saveBlob(entry.file, entry.file.name || pdfFileName());
+      pdfStatus("Không chia sẻ được, đã tải file về máy.", true);
+    });
+  }
+
+  async function exportPdf() {
+    if (!state.chart) return;
+    const button = $("frv2-pdf-export");
+    const note = $("frv2-pdf-note");
+    if (button) button.disabled = true;
+    state.pdfFile = null;
+    showPdfActions(false);
+    pdfStatus("Đang tạo file PDF… việc này mất khoảng 10–20 giây.");
+
+    const request = {
+      title: "Lá số của bạn",
+      subtitle: $("fru-identity-sub") ? $("fru-identity-sub").textContent : "",
+      note: note ? note.value : "",
+      noteLabel: "Lời nhắn",
+      chartCaption: "Lá số",
+      // Never rows. The server composes the document; this only names the subset on screen.
+      sections: [],
+      chartData: state.chart,
+      year: state.viewYear,
+      openNodeIds: openNodeIds(),
+      openTopicIds: openTopicIds(),
+      lang: "vi",
+    };
+
+    try {
+      // A binary response, so this cannot go through `postJSON`: the body is the file itself, while
+      // an error still arrives as JSON — which is what the ok check separates.
+      const response = await fetch(API + "/export-pdf", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.message || "Chưa tạo được file PDF.");
+      }
+      const blob = await response.blob();
+      const name = pdfFileName();
+      const file = makePdfFile(blob, name);
+      if (canSharePdf(file)) {
+        state.pdfFile = { file, key: exportKey() };
+        showPdfActions(true);
+        pdfStatus("File PDF đã sẵn sàng.");
+        sharePdf(true); // while the browser still counts the export tap as the gesture
+      } else {
+        saveBlob(blob, name);
+        pdfStatus("Đã tải file PDF về máy.");
+      }
+    } catch (error) {
+      pdfStatus((error && error.message) || "Chưa tạo được file PDF.", true);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  /** The renderer is a deployment capability, so the control appears only where it can work. */
+  async function loadCapabilities() {
+    try {
+      const response = await fetch(BASE + "/config", { credentials: "same-origin" });
+      if (!response.ok) return;
+      const cfg = await response.json();
+      state.pdfEnabled = !!(cfg && cfg.pdf);
+    } catch (error) {
+      state.pdfEnabled = false; // a capability that cannot be confirmed stays off, never guessed
+    }
+    updateExportUI();
   }
 
   // --- boot ---------------------------------------------------------------------------------------
@@ -904,6 +1149,7 @@
       stepRunning(steps, "chart");
       const chartResponse = await postJSON("/chart", birth);
       state.chart = chartResponse.chart || chartResponse;
+      state.birth = birth;
       state.viewYear = birth.viewYear;
       stepDone(steps, "chart");
       steps.count(1, total);
@@ -928,6 +1174,20 @@
     $("fru-form").addEventListener("submit", submit);
     $("fru-error-back").addEventListener("click", () => screen("form"));
     $("fru-back").addEventListener("click", () => screen("form"));
+    const exportButton = $("frv2-pdf-export");
+    if (exportButton) exportButton.addEventListener("click", exportPdf);
+    const shareButton = $("frv2-pdf-share");
+    if (shareButton) shareButton.addEventListener("click", () => sharePdf(false));
+    const downloadButton = $("frv2-pdf-download");
+    if (downloadButton) {
+      downloadButton.addEventListener("click", () => {
+        const entry = state.pdfFile;
+        if (!entry || !entry.file) return;
+        saveBlob(entry.file, entry.file.name || pdfFileName());
+        pdfStatus("Đã tải file PDF về máy.");
+      });
+    }
+    loadCapabilities();
     loadSectionPlan();
   });
 })();

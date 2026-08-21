@@ -125,6 +125,43 @@
         {# PHẦN 1–3 — rendered as collapsed cards; every deeper level is fetched on demand. #}
         <div id="frv2-parts"></div>
 
+        {# Take the reading away with you. Restored here because the V2 cutover moved the reader off
+           the page that had it: nothing about the export broke, /api/export-pdf and the renderer
+           kept working and /fate_reader/config kept reporting `pdf: true`, but the only page with a
+           control that called it was the V1 reading, and with READING_STRUCTURE_V2 authoritative
+           nobody is served that page any more. Same markup and same stylesheet as V1's block, so
+           this is the control coming back rather than a second one being built.
+
+           At the foot of the reading, where it was asked for and where it belongs: a reading is
+           exported once it has been read. Hidden until /fate_reader/config says the server-side
+           renderer exists, so a deployment without it shows nothing rather than a button that
+           cannot work. #}
+        <section class="fru-export frv2-export" id="frv2-export" hidden
+                 aria-labelledby="frv2-export-title">
+          <h2 class="fru-export-title" id="frv2-export-title">Lưu lại &amp; chia sẻ</h2>
+          <div class="fru-export-block">
+            <h3 class="fru-export-h">Xuất file PDF</h3>
+            {# The lede states the one rule the file obeys, because it is the difference a reader
+               can act on: open what you want kept, then export. #}
+            <p class="fru-export-lede">
+              File PDF chứa đúng những phần đang hiển thị trên màn hình. Phần nào bạn chưa mở ra đọc
+              thì không có trong file.
+            </p>
+            <label class="fru-sr" for="frv2-pdf-note">Lời nhắn in kèm trong file (không bắt buộc)</label>
+            <textarea class="fru-input fru-export-note" id="frv2-pdf-note" rows="2" maxlength="500"
+                      placeholder="Vài dòng ghi chú in kèm trong file PDF…"></textarea>
+            <div class="fru-export-actions">
+              <button class="fru-btn fru-btn-primary" type="button" id="frv2-pdf-export">Tạo file PDF</button>
+              {# Web Share Level 2 hands the messaging app the *bytes*. Hidden until there is a file
+                 to share, and only where the platform will actually take a PDF. #}
+              <button class="fru-btn" type="button" id="frv2-pdf-share" hidden>Chia sẻ file PDF</button>
+              <button class="fru-btn" type="button" id="frv2-pdf-download" hidden>Tải về máy</button>
+            </div>
+            <p class="fru-status fru-export-status" id="frv2-pdf-status" role="status"
+               aria-live="polite" hidden></p>
+          </div>
+        </section>
+
         {# §18 — method and sources behind **one** entry, at the foot of the reading rather than in
            the reading. Not in the header: the platform sign-in pill is `position: fixed` in the
            top-right corner of every app (`.auth-fixed`) and covers that whole strip, so a control
