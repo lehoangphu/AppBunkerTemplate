@@ -29,7 +29,7 @@ sys.path.insert(0, WEBAPP)
 
 os.environ.setdefault("FATE_READER_NEW_FRAMEWORK", "1")
 
-from fate_reader import authority, composition, tuvi  # noqa: E402
+from fate_reader import authority, composition, periods, tuvi  # noqa: E402
 from fate_reader import cards  # noqa: E402
 from fate_reader import user_copy  # noqa: E402
 from fate_reader import user_reading as ur  # noqa: E402
@@ -209,7 +209,16 @@ def main() -> int:
 
     # -- 8. §18–§21/§50/M7 — the current period is prioritised -------------------------------------
     tl = payload["decadeTimeline"]
-    check(28, "timeline holds every decade (§18)", len(tl["entries"]) == 12, str(len(tl["entries"])))
+    # §18 asked the timeline to hold every decade, and it did until the reading was given a
+    # presentation cap (``periods.READING_DECADE_LIMIT``): the đại vận past the eighth run to age
+    # ninety and beyond and were being shown because they exist, not because anyone asked for them.
+    # The property that still matters is that the timeline holds every decade the reading presents
+    # and never silently loses one, so it is stated against the same source the reading trims with.
+    expected = len(periods.presented_decade_positions(
+        periods.tuvi_decades(chart), periods.decade_covering_year(chart, 2026)))
+    check(28, "timeline holds every decade the reading presents (§18)",
+          len(tl["entries"]) == expected == periods.READING_DECADE_LIMIT,
+          f"{len(tl['entries'])} of {len(periods.tuvi_decades(chart))} on the chart")
     current = [e for e in tl["entries"] if e["isCurrent"]]
     check(29, "exactly one decade is marked current (M7)", len(current) == 1)
     check(30, "current decade is 33–42 / 2019–2028 for the fixture",

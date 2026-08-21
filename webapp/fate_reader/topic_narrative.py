@@ -896,16 +896,45 @@ def plan_topic(chart: dict, topic_id: str,
 
 
 def plan_period(chart: dict, period_kind: str, palaces: tuple[str, ...],
-                claim_ids_by_rule: dict[str, tuple[str, ...]] | None = None) -> TopicNarrativePlan:
+                claim_ids_by_rule: dict[str, tuple[str, ...]] | None = None,
+                *, lead_palace: str = "") -> TopicNarrativePlan:
     """§19/§20 — a period gets one thesis too, and the activation list stays at level 3.
 
     Period activation *is* the ranking input §4 asks for: only firings on the activated palaces are
     considered at all, so a decade cannot be given a theme from a palace it does not touch.
+
+    ``lead_palace`` is the period's **own** cung — the đại vận Mệnh, the first entry of the engine's
+    activation list. It re-orders the candidates; it never adds one, so §20's gate is untouched and a
+    period still cannot say anything the natal reading would not.
+
+    Why it is not optional in practice
+    ----------------------------------
+
+    A đại vận activates its own palace *and its tam phương tứ chính*, and a triad is shared by the
+    palaces four apart on the board: the decade on Mệnh and the decade on Tài Bạch touch the very
+    same four cung. With the palaces as an unordered set, ``plan_period`` was therefore handed
+    identical input for up to four of a chart's twelve decades and returned the identical paragraph
+    — measured at similarity **1.000**, sixteen colliding pairs across three charts. That was
+    invisible while only the current decade had a reading; the moment every decade has one, it is
+    the reader seeing the same "luận giải" word for word under three different age ranges.
+
+    Leading with the period's own cung removes it — **0 colliding pairs across 14 charts × 12
+    decades** — and it is what the doctrine already says: a đại vận is read from the palace it runs
+    on, then from what that palace sees. It is a two-step preference, because one step was not
+    enough: dimension affinity alone still left collisions where two palaces declared the same
+    dimensions (2 pairs / 14 charts), so a theme whose *leading firing* actually fired on this
+    decade's own cung is preferred outright, and affinity breaks the ties beneath it.
     """
     evaluated = pi.evaluate(chart)
     firings = [f for f in evaluated if f.palace in palaces and not f.rule.is_modifier]
     modifiers = [f for f in evaluated if f.palace in palaces and f.rule.is_modifier]
-    themes = rank_themes(firings, frozenset())
+    own = [f for f in firings if f.palace == lead_palace] if lead_palace else []
+    affinity = frozenset(ps.ordered_dimensions(own)) if own else frozenset()
+    themes = rank_themes(firings, affinity)
+    if lead_palace:
+        # A stable sort, so everything the rank tuple decided survives underneath it and only the
+        # "whose cung is this?" question is answered first.
+        themes = sorted(themes, key=lambda t: 0 if t.lead_palace == lead_palace else 1)
     subject = PERIOD_SUBJECT.get(period_kind, "Giai đoạn này")
     cross = {"verdict": product_crosscheck.VERDICT_NO_CLEAR_SIGNAL, "verdictVi": "",
              "line": "", "baziRuleIds": [], "tuviRuleIds": [], "sharedDimensions": []}

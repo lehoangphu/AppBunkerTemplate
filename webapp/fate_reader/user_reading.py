@@ -469,6 +469,14 @@ class UserReading:
     methodology_access: dict
     #: Level 3, built but not shipped with the overview. Keyed by topic id.
     evidence: dict = field(default_factory=dict)
+    #: One approved reading per **presented** đại vận, keyed by its 1-based position on the timeline.
+    #:
+    #: Deliberately *not* in :meth:`user_payload`. Every decade now has a real luận giải, and putting
+    #: eight of them in the arrival payload is precisely the level-2 body the V2 structure exists to
+    #: keep out of it — :mod:`fate_reader.reading_v2` reads this off the model and publishes each one
+    #: as a node the reader taps for. ``current_decade`` is the same object as ``[current position]``,
+    #: not a copy, so the open card and the tapped card can never disagree.
+    decade_details: dict = field(default_factory=dict)
     #: The card feed — every card a reader can see, already collapsed, in one flat list. Ordered and
     #: grouped by :attr:`sections`, which holds ids rather than cards so a card can appear in exactly
     #: one place and the client cannot accidentally render one twice.
@@ -1404,16 +1412,40 @@ def _identity(chart: dict, decades, current, year: int) -> dict:
     }
 
 
-def _decade_timeline(report: dict, ctx, decades, current, year: int) -> tuple[dict, dict]:
-    """§18–§21, §50–§51 — timeline first, current decade expanded, the rest collapsed."""
+def _decade_timeline(report: dict, ctx, decades, current, year: int) -> tuple[dict, dict, dict]:
+    """§18–§21, §50–§51 — timeline first, current decade expanded, the rest collapsed.
+
+    Returns ``(timeline, current_detail, details_by_position)``.
+
+    Two things changed here, and they are related:
+
+    **The reading presents :data:`fate_reader.periods.READING_DECADE_LIMIT` đại vận, not all
+    twelve.** The cap is applied to what is *presented*, never to what is computed: the engine still
+    builds every decade, the audit document still carries all of them, and nothing under this module
+    knows the limit exists. So a period that is not shown is absent from the reading, not missing
+    from the chart.
+
+    **Every presented decade gets its own reading, not only the current one.** It used to be that
+    ``_period_blocks`` — the machinery that turns a period's activated palaces into an approved
+    thesis — was run for the current decade and for nothing else, so eleven of the twelve carried a
+    frame ("Giai đoạn X chạy trên cung Y") and a pointer where their luận giải belongs. That was
+    defensible when a decade nobody is in was one tap behind a timeline tick; it is not what a reader
+    tapping a tick is asking for, and it is the thing this change fixes. The blocks are deterministic
+    — rule firings, no model call — so doing it for eight costs eight dictionary walks, not eight
+    round trips.
+    """
     section, subs = _subsections(report, cr.SECTION_DECADE, ())
     by_number = {sub.number: sub for sub in subs}
     entries: list[dict] = []
     current_detail: dict = {}
+    details: dict[int, dict] = {}
+    presented = periods.presented_decade_positions(decades, current)
 
     for index, period in enumerate(decades, start=1):
         sub = by_number.get(f"7.{index}")
         if sub is None:
+            continue
+        if index not in presented:
             continue
         claims = _claims(ctx, [sub])
         is_current = bool(current and period.index == current.index)
@@ -1441,41 +1473,54 @@ def _decade_timeline(report: dict, ctx, decades, current, year: int) -> tuple[di
         }
         entries.append(entry)
 
+        # One decade, read the one way — the current one differs by *label and badge*, not by
+        # whether it was interpreted at all. Keeping a single construction here is what stops the
+        # two drifting apart again: there is no branch in which a decade quietly gets less.
+        title = ("Giai đoạn hiện tại" if is_current
+                 else f"Đại vận {int(period.start_age)}–{int(period.end_age)} tuổi")
+        topic = TopicDef("current-decade" if is_current else f"decade-{index}", title,
+                         "Mười năm bạn đang ở trong, và những cung mà cấu trúc giai đoạn này "
+                         "chạm tới." if is_current
+                         else "Mười năm này trên lá số, và những cung mà cấu trúc giai đoạn này "
+                              "chạm tới.",
+                         cr.SECTION_DECADE, (f"7.{index}",))
+        _user_prose, method_prose = _prose_split([sub])
+        bazi, bazi_moved = _bazi_block([sub])
+        period_blocks, period_trace = _period_blocks(
+            ctx.chart, product_synthesis.PERIOD_DECADE, title, [sub], claims, areas,
+            lead_palace=period.label)
+        detail = {
+            "id": "current-decade" if is_current else f"decade-{index}",
+            "index": index,
+            "isCurrent": is_current,
+            "title": title,
+            "ageLabel": f"{int(period.start_age)}–{int(period.end_age)} tuổi",
+            "yearLabel": f"{period.start_year_inclusive}–{period.end_year_inclusive}",
+            "takeaway": (period_blocks.get("summary")
+                         or _takeaway(topic, [sub], claims)),
+            "overview": _overview(topic, [sub], claims,
+                                  skip_licensed=bool(period_blocks.get("luanGiai"))),
+            "luanGiai": period_blocks.get("luanGiai", []),
+            "matThuan": period_blocks.get("matThuan", []),
+            "diemCanLuuY": period_blocks.get("diemCanLuuY", []),
+            "thucHanh": period_blocks.get("thucHanh", []),
+            "activatedTitle": "Các lĩnh vực được kích hoạt",
+            "activated": areas,
+            "noiGon": (list(period_blocks["summary_lines"])
+                       if period_blocks.get("summary_lines")
+                       else _noi_gon(topic, [sub], claims, structure=tuple(areas[:2]))),
+            "bazi": bazi,
+            "statusNote": _status_note([sub]),
+            "evidenceLabel": "Xem cơ sở đại vận",
+            # §13 — the layer mechanics and the ruleset's own limits, kept for level 3.
+            "methodNotes": method_prose + areas_moved + bazi_moved,
+            "trace": {"claimIds": [c.claim_id for c in claims],
+                      "sourceSectionId": section.section_id, "sourceRefs": [sub.number],
+                      **period_trace},
+        }
+        details[index] = detail
         if is_current:
-            topic = TopicDef("current-decade", "Giai đoạn hiện tại",
-                             "Mười năm bạn đang ở trong, và những cung mà cấu trúc giai đoạn này "
-                             "chạm tới.", cr.SECTION_DECADE, (f"7.{index}",))
-            _user_prose, method_prose = _prose_split([sub])
-            bazi, bazi_moved = _bazi_block([sub])
-            period_blocks, period_trace = _period_blocks(
-                ctx.chart, product_synthesis.PERIOD_DECADE, "Giai đoạn hiện tại", [sub], claims, areas)
-            current_detail = {
-                "id": "current-decade",
-                "title": "Giai đoạn hiện tại",
-                "ageLabel": f"{int(period.start_age)}–{int(period.end_age)} tuổi",
-                "yearLabel": f"{period.start_year_inclusive}–{period.end_year_inclusive}",
-                "takeaway": (period_blocks.get("summary")
-                             or _takeaway(topic, [sub], claims)),
-                "overview": _overview(topic, [sub], claims,
-                                      skip_licensed=bool(period_blocks.get("luanGiai"))),
-                "luanGiai": period_blocks.get("luanGiai", []),
-                "matThuan": period_blocks.get("matThuan", []),
-                "diemCanLuuY": period_blocks.get("diemCanLuuY", []),
-                "thucHanh": period_blocks.get("thucHanh", []),
-                "activatedTitle": "Các lĩnh vực được kích hoạt",
-                "activated": areas,
-                "noiGon": (list(period_blocks["summary_lines"])
-                           if period_blocks.get("summary_lines")
-                           else _noi_gon(topic, [sub], claims, structure=tuple(areas[:2]))),
-                "bazi": bazi,
-                "statusNote": _status_note([sub]),
-                "evidenceLabel": "Xem cơ sở đại vận",
-                # §13 — the layer mechanics and the ruleset's own limits, kept for level 3.
-                "methodNotes": method_prose + areas_moved + bazi_moved,
-                "trace": {"claimIds": [c.claim_id for c in claims],
-                          "sourceSectionId": section.section_id, "sourceRefs": [sub.number],
-                          **period_trace},
-            }
+            current_detail = detail
 
     timeline = {
         "id": "decades",
@@ -1484,12 +1529,19 @@ def _decade_timeline(report: dict, ctx, decades, current, year: int) -> tuple[di
         "entries": entries,
         "currentIndex": current.index if current else 0,
         "openLabel": "Xem giai đoạn →",
+        # How many đại vận the chart actually has, beside how many are presented. Carried rather
+        # than recomputed so a sentence about the span can be truthful about both without the
+        # presentation layer having to reach back to the engine — see
+        # ``reading_v2.TPL_DECADE_SPAN_LIMITED``.
+        "decadeCount": len(decades),
+        "presentedCount": len(entries),
     }
-    return timeline, current_detail
+    return timeline, current_detail, details
 
 
 def _period_blocks(chart: dict, period_kind: str, label: str, subs, claims,
-                   areas: list[str] | None = None) -> tuple[dict, dict]:
+                   areas: list[str] | None = None,
+                   lead_palace: str = "") -> tuple[dict, dict]:
     """§19/§20/§28/§29 — a period read from the natal meanings of the palaces it activates.
 
     The palaces come from the section's own activation record, so this never derives a period
@@ -1507,6 +1559,14 @@ def _period_blocks(chart: dict, period_kind: str, label: str, subs, claims,
     is the same problem the topics had one layer up: a decade touching four palaces produced four
     unrelated readings side by side. The activation list keeps its place — it is still rendered in
     full under **Các lĩnh vực được kích hoạt** — but it is no longer the reading.
+
+    ``lead_palace`` is the period's own cung, and it is the *first* entry of ``areas`` because the
+    engine writes it there as "X (cung chính của giai đoạn)". It is passed through to
+    :func:`fate_reader.topic_narrative.plan_period`, which documents why a period read from an
+    unordered palace set returns the same paragraph for every decade sharing a tam phương. Defaulting
+    it to the activation list's own first palace keeps the caller from having to know that, and
+    leaving it empty (the annual section, which has no governing cung) restores the previous
+    behaviour exactly.
     """
     palaces = tuple(dict.fromkeys(
         area.split(" (", 1)[0].strip() for area in (areas or []) if area
@@ -1519,7 +1579,8 @@ def _period_blocks(chart: dict, period_kind: str, label: str, subs, claims,
         rule_id = getattr(claim, "rule_id", "")
         if rule_id:
             by_rule[rule_id] = by_rule.get(rule_id, ()) + (claim.claim_id,)
-    plan = topic_narrative.plan_period(chart, period_kind, palaces, by_rule)
+    plan = topic_narrative.plan_period(chart, period_kind, palaces, by_rule,
+                                       lead_palace=lead_palace)
     if plan.is_empty:
         return {}, {}
     blocks = {
@@ -2060,7 +2121,8 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
         evidence[topic.topic_id] = block
         (primary_cards if topic.primary else secondary_cards).append(card)
 
-    timeline, current_decade = _decade_timeline(doc, ctx, decades, current, view_year)
+    timeline, current_decade, decade_details = _decade_timeline(doc, ctx, decades, current,
+                                                                view_year)
     current_year_card = _current_year(doc, ctx, current, view_year)
     identity = _identity(chart, decades, current, view_year)
 
@@ -2151,6 +2213,7 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
         bazi_access=_bazi_access(chart),
         methodology_access=_methodology(doc, chart),
         evidence=evidence,
+        decade_details=decade_details,
     )
     reading.evidence["decades"] = _evidence_block(
         "Đại vận", _subsections(doc, cr.SECTION_DECADE, ())[1],
@@ -2170,6 +2233,19 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
     # The moved sentences have reached level 3; they must not also travel in the level-1/2 payload.
     # ``reader_text`` walks the payload, so leaving them here would make the §17 lint count text the
     # UI never renders — an audit that fails for a reason a reader could not possibly experience.
+    #
+    # Every presented decade now produces method prose, not just the current one, and each
+    # non-current decade's card points at the ``decades`` evidence block — so that is where its
+    # method notes go. Dropping them instead would lose §13's layer mechanics for seven decades out
+    # of eight, and leaving them on the detail would smuggle level-3 text into a level-2 node.
+    other_method: list[str] = []
+    for detail in decade_details.values():
+        notes = detail.pop("methodNotes", None)
+        if notes and detail is not current_decade:
+            other_method.extend(notes)
+    if other_method:
+        reading.evidence["decades"]["method"] = _dedupe(
+            list(reading.evidence["decades"].get("method", [])) + other_method)
     current_decade.pop("methodNotes", None)
     current_year_card.pop("methodNotes", None)
 

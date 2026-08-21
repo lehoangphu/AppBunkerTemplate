@@ -106,6 +106,15 @@ LUU_NGUYET = {
 #: module without adding its template here and check 48 fails.
 TPL_DECADE_SPAN = ("Lá số này chia thành {count} đại vận, từ {first_age} tuổi ({first_years}) "
                    "đến {last_age} tuổi ({last_years}).")
+#: The same sentence when the reading presents fewer đại vận than the chart has.
+#:
+#: :data:`fate_reader.periods.READING_DECADE_LIMIT` trims what is *shown*, and the count in the
+#: sentence above is the count of what is shown — so on a twelve-period chart it would have said
+#: "chia thành 8 đại vận", which is a statement about tử vi and it is false. A reading that trims
+#: itself has to say so rather than restate the chart smaller.
+TPL_DECADE_SPAN_LIMITED = ("Lá số này chia thành {total} đại vận; phần luận trình bày {count} đại "
+                           "vận đầu, từ {first_age} tuổi ({first_years}) đến {last_age} tuổi "
+                           "({last_years}).")
 TPL_CURRENT_DECADE = "Bạn đang ở đại vận {age} tuổi ({years}), trọng tâm ở {focus}."
 TPL_RHYTHM_NOTE = "Mỗi đại vận là một nhịp, không phải một dự báo sự kiện."
 TPL_MODIFIERS_WEIGHED = "Đã tính cả: {subjects}."
@@ -143,19 +152,24 @@ TPL_LAYER_YEAR = "Riêng năm {year}: {theme}"
 #: và nội tâm.". The title alone is unambiguous and is what the heading actually says.
 TPL_SEE_SECTION = "Nội dung này được trình bày ở mục {title}."
 
-#: §13/§19 — how a đại vận nobody is living in presents itself.
+#: §13/§19 — how a đại vận the engine could not read presents itself.
 #:
-#: A decade that is not the current one has **no approved reading of its own** in the engine: V1
-#: renders those cards with a single generic blurb ("Bối cảnh của mười năm này trên lá số."), which
-#: is the same sentence on all twelve. The only chart-specific thing available is the natal meaning
-#: of the palace the decade runs on — and that meaning already has a primary home, on the life axis
-#: that owns the palace. So the card frames it as a period and points at the axis, rather than
-#: reprinting the axis's conclusion under a second heading.
+#: This used to be how *every* non-current decade presented itself, because only the current one was
+#: ever run through the period-reading machinery: the other eleven cards carried a frame and a
+#: pointer where their luận giải belonged. They now each get their own approved reading
+#: (:func:`fate_reader.user_reading._decade_timeline`), so these two sentences are the **fallback**
+#: rather than the rule — what a decade says when its activation list yields no palace the product
+#: policy can read, which is the only remaining case in which there is genuinely nothing to say.
+#:
+#: Keeping them is not tidiness. Without a fallback that names the period and points at the axis
+#: owning its palace, such a decade would render an empty card, and an empty card is
+#: indistinguishable from a broken one.
 TPL_PERIOD_THEME = "Giai đoạn {label} chạy trên cung {palace}."
 TPL_PERIOD_OWNER = "Nền của giai đoạn này được luận ở mục {title}."
 
 STRUCTURAL_SENTENCES: tuple[str, ...] = (
-    TPL_DECADE_SPAN, TPL_CURRENT_DECADE, TPL_RHYTHM_NOTE, TPL_MODIFIERS_WEIGHED,
+    TPL_DECADE_SPAN, TPL_DECADE_SPAN_LIMITED, TPL_CURRENT_DECADE, TPL_RHYTHM_NOTE,
+    TPL_MODIFIERS_WEIGHED,
     TPL_PERIOD_PREV, TPL_PERIOD_NOW, TPL_PERIOD_NEXT,
     TPL_LAYER_NATAL, TPL_LAYER_DECADE, TPL_LAYER_YEAR,
     TPL_SEE_SECTION, TPL_PERIOD_THEME, TPL_PERIOD_OWNER,
@@ -459,6 +473,13 @@ def _near(text: str, said: dict[str, str], owner: str, ratio: float = NEAR_RATIO
     holder = said.get(key)
     if holder is not None:
         return holder != owner
+    # ``set_seq2`` once and ``set_seq1`` per candidate: SequenceMatcher indexes its *second* sequence
+    # and reuses that index, so constructing one matcher per pair rebuilt the same index for every
+    # entry in ``said``. This runs over every candidate sentence in the reading against everything
+    # already claimed, and ``said`` grew a lot when all eight đại vận started claiming their
+    # readings — enough to make V2's composition cost more than the whole shared build.
+    matcher = difflib.SequenceMatcher(None)
+    matcher.set_seq2(key)
     for other, other_owner in said.items():
         if other_owner == owner:
             continue
@@ -466,7 +487,12 @@ def _near(text: str, said: dict[str, str], owner: str, ratio: float = NEAR_RATIO
         # reach the ratio, and this runs over every candidate sentence in the reading.
         if abs(len(other) - len(key)) > max(len(other), len(key)) * 0.25:
             continue
-        if difflib.SequenceMatcher(None, other, key).ratio() >= ratio:
+        matcher.set_seq1(other)
+        # Both are documented upper bounds on ``ratio()``, in increasing order of cost, so this is a
+        # pure speedup: anything they reject could not have reached the threshold anyway.
+        if matcher.real_quick_ratio() < ratio or matcher.quick_ratio() < ratio:
+            continue
+        if matcher.ratio() >= ratio:
             return True
     return False
 
@@ -669,8 +695,10 @@ def _rhythm_sources(reading: ur.UserReading, view_year: int) -> list[str]:
     lines: list[str] = []
     if entries:
         first, last = entries[0], entries[-1]
-        lines.append(TPL_DECADE_SPAN.format(
-            count=len(entries),
+        total = int(timeline.get("decadeCount") or len(entries))
+        template = TPL_DECADE_SPAN_LIMITED if total > len(entries) else TPL_DECADE_SPAN
+        lines.append(template.format(
+            count=len(entries), total=total,
             first_age=first.get("ageLabel", ""), first_years=first.get("yearLabel", ""),
             last_age=last.get("ageLabel", ""), last_years=last.get("yearLabel", "")))
     if current:
@@ -1294,11 +1322,21 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
     is what makes 3.1.1…3.1.n contiguous and free of the collision the flat 3.1…3.n scheme had with
     lưu niên and lưu nguyệt (see :data:`PART_3_SECTIONS`).
 
+    ``n`` is the number of periods the reading **presents**, which
+    :data:`fate_reader.periods.READING_DECADE_LIMIT` bounds — not the number the chart has. The
+    entries arrive already trimmed, so nothing here slices and nothing here knows the limit.
+
     **Only the current period's collapsed card is returned for the overview** (§12). Every other
     period's card is a :data:`NODE_PERIOD_CARD` node, fetched when a reader taps its tick on the
     timeline, and its *reading* is a second tap after that. The periods still all exist, are all on
-    the timeline and are all reachable; what changed is that eleven of them are no longer rendered at
-    a reader who asked about now.
+    the timeline and are all reachable; what changed is that the rest are no longer rendered at a
+    reader who asked about now.
+
+    **Every one of them is genuinely read**, current or not: the source is looked up per period from
+    :attr:`fate_reader.user_reading.UserReading.decade_details`. Lazy is about *when* a reading is
+    delivered, and it used to be silently doing double duty as *whether* one existed — a decade the
+    reader tapped opened onto a frame and a cross-reference. Only ``chieu_sau`` stays current-only
+    (§30): a developmental task belongs to the period someone is living in.
     """
     nodes: dict[str, dict] = {}
     said = said if said is not None else {}
@@ -1353,10 +1391,24 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
         timeline_entries.append(item)
 
     current = reading.current_decade or {}
+    # §13/§19, revised — every presented đại vận now carries its own approved reading, so the source
+    # is looked up per period instead of being "the current one, or nothing". The fallback chain is
+    # deliberate and ordered: this decade's own reading, then the current-decade block for the period
+    # that is current (identical object today, kept so a model built by an older caller still works),
+    # then the honest frame below for a decade the engine could not read at all.
+    details = reading.decade_details or {}
     current_index = int(timeline_src.get("currentIndex") or 0)
+    # The current đại vận claims its reading before any other period is composed. Periods are
+    # composed in timeline order, so without this Đ1 would take a shared sentence off 3.1.4 — the one
+    # decade the reader actually arrived on, and the only one whose card is on the overview. Claiming
+    # first is how a section outranks another without the loop having to be reordered.
+    current_number = next((e["number"] for e in timeline_entries if e["isCurrent"]), "")
+    if current_number:
+        _claim(_readable_blocks([current.get("takeaway", "")]
+                                + list(current.get("luanGiai") or [])), said, current_number)
     for entry in timeline_entries:
         is_current = entry["isCurrent"]
-        source = current if is_current else {}
+        source = details.get(entry["index"]) or (current if is_current else {})
         if source:
             owner_key = entry["number"]
             # The collapsed reading comes from ``luanGiai``, not ``overview``. For a topic card V1's
@@ -1413,11 +1465,23 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
         # and V1 renders them as chrome; only V2's fold made them read as the conclusion.
         deep_lines = _readable_blocks([body_source.get("takeaway", "")]
                                       + list(body_source.get("luanGiai") or []))
+        # §3 — one primary home, applied to the period bodies as well as to the card faces. The card
+        # was already filtered this way; the node body was not, because until every đại vận was read
+        # the only body that could collide was the current one's. Now eight of them explain
+        # themselves from natal palace meanings, and two decades on the same tam phương, or a decade
+        # and the axis owning its cung, reach for the identical paragraph. Each period keeps what is
+        # its own and claims it, so the next period cannot say it again.
+        kept = _unsaid(deep_lines, said, owner_key) if deep_lines else []
+        if kept:
+            deep_lines = kept
+            _claim(deep_lines, said, owner_key)
+        else:
+            deep_lines = []
         if not deep_lines:
-            # A decade the reader is not in has no approved reading of its own, so it says what it
-            # runs on and where that is read — the same framing as its card. The alternative is
-            # printing the owning axis's conclusion a second time under a decade heading, which is
-            # exactly the duplication this reset removes.
+            # Only reachable now when the engine could read nothing for this decade at all. It then
+            # says what it runs on and where that is read — the same framing as its card. The
+            # alternative is printing the owning axis's conclusion a second time under a decade
+            # heading, which is exactly the duplication this reset removes.
             deep_lines = list(_dedupe(reading_lines))
         # §30 — the current decade is read as natal baseline → what it activates → what tension
         # becomes louder → what developmental task follows. The first two were already here as the
@@ -1754,6 +1818,15 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
     said: dict[str, str] = {}
     axis_cards, part_2_nodes, bazi_explore = _part_2(chart, base, axes, bazi_cards, said)
     _claim(_portrait_sources(base, axes)[0], said, OVERVIEW_CARDS[0][1])
+    # 1.2 and 1.3 are claimed here for the same reason and by the same rule, and they became
+    # load-bearing when every đại vận started carrying a real reading. A period is read from the
+    # natal meanings of the palaces it activates, so the decade running on Thiên Di explains itself
+    # with the paragraph 1.3 owns, and the decade running on Mệnh with 1.1's — measured at 0.977 and
+    # 0.932 similarity, i.e. the same claim with two primary homes. Claiming before Part 3 is what
+    # makes ownership a declaration rather than an artefact of composition order: Part 1 still
+    # renders them, because ``_near`` never strips a section using its own claim.
+    _claim(_mechanism_sources(chart, axes), said, OVERVIEW_CARDS[1][1])
+    _claim(_environment_sources(chart, base), said, OVERVIEW_CARDS[2][1])
     timeline, period_cards, year_card, part_3_nodes = _part_3(chart, base, view_year, axes, said)
     part_1_cards, part_1_nodes = _part_1(chart, base, axes, view_year, said)
 

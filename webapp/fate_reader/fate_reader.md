@@ -9192,8 +9192,9 @@ KHỐI 0   0.1 dữ liệu sinh + độ tin cậy · 0.2 Mệnh/Thân/Cục/âm 
 PHẦN 1   1.1 chân dung · 1.2 cơ chế · 1.3 môi trường · 1.4 cấu trúc · 1.5 nhịp · 1.6 hai mặt
 PHẦN 2   2.1 con người & nội tâm · 2.2 sự nghiệp & xã hội · 2.3 tài chính & tài sản
          2.4 tình cảm & gia đình · 2.5 sức khỏe & áp lực
-PHẦN 3   3.0 dòng thời gian · 3.1 đại vận (3.1.1…3.1.n, từ PeriodRef) · 3.2 lưu niên · 3.3 lưu nguyệt
+PHẦN 3   3.0 dòng thời gian · 3.1 đại vận (3.1.1…3.1.n, n = periods.READING_DECADE_LIMIT) · 3.2 lưu niên · 3.3 lưu nguyệt
          ↑ on arrival Phần 3 carries 3.0, the **current** đại vận and 3.2 only — see the reset below
+           every đại vận is read; the non-current ones are nodes, one tap from their tick
 ```
 
 Each axis card opens onto: the deep reading → the palaces that carry parts of it → the Bát Tự
@@ -9393,6 +9394,74 @@ two decades carrying the same paragraph is still a real duplicate and must not f
 `STRUCTURE_VERSION` is `FR_READING_STRUCTURE_V2_v2.1` — the payload shape changed (`periods`,
 `sections`), the semantics did not.
 
+### The đại vận section presents eight periods, and reads all of them
+
+Two things were asked for together, and they turn out to be one change: **stop at đại vận 8**, and
+**give every đại vận a luận giải instead of only the current one**.
+
+**The cap is presentation, and it lives in one place.** `periods.READING_DECADE_LIMIT = 8` sits beside
+the period arithmetic, and `periods.presented_decade_positions(decades, current)` returns the 1-based
+positions the reading presents. `user_reading._decade_timeline` is the only caller; everything
+downstream — the timeline ticks, the `3.1.1…3.1.n` numbering, the period cards, the nodes, the PDF —
+counts entries and therefore follows without knowing the limit exists. Nothing under the presentation
+layer changes: the engine still builds all twelve decades, the audit document still carries them, and
+`chart["daiVan"]` and the 12-cung board are untouched. A period that is not presented is *absent from
+the reading*, not missing from the chart.
+
+**The current đại vận is never dropped, even past the limit.** For a reader old enough to be in the
+ninth period, the current-period card, the year's decade layer and the transition block all resolve
+through it, so trimming the far future must not be able to trim the present. `presented_decade_positions`
+adds it back; check 78 drives the whole sweep against exactly that.
+
+Because the reading now shows fewer periods than the chart has, 1.5's span sentence would have said
+"Lá số này chia thành 8 đại vận" — a statement about tử vi, and false. `TPL_DECADE_SPAN_LIMITED` says
+both numbers instead ("chia thành 12 đại vận; phần luận trình bày 8 đại vận đầu, từ … đến …") and is
+declared in `STRUCTURAL_SENTENCES`, so check 48 still sees it as structural rather than invented.
+
+**Every presented decade is now read.** `_period_blocks` — the deterministic machinery that turns a
+period's activated palaces into an approved thesis — used to run for the current decade and nothing
+else, so the other eleven cards carried a frame ("Giai đoạn 33–42 tuổi chạy trên cung Điền Trạch.")
+and a pointer at another section. A reader tapping a tick got a card that names the period and then
+declines to read it. `_decade_timeline` now builds one detail per presented decade into
+`UserReading.decade_details`, and `reading_v2._part_3` looks the source up per period.
+`TPL_PERIOD_THEME`/`TPL_PERIOD_OWNER` survive as the **fallback** for a decade whose activation list
+yields no readable palace, because an empty card is indistinguishable from a broken one.
+
+`decade_details` is deliberately **not** in `user_payload()`. Eight readings in the arrival payload is
+exactly the level-2 body V2 exists to keep out of it; each one is published as a node the reader taps
+for, and the initial payload is unchanged in shape (check 39, check 44). `current_decade` is the same
+object as its entry in `decade_details`, not a copy, so the open card and the tapped card cannot
+disagree. There is no model call anywhere in this: eight decades cost eight rule walks.
+
+#### Two defects this exposed, both real and both measured
+
+**A period read from an unordered palace set gives several decades the identical paragraph.** A đại
+vận activates its own cung *and its tam phương tứ chính*, and a triad is shared by the palaces four
+apart on the board — the decade on Mệnh and the decade on Tài Bạch touch the very same four cung. So
+`plan_period` was handed identical input for up to four of a chart's twelve decades and returned the
+same text at similarity **1.000**: sixteen colliding pairs across three charts. Invisible while one
+decade was read; the headline defect the moment they all are.
+
+`plan_period` therefore takes the period's own cung as `lead_palace` and prefers a theme whose leading
+firing actually fired there, with that palace's dimensions breaking the ties beneath it. It re-orders
+candidates and never adds one, so §20's gate is untouched. Two steps were needed, not one: dimension
+affinity alone still left 2 colliding pairs per 14 charts where two palaces declared the same
+dimensions. With both: **0 colliding pairs across 14 charts × 12 decades**, and check 77 holds it.
+
+**A period explains itself with the paragraph another section owns.** A period is read from the natal
+meanings of its palaces, so the decade on Thiên Di reached for 1.3's paragraph and the decade on Mệnh
+for 1.1's — measured at 0.977 and 0.932, i.e. one claim with two primary homes, which is what §3
+forbids and what `TPL_PERIOD_OWNER` was standing in for all along. The fix uses the ownership ledger
+that was already there: `build()` claims 1.2's and 1.3's sources before Part 3 (1.1's already was),
+each period's node body is filtered through `_unsaid` and then claims what it kept, and the current
+đại vận claims first so an earlier period cannot take a sentence off the one card the reader arrived
+on. `duplicate_primary_content_count` is back to **0** (checks 67, 69).
+
+`_near` was made to `set_seq2` once and `set_seq1` per candidate, with `difflib`'s two documented
+upper bounds as a prefilter — semantically identical, and it had to happen because `said` grew by
+eight readings and V2's composition had become more expensive than the whole shared build it is
+supposed to be a small addition to (check 46: 3.02 s → 2.06 s, against a 2.42 s baseline).
+
 **The reading is layout-only.** `semantic_snapshot_id`, `provenance_hash`, `report_build_id`,
 PatternMatch, PeriodRef and every canonical component are unchanged (checks 4–11); what moved is
 which section a sentence appears in and when it is sent. `STRUCTURE_VERSION` is bumped to
@@ -9401,7 +9470,7 @@ semantic identity.
 
 ### Verification — `python webapp\tools\check_fate_reader_reading_v2.py --grid 600`
 
-**69/69 checks pass**, and the sweep is 600 charts across seventy years of births, both genders,
+**79/79 checks pass**, and the sweep is 600 charts across seventy years of births, both genders,
 every hour, viewing years 2024–2030:
 
 | | |
@@ -9413,8 +9482,9 @@ every hour, viewing years 2024–2030:
 | charts leaking engine vocabulary | 0 |
 
 Checks 60–75 are the layout reset's own: Part 3 arrives as timeline + current đại vận + year and
-nothing else (60), every non-selected decade is a node rather than a rendered card (61–62), a
-non-selected decade frames its period instead of repeating an axis conclusion (63), Bát Tự has a
+nothing else (60), every non-selected decade is a node rather than a rendered card (61–62), every
+non-selected decade carries its own reading rather than a frame and a pointer (63 — it asserted the
+opposite until every đại vận was read), Bát Tự has a
 second entry point that links the axes' own nodes (64), method and sources are a sheet rather than
 an appendix to the reading (65), and 66–69 assert the layout audit's own numbers — no orphan block,
 zero duplicate primary content, no palace card or technical factor in primary navigation, and a
@@ -9426,6 +9496,12 @@ which matters because the collision it replaced only ever appeared on charts wit
 decades, a shape no single-fixture check can see. 66–69 and 73–74 call
 `fate_reader_reading_v2_layout_audit.metrics_for()` directly, so the check suite and the review report
 cannot disagree about a number.
+
+76–79 are the đại vận cap and the per-period readings: the reading stops at
+`periods.READING_DECADE_LIMIT` and never drops the current period (76 on the fixture, 78 across the
+whole sweep — the sweep is where it matters, since only a birth year the fixture does not have puts a
+reader past the eighth decade), no two đại vận are given the same paragraph (77), and every presented
+đại vận is genuinely read on every chart in the sweep (79).
 
 Performance on the reference chart (nữ, 06/05/1987, 10h, viewing 2026): initial payload
 **248,355 → 24,349 bytes (90.2% smaller)**, cards rendered before any interaction **46 → 13**, and

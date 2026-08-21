@@ -24,6 +24,7 @@ Every check prints ``PASS``/``FAIL`` with a number and the process exits non-zer
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import os
 import random
@@ -40,11 +41,13 @@ os.environ.setdefault("FATE_READER_NEW_FRAMEWORK", "1")
 
 from fate_reader import authority, composition, periods, tuvi  # noqa: E402
 from fate_reader import cards  # noqa: E402
+from fate_reader import composition_registry as cr  # noqa: E402
 from fate_reader import snapshot as sn  # noqa: E402
 from fate_reader import product_interpretation as pi  # noqa: E402
 from fate_reader import product_synthesis as ps  # noqa: E402
 from fate_reader import reading_v2 as v2  # noqa: E402
 from fate_reader import user_reading as ur  # noqa: E402
+from fate_reader import user_copy  # noqa: E402
 from fate_reader import vocabulary as vocab  # noqa: E402
 
 import fate_reader_reading_v2_layout_audit as layout_audit  # noqa: E402
@@ -122,11 +125,23 @@ def walk_strings(node) -> list[str]:
 def approved_corpus(chart: dict) -> set[str]:
     """Every sentence the approved policy can put in front of a reader, for this chart.
 
-    Three sources, and all three are policy rather than presentation: a product rule's own text, the
+    Four sources, and all four are policy rather than presentation: a product rule's own text, the
     synthesis policy's composed frame (built from its two closed vocabularies — see
-    :mod:`fate_reader.product_synthesis`), and the cross-check's verdict prose. A sentence outside
-    this set, and outside :func:`fate_reader.reading_v2.structural_patterns`, was written by the
-    presentation layer, which is the thing this check exists to make impossible.
+    :mod:`fate_reader.product_synthesis`), the cross-check's verdict prose, and the period narrative
+    policy. A sentence outside this set, and outside
+    :func:`fate_reader.reading_v2.structural_patterns`, was written by the presentation layer, which
+    is the thing this check exists to make impossible.
+
+    The period pass is the newest and the least obvious. It exists because every đại vận now carries
+    its own reading rather than only the current one: the prose comes from
+    :func:`fate_reader.topic_narrative.plan_period`, which is policy by exactly the same argument as
+    ``synthesize_axis`` above, but it used to reach the corpus only by accident — through V1's
+    ``current_decade``, the one period V1 renders. Seven decades of approved policy output would
+    otherwise be reported as invented prose, which is a true statement about the corpus and a false
+    one about the reading.
+
+    It is **not** circular: nothing here reads the V2 composition. The palaces come from the
+    engine's own activation record in the report, and the sentences are recomputed from the chart.
     """
     corpus: set[str] = set()
 
@@ -135,6 +150,13 @@ def approved_corpus(chart: dict) -> set[str]:
             return
         corpus.add(norm(text))
         for part in re.split(r"(?<=[.!?])\s+", text):
+            corpus.add(norm(part))
+        # The composition re-joins a block after dropping the sentences another section owns, and it
+        # splits with ``user_copy.sentences`` — which breaks on a colon too. A corpus that only knows
+        # the ``[.!?]`` boundaries therefore fails to recognise a fragment it certainly approved,
+        # which is the "used under one definition, re-selected under another" trap this codebase
+        # already names. Index both boundaries so the two can never disagree.
+        for part in user_copy.sentences(text):
             corpus.add(norm(part))
 
     for firing in pi.evaluate(chart):
@@ -156,7 +178,35 @@ def approved_corpus(chart: dict) -> set[str]:
         for text in (reading.core_theme, reading.summary, *reading.summary_lines,
                      *reading.strengths, *reading.challenges, *reading.conditions):
             add(text)
+    for text in period_policy_text(chart):
+        add(text)
     return corpus
+
+
+def period_policy_text(chart: dict) -> list[str]:
+    """Every sentence the period narrative policy can produce for this chart's đại vận."""
+    view_year = int((chart.get("viewYear") or {}).get("year") or 0)
+    doc = composition.build_report(chart, year=view_year)
+    ctx = doc["_context"]
+    _section, subs = ur._subsections(doc, cr.SECTION_DECADE, ())   # noqa: SLF001
+    by_number = {sub.number: sub for sub in subs}
+    out: list[str] = []
+    for position, period in enumerate(periods.tuvi_decades(chart), start=1):
+        sub = by_number.get(f"7.{position}")
+        if sub is None:
+            continue
+        claims = ur._claims(ctx, [sub])                            # noqa: SLF001
+        areas, _moved = ur._activated([sub])                       # noqa: SLF001
+        blocks, _trace = ur._period_blocks(                        # noqa: SLF001
+            chart, ps.PERIOD_DECADE, "", [sub], claims, areas, lead_palace=period.label)
+        for key in ("summary", "luanGiai", "matThuan", "diemCanLuuY", "thucHanh",
+                    "summary_lines"):
+            value = blocks.get(key)
+            if isinstance(value, str):
+                out.append(value)
+            else:
+                out.extend(value or [])
+    return out
 
 
 def main() -> int:
@@ -295,22 +345,33 @@ def main() -> int:
     # -- 8. periods, from the engine's own PeriodRefs ----------------------------------------------
     entries = parts["phan-3"]["timeline"]["entries"]
     refs = periods.tuvi_decades(chart)
-    check(31, "the timeline holds every đại vận", len(entries) == len(refs),
-          f"{len(entries)} of {len(refs)}")
+    presented = periods.presented_decade_positions(refs, periods.decade_covering_year(chart, 2026))
+    by_position = {position: ref for position, ref in enumerate(refs, start=1)}
+    check(31, "the timeline holds every đại vận the reading presents",
+          len(entries) == len(presented),
+          f"{len(entries)} presented of {len(refs)} on the chart")
+    check(76, "the reading stops at đại vận "
+              f"{periods.READING_DECADE_LIMIT}, and never drops the current one",
+          len(entries) <= max(periods.READING_DECADE_LIMIT,
+                              max((e["index"] for e in entries if e["isCurrent"]), default=0))
+          and all(e["index"] <= periods.READING_DECADE_LIMIT or e["isCurrent"] for e in entries),
+          f"limit {periods.READING_DECADE_LIMIT}, presented "
+          f"{[e['index'] for e in entries]}")
     check(32, "exactly one period is current",
           sum(1 for entry in entries if entry["isCurrent"]) == 1)
     check(33, "period years come from PeriodRef",
-          all(entry["startYear"] == ref.start_year_inclusive
-              and entry["endYear"] == ref.end_year_inclusive
-              for entry, ref in zip(entries, refs)))
+          all(entry["startYear"] == by_position[entry["index"]].start_year_inclusive
+              and entry["endYear"] == by_position[entry["index"]].end_year_inclusive
+              for entry in entries))
     source = open(os.path.join(WEBAPP, "fate_reader", "reading_v2.py"), encoding="utf-8").read()
     check(34, "no hard-coded age range in the composition",
           not re.search(r"\b3\s*[–-]\s*12\b", source))
     period_nodes = [nid for nid in reading.nodes if nid.startswith("period:")]
-    check(35, "every period has a node", len(period_nodes) == len(refs), str(len(period_nodes)))
+    check(35, "every presented period has a node", len(period_nodes) == len(entries),
+          str(len(period_nodes)))
     period_numbers = [card["number"] for card in reading.period_cards]
     check(72, "đại vận are numbered 3.1.1…3.1.n from the PeriodRef order",
-          period_numbers == [v2.period_number(n) for n in range(1, len(refs) + 1)],
+          period_numbers == [v2.period_number(n) for n in range(1, len(entries) + 1)],
           ", ".join(period_numbers))
 
     # -- 9. current year, and an honest Lưu Nguyệt -------------------------------------------------
@@ -400,6 +461,15 @@ def main() -> int:
             # A block title ("Luận giải sâu") is a label, not a reading, and comes from cards.py.
             if len(key.split()) <= 5:
                 continue
+            # A block that is *every one of its sentences approved* is approved. The composition
+            # drops the sentences another section owns and re-joins what is left (``_unsaid``), so a
+            # perfectly approved paragraph minus its first sentence is a string no corpus built from
+            # whole blocks can contain — there are 2^n such joins. Testing the sentences is both
+            # cheaper and the property actually meant: no sentence a reader sees was written here.
+            sentences = [norm(p) for p in user_copy.sentences(text)]
+            sentences = [p for p in sentences if p]
+            if len(sentences) > 1 and all(p in corpus or p in v1_text for p in sentences):
+                continue
             node_invented.append(text)
     check(59, "no invented prose in the lazily-loaded detail either", not node_invented,
           "; ".join(t[:70] for t in node_invented[:3]))
@@ -447,11 +517,38 @@ def main() -> int:
     check(62, "selecting a đại vận costs one request and returns a usable card",
           all((reading.node_payload(e["cardNodeId"]) or {}).get("card", {})
               .get("collapsed", {}).get("headline") for e in non_current))
-    check(63, "a non-selected đại vận frames its period instead of repeating an axis conclusion",
-          all(any(pattern.match((reading.node_payload(e["cardNodeId"]) or {})
-                                .get("card", {}).get("collapsed", {}).get("headline", "").strip())
-                  for pattern in v2.structural_patterns())
-              for e in non_current))
+    # 63 was the mirror image of this until every đại vận got its own reading: it asserted that a
+    # non-selected decade's headline *was* one of the structural frames, because that was all it had.
+    # A reader tapping a tick got "Giai đoạn 33–42 tuổi chạy trên cung Điền Trạch." and a pointer at
+    # another section — a card that names the period and then declines to read it. The property worth
+    # holding is the one the frame was standing in for: the decade says something of its own, and it
+    # is not the owning axis's conclusion moved under a decade heading.
+    def period_luan_giai(entry: dict) -> list[str]:
+        node = reading.nodes.get(entry["nodeId"]) or {}
+        return list((node.get("body") or {}).get("luanGiai") or [])
+
+    check(63, "every non-selected đại vận carries its own reading, not a frame and a pointer",
+          all(period_luan_giai(e)
+              and not all(any(p.match(line.strip()) for p in v2.structural_patterns())
+                          for line in period_luan_giai(e))
+              for e in non_current),
+          f"{len(non_current)} periods, "
+          f"{min((len(period_luan_giai(e)) for e in non_current), default=0)}–"
+          f"{max((len(period_luan_giai(e)) for e in non_current), default=0)} lines each")
+    # The reason the ranking in ``topic_narrative.plan_period`` leads with the period's own cung. A
+    # đại vận shares its tam phương tứ chính with the palaces four apart on the board, so read from
+    # an unordered palace set up to four decades of a chart returned the *identical* paragraph. That
+    # was harmless while only one decade was read and is the headline defect the moment they all are.
+    period_texts = [(e["number"], line) for e in entries for line in period_luan_giai(e)]
+    period_dupes = [
+        f"{a} vs {b}"
+        for i, (a, at) in enumerate(period_texts)
+        for b, bt in period_texts[i + 1:]
+        if a != b and at and bt
+        and difflib.SequenceMatcher(None, norm(at), norm(bt)).ratio() >= 0.90
+    ]
+    check(77, "no two đại vận are given the same reading", not period_dupes,
+          "; ".join(period_dupes[:3]) or f"{len(period_texts)} period paragraphs, all distinct")
     explore = overview.get("baziExplore") or {}
     check(64, "§9A Bát Tự has a second entry point, linking the axes' own nodes",
           len(explore.get("entries") or []) == len(ps.AXIS_IDS)
@@ -480,8 +577,8 @@ def main() -> int:
           metrics["numbering_collision_count"] == 0,
           json.dumps(metrics["numbering_collisions"], ensure_ascii=False))
     check(74, "the current đại vận is still highlighted",
-          metrics["current_period_highlighted"] and metrics["period_count"] == len(refs),
-          f"{metrics['period_count']} periods")
+          metrics["current_period_highlighted"] and metrics["period_count"] == len(entries),
+          f"{metrics['period_count']} periods presented of {len(refs)}")
 
     # -- 16. the sweep -----------------------------------------------------------------------------
     rng = random.Random(20260820)
@@ -491,6 +588,8 @@ def main() -> int:
     node_failures = 0
     leak_failures = 0
     numbering_failures = 0
+    cap_failures = 0
+    period_reading_failures = 0
     built = 0
     sweep_started = time.time()
     for _ in range(args.grid):
@@ -515,6 +614,18 @@ def main() -> int:
             axis_failures += 1
         if not sweep_parts["phan-3"]["timeline"]["entries"]:
             timeline_failures += 1
+        # The cap and the per-decade reading, on every chart rather than on the fixture alone. The
+        # cap needs the sweep because the one case it can get wrong — a reader whose current đại vận
+        # falls past the limit — needs a birth year the fixture does not have, and the sweep reaches
+        # back to 1940. The reading needs it because a decade whose activation list yields no
+        # readable palace would silently fall back to the frame, and that is chart-dependent.
+        sweep_entries = sweep_parts["phan-3"]["timeline"]["entries"]
+        if any(e["index"] > periods.READING_DECADE_LIMIT and not e["isCurrent"]
+               for e in sweep_entries) or not any(e["isCurrent"] for e in sweep_entries):
+            cap_failures += 1
+        if any(not ((sweep.nodes.get(e["nodeId"]) or {}).get("body") or {}).get("luanGiai")
+               for e in sweep_entries):
+            period_reading_failures += 1
         # The numbering has to hold on *every* chart, because the collision it replaced only ever
         # appeared on charts with nine or more đại vận — a property no single-fixture check can see.
         sweep_period_numbers = [c["number"] for c in sweep.period_cards]
@@ -545,6 +656,11 @@ def main() -> int:
           f"{leak_failures} charts with a leak")
     check(75, "Phần 3 numbering is contiguous and collision-free on every chart",
           numbering_failures == 0, f"{numbering_failures} charts with a numbering fault")
+    check(78, "the đại vận cap holds on every chart, current period always kept",
+          cap_failures == 0, f"{cap_failures} charts past the cap or missing their current period")
+    check(79, "every presented đại vận is read on every chart",
+          period_reading_failures == 0,
+          f"{period_reading_failures} charts with an unread đại vận")
 
     passed = sum(1 for ok, _n, _d in _results if ok)
     total = len(_results)

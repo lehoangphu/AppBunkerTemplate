@@ -53,6 +53,18 @@ SYSTEM_LABELS_EN = {
 #: number.
 TUVI_DECADE_LENGTH = 10
 
+#: How many đại vận a **reading** presents. A product decision, not a chart fact.
+#:
+#: The engine still computes every period a chart has — twelve of them, one per palace — and nothing
+#: below :mod:`fate_reader.user_reading` knows this number exists. What it bounds is how far forward
+#: the đại vận section reads: the eight it presents run to roughly age eighty, and the periods past
+#: that were being rendered because they exist rather than because anyone asked for them.
+#:
+#: It lives here, beside the period arithmetic, so the cap is one number with one home rather than a
+#: slice repeated in the timeline, the cards and the section numbering — the same reason this module
+#: exists at all.
+READING_DECADE_LIMIT = 8
+
 
 class PeriodError(ValueError):
     """A period whose ages and years disagree — refused at construction."""
@@ -227,3 +239,28 @@ def decade_for_ages(chart: dict, start_age: int, end_age: int) -> PeriodRef | No
         if int(period.start_age) == int(start_age) and int(period.end_age) == int(end_age):
             return period
     return None
+
+
+def presented_decade_positions(decades, current: PeriodRef | None = None,
+                               limit: int = READING_DECADE_LIMIT) -> set[int]:
+    """The 1-based positions of the đại vận a reading presents — :data:`READING_DECADE_LIMIT` of them.
+
+    Positions, not :class:`PeriodRef` objects, because that is what every consumer already counts
+    with: the timeline numbers its entries ``3.1.1…3.1.n`` by position and the decade section
+    publishes its subsections as ``7.{position}``. Handing back refs would make each caller re-derive
+    the position it was about to filter on, which is how two of them end up disagreeing.
+
+    **The current đại vận is always kept, even when it falls past the limit.** A reading whose
+    "giai đoạn hiện tại" is missing is not a shorter reading, it is a broken one: the current period
+    card, the year's decade layer and the transition block are all resolved through it, and a reader
+    old enough to be past the eighth period is exactly the reader who would find out. Trimming the
+    far future must not be able to trim the present.
+    """
+    ordered = list(decades)
+    kept = set(range(1, min(len(ordered), max(0, int(limit))) + 1))
+    if current is not None:
+        for position, period in enumerate(ordered, start=1):
+            if period.index == current.index:
+                kept.add(position)
+                break
+    return kept
