@@ -484,6 +484,10 @@ def _board_rows(cells) -> list[str]:
     carries, so every label on the board is written: can-chi, palace, đại vận age, its ordinal, the
     branch element, Thân, Triệt/Tuần, the chính tinh with their brightness, the rest of the stars,
     and the ``ĐV.`` / vòng Tràng Sinh / ``LN.`` strip.
+
+    The stars are written as the **two columns the page draws** — cát then hung, each labelled —
+    rather than as one run in kind order. A file that merged them would answer "is this a good
+    palace?" differently from the screen, which is the one thing this module exists to prevent.
     """
     rows: list[str] = []
     for cell in cells or ():
@@ -514,13 +518,17 @@ def _board_rows(cells) -> list[str]:
             borrowed = _text(cell.get("borrowedFrom"))
             rows.append(f"Vô chính diệu · mượn {borrowed}" if borrowed else "Vô chính diệu")
 
-        rest = []
-        for key in ("hoaStars", "supportStars", "cycleStars", "luuStars"):
-            for star in cell.get(key) or ():
-                if isinstance(star, dict) and _text(star.get("name")):
-                    rest.append(_text(star["name"]))
-        if rest:
-            rows.append(", ".join(rest))
+        # `goodStars`/`badStars` are what the board draws. The by-kind lists are the fallback for a
+        # payload built before the columns existed, so an older saved reading still exports.
+        columns = [("Cát", cell.get("goodStars")), ("Hung", cell.get("badStars"))]
+        if not any(names for _, names in columns):
+            columns = [("", [star for key in ("hoaStars", "supportStars", "cycleStars", "luuStars")
+                             for star in (cell.get(key) or ())])]
+        for label, stars in columns:
+            names = [_text(star["name"]) for star in (stars or ())
+                     if isinstance(star, dict) and _text(star.get("name"))]
+            if names:
+                rows.append(f"{label}: {', '.join(names)}" if label else ", ".join(names))
 
         strip = [_text(cell.get(k)) for k in ("daiVanLabel", "cycleLabel", "luuNienLabel")]
         strip = [s for s in strip if s]

@@ -1,4 +1,4 @@
-"""The table behind Fate Reader's saved charts.
+"""The tables behind Fate Reader's saved charts and its star catalogue.
 
 Fate Reader is otherwise stateless — the chart is pure maths the client holds — but signed-in users
 can *save* a cast chart to their account, and that needs a home. Every table an app creates is
@@ -7,6 +7,12 @@ prefixed with the app name so apps can share one database without their data mix
 
 The whole payload (the birth metadata and the computed chart) is stored as a single JSON text column
 so it behaves identically on any backend and is returned to the client verbatim to re-render.
+
+``fate_reader_star_traits`` is the second table, and it holds something different in kind: not a
+user's data but the app's own settled answer to "what is this star's ngũ hành, and is it a good star
+or a bad one?". §0.3 splits each cung into a benefic and a malefic column and colours every name, so
+those answers decide what a reader sees — and an answer recomputed on every render is an answer
+nobody can point at. :mod:`fate_reader.star_traits` owns the values and seeds this table from them.
 """
 
 from __future__ import annotations
@@ -16,6 +22,7 @@ import threading
 from sqlalchemy import (
     Column,
     DateTime,
+    Integer,
     MetaData,
     String,
     Table,
@@ -55,6 +62,26 @@ charts = Table(
     # is now in. Nullable + defaulted so rows saved before this column existed migrate cleanly.
     Column("progress", Text, nullable=True, default="{}"),
     Column("created_at", DateTime(timezone=True), nullable=False, index=True),
+)
+
+#: The agreed ngũ hành and cát/hung of every star §0.3 can print. One row per star, keyed by the
+#: engine's own name for it — the ``L.`` prefix of a lưu star and the ``(Tả Phụ)`` of a tứ hóa are
+#: normalised away before the lookup, so a star appears here exactly once however it reaches a cung.
+#:
+#: ``catalog_version`` is what makes a deploy able to publish a corrected table without also
+#: destroying an operator's manual ``UPDATE``: the seeder rewrites the rows only when the version it
+#: carries differs from the one stored here.
+star_traits = Table(
+    f"{TABLE_PREFIX}star_traits",
+    metadata,
+    Column("name", String(64), primary_key=True),
+    # "Kim" | "Mộc" | "Thủy" | "Hỏa" | "Thổ", or "" where this deployment publishes none — which is
+    # true of the vòng Tràng Sinh stages and of Tuần/Triệt.
+    Column("element", String(16), nullable=False, default=""),
+    # "cát" | "hung" | "trung tính". Neutral is a real answer, not a missing one.
+    Column("nature", String(16), nullable=False, default="trung tính"),
+    Column("catalog_version", Integer, nullable=False, default=0),
+    Column("updated_at", DateTime(timezone=True), nullable=True),
 )
 
 _lock = threading.Lock()

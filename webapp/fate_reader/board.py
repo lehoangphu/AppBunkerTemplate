@@ -25,7 +25,10 @@ labels what :mod:`fate_reader.tuvi` produced:
 * ``LN.*`` is the same rotation applied to ``chart["luuNien"]["menhBranch"]``, and the rotation
   itself is **read off the natal chart** rather than written down as a table, so this module cannot
   disagree with the engine about what order the palaces run in;
-* brightness, star kind and tứ hóa are the engine's own fields, abbreviated for the cell header.
+* brightness, star kind and tứ hóa are the engine's own fields, abbreviated for the cell header;
+* a star's ngũ hành and whether it is cát or hung — which decide its colour and which of the cell's
+  two columns it stands in — are read from :mod:`fate_reader.star_traits`, the fixed table stored in
+  ``fate_reader_star_traits``. They are values this module *looks up*, never ones it works out.
 
 A missing piece degrades to an absent label, never to a guess: a chart with no current đại vận
 simply has no ``ĐV.`` line, exactly as a paper chart drawn before that decade would.
@@ -83,11 +86,15 @@ BRIGHT_LEGEND: tuple[tuple[str, str], ...] = (
     ("M", "Miếu"), ("V", "Vượng"), ("Đ", "Đắc"), ("B", "Bình hòa"), ("H", "Hãm"),
 )
 
-#: Which element colours a star name. Only the fourteen chính tinh have a settled element in this
-#: deployment (:data:`fate_reader.tuvi._STAR_ELEMENT`), so an auxiliary star is left uncoloured
-#: rather than assigned one — a colour is a claim, and inventing it here would put astrology in a
-#: layout module.
+#: Which element colours a star name, and which side of the cell it sits on.
+#: :mod:`fate_reader.star_traits` owns both, as a fixed table stored in the database — see that
+#: module for why neither is derived here. This module only reads it and places what it says.
 ELEMENTS: tuple[str, ...] = ("Kim", "Mộc", "Thủy", "Hỏa", "Thổ")
+
+#: The order stars run in **down each column**: the same weighting the reading itself uses
+#: (:func:`fate_reader.llm._tiered_stars`) — tứ hóa, then phụ tinh, then the vòng — with the lưu
+#: (annual) stars last, so a cung reads natal-first and the year's overlay is visibly an overlay.
+COLUMN_ORDER: tuple[str, ...] = ("hoa", "support", "cycle", "luu")
 
 BOARD_TITLE = "Lá số Tử Vi"
 
@@ -96,13 +103,20 @@ def _text(value) -> str:
     return " ".join(str(value if value is not None else "").split())
 
 
-def _star_elements() -> dict[str, str]:
-    """The chính tinh element table, read from the engine rather than copied."""
+def _star_traits() -> dict[str, tuple[str, str]]:
+    """The stored star catalogue: ``canonical name -> (ngũ hành, cát/hung)``.
+
+    Read once per board rather than once per star, and never computed here — the values are the
+    agreed table :mod:`fate_reader.star_traits` keeps in ``fate_reader_star_traits``.
+    """
     try:
-        from .tuvi import _STAR_ELEMENT  # noqa: PLC0415 — import cost only when a board is built
+        from . import star_traits  # noqa: PLC0415 — import cost only when a board is built
     except Exception:  # noqa: BLE001 — a board without colours still reads; a 500 does not
         return {}
-    return dict(_STAR_ELEMENT)
+    try:
+        return star_traits.lookup()
+    except Exception:  # noqa: BLE001 — the module degrades internally; this is the last net
+        return {}
 
 
 def _palace_ring(chart: dict) -> list[str]:
@@ -169,8 +183,10 @@ def _luu_nien_palaces(chart: dict) -> dict[str, str]:
     return out
 
 
-def _stars(palace: dict, elements: dict[str, str]) -> dict[str, list[dict]]:
-    """The cell's stars, split the way a chart prints them and tagged for colouring."""
+def _stars(palace: dict, traits: dict[str, tuple[str, str]]) -> dict[str, list[dict]]:
+    """The cell's stars, split the way a chart prints them and tagged for colour and side."""
+    from . import star_traits  # noqa: PLC0415 — same lazy-import reason as _star_traits
+
     groups: dict[str, list[dict]] = {"main": [], "hoa": [], "support": [], "cycle": [], "luu": []}
     bucket = {"chính": "main", "hóa": "hoa", "phụ": "support", "vòng": "cycle", "lưu": "luu"}
     for star in palace.get("stars") or ():
@@ -182,13 +198,41 @@ def _stars(palace: dict, elements: dict[str, str]) -> dict[str, list[dict]]:
         key = bucket.get(_text(star.get("kind")))
         if key is None:
             continue
-        entry = {"name": name, "element": elements.get(name, "")}
+        element, nature = star_traits.traits_for(name, traits)
+        entry = {"name": name, "element": element, "nature": nature}
         bright = _text(star.get("bright"))
         if bright:
             entry["bright"] = bright
             entry["brightCode"] = BRIGHT_CODE.get(bright, "")
         groups[key].append(entry)
     return groups
+
+
+def _columns(groups: dict[str, list[dict]]) -> tuple[list[dict], list[dict]]:
+    """The cell's two columns: benefic stars left, malefic right — as a paper chart sets them.
+
+    Three decisions are worth stating, because each is visible and none is arbitrary.
+
+    * **Neutral goes left.** A star nobody calls malefic is not evidence of trouble, and a third
+      column would not fit a cell. Left is therefore "cát và trung tính", which is what the
+      conventional chart this was drawn from does.
+    * **The chính tinh are not here.** They have their own line at the top of the cell, in caps with
+      their brightness, exactly as on paper — so they are never split by a label that would tell a
+      reader less than the brightness already does.
+    * **The vòng Tràng Sinh is not here either.** Its stage for this cell is printed in the foot
+      strip between ``ĐV.`` and ``LN.``, where a paper chart puts it. Listing it in a column as well
+      printed the same fact twice and pushed the real stars down.
+    """
+    from . import star_traits  # noqa: PLC0415 — same lazy-import reason as _star_traits
+
+    good: list[dict] = []
+    bad: list[dict] = []
+    for key in COLUMN_ORDER:
+        for star in groups.get(key) or ():
+            if key == "cycle" and star["name"] in TRANG_SINH:
+                continue
+            (bad if star.get("nature") == star_traits.HUNG else good).append(star)
+    return good, bad
 
 
 def _marks(palace: dict) -> list[str]:
@@ -210,12 +254,14 @@ def _cycle_star(groups: dict[str, list[dict]]) -> str:
     return ""
 
 
-def _cell(palace: dict, chart: dict, elements: dict[str, str],
+def _cell(palace: dict, chart: dict, traits: dict[str, tuple[str, str]],
           dai_van: dict[str, str], luu_nien: dict[str, str], than_branch) -> dict:
     branch = _text(palace.get("branchName"))
     name = _text(palace.get("name"))
     row, column = BRANCH_CELL.get(branch, (0, 0))
-    groups = _stars(palace, elements)
+    groups = _stars(palace, traits)
+    good, bad = _columns(groups)
+    element = BRANCH_ELEMENT.get(branch, "")
     dai_han = palace.get("daiHan") if isinstance(palace.get("daiHan"), dict) else {}
     return {
         "branch": branch,
@@ -225,7 +271,10 @@ def _cell(palace: dict, chart: dict, elements: dict[str, str],
         "nameLabel": f"{name}<THÂN>" if branch and branch == than_branch else name,
         "can": _text(palace.get("can")),
         "canChi": " ".join(p for p in (_text(palace.get("can")), branch) if p),
-        "element": BRANCH_ELEMENT.get(branch, ""),
+        "element": element,
+        # The same ngũ hành without its polarity sign, so the cell's element label can be coloured
+        # by it exactly as a star name is. The signed form stays because that is what is printed.
+        "elementName": element.lstrip("+-"),
         "ordinal": PALACE_ORDINAL.get(name, 0),
         "ordinalLabel": f"Th.{PALACE_ORDINAL[name]}" if name in PALACE_ORDINAL else "",
         "startAge": dai_han.get("startAge"),
@@ -237,6 +286,11 @@ def _cell(palace: dict, chart: dict, elements: dict[str, str],
         "borrowedFrom": _text(palace.get("borrowedFrom")),
         "marks": _marks(palace),
         "mainStars": groups["main"],
+        # The two printed columns. `goodStars`/`badStars` are what the board draws; the four
+        # by-kind lists below stay because they are the same stars grouped by a different question
+        # ("which kind is this?") and other readers of the payload ask it.
+        "goodStars": good,
+        "badStars": bad,
         "hoaStars": groups["hoa"],
         "supportStars": groups["support"],
         "cycleStars": groups["cycle"],
@@ -302,7 +356,7 @@ def _centre(chart: dict, reading) -> dict:
 def build(chart: dict, reading=None) -> dict:
     """The whole board: twelve placed cells, the thiên bàn, and the legend that decodes them."""
     chart = chart or {}
-    elements = _star_elements()
+    traits = _star_traits()
     dai_van = _dai_van_palaces(chart)
     luu_nien = _luu_nien_palaces(chart)
     than = chart.get("than") if isinstance(chart.get("than"), dict) else {}
@@ -312,7 +366,7 @@ def build(chart: dict, reading=None) -> dict:
     for palace in chart.get("palaces") or ():
         if not isinstance(palace, dict):
             continue
-        cell = _cell(palace, chart, elements, dai_van, luu_nien, than_branch)
+        cell = _cell(palace, chart, traits, dai_van, luu_nien, than_branch)
         if cell["row"]:
             cells.append(cell)
     cells.sort(key=lambda c: (c["row"], c["column"]))
@@ -323,9 +377,16 @@ def build(chart: dict, reading=None) -> dict:
         "legend": {
             "brightness": [{"code": code, "label": label} for code, label in BRIGHT_LEGEND],
             "elements": list(ELEMENTS),
-            # Said once, under the board, because a reader who does not know the form would
-            # otherwise read an uncoloured auxiliary star as a claim that it has no element.
-            "note": ("Màu tên sao theo ngũ hành của chính tinh. Sao phụ, vòng và lưu giữ màu "
-                     "trung tính vì bản này không công bố hành cho từng sao phụ."),
+            # Said once, under the board, because both rules the cell obeys are invisible to a
+            # reader who has not been told them — and a reader who works one out wrongly will
+            # mis-read every cung on the page.
+            "note": ("Trong mỗi cung: sao tốt (cát) xếp cột trái, sao xấu (hung) xếp cột phải; "
+                     "sao lưu của năm xem đứng sau các sao gốc. Tên sao tô theo ngũ hành của sao, "
+                     "ngũ hành của cung ghi ở đầu cung. Tính chất tốt/xấu và ngũ hành lấy từ bảng "
+                     "sao cố định của hệ thống, không suy ra lại mỗi lần hiển thị."),
+            "columns": [
+                {"side": "good", "label": "Cát tinh — cột trái"},
+                {"side": "bad", "label": "Hung tinh — cột phải"},
+            ],
         },
     }

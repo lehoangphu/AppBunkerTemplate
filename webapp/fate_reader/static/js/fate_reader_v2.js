@@ -715,8 +715,9 @@
    * cells given over to the thiên bàn, and each cell is placed by its *branch* — never by its
    * palace order — which is what makes those geometries true.
    *
-   * Nothing is composed here. Every string, every position and every label comes from
-   * `khoi0.chart.board`, which `fate_reader/board.py` built from what the engine published.
+   * Nothing is composed here. Every string, every position, every colour and which of a cung's two
+   * columns a star stands in comes from `khoi0.chart.board`, which `fate_reader/board.py` built
+   * from what the engine published and from the stored star catalogue.
    *
    * The board keeps its printed proportions and scrolls rather than reflowing. Reflowing it into
    * one column on a phone would produce exactly the list this replaced, and pinch-zoom is disabled
@@ -742,7 +743,10 @@
       box.appendChild(head);
 
       const sub = el("div", "frv2-pal-sub");
-      sub.appendChild(el("span", "frv2-pal-el", cell.element));
+      // The cung's own ngũ hành, coloured by it — the same colour scale the star names use, so
+      // "cung Mệnh is Thủy" is legible at a glance instead of being a two-character label.
+      sub.appendChild(el("span", "frv2-pal-el"
+        + (cell.elementName ? ` frv2-el-${elementClass(cell.elementName)}` : ""), cell.element));
       // Thân is a second reading position, not a thirteenth palace, so it is marked beside the
       // palace rather than folded into its name — where it pushed the đại vận age off the cell.
       if (cell.isThan) sub.appendChild(el("span", "frv2-pal-than", "THÂN"));
@@ -767,15 +771,17 @@
           : "Vô chính diệu"));
       }
 
-      const rest = [].concat(cell.hoaStars || [], cell.supportStars || [],
-        cell.cycleStars || [], cell.luuStars || []);
-      if (rest.length) {
-        const list = el("div", "frv2-pal-stars");
-        rest.forEach((star) => {
-          list.appendChild(el("span", "frv2-star"
-            + (star.element ? ` frv2-el-${elementClass(star.element)}` : ""), star.name));
-        });
-        box.appendChild(list);
+      // The rest of the cung in two columns — cát on the left, hung on the right — because that is
+      // how a chart is set and how it is scanned: a reader counts the right-hand column to weigh a
+      // palace. Both are drawn even when empty, so the split is a fixed geometry rather than
+      // something that shifts sideways when a cung happens to hold no malefic.
+      const good = cell.goodStars || [];
+      const bad = cell.badStars || [];
+      if (good.length || bad.length) {
+        const cols = el("div", "frv2-pal-cols");
+        cols.appendChild(starColumn("frv2-pal-col-good", good));
+        cols.appendChild(starColumn("frv2-pal-col-bad", bad));
+        box.appendChild(cols);
       }
 
       (cell.marks || []).forEach((mark) => box.appendChild(el("span", "frv2-pal-mark", mark)));
@@ -819,9 +825,39 @@
       item.appendChild(document.createTextNode(name));
       key.appendChild(item);
     });
+    // Which column is which. Without it the split is a layout a reader has to reverse-engineer,
+    // and getting it backwards inverts every cung on the board.
+    (legend.columns || []).forEach((entry) => {
+      const item = el("span", `frv2-legend-item frv2-legend-col-${entry.side}`);
+      item.appendChild(el("i", "frv2-swatch frv2-swatch-col"));
+      item.appendChild(document.createTextNode(entry.label));
+      key.appendChild(item);
+    });
     wrap.appendChild(key);
     if (legend.note) wrap.appendChild(el("p", "frv2-note frv2-board-note", legend.note));
     return wrap;
+  }
+
+  /**
+   * One column of a cung's stars, drawn as stacked lines rather than a wrapped run.
+   *
+   * A wrapped run would let a long name from the left column push into the space the right one
+   * occupies, and the two columns *are* the meaning here — a name that drifts across the middle
+   * says the opposite of what it should. One name per line keeps the sides honest, and matches how
+   * a printed lá số sets a cung.
+   */
+  function starColumn(className, stars) {
+    const col = el("div", `frv2-pal-col ${className}`);
+    (stars || []).forEach((star) => {
+      const span = el("span", "frv2-star"
+        + (star.element ? ` frv2-el-${elementClass(star.element)}` : ""), star.name);
+      // The element and the nature are the reason for the colour and the side; a reader who wants
+      // to check either should not have to guess from a hue.
+      const parts = [star.element, star.nature].filter(Boolean);
+      if (parts.length) span.title = `${star.name} — ${parts.join(", ")}`;
+      col.appendChild(span);
+    });
+    return col;
   }
 
   /** Element name -> class suffix. Ascii, because the diacritics are not selector-safe. */

@@ -28,9 +28,15 @@ What it asserts
    đại vận age matches that palace's own ``daiHan.startAge``; the vòng Tràng Sinh entry is a star
    the engine actually put in that palace; brightness codes decode to the engine's own words.
 3. **Nothing invented.** Every star name on the board is a star the engine put in that palace, and
-   only chính tinh carry an element — an auxiliary star with a colour would be this module making a
-   claim about it.
-4. **It renders** — twelve cells on the page, no cell overflowing its track, and no page errors.
+   every element and cát/hung on it is the value :mod:`fate_reader.star_traits` stores — checked
+   against that table star by star, so the board can neither guess a colour nor quietly disagree
+   with the stored catalogue.
+4. **The cung reads as two columns.** Cát (and neutral) on the left, hung on the right, with the lưu
+   stars of the viewing year after the natal ones inside each column, and the vòng Tràng Sinh stage
+   in the foot strip rather than duplicated into a column. Each of those is invisible when wrong —
+   a malefic filed on the left inverts what a palace says and raises no error anywhere.
+5. **It renders** — twelve cells on the page, both columns drawn, no cell overflowing its track, and
+   no page errors.
 """
 
 from __future__ import annotations
@@ -48,7 +54,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 import app as webapp  # noqa: E402
-from fate_reader import board  # noqa: E402
+from fate_reader import board, star_traits  # noqa: E402
 
 BIRTH = {"day": 6, "month": 5, "year": 1987, "hour": 10, "gender": "nữ",
          "lang": "vi", "viewYear": 2026}
@@ -123,24 +129,71 @@ def main() -> int:
     print(f"labels OK: 12 × (palace, Th.n, đại vận age, ĐV., vòng Tràng Sinh) all from the engine")
 
     # -- 3. Nothing invented ----------------------------------------------------------------------
-    coloured = set()
+    catalog = star_traits.lookup()
+    print(f"catalogue: {len(catalog)} stars, from {star_traits.source()}")
+    uncoloured: list[str] = []
     for branch, cell in cells.items():
         known = {s["name"] for s in engine[branch]["stars"]}
         for key in ("mainStars", "hoaStars", "supportStars", "cycleStars", "luuStars"):
             for star in cell[key]:
                 assert star["name"] in known, f"{branch}: {star['name']} is not a star of this palace"
-                if star.get("element"):
-                    coloured.add(star["name"])
-                    assert key == "mainStars", (
-                        f"{star['name']} is a {key} star and was given element "
-                        f"{star['element']} — a colour here is a claim about the star")
+                # The board looks the pair up; it never works one out. Comparing against the stored
+                # table is what keeps that true — a colour the catalogue does not hold would mean the
+                # layout module had started making claims about stars again.
+                element, nature = star_traits.traits_for(star["name"], catalog)
+                assert star.get("element", "") == element, (
+                    f"{star['name']}: board says element {star.get('element')!r}, "
+                    f"the catalogue says {element!r}")
+                assert star.get("nature") == nature, (
+                    f"{star['name']}: board says nature {star.get('nature')!r}, "
+                    f"the catalogue says {nature!r}")
+                if not element and star["name"] not in board.TRANG_SINH:
+                    uncoloured.append(f"{branch}/{star['name']}")
         for star in cell["mainStars"]:
             if star.get("brightCode"):
                 assert board.BRIGHT_CODE[star["bright"]] == star["brightCode"], star
         for mark in cell["marks"]:
             assert mark in known, f"{branch}: mark {mark} is not on this palace"
-    assert coloured, "no star carried an element — the ngũ hành colouring is not reaching the board"
-    print(f"content OK: every star belongs to its palace; {len(coloured)} chính tinh carry an element")
+    # A star with no element is a hole in the catalogue, and it shows on the page as one name in
+    # body colour among a hundred coloured ones — which reads as a rendering bug, not a data gap.
+    assert not uncoloured, f"stars with no ngũ hành in the catalogue: {uncoloured}"
+    print(f"content OK: every star belongs to its palace, and its element and cát/hung are the "
+          f"catalogue's")
+
+    # -- 3b. The cung is two columns, in the order a chart sets them -------------------------------
+    misfiled: list[str] = []
+    out_of_order: list[str] = []
+    duplicated: list[str] = []
+    for branch, cell in cells.items():
+        printed = {s["name"] for s in cell["goodStars"]} | {s["name"] for s in cell["badStars"]}
+        by_kind = {s["name"] for key in ("hoaStars", "supportStars", "cycleStars", "luuStars")
+                   for s in cell[key]}
+        stages = {n for n in by_kind if n in board.TRANG_SINH}
+        assert printed == by_kind - stages, (
+            f"{branch}: the two columns hold {printed}, the cung holds {by_kind - stages}")
+        duplicated += [f"{branch}/{n}" for n in printed & stages]
+        for side, expected in (("goodStars", False), ("badStars", True)):
+            names = []
+            for star in cell[side]:
+                is_hung = star["nature"] == star_traits.HUNG
+                if is_hung is not expected:
+                    misfiled.append(f"{branch}/{star['name']} ({star['nature']}) in {side}")
+                names.append(star["name"])
+            luu = [i for i, n in enumerate(names) if n.startswith("L.")]
+            natal = [i for i, n in enumerate(names) if not n.startswith("L.")]
+            if luu and natal and min(luu) < max(natal):
+                out_of_order.append(f"{branch}.{side}: {names}")
+    assert not misfiled, f"stars on the wrong side of the cung: {misfiled}"
+    assert not out_of_order, f"lưu stars before natal ones: {out_of_order}"
+    assert not duplicated, f"vòng Tràng Sinh stages printed in a column as well: {duplicated}"
+    assert any(cell["goodStars"] for cell in cells.values()), "no cung has a left column"
+    assert any(cell["badStars"] for cell in cells.values()), "no cung has a right column"
+    assert all(cell["elementName"] in board.ELEMENTS for cell in cells.values()), (
+        "a cung has no unsigned ngũ hành to colour its element label by")
+    menh_cell = next(c for c in cells.values() if c["isMenh"])
+    print(f"columns OK: cát left / hung right, lưu last, Tràng Sinh only in the foot strip; "
+          f"Mệnh is {menh_cell['element']} with "
+          f"{len(menh_cell['goodStars'])} cát and {len(menh_cell['badStars'])} hung")
 
     rows = data["centre"]["rows"]
     assert rows and all(r["label"] and r["value"] for r in rows), rows
@@ -181,6 +234,15 @@ def main() -> int:
                   ages: cells.filter(c => c.querySelector('.frv2-pal-age')).length,
                   scrolls: grid.scrollWidth > wrap.clientWidth + 1,
                   legend: !!document.querySelector('.frv2-board-legend'),
+                  columns: document.querySelectorAll('.frv2-pal-cols').length,
+                  good: document.querySelectorAll('.frv2-pal-col-good .frv2-star').length,
+                  bad: document.querySelectorAll('.frv2-pal-col-bad .frv2-star').length,
+                  // A star drawn in the body colour is one the catalogue has no element for; on a
+                  // board where everything else is coloured that reads as a broken stylesheet.
+                  uncoloured: [...document.querySelectorAll('.frv2-pal-cols .frv2-star')]
+                    .filter(s => !/frv2-el-/.test(s.className)).length,
+                  palaceElements: [...document.querySelectorAll('.frv2-pal-el')]
+                    .filter(s => /frv2-el-/.test(s.className)).length,
                 };
             }"""
         )
@@ -192,11 +254,18 @@ def main() -> int:
         # and pinch-zoom is off platform-wide, so a shrunk-to-fit board is unreadable.
         assert measured["scrolls"], "the board fits 390px, which means it reflowed rather than scrolled"
         assert measured["legend"], "the brightness/element legend is missing"
+        assert measured["columns"] == 12, f"only {measured['columns']} cung drew two columns"
+        assert measured["good"] and measured["bad"], f"a column came out empty: {measured}"
+        assert measured["uncoloured"] == 0, (
+            f"{measured['uncoloured']} star names have no ngũ hành class")
+        assert measured["palaceElements"] == 12, (
+            f"only {measured['palaceElements']} cung coloured their own ngũ hành")
         assert not errors, f"page errors: {errors}"
         print(f"render OK: {measured}")
         browser.close()
 
-    print("\nPASS: 0.3 is a lá số, and every label on it is the engine's")
+    print("\nPASS: 0.3 is a lá số, every label on it is the engine's, and every colour and column "
+          "is the stored catalogue's")
     return 0
 
 

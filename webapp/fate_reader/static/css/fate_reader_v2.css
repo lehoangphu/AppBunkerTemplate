@@ -121,9 +121,10 @@
       fit: pinch-zoom is disabled platform-wide (`pwa.VIEWPORT`), so a board scaled down to 390px is
       unreadable with nothing the reader can do about it. A fixed min-width plus horizontal scroll
       is the one option that keeps both the geometry and a legible size.
-   2. **Star colour is by ngũ hành**, as on paper. Only the fourteen chính tinh have a published
-      element in this deployment, so an auxiliary star inherits the body colour rather than being
-      assigned one — a colour here is a claim about the star.
+   2. **Star colour is by ngũ hành, and the side of the cell is by cát/hung**, as on paper. Both
+      come from the stored catalogue in `fate_reader_star_traits` — every star has an element and a
+      nature, not just the fourteen chính tinh — so a name with no colour now means "this star is
+      not in the catalogue", which is a real and rare statement rather than the normal case.
 */
 .frv2-board-wrap {
   margin-top: 0.6rem;
@@ -137,11 +138,15 @@
      while the cells keep their own min-content, so the right-hand column is clipped instead of the
      board scrolling. A floor plus an explicit board width is what makes it grow to a legible size
      and then scroll — `width: max-content` is the trap on the other side, because a wrapping star
-     list still reports its *unwrapped* row as max-content and the board came out 3,715px wide. */
-  grid-template-columns: repeat(4, minmax(10.5rem, 1fr));
+     list still reports its *unwrapped* row as max-content and the board came out 3,715px wide.
+
+     The floor is set for a cell that holds **two** star columns. A cung with a full left column of
+     lục cát and lưu tinh needs both halves to fit a name like "Thiên Thương" without ellipsis, and
+     a floor sized for the old single wrapped run truncated most of them. */
+  grid-template-columns: repeat(4, minmax(13rem, 1fr));
   grid-template-rows: repeat(4, minmax(9.5rem, auto));
   width: 100%;
-  min-width: 42rem;
+  min-width: 52rem;
   border: 1px solid var(--fr-line, rgba(255, 255, 255, 0.12));
   background: var(--fr-line, rgba(255, 255, 255, 0.12));
   gap: 1px;
@@ -194,6 +199,10 @@
   opacity: 0.62;
 }
 
+/* The cung's ngũ hành carries a colour now, so it must not inherit the sub-line's dimming — a
+   62%-opacity Thổ and a 62%-opacity Hỏa are the same brown. */
+.frv2-pal-el { opacity: 1; font-weight: 600; }
+
 .frv2-pal-than {
   font-size: 0.58rem;
   letter-spacing: 0.06em;
@@ -214,6 +223,42 @@
 }
 
 .frv2-pal-vcd { margin: 0.1rem 0 0; opacity: 0.6; font-style: italic; }
+
+/* The two star columns of a cung: cát left, hung right.
+
+   `1fr 1fr` rather than `auto auto` on purpose — the halves must stay put. With content-sized
+   tracks a cung holding six benefics and one malefic would put its divide three-quarters of the way
+   across while the cung beside it put it at a third, and the eye reads the *position* of a name as
+   its side. A fixed split makes "right-hand column" mean the same thing in all twelve cells. */
+.frv2-pal-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 0.35rem;
+  margin-top: 0.15rem;
+  align-items: start;
+}
+
+.frv2-pal-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* One name per line, clipped rather than wrapped: a wrapped name would run under the other column
+   and put a benefic where a malefic reads. */
+.frv2-pal-col > .frv2-star {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Both columns set flush-left inside their own half, as the reference chart does. Right-aligning
+   the malefic column pushes its names against the cell border and puts a ragged edge down the
+   middle of the cung, where the divide between the two groups needs to be the straight line. The
+   names are also no longer dimmed: the colour *is* the ngũ hành, and an opacity below 1 mixes it
+   with the background, which turns Hỏa and Thổ into the same brown at a glance. */
+.frv2-pal-col-good,
+.frv2-pal-col-bad { text-align: left; }
 
 .frv2-pal-stars {
   display: flex;
@@ -294,15 +339,34 @@
   background: currentColor;
   display: inline-block;
 }
+/* The two column keys are not elements, so their marker is an outline rather than a colour — a
+   filled swatch here would read as a sixth ngũ hành. */
+.frv2-swatch-col {
+  background: none;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.frv2-legend-col-bad .frv2-swatch-col { background: currentColor; }
 .frv2-board-note { font-size: 0.7rem; }
 
-/* Ngũ hành, in the conventional chart colours. Tuned for the dark shell rather than copied from a
-   printed sheet: Thủy is black on paper, which is invisible here, so it takes the body colour. */
-.frv2-el-kim { color: #9aa0a6; }
-.frv2-el-moc { color: #4caf7d; }
-.frv2-el-thuy { color: inherit; }
-.frv2-el-hoa { color: #e2564a; }
-.frv2-el-tho { color: #d9a02b; }
+/* Ngũ hành, in the conventional chart colours.
+   The shell is light by default and dark under `prefers-color-scheme`, so the scale is written for
+   paper first — Thủy really is the ink colour on a printed lá số — and lifted for the dark theme
+   below. Thủy takes `--fr-ink` rather than `inherit` so it stays the ink colour inside the columns,
+   which carry their own opacity; a star with **no** catalogue entry is the one that inherits, and
+   `frv2-el-na` dims it so "uncoloured" cannot be mistaken for Thủy. */
+.frv2-el-kim { color: #6b7280; }
+.frv2-el-moc { color: #1f8a4c; }
+.frv2-el-thuy { color: var(--fr-ink, inherit); }
+.frv2-el-hoa { color: #d1382a; }
+.frv2-el-tho { color: #b8790a; }
+.frv2-el-na { color: inherit; opacity: 0.72; }
+
+@media (prefers-color-scheme: dark) {
+  .frv2-el-kim { color: #a8adb5; }
+  .frv2-el-moc { color: #4caf7d; }
+  .frv2-el-hoa { color: #e2564a; }
+  .frv2-el-tho { color: #d9a02b; }
+}
 
 /* --- cards ---------------------------------------------------------------------------------- */
 
