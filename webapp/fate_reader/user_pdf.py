@@ -420,10 +420,16 @@ def _numbered(number, title) -> str:
 def _khoi_0_section(khoi0: dict) -> dict:
     """Khối 0 as ``renderKhoi0`` paints it: birth facts, the structure rows, the twelve palaces.
 
-    The palace grid lives inside a ``<details>`` on screen. It is written here anyway, because it
+    The palace board lives inside a ``<details>`` on screen. It is written here anyway, because it
     arrives with the overview and is on the page — the disclosure is a way of folding content the
     reader already has, not a request they have not made. Only a *lazily fetched* node is absent
     from a file when it is absent from the screen.
+
+    0.3 is written from ``chart.board`` when the payload carries one, because that is what the page
+    now draws: the đại vận age, the ``ĐV.``/vòng/``LN.`` strip and the thiên bàn are all on screen,
+    and a file that showed the older flat list would be a different 0.3 from the page — the exact
+    defect :mod:`fate_reader.user_pdf` exists to prevent, one section down. The flat list stays as
+    the fallback so a payload built before the board still exports.
     """
     khoi0 = khoi0 or {}
     lines: list[str] = []
@@ -446,10 +452,17 @@ def _khoi_0_section(khoi0: dict) -> dict:
         lines.extend(_labelled(structure.get("rows")))
 
     chart = khoi0.get("chart") or {}
-    palaces = chart.get("palaces") or []
-    if palaces:
+    board = chart.get("board") or {}
+    if board.get("cells"):
         lines.append(SUBHEADING + _numbered(chart.get("number"), chart.get("title")))
-        for palace in palaces:
+        centre = board.get("centre") or {}
+        if _text(centre.get("title")):
+            lines.append(SUBHEADING + _text(centre.get("title")))
+        lines.extend(_labelled(centre.get("rows")))
+        lines.extend(_board_rows(board.get("cells")))
+    elif chart.get("palaces"):
+        lines.append(SUBHEADING + _numbered(chart.get("number"), chart.get("title")))
+        for palace in chart.get("palaces") or ():
             if not isinstance(palace, dict):
                 continue
             head = " ".join(p for p in (_text(palace.get("name")),
@@ -461,6 +474,59 @@ def _khoi_0_section(khoi0: dict) -> dict:
             lines.append(f"{head}: {stars}" if stars else head)
 
     return {"title": KHOI_0_TITLE, "lines": lines}
+
+
+def _board_rows(cells) -> list[str]:
+    """The lá số as text — one bullet per palace, in the order the board reads round the ring.
+
+    A file has no 4×4 grid worth drawing, and faking one in a fixed-width column would be less
+    legible than the sentence it replaces. What must not be lost is the *information* each cell
+    carries, so every label on the board is written: can-chi, palace, đại vận age, its ordinal, the
+    branch element, Thân, Triệt/Tuần, the chính tinh with their brightness, the rest of the stars,
+    and the ``ĐV.`` / vòng Tràng Sinh / ``LN.`` strip.
+    """
+    rows: list[str] = []
+    for cell in cells or ():
+        if not isinstance(cell, dict):
+            continue
+        head = [p for p in (_text(cell.get("canChi")), _text(cell.get("name"))) if p]
+        if cell.get("isThan"):
+            head.append("<THÂN>")
+        if cell.get("startAge") not in (None, ""):
+            head.append(f"· {cell['startAge']}")
+        for key in ("ordinalLabel", "element"):
+            if _text(cell.get(key)):
+                head.append(f"· {_text(cell[key])}")
+        for mark in cell.get("marks") or ():
+            if _text(mark):
+                head.append(f"· {_text(mark)}")
+        rows.append(SUBHEADING + " ".join(head))
+
+        main = []
+        for star in cell.get("mainStars") or ():
+            if not isinstance(star, dict) or not _text(star.get("name")):
+                continue
+            code = _text(star.get("brightCode"))
+            main.append(f"{_text(star['name'])} ({code})" if code else _text(star["name"]))
+        if main:
+            rows.append(", ".join(main))
+        elif cell.get("voChinhDieu"):
+            borrowed = _text(cell.get("borrowedFrom"))
+            rows.append(f"Vô chính diệu · mượn {borrowed}" if borrowed else "Vô chính diệu")
+
+        rest = []
+        for key in ("hoaStars", "supportStars", "cycleStars", "luuStars"):
+            for star in cell.get(key) or ():
+                if isinstance(star, dict) and _text(star.get("name")):
+                    rest.append(_text(star["name"]))
+        if rest:
+            rows.append(", ".join(rest))
+
+        strip = [_text(cell.get(k)) for k in ("daiVanLabel", "cycleLabel", "luuNienLabel")]
+        strip = [s for s in strip if s]
+        if strip:
+            rows.append(" · ".join(strip))
+    return rows
 
 
 def _evidence_rows(payload: dict) -> list[str]:

@@ -58,6 +58,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from . import bazi_reading
+from . import board
 from . import cards as cards_mod
 from . import composition
 from . import composition_registry as cr
@@ -586,9 +587,14 @@ def _khoi_0(chart: dict, reading: ur.UserReading) -> dict:
         },
         "chart": {
             "number": "0.3",
-            "title": "Bảng 12 cung",
+            "title": "Lá số 12 cung",
             "palaces": palaces,
             "openLabel": "Xem lá số 12 cung",
+            # §0.3 — the same twelve palaces arranged as a lá số, because the form carries meaning a
+            # list cannot: the cell opposite Mệnh is its xung chiếu and the two at 120° are its tam
+            # hợp. Composed by :mod:`fate_reader.board`, which positions and labels what the engine
+            # published and computes no astrology of its own.
+            "board": board.build(chart, reading),
         },
     }
 

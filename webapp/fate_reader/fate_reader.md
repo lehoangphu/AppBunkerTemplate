@@ -24,9 +24,9 @@ webapp/fate_reader/
   authority.py                      # ROUTE AUTHORITY — the ONE place that decides which report pipeline is served. active_pipeline() is the single reader of FATE_READER_NEW_FRAMEWORK for routing purposes (api.py re-exports the two names as aliases, never a second decision), and build_authoritative_report() is the single entry point every user-facing report path goes through: /api/report for the page and /api/export-pdf for the file, so the two can never end up on different pipelines. The OLD pipeline is passed IN as old_document rather than reimplemented, which is what makes flag-off output provably the pre-wiring code path. Fails CLOSED under flag ON — AuthorityError, never a silent fall back to OLD_REPORT, because a hidden fallback makes authority unverifiable and rollback is a visible flag instead. Carries no astrology: semantic_snapshot_id and provenance_hash are untouched and the flag is deliberately not folded into them
   mailer.py                         # Azure Communication Services email (ACS_EMAIL_*) for the "share by email" panel; separate ACS resource from MeetingApp's chat/calling
   pdf.py                            # the PDF renderer behind /api/export-pdf (fpdf2 + the embedded DejaVu font). Rows are prefixed with marks it draws as styling: ▸ card title, ▹ block sub-heading, ★ card headline, ¶ prose paragraph, ◆/◈/◇/◊ the tinted Nói gọn panel, anything else a bullet. `stamp: False` moves the ruleset stamp off the cover (the reader's export carries it under Phương pháp & nguồn instead)
+  board.py                          # 0.3 as a LÁ SỐ rather than a list of twelve boxes: the conventional 4x4 form, palaces placed by BRANCH (never by palace order) with the thiên bàn in the middle four cells. Positions and labels only — it computes no astrology. ĐV. is read straight out of chart.daiVan[current].hanPalaces, LN. rotates this chart's OWN ring onto luuNien.menhBranch (read off the chart, so it cannot disagree with the engine about palace order), and only chính tinh carry a ngũ hành colour because a colour here is a claim about the star. Guarded by tools/check_fate_reader_board.py
   user_pdf.py                       # THE EXPORT IS THE PAGE: composes the PDF document from UserReading.user_payload() — the same object the browser renders — in the same order fate_reader_user.js paints it. Cards are written opened (the deep body, not the collapsed face, because on screen the two are alternatives), nothing the page does not render is added, and prose stays prose. Guarded by tools/check_fate_reader_pdf_matches_page.py. build_document_v2() is the same rule under READING_STRUCTURE_V2, where the page holds only what the reader has opened: it walks the overview payload and splices in ONLY the nodes named by openNodeIds/openTopicIds, so an unopened (or re-collapsed) node is absent from the file. Guarded by tools/check_fate_reader_pdf_v2_matches_page.py and tools/check_fate_reader_v2_export_ui.py
-  lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude (by date, and by Julian date for solving term instants)
-  tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
+  lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude (by date, and by Julian date for solving term instants)  tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
   relations.py                      # CANONICAL EARTHLY BRANCH RELATIONS: the one table for quan hệ địa chi — lục hợp / lục xung / tam hợp / lục hại / tương hình (tam hình, vô lễ, tự hình) / tương phá — with a declared precedence, a participants[] group model (1–3 branches, so tự hình and tam hình are expressible), directed edges where the doctrine has them, MEMBERSHIP / PARTIAL / COMPLETE formations evaluated against named occurrences, a versioned + content-hashed registry contract (35 groups, counts asserted), and the two questions kept apart: resolve_pair_relations (membership) vs resolve_group_status → RelationGroupMatch (completion on DISTINCT members, delegating to formation_for so there is one completion algorithm). Consumers read view()/relation_codes(), never the headline alone. Imports nothing but the branch names, so every layer can read it
   periods.py                        # the CANONICAL PERIOD: PeriodRef, the one source of every age→year span. TUVI_DECADE runs on tuổi mụ (birth_year + age − 1) and is refused at construction unless it covers exactly 10 ages and 10 years; BAZI_LUCK_PILLAR runs on decimal solar-term age and is a different type, so the two clocks can never be printed into one range
   canon.py                          # the CANONICAL FACT LAYER: locked, structured facts with stable fact_ids — star_position, flanked_branch (geometry only, refuses a palace name at construction), palace_mapping (the only family that names a palace, one per layer, via the one resolver), branch_relation (re-exports relations.py as the canonical API; every fact carries its layerSignature/mixedLayer and its groups' completion status), void_position, transformation — plus pillar_relations (what a chi is to the tứ trụ, the answer that did not exist), transformation_label (the only thing allowed to join a hóa to a star) and report_snapshot (one immutable, content-addressed ReportCalculationSnapshot per report)
@@ -101,6 +101,7 @@ webapp/tools/
   check_fate_reader_export_ui.py    # dev-only (Playwright, not in requirements.txt): the EXPORT regression on the PAGE, which is the half that actually broke — the block is absent on the doorway, present once a reading renders, and compareDocumentPosition proves it sits AFTER the card feed; clicking "Tạo file PDF" catches a real %PDF download; every input is >= 16px (the iOS focus-zoom floor); a bad address is refused in the page. Deliberately never clicks "Gửi email" — a check that mails somebody every run is a check people stop running
   check_fate_reader_pdf_v2_matches_page.py # dev-only: the same fidelity property for READING_STRUCTURE_V2, in BOTH directions. Asserts the bands are Khối 0 + the three parts + Khám phá Bát Tự + the method sheet in page order; that with nothing opened every collapsed face is present and the lines exclusive to a lazy node are NOT; that opening that node brings them in and swaps (not stacks) the collapsed face — asserted on the ★ row marker, since an axis's headline is drawn from its core theme and the words legitimately reappear in Luận giải; that a nested palace is in and its sibling is out; and that an invented node id composes nothing. Selectivity is stated per node relative to the file already composed, because two axes reading one chart legitimately share sentences
   check_fate_reader_v2_export_ui.py # dev-only (Playwright): the V2 export on the PAGE. Needs a server with FATE_READER_READING_STRUCTURE_V2=1. Proves the control is at the foot of the reading and hidden before one exists, the note field clears the 16px iOS floor, and — the instruction itself — that the posted openNodeIds goes [] -> ['axis:SELF'] -> [] as the reader opens and re-collapses one axis, with the downloaded file's size following it exactly (50,423 -> 55,842 -> 50,423 bytes on the fixture). A cached node that is off screen is out of the file
+  check_fate_reader_board.py        # dev-only: 0.3 is a lá số and every label on it is the ENGINE's. Asserts the form (12 branches, one per cell, middle four free for the thiên bàn) and then the two geometries the board exists for, against the engine's own answers: the cell opposite Mệnh is its xungPalace and the cells at 120° are its tamHopPalaces. Then palace / Th.n / đại vận age / ĐV. / vòng Tràng Sinh are each compared with the chart they came from, every star is checked to belong to its palace, and an element on anything but a chính tinh FAILS (a colour is a claim about the star). With a base URL it also drives the page: 12 cells, no cell overflowing its track, 12 ages, the board scrolling rather than fitting 390px, the legend present, no page errors
   check_fate_reader_loading.py      # dev-only (Playwright, not in requirements.txt): the LOADING regression — that a reading load is a named, moving checklist rather than a spinner. STRUCTURE-AWARE: reads readingStructure.structure from /config and drives whichever page is actually served (V1 or V2), because asserting V1's selectors while V2 was authoritative made this file green against a page no reader was given. Drives a real load at 390x844 and asserts the whole plan is named while the first call is still in flight, no label names an internal stage (57), chart runs before reading, NEVER more than one entry is in progress at once, the box reaches the reading still carrying its ticks, every entry settles, the count climbs, the box goes only after the last entry moves, a level-2 detail click and a đại vận tick each produce a named step that settles (V2), the level-3 step is named after its card and reaches ready, the saved-profile route still builds one in BOTH clients (V2 has that doorway too, since READING_STRUCTURE_V2 shipped without it), and neither client assigns a bare "Đang tải…" anywhere. Records transitions with a MutationObserver, because the section entries settle in milliseconds and any sampler catches the list mid-cascade and calls a perfect load broken
   check_fate_reader_user_profiles.py # dev-only: the SAVED-PROFILE guard — that a signed-in reader can still keep a chart and get it back. Runs control by control over EVERY layout /fate_reader/ can serve (LAYOUTS), on the HTML the app actually serves for each, first asserting the page really is that layout; then the client is checked to drive the /api/saved endpoints that already existed rather than a second API of its own, and a live round trip proves the ownership rule — 401 signed out, 404 for a second account on open/rename/delete. Written because a presentation cutover removed this capability without removing any code, twice; made layout-agnostic after a third cutover removed it while this very guard passed, because it had pinned its own flag
   fate_reader_user_content_pass.py  # dev-only: the USER_READING_V2 audit package — the interpretation coverage matrix DERIVED from claims.claim_class / interpretation_publishable (never from prose), the level 1 and level 2 content audits, the methodology move map (moved-from AND landed-in, because only the pair means it was moved rather than deleted), the Nói gọn and Bát Tự copy audits, the semantic diff, the N-chart sweep, and a COMPUTED verdict answering §22's bottleneck question. --baseline reads the V1 measurement so the before/after table is two measurements rather than one and a memory
@@ -8431,6 +8432,105 @@ downloaded file's size following it exactly.
 
 Measured on the fixture chart (6/5/1987, 10h, nữ, viewing 2026): closed export **50,423 bytes**, one
 axis open **55,842 bytes**, collapsed again **50,423 bytes**.
+
+---
+
+## 0.3 is a lá số, not a list of twelve boxes — `board.py`
+
+0.3 rendered the twelve palaces as a responsive list: palace name, can-chi, a few star names, two
+per row on a phone. Every fact in it was true, and it was **not a chart**. The owner sent a
+screenshot of a conventional lá số and asked for "chuẩn như style hình đính kèm".
+
+That is not a request for decoration, and the reason is worth stating because it is the whole
+justification for the work:
+
+> **A lá số is read spatially.** The cell opposite Mệnh is its **xung chiếu**; the two cells at 120°
+> are its **tam hợp**; the đại vận runs round the ring. Those three relationships are how a reader
+> checks what the reading says against their own chart. A list preserves every *fact* and destroys
+> every *relationship*, so it silently removes the reader's ability to verify anything.
+
+### The form
+
+4×4. Twelve palaces round the ring, placed by **branch** — never by palace order — with the middle
+four cells given over to the thiên bàn:
+
+```
+ Tỵ    Ngọ   Mùi   Thân
+Thìn  ┌───────────┐  Dậu
+Mão   │  thiên bàn │  Tuất
+ Dần   Sửu   Tý    Hợi
+```
+
+Each cell carries what a printed chart carries: can-chi and the palace name and the đại vận start
+age on the head line; the branch's ngũ hành and the palace's own ordinal (`Th.1`…`Th.12`) beneath;
+the chính tinh in caps with their brightness letter; then tứ hóa, phụ, vòng and lưu stars; Triệt and
+Tuần as bars; and the foot strip `ĐV.<palace> · <vòng Tràng Sinh> · LN.<palace>`.
+
+### `board.py` positions and labels. It computes no astrology.
+
+That constraint is the design, because the obvious way to fill in a paper chart's labels is to start
+deriving them — and a layout module deriving astrology is a second engine nobody would ever compare
+against the first.
+
+| Label | Where it comes from |
+| ----- | ------------------- |
+| Cell position | The form itself. Fixed table. |
+| Branch ngũ hành | A classical constant of the form. Fixed table. |
+| `Th.n` | The palace's own ordinal. Fixed table. |
+| Đại vận age | `palace.daiHan.startAge` — the engine's |
+| `ĐV.*` | `chart.daiVan[current].hanPalaces` — **read, never re-derived** |
+| `LN.*` | The same rotation applied to `chart.luuNien.menhBranch`, and **the rotation is read off this chart's own ring** rather than tabulated, so this module cannot disagree with the engine about the palace order |
+| Vòng Tràng Sinh | Picked out of the palace's `kind: "vòng"` stars by name — that bucket also holds the vòng Thái Tuế and vòng Bác Sĩ, and printing the wrong cycle is invisible to a check that only counts stars |
+| Brightness, tứ hóa, star kinds | The engine's own fields, abbreviated |
+
+**`LN.` follows this deployment's lưu niên, which is the viewing year's branch** (`tuvi.py`:
+`menhBranch = view_chi`). Sites that print **tiểu hạn** in that slot show a different palace, and the
+reference screenshot is one of them. This deployment does not model tiểu hạn, and inventing it in a
+layout module to match a screenshot is exactly what the table above exists to prevent — the board
+would then disagree with the reading printed beside it.
+
+Only the fourteen chính tinh carry an element (`tuvi._STAR_ELEMENT`), so **an auxiliary star is left
+uncoloured rather than assigned a colour**: a colour on this board is a claim about the star. The
+legend says so under the board, because a reader who knows the form would otherwise read an
+uncoloured star as a claim that it has no element.
+
+### It scrolls; it never reflows
+
+Two facts make this the only workable option, and either alone would be enough:
+
+* **The geometry is the content.** Reflowing to one column on a phone reproduces exactly the list
+  this replaced — with extra steps.
+* **Pinch-zoom is disabled platform-wide** (`pwa.VIEWPORT`), so a board scaled down to fit 390 px is
+  unreadable and the reader has no way to enlarge it.
+
+So the board is `min-width: 42rem` inside an `overflow-x: auto` wrapper: it fits the reading column
+exactly on a desktop and pans on a phone. Two sizing traps were paid for on the way, and both are
+recorded in the stylesheet: `minmax(0, 1fr)` tracks let the cells overflow *outside* their column
+(clipping the fourth one instead of scrolling), and `width: max-content` blew the board out to
+**3,715 px**, because a wrapping star list still reports its unwrapped row as its max-content width.
+
+### The export follows
+
+`user_pdf._khoi_0_section` writes 0.3 from the board when the payload carries one — the thiên bàn
+rows, then one entry per palace with every label the cell shows. The file has no 4×4 grid worth
+drawing, but "the file is the page" is about the information, and a file still showing the old flat
+list would be a different 0.3 from the screen. The flat list stays as the fallback so a payload
+built before the board still exports.
+
+### The guard — `tools/check_fate_reader_board.py`
+
+```powershell
+python webapp\tools\check_fate_reader_board.py                          # the payload
+python webapp\tools\check_fate_reader_board.py http://localhost:9002    # and the page
+```
+
+It asserts the form (twelve branches, one per cell, the middle four free), and then the two
+geometries the board exists for **against the engine's own answers**: the cell opposite Mệnh is its
+`xungPalace`, and the cells at 120° are its `tamHopPalaces`. Then every label is compared with the
+chart it came from — palace, `Th.n`, đại vận age, `ĐV.`, the vòng Tràng Sinh entry — every star on
+the board is checked to belong to that palace, and **an element on anything but a chính tinh fails**.
+Finally it drives the page: twelve cells, no cell overflowing its track, all twelve ages rendered,
+the board scrolling rather than fitting 390 px, the legend present, no page errors.
 
 ---
 

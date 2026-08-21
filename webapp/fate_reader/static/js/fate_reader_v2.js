@@ -681,8 +681,16 @@
     const summary = el("details", "frv2-chart");
     summary.appendChild(el("summary", "frv2-chart-open",
       `${chart.number} ${chart.title}`));
+    // The board is the presentation a Vietnamese reader expects; the flat list stays as the
+    // fallback for a payload built before `board` existed, so an old cached reading still renders.
+    summary.appendChild(chart.board ? renderBoard(chart.board) : renderPalaceList(chart.palaces));
+    c.appendChild(summary);
+    host.appendChild(c);
+  }
+
+  function renderPalaceList(palaces) {
     const grid = el("div", "frv2-grid");
-    (chart.palaces || []).forEach((palace) => {
+    (palaces || []).forEach((palace) => {
       const cell = el("div", "frv2-cell" + (palace.isMenh ? " is-menh" : ""));
       cell.appendChild(el("p", "frv2-cell-name", palace.name));
       cell.appendChild(el("p", "frv2-cell-branch", `${palace.can} ${palace.branch}`));
@@ -694,9 +702,130 @@
       }
       grid.appendChild(cell);
     });
-    summary.appendChild(grid);
-    c.appendChild(summary);
-    host.appendChild(c);
+    return grid;
+  }
+
+  /**
+   * §0.3 — the twelve palaces as a **lá số**, in the conventional layout.
+   *
+   * The form is the content here. A lá số is read spatially: the cell opposite Mệnh is its xung
+   * chiếu and the two at 120° are its tam hợp, so a list of twelve boxes silently removes every
+   * relationship a reader would check the reading against. The grid is 4×4 with the middle four
+   * cells given over to the thiên bàn, and each cell is placed by its *branch* — never by its
+   * palace order — which is what makes those geometries true.
+   *
+   * Nothing is composed here. Every string, every position and every label comes from
+   * `khoi0.chart.board`, which `fate_reader/board.py` built from what the engine published.
+   *
+   * The board keeps its printed proportions and scrolls rather than reflowing. Reflowing it into
+   * one column on a phone would produce exactly the list this replaced, and pinch-zoom is disabled
+   * platform-wide, so a shrunk-to-fit board would be unreadable with no way to enlarge it.
+   */
+  function renderBoard(board) {
+    const wrap = el("div", "frv2-board-wrap");
+    const grid = el("div", "frv2-board");
+
+    (board.cells || []).forEach((cell) => {
+      const box = el("div", "frv2-pal"
+        + (cell.isMenh ? " is-menh" : "")
+        + (cell.isThan ? " is-than" : ""));
+      box.style.gridRow = String(cell.row);
+      box.style.gridColumn = String(cell.column);
+
+      const head = el("div", "frv2-pal-head");
+      head.appendChild(el("span", "frv2-pal-canchi", cell.canChi));
+      head.appendChild(el("span", "frv2-pal-name", cell.name));
+      if (cell.startAge !== null && cell.startAge !== undefined) {
+        head.appendChild(el("span", "frv2-pal-age", String(cell.startAge)));
+      }
+      box.appendChild(head);
+
+      const sub = el("div", "frv2-pal-sub");
+      sub.appendChild(el("span", "frv2-pal-el", cell.element));
+      // Thân is a second reading position, not a thirteenth palace, so it is marked beside the
+      // palace rather than folded into its name — where it pushed the đại vận age off the cell.
+      if (cell.isThan) sub.appendChild(el("span", "frv2-pal-than", "THÂN"));
+      sub.appendChild(el("span", "frv2-pal-ord", cell.ordinalLabel));
+      box.appendChild(sub);
+
+      // Chính tinh, in caps with their brightness — the line a reader looks at first.
+      if ((cell.mainStars || []).length) {
+        const main = el("p", "frv2-pal-main");
+        cell.mainStars.forEach((star) => {
+          const span = el("span", "frv2-star frv2-star-main"
+            + (star.element ? ` frv2-el-${elementClass(star.element)}` : ""));
+          span.textContent = star.brightCode ? `${star.name} (${star.brightCode})` : star.name;
+          main.appendChild(span);
+        });
+        box.appendChild(main);
+      } else if (cell.voChinhDieu) {
+        // A palace with no chính tinh says so, rather than showing a blank line the reader has to
+        // interpret. Where the stars are borrowed from is the next thing they would ask.
+        box.appendChild(el("p", "frv2-pal-vcd", cell.borrowedFrom
+          ? `Vô chính diệu · mượn ${cell.borrowedFrom}`
+          : "Vô chính diệu"));
+      }
+
+      const rest = [].concat(cell.hoaStars || [], cell.supportStars || [],
+        cell.cycleStars || [], cell.luuStars || []);
+      if (rest.length) {
+        const list = el("div", "frv2-pal-stars");
+        rest.forEach((star) => {
+          list.appendChild(el("span", "frv2-star"
+            + (star.element ? ` frv2-el-${elementClass(star.element)}` : ""), star.name));
+        });
+        box.appendChild(list);
+      }
+
+      (cell.marks || []).forEach((mark) => box.appendChild(el("span", "frv2-pal-mark", mark)));
+
+      // The foot strip: this cell's đại vận palace, its vòng Tràng Sinh position, its lưu niên
+      // palace. Absent labels are left out rather than drawn empty.
+      const foot = el("div", "frv2-pal-foot");
+      foot.appendChild(el("span", "frv2-pal-dv", cell.daiVanLabel || ""));
+      foot.appendChild(el("span", "frv2-pal-cycle", cell.cycleLabel || ""));
+      foot.appendChild(el("span", "frv2-pal-ln", cell.luuNienLabel || ""));
+      box.appendChild(foot);
+
+      grid.appendChild(box);
+    });
+
+    // The thiên bàn: the four middle cells, as one panel.
+    const centre = board.centre || {};
+    const mid = el("div", "frv2-board-mid");
+    mid.appendChild(el("h4", "frv2-board-title", centre.title || "Lá số Tử Vi"));
+    const dl = el("dl", "frv2-board-facts");
+    (centre.rows || []).forEach((row) => {
+      dl.appendChild(el("dt", null, row.label));
+      dl.appendChild(el("dd", null, row.value));
+    });
+    mid.appendChild(dl);
+    grid.appendChild(mid);
+
+    wrap.appendChild(grid);
+
+    const legend = board.legend || {};
+    const key = el("div", "frv2-board-legend");
+    (legend.brightness || []).forEach((entry) => {
+      const item = el("span", "frv2-legend-item");
+      item.appendChild(el("b", null, entry.code + ":"));
+      item.appendChild(document.createTextNode(entry.label));
+      key.appendChild(item);
+    });
+    (legend.elements || []).forEach((name) => {
+      const item = el("span", "frv2-legend-item");
+      item.appendChild(el("i", `frv2-swatch frv2-el-${elementClass(name)}`));
+      item.appendChild(document.createTextNode(name));
+      key.appendChild(item);
+    });
+    wrap.appendChild(key);
+    if (legend.note) wrap.appendChild(el("p", "frv2-note frv2-board-note", legend.note));
+    return wrap;
+  }
+
+  /** Element name -> class suffix. Ascii, because the diacritics are not selector-safe. */
+  function elementClass(name) {
+    return { "Kim": "kim", "Mộc": "moc", "Thủy": "thuy", "Hỏa": "hoa", "Thổ": "tho" }[name] || "na";
   }
 
   function renderDeepBody(body) {
