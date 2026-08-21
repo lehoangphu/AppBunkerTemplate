@@ -64,8 +64,13 @@ def register_api(bp) -> None:
             signedIn=bool(owner),
             maxSteps=store.MAX_STEPS,
             maxSeconds=store.MAX_SECONDS,
-            maxIntro=store.MAX_INTRO,
-            maxStepIntro=store.MAX_STEP_INTRO,
+            # `null` on purpose, and it is a statement rather than a gap: the two introductions have
+            # **no editing ceiling**. They used to report 2000 and 500, which is what the page turned
+            # into a `maxlength` that stopped the keyboard mid-sentence. `maxTextAbsolute` is the one
+            # bound left — a safety valve the server *refuses* past, never trims to.
+            maxIntro=None,
+            maxStepIntro=None,
+            maxTextAbsolute=store.MAX_TEXT_ABSOLUTE,
             # The closing words. `closingPhrases` are the ids a chain saved by the older page may
             # carry — the editor is one text box now and never sends them, but the list stays because
             # the server still *accepts* them, and a client that has to render one needs to know
@@ -284,6 +289,26 @@ def register_api(bp) -> None:
         steps = store.clean_steps(data.get("steps"))
         if not steps:
             return _error("invalid_request", "At least one step with a positive duration is required.", 400)
+
+        # Introductions are no longer shortened to fit (see `store.MAX_TEXT_ABSOLUTE`). The one
+        # bound left is a safety valve, and it is checked *after* cleaning and answered with a 400
+        # naming the field. Refusing is the point: this route used to accept an over-long
+        # introduction and store a trimmed one, so the save reported success and the words were
+        # gone. A person who has just written three thousand words is owed an error, not a surprise.
+        if store.over_absolute_limit(intro):
+            return _error(
+                "invalid_request",
+                f"The introduction is longer than {store.MAX_TEXT_ABSOLUTE} characters.",
+                400,
+            )
+        for index, step in enumerate(steps, start=1):
+            if store.over_absolute_limit(step["intro"]):
+                return _error(
+                    "invalid_request",
+                    f"Timer {index}'s introduction is longer than "
+                    f"{store.MAX_TEXT_ABSOLUTE} characters.",
+                    400,
+                )
 
         try:
             chain = store.save_chain(owner, name, purpose, steps, intro, closing)

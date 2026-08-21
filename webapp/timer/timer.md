@@ -64,7 +64,7 @@ Verified by twelve dev-only checks, none of them in `requirements.txt`:
 | Tool | Covers | Driver |
 | ---- | ------ | ------ |
 | `webapp/tools/check_timer_name.py` | the **chain's name**: one box and no second control, it being visibly larger and bolder than the ordinary fields, the placeholder saying what it is in the current language, editing after focus, the edit reaching `localStorage` only when focus leaves, the confirmation appearing only on a real change, Enter committing, the name surviving a reload, and Save committing a pending edit before it reads it | Playwright |
-| `webapp/tools/check_timer_intro.py` | the **chain's** introduction: the chain waiting for it, Skip, Reset, a silent engine, no engine at all | Playwright |
+| `webapp/tools/check_timer_intro.py` | the **chain's** introduction: the chain waiting for it, Skip, Reset, a silent engine, no engine at all, and (§8) that neither introduction has a length limit — 5,600 characters typed, reloaded and still 5,600, with no `maxlength` on either box | Playwright |
 | `webapp/tools/check_timer_bell.py` | the **timer's** introduction and the **closing sound**: the reading order and rates, the sound landing ten seconds before the end and only once, `none` being silent, a different choice being a different sound, no stacked sounds after a long sleep, Reset silencing it, the choice surviving a reload — and that the temple cue is the **recording** (one buffer source, no oscillators) while a blocked fetch still rings the **synthesised** bell (18 oscillators) with no error | Chrome over the DevTools protocol |
 | `webapp/tools/check_timer_voice.py` | the **Azure voice**: the chain gating on the audio, the next sentence prefetched, a 502 falling back to the device voice without retrying every sentence, no engine at all | Playwright |
 | `webapp/tools/check_timer_ios_audio.py` | the **iOS audio session**: the `playback` session claimed on the Start gesture, a context iOS has interrupted falling back to the device voice with nothing started on it, a healthy context still using Azure, and returning to the page or tapping it resuming the session | Playwright |
@@ -654,14 +654,47 @@ spoken by the device, and nobody would have heard either one.
 ### Each timer's own introduction
 
 Every timer card carries a free-text **introduction** — what that timer is for, in the user's own
-words — read aloud **as that timer starts**, right after the announcement and at `INTRO_RATE`. It is
-capped at **500 characters** (`store.MAX_STEP_INTRO`, mirrored as `MAX_STEP_INTRO` in `timer.js`
-and published as `maxStepIntro` on `/timer/config`).
+words — read aloud **as that timer starts**, right after the announcement and at `INTRO_RATE`. It has
+**no length limit**: no `maxlength` on the box, no `.slice()` on the way in or out, and nothing on
+the server that shortens it.
 
-**It is shorter than the chain's 2000 on purpose.** The chain's introduction is a welcome someone
-sits and listens to before anything runs; a timer's opens a countdown that is *already running*, so
-a passage longer than about a minute would still be being read when the timer it introduces has
-finished.
+**It used to be capped at 500 characters, and the chain's at 2000.** The reasoning was sound as an
+observation — a timer's introduction opens a countdown that is *already running*, so a passage
+longer than about a minute would still be being read when the timer it introduces has finished — and
+wrong as a rule. How long an introduction should be is the decision of the person writing it, and a
+timer long enough to want three paragraphs of guidance is a timer they set. The cap is gone from
+both.
+
+**What actually made it a defect was where it was enforced.** There were two ceilings, not one: a
+`maxlength` that stopped the keyboard, which is at least visible, and a `.slice()` applied on
+*every* read and write of the box — `introText`, `setIntro`, `persistIntro`, `restoreIntro`, the
+import path and `clean_intro` on the server. So text that arrived by paste, by import or from a
+browser copy written before the cap existed was still on screen when it was typed and shortened the
+next time the page merely looked at it. Silent loss, after the fact, of somebody's own words.
+`check_timer_intro.py` §8 pins exactly that: it types 5,600 characters, reloads, and asserts all
+5,600 came back — the same test reports `2000 of 5600` against the code before this change.
+
+**One bound remains, and it has a different job.** `store.MAX_TEXT_ABSOLUTE` (100,000 characters —
+roughly 20,000 words) is a safety valve rather than an editing ceiling, and `POST /timer/api/chains`
+**refuses** past it with a `400` naming the field, never trimming to fit. It cannot simply be
+dropped: Explore is public and returns up to `MAX_PUBLIC` chains with their introductions in one
+payload, so an unbounded row is not only its author's problem, and `steps` is one JSON text column,
+so 60 unbounded timer introductions are one row. `/timer/config` publishes it as `maxTextAbsolute`,
+and reports `maxIntro` and `maxStepIntro` as **`null`** — a statement that there is no editing
+ceiling, rather than a gap.
+
+**The reading watchdog had to move with it, and this is the part that would have quietly re-imposed
+the limit.** The whole-reading ceiling was `Math.min(20 minutes, 3 × the estimate + 20 s)`, which is
+harmless while an introduction cannot exceed 2000 characters (a ~4 minute read) and becomes a
+content cap the moment it can: past roughly 11,000 characters the reading is abandoned mid-sentence
+and the chain starts, with nothing on screen saying why. It is now `Math.max` of the same two, so
+20 minutes is the **floor** under the watchdog rather than the ceiling on it. Its original job
+survives — the per-chunk watchdogs (75 s each, at ~120 characters a chunk) already bound how long a
+stalled reading can sit before it advances, so a silent engine still cannot hold the session.
+
+Nothing else needed raising. The introduction is split into `INTRO_MAX_CHARS` (120) chunks before it
+reaches any engine, so `voice.MAX_CHARS` (600) was never a bound on its length, and the `intro`
+column is `Text`.
 
 **The announcement and the introduction are one reading, not two.** `announceStart()` builds a
 single chunk list — the announcement first at rate 1, then `chunkIntro()` of the introduction at
@@ -717,9 +750,11 @@ or from the reading's completion callback, so there is only one path to get wron
   fetch that never answers — and a chain that never starts is worse than no introduction at all,
   because the user is left on a screen that says it is about to begin. So every chunk carries a
   watchdog (`2.5 ×` its estimated speaking time `+ 4 s`, plus the 12 s fetch bound when the server
-  voice is in play, capped at 75 s) and the whole reading carries a hard ceiling (`3 ×` the estimate
-  `+ 20 s`, capped at 20 minutes). Both paths are idempotent, so a late ending after a watchdog fired
-  changes nothing.
+  voice is in play, capped at 75 s) and the whole reading carries a ceiling of `3 ×` the estimate
+  `+ 20 s`, with a **floor** of 20 minutes. `Math.max`, not `Math.min` — see "Each timer's own
+  introduction": as a `min` it silently truncated any introduction over about 11,000 characters
+  once the character caps were lifted. Both paths are idempotent, so a late ending after a watchdog
+  fired changes nothing.
 * **The first utterance is still started synchronously inside the Start click** — the gesture that
   unlocks the device voice on a phone, and the same one that resumes the `AudioContext` the server
   voice plays through.
@@ -811,8 +846,10 @@ no wording for it.
 
 `MAX_CLOSING_TEXT` is **500**, not the 200 a single chosen sentence used to be. One box now holds the
 entire ending, so an old chain with several lines arranged has to flatten into it without losing a
-word; 500 is a timer introduction's ceiling (`MAX_STEP_INTRO`), which is the same "about a minute of
-speech" judgement. `MAX_CLOSING_PARTS` stays at 8 for reading such a chain back whole.
+word; 500 is about a minute of speech, which is what an ending is. (It was originally set by
+reference to a timer's introduction ceiling; that reference point has gone, since the introductions
+are no longer capped, so the number now stands on its own.) `MAX_CLOSING_PARTS` stays at 8 for
+reading such a chain back whole.
 
 #### Speaking it
 
@@ -845,9 +882,10 @@ page is flattened into the box on the next load, so an upgrade never silently lo
 
 Both introduction boxes carry a toggle beside their label — **Toàn màn hình / Full screen** — that
 expands *that* box to the whole viewport and turns into **Thoát / Exit**, which puts it back. They
-are the two free-text fields in the app (2000 characters for the chain's, 500 for a timer's) and
-both normally sit in a box two or three lines tall, which is a poor place to write a paragraph on a
-phone. Nothing else about either field changes: it is the same element, the same `input` handler and
+are the two free-text fields in the app — and, since neither is length-limited any more, the two
+that can hold a genuinely long passage — while both normally sit in a box two or three lines tall,
+which is a poor place to write a paragraph on a phone. Nothing else about either field changes: it
+is the same element, the same `input` handler and
 the same storage, so what is typed while expanded is saved exactly as it always was.
 
 **It is a CSS overlay, not the Fullscreen API, and that is the load-bearing decision.** The home
@@ -921,8 +959,9 @@ All under `/timer`. Everything returns JSON except the page itself.
   "signedIn": false,          // this visitor is signed in
   "maxSteps": 60,
   "maxSeconds": 86399,
-  "maxIntro": 2000,           // characters of the chain's spoken introduction
-  "maxStepIntro": 500,        // …and of each timer's own
+  "maxIntro": null,           // no editing ceiling on the chain's spoken introduction
+  "maxStepIntro": null,       // …nor on each timer's own
+  "maxTextAbsolute": 100000,  // the safety valve: a save past this is REFUSED, never trimmed
   "closingPhrases": [         // ids an *older* client's chain may carry; nothing writes them now
     "done", "wellDone", "breathe", "stretch", "gratitude", "seeYou"
   ],
@@ -1171,8 +1210,8 @@ predates the feature and becomes `[{"id": "done"}]`, while an explicit empty lis
 at the end" and is stored as such. Each item is `{"id": …}`, or `{"id": "custom", "text": …}` for a
 line the user typed; a bare string is accepted as an id. **An id this deployment does not know is
 dropped** — unlike `sound`, there is no obviously-correct substitute, and a line with no wording
-would render as a blank slot. Capped at **8** lines and **200** characters of custom text, and the
-order is preserved exactly, because the order is the feature.
+would render as a blank slot. Capped at **8** lines and `MAX_CLOSING_TEXT` (**500**) characters of
+custom text, and the order is preserved exactly, because the order is the feature.
 
 `sound` is one of `none`, `temple`, `bowl`, `handbell`, `chime`, `beep`, and **anything else — an
 unrecognised id, or no `sound` key at all — becomes `temple`**. It is not rejected, because a client
@@ -1180,7 +1219,10 @@ from a newer or older deployment is not a reason to refuse a whole chain, and be
 what every step saved before this existed used to play.
 
 * `201 { "chain": {...} }`
-* `400 invalid_request` — empty name, or no step with a positive duration
+* `400 invalid_request` — empty name, no step with a positive duration, or an introduction (the
+  chain's or a timer's) longer than `store.MAX_TEXT_ABSOLUTE`. That last one is a **refusal, not a
+  trim**: the route used to accept an over-long introduction and store a shortened one, so the save
+  reported success and the words were gone.
 * `403 forbidden` — not signed in
 * `503 unavailable` — no database, or it is unreachable
 
@@ -1279,9 +1321,10 @@ first read of a chain rather than at deploy time. `_migrate` now walks a map of 
 adds whichever are missing.
 
 Ceilings enforced in `store.py` (and mirrored in the client): **60** steps, **86399** seconds per
-step, 120-character names, 80-character labels, a **2000**-character chain introduction (roughly
-three minutes of speech at the rate the page reads it), a **500**-character introduction per
-timer, and **8** closing lines of which any typed one is capped at **200** characters.
+step, 120-character names, 80-character labels, and **8** closing lines of which any typed one is
+capped at **500** characters. **Neither introduction is capped for editing** — the chain's and each
+timer's are stored exactly as typed; the only bound is `MAX_TEXT_ABSOLUTE` (100,000), which
+`create_chain` answers with a `400` naming the field rather than trimming to fit.
 `store.clean_steps` drops anything unusable — a non-integer duration, zero or negative
 seconds, a non-object — normalises the closing sound with `clean_sound`, and a chain that ends up
 with no steps is rejected as a client bug rather than stored. `store.clean_closing` drops an

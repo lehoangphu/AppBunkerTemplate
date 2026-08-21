@@ -28,7 +28,14 @@
   // popular-by-default Explore would show an order that means nothing.
   const SORTS = ["latest", "popular"];
   const DEFAULT_SORT = "latest";
-  const MAX_INTRO = 2000;
+  // The chain's introduction has **no length limit**, so there is no `MAX_INTRO` here any more and
+  // no `maxlength` on the box. Both used to exist and both were the same mistake: the browser cap
+  // stopped the keyboard mid-sentence, and every read of the box `.slice()`d what was already
+  // there, so text pasted in before the cap arrived was quietly shortened on the next save. What
+  // someone writes to introduce their own session is their decision. `store.MAX_TEXT_ABSOLUTE` is
+  // the server's safety valve, and it *refuses* a save past it rather than trimming one, so an
+  // over-long introduction is an error the page can show rather than words that vanish.
+
   // The closing words are now **one box of the user's own text**, exactly like a timer's own
   // introduction. The ids below are what a chain saved before that change carries, and they are kept
   // for one job only: turning such a chain — or a browser copy written by the old page — into the
@@ -45,9 +52,9 @@
   // Still read, never written: how many lines an old chain may carry into the box. Mirrors
   // `store.MAX_CLOSING_PARTS`.
   const MAX_CLOSING_PARTS = 8;
-  // One box holds the whole ending, so the ceiling is a timer's introduction's (`MAX_STEP_INTRO`),
-  // not the old per-line 200: a chain that had several lines chosen must flatten into it without
-  // losing a word. Mirrors `store.MAX_CLOSING_TEXT`.
+  // One box holds the whole ending, so the ceiling is 500 — about a minute of speech, and not the
+  // old per-line 200: a chain that had several lines chosen must flatten into it without losing a
+  // word. Mirrors `store.MAX_CLOSING_TEXT`.
   const MAX_CLOSING_TEXT = 500;
   // How several stored lines are joined into the one box. A plain space, not the old middle dot:
   // each ready-made line is already a whole sentence, and some engines read “·” out loud as a word.
@@ -383,11 +390,12 @@
 
   // --- State -----------------------------------------------------------------
   const MAX_SECONDS = 24 * 3600 - 1;
-  // The per-timer introduction. Shorter than the chain's own `MAX_INTRO`, and deliberately so: the
-  // chain's is a welcome someone sits and listens to, while a timer's opens a countdown that is
-  // already running, so a passage longer than about a minute would still be being read when the
-  // timer it introduces has finished. Mirrors `store.MAX_STEP_INTRO`.
-  const MAX_STEP_INTRO = 500;
+  // The per-timer introduction ("Giới thiệu hẹn giờ này") has **no length limit** either, for the
+  // same reason as the chain's. It used to be 500 characters — "about a minute of speech, so it is
+  // not still being read when the timer it introduces has finished" — which is a real observation
+  // and still a poor limit: it is guidance the user is giving themselves, and a timer long enough
+  // to want three paragraphs of it is a timer they set. Mirrors `store`, which no longer caps it.
+
   // Hold-to-repeat on the +/- buttons: long enough that an ordinary tap is never read as a hold,
   // fast enough that a whole hour is a couple of seconds of holding.
   const HOLD_DELAY_MS = 450;
@@ -507,7 +515,7 @@
         return {
           id: uid(),
           label: typeof step.label === "string" ? step.label.slice(0, 80) : "",
-          intro: typeof step.intro === "string" ? step.intro.slice(0, MAX_STEP_INTRO) : "",
+          intro: typeof step.intro === "string" ? step.intro : "",
           // A chain stored before the sound was choosable has no `sound` at all, and `soundId`
           // answers the temple bell for it — which is exactly what those chains used to do.
           sound: soundId(step.sound),
@@ -522,18 +530,23 @@
 
   // The introduction is kept beside the chain for the same reason: it is part of what the user
   // built, and typing it again after a tab reload would make it not worth typing at all.
+  //
+  // Nothing here shortens it. These four used to `.slice()` at `MAX_INTRO`, which put the cap on
+  // *every* read and write of the box rather than on typing alone — so text that arrived by paste,
+  // by import, or from a browser copy written before the cap existed was trimmed the next time the
+  // page merely looked at it.
   function introText() {
-    return (introEl.value || "").trim().slice(0, MAX_INTRO);
+    return (introEl.value || "").trim();
   }
 
   function setIntro(value) {
-    introEl.value = typeof value === "string" ? value.slice(0, MAX_INTRO) : "";
+    introEl.value = typeof value === "string" ? value : "";
     persistIntro();
   }
 
   function persistIntro() {
     try {
-      window.localStorage.setItem(INTRO_KEY, introEl.value.slice(0, MAX_INTRO));
+      window.localStorage.setItem(INTRO_KEY, introEl.value);
     } catch (_e) {
       /* storage full or unavailable: the intro simply is not restored next time */
     }
@@ -543,7 +556,7 @@
     try {
       const raw = window.localStorage.getItem(INTRO_KEY);
       if (typeof raw === "string") {
-        introEl.value = raw.slice(0, MAX_INTRO);
+        introEl.value = raw;
       }
     } catch (_e) {
       /* private mode: an empty introduction is fine */
@@ -1707,7 +1720,17 @@
   // an over-long watchdog costs a pause after the engine has already stopped, an under-long one
   // cuts a sentence off mid-word.
   const INTRO_CHARS_PER_SECOND = 12;
-  const INTRO_HARD_CEILING_MS = 20 * 60 * 1000;
+  // The **floor** under the whole-reading watchdog, not a ceiling on it — and that word changed
+  // with this task. It was `Math.min(INTRO_HARD_CEILING_MS, …)`, which was harmless while an
+  // introduction could not exceed 2000 characters (a ~4 minute read, watchdog ~11 minutes) and
+  // became a silent content limit the moment it could: past roughly 11,000 characters the reading
+  // is simply abandoned mid-sentence and the chain starts, with nothing on screen saying why.
+  // Removing the character cap without this would have moved the cap rather than lifted it.
+  //
+  // As a floor it still does the job it was added for — an engine that goes quiet must cost a few
+  // seconds, never the session — because the per-chunk watchdogs below (75s each, at ~120
+  // characters a chunk) already bound how long a stalled reading can sit before it advances.
+  const INTRO_MIN_CEILING_MS = 20 * 60 * 1000;
 
   let introSession = null;
 
@@ -1913,7 +1936,7 @@
       }
       stopSpeech();
       finish();
-    }, Math.min(INTRO_HARD_CEILING_MS, speakingBudgetMs(total) * 3 + 20000)));
+    }, Math.max(INTRO_MIN_CEILING_MS, speakingBudgetMs(total) * 3 + 20000)));
 
     // Whatever was talking is superseded, in either engine. This path is rare — nothing should be
     // speaking when a run starts from idle.
@@ -2389,7 +2412,6 @@
       introBox.id = "tm-step-intro-" + step.id;
       introName.setAttribute("for", introBox.id);
       introBox.rows = 2;
-      introBox.maxLength = MAX_STEP_INTRO;
       introBox.value = step.intro || "";
       introBox.placeholder = t("step.introPlaceholder");
       introBox.readOnly = isReadOnly();
@@ -2739,7 +2761,7 @@
       return {
         id: uid(),
         label: typeof step.label === "string" ? step.label : "",
-        intro: typeof step.intro === "string" ? step.intro.slice(0, MAX_STEP_INTRO) : "",
+        intro: typeof step.intro === "string" ? step.intro : "",
         sound: soundId(step.sound),
         seconds: clampSeconds(Number(step.seconds)),
       };
@@ -3355,7 +3377,7 @@
       .map(function (step, index) {
         return {
           label: step.label || defaultLabel(index),
-          intro: (step.intro || "").slice(0, MAX_STEP_INTRO),
+          intro: step.intro || "",
           sound: stepSound(step),
           seconds: step.seconds,
         };

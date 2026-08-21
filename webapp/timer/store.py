@@ -40,14 +40,22 @@ MAX_STEPS = 60
 MAX_SECONDS = 24 * 3600 - 1
 MAX_NAME = 120
 MAX_LABEL = 80
-# The introduction is spoken, so its ceiling is a length someone would sit and listen to: 2000
-# characters is roughly three minutes of speech at the rate the page reads it.
-MAX_INTRO = 2000
-# A *timer's* own introduction is shorter, and deliberately so: the chain's is a welcome someone
-# sits and listens to before anything runs, while a timer's opens a countdown that is already
-# running, so a passage longer than about a minute would still be being read when the timer it
-# introduces has finished. 500 characters is roughly that minute at the rate it is read.
-MAX_STEP_INTRO = 500
+# **The two introductions are not capped for editing, and that is deliberate.** They used to be
+# 2000 (the chain's) and 500 (a timer's), chosen as "how long someone would sit and listen" — a
+# judgement about content, enforced by *silently truncating* the user's own words at save time and
+# by a `maxlength` that stopped the keyboard mid-sentence. Both halves were wrong for the same
+# reason: how long an introduction should be is the person writing it's decision, and a limit that
+# takes words away without saying so is the worst way to express any decision.
+#
+# What replaces them is not "no limit" but a limit with a different job. :data:`MAX_TEXT_ABSOLUTE`
+# is a safety valve, not an editing ceiling: it is far past any prose a person will type (roughly
+# 20,000 words, some hours of speech), and going over it is **refused with a 400 that says so**
+# rather than trimmed. That distinction is the whole change — nothing is ever lost quietly again.
+#
+# It cannot simply be dropped. Explore is public and returns up to :data:`MAX_PUBLIC` chains with
+# their introductions in one payload, so an unbounded row is not only its author's problem; and
+# `steps` is one JSON text column, so 60 unbounded step introductions are one row.
+MAX_TEXT_ABSOLUTE = 100_000
 # The closing sound a timer plays as it runs out. It is stored as an **id**, not a file or a
 # frequency, because the sounds are synthesised in the browser — the server's only job is to carry
 # the choice back unchanged, and an id it does not recognise is a client from a newer or older
@@ -67,9 +75,10 @@ CUSTOM_PHRASE = "custom"
 # show, so an old chain reopened after this change ends exactly as it did.
 DEFAULT_CLOSING = ({"id": "done"},)
 # Eight parts is what an old arranged ending could hold, and is kept so one still reads back whole.
-# The text ceiling is a *timer's introduction's* (:data:`MAX_STEP_INTRO`) rather than the single
-# sentence it used to be: one box now holds the entire ending, so an old chain with several lines
-# chosen has to flatten into it without losing a word.
+# The text ceiling was set to a *timer's introduction's* when one box replaced the sentence picker,
+# so an old chain with several lines chosen could flatten into it without losing a word. That
+# reference point has since gone (introductions are no longer capped for editing), so the number
+# stands on its own: 500 characters is about a minute of speech, which is what an ending is.
 MAX_CLOSING_PARTS = 8
 MAX_CLOSING_TEXT = 500
 # How many chains Explore returns. Explore is "everything in the system", which is unbounded by
@@ -114,10 +123,26 @@ def display_owner(email: str) -> str:
     return email.split("@", 1)[0][:64]
 
 
-def _clean_text(value, limit: int) -> str:
+def _clean_text(value, limit: int | None) -> str:
+    """Trim a client's text, and cut it to ``limit`` when there is one.
+
+    ``limit=None`` means "keep every character". It is not a convenience: the fields that pass it
+    are the two introductions, and truncating those is the defect this exists to avoid.
+    """
     if not isinstance(value, str):
         return ""
-    return value.strip()[:limit]
+    cleaned = value.strip()
+    return cleaned if limit is None else cleaned[:limit]
+
+
+def over_absolute_limit(value) -> bool:
+    """Whether a piece of introduction text is past the safety valve (:data:`MAX_TEXT_ABSOLUTE`).
+
+    Asked *instead of* truncating, so the caller can refuse the save and say why. A boolean rather
+    than a clamp on purpose — the one thing this must never do is return a shorter string that
+    looks like what the user typed.
+    """
+    return isinstance(value, str) and len(value) > MAX_TEXT_ABSOLUTE
 
 
 def clean_sound(raw) -> str:
@@ -150,7 +175,9 @@ def clean_steps(raw) -> list[dict]:
             continue
         steps.append({
             "label": _clean_text(item.get("label", ""), MAX_LABEL),
-            "intro": _clean_text(item.get("intro", ""), MAX_STEP_INTRO),
+            # Not capped: a timer's introduction is the user's own words. `create_chain` refuses a
+            # save past the safety valve rather than letting a shortened version through here.
+            "intro": _clean_text(item.get("intro", ""), None),
             "sound": clean_sound(item.get("sound")),
             "seconds": min(seconds, MAX_SECONDS),
         })
@@ -158,8 +185,12 @@ def clean_steps(raw) -> list[dict]:
 
 
 def clean_intro(raw) -> str:
-    """Normalise the spoken introduction: text only, trimmed, and bounded."""
-    return _clean_text(raw, MAX_INTRO)
+    """Normalise the spoken introduction: text only, trimmed, and **not** shortened.
+
+    The trim is whitespace only. There is no character ceiling here by design — see
+    :data:`MAX_TEXT_ABSOLUTE` for the one bound that remains and why it refuses rather than cuts.
+    """
+    return _clean_text(raw, None)
 
 
 def clean_closing(raw) -> list[dict]:

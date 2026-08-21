@@ -56,7 +56,9 @@ PAGE = sys.argv[1] if len(sys.argv) > 1 else os.environ.get(
 # constant moves there, this test is where the change is meant to be noticed.
 CUE_SECONDS = 10
 INTRO_RATE = 0.78
-STEP_INTRO_MAX = 500
+# A timer's introduction is **not** capped any more, so what is asserted is the absence of a cap.
+# An unset `maxLength` reads back as -1 in Chrome and as 524288 in some engines; both mean "no
+# author-set limit", and neither is a number this file should be pinning.
 # How many oscillators one strike of each voice builds: two per partial, once per strike. They are
 # what tells the sounds apart from the outside — a wrong count means the wrong sound was played.
 #
@@ -319,7 +321,7 @@ async def run(cdp):
     check("three introduction boxes", len(state["intros"]) == 3, str(len(state["intros"])))
     check("the seeded introduction is shown",
           state["intros"][0]["value"] == SEED_CHAIN[0]["intro"], state["intros"][0]["value"])
-    check("the field is capped at 500", state["intros"][0]["maxLength"] == STEP_INTRO_MAX,
+    check("the field is not capped", state["intros"][0]["maxLength"] in (-1, 524288),
           str(state["intros"][0]["maxLength"]))
     check("it is labelled in Vietnamese", state["introLabels"][0] == "Giới thiệu hẹn giờ này",
           state["introLabels"][0])

@@ -17,7 +17,10 @@ failures it pins down:
   outage — worse than not having it, because the user is now stuck on a screen that says it is
   about to begin);
 * Skip and Reset leaving a session that later starts the chain behind the user's back;
-* an empty introduction, or a browser with no speech engine at all, changing the old behaviour.
+* an empty introduction, or a browser with no speech engine at all, changing the old behaviour;
+* an introduction being **silently shortened** — there is no length limit on either introduction
+  any more, and the failure that limit caused was invisible by construction: the words were still
+  on screen when they were typed and gone after the next reload or save.
 
 ``speechSynthesis`` is **stubbed**, on purpose. A headless Chromium has no voices, so a real engine
 would make every one of these tests a no-op, and the thing under test is the app's sequencing rather
@@ -329,6 +332,68 @@ def test_persistence(browser, base_url: str) -> None:
     page.close()
 
 
+def test_no_length_limit(browser, base_url: str) -> None:
+    print("\n8. An introduction is as long as its author wants it to be")
+    # The old ceilings were 2000 characters for the chain's introduction and 500 for a timer's, and
+    # both were enforced twice: a `maxlength` that stopped the keyboard, and a `.slice()` on every
+    # read of the box. The second is the one worth a test — a cap on typing is at least visible,
+    # while a cap on reading takes words away from text that was pasted or imported, silently and
+    # after the fact. So this types past both old ceilings and then asks what the page *kept*.
+    long_intro = "Một câu giới thiệu rất dài. " * 200          # ~5,400 characters
+    long_step_intro = "Hướng dẫn chi tiết cho hẹn giờ này. " * 60  # ~2,100 characters
+
+    page = open_page(browser, base_url, intro="")
+    page.fill("#tm-intro", long_intro)
+    typed = page.eval_on_selector("#tm-intro", "el => el.value.length")
+    check("the chain's box accepts more than the old 2000", typed == len(long_intro),
+          f"{typed} of {len(long_intro)}")
+    check("the chain's box declares no maxlength",
+          page.eval_on_selector("#tm-intro", "el => el.maxLength") in (-1, 524288),
+          str(page.eval_on_selector("#tm-intro", "el => el.maxLength")))
+
+    # A reload is the moment the old code shortened it: the value went out through `persistIntro`
+    # and came back through `restoreIntro`, and both sliced.
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector("#tm-intro")
+    restored = page.eval_on_selector("#tm-intro", "el => el.value")
+    check("nothing was lost across a reload", restored == long_intro,
+          f"{len(restored)} of {len(long_intro)}")
+
+    # And the same for a timer's own introduction, which is the field the task named.
+    page.evaluate(
+        """([text]) => {
+            localStorage.setItem("timer-chain", JSON.stringify([
+              {label: "Bước một", seconds: 90, intro: text},
+            ]));
+        }""",
+        [long_step_intro],
+    )
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector(".tm-item-intro-box")
+    step_state = page.eval_on_selector(
+        ".tm-item-intro-box", "el => ({ length: el.value.length, max: el.maxLength })")
+    check("a timer's box accepts more than the old 500",
+          step_state["length"] == len(long_step_intro),
+          f"{step_state['length']} of {len(long_step_intro)}")
+    check("a timer's box declares no maxlength either", step_state["max"] in (-1, 524288),
+          str(step_state["max"]))
+
+    # The reading must still cover it. `chunkIntro` splits at 120 characters, so a long
+    # introduction is many chunks rather than one long utterance — the property that keeps the
+    # server voice inside `voice.MAX_CHARS` and Chrome inside its ~15s per-utterance limit.
+    page.evaluate("""([text]) => { localStorage.setItem("timer-intro", text); }""", [long_intro])
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector("#tm-start")
+    page.click("#tm-start")
+    page.wait_for_timeout(300)
+    spoken = state(page)["spoken"]
+    check("a long introduction is read in chunks, not one utterance", len(spoken) >= 1,
+          str(len(spoken)))
+    check("no chunk is longer than the 120-character split",
+          all(len(t) <= 130 for t in spoken), str(max((len(t) for t in spoken), default=0)))
+    page.close()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
@@ -345,6 +410,7 @@ def main() -> int:
             test_empty_intro(browser, args.base_url)
             test_no_speech_engine(browser, args.base_url)
             test_persistence(browser, args.base_url)
+            test_no_length_limit(browser, args.base_url)
         finally:
             browser.close()
 
