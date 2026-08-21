@@ -9600,6 +9600,46 @@ two decades carrying the same paragraph is still a real duplicate and must not f
 `STRUCTURE_VERSION` is `FR_READING_STRUCTURE_V2_v2.1` — the payload shape changed (`periods`,
 `sections`), the semantics did not.
 
+### 0.1 shows both calendars
+
+`Dữ liệu sinh và độ tin cậy` used to carry one date, the lunar one. That is what the chart is cast
+from and it is the one that must never be dropped — but it is not the one a reader knows their own
+birthday by, so the block was showing the number they cannot check and hiding the number they can.
+It now shows both, as two labelled rows.
+
+**The solar date is recovered by inverting the app's own converter, not by threading the form's input
+through the engine.** `chart["lunar"]` is the only date the chart dict carries, because tử vi is cast
+from the lunar date and nothing downstream ever needed the Gregorian one. Adding it to the chart
+would change the chart dict — and with it every cache key, `semanticSnapshotId` and golden fixture —
+for a display string.
+
+So `lunar.lunar_to_solar()` searches solar dates from 1 January of the lunar year to 15 March of the
+next, and returns the one `solar_to_lunar()` maps back to the lunar date in hand. Two consequences
+worth stating:
+
+- **It cannot disagree with the line beside it.** Running the new-moon maths the other way round
+  would be a second implementation of the calendar, and the only thing worse than no solar date is a
+  solar date that contradicts the lunar one. Defining the inverse *as* a search over the forward
+  function makes agreement structural rather than tested-for.
+- **The window has to overrun the lunar year at both ends.** A lunar date late in month 12 falls in
+  the next Gregorian year — lunar 19/12/1989 is 15 January 1990 — and a lunar year can open in late
+  January, which is the mirror case. Both are checked (check 82).
+
+A lunar date that cannot exist returns `None` rather than a nearby guess, and `_solar_of` swallows a
+conversion failure: a birth line that lost one of its two dates is a smaller reading, while one that
+raised on a date conversion is no reading at all.
+
+`_identity` publishes three shapes for the two dates, because the two places that render them want
+different things: `solarLine`/`lunarLine` name their own calendar, for anywhere a date stands alone
+(the V1 header, the PDF); `solarDate`/`lunarDate` are bare, for a row whose label already says which
+calendar it is — otherwise 0.1 reads *"Ngày sinh (dương lịch): Ngày 06/05/1987 dương lịch"*; and
+`birthLine` joins both, for a single-line consumer. The page falls back to `birthLine` only when
+neither bare date is present, so the dates can never appear twice.
+
+Checks 80–83: 0.1 carries both, the solar date is the one the fixture was cast from,
+`lunar_to_solar` round-trips exactly on six dates chosen for the cases that break a naive inverse,
+and an impossible lunar date resolves to nothing.
+
 ### Refreshing a section, and keeping one between visits
 
 Two controls that pull in opposite directions, which is why they are one feature: a reader can

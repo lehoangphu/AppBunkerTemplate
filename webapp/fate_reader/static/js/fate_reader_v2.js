@@ -788,7 +788,13 @@
     const facts = el("dl", "frv2-facts");
     [
       ["Giới tính", birth.genderLabel],
-      ["Ngày sinh", birth.birthLine],
+      // Both calendars, each on its own row. One "Ngày sinh" row carrying both ran them together
+      // into a single string a reader has to parse; two labelled rows say which is which.
+      ["Ngày sinh (dương lịch)", birth.solarDate],
+      ["Ngày sinh (âm lịch)", birth.lunarDate],
+      // Only when the two above are unavailable — an older payload, or a lunar date whose solar
+      // date could not be recovered. Never both, or the dates appear twice.
+      ["Ngày sinh", (birth.solarDate || birth.lunarDate) ? "" : birth.birthLine],
       ["Giờ sinh", birth.hourLine],
       ["Năm đang xem", birth.viewingYearLabel],
     ].forEach(([label, value]) => {

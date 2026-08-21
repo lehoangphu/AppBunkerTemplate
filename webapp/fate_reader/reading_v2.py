@@ -601,7 +601,15 @@ def _khoi_0(chart: dict, reading: ur.UserReading) -> dict:
             "number": "0.1",
             "title": "Dữ liệu sinh và độ tin cậy",
             "genderLabel": identity.get("genderLabel", ""),
+            # Both calendars, as two rows. The reader knows their birthday by the Gregorian date and
+            # the chart is cast from the lunar one, so showing only one of them either hides what
+            # they can check or hides what the reading is actually built on. ``birthLine`` stays for
+            # any consumer that renders a single line.
             "birthLine": identity.get("birthLine", ""),
+            "solarLine": identity.get("solarLine", ""),
+            "lunarLine": identity.get("lunarLine", ""),
+            "solarDate": identity.get("solarDate", ""),
+            "lunarDate": identity.get("lunarDate", ""),
             "hourLine": hour_line,
             "viewingYearLabel": identity.get("viewingYearLabel", ""),
             "confidenceNote": (CONFIDENCE_WITH_HOUR if hour_line else CONFIDENCE_WITHOUT_HOUR),

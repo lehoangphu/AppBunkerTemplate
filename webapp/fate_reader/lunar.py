@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from datetime import date, timedelta
 
 VIETNAM_TZ = 7.0
 
@@ -143,6 +144,36 @@ def solar_to_lunar(dd: int, mm: int, yy: int, tz: float = VIETNAM_TZ) -> LunarDa
     if lunar_month >= 11 and diff < 4:
         lunar_year -= 1
     return LunarDate(day=lunar_day, month=lunar_month, year=lunar_year, leap=lunar_leap)
+
+
+def lunar_to_solar(day: int, month: int, year: int, leap: bool = False,
+                   tz: float = VIETNAM_TZ) -> "date | None":
+    """The Gregorian date of a lunar ``(day, month, year, leap)``, or ``None`` if there is none.
+
+    **Defined as the inverse of :func:`solar_to_lunar`, and computed as one.** The obvious
+    alternative — running the new-moon maths the other way round — would be a second implementation
+    of the calendar, and the one thing worse than no solar date on the page is a solar date that
+    disagrees with the lunar date beside it. Searching guarantees they agree, because the answer is
+    accepted only when the converter the whole app already uses maps it back.
+
+    The window is 1 January of ``year`` to 15 March of ``year + 1``. It has to run past the end of
+    the lunar year because a lunar date late in month 12 falls in the *next* Gregorian year — lunar
+    19/12/1989 is 15 January 1990 — and starting at 1 January is what covers the mirror case, a
+    lunar year that opens in late January. Roughly 130 conversions for a typical date, a few
+    milliseconds, and it runs once per reading.
+
+    A lunar date that does not exist (a 30th of a 29-day month, or ``leap=True`` for a month that
+    was not doubled that year) has no solar date, and gets ``None`` rather than a nearby guess.
+    """
+    cursor = date(year, 1, 1)
+    end = date(year + 1, 3, 15)
+    while cursor <= end:
+        found = solar_to_lunar(cursor.day, cursor.month, cursor.year, tz)
+        if (found.day == day and found.month == month and found.year == year
+                and bool(found.leap) == bool(leap)):
+            return cursor
+        cursor += timedelta(days=1)
+    return None
 
 
 def year_can_chi(lunar_year: int) -> tuple[int, int]:

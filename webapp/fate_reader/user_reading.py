@@ -55,6 +55,7 @@ from . import cards as cards_mod
 from . import claims as claims_mod
 from . import composition
 from . import composition_registry as cr
+from . import lunar as fr_lunar
 from . import periods
 from . import product_crosscheck
 from . import product_interpretation
@@ -1393,14 +1394,40 @@ def _identity(chart: dict, decades, current, year: int) -> dict:
         {"label": "Bản mệnh", "value": _display(chart.get("banMenh"), "name")},
         {"label": "Cục", "value": _display(chart.get("cucName") or chart.get("cuc"))},
     ]
-    birth = ""
+    lunar_line = ""
+    lunar_date = ""
     if lunar.get("day") and lunar.get("month") and lunar.get("year"):
-        birth = (f"Ngày {lunar['day']}/{lunar['month']}/{lunar['year']} âm lịch"
-                 + (f", năm {lunar['yearName']}" if lunar.get("yearName") else ""))
+        stamp = (f"{lunar['day']}/{lunar['month']}"
+                 + (" (nhuận)" if lunar.get("leap") else "")
+                 + f"/{lunar['year']}")
+        year_name = f", năm {lunar['yearName']}" if lunar.get("yearName") else ""
+        lunar_date = stamp + year_name
+        lunar_line = f"Ngày {stamp} âm lịch" + year_name
+    # The solar date the reader actually gave us, recovered from the lunar date the chart is cast
+    # from. The chart carries only the lunar date — tử vi is cast from it and nothing downstream
+    # needed the Gregorian one — so rather than thread the form's input through the engine (which
+    # would change the chart dict, and with it every cache key and golden fixture for a display
+    # string), it is inverted through the converter that produced it. That also makes the two lines
+    # agree by construction: see ``lunar.lunar_to_solar``.
+    solar_line = ""
+    solar_date = ""
+    solar = _solar_of(lunar)
+    if solar is not None:
+        solar_date = f"{solar.day:02d}/{solar.month:02d}/{solar.year}"
+        solar_line = f"Ngày {solar_date} dương lịch"
     return {
         "title": "Lá số của bạn",
         "genderLabel": "Nữ" if gender in ("nữ", "nu", "female") else "Nam",
-        "birthLine": birth,
+        # Three shapes for two dates, because the two places that render them want different things
+        # and neither should be reformatting the other's string. ``*Line`` names its own calendar and
+        # is for anywhere the date stands alone — the V1 header, the PDF, a single-line consumer.
+        # ``*Date`` is bare, for a row whose *label* already says which calendar it is, so 0.1 does
+        # not read "Ngày sinh (dương lịch): Ngày 06/05/1987 dương lịch".
+        "birthLine": " · ".join([line for line in (solar_line, lunar_line) if line]),
+        "solarLine": solar_line,
+        "lunarLine": lunar_line,
+        "solarDate": solar_date,
+        "lunarDate": lunar_date,
         "hourLine": _display(chart.get("hourName")),
         "facts": [f for f in facts if f["value"]],
         "currentDecadeLabel": (
@@ -1410,6 +1437,19 @@ def _identity(chart: dict, decades, current, year: int) -> dict:
         "viewingYearLabel": str(year),
         "decadeCount": len(decades),
     }
+
+
+def _solar_of(lunar: dict):
+    """The Gregorian date behind a chart's lunar date, or ``None`` when it cannot be recovered.
+
+    Never fatal: a reading whose birth line lost one of its two dates is a smaller reading, while a
+    reading that raised on a date conversion is no reading at all.
+    """
+    try:
+        return fr_lunar.lunar_to_solar(int(lunar["day"]), int(lunar["month"]), int(lunar["year"]),
+                                       bool(lunar.get("leap")))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
 
 
 def _decade_timeline(report: dict, ctx, decades, current, year: int) -> tuple[dict, dict, dict]:

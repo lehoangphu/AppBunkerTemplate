@@ -24,6 +24,7 @@ Every check prints ``PASS``/``FAIL`` with a number and the process exits non-zer
 from __future__ import annotations
 
 import argparse
+import datetime
 import difflib
 import json
 import os
@@ -42,6 +43,7 @@ os.environ.setdefault("FATE_READER_NEW_FRAMEWORK", "1")
 from fate_reader import authority, composition, periods, tuvi  # noqa: E402
 from fate_reader import cards  # noqa: E402
 from fate_reader import composition_registry as cr  # noqa: E402
+from fate_reader import lunar as fr_lunar  # noqa: E402
 from fate_reader import snapshot as sn  # noqa: E402
 from fate_reader import product_interpretation as pi  # noqa: E402
 from fate_reader import product_synthesis as ps  # noqa: E402
@@ -274,6 +276,32 @@ def main() -> int:
           == ("0.1", "0.2", "0.3"))
     check(13, "Khối 0 renders all twelve palaces", len(khoi0["chart"]["palaces"]) == 12,
           str(len(khoi0["chart"]["palaces"])))
+    # 0.1 shows **both** calendars. A reader knows their birthday by the Gregorian date and the chart
+    # is cast from the lunar one, so one line alone either hides what they can check or hides what
+    # the reading is built on. The solar date is recovered by inverting the app's own converter, so
+    # the check that matters is that it comes back to the date the chart was cast from — an
+    # independent implementation could be self-consistent and still disagree with the lunar line.
+    birth = khoi0["birth"]
+    check(80, "0.1 shows the solar birth date as well as the lunar one",
+          bool(birth.get("solarDate")) and bool(birth.get("lunarDate"))
+          and "dương lịch" in birth.get("solarLine", "")
+          and "âm lịch" in birth.get("lunarLine", ""),
+          f"{birth.get('solarDate', '')} | {birth.get('lunarDate', '')}")
+    check(81, "the solar date is the one the fixture was cast from",
+          birth.get("solarDate") == "06/05/1987", birth.get("solarDate", ""))
+    # Both directions of the calendar, over dates chosen for the cases that break a naive inverse:
+    # a January birth whose lunar year is the previous one, and a birth either side of Tết.
+    round_trips = []
+    for day, month, year in ((6, 5, 1987), (15, 1, 1990), (1, 1, 1999), (18, 2, 2007),
+                             (20, 3, 1936), (31, 12, 2024)):
+        lu = fr_lunar.solar_to_lunar(day, month, year)
+        back = fr_lunar.lunar_to_solar(lu.day, lu.month, lu.year, lu.leap)
+        round_trips.append(back == datetime.date(year, month, day))
+    check(82, "lunar_to_solar is the exact inverse of solar_to_lunar",
+          all(round_trips), f"{sum(round_trips)}/{len(round_trips)} round trips")
+    check(83, "a lunar date that cannot exist has no solar date, rather than a nearby guess",
+          fr_lunar.lunar_to_solar(31, 1, 1987) is None,
+          "lunar months run to 29 or 30 days, so a 31st never resolves")
 
     parts = {part["id"]: part for part in overview["parts"]}
     check(14, "three parts, numbered", sorted(parts) == ["phan-1", "phan-2", "phan-3"])
