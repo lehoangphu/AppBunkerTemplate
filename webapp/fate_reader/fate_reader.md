@@ -75,6 +75,7 @@ webapp/fate_reader/
   reading_v2.py                     # READING_STRUCTURE_V2 — the life-axis reading composed on the server and loaded lazily: Khối 0, six overview cards, five axis cards, the timeline, and every deeper unit (axis, palace, Bát Tự dive, decade, year) as a NODE fetched on demand and bound to this reading's semanticSnapshotId. STRUCTURAL_SENTENCES declares every sentence it composes itself, so checks 48/59 can assert the complement — everything else is approved text
   deep_interpretation.py            # the DEEP INTERPRETATION layer over reading_v2: mechanism (why a tendency arises), the closed six-member interaction vocabulary (REINFORCES / LIMITS / CHANGES_EXPRESSION / CONDITIONS / TENSION / REDIRECTS), InterpretationTension (both sides, how it shows, when each side dominates, how they work together), expression conditions, the two sides of ONE structure, the development path and short technical anchors. Introduces no meaning — only a RELATIONSHIP between two meanings the chart already declared, and only when the chart declared both sides, so a frame rule can never hold up a tension and a firing missing its risk half yields no development. Every record carries supporting_rule_ids / supporting_claim_ids / affected_dimension / scope. DEEP_TEMPLATES is published through reading_v2.structural_patterns() so the no-invented-prose guard covers it unchanged; the narrative ships as body.chieuSau, a separate block, so the two-paragraph cap on a thesis stays exactly where it was. Also owns rhythm_arc() — §24's longitudinal synthesis for 1.5, comparing the current phase and the one either side by DOMAIN and theme — and maturation_licensed()/MATURATION_LICENSED_RULE_IDS, the §31 gate that stops a structure's two approved halves being relabelled "early" and "mature" when no rule and no temporal layer says they are
   fate_reader.md                    # this file
+  causal_guard.py                   # the line between COMPOSING two meanings and claiming one ACTS ON the other. Two factors on one domain may be described as coexisting, reinforcing, parallel, in tension or conditioning each other's expression with NO per-pair rule; but "A giải / cứu / chế / phá / làm mạnh / làm yếu / triệt tiêu / thay đổi bản chất của B" is a third proposition neither approved meaning entails, and needs a named interaction rule. The idea was already in synthesis._SYNTHESIS_VERB_RE — what was missing is SUBJECTS: that guard's mention pattern is the four Tứ Hóa, so "Triệt giải Hóa Kỵ" and "Dưỡng kìm Địa Không" were both allowed. Takes its 110 subjects from star_traits.CATALOG (lục sát, Tuần/Triệt, Lộc Tồn, all twelve vòng Trường Sinh stages) plus the four hóa. Keeps diacritics rather than folding them, because giải folds onto giai and "giai đoạn" means phase — the folded matcher reported 62 causal claims on 32,433 correct strings and every one was a false positive. Masks factor names before the negation test, because "Địa Không" contains "không". Runs in product_safety and in synthesis's own §3 checks; licensed_pairs() reads the licence from fired named rules, so no chart means nothing is licensed
   templates/fate_reader/index.html  # the single-page UI (three steps)
   templates/fate_reader/user_reading.html  # the USER_READING_MODE shell (behind FATE_READER_USER_READING_UI, default off; carries the doorway, the reading, the save block and — at the foot — the #fru-export PDF/email block)
   static/css/fate_reader.css        # all styling, prefixed .fr-
@@ -7378,9 +7379,10 @@ that yields `REINFORCES` on three topics and `NO_CLEAR_SIGNAL` on seven, which i
 
 ### Safety — `product_safety.py`
 
-Ten categories, each reported by name rather than as a generic refusal: medical conclusion,
+Eleven categories, each reported by name rather than as a generic refusal: medical conclusion,
 death/lifespan, guaranteed event, specific profession, criminality, absolute wealth/poverty,
-guaranteed marriage/divorce, guaranteed childbirth, unsupported certainty, unsupported dimension.
+guaranteed marriage/divorce, guaranteed childbirth, unsupported certainty, unsupported dimension,
+and **unlicensed causal modification** (below).
 
 `unsupported_dimensions` is §33's "validate output against input dimensions", made mechanical by the
 closed vocabulary. **Overlapping phrases resolve in favour of the supported one**, and that is not a
@@ -7398,7 +7400,110 @@ from where it is defined** — so a fragment of a disclaimer is exempt, a discla
 appended is not contained and therefore is not, and an exemption for copy nobody displays any more is
 impossible.
 
-### Wiring
+### Composition vs causal modification — `causal_guard.py`
+
+Two factors landing on one domain can be written about in two registers, and until this module the
+engine had no way to tell them apart.
+
+**Compositional** — both factors have an approved meaning, both bear on the domain, and the sentence
+says only that those meanings coexist and interact: they point the same way (`REINFORCES`), they run
+in parallel (`COMPLEMENTS` / `PARALLEL_EFFECT`), they pull against each other (`TENSION`), or one
+sets a condition on how the other shows (`CONDITIONS_EXPRESSION`). This is arithmetic over meanings
+the chart already declared, so it needs **no per-pair rule** — demanding one would mean a table entry
+for every pair of factors that can ever share a palace.
+
+**Causal modification** — the sentence says A *giải* / *cứu* / *chế* / *phá* / *làm mạnh* / *làm yếu*
+/ *triệt tiêu* / *thay đổi bản chất của* B. That is a **third proposition** neither factor's approved
+meaning entails. "Dưỡng nuôi nền" and "Địa Không tạo áp lực lên tính liên tục" are both approved;
+"Dưỡng kìm Địa Không" follows from neither. It is doctrine, and it needs a named rule with a source —
+the standard `synthesis.synthesis_licence` already applies one layer up.
+
+The failure this closes is specific and quiet: a reading built **entirely** from approved meanings can
+still ship an unapproved claim, because the claim lives in the *verb* joining them. Every other guard
+reads the halves.
+
+#### The idea was already here; the subjects were not
+
+`synthesis._SYNTHESIS_VERB_RE` has been a closed lexicon of exactly these verbs since the ruleset
+shipped, with `licensed_hoa_pairs` as the licence and `validate_static_copy` as the enforcement. What
+it could not do is *see* most subjects: its mention pattern is `_HOA_MENTION_RE`, the four Tứ Hóa, so
+a sentence naming one hóa or none returned before it reached the verb list. Measured:
+
+| Sentence | Before | Now |
+| -------- | ------ | --- |
+| `Hóa Khoa giải Hóa Kỵ.` | refused | refused |
+| `Triệt giải Hóa Kỵ.` | **allowed** | refused |
+| `Tuần khắc chế Hóa Kỵ.` | **allowed** | refused |
+| `Dưỡng kìm Địa Không.` | **allowed** | refused |
+| `Địa Không triệt tiêu Dưỡng.` | **allowed** | refused |
+
+So the guard covered one pair of factor *kinds* out of every pair a chart can produce.
+`causal_guard` keeps the contract identical and takes its subjects from `star_traits.CATALOG` — 110
+entries, including the lục sát, Tuần/Triệt, Lộc Tồn and all twelve vòng Trường Sinh stages — plus the
+four hóa. Deliberately not a new list: a guard whose subject vocabulary is its own invention drifts
+away from what the engine actually places, and the drift shows up as silence.
+
+#### Three details that are load-bearing
+
+- **Diacritics are kept, not folded.** The obvious matcher folds tones so `hoa giai` is caught too,
+  and the ruleset's own verb pattern is written that way. In Vietnamese the tone *is* the word:
+  `giải` folds onto `giai`, and **`giai đoạn` means "phase"**. Measured on six charts and 32,433
+  reader-facing strings, the folded matcher reported **62 causal claims, every one a false positive**,
+  almost all of them the stock line *sắc thái của giai đoạn*. A guard that cries wolf sixty-two times
+  on correct output is one somebody switches off.
+- **The negation test runs on the sentence with factor names blanked out.** `Địa Không` contains the
+  word *không*, so an unmasked test reads the star's own name as a negation and concludes every
+  sentence naming it is stating the policy rather than breaking it — switching the guard off for
+  exactly the factor the canary was written around, silently.
+- **One combined longest-match scan**, because the vocabularies overlap and every order of separate
+  passes gets a real sentence wrong: verbs-first turns the star **Phá Quân** into *phá*, factors-first
+  turns *triệt tiêu* into **Triệt** plus a stray "tiêu", and either before `NON_CAUSAL_PHRASES` turns
+  *tự giải quyết* into *giải*.
+
+#### A false positive that was hiding a false negative
+
+`_HOA_MENTION_RE` had no exclusions, so **Quan Lộc** (a palace) and **Lộc Tồn** (a star) both read as
+the transformation *Hóa Lộc*. That made `Triệt giải Hóa Kỵ tại Quan Lộc` come back *refused*, which
+looked like the guard working — drop the palace name and the same sentence passed. It is the worst
+kind of false positive, because it hid the coverage gap underneath it. The pattern now excludes both.
+
+#### Where it runs
+
+`product_safety.validate_rendering` / `validate_reading` (the product reading), and
+`synthesis._synthesis_violations` / `validate_static_copy` (model narrative and engine-written copy).
+Engine copy is held in `strict` mode — two factors anywhere in the sentence plus an un-negated verb —
+because the passive order *"Hóa Kỵ ở đó được làm nhẹ đi nhờ Triệt"* is the natural Vietnamese phrasing
+of exactly the claim being refused, and we have no excuse for writing it. Omitting the chart is the
+**strict** reading, not a degraded one: no fired rules means no licensed pair.
+
+`python webapp\tools\check_fate_reader_causal_guard.py` — 29 checks. It pins the refusals *and* the
+absence of false positives, over the whole approved corpus (447 strings) and every string of a built
+reading on six charts (32,433).
+
+#### Known gap, bounded not fixed — the domain core can be absent from a deep record
+
+The ordering half of the contract is `DOMAIN CORE → supporting/pressure → modifiers → relationship →
+conclusion`, and an interaction between two modifiers must not stand *in place of* the core. It
+currently can. On the reference chart, 16 nodes carry relations and **7 cite no core at all** — 2 of
+them legitimately (vô chính diệu, §19) and **5 not**: `axis:HEALTH`, `axis:WEALTH`,
+`palace:Huynh Đệ`, `palace:Phúc Đức`, `palace:Điền Trạch` build their whole mechanism, relations and
+tensions from a `PALACE_DOMAIN` frame plus modifiers, while a resident chính tinh exists and was
+never fed to the layer.
+
+**The cause is that the two layers disagree about what a modifier is.**
+`deep_interpretation._substantive` filters on `ProductRule.is_modifier`, under which a vòng Trường
+Sinh stage and a Tứ Hóa are *substantive* (`PR_TRANG_SINH_DUONG_v1.is_modifier` is `False`); while
+`synthesis_roles` maps the same firings to `TIMING_MODIFIER` and `TRANSFORMATION_MODIFIER`.
+`product_synthesis` rebuilds the missing core for the **lead ordering** (§10/§13) but does not put it
+into the firing set the deep layer reasons over.
+
+Reconciling them changes what readers see, so it is a doctrine decision left for review. What is not
+left open is the list growing: `KNOWN_CORELESS_SECTIONS` is named and dated, check 17 fails on any
+non-VCD section outside it, and check 18 fails when a listed section starts citing a core — so the
+allowance can neither widen silently nor rot on after the fix lands. VCD palaces are exempted by
+asking the chart, never by being listed, so that exemption cannot outlive the chart it was true for.
+
+
 
 `claims.KIND_PRODUCT_INTERPRETATION` → `CLASS_INTERPRETATION`, its own producer
 (`_product_interpretation_claims`), and a third branch in `interpretation_publishable`. It is a

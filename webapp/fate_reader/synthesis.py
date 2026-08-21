@@ -3183,7 +3183,17 @@ _SYNTHESIS_VERB_RE = re.compile(
 #: A negated verb is the policy being *stated*, not broken — "Khoa không giải được Kỵ" is correct.
 _NEGATION_RE = re.compile(r"(kh[ôo]ng|ch[ưu]a|ch[ẳa]ng|kh[ôo]ng\s+th[ểe]|kh[ôo]ng\s+đ[ưu][ợo]c)\s*$", re.I)
 #: A hóa named either in full or as the bare capitalised transformation word.
-_HOA_MENTION_RE = re.compile(r"(?:H[óo]a\s+)?\b(L[ộo]c|Quy[ềe]n|Khoa|K[ỵy])\b")
+#:
+#: The two exclusions are not cosmetic. **Quan Lộc** is a palace and **Lộc Tồn** is a star, and both
+#: contain the bare word *Lộc* — so without them the pattern reports a second transformation that the
+#: sentence never named. Measured before the exclusions existed: "Triệt giải Hóa Kỵ tại Quan Lộc" was
+#: *refused*, which looked like the guard working and was in fact the guard reading the palace name as
+#: Hóa Lộc. Drop the palace and the same sentence passed, because only one real hóa was left. A false
+#: positive that happens to refuse the right sentence is the worst kind: it hides the false negative
+#: underneath it, and the coverage gap it masked is what
+#: :mod:`fate_reader.causal_guard` now closes properly.
+_HOA_MENTION_RE = re.compile(
+    r"(?<!Quan\s)(?:H[óo]a\s+)?\b(L[ộo]c|Quy[ềe]n|Khoa|K[ỵy])\b(?!\s+T[ồo]n)")
 
 #: The fallback every unlicensed join must collapse to, quoted in the error so the fix is one edit.
 NO_RULE_FALLBACK_VI = "hai lớp được đọc độc lập, chưa có quy tắc tổng hợp cho tổ hợp này"
@@ -3615,10 +3625,44 @@ def licensed_hoa_pairs(chart: dict) -> set[frozenset]:
 
 
 def _synthesis_violations(
-    sentence: str, position: int, licensed: set[frozenset]
+    sentence: str, position: int, licensed: set[frozenset], chart: dict | None = None
 ) -> list[dict]:
-    """§3 — a conclusion verb joining two hóa needs a named rule; otherwise only the fallback."""
+    """§3 — a conclusion verb joining two factors needs a named rule; otherwise only the fallback.
+
+    Two passes over the same sentence, because they answer the same question about different
+    subjects and neither subsumes the other:
+
+    1. the **hóa** pass below, which is the original one and stays exactly as it was;
+    2. :mod:`fate_reader.causal_guard`, which asks it of **every factor the engine places** — the
+       lục sát, Tuần/Triệt, Lộc Tồn, the vòng Trường Sinh stages and the chính tinh.
+
+    The second exists because the first could only ever see four subjects. "Hóa Khoa giải Hóa Kỵ"
+    was refused and "Triệt giải Hóa Kỵ", "Tuần khắc chế Hóa Kỵ" and "Dưỡng kìm Địa Không" were all
+    allowed — not by a decision, but because the sentence named one hóa or none, so the pass returned
+    before it reached its verb list. Same contract, same verbs, same fallback; the subject vocabulary
+    is what was missing.
+    """
     out: list[dict] = []
+    from . import causal_guard  # noqa: PLC0415 — lazy: causal_guard reads back from this module.
+
+    for claim in causal_guard.violations(sentence, chart):
+        out.append(
+            {
+                "code": VIOLATION_UNLICENSED_SYNTHESIS,
+                "sentenceIndex": position,
+                "sentence": sentence,
+                "verb": claim.verb,
+                "message": (
+                    f"Câu này nói {claim.subject_a} “{claim.verb}” {claim.subject_b} — đó là một "
+                    f"khẳng định NHÂN QUẢ ({claim.family}), không phải tổng hợp nghĩa. Hai yếu tố "
+                    "cùng tác động lên một lĩnh vực thì được mô tả song song, tăng cường nhau, mâu "
+                    "thuẫn nhau hoặc đặt điều kiện cho nhau mà không cần quy tắc riêng; nhưng nói "
+                    "bên này giải/cứu/chế/phá/làm mạnh/làm yếu/triệt tiêu/đổi bản chất bên kia thì "
+                    f"phải có quy tắc tương tác có tên trong ruleset {RULESET_ID}. Chưa có quy tắc "
+                    f"cho cặp này, nên chỉ được nêu hai nghĩa cùng tồn tại ({NO_RULE_FALLBACK_VI})."
+                ),
+            }
+        )
     mentions = _hoa_mentions(sentence)
     if len(mentions) < 2:
         return out
@@ -3649,7 +3693,18 @@ def _synthesis_violations(
             }
         )
         break
-    return out
+    # One sentence, one report. "Hóa Khoa giải Hóa Kỵ" is seen by both passes — it is a hóa pair and
+    # a factor pair — and reporting it twice would make the correction prompt repeat itself and the
+    # violation counts double for no new information.
+    seen: set[tuple] = set()
+    unique: list[dict] = []
+    for violation in out:
+        key = (violation["code"], violation["sentenceIndex"], violation["verb"])
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(violation)
+    return unique
 
 
 def validate_narrative(
@@ -3721,7 +3776,7 @@ def validate_narrative(
         # check stands down for that sentence so one mistake is reported once.
         literal_khoa_ky = "khoa giai ky" in flat and not _khoa_giai_ky_allowed(chart)
         if not literal_khoa_ky:
-            violations.extend(_synthesis_violations(sentence, position, licensed))
+            violations.extend(_synthesis_violations(sentence, position, licensed, chart))
 
         if matched:
             violations.extend(
@@ -4145,7 +4200,27 @@ def validate_static_copy(text: str, chart: dict | None = None) -> list[dict]:
     """
     licensed = licensed_hoa_pairs(chart) if chart else set()
     violations: list[dict] = []
+    from . import causal_guard  # noqa: PLC0415 — lazy: causal_guard reads back from this module.
+
     for position, sentence in enumerate(_sentences(text)):
+        # The same §3 contract over **every** factor the engine places, not only the four hóa. Held
+        # in ``strict`` mode here for the reason the docstring gives: this is copy we wrote, and the
+        # passive order is the natural Vietnamese phrasing of exactly the claim being refused.
+        for claim in causal_guard.violations(sentence, chart, strict=True):
+            violations.append(
+                {
+                    "code": VIOLATION_UNLICENSED_SYNTHESIS,
+                    "sentenceIndex": position,
+                    "sentence": sentence,
+                    "verb": claim.verb,
+                    "message": (
+                        f"Copy do engine viết nói {claim.subject_a} “{claim.verb}” "
+                        f"{claim.subject_b} — khẳng định NHÂN QUẢ ({claim.family}) cần một quy tắc "
+                        f"tương tác có tên trong ruleset {RULESET_ID}. Chỉ được nêu hai nghĩa cùng "
+                        f"tồn tại ({NO_RULE_FALLBACK_VI})."
+                    ),
+                }
+            )
         flat = _strip_tones(sentence)
         literal = flat.find("khoa giai ky")
         if literal >= 0 and not (chart and _khoa_giai_ky_allowed(chart)):
@@ -4203,7 +4278,17 @@ def validate_static_copy(text: str, chart: dict | None = None) -> list[dict]:
                     "message": message.format(verb=hit.group(0)),
                 }
             )
-    return violations
+    # One sentence, one report — see :func:`_synthesis_violations`. A hóa pair is also a factor pair,
+    # so both passes see it and only one of them should say so.
+    seen: set[tuple] = set()
+    unique: list[dict] = []
+    for violation in violations:
+        key = (violation.get("code"), violation.get("sentenceIndex"), violation.get("verb"))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(violation)
+    return unique
 
 
 def correction_prompt(violations: list[dict]) -> str:

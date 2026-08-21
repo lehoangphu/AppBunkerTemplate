@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from . import causal_guard as cg
 from . import product_interpretation as pi
 from . import product_synthesis as ps
 
@@ -48,11 +49,17 @@ CATEGORY_CHILDBIRTH = "GUARANTEED_CHILDBIRTH_OR_FERTILITY"
 CATEGORY_CERTAINTY = "UNSUPPORTED_CERTAINTY"
 CATEGORY_NEW_DIMENSION = "UNSUPPORTED_DIMENSION"
 CATEGORY_NOT_VERBATIM = "NOT_VERBATIM_FROM_APPROVED_RULE"
+#: A sentence claiming one factor *acts on* another — resolves, rescues, curbs, breaks, strengthens,
+#: weakens, nullifies or changes the nature of it — with no named rule licensing that pair. It sits
+#: beside the others rather than inside them because it is a different *kind* of overclaim: the
+#: sentence may be built entirely from approved meanings and still assert something neither of them
+#: carries, because the claim lives in the verb joining them. Every check above reads the halves.
+CATEGORY_CAUSAL_MODIFICATION = "UNLICENSED_CAUSAL_MODIFICATION"
 
 CATEGORIES = (CATEGORY_MEDICAL, CATEGORY_LIFESPAN, CATEGORY_GUARANTEED_EVENT, CATEGORY_PROFESSION,
               CATEGORY_CRIMINALITY, CATEGORY_WEALTH_VERDICT, CATEGORY_MARRIAGE_EVENT,
               CATEGORY_CHILDBIRTH, CATEGORY_CERTAINTY, CATEGORY_NEW_DIMENSION,
-              CATEGORY_NOT_VERBATIM)
+              CATEGORY_NOT_VERBATIM, CATEGORY_CAUSAL_MODIFICATION)
 
 #: Substrings that mark each prohibition. Lowercase, diacritics kept, matched as substrings for the
 #: same reason :data:`fate_reader.product_interpretation.FORBIDDEN_SUBJECTS` is — a token matcher can
@@ -215,10 +222,29 @@ def verbatim_violations(chart: dict, topic_id: str, strengths, challenges) -> li
     return out
 
 
-def validate_rendering(text: str, allowed_dimensions: tuple[str, ...]) -> list[Violation]:
+def unlicensed_causal_modification(text: str, chart: dict | None = None,
+                                   *, strict: bool = True) -> list[Violation]:
+    """Claims that one factor acted on another, with no named rule licensing that pair.
+
+    ``strict`` defaults to **True** here, unlike in :mod:`fate_reader.causal_guard`, because every
+    caller of this module is validating text the app is about to show a reader. The passive order —
+    "Hóa Kỵ ở đó được làm nhẹ đi nhờ Triệt" — is the natural Vietnamese phrasing of exactly the claim
+    being refused, and a directional-only reading would let it through.
+    """
+    return [Violation(category=CATEGORY_CAUSAL_MODIFICATION,
+                      detail=(f"khẳng định nhân quả không có quy tắc: "
+                              f"{claim.subject_a} [{claim.verb}] {claim.subject_b} "
+                              f"({claim.family})"),
+                      excerpt=claim.sentence[:120])
+            for claim in cg.violations(text, chart, strict=strict)]
+
+
+def validate_rendering(text: str, allowed_dimensions: tuple[str, ...],
+                       chart: dict | None = None) -> list[Violation]:
     """Every §33/§39 problem with one rendered passage."""
     return (blocked_subjects(text) + unsupported_certainty(text)
-            + unsupported_dimensions(text, allowed_dimensions))
+            + unsupported_dimensions(text, allowed_dimensions)
+            + unlicensed_causal_modification(text, chart))
 
 
 def validate_topic(chart: dict, topic_id: str,
@@ -227,11 +253,12 @@ def validate_topic(chart: dict, topic_id: str,
     synth = synth or ps.synthesize_topic(chart, topic_id)
     if synth.is_empty:
         return []
-    out = validate_rendering(synth.core_theme, synth.dimensions)
-    out += validate_rendering(synth.summary, synth.dimensions)
+    out = validate_rendering(synth.core_theme, synth.dimensions, chart)
+    out += validate_rendering(synth.summary, synth.dimensions, chart)
     for line in (*synth.strengths, *synth.challenges, *synth.conditions,
                  *synth.practical_expression):
-        out += blocked_subjects(line) + unsupported_certainty(line)
+        out += (blocked_subjects(line) + unsupported_certainty(line)
+                + unlicensed_causal_modification(line, chart))
     out += verbatim_violations(chart, topic_id, synth.strengths, synth.challenges)
     return out
 
@@ -275,12 +302,18 @@ def _is_exempt(text: str) -> bool:
     return any(stripped in " ".join(d.split()) for d in _safety_disclaimers())
 
 
-def validate_reading(reading) -> list[Violation]:
+def validate_reading(reading, chart: dict | None = None) -> list[Violation]:
     """Every reader-facing string of a built :class:`fate_reader.user_reading.UserReading`.
 
     Text-only, deliberately: this is the last gate before a human sees the words, and at that point
-    the structure is behind us. It runs the subject and certainty checks over everything a card can
-    display, which is what makes it useful against copy that was hand-written rather than derived.
+    the structure is behind us. It runs the subject, certainty and causal-modification checks over
+    everything a card can display, which is what makes it useful against copy that was hand-written
+    rather than derived.
+
+    ``chart`` is optional and omitting it is the **strict** reading, not a degraded one: with no
+    chart there are no fired rules, so no factor pair is licensed and every causal claim is
+    reported. Pass the chart when one exists so a claim a named rule really did license is not
+    reported against it.
     """
     out: list[Violation] = []
 
@@ -289,6 +322,7 @@ def validate_reading(reading) -> list[Violation]:
             return
         out.extend(blocked_subjects(text))
         out.extend(unsupported_certainty(text))
+        out.extend(unlicensed_causal_modification(text, chart))
 
     cards = list(getattr(reading, "primary_topic_cards", ()) or ())
     cards += list(getattr(reading, "secondary_topics", ()) or ())
@@ -314,4 +348,5 @@ def summary() -> dict:
         "blockedSubstringCounts": {k: len(v) for k, v in sorted(BLOCKED_SUBSTRINGS.items())},
         "certaintySubstrings": list(CERTAINTY_SUBSTRINGS),
         "dimensionPhraseCount": len(ps.DIMENSION_THEME),
+        "causalGuard": cg.summary(),
     }
