@@ -417,26 +417,35 @@ def main() -> int:
 
     # --- the saved-profile route is on the same checklist ------------------------------------------
     #
-    # V1 only: the saved-profile doorway is part of that client. Driving it needs a signed-in session
-    # and a database, which check_fate_reader_user_profiles.py already covers end to end. What is
-    # asserted here is the wiring that route regressed from: it is a three-call load and it used to
-    # show one bare spinner for all three. A source check is enough to catch it being rewired away,
-    # and it costs nothing.
-    client = (Path(__file__).resolve().parent.parent
-              / "fate_reader" / "static" / "js" / "fate_reader_user.js").read_text(encoding="utf-8")
-    start = client.find("function openSavedProfile")
-    if start < 0:
-        findings.append("openSavedProfile not found in the client")
-    else:
-        body = client[start:start + 3000]
+    # Both clients now have that doorway: V1 always did, and V2 got it back after READING_STRUCTURE_V2
+    # shipped without it. Driving either needs a signed-in session and a database, which
+    # check_fate_reader_user_profiles.py already covers end to end. What is asserted here is the
+    # wiring that route regressed from: it is a three-call load and it used to show one bare spinner
+    # for all three. A source check is enough to catch it being rewired away, and it costs nothing.
+    #
+    # It is deliberately **not** pinned to one client. That is the mistake
+    # check_fate_reader_user_profiles.py made — it named the layout it was written against, kept
+    # passing honestly, and guarded a page no reader was being served. The render needle differs per
+    # client only because the two spell the payload differently; the property is identical.
+    for name, render_needle in (
+        ("fate_reader_user.js", "renderReading(reading, steps"),
+        ("fate_reader_v2.js", "renderReading(payload, steps"),
+    ):
+        source = (Path(__file__).resolve().parent.parent
+                  / "fate_reader" / "static" / "js" / name).read_text(encoding="utf-8")
+        start = source.find("function openSavedProfile")
+        if start < 0:
+            findings.append(f"openSavedProfile not found in {name}")
+            continue
+        body = source[start:start + 3000]
         for needle, why in (
             ("makeSteps(", "does not build a checklist"),
             ("addSectionSteps(", "does not name the reading's sections"),
-            ('renderReading(reading, steps', "does not hand the checklist to the render"),
+            (render_needle, "does not hand the checklist to the render"),
         ):
             if needle not in body:
-                findings.append(f"openSavedProfile {why} ({needle!r} missing)")
-        observed["savedProfileWired"] = start >= 0 and "addSectionSteps(" in body
+                findings.append(f"{name} openSavedProfile {why} ({needle!r} missing)")
+        observed[f"savedProfileWired:{name}"] = "addSectionSteps(" in body
 
     # --- no client may go back to a bare sentence --------------------------------------------------
     #

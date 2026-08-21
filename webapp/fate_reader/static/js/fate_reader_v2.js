@@ -23,7 +23,7 @@
 
   const state = {
     chart: null,
-    birth: null,
+    birth: null,        // what the chart on screen was cast from — a save needs both
     viewYear: 0,
     readingId: "",
     pdfEnabled: false,  // /fate_reader/config `pdf`: the server-side renderer is available
@@ -31,7 +31,19 @@
     nodes: new Map(),   // nodeId -> payload, per reading
     pending: new Map(), // nodeId -> in-flight promise, so a double tap is one request
     sectionPlan: null,  // §57 — server-owned, read once at boot; see loadSectionPlan()
+    // --- saved profiles ---
+    saveEnabled: false, // /fate_reader/config `save`: sign-in *and* a database are configured
+    authed: false,
+    savedCharts: [],
+    savedFilter: "",
+    savedId: null,      // the saved profile the reading on screen came from, if any
+    savedName: "",
   };
+
+  // Stashed across the sign-in round trip: signing in reloads the page, so without this a reader who
+  // pressed "Đăng nhập" from the save panel comes back to an empty form and must cast the same chart
+  // again before they can keep it.
+  const PENDING_KEY = "fate-reader-v2-pending-save";
 
   // --- small DOM helpers -------------------------------------------------------------------------
 
@@ -134,6 +146,10 @@
     $("fru-loading").hidden = name !== "loading";
     $("fru-error").hidden = name !== "error";
     $("fru-reading").hidden = name !== "reading";
+    // The saved-profile list belongs to the doorway, so it moves with the form rather than being
+    // left visible under a reading. `renderSaved` re-reads the screen it is called from.
+    renderSaved();
+    updateSaveUI();
   }
 
   function fail(message) {
@@ -155,6 +171,389 @@
       throw error;
     }
     return data;
+  }
+
+  // --- saved profiles ------------------------------------------------------------------------------
+  //
+  // The reader's own charts, kept on their account and queried back by it. Every call here is one of
+  // the owner-scoped /api/saved endpoints that have existed the whole time, so a profile is only ever
+  // listed, opened, renamed or deleted for the account that saved it. Nothing in this block computes
+  // or interprets anything: opening a profile re-casts from its stored birth data and then requests
+  // the same reading the form would have produced.
+
+  /** Like `postJSON` but status-preserving — these calls treat 401/404 as answers, not failures. */
+  async function request(method, path, body) {
+    const init = { method, credentials: "same-origin" };
+    if (body !== undefined) {
+      init.headers = { "Content-Type": "application/json" };
+      init.body = JSON.stringify(body);
+    }
+    const response = await fetch(API + path, init);
+    const data = await response.json().catch(() => ({}));
+    return { ok: response.ok, status: response.status, data: data || {} };
+  }
+
+  function show(node, visible) { if (node) node.hidden = !visible; }
+
+  function status(node, message, isError) {
+    if (!node) return;
+    if (!message) { node.hidden = true; node.textContent = ""; return; }
+    node.textContent = message;
+    node.hidden = false;
+    node.classList.toggle("fru-status-err", !!isError);
+  }
+
+  /** Which status line the reader can actually see — rename and delete are offered from both. */
+  function activeStatus() {
+    const root = document.querySelector("main.fru");
+    return root && root.dataset.screen === "reading" ? $("fru-save-status") : $("fru-saved-status");
+  }
+
+  // Diacritic- and case-insensitive, because Vietnamese names are routinely searched without their
+  // tone marks — a filter that only matches "Hằng" for a typed "Hang" is a filter nobody uses.
+  function fold(value) {
+    let s = String(value == null ? "" : value).toLowerCase();
+    try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (err) { /* older engine */ }
+    return s.replace(/đ/g, "d");
+  }
+
+  function savedDate(iso) {
+    try {
+      const d = new Date(iso);
+      return isNaN(d.getTime()) ? "" : d.toLocaleDateString("vi-VN");
+    } catch (err) {
+      return "";
+    }
+  }
+
+  /** Show the right half of the doorway's saved section: nothing, a sign-in prompt, or the list. */
+  function renderSaved() {
+    const root = document.querySelector("main.fru");
+    if (!root || !$("fru-saved")) return;
+    const onForm = root.dataset.screen === "form";
+    show($("fru-saved"), state.saveEnabled && onForm);
+    if (!state.saveEnabled) return;
+    show($("fru-saved-signin"), !state.authed);
+    show($("fru-saved-panel"), state.authed);
+    if (!state.authed) return;
+
+    const total = state.savedCharts.length;
+    show($("fru-saved-empty"), total === 0);
+    show($("fru-saved-filter"), total > 1);
+    if (total === 0) {
+      $("fru-saved-list").textContent = "";
+      show($("fru-saved-nomatch"), false);
+      return;
+    }
+
+    const query = fold(state.savedFilter).trim();
+    const items = query
+      ? state.savedCharts.filter((item) => fold(item.name).indexOf(query) !== -1)
+      : state.savedCharts;
+    renderSavedList(items);
+    // "Nothing matches your search" and "you have saved nothing" are different facts, so they get
+    // different lines rather than one ambiguous empty list.
+    show($("fru-saved-nomatch"), items.length === 0);
+  }
+
+  function renderSavedList(items) {
+    const host = $("fru-saved-list");
+    host.textContent = "";
+    items.forEach((item) => {
+      const li = el("li", "fru-saved-item");
+
+      const meta = el("div", "fru-saved-meta");
+      meta.appendChild(el("span", "fru-saved-name", item.name || "—"));
+      const when = savedDate(item.createdAt);
+      if (when) meta.appendChild(el("span", "fru-saved-date", when));
+      li.appendChild(meta);
+
+      const actions = el("div", "fru-saved-actions");
+      const open = el("button", "fru-btn fru-btn-primary fru-btn-sm", "Mở");
+      open.type = "button";
+      open.addEventListener("click", () => openSavedProfile(item.id));
+      actions.appendChild(open);
+
+      const rename = el("button", "fru-btn fru-btn-sm", "Đổi tên");
+      rename.type = "button";
+      rename.addEventListener("click", () => renameSavedProfile(item.id, item.name));
+      actions.appendChild(rename);
+
+      const remove = el("button", "fru-btn fru-btn-sm", "Xoá");
+      remove.type = "button";
+      remove.addEventListener("click", () => deleteSavedProfile(item.id));
+      actions.appendChild(remove);
+
+      li.appendChild(actions);
+      host.appendChild(li);
+    });
+  }
+
+  async function loadSavedList() {
+    if (!state.saveEnabled || !state.authed) {
+      state.savedCharts = [];
+      renderSaved();
+      return;
+    }
+    try {
+      const res = await request("GET", "/saved?lang=vi");
+      state.savedCharts = (res.ok && res.data.charts) ? res.data.charts : [];
+      status($("fru-saved-status"),
+             res.ok ? "" : (res.data.message || "Chưa tải được danh sách hồ sơ."), true);
+    } catch (err) {
+      state.savedCharts = [];
+      status($("fru-saved-status"), "Chưa tải được danh sách hồ sơ.", true);
+    }
+    renderSaved();
+  }
+
+  /**
+   * Open a saved profile.
+   *
+   * The stored chart is re-cast from its birth data rather than replayed, so a profile saved months
+   * ago is read under the *current* engine instead of the snapshot taken when it was saved. Casting
+   * is pure, server-side and normally sub-second; if it fails for any reason the stored snapshot is
+   * used, so a saved profile still opens when the cast call does not answer. Replaying a stale
+   * snapshot silently would serve a current interpretation of old figures with nothing saying so.
+   */
+  async function openSavedProfile(id) {
+    screen("loading");
+    // Opening a profile is three calls, not one, and §57 applies to it exactly as it applies to a
+    // cast: a wait with no visible movement reads as a hang. The steps are worth naming separately
+    // because they say something true — the chart is being cast *again* rather than replayed.
+    const steps = makeSteps($("fru-loading-steps"));
+    steps.add("profile", "Mở hồ sơ đã lưu");
+    steps.add("chart", "Lập lại lá số từ ngày sinh đã lưu");
+    steps.add("reading", "Dựng bản đọc");
+    const total = 3 + addSectionSteps(steps);
+    steps.count(0, total);
+    stepRunning(steps, "profile");
+
+    let res;
+    try {
+      res = await request("GET", "/saved/" + encodeURIComponent(id) + "?lang=vi");
+    } catch (err) {
+      stepFailed(steps, "profile");
+      fail("Chưa mở được hồ sơ này.");
+      return;
+    }
+    if (!res.ok || !res.data.birth || !res.data.chart) {
+      stepFailed(steps, "profile");
+      fail(res.data.message || "Chưa mở được hồ sơ này.");
+      return;
+    }
+    stepDone(steps, "profile");
+    steps.count(1, total);
+
+    const birth = res.data.birth;
+    // A profile saved before this layout existed may carry no viewing year; this year is the right
+    // answer then, and it never overrides a stored one.
+    if (!birth.viewYear) birth.viewYear = new Date().getFullYear();
+
+    let chart = res.data.chart;
+    stepRunning(steps, "chart");
+    try {
+      const recast = await postJSON("/chart", birth);
+      chart = (recast && recast.chart) || chart;
+      stepDone(steps, "chart");
+    } catch (err) {
+      // The saved snapshot is a real answer, not a failure — say so rather than showing a cross
+      // against a step the reader still got the result of.
+      stepDone(steps, "chart", "Dùng lá số đã lưu (không lập lại được)");
+    }
+    steps.count(2, total);
+
+    state.chart = chart;
+    state.birth = birth;
+    state.viewYear = birth.viewYear;
+    state.savedId = id;
+    state.savedName = res.data.name || "";
+    fillForm(birth);
+
+    try {
+      stepRunning(steps, "reading");
+      const payload = await postJSON("/user-reading/v2", { chart, year: birth.viewYear });
+      stepDone(steps, "reading");
+      steps.count(3, total);
+      renderReading(payload, steps, 3, total);
+    } catch (error) {
+      stepFailed(steps, "reading");
+      fail(error.message);
+    }
+  }
+
+  async function deleteSavedProfile(id) {
+    let ok = true;
+    try { ok = window.confirm("Xoá hồ sơ này?"); } catch (err) { ok = true; }
+    if (!ok) return;
+    let res;
+    try {
+      res = await request("DELETE", "/saved/" + encodeURIComponent(id) + "?lang=vi");
+    } catch (err) {
+      status(activeStatus(), "Chưa xoá được hồ sơ.", true);
+      return;
+    }
+    if (!res.ok) {
+      status(activeStatus(), res.data.message || "Chưa xoá được hồ sơ.", true);
+      return;
+    }
+    if (id === state.savedId) {
+      // The reading on screen is no longer a saved profile — it is an unsaved chart again.
+      state.savedId = null;
+      state.savedName = "";
+      updateSaveUI();
+    }
+    await loadSavedList();
+    status(activeStatus(), "Đã xoá hồ sơ.", false);
+  }
+
+  async function renameSavedProfile(id, current) {
+    let next = null;
+    try { next = window.prompt("Tên mới cho hồ sơ này:", current || ""); } catch (err) { next = null; }
+    if (next === null) return;                      // cancelled
+    next = String(next).trim();
+    if (!next || next === (current || "")) return;  // empty or unchanged: nothing to do
+    let res;
+    try {
+      res = await request("PATCH", "/saved/" + encodeURIComponent(id), { name: next, lang: "vi" });
+    } catch (err) {
+      status(activeStatus(), "Chưa đổi được tên hồ sơ.", true);
+      return;
+    }
+    if (!res.ok) {
+      status(activeStatus(), res.data.message || "Chưa đổi được tên hồ sơ.", true);
+      return;
+    }
+    if (id === state.savedId) {
+      state.savedName = next;
+      updateSaveUI();
+    }
+    await loadSavedList();
+    status(activeStatus(), "Đã đổi tên hồ sơ.", false);
+  }
+
+  /** The save block on the reading screen: hidden, sign-in, name form, or the saved profile. */
+  function updateSaveUI() {
+    if (!$("fru-save")) return;
+    const haveChart = !!(state.chart && state.birth);
+    show($("fru-save"), state.saveEnabled && haveChart);
+    if (!state.saveEnabled || !haveChart) return;
+    const isSaved = !!(state.authed && state.savedId);
+    show($("fru-save-signin"), !state.authed);
+    show($("fru-save-form"), state.authed && !isSaved);
+    show($("fru-save-current"), isSaved);
+    $("fru-save-title").textContent = isSaved ? "Hồ sơ của lá số này" : "Lưu hồ sơ";
+    if (isSaved) $("fru-save-current-name").textContent = state.savedName || "";
+    if (!isSaved) status($("fru-save-status"), "");
+  }
+
+  async function saveCurrentProfile(event) {
+    if (event) event.preventDefault();
+    if (!state.chart || !state.birth) return;
+    const field = $("fru-save-name");
+    const name = (field.value || "").trim();
+    if (!name) {
+      status($("fru-save-status"), "Hãy đặt tên cho hồ sơ.", true);
+      if (field.focus) field.focus();
+      return;
+    }
+    $("fru-save-btn").disabled = true;
+    status($("fru-save-status"), "Đang lưu…", false);
+    let res;
+    try {
+      res = await request("POST", "/saved",
+                          { name, birth: state.birth, chart: state.chart, lang: "vi" });
+    } catch (err) {
+      $("fru-save-btn").disabled = false;
+      status($("fru-save-status"), "Chưa lưu được hồ sơ.", true);
+      return;
+    }
+    $("fru-save-btn").disabled = false;
+    if (!res.ok) {
+      status($("fru-save-status"), res.data.message || "Chưa lưu được hồ sơ.", true);
+      return;
+    }
+    field.value = "";
+    state.savedId = res.data.id || null;
+    state.savedName = name;
+    updateSaveUI();
+    status($("fru-save-status"), "Đã lưu hồ sơ.", false);
+    loadSavedList();
+  }
+
+  /**
+   * Stash the chart on screen, then break out of the home launcher's iframe to Google.
+   *
+   * Both halves matter: sign-in reloads this page, so without the stash the reader returns to an
+   * empty form and must cast the same chart again before they can save it; and Google's sign-in page
+   * refuses to render in a frame, so a navigation that stays in the iframe simply fails.
+   */
+  function signInToSave(event) {
+    if (event) event.preventDefault();
+    if (state.birth) {
+      try {
+        window.localStorage.setItem(PENDING_KEY, JSON.stringify({
+          birth: state.birth,
+          name: $("fru-save-name") ? $("fru-save-name").value : "",
+        }));
+      } catch (err) { /* a full or disabled store must not block signing in */ }
+    }
+    const url = "/auth/login?next=" + encodeURIComponent("/fate_reader/");
+    try { window.top.location.href = url; } catch (err) { window.location.href = url; }
+  }
+
+  /** After sign-in, re-open the chart the reader was about to save and prefill its name. */
+  function restorePending() {
+    if (!state.authed) return false;
+    let raw = null;
+    try { raw = window.localStorage.getItem(PENDING_KEY); } catch (err) { raw = null; }
+    if (!raw) return false;
+    try { window.localStorage.removeItem(PENDING_KEY); } catch (err) { /* ignore */ }
+    let pending = null;
+    try { pending = JSON.parse(raw); } catch (err) { return false; }
+    if (!pending || !pending.birth) return false;
+    fillForm(pending.birth);
+    if (pending.name && $("fru-save-name")) $("fru-save-name").value = pending.name;
+    cast(pending.birth);
+    return true;
+  }
+
+  function fillForm(birth) {
+    if (!birth) return;
+    const set = (id, value) => { if (value !== undefined && value !== null) $(id).value = value; };
+    set("fru-day", birth.day);
+    set("fru-month", birth.month);
+    set("fru-year", birth.year);
+    set("fru-hour", birth.hour);
+    set("fru-view-year", birth.viewYear);
+    if (birth.gender) $("fru-gender").value = birth.gender;
+  }
+
+  /** Learn whether saving is possible here, and whether this visitor is signed in. */
+  async function bootAccount() {
+    let cfg = null;
+    try {
+      cfg = await (await fetch(BASE + "/config", { credentials: "same-origin" })).json();
+      state.saveEnabled = !!(cfg && cfg.save);
+    } catch (err) {
+      state.saveEnabled = false;
+    }
+    // One /config call, three readers: saving, the export capability and the checklist's section
+    // plan. Each keeps its own fetch as a fallback, and none of them makes a second request here.
+    await loadCapabilities(cfg);
+    await loadSectionPlan(cfg);
+    if (state.saveEnabled) {
+      try {
+        const me = await (await fetch("/auth/me", { credentials: "same-origin" })).json();
+        state.authed = !!(me && me.authenticated);
+      } catch (err) {
+        state.authed = false;
+      }
+    }
+    renderSaved();
+    updateSaveUI();
+    await loadSavedList();
+    restorePending();
   }
 
   // --- level 2: one node, fetched once ------------------------------------------------------------
@@ -1082,11 +1481,12 @@
   }
 
   /** The renderer is a deployment capability, so the control appears only where it can work. */
-  async function loadCapabilities() {
+  async function loadCapabilities(config) {
     try {
-      const response = await fetch(BASE + "/config", { credentials: "same-origin" });
-      if (!response.ok) return;
-      const cfg = await response.json();
+      // Normally handed the payload `bootAccount` already fetched; the fetch here is the fallback
+      // for a caller that has none. Three readers each fetching /config is how they drift apart.
+      const cfg = config || await (await fetch(BASE + "/config",
+        { credentials: "same-origin" })).json();
       state.pdfEnabled = !!(cfg && cfg.pdf);
     } catch (error) {
       state.pdfEnabled = false; // a capability that cannot be confirmed stays off, never guessed
@@ -1105,12 +1505,14 @@
    * simply leaves `sectionPlan` null and the checklist is the two-entry one, which is a shorter
    * list rather than a wrong one.
    */
-  async function loadSectionPlan() {
+  async function loadSectionPlan(config) {
     try {
-      const response = await fetch("/fate_reader/config", { headers: { Accept: "application/json" } });
-      if (!response.ok) return;
-      const config = await response.json();
-      const plan = ((config || {}).readingStructure || {}).sectionPlan;
+      // The config is normally handed in by `bootAccount`, which has already fetched it for the
+      // `save` flag. Two requests for one payload is how two readers of it drift apart, so the
+      // fetch here is the fallback for a caller that has none, not the usual path.
+      const payload = config || await (await fetch("/fate_reader/config",
+        { headers: { Accept: "application/json" } })).json();
+      const plan = ((payload || {}).readingStructure || {}).sectionPlan;
       if (plan && plan.length) state.sectionPlan = plan;
     } catch (error) {
       /* No plan is a shorter checklist, never a broken load. */
@@ -1125,7 +1527,25 @@
 
   async function submit(event) {
     event.preventDefault();
+    const birth = {
+      day: Number($("fru-day").value),
+      month: Number($("fru-month").value),
+      year: Number($("fru-year").value),
+      hour: Number($("fru-hour").value),
+      gender: $("fru-gender").value,
+      viewYear: Number($("fru-view-year").value) || new Date().getFullYear(),
+    };
+    return cast(birth);
+  }
+
+  /** Cast a chart and render its reading. Shared by the form and by the post-sign-in restore. */
+  async function cast(birth) {
     screen("loading");
+    // A chart cast from the form is not a saved profile until the reader saves it. Clearing this
+    // here is what stops a new chart appearing under the previous profile's name, with that
+    // profile's rename and delete buttons pointed at it.
+    state.savedId = null;
+    state.savedName = "";
 
     // The two parts a cast actually has, named by what each produces. Both are real network calls
     // and the second cannot start until the first lands, so the list is also their true order —
@@ -1136,14 +1556,6 @@
     const total = 2 + addSectionSteps(steps);
     steps.count(0, total);
 
-    const birth = {
-      day: Number($("fru-day").value),
-      month: Number($("fru-month").value),
-      year: Number($("fru-year").value),
-      hour: Number($("fru-hour").value),
-      gender: $("fru-gender").value,
-      viewYear: Number($("fru-view-year").value) || new Date().getFullYear(),
-    };
     let stage = "chart";
     try {
       stepRunning(steps, "chart");
@@ -1173,7 +1585,9 @@
   document.addEventListener("DOMContentLoaded", () => {
     $("fru-form").addEventListener("submit", submit);
     $("fru-error-back").addEventListener("click", () => screen("form"));
-    $("fru-back").addEventListener("click", () => screen("form"));
+    // Back to the doorway, refreshing the list on the way so a profile saved or renamed from the
+    // reading is already correct when the reader gets there.
+    $("fru-back").addEventListener("click", () => { screen("form"); loadSavedList(); });
     const exportButton = $("frv2-pdf-export");
     if (exportButton) exportButton.addEventListener("click", exportPdf);
     const shareButton = $("frv2-pdf-share");
@@ -1187,7 +1601,25 @@
         pdfStatus("Đã tải file PDF về máy.");
       });
     }
-    loadCapabilities();
-    loadSectionPlan();
+
+    // --- saved profiles ---
+    $("fru-saved-search").addEventListener("input", () => {
+      state.savedFilter = $("fru-saved-search").value || "";
+      renderSaved();
+    });
+    $("fru-save-form").addEventListener("submit", saveCurrentProfile);
+    [$("fru-save-login"), $("fru-saved-login")].forEach((link) => {
+      if (link) link.addEventListener("click", signInToSave);
+    });
+    $("fru-save-rename").addEventListener("click", () => {
+      if (state.savedId) renameSavedProfile(state.savedId, state.savedName);
+    });
+    $("fru-save-delete").addEventListener("click", () => {
+      if (state.savedId) deleteSavedProfile(state.savedId);
+    });
+
+    // One boot call. It reads /fate_reader/config once and hands the same payload to the export
+    // capability and to the checklist's section plan, so the three readers cannot disagree.
+    bootAccount();
   });
 })();

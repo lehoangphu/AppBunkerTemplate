@@ -101,7 +101,8 @@ webapp/tools/
   check_fate_reader_export_ui.py    # dev-only (Playwright, not in requirements.txt): the EXPORT regression on the PAGE, which is the half that actually broke — the block is absent on the doorway, present once a reading renders, and compareDocumentPosition proves it sits AFTER the card feed; clicking "Tạo file PDF" catches a real %PDF download; every input is >= 16px (the iOS focus-zoom floor); a bad address is refused in the page. Deliberately never clicks "Gửi email" — a check that mails somebody every run is a check people stop running
   check_fate_reader_pdf_v2_matches_page.py # dev-only: the same fidelity property for READING_STRUCTURE_V2, in BOTH directions. Asserts the bands are Khối 0 + the three parts + Khám phá Bát Tự + the method sheet in page order; that with nothing opened every collapsed face is present and the lines exclusive to a lazy node are NOT; that opening that node brings them in and swaps (not stacks) the collapsed face — asserted on the ★ row marker, since an axis's headline is drawn from its core theme and the words legitimately reappear in Luận giải; that a nested palace is in and its sibling is out; and that an invented node id composes nothing. Selectivity is stated per node relative to the file already composed, because two axes reading one chart legitimately share sentences
   check_fate_reader_v2_export_ui.py # dev-only (Playwright): the V2 export on the PAGE. Needs a server with FATE_READER_READING_STRUCTURE_V2=1. Proves the control is at the foot of the reading and hidden before one exists, the note field clears the 16px iOS floor, and — the instruction itself — that the posted openNodeIds goes [] -> ['axis:SELF'] -> [] as the reader opens and re-collapses one axis, with the downloaded file's size following it exactly (50,423 -> 55,842 -> 50,423 bytes on the fixture). A cached node that is off screen is out of the file
-  check_fate_reader_loading.py      # dev-only (Playwright, not in requirements.txt): the LOADING regression — that a reading load is a named, moving checklist rather than a spinner. STRUCTURE-AWARE: reads readingStructure.structure from /config and drives whichever page is actually served (V1 or V2), because asserting V1's selectors while V2 was authoritative made this file green against a page no reader was given. Drives a real load at 390x844 and asserts the whole plan is named while the first call is still in flight, no label names an internal stage (57), chart runs before reading, NEVER more than one entry is in progress at once, the box reaches the reading still carrying its ticks, every entry settles, the count climbs, the box goes only after the last entry moves, a level-2 detail click and a đại vận tick each produce a named step that settles (V2), the level-3 step is named after its card and reaches ready, the saved-profile route still builds one (V1), and neither client assigns a bare "Đang tải…" anywhere. Records transitions with a MutationObserver, because the section entries settle in milliseconds and any sampler catches the list mid-cascade and calls a perfect load broken
+  check_fate_reader_loading.py      # dev-only (Playwright, not in requirements.txt): the LOADING regression — that a reading load is a named, moving checklist rather than a spinner. STRUCTURE-AWARE: reads readingStructure.structure from /config and drives whichever page is actually served (V1 or V2), because asserting V1's selectors while V2 was authoritative made this file green against a page no reader was given. Drives a real load at 390x844 and asserts the whole plan is named while the first call is still in flight, no label names an internal stage (57), chart runs before reading, NEVER more than one entry is in progress at once, the box reaches the reading still carrying its ticks, every entry settles, the count climbs, the box goes only after the last entry moves, a level-2 detail click and a đại vận tick each produce a named step that settles (V2), the level-3 step is named after its card and reaches ready, the saved-profile route still builds one in BOTH clients (V2 has that doorway too, since READING_STRUCTURE_V2 shipped without it), and neither client assigns a bare "Đang tải…" anywhere. Records transitions with a MutationObserver, because the section entries settle in milliseconds and any sampler catches the list mid-cascade and calls a perfect load broken
+  check_fate_reader_user_profiles.py # dev-only: the SAVED-PROFILE guard — that a signed-in reader can still keep a chart and get it back. Runs control by control over EVERY layout /fate_reader/ can serve (LAYOUTS), on the HTML the app actually serves for each, first asserting the page really is that layout; then the client is checked to drive the /api/saved endpoints that already existed rather than a second API of its own, and a live round trip proves the ownership rule — 401 signed out, 404 for a second account on open/rename/delete. Written because a presentation cutover removed this capability without removing any code, twice; made layout-agnostic after a third cutover removed it while this very guard passed, because it had pinned its own flag
   fate_reader_user_content_pass.py  # dev-only: the USER_READING_V2 audit package — the interpretation coverage matrix DERIVED from claims.claim_class / interpretation_publishable (never from prose), the level 1 and level 2 content audits, the methodology move map (moved-from AND landed-in, because only the pair means it was moved rather than deleted), the Nói gọn and Bát Tự copy audits, the semantic diff, the N-chart sweep, and a COMPUTED verdict answering §22's bottleneck question. --baseline reads the V1 measurement so the before/after table is two measurements rather than one and a memory
   fate_reader_user_content_baseline.py # dev-only: measures USER_READING_V1's levels 1–2 with the V2 detector, run inside a detached worktree at the commit that shipped V1. Holds the detector constant and varies only the content, which is the only way the before/after table means anything
   fate_reader_user_content_screenshots.py # dev-only: the six §20 review screenshots and the browser-side acceptance counts. Not redundant with the server-side pass — the model is what the lint reads, the page is what a reader's eyes land on — and it asserts its own marker list is a SUBSET of user_copy.METHODOLOGY_MARKERS so the two cannot drift
@@ -7918,7 +7919,9 @@ So the round trip is now a committed check that runs in seconds, and it asserts 
 python webapp\tools\check_fate_reader_user_profiles.py
 ```
 
-**24 checks.** On the HTML the app actually serves with the flag on (not a template read from disk):
+**24 checks when it was written, 38 now that it runs across every layout** (see the section that
+follows, which is why). On the HTML the app actually serves with the flag on (not a template read
+from disk):
 the gate's `#fru-saved` list and the reading's `#fru-save` panel are present control by control, so a
 failure names the one that went missing; `#fru-back` exists, because without it a profile can be
 saved but never re-opened without a page reload; sign-in is `target="_top"`; both panels are styled.
@@ -7935,6 +7938,91 @@ business spending model credits on a reading it never reads. And it deletes its 
 It needs `DATABASE_URL` and `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`; without them it reports that
 it could not run rather than passing vacuously — a suite that goes quiet when its subject is
 unconfigured is the same silence in miniature.
+
+### It happened a third time, and the guard passed while it did — `READING_STRUCTURE_V2`
+
+The section above says a second cutover would lose saving again "the same way, and the same way
+nobody would notice", and then builds a guard so that it cannot. **A third cutover lost it anyway,
+and the guard went green throughout.** That is the more useful half of this story, because the
+repair to the page is mechanical and the repair to the guard is not.
+
+`READING_STRUCTURE_V2` shipped a new doorway and a new reading — `templates/fate_reader/
+user_reading_v2.html` and `static/js/fate_reader_v2.js` — and `__init__.py` reads
+`reading_structure_v2_enabled()` **first**, so from the cutover onward `/fate_reader/` served that
+page to every reader. It had no `#fru-saved` and no `#fru-save`. Once again nothing was deleted:
+every `/api/saved…` route, `store.py` and `fate_reader_charts` were intact, `GET
+/fate_reader/config` was reporting `save: true` in production, and the app's owner reported it in
+Vietnamese as *"bật lại chức năng lưu profile cho user như trước đó"* — **turn the save-profile
+feature back on, as it was before.**
+
+The guard did not catch it for a reason worth stating plainly:
+
+> **It pinned its own layout.** The file set `FATE_READER_USER_READING_UI=1` at import and asserted
+> against the page that produced. That was the page production served on the day it was written, and
+> it was still *a* page the route could serve — so every check kept passing, honestly, about a
+> layout no reader was being given. A guard that names one presentation stops guarding at exactly
+> the moment a new presentation is introduced, which is the only moment it was ever needed.
+
+So the guard no longer names one. `LAYOUTS` is **every presentation `/fate_reader/` can serve**, with
+the flags that select it and the client that drives it, and the control-by-control checks run once
+per layout. Two consequences are the whole point:
+
+- **Adding a fourth layout without saving fails here, not in production.** The failure names the
+  layout and the control.
+- **Each layout is asserted to be the one actually served.** `check_layout` sets the flags, requests
+  `/fate_reader/`, and first checks that the HTML links that layout's own script — so a layout can
+  never be "checked" while the route quietly hands back a different one. That check is the direct
+  fix for the hole above: previously the flags said `USER_READING_MODE` and the route was free to
+  disagree, and nothing looked.
+
+The needles for the endpoint calls are **per layout**, because the two clients spell the same calls
+differently (`req("GET", "/api/saved?lang=vi")` in V1 against `request("GET", "/saved?lang=vi")` in
+V2, whose `API` constant already carries the prefix). What must be identical is the *endpoints*, not
+the source line — a second UI still cannot quietly grow a second API.
+
+**The restoration itself is again presentation only.** No route, table, column, validator, prompt or
+interpretation module changed; the astrology and the reading are byte-for-byte the ones
+`READING_STRUCTURE_V2` shipped. `fate_reader_v2.js` gains the same module V1 has — list, open, save,
+rename, delete, diacritic-insensitive filter, `/config` + `/auth/me` gating, and the pending-save
+stash across sign-in — and `user_reading_v2.html` gains `#fru-saved` under the birth form and
+`#fru-save` directly under KHỐI 0. The CSS needed no change at all: `fate_reader_user.css` already
+carried `.fru-saved` and `.fru-save`, and the V2 template was already loading it.
+
+Three V2-specific details are deliberate:
+
+- **`screen()` owns the saved panel's visibility.** V2's `screen()` toggles four sections; it now
+  also calls `renderSaved()` and `updateSaveUI()`, so the doorway list cannot be left sitting above a
+  loading screen or a reading. That is the same bug §"the saved-profile panel is hidden off the
+  doorway" records against V1, fixed once here rather than discovered again.
+- **The form's submit path became `cast(birth)`**, shared with the post-sign-in restore, and it
+  clears `state.savedId` / `savedName` at the top. Without that a chart typed into the form appears
+  under the previous profile's name with its rename and delete buttons pointed at it.
+- **Progress is still not wired**, for the reason V1 gives: `store.normalise_progress` validates
+  against the old layout's aspect keys, so V2's per-node state would be dropped silently on the way
+  in. `PUT /api/saved/<id>/progress` is untouched.
+- **Opening a profile is on the named loading checklist**, like every other wait in V2. It is three
+  calls — read the profile, re-cast the chart, build the reading — plus one entry per section, and
+  the middle one is named *"Lập lại lá số từ ngày sinh đã lưu"* because that is what actually
+  happens. A cast that fails settles that step as **done** with *"Dùng lá số đã lưu (không lập lại
+  được)"* rather than as a cross: the reader did get a result, and marking a step failed when it
+  produced an answer is its own small lie. `check_fate_reader_loading.py` now asserts this wiring
+  for **both** clients rather than for V1 alone — the same correction as the one above, applied to
+  a guard that had picked up the same shape of blind spot.
+- **`/fate_reader/config` is fetched once at boot.** `bootAccount` reads `save` and hands the same
+  payload to `loadSectionPlan`, which keeps its own fetch only as a fallback for a caller with none.
+  Two requests for one payload is how two readers of it drift apart.
+
+**Verified.** `check_fate_reader_user_profiles.py` reports **38/38** across both layouts, and fails
+3 checks — naming `fru-saved…`, `fru-save…` and the missing `target="_top"` — when the V2 template
+is reverted to its pre-repair state, which is the proof that it now guards the page it claims to.
+On top of that, 32 checks driven in a real browser at **390×844** against a locally served
+`READING_STRUCTURE_V2` page with a minted session cookie (Google OAuth cannot run headless): signed
+out the panel offers sign-in and hides the list with `target="_top"`; signed in an empty account
+says so; a cast renders the reading and offers the save form; saving flips the panel to the profile
+name; the doorway then lists it; **Mở** re-opens it as that profile; a fresh cast is *not* shown
+under it; a second profile can be saved; renaming from the list works; the filter appears only above
+one profile, matches `thu hai` against *thứ hai*, and reports no matches distinctly from an empty
+account; deleting removes each in turn; and no page error is raised anywhere in the journey.
 ---
 
 ## PDF export and email in `USER_READING_MODE` — the third thing the cutover left behind

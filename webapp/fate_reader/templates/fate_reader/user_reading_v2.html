@@ -69,6 +69,45 @@
     </form>
   </section>
 
+  {# ---------- 1b. Saved profiles — the reader's own, queried by their account. ----------
+
+     Carried across from the V1 reading layout unchanged in behaviour. Nothing about saving lives in
+     a presentation layer, so replacing one does not *break* saving — it only makes it absent, which
+     is how the USER_READING_MODE cutover lost it once and how the READING_STRUCTURE_V2 cutover lost
+     it again. Both times every /api/saved route, store.py and fate_reader_charts were intact.
+
+     It talks to the existing owner-scoped /api/saved endpoints and touches no astrology: opening a
+     profile re-casts from its stored birth data and then asks for the same reading the form would
+     have produced. The whole section is hidden unless /fate_reader/config reports `save` — sign-in
+     and a database must both be configured. #}
+  <section class="fru-saved" id="fru-saved" hidden aria-labelledby="fru-saved-title">
+    <h2 class="fru-saved-title" id="fru-saved-title">Hồ sơ đã lưu</h2>
+
+    {# Signed out: an explanation and a way in. The link must break out of the home launcher's
+       iframe, because Google's sign-in page refuses to render in a frame. #}
+    <div class="fru-saved-signin" id="fru-saved-signin" hidden>
+      <p class="fru-saved-lede">Đăng nhập để lưu lá số và mở lại những hồ sơ bạn đã lưu.</p>
+      <a class="fru-btn fru-saved-login" id="fru-saved-login"
+         href="/auth/login?next=/fate_reader/" target="_top">Đăng nhập với Google</a>
+    </div>
+
+    <div class="fru-saved-panel" id="fru-saved-panel" hidden>
+      <p class="fru-saved-empty" id="fru-saved-empty" hidden>
+        Bạn chưa lưu hồ sơ nào. Lập một lá số rồi bấm “Lưu hồ sơ”.
+      </p>
+
+      <div class="fru-saved-filter" id="fru-saved-filter" hidden>
+        <label class="fru-sr" for="fru-saved-search">Tìm hồ sơ</label>
+        <input class="fru-input" id="fru-saved-search" type="search" autocomplete="off"
+               placeholder="Tìm theo tên…" />
+      </div>
+
+      <ul class="fru-saved-list" id="fru-saved-list"></ul>
+      <p class="fru-saved-nomatch" id="fru-saved-nomatch" hidden>Không có hồ sơ nào khớp.</p>
+      <p class="fru-status fru-saved-status" id="fru-saved-status" hidden></p>
+    </div>
+  </section>
+
   {# ---------- 2. Loading. §57 — reading-oriented, never internal processing steps. ----------
 
      This screen shipped as a single motionless spinner, which is exactly what the named checklist
@@ -120,6 +159,39 @@
             <span class="frv2-num">0</span> Thông tin lá số
           </h2>
           <div id="frv2-khoi0-body"></div>
+        </section>
+
+        {# Save this reading's chart as a profile. Directly under KHỐI 0 because that is what it
+           names — the chart, not the interpretation — and because that is where the reader has just
+           confirmed the birth data is theirs. Hidden entirely when the deployment has no sign-in or
+           no database (`save` in /fate_reader/config). #}
+        <section class="fru-save" id="fru-save" hidden aria-labelledby="fru-save-title">
+          <h2 class="fru-save-title" id="fru-save-title">Lưu hồ sơ</h2>
+
+          <div class="fru-save-signin" id="fru-save-signin" hidden>
+            <p class="fru-save-lede">Đăng nhập để lưu lá số này vào tài khoản của bạn.</p>
+            <a class="fru-btn" id="fru-save-login" href="/auth/login?next=/fate_reader/"
+               target="_top">Đăng nhập với Google</a>
+          </div>
+
+          <form class="fru-save-form" id="fru-save-form" hidden novalidate>
+            <label class="fru-sr" for="fru-save-name">Tên hồ sơ</label>
+            <input class="fru-input" id="fru-save-name" type="text" maxlength="120"
+                   autocomplete="off" placeholder="Đặt tên cho hồ sơ này" />
+            <button class="fru-btn fru-save-btn" type="submit" id="fru-save-btn">Lưu hồ sơ</button>
+          </form>
+
+          <div class="fru-save-current" id="fru-save-current" hidden>
+            <p class="fru-save-lede">
+              Đã lưu: <strong id="fru-save-current-name"></strong>
+            </p>
+            <div class="fru-save-actions">
+              <button class="fru-btn fru-btn-sm" type="button" id="fru-save-rename">Đổi tên</button>
+              <button class="fru-btn fru-btn-sm" type="button" id="fru-save-delete">Xoá</button>
+            </div>
+          </div>
+
+          <p class="fru-status fru-save-status" id="fru-save-status" hidden></p>
         </section>
 
         {# PHẦN 1–3 — rendered as collapsed cards; every deeper level is fetched on demand. #}
