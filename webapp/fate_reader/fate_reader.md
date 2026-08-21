@@ -10575,3 +10575,80 @@ before the stylesheet) all pass.
 
 **No Python changed.** No route, no model call, no schema and no calculation: this is a control
 coming back onto the page a reader is actually served, and a recogniser moving one folder up.
+
+## Synthesis priority — what defines a domain, and what only modifies it (`synthesis_roles.py`)
+
+The engine could identify the relevant factors and could not say what **job** each one performed. So
+a secondary modifier could lead an interpretation while the structure that actually defines the
+domain sat underneath it, or vanished.
+
+The canary, on the reference fixture (nữ, 06/05/1987, 10h, viewing 2026): Quan Lộc holds **Tử Vi
+(Vượng) + Thiên Tướng (Vượng)**, and the Career reading was led by *Suy tại Quan Lộc*, *Tử tại Thiên
+Di* and *Bệnh tại Nô Bộc* — three Tràng Sinh stages — concluding "Công việc hợp giữ và tinh chỉnh
+hơn là mở rộng gấp." The resident structure barely participated in the mechanism a reader was given.
+
+### The cause: the engine only fires a resident-star rule for Mệnh
+
+`PR_STAR_AT_MENH_<code>_v1` fires for Mệnh and for nothing else, so **outside Mệnh no firing carries
+the resident chính tinh at all**. The ranker was not preferring a modifier over a core; there was no
+core in front of it to prefer. Every attempt to fix this by re-weighting the ranking would have been
+tuning a comparison against a candidate that was never in the list.
+
+### The fix: a role, then a lead-eligibility gate
+
+`synthesis_roles.py` gives every synthesis input one of nine roles — `DOMAIN_CORE`,
+`STRUCTURAL_CORE`, `REINFORCER`, `COUNTERBALANCE`, `TRANSFORMATION_MODIFIER`, `EXPRESSION_MODIFIER`,
+`TIMING_MODIFIER`, `CONTEXT`, `EVIDENCE_ONLY`. The role is **not** a good/bad score; it answers "what
+job does this factor perform?", and it is derived from what the engine already publishes — rule
+scope, firing kind, star kind, brightness, Tuần/Triệt, tứ hóa, Tràng Sinh — never from a written list
+of star names. A list of names would have been doctrine smuggled in as code, and it would have gone
+stale the moment a rule changed.
+
+`domain_core_firings()` rebuilds the missing resident-core firing **from the same approved rule
+content**, and `product_synthesis` injects it only when the provisional lead is not already a core.
+That gate is what keeps this from becoming "main stars always win", which §10 of the brief
+explicitly forbids:
+
+- **Mệnh is untouched** — it already fires a core.
+- **A VCD palace is untouched** — `domain_core_firings()` returns nothing, so nothing is invented.
+- **A rule that genuinely redefines the domain can still lead**, carrying a named `lead_reason`.
+
+Each axis and palace now stores the base-thesis contract — `base_structure`, `lead_role`,
+`lead_reason` — so the thesis is derived from the base structure and the modifiers change it, rather
+than a modifier being chosen first and the structure appended afterwards.
+
+Career and the Quan Lộc drill-down now read `base_structure = "Tử Vi (Vượng) + Thiên Tướng (Vượng)
+tại Quan Lộc"`, `lead_role = DOMAIN_CORE`, and the old thesis appears where it belongs, as
+*"Cách biểu hiện có điều kiện: công việc hợp giữ và tinh chỉnh hơn là mở rộng gấp."*
+
+**Tật Ách is vô chính diệu and must stay that way.** It reports `base_structure` empty and
+`lead_reason` "vô chính diệu — no resident chính tinh; read through borrowed stars and modifiers",
+and its three conclusions (energy retention, stress accumulation, environment sensitivity) survive.
+A hierarchy that forced a resident core everywhere would have destroyed the one palace that has none.
+
+### The bug the brief did not predict
+
+`synthesize_axis` sorted candidate leads by **palace order before rule specificity**, so injecting a
+core at a non-first palace still lost to a modifier at an earlier one — the fix would have appeared
+to work on the fixture and silently failed elsewhere. It was caught by the cross-chart sweep, not by
+the fixture, at 7 offending charts. A `core_rank` term after the on-axis term fixes it while keeping
+"wealth opens on Tài Bạch" true when the core is there.
+
+### Verification — `python webapp\tools\check_fate_reader_synthesis_priority.py`
+
+**21 checks**: every failure detector of §37 (a Tràng Sinh stage leading while a core exists,
+brightness or Tuần/Triệt leading without a base tendency, tứ hóa floating without a target,
+`PALACE_DOMAIN` leading over substance, a VCD palace given resident stars, one factor rendered as
+two independent sides of a tension), the Career/Quan Lộc canary, the VCD Health non-regression, and
+a 30-chart sweep. That sweep is the part worth keeping: **core-led 467, modifier-led 43, 0 of them
+unjustified**. Modifier-led is deliberately *not* required to be zero — a modifier may lead, it may
+just never do so anonymously.
+
+`fate_reader_priority_audit.py` writes the §36 per-section audit (base structure, every factor by
+role, and `lead_reason`) so a reviewer can inspect **why** a thesis exists. Its output is build
+output, not source, and is git-ignored.
+
+**Semantic freeze holds.** `semanticSnapshotId` is bit-identical before and after, and PatternMatch,
+PeriodRef, the canonical components, the rule registry and content ownership are unmoved: only the
+downstream ordering changed. Regression: reading_v2 **83/83**, user_reading **64/64**,
+deep_interpretation **26/26**, the engine invariance suite green.
