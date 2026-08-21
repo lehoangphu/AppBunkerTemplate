@@ -164,16 +164,23 @@ def main() -> int:
                 const ai = log.querySelectorAll('.frv2-chat-msg-ai');
                 const last = ai[ai.length - 1];
                 return { mine: mine.length, ai: ai.length,
-                         text: last.textContent.trim().slice(0, 60),
+                         text: last.textContent.trim().slice(0, 120),
+                         failed: last.classList.contains('frv2-chat-msg-failed'),
                          paragraphs: last.querySelectorAll('p').length,
-                         // Model output must be text, never markup: no element other than the
-                         // paragraphs this file creates may exist inside an answer.
-                         foreign: last.querySelectorAll(':not(p):not(div)').length };
+                         // `**bold**` is rendered, not shown: an answer that still carries a pair of
+                         // markers was pasted in as text instead of being built.
+                         markers: (last.textContent.match(/\\*\\*/g) || []).length,
+                         // Model output must be text: only the paragraphs and the <strong> runs this
+                         // file builds may exist inside an answer.
+                         foreign: last.querySelectorAll(':not(p):not(div):not(strong)').length };
             }"""
         )
         assert rendered["mine"] == 1 and rendered["ai"] == 1, f"log has {rendered}"
+        # A model that answered with an error is the app degrading correctly, not this check passing.
+        assert not rendered["failed"], f"the model did not answer: “{rendered['text']}”"
         assert rendered["paragraphs"] >= 1, "the answer rendered no paragraphs"
         assert rendered["foreign"] == 0, "an answer rendered markup — model output must be text"
+        assert rendered["markers"] == 0, "the answer still shows ** markers instead of bold text"
         print(f"chat OK: answered in {rendered['paragraphs']} paragraph(s) — “{rendered['text']}…”")
 
         # A second question must carry the first turn as context.

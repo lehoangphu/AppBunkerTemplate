@@ -10491,8 +10491,13 @@ ordering is the instruction, and `check_fate_reader_v2_chat_ui.py` asserts it wi
 - **A conversation belongs to one chart.** `renderReading` compares `exportKey()` with
   `state.chatKey` and resets the log and the history when it changes, so another person's questions —
   and their answers — cannot be carried into a new reading.
-- **The model's answer is displayed, never executed.** Paragraphs are built with `textContent`; the
-  check asserts no element other than those paragraphs exists inside an answer.
+- **The model's answer is displayed, never executed** — and its `**bold**` is *rendered*, not shown.
+  The model writes light markdown whether or not it is asked to, and a reader who was promised an
+  easier read should not have to look past its punctuation. Each paragraph is built from
+  `createTextNode` and `<strong>`, never `innerHTML`, so rendering emphasis costs nothing in safety;
+  the check asserts no other element survives inside an answer **and** that no `**` pair is left on
+  screen. An unbalanced run of markers is passed through untouched, because guessing where an
+  unclosed emphasis was meant to end would silently restyle text the model did not mark.
 - **Enter sends only where Enter is not the newline key.** On a coarse pointer the on-screen Enter
   *is* the new-line key and there is no Shift to hold, so there it types a line break and **Gửi**
   sends. A phone that submitted on Enter could not write the second line of a question at all.

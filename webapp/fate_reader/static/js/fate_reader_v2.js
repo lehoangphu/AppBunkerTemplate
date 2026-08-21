@@ -2144,22 +2144,58 @@
   }
 
   /**
+   * One paragraph of an answer, with `**bold**` rendered as bold rather than shown as asterisks.
+   *
+   * Built from `createTextNode` and `<strong>` — never `innerHTML` — so this stays inside rule 2 at
+   * the top of this file: model output is *displayed*, never executed. The model writes light
+   * markdown whether or not it is asked to, and a reader who was promised an easier read should not
+   * have to look past its punctuation to find the sentence. An unbalanced run of `**` is left
+   * exactly as it arrived: guessing where an unclosed emphasis was meant to end would silently
+   * restyle text the model did not mark.
+   */
+  function chatParagraph(text) {
+    const p = el("p", "frv2-chat-p");
+    const parts = String(text).split("**");
+    if (parts.length % 2 === 0) {          // an odd number of markers — not emphasis, just text
+      p.textContent = String(text);
+      return p;
+    }
+    parts.forEach((part, index) => {
+      if (!part) return;
+      if (index % 2) {
+        const strong = document.createElement("strong");
+        strong.textContent = part;
+        p.appendChild(strong);
+      } else {
+        p.appendChild(document.createTextNode(part));
+      }
+    });
+    return p;
+  }
+
+  /** Fill a message body with one paragraph per blank-line-separated block. */
+  function renderChatBody(body, content) {
+    body.textContent = "";
+    const blocks = String(content == null ? "" : content)
+      .split(/\n{2,}/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    (blocks.length ? blocks : [String(content == null ? "" : content)])
+      .forEach((block) => body.appendChild(chatParagraph(block)));
+  }
+
+  /**
    * One message in the log.
    *
-   * The answer is split on blank lines and each paragraph becomes its own `<p>` with `textContent`,
-   * so model output can never be interpreted as markup — the reply is displayed, never executed.
+   * The answer is split on blank lines and each paragraph is built from text nodes, so model output
+   * can never be interpreted as markup — the reply is displayed, never executed.
    */
   function appendChatMessage(role, content) {
     const log = $("frv2-chat-log");
     if (!log) return null;
     const item = el("div", "frv2-chat-msg frv2-chat-msg-" + role);
     const body = el("div", "frv2-chat-msg-body");
-    String(content == null ? "" : content)
-      .split(/\n{2,}/)
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .forEach((part) => body.appendChild(el("p", "frv2-chat-p", part)));
-    if (!body.childElementCount) body.appendChild(el("p", "frv2-chat-p", String(content || "")));
+    renderChatBody(body, content);
     item.appendChild(body);
     log.appendChild(item);
     // Pin to the newest message: an answer arrives at the end, and a log that stayed where the reader
@@ -2195,12 +2231,7 @@
         lang: "vi",
       });
       const answer = (data && data.answer) || "";
-      if (pending) {
-        pending.textContent = "";
-        answer.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
-          .forEach((part) => pending.appendChild(el("p", "frv2-chat-p", part)));
-        if (!pending.childElementCount) pending.appendChild(el("p", "frv2-chat-p", answer));
-      }
+      if (pending) renderChatBody(pending, answer);
       state.chatHistory.push({ role: "assistant", content: answer });
     } catch (error) {
       // The question stays in the history-free state it was asked in: a failed turn is not context
