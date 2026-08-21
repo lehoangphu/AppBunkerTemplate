@@ -205,7 +205,7 @@ def collapse(*, headline_sources, reading_sources, strengths=(), watchouts=(),
 
 
 def deep(*, luan_giai=(), mat_thuan=(), diem_can_luu_y=(), thuc_hanh=(), noi_gon=(),
-         chieu_sau=(),
+         chieu_sau=(), chieu_sau_title: str = "",
          bazi=None, status_note: str = "", cta: str = CTA_TECHNICAL) -> dict:
     """Build one card's **level 2** body — the deep reading, whole.
 
@@ -245,7 +245,12 @@ def deep(*, luan_giai=(), mat_thuan=(), diem_can_luu_y=(), thuc_hanh=(), noi_gon
         # number large enough to let the old failure back in. And the two blocks answer different
         # questions — "what does this say" and "why does it say it" — so a reader can stop after the
         # first without having been given a truncated version of the second.
-        "chieuSauTitle": "Cơ chế, tương tác và mâu thuẫn",
+        # ``chieu_sau_title`` overrides it for the one card whose second block is not a mechanism:
+        # 1.4's is the list of local configurations that sit *under* its synthesis, and printing
+        # "Cơ chế, tương tác và mâu thuẫn" over a run of thế giáp told the reader they were about to
+        # read an explanation and then handed them an inventory. A heading that describes the block
+        # below it is not decoration — it is the only thing that says which of the two they are in.
+        "chieuSauTitle": chieu_sau_title or "Cơ chế, tương tác và mâu thuẫn",
         "chieuSau": keep(chieu_sau),
         "matThuanTitle": "Mặt thuận",
         "matThuan": keep(mat_thuan),
@@ -264,6 +269,24 @@ def deep(*, luan_giai=(), mat_thuan=(), diem_can_luu_y=(), thuc_hanh=(), noi_gon
         "statusNote": status_note,
         "cta": cta,
     }
+
+
+def block_titles(*extra: str) -> tuple[str, ...]:
+    """Every heading a card body can print. Not a reading — a label.
+
+    Published because the "no invented prose" audits have to tell a *heading* from a *sentence*, and
+    the way they used to was a word count: anything of five words or fewer was assumed to be a label.
+    That is a guess dressed as a rule, and it failed the first time a heading needed six words
+    ("Các cấu trúc đáng chú ý khác") — reporting a label from this module as prose the presentation
+    layer had invented, which is both wrong and exactly backwards, since a title that has to be short
+    enough to slip past a check is a title chosen by the check rather than by what it labels.
+
+    ``extra`` takes the per-card overrides a caller passed to :func:`deep`, so a heading is declared
+    where it is written rather than copied into the audit.
+    """
+    fixed = ("Luận giải sâu", "Cơ chế, tương tác và mâu thuẫn", "Mặt thuận", "Điểm cần lưu ý",
+             "Trong thực tế", "Nói gọn", "Đối chiếu Bát Tự", "Xem Bát Tự chi tiết")
+    return tuple(dict.fromkeys(fixed + tuple(t for t in extra if t)))
 
 
 def metrics(card: dict) -> dict:

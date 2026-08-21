@@ -1276,6 +1276,15 @@
 
     host.appendChild(renderDeepBody(payload.body));
 
+    // §2.x's one line of architecture context — where this axis's palaces sit in the frame 1.4
+    // described. The server has built this since the architecture read model existed and nothing
+    // ever drew it, so the seam was real and the reader saw none of it. It sits directly under the
+    // reading because it frames what was just read; it is one clause and it is never 1.4's content.
+    if (payload.architectureContext) {
+      host.appendChild(el("h4", "frv2-deep-title", payload.architectureContextTitle));
+      host.appendChild(el("p", "frv2-note", payload.architectureContext));
+    }
+
     // §19/§20 — the layer chain and the period transition sit directly under the reading, because
     // they are what turns "this year activates these palaces" into a statement about the year.
     if ((payload.layers || []).length) {
@@ -1294,6 +1303,14 @@
     if ((payload.activated || []).length) {
       host.appendChild(el("h4", "frv2-deep-title", payload.activatedTitle));
       host.appendChild(list("frv2-list", payload.activated));
+    }
+
+    // 1.4's placement facts. Last, under their own heading, because they are the evidence for the
+    // reading above rather than the reading itself — which is the whole point of the section being
+    // reordered. Nothing is hidden: every sentence 1.4 used to open with is in this list.
+    if ((payload.architecture || []).length) {
+      host.appendChild(el("h4", "frv2-deep-title", payload.evidenceTitle));
+      host.appendChild(list("frv2-list frv2-architecture", payload.architecture));
     }
 
     // The three onward routes an axis offers. Each is one more request, and only if tapped.

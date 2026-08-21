@@ -656,10 +656,14 @@ def _node_rows(node: dict, open_state: _Open) -> list[str]:
 
     # Every other node kind — an axis, an overview card's reading, a đại vận, the year.
     rows.extend(_deep_rows(node.get("body"), gioi_han=False))
+    if _text(node.get("architectureContext")):
+        rows.append(SUBHEADING + _text(node.get("architectureContextTitle")))
+        rows.append(PARAGRAPH + _text(node.get("architectureContext")))
     for title_key, body_key in (("layersTitle", "layers"),
                                 ("transitionTitle", "transition"),
                                 ("tensionsTitle", "tensions"),
-                                ("activatedTitle", "activated")):
+                                ("activatedTitle", "activated"),
+                                ("evidenceTitle", "architecture")):
         if node.get(body_key):
             rows.append(SUBHEADING + _text(node.get(title_key)))
             rows.extend(_rows(node.get(body_key), ""))

@@ -61,6 +61,7 @@ from dataclasses import dataclass, field
 from . import bazi_reading
 from . import board
 from . import architecture
+from . import architecture_synthesis as arch_syn
 from . import cards as cards_mod
 from . import composition
 from . import composition_registry as cr
@@ -183,7 +184,8 @@ def structural_patterns() -> tuple:
     import re  # noqa: PLC0415 — only the audit path needs it
 
     out = []
-    for template in STRUCTURAL_SENTENCES + ps.SYNTHESIS_TEMPLATES + di.DEEP_TEMPLATES:
+    for template in (STRUCTURAL_SENTENCES + ps.SYNTHESIS_TEMPLATES + di.DEEP_TEMPLATES
+                     + arch_syn.ARCHITECTURE_TEMPLATES):
         pattern = re.escape(template)
         pattern = re.sub(r"\\\{[a-z_]+\\\}", ".+?", pattern)
         out.append(re.compile("^" + pattern + "$", re.IGNORECASE | re.UNICODE))
@@ -396,6 +398,11 @@ CTA_TECHNICAL = "Xem cơ sở kỹ thuật"
 #: layout audit right to complain; restating the whole of 1.4 here is exactly what the brief asked
 #: not to happen.
 ARCHITECTURE_CONTEXT_TITLE = "Vị trí trong kiến trúc lá số"
+
+#: 1.4's second block. The local configurations are **supporting structures**, and the brief is
+#: explicit that they must not take the head of the section — so they sit below the synthesis under a
+#: heading that says what they are, rather than under the mechanism heading every other card uses.
+OTHER_STRUCTURES_TITLE = "Các cấu trúc đáng chú ý khác"
 
 NODE_AXIS = "axis"
 NODE_PALACE = "palace"
@@ -837,9 +844,12 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int,
     mechanism = _mechanism_sources(chart, axes)
     environment = _environment_sources(chart, reading)
     patterns = (reading.pattern_overview or {}).get("items") or []
+    pattern_reading = list((reading.pattern_overview or {}).get("reading") or [])
+    pattern_others = list((reading.pattern_overview or {}).get("others") or [])
     pattern_lines = [entry.get("line", "") for entry
                      in ((reading.pattern_overview or {}).get("entries") or [])
                      if entry.get("line")]
+    pattern_evidence = list((reading.pattern_overview or {}).get("architecture") or [])
     patterns_note = (reading.pattern_overview or {}).get("note", "")
     # Built once: §24's arc sits on 1.5's own face and §31's pairwise comparison deepens it, and two
     # derivations of the same twelve decades would eventually disagree about what a phase is about.
@@ -909,15 +919,28 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int,
             "record": career_deep,
         },
         "patterns": {
-            "headline": patterns[:1],
-            "reading": patterns[:3],
-            # The collapsed face keeps the bare clauses — it is a glance, and §26 gives it a word
-            # budget. The opened body takes the explained form, because a structure nobody can read
-            # is not deepened by listing three more of them: what 1.4 was missing is one sentence
-            # saying what "tạo thế giáp tại cung Thiên Di" describes. Both come from
+            "headline": (pattern_reading or patterns)[:1],
+            "reading": (pattern_reading or patterns)[:3],
+            # The collapsed face keeps the conclusion — it is a glance, and §26 gives it a word
+            # budget, so the two or three sentences it can afford are spent on what the frame *is*
+            # rather than on which star sits where. The opened body then runs the whole section in
+            # order: the reading, then the local configurations with their explanations, and the
+            # placement facts last under their own heading. A structure nobody can read is not
+            # deepened by listing three more of them — what 1.4 was missing first was one sentence
+            # saying what "tạo thế giáp tại cung Thiên Di" describes, and what it was still missing
+            # after that was one sentence saying what the whole board adds up to. Both come from
             # ``patternOverview``; nothing is composed here.
-            "deep": {"luan_giai": pattern_lines or list(patterns),
+            "deep": {"luan_giai": pattern_reading or pattern_lines or list(patterns),
+                     "chieu_sau": [line for line in pattern_lines
+                                   if line not in pattern_reading] or pattern_others,
+                     "chieu_sau_title": OTHER_STRUCTURES_TITLE,
                      "noi_gon": [patterns_note] if patterns_note else []},
+            # The placement facts, under their own heading at the foot of the node. Carried as an
+            # explicit block rather than appended to ``luan_giai`` so the inventory cannot creep back
+            # into the reading it is evidence for — and so a reader who wants "which stars, where"
+            # still has every one of the sentences 1.4 used to open with.
+            "extra": {"evidenceTitle": ur.ARCHITECTURE_EVIDENCE_TITLE,
+                      "architecture": pattern_evidence},
         },
         "rhythm": {
             "headline": rhythm[:1],
@@ -979,6 +1002,7 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int,
             "number": number,
             "body": cards_mod.deep(**spec["deep"]),
             **_deep_block(record),
+            **(spec.get("extra") or {}),
         }
     return cards, nodes
 
@@ -1184,10 +1208,13 @@ def _part_2(chart: dict, reading: ur.UserReading, axes: dict, bazi_cards: dict,
                 noi_gon=axis.summary_lines,
             ),
             "architectureContextTitle": ARCHITECTURE_CONTEXT_TITLE,
-            # Context, never content: the seats this axis's own palaces hold, and nothing else of
-            # 1.4. Empty when none of them seats a chính tinh, which is an answer rather than a gap.
-            "architectureContext": (arch.axis_line(frame.detail_palaces or frame.palaces)
-                                    if arch is not None else ""),
+            # Context, never content: **where these palaces sit in the frame 1.4 described**, and
+            # nothing else of 1.4. It used to be a second inventory — "Theo kiến trúc chung của lá
+            # số: Quan Lộc có Thiên Tướng – Tử Vi." — which repeated the stars 1.4 had just listed
+            # and answered no question the axis had. One clause, no themes, no meaning: the themes
+            # are 1.4's and the meaning is the axis's own reading, immediately above it.
+            "architectureContext": (arch_syn.context_line(
+                arch, frame.detail_palaces or frame.palaces) if arch is not None else ""),
             "tensionsTitle": "Mâu thuẫn / điều kiện biểu hiện",            # §22's tensions and §5's conditions of expression — both are readings. What used to be
             # appended here, ``axis.conditions``, is not: every one of those sentences explains how
             # to read a palace rather than what this chart says, so the block that promised the

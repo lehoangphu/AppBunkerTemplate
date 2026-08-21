@@ -51,6 +51,7 @@ from dataclasses import dataclass, field
 import logging
 
 from . import architecture
+from . import architecture_synthesis as arch_syn
 from . import bazi as bazi_mod
 from . import bazi_reading
 from . import cards as cards_mod
@@ -622,6 +623,11 @@ class UserReading:
         add("level2", "patternOverview.entries",
             [entry.get("line", "") for entry in self.pattern_overview.get("entries", [])])
         add("level2", "patternOverview.note", self.pattern_overview.get("note", ""))
+        # The evidence tier. It used to reach the lint through ``items``, which it no longer leads;
+        # listing it explicitly keeps every architecture sentence under the same methodology lint it
+        # has always been under, rather than losing coverage as a side effect of being demoted.
+        add("level2", "patternOverview.architecture",
+            self.pattern_overview.get("architecture", []))
 
         add("level2", "decadeTimeline.lede", self.decade_timeline.get("lede", ""))
         for entry in self.decade_timeline.get("entries", []):
@@ -788,6 +794,11 @@ def _structure_bullets(subs) -> list[str]:
 TIER_ARCHITECTURE = 0
 TIER_STRUCTURE = 1
 TIER_MODIFIER = 2
+
+#: The heading the placement facts sit under once they stop being the section's opening. They are
+#: still 1.4's evidence and still shown in full — see :func:`_pattern_overview` — but a reader who
+#: wants the reading should not have to walk an inventory to reach it.
+ARCHITECTURE_EVIDENCE_TITLE = "Cơ sở kiến trúc"
 
 _STRUCTURE_TIER: dict[str, tuple[int, int]] = {
     # kind -> (tier, rank within tier)
@@ -1866,52 +1877,91 @@ def _foundation_compact(report: dict, ctx, chart: dict) -> dict:
 def _pattern_overview(report: dict, ctx, chart: dict | None = None) -> dict:
     """§17 — natural wording only. Never an ontology type name.
 
-    Reads **top-down**: the chart's major architecture first, then the local structures the product
-    is allowed to recognise, then the modifiers. See :data:`_STRUCTURE_TIER` for why the previous
-    order was an accident and what the three tiers are.
+    Reads as a **synthesis**, then as a list. The three tiers below the reading are unchanged and
+    still ordered by :data:`_STRUCTURE_TIER`; what changed is that they no longer *open* the section.
 
-    ``items`` is the bare structure clause and ``entries`` is the same list with one explanatory
-    sentence each. Both ship, because they answer different questions: a collapsed face wants the
-    shortest honest form of "what is on this chart", while the opened section is where a reader
-    asks what *giáp* or *vô chính diệu* actually describes. See :mod:`structure_gloss` for what
-    that sentence is allowed to say — geometry and place, never a verdict.
+    Why the order moved a second time
+    =================================
 
-    The architecture lines obey exactly that same limit. :mod:`architecture` states which chính tinh
-    system holds which seat and nothing about what it portends, so the tier that now leads the
-    section is held to the standard the rest of it was already held to.
+    The first pass fixed an ordering accident: ``claims_for`` sorts by ``(kind, text_vi, claim_id)``,
+    so ``DESCRIPTIVE_CONFIGURATION`` led every chart ever produced and a reader met "Kình Dương – Đà
+    La tạo thế giáp tại cung Thiên Di" before anything said what the chart is built out of. Putting
+    :mod:`architecture` in front of it was right and did not go far enough: the section still opened
+    with an **inventory** — which stars hold Mệnh, which hold the trine, where each bộ reaches — and a
+    reader finished 1.4 knowing where the stars are and not what the chart is *shaped like*.
+
+    So the section now opens with :mod:`architecture_synthesis`, which answers the three questions
+    the brief asks of 1.4 — what the big frame is, how its two sides interact, and where the main
+    pull sits — and the placement lines move down to ``architecture``, where they are the **evidence
+    for** that reading rather than the reading itself. Nothing was deleted: every sentence 1.4 used
+    to open with is still in the payload, still in full, and still reachable.
+
+    Four fields, because they answer four different questions:
+
+    * ``synthesis`` — the reading, as prose, in ``reading``; the record it was derived from rides in
+      ``trace`` where ids are allowed to live.
+    * ``items`` / ``entries`` — the bare and the explained forms of the whole section in reading
+      order, for the collapsed face and the opened body respectively. See :mod:`structure_gloss` for
+      what an entry's sentence may say: geometry and place, never a verdict.
+    * ``architecture`` — the placement facts, kept whole, now the bottom tier.
+
+    The architecture tier and the synthesis are both additive, and each must fail alone. A chart
+    whose synthesis cannot be built keeps its architecture lines, and a chart whose architecture
+    cannot be read keeps the structures: 1.4 minus either is 1.4 as it shipped before that tier
+    existed, which is the one degradation this section is allowed.
     """
     section, subs = _subsections(report, cr.SECTION_PATTERNS_AND_HIGHLIGHTS, ())
     claims = _claims(ctx, subs)
-    entries = _structure_entries(claims)
+    structure_entries = _structure_entries(claims)
 
-    # Tier 1. Prepended into the same ``items``/``entries`` the page, the payload and the PDF all
-    # read, rather than shipped as a fourth parallel field — one list means the three surfaces
-    # cannot start the section with different sentences.
+    arch = None
     arch_lines: tuple[str, ...] = ()
     if chart:
         try:
-            arch_lines = architecture.build(chart).lines()
+            arch = architecture.build(chart)
+            arch_lines = arch.lines()
         except architecture.BUILD_ERRORS:
-            # A chart this read model cannot parse must cost the reader the architecture tier, never
-            # the section: 1.4 without its opening paragraph is the section as it shipped yesterday.
             _log.exception("fate_reader: major chart architecture unavailable")
-            arch_lines = ()
-    arch_entries = [{"text": line, "meaning": "", "line": line} for line in arch_lines]
+            arch, arch_lines = None, ()
 
-    entries = arch_entries + entries
+    synthesis = None
+    if chart and arch is not None:
+        try:
+            synthesis = arch_syn.build(chart, arch=arch)
+        except arch_syn.BUILD_ERRORS:
+            _log.exception("fate_reader: 1.4 architecture synthesis unavailable")
+            synthesis = None
+
+    reading_lines = tuple(synthesis.lines()) if synthesis is not None else ()
+    # Prepended into the same ``items``/``entries`` the page, the payload and the PDF all read,
+    # rather than shipped as a parallel field — one list means the three surfaces cannot start the
+    # section with different sentences.
+    reading_entries = [{"text": line, "meaning": "", "line": line} for line in reading_lines]
+    entries = reading_entries + structure_entries
     items = [entry["text"] for entry in entries]
     return {
         "id": "patterns",
         "title": "Cấu trúc nổi bật",
-        "lede": ("Lá số này được dựng trên những hệ chính tinh nào, rồi tới các cấu trúc "
-                 "và thế giáp có mặt."),
+        "lede": ("Bộ khung lớn của lá số này là gì, hai phía của nó tương tác ra sao, rồi mới tới "
+                 "các cấu trúc và thế giáp có mặt."),
         "items": items,
         "entries": entries,
+        "reading": list(reading_lines),
+        "others": [entry["text"] for entry in structure_entries],
         "architecture": list(arch_lines),
+        "architectureTitle": ARCHITECTURE_EVIDENCE_TITLE,
         "note": ("Đây là mô tả cấu trúc có mặt, không phải xếp hạng hơn kém."
                  if items else "Lá số này chưa ghi nhận cấu trúc nổi bật nào đủ cơ sở để nêu."),
+        # The synthesis *record* rides in ``trace``, not beside the prose. It carries dimension ids,
+        # rule ids and a side key, and ``UserReading.reader_text`` walks everything except ``trace``
+        # precisely because that is where ids are allowed to live — put it one level up and the
+        # internal-term audit reports ``RESOURCE`` as a string shown to a reader, which it never is.
         "trace": {"claimIds": [c.claim_id for c in claims],
-                  "sourceSectionId": section.section_id},
+                  "sourceSectionId": section.section_id,
+                  "synthesis": synthesis.to_dict() if synthesis is not None else None,
+                  "supportingRuleIds": (list(synthesis.supporting_rule_ids)
+                                        if synthesis is not None else []),
+                  "withheld": list(synthesis.withheld) if synthesis is not None else []},
     }
 
 

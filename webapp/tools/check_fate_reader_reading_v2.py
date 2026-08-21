@@ -478,6 +478,9 @@ def main() -> int:
     # the one place where composing prose would be least visible — nobody sees a node until they ask
     # for it, and most readers never ask for most of them.
     node_invented: list[str] = []
+    block_titles = {norm(t) for t in cards.block_titles(
+        v2.OTHER_STRUCTURES_TITLE, v2.ARCHITECTURE_CONTEXT_TITLE, ur.ARCHITECTURE_EVIDENCE_TITLE,
+        v2.LUU_NGUYET.get("title", ""))}
     for node_id in reading.nodes:
         payload = reading.node_payload(node_id) or {}
         for text in walk_strings(payload.get("body") or {}):
@@ -487,7 +490,10 @@ def main() -> int:
             if any(pattern.match(text.strip()) for pattern in structural):
                 continue
             # A block title ("Luận giải sâu") is a label, not a reading, and comes from cards.py.
-            if len(key.split()) <= 5:
+            # Matched against the declared set rather than by counting words: the word count was a
+            # guess that broke the moment a heading needed six of them, and it reported a label this
+            # codebase ships as prose the presentation layer had invented.
+            if key in block_titles:
                 continue
             # A block that is *every one of its sentences approved* is approved. The composition
             # drops the sentences another section owns and re-joins what is left (``_unsaid``), so a
