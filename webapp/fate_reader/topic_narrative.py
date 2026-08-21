@@ -87,6 +87,7 @@ from dataclasses import dataclass
 from . import product_crosscheck
 from . import product_interpretation as pi
 from . import product_synthesis as ps
+from . import synthesis_roles as sr
 from . import user_copy
 
 # --- Authority and identity ------------------------------------------------------------------------
@@ -928,6 +929,26 @@ def plan_period(chart: dict, period_kind: str, palaces: tuple[str, ...],
     evaluated = pi.evaluate(chart)
     firings = [f for f in evaluated if f.palace in palaces and not f.rule.is_modifier]
     modifiers = [f for f in evaluated if f.palace in palaces and f.rule.is_modifier]
+
+    # §25 — DOMAIN FIRST, MODIFIER SECOND. The engine emits a per-star firing only for Mệnh, so a
+    # decade running on any other palace had **no** ``DOMAIN_CORE`` among its inputs at all, and the
+    # most specific thing left was whatever Tứ Hóa or Tràng Sinh stage sat there. That is how the
+    # current đại vận card opened "Hóa khí này đưa thêm ma sát, sự dính mắc và chi phí công sức vào
+    # lĩnh vực mà nó rơi vào." — §26's rejected sentence, telling the reader how a domain is modified
+    # before telling them which domain it is.
+    #
+    # Rebuilding the resident core from the same approved ``PR_STAR_AT_MENH_*`` content Mệnh already
+    # reads gives the period a domain to lead with, and :data:`_SPECIFICITY` — which is
+    # ``ps.SCOPE_PRIORITY`` — then ranks it above the transformation with no change to the ranking
+    # rule. A vô chính diệu palace yields no core and is left exactly as it was.
+    if not any(sr.is_domain_core(f) for f in firings):
+        existing = {(f.rule_id, f.palace) for f in firings}
+        rebuilt = [f for palace in palaces
+                   for f in sr.domain_core_firings(chart, palace)
+                   if (f.rule_id, f.palace) not in existing]
+        if rebuilt:
+            firings = rebuilt + firings
+
     own = [f for f in firings if f.palace == lead_palace] if lead_palace else []
     affinity = frozenset(ps.ordered_dimensions(own)) if own else frozenset()
     themes = rank_themes(firings, affinity)

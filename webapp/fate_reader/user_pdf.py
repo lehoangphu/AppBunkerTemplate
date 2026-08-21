@@ -417,6 +417,23 @@ def _numbered(number, title) -> str:
     return " ".join(p for p in (_text(number), _text(title)) if p)
 
 
+def _number_key(number) -> tuple[int, ...]:
+    """``"3.1.10"`` → ``(3, 1, 10)``, so section numbers sort as numbers rather than as strings.
+
+    Sorting the strings would put ``3.1.10`` between ``3.1.1`` and ``3.1.2``, which for §34's
+    chronological đại vận ordering means the tenth decade lands in the reader's twenties. A segment
+    that is not a number sorts last within its level rather than raising: a malformed number is a
+    presentation fault, and losing the whole export over one is worse than one card out of place.
+    """
+    out: list[int] = []
+    for part in _text(number).split("."):
+        try:
+            out.append(int(part))
+        except ValueError:
+            out.append(10 ** 6)
+    return tuple(out)
+
+
 def _khoi_0_section(khoi0: dict) -> dict:
     """Khối 0 as ``renderKhoi0`` paints it: birth facts, the structure rows, the twelve palaces.
 
@@ -785,22 +802,48 @@ def sections_v2(overview: dict, *, nodes: dict | None = None,
             lines.extend(_v2_timeline_rows(part.get("timeline")))
         periods = part.get("periods") or {}
         cards = [c for c in (part.get("cards") or []) if isinstance(c, dict)]
-        # §3.1 — the đại vận group heading is rendered once, above its numbered children, so a card
-        # eyebrow reading "3.1.4 · Đại vận" never names a section that appears nowhere.
-        if periods and any(str(c.get("number") or "").startswith("3.1.") for c in cards):
-            lines.append(SUBHEADING + _numbered(periods.get("number"), periods.get("title")))
+
+        # §34 — deterministic chronological ordering for the export.
+        #
+        # The page is a timeline the reader taps, so it hands the arrival payload the đại vận they
+        # are *in* plus the year, and every other decade arrives as a ``period-card`` node opened off
+        # the track. Flattened in payload order that produced "current đại vận → 2026 → 13–22 tuổi":
+        # the section jumped from the present to the year and then back into the reader's teens,
+        # which is confusing on a page you cannot tap. Lazy loading on the page is untouched — this
+        # is the *export*, where the only sensible order is the order the decades happen in.
+        #
+        # Sorting is on the section number rather than on a date, because the number is what the
+        # heading, the eyebrow and the navigation already agree on; deriving a second ordering from
+        # start years would be a second answer to "which decade comes first".
+        decade_rows: list[tuple[tuple[int, ...], list[str]]] = []
+        other_cards: list[dict] = []
         for card in cards:
-            lines.extend(_v2_card_rows(card, open_state))
-        # A đại vận opened off the timeline renders in the slot beneath the track. It is written
-        # after this part's own cards, which is where the reader met it — and only under the part
-        # that owns a timeline, since that is the only part with a slot to render into.
+            if str(card.get("number") or "").startswith("3.1."):
+                decade_rows.append((_number_key(card.get("number")),
+                                    _v2_card_rows(card, open_state)))
+            else:
+                other_cards.append(card)
         if part.get("timeline"):
             for node_id, node in list(open_state.nodes.items()):
                 if _text(node.get("kind")) != KIND_PERIOD_CARD:
                     continue
                 taken = open_state.take(node_id)
-                if taken is not None:
-                    lines.extend(_node_rows(taken, open_state))
+                if taken is None:
+                    continue
+                number = ((taken.get("card") or {}).get("number")
+                          if isinstance(taken.get("card"), dict) else "")
+                decade_rows.append((_number_key(number), _node_rows(taken, open_state)))
+
+        # §3.1 — the đại vận group heading is rendered once, above its numbered children, so a card
+        # eyebrow reading "3.1.4 · Đại vận" never names a section that appears nowhere.
+        if periods and decade_rows:
+            lines.append(SUBHEADING + _numbered(periods.get("number"), periods.get("title")))
+        for _key, rows in sorted(decade_rows, key=lambda pair: pair[0]):
+            lines.extend(rows)
+        # Then 3.2 and anything else this part carries, in their own numbered order, so Lưu niên
+        # follows the whole of Đại vận instead of interrupting it.
+        for card in sorted(other_cards, key=lambda c: _number_key(c.get("number"))):
+            lines.extend(_v2_card_rows(card, open_state))
         luu_nguyet = part.get("luuNguyet") or {}
         if _text(luu_nguyet.get("title")):
             lines.append(SUBHEADING + _numbered(luu_nguyet.get("number"),

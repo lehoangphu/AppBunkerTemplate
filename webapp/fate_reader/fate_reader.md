@@ -71,9 +71,9 @@ webapp/fate_reader/
   user_copy.py                      # USER_READING_V2 — the level 1–2 copy POLICY: eleven METHODOLOGY_MARKERS naming implementation concepts (fact counts, the dependency frame, layer mechanics, ruleset status, engine words), DOMAIN_TERMS as the §18 guarantee that Tử Vi vocabulary is not engineering vocabulary, CENTRAL_NOTICES for the one sentence §9 allows to name the ruleset, and partition() which splits approved prose a SENTENCE at a time so a good opening line and the ruleset caveat that follows it can go to different levels. A detector, never a sanitiser: lint() reports and classifies (USER_RELEVANT / MOVE_TO_LEVEL_3 / FALSE_POSITIVE), it never edits a string
   cards.py                          # the three-level CARD projection: collapse() builds the level-1 face (headline, 2 sentences, one strength, one watch-out, one CTA) by SELECTING whole approved sentences and dropping them from the end until the card fits COLLAPSED_TARGET_WORDS; deep() builds level 2 whole (never level 1 subtracted, or a card whose reading is one paragraph expands to nothing); REPORT_LANGUAGE keeps the pointer, the central notice and any ruleset/version wording off a collapsed face. Writes no prose and truncates no sentence
   vocabulary.py                     # the presentation vocabulary, one table read in both directions: humanise() rewrites an engine token for a reader, scan() reports any token still present. Tables are taken from the engine's own canonical maps (synthesis, relevance, period_context, ten_gods), never a UI-local copy. Owns PRESENTATION_VERSION, which is presentation identity and deliberately NOT folded into semantic_snapshot_id
-  structure_gloss.py                # one explanatory sentence per notable structure in 1.4 — what "tạo thế giáp tại cung Thiên Di", "đồng cung" or "vô chính diệu" DESCRIBES, plus what that palace is about (borrowed verbatim from product_synthesis.PALACE_FRAME). Keyed on the claim's KIND and its humanised text, never on the chart, so the same geometry always gets the same sentence. Says nothing about good/bad/strong/weak and attaches no meaning to a star — those need a named rule and a source, and this ruleset has neither. GLOSS_TEMPLATES declares every sentence it can produce
+  structure_gloss.py                # one explanatory sentence per notable structure in 1.4 — what "tạo thế giáp tại cung Thiên Di", "đồng cung" or "vô chính diệu" DESCRIBES, plus what that palace is about (borrowed verbatim from product_synthesis.PALACE_FRAME). Keyed on the claim's KIND and its humanised text, never on the chart, so the same geometry always gets the same sentence. Says nothing about good/bad/strong/weak and attaches no meaning to a star — those need a named rule and a source, and this ruleset has neither. GLOSS_TEMPLATES declares every sentence it can produce. palace_flank_index()/restates_palace_flank() also identify §23's duplicate: the SAME flank approved twice, once by palace and once by the branch under it — keyed on the star pair as well as the branch, so two different pairs flanking one branch are never collapsed — and level 2 renders it once while the claim trace keeps both spellings
   reading_v2.py                     # READING_STRUCTURE_V2 — the life-axis reading composed on the server and loaded lazily: Khối 0, six overview cards, five axis cards, the timeline, and every deeper unit (axis, palace, Bát Tự dive, decade, year) as a NODE fetched on demand and bound to this reading's semanticSnapshotId. STRUCTURAL_SENTENCES declares every sentence it composes itself, so checks 48/59 can assert the complement — everything else is approved text
-  deep_interpretation.py            # the DEEP INTERPRETATION layer over reading_v2: mechanism (why a tendency arises), the closed six-member interaction vocabulary (REINFORCES / LIMITS / CHANGES_EXPRESSION / CONDITIONS / TENSION / REDIRECTS), InterpretationTension (both sides, how it shows, when each side dominates, how they work together), expression conditions, the two sides of ONE structure, the development path and short technical anchors. Introduces no meaning — only a RELATIONSHIP between two meanings the chart already declared, and only when the chart declared both sides, so a frame rule can never hold up a tension and a firing missing its risk half yields no development. Every record carries supporting_rule_ids / supporting_claim_ids / affected_dimension / scope. DEEP_TEMPLATES is published through reading_v2.structural_patterns() so the no-invented-prose guard covers it unchanged; the narrative ships as body.chieuSau, a separate block, so the two-paragraph cap on a thesis stays exactly where it was
+  deep_interpretation.py            # the DEEP INTERPRETATION layer over reading_v2: mechanism (why a tendency arises), the closed six-member interaction vocabulary (REINFORCES / LIMITS / CHANGES_EXPRESSION / CONDITIONS / TENSION / REDIRECTS), InterpretationTension (both sides, how it shows, when each side dominates, how they work together), expression conditions, the two sides of ONE structure, the development path and short technical anchors. Introduces no meaning — only a RELATIONSHIP between two meanings the chart already declared, and only when the chart declared both sides, so a frame rule can never hold up a tension and a firing missing its risk half yields no development. Every record carries supporting_rule_ids / supporting_claim_ids / affected_dimension / scope. DEEP_TEMPLATES is published through reading_v2.structural_patterns() so the no-invented-prose guard covers it unchanged; the narrative ships as body.chieuSau, a separate block, so the two-paragraph cap on a thesis stays exactly where it was. Also owns rhythm_arc() — §24's longitudinal synthesis for 1.5, comparing the current phase and the one either side by DOMAIN and theme — and maturation_licensed()/MATURATION_LICENSED_RULE_IDS, the §31 gate that stops a structure's two approved halves being relabelled "early" and "mature" when no rule and no temporal layer says they are
   fate_reader.md                    # this file
   templates/fate_reader/index.html  # the single-page UI (three steps)
   templates/fate_reader/user_reading.html  # the USER_READING_MODE shell (behind FATE_READER_USER_READING_UI, default off; carries the doorway, the reading, the save block and — at the foot — the #fru-export PDF/email block)
@@ -10698,13 +10698,13 @@ the fixture, at 7 offending charts. A `core_rank` term after the on-axis term fi
 
 ### Verification — `python webapp\tools\check_fate_reader_synthesis_priority.py`
 
-**21 checks**: every failure detector of §37 (a Tràng Sinh stage leading while a core exists,
+**26 checks**: every failure detector of §37 (a Tràng Sinh stage leading while a core exists,
 brightness or Tuần/Triệt leading without a base tendency, tứ hóa floating without a target,
 `PALACE_DOMAIN` leading over substance, a VCD palace given resident stars, one factor rendered as
-two independent sides of a tension), the Career/Quan Lộc canary, the VCD Health non-regression, and
-a 30-chart sweep. That sweep is the part worth keeping: **core-led 467, modifier-led 43, 0 of them
-unjustified**. Modifier-led is deliberately *not* required to be zero — a modifier may lead, it may
-just never do so anonymously.
+two independent sides of a tension), the Career/Quan Lộc canary, the **composed-core canary** below,
+the VCD Health non-regression, and a 30-chart sweep. That sweep is the part worth keeping:
+**core-led 373, modifier-led 35, 0 of them unjustified**. Modifier-led is deliberately *not* required
+to be zero — a modifier may lead, it may just never do so anonymously.
 
 `fate_reader_priority_audit.py` writes the §36 per-section audit (base structure, every factor by
 role, and `lead_reason`) so a reviewer can inspect **why** a thesis exists. Its output is build
@@ -10714,3 +10714,179 @@ output, not source, and is git-ignored.
 PeriodRef, the canonical components, the rule registry and content ownership are unmoved: only the
 downstream ordering changed. Regression: reading_v2 **83/83**, user_reading **64/64**,
 deep_interpretation **26/26**, the engine invariance suite green.
+
+## Two cores, composed — identity × embedding
+
+A domain core and a structural core answer **different questions**, and the first pass treated them
+as rivals for one slot:
+
+| Role | Question | Example on the reference fixture |
+| ---- | -------- | -------------------------------- |
+| `DOMAIN_CORE` | what is this domain's intrinsic mechanism? | Phá Quân (Đắc) resident at Phu Thê |
+| `STRUCTURAL_CORE` | how strongly, and in what way, is this domain embedded in the life? | Thân cư Phu Thê |
+
+Neither outranks the other. When both are present they are **composed**:
+
+```
+DOMAIN IDENTITY  ×  STRUCTURAL EMBEDDING  →  PRIMARY THESIS
+```
+
+### The gate was asking the wrong question, and the cost was not an ordering
+
+The rebuild gate above read *"is the provisional lead already a core?"* — and a `STRUCTURAL_CORE` in
+the lead answered **yes**. So at Phu Thê the resident Phá Quân was never admitted to the candidate
+set **at all**. This is worth stating precisely, because it is not the defect it looks like: the
+domain core was not ranked second, it was absent. The drill-down told the reader that the marriage
+palace is central to this life and never told them what kind of relationship mechanism the chart
+carries — an answer to "how much does this matter" standing in for "what is it".
+
+The gate now asks for a **domain** core. Both cores enter, and `SCOPE_PRIORITY` — which already puts
+`SCOPE_STAR_AT_MENH` ahead of `SCOPE_THAN_CU` — composes them identity-first with the embedding
+immediately after. On an axis, a `core_order` term inside the core band does the same job, because
+otherwise the order fell out of *palace position* and an embedding on an earlier palace became the
+thesis of a domain defined somewhere else.
+
+    lead_role   : DOMAIN_CORE+STRUCTURAL_CORE
+    lead_reason : domain core defines the mechanism; structural core sets how central it is in the life
+    base        : Phá Quân (Đắc) tại Phu Thê
+    embedding   : Thân cư Phu Thê
+
+    Cung Phu Thê — bạn đời và quan hệ đôi lứa. Thiên về đổi mới và làm lại; cần một cái neo dài
+    hạn để tích lũy không bị ngắt. Quan hệ bạn đời trở thành trục quan trọng, ảnh hưởng rõ tới các
+    mặt khác. Cách biểu hiện có điều kiện: quan hệ gần đang ở nhịp bồi nền, chưa nên thúc quá nhanh.
+
+`sr.COMPOSED_CORE` is a value of `lead_role`, never of a *firing's* role — no single factor is both
+an identity and an embedding — so it sits outside `CORE_ROLES` and membership is tested with
+`sr.is_core_lead()`. `structural_embedding` joins `base_structure` on the axis, palace and period
+contracts, because the two answer different questions and a single field would have made them
+compete again.
+
+**A section is only reported as composed when it actually contains both halves.** The career axis
+inherits Mệnh–Cục, a structural core sitting on Mệnh, which is off-axis for career and never reaches
+the prose; labelling that a composition would have recorded a contract the reading does not honour
+and excused the axis from naming a reason. The test therefore runs over the axis's *on-axis*
+substantive inputs, and check 19 asserts the converse — that no section claims a composition it does
+not contain.
+
+Nothing anywhere names Phá Quân or Thân cư: any palace holding both a resident chính tinh and a
+structural rule composes the same way, and Mệnh (chính tinh × Mệnh–Cục) now does.
+
+## Period hierarchy — domain first, modifier second
+
+A đại vận had the identical defect one layer down, and it was louder, because the current decade card
+is on the arrival payload. The engine fires a resident-star rule only for Mệnh, so a decade running
+on Điền Trạch had **no** `DOMAIN_CORE` among its inputs and the most specific thing left was the Tứ
+Hóa sitting there. The card opened:
+
+> Hóa khí này đưa thêm ma sát, sự dính mắc và chi phí công sức vào lĩnh vực mà nó rơi vào.
+
+which tells a reader how a domain is modified before telling them which domain it is.
+
+Both period paths now rebuild the resident core from the same approved content —
+`product_synthesis.synthesize_period` (the period record) and `topic_narrative.plan_period` (the card
+face; they are genuinely two paths and fixing one would have left the other) — and
+`TPL_PERIOD_DOMAIN` states what the decade is about **in life terms** before anything else, using
+`PALACE_FRAME`'s existing purpose copy rather than a second answer to "what is Điền Trạch about".
+Timing and transformation modifiers are then demoted to conditions, exactly as on an axis.
+
+    Giai đoạn hiện tại xoay quanh nhà cửa, chỗ ở và tài sản giữ lâu. Trọng tâm nghiêng về chiều tri
+    thức và phân tích… Cách biểu hiện có điều kiện: lĩnh vực này có thêm chiều chuyên môn và uy tín…
+
+`PeriodInterpretation` carries `domain_palace`, `base_structure`, `structural_embedding`,
+`lead_role` and `lead_reason`, so a period's thesis is inspectable on the same contract as an axis's.
+
+## 1.4 — the same flank, said twice (§23)
+
+The engine approves a flank twice: once keyed on the palace (`… tạo thế giáp tại cung Thiên Di
+(Ngọ)`) and once on the branch underneath it (`… giáp địa chi Ngọ`). Both are canonical, and 1.4
+listed both — **six lines for three structures**, the second three adding nothing a reader can act
+on.
+
+`structure_gloss.palace_flank_index()` keys on the **star pair as well as the branch**, and
+`restates_palace_flank()` names the palace whose line already said it. `user_reading._structure_claims`
+drops the restatement from level 2. It is a duplicate *representation*, never a duplicate meaning:
+both spellings stay in `trace.claimIds`, and the surviving line names the identical stars, geometry
+and place. `restated_structures()` reports what was suppressed, because "we render this once" and
+"we lost one" look identical from the outside.
+
+`FLANK_AT_BRANCH_RESTATED` — the earlier, softer answer of labelling the duplicate — is kept, because
+a branch flank whose palace twin is *not* in the same list is still a restatement worth wording as
+one. That is a different case from a duplicate.
+
+## 1.5 — a longitudinal synthesis, not a count (§24)
+
+1.5 carried the number of đại vận, which one is current, one chrome line and the note. All true, and
+none of it an answer to *what changes across these phases*.
+
+`deep_interpretation.rhythm_arc()` takes the current phase plus the one either side — on the
+reference chart the 23–32 → 33–42 → 43–52 the brief names — and states the movement: a head sentence
+naming the three phases and the domain each is centred on, then one line per phase quoting that
+phase's own approved theme after a colon. (After a colon, not spliced into the middle of a sentence:
+a theme is a complete approved sentence, and `rhythm_lines` already documents what splicing does to
+one.) Nothing is inferred about *why* a phase changes, which would be prediction.
+
+Two details are load-bearing:
+
+- **Each phase's theme is now its domain core**, because `_period_theme` reads
+  `synthesize_period(...).summary` and that summary now comes from the rebuilt core. Before the
+  period fix, every decade's "theme" was a Tràng Sinh sentence — *"Lĩnh vực này đang vào guồng…"* —
+  so the comparison compared phases of a cycle rather than areas of a life.
+- **The arc's head sentence is written ahead of the timeline chrome**, because `cards.collapse` keeps
+  whole sentences from the front and drops them from the back. Behind the chrome it existed only in
+  the opened body, which would have left the *glance* at 1.5 saying how many periods there are and
+  nothing about what moves between them.
+
+## §31 — "early" and "mature" were a claim nobody made
+
+`_development` turned every structure's approved risk half into an *early expression* and its
+positive half into a *mature* one, on every chart:
+
+> Ở biểu hiện sớm, {subject} dễ nghiêng về: … Khi cấu trúc này được dùng chín hơn, …
+
+Having the two halves does not license that. It is a claim about development over time, and no
+approved rule on this ruleset makes one. `MATURATION_LICENSED_RULE_IDS` is the socket for a rule that
+does — **empty today, and that emptiness is the finding** — and `maturation_licensed()` also accepts
+a temporal layer that genuinely supports the transition (§31B). Absent both, `TPL_BALANCE_PATH` says
+*Ở mặt dễ mất cân bằng … Ở mặt biểu hiện thuận …*: the two halves are two ways the structure
+expresses, which is what the two halves are.
+
+The word *trưởng thành* still appears once in the reading, inside `PR_YIN_YANG_*`'s own
+`luan_giai_vi`. That is approved doctrine quoted verbatim, not language this layer composed, and the
+audit counts the two things separately so one is never mistaken for the other.
+
+## §34 — the export runs in the order the decades happen
+
+The page is a timeline the reader taps, so the arrival payload carries the đại vận they are *in* plus
+the year, and every other decade arrives as a `period-card` node opened off the track. Flattened in
+payload order the PDF read **current đại vận → 2026 → 13–22 tuổi**: from the present, to the year,
+then back into the reader's teens — confusing on a page you cannot tap.
+
+`user_pdf.sections_v2` now merges the đại vận cards with the đại vận nodes, sorts them on their
+section number, and writes 3.2 after all of them:
+
+```
+3.0 timeline → 3.1 Đại vận → 3.1.1 … 3.1.8 (current highlighted in place) → 3.2 Lưu niên → 3.3 Lưu nguyệt
+```
+
+Verified by extracting text from the rendered 50-page file, not just from the section model. Lazy
+loading on the page is untouched — this is the export, where the only sensible order is chronological.
+`_number_key` parses the number into a tuple of ints, because sorting the strings puts `3.1.10`
+between `3.1.1` and `3.1.2` and lands the tenth decade in the reader's twenties.
+
+## The §41/§42 review package — `fate_reader_synthesis_review_package.py`
+
+Writes the twenty-one artifacts §41 names into `.synthesis_priority_package/` at the repo root
+(build output, git-ignored): the per-section priority audits, the fixture before/after, the period
+and annual audits, the duplicate-structure, life-rhythm, development-language and PDF-ordering
+audits, the cross-chart sweep, the semantic diff, the regression results, `findings.json` and
+`verdict.json`. Every artifact is **measured** by calling the shipped code paths, so a file that
+disagrees with the product is a file that caught something.
+
+`fate_reader_synthesis_screenshots.py` takes the §42 shots at **390px** against a running server and
+captures, beside each image, the text the card is actually showing — a screenshot proves a layout;
+the captured text is what proves the reading changed.
+
+**A known failure is recorded rather than omitted**: `check_fate_reader_domain_projection.py` fails
+with 49 unanchored lines on 2.5's health vocabulary. Measured identical on the parent commit through
+a clean worktree, so it is pre-existing and outside this pass; it is in `findings.json`.
+

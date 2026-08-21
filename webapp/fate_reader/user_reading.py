@@ -771,8 +771,14 @@ def _structure_claims(claims) -> list:
     explained one. Two functions choosing which structures count would eventually choose
     differently, and the reader would get an explanation for a structure that is not on the list —
     or, worse, a structure with no explanation beside five that have one.
+
+    §23: a flank the engine also approved *by branch* is the same configuration written twice, so
+    Level 2 renders it once. The dropped clause is a duplicate **representation**, not a duplicate
+    meaning — both spellings stay in ``trace.claimIds``, which is where an audit looks — and the
+    surviving line names the identical stars, geometry and place. Left in, 1.4 showed six lines for
+    three structures and the reader had no way to tell that half the section was an echo.
     """
-    out: list = []
+    kept: list = []
     seen: set[str] = set()
     for claim in claims:
         if claim.kind not in ("DESCRIPTIVE_CONFIGURATION", "STAR_FAMILY", "PATTERN",
@@ -782,7 +788,41 @@ def _structure_claims(claims) -> list:
         if not head or head in seen:
             continue
         seen.add(head)
-        out.append(claim)
+        kept.append(claim)
+
+    flank_index = structure_gloss.palace_flank_index(
+        (c.kind, _clean(c.text_vi).split(" — ")[0].strip()) for c in kept)
+    return [c for c in kept
+            if not structure_gloss.restates_palace_flank(
+                c.kind, _clean(c.text_vi).split(" — ")[0].strip(), flank_index)]
+
+
+def restated_structures(claims) -> list[dict]:
+    """The §23 duplicates that Level 2 suppressed, for the audit artifact.
+
+    Reported rather than silently dropped: "we render this once" and "we lost one" look identical
+    from the outside, and only one of them is correct.
+    """
+    kept: list = []
+    seen: set[str] = set()
+    for claim in claims:
+        if claim.kind not in ("DESCRIPTIVE_CONFIGURATION", "STAR_FAMILY", "PATTERN",
+                              "PALACE_STATE", "FLANKED_BRANCH", "VOID_POSITION"):
+            continue
+        head = _clean(claim.text_vi).split(" — ")[0].strip()
+        if not head or head in seen:
+            continue
+        seen.add(head)
+        kept.append(claim)
+    flank_index = structure_gloss.palace_flank_index(
+        (c.kind, _clean(c.text_vi).split(" — ")[0].strip()) for c in kept)
+    out: list[dict] = []
+    for claim in kept:
+        head = _clean(claim.text_vi).split(" — ")[0].strip()
+        palace = structure_gloss.restates_palace_flank(claim.kind, head, flank_index)
+        if palace:
+            out.append({"claimId": getattr(claim, "claim_id", ""), "text": head,
+                        "restatesPalace": palace})
     return out
 
 

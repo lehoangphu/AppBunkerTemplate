@@ -59,6 +59,17 @@ ROLES: tuple[str, ...] = (
 #: must carry a named justification (see :data:`LEAD_REASONS`).
 CORE_ROLES: frozenset = frozenset({DOMAIN_CORE, STRUCTURAL_CORE})
 
+#: The ``lead_role`` recorded when **both** cores are present and have been composed (see
+#: :data:`LEAD_REASON_COMPOSED_CORES`). It is not a role a *firing* can carry — no single factor is
+#: both an identity and an embedding — which is why it is deliberately outside :data:`CORE_ROLES`.
+COMPOSED_CORE = "DOMAIN_CORE+STRUCTURAL_CORE"
+
+#: Values of ``lead_role`` that mean "a core led this section". A section's lead role is either one
+#: firing's role or, when the two cores were composed, :data:`COMPOSED_CORE` — so a membership test
+#: on :data:`CORE_ROLES` alone would read a composed lead as modifier-led and demand a justification
+#: it does not need.
+LEAD_CORE_ROLES: frozenset = frozenset(CORE_ROLES | {COMPOSED_CORE})
+
 #: Roles that modify *how* a tendency expresses rather than asserting one. They are demoted out of
 #: the counterpart slot and attached to the thesis as a condition instead.
 MODIFIER_ROLES: frozenset = frozenset({
@@ -101,9 +112,13 @@ _SCOPE_ROLE: dict[str, str] = {
 LEAD_REASON_RESIDENT_CORE = "resident chính tinh defines the domain"
 LEAD_REASON_VCD = "vô chính diệu — no resident chính tinh; read through borrowed stars and modifiers"
 LEAD_REASON_NO_CORE = "no resident chính tinh available; led by the most specific factor present"
+#: Both cores are present, so neither is the lead — they are composed. The domain core says what the
+#: domain's mechanism *is*; the structural core says how deeply that domain is embedded in the life.
+LEAD_REASON_COMPOSED_CORES = (
+    "domain core defines the mechanism; structural core sets how central it is in the life")
 
 LEAD_REASONS: tuple[str, ...] = (
-    LEAD_REASON_RESIDENT_CORE, LEAD_REASON_VCD, LEAD_REASON_NO_CORE)
+    LEAD_REASON_RESIDENT_CORE, LEAD_REASON_VCD, LEAD_REASON_NO_CORE, LEAD_REASON_COMPOSED_CORES)
 
 
 # --- Classification ----------------------------------------------------------------------------------
@@ -136,6 +151,26 @@ def _is_methodology(text: str) -> bool:
 def is_core(firing: pi.Firing) -> bool:
     """True when this firing defines a domain (resident chính tinh) or the chart's structure."""
     return role_for(firing) in CORE_ROLES
+
+
+def is_domain_core(firing: pi.Firing) -> bool:
+    """True when this firing is the domain's own identity — what its mechanism fundamentally is."""
+    return role_for(firing) == DOMAIN_CORE
+
+
+def is_structural_core(firing: pi.Firing) -> bool:
+    """True when this firing is a chart-structural fact about how the domain sits in the life.
+
+    Thân cư and Mệnh–Cục answer a *different* question from a resident chính tinh: not "what is this
+    domain like?" but "how strongly, and in what way, is it embedded in the person's overall life
+    structure?". Neither outranks the other — see :data:`LEAD_REASON_COMPOSED_CORES`.
+    """
+    return role_for(firing) == STRUCTURAL_CORE
+
+
+def is_core_lead(lead_role: str) -> bool:
+    """True when a section's recorded ``lead_role`` means a core led it, composed or not."""
+    return lead_role in LEAD_CORE_ROLES
 
 
 def is_timing_or_transformation(firing: pi.Firing) -> bool:
@@ -245,3 +280,19 @@ def base_structure(chart: dict, palace_name: str) -> str:
     if not parts:
         return ""
     return " + ".join(parts) + f" tại {palace_name}"
+
+
+def structural_embedding(firings) -> str:
+    """A factual label naming the ``STRUCTURAL_CORE`` facts among ``firings``, for the audit only.
+
+    The counterpart to :func:`base_structure`. It is read off the firings the engine already
+    published — never a hand-written list — so a new structural rule is picked up with no edit here.
+    """
+    subjects: list[str] = []
+    for firing in firings:
+        if role_for(firing) != STRUCTURAL_CORE:
+            continue
+        subject = str(getattr(firing, "subject_vi", "") or "")
+        if subject and subject not in subjects:
+            subjects.append(subject)
+    return " + ".join(subjects)

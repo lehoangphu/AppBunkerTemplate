@@ -233,6 +233,12 @@ TPL_TWO_SIDED = ("Cùng một cấu trúc, hai mặt — {subject}. Mặt biểu
                  "mất cân bằng: {risk}")
 TPL_DEVELOPMENT = ("Ở biểu hiện sớm, {subject} dễ nghiêng về: {early} Khi cấu trúc này được dùng "
                    "chín hơn, cùng đặc điểm đó thường chuyển thành: {mature}")
+#: §31 — the same two approved halves with **no time in the sentence**. A structure's risk half and
+#: its positive half are two ways it expresses, and calling the first "early" and the second "mature"
+#: adds a claim about development that no rule made. This is what the reading says unless maturation
+#: is actually licensed; see :func:`maturation_licensed`.
+TPL_BALANCE_PATH = ("Ở mặt dễ mất cân bằng, {subject} dễ nghiêng về: {risk} Ở mặt biểu hiện thuận, "
+                    "cùng đặc điểm đó thường là: {positive}")
 
 TPL_TECHNICAL_ANCHOR = "Căn cứ kỹ thuật — {subject}. Nghĩa trong bản đọc này: {meaning}"
 
@@ -244,6 +250,16 @@ TPL_RHYTHM_CONTINUITY = "Từ {from_label} sang {to_label}, mạch chính không
 TPL_RHYTHM_SHIFT = ("Từ {from_label} sang {to_label}, trọng tâm chuyển hướng. Trước: {from_theme} "
                     "Sau: {to_theme}")
 
+#: §24 — the longitudinal synthesis 1.5 owes the reader: not how many periods there are, but what
+#: changes across the run of them around now. The head names the three phases and the area of life
+#: each is centred on; one phase line per phase then quotes that phase's own approved theme after a
+#: colon, for the reason :func:`rhythm_lines` gives — a theme is a complete sentence and splicing it
+#: into the middle of another one produces prose no drift check can see is broken.
+TPL_RHYTHM_ARC = "Ba chặng liền nhau — {labels} — chuyển trọng tâm qua {domains}."
+TPL_RHYTHM_ARC_PHASE = "{label}, trọng tâm ở {domain}: {theme}"
+TPL_RHYTHM_ARC_STEADY = ("Ba chặng liền nhau — {labels} — giữ trọng tâm ở {domains}, nên thay đổi "
+                         "nằm ở cách biểu hiện chứ không ở lĩnh vực.")
+
 #: Published so :func:`fate_reader.reading_v2.structural_patterns` can compile them. Order is not
 #: significant; completeness is.
 DEEP_TEMPLATES: tuple[str, ...] = (
@@ -252,9 +268,10 @@ DEEP_TEMPLATES: tuple[str, ...] = (
     TPL_TENSION_SIDES, TPL_TENSION_SHOWS, TPL_TENSION_WHEN_A, TPL_TENSION_WHEN_B,
     TPL_TENSION_RESOLVE,
     TPL_CONDITION_CONSTRUCTIVE, TPL_CONDITION_DIFFICULT,
-    TPL_TWO_SIDED, TPL_DEVELOPMENT, TPL_TECHNICAL_ANCHOR,
+    TPL_TWO_SIDED, TPL_DEVELOPMENT, TPL_BALANCE_PATH, TPL_TECHNICAL_ANCHOR,
     TPL_PERIOD_LOUDER, TPL_PERIOD_TASK,
     TPL_RHYTHM_CONTINUITY, TPL_RHYTHM_SHIFT,
+    TPL_RHYTHM_ARC, TPL_RHYTHM_ARC_PHASE, TPL_RHYTHM_ARC_STEADY,
 )
 
 
@@ -347,17 +364,25 @@ class TechnicalAnchor:
 
 @dataclass(frozen=True)
 class DevelopmentStep:
-    """§19 — the *same* structure read early and read mature. Never a growth stage we invented."""
+    """§19 — the *same* structure read on both of its sides. Never a growth stage we invented.
+
+    ``licensed`` records whether **developmental** language was allowed for this step (§31). When it
+    is false the two halves are stated as two ways the structure expresses, with no claim that one
+    precedes the other in time; the field names keep their original spelling so a consumer written
+    against the earlier shape still reads, but ``early_expression`` is then simply the risk half.
+    """
 
     subject: str
     early_expression: str
     mature_expression: str
     text: str
     supporting_rule_ids: tuple[str, ...] = ()
+    licensed: bool = False
 
     def to_dict(self) -> dict:
         return {"subject": self.subject, "earlyExpression": self.early_expression,
                 "matureExpression": self.mature_expression, "text": self.text,
+                "maturationLicensed": self.licensed,
                 "supportingRuleIds": list(self.supporting_rule_ids)}
 
 
@@ -773,17 +798,46 @@ def _two_sided(firings, limit: int = 2) -> tuple[tuple[str, str], ...]:
 # --- §19: the development path -----------------------------------------------------------------------
 
 
-def _development(firings, limit: int = 2, avoid: tuple[str, ...] = ()) -> tuple[DevelopmentStep, ...]:
-    """How one structure can mature, derived from its *own* two sides and nothing else.
+#: §31A — the rules whose doctrine explicitly licenses a **maturation** reading: "this structure's
+#: difficult half is an earlier form of its constructive half, and the constructive half arrives with
+#: use". It is empty on this ruleset, and that is the finding rather than an omission: not one
+#: approved rule says anything about a structure changing over a lifetime. The set exists so that a
+#: rule which *does* say it can turn the wording on by being listed, instead of the wording being
+#: reintroduced by hand for every rule at once — which is how it got there in the first place.
+MATURATION_LICENSED_RULE_IDS: frozenset[str] = frozenset()
+
+
+def maturation_licensed(firing, temporal_support: bool = False) -> bool:
+    """§31 — may this structure's two halves be described as *early* and *mature*?
+
+    Only on one of the two grounds §31 allows: the rule's own doctrine licenses maturation
+    (:data:`MATURATION_LICENSED_RULE_IDS`), or the caller is reading a temporal layer that actually
+    supports the transition and says so. Absent both, the halves are two ways the structure
+    expresses, and the reading says exactly that.
+    """
+    if getattr(firing, "rule_id", "") in MATURATION_LICENSED_RULE_IDS:
+        return True
+    return bool(temporal_support)
+
+
+def _development(firings, limit: int = 2, avoid: tuple[str, ...] = (),
+                 temporal_support: bool = False) -> tuple[DevelopmentStep, ...]:
+    """How one structure's two sides read, derived from its *own* halves and nothing else.
 
     §19 is explicit that development must come from the two-sided reading of the same structure or
-    from approved temporal context — not from invented psychological stages. So the early expression
-    is that firing's approved risk half and the mature expression is its approved positive half, and
-    a firing missing either half yields no development step at all.
+    from approved temporal context — not from invented psychological stages. So the two halves are
+    that firing's approved risk half and its approved positive half, and a firing missing either half
+    yields no step at all.
+
+    §31 is the correction on top of that. Having the two halves does **not** license calling one of
+    them *early* and the other *mature*: that is a claim about development over time, and it was
+    being made automatically for every structure on every chart. Nothing on this ruleset supports it
+    — see :data:`MATURATION_LICENSED_RULE_IDS` — so the halves are now stated as two ways the same
+    structure expresses, which is what the two halves actually are.
 
     ``avoid`` names the subjects §18 already used. A structure read twice — once as "two sides" and
-    once as "early and mature" — produces the same two approved sentences in a different order, and
-    a reader experiences that as padding rather than as depth.
+    once here — produces the same two approved sentences in a different order, and a reader
+    experiences that as padding rather than as depth.
     """
     skip = {s.casefold() for s in avoid}
     out: list[DevelopmentStep] = []
@@ -794,10 +848,14 @@ def _development(firings, limit: int = 2, avoid: tuple[str, ...] = ()) -> tuple[
         mature = _first_say(firing.rule.positive_expression_vi, firing)
         if not early or not mature:
             continue
+        licensed = maturation_licensed(firing, temporal_support=temporal_support)
+        text = (TPL_DEVELOPMENT.format(subject=firing.subject_vi, early=early, mature=mature)
+                if licensed
+                else TPL_BALANCE_PATH.format(subject=firing.subject_vi, risk=early,
+                                             positive=mature))
         out.append(DevelopmentStep(
             subject=firing.subject_vi, early_expression=early, mature_expression=mature,
-            text=TPL_DEVELOPMENT.format(subject=firing.subject_vi, early=early, mature=mature),
-            supporting_rule_ids=(firing.rule_id,)))
+            text=text, supporting_rule_ids=(firing.rule_id,), licensed=licensed))
         if len(out) >= limit:
             break
     return tuple(out)
@@ -1081,6 +1139,56 @@ def rhythm_lines(entries: list[dict]) -> tuple[str, ...]:
         else:
             out.append(TPL_RHYTHM_SHIFT.format(from_label=from_label, to_label=to_label,
                                                from_theme=from_theme, to_theme=to_theme))
+    return _dedupe(out)
+
+
+def rhythm_arc(entries: list[dict], span: int = 3) -> tuple[str, ...]:
+    """§24 — what changes across the run of phases around now, as an actual longitudinal synthesis.
+
+    ``entries`` is the same list :func:`rhythm_lines` reads, each carrying ``label``, ``theme`` and —
+    added for this — ``domain``, the area of life that phase is centred on, plus ``isCurrent``. The
+    window is the current phase plus the one either side, which on the reference chart is the
+    23–32 → 33–42 → 43–52 the brief names and on any other chart is whatever three phases actually
+    surround now.
+
+    1.5 previously carried the number of periods, the current one and metadata — all true, and none
+    of it an answer to "what changes across these phases". This states the movement: the head names
+    the three phases and the domain each is centred on, and each phase then quotes its own approved
+    theme after a colon, for the reason :func:`rhythm_lines` gives — a theme is a complete sentence
+    and splicing it into the middle of another one produces prose no drift check can see is broken.
+
+    Nothing is inferred about *why* a phase changes. That would be prediction, not reading.
+    """
+    usable = [e for e in entries if _clean(e.get("label", "")) and _clean(e.get("theme", ""))]
+    if len(usable) < 2:
+        return ()
+    current_index = next((i for i, e in enumerate(usable) if e.get("isCurrent")), 0)
+    half = max(1, span // 2)
+    start = max(0, min(current_index - half, len(usable) - span))
+    window = usable[max(0, start):max(0, start) + span]
+    if len(window) < 2:
+        return ()
+
+    labels = " → ".join(_clean(e.get("label", "")) for e in window)
+    named = [d for d in (_clean(e.get("domain", "")) for e in window) if d]
+    out: list[str] = []
+    if named and len(set(named)) == 1:
+        out.append(TPL_RHYTHM_ARC_STEADY.format(labels=labels, domains=named[0]))
+    elif named:
+        # Consecutive duplicates collapse, so the head reads as a movement rather than a list that
+        # names the same place twice in a row.
+        ordered: list[str] = []
+        for domain in named:
+            if not ordered or ordered[-1] != domain:
+                ordered.append(domain)
+        out.append(TPL_RHYTHM_ARC.format(labels=labels, domains=" → ".join(ordered)))
+    for entry in window:
+        domain = _clean(entry.get("domain", ""))
+        if not domain:
+            continue
+        out.append(TPL_RHYTHM_ARC_PHASE.format(
+            label=_clean(entry.get("label", "")), domain=domain,
+            theme=_clean(entry.get("theme", ""))))
     return _dedupe(out)
 
 

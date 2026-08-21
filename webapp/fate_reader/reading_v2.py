@@ -696,11 +696,18 @@ def _environment_sources(chart: dict, reading: ur.UserReading) -> list[str]:
     return _dedupe(lines + rows)
 
 
-def _rhythm_sources(reading: ur.UserReading, view_year: int) -> list[str]:
-    """1.5 — the rhythm across phases. Structural, and deliberately free of event language."""
+def _rhythm_sources(reading: ur.UserReading, view_year: int,
+                    rhythm_entries: list[dict] | None = None) -> list[str]:
+    """1.5 — the rhythm across phases. Structural, and deliberately free of event language.
+
+    §24: the count, the current period and the metadata are the *frame* of this section, not its
+    reading. The longitudinal synthesis — what changes across the phases around now — is what makes
+    1.5 a section rather than a caption, so it is composed here and sits on the card's own face.
+    """
     timeline = reading.decade_timeline or {}
     entries = timeline.get("entries") or []
     current = next((e for e in entries if e.get("isCurrent")), None)
+    arc = di.rhythm_arc(rhythm_entries or [])
     lines: list[str] = []
     if entries:
         first, last = entries[0], entries[-1]
@@ -714,9 +721,16 @@ def _rhythm_sources(reading: ur.UserReading, view_year: int) -> list[str]:
         lines.append(TPL_CURRENT_DECADE.format(
             age=current.get("ageLabel", ""), years=current.get("yearLabel", ""),
             focus=current.get("focus", "")))
+    # The arc's head sentence sits here, ahead of the timeline chrome, because a collapsed face keeps
+    # whole sentences from the front and drops them from the back (:func:`cards.collapse`). Behind the
+    # chrome it existed only in the opened body, which would have left the *glance* at 1.5 saying how
+    # many periods there are and nothing about what moves between them — §24's complaint exactly.
+    lines.extend(arc[:1])
+    if current:
         # Filtered, for the same reason the period cards no longer lead on it: the timeline's
         # ``overview`` is V1 chrome describing what the section is, not what this life's rhythm is.
         lines.extend(_readable_blocks(current.get("overview") or []))
+    lines.extend(arc[1:])
     lines.append(TPL_RHYTHM_NOTE)
     return _dedupe(lines)
 
@@ -774,7 +788,12 @@ def _rhythm_entries(chart: dict, reading: ur.UserReading) -> list[dict]:
         theme = _period_theme(chart, {"palace": ref.label, "ageLabel": entry.get("ageLabel", "")})
         if not theme:
             continue
-        out.append({"label": f"{entry.get('ageLabel', '')} tuổi".strip(), "theme": theme})
+        # ``domain`` is what that palace is about in life terms — :data:`product_synthesis.
+        # PALACE_FRAME`'s existing purpose copy, so §24's longitudinal synthesis can say *what* moves
+        # between phases without a second answer to "what is Điền Trạch about".
+        out.append({"label": f"{entry.get('ageLabel', '')} tuổi".strip(), "theme": theme,
+                    "palace": ref.label, "domain": ps.PALACE_FRAME.get(ref.label, ""),
+                    "index": ref.index, "isCurrent": bool(entry.get("isCurrent"))})
     return out
 
 
@@ -798,7 +817,10 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int,
                      in ((reading.pattern_overview or {}).get("entries") or [])
                      if entry.get("line")]
     patterns_note = (reading.pattern_overview or {}).get("note", "")
-    rhythm = _rhythm_sources(reading, view_year)
+    # Built once: §24's arc sits on 1.5's own face and §31's pairwise comparison deepens it, and two
+    # derivations of the same twelve decades would eventually disagree about what a phase is about.
+    rhythm_entries = _rhythm_entries(chart, reading)
+    rhythm = _rhythm_sources(reading, view_year, rhythm_entries)
     balance = _balance(axes)
     self_axis = axes[ps.AXIS_SELF]
     said = said if said is not None else {}
@@ -817,7 +839,7 @@ def _part_1(chart: dict, reading: ur.UserReading, axes: dict, view_year: int,
     # 1.2 must not repeat 1.1 (§22), so the portrait keeps the whole-chart record and the mechanism
     # section keeps the self axis's own — the same discipline the collapsed faces already follow.
     mechanism_deep = self_deep
-    rhythm_deep = di.rhythm_lines(_rhythm_entries(chart, reading))
+    rhythm_deep = di.rhythm_lines(rhythm_entries)
 
     plan = {
         "portrait": {

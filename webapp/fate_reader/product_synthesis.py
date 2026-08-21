@@ -547,6 +547,14 @@ class PeriodInterpretation:
     #: to whichever pull sorted first is the failure §22 names.
     tensions: tuple[str, ...] = ()
     conditions_of_expression: tuple[str, ...] = ()
+    #: §25's period contract, the same shape the axis and palace readings carry. ``domain_palace`` is
+    #: the palace the period is centred on — question A of "which domain, what is natally there,
+    #: what modifies it" — and ``base_structure`` is what that palace actually holds.
+    domain_palace: str = ""
+    base_structure: str = ""
+    structural_embedding: str = ""
+    lead_role: str = ""
+    lead_reason: str = ""
     dimensions: tuple[str, ...] = ()
     input_rule_ids: tuple[str, ...] = ()
     input_interpretation_claim_ids: tuple[str, ...] = ()
@@ -570,6 +578,11 @@ class PeriodInterpretation:
             "summaryLines": list(self.summary_lines),
             "tensions": list(self.tensions),
             "conditionsOfExpression": list(self.conditions_of_expression),
+            "domainPalace": self.domain_palace,
+            "baseStructure": self.base_structure,
+            "structuralEmbedding": self.structural_embedding,
+            "leadRole": self.lead_role,
+            "leadReason": self.lead_reason,
             "dimensions": list(self.dimensions),
             "inputRuleIds": list(self.input_rule_ids),
             "inputInterpretationClaimIds": list(self.input_interpretation_claim_ids),
@@ -606,16 +619,58 @@ def synthesize_period(chart: dict, period_kind: str, label: str, palaces: tuple[
                                     emphasised_areas=palaces, strengths=(), challenges=(),
                                     navigation=(), summary="")
 
-    ordered = sorted(firings, key=lambda f: (1 if _is_frame(f) else 0, _priority(f),
-                                             f.rule_id, f.palace))
+    # §25: the period hierarchy, in the brief's own order — (A) which domain is this period centred
+    # on, (B) what natal structure is there, (C) what else participates, (D) what modifies it,
+    # (E) the resulting life-phase thesis. The caller passes the activated palaces with the centred
+    # one first, straight off the engine's ``PeriodRef``, so (A) is read rather than derived.
+    #
+    # (B) was missing entirely and is the same defect the palace readings had: the engine emits a
+    # per-star firing only for Mệnh, so a decade running on Điền Trạch had no ``DOMAIN_CORE`` among
+    # its inputs and the reading opened on whatever Tứ Hóa or Tràng Sinh stage sorted first — §26's
+    # rejected "Hóa khí này đưa thêm ma sát…" before the reader knows what area of life is being
+    # modified. Rebuilding the resident core from the same approved content Mệnh uses gives the
+    # period a domain to lead with; a vô chính diệu palace yields none and is left as it was.
+    domain_palace = next((p for p in palaces if p), "")
+    if not any(sr.is_domain_core(f) for f in firings):
+        existing = {(f.rule_id, f.palace) for f in firings}
+        rebuilt = [f for palace in palaces
+                   for f in sr.domain_core_firings(chart, palace)
+                   if (f.rule_id, f.palace) not in existing]
+        if rebuilt:
+            firings = rebuilt + firings
+
+    # Palace order is the period's own — the centred palace first — so a core sitting on a
+    # participating palace can never outrank the core of the palace the decade is actually about.
+    palace_order = {palace: index for index, palace in enumerate(palaces)}
+
+    def _period_key(firing: pi.Firing) -> tuple:
+        return (1 if _is_frame(firing) else 0,
+                0 if sr.is_core(firing) else 1,
+                0 if sr.is_domain_core(firing) else 1,
+                palace_order.get(firing.palace, len(palace_order)),
+                _priority(firing), firing.rule_id, firing.palace)
+
+    ordered = sorted(firings, key=_period_key)
     substantive = [f for f in ordered if not _is_frame(f)]
-    dims = _ordered_dimensions(firings,
-                               key=lambda f: (1 if _is_frame(f) else 0, _priority(f)))
+    core_leads = bool(ordered) and sr.is_core(ordered[0])
+    composed_cores = core_leads and any(sr.is_domain_core(f) for f in substantive) \
+        and any(sr.is_structural_core(f) for f in substantive)
+    dims = _ordered_dimensions(firings, key=_period_key)
     theme_bits = [DIMENSION_THEME[d] for d in dims[:2] if d in DIMENSION_THEME]
     lead_in = _PERIOD_LEAD.get(period_kind, label)
 
+    # §26: what this period is fundamentally about **in life terms**, before any modifier and before
+    # the dimension vocabulary. The words are :data:`PALACE_FRAME`'s existing purpose copy — the same
+    # sentence the palace's own card uses — so this names the area of life without inventing a second
+    # answer to "what is Điền Trạch about".
+    domain_frame = PALACE_FRAME.get(domain_palace, "")
     core_theme = (
-        f"{lead_in} nghiêng về {' và '.join(theme_bits)}." if theme_bits
+        TPL_PERIOD_DOMAIN.format(lead_in=lead_in, frame=domain_frame) if domain_frame
+        else ""
+    )
+    core_theme = (core_theme + " " if core_theme else "") + (
+        (TPL_PERIOD_DIMENSIONS.format(themes=" và ".join(theme_bits)) if core_theme
+         else f"{lead_in} nghiêng về {' và '.join(theme_bits)}.") if theme_bits
         else f"{lead_in} được đọc theo các cung được kích hoạt."
     )
 
@@ -624,12 +679,24 @@ def synthesize_period(chart: dict, period_kind: str, label: str, palaces: tuple[
     # how "giai đoạn này kích hoạt Thiên Di, Phu Thê…" became the reading rather than its evidence.
     # Leading on what is actually *in* those palaces on this chart turns the same inputs into a
     # statement about the decade.
+    #
+    # DOMAIN FIRST, MODIFIER SECOND (§25): once a core leads, a Tràng Sinh stage or a Tứ Hóa is a
+    # condition on that structure rather than a phase-tendency of its own, so it is pulled out of the
+    # body and attached below — exactly as it is on an axis and a palace.
+    body = list(substantive or ordered)
+    demoted: list[pi.Firing] = []
+    if core_leads:
+        demoted = [f for f in body[1:] if sr.is_timing_or_transformation(f)]
+        body = [body[0]] + [f for f in body[1:] if not sr.is_timing_or_transformation(f)]
+    if composed_cores:
+        body = body[:1] + [f for f in body[1:] if sr.is_structural_core(f)] + \
+               [f for f in body[1:] if not sr.is_structural_core(f)]
     phase_lines: list[str] = []
-    for firing in (substantive or ordered)[:3]:
+    for firing in body[:3]:
         text = _clean_sentence(firing.rule.user_summary_vi)
         if text and text not in phase_lines and not is_methodology(text):
             phase_lines.append(text)
-    modifier_meanings = _readable(f.rule.user_summary_vi for f in modifiers)
+    modifier_meanings = _readable(f.rule.user_summary_vi for f in (demoted + list(modifiers)))
     if modifier_meanings:
         phase_lines.append(TPL_MODIFIER_CONDITION.format(meaning=modifier_meanings[0]))
     tension_lines = _tensions(dims)
@@ -646,11 +713,21 @@ def synthesize_period(chart: dict, period_kind: str, label: str, palaces: tuple[
                             for c in f.rule.risk_expression_vi])
     navigation = _dedupe(DIMENSION_PRACTICE[d] for d in dims if d in DIMENSION_PRACTICE)
 
-    summaries = _readable(f.rule.user_summary_vi for f in (substantive or ordered)[:2])
+    summaries = _readable(f.rule.user_summary_vi for f in (body or substantive or ordered)[:2])
     rule_ids = tuple(dict.fromkeys(f.rule_id for f in ordered + modifiers))
     claim_ids: tuple[str, ...] = ()
     if claim_ids_by_rule:
         claim_ids = _dedupe(cid for rid in rule_ids for cid in claim_ids_by_rule.get(rid, ()))
+
+    lead_role = sr.COMPOSED_CORE if composed_cores else sr.role_for(ordered[0])
+    if composed_cores:
+        lead_reason = sr.LEAD_REASON_COMPOSED_CORES
+    elif core_leads:
+        lead_reason = sr.LEAD_REASON_RESIDENT_CORE
+    elif sr.is_vcd(chart, domain_palace):
+        lead_reason = sr.LEAD_REASON_VCD
+    else:
+        lead_reason = sr.LEAD_REASON_NO_CORE
 
     return PeriodInterpretation(
         period_kind=period_kind,
@@ -664,6 +741,11 @@ def synthesize_period(chart: dict, period_kind: str, label: str, palaces: tuple[
         summary_lines=summaries,
         tensions=tension_lines,
         conditions_of_expression=modifier_meanings,
+        domain_palace=domain_palace,
+        base_structure=sr.base_structure(chart, domain_palace),
+        structural_embedding=sr.structural_embedding(substantive),
+        lead_role=lead_role,
+        lead_reason=lead_reason,
         dimensions=dims,
         input_rule_ids=rule_ids,
         input_interpretation_claim_ids=claim_ids,
@@ -797,10 +879,14 @@ class AxisInterpretation:
     counterbalancing: tuple[str, ...] = ()
     conditions_of_expression: tuple[str, ...] = ()
     #: §11's base-thesis contract, as data. ``base_structure`` names the resident structure the
-    #: thesis is built on (a factual "what is actually here" line, never user prose); ``lead_role``
-    #: is the semantic role of the factor that led (see :mod:`fate_reader.synthesis_roles`); and
+    #: thesis is built on (a factual "what is actually here" line, never user prose);
+    #: ``structural_embedding`` names the chart-structural facts that say how central that domain is
+    #: in the life — a different question, so it is a different field rather than a competitor for
+    #: the same one; ``lead_role`` is the semantic role of the factor that led (see :mod:
+    #: `fate_reader.synthesis_roles`), or ``COMPOSED_CORE`` when both cores were composed; and
     #: ``lead_reason`` is the named justification §10/§38 require whenever a modifier leads a section.
     base_structure: str = ""
+    structural_embedding: str = ""
     lead_role: str = ""
     lead_reason: str = ""
     strength: str = ""
@@ -845,6 +931,7 @@ class AxisInterpretation:
             "counterbalancing": list(self.counterbalancing),
             "conditionsOfExpression": list(self.conditions_of_expression),
             "baseStructure": self.base_structure,
+            "structuralEmbedding": self.structural_embedding,
             "leadRole": self.lead_role,
             "leadReason": self.lead_reason,
             "strength": self.strength,
@@ -878,9 +965,11 @@ class PalaceInterpretation:
     #: wants it, is level 3.
     modifier_subjects: tuple[str, ...] = ()
     #: §11's base-thesis contract for a palace drill-down. Same meaning as on
-    #: :class:`AxisInterpretation`: the resident structure the reading is built on, the role of the
-    #: leading factor, and the named justification when a modifier leads.
+    #: :class:`AxisInterpretation`: the resident structure the reading is built on, the structural
+    #: facts that say how central it is, the role of the leading factor, and the named justification
+    #: when a modifier leads.
     base_structure: str = ""
+    structural_embedding: str = ""
     lead_role: str = ""
     lead_reason: str = ""
     input_rule_ids: tuple[str, ...] = ()
@@ -904,6 +993,7 @@ class PalaceInterpretation:
             "summaryLines": list(self.summary_lines),
             "modifierSubjects": list(self.modifier_subjects),
             "baseStructure": self.base_structure,
+            "structuralEmbedding": self.structural_embedding,
             "leadRole": self.lead_role,
             "leadReason": self.lead_reason,
             "inputRuleIds": list(self.input_rule_ids),
@@ -966,6 +1056,14 @@ OPPOSED_DIMENSIONS: tuple[tuple[str, str, str], ...] = (
 TPL_REINFORCED = "Hai phần của trục này chỉ cùng một hướng — {theme} — qua {subjects}."
 TPL_MODIFIER_CONDITION = "Cách biểu hiện có điều kiện: {meaning}"
 TPL_PALACE_CONTRIBUTION = "Trong trục này, {palace} là {role}."
+#: §26 — what a period is fundamentally about, in life terms, before any modifier touches it. The
+#: ``{frame}`` is :data:`PALACE_FRAME`'s existing purpose copy for the palace the period is centred
+#: on, so this states the area of life without becoming a second answer to what that palace covers.
+TPL_PERIOD_DOMAIN = "{lead_in} xoay quanh {frame}."
+#: The dimension headline once :data:`TPL_PERIOD_DOMAIN` has already named the period. Saying
+#: "Giai đoạn hiện tại" twice in consecutive sentences reads as a stutter, and §32 asks a better
+#: hierarchy to make the reading shorter rather than longer.
+TPL_PERIOD_DIMENSIONS = "Trọng tâm nghiêng về {themes}."
 
 #: The suffix :func:`synthesize_axis` puts on a palace role so it reads correctly as a caption
 #: beneath the axis ("phần sức chủ động của trục này"). Inside :data:`TPL_PALACE_CONTRIBUTION` the
@@ -975,7 +1073,8 @@ _ROLE_SUFFIX = " của trục này"
 #: Every sentence this module composes rather than quotes. Published so the drift check can assert
 #: the complement — see :func:`fate_reader.reading_v2.structural_patterns`.
 SYNTHESIS_TEMPLATES: tuple[str, ...] = (
-    TPL_REINFORCED, TPL_MODIFIER_CONDITION, TPL_PALACE_CONTRIBUTION,
+    TPL_REINFORCED, TPL_MODIFIER_CONDITION, TPL_PALACE_CONTRIBUTION, TPL_PERIOD_DOMAIN,
+    TPL_PERIOD_DIMENSIONS,
 )
 
 
@@ -1095,8 +1194,17 @@ def synthesize_axis(chart: dict, axis_id: str,
         # Điền Trạch both lead over a Tràng Sinh stage that merely happens to sit on an earlier palace.
         # Palace order still breaks ties within the cores and within the non-cores, so "wealth opens
         # on Tài Bạch" holds whenever Tài Bạch itself carries the core.
+        #
+        # ``core_order`` sorts the domain core ahead of the structural core *inside* the core band.
+        # That is not a precedence between rival leads — both are kept, and neither can displace the
+        # other — it is the composition order the two roles imply: the identity says what the
+        # domain's mechanism is, and the embedding then says how central that mechanism is in the
+        # life. Stated the other way round the reader is told how important something is before
+        # being told what it is. Without this the order fell out of palace position, so an embedding
+        # on an earlier palace silently became the thesis of a domain defined somewhere else.
         core_rank = 0 if sr.is_core(firing) else 1
-        return (1 if _is_frame(firing) else 0, on_axis, core_rank,
+        core_order = 0 if sr.is_domain_core(firing) else 1
+        return (1 if _is_frame(firing) else 0, on_axis, core_rank, core_order,
                 palace_order.get(firing.palace, len(palace_order)), _priority(firing),
                 firing.rule_id)
 
@@ -1105,15 +1213,17 @@ def synthesize_axis(chart: dict, axis_id: str,
     # The engine emits a per-star firing only for Mệnh, so a non-Mệnh palace's resident chính tinh
     # structure is invisible here and a Tràng Sinh stage (Suy tại Quan Lộc) or a Tứ Hóa was leading
     # the thesis while the structure that *defines* the domain barely participated. When — and only
-    # when — the factor that would otherwise lead is not itself a core (a modifier, a frame, a
-    # transformation), we rebuild the missing ``DOMAIN_CORE`` firings from the same approved star
-    # content Mệnh uses and let them lead by their scope. A palace with no resident chính tinh (vô
-    # chính diệu, e.g. Tật Ách) yields no core, so its reading is left exactly as it was — which is
-    # what keeps the VCD health reading from regressing (§19).
-    core_leads = False
+    # when — no ``DOMAIN_CORE`` is present at all, we rebuild the missing firings from the same
+    # approved star content Mệnh uses and let them lead by their scope. A palace with no resident
+    # chính tinh (vô chính diệu, e.g. Tật Ách) yields no core, so its reading is left exactly as it
+    # was — which is what keeps the VCD health reading from regressing (§19).
+    #
+    # The gate asks for a **domain** core rather than any core, because a ``STRUCTURAL_CORE`` in the
+    # lead is not the domain's identity — it is how deeply that domain sits in the life, which is a
+    # different question and not a substitute answer. See :func:`synthesize_palace`.
     lead_reason = ""
     _provisional = sorted(leads, key=_lead_key)
-    if _provisional and not sr.is_core(_provisional[0]):
+    if _provisional and not any(sr.is_domain_core(f) for f in leads):
         existing = {(f.rule_id, f.palace) for f in leads}
         core_firings: list[pi.Firing] = []
         for palace in frame.palaces:
@@ -1122,16 +1232,27 @@ def synthesize_axis(chart: dict, axis_id: str,
                     core_firings.append(firing)
         if core_firings:
             leads = core_firings + leads
-            core_leads = True
-            lead_reason = sr.LEAD_REASON_RESIDENT_CORE
 
     ordered = sorted(leads, key=_lead_key)
+    core_leads = bool(ordered) and sr.is_core(ordered[0])
     substantive = [f for f in ordered if not _is_frame(f)]
     on_axis = [f for f in ordered if not f.palace or f.palace in palace_order]
     on_axis_substantive = [f for f in substantive
                            if not f.palace or f.palace in palace_order] or substantive
     on_axis_modifiers = [f for f in modifiers
                          if not f.palace or f.palace in palace_order] or modifiers
+
+    # A composed thesis is one that actually *contains* both halves, so the test is run over the
+    # inputs this axis will read — not over every firing that reached it. The career axis inherits
+    # Mệnh–Cục, a structural core sitting on Mệnh, which is off-axis here and never reaches the
+    # prose; calling that a composition would have recorded a contract the reading does not honour
+    # and quietly excused the axis from naming a reason.
+    composed_cores = core_leads and any(sr.is_domain_core(f) for f in on_axis_substantive) \
+        and any(sr.is_structural_core(f) for f in on_axis_substantive)
+    if composed_cores:
+        lead_reason = sr.LEAD_REASON_COMPOSED_CORES
+    elif core_leads:
+        lead_reason = sr.LEAD_REASON_RESIDENT_CORE
 
     # The *theme* is named from every input including the frames, and deliberately so. A frame rule's
     # dimensions say what the domain is about — phong cách làm việc, quan hệ với môi trường — and that
@@ -1175,7 +1296,14 @@ def synthesize_axis(chart: dict, axis_id: str,
         demoted_modifiers = [f for f in counter_pool if sr.is_timing_or_transformation(f)]
         counter_pool = [f for f in counter_pool
                         if not sr.is_timing_or_transformation(f)
-                        and f.subject_vi not in reinforcing]
+                        and (sr.is_structural_core(f) or f.subject_vi not in reinforcing)]
+    if composed_cores:
+        # The embedding is the second half of a composed thesis, not a candidate for the counterpart
+        # slot competing on equal terms with whatever else is on the axis. Hoisting it guarantees the
+        # reader is told what the domain is *and* how central it is, which is the whole point of
+        # composing the two cores instead of picking one.
+        counter_pool = [f for f in counter_pool if sr.is_structural_core(f)] + \
+                       [f for f in counter_pool if not sr.is_structural_core(f)]
     counter = ""
     for firing in counter_pool:
         text = _clean_sentence(_project_one(firing.rule.user_summary_vi, firing, axis_id))
@@ -1267,10 +1395,11 @@ def synthesize_axis(chart: dict, axis_id: str,
     # §11/§36 contract: record what the thesis was built on and why this factor led. When a core
     # leads, ``lead_reason`` is already set; when a modifier leads it must say why no core was
     # available, so the audit can require a named justification for every modifier-led section (§38).
-    lead_role = sr.role_for(base)
+    lead_role = sr.COMPOSED_CORE if composed_cores else sr.role_for(base)
     base_struct = sr.base_structure(chart, base.palace) if getattr(base, "palace", "") else ""
+    embedding = sr.structural_embedding(on_axis_substantive)
     if not lead_reason:
-        if lead_role in sr.CORE_ROLES:
+        if sr.is_core_lead(lead_role):
             lead_reason = sr.LEAD_REASON_RESIDENT_CORE
         elif any(not sr.resident_chinh_tinh(chart, p) and sr.is_vcd(chart, p)
                  for p in frame.palaces):
@@ -1296,6 +1425,7 @@ def synthesize_axis(chart: dict, axis_id: str,
         counterbalancing=counter_subjects,
         conditions_of_expression=conditions_of_expression,
         base_structure=base_struct,
+        structural_embedding=embedding,
         lead_role=lead_role,
         lead_reason=lead_reason,
         strength=(strengths[0] if strengths else ""),
@@ -1334,9 +1464,19 @@ def synthesize_palace(chart: dict, palace: str, axis_role: str = "") -> PalaceIn
     # rather than a resident core, rebuild the missing ``DOMAIN_CORE`` from this palace's resident
     # chính tinh and let it lead the drill-down. A vô chính diệu palace yields none, so its borrowed
     # -star reading is untouched (§19).
-    core_leads = False
+    #
+    # The gate is "no **domain** core is present", not "nothing core-ish leads", and that distinction
+    # is the whole of this correction. ``DOMAIN_CORE`` and ``STRUCTURAL_CORE`` answer different
+    # questions — *what is this domain's mechanism* versus *how deeply is this domain embedded in the
+    # life* — so a structural core standing at the front is not evidence that the domain's identity
+    # is already in the reading. It was not: at Phu Thê, Thân cư led and Phá Quân was never admitted
+    # at all, so the reading said the relationship is central and never said what kind of
+    # relationship mechanism the chart actually carries. Reading the gate on the domain core alone
+    # admits both, and :data:`SCOPE_PRIORITY` then composes them identity-first with the embedding
+    # immediately after.
+    composed_cores = False
     lead_reason = ""
-    if ordered and not sr.is_core(ordered[0]):
+    if ordered and not any(sr.is_domain_core(f) for f in leads):
         existing = {(f.rule_id, f.palace) for f in leads}
         core_firings = [f for f in sr.domain_core_firings(chart, palace)
                         if (f.rule_id, f.palace) not in existing]
@@ -1344,8 +1484,16 @@ def synthesize_palace(chart: dict, palace: str, axis_role: str = "") -> PalaceIn
             leads = core_firings + leads
             ordered = sorted(leads, key=lambda f: (1 if _is_frame(f) else 0, _priority(f),
                                                    f.rule_id))
-            core_leads = True
-            lead_reason = sr.LEAD_REASON_RESIDENT_CORE
+    # A core led — natively or after the rebuild above. This is what licenses the demotion of timing
+    # and transformation modifiers out of the body and into a condition (§12): they say *how* the
+    # structure expresses, so they may only be read once the structure has been stated.
+    core_leads = bool(ordered) and sr.is_core(ordered[0])
+    composed_cores = core_leads and any(sr.is_domain_core(f) for f in leads) \
+        and any(sr.is_structural_core(f) for f in leads)
+    if composed_cores:
+        lead_reason = sr.LEAD_REASON_COMPOSED_CORES
+    elif core_leads:
+        lead_reason = sr.LEAD_REASON_RESIDENT_CORE
     substantive = [f for f in ordered if not _is_frame(f)]
     dims = _ordered_dimensions(leads, key=lambda f: (1 if _is_frame(f) else 0, _priority(f)))
     # A drill-down speaks in its palace's own domain. Tật Ách's card carried "khả năng tích lũy và
@@ -1374,6 +1522,13 @@ def synthesize_palace(chart: dict, palace: str, axis_role: str = "") -> PalaceIn
     if core_leads:
         demoted_modifiers = [f for f in rest if sr.is_timing_or_transformation(f)]
         rest = [f for f in rest if not sr.is_timing_or_transformation(f)]
+    if composed_cores:
+        # The composition contract: identity, then embedding, then everything else. ``rest`` is in
+        # scope-priority order, which puts a Tràng Sinh stage ahead of Mệnh–Cục, so without this the
+        # structural core could be pushed past the two-sentence body budget by a factor that only
+        # says *how* the structure expresses. The embedding is half the thesis; it is not optional.
+        rest = [f for f in rest if sr.is_structural_core(f)] + \
+               [f for f in rest if not sr.is_structural_core(f)]
     for firing in rest[:2]:
         text = _clean_sentence(_project_one(firing.rule.user_summary_vi, firing, axis_id))
         if text and text not in parts and not is_methodology(text):
@@ -1399,10 +1554,11 @@ def synthesize_palace(chart: dict, palace: str, axis_role: str = "") -> PalaceIn
     summary_lines = _readable(_project_one(f.rule.user_summary_vi, f, axis_id)
                               for f in (substantive or ordered)[:2])
 
-    lead_role = sr.role_for(lead)
+    lead_role = sr.COMPOSED_CORE if composed_cores else sr.role_for(lead)
     base_struct = sr.base_structure(chart, palace)
+    embedding = sr.structural_embedding(leads)
     if not lead_reason:
-        if lead_role in sr.CORE_ROLES:
+        if sr.is_core_lead(lead_role):
             lead_reason = sr.LEAD_REASON_RESIDENT_CORE
         elif sr.is_vcd(chart, palace):
             lead_reason = sr.LEAD_REASON_VCD
@@ -1420,6 +1576,7 @@ def synthesize_palace(chart: dict, palace: str, axis_role: str = "") -> PalaceIn
         summary_lines=summary_lines,
         modifier_subjects=_dedupe(f.subject_vi for f in (demoted_modifiers + list(modifiers))),
         base_structure=base_struct,
+        structural_embedding=embedding,
         lead_role=lead_role,
         lead_reason=lead_reason,
         input_rule_ids=tuple(dict.fromkeys(f.rule_id for f in ordered + modifiers)),

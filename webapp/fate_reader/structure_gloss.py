@@ -250,3 +250,66 @@ def line(text: str, meaning: str) -> str:
     if not head:
         return body
     return f"{head}. {body}" if body else f"{head}."
+
+
+# --- §23: the same flank, said twice -------------------------------------------------------------
+#
+# The engine approves a flank twice — once keyed on the palace (``… tạo thế giáp tại cung Thiên Di
+# (Ngọ)``) and once on the branch underneath it (``… giáp địa chi Ngọ``). Both are canonical and both
+# belong in the technical evidence, but they are **one configuration**, and 1.4 listed both: six
+# lines for three structures, the second three adding nothing a reader can act on. Level 2 renders it
+# once.
+#
+# ``FLANK_AT_BRANCH_RESTATED`` was the earlier, softer answer — label the duplicate rather than drop
+# it. It is kept, because a branch flank whose palace twin is *not* in the same list is still a
+# restatement worth wording as one, and that is a different case from a duplicate.
+
+#: ``Kình Dương – Đà La tạo thế giáp tại cung Thiên Di (Ngọ)`` → the stars, before the geometry word.
+_STARS_BEFORE_PALACE_FLANK = " tạo thế giáp"
+#: ``Kình Dương – Đà La giáp địa chi Ngọ`` → the same stars, before the branch-keyed geometry word.
+_STARS_BEFORE_BRANCH_FLANK = " giáp địa chi"
+
+
+def _stars(text: str, marker: str) -> str:
+    head = (text or "").split(marker, 1)[0]
+    return " ".join(head.split()).casefold()
+
+
+def palace_flank_index(structures) -> dict[tuple[str, str], str]:
+    """``{(stars, branch): palace}`` for the palace-level flanks in ``structures``.
+
+    Keyed on the **star pair as well as the branch**, unlike :func:`palace_by_branch`. That is the
+    whole difference between "word this as a restatement" and "do not render this": two different
+    star pairs can flank the same branch, and dropping one of them because the other was already
+    listed would be losing a structure rather than deduplicating a representation of one.
+    """
+    out: dict[tuple[str, str], str] = {}
+    for kind, text in structures:
+        if kind != claims_mod.KIND_DESCRIPTIVE:
+            continue
+        text = " ".join((text or "").split())
+        if _SAME_PALACE_MARKER in text or _STARS_BEFORE_PALACE_FLANK not in text:
+            continue
+        match = _BRANCH_IN_PARENS.search(text)
+        palace = _palace(text)
+        if match and palace:
+            key = (_stars(text, _STARS_BEFORE_PALACE_FLANK), match.group(1).strip())
+            out.setdefault(key, palace)
+    return out
+
+
+def restates_palace_flank(kind: str, text: str, flank_index: dict[tuple[str, str], str]) -> str:
+    """The palace whose flank line already says this, or ``""`` when this line says something new.
+
+    A non-empty answer means ``text`` is the branch-keyed spelling of a configuration the same list
+    already stated by palace — the §23 duplication. It is a *representation* duplicate, never a
+    semantic one, which is why suppressing it is not a deletion: the dropped clause is still in the
+    claim trace, and the surviving line names the identical stars, geometry and place.
+    """
+    if kind != claims_mod.KIND_FLANK or not flank_index:
+        return ""
+    text = " ".join((text or "").split())
+    branch = _branch(text)
+    if not branch or _STARS_BEFORE_BRANCH_FLANK not in text:
+        return ""
+    return flank_index.get((_stars(text, _STARS_BEFORE_BRANCH_FLANK), branch), "")

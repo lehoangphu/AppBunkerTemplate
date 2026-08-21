@@ -55,7 +55,7 @@ def _section_from_firings(section_id: str, domain: str, chart: dict, palaces: tu
     """Bucket ``firings`` by role and merge in the relational roles the synthesis assigned."""
     buckets = sr.categorize(firings)
     lead_ids: list[str]
-    if getattr(interp, "lead_role", "") in sr.CORE_ROLES:
+    if sr.is_core_lead(getattr(interp, "lead_role", "")):
         lead_ids = _ids(buckets[sr.DOMAIN_CORE]) or _ids(buckets[sr.STRUCTURAL_CORE])
     else:
         # Whatever actually led the prose: the first non-frame factor by the §10 order, and only the
@@ -72,6 +72,7 @@ def _section_from_firings(section_id: str, domain: str, chart: dict, palaces: tu
         "section_id": section_id,
         "domain": domain,
         "base_structure": base or getattr(interp, "base_structure", ""),
+        "structural_embedding": getattr(interp, "structural_embedding", ""),
         "domain_core_factors": _ids(buckets[sr.DOMAIN_CORE]),
         "structural_core_factors": _ids(buckets[sr.STRUCTURAL_CORE]),
         "lead_factor_ids": lead_ids,

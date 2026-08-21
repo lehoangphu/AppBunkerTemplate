@@ -81,7 +81,7 @@ def _resident_core_exists(chart: dict, section: dict) -> bool:
 
 
 def _lead_is_core(section: dict) -> bool:
-    return section["lead_role"] in sr.CORE_ROLES
+    return sr.is_core_lead(section["lead_role"])
 
 
 # --- §37 detectors, on the fixture -------------------------------------------------------------------
@@ -142,7 +142,7 @@ def run_fixture_detectors(chart: dict) -> None:
     # (h) 1.1 (SELF) is led by the person's own structure, not an unrelated domain fact.
     self_sec = by_id.get(ps.AXIS_SELF, {})
     check(6, "1.1 is led by the person's own structure, not an unrelated domain fact (§37h)",
-          self_sec.get("lead_role") in sr.CORE_ROLES,
+          sr.is_core_lead(self_sec.get("lead_role", "")),
           f"SELF lead_role={self_sec.get('lead_role')}")
 
     # (i) a period explains its domain before its modifiers.
@@ -180,7 +180,7 @@ def _period_domain_before_modifier(chart: dict, fr_periods) -> tuple[bool, str]:
 def run_career_canary(chart: dict) -> None:
     axis = ps.synthesize_axis(chart, ps.AXIS_CAREER)
     check(10, "Career is led by the resident domain core, not a Tràng Sinh stage",
-          axis.lead_role in sr.CORE_ROLES and axis.lead_reason == sr.LEAD_REASON_RESIDENT_CORE,
+          sr.is_core_lead(axis.lead_role) and axis.lead_reason == sr.LEAD_REASON_RESIDENT_CORE,
           f"lead_role={axis.lead_role} reason={axis.lead_reason!r}")
     check(11, "Career base_structure names the resident Quan Lộc structure",
           "Tử Vi" in axis.base_structure and "Thiên Tướng" in axis.base_structure,
@@ -194,7 +194,7 @@ def run_career_canary(chart: dict) -> None:
     pal = ps.synthesize_palace(chart, "Quan Lộc",
                                axis_role=dict(axis.palace_roles).get("Quan Lộc", ""))
     check(13, "Quan Lộc drill-down is led by its resident core",
-          pal.lead_role in sr.CORE_ROLES
+          sr.is_core_lead(pal.lead_role)
           and pal.lead_reason == sr.LEAD_REASON_RESIDENT_CORE,
           f"lead_role={pal.lead_role} reason={pal.lead_reason!r}")
     check(14, "Quan Lộc keeps Suy as a named modifier, not the thesis",
@@ -202,8 +202,80 @@ def run_career_canary(chart: dict) -> None:
           f"modifier_subjects={list(pal.modifier_subjects)}")
 
 
-# --- VCD Health non-regression (§19) -----------------------------------------------------------------
+# --- Composed cores: domain identity × structural embedding ------------------------------------------
 
+
+def run_composed_core_canary(chart: dict) -> None:
+    """A palace holding **both** a resident chính tinh and a structural core must read both.
+
+    The defect: the rebuild gate asked "does a core already lead?", and a ``STRUCTURAL_CORE`` in the
+    lead answered yes — so at Phu Thê, Thân cư led and the resident Phá Quân was never admitted at
+    all. The reading said the relationship is central to the life and never said what kind of
+    relationship mechanism the chart carries. The two roles answer different questions and are
+    composed, not ranked: identity first, then how central that identity is.
+
+    Asserted generally, over every palace on the chart — not against Phá Quân or Thân cư by name.
+    """
+    composed_palaces = []
+    for palace in ps.PALACE_FRAME:
+        firings = pi.firings_for_palace(chart, palace)
+        has_structural = any(sr.is_structural_core(f) for f in firings)
+        has_domain = bool(sr.resident_chinh_tinh(chart, palace))
+        if has_structural and has_domain:
+            composed_palaces.append(palace)
+
+    check(15, "at least one palace carries both a domain core and a structural core (canary is live)",
+          bool(composed_palaces), f"palaces={composed_palaces}")
+
+    missing_identity, missing_embedding, wrong_order = [], [], []
+    for palace in composed_palaces:
+        pal = ps.synthesize_palace(chart, palace)
+        firings = list(pi.firings_for_palace(chart, palace)) + \
+            list(sr.domain_core_firings(chart, palace))
+        identity = [f for f in firings if sr.is_domain_core(f)]
+        embedding = [f for f in firings if sr.is_structural_core(f)]
+        text = pal.core_theme
+        id_sentences = [ps._clean_sentence(ps._project_one(f.rule.user_summary_vi, f,
+                                                           ps.dp.AXIS_FOR_PALACE.get(palace, "")))
+                        for f in identity]
+        emb_sentences = [ps._clean_sentence(ps._project_one(f.rule.user_summary_vi, f,
+                                                            ps.dp.AXIS_FOR_PALACE.get(palace, "")))
+                         for f in embedding]
+        id_hit = [s for s in id_sentences if s and s in text]
+        emb_hit = [s for s in emb_sentences if s and s in text]
+        if not id_hit:
+            missing_identity.append(palace)
+        if not emb_hit:
+            missing_embedding.append(palace)
+        if id_hit and emb_hit and text.index(id_hit[0]) > text.index(emb_hit[0]):
+            wrong_order.append(palace)
+
+    check(16, "a composed palace states its domain mechanism AND its structural centrality",
+          not missing_identity and not missing_embedding,
+          f"missing identity: {missing_identity}, missing embedding: {missing_embedding}"
+          if (missing_identity or missing_embedding)
+          else f"both stated in {len(composed_palaces)} palace(s)")
+
+    check(17, "the identity is stated before the embedding (DOMAIN × STRUCTURAL composition order)",
+          not wrong_order,
+          f"embedding precedes identity: {wrong_order}" if wrong_order else "identity first")
+
+    check(18, "a composed section records the composed lead role and its named reason",
+          all(ps.synthesize_palace(chart, p).lead_role == sr.COMPOSED_CORE
+              and ps.synthesize_palace(chart, p).lead_reason == sr.LEAD_REASON_COMPOSED_CORES
+              for p in composed_palaces),
+          f"roles={[ps.synthesize_palace(chart, p).lead_role for p in composed_palaces]}")
+
+    # Neither core is imposed over the other: a palace with only one of the two must NOT be
+    # reported as composed, or the contract would be a label rather than a description.
+    mislabelled = [p for p in ps.PALACE_FRAME
+                   if p not in composed_palaces
+                   and ps.synthesize_palace(chart, p).lead_role == sr.COMPOSED_CORE]
+    check(19, "no section claims a composition it does not contain",
+          not mislabelled, f"mislabelled: {mislabelled}" if mislabelled else "0 mislabelled")
+
+
+# --- VCD Health non-regression (§19) -----------------------------------------------------------------
 
 def run_health_non_regression(chart: dict) -> None:
     check(20, "Tật Ách is vô chính diệu and is not given a resident core (§19)",
@@ -317,6 +389,7 @@ def main() -> int:
     chart = build_chart()
     run_fixture_detectors(chart)
     run_career_canary(chart)
+    run_composed_core_canary(chart)
     run_health_non_regression(chart)
     run_interaction_quality(chart)
     run_cross_chart(max(args.charts, 24), args.seed)
