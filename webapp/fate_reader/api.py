@@ -69,6 +69,7 @@ _MSG = {
         "day": "Ngày sinh phải từ 1 đến 31.",
         "year": f"Năm sinh phải từ {_MIN_YEAR} đến {_MAX_YEAR}.",
         "hour": "Giờ sinh phải từ 0 đến 23.",
+        "minute": "Phút sinh phải từ 0 đến 59.",
         "need_login": "Vui lòng đăng nhập để lưu lá số.",
         "need_name": "Vui lòng đặt tên cho bộ lá số.",
         "save_off": "Chức năng lưu chưa sẵn sàng.",
@@ -102,6 +103,7 @@ _MSG = {
         "day": "Birth day must be between 1 and 31.",
         "year": f"Birth year must be between {_MIN_YEAR} and {_MAX_YEAR}.",
         "hour": "Birth hour must be between 0 and 23.",
+        "minute": "Birth minute must be between 0 and 59.",
         "need_login": "Please sign in to save your chart.",
         "need_name": "Please give this chart a name.",
         "save_off": "Saving is not available right now.",
@@ -2103,13 +2105,31 @@ def _chart_attachment(chart) -> list[dict]:
 
 
 def _read_birth(data: dict, lang: str = "vi") -> tuple[dict, str]:
-    """Validate and normalise the posted birth data into ints + a gender string."""
+    """Validate and normalise the posted birth data into ints + a gender string.
+
+    ``minute`` is **optional and defaults to 0**, which is what lets every caller that predates it —
+    a chart saved before the field existed, the legacy ``index.html`` intake, an older cached page
+    still running the previous script — keep working unchanged rather than start failing validation.
+
+    It is carried, echoed and stored, but deliberately **not** passed to :func:`tuvi.build_chart`:
+    the giờ is a two-hour branch whose boundaries fall on whole hours, so no minute inside an hour
+    can move it. Feeding it to the cast would therefore change nothing in the chart while changing
+    every provenance stamp and cache key that is computed from one — an invalidation with no
+    astrology behind it. The minute exists so the reading can print the birth time the reader
+    actually entered; see ``fate_reader.md``.
+    """
     msg = _MSG.get(lang, _MSG["vi"])
     try:
         day = int(data.get("day"))
         month = int(data.get("month"))
         year = int(data.get("year"))
         hour = int(data.get("hour"))
+    except (TypeError, ValueError):
+        return {}, msg["birth_nan"]
+
+    raw_minute = data.get("minute")
+    try:
+        minute = 0 if raw_minute in (None, "") else int(raw_minute)
     except (TypeError, ValueError):
         return {}, msg["birth_nan"]
 
@@ -2129,5 +2149,10 @@ def _read_birth(data: dict, lang: str = "vi") -> tuple[dict, str]:
         return {}, msg["year"]
     if not (0 <= hour <= 23):
         return {}, msg["hour"]
+    if not (0 <= minute <= 59):
+        return {}, msg["minute"]
 
-    return {"day": day, "month": month, "year": year, "hour": hour, "gender": gender}, ""
+    return {
+        "day": day, "month": month, "year": year,
+        "hour": hour, "minute": minute, "gender": gender,
+    }, ""

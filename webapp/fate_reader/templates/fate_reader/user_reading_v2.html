@@ -46,12 +46,30 @@
                  min="1900" max="2100" value="1987" required autocomplete="off" />
         </label>
       </div>
-      <div class="fru-form-row">
-        <label class="fru-field">
-          <span class="fru-label">Giờ sinh</span>
-          <input class="fru-input" id="fru-hour" name="hour" type="number" inputmode="numeric"
-                 min="0" max="23" value="10" required autocomplete="off" />
-        </label>
+      {# Two controls in one third of a 390px screen do not fit — measured, not guessed: the pair
+         rendered 35px wide each and the minute showed no digits at all. So this row carries two
+         fields, not three, and Năm xem moves down to sit under Năm. #}
+      <div class="fru-form-row fru-form-row-time">
+        {# Giờ sinh is one field with two controls. The minute exists because a birth at 10:30
+           entered as "10" silently loses half an hour the reader was never asked for — and while
+           the giờ (2-hour branch) the chart is cast from cannot change within an hour, what the
+           reading prints back as the birth time can, and did, disagree with the birth certificate.
+           A <select> rather than a number input: on a phone it opens a wheel, not a keyboard. #}
+        <div class="fru-field" role="group" aria-labelledby="fru-time-label">
+          <span class="fru-label" id="fru-time-label">Giờ sinh</span>
+          <div class="fru-time">
+            <input class="fru-input fru-time-hour" id="fru-hour" name="hour" type="number"
+                   inputmode="numeric" min="0" max="23" value="10" required autocomplete="off"
+                   aria-label="Giờ sinh — giờ" />
+            <span class="fru-time-sep" aria-hidden="true">:</span>
+            <select class="fru-input fru-time-minute" id="fru-minute" name="minute"
+                    aria-label="Giờ sinh — phút">
+              {% for m in range(60) %}
+              <option value="{{ m }}"{% if m == 0 %} selected{% endif %}>{{ "%02d"|format(m) }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
         <label class="fru-field">
           <span class="fru-label">Giới tính</span>
           <select class="fru-input" id="fru-gender" name="gender">
@@ -59,6 +77,8 @@
             <option value="nam">Nam</option>
           </select>
         </label>
+      </div>
+      <div class="fru-form-row">
         <label class="fru-field">
           <span class="fru-label">Năm xem</span>
           <input class="fru-input" id="fru-view-year" name="viewYear" type="number"

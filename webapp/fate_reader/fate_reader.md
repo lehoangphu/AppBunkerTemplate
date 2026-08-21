@@ -1,7 +1,8 @@
 # Fate Reader — rebuild spec
 
 An interactive Vietnamese **tử vi** (Tử Vi Đẩu Số / Zi Wei Dou Shu) reader. A user enters their birth
-date, hour and gender — by typing or by voice — confirms or edits it, then gets a computed twelve-
+date, time (hour **and** minute) and gender — by typing or by voice — confirms or edits it, then gets
+a computed twelve-
 palace chart with a plain-language summary to verify it is theirs, an AI reading that summarises six
 life aspects and expands each to a deep detailed interpretation, a reading of every đại vận, and an
 "Đối thoại với AI" panel to ask questions about the chart.
@@ -106,7 +107,7 @@ webapp/tools/
   check_fate_reader_board.py        # dev-only: 0.3 is a lá số and every label on it is the ENGINE's. Asserts the form (12 branches, one per cell, middle four free for the thiên bàn) and then the two geometries the board exists for, against the engine's own answers: the cell opposite Mệnh is its xungPalace and the cells at 120° are its tamHopPalaces. Then palace / Th.n / đại vận age / ĐV. / vòng Tràng Sinh are each compared with the chart they came from, every star is checked to belong to its palace, and every element and cát/hung is compared against star_traits.lookup() so the board can neither invent a colour nor drift from the stored catalogue (a star with no element FAILS). Then the columns: cát left / hung right with nothing misfiled, lưu tinh after the natal ones, the vòng Tràng Sinh only in the foot strip. With a base URL it also drives the page (needs FATE_READER_READING_STRUCTURE_V2=1 on that server): 12 cells, 12 two-column blocks, no star name without a frv2-el-* class, 12 coloured cung elements, no cell overflowing its track, 12 ages, the board scrolling rather than fitting 390px, the legend present, no page errors
   check_fate_reader_loading.py      # dev-only (Playwright, not in requirements.txt): the LOADING regression — that a reading load is a named, moving checklist rather than a spinner. STRUCTURE-AWARE: reads readingStructure.structure from /config and drives whichever page is actually served (V1 or V2), because asserting V1's selectors while V2 was authoritative made this file green against a page no reader was given. Drives a real load at 390x844 and asserts the whole plan is named while the first call is still in flight, no label names an internal stage (57), chart runs before reading, NEVER more than one entry is in progress at once, the box reaches the reading still carrying its ticks, every entry settles, the count climbs, the box goes only after the last entry moves, a level-2 detail click and a đại vận tick each produce a named step that settles (V2), the level-3 step is named after its card and reaches ready, the saved-profile route still builds one in BOTH clients (V2 has that doorway too, since READING_STRUCTURE_V2 shipped without it), and neither client assigns a bare "Đang tải…" anywhere. Records transitions with a MutationObserver, because the section entries settle in milliseconds and any sampler catches the list mid-cascade and calls a perfect load broken
   check_fate_reader_user_profiles.py # dev-only: the SAVED-PROFILE guard — that a signed-in reader can still keep a chart and get it back. Runs control by control over EVERY layout /fate_reader/ can serve (LAYOUTS), on the HTML the app actually serves for each, first asserting the page really is that layout; then the client is checked to drive the /api/saved endpoints that already existed rather than a second API of its own, and a live round trip proves the ownership rule — 401 signed out, 404 for a second account on open/rename/delete. Written because a presentation cutover removed this capability without removing any code, twice; made layout-agnostic after a third cutover removed it while this very guard passed, because it had pinned its own flag
-  fate_reader_user_content_pass.py  # dev-only: the USER_READING_V2 audit package — the interpretation coverage matrix DERIVED from claims.claim_class / interpretation_publishable (never from prose), the level 1 and level 2 content audits, the methodology move map (moved-from AND landed-in, because only the pair means it was moved rather than deleted), the Nói gọn and Bát Tự copy audits, the semantic diff, the N-chart sweep, and a COMPUTED verdict answering §22's bottleneck question. --baseline reads the V1 measurement so the before/after table is two measurements rather than one and a memory
+    check_fate_reader_birth_minute.py # dev-only: the BIRTH-MINUTE guard — that the birth time can still be entered to the minute, and that the minute survives the round trip. Runs over EVERY layout /fate_reader/ can serve: the control exists, all 60 minutes are offered, it is grouped into the Giờ sinh field, the hour input keeps its id (every Playwright guard here fills #fru-hour), and its row is two fields wide rather than three — measured, because at a third of a 390px row the minute rendered with no digits visible. Then the server: accepted, echoed, defaulted to 0 when absent or "", 400 outside 0–59 and on nonsense, never a 500. The last check is the invariant the whole design rests on — two casts differing only by minute must be byte-identical, because a giờ boundary falls on a whole hour; if that ever fails the minute has become an astrology input and every cached reading and provenance stamp keyed on a chart is wrong rather than stale  fate_reader_user_content_pass.py  # dev-only: the USER_READING_V2 audit package — the interpretation coverage matrix DERIVED from claims.claim_class / interpretation_publishable (never from prose), the level 1 and level 2 content audits, the methodology move map (moved-from AND landed-in, because only the pair means it was moved rather than deleted), the Nói gọn and Bát Tự copy audits, the semantic diff, the N-chart sweep, and a COMPUTED verdict answering §22's bottleneck question. --baseline reads the V1 measurement so the before/after table is two measurements rather than one and a memory
   fate_reader_user_content_baseline.py # dev-only: measures USER_READING_V1's levels 1–2 with the V2 detector, run inside a detached worktree at the commit that shipped V1. Holds the detector constant and varies only the content, which is the only way the before/after table means anything
   fate_reader_user_content_screenshots.py # dev-only: the six §20 review screenshots and the browser-side acceptance counts. Not redundant with the server-side pass — the model is what the lint reads, the page is what a reader's eyes land on — and it asserts its own marker list is a SUBSET of user_copy.METHODOLOGY_MARKERS so the two cannot drift
   fate_reader_ux_screenshots.py     # dev-only: the seventeen-screenshot UX review package and the first-load visual metrics (visible lines, technical panels expanded, interactions to each destination)
@@ -611,8 +612,10 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 
 ### `POST /api/chart`
 
-Body: `{ "day": int, "month": int, "year": int, "hour": 0–23, "gender": "nam"|"nữ", "viewYear"?: int }`.
-Validates ranges (year 1900–2100) and normalises gender. `viewYear` (optional) selects the year whose
+Body: `{ "day": int, "month": int, "year": int, "hour": 0–23, "minute"?: 0–59, "gender": "nam"|"nữ", "viewYear"?: int }`.
+Validates ranges (year 1900–2100) and normalises gender. `minute` is **optional and defaults to 0**
+(see [The birth minute](#the-birth-minute--captured-carried-and-deliberately-not-cast-from)); it is
+echoed back in `birth` and never reaches the cast. `viewYear` (optional) selects the year whose
 lưu tinh are placed and defaults to the current civil year. Returns the full chart object: `lunar`,
 `cuc`/`cucName`, `menh`, `than`, `palaces[]` (each with `name`, `branchName`, `can`, `daiHan`
 `{index, startAge, endAge}`, `stars[]` of `{name, kind, bright?}` where `kind` ∈
@@ -637,6 +640,41 @@ casting configuration and disclosures the chart was produced under (see
 [Ruleset & disclosures](#ruleset--disclosures)) — and `tuHoaVariance`, the Mậu/Canh/Nhâm school choice
 behind the natal tứ hóa, empty on the other seven stems (`daiVan[]` and `luuNien` each carry their own
 `tuHoaVariance` for the same reason).
+
+### The birth minute — captured, carried, and deliberately not cast from
+
+The intake form asks for the birth time as **hour and minute** (`#fru-hour` + `#fru-minute`, a
+`<select>` of 00–59), on both layouts the route can serve. It used to ask for the hour alone, so a
+reader born at 10:30 could only say "10": the half hour was not rounded or warned about, it was
+never asked for, and the reading then printed the time back as `Giờ Tỵ` with nothing in it the
+reader could check against a birth certificate.
+
+**The minute is not an astrology input, and must not become one.** A giờ is a two-hour branch whose
+boundaries fall on whole hours (`timeBasis: civil`, `dayBoundary: 00:00` above), so no minute inside
+an hour can move it. It is therefore validated and carried, but **never passed to
+`tuvi.build_chart`**:
+
+| Where | What happens to it |
+| ----- | ------------------ |
+| `POST /api/chart` | `_read_birth` accepts `minute`, defaults it to `0` when absent or `""`, rejects outside 0–59 with a 400 (`Phút sinh phải từ 0 đến 59.`), and echoes it in `birth` |
+| `tuvi.build_chart` | Not passed. The cast is **byte-identical** with any minute — `check_fate_reader_birth_minute.py` asserts exactly that |
+| `POST /api/saved` | Stored, because the whole `birth` object is the JSON that a saved profile is re-cast from |
+| The page | `clockLabel()` / `hourText()` in both clients print `10:30 · Giờ Tỵ` in the identity line and in Khối 0's *Giờ sinh* row |
+
+Feeding it to the cast would change nothing in the chart while changing every provenance stamp and
+cache key computed from one — an invalidation with no astrology behind it. That is also why
+`overviewId()` (the client's reading-cache key) deliberately does **not** include the minute, while
+`exportKey()` — the identity of what is *on screen* — does.
+
+Two compatibility properties are load-bearing, and both are checked:
+
+- **A request with no `minute` still casts.** The legacy `index.html` intake, a cached page still
+  running yesterday's script and every profile saved before this shipped all post none.
+- **Opening a saved profile sets the select explicitly**, including to `00`. Skipping a falsy value —
+  which is what the surrounding `fillForm` loop does — would leave the previous chart's minute in the
+  control and silently change the birth time of a profile the reader only opened.
+
+Guard: `python webapp\tools\check_fate_reader_birth_minute.py` (33 checks, no database, no browser).
 
 ### Ruleset & disclosures
 

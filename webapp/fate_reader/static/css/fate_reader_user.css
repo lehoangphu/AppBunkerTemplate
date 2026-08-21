@@ -104,6 +104,39 @@
   min-height: 44px;
 }
 
+/* Birth time — hour and minute inside one grid cell, so adding the minute did not cost the form
+ * its grid. `min-width: 0` is load-bearing: a flex item's default `min-width: auto` is the
+ * intrinsic width of a number input, which is wider than its share of a narrow screen, so without
+ * it the pair overflows the card instead of shrinking. */
+.fru-time {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.fru-time .fru-input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding-left: 0.5rem;
+  padding-right: 0.35rem;
+}
+
+.fru-time-sep {
+  flex: 0 0 auto;
+  font-weight: 700;
+  color: var(--fru-ink-faint);
+}
+
+/* Two fields on this row rather than three. Measured on a 390px viewport: at a third of the row the
+ * hour and the minute came out 35px each and the minute rendered with no digits visible at all —
+ * a chooser you cannot read the value of is not a chooser. Năm xem drops to the next row, where it
+ * lines up under Năm. */
+.fru-form-row-time {
+  grid-template-columns: 1.15fr 1fr;
+}
+
 .fru-submit,
 .fru-btn {
   font-size: 1rem;

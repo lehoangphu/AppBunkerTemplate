@@ -653,6 +653,10 @@
     set("fru-month", birth.month);
     set("fru-year", birth.year);
     set("fru-hour", birth.hour);
+    // A profile saved before the minute existed has no `minute`, so it must land on 00 rather than
+    // keep whatever the previous chart left in the select — a stale 30 here would silently change
+    // the birth time of a chart the reader only opened.
+    set("fru-minute", birth.minute || 0);
     set("fru-view-year", birth.viewYear);
     if (birth.gender) $("fru-gender").value = birth.gender;
   }
@@ -802,7 +806,7 @@
       // Only when the two above are unavailable — an older payload, or a lunar date whose solar
       // date could not be recovered. Never both, or the dates appear twice.
       ["Ngày sinh", (birth.solarDate || birth.lunarDate) ? "" : birth.birthLine],
-      ["Giờ sinh", birth.hourLine],
+      ["Giờ sinh", hourText(birth.hourLine)],
       ["Năm đang xem", birth.viewingYearLabel],
     ].forEach(([label, value]) => {
       if (!value) return;
@@ -1616,7 +1620,8 @@
 
     const identity = (payload.khoi0 || {}).birth || {};
     $("fru-identity-sub").textContent =
-      [identity.birthLine, identity.hourLine, identity.genderLabel].filter(Boolean).join(" · ");
+      [identity.birthLine, hourText(identity.hourLine), identity.genderLabel]
+        .filter(Boolean).join(" · ");
 
     const host = $("frv2-parts");
     host.textContent = "";
@@ -1988,8 +1993,6 @@
   // document is still composed on the server from the chart — the browser chooses the subset, never
   // the content, exactly as `sections: []` has always said.
 
-  function pad2(n) { return (n < 10 ? "0" : "") + n; }
-
   /** True while every ancestor up to the reading is unhidden — i.e. the reader can see this. */
   function onScreen(node) {
     for (let el = node; el && el !== document.body; el = el.parentElement) {
@@ -2031,7 +2034,29 @@
   function exportKey() {
     const b = state.birth;
     if (!b) return "";
-    return [b.year, b.month, b.day, b.hour, b.gender, b.viewYear].join("|");
+    return [b.year, b.month, b.day, b.hour, b.minute || 0, b.gender, b.viewYear].join("|");
+  }
+
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+  /**
+   * The birth time as the reader entered it — "10:30".
+   *
+   * The cast chart carries only the giờ (the two-hour branch), because that is all the astrology
+   * uses: a branch boundary falls on a whole hour, so no minute can move it. The reader's own clock
+   * time is therefore not recoverable from the chart, and printing only "Giờ Tỵ" back at someone
+   * who typed 10:30 reads as the app having discarded what they entered. Empty when there is no
+   * birth on screen yet, so every caller can join it away.
+   */
+  function clockLabel() {
+    const b = state.birth;
+    if (!b || typeof b.hour !== "number" || isNaN(b.hour)) return "";
+    return pad2(b.hour) + ":" + pad2(Number(b.minute) || 0);
+  }
+
+  /** "10:30 · Giờ Tỵ" — the entered time and the branch it falls in, either alone if only one. */
+  function hourText(hourLine) {
+    return [clockLabel(), hourLine].filter(Boolean).join(" · ");
   }
 
   function pdfFileName() {
@@ -2550,6 +2575,7 @@
       month: Number($("fru-month").value),
       year: Number($("fru-year").value),
       hour: Number($("fru-hour").value),
+      minute: Number(($("fru-minute") || {}).value || 0),
       gender: $("fru-gender").value,
       viewYear: Number($("fru-view-year").value) || new Date().getFullYear(),
     };

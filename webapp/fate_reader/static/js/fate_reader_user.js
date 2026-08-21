@@ -291,7 +291,7 @@
   function renderIdentity(reading) {
     var id = reading.identity;
     text(el.identityTitle, id.title);
-    var sub = [id.genderLabel, id.birthLine, id.hourLine].filter(Boolean).join(" · ");
+    var sub = [id.genderLabel, id.birthLine, hourText(id.hourLine)].filter(Boolean).join(" · ");
     text(el.identitySub, sub);
 
     clear(el.identityFacts);
@@ -1187,7 +1187,24 @@
   function exportKey() {
     var b = state.birth;
     if (!b) return "";
-    return [b.year, b.month, b.day, b.hour, b.gender, b.viewYear].join("|");
+    return [b.year, b.month, b.day, b.hour, b.minute || 0, b.gender, b.viewYear].join("|");
+  }
+
+  /**
+   * The birth time as the reader entered it — "10:30". Empty until a chart is on screen.
+   *
+   * The chart itself only carries the giờ (the two-hour branch), because that is all the astrology
+   * uses; the clock time the reader typed is not recoverable from it, so it is carried here.
+   */
+  function clockLabel() {
+    var b = state.birth;
+    if (!b || typeof b.hour !== "number" || isNaN(b.hour)) return "";
+    return pad2(b.hour) + ":" + pad2(Number(b.minute) || 0);
+  }
+
+  /** "10:30 · Giờ Tỵ" — the entered time and the branch it falls in, either alone if only one. */
+  function hourText(hourLine) {
+    return [clockLabel(), hourLine].filter(Boolean).join(" · ");
   }
 
   function exportStatus(node, message, isError) {
@@ -1241,10 +1258,10 @@
 
   function birthLine() {
     var id = (state.reading || {}).identity || {};
-    var line = [id.genderLabel, id.birthLine, id.hourLine].filter(Boolean).join(" · ");
+    var line = [id.genderLabel, id.birthLine, hourText(id.hourLine)].filter(Boolean).join(" · ");
     if (line) return line;
     var b = state.birth || {};
-    return [b.gender, b.day + "/" + b.month + "/" + b.year, b.hour + "h"].filter(Boolean).join(" · ");
+    return [b.gender, b.day + "/" + b.month + "/" + b.year, clockLabel()].filter(Boolean).join(" · ");
   }
 
   function pdfFileName() {
@@ -1689,6 +1706,7 @@
       month: Number($("fru-month").value),
       year: Number($("fru-year").value),
       hour: Number($("fru-hour").value),
+      minute: Number(($("fru-minute") || {}).value || 0),
       gender: $("fru-gender").value,
       viewYear: Number($("fru-view-year").value) || new Date().getFullYear(),
     };
@@ -1701,6 +1719,10 @@
       var field = $("fru-" + key);
       if (field && birth[key]) field.value = birth[key];
     });
+    // Set separately, and unconditionally: a profile saved before the minute existed carries none,
+    // and it must land on 00 rather than keep the previous chart's minute in the select.
+    var minute = $("fru-minute");
+    if (minute) minute.value = Number(birth.minute) || 0;
     var viewYear = $("fru-view-year");
     if (viewYear && birth.viewYear) viewYear.value = birth.viewYear;
     var gender = $("fru-gender");

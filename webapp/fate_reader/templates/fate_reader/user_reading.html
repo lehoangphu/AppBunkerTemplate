@@ -43,12 +43,26 @@
                  min="1900" max="2100" value="1987" required autocomplete="off" />
         </label>
       </div>
-      <div class="fru-form-row">
-        <label class="fru-field">
-          <span class="fru-label">Giờ sinh</span>
-          <input class="fru-input" id="fru-hour" name="hour" type="number" inputmode="numeric"
-                 min="0" max="23" value="10" required autocomplete="off" />
-        </label>
+      {# Two fields on this row, not three — see the same block in user_reading_v2.html. #}
+      <div class="fru-form-row fru-form-row-time">
+        {# Giờ sinh is one field with two controls — see the same block in user_reading_v2.html.
+           The two intake forms are deliberately identical, so a reader who lands on either enters
+           their birth time the same way and a saved profile round-trips through both. #}
+        <div class="fru-field" role="group" aria-labelledby="fru-time-label">
+          <span class="fru-label" id="fru-time-label">Giờ sinh</span>
+          <div class="fru-time">
+            <input class="fru-input fru-time-hour" id="fru-hour" name="hour" type="number"
+                   inputmode="numeric" min="0" max="23" value="10" required autocomplete="off"
+                   aria-label="Giờ sinh — giờ" />
+            <span class="fru-time-sep" aria-hidden="true">:</span>
+            <select class="fru-input fru-time-minute" id="fru-minute" name="minute"
+                    aria-label="Giờ sinh — phút">
+              {% for m in range(60) %}
+              <option value="{{ m }}"{% if m == 0 %} selected{% endif %}>{{ "%02d"|format(m) }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
         <label class="fru-field">
           <span class="fru-label">Giới tính</span>
           <select class="fru-input" id="fru-gender" name="gender">
@@ -56,6 +70,8 @@
             <option value="nam">Nam</option>
           </select>
         </label>
+      </div>
+      <div class="fru-form-row">
         <label class="fru-field">
           <span class="fru-label">Năm xem</span>
           <input class="fru-input" id="fru-view-year" name="viewYear" type="number"
