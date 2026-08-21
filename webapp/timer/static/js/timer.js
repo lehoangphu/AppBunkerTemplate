@@ -404,6 +404,12 @@
     explore: { btn: document.getElementById("tm-tab-explore"), panel: document.getElementById("tm-panel-explore") },
   };
 
+  // The pinned "＋ Thêm hẹn giờ / Lưu chuỗi" bar. It is `position: fixed`, so it cannot live inside
+  // the chain panel and cannot be hidden by that panel's `hidden` — it has to be told separately.
+  // Left on, it put chain-building controls over the two library tabs: Add would append a timer to a
+  // chain the reader cannot see, and Save would save a chain they are not looking at.
+  const addBar = document.querySelector(".tm-addbar");
+
   // --- State -----------------------------------------------------------------
   const MAX_SECONDS = 24 * 3600 - 1;
   // The per-timer introduction ("Giới thiệu hẹn giờ này") has **no length limit** either, for the
@@ -3622,6 +3628,12 @@
   }
 
   // --- Tabs, language, wiring ------------------------------------------------
+  //
+  // "Chuỗi hẹn giờ" is where a chain is built and is the only tab that shows timers. "Của bạn" and
+  // "Khám phá" are libraries of *chains*: a card there names a chain and says how many steps it has,
+  // and the steps themselves belong to the chain tab. Everything chain-shaped therefore has to go
+  // away when the reader leaves it — the panel does that for what is inside it, and this does it for
+  // the one control that cannot be.
   function showTab(which) {
     Object.keys(tabs).forEach(function (key) {
       const active = key === which;
@@ -3629,6 +3641,7 @@
       tabs[key].btn.setAttribute("aria-selected", active ? "true" : "false");
       tabs[key].panel.hidden = !active;
     });
+    if (addBar) addBar.hidden = which !== "chain";
   }
 
   Object.keys(tabs).forEach(function (key) {

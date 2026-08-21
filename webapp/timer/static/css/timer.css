@@ -827,6 +827,14 @@ body.tm-fullscreen-open {
   border-top: 1px solid var(--line);
 }
 
+/* The same trap as the borrowed banner and the share sheet below: `display: flex` beats the
+   browser's own `[hidden] { display: none }`, so hiding this bar on the two library tabs needs its
+   own rule. Without it the bar stays pinned over "Của bạn" and "Khám phá", offering to add a timer
+   to a chain that is not on screen. */
+.tm-addbar[hidden] {
+  display: none;
+}
+
 /* The bar spans the screen so its background does; its contents line up with the page column. */
 .tm-addbar-inner {
   width: min(var(--measure), 100%);

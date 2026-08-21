@@ -104,12 +104,12 @@
       <p class="tm-note" id="tm-intro-note" role="status" aria-live="polite"></p>
     </section>
 
-    <!-- The reading speed this chain starts at. It sits inside the introduction panel because that
-         is what it paces, and it is a *setup* control: the +/− pair on the run head moves the pace
-         of the reading actually under way, while this one decides where every reading of this chain
-         begins — including each timer's own introduction, which is read while the chain runs and so
-         has nowhere of its own to be configured from. Saved with the chain, so somebody who loads it
-         hears it at the pace its author chose. -->
+    <!-- The reading speed this chain starts at. It sits directly under the introduction panel
+         because that is what it paces, and it is a *setup* control: the +/− pair on the run head
+         moves the pace of the reading actually under way, while this one decides where every reading
+         of this chain begins — including each timer's own introduction, which is read while the
+         chain runs and so has nowhere of its own to be configured from. Saved with the chain, so
+         somebody who loads it hears it at the pace its author chose. -->
     <div class="tm-speed" id="tm-speed-setup">
       <span class="tm-speed-label" data-i18n="speed.label">Tốc độ đọc</span>
       <div class="tm-speed-ctl" role="group" data-i18n-aria="speed.label" aria-label="Tốc độ đọc">
@@ -120,8 +120,12 @@
           data-i18n-aria="speed.faster" aria-label="Đọc nhanh hơn">+</button>
       </div>
     </div>
-  </section>
 
+    <!-- The chain itself. This list, its empty state and its total belong to the "Chuỗi hẹn giờ"
+         tab and to no other, so they live *inside* this panel: a stray `</section>` here used to
+         close the panel early, which left the timers, the empty note and the closing words as
+         siblings of it — visible under "Của bạn" and "Khám phá", where the tab's `hidden` could not
+         reach them. Nothing hid them because nothing could. -->
     <ol class="tm-list" id="tm-list"></ol>
     <p class="tm-empty" id="tm-empty" data-i18n="chain.empty">Chưa có hẹn giờ nào. Nhấn “Thêm hẹn giờ”
       để bắt đầu.</p>

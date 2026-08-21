@@ -1488,6 +1488,30 @@ The page has three tabs: **Chuỗi hẹn giờ / Timer chain** (the editor), **C
 **Khám phá / Explore**. The last two replaced a single **Thư viện / Library** tab, and the change
 was as much a deletion as an addition.
 
+### The timers belong to the chain tab, and to no other
+
+Yours and Explore are libraries of **chains**. A card in either names a chain and says how many
+steps it has; the steps themselves are the chain tab's business. Both tabs were nevertheless showing
+the whole timer list, and the markup gave no hint why — a stray `</section>` closed
+`#tm-panel-chain` before the list, so `#tm-list`, its empty state, the total and the closing words
+were **siblings** of the panel rather than children of it. `showTab` hid the panel exactly as it was
+written to; the timers stayed on screen because nothing was ever hiding them.
+
+That is the kind of defect a diff cannot show and the JS cannot explain, so the property is now
+asserted against the rendered DOM rather than against the template (`check_timer_tabs.py`,
+check 1): the list, the empty state, the total and the closing words are *inside* the panel.
+
+**The pinned add/save bar is the same rule in the one place a panel cannot reach.** `.tm-addbar` is
+`position: fixed`, so it can never be inside the panel and has to be hidden by hand — `showTab`
+does it. Left on, "＋ Thêm hẹn giờ" appended a timer to a chain the reader could not see and
+"Lưu chuỗi" saved a chain they were not looking at. It also needs its own `[hidden]` rule, because
+`display: flex` beats the browser's `[hidden] { display: none }` — the same trap `.tm-borrowed` and
+`.tm-share` are already annotated for, and the reason hiding it in JS alone would have looked
+correct and done nothing.
+
+Returning to the chain tab restores the chain unchanged: nothing here clears state, it only decides
+what is on screen.
+
 ### The built-in chains were removed
 
 `presets.py` held seven bilingual chains in code — Yoga flow, Meditation sit, Pomodoro ×4, Tabata ×8,
