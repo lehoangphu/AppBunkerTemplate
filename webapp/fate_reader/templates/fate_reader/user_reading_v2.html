@@ -255,6 +255,115 @@
           </div>
         </section>
 
+        {# Hỏi đáp với AI — the conversation about the chart, restored above the export.
+
+           Fourth in the same sequence as saved profiles (#212), PDF export (#213) and the
+           comparison (#214): the capability never broke — `/fate_reader/api/chat`, `llm.answer_question`
+           and the `ai` flag on `/fate_reader/config` all kept working — but its only controls lived in
+           `fate_reader/index.html`, which nothing renders while FATE_READER_READING_STRUCTURE_V2 is on.
+           So a reader on the V2 page could read a reading and had no way to ask a question about it.
+
+           Placed **before** the export block on purpose: you ask about a reading while you still have
+           it open, and you export once you are finished — so the questions come first and the file
+           last. Hidden outright when `/fate_reader/config` reports `ai: false`, because a chat box on a
+           deployment with no model is a control that can only fail.
+
+           Two things it does that the V1 panel did not:
+
+             * the box is a **textarea**, not a one-line input, and the whole panel can be maximised to
+               fill the screen (`#frv2-chat-expand`). A question about a chart is routinely three lines
+               long, and the answer is twenty — both were being read through a slot.
+             * voice is the platform dictation engine (`static/js/dictation.js`), the same one
+               MasterBuilder's "Talk to edit" runs on: continuous recognition with a short-lived Azure
+               token, Vietnamese/English identified per phrase, the headset preferred over the handset
+               mic, a live transcript while you speak. The transcript is then tidied into one question
+               by `/fate_reader/api/voice`, so speaking and typing put the same thing in the box. #}
+        <section class="fru-export frv2-chat" id="frv2-chat" hidden
+                 aria-labelledby="frv2-chat-title">
+          <div class="frv2-chat-head">
+            <h2 class="fru-export-title" id="frv2-chat-title">Hỏi đáp với AI</h2>
+            {# Maximise. The group below is *moved* into the overlay rather than duplicated, so the
+               same textarea, the same log and the same live dictation carry on inside it. #}
+            <button class="frv2-chat-icon" type="button" id="frv2-chat-expand"
+                    title="Phóng lớn" aria-label="Phóng lớn khung hỏi đáp">
+              <span aria-hidden="true">⤢</span>
+            </button>
+          </div>
+          <p class="fru-export-lede">
+            Hỏi bất cứ điều gì về lá số — một thuật ngữ, tên một sao, hay ý nghĩa của một đoạn luận
+            giải. Bạn có thể gõ, hoặc bấm “Nói” rồi nói bình thường.
+          </p>
+
+          <div class="frv2-chat-group" id="frv2-chat-group">
+            <div class="frv2-chat-log" id="frv2-chat-log" aria-live="polite"></div>
+
+            <div class="frv2-chat-compose">
+              {# The recording HUD: the bars say audio is arriving, the transcript says what was
+                 heard. Both are the shared engine's, and both stay hidden until it is listening. #}
+              <div class="frv2-chat-wave" id="frv2-chat-wave" hidden aria-hidden="true">
+                <div class="frv2-chat-wave-panel">
+                  <div class="frv2-chat-wave-bars" id="frv2-chat-wave-bars"></div>
+                </div>
+              </div>
+
+              <label class="fru-sr" for="frv2-chat-input">Câu hỏi của bạn</label>
+              <textarea class="fru-input frv2-chat-input" id="frv2-chat-input" rows="3"
+                        maxlength="1000" autocomplete="off"
+                        placeholder="Ví dụ: Sao Thất Sát ở cung Mệnh nghĩa là gì?"></textarea>
+
+              {# Finalised words and the recogniser's in-flight hypothesis are separate spans, written
+                 adjacent with no whitespace between them so the markup cannot inject a stray space. #}
+              <div class="frv2-chat-transcript" id="frv2-chat-transcript" hidden
+                   aria-label="Lời bạn đang nói">
+                <p class="frv2-chat-transcript-body"><span
+                  class="frv2-chat-transcript-final" id="frv2-chat-transcript-final"></span><span
+                  class="frv2-chat-transcript-partial" id="frv2-chat-transcript-partial"></span><span
+                  class="frv2-chat-transcript-empty" id="frv2-chat-transcript-empty"
+                  >Lời bạn nói sẽ hiện ở đây.</span></p>
+              </div>
+
+              <div class="frv2-chat-actions">
+                {# Hidden until /fate_reader/config reports `voice` — Speech *and* the model must both
+                   be configured, because the transcript is tidied by the model before it is used. #}
+                <button class="fru-btn frv2-chat-talk" type="button" id="frv2-chat-talk" hidden
+                        aria-pressed="false"
+                        data-sdk-url="{{ url_for('fate_reader.static', filename='vendor/speech.sdk.bundle-min.js') }}">
+                  <span class="frv2-chat-dot" aria-hidden="true"></span>
+                  <span class="frv2-chat-airpods" id="frv2-chat-airpods" hidden aria-hidden="true"
+                        title="">
+                    {# AirPods glyph, drawn from currentColor so it inherits the listening state. #}
+                    <svg viewBox="0 0 24 24" width="16" height="16" focusable="false" aria-hidden="true">
+                      <path fill="currentColor" d="M8 2.5A3.5 3.5 0 0 0 4.5 6v2.2a3.5 3.5 0 0 0 2.6 3.39V18a2.4 2.4 0 0 0 4.8 0V6A3.5 3.5 0 0 0 8 2.5Zm0 1.8A1.7 1.7 0 0 1 9.7 6v3.9a1.7 1.7 0 1 1-3.4 0V6A1.7 1.7 0 0 1 8 4.3Zm8 -1.8A3.5 3.5 0 0 0 12.5 6v12a2.4 2.4 0 0 0 4.8 0v-6.41A3.5 3.5 0 0 0 19.5 8.2V6A3.5 3.5 0 0 0 16 2.5Zm0 1.8A1.7 1.7 0 0 1 17.7 6v3.9a1.7 1.7 0 1 1-3.4 0V6A1.7 1.7 0 0 1 16 4.3Z"/>
+                    </svg>
+                  </span>
+                  <span class="frv2-chat-talk-label" id="frv2-chat-talk-label">Nói</span>
+                </button>
+                <button class="fru-btn fru-btn-primary" type="button" id="frv2-chat-send">Gửi</button>
+              </div>
+
+              <p class="fru-status fru-export-status" id="frv2-chat-status" role="status"
+                 aria-live="polite" hidden></p>
+            </div>
+          </div>
+        </section>
+
+        {# The maximised view. Same `.frv2-sheet` overlay as the method sheet, so it inherits the
+           safe-area insets a fixed, full-screen surface has to own itself. `#frv2-chat-group` is
+           moved in here and moved back on close. #}
+        <div class="frv2-sheet frv2-chat-fs" id="frv2-chat-fs" hidden role="dialog" aria-modal="true"
+             aria-labelledby="frv2-chat-fs-title">
+          <div class="frv2-sheet-card frv2-chat-fs-card">
+            <div class="frv2-chat-fs-head">
+              <h2 class="frv2-chat-fs-title" id="frv2-chat-fs-title">Hỏi đáp với AI</h2>
+              <button class="frv2-chat-icon" type="button" id="frv2-chat-fs-close"
+                      title="Thu nhỏ" aria-label="Thu nhỏ khung hỏi đáp">
+                <span aria-hidden="true">✕</span>
+              </button>
+            </div>
+            <div class="frv2-chat-fs-body" id="frv2-chat-fs-body"></div>
+          </div>
+        </div>
+
         {# Take the reading away with you. Restored here because the V2 cutover moved the reader off
            the page that had it: nothing about the export broke, /api/export-pdf and the renderer
            kept working and /fate_reader/config kept reporting `pdf: true`, but the only page with a
@@ -308,5 +417,9 @@
 {% endblock %}
 
 {% block scripts %}
+{# The platform's one voice-to-text engine (MasterBuilder's "Talk to edit" recogniser). Loaded before
+   the page script, which creates a dictation on it for the Hỏi đáp box; both are deferred, so the
+   order here is the execution order. #}
+<script src="{{ url_for('static', filename='js/dictation.js') }}" defer></script>
 <script src="{{ url_for('fate_reader.static', filename='js/fate_reader_v2.js') }}" defer></script>
 {% endblock %}

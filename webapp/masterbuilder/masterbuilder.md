@@ -343,6 +343,30 @@ calls is shared with the Talk-to-edit formatter, so both features use the one v1
 
 ## Talk to edit — dictate a task instruction
 
+> **Where the code lives (changed).** The recogniser described in this section was moved out of
+> `masterbuilder.js` into the platform module **`webapp/static/js/dictation.js`**, so Fate Reader's
+> *Hỏi đáp với AI* box could run on the same engine instead of growing a second copy of it. Nothing
+> below changed in behaviour: same continuous recognition, same 4-minute token re-mint, same
+> English/Vietnamese identification, same headset preference and mid-dictation switch, same waveform
+> and live transcript, same ids and same strings. This page is still the reference for *what* the
+> engine does; the file it does it in is now shared.
+>
+> The argument for sharing it is the platform's own, one layer down: `speech_pool.py` exists because
+> four apps each read `AZURE_SPEECH_KEY` themselves, so one dead resource silently took the voice out
+> of all of them and each reported it as a local failure. A browser-side copy per app has exactly
+> that shape — Fate Reader's V1 chat already carried a drifted partial copy of this engine, with no
+> waveform, no live transcript and no headset handling, which is what that drift looks like.
+>
+> What stayed in this app is what is this app's: the button's copy, and what the words are *for* —
+> `formatDictation()` posting the transcript to `POST /masterbuilder/api/format` and writing the
+> result into the instruction box. The app passes the engine its elements, its `t()` and its
+> `onFinal`; the engine owns the microphone, the token and the recognition.
+>
+> Guarded by **`tools/check_masterbuilder_talk.py`** (Playwright, dev-only), which presses the real
+> button: the engine is loaded, the waveform is built by `prepare()`, pressing mints a Speech token
+> and starts recognition, and pressing again stops and reports "no speech" **without** posting to
+> `/api/format` — an empty transcript must never be able to overwrite the instruction box.
+
 The Task builder has an optional **"Talk to edit"** control beneath the instruction box that lets a
 user dictate instead of type. It has two moving parts, and both stay server-side for their secrets:
 

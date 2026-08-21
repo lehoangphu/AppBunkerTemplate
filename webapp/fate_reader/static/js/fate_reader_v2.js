@@ -28,6 +28,10 @@
     readingId: "",
     pdfEnabled: false,  // /fate_reader/config `pdf`: the server-side renderer is available
     aiEnabled: false,   // /fate_reader/config `ai`: luna is configured, so a narrative step is real
+    voiceEnabled: false, // /fate_reader/config `voice`: Speech *and* luna — dictation needs both
+    chatHistory: [],    // the Hỏi đáp turns, sent back as context and reset with the chart
+    chatKey: "",        // which chart the conversation on screen belongs to
+    chatBusy: false,
     pdfFile: null,      // {file, key} — a generated PDF, and the chart it belongs to
     nodes: new Map(),   // nodeId -> payload, per reading
     pending: new Map(), // nodeId -> in-flight promise, so a double tap is one request
@@ -255,6 +259,9 @@
 
   function screen(name) {
     document.querySelector("main.fru").dataset.screen = name;
+    // A maximised Hỏi đáp holds the conversation group in an overlay; leaving the reading with it
+    // still open would strand the group there and show it over the form.
+    closeChatFullscreen();
     $("fru-gate").hidden = name !== "form";
     $("fru-loading").hidden = name !== "loading";
     $("fru-error").hidden = name !== "error";
@@ -1599,6 +1606,13 @@
     // single-pass).
     updateExportUI();
     updateMatchUI();
+    // A conversation is about one chart. Opening a different reading starts a new one rather than
+    // carrying somebody else's questions — and their answers — into it.
+    if (state.chatKey !== exportKey()) {
+      state.chatKey = exportKey();
+      resetChat();
+    }
+    updateChatUI();
 
     const identity = (payload.khoi0 || {}).birth || {};
     $("fru-identity-sub").textContent =
@@ -2054,6 +2068,311 @@
     }
   }
 
+  // --- Hỏi đáp với AI ------------------------------------------------------------------------------
+  //
+  // The conversation about the chart on screen. `/fate_reader/api/chat` has always existed and always
+  // worked; what was missing on this page was a control that called it, exactly as saved profiles,
+  // the PDF export and the comparison were missing before it.
+  //
+  // Two rules, both from what this box is:
+  //
+  //   1. **Every answer is the server's.** Nothing here summarises, trims or re-orders a reply — the
+  //      page renders the text `llm.answer_question` returned, paragraph for paragraph. That is rule 2
+  //      at the top of this file, and a chat is the easiest place to break it.
+  //   2. **Typing and speaking put the same thing in the same box.** Dictation does not send: it
+  //      fills the textarea, so what is about to be asked is on screen and editable either way. A
+  //      voice path that sent straight to the model would make a misheard word unrecoverable.
+
+  const CHAT_MAX_HISTORY = 12; // turns kept for context — the model gets the chart on every call
+
+  function chatStatus(message, isError) {
+    const node = $("frv2-chat-status");
+    if (!node) return;
+    node.textContent = message || "";
+    node.hidden = !message;
+    node.classList.toggle("fru-status-err", !!isError);
+  }
+
+  /**
+   * The section is offered when a model is configured *and* there is a chart to ask about.
+   *
+   * The voice control is gated separately on `voice` (Speech **and** the model), because dictation
+   * without the model has nothing to tidy the transcript into a question — so a deployment with
+   * Speech alone shows a working chat with no microphone rather than a microphone that fails.
+   */
+  function updateChatUI() {
+    const section = $("frv2-chat");
+    if (!section) return;
+    section.hidden = !(state.aiEnabled && state.chart);
+    const talk = $("frv2-chat-talk");
+    if (talk) talk.hidden = !(state.voiceEnabled && state.aiEnabled);
+  }
+
+  /** A new chart is a new conversation: the previous one was about somebody else's reading. */
+  function resetChat() {
+    state.chatHistory = [];
+    const log = $("frv2-chat-log");
+    if (log) log.textContent = "";
+    const input = $("frv2-chat-input");
+    if (input) input.value = "";
+    chatStatus("");
+  }
+
+  /**
+   * One message in the log.
+   *
+   * The answer is split on blank lines and each paragraph becomes its own `<p>` with `textContent`,
+   * so model output can never be interpreted as markup — the reply is displayed, never executed.
+   */
+  function appendChatMessage(role, content) {
+    const log = $("frv2-chat-log");
+    if (!log) return null;
+    const item = el("div", "frv2-chat-msg frv2-chat-msg-" + role);
+    const body = el("div", "frv2-chat-msg-body");
+    String(content == null ? "" : content)
+      .split(/\n{2,}/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .forEach((part) => body.appendChild(el("p", "frv2-chat-p", part)));
+    if (!body.childElementCount) body.appendChild(el("p", "frv2-chat-p", String(content || "")));
+    item.appendChild(body);
+    log.appendChild(item);
+    // Pin to the newest message: an answer arrives at the end, and a log that stayed where the reader
+    // left it would show the question while the reply scrolled out of sight.
+    log.scrollTop = log.scrollHeight;
+    return body;
+  }
+
+  async function sendChat() {
+    if (state.chatBusy || !state.chart) return;
+    const input = $("frv2-chat-input");
+    const question = input ? input.value.trim() : "";
+    if (!question) {
+      chatStatus("Hãy nhập câu hỏi, hoặc bấm “Nói” để hỏi bằng giọng nói.", true);
+      if (input) input.focus();
+      return;
+    }
+    state.chatBusy = true;
+    const send = $("frv2-chat-send");
+    if (send) send.disabled = true;
+    chatStatus("");
+    appendChatMessage("me", question);
+    if (input) input.value = "";
+    const pending = appendChatMessage("ai", "…");
+
+    const history = state.chatHistory.slice(-CHAT_MAX_HISTORY);
+    state.chatHistory.push({ role: "user", content: question });
+    try {
+      const data = await postJSON("/chat", {
+        chart: state.chart,
+        question,
+        history,
+        lang: "vi",
+      });
+      const answer = (data && data.answer) || "";
+      if (pending) {
+        pending.textContent = "";
+        answer.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
+          .forEach((part) => pending.appendChild(el("p", "frv2-chat-p", part)));
+        if (!pending.childElementCount) pending.appendChild(el("p", "frv2-chat-p", answer));
+      }
+      state.chatHistory.push({ role: "assistant", content: answer });
+    } catch (error) {
+      // The question stays in the history-free state it was asked in: a failed turn is not context
+      // for the next one, and the reader can see exactly what did not get answered.
+      state.chatHistory.pop();
+      const message = (error && error.message) || "Chưa trả lời được câu hỏi này.";
+      if (pending) pending.textContent = message;
+      if (pending) pending.parentElement.classList.add("frv2-chat-msg-failed");
+      chatStatus(message, true);
+    } finally {
+      state.chatBusy = false;
+      if (send) send.disabled = false;
+    }
+  }
+
+  // --- the maximised view --------------------------------------------------------------------------
+  //
+  // The whole conversation group is **moved** into the overlay and moved back on close, rather than a
+  // second copy being rendered into it. A duplicate would need its own textarea, its own log and its
+  // own dictation wiring, and the two would disagree the moment either was used — which is the same
+  // reason MasterBuilder's full-screen editor moves its instruction group instead of cloning it.
+
+  const chatFs = { home: null, anchor: null };
+
+  function openChatFullscreen() {
+    const overlay = $("frv2-chat-fs");
+    const body = $("frv2-chat-fs-body");
+    const group = $("frv2-chat-group");
+    if (!overlay || !body || !group || !overlay.hidden) return;
+    chatFs.home = group.parentNode;
+    chatFs.anchor = group.nextSibling;
+    body.appendChild(group);
+    overlay.hidden = false;
+    document.body.classList.add("frv2-chat-fs-open");
+    const input = $("frv2-chat-input");
+    if (input) input.focus();
+    const log = $("frv2-chat-log");
+    if (log) log.scrollTop = log.scrollHeight;
+  }
+
+  function closeChatFullscreen() {
+    const overlay = $("frv2-chat-fs");
+    const group = $("frv2-chat-group");
+    if (!overlay || overlay.hidden || !group) return;
+    if (chatFs.home) chatFs.home.insertBefore(group, chatFs.anchor || null);
+    overlay.hidden = true;
+    document.body.classList.remove("frv2-chat-fs-open");
+    const log = $("frv2-chat-log");
+    if (log) log.scrollTop = log.scrollHeight;
+  }
+
+  // --- voice: the platform dictation engine --------------------------------------------------------
+  //
+  // `static/js/dictation.js` is MasterBuilder's "Talk to edit" recogniser, shared. Everything hard
+  // about in-browser dictation lives there — the ~10-minute token re-minted mid-recording, continuous
+  // Vietnamese/English identification, the headset preferred over the handset microphone and switched
+  // mid-sentence, the live transcript, the waveform. This file only says what the words are *for*.
+
+  const CHAT_VOICE_TEXT = {
+    "talk.prep": "Đang chuẩn bị micro…",
+    "talk.listeningStart": "Đang nghe… hãy nói, rồi bấm “Dừng”.",
+    "talk.listeningStartMic": "Đang nghe qua {device}… hãy nói, rồi bấm “Dừng”.",
+    "talk.micIndicator": "Đang dùng micro: {device}",
+    "talk.micSwitched": "Đã chuyển sang micro {device}.",
+    "talk.micSwitchedBack": "Đã chuyển về micro mặc định.",
+    "talk.recognitionStopped": "Nhận dạng đã dừng",
+    "talk.couldNotStart": "Chưa bật được micro. ",
+    "talk.unavailable": "Tính năng giọng nói hiện chưa dùng được.",
+    "talk.noSpeech": "Chưa nghe thấy giọng nói. Hãy thử lại.",
+    "talk.waveAria": "Mức âm thanh của micro",
+  };
+
+  function chatVoiceText(key, vars) {
+    let out = CHAT_VOICE_TEXT[key] || "";
+    if (vars) {
+      Object.keys(vars).forEach((name) => {
+        out = out.replace("{" + name + "}", vars[name]);
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Put the dictated question in the box.
+   *
+   * Written through `execCommand("insertText")` over a full selection so it lands on the browser's
+   * native undo stack: a dictation that overwrites something typed is then one ctrl/cmd-Z (or an iOS
+   * shake) away from being restored. Assigning `value` wipes the undo history, so it is the fallback.
+   */
+  function fillChatInput(text) {
+    const input = $("frv2-chat-input");
+    if (!input) return;
+    input.focus();
+    input.select();
+    let undoable = false;
+    try {
+      undoable = document.execCommand("insertText", false, text);
+    } catch (error) {
+      undoable = false;
+    }
+    if (!undoable || input.value !== text) input.value = text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
+    // Caret at the end, so a small correction can be typed straight on.
+    try { input.setSelectionRange(input.value.length, input.value.length); } catch (error) { /* ok */ }
+  }
+
+  function bindChat() {
+    const section = $("frv2-chat");
+    if (!section) return;
+
+    const send = $("frv2-chat-send");
+    if (send) send.addEventListener("click", sendChat);
+
+    const input = $("frv2-chat-input");
+    if (input) {
+      // Enter sends on a keyboard, where Shift+Enter is the obvious way to ask for a new line. On a
+      // touch keyboard Enter *is* the new-line key and there is no Shift to hold, so there it types a
+      // line break and the Gửi button sends — a phone that submitted on Enter could not write the
+      // second line of a question at all.
+      const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey && !coarse) {
+          event.preventDefault();
+          sendChat();
+        }
+      });
+    }
+
+    const expand = $("frv2-chat-expand");
+    if (expand) expand.addEventListener("click", openChatFullscreen);
+    const close = $("frv2-chat-fs-close");
+    if (close) close.addEventListener("click", closeChatFullscreen);
+    const overlay = $("frv2-chat-fs");
+    if (overlay) {
+      // The backdrop closes it, but a click inside the card must not — the card is where the reader is
+      // typing.
+      overlay.addEventListener("click", (event) => {
+        if (event.target === overlay) closeChatFullscreen();
+      });
+    }
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") closeChatFullscreen();
+    });
+
+    bindChatVoice();
+  }
+
+  function bindChatVoice() {
+    const button = $("frv2-chat-talk");
+    if (!button || !window.Dictation) return;
+
+    const label = $("frv2-chat-talk-label");
+    const dictation = window.Dictation.create({
+      tokenUrl: BASE + "/speech/token",
+      // Vietnamese first: this page is Vietnamese, so an ambiguous first phrase should land there.
+      languages: ["vi-VN", "en-US"],
+      barClass: "frv2-chat-wave-bar",
+      elements: {
+        button,
+        wave: $("frv2-chat-wave"),
+        waveBars: $("frv2-chat-wave-bars"),
+        transcript: $("frv2-chat-transcript"),
+        transcriptFinal: $("frv2-chat-transcript-final"),
+        transcriptPartial: $("frv2-chat-transcript-partial"),
+        transcriptEmpty: $("frv2-chat-transcript-empty"),
+        airpods: $("frv2-chat-airpods"),
+      },
+      text: chatVoiceText,
+      onStatus: (message, isError) => chatStatus(message, isError),
+      onListening: (listening) => {
+        if (label) label.textContent = listening ? "Dừng" : "Nói";
+      },
+      onFinal: async ({ transcript, language }) => {
+        // The raw transcript is one long spoken run; `/api/voice` turns it into one clear question.
+        // A failure here must not lose the words, so the transcript panel stays on screen and the
+        // raw text goes in the box — a slightly untidy question the reader can edit beats none.
+        chatStatus("Đang xử lý câu nói…");
+        try {
+          const data = await postJSON("/voice", { transcript, lang: language === "en" ? "en" : "vi" });
+          const text = (data && data.text) || transcript;
+          fillChatInput(text);
+          dictation.hideTranscript();
+          dictation.clearTranscript();
+          chatStatus("Đã điền câu hỏi từ giọng nói của bạn. Xem lại rồi bấm “Gửi”.");
+        } catch (error) {
+          fillChatInput(transcript);
+          chatStatus((error && error.message)
+            || "Chưa xử lý được câu nói — đã điền nguyên văn, bạn có thể sửa lại.", true);
+        }
+      },
+    });
+
+    button.addEventListener("click", () => { dictation.toggle(); });
+    dictation.prepare();
+  }
+
   function saveBlob(blob, name) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -2181,13 +2500,16 @@
       state.pdfEnabled = !!(cfg && cfg.pdf);
       state.saveEnabled = !!(cfg && cfg.save);
       state.aiEnabled = !!(cfg && cfg.ai);
+      state.voiceEnabled = !!(cfg && cfg.voice);
     } catch (error) {
       state.pdfEnabled = false;
       state.saveEnabled = false;
       state.aiEnabled = false;
+      state.voiceEnabled = false;
     }
     updateExportUI();
     updateMatchUI();
+    updateChatUI();
   }
 
   // --- boot ---------------------------------------------------------------------------------------
@@ -2314,6 +2636,7 @@
     // reading is already correct when the reader gets there.
     $("fru-back").addEventListener("click", () => { screen("form"); loadSavedList(); });
     bindMatch();
+    bindChat();
     const exportButton = $("frv2-pdf-export");
     if (exportButton) exportButton.addEventListener("click", exportPdf);
     const shareButton = $("frv2-pdf-share");

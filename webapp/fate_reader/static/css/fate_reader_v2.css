@@ -779,3 +779,299 @@
 
 .frv2-refresh-btn:hover { border-color: var(--fr-accent, #c9a227); opacity: 1; }
 .frv2-refresh-btn[disabled] { cursor: progress; opacity: 0.45; }
+
+/* --- Hỏi đáp với AI ------------------------------------------------------------------------------
+ *
+ * The conversation about the chart, restored above the export block. Three things drive the layout,
+ * and all three came from the instruction that asked for it:
+ *
+ *   1. **The box is a textarea, not a slot.** A question about a chart is routinely two or three
+ *      lines, and it was being written through a one-line input.
+ *   2. **It can be maximised.** `.frv2-chat-fs` reuses the `.frv2-sheet` overlay — so it inherits the
+ *      safe-area insets a fixed, full-screen surface has to own itself — and the conversation group is
+ *      moved into it, which is why every rule below is written to work in either place.
+ *   3. **Recording is visible.** The waveform strip and the live transcript are the shared dictation
+ *      engine's surfaces; they are laid out here in normal flow, above and below the textarea, so a
+ *      panel that appears mid-sentence cannot cover the words being typed.
+ */
+
+.frv2-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.frv2-chat-icon {
+  flex: 0 0 auto;
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.1rem;
+  line-height: 1;
+  border: 1px solid var(--fru-line, rgba(255, 255, 255, 0.16));
+  border-radius: 10px;
+  background: var(--fru-bg-soft, rgba(255, 255, 255, 0.06));
+  color: inherit;
+  cursor: pointer;
+}
+
+.frv2-chat-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+.frv2-chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  max-height: 22rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.frv2-chat-log:empty {
+  display: none;
+}
+
+.frv2-chat-msg {
+  border: 1px solid var(--fru-line, rgba(255, 255, 255, 0.16));
+  border-radius: 12px;
+  padding: 0.65rem 0.8rem;
+  /* 1rem, not the 0.9rem a chat bubble would usually take: this is a reading app and the answer is
+     the same kind of prose as the reading above it. */
+  font-size: 1rem;
+  line-height: 1.65;
+}
+
+.frv2-chat-msg-me {
+  background: var(--fru-bg-soft, rgba(255, 255, 255, 0.06));
+  align-self: flex-end;
+  max-width: 90%;
+}
+
+.frv2-chat-msg-ai {
+  background: transparent;
+  border-left: 3px solid var(--fru-accent, #c9a227);
+}
+
+.frv2-chat-msg-failed {
+  border-color: #b3261e;
+}
+
+.frv2-chat-p {
+  margin: 0 0 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.frv2-chat-p:last-child {
+  margin-bottom: 0;
+}
+
+.frv2-chat-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.frv2-chat-input {
+  width: 100%;
+  box-sizing: border-box;
+  /* 16px minimum is a platform rule, not a preference: a smaller input makes iOS zoom on focus even
+     with the viewport locked. */
+  font-size: 16px;
+  line-height: 1.6;
+  min-height: 5.5rem;
+  resize: vertical;
+}
+
+.frv2-chat-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.frv2-chat-talk {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.frv2-chat-talk[hidden] {
+  display: none;
+}
+
+.frv2-chat-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--fru-ink-faint, rgba(255, 255, 255, 0.5));
+  flex: 0 0 auto;
+}
+
+.frv2-chat-talk.is-listening {
+  border-color: #b3261e;
+  color: #b3261e;
+}
+
+.frv2-chat-talk.is-listening .frv2-chat-dot {
+  background: #b3261e;
+  animation: frv2-chat-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes frv2-chat-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frv2-chat-talk.is-listening .frv2-chat-dot { animation: none; }
+}
+
+.frv2-chat-airpods {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--fru-accent, #c9a227);
+}
+
+.frv2-chat-airpods[hidden] {
+  display: none;
+}
+
+/* The waveform is a scrolling history of the last few seconds of microphone input — see
+   static/js/dictation.js. It sits above the textarea in normal flow, so it can never cover what is
+   being typed, and fades rather than appearing abruptly. */
+.frv2-chat-wave {
+  height: 2.4rem;
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--fru-line, rgba(255, 255, 255, 0.16));
+  border-radius: 10px;
+  padding: 0.35rem 0.5rem;
+  box-sizing: border-box;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.frv2-chat-wave.is-visible {
+  opacity: 1;
+}
+
+.frv2-chat-wave[hidden] {
+  display: none;
+}
+
+.frv2-chat-wave-panel {
+  width: 100%;
+  display: flex;
+  align-items: center;
+}
+
+.frv2-chat-wave-bars {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+}
+
+.frv2-chat-wave-bar {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--fru-accent, #c9a227);
+  transform-origin: center center;
+  transform: scaleY(0.04);
+  transition: transform 90ms linear;
+}
+
+.frv2-chat-transcript {
+  max-height: 7rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.45rem 0.6rem;
+  border: 1px dashed var(--fru-line, rgba(255, 255, 255, 0.16));
+  border-radius: 10px;
+  font-size: 0.95rem;
+  line-height: 1.55;
+}
+
+.frv2-chat-transcript[hidden] {
+  display: none;
+}
+
+.frv2-chat-transcript-body {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.frv2-chat-transcript-partial,
+.frv2-chat-transcript-empty {
+  color: var(--fru-ink-faint, rgba(255, 255, 255, 0.55));
+}
+
+.frv2-chat-transcript-partial {
+  font-style: italic;
+}
+
+/* --- maximised ---------------------------------------------------------------------------------- */
+
+.frv2-chat-fs {
+  align-items: stretch;
+}
+
+.frv2-chat-fs-card {
+  width: min(48rem, 100%);
+  max-height: none;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.frv2-chat-fs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+
+.frv2-chat-fs-title {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.frv2-chat-fs-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Maximised, the log takes the space the overlay has and the composer keeps its own — which is the
+   whole point of the control: a long answer is read in full instead of through a 22rem window. */
+.frv2-chat-fs-body .frv2-chat-group {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 0;
+}
+
+.frv2-chat-fs-body .frv2-chat-log {
+  flex: 1 1 auto;
+  max-height: none;
+  min-height: 0;
+}
+
+.frv2-chat-fs-body .frv2-chat-input {
+  min-height: 6.5rem;
+}

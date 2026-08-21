@@ -10389,3 +10389,120 @@ collapsed back to 50423.
 exception and says so: it added `analysis` / `analysisAvailable` to `POST /api/compare` and the new
 `POST /api/compare/analysis`. Calculation, interpretation, composition and every table are still
 exactly what shipped before.
+
+## Hỏi đáp với AI in `READING_STRUCTURE_V2` — the fourth capability the cutover left behind
+
+The owner asked for the AI question box to be *put back*, below the reading and **before** the PDF
+export, with a bigger text box, a control to enlarge it, and MasterBuilder's voice engine so a
+question can be spoken instead of typed.
+
+Nothing had been turned off. `POST /fate_reader/api/chat`, `llm.answer_question`,
+`POST /fate_reader/api/voice`, `llm.format_dictation`, `POST /fate_reader/speech/token` and the
+`ai` / `voice` flags on `/fate_reader/config` were all working the whole time, and are unchanged by
+this work. The controls that called them lived in `fate_reader/index.html`, and with
+`FATE_READER_READING_STRUCTURE_V2` on **nobody is served that page**.
+
+That is the same failure as saved profiles (#212), the PDF export (#213) and the comparison (#214),
+and this is its fourth instance, so the rule stated there stands with one more data point behind it:
+
+> **A presentation cutover removes every capability whose only controls lived on the page it
+> replaced, and no check that asks whether the endpoints work can see it.**
+
+### What a reader gets back, and where
+
+At the **foot of the reading**, after Phần 3 and the *Độ phù hợp* block, and **above** *Lưu lại &
+chia sẻ*: you ask about a reading while it is still open, and you export once you are finished. The
+ordering is the instruction, and `check_fate_reader_v2_chat_ui.py` asserts it with
+`compareDocumentPosition` rather than trusting the markup.
+
+| Block | Id | What it does |
+| ----- | -- | ------------ |
+| Section | `#frv2-chat` | Hidden unless `/fate_reader/config` reports `ai` **and** a chart is on screen |
+| Log | `#frv2-chat-log` | The turns. Answers are split on blank lines into `<p>` written with `textContent` |
+| Question box | `#frv2-chat-input` | A **textarea** (`rows="3"`, ≥ 5.5rem, 16px), not the one-line input V1 had |
+| Enlarge | `#frv2-chat-expand` | Maximises the conversation into `#frv2-chat-fs` |
+| Voice | `#frv2-chat-talk` | Hidden unless `/config` reports `voice`. Runs the shared dictation engine |
+| Recording HUD | `#frv2-chat-wave`, `#frv2-chat-transcript` | The engine's waveform and live transcript |
+| Status | `#frv2-chat-status` | One line, `role="status"` — the only announced surface |
+
+### The decisions worth keeping
+
+- **Two gates, not one.** The section is gated on `ai` and the microphone on `voice` (Speech *and*
+  the model, because the transcript is tidied by the model before it is used). A deployment with the
+  model but no Speech therefore shows a working chat with no microphone, rather than a microphone
+  that can only fail. That is the platform degradation rule applied to one panel.
+- **Speaking and typing put the same thing in the same box.** Dictation never sends. It fills the
+  textarea, so a misheard word is visible and editable before anything reaches the model — a voice
+  path that sent straight to `/api/chat` would make a mishearing unrecoverable. The fill goes through
+  `execCommand("insertText")` over a full selection so it lands on the browser's **undo stack**: a
+  dictation that overwrites a half-typed question is one ctrl/cmd-Z (or an iOS shake) from being
+  restored, which assigning `value` would destroy.
+- **A failed tidy keeps the words.** If `POST /api/voice` is unavailable the **raw transcript** goes
+  into the box and the status says so. Losing a minute of speech because a formatter was down is the
+  one outcome dictation must not have.
+- **The maximised view moves the conversation; it does not clone it.** `#frv2-chat-group` — log,
+  textarea, HUD and buttons — is physically re-parented into `#frv2-chat-fs` and put back on close,
+  the same technique as MasterBuilder's full-screen instruction editor and for the same reason: a
+  duplicate would need its own textarea, its own log and its own live dictation, and the two copies
+  would disagree the moment either was used. The check asserts there is exactly **one**
+  `#frv2-chat-input` in the document while maximised, and that what was being typed survives both
+  directions.
+- **The overlay reuses `.frv2-sheet`**, so it inherits the `--safe-top` / `--safe-bottom` insets that
+  a fixed, full-screen surface has to own itself. It is also closed by `screen()`, so leaving the
+  reading can never strand the conversation inside a hidden overlay.
+- **A conversation belongs to one chart.** `renderReading` compares `exportKey()` with
+  `state.chatKey` and resets the log and the history when it changes, so another person's questions —
+  and their answers — cannot be carried into a new reading.
+- **The model's answer is displayed, never executed.** Paragraphs are built with `textContent`; the
+  check asserts no element other than those paragraphs exists inside an answer.
+- **Enter sends only where Enter is not the newline key.** On a coarse pointer the on-screen Enter
+  *is* the new-line key and there is no Shift to hold, so there it types a line break and **Gửi**
+  sends. A phone that submitted on Enter could not write the second line of a question at all.
+
+### The voice engine is shared, not copied — `webapp/static/js/dictation.js`
+
+"Toàn bộ engine voice to text lấy từ Master Builder" is implemented literally: MasterBuilder's
+recogniser was **moved** to `webapp/static/js/dictation.js` and both apps now create a dictation on
+it. Fate Reader did not grow a second copy, and MasterBuilder no longer holds a private one.
+
+The reasoning is the platform's own, one layer up. `speech_pool.py` exists because four apps each
+read `AZURE_SPEECH_KEY` themselves, so one dead resource silently took the voice out of all of them
+and each reported it as a local failure. A browser-side copy per app has exactly that shape: the
+AirPods handling, the token re-mint and the language identification would be fixed in one app and
+stay broken in the others. V1's `fate_reader.js` already carried a partial, drifted copy of this
+engine (no waveform, no live transcript, no headset preference), which is what that drift looks like.
+
+Everything the engine learned expensively is now in force for both apps: the ~10-minute Azure token
+**re-minted every 4 minutes** so a long dictation is not dropped mid-sentence; continuous
+Vietnamese/English identification with the dominant language weighted by how much was said in each;
+the headset preferred over the handset microphone and switched *during* a dictation; the scrolling
+waveform (`WAVE_BAR_COUNT` 56, `WAVE_HISTORY_MS` 4000, `WAVE_FULL_SCALE_RMS` 0.25); and the interim
+hypothesis shown live but never pushed into the finalised chunks. `masterbuilder.md` documents those
+properties in full and remains their reference.
+
+What the engine deliberately does **not** own: what the words are for (a task instruction there, a
+question here), the copy on the button and in the status line, and whether the capability may be
+offered at all. Each app passes its own `text()`, its own elements and its own `onFinal`.
+
+### The guard — `tools/check_fate_reader_v2_chat_ui.py`
+
+Playwright, dev-only, against a server with `FATE_READER_READING_STRUCTURE_V2=1` (and
+`FATE_READER_NEW_FRAMEWORK=1`, or the overview answers `409 activePipeline: OLD_REPORT`). It drives
+the real page: absent on the doorway, present at the foot and above the export, the box is a
+`<textarea>` ≥16px and materially taller than a slot, a real question reaches `/api/chat` with the
+chart and the history and renders as text, a follow-up carries the earlier turns, maximise moves the
+one box and keeps its content, and — with Chromium's fake audio device and
+`--use-fake-ui-for-media-stream` — pressing **Nói** mints a token, starts recognition, raises the
+waveform and the transcript, and pressing it again stops cleanly.
+
+`tools/check_masterbuilder_talk.py` is its twin on the other side of the shared engine, and asserts
+the one thing a silent dictation must do there: report "no speech" **without** posting to
+`/api/format`, so an empty transcript can never overwrite the instruction box.
+
+Re-run on the merged tree: `check_fate_reader_v2_export_ui.py` (closed 54686 bytes, one axis open
+59438, collapsed back to 54686), `check_masterbuilder_layout.py`, `check_masterbuilder_loading.py`
+(0 requests reached the network) and `check_masterbuilder_paint.py` (loading screen on glass 1915ms
+before the stylesheet) all pass.
+
+**No Python changed.** No route, no model call, no schema and no calculation: this is a control
+coming back onto the page a reader is actually served, and a recogniser moving one folder up.
