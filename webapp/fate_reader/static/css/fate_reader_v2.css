@@ -420,3 +420,36 @@
   font-size: 1.05rem;
   font-weight: 700;
 }
+
+/* ---------- named loading steps (§57) ---------- */
+
+/* Pinned at the head of the reading while the sections are still arriving, so a reader watching the
+   page fill in does not have to chase the checklist down it. The box is the same node that was on
+   the loading screen, re-parented, so its ticks survive the screen switch. `fate_reader_user.css`
+   frames it against `.fru-feed`, which this structure does not have — Khoi 0 and the parts hang off
+   `.frv2-main` instead — so the framing is given here rather than the selector widened there. */
+.frv2-main > .fru-steps {
+  margin: 0 0 1.25rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--fr-line, rgba(255, 255, 255, 0.16));
+  border-radius: 0.9rem;
+  background: var(--fr-bg-soft, rgba(255, 255, 255, 0.04));
+  text-align: left;
+}
+
+/* One entry deep inside the reading: a card's detail, a dai van tick, a palace or Bat Tu
+   disclosure, the technical basis. It already sits inside a bordered panel, so it takes no frame of
+   its own and drops the centred column the loading screen uses — the label belongs against the same
+   left edge as the text that is about to replace it. */
+.frv2-card-body > .fru-steps,
+.frv2-disclosure-body > .fru-steps,
+.frv2-period-slot > .fru-steps {
+  margin: 0.15rem 0 0;
+}
+
+.frv2-card-body > .fru-steps .fru-steps-list,
+.frv2-disclosure-body > .fru-steps .fru-steps-list,
+.frv2-period-slot > .fru-steps .fru-steps-list {
+  margin: 0;
+  max-width: none;
+}

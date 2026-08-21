@@ -560,6 +560,11 @@ def register_api(bp) -> None:
                     "flag": authority.READING_STRUCTURE_V2_FLAG,
                     "available": True,
                     "structureVersion": reading_v2.STRUCTURE_VERSION,
+                    # §57 — the sections the loading checklist names while a V2 reading is being
+                    # built. Reported here rather than reused from ``userReading.sectionPlan``
+                    # above: that plan lists the V1 feed's sections, and a checklist naming parts
+                    # of a page this structure does not build is worse than no checklist at all.
+                    "sectionPlan": reading_v2.section_plan(),
                     # The information architecture with no chart in front of it: parts, the six
                     # overview cards, the five axes and which palaces each reads. A client renders
                     # the server's answer rather than keeping a second copy of the hierarchy.

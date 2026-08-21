@@ -233,6 +233,13 @@ PART_TITLES: tuple[tuple[str, str, str], ...] = (
     (PART_3, "3", "Đại vận và thời điểm"),
 )
 
+#: Khối 0's identity, declared here rather than written into :func:`_khoi_0`'s literal, because the
+#: loading checklist names it too and a second copy of the title is how the checklist and the
+#: heading it describes drift apart.
+KHOI_0_ID = "khoi-0"
+KHOI_0_NUMBER = "0"
+KHOI_0_TITLE = "Thông tin lá số"
+
 #: Part 3's subsections, and the reason this is declared rather than formatted at each call site.
 #:
 #: The brief that built V2 numbered periods "3.1…3.n" while *also* fixing 3.8 = lưu niên and
@@ -559,9 +566,9 @@ def _khoi_0(chart: dict, reading: ur.UserReading) -> dict:
         })
 
     return {
-        "id": "khoi-0",
-        "number": "0",
-        "title": "Thông tin lá số",
+        "id": KHOI_0_ID,
+        "number": KHOI_0_NUMBER,
+        "title": KHOI_0_TITLE,
         "birth": {
             "number": "0.1",
             "title": "Dữ liệu sinh và độ tin cậy",
@@ -1821,6 +1828,25 @@ def cache_clear() -> None:
 def cache_stats() -> dict:
     with _cache_lock:
         return {"entries": len(_cache), "max": _CACHE_MAX}
+
+
+def section_plan() -> list[dict]:
+    """The V2 reading's sections as the loading checklist consumes them — ``[{"id", "label"}, …]``.
+
+    §57's rule, one structure over: the checklist names **contents**, never internal stages, and it
+    is on screen before the first call answers. That is only possible if the list does not come out
+    of the payload it is describing, so it is served from ``/fate_reader/config`` and read at boot.
+
+    The labels carry the section number because the headings on the page do — a checklist entry
+    reading "Tổng quan" beside a heading reading "1 Tổng quan" makes the reader match them by eye.
+    Titles are taken from :data:`PART_TITLES` and the Khối 0 constants rather than repeated here:
+    the client keeps no copy of either, so the checklist cannot describe a page the server no longer
+    builds. A client that cannot reach ``/config`` simply gets no section entries and falls back to
+    the two-call checklist, which is a shorter list rather than a wrong one.
+    """
+    plan = [{"id": KHOI_0_ID, "label": f"{KHOI_0_NUMBER} {KHOI_0_TITLE}"}]
+    plan += [{"id": pid, "label": f"{number} {title}"} for pid, number, title in PART_TITLES]
+    return plan
 
 
 def structure_manifest() -> dict:

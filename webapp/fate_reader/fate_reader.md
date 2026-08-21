@@ -99,7 +99,7 @@ webapp/tools/
   check_fate_reader_pdf_matches_page.py # dev-only: the EXPORT-FIDELITY regression — that the exported PDF *is* the reading on the page. Asserts the bands are identity + the feed's sections in the page's order + the closing note + the method sheet; that every string the page can render is in the file (661 on the fixture, by substring, since a collapsed card's short reading is one sentence of a deep paragraph); that no report section id or composition version leaks into the reading body (the method sheet is exempt, it is where they belong); and that the composed document renders and matches the route's bytes. The page-side extractor is written from the JS, not from user_pdf, so the check cannot pass by agreeing with itself
   check_fate_reader_export.py       # dev-only: the EXPORT regression on the routes — /api/export-pdf still renders after the builder was extracted, /api/share-email with attachPdf attaches THAT SAME document (asserted by size ratio, not byte equality: the report embeds a build timestamp), a missing renderer still sends the mail with pdfAttached:false, and a bad address is refused before anything is composed. Replaces mailer.send, so nothing is delivered and no ACS resource is touched. Verified under both OLD_REPORT and NEW_FRAMEWORK_V1, and under both presentations
   check_fate_reader_export_ui.py    # dev-only (Playwright, not in requirements.txt): the EXPORT regression on the PAGE, which is the half that actually broke — the block is absent on the doorway, present once a reading renders, and compareDocumentPosition proves it sits AFTER the card feed; clicking "Tạo file PDF" catches a real %PDF download; every input is >= 16px (the iOS focus-zoom floor); a bad address is refused in the page. Deliberately never clicks "Gửi email" — a check that mails somebody every run is a check people stop running
-  check_fate_reader_loading.py      # dev-only (Playwright, not in requirements.txt): the LOADING regression — that a reading load is a named, moving checklist rather than a spinner. Drives a real load at 390x844 and asserts the whole nine-entry plan is named while the first call is still in flight, no label names an internal stage (57), chart runs before reading, NEVER more than one entry is in progress at once, the box reaches the feed still carrying its ticks, every entry settles, the count climbs, the box goes only after the last entry moves, the level-3 step is named after its card and reaches ready, and the saved-profile route still builds one. Records transitions with a MutationObserver, because the section entries settle in milliseconds and any sampler catches the list mid-cascade and calls a perfect load broken
+  check_fate_reader_loading.py      # dev-only (Playwright, not in requirements.txt): the LOADING regression — that a reading load is a named, moving checklist rather than a spinner. STRUCTURE-AWARE: reads readingStructure.structure from /config and drives whichever page is actually served (V1 or V2), because asserting V1's selectors while V2 was authoritative made this file green against a page no reader was given. Drives a real load at 390x844 and asserts the whole plan is named while the first call is still in flight, no label names an internal stage (57), chart runs before reading, NEVER more than one entry is in progress at once, the box reaches the reading still carrying its ticks, every entry settles, the count climbs, the box goes only after the last entry moves, a level-2 detail click and a đại vận tick each produce a named step that settles (V2), the level-3 step is named after its card and reaches ready, the saved-profile route still builds one (V1), and neither client assigns a bare "Đang tải…" anywhere. Records transitions with a MutationObserver, because the section entries settle in milliseconds and any sampler catches the list mid-cascade and calls a perfect load broken
   fate_reader_user_content_pass.py  # dev-only: the USER_READING_V2 audit package — the interpretation coverage matrix DERIVED from claims.claim_class / interpretation_publishable (never from prose), the level 1 and level 2 content audits, the methodology move map (moved-from AND landed-in, because only the pair means it was moved rather than deleted), the Nói gọn and Bát Tự copy audits, the semantic diff, the N-chart sweep, and a COMPUTED verdict answering §22's bottleneck question. --baseline reads the V1 measurement so the before/after table is two measurements rather than one and a memory
   fate_reader_user_content_baseline.py # dev-only: measures USER_READING_V1's levels 1–2 with the V2 detector, run inside a detached worktree at the commit that shipped V1. Holds the detector constant and varies only the content, which is the only way the before/after table means anything
   fate_reader_user_content_screenshots.py # dev-only: the six §20 review screenshots and the browser-side acceptance counts. Not redundant with the server-side pass — the model is what the lint reads, the page is what a reader's eyes land on — and it asserts its own marker list is a SUBSET of user_copy.METHODOLOGY_MARKERS so the two cannot drift
@@ -8360,6 +8360,62 @@ contents, so by the time the callback runs the node is already detached.
 `check_fate_reader_user_reading.py` (64/64), `check_fate_reader_user_profiles.py` (24/24) and
 `check_fate_reader.py` were re-run unchanged. **The only Python is `section_plan()` and the one
 `/config` key that serves it** — no calculation, no interpretation, no route behaviour.
+
+### And then `READING_STRUCTURE_V2` did it a third time
+
+The structure cutover (#209) made `/fate_reader/` and `/fate_reader/reading` serve
+`user_reading_v2.html`, and that page was written from scratch — so, exactly as `USER_READING_MODE`
+had done to the technical presentation, it did not inherit the checklist. **The reader who asked for
+this got a single motionless spinner back**, plus four separate bare `"Đang tải…"` sentences, one for
+each thing V2 loads lazily. That is the same defect three times, and the third time it was worse:
+V2 is lazy all the way down by design, so it has *more* waits than either page before it, not fewer.
+
+The list of what showed nothing, and what each shows now:
+
+| Wait | Was | Is |
+| ---- | --- | -- |
+| The cast — `POST /chart` then `POST /user-reading/v2` | one spinner, one fixed sentence | `Lập lá số`, `Dựng bản đọc`, then one entry per section: `0 Thông tin lá số`, `1 Tổng quan`, `2 Trục cuộc sống`, `3 Đại vận và thời điểm` |
+| "Xem luận giải chi tiết" on a card | `Đang tải…` | `Dựng luận giải chi tiết cho <card>` |
+| A đại vận tick | `Đang tải…` | `Dựng luận giải đại vận <ages> (<years>)` |
+| A palace or Bát Tự disclosure | `Đang tải…` | `Dựng <what the control offered>` |
+| "Xem cơ sở kỹ thuật" (level 3) | `Đang tải…` for *all* of its topics | **one entry per request**, `Tìm cơ sở kỹ thuật cho <card> (i/n)`, each relabelled to the real section title as it lands |
+
+Everything above the client is the same component on the same `.fru-steps*` stylesheet, and the
+rules it was written under still hold — a step moves only because the request or the render it
+stands for moved, and there is no timer advancing anything.
+
+Four things about the V2 wiring are worth knowing before changing it:
+
+- **The plan is server-owned again, but from a different key.** `readingStructure.sectionPlan` on
+  `/config`, built by `reading_v2.section_plan()` from `PART_TITLES` and the new `KHOI_0_*`
+  constants. It is *not* `userReading.sectionPlan`: that one lists the V1 feed's sections, and a
+  checklist naming parts of a page this structure does not build is worse than no checklist. The ids
+  are the payload's own (`khoi-0`, `phan-1`…), which is what lets an entry declared before the first
+  call answers be the same entry the render ticks.
+- **The box is re-parented into `#frv2-main`, not `.fru-feed`** — this structure has no feed — so
+  `fate_reader_v2.css` gives it the framing `fate_reader_user.css` gives it there.
+- **The level-3 entries are relabelled on arrival, deliberately.** A basis's real title is only
+  knowable from the answer, so promising it up front would be a fabricated step; `(i/n)` is what is
+  honestly known before the call. One topic failing marks only its own entry and the rest still
+  render, and the retry is offered only when *nothing* landed — otherwise it would refetch what is
+  already on screen.
+- **A `409` gets no retry button.** The reading on screen is no longer the one the server holds, so
+  retrying returns the same 409; the reader is told to recast instead of being given a control that
+  cannot work.
+
+**`check_fate_reader_loading.py` is now structure-aware**, and that is the real lesson here rather
+than a tidy-up. It asserted V1's selectors, so once V2 became authoritative it was green against a
+page **no reader was being served** — it could not have caught this regression and did not. It now
+reads `readingStructure.structure` from `/config` and drives whichever page is actually served,
+with two checks added that only V2 needs: opening a card's level-2 detail must produce a named step
+that runs and settles, and so must a đại vận tick. It also greps both clients for an *assigned*
+`"Đang tải…"` literal, because every wait goes through `makeSteps` and that literal is the signature
+of one that does not. Verified against both: **V1 green (9-entry plan, 8 sections), V2 green
+(6-entry plan, 3 parts)**, and `check_fate_reader_reading_v2.py` 75/75 unchanged.
+
+**No Python changed beyond `section_plan()`, three `KHOI_0_*` constants and the one `/config` key.**
+Calculation, interpretation, composition and every route are untouched; the rest of the diff is the
+loading markup, the client and the stylesheet.
 ---
 
 ## Bát Tự V1 — the interpretation layer (`FR_BAZI_PRODUCT_INTERPRETATION_POLICY_v1.0`)

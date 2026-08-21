@@ -39,6 +39,7 @@ Exit code is 0 when every check passes, 1 otherwise; findings are printed as JSO
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -67,12 +68,20 @@ OBSERVER = """
 window.__fruLog = [];
 window.__fruNotes = [];
 (function () {
+  function boxOf(node) {
+    return node.closest ? node.closest('.fru-steps') : null;
+  }
+  function parentIdOf(node) {
+    var box = boxOf(node) || node;
+    return (box.parentElement && box.parentElement.id) || '';
+  }
   function note(node, state) {
     window.__fruLog.push({
       id: node.getAttribute ? node.getAttribute('data-step') : null,
       state: state,
       inFeed: !!(node.closest && node.closest('#fru-feed')),
       inEvidence: !!(node.closest && node.closest('.fru-evidence-body')),
+      parentId: parentIdOf(node),
       label: node.querySelector && node.querySelector('.fru-steps-label')
         ? node.querySelector('.fru-steps-label').textContent : '',
       t: Date.now(),
@@ -104,13 +113,14 @@ window.__fruNotes = [];
           window.__fruLog.push({ id: '*box*', state: 'box-added',
                                  inFeed: !!(n.closest && n.closest('#fru-feed')),
                                  inEvidence: !!(n.closest && n.closest('.fru-evidence-body')),
+                                 parentId: (n.parentElement && n.parentElement.id) || '',
                                  label: '', t: Date.now() });
         }
       });
       Array.prototype.forEach.call(m.removedNodes || [], function (n) {
         if (n.classList && n.classList.contains('fru-steps')) {
           window.__fruLog.push({ id: '*box*', state: 'box-removed', inFeed: false,
-                                 inEvidence: false, label: '', t: Date.now() });
+                                 inEvidence: false, parentId: '', label: '', t: Date.now() });
         }
       });
     });
@@ -118,6 +128,51 @@ window.__fruNotes = [];
              { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
 })();
 """
+
+#: The two reading structures this page can be served as, and where each keeps the things the
+#: checklist is asserted against.
+#:
+#: One file rather than two, because there is one behaviour here — "a load is a named, moving
+#: checklist" — and it is the *served* structure that has to have it. ``READING_STRUCTURE_V2`` is
+#: authoritative in production, so a V1-only check guards a page no reader is given: this file went
+#: green against a page nobody was served for the whole time V2 shipped with a bare spinner.
+STRUCTURES = {
+    "READING_STRUCTURE_V1": {
+        "planPath": "(c.userReading || {}).sectionPlan || []",
+        # Where the checklist box is re-parented to once the fetches are done.
+        "readingHostId": "fru-feed",
+        # Something only a rendered reading has, so "the reading arrived" is not a guess.
+        "readingReady": "#fru-reading .fru-rc",
+        "sections": ".fru-sec",
+        # Level 3 hangs off the feed directly in V1: one control, no level-2 step in between.
+        "openDetail": None,
+        "openEvidence": "() => { const t = document.querySelector("
+                        "'.fru-evidence-toggle, .fru-evidence button');"
+                        " if (!t) return false; t.click(); return true; }",
+        "evidenceLoaded": '.fru-evidence-body[data-loaded="true"]',
+        "evidenceStepPrefix": "evidence",
+    },
+    "READING_STRUCTURE_V2": {
+        "planPath": "(c.readingStructure || {}).sectionPlan || []",
+        "readingHostId": "frv2-main",
+        "readingReady": "#fru-reading .frv2-card",
+        "sections": ".frv2-part",
+        # V2 is lazy all the way down, so the technical basis only exists once a card's level-2
+        # reading has been opened — which is the *other* click the reader complained about, and is
+        # therefore asserted on the way past rather than skipped over.
+        "openDetail": "() => { const b = document.querySelector('.frv2-card-axis > .frv2-cta');"
+                      " if (!b) return false; b.click(); return true; }",
+        "openEvidence": "() => { const t = document.querySelector('.frv2-cta-tech');"
+                        " if (!t) return false; t.click(); return true; }",
+        # A đại vận that is *not* the current one, because the current decade is already on the page
+        # and is deliberately never fetched.
+        "openPeriod": "() => { const b = document.querySelector("
+                      "'.frv2-tick:not(.is-current) .frv2-tick-btn');"
+                      " if (!b) return false; b.click(); return true; }",
+        "evidenceLoaded": '.frv2-disclosure-body[data-loaded="1"]',
+        "evidenceStepPrefix": "evidence:",
+    },
+}
 
 
 def main() -> int:
@@ -130,9 +185,23 @@ def main() -> int:
         page.add_init_script(OBSERVER)
         page.goto(f"{BASE}/fate_reader/", wait_until="networkidle")
 
+        # Which structure this deployment actually serves. Asserting the served one is the whole
+        # point; guarding the other would be guarding a page nobody is given.
+        structure = page.evaluate(
+            "() => fetch('/fate_reader/config').then(r => r.json())"
+            "        .then(c => (c.readingStructure || {}).structure || 'READING_STRUCTURE_V1')"
+        )
+        observed["structure"] = structure
+        sel = STRUCTURES.get(structure)
+        if sel is None:
+            print(json.dumps({"findings": [f"unknown reading structure {structure!r}"],
+                              "observed": observed}, ensure_ascii=False, indent=2))
+            browser.close()
+            return 1
+
         plan = page.evaluate(
             "() => fetch('/fate_reader/config').then(r => r.json())"
-            "        .then(c => (c.userReading || {}).sectionPlan || [])"
+            f"        .then(c => {sel['planPath']})"
         )
         # The two fetch entries are named by the client (they describe calls, not contents); the
         # section entries come from the server. The full checklist is both.
@@ -175,20 +244,21 @@ def main() -> int:
         if running_first != ["chart"]:
             findings.append(f"the first running step was {running_first}, expected ['chart']")
 
-        page.wait_for_selector("#fru-reading .fru-rc", timeout=120000)
+        host = sel["readingHostId"]
+        page.wait_for_selector(sel["readingReady"], timeout=120000)
         page.wait_for_function(
-            "() => !document.querySelector('#fru-feed .fru-steps')", timeout=120000
+            f"() => !document.querySelector('#{host} > .fru-steps')", timeout=120000
         )
 
         log = page.evaluate("() => window.__fruLog || []")
         observed["transitions"] = len(log)
 
         # --- replay the log ------------------------------------------------------------------------
-        # A step's own id is what files it, not where it was sitting when the observer ran: the
-        # evidence panel marks its step ready and *then* replaces its own contents, so by the time
-        # the callback fires the node is already detached and `closest()` answers null. Classifying
-        # on position lost the one transition that proves level 3 finished.
-        main_log = [e for e in log if e.get("id") != "evidence"]
+        # A step's own id is what files it, not where it was sitting when the observer ran: a panel
+        # marks its step ready and *then* replaces its own contents, so by the time the callback
+        # fires the node is already detached and `closest()` answers null. Classifying on position
+        # lost the one transition that proves a lazily-loaded panel finished.
+        main_log = [e for e in log if e.get("id") == "*box*" or e.get("id") in plan_ids]
         states: dict[str, str] = {}
         order: list[tuple[str, str]] = []
         max_concurrent_running = 0
@@ -200,7 +270,8 @@ def main() -> int:
         last_settle_at: int | None = None
 
         for index, event in enumerate(main_log):
-            if event["state"] == "box-added" and event.get("inFeed") and moved_to_feed_at is None:
+            in_reading = event.get("inFeed") or event.get("parentId") == host
+            if event["state"] == "box-added" and in_reading and moved_to_feed_at is None:
                 moved_to_feed_at = index
                 states_when_moved = dict(states)
                 continue
@@ -277,29 +348,43 @@ def main() -> int:
         elif not any("/" in note for note in notes_seen):
             findings.append(f"the readiness count was not a count: {notes_seen}")
 
-        sections = page.eval_on_selector_all(".fru-sec", "els => els.map(e => e.id)")
+        sections = page.eval_on_selector_all(sel["sections"], "els => els.length")
         observed["sections"] = sections
-        if len(sections) < 3:
-            findings.append(f"the feed did not render its sections: {sections}")
+        if sections < 3:
+            findings.append(f"the reading did not render its sections: {sections}")
 
-        # 6. level 3 gets its own named line rather than a bare sentence.
-        opened = page.evaluate(
-            """() => {
-                const t = document.querySelector('.fru-evidence-toggle, .fru-evidence button');
-                if (!t) return false;
-                t.click();
-                return true;
-            }"""
-        )
+        # 7. a detail click is named too — the other half of the complaint. V2 is lazy all the way
+        #    down, so this is also what makes the technical basis below reachable.
+        if sel["openDetail"]:
+            if not page.evaluate(sel["openDetail"]):
+                findings.append("could not find a level-2 detail control to open")
+            else:
+                page.wait_for_selector('.frv2-card-body[data-loaded="1"]',
+                                       state="attached", timeout=60000)
+                node_events = [e for e in page.evaluate("() => window.__fruLog || []")
+                               if e.get("id") == "node"]
+                observed["detailTransitions"] = [(e["state"], e.get("label")) for e in node_events]
+                if not node_events:
+                    findings.append("opening a card's detail showed no named step while it fetched")
+                else:
+                    seen = {e["state"] for e in node_events}
+                    if "running" not in seen:
+                        findings.append(f"the detail step never reported being fetched: {seen}")
+                    if "done" not in seen:
+                        findings.append(f"the detail step never reported being ready: {seen}")
+                    if not any((e.get("label") or "").strip() for e in node_events):
+                        findings.append("the detail step had no name")
+
+        # 8. level 3 gets its own named line rather than a bare sentence.
+        opened = page.evaluate(sel["openEvidence"])
         if not opened:
             findings.append("could not find a level-3 evidence toggle to open")
         else:
             # The evidence panel is rewritten with its content once the call lands, which takes the
             # box with it — so wait for the panel to settle and read the step's life out of the log.
-            page.wait_for_selector('.fru-evidence-body[data-loaded="true"]',
-                                   state="attached", timeout=60000)
+            page.wait_for_selector(sel["evidenceLoaded"], state="attached", timeout=60000)
             ev = [e for e in page.evaluate("() => window.__fruLog || []")
-                  if e.get("id") == "evidence"]
+                  if str(e.get("id") or "").startswith(sel["evidenceStepPrefix"])]
             observed["evidenceTransitions"] = [(e.get("id"), e["state"], e.get("label")) for e in ev]
             if not ev:
                 findings.append("the evidence panel showed no named step while it was fetching")
@@ -313,14 +398,30 @@ def main() -> int:
                 if "done" not in states_seen:
                     findings.append(f"the evidence step never reported being ready: {states_seen}")
 
+        # 9. a đại vận tick is a detail click too, and it renders into its own slot.
+        if sel.get("openPeriod"):
+            if not page.evaluate(sel["openPeriod"]):
+                findings.append("could not find a đại vận tick to open")
+            else:
+                page.wait_for_selector(".frv2-period-slot .frv2-card",
+                                       state="attached", timeout=60000)
+                period_events = [e for e in page.evaluate("() => window.__fruLog || []")
+                                 if e.get("id") == "node"
+                                 and "đại vận" in (e.get("label") or "").lower()]
+                observed["periodTransitions"] = [(e["state"], e.get("label")) for e in period_events]
+                seen = {e["state"] for e in period_events}
+                if "running" not in seen or "done" not in seen:
+                    findings.append(f"the đại vận step did not run and settle: {seen or 'none'}")
+
         browser.close()
 
     # --- the saved-profile route is on the same checklist ------------------------------------------
     #
-    # Driving it needs a signed-in session and a database, which check_fate_reader_user_profiles.py
-    # already covers end to end. What is asserted here is the wiring that route regressed from: it
-    # is a three-call load and it used to show one bare spinner for all three. A source check is
-    # enough to catch it being rewired away, and it costs nothing.
+    # V1 only: the saved-profile doorway is part of that client. Driving it needs a signed-in session
+    # and a database, which check_fate_reader_user_profiles.py already covers end to end. What is
+    # asserted here is the wiring that route regressed from: it is a three-call load and it used to
+    # show one bare spinner for all three. A source check is enough to catch it being rewired away,
+    # and it costs nothing.
     client = (Path(__file__).resolve().parent.parent
               / "fate_reader" / "static" / "js" / "fate_reader_user.js").read_text(encoding="utf-8")
     start = client.find("function openSavedProfile")
@@ -336,6 +437,21 @@ def main() -> int:
             if needle not in body:
                 findings.append(f"openSavedProfile {why} ({needle!r} missing)")
         observed["savedProfileWired"] = start >= 0 and "addSectionSteps(" in body
+
+    # --- no client may go back to a bare sentence --------------------------------------------------
+    #
+    # The regression this file was extended for was not subtle and would have been caught by a grep:
+    # V2 shipped four separate `"Đang tải…"` string literals, one per lazily-loaded thing. Every wait
+    # in either client goes through `makeSteps`, so *assigning* that literal is the signature of one
+    # that does not. Matched as an assignment rather than as a substring, so the sentences in this
+    # file's own explanatory comments — which have to quote it to explain it — do not count.
+    bare_wait = re.compile(r"""=\s*["']Đang tải…["']""")
+    for name in ("fate_reader_v2.js", "fate_reader_user.js"):
+        source = (Path(__file__).resolve().parent.parent
+                  / "fate_reader" / "static" / "js" / name).read_text(encoding="utf-8")
+        bare = len(bare_wait.findall(source))
+        if bare:
+            findings.append(f"{name} still shows {bare} unnamed 'Đang tải…' wait(s)")
 
     print(json.dumps({"findings": findings, "observed": observed}, ensure_ascii=False, indent=2))
     return 1 if findings else 0

@@ -26,6 +26,7 @@
     readingId: "",
     nodes: new Map(),   // nodeId -> payload, per reading
     pending: new Map(), // nodeId -> in-flight promise, so a double tap is one request
+    sectionPlan: null,  // §57 — server-owned, read once at boot; see loadSectionPlan()
   };
 
   // --- small DOM helpers -------------------------------------------------------------------------
@@ -45,6 +46,83 @@
     });
     return ul;
   }
+
+  // --- named loading steps ------------------------------------------------------------------------
+  //
+  // The same component the technical presentation and the V1 user reading use, on the same markup
+  // and the same `.fru-steps*` stylesheet, because this structure went back to the single spinner
+  // both of them were written to replace:
+  //
+  //   A single spinner collapses everything into "something is happening". You cannot tell a part
+  //   that is nearly done from one that has not started, and a wait with no visible movement reads
+  //   as a hang. Measured against production, casting and building a reading is ~12s, and each
+  //   level-2 node and level-3 basis is several seconds more.
+  //
+  // **Nothing here invents progress.** A step moves only because the request or the render it stands
+  // for moved. There is no timer advancing a bar and no step for work the client does not do — a
+  // fabricated step is worse than a spinner, because it is a spinner the reader cannot tell is lying.
+
+  function makeSteps(target) {
+    target.textContent = "";
+    const box = el("div", "fru-steps");
+    box.setAttribute("role", "status");
+    box.setAttribute("aria-live", "polite");
+    const items = el("ol", "fru-steps-list");
+    box.appendChild(items);
+    const note = el("p", "fru-steps-note");
+    note.hidden = true;
+    box.appendChild(note);
+    target.appendChild(box);
+
+    const api = {
+      el: box,
+      // Declared up front, so the list doubles as a table of contents for what is about to appear.
+      add(id, label) {
+        const li = el("li", "fru-steps-item is-waiting");
+        li.setAttribute("data-step", id);
+        const icon = el("span", "fru-steps-icon");
+        icon.setAttribute("aria-hidden", "true");
+        li.appendChild(icon);
+        li.appendChild(el("span", "fru-steps-label", label));
+        items.appendChild(li);
+        return li;
+      },
+      find(id) {
+        return items.querySelector(`.fru-steps-item[data-step="${cssEscape(id)}"]`);
+      },
+      set(id, statename, label) {
+        const li = api.find(id);
+        if (!li) return null;
+        li.className = "fru-steps-item is-" + statename;
+        if (label) li.querySelector(".fru-steps-label").textContent = label;
+        return li;
+      },
+      // One line under the steps: how much of this load is already done.
+      note(message) {
+        note.textContent = message || "";
+        note.hidden = !message;
+      },
+      count(done, total) {
+        api.note(`Đã xong ${done}/${total} mục…`);
+      },
+      remove() {
+        if (box.parentNode) box.parentNode.removeChild(box);
+      },
+    };
+    return api;
+  }
+
+  // Attribute-selector-safe ids. Node ids carry colons ("axis:self"), so this is load-bearing here
+  // rather than defensive: an unescaped one makes every `find` throw and freezes the whole list.
+  function cssEscape(value) {
+    const s = String(value);
+    if (window.CSS && CSS.escape) return CSS.escape(s);
+    return s.replace(/[^a-zA-Z0-9_-]/g, (c) => "\\" + c);
+  }
+
+  function stepRunning(steps, id) { if (steps) steps.set(id, "running"); }
+  function stepDone(steps, id, label) { if (steps) steps.set(id, "done", label); }
+  function stepFailed(steps, id) { if (steps) steps.set(id, "failed"); }
 
   function screen(name) {
     document.querySelector("main.fru").dataset.screen = name;
@@ -95,6 +173,57 @@
     });
     state.pending.set(nodeId, promise);
     return promise;
+  }
+
+  /**
+   * Run one named piece of work into `host`, behind the same checklist the load screen uses.
+   *
+   * Every "Xem luận giải chi tiết", đại vận tick, palace/Bát Tự disclosure and technical basis was a
+   * bare "Đang tải…" — the single spinner again, one level down, and the worst place for it: several
+   * cards can be open at once, so an unnamed wait does not even say *which* of them is still
+   * working. Naming the entry after the card is the whole fix.
+   *
+   * `render` is called only after the step is marked done, so the one state a reader can catch
+   * mid-blink says the right thing — this was the only entry in the V1 checklist that used to go
+   * from "being fetched" straight to gone without ever recording that it had finished.
+   *
+   * A failure marks that entry and offers its own retry rather than replacing the list with a dead
+   * sentence: one card's detail failing must not read like the reading failing. The exception is a
+   * `409`, where the reading on screen is no longer the one the server holds — retrying returns the
+   * same 409, so the reader is told to recast instead of being offered a button that cannot work.
+   */
+  function loadNamed(host, label, run, render, failText) {
+    const steps = makeSteps(host);
+    steps.add("node", label);
+    stepRunning(steps, "node");
+    return run().then((payload) => {
+      stepDone(steps, "node");
+      render(payload, steps);
+      return true;
+    }).catch((error) => {
+      stepFailed(steps, "node");
+      steps.note(failText(error));
+      if (error && error.status !== 409) {
+        const retry = el("button", "fru-btn fru-btn-sm fru-steps-retry", "Thử lại phần này");
+        retry.type = "button";
+        retry.addEventListener("click", () => loadNamed(host, label, run, render, failText));
+        steps.el.appendChild(retry);
+      }
+      return false;
+    });
+  }
+
+  /** What to call a node in a checklist entry: what it is, never how it is fetched (§57). */
+  function nodeLabel(fallbackTitle, cardEl) {
+    if (fallbackTitle) return fallbackTitle;
+    const title = cardEl && cardEl.querySelector(".frv2-card-title, .frv2-palace-title");
+    return (title && title.textContent) || "mục này";
+  }
+
+  function nodeFailText(error) {
+    return error && error.status === 409
+      ? "Bản đọc đã thay đổi. Hãy lập lại lá số."
+      : "Không tải được phần này.";
   }
 
   // --- rendering ---------------------------------------------------------------------------------
@@ -278,7 +407,7 @@
       host.appendChild(group);
     }
     if (payload.evidence && payload.evidence.available) {
-      host.appendChild(evidenceControl(payload.evidence, card));
+      host.appendChild(evidenceControl(payload.evidence, card, payload.title));
     }
   }
 
@@ -300,18 +429,14 @@
       if (!body.dataset.loaded) {
         button.disabled = true;
         body.hidden = false;
-        body.textContent = "Đang tải…";
-        try {
-          const payload = await loadNode(nodeId);
-          renderNode(payload, body, wrap);
-          body.dataset.loaded = "1";
-        } catch (error) {
-          body.textContent = error.status === 409
-            ? "Bản đọc đã thay đổi. Hãy lập lại lá số."
-            : "Không tải được phần này.";
-        } finally {
-          button.disabled = false;
-        }
+        await loadNamed(
+          body,
+          `Dựng ${label}`,
+          () => loadNode(nodeId),
+          (payload) => { renderNode(payload, body, wrap); body.dataset.loaded = "1"; },
+          nodeFailText,
+        );
+        button.disabled = false;
         return;
       }
       body.hidden = false;
@@ -320,7 +445,7 @@
   }
 
   /** Level 3 — the technical basis, from the endpoint V1 already owns. Never bundled. */
-  function evidenceControl(evidence, card) {
+  function evidenceControl(evidence, card, ownerLabel) {
     const wrap = el("div", "frv2-disclosure");
     const button = el("button", "frv2-cta frv2-cta-tech");
     button.type = "button";
@@ -331,37 +456,83 @@
     wrap.appendChild(body);
 
     button.addEventListener("click", async () => {
-      if (!body.hidden) { body.hidden = true; return; }
+      if (!body.hidden) { body.hidden = true; button.setAttribute("aria-expanded", "false"); return; }
       body.hidden = false;
+      button.setAttribute("aria-expanded", "true");
       if (body.dataset.loaded) return;
-      body.textContent = "Đang tải…";
-      try {
-        const blocks = [];
-        for (const topicId of evidence.topicIds || []) {
-          const payload = await postJSON("/user-reading/evidence", {
-            chart: state.chart, year: state.viewYear, topicId, readingId: state.readingId,
-          });
-          blocks.push(payload);
-        }
-        body.textContent = "";
-        blocks.forEach((payload) => {
-          body.appendChild(el("h4", "frv2-deep-title", payload.title || payload.topicTitle));
-          if (payload.intro) body.appendChild(el("p", "frv2-note", payload.intro));
-          (payload.groups || []).forEach((group) => {
-            body.appendChild(el("h5", "frv2-evidence-title", group.title));
-            body.appendChild(list("frv2-list frv2-evidence", group.lines || group.items || []));
-          });
-          if ((payload.method || []).length) {
-            body.appendChild(el("h5", "frv2-evidence-title", payload.methodTitle));
-            body.appendChild(list("frv2-list frv2-evidence", payload.method));
-          }
-        });
-        body.dataset.loaded = "1";
-      } catch (error) {
-        body.textContent = "Không tải được cơ sở kỹ thuật.";
-      }
+      button.disabled = true;
+      await loadEvidence(body, evidence, nodeLabel(ownerLabel, card));
+      button.disabled = false;
     });
     return wrap;
+  }
+
+  /**
+   * The technical basis, behind one checklist entry per request it actually makes.
+   *
+   * This is the longest wait in the reading — ~9.5s per basis on production, and a card can ask for
+   * several — and it was the least described: one "Đang tải…" for the lot, with no way to tell a
+   * basis that had landed from one that had not started. So each topic is its own entry, named
+   * after the card it belongs to, and **relabelled with the real section title when that lands** —
+   * the title is only knowable from the answer, so promising it up front would be a fabricated step.
+   *
+   * One topic failing marks only its own entry and the rest still render. The reader is offered a
+   * retry only when nothing landed at all; otherwise a retry would refetch what is already on screen.
+   */
+  async function loadEvidence(body, evidence, ownerLabel) {
+    const topicIds = evidence.topicIds || [];
+    const steps = makeSteps(body);
+    const stepId = (topicId) => "evidence:" + topicId;
+    topicIds.forEach((topicId, index) => {
+      steps.add(stepId(topicId), topicIds.length > 1
+        ? `Tìm cơ sở kỹ thuật cho ${ownerLabel} (${index + 1}/${topicIds.length})`
+        : `Tìm cơ sở kỹ thuật cho ${ownerLabel}`);
+    });
+    steps.count(0, topicIds.length);
+
+    const blocks = [];
+    let failed = 0;
+    for (const topicId of topicIds) {
+      stepRunning(steps, stepId(topicId));
+      try {
+        const payload = await postJSON("/user-reading/evidence", {
+          chart: state.chart, year: state.viewYear, topicId, readingId: state.readingId,
+        });
+        stepDone(steps, stepId(topicId), payload.title || payload.topicTitle);
+        blocks.push(payload);
+      } catch (error) {
+        stepFailed(steps, stepId(topicId));
+        failed += 1;
+      }
+      steps.count(blocks.length + failed, topicIds.length);
+    }
+
+    if (!blocks.length) {
+      steps.note("Chưa tải được phần cơ sở kỹ thuật.");
+      const retry = el("button", "fru-btn fru-btn-sm fru-steps-retry", "Thử lại phần này");
+      retry.type = "button";
+      retry.addEventListener("click", () => loadEvidence(body, evidence, ownerLabel));
+      steps.el.appendChild(retry);
+      return;
+    }
+
+    body.textContent = "";
+    blocks.forEach((payload) => {
+      body.appendChild(el("h4", "frv2-deep-title", payload.title || payload.topicTitle));
+      if (payload.intro) body.appendChild(el("p", "frv2-note", payload.intro));
+      (payload.groups || []).forEach((group) => {
+        body.appendChild(el("h5", "frv2-evidence-title", group.title));
+        body.appendChild(list("frv2-list frv2-evidence", group.lines || group.items || []));
+      });
+      if ((payload.method || []).length) {
+        body.appendChild(el("h5", "frv2-evidence-title", payload.methodTitle));
+        body.appendChild(list("frv2-list frv2-evidence", payload.method));
+      }
+    });
+    if (failed) {
+      body.appendChild(el("p", "frv2-status", "Một phần cơ sở kỹ thuật chưa tải được."));
+    }
+    body.dataset.loaded = "1";
   }
 
   /** A đại vận's section number — "3.1.4" — as opposed to 3.0/3.2/3.3, which are whole sections. */
@@ -430,19 +601,15 @@
       if (!body.dataset.loaded) {
         button.disabled = true;
         body.hidden = false;
-        body.textContent = "Đang tải…";
-        try {
-          const payload = await loadNode(detail.nodeId);
-          renderNode(payload, body, article);
-          body.dataset.loaded = "1";
-        } catch (error) {
-          body.textContent = error.status === 409
-            ? "Bản đọc đã thay đổi. Hãy lập lại lá số."
-            : "Không tải được phần này.";
-          button.disabled = false;
-          return;
-        }
+        const ok = await loadNamed(
+          body,
+          `Dựng luận giải chi tiết cho ${nodeLabel(card.title, article)}`,
+          () => loadNode(detail.nodeId),
+          (payload) => { renderNode(payload, body, article); body.dataset.loaded = "1"; },
+          nodeFailText,
+        );
         button.disabled = false;
+        if (!ok) return;
       }
       body.hidden = false;
       // Level 2 is the whole reading, so the short face is swapped out rather than stacked on.
@@ -507,16 +674,17 @@
       return;
     }
     slot.hidden = false;
-    slot.textContent = "Đang tải…";
-    try {
-      const payload = await loadNode(entry.cardNodeId);
-      slot.textContent = "";
-      slot.appendChild(renderCard(payload.card || {}));
-    } catch (error) {
-      slot.textContent = error.status === 409
+    button.disabled = true;
+    await loadNamed(
+      slot,
+      `Dựng luận giải đại vận ${entry.ageLabel} tuổi (${entry.yearLabel})`,
+      () => loadNode(entry.cardNodeId),
+      (payload) => { slot.textContent = ""; slot.appendChild(renderCard(payload.card || {})); },
+      (error) => (error && error.status === 409
         ? "Bản đọc đã thay đổi. Hãy lập lại lá số."
-        : "Không tải được đại vận này.";
-    }
+        : "Không tải được đại vận này."),
+    );
+    button.disabled = false;
   }
 
   /** §9A — a directory into the Bát Tự nodes each life axis already owns. Never a second report. */
@@ -561,7 +729,84 @@
     $("frv2-method-close").onclick = () => { sheet.hidden = true; };
   }
 
-  function renderReading(payload) {
+  function renderPart(part, host) {
+    const section = el("section", "frv2-part");
+    section.appendChild(el("h2", "frv2-part-title",
+      `${part.number} ${part.title}`));
+    if (part.timeline) renderTimeline(part.timeline, section);
+    // §3.1 — the đại vận cards are children of a section (3.1), so that section's own heading is
+    // rendered once, ahead of them. Without it a card eyebrow reading "3.1.4 · Đại vận" names a
+    // parent that appears nowhere. Only 3.1 gets a heading: 3.2 and 3.3 are a single card each and
+    // carry their number in their own eyebrow, so a heading there would be the same number twice.
+    if (part.periods && (part.cards || []).some((c) => isPeriodNumber(c.number))) {
+      section.appendChild(el("h3", "frv2-sub",
+        `${part.periods.number} ${part.periods.title}`));
+    }
+    (part.cards || []).forEach((card) => section.appendChild(renderCard(card)));
+    if (part.luuNguyet) {
+      const slot = el("div", "frv2-card frv2-disabled");
+      slot.appendChild(el("p", "frv2-eyebrow", `${part.luuNguyet.number} · Chưa mở`));
+      slot.appendChild(el("h3", "frv2-card-title", part.luuNguyet.title));
+      slot.appendChild(el("p", "frv2-p", part.luuNguyet.note));
+      section.appendChild(slot);
+    }
+    host.appendChild(section);
+    return (part.cards || []).length + (part.timeline ? 1 : 0) + (part.luuNguyet ? 1 : 0);
+  }
+
+  /**
+   * Paint the reading one section at a time, ticking each off as it actually lands on the page.
+   *
+   * The sections render in milliseconds — this is not a way to make a fast thing look slow, and
+   * there is no artificial delay anywhere in it. It is what makes those entries *true*: a step goes
+   * green because its cards are in the DOM, and a section this chart produced nothing for is struck
+   * through rather than reported as ready.
+   *
+   * `setTimeout`, never `requestAnimationFrame`: rAF does not fire in a background tab, so a reader
+   * who switched away mid-load would come back to a reading frozen half-built, with no error.
+   */
+  function paintSections(payload, steps, jobs, index, done, total) {
+    if (index >= jobs.length) {
+      // The Bát Tự directory and the method sheet are not sections of the reading and are not on
+      // the checklist; they go on once the parts they point into exist.
+      renderBaziExplore(payload.baziExplore, $("frv2-parts"));
+      renderMethod(payload.method);
+      steps.note("");
+      steps.remove();
+      return;
+    }
+    const job = jobs[index];
+    const stepId = "section:" + job.id;
+    if (!steps.find(stepId)) steps.add(stepId, job.title);
+    stepRunning(steps, stepId);
+
+    window.setTimeout(() => {
+      let placed = 0;
+      let broke = false;
+      try {
+        placed = job.run();
+      } catch (error) {
+        // One section that cannot render must not cost the reader the other three, and it must not
+        // leave its entry sitting on "being prepared" for ever — the state a reader reads as a hang,
+        // and the one this list exists to remove.
+        broke = true;
+      }
+      steps.set(stepId, broke ? "failed" : (placed > 0 ? "done" : "skipped"));
+      const next = done + 1;
+      steps.count(Math.min(next, total), total);
+      paintSections(payload, steps, jobs, index + 1, next, total);
+    }, 0);
+  }
+
+  /**
+   * Show the reading.
+   *
+   * With `steps`, the *same* checklist box is re-parented from the loading screen to the head of the
+   * reading rather than rebuilt, so "Lập lá số" and "Dựng bản đọc" stay ticked across the screen
+   * switch — the moment the reader has most reason to want them — and the sections then fill in
+   * beneath it. Without one (nothing to report against) it renders in a single pass.
+   */
+  function renderReading(payload, steps, done, total) {
     state.readingId = payload.readingId;
     state.nodes = new Map();
     state.pending = new Map();
@@ -570,44 +815,82 @@
     $("fru-identity-sub").textContent =
       [identity.birthLine, identity.hourLine, identity.genderLabel].filter(Boolean).join(" · ");
 
-    renderKhoi0(payload.khoi0 || {});
-
     const host = $("frv2-parts");
     host.textContent = "";
-    (payload.parts || []).forEach((part) => {
-      const section = el("section", "frv2-part");
-      section.appendChild(el("h2", "frv2-part-title",
-        `${part.number} ${part.title}`));
-      if (part.timeline) renderTimeline(part.timeline, section);
-      // §3.1 — the đại vận cards are children of a section (3.1), so that section's own heading is
-      // rendered once, ahead of them. Without it a card eyebrow reading "3.1.4 · Đại vận" names a
-      // parent that appears nowhere. Only 3.1 gets a heading: 3.2 and 3.3 are a single card each and
-      // carry their number in their own eyebrow, so a heading there would be the same number twice.
-      if (part.periods && (part.cards || []).some((c) => isPeriodNumber(c.number))) {
-        section.appendChild(el("h3", "frv2-sub",
-          `${part.periods.number} ${part.periods.title}`));
-      }
-      (part.cards || []).forEach((card) => section.appendChild(renderCard(card)));
-      if (part.luuNguyet) {
-        const slot = el("div", "frv2-card frv2-disabled");
-        slot.appendChild(el("p", "frv2-eyebrow", `${part.luuNguyet.number} · Chưa mở`));
-        slot.appendChild(el("h3", "frv2-card-title", part.luuNguyet.title));
-        slot.appendChild(el("p", "frv2-p", part.luuNguyet.note));
-        section.appendChild(slot);
-      }
-      host.appendChild(section);
-    });
-    renderBaziExplore(payload.baziExplore, host);
-    renderMethod(payload.method);
+
+    // One job per checklist section entry, in the order the page shows them. The ids are the
+    // server's (`khoi-0`, `phan-1`…), which is what lets an entry declared before the first call
+    // answers be the same entry this ticks.
+    const khoi0 = payload.khoi0 || {};
+    const jobs = [{
+      id: khoi0.id || "khoi-0",
+      title: [khoi0.number, khoi0.title].filter(Boolean).join(" "),
+      run: () => { renderKhoi0(khoi0); return 1; },
+    }];
+    (payload.parts || []).forEach((part) => jobs.push({
+      id: part.id,
+      title: `${part.number} ${part.title}`,
+      run: () => renderPart(part, host),
+    }));
+
+    if (!steps) {
+      jobs.forEach((job) => job.run());
+      renderBaziExplore(payload.baziExplore, host);
+      renderMethod(payload.method);
+      screen("reading");
+      window.scrollTo(0, 0);
+      return;
+    }
+
+    const main = $("frv2-main");
+    main.insertBefore(steps.el, main.firstChild);
     screen("reading");
     window.scrollTo(0, 0);
+    paintSections(payload, steps, jobs, 0, done, total);
   }
 
   // --- boot ---------------------------------------------------------------------------------------
 
+  /**
+   * Read the section plan once, so the whole checklist is on screen before the first call answers.
+   *
+   * Server-owned (`readingStructure.sectionPlan` on `/fate_reader/config`, built from the same
+   * `PART_TITLES` the payload is built from), and the client keeps no copy of the titles — a second
+   * copy here is how the checklist and the page it describes drift apart. Unreachable `/config`
+   * simply leaves `sectionPlan` null and the checklist is the two-entry one, which is a shorter
+   * list rather than a wrong one.
+   */
+  async function loadSectionPlan() {
+    try {
+      const response = await fetch("/fate_reader/config", { headers: { Accept: "application/json" } });
+      if (!response.ok) return;
+      const config = await response.json();
+      const plan = ((config || {}).readingStructure || {}).sectionPlan;
+      if (plan && plan.length) state.sectionPlan = plan;
+    } catch (error) {
+      /* No plan is a shorter checklist, never a broken load. */
+    }
+  }
+
+  function addSectionSteps(steps) {
+    const plan = state.sectionPlan || [];
+    plan.forEach((item) => steps.add("section:" + item.id, item.label));
+    return plan.length;
+  }
+
   async function submit(event) {
     event.preventDefault();
     screen("loading");
+
+    // The two parts a cast actually has, named by what each produces. Both are real network calls
+    // and the second cannot start until the first lands, so the list is also their true order —
+    // then one entry per section of the reading they are going to produce.
+    const steps = makeSteps($("fru-loading-steps"));
+    steps.add("chart", "Lập lá số");
+    steps.add("reading", "Dựng bản đọc");
+    const total = 2 + addSectionSteps(steps);
+    steps.count(0, total);
+
     const birth = {
       day: Number($("fru-day").value),
       month: Number($("fru-month").value),
@@ -616,15 +899,27 @@
       gender: $("fru-gender").value,
       viewYear: Number($("fru-view-year").value) || new Date().getFullYear(),
     };
+    let stage = "chart";
     try {
+      stepRunning(steps, "chart");
       const chartResponse = await postJSON("/chart", birth);
       state.chart = chartResponse.chart || chartResponse;
       state.viewYear = birth.viewYear;
+      stepDone(steps, "chart");
+      steps.count(1, total);
+
+      stage = "reading";
+      stepRunning(steps, "reading");
       const payload = await postJSON("/user-reading/v2", {
         chart: state.chart, year: birth.viewYear,
       });
-      renderReading(payload);
+      stepDone(steps, "reading");
+      steps.count(2, total);
+      renderReading(payload, steps, 2, total);
     } catch (error) {
+      // Mark whichever part was still running, so the error screen is not the first hint that
+      // something stopped — the reader can already see *where* it stopped.
+      stepFailed(steps, stage);
       fail(error.message);
     }
   }
@@ -633,5 +928,6 @@
     $("fru-form").addEventListener("submit", submit);
     $("fru-error-back").addEventListener("click", () => screen("form"));
     $("fru-back").addEventListener("click", () => screen("form"));
+    loadSectionPlan();
   });
 })();

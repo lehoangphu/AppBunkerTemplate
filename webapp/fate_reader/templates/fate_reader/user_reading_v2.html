@@ -69,10 +69,17 @@
     </form>
   </section>
 
-  {# ---------- 2. Loading ---------- #}
+  {# ---------- 2. Loading. §57 — reading-oriented, never internal processing steps. ----------
+
+     This screen shipped as a single motionless spinner, which is exactly what the named checklist
+     was written to replace one structure earlier. A cast is two calls and about twelve seconds on
+     production, and a wait with no visible movement reads as a hang: you cannot tell a part that is
+     nearly done from one that has not started. `#fru-loading-steps` is filled by `makeSteps`, which
+     carries its own role/aria-live, so there is none here.
+  #}
   <section class="fru-loading" id="fru-loading" hidden>
-    <div class="fru-spinner" aria-hidden="true"></div>
     <p class="fru-loading-text">Đang chuẩn bị bản đọc của bạn…</p>
+    <div class="fru-loading-steps" id="fru-loading-steps"></div>
   </section>
 
   {# ---------- 3. Error ---------- #}
