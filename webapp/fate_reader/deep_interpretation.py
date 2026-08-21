@@ -751,20 +751,35 @@ def _mechanism(firings, dims: tuple[str, ...], noun: str) -> str:
     and one gives the honest small one. Nothing is said when no factor can be named for a dimension,
     because "your structure emphasises X" with no X behind it is the generic sentence this whole
     pass exists to remove.
+
+    **The two demands must be carried by two different factors**, which is the same rule
+    :func:`build_tensions` applies one section below and for the same reason. One factor routinely
+    declares both halves of a pair — ``Thân cư Phu Thê`` carries attachment *and* conduct — and
+    naming it on both sides of :data:`TPL_MECHANISM_PAIR` produces a sentence that contradicts
+    itself rather than the chart: "một phần cấu trúc nhấn vào mức gắn bó (Thân cư Phu Thê), phần
+    khác nhấn vào cách ở trong quan hệ (Thân cư Phu Thê)". The template's whole claim is that these
+    are *different parts*, so side A keeps the shared factor and side B has to be something else. If
+    nothing else is left, the two dimensions are one demand wearing two names, and the single is
+    then the honest answer rather than a fallback.
     """
     subs = _substantive(firings)
     named = [(d, _subjects_for_dimension(subs, d, limit=2)) for d in dims if _theme(d)]
     named = [(d, s) for d, s in named if s]
     if not named:
         return ""
-    if len(named) == 1:
-        dim, subjects = named[0]
-        return TPL_MECHANISM_SINGLE.format(subjects=", ".join(subjects), theme=_theme(dim),
-                                           noun=noun)
-    (dim_a, subjects_a), (dim_b, subjects_b) = named[0], named[1]
-    return TPL_MECHANISM_PAIR.format(theme_a=_theme(dim_a), subjects_a=", ".join(subjects_a),
-                                     theme_b=_theme(dim_b), subjects_b=", ".join(subjects_b),
-                                     noun=_sentence_start(noun))
+    dim_a, subjects_a = named[0]
+    for dim_b, _ in named[1:]:
+        # Re-read side B wider than the pair needs, so that dropping the overlap falls back to this
+        # dimension's *next* factor instead of losing the pair to a single shared one.
+        subjects_b = tuple(s for s in _subjects_for_dimension(subs, dim_b, limit=6)
+                           if s not in subjects_a)[:2]
+        if not subjects_b:
+            continue
+        return TPL_MECHANISM_PAIR.format(theme_a=_theme(dim_a), subjects_a=", ".join(subjects_a),
+                                         theme_b=_theme(dim_b), subjects_b=", ".join(subjects_b),
+                                         noun=_sentence_start(noun))
+    return TPL_MECHANISM_SINGLE.format(subjects=", ".join(subjects_a), theme=_theme(dim_a),
+                                       noun=noun)
 
 
 # --- §18: the two sides of one structure -------------------------------------------------------------

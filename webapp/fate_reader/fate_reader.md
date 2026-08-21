@@ -10429,12 +10429,41 @@ the one thing §29 asks a drill-down for beyond its own reading — its half of 
 built server-side and invisible on every chart; and `_rhythm_entries` read the palace off the timeline
 entry, which does not carry one, so §31's comparison silently rendered nothing.
 
+#### The same defect was in `_mechanism` the whole time, and only defect 4 was guarded
+
+Defect 4 was fixed where it was noticed — `build_tensions` — and the identical fault sat one function
+above it in `_mechanism`, unfixed and unguarded, from the pass that introduced the layer. It produced
+the sentence its own template forbids:
+
+> Cơ chế phía sau: một phần cấu trúc nhấn vào mức gắn bó **(Thân cư Phu Thê)**, phần khác nhấn vào
+> cách ở trong quan hệ **(Thân cư Phu Thê)**.
+
+`TPL_MECHANISM_PAIR`'s whole claim is that these are two *different parts* of the structure, so one
+factor declaring both dimensions — which is ordinary, not exotic — renders a sentence that contradicts
+itself rather than the chart. It was **236 offending sentences across the 12-chart canary**, on the
+chart-wide nodes and palace drill-downs alike, and every existing guard passed on all of them: the
+wording is an approved template, semantic drift is zero, the sentences vary across charts, and each one
+reads as fluent Vietnamese. Nothing but the two bracket lists being equal gives it away.
+
+`_mechanism` now applies exactly the rule `build_tensions` already did — side A keeps the shared factor,
+side B must be carried by something else, and if nothing is left the two dimensions are one demand
+wearing two names, so `TPL_MECHANISM_SINGLE` is the honest answer rather than a fallback. Side B is
+re-read wider than the pair needs, so dropping the overlap falls through to that dimension's *next*
+factor instead of losing a real pair.
+
+**Deep-check 27 guards it, and its parsing is load-bearing.** A subject can itself carry brackets —
+`Hóa Kỵ (Thiên Đồng) tại Mệnh` — so the check matches one level of nesting and splits the subject list
+on top-level commas only. Read naively it finds the *inner* name and reports a star against the
+transformation sitting on it as if they were one factor: four false alarms on sentences that were doing
+exactly their job. A guard that cries wolf on the correct output is how the next real one gets waved
+through.
+
 ### Verification
 
 | Suite | Result |
 | ----- | ------ |
 | `check_fate_reader_reading_v2.py --grid 600` | 59/59, semantic drift 0, no invented prose |
-| `check_fate_reader_deep_interpretation.py --charts 12` | 26/26 |
+| `check_fate_reader_deep_interpretation.py --charts 12` | 27/27 |
 | `check_fate_reader.py` (engine) | pass |
 | `check_fate_reader_user_reading.py` | 64/64 |
 | `check_fate_reader_pdf_matches_page.py` | pass |

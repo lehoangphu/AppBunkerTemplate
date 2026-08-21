@@ -287,6 +287,7 @@ def main() -> int:
     tension_sets: set[tuple] = set()
     charts_built = 0
     per_chart_relations: list[int] = []
+    canary_records: list[dict] = []
     for spec in CANARY[:max(1, args.charts)]:
         try:
             other_chart, other = build(spec)
@@ -295,6 +296,7 @@ def main() -> int:
             continue
         charts_built += 1
         other_records = deep_records(other)
+        canary_records.append(other_records)
         relations = sum(len(r.get("relations") or []) for r in other_records.values())
         per_chart_relations.append(relations)
         for nid, record in other_records.items():
@@ -323,6 +325,55 @@ def main() -> int:
     after = {f.rule_id for f in pi.evaluate(chart)}
     check(26, "reading the chart deeply did not change what the chart fired", after == fired,
           f"{len(after)} rules")
+
+    # -- 10. the pair sentence must name two different factors ---------------------------------------
+    #
+    # TPL_MECHANISM_PAIR claims "một phần cấu trúc … phần khác …", so the same factor in both
+    # brackets makes the sentence contradict itself rather than the chart. It is invisible to every
+    # other guard here: the wording is an approved template, the drift check passes, the sentence
+    # varies across charts, and it reads as fluent Vietnamese. Only the two subject lists being
+    # equal gives it away — and on the reference chart they were: "một phần cấu trúc nhấn vào mức
+    # gắn bó (Thân cư Phu Thê), phần khác nhấn vào cách ở trong quan hệ (Thân cư Phu Thê)".
+    #
+    # A subject may itself carry brackets — "Hóa Kỵ (Thiên Đồng) tại Mệnh" — so both the bracket
+    # match and the comma split have to respect one level of nesting. Reading them naively finds
+    # the *inner* name instead, which reports a star against the transformation sitting on it as
+    # though they were one factor: a false alarm on a sentence that is doing exactly its job.
+    bracket = r"((?:[^()]|\([^()]*\))*)"
+    pair_re = re.compile(r"một phần cấu trúc nhấn vào .+? \(" + bracket + r"\), "
+                         r"phần khác nhấn vào .+? \(" + bracket + r"\)\.")
+
+    def subjects(text: str) -> set[str]:
+        """Split a rendered subject list on its top-level commas only."""
+        out, depth, current = [], 0, ""
+        for char in text:
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            if char == "," and depth == 0:
+                out.append(current)
+                current = ""
+                continue
+            current += char
+        out.append(current)
+        return {part.strip() for part in out if part.strip()}
+
+    self_contradicting: list[str] = []
+    labelled = [("fixture", records)]
+    labelled += [(f"canary{index}", bag) for index, bag in enumerate(canary_records)]
+    for source, bag in labelled:
+        for nid, record in bag.items():
+            found = pair_re.search(record.get("baseMechanism") or "")
+            if not found:
+                continue
+            shared = subjects(found.group(1)) & subjects(found.group(2))
+            if shared:
+                self_contradicting.append(f"{source}/{nid}: {', '.join(sorted(shared))}")
+    check(27, "no base mechanism names the same factor as both of its two 'different parts'",
+          not self_contradicting,
+          f"{len(self_contradicting)} offenders :: " + "; ".join(self_contradicting[:3]))
+
 
     total = PASSED + FAILED
     print()
