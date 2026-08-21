@@ -54,6 +54,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from . import domain_projection as dp
 from . import product_interpretation as pi
 from . import product_synthesis as ps
 
@@ -501,6 +502,49 @@ def _substantive(firings) -> list:
             and not ps.is_methodology(f.rule.user_summary_vi)]
 
 
+# --- Domain projection: a palace-scoped sentence, in the vocabulary of that palace's domain ----------
+#
+# This module composes its own prose out of a firing's approved halves rather than going through
+# :func:`fate_reader.product_synthesis.synthesize_axis`, so the projection applied there does not
+# reach it — and the deepest, most specific card in the product was the one still saying "khả năng
+# tích lũy và giữ của" under **Tật Ách**. Fixing the axis and not the drill-down would have left the
+# leak exactly one tap away from where it was reported.
+#
+# The key is the **palace the firing landed on**, not the section being built, and that difference
+# matters: the chart-wide nodes (`overview:mechanism`, `overview:portrait`) mix factors from every
+# palace, so there is no single domain for the *section* — but every individual sentence in them is
+# attributed to a palace, and therefore does have one.
+
+
+def _axis_of(firing) -> str:
+    return dp.AXIS_FOR_PALACE.get(getattr(firing, "palace", "") or "", "")
+
+
+def _say(text: str, firing) -> str:
+    """One approved sentence, rendered in the domain of the palace it came from. "" if withheld."""
+    axis_id = _axis_of(firing)
+    if not axis_id:
+        return _clean(text)
+    rendered, _kind = dp.project_sentence(
+        text, axis_id, domain_agnostic=not tuple(firing.rule.topic_ids),
+        dimensions=tuple(firing.rule.dimensions), methodology_test=ps.is_methodology)
+    return _clean(rendered or "")
+
+
+def _first_say(texts, firing) -> str:
+    """The first of ``texts`` that survives projection.
+
+    Not ``_say(texts[0])``: a withheld first sentence would otherwise silently cost the reader the
+    whole two-sided reading below, when the rule's *second* approved half says the same structural
+    thing and projects perfectly well.
+    """
+    for text in tuple(texts or ()):
+        said = _say(text, firing)
+        if said:
+            return said
+    return ""
+
+
 def _claim_ids(rule_ids, claim_ids_by_rule) -> tuple[str, ...]:
     if not claim_ids_by_rule:
         return ()
@@ -564,7 +608,7 @@ def _relations(firings, dims: tuple[str, ...], scope: str, scope_id: str, noun: 
         target = next((f for f in subs if f.palace and f.palace == mod.palace), None)
         if target is None:
             continue
-        meaning = _clean(mod.rule.user_summary_vi)
+        meaning = _say(mod.rule.user_summary_vi, mod)
         if not meaning:
             continue
         rule_ids = (mod.rule_id, target.rule_id)
@@ -582,7 +626,7 @@ def _relations(firings, dims: tuple[str, ...], scope: str, scope_id: str, noun: 
     for mod in mods:
         if any(f.palace and f.palace == mod.palace for f in subs):
             continue
-        meaning = _clean(mod.rule.user_summary_vi)
+        meaning = _say(mod.rule.user_summary_vi, mod)
         if not meaning:
             continue
         out.append(InterpretationRelation(
@@ -715,8 +759,8 @@ def _two_sided(firings, limit: int = 2) -> tuple[tuple[str, str], ...]:
     """
     out: list[tuple[str, str]] = []
     for firing in _substantive(firings):
-        positive = _clean((tuple(firing.rule.positive_expression_vi) or ("",))[0])
-        risk = _clean((tuple(firing.rule.risk_expression_vi) or ("",))[0])
+        positive = _first_say(firing.rule.positive_expression_vi, firing)
+        risk = _first_say(firing.rule.risk_expression_vi, firing)
         if not positive or not risk:
             continue
         out.append((firing.subject_vi,
@@ -746,8 +790,8 @@ def _development(firings, limit: int = 2, avoid: tuple[str, ...] = ()) -> tuple[
     for firing in _substantive(firings):
         if firing.subject_vi.casefold() in skip:
             continue
-        early = _clean((tuple(firing.rule.risk_expression_vi) or ("",))[0])
-        mature = _clean((tuple(firing.rule.positive_expression_vi) or ("",))[0])
+        early = _first_say(firing.rule.risk_expression_vi, firing)
+        mature = _first_say(firing.rule.positive_expression_vi, firing)
         if not early or not mature:
             continue
         out.append(DevelopmentStep(
@@ -774,7 +818,7 @@ def _anchors(firings, limit: int = 3, avoid: str = "") -> tuple[TechnicalAnchor,
     said = _clean(avoid).casefold()
     out: list[TechnicalAnchor] = []
     for firing in _substantive(firings):
-        meaning = _clean(firing.rule.user_summary_vi)
+        meaning = _say(firing.rule.user_summary_vi, firing)
         if not meaning or (said and meaning.casefold() in said):
             continue
         out.append(TechnicalAnchor(

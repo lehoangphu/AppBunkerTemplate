@@ -40,6 +40,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import domain_projection as dp
 from . import product_interpretation as pi
 
 # --- Authority and identity --------------------------------------------------------------------------
@@ -135,7 +136,7 @@ _METHODOLOGY_MARKERS: tuple[str, ...] = (
     "không phải một sự việc",
     "không phải là đánh giá tốt xấu",
     "không phải một phán định",
-)
+) + dp.METHODOLOGY_EXTRA
 
 
 def is_methodology(text: str) -> bool:
@@ -145,6 +146,13 @@ def is_methodology(text: str) -> bool:
     a heuristic on sentence shape — fails in the direction that costs the most: it would eventually
     drop a real interpretation, and a reading silently missing its conclusion is far worse than one
     carrying a spare line of methodology.
+
+    The list is extended by :data:`fate_reader.domain_projection.METHODOLOGY_EXTRA`, which carries
+    the shape this one missed: an instruction to the *reader* wearing a risk's clothes. "Cần đọc kỹ
+    cung xung chiếu và sao mượn thì mới thấy rõ nội dung" sat in **CẦN LƯU Ý** on the health card —
+    a slot that promises something to watch out for in your life and delivered a note on how to read
+    a chart. None of the markers here match it, because they all look for a sentence introducing the
+    section rather than one addressing the reader.
     """
     low = (text or "").strip().casefold()
     if not low:
@@ -155,6 +163,49 @@ def is_methodology(text: str) -> bool:
 def _readable(items) -> tuple[str, ...]:
     """``items`` with methodology removed, order and wording otherwise untouched."""
     return _dedupe(t for t in items if t and not is_methodology(t))
+
+
+# --- Domain projection: the same meaning, in the vocabulary of the question being asked ---------------
+#
+# :mod:`fate_reader.domain_projection` owns the contract; this is the seam it is applied at. The one
+# fact that makes the seam correct is a property of the corpus rather than of this module:
+#
+#   A rule that declares ``topic_ids`` wrote its sentences **for** that topic. A rule that declares
+#   none — Tràng Sinh, Tứ Hóa, Tuần/Triệt, vô chính diệu — is *palace-scoped*, wrote them in a
+#   placeholder voice ("…trong lĩnh vực này"), and cannot know which domain it will be read into.
+#
+# So the second kind, and only the second kind, is projected. The first stays verbatim, which keeps
+# §15's "synthesis may combine and may not invent" exactly as strict as it was: nothing that was
+# written for a domain is rewritten, and nothing that was written for no domain reaches a reader
+# without being given one.
+
+
+def _is_domain_agnostic(firing: pi.Firing) -> bool:
+    """True when this firing's rule declared no topic, so its wording carries no domain."""
+    return not tuple(firing.rule.topic_ids)
+
+
+def _project(texts, firing: pi.Firing, axis_id: str, sink: list | None = None) -> tuple[str, ...]:
+    """Project one firing's expressions into ``axis_id``, recording the projection in ``sink``."""
+    kept, record = dp.project_expressions(
+        texts, axis_id,
+        domain_agnostic=_is_domain_agnostic(firing),
+        source=firing.rule_id,
+        rule_id=firing.rule_id,
+        dimensions=tuple(firing.rule.dimensions),
+        methodology_test=is_methodology,
+    )
+    if record is not None and sink is not None:
+        sink.append(record)
+    return kept
+
+
+def _project_one(text: str, firing: pi.Firing, axis_id: str) -> str:
+    """One sentence, projected. "" when the domain withholds it."""
+    rendered, _kind = dp.project_sentence(
+        text, axis_id, domain_agnostic=_is_domain_agnostic(firing),
+        dimensions=tuple(firing.rule.dimensions), methodology_test=is_methodology)
+    return rendered or ""
 
 
 # --- The two closed vocabularies -----------------------------------------------------------------------
@@ -341,9 +392,20 @@ def _lower_first(text: str) -> str:
     The only edit any of this makes to approved wording, and it is deliberately the smallest one
     that exists: a sentence embedded after "Cách biểu hiện có điều kiện:" reads as a fragment, and
     capitalising mid-clause is the tell that a list was pasted rather than a sentence written.
+
+    It leaves a **proper noun** alone, which it did not have to before the projection layer existed:
+    a health sentence may now open on the palace it is about, and "tật Ách vô chính diệu" is a typo
+    rather than a fragment. Two capitalised words in a row is what a Vietnamese palace name looks
+    like — Tật Ách, Phúc Đức, Quan Lộc, Thiên Di — and no approved sentence starts with two ordinary
+    capitalised words, so the test is both sufficient and cheap.
     """
     text = _clean_sentence(text)
-    return (text[:1].lower() + text[1:]) if text else text
+    if not text:
+        return text
+    words = text.split(" ", 2)
+    if len(words) >= 2 and words[0][:1].isupper() and words[1][:1].isupper():
+        return text
+    return text[:1].lower() + text[1:]
 
 
 def _ordered_dimensions(firings: list[pi.Firing], key=None) -> tuple[str, ...]:
@@ -401,25 +463,32 @@ def synthesize_topic(chart: dict, topic_id: str,
     ordered = sorted(firings, key=lambda f: (_priority(f), f.rule_id, f.palace))
     lead = ordered[0]
     dims = _ordered_dimensions(firings)
+    # A topic reads in the vocabulary of the axis it belongs to, for the same reason the axis does:
+    # a Tràng Sinh stage landing on Tật Ách has no idea it is answering a health question.
+    axis_id = dp.AXIS_FOR_TOPIC.get(topic_id, "")
 
-    theme_bits = [DIMENSION_THEME[d] for d in dims[:2] if d in DIMENSION_THEME]
+    theme_bits = [t for t in (dp.theme_for(d, axis_id, DIMENSION_THEME) for d in dims[:2]) if t]
     core_theme = (
         f"{frame['lead']}, lá số của bạn nói nhiều nhất về {' và '.join(theme_bits)}."
         if theme_bits else f"{frame['lead']}, đây là phần nói về {frame['noun']}."
     )
-    core_theme += " " + lead.rule.luan_giai_vi
+    core_theme += " " + _project_one(lead.rule.luan_giai_vi, lead, axis_id)
 
-    strengths = _dedupe(s for f in ordered for s in f.rule.positive_expression_vi)
-    challenges = _dedupe(c for f in ordered for c in f.rule.risk_expression_vi)
+    strengths = _dedupe(s for f in ordered
+                        for s in _project(f.rule.positive_expression_vi, f, axis_id))
+    challenges = _dedupe(c for f in ordered
+                         for c in _project(f.rule.risk_expression_vi, f, axis_id))
     # A modifier contributes only its framing and its own two halves — it never leads and never
     # supplies the theme, because it has no tendency of its own to be the theme of.
-    strengths += _dedupe(s for f in modifiers for s in f.rule.positive_expression_vi)
-    challenges += _dedupe(c for f in modifiers for c in f.rule.risk_expression_vi)
+    strengths += _dedupe(s for f in modifiers
+                         for s in _project(f.rule.positive_expression_vi, f, axis_id))
+    challenges += _dedupe(c for f in modifiers
+                          for c in _project(f.rule.risk_expression_vi, f, axis_id))
     conditions = _dedupe(c for f in (ordered + modifiers) for c in f.rule.conditions_vi)
 
-    practical = _dedupe(DIMENSION_PRACTICE[d] for d in dims if d in DIMENSION_PRACTICE)
+    practical = _dedupe(dp.practice_for(d, axis_id, DIMENSION_PRACTICE) for d in dims)
 
-    summary_lines = _dedupe(f.rule.user_summary_vi for f in ordered[:2])
+    summary_lines = _dedupe(_project_one(f.rule.user_summary_vi, f, axis_id) for f in ordered[:2])
     summary = summary_lines[0] if summary_lines else ""
 
     rule_ids = tuple(dict.fromkeys(f.rule_id for f in ordered + modifiers))
@@ -634,11 +703,15 @@ class AxisFrame:
     detail_palaces: tuple[str, ...] = ()
 
 
-AXIS_SELF = "SELF"
-AXIS_CAREER = "CAREER"
-AXIS_WEALTH = "WEALTH"
-AXIS_FAMILY = "FAMILY"
-AXIS_HEALTH = "HEALTH"
+#: The five life axes. Defined by :mod:`fate_reader.domain_projection`, which owns each axis's domain
+#: contract — the question it asks and the vocabulary it may answer in — and re-exported here so
+#: ``ps.AXIS_HEALTH`` keeps resolving for every caller that already uses it. One definition, two
+#: names, and no way for the contract and the frame to disagree about which axes exist.
+AXIS_SELF = dp.AXIS_SELF
+AXIS_CAREER = dp.AXIS_CAREER
+AXIS_WEALTH = dp.AXIS_WEALTH
+AXIS_FAMILY = dp.AXIS_FAMILY
+AXIS_HEALTH = dp.AXIS_HEALTH
 
 #: §7–§11 of the V2 brief, as data. The palace lists are the brief's own: 2.1 reads Mệnh and Phúc
 #: Đức, 2.2 reads Quan Lộc, Thiên Di and Nô Bộc, and so on. They are not re-derived from
@@ -733,6 +806,11 @@ class AxisInterpretation:
     dimensions: tuple[str, ...] = ()
     topic_ids: tuple[str, ...] = ()
     palaces: tuple[str, ...] = ()
+    #: §19's traceability for the *translation*, not only for the interpretation. Each record says
+    #: which approved meaning was read into this domain, which dimensions licensed it, which were
+    #: excluded, and what came out — so "the health card says something about energy rather than
+    #: about money" is auditable rather than a matter of reading the paragraph and agreeing.
+    projections: tuple[dp.DomainInterpretationProjection, ...] = ()
     authority: str = AUTHORITY
     policy_ref: str = SYNTHESIS_POLICY_REF
 
@@ -766,6 +844,7 @@ class AxisInterpretation:
             "dimensions": list(self.dimensions),
             "topicIds": list(self.topic_ids),
             "palaces": list(self.palaces),
+            "projections": [p.to_dict() for p in self.projections],
             "authority": self.authority,
             "policyRef": self.policy_ref,
         }
@@ -1011,7 +1090,7 @@ def synthesize_axis(chart: dict, axis_id: str,
     # Frames may name the subject; they may not draw the conclusion. Those are different jobs and the
     # correction only takes the second one away from them.
     dims = _ordered_dimensions(leads)
-    theme_bits = [DIMENSION_THEME[d] for d in dims[:2] if d in DIMENSION_THEME]
+    theme_bits = [t for t in (dp.theme_for(d, axis_id, DIMENSION_THEME) for d in dims[:2]) if t]
     core_theme = (
         f"{frame.lead}, lá số của bạn nói nhiều nhất về {' và '.join(theme_bits)}."
         if theme_bits else f"{frame.lead}, đây là phần nói về {frame.noun}."
@@ -1023,7 +1102,8 @@ def synthesize_axis(chart: dict, axis_id: str,
     # *synthesis* rather than a list is that the middle sentence exists only when the chart declared
     # the relationship it names, and the sentences either side are the two facts it relates.
     base = ordered[0]
-    base_tendency = "" if _is_frame(base) else _clean_sentence(base.rule.user_summary_vi)
+    base_tendency = "" if _is_frame(base) else _clean_sentence(
+        _project_one(base.rule.user_summary_vi, base, axis_id))
     thesis_parts: list[str] = []
     if base_tendency:
         thesis_parts.append(base_tendency)
@@ -1035,7 +1115,7 @@ def synthesize_axis(chart: dict, axis_id: str,
                                                   subjects=", ".join(reinforcing)))
     counter = ""
     for firing in on_axis_substantive[1:]:
-        text = _clean_sentence(firing.rule.user_summary_vi)
+        text = _clean_sentence(_project_one(firing.rule.user_summary_vi, firing, axis_id))
         if text and text != base_tendency and not is_methodology(text):
             counter = text
             break
@@ -1047,7 +1127,8 @@ def synthesize_axis(chart: dict, axis_id: str,
     # Only on-axis modifiers qualify: a Tuần sitting on Huynh Đệ reaches the career axis through the
     # SOCIAL topic, and "việc của cung này biểu hiện gián tiếp" then reads as a condition on a career
     # it was never describing.
-    conditions_of_expression = _readable(f.rule.user_summary_vi for f in on_axis_modifiers)
+    conditions_of_expression = _readable(
+        _project_one(f.rule.user_summary_vi, f, axis_id) for f in on_axis_modifiers)
     if conditions_of_expression:
         thesis_parts.append(TPL_MODIFIER_CONDITION.format(
             meaning=_lower_first(conditions_of_expression[0])))
@@ -1061,26 +1142,38 @@ def synthesize_axis(chart: dict, axis_id: str,
     else:
         # Nothing substantive on this axis — the frame is all there is, and saying so plainly beats
         # dressing a domain description up as a conclusion.
-        core_theme += " " + _clean_sentence(base.rule.luan_giai_vi)
+        core_theme += " " + _clean_sentence(_project_one(base.rule.luan_giai_vi, base, axis_id))
 
-    # Strengths and challenges stay verbatim, but the order in which they are offered is a content
-    # decision, not a formatting one — a card shows the first of each, so whatever sorts first *is*
-    # the reading for most people. On-axis substance first, then on-axis modifiers, then off-axis
-    # substance, and the domain frames last. A frame rule's "positive expression" is the domain's
-    # generic upside ("khi hợp việc và hợp môi trường, năng lực được dùng đúng chỗ"), which is true
-    # of everyone and was reliably winning that slot.
+    # Strengths and challenges stay verbatim **for the rules that wrote them for this domain**, and
+    # are projected into it for the rules that did not — see :func:`_project`. The order in which
+    # they are offered is a content decision, not a formatting one: a card shows the first of each,
+    # so whatever sorts first *is* the reading for most people. On-axis substance first, then on-axis
+    # modifiers, then off-axis substance, and the domain frames last. A frame rule's "positive
+    # expression" is the domain's generic upside ("khi hợp việc và hợp môi trường, năng lực được
+    # dùng đúng chỗ"), which is true of everyone and was reliably winning that slot.
     off_axis = [f for f in substantive if f not in on_axis_substantive]
     strength_order = on_axis_substantive + on_axis_modifiers + off_axis + \
         [f for f in modifiers if f not in on_axis_modifiers] + [f for f in ordered if _is_frame(f)]
-    strengths = _dedupe(s for f in strength_order for s in f.rule.positive_expression_vi)
-    challenges = _dedupe(c for f in strength_order for c in f.rule.risk_expression_vi)
+    projections: list[dp.DomainInterpretationProjection] = []
+    strengths = _dedupe(s for f in strength_order
+                        for s in _project(f.rule.positive_expression_vi, f, axis_id, projections))
+    challenges = _dedupe(c for f in strength_order
+                         for c in _project(f.rule.risk_expression_vi, f, axis_id, projections))
     conditions = _dedupe(c for f in (ordered + modifiers) for c in f.rule.conditions_vi)
-    practical = _dedupe(DIMENSION_PRACTICE[d] for d in dims if d in DIMENSION_PRACTICE)
+    # The practical block is keyed by dimension **and by axis**. Keyed by dimension alone it said
+    # "đặt ra nguyên tắc riêng cho việc dùng và giữ nguồn lực" under 2.5 — advice about money on a
+    # health card — and "đặt nhịp nghỉ vào lịch trước khi cần đến nó", which §9 quotes as the shape a
+    # health reading must not take: coaching in place of interpretation.
+    practical = _dedupe(dp.practice_for(d, axis_id, DIMENSION_PRACTICE) for d in dims)
+    # §9's "advice, if any, is secondary and minimal" — on the health axis the reading explains the
+    # chart and the practical block is a short tail, not a second body of equal weight.
+    practical_limit = 2 if axis_id == AXIS_HEALTH else 4
 
     # NÓI GỌN summarises **meaning**, so it is taken from the substantive inputs. Led by a frame rule
     # it produced §25's rejected shape — a restatement of what the section is about.
-    summary_lines = _readable(f.rule.user_summary_vi
-                              for f in (on_axis_substantive or substantive or ordered)[:2])
+    summary_lines = _readable(
+        _project_one(f.rule.user_summary_vi, f, axis_id)
+        for f in (on_axis_substantive or substantive or ordered)[:2])
 
     # Which palace carries which part of the thesis. Taken from the dimensions that palace's own
     # firings declared, so it is a statement about this chart rather than a caption.
@@ -1089,7 +1182,7 @@ def synthesize_axis(chart: dict, axis_id: str,
         own = [f for f in leads + modifiers
                if f.palace == palace and not f.rule.is_modifier and not _is_frame(f)]
         own_dims = _ordered_dimensions(own) if own else ()
-        bits = [DIMENSION_THEME[d] for d in own_dims[:2] if d in DIMENSION_THEME]
+        bits = [t for t in (dp.theme_for(d, axis_id, DIMENSION_THEME) for d in own_dims[:2]) if t]
         if bits:
             roles.append((palace, f"phần {' và '.join(bits)} của trục này"))
         else:
@@ -1111,7 +1204,7 @@ def synthesize_axis(chart: dict, axis_id: str,
         strengths=strengths[:6],
         challenges=challenges[:6],
         conditions=conditions[:4],
-        practical_expression=practical[:4],
+        practical_expression=practical[:practical_limit],
         summary=(summary_lines[0] if summary_lines else ""),
         summary_lines=summary_lines,
         tensions=tension_lines,
@@ -1129,6 +1222,7 @@ def synthesize_axis(chart: dict, axis_id: str,
         dimensions=dims,
         topic_ids=frame.topic_ids,
         palaces=frame.palaces,
+        projections=tuple(projections),
     )
 
 
@@ -1154,7 +1248,11 @@ def synthesize_palace(chart: dict, palace: str, axis_role: str = "") -> PalaceIn
     ordered = sorted(leads, key=lambda f: (1 if _is_frame(f) else 0, _priority(f), f.rule_id))
     substantive = [f for f in ordered if not _is_frame(f)]
     dims = _ordered_dimensions(leads, key=lambda f: (1 if _is_frame(f) else 0, _priority(f)))
-    theme_bits = [DIMENSION_THEME[d] for d in dims[:2] if d in DIMENSION_THEME]
+    # A drill-down speaks in its palace's own domain. Tật Ách's card carried "khả năng tích lũy và
+    # giữ của" for the same reason the axis above it did, and fixing only the axis would have left
+    # the leak one tap away.
+    axis_id = dp.AXIS_FOR_PALACE.get(palace, "")
+    theme_bits = [t for t in (dp.theme_for(d, axis_id, DIMENSION_THEME) for d in dims[:2]) if t]
 
     parts: list[str] = []
     if axis_role:
@@ -1166,28 +1264,32 @@ def synthesize_palace(chart: dict, palace: str, axis_role: str = "") -> PalaceIn
         parts.append(f"Cung {palace} — {about}." if about else f"Cung {palace}.")
 
     lead = (substantive or ordered)[0]
-    lead_meaning = _clean_sentence(lead.rule.user_summary_vi)
+    lead_meaning = _clean_sentence(_project_one(lead.rule.user_summary_vi, lead, axis_id))
     if lead_meaning and not is_methodology(lead_meaning):
         parts.append(lead_meaning)
     for firing in (substantive or ordered)[1:3]:
-        text = _clean_sentence(firing.rule.user_summary_vi)
+        text = _clean_sentence(_project_one(firing.rule.user_summary_vi, firing, axis_id))
         if text and text not in parts and not is_methodology(text):
             parts.append(text)
-    modifier_meanings = _readable(f.rule.user_summary_vi for f in modifiers)
+    modifier_meanings = _readable(_project_one(f.rule.user_summary_vi, f, axis_id)
+                                  for f in modifiers)
     if modifier_meanings:
         parts.append(TPL_MODIFIER_CONDITION.format(meaning=modifier_meanings[0]))
     if not parts:
-        parts.append(_clean_sentence(lead.rule.luan_giai_vi))
+        parts.append(_clean_sentence(_project_one(lead.rule.luan_giai_vi, lead, axis_id)))
     core_theme = " ".join(parts)
 
-    strengths = _dedupe([s for f in substantive + modifiers for s in f.rule.positive_expression_vi]
+    strengths = _dedupe([s for f in substantive + modifiers
+                         for s in _project(f.rule.positive_expression_vi, f, axis_id)]
                         + [s for f in ordered if _is_frame(f)
-                           for s in f.rule.positive_expression_vi])
-    challenges = _dedupe([c for f in substantive + modifiers for c in f.rule.risk_expression_vi]
+                           for s in _project(f.rule.positive_expression_vi, f, axis_id)])
+    challenges = _dedupe([c for f in substantive + modifiers
+                          for c in _project(f.rule.risk_expression_vi, f, axis_id)]
                          + [c for f in ordered if _is_frame(f)
-                            for c in f.rule.risk_expression_vi])
+                            for c in _project(f.rule.risk_expression_vi, f, axis_id)])
     conditions = _dedupe(c for f in ordered + modifiers for c in f.rule.conditions_vi)
-    summary_lines = _readable(f.rule.user_summary_vi for f in (substantive or ordered)[:2])
+    summary_lines = _readable(_project_one(f.rule.user_summary_vi, f, axis_id)
+                              for f in (substantive or ordered)[:2])
 
     return PalaceInterpretation(
         palace=palace,

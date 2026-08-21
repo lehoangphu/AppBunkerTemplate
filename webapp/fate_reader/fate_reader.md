@@ -7232,6 +7232,7 @@ the whole design:
 | `SOURCE_BACKED_INTERPRETATION` | a named edition at a locatable page | `interpretation.py` |
 | `PRODUCT_INTERPRETATION` | a named, versioned, reviewed policy rule | `product_interpretation.py` |
 | `PRODUCT_INTERPRETATION_SYNTHESIS` | approved product interpretations of one topic | `product_synthesis.py` |
+| `DOMAIN_INTERPRETATION_PROJECTION` | one already-approved meaning, restated for one life question | `domain_projection.py` |
 | `PRODUCT_CROSSCHECK` | two independent approved interpretations | `product_crosscheck.py` |
 | `UNSUPPORTED` | nothing — refused | `product_safety.py` |
 
@@ -9306,6 +9307,90 @@ real, approved firing that reaches it through the SOCIAL topic — and a sentenc
 an answer to "how do you work?". `_lead_key` ranks an off-axis palace last and orders the rest by the
 brief's own palace order.
 
+### An axis reads in its own vocabulary — `domain_projection.py`
+
+A technical factor does **not** carry identical user-facing meaning into every topic, and until this
+module existed the engine had nowhere to say so. 2.5 SỨC KHOẺ & ÁP LỰC rendered, under a health
+heading:
+
+> Khả năng tích lũy và giữ của trong lĩnh vực này thường tốt.
+> Đặt ra nguyên tắc riêng cho việc dùng và giữ nguồn lực, rồi theo nguyên tắc đó.
+> Tận dụng nền ổn định để làm việc dài, nhưng đừng để ổn định thành đứng yên.
+
+Every one of those is an approved sentence, correctly derived and fully traceable. None of them
+answers a question about health — "giữ của" is *keeping wealth*. It is not a wording mistake, so it
+is not fixed by rewording.
+
+**Where it came from.** Four rule families — Tràng Sinh, Tứ Hóa, Tuần/Triệt, vô chính diệu — declare
+`topic_ids = ()`, because a stage describes the palace it landed on and the topic comes from that
+palace. Their sentences are therefore written in a *placeholder voice*, "…trong lĩnh vực này". Mộ at
+**Tài Bạch** is a statement about money; the identical rule at **Tật Ách** was rendering the identical
+sentence. Alongside it, `DIMENSION_PRACTICE` was keyed by dimension alone, so `DIM_RESOURCE` said the
+same thing in all five domains.
+
+**The rule the module adds**, and the reason it is a rule and not a filter:
+
+> A firing whose rule declares no topic is domain-agnostic. Its expressions may not be rendered into
+> an axis **raw** — they are projected into that axis's domain first, and where no projection is
+> licensed they are **withheld** rather than shown.
+
+Reaching *any* axis is now a licensed step, so a finance expression cannot arrive at a health card by
+accident. Three tiers, cheapest first:
+
+| Tier | Mechanism | Covers |
+| ---- | --------- | ------ |
+| 1 | `DOMAIN_NOUN` — the placeholder voice is replaced by the axis's own noun | most of it: "phần yếu trong lĩnh vực này" → "phần yếu trong việc giữ sức" |
+| 2 | `PROJECTION` — per-axis renderings for sentences whose *verb and object* are domain-bound, or `None` to withhold | "tích lũy và giữ của" → "dồn và giữ lại năng lượng"; "khả năng dẫn dắt" → withheld in HEALTH |
+| 3 | `leaks()` — a per-axis vocabulary audit | **must find nothing.** Defence in depth only |
+
+Tier 1 comes first because of §14 of the brief: a meaning that genuinely spans domains must be
+**translated, not removed**, and *the noun is what translates it* — retention has a different object
+in each domain (capital, position, attachment, energy). Withholding is a real answer and always a
+*decision*: "có sức ảnh hưởng và khả năng dẫn dắt phần việc này" has no licensed health meaning, and
+inventing one would be the free projection §19 forbids.
+
+Three properties are load-bearing, and each is checked rather than asserted:
+
+- **`PROJECTION` is keyed by the verbatim source sentence**, and `selftest()` proves every key still
+  exists in the live corpus. Without that, a rule reworded upstream would silently orphan its
+  projection and fall back to Tier 1 — which for "giữ của" means the original defect returns with
+  nothing failing.
+- **The leak filter must be idle.** `check_fate_reader_domain_projection.py` asserts the projection
+  alone does the work; a build where the filter is load-bearing is one un-projected rule away from
+  the bug.
+- **Nothing is withheld by accident.** Withholding everything would score perfectly on every other
+  check and destroy the product, so an undeclared withhold is a failure.
+
+A rule that *did* declare a topic wrote its sentence for that topic and is still rendered **verbatim**
+— §15's "synthesis may combine and may not invent" is exactly as strict as it was.
+
+**Where it is applied.** `synthesize_axis`, `synthesize_topic` and `synthesize_palace` project by the
+axis; `deep_interpretation.py` projects by **the palace each firing landed on**, which is what makes
+it correct in the chart-wide nodes too — those mix palaces, so the *section* has no single domain but
+every sentence in it does. Fixing only the axis would have left the leak one tap away, on the Tật Ách
+drill-down.
+
+Each `AxisInterpretation` carries `projections`: a tuple of `DomainInterpretationProjection` records
+(`source_interpretation`, `target_domain`, `relevant_dimensions`, `excluded_dimensions`,
+`translated_expression`, `supporting_claim_ids`, `projection_rule_id`), serialised into the payload,
+because §19 requires the translation be as traceable as the interpretation it translates.
+
+**Two smaller repairs came with it.**
+
+- `is_methodology` gained `METHODOLOGY_EXTRA`. Its list looked for a sentence introducing the
+  *section*; it did not catch an instruction to the *reader* wearing a risk's clothes. "Cần đọc kỹ
+  cung xung chiếu và sao mượn thì mới thấy rõ nội dung" sat in **CẦN LƯU Ý** on the health card — a
+  slot promising something to watch out for in your life, delivering a note on how to read a chart.
+- `_lower_first` now leaves a **proper noun** alone. A health sentence may open on the palace it is
+  about, and `Tật Ách vô chính diệu` lower-cased after a colon is a typo rather than a fragment. Two
+  capitalised words in a row is what a palace name looks like, and no approved sentence starts with
+  two ordinary ones.
+
+`practical_expression` is capped at **2** on the health axis rather than 4: §9 of the brief is
+explicit that a health card must not become productivity advice, and the shared practice lines were
+productivity advice almost throughout — "đặt nhịp nghỉ vào lịch trước khi cần đến nó" is the one it
+quoted back.
+
 ### The hierarchy, and what each part is for
 
 ```
@@ -9667,6 +9752,34 @@ PatternMatch, PeriodRef and every canonical component are unchanged (checks 4–
 which section a sentence appears in and when it is sent. `STRUCTURE_VERSION` is bumped to
 `FR_READING_STRUCTURE_V2_v2.0` — it says how the reading was arranged and never participates in a
 semantic identity.
+
+### Verification — `python webapp\tools\check_fate_reader_domain_projection.py`
+
+Offline: no browser, no database, no Azure credentials. That matters, because it has to run on every
+change to the interpretation corpus, and a check with a dependency is a check that gets skipped.
+
+**24/24 checks pass** over the fourteen fixed charts §18 asks for (the reported chart first, then
+thirteen spread across seventy years, both genders and the full hour range — fixed rather than random,
+so a regression is reproducible and "it passed on my run" is not a thing anybody can say):
+
+| | |
+| - | - |
+| sentences classified, levels 1–2, five axes + twelve palace drill-downs | **2,912** |
+| `CROSS_DOMAIN_LEAK` | **0** |
+| `METHODOLOGY` | **0** |
+| `DOMAIN_NATIVE` / `DOMAIN_PROJECTED_VALID` / `GENERIC_BUT_RELEVANT` | 2,476 / 322 / 114 |
+| leaks the Tier-3 filter had to catch | **0** — every one prevented at the projection |
+| sentences withheld without a declared decision | **0** (§14) |
+| distinct health theses across 14 charts | 12 |
+| §5 questions answered — A / D / E | 14/14 on every chart |
+
+The checks are properties over a sweep, never a list of the three reported sentences: that version
+passes the moment somebody rewords them and says nothing about the fourth. §17's bar in particular —
+*fail if the reading could be moved to Finance, Career or Relationship with only the heading changed*
+— is measured as vocabulary anchoring over every health card, which is why the 44 remaining
+topic-agnostic sentences each have a health rendering rather than only the leaking ones. A sentence
+like "vấn đề lộ ra sớm nên còn kịp sửa" leaks nothing, passes every vocabulary test, and reads
+identically under all five headings; that is the *generic* half of the same defect.
 
 ### Verification — `python webapp\tools\check_fate_reader_reading_v2.py --grid 600`
 
