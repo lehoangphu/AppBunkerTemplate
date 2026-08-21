@@ -227,6 +227,80 @@
 
 .fru-steps-label { min-width: 0; }
 
+/* ---------- the stages inside one step ----------
+ *
+ * `Dựng bản đọc` is one request with eleven real stages behind it, so it is the one entry in this
+ * list that has an inside worth showing. They sit *within* its `<li>`, which is why the item wraps:
+ * the top-level list stays a list of the load's parts, and exactly one of those is ever running.
+ *
+ * Deliberately quieter than the list above — smaller, indented, dimmer. The reader's question is
+ * "is this moving, and where is it", not "read these eleven lines"; a sub-list at the same weight
+ * as its parent would bury the parts of the load that actually change the screen. */
+.fru-steps-item { flex-wrap: wrap; }
+
+.fru-steps-sub {
+  flex-basis: 100%;
+  list-style: none;
+  margin: 0.35rem 0 0.15rem;
+  padding: 0 0 0 1.55rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  color: var(--fru-ink-faint);
+}
+
+.fru-steps-substep { display: flex; align-items: flex-start; gap: 0.45rem; opacity: 0.65; }
+
+.fru-steps-subicon {
+  flex: none;
+  width: 0.62rem;
+  height: 0.62rem;
+  margin-top: 0.32rem;
+  border-radius: 50%;
+  border: 1.2px solid currentColor;
+  opacity: 0.5;
+  position: relative;
+}
+
+.fru-steps-substep.is-running { opacity: 1; color: var(--fru-ink); }
+
+.fru-steps-substep.is-running .fru-steps-subicon {
+  border-color: transparent;
+  background: var(--fru-accent);
+  opacity: 1;
+  animation: fru-pulse 1.2s ease-in-out infinite;
+}
+
+/* A tick, not a filled dot. A dot at reduced opacity is what "done" looked like first, and beside a
+   filled dot that means "running" it reads as a second thing in progress — the one confusion a
+   checklist may not have. Same geometry as the list above it, scaled. */
+.fru-steps-substep.is-done .fru-steps-subicon {
+  border-color: transparent;
+  opacity: 1;
+}
+
+.fru-steps-substep.is-done .fru-steps-subicon::before {
+  content: "";
+  position: absolute;
+  left: 0.19rem;
+  top: -0.01rem;
+  width: 0.19rem;
+  height: 0.4rem;
+  border: solid var(--fru-accent);
+  border-width: 0 1.4px 1.4px 0;
+  transform: rotate(45deg);
+}
+
+.fru-steps-substep.is-failed { color: #b3261e; opacity: 1; }
+
+.fru-steps-substep.is-failed .fru-steps-subicon {
+  border-color: transparent;
+  background: currentColor;
+  opacity: 1;
+}
+
 /* The running step is the only one at full ink, so "where are we now" is answerable at a glance
  * rather than by reading every line. */
 .fru-steps-item.is-running { color: var(--fru-ink); }
@@ -309,6 +383,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .fru-steps-item.is-running .fru-steps-icon { animation: none; opacity: 0.85; }
+  .fru-steps-substep.is-running .fru-steps-subicon { animation: none; opacity: 0.85; }
 }
 
 .fru-error-title {

@@ -36,6 +36,7 @@
     nodes: new Map(),   // nodeId -> payload, per reading
     pending: new Map(), // nodeId -> in-flight promise, so a double tap is one request
     sectionPlan: null,  // §57 — server-owned, read once at boot; see loadSectionPlan()
+    buildPlan: null,    // §57 — the stages inside "Dựng bản đọc"; same payload, same reason
     // --- saved profiles ---
     saveEnabled: false, // /fate_reader/config `save`: sign-in *and* a database are configured
     authed: false,
@@ -235,8 +236,57 @@
         note.textContent = message || "";
         note.hidden = !message;
       },
-      count(done, total) {
-        api.note(`Đã xong ${done}/${total} mục…`);
+      count(done, total, detail) {
+        api.note(`Đã xong ${done}/${total} mục…` + (detail ? ` (${detail})` : ""));
+      },
+      /**
+       * The named stages *inside* one entry, for a step whose work is not one indivisible wait.
+       *
+       * `Dựng bản đọc` is one request and eleven real stages behind it, and for the five to eight
+       * seconds it takes it was the only thing on screen that could move — and it didn't. These sit
+       * inside its `<li>` rather than beside it, which is what keeps the top-level list a list of
+       * the load's parts: exactly one top-level entry is ever in progress, the readiness count is
+       * still out of the same total, and nothing above has to know this entry has an inside.
+       *
+       * They carry `data-substep`, not `data-step`, so a sub-stage can never be mistaken for one of
+       * the load's own parts by anything that walks the checklist.
+       */
+      sub(parentId) {
+        const parent = api.find(parentId);
+        if (!parent) return null;
+        let sublist = parent.querySelector(".fru-steps-sub");
+        if (!sublist) {
+          sublist = el("ol", "fru-steps-sub");
+          parent.appendChild(sublist);
+        }
+        const subApi = {
+          add(id, label) {
+            const li = el("li", "fru-steps-substep is-waiting");
+            li.setAttribute("data-substep", id);
+            const icon = el("span", "fru-steps-subicon");
+            icon.setAttribute("aria-hidden", "true");
+            li.appendChild(icon);
+            li.appendChild(el("span", "fru-steps-sublabel", label));
+            sublist.appendChild(li);
+            return li;
+          },
+          set(id, statename) {
+            const li = sublist.querySelector(
+              `.fru-steps-substep[data-substep="${cssEscape(id)}"]`);
+            if (!li) return null;
+            li.className = "fru-steps-substep is-" + statename;
+            return li;
+          },
+          // Which stage, if any, is still claimed to be running — what a failure has to mark.
+          running() {
+            const li = sublist.querySelector(".fru-steps-substep.is-running");
+            return li ? li.getAttribute("data-substep") : null;
+          },
+          clear() {
+            if (sublist.parentNode) sublist.parentNode.removeChild(sublist);
+          },
+        };
+        return subApi;
       },
       remove() {
         if (box.parentNode) box.parentNode.removeChild(box);
@@ -277,6 +327,13 @@
     screen("error");
   }
 
+  function httpError(data, status) {
+    const error = new Error((data && data.message) || "request failed");
+    error.status = status;
+    error.payload = data || {};
+    return error;
+  }
+
   async function postJSON(path, body) {
     const response = await fetch(API + path, {
       method: "POST",
@@ -284,13 +341,77 @@
       body: JSON.stringify(body),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const error = new Error(data.message || "request failed");
-      error.status = response.status;
-      error.payload = data;
-      throw error;
-    }
+    if (!response.ok) throw httpError(data, response.status);
     return data;
+  }
+
+  /**
+   * The same POST, watched while it runs: `{stage, label, state}` lines, then one final object.
+   *
+   * This exists for one wait in the whole app — the reading build — and for one reason: it is the
+   * only wait that is a single request long enough to have an inside worth showing. The reader who
+   * asked for this watched *Dựng bản đọc* sit still for five to eight seconds and then hand them
+   * the whole reading at once, and asked whether that step could say where it had got to.
+   *
+   * **Every ending is the ending `postJSON` would have given**, which is what makes this safe to
+   * put on the load path:
+   *
+   *  - a server that has never heard of progress, or a browser with no readable body, answers or is
+   *    read as ordinary JSON — the old path exactly, a working load with a quieter checklist;
+   *  - an error arrives *in the stream*, because the status line is long gone by the time a stage
+   *    can fail, and is raised with the same `.status` and `.payload` a non-2xx body would carry.
+   *    Anything less would turn a 409 into a silent success;
+   *  - a stream that ends without a final object is an error, never an empty reading.
+   *
+   * `onStage` is decoration over work that is happening anyway, so it is never allowed to be the
+   * thing that fails the load.
+   */
+  async function postStream(path, body, onStage) {
+    const response = await fetch(API + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+      body: JSON.stringify(body),
+    });
+    const type = response.headers.get("Content-Type") || "";
+    if (!response.body || !response.body.getReader || type.indexOf("ndjson") < 0) {
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw httpError(data, response.status);
+      return data;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let last = null;
+
+    function take(line) {
+      const text = line.trim();
+      if (!text) return;
+      let event = null;
+      try { event = JSON.parse(text); } catch (e) { return; }
+      if (event && event.stage) {
+        if (onStage) { try { onStage(event); } catch (e) { /* never fatal */ } }
+        return;
+      }
+      last = event;
+    }
+
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.value) buffer += decoder.decode(chunk.value, { stream: true });
+      let cut = buffer.indexOf("\n");
+      while (cut >= 0) {
+        take(buffer.slice(0, cut));
+        buffer = buffer.slice(cut + 1);
+        cut = buffer.indexOf("\n");
+      }
+      if (chunk.done) break;
+    }
+    take(buffer);
+
+    if (!last) throw httpError({ message: "Không dựng được bản đọc." }, 502);
+    if (last.error) throw httpError(last.error, last.error.status || 502);
+    return last.payload;
   }
 
   // --- saved profiles ------------------------------------------------------------------------------
@@ -500,7 +621,15 @@
 
     try {
       stepRunning(steps, "reading");
-      const payload = await loadOverview(chart, birth.viewYear);
+      const build = beginBuildSteps(steps, 2, total);
+      let payload;
+      try {
+        payload = await loadOverview(chart, birth.viewYear, false, build.onStage);
+      } catch (error) {
+        build.fail();
+        throw error;
+      }
+      build.finish();
       stepDone(steps, "reading");
       steps.count(3, total);
       renderReading(payload, steps, 3, total);
@@ -2599,6 +2728,10 @@
         { headers: { Accept: "application/json" } })).json();
       const plan = ((payload || {}).readingStructure || {}).sectionPlan;
       if (plan && plan.length) state.sectionPlan = plan;
+      // §57 — the stages inside `Dựng bản đọc`. Read from the same payload for the same reason the
+      // section plan is: two fetches of one config is how two readers of it drift apart.
+      const build = ((payload || {}).readingStructure || {}).buildPlan;
+      if (build && build.length) state.buildPlan = build;
     } catch (error) {
       /* No plan is a shorter checklist, never a broken load. */
     }
@@ -2608,6 +2741,48 @@
     const plan = state.sectionPlan || [];
     plan.forEach((item) => steps.add("section:" + item.id, item.label));
     return plan.length;
+  }
+
+  /**
+   * Open the inside of the `reading` entry and return the handle both load paths drive it with.
+   *
+   * The stages are declared here, all of them, before the call goes out — the same rule the
+   * top-level checklist follows. A list that grew an entry each time one finished would only ever
+   * be telling the reader about work that was already over, which is the failure this whole
+   * checklist exists to fix, one level down.
+   *
+   * With no `buildPlan` (an unreachable `/config`) there is no sub-list and nothing else changes:
+   * the load is the one that shipped before, which is a quieter checklist rather than a wrong one.
+   */
+  function beginBuildSteps(steps, done, total) {
+    const plan = state.buildPlan || [];
+    const sub = (steps && plan.length) ? steps.sub("reading") : null;
+    if (!sub) return { onStage() {}, finish() {}, fail() {} };
+    plan.forEach((item) => sub.add(item.id, item.label));
+    let settled = 0;
+    return {
+      onStage(event) {
+        if (!event || !event.stage) return;
+        // A stage the plan does not name is ignored rather than appended: the server is the one
+        // that knows what it builds, and a list that can grow mid-load is not a declared list.
+        sub.set(event.stage, event.state === "done" ? "done" : "running");
+        if (event.state === "done") {
+          settled += 1;
+          steps.count(done, total, `dựng bản đọc ${settled}/${plan.length}`);
+        }
+      },
+      // The entry has settled, so its inside is history — the tick on the parent is the record.
+      // Leaving eleven ticked sub-lines behind would also follow the box into the reading, where
+      // the reader is being shown their reading rather than how it was made.
+      finish() { sub.clear(); },
+      // A failure keeps the list and marks the stage it stopped on, for the same reason the
+      // top-level checklist marks whichever part was running: the error screen should not be the
+      // first hint of *where* it stopped.
+      fail() {
+        const running = sub.running();
+        if (running) sub.set(running, "failed");
+      },
+    };
   }
 
   async function submit(event) {
@@ -2655,7 +2830,15 @@
 
       stage = "reading";
       stepRunning(steps, "reading");
-      const payload = await loadOverview(state.chart, birth.viewYear);
+      const build = beginBuildSteps(steps, 1, total);
+      let payload;
+      try {
+        payload = await loadOverview(state.chart, birth.viewYear, false, build.onStage);
+      } catch (error) {
+        build.fail();
+        throw error;
+      }
+      build.finish();
       stepDone(steps, "reading");
       steps.count(2, total);
       renderReading(payload, steps, 2, total);
@@ -2678,16 +2861,19 @@
    * `logicVersion` is read *out of the payload* rather than from `/config`, because the payload is
    * the thing being stored — keying it on a version fetched at some other moment is how an entry
    * ends up filed under a deploy that did not build it.
+   *
+   * `onStage` is how the caller watches the build happen (§57). A stored copy answers with no call
+   * at all and therefore reports no stages, which is correct: nothing was built.
    */
-  async function loadOverview(chart, year, refresh) {
+  async function loadOverview(chart, year, refresh, onStage) {
     const id = overviewId(chart, year);
     if (!refresh && storeState.version) {
       const stored = storeGet("overview", id);
       if (stored) return stored;
     }
-    const payload = await postJSON("/user-reading/v2", {
+    const payload = await postStream("/user-reading/v2", {
       chart, year, refresh: !!refresh,
-    });
+    }, onStage);
     // First answer of the visit teaches the store which deploy it is on, and evicts every entry
     // from any other.
     if (payload && payload.logicVersion && payload.logicVersion !== storeState.version) {

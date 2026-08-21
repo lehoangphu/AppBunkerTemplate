@@ -67,6 +67,7 @@ FORBIDDEN_IN_LABELS = (
 OBSERVER = """
 window.__fruLog = [];
 window.__fruNotes = [];
+window.__fruSubLog = [];
 (function () {
   function boxOf(node) {
     return node.closest ? node.closest('.fru-steps') : null;
@@ -84,6 +85,18 @@ window.__fruNotes = [];
       parentId: parentIdOf(node),
       label: node.querySelector && node.querySelector('.fru-steps-label')
         ? node.querySelector('.fru-steps-label').textContent : '',
+      t: Date.now(),
+    });
+  }
+  // The stages *inside* one step (§57's second pass). Logged separately and by their own attribute,
+  // because the whole point of putting them inside the entry is that nothing walking the checklist
+  // can mistake one for a part of the load.
+  function subnote(node, state) {
+    window.__fruSubLog.push({
+      id: node.getAttribute ? node.getAttribute('data-substep') : null,
+      state: state,
+      label: node.querySelector && node.querySelector('.fru-steps-sublabel')
+        ? node.querySelector('.fru-steps-sublabel').textContent : '',
       t: Date.now(),
     });
   }
@@ -106,9 +119,14 @@ window.__fruNotes = [];
           && m.target.classList.contains('fru-steps-item')) {
         note(m.target, stateOf(m.target));
       }
+      if (m.type === 'attributes' && m.target.classList
+          && m.target.classList.contains('fru-steps-substep')) {
+        subnote(m.target, stateOf(m.target));
+      }
       Array.prototype.forEach.call(m.addedNodes || [], function (n) {
         if (!n.classList) return;
         if (n.classList.contains('fru-steps-item')) note(n, stateOf(n));
+        if (n.classList.contains('fru-steps-substep')) subnote(n, stateOf(n));
         if (n.classList.contains('fru-steps')) {
           window.__fruLog.push({ id: '*box*', state: 'box-added',
                                  inFeed: !!(n.closest && n.closest('#fru-feed')),
@@ -121,6 +139,9 @@ window.__fruNotes = [];
         if (n.classList && n.classList.contains('fru-steps')) {
           window.__fruLog.push({ id: '*box*', state: 'box-removed', inFeed: false,
                                  inEvidence: false, parentId: '', label: '', t: Date.now() });
+        }
+        if (n.classList && n.classList.contains('fru-steps-sub')) {
+          window.__fruSubLog.push({ id: '*sublist*', state: 'removed', label: '', t: Date.now() });
         }
       });
     });
@@ -139,6 +160,10 @@ window.__fruNotes = [];
 STRUCTURES = {
     "READING_STRUCTURE_V1": {
         "planPath": "(c.userReading || {}).sectionPlan || []",
+        # V1's reading is one call whose insides nothing reports, so there is no build plan to
+        # assert. `null` here says "this structure does not claim to have one" rather than leaving
+        # a missing key to read as a failure.
+        "buildPlanPath": None,
         # Where the checklist box is re-parented to once the fetches are done.
         "readingHostId": "fru-feed",
         # Something only a rendered reading has, so "the reading arrived" is not a guess.
@@ -154,6 +179,7 @@ STRUCTURES = {
     },
     "READING_STRUCTURE_V2": {
         "planPath": "(c.readingStructure || {}).sectionPlan || []",
+        "buildPlanPath": "(c.readingStructure || {}).buildPlan || []",
         "readingHostId": "frv2-main",
         "readingReady": "#fru-reading .frv2-card",
         "sections": ".frv2-part",
@@ -219,11 +245,49 @@ def main() -> int:
                         f"step {item['id']!r} names an internal stage, not a content: {item['label']!r}"
                     )
 
+        # The stages *inside* `Dựng bản đọc`. `sectionPlan` names what the reader is about to be
+        # shown; this names what is being worked out while they wait for it, and the reader who
+        # prompted it asked for exactly this: the build step sat still for the five to eight seconds
+        # it takes and then produced everything at once.
+        build_plan = []
+        if sel.get("buildPlanPath"):
+            build_plan = page.evaluate(
+                "() => fetch('/fate_reader/config').then(r => r.json())"
+                f"        .then(c => {sel['buildPlanPath']})"
+            ) or []
+            observed["buildPlanSize"] = len(build_plan)
+            observed["buildPlanLabels"] = [item["label"] for item in build_plan]
+            if len(build_plan) < 6:
+                findings.append(
+                    f"the build step is not broken down: buildPlan has {len(build_plan)} stage(s)"
+                )
+            for item in build_plan:
+                low = item["label"].lower()
+                for bad in FORBIDDEN_IN_LABELS:
+                    if bad in low:
+                        findings.append(
+                            f"build stage {item['id']!r} narrates the engine: {item['label']!r}"
+                        )
+
         # --- drive one real load ------------------------------------------------------------------
-        page.fill("#fru-day", "6")
-        page.fill("#fru-month", "5")
-        page.fill("#fru-year", "1987")
-        page.fill("#fru-hour", "10")
+        #
+        # **A chart the server has never seen**, and that is load-bearing rather than incidental.
+        # The server keeps one built reading per (chart, year) per process, so a fixed birth date
+        # makes this file assert the build exactly once: every later run in the same process is
+        # answered from memory, honestly reports no build stages at all, and would read as a broken
+        # build rather than as a cache hit. A first load is also the only state in which there are
+        # stages to watch, and it is the state a real reader is in.
+        #
+        # The clock drives it, so two runs never ask the same question: the birth year cycles every
+        # 50 minutes and the day cycles under it, giving a period of about 23 hours.
+        tick = int(time.time()) // 60
+        birth = {"day": str(1 + (tick // 50) % 28), "month": "5",
+                 "year": str(1950 + tick % 50), "hour": "10"}
+        observed["birth"] = birth
+        page.fill("#fru-day", birth["day"])
+        page.fill("#fru-month", birth["month"])
+        page.fill("#fru-year", birth["year"])
+        page.fill("#fru-hour", birth["hour"])
         page.select_option("#fru-gender", "nữ")
         page.click("#fru-form button[type=submit]")
 
@@ -347,6 +411,65 @@ def main() -> int:
             findings.append("the checklist never reported how many parts were ready")
         elif not any("/" in note for note in notes_seen):
             findings.append(f"the readiness count was not a count: {notes_seen}")
+
+        # 6b. the build step said where it had got to, *while it was getting there*.
+        #
+        # This is the assertion the whole §57 second pass exists for, and it is deliberately about
+        # timing rather than about content. A server that reported its stages only after finishing
+        # would produce a perfect-looking list that ticked eleven times in one frame — indisputably
+        # a checklist, and indistinguishable to a reader from the motionless entry it replaced. So
+        # what is checked is the spread: the stages have to have landed *across* the build.
+        if build_plan:
+            sub_log = page.evaluate("() => window.__fruSubLog || []")
+            observed["buildTransitions"] = len(sub_log)
+            declared = {e["id"] for e in sub_log if e.get("id") and e.get("state") == "waiting"}
+            ran = [e for e in sub_log if e.get("state") == "running"]
+            done = [e for e in sub_log if e.get("state") == "done"]
+            observed["buildStagesRun"] = len({e["id"] for e in ran})
+            observed["buildStagesDone"] = len({e["id"] for e in done})
+
+            missing = [item["id"] for item in build_plan if item["id"] not in declared]
+            if missing:
+                findings.append(
+                    f"the build stages were not all named before the build ran: {missing}"
+                )
+            if len({e["id"] for e in done}) < len(build_plan):
+                findings.append(
+                    f"only {len({e['id'] for e in done})} of {len(build_plan)} build stages settled"
+                )
+            # Never two stages claimed to be running at once, one level down as well as up.
+            sub_state: dict = {}
+            max_sub_running = 0
+            for event in sub_log:
+                if not event.get("id") or event["id"] == "*sublist*":
+                    continue
+                sub_state[event["id"]] = event["state"]
+                max_sub_running = max(
+                    max_sub_running, len([s for s in sub_state.values() if s == "running"]))
+            observed["maxConcurrentBuildStages"] = max_sub_running
+            if max_sub_running > 1:
+                findings.append(f"{max_sub_running} build stages reported as running at once")
+
+            if len(done) >= 2:
+                spread = done[-1]["t"] - done[0]["t"]
+                observed["buildStageSpreadMs"] = spread
+                if spread < 250:
+                    findings.append(
+                        f"the build stages all arrived at once ({spread} ms apart) — "
+                        "reported after the build rather than during it"
+                    )
+            reading_done = next((e["t"] for e in log
+                                 if e.get("id") == "reading" and e["state"] == "done"), None)
+            if reading_done is not None and done:
+                if done[0]["t"] >= reading_done:
+                    findings.append(
+                        "the first build stage settled only after the reading had already arrived"
+                    )
+            # Once the entry has settled its inside is history; leaving it behind would follow the
+            # box into the reading, where the reader is being shown their reading and not how it
+            # was made.
+            if not any(e.get("id") == "*sublist*" for e in sub_log):
+                findings.append("the build stages were left on screen after the build finished")
 
         sections = page.eval_on_selector_all(sel["sections"], "els => els.length")
         observed["sections"] = sections

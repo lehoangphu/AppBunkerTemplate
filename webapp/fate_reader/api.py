@@ -13,8 +13,11 @@ every AI call, so the server keeps no per-user state and any worker can serve an
 from __future__ import annotations
 
 import base64
+import json
 import logging
+import queue
 import re
+import threading
 
 from flask import Response, jsonify, request
 
@@ -23,8 +26,8 @@ import auth
 from . import (
     authority, bazi_states, bazi_synthesis, cache, canon, claims, compare, composition_registry,
     llm, mailer, pattern_engine_v2,
-    pattern_registry_v2 as v2, patterns, pdf, qualification, reading_v2, speech, store, synthesis,
-    ten_gods, translate, tuvi, user_pdf, user_reading,
+    pattern_registry_v2 as v2, patterns, pdf, progress, qualification, reading_v2, speech, store,
+    synthesis, ten_gods, translate, tuvi, user_pdf, user_reading,
 )
 
 _log = logging.getLogger(__name__)
@@ -586,6 +589,12 @@ def register_api(bp) -> None:
                     # above: that plan lists the V1 feed's sections, and a checklist naming parts
                     # of a page this structure does not build is worse than no checklist at all.
                     "sectionPlan": reading_v2.section_plan(),
+                    # §57 — the stages *inside* "Dựng bản đọc". ``sectionPlan`` says what the reader
+                    # is about to be shown; this says what is being worked out while they wait for
+                    # it, which is the half of the wait that used to have one motionless entry over
+                    # it. Served before the build starts so the whole list can be on screen while
+                    # the first stage runs. See ``reading_v2.build_plan``.
+                    "buildPlan": reading_v2.build_plan(),
                     # The information architecture with no chart in front of it: parts, the six
                     # overview cards, the five axes and which palaces each reads. A client renders
                     # the server's answer rather than keeping a second copy of the hierarchy.
@@ -1339,17 +1348,18 @@ def register_api(bp) -> None:
             return jsonify({"error": "not_found", "message": _MSG[lang]["report_fail"]}), 404
         return jsonify(payload)
 
-    def _v2_reading(data: dict, lang: str):
-        """Build the V2 reading for a posted chart, or return an error response.
+    def _v2_reading_result(data: dict, lang: str):
+        """Build the V2 reading for a posted chart. Returns ``(reading, None)`` or ``(None, error)``.
 
-        Returns ``(reading, None)`` or ``(None, response)``. One helper for both routes, so the
-        overview and a lazily-loaded node can never be built two different ways — which is the same
-        reasoning that keeps ``build_authoritative_composition`` in one place.
+        ``error`` is a plain ``(body, status)`` pair rather than a Flask response, because this runs
+        on a worker thread for the streaming branch below and ``jsonify`` needs an application
+        context. :func:`_v2_reading` wraps it for the ordinary callers, so there is still exactly one
+        place that decides how a V2 reading is built — the same reasoning that keeps
+        ``build_authoritative_composition`` in one place.
         """
         chart = data.get("chart")
         if not isinstance(chart, dict):
-            return None, (jsonify({"error": "invalid_request",
-                                   "message": _MSG[lang]["no_chart"]}), 400)
+            return None, ({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}, 400)
         year = data.get("year")
         try:
             year = int(year) if year not in (None, "") else None
@@ -1366,10 +1376,17 @@ def register_api(bp) -> None:
                     chart, decade_index=decade_index, year=year)
                 if document is None:
                     raise _PipelineOff()
-                base = user_reading.build(chart, year=year, decade_index=decade_index,
-                                          report=document)
-                return reading_v2.build(chart, year=year, decade_index=decade_index,
-                                        report=document, reading=base)
+                # §57 — the two stages after the composition. The composition brackets its own (see
+                # ``composition.build_report``); these two are bracketed here because they are the
+                # route's calls, not the composition's, and between them they are ~2.6 s of the wait.
+                with progress.stage(reading_v2.PROGRESS_COMPOSE_ID,
+                                    reading_v2.PROGRESS_COMPOSE_LABEL):
+                    base = user_reading.build(chart, year=year, decade_index=decade_index,
+                                              report=document)
+                with progress.stage(reading_v2.PROGRESS_STRUCTURE_ID,
+                                    reading_v2.PROGRESS_STRUCTURE_LABEL):
+                    return reading_v2.build(chart, year=year, decade_index=decade_index,
+                                            report=document, reading=base)
 
             # One reading per (chart, year) per process, so the node requests this structure is
             # built around are answered from memory instead of paying a full rebuild each — the
@@ -1381,16 +1398,99 @@ def register_api(bp) -> None:
             reading = reading_v2.cached(chart, year=year, produce=produce,
                                         refresh=bool(data.get("refresh")))
         except _PipelineOff:
-            return None, (jsonify({"error": "pipeline", "message": _MSG[lang]["report_fail"],
-                                   "activePipeline": authority.active_pipeline()}), 409)
+            return None, ({"error": "pipeline", "message": _MSG[lang]["report_fail"],
+                           "activePipeline": authority.active_pipeline()}, 409)
         except (authority.AuthorityError, user_reading.UserReadingError,
                 reading_v2.ReadingV2Error):
             _log.exception("fate_reader: reading structure V2 build failed")
-            return None, (jsonify({"error": "report", "message": _MSG[lang]["report_fail"]}), 502)
+            return None, ({"error": "report", "message": _MSG[lang]["report_fail"]}, 502)
         except _CHART_ERRORS:
-            return None, (jsonify({"error": "invalid_request",
-                                   "message": _MSG[lang]["no_chart"]}), 400)
+            return None, ({"error": "invalid_request", "message": _MSG[lang]["no_chart"]}, 400)
         return reading, None
+
+    def _v2_reading(data: dict, lang: str):
+        """:func:`_v2_reading_result` as Flask responses. ``(reading, None)`` or ``(None, response)``."""
+        reading, error = _v2_reading_result(data, lang)
+        if error is not None:
+            body, status = error
+            return None, (jsonify(body), status)
+        return reading, None
+
+    def _v2_overview_payload(reading) -> dict:
+        """The overview answer for a built V2 reading. One shape for both branches of the route."""
+        payload = reading.overview_payload()
+        payload["activePipeline"] = authority.active_pipeline()
+        payload["readingStructureV2Authoritative"] = authority.reading_structure_v2_enabled()
+        # What the browser keys its own cache on. Sent with the reading rather than only from
+        # ``/config`` so a payload can never be stored under a version that does not describe it —
+        # the two calls can be minutes apart, and a deploy can land between them.
+        payload["logicVersion"] = reading_v2.LOGIC_VERSION
+        return payload
+
+    #: §57 — the media type a client asks for when it wants to watch the build instead of waiting
+    #: for it. Opt-in by ``Accept`` rather than by a body flag, so a client that has never heard of
+    #: progress gets byte-identical behaviour to before and every existing caller is untouched.
+    _PROGRESS_MEDIA_TYPE = "application/x-ndjson"
+
+    def _stream_v2_reading(data: dict, lang: str):
+        """``POST /api/user-reading/v2`` as NDJSON: stage events while it builds, then the answer.
+
+        **Why the build runs on its own thread.** Progress has to leave the process while the work
+        is still going, and the work is a single deep call stack — so something has to be free to
+        write. The generator is the writer and the thread is the worker, with a queue between them.
+        The thread is short-lived (seconds, bounded by the build itself) and the request thread
+        would have been blocked for exactly that long anyway, so this costs one extra thread per
+        in-flight build rather than one per request.
+
+        **The reporter is installed inside the worker**, because :mod:`fate_reader.progress` is
+        context-local: installing it out here would leave it on the request thread, where nothing
+        builds anything.
+
+        **Errors are delivered in-band.** The status line is long gone by the time a stage can fail,
+        so the last object carries ``error``/``status`` and the client raises from it exactly as it
+        does from a non-2xx JSON body. Anything else would turn a 409 into a silent success.
+        """
+        events: queue.Queue = queue.Queue()
+        finished = object()
+        outcome: dict = {}
+
+        def sink(stage_id: str, label: str, state: str) -> None:
+            events.put({"stage": stage_id, "label": label, "state": state})
+
+        def work() -> None:
+            try:
+                with progress.reporting(sink):
+                    reading, error = _v2_reading_result(data, lang)
+                if error is not None:
+                    body, status = error
+                    outcome["error"] = dict(body, status=status)
+                else:
+                    outcome["payload"] = _v2_overview_payload(reading)
+            except Exception as exc:  # noqa: BLE001 — a stream must end with an answer, never a hang
+                _log.exception("fate_reader: streamed V2 reading failed")
+                outcome["error"] = {"error": "report", "message": _MSG[lang]["report_fail"],
+                                    "status": 502, "detail": str(exc)[:200]}
+            finally:
+                events.put(finished)
+
+        def generate():
+            worker = threading.Thread(target=work, name="fr-v2-build", daemon=True)
+            worker.start()
+            while True:
+                item = events.get()
+                if item is finished:
+                    break
+                yield json.dumps(item, ensure_ascii=False) + "\n"
+            worker.join(timeout=1)
+            yield json.dumps(outcome, ensure_ascii=False) + "\n"
+
+        return Response(generate(), mimetype=_PROGRESS_MEDIA_TYPE, headers={
+            "Cache-Control": "no-store",
+            # Nothing in front of this app is nginx, but a buffering proxy is exactly the failure
+            # that would turn a live checklist back into the single motionless entry this replaces —
+            # and it would do it silently, since the reading still arrives.
+            "X-Accel-Buffering": "no",
+        })
 
     @bp.route("/api/user-reading/v2", methods=["POST"])
     def user_reading_v2():
@@ -1408,20 +1508,19 @@ def register_api(bp) -> None:
         Like ``/api/user-reading``, it answers whatever the flag says: the flag decides which
         structure the *page* renders, not whether this endpoint works, because shipping code dark is
         only meaningful if the result can be reviewed before it is switched on.
+
+        **``Accept: application/x-ndjson`` asks to watch it build** (§57): the same work, answered as
+        a stream of stage events followed by the same payload. The default is unchanged — one JSON
+        object, one status code — so nothing that has ever called this route sees a difference.
         """
         data = request.get_json(silent=True) or {}
         lang = _lang(data)
+        if _PROGRESS_MEDIA_TYPE in request.accept_mimetypes:
+            return _stream_v2_reading(data, lang)
         reading, error = _v2_reading(data, lang)
         if error is not None:
             return error
-        payload = reading.overview_payload()
-        payload["activePipeline"] = authority.active_pipeline()
-        payload["readingStructureV2Authoritative"] = authority.reading_structure_v2_enabled()
-        # What the browser keys its own cache on. Sent with the reading rather than only from
-        # ``/config`` so a payload can never be stored under a version that does not describe it —
-        # the two calls can be minutes apart, and a deploy can land between them.
-        payload["logicVersion"] = reading_v2.LOGIC_VERSION
-        return jsonify(payload)
+        return jsonify(_v2_overview_payload(reading))
 
     @bp.route("/api/user-reading/v2/section", methods=["POST"])
     def user_reading_v2_section():

@@ -8967,6 +8967,155 @@ of one that does not. Verified against both: **V1 green (9-entry plan, 8 section
 **No Python changed beyond `section_plan()`, three `KHOI_0_*` constants and the one `/config` key.**
 Calculation, interpretation, composition and every route are untouched; the rest of the diff is the
 loading markup, the client and the stylesheet.
+
+### And then the reader asked what the *one long entry* was doing
+
+Everything above is kept. This is the part of the same complaint the third pass still did not
+answer, reported with a screenshot: the checklist named the four parts of the reading correctly,
+and then **sat on `Dựng bản đọc` for the whole build** — five to eight seconds with `Đã xong 2/7
+mục…` frozen underneath it — before the finished reading appeared all at once. The question was
+exact: *"trong bước dựng lá số, có chia nhỏ các step đọc tới đâu màn hình loading báo hiệu tới đó
+không?"*
+
+It is the same defect as the original single spinner, one level down, and the reason it survived
+three passes is that it was **structurally invisible**: every other entry in the list moves because
+a request or a render moved, and this one entry *is* the request. Nothing outside the process could
+see the eleven distinct things happening inside it.
+
+#### What the wait is actually made of — measured, not guessed
+
+`POST /api/user-reading/v2` is one call and eleven real stages, timed on the reference chart in a
+warm process (`webapp/probe_stages.py`'s method; total ~5.3 s, ~7.5 s cold):
+
+| Stage | Where | Cost |
+| ----- | ----- | ---- |
+| `chart-facts` — *Đọc dữ kiện lá số* | `composition.build_context` | **1.1 s** |
+| `INPUT_AND_STRUCTURE` … `ANNUAL` (eight) | the composition's own section builders | **1.6 s** total, of which *Nền tảng tổng thể* is **1.0 s** and *Các mục chuyên đề* **0.4 s** |
+| `compose` — *Viết lời cho từng mục* | `user_reading.build` | **0.6 s** |
+| `structure` — *Sắp xếp bản đọc theo từng phần* | `reading_v2.build` | **2.0 s** |
+
+So the wait is not one indivisible thing and never was — it is two heavy ends with eight named steps
+between them.
+
+#### The seam: `webapp/fate_reader/progress.py`
+
+A **context-local reporter**, installed for the duration of one build and by one caller. Nothing is
+threaded through `build_report` → section-builder signatures, and no module below knows a stream
+exists. With nothing installed, `progress.stage()` is a `try/finally` around a call and
+`progress.report()` is one `ContextVar.get`, which is what makes it safe to leave the instrumentation
+in the deterministic pipeline permanently: the ordinary JSON route, every check and every offline
+caller behave exactly as before.
+
+`composition.build_report` brackets its own two loops; the route brackets the two assembly calls that
+happen after the composition, because those are the route's calls and not the composition's.
+
+**The labels are the composition registry's own `title_vi`**, read through
+`composition.section_progress_label()`. There is no second copy of those titles anywhere, so a
+section that is renamed, added or removed changes the checklist with it — the same rule
+`section_plan()` follows one level up, and the reason `check_fate_reader_loading.py`'s
+`FORBIDDEN_IN_LABELS` list can be applied to this plan unchanged.
+
+#### The transport: the same POST, answered as a stream
+
+```
+POST /api/user-reading/v2
+Accept: application/x-ndjson
+   → {"stage":"chart-facts","label":"Đọc dữ kiện lá số","state":"running"}
+     {"stage":"chart-facts",…,"state":"done"}
+     …nine more…
+     {"payload": { …the identical overview payload… }}
+```
+
+Four things about it are load-bearing:
+
+- **Opt-in by `Accept`, not by a body flag.** The default is byte-identical to what shipped, so every
+  existing caller — `check_fate_reader_reading_v2.py`, the PDF path, any client that has never heard
+  of progress — is untouched, and a *new* client against an *old* server simply gets ordinary JSON
+  and a quieter checklist.
+- **The build runs on its own thread, with a queue between it and the generator.** Progress has to
+  leave the process while the work is still going and the work is a single deep call stack, so
+  something has to be free to write. The thread is bounded by the build itself and the request thread
+  would have been blocked for exactly as long anyway — the platform's one-worker/32-thread budget
+  buys one extra short-lived thread per in-flight build, not per request. The reporter is installed
+  **inside** that thread, because it is context-local.
+- **Errors are delivered in-band**, as a final `{"error":…, "status":…}`. The status line is long
+  gone by the time a stage can fail, so `409 stale_reading` and `502` are raised by the client with
+  the same `.status` and `.payload` a non-2xx body would have carried. A stream that ends with no
+  final object is an error, never an empty reading. This is the one place where "it still returned
+  200" would have been a silent success.
+- **`X-Accel-Buffering: no`.** Nothing in front of this app is nginx, but a proxy that buffered the
+  response would turn a live checklist back into the motionless entry this replaces *and the reading
+  would still arrive*, so the failure would be invisible.
+
+#### On screen: stages live **inside** the entry, not beside it
+
+`makeSteps` grows a `sub(parentId)` handle; the stages render as a compact `.fru-steps-sub` list
+within `Dựng bản đọc`'s own `<li>`, carrying `data-substep` rather than `data-step`.
+
+That placement is the whole design, and it is why nothing above had to change:
+
+- the top-level list stays a list of the **load's parts**, so exactly one top-level entry is ever in
+  progress and the readiness count is still out of the same total — both existing invariants hold
+  untouched;
+- the count line gains the inside of the entry it is waiting on — `Đã xong 1/6 mục… (dựng bản đọc
+  7/11)` — so the number under the list moves throughout the build instead of freezing;
+- **the stages are declared up front**, all eleven, from `readingStructure.buildPlan` on `/config`,
+  before the call goes out. A list that grew an entry as each finished would only ever be reporting
+  work that was already over — the failure the whole checklist exists to fix, one level down;
+- a stage the plan does not name is **ignored, not appended**: the declared list may not grow
+  mid-load;
+- when the entry settles its inside is removed, because the tick on the parent is the record and the
+  box then follows the reader into their reading. A **failure keeps it** and marks the stage it
+  stopped on, for the same reason the top-level list marks whichever part was running.
+- Done sub-stages are a **tick, not a filled dot**. A dimmed filled dot was the first attempt and it
+  sat beside a filled dot meaning *running*, which is the one confusion a checklist may not have.
+
+**Degradation is, again, a shorter list rather than a wrong one.** No `buildPlan` (unreachable
+`/config`), no readable body, or a server that answers ordinary JSON: no sub-list, and the load is
+exactly the one that shipped before.
+
+**A cache hit reports no stages, and that is correct.** `reading_v2.cached` answers a repeat visit
+from memory without calling `produce()` at all, so nothing was built and nothing is claimed to have
+been.
+
+#### Verified
+
+`webapp/tools/check_fate_reader_loading.py` is extended rather than joined by a second file, because
+this is the same behaviour one level down. Its MutationObserver now also records `.fru-steps-substep`
+transitions, and it asserts:
+
+- `/config` publishes a `buildPlan` of at least six stages and **no label narrates the engine** — the
+  existing `FORBIDDEN_IN_LABELS` list, applied to the new plan;
+- every stage is **named before the build runs**, every one settles, and never two are running at
+  once;
+- the stages arrived **across** the build, not after it — `done` events spread over **≥250 ms**, and
+  the first one before `reading` itself settled. This is the assertion that actually matters: a
+  server reporting its stages only at the end would produce a perfect-looking list that ticked eleven
+  times in one frame, and a reader could not tell it from the frozen entry it replaced;
+- the sub-list is gone once the entry has settled.
+
+It also now drives **a chart the server has never seen**, derived from the clock (birth year cycles
+every 50 minutes, day under it, ~23-hour period). That is not incidental: with a fixed birth date the
+file asserted the build exactly once per process and every later run was answered from the cache,
+honestly reported no stages, and read as a broken build. A first load is also the only state in which
+there is anything to watch, and it is the state a real reader is in.
+
+Measured on a real load at 390×844: **11/11 stages ran and settled, one at a time, spread over
+4.1 s**, with the count climbing `dựng bản đọc 1/11 … 11/11`. `check_fate_reader_reading_v2.py`
+83/83, `check_fate_reader_user_reading.py`, `check_fate_reader_v2_refresh_cache.py` 16/16 and
+`check_fate_reader.py` all re-run unchanged.
+
+**No calculation, no interpretation and no reading content changed.** The only Python outside the
+route is `progress.py`, two brackets in `composition.build_report`, `reading_v2.build_plan()` and one
+`/config` key; the route gained a second answer shape for the same work.
+
+**`LOGIC_VERSION` moves anyway, and should** — `39a4f9deb7a5` → `ff62047595af`. It is a digest of the
+*source* of the modules that decide what a reading says, and `composition.py` is one of them, so
+bracketing two loops in it is indistinguishable to the digest from changing what they produce. The
+consequence is one flush of every reader's stored copy on the deploy, after which it repopulates
+normally. That is the digest doing exactly the job it was added for: it cannot tell a harmless edit
+from a harmful one, and the failure it exists to prevent — a stale reading, which is a perfectly
+well-formed reading — is silent, while this cost is one slow load.
 ---
 
 ## Bát Tự V1 — the interpretation layer (`FR_BAZI_PRODUCT_INTERPRETATION_POLICY_v1.0`)
