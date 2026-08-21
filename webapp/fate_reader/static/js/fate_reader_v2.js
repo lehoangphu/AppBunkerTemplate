@@ -38,6 +38,10 @@
     savedFilter: "",
     savedId: null,      // the saved profile the reading on screen came from, if any
     savedName: "",
+    // --- độ phù hợp (compare) — gated on the same `saveEnabled` / `authed` as saved profiles ---
+    compareTargets: [], // the reader's own saved charts, offered as compare targets
+    compareId: "",      // the target the comparison on screen was run against
+    compareDetail: "",  // the đại-vận-based deep reading, cached until the pair changes
   };
 
   // Stashed across the sign-in round trip: signing in reloads the page, so without this a reader who
@@ -292,7 +296,9 @@
   async function loadSavedList() {
     if (!state.saveEnabled || !state.authed) {
       state.savedCharts = [];
+      state.compareTargets = [];
       renderSaved();
+      updateMatchUI();
       return;
     }
     try {
@@ -305,6 +311,12 @@
       status($("fru-saved-status"), "Chưa tải được danh sách hồ sơ.", true);
     }
     renderSaved();
+    // The compare picker is the same set of charts seen through a different endpoint (it carries
+    // birth year and gender, to tell two similarly named profiles apart). Refreshing it here means
+    // every path that changes the list — save, rename, delete, back to the doorway — keeps the
+    // picker true without any of them having to know the comparison exists.
+    await loadMatchTargets();
+    updateMatchUI();
   }
 
   /**
@@ -1238,9 +1250,11 @@
     state.readingId = payload.readingId;
     state.nodes = new Map();
     state.pending = new Map();
-    // The export block depends only on the chart and the renderer's availability, so it is settled
-    // here rather than at the end of a paint that has two shapes (checklist and single-pass).
+    // The export and comparison blocks depend only on the chart and on deployment capability, so
+    // both are settled here rather than at the end of a paint that has two shapes (checklist and
+    // single-pass).
     updateExportUI();
+    updateMatchUI();
 
     const identity = (payload.khoi0 || {}).birth || {};
     $("fru-identity-sub").textContent =
@@ -1278,6 +1292,257 @@
     screen("reading");
     window.scrollTo(0, 0);
     paintSections(payload, steps, jobs, 0, done, total);
+  }
+
+  // --- độ phù hợp: save this chart, compare it with a saved one -----------------------------------
+  //
+  // Restored, not rebuilt. `compare.py` and the four routes behind this block never stopped working;
+  // the controls that called them lived only on `fate_reader/index.html`, which nobody is served
+  // while READING_STRUCTURE_V2 is on. Everything here is presentation — no comparison is computed in
+  // the browser, and the verdict, the reasons and both narratives arrive from the server as text.
+
+  const LANG = "vi";
+
+  async function getJSON(url) {
+    const response = await fetch(url, { headers: { Accept: "application/json" } });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.message || "request failed");
+      error.status = response.status;
+      error.payload = data;
+      throw error;
+    }
+    return data;
+  }
+
+  function matchStatus(id, message, isError) {
+    const el0 = $(id);
+    if (!el0) return;
+    el0.textContent = message || "";
+    el0.hidden = !message;
+    el0.classList.toggle("fru-status-err", !!isError);
+  }
+
+  function busy(button, on, label) {
+    if (!button) return;
+    if (on) {
+      button.dataset.label = button.dataset.label || button.textContent;
+      button.textContent = label || button.dataset.label;
+    } else if (button.dataset.label) {
+      button.textContent = button.dataset.label;
+    }
+    button.disabled = !!on;
+  }
+
+  /**
+   * Show the section, and only the blocks that can currently do something.
+   *
+   * Three independent gates, in the order a reader meets them: no database at all (the section never
+   * appears), signed out (only the sign-in prompt), signed in (the picker). A capability that is
+   * unavailable disables only itself — losing the model still leaves the deterministic comparison,
+   * because `/api/compare` returns the breakdown with an empty `analysis` rather than failing.
+   *
+   * Saving is deliberately *not* here: `#fru-save` under Khối 0 owns it, and duplicating it would
+   * give the reader two places to name the same chart and two places for a save to fail.
+   */
+  function updateMatchUI() {
+    const panel = $("frv2-match");
+    if (!panel) return;
+    const usable = state.saveEnabled && !!state.chart;
+    panel.hidden = !usable;
+    if (!usable) return;
+    $("frv2-match-signin").hidden = state.authed;
+    $("frv2-match-compare").hidden = !state.authed;
+    if (state.authed) renderMatchOptions();
+  }
+
+  /** A target's label: its name, plus enough birth data to tell two similar ones apart. */
+  function matchOptionLabel(item) {
+    const bits = [];
+    if (item.birthYear) bits.push(String(item.birthYear));
+    if (item.gender) bits.push(item.gender === "nam" ? "nam" : "nữ");
+    return (item.name || "Lá số không tên") + (bits.length ? ` (${bits.join(", ")})` : "");
+  }
+
+  function renderMatchOptions() {
+    const select = $("frv2-match-select");
+    const empty = $("frv2-match-empty");
+    const lede = $("frv2-match-lede");
+    const button = $("frv2-match-btn");
+    if (!select) return;
+    const previous = select.value;
+    select.textContent = "";
+    // The profile the reading on screen came from is excluded: comparing a chart with itself is a
+    // guaranteed, meaningless "Rất hợp". `state.savedId` is the saved-profile module's own record of
+    // which profile is open, so the two cannot drift.
+    const items = (state.compareTargets || []).filter((it) => it && it.id && it.id !== state.savedId);
+    items.forEach((item) => {
+      const option = el("option", null, matchOptionLabel(item));
+      option.value = item.id;
+      select.appendChild(option);
+    });
+    const has = items.length > 0;
+    select.hidden = !has;
+    if (button) button.hidden = !has;
+    if (lede) lede.hidden = !has;
+    if (empty) empty.hidden = has;
+    if (has && previous && items.some((it) => it.id === previous)) select.value = previous;
+  }
+
+  async function loadMatchTargets() {
+    if (!state.saveEnabled || !state.authed) { state.compareTargets = []; renderMatchOptions(); return; }
+    try {
+      const data = await getJSON(`${API}/compare-targets?lang=${LANG}`);
+      state.compareTargets = (data && data.charts) || [];
+    } catch (error) {
+      state.compareTargets = [];
+    }
+    renderMatchOptions();
+  }
+
+  function matchGroup(title, items, className) {
+    const wrap = el("div", `frv2-match-group ${className}`);
+    if (!items || !items.length) return null;
+    wrap.appendChild(el("h4", "frv2-deep-title", title));
+    wrap.appendChild(list("frv2-list", items));
+    return wrap;
+  }
+
+  /**
+   * The đại-vận-based deep reading, fetched the first time it is opened and never again.
+   *
+   * It needs the model, so it is offered only when the short narrative arrived — with luna off there
+   * is nothing deeper to ask for, and a control that can only ever fail is worse than no control.
+   */
+  function matchDetailControl() {
+    const wrap = el("div", "frv2-disclosure");
+    const button = el("button", "frv2-cta", "Xem luận giải chi tiết");
+    button.type = "button";
+    button.setAttribute("aria-expanded", "false");
+    const body = el("div", "frv2-disclosure-body");
+    body.hidden = true;
+    wrap.appendChild(button);
+    wrap.appendChild(body);
+
+    button.addEventListener("click", async () => {
+      if (!body.hidden) {
+        body.hidden = true;
+        button.setAttribute("aria-expanded", "false");
+        return;
+      }
+      body.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      if (body.dataset.loaded) return;
+      if (state.compareDetail) {
+        renderMatchText(body, state.compareDetail);
+        body.dataset.loaded = "1";
+        return;
+      }
+      button.disabled = true;
+      await loadNamed(
+        body,
+        "Dựng luận giải chi tiết",
+        () => postJSON("/compare/detail", {
+          chart: state.chart, otherId: state.compareId, lang: LANG,
+        }),
+        (payload) => {
+          state.compareDetail = payload.detail || "";
+          renderMatchText(body, state.compareDetail);
+          body.dataset.loaded = "1";
+        },
+        (error) => (error && error.message) || "Không tải được luận giải chi tiết.",
+      );
+      button.disabled = false;
+    });
+    return wrap;
+  }
+
+  /** Server text, rendered as the paragraphs it was written as. Never reflowed or summarised. */
+  function renderMatchText(host, text) {
+    host.textContent = "";
+    String(text || "")
+      .split(/\n{2,}/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .forEach((part) => host.appendChild(el("p", "frv2-p", part)));
+  }
+
+  function renderMatchResult(data) {
+    const host = $("frv2-match-result");
+    host.textContent = "";
+    host.hidden = false;
+    const comparison = data.comparison || {};
+
+    if (data.other && data.other.name) {
+      host.appendChild(el("p", "frv2-role", `So với: ${data.other.name}`));
+    }
+    // A qualitative band with the named relationships under it — deliberately no percentage; the
+    // reasons are the answer and the verdict is checkable against them.
+    const head = el("div", "frv2-match-verdict");
+    head.appendChild(el("span", "frv2-match-verdict-label", "Tổng quan"));
+    head.appendChild(el("b", "frv2-match-verdict-val", comparison.verdict || ""));
+    host.appendChild(head);
+    if (comparison.summary) host.appendChild(el("p", "frv2-p", comparison.summary));
+
+    [
+      matchGroup("Điểm tương hợp", comparison.harmonies, "frv2-match-hop"),
+      matchGroup("Điểm xung khắc", comparison.conflicts, "frv2-match-xung"),
+      matchGroup("Ghi chú", comparison.neutral, "frv2-match-trung"),
+    ].forEach((group) => { if (group) host.appendChild(group); });
+
+    if (data.analysis) {
+      host.appendChild(el("h4", "frv2-deep-title", "Luận giải của AI"));
+      renderMatchText(host.appendChild(el("div", "frv2-match-analysis")), data.analysis);
+      host.appendChild(matchDetailControl());
+    }
+  }
+
+  async function runCompare(refresh) {
+    const select = $("frv2-match-select");
+    const otherId = select ? select.value : "";
+    if (!otherId) { matchStatus("frv2-match-status", "Vui lòng chọn một lá số để so sánh.", true); return; }
+    if (!state.chart) return;
+    const button = $("frv2-match-btn");
+    const host = $("frv2-match-result");
+    host.hidden = true;
+    host.textContent = "";
+    // A refreshed comparison must not redisplay the deep reading it just asked to be redone.
+    if (refresh || otherId !== state.compareId) state.compareDetail = "";
+    busy(button, true, "Đang so sánh…");
+    matchStatus("frv2-match-status", refresh ? "Đang tạo lại…" : "Đang so sánh…", false);
+    try {
+      const data = await postJSON("/compare", {
+        chart: state.chart, otherId, lang: LANG, refresh: !!refresh,
+      });
+      state.compareId = otherId;
+      matchStatus("frv2-match-status", "", false);
+      renderMatchResult(data);
+      // Only worth offering once there is a narrative to re-roll: the breakdown is deterministic and
+      // identical every time.
+      $("frv2-match-refresh").hidden = !data.analysis;
+    } catch (error) {
+      matchStatus("frv2-match-status", error.message || "Không so sánh được. Vui lòng thử lại.", true);
+    } finally {
+      busy(button, false);
+    }
+  }
+
+  function bindMatch() {
+    const compare = $("frv2-match-btn");
+    const refresh = $("frv2-match-refresh");
+    if (compare) compare.addEventListener("click", () => runCompare(false));
+    if (refresh) refresh.addEventListener("click", () => runCompare(true));
+  }
+
+  /** A new cast invalidates any comparison on screen — it was run against a different chart. */
+  function resetMatch() {
+    state.compareId = "";
+    state.compareDetail = "";
+    const host = $("frv2-match-result");
+    if (host) { host.hidden = true; host.textContent = ""; }
+    const refresh = $("frv2-match-refresh");
+    if (refresh) refresh.hidden = true;
+    matchStatus("frv2-match-status", "", false);
   }
 
   // --- take the reading away: the PDF export ------------------------------------------------------
@@ -1480,7 +1745,13 @@
     }
   }
 
-  /** The renderer is a deployment capability, so the control appears only where it can work. */
+  /**
+   * The deployment capabilities this page's foot depends on, settled from one `/config` payload.
+   *
+   * `pdf` is the server-side renderer and `save` is the saved-chart store; they are independent, so
+   * losing one leaves the other working. A capability that cannot be confirmed stays off rather than
+   * being guessed — a control that cannot work is worse than an absent one.
+   */
   async function loadCapabilities(config) {
     try {
       // Normally handed the payload `bootAccount` already fetched; the fetch here is the fallback
@@ -1488,10 +1759,13 @@
       const cfg = config || await (await fetch(BASE + "/config",
         { credentials: "same-origin" })).json();
       state.pdfEnabled = !!(cfg && cfg.pdf);
+      state.saveEnabled = !!(cfg && cfg.save);
     } catch (error) {
-      state.pdfEnabled = false; // a capability that cannot be confirmed stays off, never guessed
+      state.pdfEnabled = false;
+      state.saveEnabled = false;
     }
     updateExportUI();
+    updateMatchUI();
   }
 
   // --- boot ---------------------------------------------------------------------------------------
@@ -1563,6 +1837,7 @@
       state.chart = chartResponse.chart || chartResponse;
       state.birth = birth;
       state.viewYear = birth.viewYear;
+      resetMatch();
       stepDone(steps, "chart");
       steps.count(1, total);
 
@@ -1588,6 +1863,7 @@
     // Back to the doorway, refreshing the list on the way so a profile saved or renamed from the
     // reading is already correct when the reader gets there.
     $("fru-back").addEventListener("click", () => { screen("form"); loadSavedList(); });
+    bindMatch();
     const exportButton = $("frv2-pdf-export");
     if (exportButton) exportButton.addEventListener("click", exportPdf);
     const shareButton = $("frv2-pdf-share");

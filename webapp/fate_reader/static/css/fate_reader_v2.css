@@ -453,3 +453,46 @@
   margin: 0;
   max-width: none;
 }
+
+/* --- độ phù hợp: the compatibility comparison at the foot of the reading ---------------------
+ *
+ * Layout comes from `.fru-export*` in fate_reader_user.css, which this page already loads, so only
+ * what is genuinely new to a comparison is declared here. The class prefix is `frv2-match` and not
+ * `frv2-compare`, which is already taken by the Bát Tự comparison rows inside a node — two
+ * different things called "compare" on one page is how a later edit styles the wrong one.
+ */
+
+.frv2-match-result {
+  margin: 0.9rem 0 0;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--fru-line, rgba(255, 255, 255, 0.12));
+}
+
+.frv2-match-verdict {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0.2rem 0 0.5rem;
+}
+
+.frv2-match-verdict-label {
+  font-size: 0.85rem;
+  opacity: 0.75;
+}
+
+.frv2-match-verdict-val {
+  font-size: 1.15rem;
+  color: var(--fr-accent, #c9a227);
+}
+
+.frv2-match-group { margin: 0.7rem 0 0; }
+.frv2-match-hop .frv2-deep-title { color: var(--fr-good, #6fbf73); }
+.frv2-match-xung .frv2-deep-title { color: var(--fr-warn, #d8a657); }
+
+.frv2-match-analysis { margin: 0.2rem 0 0; }
+
+/* The picker and the buttons sit on their own lines on a phone; `.fru-export-actions` already
+   wraps, so only the select needs saying. Its font-size comes from `.fru-input` (16px) and must
+   stay there — a sub-16px control still triggers the iOS focus-zoom the viewport lock cannot
+   suppress in a Safari tab. */
+#frv2-match-select { width: 100%; margin: 0.5rem 0 0; }

@@ -9631,3 +9631,102 @@ steps on that chart.
 enabled; it did not enable it. The cutover that did is
 [Which page the flag serves](#which-page-the-flag-serves-the-cutover).
 
+
+---
+
+## Độ phù hợp in `READING_STRUCTURE_V2` — a cutover leaves a capability behind, again
+
+The owner asked for the comparison feature to be *turned back on*: comparing the chart they are
+looking at against the charts they have saved, for compatibility. Nothing had been turned off.
+`compare.py`, `cache.compare_reading`, `llm.compare_charts`, `llm.compare_charts_detail`, the
+owner-scoped saved-chart store and all four routes — `GET /api/compare-targets`, `POST /api/compare`,
+`POST /api/compare/detail`, `POST /api/saved` — were working the entire time, and `/fate_reader/config`
+was reporting `save: true` in production throughout. The controls that called them lived in
+`fate_reader/index.html`, and with `FATE_READER_READING_STRUCTURE_V2` on **nobody is served that
+page**.
+
+This is the same failure the doc already records repeatedly — saved profiles, the named loading
+checklist, PDF export and email, and the V2 export restored alongside this change in #213 — and it
+is worth stating as a rule rather than as one more anecdote:
+
+> **A presentation cutover removes every capability whose only controls lived on the page it
+> replaced, and no check that asks whether the endpoints work can see it.** `check_fate_reader.py`,
+> the compare round trip and `/config` were all green for the whole outage.
+
+There is a second, sharper edge to it here. The two previous restorations were made onto
+`user_reading.html` while `USER_READING_UI` was the authoritative page; `READING_STRUCTURE_V2` then
+became authoritative and moved the reader to `user_reading_v2.html` again. **Restoring a capability
+onto the page that was served last week is the same bug with more work in it** — so the rule for the
+next one is: read `FATE_READER_READING_STRUCTURE_V2` (or just fetch `/fate_reader/` and look at which
+script it loads) *before* deciding where a control goes.
+
+### What a reader gets back, and where
+
+At the **foot of the reading**, after Phần 3 and before the *Phương pháp & nguồn* control — a chart
+is compared once it has been read, not on the doorway.
+
+| Block | Id | What it does |
+| ----- | -- | ------------ |
+| Sign-in prompt | `#frv2-match-signin` | Signed out. `target="_top"`, because Google refuses to render in the launcher's iframe |
+| **So sánh với lá số đã lưu** | `#frv2-match-compare` | Picker of the reader's own saved charts, **So sánh**, and **Làm mới** |
+| The result | `#frv2-match-result` | Verdict, the named harmonies/conflicts/notes, the AI narrative, and a disclosure that fetches the đại-vận deep reading |
+
+**Saving is not repeated here**, and that is the thing to keep straight when reading this alongside
+#212. Comparing needs charts in the account, and this work originally carried its own save control
+because V2 had none. #212 landed first and gave the page **Hồ sơ đã lưu** plus a `#fru-save` block
+under Khối 0, so the second control was deleted on the merge rather than kept: two places to name the
+same chart is two places for a save to fail, and two readers of `/config` disagreeing about `save` is
+how one of them silently stops appearing.
+
+The two modules meet at exactly one point. `loadSavedList()` — which every save, rename, delete and
+*back to the doorway* already calls — now also refreshes `state.compareTargets` and the picker. So no
+saved-profile path has to know the comparison exists, and the picker cannot go stale after a rename.
+
+### The decisions worth keeping
+
+- **Three independent gates, in the order a reader meets them.** No database (`save` false on
+  `/fate_reader/config`) hides the section outright; signed out shows only the sign-in prompt; signed
+  in shows the picker. That is the platform's degradation rule applied to a capability.
+- **The profile on screen is never offered against itself.** `state.savedId` — the saved-profile
+  module's own record of which profile the reading came from — is excluded from the picker, because a
+  chart compared with itself is a guaranteed, meaningless *"Rất hợp"*. Reading that flag rather than
+  keeping a second one is what stops the two modules drifting.
+- **The model is optional and only its own feature disappears without it.** `POST /api/compare`
+  returns the deterministic breakdown with an empty `analysis` when luna is unconfigured, so the
+  comparison still works; **Làm mới** and the deep-reading disclosure are offered only when a
+  narrative actually arrived, because there is nothing to re-roll or go deeper into otherwise.
+- **No percentage, and the client does not invent one.** The server returns a qualitative `verdict`
+  chosen from which *classes* of signal are present (`compare._verdict`), with the named
+  relationships under it. The old 5–98 score was removed for being an ungrounded weighting; nothing
+  here reintroduces it.
+- **The browser renders and never composes** — the V2 rule. Every sentence on screen is server text;
+  `renderMatchText` splits on blank lines and does nothing else.
+- **`frv2-match`, not `frv2-compare`.** `.frv2-compare` is already the Bát Tự comparison row inside a
+  node, and two different things called "compare" on one page is how a later edit styles the wrong
+  one.
+
+### Verified
+
+`python webapp\tools\check_fate_reader_compare.py` — the page **and** the routes, because either
+half alone is what let this go unnoticed. Under `FATE_READER_READING_STRUCTURE_V2=1`: the V2 page is
+served and carries every compare control plus the `#fru-save` panel the picker depends on, hidden on
+first paint; signed out `/api/compare-targets` is `401`; then end to end against the real database
+and ruleset — cast, save, listed as a target, compared (verdict *"Khá hợp"*, 3 named relationships),
+1090 chars of narrative, 9492 chars of đại-vận deep reading — and an unknown target id is a `404`,
+never somebody else's chart.
+
+`python webapp\tools\check_fate_reader_compare_ui.py` — a real browser at **390×844**, asserting the
+*visibility transitions* rather than the markup: absent on the doorway, present at the foot of the
+reading (`compareDocumentPosition`), sign-in only while signed out, the picker once signed in (via a
+forged Flask session cookie — Google's OAuth cannot be automated, and the cookie is the one
+`/auth/callback` sets), a real save through **Lưu hồ sơ** which must both refresh the picker and drop
+the profile it just created from it, a real comparison with a verdict on screen, every control ≥16px,
+and no page errors.
+
+#213's `check_fate_reader_v2_export_ui.py` is re-run on the merged tree too, because the two changes
+share the foot of the same page and the same boot path: closed 50423 bytes, one axis open 55842,
+collapsed back to 50423.
+
+**No Python changed.** Calculation, interpretation, composition, every route and every table are
+exactly what shipped before; the diff is `templates/fate_reader/user_reading_v2.html`,
+`static/js/fate_reader_v2.js`, `static/css/fate_reader_v2.css` and the two check tools.

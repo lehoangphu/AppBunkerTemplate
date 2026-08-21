@@ -197,6 +197,60 @@
         {# PHẦN 1–3 — rendered as collapsed cards; every deeper level is fetched on demand. #}
         <div id="frv2-parts"></div>
 
+        {# Độ phù hợp — compare the chart on screen with one the reader saved earlier.
+
+           The capability was built long ago (`compare.py`, `/api/compare-targets`, `/api/compare`,
+           `/api/compare/detail`, and the owner-scoped saved-chart store) and never stopped working.
+           It simply had no controls on the page anybody is served: they lived in
+           `fate_reader/index.html`, which nothing renders while FATE_READER_READING_STRUCTURE_V2 is
+           on. That is the same absence saved profiles (#212) and PDF export (#213) had on this page,
+           restored alongside this change, and the fix is the same: the control comes back at the
+           foot of the reading, where a comparison belongs — you compare a chart once you have read
+           it.
+
+           **Saving is not repeated here.** `#fru-save` under Khối 0 owns it; this block only ever
+           reads the list. Two places to name the same chart is two places for a save to fail.
+
+           Gated exactly like the saved-profile panels it depends on: no database (`save` false on
+           /fate_reader/config) hides the section outright, and signed out it offers only sign-in. #}
+        <section class="fru-export frv2-match" id="frv2-match" hidden
+                 aria-labelledby="frv2-match-title">
+          <h2 class="fru-export-title" id="frv2-match-title">Độ phù hợp với lá số đã lưu</h2>
+
+          <div class="fru-export-block" id="frv2-match-signin" hidden>
+            <p class="fru-export-lede">
+              Đăng nhập để so sánh lá số này với những lá số bạn đã lưu.
+            </p>
+            <div class="fru-export-actions">
+              {# target="_top" — Google's sign-in page refuses to render inside the launcher's
+                 iframe, so the OAuth navigation has to happen in the top window. #}
+              <a class="fru-btn fru-btn-primary" id="frv2-match-login" href="/auth/login"
+                 target="_top">Đăng nhập</a>
+            </div>
+          </div>
+
+          <div class="fru-export-block" id="frv2-match-compare" hidden>
+            <h3 class="fru-export-h">So sánh với lá số đã lưu</h3>
+            <p class="fru-export-lede" id="frv2-match-lede">
+              Chọn một lá số đã lưu để xem hai lá số tương hợp hay xung khắc ở đâu.
+            </p>
+            <p class="fru-export-lede" id="frv2-match-empty" hidden>
+              Chưa có lá số nào đã lưu để so sánh. Hãy lưu lá số này ở phần “Lưu hồ sơ” phía trên,
+              rồi lập lá số của người kia.
+            </p>
+            <label class="fru-sr" for="frv2-match-select">Lá số để so sánh</label>
+            <select class="fru-input" id="frv2-match-select"></select>
+            <div class="fru-export-actions">
+              <button class="fru-btn fru-btn-primary" type="button" id="frv2-match-btn">So sánh</button>
+              <button class="fru-btn" type="button" id="frv2-match-refresh" hidden
+                      title="Tạo lại luận giải mới, không dùng bản đã lưu">Làm mới</button>
+            </div>
+            <p class="fru-status fru-export-status" id="frv2-match-status" role="status"
+               aria-live="polite" hidden></p>
+            <div class="frv2-match-result" id="frv2-match-result" hidden></div>
+          </div>
+        </section>
+
         {# Take the reading away with you. Restored here because the V2 cutover moved the reader off
            the page that had it: nothing about the export broke, /api/export-pdf and the renderer
            kept working and /fate_reader/config kept reporting `pdf: true`, but the only page with a
