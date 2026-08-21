@@ -2594,14 +2594,75 @@
     totalEl.textContent = t("chain.total", { time: fmtClock(chainTotal()), n: chain.length });
   }
 
+  /** The step the run is on, last brought into view. `-1` is "nothing is running". */
+  let revealedIndex = -1;
+
+  /** Breathing room between the run head and the top of the timer being revealed. */
+  const REVEAL_GAP = 12;
+
   function syncItemStates() {
     const items = listEl.children;
     const live = run.status === "running" || run.status === "paused";
+    let current = null;
     for (let i = 0; i < items.length; i += 1) {
       const active = live && i === run.index;
       const done = run.status === "done" || (live && i < run.index);
       items[i].classList.toggle("is-current", active);
       items[i].classList.toggle("is-done", done);
+      if (active) { current = items[i]; }
+    }
+    revealCurrent(live ? run.index : -1, current);
+  }
+
+  /**
+   * Keep the timer that is running on screen as the chain moves through the list.
+   *
+   * The run head is sticky, so the countdown itself never leaves — but the *list* is where a reader
+   * sees which timer that is, what it says and what is coming next, and on any chain longer than a
+   * screen the highlight walks off the bottom and stays there. The chain then advances silently
+   * behind the fold and following it means scrolling by hand every few minutes, which is exactly
+   * what a hands-free timer is for not doing.
+   *
+   * It is driven from `syncItemStates` — the one function that decides which item is current — so
+   * the scroll cannot drift from the highlight it is chasing. `revealedIndex` makes it fire on a
+   * *change* of step rather than on every tick: without it the page would fight any attempt to
+   * scroll away, four times a second.
+   *
+   * It scrolls the item's **top** to just under the run head rather than centring it. Centring
+   * reads well until a timer is taller than the space between the sticky head and the pinned bar —
+   * one with a long introduction easily is — and then the middle of the item is centred and its
+   * *start*, which is the label and the countdown a reader is looking for, sits above the fold
+   * behind the head. Aligning the top is what "see the timer that is running" means, and it
+   * degrades correctly: the browser clamps at the end of the page, so the last timer of a chain
+   * simply lands as high as it can.
+   */
+  function revealCurrent(index, el) {
+    if (index === revealedIndex) {
+      return;
+    }
+    revealedIndex = index;
+    if (index < 0 || !el) {
+      return;
+    }
+    // Nothing to reveal on a tab that is not showing the chain, and scrolling a hidden element
+    // still moves the page — it would scroll the library the reader is actually reading.
+    if (tabs.chain.panel.hidden || !el.offsetParent) {
+      return;
+    }
+    const head = document.querySelector(".tm-run");
+    // The head is sticky, so its on-screen bottom *is* the top of the usable band.
+    const clearance = head ? Math.max(0, head.getBoundingClientRect().bottom) : 0;
+    const top = el.getBoundingClientRect().top + window.scrollY - clearance - REVEAL_GAP;
+    let behavior = "smooth";
+    try {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { behavior = "auto"; }
+    } catch (_e) { /* no matchMedia: keep the default */ }
+    try {
+      window.scrollTo({ top: Math.max(0, top), behavior: behavior });
+    } catch (_e) {
+      // Older engines reject the options object rather than ignoring it, and a timer that cannot
+      // scroll must still run.
+      try { window.scrollTo(0, Math.max(0, top)); } catch (_e2) { /* ignore */ }
     }
   }
 

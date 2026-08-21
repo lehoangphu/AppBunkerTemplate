@@ -1512,6 +1512,39 @@ correct and done nothing.
 Returning to the chain tab restores the chain unchanged: nothing here clears state, it only decides
 what is on screen.
 
+### The running timer is brought on screen as the chain moves
+
+The countdown never leaves — the run head is `position: sticky`. The **list** is where a reader sees
+*which* timer that is, what it says and what is coming next, and on any chain longer than a screen
+the `is-current` highlight walks off the bottom and stays there. The chain then advanced silently
+below the fold, and following it meant scrolling by hand every few minutes, which is the one thing a
+hands-free timer exists not to make you do.
+
+`revealCurrent` is driven from `syncItemStates` — the single function that decides which item is
+current — so the scroll cannot drift from the highlight it is chasing. Three details are
+load-bearing:
+
+* **It fires on a change of step, not on every render.** `revealedIndex` remembers what was last
+  revealed; without it the page would fight any attempt to scroll away, several times a second, for
+  the whole length of the chain.
+* **It aligns the item's top just under the run head**, rather than centring it. Centring reads well
+  until a timer is taller than the band between the sticky head and the pinned bar — one with a long
+  introduction easily is — and then its *start*, the label and the countdown a reader is looking
+  for, sits above the fold behind the head. The browser clamps at the end of the page, so the last
+  timer of a chain simply lands as high as it can.
+* **It does nothing on the other two tabs.** Scrolling a hidden element still moves the page, so
+  without that guard a chain running in the background would drag the library the reader is actually
+  reading.
+
+`prefers-reduced-motion: reduce` turns the smooth scroll into a jump, and an engine that rejects the
+options object falls back to the two-argument form — a timer that cannot scroll must still run.
+
+Verified in a real browser by `check_timer_autoscroll.py`, which patches `Date.now` from an init
+script and walks a ten-minute chain one step at a time: each step is asserted individually (a scroll
+that happens once and then stops is the regression to catch), the item's start must clear both the
+head and the bar, and the page must actually have moved. Without the reveal it fails 7 of 11 with
+`scrollY` flat at 0 while the current timer sits 2661px down a 720px screen.
+
 ### The built-in chains were removed
 
 `presets.py` held seven bilingual chains in code — Yoga flow, Meditation sit, Pomodoro ×4, Tabata ×8,
