@@ -38,3 +38,4 @@ webapp/tools/out/fate_reader_product_reading/
 # Fate Reader Reading Structure V2 review package — screenshots and reports for human review, not source.
 .reading_v2_package/
 .reading_v2_content/
+.reading_v2_cutover/

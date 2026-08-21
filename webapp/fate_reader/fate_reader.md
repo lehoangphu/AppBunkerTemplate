@@ -6780,7 +6780,9 @@ make "we changed the presentation" and "we changed the reading" indistinguishabl
 which is the one thing this codebase has consistently refused to allow.
 
 Default **off**. With it off, `fate_reader.index()` is byte for byte the call that was there before,
-and `/fate_reader/reading` 404s.
+and `/fate_reader/reading` 404s. It is no longer the *last* word on what `index()` renders, though:
+`FATE_READER_READING_STRUCTURE_V2` is read above it and wins when on — see
+[Which page the flag serves](#which-page-the-flag-serves-the-cutover).
 
 ### Measured
 
@@ -8712,7 +8714,10 @@ but the screenshot run is the one that makes "the reader sees nothing" the liter
 
 ## Reading Structure V2 — the life-axis reading, loaded lazily (`reading_v2.py`)
 
-**Flag: `FATE_READER_READING_STRUCTURE_V2`, default OFF. Shipped dark.**
+**Flag: `FATE_READER_READING_STRUCTURE_V2`, default OFF in code. It is the visual cutover switch:
+with it on, the reading a reader is actually served at `/fate_reader/` is V2** — see
+[Which page the flag serves](#which-page-the-flag-serves-the-cutover) below. It shipped dark, was
+reviewed, and is now **ON in production**.
 
 V1 reads a chart as fourteen topics and sends all of them, whole. V2 reads the same chart as **five
 life axes** and sends only what is on screen before the reader taps anything. Two changes, and they
@@ -8979,6 +8984,49 @@ neither flag can turn the other on. `/fate_reader/config` reports `readingStruct
 `.structure` and the whole information architecture as `.manifest`, so what a reader is being served
 is answerable from outside rather than inferred.
 
+### Which page the flag serves — the cutover
+
+For its whole dark-launch phase the flag was read in exactly one place that mattered — the review
+URL — and `__init__.index()` did not consult it at all. That is what a dark launch *is*, and it is
+also the state that produced the only real defect this structure has had: with the flag turned on in
+production, `/fate_reader/config` answered `readingStructure.structure = READING_STRUCTURE_V2`, the
+review URL rendered V2 correctly, **and every reader still got V1's topic feed**, because the address
+they open is `/fate_reader/`. A reviewer comparing screenshots against the config payload had no way
+to see the disagreement; both halves were telling the truth about different pages.
+
+So the flag is now read **first** in `index()`, above the presentation flag, and `/fate_reader/` and
+`/fate_reader/reading` render `user_reading_v2.html` whenever it is on:
+
+| `..._READING_STRUCTURE_V2` | `..._USER_READING_UI` | `GET /fate_reader/` renders |
+| - | - | - |
+| on | either | `user_reading_v2.html` — the life-axis reading |
+| off | on | `user_reading.html` — V1's topic feed |
+| off | off | `index.html` — the audit/technical view |
+
+Two properties are worth stating because they are the ones a future change could quietly lose:
+
+* **`reading_structure()` and the served template cannot disagree.** The structure flag is not nested
+  inside the presentation branch, so there is no combination of the two flags in which `/config`
+  reports V2 and the page renders V1. That combination is the whole failure above, and making it
+  unrepresentable is worth more than the tidier-looking nesting it replaced.
+* **Rollback is still only `FATE_READER_READING_STRUCTURE_V2=0`, with no code revert.** With the flag
+  off, both routes run precisely the code that ran before the cutover — verified by hashing the
+  served HTML of `/fate_reader/` and `/fate_reader/reading` on both sides of the change, and by
+  check 53, which asserts the flag changes nothing about V1.
+
+`webapp/tools/fate_reader_v2_cutover_acceptance.py` is the check that belongs to this section. Every
+other V2 tool casts against `/fate_reader/reading-v2`, which proves the renderer works and proves
+nothing about what a reader gets; this one drives `/fate_reader/` at 390 px and classifies the old
+feed's top-level cards (`Bạn là ai`, `Sự nghiệp`, `Tài chính`, `Tình cảm`, `Gia đình`, `Con cái`,
+`Bạn bè / cộng sự`, …) as REMOVED or STILL PRESENT from the served DOM. It matches whole card
+*titles* rather than substrings on purpose: "Sự nghiệp" occurs inside V2's own axis title "Sự nghiệp
+và xã hội", so a substring test fails a page that is correct.
+
+`webapp/tools/fate_reader_v2_semantic_freeze.py` covers the other half — it builds the reference
+chart through V1 and V2 with the flag off and on, and asserts one distinct `readingId` across all
+four. The cutover moves where a sentence appears; a differing `readingId` would mean it had moved
+what the reading says.
+
 ## Reading Structure V2 — content acceptance, and the four things that made it read like a leaflet
 
 The structure above passed every check it had while producing readings that were **technically
@@ -9110,8 +9158,10 @@ measured by contributed **text**. Likewise COHERENT required twenty words in the
 failed the two sections whose lead is a clean one-line thesis, which is the shape THESIS_FIRST asks
 for; it now asks whether the thesis is *argued*. An audit that rewards padding is worse than no audit.
 
-**The flag stays `OFF`.** This is the last content gate before it can be turned on, and turning it on
-is a separate change.
+**The flag stayed `OFF` through this pass.** It was the last content gate before it could be turned
+on, and turning it on was a separate change — the one recorded in
+[Which page the flag serves](#which-page-the-flag-serves-the-cutover), which also had to move the
+routing, because turning the flag on alone left every reader on V1.
 
 ## Reading Structure V2 — the deep interpretation pass: `deep_interpretation.py`
 
@@ -9259,6 +9309,7 @@ with the deep block removed, built in the same process, so the diff is the pass 
 15 §38 sections carry a synthesis block; 22 explicit interactions, 20 tensions and 16 development
 steps on that chart.
 
-**The flag stays `OFF`.** This pass changes what `READING_STRUCTURE_V2` says when it is enabled; it
-does not enable it.
+**The flag stayed `OFF` through this pass too.** It changed what `READING_STRUCTURE_V2` says when
+enabled; it did not enable it. The cutover that did is
+[Which page the flag serves](#which-page-the-flag-serves-the-cutover).
 

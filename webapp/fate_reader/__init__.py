@@ -26,8 +26,19 @@ def index():
     # ``FATE_READER_USER_READING_UI`` off — which is the production state — this is byte for byte
     # the call that was here before: same template, same everything. That is deliberate, and it is
     # what makes "the flag changes nothing while off" a property of the code rather than a claim.
-    from .authority import user_reading_ui_enabled  # noqa: PLC0415 — avoid an import cycle
+    from .authority import (  # noqa: PLC0415 — avoid an import cycle
+        reading_structure_v2_enabled,
+        user_reading_ui_enabled,
+    )
 
+    # ``READING_STRUCTURE_V2`` is read **first**, and it decides on its own rather than only inside
+    # the reading-UI branch. That ordering is the whole cutover: while it was nested, the flag could
+    # be on, ``/config`` could answer ``READING_STRUCTURE_V2``, and this route would still hand the
+    # reader V1's topic feed — configuration saying one thing and the page rendering another, which
+    # is precisely the state a reviewer cannot detect and the one the structure flag exists to make
+    # impossible. Now ``reading_structure()`` and the template served here cannot disagree.
+    if reading_structure_v2_enabled():
+        return render_template("fate_reader/user_reading_v2.html")
     if user_reading_ui_enabled():
         return render_template("fate_reader/user_reading.html")
     return render_template("fate_reader/index.html")
@@ -40,9 +51,18 @@ def reading():
     404 while the flag is off. A preview that is reachable in production regardless of the flag is
     not a dark launch, it is a launch with an extra step — and §76 is explicit that this phase ends
     before the cutover, not at a URL nobody has been told about.
-    """
-    from .authority import user_reading_ui_enabled  # noqa: PLC0415 — avoid an import cycle
 
+    It follows the same structure switch as ``/`` above. This URL is *the reading*, not "the V1
+    reading", so leaving it pinned to V1 after the cutover would quietly keep a second, older
+    arrangement alive at an address readers have already been given.
+    """
+    from .authority import (  # noqa: PLC0415 — avoid an import cycle
+        reading_structure_v2_enabled,
+        user_reading_ui_enabled,
+    )
+
+    if reading_structure_v2_enabled():
+        return render_template("fate_reader/user_reading_v2.html")
     if not user_reading_ui_enabled():
         abort(404)
     return render_template("fate_reader/user_reading.html")
