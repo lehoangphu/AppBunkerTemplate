@@ -9027,6 +9027,16 @@ chart through V1 and V2 with the flag off and on, and asserts one distinct `read
 four. The cutover moves where a sentence appears; a differing `readingId` would mean it had moved
 what the reading says.
 
+`webapp/tools/fate_reader_v2_cache_routing.py` answers the question the other two cannot: whether a
+browser that was already here can keep being served V1. It drives four paths — a fresh context, a
+reload of a warmed session, a cache-bypassing hard reload, and a second tab under an installed
+service worker — and requires V2's root, script and Khối 0 on every one. **Nothing needed clearing**,
+and that is a property of `static/sw.js` rather than luck: navigations are network-first and never
+cached, and `/<app>/static/**` is passed straight to the network because Fate Reader opts no boot
+assets in. The check exists anyway, because "we believe nothing is cached" and "we entered the state
+and looked" are different claims, and only the second one survives someone adding a boot-asset
+opt-in later.
+
 ## Reading Structure V2 — content acceptance, and the four things that made it read like a leaflet
 
 The structure above passed every check it had while producing readings that were **technically
