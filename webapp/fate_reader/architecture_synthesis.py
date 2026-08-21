@@ -3,73 +3,105 @@
 Why this module exists
 ======================
 
-:mod:`architecture` fixed the ordering complaint: 1.4 now opens with the chart's chính tinh
-architecture instead of with a flank at Thiên Di. It did not fix the reading. What 1.4 rendered was
-still an inventory —
+:mod:`architecture` fixed the ordering complaint: 1.4 opens with the chart's chính tinh architecture
+instead of with a flank at Thiên Di. It did not fix the reading, and neither did the first pass at
+this module. What 1.4 rendered was an inventory, then a *symmetrical* reading of two groups — and a
+reader still could not say what the chart's backbone was.
 
-    Cung Mệnh (Tý) do Thiên Phủ – Vũ Khúc tọa thủ…
-    Cùng tam hợp với Mệnh: Quan Lộc có Thiên Tướng – Tử Vi; Tài Bạch có Liêm Trinh…
-    Trên toàn lá số, bộ Tử Phủ Vũ Tướng nằm ở Mệnh và Quan Lộc…
+The bar this module answers is now stated in four questions a reader must be able to answer after
+1.4:
 
-— seven true sentences that leave a reader knowing where the stars are and not what the chart is
-*shaped like*. The reported bar is exactly that: after 1.4 a reader should be able to answer
+    "Xương sống của lá số tôi nằm ở đâu?"
+    "Những phần nào của cuộc đời gắn chặt với nhau?"
+    "Có lực lớn thứ hai hoặc mâu thuẫn đáng chú ý nào không?"
+    "Điều gì app biết chắc, và điều gì app cố ý chưa kết luận?"
 
-    "Bộ khung lớn của lá số tôi là gì, hai lực lớn nhất trong bộ khung đó tương tác thế nào, và
-     điều đó tạo ra nét gì đáng nhớ trong cách cuộc đời vận hành?"
+It is a **third read model over two existing ones** — :class:`architecture.MajorChartArchitecture`
+for the structure and :func:`product_interpretation.evaluate` for the approved meanings — and it
+introduces no meaning of its own.
 
-This module answers those three questions and nothing else. It is a **third read model over two
-existing ones** — :class:`architecture.MajorChartArchitecture` for the structure and
-:func:`product_interpretation.evaluate` for the approved meanings — and it introduces no meaning of
-its own.
+The four rules that keep it honest
+==================================
 
-The rule that keeps it honest
-=============================
+**1. Prominence comes from position, never from how many rules exist.** The chart's backbone is the
+Mệnh tam hợp — Mệnh, Quan Lộc, Tài Bạch — because Mệnh is where the chart is read from, and its
+trine is fixed by construction. The second structural anchor is Thân, and the third is the trine
+facing Mệnh. That order is geometry and is the same on every chart ever cast; what varies is which
+chính tinh systems hold each and what the approved meanings on them converge on.
 
-**A ``STAR_FAMILY`` name licenses nothing.** This is the one failure mode the brief singles out, and
-it is the easy one to fall into: *Tử Phủ Vũ Tướng = quản trị*, *Sát Phá Tham = biến động*. Both are
-doctrine, neither is in this ruleset, and a set name is not evidence for anything except **where its
-stars sit**. So the direction of derivation here is strictly one-way:
+This replaces the previous pass's *lead by weight*, which compared how many distinct rules had fired
+on each group and gave the heavier one the headline —
+
+    ~~"Phần đã luận được của lá số dồn về phía Mệnh – Quan Lộc – Tài Bạch…"~~
+
+— a sentence that describes **the registry's coverage, not the chart**. Two charts with identical
+geometry would have swapped headlines the day a rule was added to one palace. Rule counts are
+evidence and confidence; they are never importance, and nothing here ranks one architecture above
+another by counting.
+
+**2. A ``STAR_FAMILY`` name licenses nothing.** *Tử Phủ Vũ Tướng = quản trị*, *Sát Phá Tham = biến
+động*: both are doctrine, neither is in this ruleset, and a set name is evidence only for **where its
+stars sit**. The direction of derivation is strictly one-way:
 
     geometry says *where* the approved meanings are  →  the approved meanings say *what*
 
-Every theme this module names comes from :data:`product_synthesis.DIMENSION_THEME`, keyed by a
-dimension that an **approved rule actually declared on a palace in that group**. Remove the rules and
-the synthesis empties out, whatever the star sets are called. Nothing reads a family name and
-concludes from it.
+Every theme named below comes from :data:`product_synthesis.DIMENSION_THEME`, keyed by a dimension an
+approved rule actually declared on a palace in that group. Remove the rules and the synthesis empties
+out, whatever the star sets are called.
 
-The frame is geometry, and it is the same frame on every chart
-==============================================================
+**3. A modifier may modify an architecture. It may never define one.** This is the rule the previous
+pass broke, and it broke it in the exact shape the brief names. :func:`deep_interpretation._substantive`
+drops brightness, Tuần/Triệt and vô chính diệu, but **Tràng Sinh and Tứ Hóa are not in
+``pi.MODIFIER_SCOPES``** — they are palace-scoped, so they legitimately carry a topic — and that let
+them build architecture-level theses on their own. On the reference chart the far group's entire
+theme was
 
-The two groups are the Mệnh tam hợp and the tam hợp facing it:
+    "Phía Thiên Di – Phu Thê – Phúc Đức lặp lại quanh sắc thái của giai đoạn, qua Dưỡng tại Phu Thê
+     và Tử tại Thiên Di."
 
-    near = Mệnh, Quan Lộc, Tài Bạch          far = Thiên Di, Phu Thê, Phúc Đức
+— two Tràng Sinh stages and nothing else — and the chart's headline tension ran between *độ ổn định*
+and *nhịp thay đổi* where the whole *nhịp thay đổi* half was Mộc Dục, Tuyệt and Tử. A reader was
+being told the shape of their life from three stage markers.
 
-That is not a choice and not a doctrine — Thiên Di is the palace opposed to Mệnh by construction, so
-its trine is opposed to Mệnh's member by member, and the two sets are the same *roles* on every chart
-ever cast. What varies, and what the reading is about, is **which chính tinh systems hold each group
-and what the approved meanings on them converge on**. That is the module's founding principle
-restated: position, not presence.
+So this module applies :data:`ARCH_MODIFIER_SCOPES` **on top of** ``_substantive``, and the thesis is
+selected from what is left. The excluded firings are not deleted: they are named in
+:attr:`ArchitectureSynthesis.withheld`, so "we had no basis" and "we forgot" cannot look alike.
+
+This is deliberately a **1.4-local** definition and not an edit to ``pi.MODIFIER_SCOPES``. A Tràng
+Sinh stage is a real, publishable statement about the palace it fell on, and §2.x is right to read
+it. What it must not do is decide what the whole chart is shaped like.
+
+**4. Symmetry is not owed to anybody.** The previous pass wrote a paragraph per group whether or not
+the second one had anything behind it. The approved ruleset attaches substantive meaning to Mệnh
+(via ``STAR_AT_MENH`` and ``MENH_CUC_RELATION``) and to Thân's palace (via ``THAN_CU``) — so on most
+charts the facing trine has structural facts and no approved meaning at all. The honest reading is
+to say so and stop, which is what :data:`TPL_FACING_SPARSE` does. Filling that space with modifiers
+is how rule 3 got broken in the first place.
 
 What "converge" means, precisely
 ================================
 
-A dimension is a **theme of a group** when at least two *distinct rules* firing on that group's
-palaces declared it. Two rules, not two firings: the same rule landing twice is one fact about the
-chart said twice, and counting it would let a single rule manufacture a repetition. A group with no
-dimension declared twice is reported as having none (:data:`TPL_SIDE_SPARSE`) rather than being given
-its loudest single rule as a theme — that sentence is one of this module's deliverables, not a gap.
+A dimension is a **theme of a group** when at least :data:`CONVERGENCE_MIN_RULES` *distinct* core
+rules firing on that group's palaces declared it. Two rules, not two firings: the same rule landing
+twice is one fact said twice. A group with no dimension declared twice is reported as having none
+rather than being handed its loudest single rule.
 
 And what a "pull" is
 ====================
 
-The pull is the strongest :data:`product_synthesis.OPPOSED_DIMENSIONS` pair the chart declared among
-these six palaces, ranked by how many rules support it. 1.4 does **not** re-explain it: §1.6 owns
-what a tension *is* and how its two sides work together, and this module owns the one thing §1.6
-cannot say — **where in the frame each half sits**, and therefore whether the chart's main pull runs
-between the two groups or inside one of them. One idea, one home.
+A pull is an opposed pair from :data:`product_synthesis.OPPOSED_DIMENSIONS` that the chart declared
+**on both halves, out of substantive core, independently**. All three words are load-bearing:
 
-A pair is reported only when the chart declared both halves. Nothing is invented for a chart that
-declared one, and a chart that declared no pair at all is told so.
+* *substantive core* — a tension built out of Tràng Sinh is rule 3 again, one level up;
+* *both halves* — nothing is invented for a chart that declared one;
+* *independently* — each half needs at least one core rule the other half does not also have, or the
+  "tension" is a single rule declaring two opposed dimensions and being read as a conflict with
+  itself.
+
+Tension is **not** mandatory, and on this ruleset most charts will not qualify. That is the intended
+outcome: a pull that survives these three tests is worth the reader's attention, and one that does
+not is reported as withheld rather than manufactured. 1.4 still does not re-explain what a tension
+*is* — §1.6 owns that — it owns only where in the frame each half sits.
 """
 
 from __future__ import annotations
@@ -83,31 +115,41 @@ from . import product_synthesis as ps
 
 AUTHORITY = "FR_ARCHITECTURE_SYNTHESIS_v1"
 RULE_SYNTHESIS = "RULE_MAJOR_CHART_ARCHITECTURE_SYNTHESIS_v1"
-RULE_VERSION = "1.0"
+RULE_VERSION = "2.0"
 
-#: The two groups, as palace roles. Fixed on every chart — see the module docstring on why this is
-#: geometry rather than a choice. Named here rather than derived per chart so the pairing cannot
-#: drift from the opposition :mod:`architecture` already reads off the board.
-NEAR_PALACES: tuple[str, ...] = ("Mệnh", "Quan Lộc", "Tài Bạch")
-FAR_PALACES: tuple[str, ...] = ("Thiên Di", "Phu Thê", "Phúc Đức")
+#: The chart's backbone and the trine facing it, as palace roles. Fixed on every chart — see rule 1
+#: in the module docstring on why this is geometry rather than a choice.
+SPINE_PALACES: tuple[str, ...] = ("Mệnh", "Quan Lộc", "Tài Bạch")
+FACING_PALACES: tuple[str, ...] = ("Thiên Di", "Phu Thê", "Phúc Đức")
+
+#: Retained under their previous names because :mod:`reading_v2` and the section's checks address the
+#: two groups positionally. ``near`` is the backbone; ``far`` is the trine facing it.
+NEAR_PALACES = SPINE_PALACES
+FAR_PALACES = FACING_PALACES
 
 SIDE_NEAR = "near"
 SIDE_FAR = "far"
 
-#: How many distinct rules must declare a dimension before it is called a theme of a group. Two, for
-#: the reason the docstring gives: one rule repeating itself is not a repetition.
+#: Scopes that may **modify** an architecture but never define one, on top of everything
+#: :func:`deep_interpretation._substantive` already drops (brightness, Tuần/Triệt, vô chính diệu,
+#: frame firings and methodology lines). Tràng Sinh and Tứ Hóa are absent from ``pi.MODIFIER_SCOPES``
+#: because they are palace-scoped and carry a real topic — which is correct everywhere except here.
+#: See rule 3 in the module docstring for what it cost to leave them in.
+ARCH_MODIFIER_SCOPES: frozenset[str] = frozenset({pi.SCOPE_TRANG_SINH, pi.SCOPE_TU_HOA})
+
+#: How many distinct core rules must declare a dimension before it is called a theme of a group.
 CONVERGENCE_MIN_RULES = 2
+
+#: How many distinct core rules each half of an opposed pair needs before the pair may be read as the
+#: chart's pull. The same floor as a theme, for the same reason: a tension is a relation between two
+#: things that each had to earn being called something.
+PULL_MIN_RULES = CONVERGENCE_MIN_RULES
 
 #: How many themes and subjects a sentence may name before it stops reading as prose and starts
 #: reading as a list. ``user_copy.is_technical_list`` treats a run of delimiter-separated fragments as
 #: engine output, and it is not wrong to.
 MAX_THEMES = 2
 MAX_SUBJECTS = 3
-
-#: How many more distinct rules one group needs before the reading says the chart's weight is on it.
-#: One rule is a rounding error, and "trọng tâm dồn về phía này" is a claim a single extra firing
-#: must not be allowed to make — a chart one rule apart is reported as balanced instead.
-LEAD_MIN_MARGIN = 2
 
 BUILD_ERRORS = (KeyError, TypeError, ValueError, AttributeError, IndexError)
 
@@ -120,26 +162,37 @@ BUILD_ERRORS = (KeyError, TypeError, ValueError, AttributeError, IndexError)
 # from a habit into a property. Each carries a fixed, recognisable stem so the compiled regex cannot
 # quietly match anything else.
 
-# Kết luận lớn — one or two sentences, and they must be the answer rather than the set-up.
-TPL_FRAME = ("Bộ khung lớn của lá số này là hai nhóm cung nằm đối nhau: {near} ở một phía, "
-             "{far} ở phía kia.")
-TPL_FRAME_WEIGHT = ("Phần đã luận được của lá số dồn về phía {side}, nơi {themes} không chỉ xuất "
-                    "hiện một lần mà lặp lại qua nhiều căn cứ khác nhau.")
-TPL_FRAME_EVEN = ("Hai phía có sức nặng gần ngang nhau, nên bộ khung này được đọc từ cả hai chứ "
-                  "không từ một phía.")
+# Kết luận lớn — where the backbone is, and whether the chart's centre of gravity sits on it.
+TPL_SPINE = "Xương sống của lá số này là trục {spine}: {seats}."
+TPL_SPINE_VCD = ("Xương sống của lá số này vẫn là trục {spine}, nhưng Mệnh không có chính tinh tọa "
+                 "thủ nên trục ấy mượn cấu trúc từ các cung hội chiếu: {seats}.")
+TPL_SPINE_BARE = ("Xương sống của lá số này là trục {spine}, dù không cung nào trên trục có chính "
+                  "tinh tọa thủ.")
+TPL_SPINE_LINK = ("Ba cung ấy là {domains}, nên điều đáng chú ý không nằm ở từng sao riêng lẻ mà ở "
+                  "chỗ ba phần ấy nằm trên cùng một trục.")
+TPL_THAN_ON_SPINE = "Thân cư {palace}, tức trọng tâm cuộc đời cũng đặt ngay trên trục ấy."
+TPL_THAN_OFF_SPINE = ("Thân cư {palace}, nằm ngoài trục ấy, nên trọng tâm cuộc đời không trùng hoàn "
+                      "toàn với phần lõi.")
 
-# Luận giải sâu — why the conclusion above is the conclusion.
-TPL_SIDE_THEMES = "Phía {side} lặp lại quanh {themes}, qua {subjects}."
-TPL_SIDE_SPARSE = ("Phía {side} chưa có hướng nào được nhắc lại đủ số lần để gọi là một mạch, nên "
-                   "phần này được để mở thay vì suy thêm.")
-TPL_SIDE_HOLDERS = "Về chính tinh, {side} do {systems} giữ."
-TPL_THAN_SIDE = "Thân cư {palace}, tức đóng ở phía {side} chứ không ở phía {other}."
+# Luận giải — what the approved meanings on the backbone actually make.
+TPL_SPINE_HOLDERS = "Về chính tinh, trục {spine} do {systems} giữ."
+TPL_SPINE_THEMES = "Những ý nghĩa đã được phép luận trên trục này lặp lại quanh {themes}, qua {subjects}."
+TPL_SPINE_MECHANISM = ("Vì trục ấy đi qua cả {others}, {themes} không dừng lại ở một nét tính cách: "
+                       "khi một phần đổi nhịp, hai phần còn lại thường khó đứng hoàn toàn bên ngoài.")
+TPL_SPINE_SPARSE = ("Trên trục này chưa có hướng nào được hai căn cứ khác nhau cùng nêu, nên phần "
+                    "luận chung của bộ khung được để mở thay vì suy thêm.")
 
-# Mâu thuẫn / động lực chính — locating it, never re-explaining it.
+# Lực thứ hai / mâu thuẫn — the facing trine, Thân's own ground, and a pull only when it is earned.
+TPL_FACING_HOLDERS = "Phía đối diện trục ấy là {facing}, do {systems} giữ."
+TPL_FACING_PLAIN = "Phía đối diện trục ấy là {facing}."
+TPL_FACING_THEMES = "Phía này lặp lại quanh {themes}, qua {subjects}."
+TPL_FACING_SPARSE = ("Phía này chưa có hướng nào được hai căn cứ khác nhau cùng nêu, nên ở đây chỉ "
+                     "ghi nhận cấu trúc chứ không luận thêm.")
+TPL_THAN_GROUND = "Riêng {palace} — nơi Thân cư — là chỗ lá số được phép nói tới {themes}."
 TPL_PULL_LOCATED = ("Lực kéo lớn nhất trong bộ khung chạy giữa {theme_a} và {theme_b}: {theme_a} "
                     "được nêu ở {palaces_a}, {theme_b} ở {palaces_b}.")
-TPL_PULL_ACROSS = ("Hai đầu của lực kéo này rơi vào hai nhóm khác nhau, nên đây là chỗ hai phía "
-                   "của bộ khung không cùng hướng.")
+TPL_PULL_ACROSS = ("Hai đầu của lực kéo này rơi vào hai nhóm khác nhau, nên đây là chỗ trục lõi và "
+                   "phía đối diện không cùng hướng.")
 TPL_PULL_WITHIN = ("Cả hai đầu đều nằm gọn trong nhóm {side}, nên lực kéo này là chuyện bên trong "
                    "một phía chứ không phải giữa hai phía.")
 TPL_PULL_SPREAD = ("Cả hai đầu đều có mặt ở cả hai nhóm, nên lực kéo này chạy khắp bộ khung chứ "
@@ -148,8 +201,8 @@ TPL_PULL_ECHO = ("Phần {theme_one} chỉ được nêu ở phía {side_one}, c
                  "hai phía, nên đầu kéo đó đến từ cả trong lẫn ngoài.")
 TPL_PULL_COEXIST = ("Hai nhóm chiếu thẳng vào nhau qua trục Mệnh – Thiên Di, nên {theme_a} và "
                     "{theme_b} luôn nằm trong cùng một tầm nhìn chứ không thay phiên nhau.")
-TPL_PULL_NONE = ("Trên sáu cung này, lá số chưa khai đủ hai đầu của một cặp kéo ngược nào, nên "
-                 "phần mâu thuẫn không được nêu ở đây.")
+TPL_PULL_UNQUALIFIED = ("Có cặp kéo ngược xuất hiện trên sáu cung này, nhưng chưa đủ căn cứ độc lập "
+                        "ở cả hai đầu, nên ở đây không dựng thành một mâu thuẫn lớn.")
 
 # §2.x's one line of architecture context. Position only — see :func:`context_line`.
 TPL_CONTEXT_SIDE = "Trong bộ khung của lá số, {palaces} thuộc nhóm {side}."
@@ -159,10 +212,12 @@ TPL_CONTEXT_BOTH = ("Trục này bắc qua cả hai nhóm của bộ khung: {nea
 #: Published so :func:`fate_reader.reading_v2.structural_patterns` can compile them. Order is not
 #: significant; completeness is.
 ARCHITECTURE_TEMPLATES: tuple[str, ...] = (
-    TPL_FRAME, TPL_FRAME_WEIGHT, TPL_FRAME_EVEN,
-    TPL_SIDE_THEMES, TPL_SIDE_SPARSE, TPL_SIDE_HOLDERS, TPL_THAN_SIDE,
+    TPL_SPINE, TPL_SPINE_VCD, TPL_SPINE_BARE, TPL_SPINE_LINK,
+    TPL_THAN_ON_SPINE, TPL_THAN_OFF_SPINE,
+    TPL_SPINE_HOLDERS, TPL_SPINE_THEMES, TPL_SPINE_MECHANISM, TPL_SPINE_SPARSE,
+    TPL_FACING_HOLDERS, TPL_FACING_PLAIN, TPL_FACING_THEMES, TPL_FACING_SPARSE, TPL_THAN_GROUND,
     TPL_PULL_LOCATED, TPL_PULL_ACROSS, TPL_PULL_WITHIN, TPL_PULL_SPREAD, TPL_PULL_ECHO,
-    TPL_PULL_COEXIST, TPL_PULL_NONE,
+    TPL_PULL_COEXIST, TPL_PULL_UNQUALIFIED,
     TPL_CONTEXT_SIDE, TPL_CONTEXT_BOTH,
 )
 
@@ -172,16 +227,19 @@ ARCHITECTURE_TEMPLATES: tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class SideEvidence:
-    """One of the two groups, with what the approved rules on it actually converged on."""
+    """One of the two groups, with what the **core** rules on it actually converged on."""
 
     key: str
     palaces: tuple[str, ...] = ()
-    #: ``dimension -> the distinct rule ids that declared it here``, so every theme below can be
+    #: ``dimension -> the distinct core rule ids that declared it here``, so every theme below can be
     #: traced to the firings that produced it rather than asserted.
     rules_by_dimension: dict[str, tuple[str, ...]] = field(default_factory=dict)
     subjects_by_dimension: dict[str, tuple[str, ...]] = field(default_factory=dict)
     systems: tuple[str, ...] = ()
     rule_ids: tuple[str, ...] = ()
+    #: What was on this group and was **excluded from thesis selection** as a modifier, as
+    #: ``(subject, scope)``. Carried so the exclusion is reportable rather than invisible.
+    modifiers: tuple[tuple[str, str], ...] = ()
 
     @property
     def label(self) -> str:
@@ -189,11 +247,13 @@ class SideEvidence:
 
     @property
     def themes(self) -> tuple[str, ...]:
-        """The dimensions at least :data:`CONVERGENCE_MIN_RULES` distinct rules declared here.
+        """The dimensions at least :data:`CONVERGENCE_MIN_RULES` distinct core rules declared here.
 
-        Ordered by weight and then by the canonical dimension order, so two charts that converged on
-        the same themes name them in the same order — an ordering that came out of a dict would make
-        every comparison between two readings unreliable for no reason.
+        Ordered by how many rules carry them and then by the canonical dimension order. That
+        ordering is **confidence within an already-qualified set** — it decides which two of four
+        equally admissible themes a sentence names, never which architecture matters. Rule 1 in the
+        module docstring is what forbids the latter, and it is not weakened here: no comparison of
+        counts *between* the two groups happens anywhere in this module.
         """
         order = {dim: index for index, dim in enumerate(ps.DIMENSION_THEME)}
         eligible = [d for d, r in self.rules_by_dimension.items()
@@ -202,8 +262,16 @@ class SideEvidence:
                             key=lambda d: (-len(self.rules_by_dimension[d]), order.get(d, 99))))
 
     @property
+    def single_rule_dimensions(self) -> tuple[str, ...]:
+        """Declared once and therefore not promoted. Reported, not silently dropped."""
+        order = {dim: index for index, dim in enumerate(ps.DIMENSION_THEME)}
+        return tuple(sorted((d for d, r in self.rules_by_dimension.items()
+                             if len(r) < CONVERGENCE_MIN_RULES),
+                            key=lambda d: order.get(d, 99)))
+
+    @property
     def weight(self) -> int:
-        """How much of the reading landed here — distinct rules, not firings."""
+        """How many distinct core rules landed here. Diagnostic only — never a ranking."""
         return len(self.rule_ids)
 
     def to_dict(self) -> dict:
@@ -216,14 +284,17 @@ class SideEvidence:
                         "ruleIds": list(self.rules_by_dimension.get(d, ())),
                         "subjects": list(self.subjects_by_dimension.get(d, ()))}
                        for d in self.themes],
+            "singleRuleDimensions": [{"dimension": d, "theme": ps.DIMENSION_THEME.get(d, d)}
+                                     for d in self.single_rule_dimensions],
             "weight": self.weight,
             "ruleIds": list(self.rule_ids),
+            "excludedModifiers": [{"subject": s, "scope": sc} for s, sc in self.modifiers],
         }
 
 
 @dataclass(frozen=True)
 class ArchitecturePull:
-    """The strongest opposed pair the chart declared across these six palaces, and where it sits."""
+    """An opposed pair the chart declared on both halves, out of core, independently."""
 
     dim_a: str
     dim_b: str
@@ -232,7 +303,7 @@ class ArchitecturePull:
     subjects_a: tuple[str, ...] = ()
     subjects_b: tuple[str, ...] = ()
     rule_ids: tuple[str, ...] = ()
-    #: True when one half is declared only on ``near`` and the other only on ``far``.
+    #: True when one half is declared only on the spine and the other only on the facing trine.
     split: bool = False
     #: The single side both halves land on, when they share one and neither reaches the other.
     inside: str = ""
@@ -268,14 +339,16 @@ class ArchitecturePull:
 
 @dataclass(frozen=True)
 class ArchitectureSynthesis:
-    """1.4's reading: the frame, what each side of it carries, and where its main pull sits."""
+    """1.4's reading: the backbone, what it carries, and what stands beside or against it."""
 
     near: SideEvidence
     far: SideEvidence
-    lead: str = ""
     than_palace: str = ""
     than_side: str = ""
+    than_on_spine: bool = False
     pull: ArchitecturePull | None = None
+    #: An opposed pair existed on these six palaces but failed the qualification in :func:`_pull`.
+    pull_rejected: bool = False
     conclusion: tuple[str, ...] = ()
     analysis: tuple[str, ...] = ()
     tension: tuple[str, ...] = ()
@@ -300,10 +373,11 @@ class ArchitectureSynthesis:
         return {
             "near": self.near.to_dict(),
             "far": self.far.to_dict(),
-            "lead": self.lead,
             "thanPalace": self.than_palace,
             "thanSide": self.than_side,
+            "thanOnSpine": self.than_on_spine,
             "pull": self.pull.to_dict() if self.pull else None,
+            "pullRejected": self.pull_rejected,
             "conclusion": list(self.conclusion),
             "analysis": list(self.analysis),
             "tension": list(self.tension),
@@ -319,19 +393,27 @@ class ArchitectureSynthesis:
 # --- derivation ---------------------------------------------------------------------------------
 
 
-def _side(key: str, palaces: tuple[str, ...], firings, arch) -> SideEvidence:
-    """One group's approved meanings, indexed by the dimension they declared.
+def core_firings(firings) -> list:
+    """The firings a thesis about the whole chart may be built from.
 
-    ``_substantive`` is :mod:`deep_interpretation`'s, not a second copy: a modifier, a frame firing
-    and a methodology line are excluded there for reasons that apply identically here, and two
-    definitions of "a rule that says something about this chart" would eventually disagree about
-    whether a theme exists.
+    ``di._substantive`` is the shared definition of "a rule that says something about this chart",
+    and it is used rather than copied so the two cannot drift. :data:`ARCH_MODIFIER_SCOPES` is then
+    applied on top, for the reason rule 3 of the module docstring gives at length: a Tràng Sinh stage
+    is a true statement about the palace it landed on and a terrible foundation for a claim about the
+    shape of a life.
     """
+    return [f for f in di._substantive(firings)                              # noqa: SLF001
+            if f.rule.scope not in ARCH_MODIFIER_SCOPES]
+
+
+def _side(key: str, palaces: tuple[str, ...], firings, arch) -> SideEvidence:
+    """One group's approved core meanings, indexed by the dimension they declared."""
     on_side = [f for f in firings if f.palace in palaces]
-    substantive = di._substantive(on_side)                                   # noqa: SLF001
+    core = core_firings(on_side)
+    kept = {id(f) for f in core}
     rules_by_dim: dict[str, list[str]] = {}
     subjects_by_dim: dict[str, list[str]] = {}
-    for firing in substantive:
+    for firing in core:
         for dim in tuple(firing.rule.dimensions):
             rules = rules_by_dim.setdefault(dim, [])
             if firing.rule_id not in rules:
@@ -339,6 +421,13 @@ def _side(key: str, palaces: tuple[str, ...], firings, arch) -> SideEvidence:
             subjects = subjects_by_dim.setdefault(dim, [])
             if firing.subject_vi and firing.subject_vi not in subjects:
                 subjects.append(firing.subject_vi)
+    modifiers: list[tuple[str, str]] = []
+    for firing in di._substantive(on_side):                                  # noqa: SLF001
+        if id(firing) in kept or not firing.subject_vi:
+            continue
+        entry = (firing.subject_vi, firing.rule.scope)
+        if entry not in modifiers:
+            modifiers.append(entry)
     systems: list[str] = []
     for system_id, reach in arch.reach:
         if any(palace in palaces for palace in reach) and system_id not in systems:
@@ -349,20 +438,21 @@ def _side(key: str, palaces: tuple[str, ...], firings, arch) -> SideEvidence:
         rules_by_dimension={d: tuple(r) for d, r in rules_by_dim.items()},
         subjects_by_dimension={d: tuple(s) for d, s in subjects_by_dim.items()},
         systems=tuple(systems),
-        rule_ids=tuple(dict.fromkeys(f.rule_id for f in substantive)),
+        rule_ids=tuple(dict.fromkeys(f.rule_id for f in core)),
+        modifiers=tuple(modifiers),
     )
 
 
 def _palaces_declaring(dim: str, sides, firings) -> tuple[str, ...]:
-    """Which of the six palaces actually declared ``dim``. The traceable half of a pull.
+    """Which of the six palaces actually declared ``dim`` out of core. The traceable half of a pull.
 
-    Ordered near-group-then-far-group rather than in firing order, so the sentence reads along the
-    frame the paragraph above it just described instead of along the engine's evaluation order.
+    Ordered spine-then-facing rather than in firing order, so the sentence reads along the frame the
+    paragraph above it just described instead of along the engine's evaluation order.
     """
-    order = {palace: index for index, palace in enumerate(NEAR_PALACES + FAR_PALACES)}
+    order = {palace: index for index, palace in enumerate(SPINE_PALACES + FACING_PALACES)}
     wanted = tuple(p for side in sides for p in side.palaces)
     found: set[str] = set()
-    for firing in di._substantive([f for f in firings if f.palace in wanted]):   # noqa: SLF001
+    for firing in core_firings([f for f in firings if f.palace in wanted]):
         if dim in tuple(firing.rule.dimensions):
             found.add(firing.palace)
     return tuple(sorted(found, key=lambda p: order.get(p, 99)))
@@ -377,22 +467,29 @@ def _sides_declaring(dim: str, near: SideEvidence, far: SideEvidence) -> frozens
     return frozenset(out)
 
 
-def _pull(near: SideEvidence, far: SideEvidence, firings) -> ArchitecturePull | None:
-    """The strongest opposed pair declared across the six palaces, or ``None``.
+def _pull(near: SideEvidence, far: SideEvidence, firings) -> tuple[ArchitecturePull | None, bool]:
+    """The chart's pull, or ``None`` — plus whether a pair existed and was turned down.
 
-    Ranked by **total supporting rules**, which is the only ranking that cannot be argued with: a
-    pair held up by five rules is more of this chart's structure than one held up by two, regardless
-    of which is geometrically tidier. Ranking split-across-the-two-groups first was the tempting
-    alternative and it is wrong — it would promote a two-rule pair over a five-rule one because the
-    two-rule one made a neater sentence, which is manufacturing prominence.
+    Qualification, in the order a candidate fails it most often:
 
-    Where the pair sits is then read off the two sides, and it has **three** shapes, not two. The
-    first cut of this had only *split* and *inside*, and it mislabelled a chart whose two halves were
-    each declared on both groups as "nằm gọn trong nhóm Mệnh – Quan Lộc – Tài Bạch" — a sentence the
-    evidence printed beside it plainly contradicted. Every combination is enumerated below, so there
-    is no residual case to be silently wrong about.
+    1. the chart declared **both** halves out of core;
+    2. each half is carried by at least :data:`PULL_MIN_RULES` distinct core rules;
+    3. each half has at least one core rule the other half does not, so the pair is not one rule
+       declaring two opposed dimensions and being read as an argument with itself.
+
+    Only then is it ranked, and the ranking is over pairs that have *already* earned the right to be
+    called a pull — which is why counting is admissible here and is not admissible for deciding which
+    architecture leads. Ranking split-across-the-two-groups first was the tempting alternative and it
+    is wrong: it would promote a barely-qualified pair over a well-supported one because it made a
+    neater sentence, which is manufacturing prominence.
+
+    Where the pair sits is then read off the two sides, and it has **three** shapes, not two. An
+    earlier cut had only *split* and *inside*, and it mislabelled a chart whose two halves were each
+    declared on both groups as "nằm gọn trong nhóm Mệnh – Quan Lộc – Tài Bạch" — a sentence the
+    evidence printed beside it plainly contradicted. Every combination is enumerated below.
     """
     candidates: list[tuple[int, int, ArchitecturePull]] = []
+    rejected = False
     for order, (dim_a, dim_b, _text) in enumerate(ps.OPPOSED_DIMENSIONS):
         rules_a = set(near.rules_by_dimension.get(dim_a, ())) | set(
             far.rules_by_dimension.get(dim_a, ()))
@@ -400,6 +497,10 @@ def _pull(near: SideEvidence, far: SideEvidence, firings) -> ArchitecturePull | 
             far.rules_by_dimension.get(dim_b, ()))
         if not rules_a or not rules_b:
             continue          # the chart declared one half. Nothing is invented for the other.
+        if (len(rules_a) < PULL_MIN_RULES or len(rules_b) < PULL_MIN_RULES
+                or not (rules_a - rules_b) or not (rules_b - rules_a)):
+            rejected = True
+            continue
         sides_a = _sides_declaring(dim_a, near, far)
         sides_b = _sides_declaring(dim_b, near, far)
         split = len(sides_a) == 1 and len(sides_b) == 1 and sides_a != sides_b
@@ -424,14 +525,17 @@ def _pull(near: SideEvidence, far: SideEvidence, firings) -> ArchitecturePull | 
         )
         candidates.append((-(len(rules_a) + len(rules_b)), order, pull))
     if not candidates:
-        return None
+        return None, rejected
     candidates.sort(key=lambda item: (item[0], item[1]))
-    return candidates[0][2]
+    return candidates[0][2], rejected
 
 
-def _themes_phrase(side: SideEvidence) -> str:
+# --- phrasing helpers ---------------------------------------------------------------------------
+
+
+def _themes_phrase(side: SideEvidence, limit: int = MAX_THEMES) -> str:
     return arch_mod._join_vi(                                                # noqa: SLF001
-        ps.DIMENSION_THEME.get(d, d) for d in side.themes[:MAX_THEMES])
+        ps.DIMENSION_THEME.get(d, d) for d in side.themes[:limit])
 
 
 def _subjects_phrase(side: SideEvidence) -> str:
@@ -449,6 +553,46 @@ def _systems_phrase(side: SideEvidence) -> str:
         f"{arch_mod.SYSTEM_NOUN} {names.get(sid, sid)}" for sid in side.systems)
 
 
+def _seat_stars(seat) -> str:
+    """A seat's chính tinh, **names only**.
+
+    Brightness is deliberately dropped here even though :meth:`architecture._stars_phrase` carries
+    it: it is a modifier, and rule 3 keeps modifiers out of the sentences that establish the frame.
+    It is still printed in full in the placement evidence underneath.
+    """
+    return " – ".join(seat.star_names)
+
+
+def _spine_seats(arch) -> str:
+    parts = [f"{seat.palace_vi} có {_seat_stars(seat)}"
+             for seat in (arch.menh, *arch.trine)
+             if seat.palace_vi and not seat.empty and seat.star_names]
+    return arch_mod._join_vi(parts)                                          # noqa: SLF001
+
+
+def _spine_domains() -> str:
+    """The three spine palaces named by the life areas the reading gives each of them.
+
+    Taken from :data:`product_synthesis.AXIS_FRAME` rather than written out, so 1.4 cannot end up
+    calling Tài Bạch something the section on Tài Bạch does not call it. Lower-cased at the first
+    letter because these are titles being used mid-sentence, and named as areas of a life rather
+    than as parts of this document — a sentence about where the reader's sections are is a section
+    describing itself, which ``user_copy.METHODOLOGY_MARKERS`` is right to keep out of level 1.
+    """
+    titles: list[str] = []
+    for palace in SPINE_PALACES:
+        for axis_id in ps.AXIS_IDS:
+            frame = ps.AXIS_FRAME[axis_id]
+            if palace in tuple(frame.palaces):
+                title = frame.title_vi or ""
+                if title:
+                    title = title[0].lower() + title[1:]
+                if title and title not in titles:
+                    titles.append(title)
+                break
+    return " – ".join(titles)
+
+
 def build(chart: dict, arch=None) -> ArchitectureSynthesis:
     """Read 1.4's synthesis. Pure function over ``chart``; nothing is cached.
 
@@ -459,63 +603,95 @@ def build(chart: dict, arch=None) -> ArchitectureSynthesis:
     if arch is None:
         arch = arch_mod.build(chart)
     firings = list(pi.evaluate(chart))
-    near = _side(SIDE_NEAR, NEAR_PALACES, firings, arch)
-    far = _side(SIDE_FAR, FAR_PALACES, firings, arch)
+    near = _side(SIDE_NEAR, SPINE_PALACES, firings, arch)
+    far = _side(SIDE_FAR, FACING_PALACES, firings, arch)
 
     withheld: list[str] = []
     conclusion: list[str] = []
     analysis: list[str] = []
     tension: list[str] = []
 
-    conclusion.append(TPL_FRAME.format(near=near.label, far=far.label))
-
-    # Which side carries more of the reading. Distinct rules, and a genuine tie is reported as a tie
-    # rather than resolved by falling back to Mệnh: "the weight is on the Mệnh side" is a claim, and
-    # it must be earned by the evidence like every other claim here.
-    lead = ""
-    if abs(near.weight - far.weight) >= LEAD_MIN_MARGIN:
-        lead = SIDE_NEAR if near.weight > far.weight else SIDE_FAR
-    leader = near if lead == SIDE_NEAR else far if lead == SIDE_FAR else None
-    if leader is not None and leader.themes:
-        conclusion.append(TPL_FRAME_WEIGHT.format(side=leader.label,
-                                                  themes=_themes_phrase(leader)))
-    elif leader is None:
-        conclusion.append(TPL_FRAME_EVEN)
+    # -- Kết luận lớn: the backbone, by position ----------------------------------------------------
+    seats = _spine_seats(arch)
+    if not seats:
+        conclusion.append(TPL_SPINE_BARE.format(spine=near.label))
+    elif arch.menh.empty:
+        conclusion.append(TPL_SPINE_VCD.format(spine=near.label, seats=seats))
     else:
-        # A side can carry the most rules and still have nothing that repeats. Saying it leads while
-        # naming no theme would be a headline with no content behind it.
-        withheld.append(f"Phía {leader.label} nặng hơn về số căn cứ nhưng không có hướng nào lặp "
-                        f"lại, nên không được nêu là trọng tâm.")
-
-    for side in (near, far):
-        if side.themes:
-            analysis.append(TPL_SIDE_THEMES.format(side=side.label, themes=_themes_phrase(side),
-                                                   subjects=_subjects_phrase(side)))
-        else:
-            analysis.append(TPL_SIDE_SPARSE.format(side=side.label))
-            withheld.append(f"Phía {side.label} không có dimension nào được hai luật khác nhau "
-                            f"cùng khai, nên không được gán một mạch chung.")
-        if side.systems:
-            analysis.append(TPL_SIDE_HOLDERS.format(side=side.label,
-                                                    systems=_systems_phrase(side)))
+        conclusion.append(TPL_SPINE.format(spine=near.label, seats=seats))
+    domains = _spine_domains()
+    if domains:
+        conclusion.append(TPL_SPINE_LINK.format(domains=domains))
 
     than_palace = arch.than.palace_vi
-    than_side = (SIDE_NEAR if than_palace in NEAR_PALACES
-                 else SIDE_FAR if than_palace in FAR_PALACES else "")
-    if than_side:
-        other = far if than_side == SIDE_NEAR else near
-        this = near if than_side == SIDE_NEAR else far
-        analysis.append(TPL_THAN_SIDE.format(palace=than_palace, side=this.label,
-                                             other=other.label))
+    than_side = (SIDE_NEAR if than_palace in SPINE_PALACES
+                 else SIDE_FAR if than_palace in FACING_PALACES else "")
+    than_on_spine = than_side == SIDE_NEAR
+    if than_on_spine:
+        conclusion.append(TPL_THAN_ON_SPINE.format(palace=than_palace))
     elif than_palace:
-        withheld.append(f"Thân cư {than_palace}, không thuộc một trong hai nhóm của bộ khung, nên "
-                        f"không được xếp về phía nào.")
+        conclusion.append(TPL_THAN_OFF_SPINE.format(palace=than_palace))
 
-    pull = _pull(near, far, firings)
+    # -- Luận giải: what the core on that backbone converges on -------------------------------------
+    if near.systems:
+        analysis.append(TPL_SPINE_HOLDERS.format(spine=near.label, systems=_systems_phrase(near)))
+    if near.themes:
+        analysis.append(TPL_SPINE_THEMES.format(themes=_themes_phrase(near),
+                                                subjects=_subjects_phrase(near)))
+        others = arch_mod._join_vi(SPINE_PALACES[1:])                        # noqa: SLF001
+        analysis.append(TPL_SPINE_MECHANISM.format(others=others, themes=_themes_phrase(near)))
+    else:
+        analysis.append(TPL_SPINE_SPARSE)
+        withheld.append(f"Trục {near.label} không có dimension nào được hai luật lõi khác nhau cùng "
+                        f"khai, nên không được gán một mạch chung.")
+
+    # -- Lực thứ hai / mâu thuẫn: the facing trine, Thân's ground, and a pull only if earned ---------
+    #
+    # No symmetry is owed here (rule 4). The facing trine gets its structural fact and, when the
+    # ruleset has nothing approved on it, one plain sentence saying so — rather than a mirrored
+    # paragraph built out of whatever happened to fire there.
+    #
+    # It is named unconditionally, because the sentence that follows says "phía này" and a chart
+    # whose facing palaces hold no declared chính tinh set would otherwise open this part with a
+    # pronoun that refers to nothing.
+    if far.systems:
+        tension.append(TPL_FACING_HOLDERS.format(facing=far.label, systems=_systems_phrase(far)))
+    else:
+        tension.append(TPL_FACING_PLAIN.format(facing=far.label))
+    if far.themes:
+        tension.append(TPL_FACING_THEMES.format(themes=_themes_phrase(far),
+                                                subjects=_subjects_phrase(far)))
+    else:
+        tension.append(TPL_FACING_SPARSE)
+        withheld.append(f"Phía {far.label} không có dimension nào được hai luật lõi khác nhau cùng "
+                        f"khai, nên không được gán một mạch chung.")
+
+    # Thân standing off the spine is the chart's second structural anchor, so what the ruleset is
+    # allowed to say about its palace is named here even when it is one rule — as a statement about
+    # that palace, never promoted into a theme of the whole group.
+    if than_palace and not than_on_spine:
+        side = far if than_side == SIDE_FAR else None
+        dims: tuple[str, ...] = ()
+        if side is not None:
+            dims = tuple(d for d, rules in side.rules_by_dimension.items()
+                         if any(r.startswith("PR_THAN_CU") for r in rules))
+        if dims:
+            order = {dim: index for index, dim in enumerate(ps.DIMENSION_THEME)}
+            named = sorted(dims, key=lambda d: order.get(d, 99))[:MAX_THEMES + 1]
+            tension.append(TPL_THAN_GROUND.format(
+                palace=than_palace,
+                themes=arch_mod._join_vi(                                    # noqa: SLF001
+                    ps.DIMENSION_THEME.get(d, d) for d in named)))
+
+    pull, pull_rejected = _pull(near, far, firings)
     if pull is None:
-        tension.append(TPL_PULL_NONE)
-        withheld.append("Không cặp kéo ngược nào được khai đủ hai đầu trên sáu cung này, nên "
-                        "không có mâu thuẫn nào được dựng.")
+        if pull_rejected:
+            tension.append(TPL_PULL_UNQUALIFIED)
+            withheld.append("Có cặp kéo ngược được khai cả hai đầu nhưng không đủ căn cứ lõi độc "
+                            "lập ở mỗi đầu, nên không được dựng thành mâu thuẫn của bộ khung.")
+        else:
+            withheld.append("Không cặp kéo ngược nào được khai đủ hai đầu bằng căn cứ lõi trên sáu "
+                            "cung này, nên không có mâu thuẫn nào được dựng.")
     else:
         tension.append(TPL_PULL_LOCATED.format(
             theme_a=pull.theme_a, theme_b=pull.theme_b,
@@ -535,9 +711,25 @@ def build(chart: dict, arch=None) -> ArchitectureSynthesis:
             tension.append(TPL_PULL_SPREAD)
         tension.append(TPL_PULL_COEXIST.format(theme_a=pull.theme_a, theme_b=pull.theme_b))
 
+    # -- what was deliberately kept out of the thesis ------------------------------------------------
+    for side in (near, far):
+        if side.modifiers:
+            listed = ", ".join(f"{subject} ({scope})" for subject, scope in side.modifiers)
+            withheld.append(f"Trên {side.label}, các yếu tố điều biến sau được ghi nhận nhưng không "
+                            f"dùng để chọn luận điểm kiến trúc: {listed}.")
+        extra = side.single_rule_dimensions
+        if extra:
+            names = ", ".join(ps.DIMENSION_THEME.get(d, d) for d in extra)
+            withheld.append(f"Trên {side.label}, các hướng sau mới có một căn cứ lõi nên không được "
+                            f"nâng thành mạch: {names}.")
+    if than_palace and not than_side:
+        withheld.append(f"Thân cư {than_palace}, không thuộc trục lõi hay phía đối diện, nên không "
+                        f"được xếp về phía nào.")
+
     return ArchitectureSynthesis(
-        near=near, far=far, lead=lead,
-        than_palace=than_palace, than_side=than_side, pull=pull,
+        near=near, far=far,
+        than_palace=than_palace, than_side=than_side, than_on_spine=than_on_spine,
+        pull=pull, pull_rejected=pull_rejected,
         conclusion=tuple(conclusion), analysis=tuple(analysis), tension=tuple(tension),
         evidence=tuple(arch.lines()),
         withheld=tuple(withheld),
@@ -551,17 +743,17 @@ def context_line(arch, palace_names) -> str:
     §2.x must not restate 1.4, and the line it used to get was a second inventory: *"Theo kiến trúc
     chung của lá số: Quan Lộc có Thiên Tướng – Tử Vi."* — the same stars 1.4 had just listed, with
     nothing said about position. This answers the only question §2.x actually needs answered: **is
-    this axis on the side the chart's weight sits on, or on the side facing it?** One clause, no
-    themes, no meaning — those belong to 1.4 and to the axis's own reading respectively.
+    this axis on the chart's backbone, or on the trine facing it?** One clause, no themes, no
+    meaning — those belong to 1.4 and to the axis's own reading respectively.
     """
     wanted = [str(p) for p in (palace_names or ())]
-    near = [p for p in wanted if p in NEAR_PALACES]
-    far = [p for p in wanted if p in FAR_PALACES]
+    near = [p for p in wanted if p in SPINE_PALACES]
+    far = [p for p in wanted if p in FACING_PALACES]
     if not near and not far:
         return ""
     if near and far:
         return TPL_CONTEXT_BOTH.format(near=arch_mod._join_vi(near),          # noqa: SLF001
                                        far=arch_mod._join_vi(far))
     side = near or far
-    label = " – ".join(NEAR_PALACES if near else FAR_PALACES)
+    label = " – ".join(SPINE_PALACES if near else FACING_PALACES)
     return TPL_CONTEXT_SIDE.format(palaces=arch_mod._join_vi(side), side=label)  # noqa: SLF001

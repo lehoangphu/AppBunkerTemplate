@@ -1942,8 +1942,8 @@ def _pattern_overview(report: dict, ctx, chart: dict | None = None) -> dict:
     return {
         "id": "patterns",
         "title": "Cấu trúc nổi bật",
-        "lede": ("Bộ khung lớn của lá số này là gì, hai phía của nó tương tác ra sao, rồi mới tới "
-                 "các cấu trúc và thế giáp có mặt."),
+        "lede": ("Xương sống của lá số này nằm ở đâu, nó tạo ra cơ chế gì, rồi mới tới các cấu "
+                 "trúc và thế giáp có mặt."),
         "items": items,
         "entries": entries,
         "reading": list(reading_lines),

@@ -11295,19 +11295,21 @@ orphans and zero numbering collisions across the whole structure.
 
 The pass above fixed 1.4's *order* and left its *genre* alone. A reader met seven true sentences
 about which stars hold which seat, and finished the section knowing where the stars are and not what
-the chart is **shaped like**. The reported bar is exactly that: after 1.4 a reader should be able to
-answer
+the chart is **shaped like**. So 1.4 opened with a reading and the placement lines became its
+evidence — and that pass, in turn, left two holes underneath the new shape. The bar is now four
+questions a reader must be able to answer after 1.4:
 
-> *"Bộ khung lớn của lá số tôi là gì, hai lực lớn nhất trong bộ khung đó tương tác thế nào, và điều
-> đó tạo ra nét gì đáng nhớ trong cách cuộc đời vận hành?"*
+> *"Xương sống của lá số tôi nằm ở đâu? Những phần nào của cuộc đời gắn chặt với nhau? Có lực lớn
+> thứ hai hoặc mâu thuẫn đáng chú ý nào không? Điều gì app biết chắc, và điều gì app cố ý chưa
+> kết luận?"*
 
-So 1.4 now opens with a reading and the placement lines became its evidence. Nothing was deleted:
-every sentence 1.4 used to open with is still in the payload, in full, under **Cơ sở kiến trúc**.
+Nothing was deleted at any step: every sentence 1.4 used to open with is still in the payload, in
+full, under **Cơ sở kiến trúc**.
 
-### The frame is geometry, and it is the same frame on every chart
+### The frame is geometry, and the backbone is the Mệnh trine
 
 ```
-near = Mệnh, Quan Lộc, Tài Bạch          far = Thiên Di, Phu Thê, Phúc Đức
+spine (near) = Mệnh, Quan Lộc, Tài Bạch     facing (far) = Thiên Di, Phu Thê, Phúc Đức
 ```
 
 Not a choice and not a doctrine. Thiên Di is the palace opposed to Mệnh **by construction**, so its
@@ -11316,9 +11318,25 @@ chart ever cast — verified identical across the whole probe set. What varies, 
 about, is which chính tinh systems hold each group and what the approved meanings on them converge
 on. That is `architecture.py`'s founding principle restated: **position, not presence**.
 
-### The one rule that keeps it honest
+The two groups are **not** peers. The spine is the backbone of every chart because Mệnh is where the
+chart is read from; Thân is the second structural anchor; the facing trine is third. That order is
+geometry and never moves.
 
-**A `STAR_FAMILY` name licenses nothing.** *Tử Phủ Vũ Tướng = quản trị* and *Sát Phá Tham = biến
+### The four rules that keep it honest
+
+**1. Prominence comes from position, never from how many rules exist.** The previous pass chose 1.4's
+headline by comparing how many distinct rules had fired on each group and giving the heavier one the
+sentence:
+
+> ~~*"Phần đã luận được của lá số dồn về phía Mệnh – Quan Lộc – Tài Bạch…"*~~
+
+That describes **the registry's coverage, not the chart**. Two charts with identical geometry would
+have swapped headlines the day a rule was added to one palace. `LEAD_MIN_MARGIN`, `TPL_FRAME_WEIGHT`
+and `TPL_FRAME_EVEN` are gone, and the check tool now fails on the strings `Phần đã luận được`,
+`dồn về phía` and `sức nặng` so the sentence cannot come back in another shape. Rule counts are
+evidence and confidence; they are never importance.
+
+**2. A `STAR_FAMILY` name licenses nothing.** *Tử Phủ Vũ Tướng = quản trị* and *Sát Phá Tham = biến
 động* are both doctrine, neither is in this ruleset, and a set name is evidence for exactly one
 thing — where its stars sit. The derivation is therefore strictly one-way:
 
@@ -11330,6 +11348,38 @@ Every theme comes from `product_synthesis.DIMENSION_THEME`, keyed by a dimension
 actually declared **on a palace in that group**. Remove the rules and the synthesis empties out,
 whatever the star sets are called.
 
+**3. A modifier may modify an architecture. It may never define one.** This is the rule the previous
+pass broke, and it broke it in the exact shape the brief names. `deep_interpretation._substantive`
+drops brightness, Tuần/Triệt and vô chính diệu — but **Tràng Sinh and Tứ Hóa are not in
+`pi.MODIFIER_SCOPES`**, because they are palace-scoped and carry a real topic, and that let them
+build architecture-level theses on their own. On the reference chart the facing group's *entire*
+theme was
+
+> ~~*"Phía Thiên Di – Phu Thê – Phúc Đức lặp lại quanh sắc thái của giai đoạn, qua Dưỡng tại Phu Thê
+> và Tử tại Thiên Di."*~~
+
+— two Tràng Sinh stages and nothing else — and the chart's headline tension ran between *độ ổn định*
+and *nhịp thay đổi* where the **whole** *nhịp thay đổi* half was Mộc Dục, Tuyệt and Tử. A reader was
+being told the shape of their life from three stage markers.
+
+So `ARCH_MODIFIER_SCOPES = {TRANG_SINH_STAGE, NATAL_TU_HOA}` is applied **on top of** `_substantive`
+by `core_firings()`, and the thesis is selected from what survives. This is deliberately a
+**1.4-local** definition and not an edit to `pi.MODIFIER_SCOPES`: a Tràng Sinh stage is a real,
+publishable statement about the palace it fell on, and §2.x is right to read it. What it must not do
+is decide what the whole chart is shaped like. Brightness is dropped from the frame sentences for the
+same reason — `_seat_stars()` prints star names only, while the placement evidence underneath keeps
+*Thiên Phủ Miếu – Vũ Khúc Vượng* in full.
+
+The excluded firings are **named**, per group, in `trace.withheld`, so "we had no basis" and "we
+forgot" cannot look alike.
+
+**4. Symmetry is not owed to anybody.** The previous pass wrote a paragraph per group whether or not
+the second had anything behind it. The approved ruleset attaches substantive meaning to Mệnh (via
+`STAR_AT_MENH` and `MENH_CUC_RELATION`) and to Thân's palace (via `THAN_CU`) — measured across the
+eight probe charts, the spine carries **2–3** core rules and the facing trine **0–1**. So on most
+charts the facing trine has structural facts and no approved meaning at all, and the honest reading
+is to name its chính tinh system and stop. Filling that space with modifiers is how rule 3 got broken.
+
 `architecture_synthesis` is a third read model over two existing ones — `MajorChartArchitecture` for
 the structure and `product_interpretation.evaluate` for the meanings — and introduces no meaning of
 its own. `_substantive` is `deep_interpretation`'s, not a second copy: two definitions of "a rule
@@ -11339,12 +11389,17 @@ that says something about this chart" would eventually disagree about whether a 
 
 | Term | Definition | Why that and not something looser |
 | ---- | ---------- | --------------------------------- |
-| **theme of a group** | a dimension at least `CONVERGENCE_MIN_RULES` = **2 distinct rules** declared on that group's palaces | two *rules*, not two firings — the same rule landing twice is one fact said twice, and counting it would let a single rule manufacture a repetition |
-| **lead** | the group carrying `LEAD_MIN_MARGIN` = **2 more distinct rules** than the other | one rule is a rounding error, and *"trọng tâm dồn về phía này"* is a claim a single extra firing must not be allowed to make. A chart inside the margin is reported as balanced |
-| **pull** | the strongest `OPPOSED_DIMENSIONS` pair the chart declared across the six palaces, ranked by **total supporting rules** | the only ranking that cannot be argued with. Ranking split-across-the-groups first was the tempting alternative and it is wrong — it would promote a two-rule pair over a five-rule one because the two-rule one made a neater sentence, which is manufacturing prominence |
+| **core** | a substantive firing whose scope is not in `ARCH_MODIFIER_SCOPES` | rule 3. A thesis about the shape of a life may not rest on a stage marker |
+| **theme of a group** | a dimension at least `CONVERGENCE_MIN_RULES` = **2 distinct core rules** declared on that group's palaces | two *rules*, not two firings — the same rule landing twice is one fact said twice, and counting it would let a single rule manufacture a repetition |
+| **backbone** | always the Mệnh tam hợp | rule 1. Positional, so it cannot move when the registry grows |
+| **pull** | an `OPPOSED_DIMENSIONS` pair declared on **both** halves out of core, each half carried by ≥ `PULL_MIN_RULES` = **2** distinct rules, and each half holding ≥1 rule the other does not | all three clauses are load-bearing: without the first it is invented, without the second it is one firing, without the third it is a single rule declaring two opposed dimensions and being read as an argument with itself |
 
-A pair is reported **only when the chart declared both halves**. Nothing is invented for a chart that
-declared one, and a chart that declared no pair at all is told so (`TPL_PULL_NONE`).
+Ranking by supporting rules survives — but only *among pairs that have already qualified*, which is
+why counting is admissible there and inadmissible for deciding which architecture leads.
+
+**Tension is not mandatory, and on this ruleset most charts do not qualify: 1 of the 8 probe charts.**
+That is the intended outcome. A pair that fails qualification is reported as such
+(`TPL_PULL_UNQUALIFIED`) and recorded in `withheld`, never manufactured.
 
 #### Where the pull sits has three shapes, not two
 
@@ -11374,23 +11429,7 @@ neither approved text nor one of them. Adding a sentence without adding its temp
 
 ### What the reader gets, on the reference chart (6/5/1987 10h, nữ)
 
-**BEFORE** — the whole of 1.4, in order:
-
-```
-Cung Mệnh (Tý) do Thiên Phủ Miếu – Vũ Khúc Vượng tọa thủ (thuộc bộ Tử Phủ Vũ Tướng).
-Cùng tam hợp với Mệnh: Quan Lộc (Thìn) có Thiên Tướng Vượng – Tử Vi Vượng (thuộc bộ Tử Phủ Vũ
-  Tướng); Tài Bạch (Thân) có Liêm Trinh Vượng.
-Đối diện qua xung chiếu là cung Thiên Di (Ngọ) với Thất Sát Miếu (thuộc bộ Sát Phá Tham).
-Thân cư Phu Thê (Tuất) với Phá Quân Đắc.
-Trên toàn lá số, bộ Tử Phủ Vũ Tướng nằm ở Mệnh và Quan Lộc.
-Bộ Sát Phá Tham nằm ở Phúc Đức, Thiên Di và Phu Thê.
-Bộ Cơ Nguyệt Đồng Lương nằm ở Phụ Mẫu, Điền Trạch, Nô Bộc và Huynh Đệ.
-Kình Dương – Đà La tạo thế giáp tại cung Thiên Di (Ngọ)
-Thiên Khôi – Thiên Việt tạo thế giáp tại cung Phu Thê (Tuất)
-Địa Không – Địa Kiếp tạo thế giáp tại cung Nô Bộc (Tỵ)
-```
-
-**AFTER** — the same section, in the order the brief asks for:
+**BEFORE** — 1.4's reading as the previous pass produced it, verbatim:
 
 ```
 KẾT LUẬN LỚN
@@ -11416,42 +11455,117 @@ MÂU THUẪN / ĐỘNG LỰC CHÍNH
     phía, nên đầu kéo đó đến từ cả trong lẫn ngoài.
   Hai nhóm chiếu thẳng vào nhau qua trục Mệnh – Thiên Di, nên độ ổn định và nhịp thay đổi luôn nằm
     trong cùng một tầm nhìn chứ không thay phiên nhau.
+```
+
+Three things are wrong with it and none is visible from the prose: sentence 2 reports registry
+coverage, the facing group's theme is two Tràng Sinh stages, and the whole *nhịp thay đổi* half of
+the headline tension is Mộc Dục + Tuyệt + Tử.
+
+**AFTER** — the same chart, verbatim:
+
+```
+KẾT LUẬN LỚN
+  Xương sống của lá số này là trục Mệnh – Quan Lộc – Tài Bạch: Mệnh có Thiên Phủ – Vũ Khúc, Quan Lộc
+    có Thiên Tướng – Tử Vi và Tài Bạch có Liêm Trinh.
+  Ba cung ấy là con người và nội tâm – sự nghiệp và xã hội – tài chính và tài sản, nên điều đáng chú
+    ý không nằm ở từng sao riêng lẻ mà ở chỗ ba phần ấy nằm trên cùng một trục.
+  Thân cư Phu Thê, nằm ngoài trục ấy, nên trọng tâm cuộc đời không trùng hoàn toàn với phần lõi.
+
+LUẬN GIẢI
+  Về chính tinh, trục Mệnh – Quan Lộc – Tài Bạch do bộ Tử Phủ Vũ Tướng giữ.
+  Những ý nghĩa đã được phép luận trên trục này lặp lại quanh cách dùng nguồn lực và độ ổn định, qua
+    Cục sinh Mệnh, Thiên Phủ và Vũ Khúc.
+  Vì trục ấy đi qua cả Quan Lộc và Tài Bạch, cách dùng nguồn lực và độ ổn định không dừng lại ở một
+    nét tính cách: khi một phần đổi nhịp, hai phần còn lại thường khó đứng hoàn toàn bên ngoài.
+
+LỰC THỨ HAI / MÂU THUẪN
+  Phía đối diện trục ấy là Thiên Di – Phu Thê – Phúc Đức, do bộ Sát Phá Tham giữ.
+  Phía này chưa có hướng nào được hai căn cứ khác nhau cùng nêu, nên ở đây chỉ ghi nhận cấu trúc chứ
+    không luận thêm.
+  Riêng Phu Thê — nơi Thân cư — là chỗ lá số được phép nói tới mức gắn bó, cách ở trong quan hệ và
+    trọng tâm chú ý.
 
 CÁC CẤU TRÚC ĐÁNG CHÚ Ý KHÁC
   the three thế giáp, unchanged, each with its explanatory sentence
 
 CƠ SỞ KIẾN TRÚC
-  the seven placement lines above, unchanged and in full
+  the seven placement lines, unchanged and in full
 ```
 
-The approved meanings that produced the primary synthesis, and the rules behind them:
+The section got **shorter**, not longer: 11 reading sentences became 9, and the two that left were
+the two that were not earned.
+
+The approved meanings that produced it, and the rules behind them — **core only**:
 
 | Group | Theme | Declared by |
 | ----- | ----- | ----------- |
-| Mệnh – Quan Lộc – Tài Bạch | cách dùng nguồn lực | Cục sinh Mệnh, Thiên Phủ, Vũ Khúc (3 rules) |
+| Mệnh – Quan Lộc – Tài Bạch | cách dùng nguồn lực | Cục sinh Mệnh, Thiên Phủ, Vũ Khúc (3 core rules) |
 | Mệnh – Quan Lộc – Tài Bạch | độ ổn định | Cục sinh Mệnh, Thiên Phủ (2) |
 | Mệnh – Quan Lộc – Tài Bạch | cách ra quyết định | Thiên Phủ, Vũ Khúc (2) |
-| Mệnh – Quan Lộc – Tài Bạch | nhịp thay đổi | Mộc Dục tại Mệnh, Tuyệt tại Tài Bạch (2) |
-| Thiên Di – Phu Thê – Phúc Đức | sắc thái của giai đoạn | Dưỡng tại Phu Thê, Tử tại Thiên Di (2) |
+| Thiên Di – Phu Thê – Phúc Đức | *(none)* | the group's only core rule is Thân cư Phu Thê |
 
-The pull is `DIM_STABILITY ↔ DIM_CHANGE`, five supporting rules, `echo`: stability confined to the
-Mệnh group, change present on both. The memorable line the chart actually earns is that its main
-pull lives **inside** the group carrying most of its reading, while the opposing group echoes only
-the change half — and Thân sits on that opposing group.
+And what dropped out of the thesis when rule 3 was applied, with what it used to be doing:
+
+| Excluded | Scope | Was carrying |
+| -------- | ----- | ------------ |
+| Mộc Dục tại Mệnh | `TRANG_SINH_STAGE` | the *nhịp thay đổi* half of the headline tension |
+| Tuyệt tại Tài Bạch | `TRANG_SINH_STAGE` | the same half |
+| Tử tại Thiên Di | `TRANG_SINH_STAGE` | the same half, **and** the facing group's whole theme |
+| Dưỡng tại Phu Thê | `TRANG_SINH_STAGE` | the facing group's whole theme |
+| Suy tại Quan Lộc, Lâm Quan tại Phúc Đức | `TRANG_SINH_STAGE` | nothing that reached the reader |
+
+`DIM_STABILITY ↔ DIM_CHANGE` therefore no longer qualifies as a pull: `CHANGE` has **zero** core
+support on this chart. The reference chart is now told, plainly, that its facing side has structural
+facts and no thread — and the memorable line it actually earns is the one the geometry gives for
+free: the core is a tight self–work–money axis, and Thân sits off it, in Phu Thê.
+
+The single chart in the probe set that still earns a tension is 18/8/1966, where *cách biểu hiện*
+(Thái Âm, Thái Dương) meets *ổn định bên trong* (Cục khắc Mệnh, Thái Âm, Thân cư Phúc Đức) — two
+core rules a side, each with support the other lacks.
+
+### Cross-chart check
+
+Swept over 64 charts (1960–2005, four birth profiles per year) plus the 8 assertion charts and the
+60-chart sweep inside `check_fate_reader_user_reading`:
+
+| Property | Result |
+| -------- | ------ |
+| spine has a converged theme | 51/64 (79%) |
+| a qualified tension was reported | 0/64 here, 1/8 in the assertion set (18/8/1966) |
+| an opposed pair appeared and was **rejected** | 26/64 — each says so rather than going quiet |
+| Thân sits off the spine | 16/64 |
+| sentences that are not a declared template | **0** |
+| modifier subjects carrying a thesis sentence | **0** |
+| charts with an empty block | **0** |
+
+A qualified tension being rare is the intended outcome, not a regression. The core ruleset gives a
+chart 2–3 substantive rules on its spine, so two *opposed* dimensions each reaching two independent
+rules genuinely is uncommon — 18/8/1966 qualifies because Mệnh holds two chính tinh, which is exactly
+the extra support the rule is asking for. Before this pass every chart got a tension, because
+`CHANGE` could be assembled out of whatever Tràng Sinh stages happened to land.
 
 ### What the agent deliberately did not conclude
 
 Recorded in `trace.withheld` rather than left silent, because *"we had no basis"* and *"we forgot"*
-look identical from the outside:
+look identical from the outside. The list grew this pass, and every addition is a claim that used to
+be made:
 
-- a group with no dimension declared by two distinct rules is given **no theme** and says so
-  (`TPL_SIDE_SPARSE`) — chart 14/2/1990 is the reference case;
-- a group that leads on rule count but has no repeated theme is **not** called the centre of gravity;
-- no `OPPOSED_DIMENSIONS` pair is reported unless the chart declared **both** halves;
+- **every modifier excluded from thesis selection is named, per group, with its scope** — the
+  reference chart records all six Tràng Sinh stages and the chart 29/11/1975 record includes its
+  `NATAL_TU_HOA` firing. This is the deliverable that makes rule 3 auditable rather than trusted;
+- a group with no dimension declared by two distinct **core** rules is given **no theme** and says so
+  (`TPL_SPINE_SPARSE` / `TPL_FACING_SPARSE`) — chart 22/9/1995 is the case where even the *spine*
+  has none, and it is told so rather than handed a theme built from its three Tràng Sinh stages;
+- **no group is called the centre of gravity for carrying more rules** — that comparison no longer
+  exists anywhere in the module;
+- every dimension with only one core rule is listed as **not promoted**, by name;
+- no `OPPOSED_DIMENSIONS` pair is reported unless both halves are declared out of core, with two
+  distinct rules each and independent support on each side; a pair that appears and fails is reported
+  as failing (`TPL_PULL_UNQUALIFIED`) rather than quietly dropped;
 - Thân landing outside both groups is recorded, not forced onto a side;
-- no named configuration was productionized — the four candidates audited in the previous pass stay
-  not added, and nothing new was minted for this one;
-- 1.4 states **where** the pull sits and stops. How its two sides work together is §1.6's, and
+- no named configuration was productionized — Cự Cơ, Hỏa Tham, Lộc–Quyền giáp Mệnh, Quân Thần Khánh
+  Hội and Cự Nhật stay **not added**, and nothing new was minted for this pass;
+- 1.4 states **where** a pull sits and stops. How its two sides work together is §1.6's, and
   duplicating it here would put one idea in two homes.
 
 ### 2.x got position, and stopped being a second inventory
@@ -11459,8 +11573,7 @@ look identical from the outside:
 `architectureContext` used to be `MajorChartArchitecture.axis_line()` — *"Theo kiến trúc chung của lá
 số: Quan Lộc có Thiên Tướng – Tử Vi."* That repeated the stars 1.4 had just listed and answered no
 question the axis had. It is now `architecture_synthesis.context_line()`, which answers the only
-question §2.x needs answered: **is this axis on the side the chart's weight sits on, or on the side
-facing it?**
+question §2.x needs answered: **is this axis on the chart's backbone, or on the trine facing it?**
 
 ```
 2.1  Trục này bắc qua cả hai nhóm của bộ khung: Mệnh ở một phía, Phúc Đức ở phía kia.

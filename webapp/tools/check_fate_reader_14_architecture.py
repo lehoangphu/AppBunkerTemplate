@@ -19,11 +19,24 @@ seven true sentences about which stars sit where, and a reader still could not s
 *shaped like*. So 1.4 now opens with :mod:`architecture_synthesis` and the placement lines are its
 evidence.
 
-The assertion that matters most is neither of those. It is the doctrine one: a ``STAR_FAMILY`` name
-licenses nothing, and "Tử Phủ Vũ Tướng = quản trị" is exactly the conclusion this section must never
-reach. That cannot be checked by reading the prose, so it is checked at the source — every theme 1.4
-names must be a dimension **two distinct approved rules declared on that group's palaces**, which is
-a property no family name can satisfy on its own.
+**Third complaint — the reading was a coverage report, and modifiers were writing it.** Leading with
+a synthesis fixed the shape and left two holes underneath it. 1.4 chose its headline by comparing how
+many rules had fired on each group ("Phần đã luận được của lá số dồn về phía…"), which describes the
+registry rather than the chart; and because ``pi.MODIFIER_SCOPES`` does not contain Tràng Sinh or Tứ
+Hóa, a group's entire theme could be — and on the reference chart was — two Tràng Sinh stages, while
+the headline tension's whole *nhịp thay đổi* half was Mộc Dục, Tuyệt and Tử. So this file now guards
+four properties instead of one:
+
+1. **Prominence is positional.** The backbone named in the conclusion is always the Mệnh trine, and no
+   sentence may report which side "carries more".
+2. **A ``STAR_FAMILY`` name licenses nothing.** "Tử Phủ Vũ Tướng = quản trị" is exactly the conclusion
+   this section must never reach. Checked at the source: every theme must be a dimension **two
+   distinct core rules declared on that group's palaces**, which no family name can satisfy.
+3. **Modifiers modify, never define.** No subject that reached the reader's sentences may come from a
+   scope excluded by ``asyn.ARCH_MODIFIER_SCOPES`` — recomputed here from the firings rather than
+   read off the synthesis's own bookkeeping, so the module cannot vouch for itself.
+4. **A tension is earned.** Both halves out of core, each with at least two distinct rules, and each
+   with at least one rule the other half does not have.
 
 Run::
 
@@ -44,7 +57,6 @@ if hasattr(sys.stdout, "reconfigure"):
 from fate_reader import architecture, composition, tuvi  # noqa: E402
 from fate_reader import architecture_synthesis as asyn  # noqa: E402
 from fate_reader import canon  # noqa: E402
-from fate_reader import deep_interpretation as di  # noqa: E402
 from fate_reader import product_interpretation as pi  # noqa: E402
 from fate_reader import product_synthesis as ps  # noqa: E402
 from fate_reader import reading_v2 as v2  # noqa: E402
@@ -102,10 +114,10 @@ def main() -> int:
         print("  [1] KẾT LUẬN LỚN")
         for line in syn.conclusion:
             print("      -", line)
-        print("  [2] LUẬN GIẢI SÂU")
+        print("  [2] LUẬN GIẢI")
         for line in syn.analysis:
             print("      -", line)
-        print("  [3] MÂU THUẪN / ĐỘNG LỰC CHÍNH")
+        print("  [3] LỰC THỨ HAI / MÂU THUẪN")
         for line in syn.tension:
             print("      -", line)
         print("  [4] CÁC CẤU TRÚC ĐÁNG CHÚ Ý KHÁC")
@@ -129,55 +141,88 @@ def main() -> int:
         if items[len(reading_lines):] != others:
             failures.append(f"{spec}: the local structures do not follow the synthesis")
 
-        # -- 2. it answers the three questions the brief asks ----------------------------------------
+        # -- 2. it answers the questions the brief asks -----------------------------------------------
         if not syn.conclusion:
             failures.append(f"{spec}: no Kết luận lớn")
-        elif not (syn.near.label in syn.conclusion[0] and syn.far.label in syn.conclusion[0]):
-            failures.append(f"{spec}: the conclusion does not name both groups: "
+        elif syn.near.label not in syn.conclusion[0]:
+            failures.append(f"{spec}: the conclusion does not name the backbone: "
                             f"{syn.conclusion[0]!r}")
         if not syn.analysis:
             failures.append(f"{spec}: no Luận giải sâu")
         if not syn.tension:
-            failures.append(f"{spec}: the pull section is absent — it must state a pull or state "
-                            f"that there is none")
+            failures.append(f"{spec}: the second-force section is absent — it must locate the "
+                            f"facing group even when there is no pull")
 
-        # -- 3. doctrine: every theme is earned by two rules, not by a set's name ---------------------
+        # Prominence is positional, so no sentence may report which side carries more of the
+        # reading. This is the forbidden sentence by name, plus the shape it would come back as.
+        for line in list(syn.conclusion) + list(syn.analysis) + list(syn.tension):
+            for banned in ("Phần đã luận được", "dồn về phía", "sức nặng"):
+                if banned in line:
+                    failures.append(f"{spec}: 1.4 reports registry coverage as prominence "
+                                    f"({banned!r}): {line!r}")
+
+        # -- 3. doctrine: every theme is earned by two *core* rules, not by a set's name --------------
         #
-        # This is the assertion the whole file is for. A ``STAR_FAMILY`` name is not evidence, so a
-        # theme is only allowed to exist where two *distinct* approved rules firing on that group's
-        # own palaces declared its dimension. Checked against a freshly recomputed set of firings
-        # rather than against the synthesis's own bookkeeping, so the module cannot vouch for itself.
+        # This is the assertion the whole file is for. Checked against a freshly recomputed set of
+        # firings rather than against the synthesis's own bookkeeping, so the module cannot vouch for
+        # itself — and recomputed through ``core_firings``, so a theme built on a Tràng Sinh stage
+        # fails here rather than reading as ordinary evidence.
         firings = list(pi.evaluate(chart))
-        for side, palaces in ((syn.near, asyn.NEAR_PALACES), (syn.far, asyn.FAR_PALACES)):
+        for side, palaces in ((syn.near, asyn.SPINE_PALACES), (syn.far, asyn.FACING_PALACES)):
             for dim in side.themes:
-                rules = {f.rule_id for f in di._substantive(
+                rules = {f.rule_id for f in asyn.core_firings(
                     [f for f in firings if f.palace in palaces])
                     if dim in tuple(f.rule.dimensions)}
                 if len(rules) < asyn.CONVERGENCE_MIN_RULES:
                     failures.append(
                         f"{spec}: theme {ps.DIMENSION_THEME.get(dim, dim)!r} on {side.label} is "
-                        f"carried by {len(rules)} rule(s), below the convergence floor")
+                        f"carried by {len(rules)} core rule(s), below the convergence floor")
 
-        # A pull may only be reported when the chart declared **both** halves, and where it is said
-        # to sit must match where its palaces actually are.
+        # -- 3b. modifiers modify; they never define ---------------------------------------------------
+        #
+        # Every subject a reader meets in 1.4's sentences must belong to a core firing. A Tràng Sinh
+        # stage, a Tứ Hóa, a brightness remark or a Tuần/Triệt may appear in the placement evidence
+        # and in §2.x; it may not be what the frame was built out of. Compared on the full subject
+        # string, which is why "Thiên Phủ (Miếu)" cannot be mistaken for "Thiên Phủ".
+        six = asyn.SPINE_PALACES + asyn.FACING_PALACES
+        on_six = [f for f in firings if f.palace in six]
+        core_subjects = {f.subject_vi for f in asyn.core_firings(on_six) if f.subject_vi}
+        modifier_subjects = {f.subject_vi for f in on_six
+                             if f.subject_vi and f.subject_vi not in core_subjects}
+        for line in reading_lines:
+            for subject in sorted(modifier_subjects):
+                if subject in line:
+                    failures.append(f"{spec}: a modifier subject ({subject!r}) is carrying a 1.4 "
+                                    f"thesis sentence: {line!r}")
+
+        # A pull may only be reported when the chart declared **both** halves out of core, each with
+        # its own independent support, and where it is said to sit must match where its palaces are.
         if syn.pull is not None:
-            declared = {d for f in di._substantive(
-                [f for f in firings if f.palace in asyn.NEAR_PALACES + asyn.FAR_PALACES])
-                for d in tuple(f.rule.dimensions)}
-            if not (syn.pull.dim_a in declared and syn.pull.dim_b in declared):
+            declared: dict[str, set[str]] = {}
+            for firing in asyn.core_firings(on_six):
+                for dim in tuple(firing.rule.dimensions):
+                    declared.setdefault(dim, set()).add(firing.rule_id)
+            rules_a = declared.get(syn.pull.dim_a, set())
+            rules_b = declared.get(syn.pull.dim_b, set())
+            if not rules_a or not rules_b:
                 failures.append(f"{spec}: a pull was reported for a pair the chart did not declare "
-                                f"both halves of")
-            near_a = any(p in asyn.NEAR_PALACES for p in syn.pull.palaces_a)
-            far_a = any(p in asyn.FAR_PALACES for p in syn.pull.palaces_a)
-            near_b = any(p in asyn.NEAR_PALACES for p in syn.pull.palaces_b)
-            far_b = any(p in asyn.FAR_PALACES for p in syn.pull.palaces_b)
+                                f"both halves of out of core")
+            elif (len(rules_a) < asyn.PULL_MIN_RULES or len(rules_b) < asyn.PULL_MIN_RULES
+                    or not (rules_a - rules_b) or not (rules_b - rules_a)):
+                failures.append(f"{spec}: a pull was reported without independent core support on "
+                                f"both halves ({len(rules_a)} vs {len(rules_b)}, "
+                                f"shared={sorted(rules_a & rules_b)})")
+            near_a = any(p in asyn.SPINE_PALACES for p in syn.pull.palaces_a)
+            far_a = any(p in asyn.FACING_PALACES for p in syn.pull.palaces_a)
+            near_b = any(p in asyn.SPINE_PALACES for p in syn.pull.palaces_b)
+            far_b = any(p in asyn.FACING_PALACES for p in syn.pull.palaces_b)
             if syn.pull.split and not ((near_a and far_b and not far_a and not near_b)
                                        or (far_a and near_b and not near_a and not far_b)):
                 failures.append(f"{spec}: the pull is called split but its palaces are not")
             if syn.pull.inside == asyn.SIDE_NEAR and (far_a or far_b):
-                failures.append(f"{spec}: the pull is called near-only but reaches the far group")
+                failures.append(f"{spec}: the pull is called spine-only but reaches the facing group")
             if syn.pull.inside == asyn.SIDE_FAR and (near_a or near_b):
-                failures.append(f"{spec}: the pull is called far-only but reaches the near group")
+                failures.append(f"{spec}: the pull is called facing-only but reaches the backbone")
 
         # -- 4. every composed sentence is a declared template ---------------------------------------
         for line in list(syn.conclusion) + list(syn.analysis) + list(syn.tension):
