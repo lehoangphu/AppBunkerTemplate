@@ -76,6 +76,7 @@ Verified by twelve dev-only checks, none of them in `requirements.txt`:
 | `webapp/tools/check_timer_favourites.py` | **favourites through the database**: a star being per reader and not leaking between them, a signed-out visitor still getting Explore, your own chain kept out of your own favourites, starring twice storing one star, un-starring what was never starred not being an error, starring a chain that does not exist, and a deleted chain taking everybody's stars with it | `store.py` and a real database |
 | `webapp/tools/check_timer_stars.py` | the **star on the page**: where it is offered, starring not asking, un-starring asking **and a dismissed confirm sending nothing**, confirming clearing it from both lists at once, the empty state naming where the star is, and no stars at all when signed out | Playwright |
 | `webapp/tools/check_timer_share.py` | **sharing, and read-only**: the QR code decoded back to exactly the link it is shown with, its quiet zone and the three finder patterns, the page and the server agreeing on the `?chain=` parameter, a chain read by id, a 404 for one that has gone, Explore not being shadowed by the new route — then in a real browser: a shared link opening read-only with the banner, every box read-only and drawn as text, the dials, Add and Save gone, typing changing nothing, "make a copy" restoring all of it, the QR dialog drawing an image the browser really decoded, and Escape closing it | `zxing-cpp` + the Flask test client + Playwright |
+| `webapp/tools/check_timer_savebar.py` | the **pinned action bar**: Save inside it and to the right of Add, the two sharing one row, the bar staying one row and neither label clipping at 320px in both languages, Save on screen with no scrolling and still there — unmoved — at the foot of a twelve-timer chain, nothing trapped underneath it, and the status line living in the bar, collapsing when empty, opening above the row without moving the buttons | Playwright |
 
 **The two browser checks above `check_timer_voice.py` force `voice: false` on `/timer/config`**, by
 routing the response (Playwright) or wrapping `fetch` (CDP). That is not a fiction invented for
@@ -185,10 +186,11 @@ Hours, minutes and seconds are three identical `.tm-dial` controls per timer.
   `calc(3.2rem + var(--safe-top))` rather than at the top of the viewport. The shared sign-in pill
   is `position: fixed` at `0.7rem + safe-top` with `z-index: 50`, so it wins against any app chrome;
   a head parked at the top slides underneath it and puts **Reset behind the avatar**.
-* `.tm-addbar` is **fixed to the bottom of the screen**, as the app was asked for — adding a timer
-  is the action reached over and over while building a chain. `.tm` reserves
-  `5.5rem + var(--safe-bottom)` of bottom padding so the last timer is never trapped under it, and
-  the bar itself carries `--safe-bottom` so it clears the home indicator.
+* `.tm-addbar` is **fixed to the bottom of the screen**, as the app was asked for. It holds the two
+  actions performed on a chain while it is being built — **`＋ Thêm hẹn giờ` on the left and
+  `Lưu chuỗi` on the right**, two equal halves of one row — plus the save status line above them.
+  `.tm` reserves `7rem + var(--safe-bottom)` of bottom padding so the last timer is never trapped
+  under it, and the bar itself carries `--safe-bottom` so it clears the home indicator.
 * Countdowns and dial values use `font-variant-numeric: tabular-nums`; without it the clock jitters
   as digit widths change, which is the most noticeable flaw a clock built from a proportional font
   can have.
@@ -202,17 +204,43 @@ Hours, minutes and seconds are three identical `.tm-dial` controls per timer.
   of its own and a thirty-step chain was five minutes longer than the sum of its timers; now it is
   not, and a second number would be a lie.
 * **The chain panel is ordered by what a chain *is*, then what it *says*, then what it *does*:**
-  `.tm-name` (the name box) → `.tm-intro` → the timer list → `.tm-save`. The name sits above the
+  `.tm-name` (the name box) → `.tm-intro` → the timer list → `.tm-closing`. The name sits above the
   introduction because it identifies the chain, whereas the introduction is only the first thing it
   says; both are filled in before a single timer is added. `.tm-name` carries **no border and no
   background** — it is one input, and a card drawn around a single bordered box is only a second
   frame — while `.tm-intro` stays a card, because it is a heading, a hint, a box and a toggle.
-* **Saving is a primary button, not a line of text.** `#tm-save` carries `tm-btn-primary` — the same
-  `--accent` red and white label as Start — and `.tm-save-actions` stacks it full width with its
-  status note underneath. It previously shared a row with that note as an outline `tm-btn`, which
-  read as a link at the foot of a long panel and was missed. It stays at the **foot** of the panel
-  even though the name it saves under moved to the top: saving is the last thing that happens, and a
-  save button above an empty chain can only answer "add at least one timer".
+* **Saving is pinned beside Add, not parked at the foot of the panel.** `#tm-save` is a
+  `tm-btn-primary` — the same `--accent` red and white label as Start — and it now lives **inside
+  `.tm-addbar`, to the right of `#tm-add`**, sharing that row as an equal half.
+
+  It used to close the chain panel, below the timer list and the closing words, on the reasoning
+  that "saving is the last thing that happens". That is true of the *order* and false of the
+  *reach*: on any chain long enough to be worth saving the button was below the fold, so finishing
+  meant scrolling the whole chain back down to find it, and the two things done to a chain being
+  built — add another timer, save it — were at opposite ends of the page. They are the same kind of
+  action, so they share the one bar that never moves.
+
+  Three properties of the bar are load-bearing and are checked by `check_timer_savebar.py`:
+
+  * **One row.** `flex: 1 1 0` on both buttons, with `padding-inline` and a `font-size` step at
+    ≤380px, because `＋ Thêm hẹn giờ` is fourteen characters and half of a 320px row is not enough
+    for it at the shared button size. A wrapped label makes a *fixed* bar taller, which moves the
+    thing it was pinned to keep still.
+  * **The status line came with it.** `#tm-save-note` is the only thing that says *Đã lưu*, *Hãy
+    đăng nhập* or why a save was refused; left where the button used to be it would have been a
+    reply that needs scrolling to read, which reads as no reply at all. It sits **above** the row
+    inside the bar, and `:empty { display: none }` keeps the bar one row tall the rest of the time.
+  * **The row does not move when the note appears.** The bar is anchored by its bottom edge, so a
+    message grows it upwards. A button that jumps out from under the finger that just pressed it is
+    a misfire waiting to happen — on the retry the user makes because they think they missed.
+
+  The reserved padding under the bar (`7rem`) is sized for the bar **with** its status line, not
+  without: reserving for the short state traps the foot of the chain precisely when a message is on
+  screen saying something is wrong with it.
+
+  A borrowed chain hides the whole bar (`.tm.is-readonly .tm-addbar`), which now takes Save with it
+  — there is nothing to add to and nothing to save while the chain is not yours, and the copy button
+  in the banner is the only way forward.
 * Each timer's card carries its **closing sound** on one row between the total and the introduction:
   a `<select>` and a `▶` preview button. It is one line, so it goes above the introduction, which is
   the only field in a card that can run to several lines.
@@ -1651,7 +1679,21 @@ python tools\check_timer_closing_store.py            # the closing words through
 python tools\check_timer_favourites.py              # favourites through the database
 python tools\check_timer_stars.py                   # the star on the page (Playwright)
 py -3.11 tools\check_timer_share.py                 # sharing + read-only (zxing-cpp, Flask, Playwright)
+python tools\check_timer_savebar.py                 # the pinned Add/Save bar (Playwright)
 ```
+
+`check_timer_savebar.py` is geometry, not markup, because every way "put Save beside Add and fix it
+there" can go wrong is invisible in the template. It reads real rectangles from a real layout: that
+the two share a row and Save starts where Add ends; that the bar is one button tall (a wrapped label
+in a *fixed* bar moves the thing that was pinned to stay still, so it also measures `scrollWidth`
+against `clientWidth` at **320px in both languages** — `＋ Thêm hẹn giờ` is the long one); that with a
+twelve-timer chain Save is on screen before any scrolling and still at the *same* y after scrolling
+to the bottom; that the closing words are not trapped under the bar; and that the status line lives
+in the bar, takes no room while empty, and opens **above** the row without moving the buttons — a
+button that jumps out from under the finger that just pressed it invites a second, unintended press.
+It reserves against the bar's **tall** state on purpose: the padding under it has to cover the bar
+*with* a message showing, or the foot of the chain becomes unreachable exactly when something has
+gone wrong with it.
 
 `check_timer_share.py` is the one that **decodes the picture back**. A QR of the wrong link looks
 exactly like a QR of the right one, so it parses the SVG the server actually returns, rasterises it

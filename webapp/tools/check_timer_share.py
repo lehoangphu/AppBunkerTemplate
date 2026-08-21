@@ -140,7 +140,10 @@ def live(chain_id: str) -> None:
                     sound: document.querySelector(".tm-item-sound-select").disabled,
                     dials: getComputedStyle(document.querySelector(".tm-dial-steps")).display,
                     addBar: getComputedStyle(document.querySelector(".tm-addbar")).display,
-                    save: getComputedStyle(document.querySelector(".tm-save")).display,
+                    // The save button lives inside that bar now, so "is it on screen" is the only
+                    // honest question — `getComputedStyle().display` on a child of a hidden parent
+                    // still reports the child's own value.
+                    save: document.getElementById("tm-save").getClientRects().length > 0,
                     // A read-only box must not still be drawn as a box.
                     border: getComputedStyle(document.getElementById("tm-save-name")).borderTopColor,
                     // The parameter is cleaned from the address bar once the chain is open.
@@ -155,7 +158,7 @@ def live(chain_id: str) -> None:
                    state["label"], state["stepIntro"], state["sound"]],
                   [True, True, True, True, True, True])
             check("the dials, the add bar and Save are gone",
-                  [state["dials"], state["addBar"], state["save"]], ["none", "none", "none"])
+                  [state["dials"], state["addBar"], state["save"]], ["none", "none", False])
             check("a read-only box has no border", state["border"], "rgba(0, 0, 0, 0)")
             check("the link is cleaned out of the address bar", state["search"], "")
             check("the chain itself did arrive", state["steps"], len(STEPS))
@@ -173,12 +176,12 @@ def live(chain_id: str) -> None:
                     banner: !document.getElementById("tm-borrowed").hidden,
                     name: document.getElementById("tm-save-name").readOnly,
                     dials: getComputedStyle(document.querySelector(".tm-dial-steps")).display,
-                    save: getComputedStyle(document.querySelector(".tm-save")).display,
+                    save: document.getElementById("tm-save").getClientRects().length > 0,
                 })"""
             )
             check("a copy is editable again",
                   [after["banner"], after["name"], after["dials"], after["save"]],
-                  [False, False, "flex", "block"])
+                  [False, False, "flex", True])
             page.click("#tm-save-name")
             page.keyboard.type("!")
             # Where the caret lands after a click is the browser's business; that the keystroke
@@ -357,8 +360,10 @@ def main() -> int:
 
     check_true("a read-only box is drawn as text, not as a field",
                re.search(r"\.tm\.is-readonly[^{]*\.tm-input[^{]*\{[^}]*border-color: transparent", CSS, re.S))
-    check_true("the save block is gone while the chain is not yours",
-               re.search(r"\.tm\.is-readonly \.tm-save \{\s*display: none", CSS))
+    check_true("the save button is gone with the bar while the chain is not yours",
+               re.search(r"\.tm\.is-readonly \.tm-addbar[^{]*\{[^}]*display: none", CSS, re.S)
+               and re.search(r'class="tm-addbar"[^>]*>\s*<div class="tm-addbar-inner">', HTML, re.S)
+               and 'id="tm-save"' in HTML)
     check_true("the banner and the dialog survive being `hidden`",
                ".tm-borrowed[hidden]" in CSS and ".tm-share[hidden]" in CSS)
     check_true("the page has the banner and the share dialog",

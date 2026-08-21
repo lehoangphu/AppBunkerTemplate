@@ -145,16 +145,8 @@
         placeholder="Ví dụ: Đã xong toàn bộ chuỗi. Bạn đã làm rất tốt."></textarea>
     </section>
 
-    <!-- Saving is the end of the flow, so it is a real button with the same weight and colour as
-         Start rather than another line of text: by the time the chain is built, this is the only
-         thing left to do. The name it saves under was filled in at the top of the panel. -->
-    <div class="tm-save">
-      <div class="tm-save-actions">
-        <button type="button" class="tm-btn tm-btn-primary tm-btn-save" id="tm-save"
-          data-i18n="btn.save">Lưu chuỗi</button>
-        <span class="tm-note" id="tm-save-note" role="status" aria-live="polite"></span>
-      </div>
-    </div>
+    <!-- Saving used to end this panel, which meant scrolling the whole chain to reach it. It now
+         lives in the pinned bar at the bottom of the screen, beside "Thêm hẹn giờ" — see there. -->
   </section>
 
   <!-- Your chains: the ones this account saved, and the only ones it may change. Edit and delete
@@ -192,9 +184,24 @@
   </section>
 
   <!-- Pinned to the bottom of the screen, as the app was asked for: adding a timer is the one
-       action reached over and over while building a chain, and it must not scroll away. -->
+       action reached over and over while building a chain, and it must not scroll away. **Saving
+       now sits in the same bar, to the right of it.** It used to close the chain panel, below the
+       list, the closing words and everything else — so on any chain worth saving it was off screen,
+       and finishing meant scrolling past the whole thing to find the button. Add and Save are the
+       two things done to a chain being built, so they belong in the one bar that never moves.
+
+       The status line lives here too rather than beside the old button: it is what says "Đã lưu",
+       "cần đăng nhập" or why a save was refused, and a message pinned under a button that is always
+       visible is a message that is always read. It collapses when empty, so the bar is one row. -->
   <div class="tm-addbar">
-    <button type="button" class="tm-btn tm-btn-add" id="tm-add" data-i18n="btn.add">＋ Thêm hẹn giờ</button>
+    <div class="tm-addbar-inner">
+      <p class="tm-note tm-addbar-note" id="tm-save-note" role="status" aria-live="polite"></p>
+      <div class="tm-addbar-actions">
+        <button type="button" class="tm-btn tm-btn-add" id="tm-add" data-i18n="btn.add">＋ Thêm hẹn giờ</button>
+        <button type="button" class="tm-btn tm-btn-primary tm-btn-save" id="tm-save"
+          data-i18n="btn.save">Lưu chuỗi</button>
+      </div>
+    </div>
   </div>
 
   <!-- Sharing a chain: the link as a QR code to point a phone at, and the same link as text with a

@@ -13,8 +13,11 @@
 .tm {
   width: min(var(--measure), 100%);
   margin: 0 auto;
-  /* Room for the pinned add bar, so the last timer in a long chain is never trapped underneath it. */
-  padding-bottom: calc(5.5rem + var(--safe-bottom));
+  /* Room for the pinned action bar, so the last timer in a long chain is never trapped underneath
+     it. Sized for the bar carrying its status line as well as its two buttons — the bar grows
+     upwards when a message appears, and the reserved space has to be the taller of the two states
+     or the foot of the chain is unreachable exactly when something has just gone wrong. */
+  padding-bottom: calc(7rem + var(--safe-bottom));
 }
 
 .tm-langbar {
@@ -667,13 +670,7 @@ body.tm-fullscreen-open {
   font-size: 1rem;
 }
 
-/* --- Saving --------------------------------------------------------------- */
-
-.tm-save {
-  margin-top: 1.4rem;
-  border-top: 1px solid var(--line);
-  padding-top: 0.9rem;
-}
+/* --- Library headings ----------------------------------------------------- */
 
 .tm-lib-heading {
   margin: 1.4rem 0 0.4rem;
@@ -720,24 +717,6 @@ body.tm-fullscreen-open {
   color-scheme: light dark;
   width: 100%;
   box-sizing: border-box;
-}
-
-/* Save is the last thing that happens on this panel, so it gets a line of its own and the full
-   width: a button that has to compete for a row with its own status note reads as a link, which is
-   exactly what it used to look like. The note moves underneath, where it is still announced. */
-.tm-save-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.5rem;
-  margin-top: 0.6rem;
-}
-
-/* .tm-btn-primary carries `flex: 1 1 auto` for the Start/Reset row; in this column that would let
-   the button grow taller than its content, so the save button pins its own size. */
-.tm-btn-save {
-  flex: 0 0 auto;
-  width: 100%;
 }
 
 .tm-note-warn {
@@ -827,8 +806,12 @@ body.tm-fullscreen-open {
   gap: 0.4rem;
 }
 
-/* --- The pinned add bar --------------------------------------------------- */
+/* --- The pinned action bar ------------------------------------------------ */
 
+/* Add *and* Save. Save used to end the chain panel, which put it under the list, the closing words
+   and everything else — on any chain long enough to be worth saving it was off screen, so finishing
+   meant scrolling past the whole chain to find the button. Both are things done to the chain being
+   built, so both are pinned. */
 .tm-addbar {
   position: fixed;
   left: 0;
@@ -844,9 +827,51 @@ body.tm-fullscreen-open {
   border-top: 1px solid var(--line);
 }
 
-.tm-btn-add {
+/* The bar spans the screen so its background does; its contents line up with the page column. */
+.tm-addbar-inner {
   width: min(var(--measure), 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.tm-addbar-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+
+/* The save status sits above the row rather than beside the button, because beside it there is no
+   room for a sentence. `:empty` is what keeps the bar one row tall the rest of the time — a
+   reserved blank line would push the buttons up for a message that is usually not there. */
+.tm-addbar-note {
+  margin: 0;
+  text-align: center;
+}
+
+.tm-addbar-note:empty {
+  display: none;
+}
+
+/* Two equal halves. `flex-basis: 0` rather than `auto` so the longer Vietnamese label on Add cannot
+   take the row and squeeze Save into two lines. */
+.tm-btn-add,
+.tm-addbar .tm-btn-save {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  padding-inline: 0.7rem;
   font-weight: 600;
+}
+
+/* "＋ Thêm hẹn giờ" is fourteen characters, and on the narrowest phones half a row is not enough for
+   it at the shared button size. Shrinking the pair is better than letting one of them wrap: a
+   two-line button in a fixed bar moves the bar, and the bar is the thing that must not move. */
+@media (max-width: 380px) {
+  .tm-addbar .tm-btn {
+    font-size: 0.85rem;
+    padding-inline: 0.5rem;
+  }
 }
 
 /* --- Somebody else's chain: read-only ------------------------------------- */
@@ -935,15 +960,13 @@ body.tm-fullscreen-open {
 }
 
 /* The dials keep their numbers — those are what the chain *is* — and lose the buttons that change
-   them. Hidden rather than dimmed: a disabled +/− on every row is six dead controls per timer. */
+   them. Hidden rather than dimmed: a disabled +/− on every row is six dead controls per timer.
+
+   The whole action bar goes with them, which now takes Save away too: nothing here can be added to
+   and nothing can be saved while the chain is not yours. The copy button in the banner is the only
+   way forward, and a Save that answers with an error is not a second one. */
 .tm.is-readonly .tm-dial-steps,
 .tm.is-readonly .tm-addbar {
-  display: none;
-}
-
-/* Nothing to save while the chain is not yours: the copy button in the banner is the only way
-   forward, and a Save that answers with an error is not a second one. */
-.tm.is-readonly .tm-save {
   display: none;
 }
 
