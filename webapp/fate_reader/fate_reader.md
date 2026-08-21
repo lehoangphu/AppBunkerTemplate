@@ -11039,3 +11039,219 @@ the captured text is what proves the reading changed.
 with 49 unanchored lines on 2.5's health vocabulary. Measured identical on the parent commit through
 a clean worktree, so it is pre-existing and outside this pass; it is in `findings.json`.
 
+## 1.4 read bottom-up — the architecture tier, and an order that was an accident of ASCII
+
+The instruction: *"hiện app đang bắt đầu quá nhiều từ các cấu trúc cục bộ như Kình–Đà giáp,
+Khôi–Việt giáp, Không–Kiếp giáp, trong khi chưa giúp người dùng nhìn thấy kiến trúc chính tinh lớn
+của toàn lá số"* — and read 1.4 as a hierarchy: **kiến trúc lớn → cấu trúc cục bộ → modifier**.
+
+### The root cause is one `sort` key, and it was never a decision
+
+1.4's order came from :func:`composition.CompositionContext.claims_for`:
+
+```python
+out.sort(key=lambda c: (c.kind, c.text_vi, c.claim_id))     # composition.py
+```
+
+`kind` is the **internal ontology enum name**, so the section was ordered alphabetically by an
+identifier no reader will ever see:
+
+```
+DESCRIPTIVE_CONFIGURATION  <  FLANKED_BRANCH  <  PALACE_STATE  <  PATTERN  <  STAR_FAMILY  <  VOID_POSITION
+```
+
+`D` sorts first, so **every chart the app has ever produced opened 1.4 with a per-pair giáp
+geometry**, and the branch-level restatement of that same giáp (`FLANKED_BRANCH`) came second. The
+reference chart opened on *"Kình Dương – Đà La tạo thế giáp tại cung Thiên Di (Ngọ)"* and never said
+what the chart is built out of. Nothing chose that; it fell out of the alphabet, which is also why
+it was never going to correct itself.
+
+The other half is that the whole-chart architecture **could not** appear. The two chính tinh sets
+are `STAR_FAMILY`, which is `DIAGNOSTIC_ONLY` (`reportability.CONCEPT_OVERRIDES` and
+`DEFAULT_BY_ONTOLOGY`), and `RELEVANCE_POLICY_S27` withholds standing approval from star families.
+They are detected on every chart and filtered at `section4.py` and again at `composition.py`.
+
+### Position, not presence — the constraint that shaped the whole design
+
+`SAT_PHA_THAM_FAMILY`'s own registry note is the reason this is not simply "un-gate the star
+families":
+
+> *"Phát hiện quan trọng nhất của S2.5: một phép dò đúng trên MỌI lá số không phải một phép dò."*
+
+Sát Phá Tham are in tam hợp on **every** chart by construction. "This chart has Sát Phá Tham" is
+information-free, and an architecture block that announced it would be exactly the non-detector that
+note warns about. What varies chart to chart — and what the brief actually asks for — is **where
+each set sits**: which system holds Mệnh, which holds the Mệnh–Quan–Tài tam hợp, what answers from
+Thiên Di, where Thân falls, and how far each set reaches across the board.
+
+### `architecture.py` — a downstream read model, not a new detector
+
+`MajorChartArchitecture` follows `foundation.NatalFoundationContext`'s shape: a frozen dataclass of
+facets that hold **fact ids, never copied values**, built by a pure function over `chart`, uncached
+(one pass over placement facts the snapshot already built; a separately-keyed cache is a second
+thing that can disagree with the chart).
+
+Four limits are load-bearing, and each answers a line of the brief:
+
+| Limit | How it is enforced |
+| ----- | ------------------ |
+| Recreates no calculation | Placement from `canon.star_position_facts`; the tam hợp and xung chiếu are read off the palace objects, which already carry `tamHopPalaces` / `xungBranchName`. No geometry is re-derived. |
+| Mints no membership | Sets are read from `patterns.DEFINITIONS` (the existing `_chinh_tinh_group` records), so a star cannot belong here to a set it does not belong to there. |
+| Invents no fourth set | Liêm Trinh, Cự Môn and Thái Dương belong to no declared set. They are named individually with **no** set, and recorded in the `unassigned` facet. |
+| Never says *cách* | Every rendering says **bộ** — a set of stars. The ontology classification is untouched: `STAR_FAMILY` stays `STAR_FAMILY`, still `DIAGNOSTIC_ONLY`, and nothing was reclassified to a named cách. |
+
+It states no verdict, the same limit `structure_gloss` already works under: geometry and place. Its
+`completeness` is `FACT_ONLY` on every chart, deliberately — every statement it supports is a
+placement, and no placement carries a sourced *meaning* on this ruleset. `COMPLETE` would claim an
+interpretation layer that does not exist.
+
+One rendering subtlety worth keeping: a seat can hold one star that is in a set and one that is not
+(Thái Âm – Thái Dương at Mệnh). The suffix is then *"có sao thuộc bộ …"* rather than *"thuộc bộ …"*,
+because the shorter form quietly enrols Thái Dương in a set the registry never puts it in.
+
+### The tiers replace the accident — `user_reading._STRUCTURE_TIER`
+
+```
+1  kiến trúc lớn      MajorChartArchitecture
+2  cấu trúc cục bộ    PATTERN → STAR_FAMILY → PALACE_STATE → DESCRIPTIVE_CONFIGURATION
+3  modifier           FLANKED_BRANCH → VOID_POSITION
+```
+
+The sort is **stable**, so within a tier the existing claim order is untouched: this changes what
+leads 1.4 and removes nothing. Tứ Hóa, Tuần/Triệt, độ sáng, Tràng Sinh and Không/Kiếp keep exactly
+the roles they had — brightness rides along on the star it belongs to, and Tuần/Triệt stay tier 3.
+
+The architecture lines are prepended into the **same** `items` / `entries` the page, the payload and
+the PDF all read, rather than shipped as a fourth parallel field, so the three surfaces cannot open
+the section with different sentences. `patternOverview.architecture` carries them separately for
+anything that wants the tier on its own.
+
+### 1.4 before and after, on the reference chart (6/5/1987 10h, nữ)
+
+```
+BEFORE                                                     AFTER
+1. Kình Dương – Đà La tạo thế giáp tại cung Thiên Di (Ngọ) 1. Cung Mệnh (Tý) do Thiên Phủ Miếu –
+2. Thiên Khôi – Thiên Việt … tại cung Phu Thê (Tuất)          Vũ Khúc Vượng tọa thủ (thuộc bộ Tử Phủ Vũ Tướng).
+3. Địa Không – Địa Kiếp … tại cung Nô Bộc (Tỵ)             2. Cùng tam hợp với Mệnh: Quan Lộc (Thìn) có Thiên
+4. Kình Dương – Đà La giáp địa chi Ngọ                        Tướng Vượng – Tử Vi Vượng …; Tài Bạch (Thân) …
+5. Thiên Khôi – Thiên Việt giáp địa chi Tuất               3. Đối diện qua xung chiếu là cung Thiên Di (Ngọ)
+6. Địa Không – Địa Kiếp giáp địa chi Tỵ                       với Thất Sát Miếu (thuộc bộ Sát Phá Tham).
+                                                           4. Thân cư Phu Thê (Tuất) với Phá Quân Đắc.
+                                                           5. Trên toàn lá số, bộ Tử Phủ Vũ Tướng nằm
+                                                              ở Mệnh và Quan Lộc.
+                                                           6. Bộ Sát Phá Tham nằm ở Phúc Đức, Thiên
+                                                              Di và Phu Thê.
+                                                           7. Bộ Cơ Nguyệt Đồng Lương nằm ở Phụ Mẫu,
+                                                              Điền Trạch, Nô Bộc và Huynh Đệ.
+                                                           8–13. the six lines on the left, unchanged,
+                                                              in tiers 2 and 3
+```
+
+The lede moved with it: *"Những bộ sao và thế giáp có mặt trên lá số này"* → *"Lá số này được dựng
+trên những hệ chính tinh nào, rồi tới các cấu trúc và thế giáp có mặt."*
+
+#### One sentence per set, and the lint was right to insist
+
+The reach originally shipped as a single line joining all three sets with semicolons. That is
+**three or more semicolon-separated rows**, which is exactly the engine's plain-summary shape
+`user_copy.is_technical_list` exists to keep out of a reader-facing level — and
+`check_fate_reader_user_reading.py`'s check 42 caught it as `technical-list` in
+`patternOverview.items[4]`, on all 60 charts of its sweep.
+
+The lint was not being pedantic. The joined form read as a dump *of the board* rather than as a
+sentence *about the chart*, which is the precise failure mode this whole section was being fixed
+for. One sentence per set, with a Vietnamese `a, b và c` list rather than comma-joined fragments,
+reads properly and passes: **0 unexplained hits**.
+
+### 2.x gets context, and cannot become a second copy of 1.4
+
+§3's rule — **one idea has one home** — decides the shape. 1.4 owns the architecture. An axis node
+carries `architectureContext`: `MajorChartArchitecture.axis_line()` restricted to *that axis's own
+palaces*, under its own label (`ARCHITECTURE_CONTEXT_TITLE`), kept **beside** the axis reading rather
+than merged into it. Merging would put the same sentences under two owners and the layout audit
+would be right to complain.
+
+On the reference chart the five axes get exactly their own seats, and 2.5 correctly gets **nothing**
+because no load-bearing seat lands on Tật Ách:
+
+```
+2.1  Mệnh có Thiên Phủ Miếu – Vũ Khúc Vượng.
+2.2  Quan Lộc có Thiên Tướng Vượng – Tử Vi Vượng; Thiên Di có Thất Sát Miếu.
+2.3  Tài Bạch có Liêm Trinh Vượng.
+2.4  Phu Thê có Phá Quân Đắc.
+2.5  (none)
+```
+
+### Named configurations deliberately **not** added
+
+The brief named four candidates and said not to productionize doctrine without grounding. All four
+were audited and **none was added**:
+
+| Candidate | Finding | Decision |
+| --------- | ------- | -------- |
+| Cự Cơ | No V2 concept. The only rule touching Thiên Cơ + Cự Môn is `CO_CU_MAO_NATAL_KHOA_KY_TRIET_DIEN`, `DISABLED_PENDING_DOCTRINE` since 2026-08-18 for want of an edition-locked source | not added |
+| Hỏa Tham | Zero occurrences anywhere in the codebase — not declared, not detected | not added |
+| Lộc–Quyền giáp Mệnh | No flank concept. Nearest is `TAM_KY_GIA_HOI_FAMILY`, `PATTERN_FAMILY` / `STATUS_METADATA_ONLY`, never detectable; its children are `TRANSFORMATION_PATTERN`, which S2.6 forbids being `STATUS_ACTIVE` | not added |
+| Quân Thần Khánh Hội | Zero occurrences anywhere | not added |
+
+Adding any of them would have meant minting doctrine this ruleset has no source for, which is the
+one thing `FR_CROSS_SOURCE_SYNTHESIS_2.1` exists to forbid.
+
+### Semantic freeze holds, and it was measured rather than asserted
+
+`semanticSnapshotId` and `provenanceHash` are **bit-identical** before and after on three charts,
+checked by computing them on this tree and again with the change stashed:
+
+```
+(6,5,1987,10,nữ)    463fe46fbe7009b7 / 0a16e798eabf3520   identical
+(14,2,1990,3,nam)   866a9ea753933519 / 0a16e798eabf3520   identical
+(29,11,1975,23,nữ)  6ad8c580695876ee / 0a16e798eabf3520   identical
+```
+
+Nothing in the ontology, the registry, the detectors, `reportability` or the claim gates changed.
+The whole change is downstream of the claim set.
+
+### The guard — `tools/check_fate_reader_14_architecture.py`
+
+Offline, no server and no model. Six charts, chosen so nothing can be true only of the canary: a
+Mệnh held by each of the three sets, a vô chính diệu opposition, a Thân sitting on Mệnh. It prints
+1.4 as a reader meets it and asserts the architecture tier leads, that it names the Mệnh **seat**
+(position, not presence), that no line says *cách*, that no line carries a verdict word, that the
+claim tiers are non-decreasing and no structure renders after a modifier, and that `completeness` is
+`FACT_ONLY`.
+
+Asserting the tiering directly is the point: an order that is an accident of ASCII drifts back the
+moment an ontology type is added whose name happens to sort early, and nothing would notice.
+
+### Regression
+
+| Script | Result |
+| ------ | ------ |
+| `check_fate_reader_14_architecture.py` | **6/6 charts** — new |
+| `check_fate_reader_user_reading.py` | **64/64**, and check 48's **60/60 charts clean** |
+| `check_fate_reader_reading_v2.py` | **83/83** |
+| `fate_reader_v2_semantic_freeze.py` | `SEMANTIC_FREEZE_HELD` — `semanticDrift 0`, `canonicalDrift 0` |
+| `fate_reader_reading_v2_layout_audit.py` | `READING_V2_LAYOUT_READY_FOR_REVIEW`, 0 orphans, 0 numbering collisions, `patterns` still homed at 1.4 |
+| `check_fate_reader_synthesis_priority.py` | 21/21 |
+| `check_fate_reader_deep_interpretation.py` | 26/26 |
+| `check_fate_reader.py` | passes with `FATE_READER_NEW_FRAMEWORK` **unset**, which is what it asserts |
+| `check_fate_reader_board.py`, `fate_reader_priority_audit.py` | pass |
+| `check_fate_reader_domain_projection.py` | fails — **and fails identically on baseline with this change stashed**. Pre-existing: *"most of 2.5 is written in health vocabulary :: 49 unanchored line(s) over 14 charts"*. Not touched here. |
+| `fate_reader_claim_containment.py` | needs a `final_new_framework.pdf` produced by an earlier step; a missing input, not a result |
+| `fate_reader_v2_cutover_acceptance.py` | needs a running server + Playwright; not run offline |
+
+The layout audit is the one worth calling out, because it is what proves 2.x took **context** and
+not content: `patterns` is still homed at 1.4 with `orphan: false`, and the audit reports **zero**
+orphans and zero numbering collisions across the whole structure.
+
+### Known gaps, recorded rather than closed
+
+- **Three chính tinh belong to no declared set** (Liêm Trinh, Cự Môn, Thái Dương). They render by
+  name with no set. Whether the product wants a fourth declared set — *Cự Nhật* is the usual
+  candidate — is a doctrine decision with a source requirement, not a presentation one.
+- **`architectureContext` is on the axis payload but nothing renders it yet.** The seam is
+  deliberate and the shape is settled; where it should appear on the axis card is a design decision
+  left for review.
+- **The architecture tier states placement only.** What a system holding Mệnh *means* still needs a
+  named rule, and this ruleset has none — which is why `completeness` is `FACT_ONLY` and why 1.4's
+  note (*"không phải xếp hạng hơn kém"*) is still exactly true.

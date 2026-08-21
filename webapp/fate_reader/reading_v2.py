@@ -60,6 +60,7 @@ from dataclasses import dataclass, field
 
 from . import bazi_reading
 from . import board
+from . import architecture
 from . import cards as cards_mod
 from . import composition
 from . import composition_registry as cr
@@ -386,6 +387,15 @@ CTA_DEEP = cards_mod.CTA_DEEP
 CTA_PALACES = "Các cung liên quan"
 CTA_BAZI = "Đào sâu bằng Bát Tự"
 CTA_TECHNICAL = "Xem cơ sở kỹ thuật"
+
+#: §3 again, applied to the architecture: **one idea has one home.**
+#:
+#: 1.4 owns the chart's architecture. An axis gets only the part of it that lands on the palaces that
+#: axis actually reads, under its own label, and it is deliberately kept *beside* the axis reading
+#: rather than merged into it. Merging would put the same sentences in two owners and make the
+#: layout audit right to complain; restating the whole of 1.4 here is exactly what the brief asked
+#: not to happen.
+ARCHITECTURE_CONTEXT_TITLE = "Vị trí trong kiến trúc lá số"
 
 NODE_AXIS = "axis"
 NODE_PALACE = "palace"
@@ -1116,6 +1126,13 @@ def _part_2(chart: dict, reading: ur.UserReading, axes: dict, bazi_cards: dict,
     explore: list[dict] = []
     said = said if said is not None else {}
 
+    # Built once for the whole part: it is a pure read over placement facts, and building it per
+    # axis would be five identical passes over the same board.
+    try:
+        arch = architecture.build(chart)
+    except architecture.BUILD_ERRORS:
+        arch = None
+
     for axis_id in ps.AXIS_IDS:
         axis = axes[axis_id]
         meta = AXIS_META[axis_id]
@@ -1166,8 +1183,12 @@ def _part_2(chart: dict, reading: ur.UserReading, axes: dict, bazi_cards: dict,
                 thuc_hanh=axis.practical_expression,
                 noi_gon=axis.summary_lines,
             ),
-            "tensionsTitle": "Mâu thuẫn / điều kiện biểu hiện",
-            # §22's tensions and §5's conditions of expression — both are readings. What used to be
+            "architectureContextTitle": ARCHITECTURE_CONTEXT_TITLE,
+            # Context, never content: the seats this axis's own palaces hold, and nothing else of
+            # 1.4. Empty when none of them seats a chính tinh, which is an answer rather than a gap.
+            "architectureContext": (arch.axis_line(frame.detail_palaces or frame.palaces)
+                                    if arch is not None else ""),
+            "tensionsTitle": "Mâu thuẫn / điều kiện biểu hiện",            # §22's tensions and §5's conditions of expression — both are readings. What used to be
             # appended here, ``axis.conditions``, is not: every one of those sentences explains how
             # to read a palace rather than what this chart says, so the block that promised the
             # reader a contradiction was delivering four lines of methodology instead (§24). They

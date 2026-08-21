@@ -48,7 +48,9 @@ engine, under a named rule with a source, where the audit can see it.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import logging
 
+from . import architecture
 from . import bazi as bazi_mod
 from . import bazi_reading
 from . import cards as cards_mod
@@ -66,6 +68,8 @@ from . import synthesis
 from . import topic_narrative
 from . import user_copy
 from . import vocabulary as vocab
+
+_log = logging.getLogger(__name__)
 
 MODE_USER = "USER_READING_MODE"
 MODE_AUDIT = "AUDIT_TECHNICAL_MODE"
@@ -764,6 +768,38 @@ def _structure_bullets(subs) -> list[str]:
     return _dedupe(out)
 
 
+#: §1.4 reads **top-down**, and this table is what makes it do so.
+#:
+#: The order used to be an accident. :func:`composition.CompositionContext.claims_for` sorts by
+#: ``(kind, text_vi, claim_id)`` — alphabetically by the internal ontology enum name — so
+#: ``DESCRIPTIVE_CONFIGURATION`` led every chart ever produced, purely because ``D`` sorts before
+#: ``F``, ``P``, ``S`` and ``V``. A reader met "Kình Dương – Đà La tạo thế giáp tại cung Thiên Di"
+#: before anything had told them what the chart is built out of.
+#:
+#: The three tiers are the reading hierarchy, not a ranking of importance within a tier:
+#:
+#: 1. **the chart's major architecture** — which chính tinh systems hold the load-bearing seats;
+#: 2. **local structures the product is allowed to recognise** — named patterns first, then the
+#:    palace states, then the descriptive geometries that carry no name in any source;
+#: 3. **modifiers** — the branch-level restatement of a flank, and Tuần/Triệt.
+#:
+#: Sorting is **stable**, so within a tier the existing claim order is preserved exactly. This
+#: changes what leads 1.4; it does not reorder anything inside a tier and it removes nothing.
+TIER_ARCHITECTURE = 0
+TIER_STRUCTURE = 1
+TIER_MODIFIER = 2
+
+_STRUCTURE_TIER: dict[str, tuple[int, int]] = {
+    # kind -> (tier, rank within tier)
+    "PATTERN": (TIER_STRUCTURE, 0),
+    "STAR_FAMILY": (TIER_STRUCTURE, 1),
+    "PALACE_STATE": (TIER_STRUCTURE, 2),
+    "DESCRIPTIVE_CONFIGURATION": (TIER_STRUCTURE, 3),
+    "FLANKED_BRANCH": (TIER_MODIFIER, 0),
+    "VOID_POSITION": (TIER_MODIFIER, 1),
+}
+
+
 def _structure_claims(claims) -> list:
     """The claims 1.4 is built from, deduplicated by the clause they render as.
 
@@ -777,12 +813,17 @@ def _structure_claims(claims) -> list:
     meaning — both spellings stay in ``trace.claimIds``, which is where an audit looks — and the
     surviving line names the identical stars, geometry and place. Left in, 1.4 showed six lines for
     three structures and the reader had no way to tell that half the section was an echo.
+
+    Then ordered by :data:`_STRUCTURE_TIER`, so the section reads general-before-local rather than in
+    alphabetical-enum order. The sort is stable, so it re-tiers the list without disturbing it, and
+    it runs **after** the §23 suppression: de-duplicating and then ranking keeps the two decisions
+    independent, where ranking first would leave the tier of a line that is about to be dropped
+    deciding where its survivor sits.
     """
     kept: list = []
     seen: set[str] = set()
     for claim in claims:
-        if claim.kind not in ("DESCRIPTIVE_CONFIGURATION", "STAR_FAMILY", "PATTERN",
-                              "PALACE_STATE", "FLANKED_BRANCH", "VOID_POSITION"):
+        if claim.kind not in _STRUCTURE_TIER:
             continue
         head = _clean(claim.text_vi).split(" — ")[0].strip()
         if not head or head in seen:
@@ -792,9 +833,10 @@ def _structure_claims(claims) -> list:
 
     flank_index = structure_gloss.palace_flank_index(
         (c.kind, _clean(c.text_vi).split(" — ")[0].strip()) for c in kept)
-    return [c for c in kept
-            if not structure_gloss.restates_palace_flank(
-                c.kind, _clean(c.text_vi).split(" — ")[0].strip(), flank_index)]
+    surviving = [c for c in kept
+                 if not structure_gloss.restates_palace_flank(
+                     c.kind, _clean(c.text_vi).split(" — ")[0].strip(), flank_index)]
+    return sorted(surviving, key=lambda c: _STRUCTURE_TIER.get(c.kind, (TIER_MODIFIER, 9)))
 
 
 def restated_structures(claims) -> list[dict]:
@@ -806,8 +848,7 @@ def restated_structures(claims) -> list[dict]:
     kept: list = []
     seen: set[str] = set()
     for claim in claims:
-        if claim.kind not in ("DESCRIPTIVE_CONFIGURATION", "STAR_FAMILY", "PATTERN",
-                              "PALACE_STATE", "FLANKED_BRANCH", "VOID_POSITION"):
+        if claim.kind not in _STRUCTURE_TIER:
             continue
         head = _clean(claim.text_vi).split(" — ")[0].strip()
         if not head or head in seen:
@@ -1822,25 +1863,51 @@ def _foundation_compact(report: dict, ctx, chart: dict) -> dict:
     }
 
 
-def _pattern_overview(report: dict, ctx) -> dict:
+def _pattern_overview(report: dict, ctx, chart: dict | None = None) -> dict:
     """§17 — natural wording only. Never an ontology type name.
+
+    Reads **top-down**: the chart's major architecture first, then the local structures the product
+    is allowed to recognise, then the modifiers. See :data:`_STRUCTURE_TIER` for why the previous
+    order was an accident and what the three tiers are.
 
     ``items`` is the bare structure clause and ``entries`` is the same list with one explanatory
     sentence each. Both ship, because they answer different questions: a collapsed face wants the
     shortest honest form of "what is on this chart", while the opened section is where a reader
     asks what *giáp* or *vô chính diệu* actually describes. See :mod:`structure_gloss` for what
     that sentence is allowed to say — geometry and place, never a verdict.
+
+    The architecture lines obey exactly that same limit. :mod:`architecture` states which chính tinh
+    system holds which seat and nothing about what it portends, so the tier that now leads the
+    section is held to the standard the rest of it was already held to.
     """
     section, subs = _subsections(report, cr.SECTION_PATTERNS_AND_HIGHLIGHTS, ())
     claims = _claims(ctx, subs)
     entries = _structure_entries(claims)
+
+    # Tier 1. Prepended into the same ``items``/``entries`` the page, the payload and the PDF all
+    # read, rather than shipped as a fourth parallel field — one list means the three surfaces
+    # cannot start the section with different sentences.
+    arch_lines: tuple[str, ...] = ()
+    if chart:
+        try:
+            arch_lines = architecture.build(chart).lines()
+        except architecture.BUILD_ERRORS:
+            # A chart this read model cannot parse must cost the reader the architecture tier, never
+            # the section: 1.4 without its opening paragraph is the section as it shipped yesterday.
+            _log.exception("fate_reader: major chart architecture unavailable")
+            arch_lines = ()
+    arch_entries = [{"text": line, "meaning": "", "line": line} for line in arch_lines]
+
+    entries = arch_entries + entries
     items = [entry["text"] for entry in entries]
     return {
         "id": "patterns",
         "title": "Cấu trúc nổi bật",
-        "lede": "Những bộ sao và thế giáp có mặt trên lá số này.",
+        "lede": ("Lá số này được dựng trên những hệ chính tinh nào, rồi tới các cấu trúc "
+                 "và thế giáp có mặt."),
         "items": items,
         "entries": entries,
+        "architecture": list(arch_lines),
         "note": ("Đây là mô tả cấu trúc có mặt, không phải xếp hạng hơn kém."
                  if items else "Lá số này chưa ghi nhận cấu trúc nổi bật nào đủ cơ sở để nêu."),
         "trace": {"claimIds": [c.claim_id for c in claims],
@@ -2280,7 +2347,7 @@ def build(chart: dict, *, year: int | None = None, decade_index: int | None = No
         core_profile=core_profile,
         primary_topic_cards=primary_cards,
         secondary_topics=secondary_cards,
-        pattern_overview=_pattern_overview(doc, ctx),
+        pattern_overview=_pattern_overview(doc, ctx, chart),
         foundation_compact=_foundation_compact(doc, ctx, chart),
         decade_timeline=timeline,
         current_decade=current_decade,
