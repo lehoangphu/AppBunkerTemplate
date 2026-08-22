@@ -83,6 +83,8 @@ def register_api(bp) -> None:
             voice=voice.is_enabled(),
             voiceMaxChars=voice.MAX_CHARS,
             voiceResources=voice.resources_status(),
+            voiceOptions=voice.voice_options(),
+            voiceDefaults={lang: voice.voice_for(lang) for lang in voice.LOCALES},
             # The reading-speed steps the +/− control moves through, and what each one is shown as.
             # Published rather than hard-coded in the client for the reason every other ceiling here
             # is: the server is what actually honours them, so a client that invented its own would
@@ -94,12 +96,13 @@ def register_api(bp) -> None:
 
     @bp.route("/api/tts")
     def tts():
-        """One spoken line as MP3, in the interface language.
+        """One spoken line as MP3, in the interface language and selected voice.
 
         A `GET` with the text in the query on purpose: the browser's own HTTP cache then replays a
         repeated announcement with no request at all, which is what makes the second run of a chain
         speak instantly. `text` is capped and the language and style are validated against fixed
-        sets, so nothing a caller sends reaches the upstream API unchecked.
+        sets, so nothing a caller sends reaches the upstream API unchecked. ``voice`` is checked
+        against :mod:`timer.voice`'s allowlist and otherwise falls back to the configured default.
         """
         text = (request.args.get("text") or "").strip()
         if not text:
@@ -111,7 +114,7 @@ def register_api(bp) -> None:
             return _error("unavailable", "Speech is not configured.", 503)
         try:
             audio = voice.say(text, request.args.get("lang"), request.args.get("style"),
-                              request.args.get("speed"))
+                              request.args.get("speed"), request.args.get("voice"))
         except voice.VoiceError as exc:
             return _error("speech_failed", str(exc), 502)
         response = current_app.response_class(audio, mimetype=voice.AUDIO_MIME)

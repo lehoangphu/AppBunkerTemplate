@@ -545,6 +545,26 @@
   justify-content: center;
 }
 
+.tm-voice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin: 0.7rem 0 0;
+}
+
+.tm-voice-label {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.tm-voice-select {
+  min-height: 2.75rem;
+  max-width: 65%;
+  padding: 0.35rem 0.5rem;
+  font-size: 1rem;
+}
+
 .tm-textarea {
   /* 16px minimum, like every other input on the platform: a smaller one makes iOS zoom on focus
      even though the viewport is locked. `font: inherit` above would otherwise give a textarea the

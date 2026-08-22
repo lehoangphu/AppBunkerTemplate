@@ -10,6 +10,7 @@
 
   const BASE = "/timer";
   const LANG_KEY = "timer-lang";
+  const VOICE_KEY = "timer-voice-";
   const CHAIN_KEY = "timer-chain";
   const INTRO_KEY = "timer-intro";
   const CLOSING_KEY = "timer-closing";
@@ -97,6 +98,7 @@
       "speed.slower": "Đọc chậm hơn",
       "speed.faster": "Đọc nhanh hơn",
       "speed.hint": "Áp dụng cho lời giới thiệu chung và lời giới thiệu của từng hẹn giờ.",
+      "voice.label": "Giọng đọc",
       "chain.empty": "Chưa có hẹn giờ nào. Nhấn “Thêm hẹn giờ” để bắt đầu.",
       "chain.total": "Tổng cộng: {time} · {n} hẹn giờ",
       "step.default": "Hẹn giờ {n}",
@@ -220,6 +222,7 @@
       "speed.slower": "Read more slowly",
       "speed.faster": "Read faster",
       "speed.hint": "Applies to the chain's introduction and to each timer's own.",
+      "voice.label": "Reading voice",
       "chain.empty": "No timers yet. Press “Add timer” to start.",
       "chain.total": "Total: {time} · {n} timers",
       "step.default": "Timer {n}",
@@ -399,6 +402,8 @@
   const speedRunValue = document.getElementById("tm-speed-run-value");
   const speedRunDown = document.getElementById("tm-speed-run-down");
   const speedRunUp = document.getElementById("tm-speed-run-up");
+  const voiceSetupBox = document.getElementById("tm-voice-setup");
+  const voiceSelect = document.getElementById("tm-voice-select");
 
   const tabs = {
     chain: { btn: document.getElementById("tm-tab-chain"), panel: document.getElementById("tm-panel-chain") },
@@ -1507,12 +1512,65 @@
   let serverVoice = false;
   let serverVoiceFailedAt = 0;
   let voiceSource = null;
+  let voiceOptions = {};
+  let voiceDefaults = {};
+  let selectedVoices = {};
   const voiceCache = new Map();
 
   function serverVoiceReady() {
     return serverVoice
       && !!audioCtx
       && (Date.now() - serverVoiceFailedAt) > VOICE_STANDDOWN_MS;
+  }
+
+  function storedVoice(lang) {
+    try {
+      return window.localStorage.getItem(VOICE_KEY + lang) || "";
+    } catch (_e) {
+      return "";
+    }
+  }
+
+  function renderVoiceSelect() {
+    if (!voiceSetupBox || !voiceSelect) {
+      return;
+    }
+    const options = Array.isArray(voiceOptions[lang]) ? voiceOptions[lang] : [];
+    voiceSetupBox.hidden = !serverVoice || options.length < 2;
+    voiceSelect.innerHTML = "";
+    options.forEach(function (option) {
+      if (!option || !option.id) {
+        return;
+      }
+      const item = document.createElement("option");
+      item.value = option.id;
+      const labels = option.label || {};
+      item.textContent = labels[lang] || labels.en || option.id;
+      voiceSelect.appendChild(item);
+    });
+    if (!options.length) {
+      return;
+    }
+    const valid = options.some(function (option) { return option.id === selectedVoices[lang]; });
+    if (!valid) {
+      selectedVoices[lang] = storedVoice(lang) || voiceDefaults[lang] || options[0].id;
+    }
+    voiceSelect.value = selectedVoices[lang];
+  }
+
+  function chooseVoice(value) {
+    const options = Array.isArray(voiceOptions[lang]) ? voiceOptions[lang] : [];
+    if (!options.some(function (option) { return option.id === value; })) {
+      return;
+    }
+    selectedVoices[lang] = value;
+    try {
+      window.localStorage.setItem(VOICE_KEY + lang, value);
+    } catch (_e) {
+      /* private mode: the choice still applies for this page */
+    }
+    prefetchEditedVoice(introEl.value);
+    prefetchEditedVoice(closingTextEl.value);
   }
 
   function voiceUrl(text, style) {
@@ -1528,6 +1586,7 @@
       // The pace is part of the URL, so a line at two speeds is two cache entries in the browser's
       // own HTTP cache and in `voiceCache` — the same reason it is part of the server's key.
       + "&speed=" + encodeURIComponent(String(speed))
+      + (selectedVoices[lang] ? "&voice=" + encodeURIComponent(selectedVoices[lang]) : "")
       + "&text=" + encodeURIComponent(text);
   }
 
@@ -3575,6 +3634,10 @@
       // The server voice is a capability like any other: false here and the page speaks with the
       // device's own voice, exactly as it did before Azure was wired in.
       serverVoice = !!body.voice;
+      voiceOptions = body.voiceOptions && typeof body.voiceOptions === "object"
+        ? body.voiceOptions : {};
+      voiceDefaults = body.voiceDefaults && typeof body.voiceDefaults === "object"
+        ? body.voiceDefaults : {};
       // The pace table is the server's, because the server is what honours it on the Azure path.
       // Only replaced when it parses to something usable — a deployment that answers nothing here
       // leaves the built-in table in place, so the buttons still work rather than going inert.
@@ -3592,6 +3655,8 @@
         }
       }
       renderSpeed();
+      renderVoiceSelect();
+      renderVoiceSelect();
     }
     renderFilter();
     renderExplore();
@@ -3834,6 +3899,8 @@
     // "1,0×" in Vietnamese and "1.0×" in English: the separator follows the language, and the
     // value is written at runtime, so it is redrawn here for the same reason as the line above.
     renderSpeed();
+    renderVoiceSelect();
+    renderVoiceSelect();
   }
 
   langButtons.forEach(function (btn) {
@@ -3872,6 +3939,9 @@
   }
   if (speedRunUp) {
     speedRunUp.addEventListener("click", function () { nudgeRunSpeed(1); });
+  }
+  if (voiceSelect) {
+    voiceSelect.addEventListener("change", function () { chooseVoice(voiceSelect.value); });
   }
   // The name saves itself when focus leaves the box — that is the only "save" it has, so nothing
   // else may be required of the user. Enter blurs rather than committing in place, because a
