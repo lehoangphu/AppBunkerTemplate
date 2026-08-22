@@ -290,6 +290,32 @@ def substitute_noun(text: str, axis_id: str, palace: str = "") -> str:
             return _capitalise(replacement) if starts else replacement
 
         out = pattern.sub(_sub, out)
+
+    # --- Narrowing a noun that is already written out -------------------------------------------
+    #
+    # Everything above rewrites the *placeholder* voice, which is how the topic-agnostic corpus asks
+    # for a domain noun. It cannot help a sentence somebody wrote **for** this axis, because such a
+    # sentence names the domain outright — and :func:`fate_reader.aux_stars.selftest` requires that
+    # ("nghĩa theo trục còn giọng thay thế" refuses a written reading left in placeholder voice).
+    #
+    # So a hand-written axis reading arrived in Điền Trạch still saying "Tài chính…", which is the
+    # very sentence :data:`PALACE_SUBJECT` exists to prevent — the fix had simply never reached the
+    # written half of the corpus. Nineteen readings across nine stars were in that state.
+    #
+    # This narrows the axis's own noun to the palace's, and only for the three palaces their axis
+    # misnames. It is the same Layer 4 wording decision as above and carries the same guarantee: the
+    # sentence keeps its verb, its claim and its hedging, and only stops calling the domain by the
+    # name of a different domain.
+    narrowed = PALACE_SUBJECT.get(palace)
+    if narrowed:
+        for written, replacement in ((contract.oblique, narrowed[1]),
+                                     (contract.subject, narrowed[0])):
+            pattern = re.compile(re.escape(written), re.IGNORECASE)
+
+            def _sub_written(match: re.Match, replacement: str = replacement) -> str:
+                return _capitalise(replacement) if match.start() == 0 else replacement
+
+            out = pattern.sub(_sub_written, out)
     return out
 
 
@@ -603,7 +629,7 @@ PROJECTION: dict[str, dict[str, str | None]] = {
         AXIS_HEALTH: "Khi người có vấn đề, thường tìm được cách gỡ hợp lý.",
     },
     "Hợp với việc cần chuẩn mực, học hành và trình bày.": {
-        AXIS_HEALTH: "Hợp với cách chăm có bài bản và theo dõi được.",
+        AXIS_HEALTH: "Hợp với cách chăm sóc có bài bản và theo dõi được.",
     },
     "Dễ nặng về hình thức chuẩn mực mà chậm ra quyết định.": {
         AXIS_HEALTH: "Dễ nặng về việc làm cho đúng bài mà chậm điều chỉnh khi người đã báo.",
@@ -678,8 +704,13 @@ PRACTICE_BY_AXIS: dict[str, dict[str, str]] = {
                                 "giai đoạn trước.",
         pi.DIM_INITIATIVE: "Chủ động ở chỗ đáng dùng sức, thay vì dùng đều cho tới lúc hết.",
         pi.DIM_ATTENTION_FOCUS: "Để ý xem sức mình thực sự đang đi vào đâu, thay vì đi đâu bạn nghĩ.",
-        pi.DIM_DECISION_STYLE: "Đặt sẵn một ngưỡng dừng khi còn tỉnh, để lúc đang cuốn không phải "
-                               "tự đánh giá.",
+        # The one health practice line that never named the body. Its sixteen siblings above all do
+        # ("sức", "cơ thể", "thể lực", "nhịp", "tải"), and without it the sentence reads equally as
+        # spending discipline or work discipline — i.e. exactly the productivity advice §9 says a
+        # health card must not become. The proposition is unchanged: pre-commit the stopping point
+        # while you can still judge it. Only the referent is made explicit.
+        pi.DIM_DECISION_STYLE: "Đặt sẵn một ngưỡng dừng cho sức khi còn tỉnh táo, để lúc đang cuốn "
+                               "không phải tự đánh giá.",
         pi.DIM_DEVELOPMENT_STYLE: "Tăng tải theo nhịp của mình, không theo nhịp của người bên cạnh.",
         pi.DIM_SELF_DIRECTION: "Giữ quyền quyết với lịch của chính mình, đó là phần ảnh hưởng tới "
                                "sức nhiều nhất.",

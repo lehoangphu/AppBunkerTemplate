@@ -4,7 +4,7 @@
 > sự có doctrine về độ sáng, sao nào có bảng đủ ổn định để sản phẩm nhận, sao nào contested, và sao
 > nào không áp dụng khái niệm này.
 >
-> **Kết quả:** nhận **4**, giữ lại vì bất đồng **8**, không áp dụng **78**.
+> **Kết quả (v1.1):** nhận **10**, giữ lại vì bất đồng **0**, không áp dụng **80**.
 >
 > **Không có architecture mới.** Không thêm scope, authority, rule family hay framework. Bảng nằm
 > cạnh bảng độ sáng chính tinh trong `tuvi.py`; phần điều kiện hoá nằm cạnh nghĩa nó điều kiện trong
@@ -78,34 +78,116 @@ Trên 8 lá số kiểm thử, cột này công bố **15 ô**.
 
 ---
 
-## 2. Tám sao **contested** — có doctrine, bị giữ lại
+## 2. Tám sao từng **contested** — và cách chúng được giải quyết ở v1.1
 
-Đây là những sao mà doctrine vị trí **có thật**, nên không thể xếp là "không có", nhưng các nguồn
-cho những bảng khác nhau. Chúng bị giữ lại và nói rõ bất đồng nằm ở đâu.
+### 2.0 Vấn đề nằm ở phương pháp, không nằm ở nguồn
 
-| Sao | Bất đồng |
-| --- | -------- |
-| **Địa Không** | Một dòng cho đắc địa ở Tỵ và Hợi; một dòng mở rộng ra cả Dần và Thân; một dòng giữ hãm ở mọi cung và chỉ nói "bớt hại" ở Tỵ Hợi. Ba bảng khác nhau trên cùng một lá số. |
-| **Địa Kiếp** | Như trên, cộng bất đồng riêng: có nguồn chấm Không và Kiếp cùng bảng, có nguồn chấm ngược nhau vì hai sao đi hai chiều. |
-| **Văn Xương** | Bảng thường gặp: miếu ở kim cục (Tỵ Dậu Sửu), hãm ở hỏa cục (Dần Ngọ Tuất). Bốn ô còn lại không thống nhất, và một số nguồn chấm Xương theo cung tháng chứ không theo địa chi. |
-| **Văn Khúc** | Nặng hơn Xương: Khúc hành thủy nên có nguồn chấm theo thủy cục (Thân Tý Thìn), có nguồn cho dùng chung bảng với Xương. Hai cách ngược nhau ở **6/12 ô**. |
-| **Tả Phụ** | Một dòng đọc lớn cho rằng Tả Hữu là trợ tinh nên **không mang độ sáng riêng** — sức lấy theo sao chúng phò. Nhận bảng ở đây là chọn phe trong tranh luận *bảng ấy có tồn tại hay không*. |
-| **Hữu Bật** | Như Tả Phụ, thêm bất đồng về việc có dùng chung bảng với Tả Phụ hay lệch một cục. |
-| **Thiên Hình** | Bảng hay gặp nhất: đắc ở Dần, Mão, Dậu, Tuất. Có nguồn ghi Dần, Mão, Thân, Dậu. Lệch hai ô, không có cách phân xử trong phạm vi nguồn bộ quy tắc này nêu tên. |
-| **Thiên Diêu** | Thừa hưởng nguyên bất đồng của Thiên Hình, cộng việc một số nguồn chỉ chấm Diêu theo cung chứ không theo địa chi. |
+v1.0 giữ lại tám sao vì "các nguồn bất đồng". Đọc lại thì **mọi bất đồng ghi ở bảng dưới đều là bất
+đồng *giữa các trường phái***: chúng được tìm ra bằng cách đặt bảng của nhiều dòng cạnh nhau rồi
+thấy chúng không khớp. Việc đó sẽ không bao giờ khớp, và đọc thêm bao nhiêu nguồn cũng không làm nó
+khớp. So từng ô giữa các trường phái không cho ra một câu trả lời — nó chỉ cho ra một **phiếu bầu**,
+và một phiếu bầu cho ra một bảng **không ai từng viết**.
 
-**Bốn sao đầu bảng này (Không, Kiếp, Xương, Khúc) là phần đắt nhất bị giữ lại**, vì chúng đúng là
-nhóm "meaning đổi đáng kể theo vị trí" mà đề bài ưu tiên. Chúng bị giữ lại không phải vì thiếu
-doctrine mà vì có **quá nhiều** doctrine không tương thích — và nhận đại một bảng ở đây là biến một
-phỏng đoán của sản phẩm thành thứ không phân biệt được với học thuyết.
+Nên v1.1 hỏi một câu khác: **một truyền thống được nêu tên nói gì?**
+
+### 2.1 Truyền thống được chọn, và vì sao là truyền thống đó
+
+**`VI_THAI_THU_LANG_AUX_v1.0` — Vân Đằng Thái Thứ Lang, *Tử Vi Đẩu Số Tân Biên*, mục §3 "Đặc tính
+các sao".**
+
+Đây **chính là tác phẩm engine đang dùng cho độ sáng 14 chính tinh** (`VI_THAI_THU_LANG_v1.0`). Nên
+lựa chọn này không mở thêm một trường phái nào vào sản phẩm; nó **đóng bớt một chỗ lệch**: từ nay độ
+sáng của chính tinh và của phụ tinh cùng ra từ một tác phẩm, thay vì một bên có nguồn và một bên do
+sản phẩm ghép.
+
+* `reviewStatus = PARTIALLY_VERIFIED` — đã khóa **tác giả, tác phẩm và số mục** (§3.17, §3.19,
+  §3.21, §3.31, §3.32), các mục được đọc nguyên văn. **Chưa** đối chiếu tới một ấn bản in và số
+  trang. Không phải `LOCKED`, và nói thẳng như vậy.
+* **TTL chấm phụ tinh theo *hai* bậc, không phải năm.** Mọi mục ở §3 đều viết "Đắc địa: `<các
+  cung>`" rồi "Hãm địa: `<khi ấy ra sao>`". Ông nêu đích danh các cung đắc và để hãm là phần còn
+  lại. Bảng hai bậc vì thế là **hình dạng của chính nguồn**; dựng thêm ô Miếu/Vượng/Bình cho những
+  sao ấy là thêm một độ chính xác ông không viết. Đắc → băng `STRONG`, Hãm → băng `WEAK`, đúng cặp
+  băng mà `aux_stars.by_state` đã điều kiện hoá sẵn.
+
+### 2.2 Ba "bất đồng trường phái" tan ngay khi đọc một nguồn
+
+| Bất đồng ghi ở v1.0 | Điều tác phẩm được chọn thực sự viết |
+| ------------------- | ------------------------------------ |
+| Không/Kiếp: "Tỵ Hợi" hay "Dần Thân Tỵ Hợi"? chấm chung bảng hay ngược nhau? | §3.21 viết **hai sao trong một mục, một danh sách**: đắc địa ở **Dần, Thân, Tỵ, Hợi**. Chung bảng, và đủ bốn tứ sinh. |
+| Xương/Khúc: chung bảng hay mỗi sao một bảng theo ngũ hành? | §3.17 viết **hai sao trong một mục, một danh sách**: đắc địa ở **Thìn, Tuất, Sửu, Mùi, Tỵ, Hợi**. Có ghi ngũ hành của từng sao, nhưng **không** vì thế mà tách bảng. |
+| Hình/Diêu: "Dần Mão Dậu Tuất" hay "Dần Mão Thân Dậu"? | **Không phải một sao bị hai trường phái tranh nhau — là bảng của hai sao khác nhau bị lẫn làm một.** §3.31 Thiên Hình đắc ở **Dần, Thân, Mão, Dậu**; §3.32 Thiên Riêu đắc ở **Dần, Mão, Dậu, Tuất**. |
+
+Mục cuối là lý lẽ mạnh nhất cho phương pháp: một phiếu bầu từng ô giữa hai danh sách ấy sẽ ghép ra
+một bảng lai cho một sao **và để sao kia sai hoàn toàn**.
+
+### 2.3 Hai sao chuyển thành **không áp dụng**, và đó là một câu trả lời
+
+§3.19 xếp **Tả Phụ – Hữu Bật** là *trợ tinh, phù tinh* và chấm chúng hoàn toàn theo sao đi kèm —
+"gặp nhiều sao tốt đẹp: làm cho tốt đẹp thêm; gặp nhiều sao xấu xa: làm cho xấu xa thêm" — **không
+nêu một địa chi nào**.
+
+Đây không phải khoảng trống. Trong truyền thống này, sức của Tả Hữu **là** sức của cấu trúc chúng
+phò, nên chấm miếu/hãm riêng cho chúng là mâu thuẫn với chính cách đọc ấy. Bảng "Tả Hữu sáng ở tứ
+mộ" có thật trong bình chú Việt ngữ **đời sau** (miếu Thìn Tuất, vượng Sửu Mùi), nhưng lấy nó vào
+đây là trộn hai nguồn để lấp một ô mà nguồn đã chọn **cố ý để trống**. Hai sao vì thế mang
+`NOT_APPLICABLE / GRADED_OTHERWISE`, và bảng đời sau được ghi lại ở đây để audit chứ không vào
+runtime.
+
+### 2.4 Bảng cuối của tám sao
+
+| Sao | Trạng thái v1.1 | Bảng (đắc địa) | Nguồn |
+| --- | --------------- | -------------- | ----- |
+| **Địa Không** | `ADOPTED` | Dần, Thân, Tỵ, Hợi — còn lại hãm | §3.21 |
+| **Địa Kiếp** | `ADOPTED` | Dần, Thân, Tỵ, Hợi — chung mục với Địa Không | §3.21 |
+| **Văn Xương** | `ADOPTED` | Thìn, Tuất, Sửu, Mùi, Tỵ, Hợi — còn lại hãm | §3.17 |
+| **Văn Khúc** | `ADOPTED` | Thìn, Tuất, Sửu, Mùi, Tỵ, Hợi — chung mục với Văn Xương | §3.17 |
+| **Tả Phụ** | `NOT_APPLICABLE` | — không chấm theo địa chi | §3.19 |
+| **Hữu Bật** | `NOT_APPLICABLE` | — không chấm theo địa chi | §3.19 |
+| **Thiên Hình** | `ADOPTED` | Dần, Thân, Mão, Dậu — còn lại hãm | §3.31 |
+| **Thiên Diêu** | `ADOPTED` | Dần, Mão, Dậu, Tuất — **bảng riêng** | §3.32 |
+
+Cả sáu sao được nhận đều an tới **đủ 12 địa chi**, nên mỗi sao có đủ 12 ô. `selftest()` chứng minh
+điều đó trên lá số thật chứ không tin vào bảng này.
+
+### 2.5 Bảng thua được giữ lại để đối chiếu, không trộn vào runtime
+
+Quy tắc là **một truyền thống từ đầu tới cuối**, nên bảng nào thua thì được **công bố**, không được
+pha vào ô. Tất cả nằm ở `FR_AUX_POSITIONAL_STRENGTH_ALT_v1.0` và engine không bao giờ đọc grade từ
+đó.
+
+| Ô | Bảng đang dùng (TTL) | Cách đọc khác | Cách đọc khác ấy là của ai |
+| - | -------------------- | ------------- | -------------------------- |
+| Địa Không, Địa Kiếp ở **Dần, Thân** | Đắc | **Hãm** | Dòng chỉ cho đắc địa ở Tỵ và Hợi |
+| Văn Xương ở **Dậu** | Hãm | **Đắc** | Bảng chấm Xương theo kim cục (Tỵ Dậu Sửu) |
+| Văn Xương ở **Tuất** | Đắc | **Hãm** | Cùng bảng kim cục ấy (hãm ở hỏa cục Dần Ngọ Tuất) |
+| Văn Khúc ở **Thân, Tý** | Hãm | **Đắc** | Bảng chấm Khúc theo thủy cục (Thân Tý Thìn) vì Khúc hành thủy |
+| Thiên Hình ở **Thân** | Đắc | **Hãm** | Dòng Trung Châu (đắc Dần Mão Dậu Tuất) |
+| Thiên Hình ở **Tuất** | Hãm | **Đắc** | Cùng dòng Trung Châu ấy |
+| Thiên Diêu ở **Thân** | Hãm | **Đắc** | Dòng cho Diêu dùng chung bảng với Hình |
+| Thiên Diêu ở **Tuất** | Đắc | **Hãm** | Cùng dòng ấy |
+
+Bảng "Tả Hữu sáng ở tứ mộ" **không** nằm trong cột đối chiếu, vì cột đối chiếu chỉ được nói về ô mà
+bảng đang dùng có chấm — mà Tả Hữu thì không có ô nào. Nó được ghi ở §2.3 trên, đúng chỗ của nó.
+
+### 2.6 Hai bảng, và vì sao **không** gộp
+
+| Bảng | Sao | reviewStatus |
+| ---- | --- | ------------ |
+| `FR_AUX_POSITIONAL_STRENGTH_v1.0` | Kình Dương, Đà La, Hỏa Tinh, Linh Tinh | `SOURCE_PENDING` |
+| `VI_THAI_THU_LANG_AUX_v1.0` | Địa Không, Địa Kiếp, Văn Xương, Văn Khúc, Thiên Hình, Thiên Diêu | `PARTIALLY_VERIFIED` |
+
+Bốn sát tinh **ở lại bảng do sản phẩm chọn theo một quyết định sản phẩm minh thị**. Hai bảng không
+được gộp, và đây là chỗ phải nói thẳng — xem §7.1 *canonical drift*: chính tác phẩm được chọn chấm
+**Hỏa Tinh và Linh Tinh khác** với bảng đang chạy. `tuvi.AUX_BRIGHTNESS_TABLE_FOR_STAR` nêu đúng
+thẩm quyền cho từng sao để không ai phải đoán.
 
 ---
 
-## 3. Bảy mươi tám sao **không áp dụng** — và vì sao
+## 3. Tám mươi sao **không áp dụng** — và vì sao
 
 Đây là câu trả lời đa số, và nó là một phát hiện chứ không phải một thiếu sót: doctrine Việt ngữ
-chấm độ sáng cho chính tinh và lục sát, chứ **không** chấm cho Long Trì, Tam Thai hay Bác Sĩ. Mỗi
-sao mang một trong năm lý do:
+chấm độ sáng cho chính tinh, lục sát và một nhóm ngắn văn/hình tinh, chứ **không** chấm cho Long
+Trì, Tam Thai hay Bác Sĩ. Mỗi sao mang một trong năm lý do:
 
 | Mã | Nghĩa | Số sao |
 | -- | ----- | -----: |
@@ -113,7 +195,10 @@ sao mang một trong năm lý do:
 | `POSITION_IS_IDENTITY` | Vị trí **là** danh tính của sao (vòng Thái Tuế, vòng Bác Sĩ, Thiên La/Địa Võng, Thiên Thương/Thiên Sứ) | 28 |
 | `OWN_SCALE` | Vòng Tràng Sinh **đã là** một thang trạng thái 12 bậc; chấm thêm là đếm hai lần | 12 |
 | `NO_DISCRIMINATION` | Grade sẽ như nhau ở mọi địa chi sao đó tới được, nên không tách được hai lá số | 7 |
-| `GRADED_OTHERWISE` | Doctrine chấm sao này theo thứ khác (ngày/đêm, sao đi kèm) | 3 |
+| `GRADED_OTHERWISE` | Doctrine chấm sao này theo thứ khác (ngày/đêm, sao đi kèm) | 5 |
+
+`GRADED_OTHERWISE` tăng từ 3 lên **5** ở v1.1: Tả Phụ và Hữu Bật gia nhập nhóm này, vì tác phẩm được
+chọn chấm chúng theo sao đi kèm chứ không theo địa chi (§2.3).
 
 Ba nhóm đáng nói riêng:
 
@@ -253,7 +338,33 @@ tool.
 
 | # | Việc | Vì sao dừng |
 | - | ---- | ----------- |
-| 1 | Nhận bảng cho Không / Kiếp / Xương / Khúc | §2 — có doctrine, không có bảng thống nhất. Đây là việc cần **người review chọn nguồn**, không phải việc code. |
-| 2 | Khóa nguồn (ấn bản + trang) cho bảng đã nhận | `reviewStatus` đang là `SOURCE_PENDING` và nói thẳng như vậy. Một số trang bịa ra tệ hơn một khoảng trống đã khai. |
+| 1 | ~~Nhận bảng cho Không / Kiếp / Xương / Khúc~~ | **Đã làm ở v1.1** — bằng cách chọn một truyền thống chứ không bằng cách phân xử từng ô. Xem §2. |
+| 2 | Khóa nguồn tới **ấn bản in + số trang** | `VI_THAI_THU_LANG_AUX_v1.0` đang là `PARTIALLY_VERIFIED`: đã khóa tác giả, tác phẩm và số mục, chưa cầm bản in. Một số trang bịa ra tệ hơn một khoảng trống đã khai. |
 | 3 | Cho `PR_BRIGHTNESS_*` gắn vào firing phụ tinh | §4.2 — cần một họ rule mới, tức là người chủ thứ hai cho cùng một sao. |
 | 4 | Đưa độ sáng phụ tinh vào tầng cách cục / định phẩm | Phase 3B nói rõ độ sáng bị chặn khỏi mọi phán định tồn tại; việc này không đổi điều đó. |
+| 5 | Gộp hai bảng phụ tinh làm một | §7.1 — không gộp được mà không nói dối về provenance của bốn ô. Cần một quyết định sản phẩm, không phải một lần refactor. |
+
+### 7.1 Canonical drift — phải nói thẳng
+
+Chọn `VI_THAI_THU_LANG_AUX_v1.0` làm thẩm quyền cho phụ tinh làm lộ ra hai chỗ mà **bảng do sản
+phẩm chọn đang chạy không trùng với chính tác phẩm ấy**. Bốn sát tinh được giữ nguyên theo quyết
+định sản phẩm minh thị, nên đây là ghi nhận chứ không phải đề xuất sửa — nhưng im lặng về nó thì
+đúng bằng việc giả vờ hai bảng là một.
+
+| Sao | Bảng đang chạy (`FR_AUX_POSITIONAL_STRENGTH_v1.0`) | Tác phẩm được chọn (§3.14 / §3.16) | Mức lệch |
+| --- | -------------------------------------------------- | ----------------------------------- | -------- |
+| Kình Dương, Đà La | **Miếu** ở tứ mộ, Hãm ở phần còn lại | "**Đắc địa**: Thìn, Tuất, Sửu, Mùi" — cùng đúng những ô ấy | **Cùng ô, lệch một bậc tên gọi.** Cả Miếu và Đắc đều rơi vào băng `STRONG`, nên **không câu nào đang in đổi nghĩa**. |
+| Hỏa Tinh, Linh Tinh | 4 băng theo tam hợp cục: Miếu (Dần Ngọ Tuất), Đắc (Hợi Mão Mùi), Bình (Tỵ Dậu Sửu), Hãm (Thân Tý Thìn) | "**Đắc địa**: Dần, Mão, Thìn, Tỵ, Ngọ" — một dải liền, hai băng | **Lệch thật.** Ví dụ Thìn: bảng đang chạy cho **Hãm**, tác phẩm cho **Đắc** — ngược băng. |
+
+Nói cho rõ mức: chỗ lệch **không** làm sai bất kỳ ô nào của sáu sao mới, vì sáu sao ấy lấy nguyên từ
+tác phẩm. Nó chỉ có nghĩa là câu "sản phẩm chấm phụ tinh theo Vân Đằng Thái Thứ Lang" **chưa đúng
+cho toàn bộ mười sao**, và `tuvi.AUX_BRIGHTNESS_TABLE_FOR_STAR` tồn tại chính để không ai phải suy
+ra điều đó.
+
+Ba đường đi tiếp, cần người quyết:
+
+1. **Giữ nguyên** (đang chọn) — hai bảng, hai thẩm quyền, khai báo rõ ràng.
+2. **Chuyển Hỏa/Linh sang bảng của tác phẩm** — nhất quán tuyệt đối, nhưng đổi grade trên lá số thật
+   và làm mất bốn băng mịn hơn mà bảng hiện tại đang có.
+3. **Đổi tên grade của Kình/Đà từ Miếu sang Đắc** — rẻ, đúng chữ nguồn hơn, và **không đổi câu nào**
+   vì cùng băng. Đây là bước nhỏ nhất nếu muốn thu hẹp drift.

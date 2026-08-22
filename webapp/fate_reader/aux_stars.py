@@ -823,6 +823,16 @@ _TRO_SAT: tuple[AuxStar, ...] = (
              "thì chứng minh được",
              "sổ sách rõ ràng, nên phần phải giải trình ít khi thành việc khó",
              "dễ nặng phần ghi chép và thủ tục hơn phần quyết định")},
+        # Đắc ở Thìn, Tuất, Sửu, Mùi, Tỵ, Hợi; hãm ở sáu ô còn lại — hai bậc, đúng như mục §3.17 của
+        # tác phẩm được chọn viết. Nghĩa nền không đổi: cả hai bậc vẫn là "nếp học và cách diễn đạt".
+        by_state={
+            "STRONG": ("học vào nhanh và trình bày ra mạch lạc, nên phần cần nói cho rõ thì nói "
+                       "được rõ",
+                       "vì diễn đạt trôi nên dễ tin là đã xong ở chỗ mới chỉ vừa nói xong"),
+            "WEAK": ("phải viết lại nhiều lượt nên cái hiểu ở lại lâu hơn, và nếp ghi chép thành "
+                     "thói quen thật chứ không phải hình thức",
+                     "chữ nghĩa dễ thành phần trình bày, và phần trình bày dễ lấn phần thực làm"),
+        },
         fidelity=_SS,
         weight=95),
     _interpretable(
@@ -832,6 +842,15 @@ _TRO_SAT: tuple[AuxStar, ...] = (
         "dễ hoa mỹ, dễ nói hay hơn làm và dễ đổi giọng theo người nghe",
         ("Văn Khúc nói về cách diễn đạt và mức linh hoạt, không suy ra một mức thành tựu cụ thể.",),
         {_HEALTH: None},
+        # Cùng mục §3.17 với Văn Xương nên cùng bảng — đó là câu trả lời của tác phẩm cho câu hỏi
+        # "chung bảng hay chấm riêng theo ngũ hành", chứ không phải một lựa chọn của sản phẩm.
+        by_state={
+            "STRONG": ("ứng đối nhanh và đúng lúc, xoay được tình thế bằng cách nói",
+                       "vì xoay được nên dễ xoay cả chỗ đáng nói thẳng, và lời dễ đi trước việc"),
+            "WEAK": ("không dựa được vào cách nói nên phải dựa vào phần đã làm, và phần ấy chắc hơn",
+                     "dễ nói hay hơn làm, và dễ đổi giọng theo người nghe tới mức mất giọng của "
+                     "chính mình"),
+        },
         fidelity=_SS,
         weight=95),
     _interpretable(
@@ -894,8 +913,22 @@ _TRO_SAT: tuple[AuxStar, ...] = (
              difficult="dễ tin là đã nói rõ trong khi phần quan trọng chưa từng được nói")},
         one_sided_reason=(
             "Vế thuận cũ đọc chữ 空 theo nghĩa buông chấp của nhà Phật. Trong Tử Vi, Địa Không là "
-            "hư không và mưu sự bất thành, và nguồn không cấp cho sao này một mặt thuận ở mức toàn "
-            "cục — nên registry không phát ngôn một mệnh đề tích cực về tính cách cho một sát tinh."),
+            "hư không và mưu sự bất thành, và nguồn không cấp cho sao này một mặt thuận **ở mức "
+            "toàn cục** — nó chỉ cấp theo điều kiện đắc địa. Khi lá số không cho biết vị trí, vế "
+            "thuận ở đây sẽ là một mệnh đề có điều kiện đang được phát ngôn vô điều kiện; registry "
+            "giữ nó lại thay vì làm thế."),
+        # Đúng cái điều kiện mà ``one_sided_reason`` vừa nêu. Mục §3.21 của tác phẩm được chọn cho
+        # Không/Kiếp đắc địa ở tứ sinh và đọc mức ấy là "hoạnh phát, hoạnh phá" — được thì được
+        # nhanh, mất cũng nhanh. Đó là lý do vế thuận ở bậc STRONG luôn đi kèm cái giá của nó ngay
+        # trong vế nghịch, chứ không phải một lời chúc.
+        by_state={
+            "STRONG": ("chỗ trống thành chỗ xoay: dám rời lối cũ nên mở được đường mà cách chắc "
+                       "chân không mở ra",
+                       "mở nhanh thì cũng sập nhanh, và phần vừa dựng dễ mất ngay ở chỗ vừa được"),
+            "WEAK": ("chỗ hụt lặp lại chỉ đúng phần đang dựng trên nền chưa có, và một khi nhận ra "
+                     "thì ít khi dựng lại y như cũ",
+                     "dễ hụt ở đúng chỗ đã tin là chắc, nên phần dựng lại tốn hơn phần ban đầu"),
+        },
         weight=100),
     _interpretable(
         "Địa Kiếp", _G_TRO, ROLE_PRESSURE, (_EFFORT, _FRICTION),
@@ -920,7 +953,17 @@ _TRO_SAT: tuple[AuxStar, ...] = (
         one_sided_reason=(
             "Nguồn đọc Địa Kiếp ở kiếp đoạt, hao tán, mất trên đường. Vế thuận cũ là khung phục "
             "hồi do sản phẩm đọc thêm, và nó là câu từng được in nguyên văn ở cả năm trục — kể cả "
-            "trục sức khoẻ, nơi sao này đã có một nghĩa nền viết riêng."),
+            "trục sức khoẻ, nơi sao này đã có một nghĩa nền viết riêng. Nguồn có cấp cho sao này "
+            "một mặt thuận, nhưng chỉ theo điều kiện đắc địa, nên vế thuận vẫn bị giữ lại khi lá "
+            "số không cho biết vị trí."),
+        # Cùng mục §3.21 với Địa Không nên cùng bảng và cùng cách đọc "hoạnh phát, hoạnh phá".
+        by_state={
+            "STRONG": ("phần hao được tính vào từ đầu, nên vẫn dám làm cái tốn và làm cho tới nơi",
+                       "vì dám tốn nên cũng dễ tốn quá tay, và phần được thường đi cùng phần mất "
+                       "trong cùng một lượt"),
+            "WEAK": ("chỗ rò lộ ra ở đâu thì vá được ở đó, và cách vá đã học thì dùng lại được",
+                     "hao ngầm và đều, nên tới lúc thấy thì đã hao suốt một quãng dài"),
+        },
         weight=100),
     _interpretable(
         "Hỏa Tinh", _G_TRO, ROLE_PRESSURE, (_INITIATIVE, _ENERGY),
@@ -1176,6 +1219,19 @@ _PHU_TINH: tuple[AuxStar, ...] = (
              "giữ được chuẩn khi việc đòi chuẩn, và không ngại phần phải nói rõ đúng sai",
              "dễ siết chặt phần quy trình, nên chỗ va trong việc thường là chỗ nguyên tắc chứ "
              "không phải chỗ năng lực")},
+        # Đắc ở Dần, Thân, Mão, Dậu — mục §3.31 của tác phẩm được chọn, đọc mức ấy là "dũng mãnh,
+        # có oai phong". Bảng kia (Dần, Mão, Dậu, Tuất) là của dòng Trung Châu và nằm ở cột đối
+        # chiếu. Nghĩa nền không đổi ở cả hai bậc: vẫn là độ nghiêm và chỗ căng.
+        by_state={
+            "STRONG": ("nghiêm mà có uy: ranh giới đặt ra thì giữ được, và phần phải phân định "
+                       "đúng sai thì phân định được",
+                       "uy ấy dễ thành sắc, nên chỗ va thường là chỗ nguyên tắc chứ không phải "
+                       "chỗ bất đồng thật"),
+            "WEAK": ("chỗ căng lặp lại chỉ đúng ranh giới còn đang thiếu, và ranh giới dựng sau "
+                     "thường sát hơn ranh giới dựng đầu",
+                     "dễ siết mình trước rồi mới siết người, và phần siết ấy ít khi đổi được điều "
+                     "đang làm mình căng"),
+        },
         fidelity=_SS,
         weight=80),
     _interpretable(
@@ -1185,6 +1241,18 @@ _PHU_TINH: tuple[AuxStar, ...] = (
         "dễ chiều theo cảm giác lúc đó, và dễ mờ ranh giới giữa khéo và né",
         ("Thiên Diêu nói về sắc thái mềm và mức nhạy cảm, không suy ra một sự việc trong quan hệ.",),
         {_HEALTH: None},
+        # Đắc ở Dần, Mão, Dậu, Tuất — **bảng riêng**, không dùng chung với Thiên Hình. Mục §3.32 đọc
+        # mức đắc bằng hình ảnh "sen mọc trong bùn": ở giữa chỗ dễ nhoè mà vẫn không nhoè. Bậc hãm
+        # trong nguồn được viết bằng ngôn ngữ luân lý mà sản phẩm không phát ngôn; ở đây nó được đọc
+        # lại đúng phần cơ chế — ranh giới mờ đi — chứ không đọc thành một phán xét về con người.
+        by_state={
+            "STRONG": ("mềm mà không mất mình: ở giữa chỗ dễ nhoè vẫn giữ được ranh giới của "
+                       "riêng mình",
+                       "vì đọc được không khí nên cũng dễ chiều theo nó, và phần chiều ấy khó "
+                       "thấy từ bên trong"),
+            "WEAK": ("chỗ nhoè lộ ra tới đâu thì cũng lộ ra đúng ranh giới cần đặt lại tới đó",
+                     "dễ nghiêng theo cảm giác lúc đó, nên ranh giới giữa khéo và né mờ dần"),
+        },
         weight=75),
     _interpretable(
         "Thiên Y", _G_PHU, ROLE_SUPPORT, (_ADAPT, _INNER),
@@ -1751,8 +1819,21 @@ def _resolve(name: str, palace: str, gender: str = "",
         # A written reading. It carries what it carries: an override that rewrote only the core
         # withholds the two expressions rather than letting the generic pair inherit a domain nobody
         # re-read them for.
+        #
+        # The one thing done to it is narrowing its domain noun to the palace's, for the three
+        # palaces their axis misnames — see :data:`fate_reader.domain_projection.PALACE_SUBJECT`.
+        # Without it a reading written for the wealth axis reached Điền Trạch still opening "Tài
+        # chính…", which is exactly the two-domains-in-one-sentence defect that table was added to
+        # remove; it had only ever been applied to the *projected* half of the corpus.
+        #
+        # ``substitute_noun`` is called rather than ``_project`` on purpose: the leak filter must
+        # not run here. A written reading is curated text, and blanking it on a vocabulary match
+        # would trade a domain-correct sentence for silence — the opposite of what this ladder is
+        # for, and a regression the ``by_axis`` permission exists to prevent.
         kind = dp.KIND_SEMANTIC
-        core, favourable, difficult = override.core, override.favourable, override.difficult
+        core = dp.substitute_noun(override.core, axis_id, palace)
+        favourable = dp.substitute_noun(override.favourable, axis_id, palace)
+        difficult = dp.substitute_noun(override.difficult, axis_id, palace)
         if not (favourable and difficult):
             note = (star.one_sided_reason if (star.one_sided and (favourable or difficult))
                     else EXPRESSION_NOTE_NOT_REREAD)

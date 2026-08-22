@@ -32,24 +32,51 @@ which the concept does not apply to. Those are three states and one subset relat
 states:
 
 ============  =====  ================================================================
-:data:`ADOPTED`   4  Doctrine exists *and* the sources agree closely enough to use.
-:data:`CONTESTED` 8  Doctrine genuinely exists; the sources disagree about the cells.
-:data:`NOT_APPLICABLE` 78  No positional-strength doctrine, or no discriminating power.
+:data:`ADOPTED`   10  A named tradition grades the star, and the product uses its table.
+:data:`CONTESTED`  0  Doctrine exists; the chosen tradition still cannot settle the cells.
+:data:`NOT_APPLICABLE` 80  No positional-strength doctrine, or no discriminating power.
 ============  =====  ================================================================
 
-"Has doctrine" is therefore :data:`ADOPTED` ∪ :data:`CONTESTED` — twelve stars — and is reported as
+"Has doctrine" is therefore :data:`ADOPTED` ∪ :data:`CONTESTED` — ten stars — and is reported as
 :func:`audit`'s ``hasDoctrine``. A fourth state carrying the same information would only create a
 way for two fields to disagree.
 
-**Withholding is the default, and the majority answer.** Seventy-eight of ninety are
-``NOT_APPLICABLE`` and eight more are withheld as contested. That is not a shortfall: Vietnamese
-doctrine grades độ sáng for the chính tinh and the lục sát, and simply does not grade Long Trì,
-Tam Thai or Bác Sĩ. Inventing cells for them would make the table look complete and make the
-reading fictional, which is the trade this app refuses everywhere else.
+**v1.1: one tradition, read end to end.** v1.0 withheld eight stars as ``CONTESTED``, and the reason
+turned out to be the method rather than the sources. Every "disagreement" recorded against those
+eight was a disagreement *between traditions*, found by putting several schools' tables side by side
+and seeing they did not line up — which they never will, and which no amount of further reading
+fixes. Comparing cells across schools cannot produce an answer; it can only produce a vote, and a
+vote produces a table nobody wrote.
+
+So v1.1 asks a different question: **what does one named tradition say?** The tradition chosen is
+the one this engine already grades its fourteen chính tinh from — Vân Đằng Thái Thứ Lang, *Tử Vi
+Đẩu Số Tân Biên* (``tuvi.BRIGHTNESS_TABLE_ID``) — so độ sáng for chính tinh and for phụ tinh now
+comes out of the same work instead of two. Six of the eight are graded there plainly, and the two
+that are not are not *missing*: that work grades Tả Phụ and Hữu Bật by the company they keep, in
+terms, which makes them ``NOT_APPLICABLE`` rather than contested.
+
+Three of the recorded "school splits" evaporated on contact with a single source, and one was never
+a split at all — the two rival đắc-địa lists for Thiên Hình are **Thiên Hình's and Thiên Diêu's**,
+conflated. That is the strongest argument for the method: a per-cell vote between those two lists
+would have produced a blended table for one star and left the other one wrong.
+
+**Consistency beats coverage, and the two adopted tables are kept apart because of it.** The four
+sát tinh stay on the product-chosen ``FR_AUX_POSITIONAL_STRENGTH_v1.0`` by an explicit product
+decision, and the six new stars carry ``VI_THAI_THU_LANG_AUX_v1.0``. They are **not** merged: that
+work grades Hỏa Tinh and Linh Tinh differently from the shipped table (§3.16 gives the pair one
+contiguous đắc run, Dần–Ngọ, rather than four tam-hợp bands), so merging would silently restate four
+cells' provenance as something it is not. ``tuvi.AUX_BRIGHTNESS_TABLE_FOR_STAR`` names the authority
+per star so no caller has to guess, and the divergence is disclosed rather than settled quietly.
+
+**Withholding is still the default, and still the majority answer.** Eighty of ninety are
+``NOT_APPLICABLE``. That is not a shortfall: Vietnamese doctrine grades độ sáng for the chính tinh,
+the lục sát and a short list of văn/hình tinh, and simply does not grade Long Trì, Tam Thai or Bác
+Sĩ. Inventing cells for them would make the table look complete and make the reading fictional,
+which is the trade this app refuses everywhere else.
 
 **No cell is graded that the engine cannot reach.** :func:`selftest` sweeps real charts and proves,
 per adopted star, that the table covers every branch that star actually lands on and grades no
-branch it never lands on. Kình Dương and Đà La are each 8/8; Hỏa Tinh and Linh Tinh are each 12/12.
+branch it never lands on. Kình Dương and Đà La are each 8/8; the other eight are each 12/12.
 A doctrine table that grades a cell no chart can produce is decoration; a table that misses one is
 a silent fallback.
 
@@ -78,7 +105,7 @@ from . import tuvi
 AUTHORITY = "FR_AUX_POSITIONAL_AUDIT_v1"
 
 #: Bumped when a *classification* changes — a star moving between states, or the adopted set moving.
-AUDIT_VERSION = "FR_AUX_POSITIONAL_AUDIT_v1.0"
+AUDIT_VERSION = "FR_AUX_POSITIONAL_AUDIT_v1.1"
 
 
 # --- The three states -------------------------------------------------------------------------------
@@ -183,59 +210,62 @@ _ADOPTED_ROWS: tuple[PositionalEntry, ...] = (
         "Linh Tinh",
         "Linh Tinh dùng chung khung tam hợp cục với Hỏa Tinh — cùng hành hỏa, cùng cách chấm. Hai "
         "sao khác nhau ở chiều an sao chứ không ở bảng độ sáng."),
+
+    # --- Adopted from the named tradition, v1.1 ---------------------------------------------------
+    #
+    # These six were CONTESTED, and what unlocked them was **not** finding a tie-breaker for each
+    # cell. It was choosing one tradition — Vân Đằng Thái Thứ Lang, the work this engine already
+    # grades its fourteen chính tinh from — and reading its entries as written, including where the
+    # answer is "no table" (see Tả Phụ and Hữu Bật, now NOT_APPLICABLE for exactly that reason).
+    #
+    # Every one of these rows is TTL's own đắc-địa list, at two bands. Nothing here is a blend.
+    _adopted(
+        "Địa Không",
+        "TTL viết Địa Kiếp và Địa Không chung một mục (§3.21) với **một** danh sách: đắc địa ở tứ "
+        "sinh (Dần, Thân, Tỵ, Hợi), còn lại hãm địa. Điều này trả lời luôn hai câu hỏi từng làm sao "
+        "này bị giữ lại: hai sao dùng chung bảng, và danh sách đắc là bốn cung chứ không phải hai. "
+        "Cách đọc chỉ lấy Tỵ và Hợi được giữ ở cột đối chiếu."),
+    _adopted(
+        "Địa Kiếp",
+        "Cùng mục §3.21 với Địa Không nên cùng bảng, đúng như tác phẩm viết. Bất đồng cũ — 'có "
+        "nguồn chấm Không và Kiếp ngược nhau vì hai sao đi hai chiều' — không phải là bất đồng "
+        "trong truyền thống đã chọn: TTL chấm hai sao như một."),
+    _adopted(
+        "Văn Xương",
+        "TTL viết Văn Xương và Văn Khúc chung một mục (§3.17): đắc địa ở Thìn, Tuất, Sửu, Mùi, Tỵ, "
+        "Hợi — sáu ô, còn lại hãm địa. Bảng 'Văn Xương miếu ở kim cục (Tỵ, Dậu, Sửu)' không có "
+        "trong tác phẩm này; nó thuộc dòng đọc khác và được giữ ở cột đối chiếu."),
+    _adopted(
+        "Văn Khúc",
+        "Cùng mục §3.17 nên dùng chung bảng với Văn Xương. Câu hỏi cũ — 'chung bảng hay chấm riêng "
+        "theo ngũ hành của từng sao' — được chính tác phẩm trả lời: TTL có ghi ngũ hành của hai sao "
+        "nhưng KHÔNG vì thế mà cho mỗi sao một bảng."),
+    _adopted(
+        "Thiên Hình",
+        "TTL (§3.31) cho Thiên Hình đắc địa ở Dần, Thân, Mão, Dậu. Đây là một trong hai bảng từng "
+        "được ghi nhận là 'bất đồng'; bảng kia (Dần, Mão, Dậu, Tuất) thuộc dòng Trung Châu và được "
+        "giữ ở cột đối chiếu."),
+    _adopted(
+        "Thiên Diêu",
+        "TTL (§3.32) cho Thiên Riêu đắc địa ở Dần, Mão, Dậu, Tuất — **bảng riêng**, không dùng "
+        "chung với Thiên Hình. Đây là chỗ bất đồng cũ tự tan: hai danh sách từng bị coi là hai "
+        "trường phái tranh nhau một sao thật ra là bảng của hai sao khác nhau, bị lẫn làm một."),
 )
 
 
 # --- B. Contested — doctrine is real, the cells are not agreed -----------------------------------------
+#
+# **Empty as of v1.1, and that is the finding rather than a loss of caution.** All eight stars that
+# stood here were withheld because "the sources disagree", and the disagreements were being compared
+# *across* traditions. Reading one tradition end to end dissolved six of them outright and turned the
+# remaining two into a different answer (Tả Phụ and Hữu Bật are graded by the company they keep, not
+# by địa chi — see :data:`_NOT_APPLICABLE_ROWS`). Nothing was voted on and no cell was blended; the
+# losing tables are published in ``tuvi._AUX_BRIGHTNESS_ALT_CELLS`` as the comparison column.
+#
+# The state itself is kept, deliberately. It is the answer for a star whose chosen tradition grades
+# it inconsistently, and the next star audited may well need it.
 
-_CONTESTED_ROWS: tuple[PositionalEntry, ...] = (
-    _contested(
-        "Địa Không",
-        "Không Kiếp có doctrine vị trí thật, và là hai sao mà vị trí đổi nghĩa mạnh nhất sau tứ "
-        "sát — nhưng không có bảng nào đủ ổn định để lấy.",
-        "Một dòng đọc cho Không Kiếp đắc địa ở Tỵ và Hợi; một dòng mở rộng ra cả Dần và Thân; một "
-        "dòng nữa giữ Không Kiếp hãm ở mọi cung và chỉ nói 'bớt hại' ở Tỵ Hợi. Ba cách đọc này cho "
-        "ba bảng khác nhau trên cùng một lá số."),
-    _contested(
-        "Địa Kiếp",
-        "Cùng cặp với Địa Không và cùng tình trạng: doctrine có, bảng thì không thống nhất.",
-        "Ngoài ba cách đọc như Địa Không, còn một bất đồng riêng: có nguồn chấm Không và Kiếp cùng "
-        "bảng, có nguồn chấm ngược nhau vì hai sao đi hai chiều."),
-    _contested(
-        "Văn Xương",
-        "Xương Khúc được chấm miếu/hãm trong nhiều sách, nên đây là doctrine chứ không phải khoảng "
-        "trống.",
-        "Bảng thường gặp cho Văn Xương miếu ở kim cục (Tỵ, Dậu, Sửu) và hãm ở hỏa cục (Dần, Ngọ, "
-        "Tuất), nhưng các nguồn không thống nhất về bốn ô còn lại, và một số nguồn chấm Xương theo "
-        "cung tháng chứ không theo địa chi."),
-    _contested(
-        "Văn Khúc",
-        "Cùng bộ với Văn Xương và cũng có doctrine vị trí.",
-        "Bất đồng nặng hơn Xương: Văn Khúc hành thủy nên có nguồn chấm theo thủy cục (Thân, Tý, "
-        "Thìn), có nguồn cho Khúc dùng chung bảng với Xương. Hai cách cho kết quả ngược nhau ở sáu "
-        "trong mười hai ô."),
-    _contested(
-        "Tả Phụ",
-        "Có nguồn chấm Tả Hữu sáng ở tứ mộ, nên không thể xếp là 'không có doctrine'.",
-        "Một dòng đọc lớn cho rằng Tả Hữu là trợ tinh nên **không mang độ sáng của riêng mình** — "
-        "sức của chúng lấy theo sao mà chúng phò. Nhận một bảng ở đây là chọn phe trong một tranh "
-        "luận về việc bảng ấy có tồn tại hay không."),
-    _contested(
-        "Hữu Bật",
-        "Cùng cặp với Tả Phụ và cùng tranh luận.",
-        "Như Tả Phụ; thêm bất đồng về việc Hữu Bật có dùng chung bảng với Tả Phụ hay lệch một cục."),
-    _contested(
-        "Thiên Hình",
-        "Thiên Hình có một bảng đắc địa được nhắc tới thường xuyên, nên doctrine là có thật.",
-        "Bảng hay gặp nhất là đắc ở Dần, Mão, Dậu, Tuất, nhưng có nguồn ghi Dần, Mão, Thân, Dậu. "
-        "Hai bảng lệch nhau hai ô và không có cách phân xử trong phạm vi nguồn mà bộ quy tắc này "
-        "nêu tên."),
-    _contested(
-        "Thiên Diêu",
-        "Thiên Diêu thường được chấm cùng bảng với Thiên Hình.",
-        "Thừa hưởng nguyên vẹn bất đồng của Thiên Hình, cộng thêm việc một số nguồn chỉ chấm Diêu ở "
-        "khía cạnh cát/hung theo cung chứ không theo địa chi."),
-)
+_CONTESTED_ROWS: tuple[PositionalEntry, ...] = ()
 
 
 # --- C. Not applicable — the majority, with the reason stated per star ----------------------------------
@@ -261,6 +291,21 @@ _BAC_SI_REASON = (
 )
 
 _NOT_APPLICABLE_ROWS: tuple[PositionalEntry, ...] = (
+    # The two the chosen tradition answers by declining to grade them. This is the outcome the brief
+    # asked for explicitly: a star the adopted tradition does not grade by địa chi becomes
+    # NOT_APPLICABLE rather than being forced to carry a table borrowed from somewhere else.
+    _na("Tả Phụ", WHY_GRADED_OTHERWISE,
+        "Mục §3.19 của tác phẩm được chọn viết Tả Phụ và Hữu Bật là **trợ tinh, phù tinh** và chấm "
+        "chúng hoàn toàn theo sao đi kèm — 'gặp nhiều sao tốt đẹp: làm cho tốt đẹp thêm; gặp nhiều "
+        "sao xấu xa: làm cho xấu xa thêm' — không nêu một địa chi nào. Đây là một câu trả lời, "
+        "không phải một khoảng trống: trong truyền thống này sức của Tả Hữu là sức của cấu trúc mà "
+        "chúng phò, nên chấm miếu/hãm cho riêng chúng là mâu thuẫn với chính cách đọc ấy. Bảng 'Tả "
+        "Hữu sáng ở tứ mộ' có thật trong bình chú Việt ngữ *đời sau*, nhưng lấy nó vào đây là trộn "
+        "hai nguồn để lấp một ô mà nguồn đã chọn cố ý để trống."),
+    _na("Hữu Bật", WHY_GRADED_OTHERWISE,
+        "Cùng mục §3.19 với Tả Phụ và cùng lý do. Bất đồng cũ — 'Hữu Bật có dùng chung bảng với Tả "
+        "Phụ hay lệch một cục' — không còn là câu hỏi khi truyền thống được chọn không cấp bảng cho "
+        "cả hai sao."),
     # Trợ tinh và sát tinh that the concept does not reach.
     _na("Lộc Tồn", WHY_GRADED_OTHERWISE,
         "Lộc Tồn an theo can năm, đúng vào cung Lâm Quan của can ấy, nên theo doctrine nó luôn ở "
@@ -422,6 +467,10 @@ def audit() -> dict:
         "table": tuvi.AUX_BRIGHTNESS_TABLE_ID,
         "tableName": tuvi.AUX_BRIGHTNESS_TABLE_NAME,
         "tableSource": tuvi.AUX_BRIGHTNESS_TABLE_SOURCE,
+        # Two authorities now grade phụ tinh, so the audit names both and says which graded what.
+        # Reporting one id for a ten-star table would misattribute six of them.
+        "tables": dict(tuvi.AUX_BRIGHTNESS_TABLES),
+        "tableForStar": dict(tuvi.AUX_BRIGHTNESS_TABLE_FOR_STAR),
         "tableCells": tuvi.aux_brightness_table(),
         "contested": [row.to_dict() for row in _ALL_ROWS if row.state == CONTESTED],
         "rows": [CLASSIFICATION[name].to_dict() for name in engine if name in CLASSIFICATION],
@@ -440,6 +489,15 @@ REACHABLE: dict[str, tuple[str, ...]] = {
     "Đà La": ("Sửu", "Dần", "Thìn", "Tỵ", "Mùi", "Thân", "Tuất", "Hợi"),
     "Hỏa Tinh": tuvi.CHI,
     "Linh Tinh": tuvi.CHI,
+    # The six adopted from the named tradition. Không/Kiếp are placed from Hợi in both directions by
+    # giờ sinh, Xương/Khúc from Tuất/Thìn by giờ sinh, and Hình/Diêu from Dậu/Sửu by month — so all
+    # six sweep the full ring, and each therefore needs all twelve cells graded.
+    "Địa Không": tuvi.CHI,
+    "Địa Kiếp": tuvi.CHI,
+    "Văn Xương": tuvi.CHI,
+    "Văn Khúc": tuvi.CHI,
+    "Thiên Hình": tuvi.CHI,
+    "Thiên Diêu": tuvi.CHI,
 }
 
 

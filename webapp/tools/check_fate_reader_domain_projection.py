@@ -286,7 +286,20 @@ def test_health_specificity(charts: list[tuple[dict, dict]], verbose: bool) -> N
 
 
 _HEALTH_ANCHORS = ("sức", "mệt", "hao", "nghỉ", "hồi", "năng lượng", "áp lực", "thể", "người",
-                   "căng", "nhịp", "bồi", "dưỡng", "tải")
+                   "căng", "nhịp", "bồi", "dưỡng", "tải",
+                   # Added after the residual-findings audit. Every one of these is vocabulary the
+                   # health corpus **actually writes** — they were missing from this list, not from
+                   # the reading, so each absence was a false positive rather than a bad sentence.
+                   # ``khỏe`` is the plainest health word in Vietnamese and the corpus uses it
+                   # ("Phần khỏe của lá số…"); ``chăm sóc`` is self-care; ``sinh hoạt`` and
+                   # ``nếp sống`` are the health-regimen nouns the corpus uses for daily living.
+                   #
+                   # Bare ``chăm`` is deliberately **not** here even though it was proposed: it is a
+                   # prefix of ``chăm chỉ`` (diligent), which is productivity vocabulary and exactly
+                   # the thing §9 says a health card must not become. The one corpus sentence that
+                   # needed it was made unambiguous instead ("cách chăm" → "cách chăm sóc"), which
+                   # is a wording fix rather than a widened test.
+                   "khỏe", "chăm sóc", "sinh hoạt", "nếp sống")
 
 
 def _mentions_health(text: str) -> bool:

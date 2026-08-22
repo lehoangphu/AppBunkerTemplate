@@ -576,6 +576,142 @@ del _alt_star, _alt_branch
 AUX_BRIGHTNESS_STARS: tuple[str, ...] = ("Kình Dương", "Đà La", "Hỏa Tinh", "Linh Tinh")
 
 
+# --- The second adopted table: Vân Đằng Thái Thứ Lang, for six more phụ tinh ------------------------
+#
+# ``FR_AUX_POSITIONAL_STRENGTH_v1.0`` above is **product-chosen**: it was assembled from where the
+# Vietnamese sources agree, and says so by carrying ``SOURCE_PENDING`` and no author. That was the
+# right thing to ship for the four sát tinh and it is the wrong shape to extend, because extending
+# a table nobody wrote means every new cell is a fresh product decision.
+#
+# So the eight stars that were withheld as ``CONTESTED`` are resolved a different way: by naming one
+# tradition and reading **its** answer, cell for cell, including where that answer is "this star has
+# no positional grade at all". The tradition chosen is the one this engine already uses for the
+# fourteen chính tinh — Vân Đằng Thái Thứ Lang, *Tử Vi Đẩu Số Tân Biên* (``VI_THAI_THU_LANG_v1.0``) —
+# so the product now grades chính tinh and phụ tinh out of the **same** work instead of two.
+#
+# Why that resolves what a per-cell vote could not: the disagreements recorded against these stars
+# were mostly not disagreements at all.
+#
+#   * *Thiên Hình "Dần Mão Dậu Tuất" versus "Dần Mão Thân Dậu"* was **two stars' tables conflated**.
+#     TTL gives Hình đắc at Dần, Thân, Mão, Dậu (§3.31) and Diêu at Dần, Mão, Dậu, Tuất (§3.32) —
+#     the two lists that had been reported as one star's contested cells are simply Hình's and
+#     Diêu's, and the answer to "do they share a table" is no.
+#   * *Không/Kiếp "Tỵ Hợi" versus "Dần Thân Tỵ Hợi"* — TTL writes the pair as one entry (§3.21) with
+#     one list, all four tứ sinh. Same table for both stars; the two-branch version is not his.
+#   * *Xương/Khúc "shared table" versus "each by its own ngũ hành"* — TTL writes them as one entry
+#     (§3.17) with one six-branch list. The kim-cục table for Xương alone belongs to another school.
+#   * *Tả/Hữu* — TTL's entry (§3.19) has **no positional grades whatsoever**; their strength is
+#     stated purely relationally ("gặp nhiều sao tốt đẹp: làm cho tốt đẹp thêm"). That is an answer,
+#     and the honest way to record it is ``NOT_APPLICABLE``, not a borrowed table.
+#
+# **TTL grades phụ tinh on two bands, not five.** Every entry in §3 is written "Đắc địa: <branches>"
+# followed by "Hãm địa: <what it does then>". He names the đắc branches and leaves hãm as the
+# complement rather than enumerating it — so a two-band table is *his* shape, and inventing Miếu,
+# Vượng or Bình cells for these stars would be adding precision he did not write. Đắc maps to the
+# engine's ``STRONG`` band and Hãm to ``WEAK``, which is exactly the pair
+# :mod:`fate_reader.aux_stars` already conditions on.
+
+AUX_BRIGHTNESS_TTL_TABLE_ID = "VI_THAI_THU_LANG_AUX_v1.0"
+AUX_BRIGHTNESS_TTL_TABLE_NAME = (
+    "Độ sáng phụ tinh — Vân Đằng Thái Thứ Lang (Tử Vi Đẩu Số Tân Biên, §3 Đặc tính các sao)")
+AUX_BRIGHTNESS_TTL_TABLE_SOURCE = {
+    "rulesetId": AUX_BRIGHTNESS_TTL_TABLE_ID,
+    "workId": "WORK_THAI_THU_LANG_TVDSTB",
+    "work": "Tử Vi Đẩu Số Tân Biên",
+    "author": "Vân Đằng Thái Thứ Lang",
+    "family": "Việt Nam",
+    "edition": None,
+    # Author, work and *section* are locked — the entries were read verbatim. The printed edition
+    # and page range are not, for the same reason the chính tinh table says so: a page number quoted
+    # without a copy in hand looks checkable and is not.
+    "editionStatus": (
+        "đã khóa theo tác giả, tác phẩm và số mục (§3.17 Xương/Khúc, §3.19 Tả/Hữu, §3.21 "
+        "Kiếp/Không, §3.31 Thiên Hình, §3.32 Thiên Riêu); CHƯA đối chiếu tới một ấn bản in và số "
+        "trang cụ thể"
+    ),
+    "reviewStatus": "PARTIALLY_VERIFIED",
+    "fallback": "none",
+    "scale": (
+        "TTL chấm phụ tinh theo HAI bậc: nêu đích danh các cung đắc địa, còn lại là hãm địa. Bảng "
+        "này giữ đúng hai bậc đó và KHÔNG dựng thêm Miếu/Vượng/Bình cho những sao ông không chấm"
+    ),
+    "coverage": "6 sao × đủ 12 địa chi (cả sáu sao đều an tới cả mười hai cung)",
+    "basis": (
+        "Địa Không và Địa Kiếp chung một mục, đắc địa ở tứ sinh (Dần, Thân, Tỵ, Hợi). Văn Xương và "
+        "Văn Khúc chung một mục, đắc địa ở Thìn, Tuất, Sửu, Mùi, Tỵ, Hợi. Thiên Hình đắc địa ở Dần, "
+        "Thân, Mão, Dậu. Thiên Riêu đắc địa ở Dần, Mão, Dậu, Tuất — bảng riêng, không dùng chung "
+        "với Thiên Hình. Tả Phụ và Hữu Bật KHÔNG được chấm theo địa chi trong tác phẩm này"
+    ),
+}
+
+#: ``star → the id of the table that graded it``. Two authorities now grade phụ tinh, and a cell is
+#: only as good as the table it came from — so nothing downstream has to guess which one it is
+#: reading. The four sát tinh keep the product-chosen table by an explicit product decision.
+AUX_BRIGHTNESS_TABLE_FOR_STAR: dict[str, str] = {
+    star: AUX_BRIGHTNESS_TABLE_ID for star in AUX_BRIGHTNESS_STARS}
+
+#: TTL's đắc-địa branches, verbatim per entry. Everything else on the star's twelve is hãm, which is
+#: the entry's own two-band shape rather than an inference the product added.
+_TTL_AUX_DAC: dict[str, tuple[str, ...]] = {
+    "Địa Không": ("Dần", "Thân", "Tỵ", "Hợi"),
+    "Địa Kiếp": ("Dần", "Thân", "Tỵ", "Hợi"),
+    "Văn Xương": ("Thìn", "Tuất", "Sửu", "Mùi", "Tỵ", "Hợi"),
+    "Văn Khúc": ("Thìn", "Tuất", "Sửu", "Mùi", "Tỵ", "Hợi"),
+    "Thiên Hình": ("Dần", "Thân", "Mão", "Dậu"),
+    "Thiên Diêu": ("Dần", "Mão", "Dậu", "Tuất"),
+}
+
+for _ttl_star, _ttl_dac in _TTL_AUX_DAC.items():
+    _fill_aux(_ttl_star, {"Đ": _ttl_dac,
+                          "H": tuple(c for c in CHI if c not in _ttl_dac)})
+    AUX_BRIGHTNESS_TABLE_FOR_STAR[_ttl_star] = AUX_BRIGHTNESS_TTL_TABLE_ID
+del _ttl_star, _ttl_dac
+
+AUX_BRIGHTNESS_STARS = AUX_BRIGHTNESS_STARS + tuple(_TTL_AUX_DAC)
+
+#: Table id → its source record, so a caller holding a cell can name the authority behind it.
+AUX_BRIGHTNESS_TABLES: dict[str, dict] = {
+    AUX_BRIGHTNESS_TABLE_ID: AUX_BRIGHTNESS_TABLE_SOURCE,
+    AUX_BRIGHTNESS_TTL_TABLE_ID: AUX_BRIGHTNESS_TTL_TABLE_SOURCE,
+}
+AUX_BRIGHTNESS_TABLE_NAMES: dict[str, str] = {
+    AUX_BRIGHTNESS_TABLE_ID: AUX_BRIGHTNESS_TABLE_NAME,
+    AUX_BRIGHTNESS_TTL_TABLE_ID: AUX_BRIGHTNESS_TTL_TABLE_NAME,
+}
+
+
+def aux_brightness_table_for(star: str) -> tuple[str, str]:
+    """``(table id, table name)`` for the table that grades ``star``; ``("", "")`` when none does."""
+    table_id = AUX_BRIGHTNESS_TABLE_FOR_STAR.get(star, "")
+    return (table_id, AUX_BRIGHTNESS_TABLE_NAMES.get(table_id, "")) if table_id else ("", "")
+
+
+# The comparison column for the six TTL stars — **shown, never read**, exactly like the four above.
+# Each entry is a cell where another named reading disagrees with TTL, and every one of them is a
+# cell TTL actually grades, so the column can never speak about a cell the product does not have.
+#
+# This is where the losing tables are kept. The rule was one tradition end to end, not a vote, so a
+# reading that lost is disclosed rather than blended into the cells.
+for _alt_star in ("Địa Không", "Địa Kiếp"):
+    # The reading that gives Không/Kiếp đắc địa at Tỵ and Hợi only.
+    for _alt_branch in ("Dần", "Thân"):
+        _AUX_BRIGHTNESS_ALT_CELLS[(_alt_star, CHI.index(_alt_branch))] = "H"
+# Văn Xương graded on kim cục (Tỵ, Dậu, Sửu sáng; Dần, Ngọ, Tuất hãm) — a Trung Châu-shaped table.
+# Only the two cells where it actually contradicts TTL are listed; Tỵ, Sửu, Dần and Ngọ agree.
+_AUX_BRIGHTNESS_ALT_CELLS[("Văn Xương", CHI.index("Dậu"))] = "Đ"
+_AUX_BRIGHTNESS_ALT_CELLS[("Văn Xương", CHI.index("Tuất"))] = "H"
+# Văn Khúc graded on thủy cục (Thân, Tý, Thìn) because Khúc is hành thủy. Thìn already agrees.
+for _alt_branch in ("Thân", "Tý"):
+    _AUX_BRIGHTNESS_ALT_CELLS[("Văn Khúc", CHI.index(_alt_branch))] = "Đ"
+# Thiên Hình in the Trung Châu reading: Dần, Mão, Dậu, Tuất — Tuất instead of Thân.
+_AUX_BRIGHTNESS_ALT_CELLS[("Thiên Hình", CHI.index("Thân"))] = "H"
+_AUX_BRIGHTNESS_ALT_CELLS[("Thiên Hình", CHI.index("Tuất"))] = "Đ"
+# Thiên Diêu in the reading that gives it Thiên Hình's list: Dần, Mão, Thân, Dậu.
+_AUX_BRIGHTNESS_ALT_CELLS[("Thiên Diêu", CHI.index("Thân"))] = "Đ"
+_AUX_BRIGHTNESS_ALT_CELLS[("Thiên Diêu", CHI.index("Tuất"))] = "H"
+del _alt_star, _alt_branch
+
+
 def aux_brightness_table() -> dict[str, dict[str, str]]:
     """The adopted table as ``{star: {branch name: grade word}}``. A copy; callers may not mutate."""
     out: dict[str, dict[str, str]] = {star: {} for star in AUX_BRIGHTNESS_STARS}
@@ -606,6 +742,7 @@ def aux_brightness_variance(ordered: list[Palace]) -> list[dict]:
             alt = _AUX_BRIGHTNESS_ALT_CELLS.get((star["name"], palace.branch))
             if not alt:
                 continue
+            table_id, table_name = aux_brightness_table_for(star["name"])
             out.append(
                 {
                     "star": star["name"],
@@ -613,8 +750,8 @@ def aux_brightness_variance(ordered: list[Palace]) -> list[dict]:
                     "branchName": CHI[palace.branch],
                     "branch": palace.branch,
                     "grade": _aux_brightness(star["name"], palace.branch),
-                    "table": AUX_BRIGHTNESS_TABLE_ID,
-                    "tableName": AUX_BRIGHTNESS_TABLE_NAME,
+                    "table": table_id,
+                    "tableName": table_name,
                     "altGrade": _BR_WORD[alt],
                     "altTable": AUX_BRIGHTNESS_ALT_TABLE_ID,
                     "altTableName": AUX_BRIGHTNESS_ALT_TABLE_NAME,
@@ -825,20 +962,28 @@ RULESET = {
     "brightnessVarianceCoverage": (
         "một phần — chỉ các ô đã đối chiếu được giữa hai bảng, chưa phải toàn bộ 14×12"
     ),
-    # Độ sáng của **phụ tinh** is a separate, product-chosen table with its own id, its own honest
-    # review status and only four stars in it. It is declared apart from ``brightnessTable`` on
-    # purpose: merging a SOURCE_PENDING product table into a table pinned to an author and a work
-    # would downgrade the provenance of all 168 chính tinh cells to buy four sát tinh a grade.
+    # Độ sáng của **phụ tinh** is declared apart from ``brightnessTable`` on purpose: merging a
+    # SOURCE_PENDING product table into a table pinned to an author and a work would downgrade the
+    # provenance of all 168 chính tinh cells to buy four sát tinh a grade. There are now **two**
+    # auxiliary tables, and they are declared separately for the same reason — a reader is entitled
+    # to know that six of the ten graded stars come out of a named work and four do not.
     "auxBrightnessTable": AUX_BRIGHTNESS_TABLE_ID,
     "auxBrightnessTableName": AUX_BRIGHTNESS_TABLE_NAME,
     "auxBrightnessSource": AUX_BRIGHTNESS_TABLE_SOURCE,
+    "auxBrightnessTtlTable": AUX_BRIGHTNESS_TTL_TABLE_ID,
+    "auxBrightnessTtlTableName": AUX_BRIGHTNESS_TTL_TABLE_NAME,
+    "auxBrightnessTtlSource": AUX_BRIGHTNESS_TTL_TABLE_SOURCE,
+    "auxBrightnessTableForStar": dict(AUX_BRIGHTNESS_TABLE_FOR_STAR),
     "auxBrightnessStars": list(AUX_BRIGHTNESS_STARS),
     "auxBrightnessFallback": "none",
     "auxBrightnessAltTable": AUX_BRIGHTNESS_ALT_TABLE_ID,
     "auxBrightnessAltTableName": AUX_BRIGHTNESS_ALT_TABLE_NAME,
     "auxBrightnessCoverage": (
-        "4/90 phụ tinh được chấm độ sáng; 8 sao có doctrine nhưng các nguồn bất đồng nên bị giữ lại; "
-        "78 sao không áp dụng khái niệm này — xem fate_reader.aux_star_positional"
+        "10/90 phụ tinh được chấm độ sáng — 4 sao theo bảng do sản phẩm chọn "
+        "(FR_AUX_POSITIONAL_STRENGTH_v1.0) và 6 sao theo Vân Đằng Thái Thứ Lang "
+        "(VI_THAI_THU_LANG_AUX_v1.0, hai bậc đắc/hãm); 2 sao (Tả Phụ, Hữu Bật) được chính tác phẩm "
+        "ấy đọc theo sao đi kèm chứ không theo địa chi nên KHÔNG áp dụng; 78 sao còn lại không có "
+        "doctrine độ sáng — xem fate_reader.aux_star_positional"
     ),
     "tableMix": (
         f"tứ hóa {TU_HOA_TABLE_ID} + độ sáng {BRIGHTNESS_TABLE_ID} (lai ghép có khai báo, "

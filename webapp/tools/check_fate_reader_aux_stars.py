@@ -329,12 +329,24 @@ for state in positional.POSITIONAL_STATES:
     print(f"  {state:<16}: {report['byStateCount'][state]}")
 print(f"has real doctrine            : {report['hasDoctrineCount']} "
       f"(= ADOPTED + CONTESTED, no third count to disagree)")
-if report["byStateCount"][positional.ADOPTED] != 4:
+# A tripwire, not a fact: it exists so the adopted set cannot grow quietly. It is pinned to the
+# audit *version* as well as the count, so bumping the number alone does not silence it — moving a
+# star between states is a classification change and must say so in FR_AUX_POSITIONAL_AUDIT.
+EXPECTED_ADOPTED = {"FR_AUX_POSITIONAL_AUDIT_v1.0": 4, "FR_AUX_POSITIONAL_AUDIT_v1.1": 10}
+expected = EXPECTED_ADOPTED.get(report["version"])
+if expected is None:
+    fail(f"audit version {report['version']} chưa khai số sao được nhận trong check này")
+elif report["byStateCount"][positional.ADOPTED] != expected:
     fail("the adopted set moved without the audit moving with it")
 
-print(f"\ntable                        : {report['table']}")
-print(f"review status                : {report['tableSource']['reviewStatus']} "
-      f"(never LOCKED — it is product-chosen)")
+# Two authorities grade phụ tinh now, so printing one id would misattribute six of the ten stars.
+print("\ntables:")
+for table_id, source in report["tables"].items():
+    stars = sorted(s for s, t in report["tableForStar"].items() if t == table_id)
+    print(f"  {table_id}")
+    print(f"    review status : {source['reviewStatus']} (never LOCKED)")
+    print(f"    author/work   : {source.get('author') or '—'} / {source.get('work') or '—'}")
+    print(f"    stars         : {', '.join(stars)}")
 for star, cells in report["tableCells"].items():
     ordered = " ".join(f"{branch}={cells[branch]}" for branch in tuvi.CHI if branch in cells)
     print(f"  {star:<11}: {len(cells):>2} ô | {ordered}")
