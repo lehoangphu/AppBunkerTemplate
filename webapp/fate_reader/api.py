@@ -24,7 +24,8 @@ from flask import Response, jsonify, request
 import auth
 
 from . import (
-    authority, bazi_states, bazi_synthesis, cache, canon, claims, compare, composition_registry,
+    authority, bazi_states, bazi_synthesis, birth_speech, cache, canon, claims, compare,
+    composition_registry,
     llm, mailer, pattern_engine_v2,
     pattern_registry_v2 as v2, patterns, pdf, progress, qualification, reading_v2, speech, store,
     synthesis, ten_gods, translate, tuvi, user_pdf, user_reading,
@@ -507,14 +508,20 @@ def register_api(bp) -> None:
                 # luna (to tidy the transcript). When off the client falls back to the browser's own
                 # recogniser where available, per the platform degradation rule.
                 "voice": speech.is_enabled() and llm.is_enabled(),
+                # Voice entry of the birth data on the form, reported separately from ``voice``
+                # above because it needs strictly less: the transcript is read by the deterministic
+                # parser in ``birth_speech``, and luna is only asked for the fields the rules could
+                # not see. Folding the two together would hide the whole feature on a deployment
+                # that has Speech and no model, where it works perfectly.
+                "voiceBirth": speech.is_enabled(),
                 # Which Speech resources exist and whether each is answering. Same reasoning as
                 # emailResources below: dictation that quietly moved to the backup still works, so
                 # a primary that has been dead for weeks leaves no other trace.
                 "voiceResources": speech.resources_status(),
-                # The Speech SDK bundle the client loads on demand for Azure recognition.
-                "speechSdk": (
-                    _speech_sdk_url() if speech.is_enabled() and llm.is_enabled() else ""
-                ),
+                # The Speech SDK bundle the client loads on demand for Azure recognition. Gated on
+                # Speech alone: the form's voice entry needs the recogniser without needing the
+                # model, so requiring both here would leave that control with no SDK to load.
+                "speechSdk": _speech_sdk_url() if speech.is_enabled() else "",
                 # The versioned ruleset every chart is cast under, so a client can show which rules
                 # (Tứ Hóa table, day boundary, time basis, timezone assumption) produced a chart.
                 "ruleset": tuvi.ruleset(),
@@ -643,6 +650,38 @@ def register_api(bp) -> None:
         except llm.LLMError as exc:
             return jsonify({"error": "llm", "message": str(exc)}), 502
         return jsonify({"text": text})
+
+    @bp.route("/api/voice/birth", methods=["POST"])
+    def voice_birth():
+        """Read a dictated sentence into the birth fields the chart form asks for.
+
+        Body: ``{ "transcript": "...", "lang": "vi"|"en" }``. Returns
+        ``{ "fields": {...}, "source": "rules"|"rules+llm"|"llm"|"none", "complete": bool }`` —
+        the form fills in whatever came back and leaves the rest alone.
+
+        Deliberately **not** gated on the model, unlike ``/api/voice`` above: the parse is
+        deterministic first (``birth_speech.parse_rules``) and only asks luna for the fields the
+        rules could not see, so a deployment with Speech but no model still fills the form by
+        voice. That is why ``/config`` reports this capability as ``voiceBirth`` — Speech alone —
+        rather than folding it into ``voice``, which needs both.
+
+        A sentence nothing could be read from is a `200` with empty ``fields`` and
+        ``complete: false``, not an error: the client keeps the transcript on screen so the reader
+        can see what was heard and correct it. Losing the words is the one outcome this must not
+        have.
+        """
+        data = request.get_json(silent=True) or {}
+        lang = _lang(data)
+        transcript = data.get("transcript")
+        if not isinstance(transcript, str) or not transcript.strip():
+            return jsonify({"error": "invalid_request", "message": _MSG[lang]["no_transcript"]}), 400
+        try:
+            result = birth_speech.parse(transcript, lang)
+        except Exception:  # noqa: BLE001 — a parser must never cost the reader their dictation
+            _log.exception("fate_reader: birth speech parse failed")
+            result = {"fields": {}, "source": "none", "complete": False}
+        result["transcript"] = transcript.strip()
+        return jsonify(result)
 
     @bp.route("/api/chart", methods=["POST"])
     def chart():

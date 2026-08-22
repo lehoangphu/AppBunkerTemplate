@@ -29,6 +29,58 @@
     <p class="fru-gate-lede">Nhập ngày sinh dương lịch, giờ sinh và giới tính để lập lá số.</p>
 
     <form class="fru-form" id="fru-form" novalidate>
+      {# ---- Voice entry -------------------------------------------------------------------------
+
+         Six values typed on a phone is the slowest part of getting a chart, so the form takes them
+         by speaking instead: "mùng 6 tháng 5 năm 1987, 10 giờ 30 sáng, nữ" fills every box at once.
+
+         It is the same shared recogniser the Hỏi đáp box runs on (`static/js/dictation.js`) with
+         the same HUD — bars while audio arrives, a live transcript of what was heard — so the two
+         voice controls on this page behave identically and neither keeps its own copy of the hard
+         parts. What differs is only what the words are *for*: `/fate_reader/api/voice/birth` reads
+         them into ngày / tháng / năm rather than tidying them into a question.
+
+         Gated on `voiceBirth` (Speech alone), not the chat's `voice` (Speech **and** the model):
+         the transcript is read by a deterministic parser and the model is only asked for the
+         fields it could not see, so this works on a deployment that has no model at all. The
+         transcript stays on screen after a parse so a misheard word is visible rather than
+         mysterious — the boxes are filled, never submitted. #}
+      <div class="fru-voice" id="fru-voice" hidden>
+        <div class="frv2-chat-wave fru-voice-wave" id="fru-voice-wave" hidden aria-hidden="true">
+          <div class="frv2-chat-wave-panel">
+            <div class="frv2-chat-wave-bars" id="fru-voice-wave-bars"></div>
+          </div>
+        </div>
+
+        <div class="fru-voice-row">
+          <button class="fru-btn frv2-chat-talk fru-voice-btn" type="button" id="fru-voice-btn"
+                  aria-pressed="false"
+                  data-sdk-url="{{ url_for('fate_reader.static', filename='vendor/speech.sdk.bundle-min.js') }}">
+            <span class="frv2-chat-dot" aria-hidden="true"></span>
+            <span class="frv2-chat-airpods" id="fru-voice-airpods" hidden aria-hidden="true"
+                  title="">
+              <svg viewBox="0 0 24 24" width="16" height="16" focusable="false" aria-hidden="true">
+                <path fill="currentColor" d="M8 2.5A3.5 3.5 0 0 0 4.5 6v2.2a3.5 3.5 0 0 0 2.6 3.39V18a2.4 2.4 0 0 0 4.8 0V6A3.5 3.5 0 0 0 8 2.5Zm0 1.8A1.7 1.7 0 0 1 9.7 6v3.9a1.7 1.7 0 1 1-3.4 0V6A1.7 1.7 0 0 1 8 4.3Zm8 -1.8A3.5 3.5 0 0 0 12.5 6v12a2.4 2.4 0 0 0 4.8 0v-6.41A3.5 3.5 0 0 0 19.5 8.2V6A3.5 3.5 0 0 0 16 2.5Zm0 1.8A1.7 1.7 0 0 1 17.7 6v3.9a1.7 1.7 0 1 1-3.4 0V6A1.7 1.7 0 0 1 16 4.3Z"/>
+              </svg>
+            </span>
+            <span class="fru-voice-btn-label" id="fru-voice-btn-label">Nói ngày sinh</span>
+          </button>
+          <p class="fru-voice-hint" id="fru-voice-hint">Ví dụ: “mùng 6 tháng 5 năm 1987, 10 giờ 30 sáng, nữ”.</p>
+        </div>
+
+        <div class="frv2-chat-transcript fru-voice-transcript" id="fru-voice-transcript" hidden
+             aria-label="Lời bạn đang nói">
+          <p class="frv2-chat-transcript-body"><span
+            class="frv2-chat-transcript-final" id="fru-voice-transcript-final"></span><span
+            class="frv2-chat-transcript-partial" id="fru-voice-transcript-partial"></span><span
+            class="frv2-chat-transcript-empty" id="fru-voice-transcript-empty"
+            >Lời bạn nói sẽ hiện ở đây.</span></p>
+        </div>
+
+        <p class="fru-status fru-voice-status" id="fru-voice-status" role="status"
+           aria-live="polite" hidden></p>
+      </div>
+
       <div class="fru-form-row">
         <label class="fru-field">
           <span class="fru-label">Ngày</span>

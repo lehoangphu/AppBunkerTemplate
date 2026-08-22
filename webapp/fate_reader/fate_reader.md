@@ -587,8 +587,8 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | Method | Path | Purpose | Success | Failure |
 | ------ | ---- | ------- | ------- | ------- |
 | GET  | `/fate_reader/` | The single-page app | 200 HTML | — |
-| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aiBackup, aspects[], aspectGroups[][], voice, speechSdk, ruleset{}, auth, save, email, pdf, reportComposition{version, registryHash, sections[], futureSections[], newFrameworkAuthoritative, frameworks[], activePipeline}}` | — |
-| POST | `/fate_reader/speech/token` | Mint a short-lived Azure Speech token for in-browser chat dictation | 200 `{token, region}` | 502 · 503 `unavailable` |
+| GET  | `/fate_reader/config` | Capability probe | 200 `{ai, aiBackup, aspects[], aspectGroups[][], voice, voiceBirth, voiceResources[], speechSdk, ruleset{}, auth, save, email, pdf, reportComposition{version, registryHash, sections[], futureSections[], newFrameworkAuthoritative, frameworks[], activePipeline}}` | — |
+| POST | `/fate_reader/speech/token` | Mint a short-lived Azure Speech token for in-browser dictation (both the chat box and the birth form) | 200 `{token, region}` | 502 · 503 `unavailable` |
 | POST | `/fate_reader/api/chart` | Cast a chart | 200 `{birth, chart}` | 400 `invalid_request` |
 | POST | `/fate_reader/api/translate` | English translation of a chart's Vietnamese strings | 200 `{translations{}}` (empty for `lang:vi`) | 400 · 502 `llm` |
 | POST | `/fate_reader/api/interpret` | All eleven aspect **summaries** in one call. `refresh: true` regenerates them and the deep readings behind them. Kept for batch callers and as the client's fallback | 200 `{aspects{}}` | 400 · 502 `llm` · 503 `unavailable` |
@@ -599,6 +599,7 @@ All under the `fate_reader` blueprint, prefix `/fate_reader`.
 | POST | `/fate_reader/api/dai-van/detail` | One đại vận's year-by-year detail. `refresh: true` regenerates just that one | 200 `{text}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/chat` | Answer a question | 200 `{answer}` | 400 · 502 · 503 |
 | POST | `/fate_reader/api/voice` | Tidy a dictated chat transcript into one clear question with luna | 200 `{text}` | 400 · 502 `llm` · 503 `unavailable` |
+| POST | `/fate_reader/api/voice/birth` | **Read a dictated sentence into the birth form.** Body `{transcript, lang}`. Deterministic parse first (`birth_speech.parse_rules`), luna asked only for the fields the rules could not see — so it answers with **no model configured at all**, which is why it is gated on `voiceBirth` (Speech alone) rather than `voice`. A sentence nothing could be read from is a `200` with empty `fields`, never an error | 200 `{fields{day?,month?,year?,hour?,minute?,gender?}, source: "rules"\|"rules+llm"\|"llm"\|"none", complete, transcript}` | 400 `invalid_request` (empty transcript) |
 | POST | `/fate_reader/api/share-email` | Email a reading to someone. Body: `{to, subject?, html, text?, chart?, lang}` plus, since `USER_READING_MODE` got its export block back, `{attachPdf?, chartData?, pdfName?, title?, subtitle?, note?}` — with `attachPdf` **the authoritative report is composed and attached as a PDF**, by the same builder `/api/export-pdf` uses. An attachment that cannot be built never fails the send | 200 `{ok, id, pdfAttached, pdfError}` | 400 `invalid_request` · 502 `mail` · 503 `unavailable` |
 | POST | `/fate_reader/api/report` | **The authoritative report document**, from whichever pipeline the server routes to. Under `NEW_FRAMEWORK_V1` it carries the composed Sections 1–8 with their deterministic lines; under `OLD_REPORT` it carries the marker and no sections, because the old report has no server-side document | 200 `{framework, newFrameworkAuthoritative, sections[], …}` | 400 `invalid_request` · 502 `report` |
 | POST | `/fate_reader/api/export-pdf` | **The reading the reader is looking at, as a file.** The posted rows are always discarded and the document is composed from `chartData` + `year` by the same router the page uses: under `READING_STRUCTURE_V2` it is the V2 reading as the reader currently has it open — `openNodeIds`/`openTopicIds` name which lazily-loaded nodes are on screen, and an id that does not resolve is skipped (`user_pdf.build_document_v2`); with the structure flag off it is the V1 user reading, section for section (`user_pdf.build_document`); with both flags off it is the authoritative report, as before. Answers an `X-Fate-Reader-Framework` header naming the pipeline | 200 `application/pdf` (attachment) | 400 `invalid_request` · 502 `pdf`/`report` · 503 `unavailable` |
@@ -10927,6 +10928,114 @@ before the stylesheet) all pass.
 
 **No Python changed.** No route, no model call, no schema and no calculation: this is a control
 coming back onto the page a reader is actually served, and a recogniser moving one folder up.
+
+## Speaking the birth date into the form — `birth_speech.py`
+
+Filed in Vietnamese: *"Thêm tính năng nhập ngày, tháng và năm sinh bằng giọng nói khi người dùng tạo
+lá số, tương tự chức năng voice picker trong tool hiện tại, để người dùng không phải nhập thủ công."*
+Add voice entry for the birth day, month and year on the chart form, like the voice control already
+in the tool, so nobody has to type it.
+
+The form is six values — ngày, tháng, năm, giờ, phút, giới tính — and on a phone it is the slowest
+part of getting a chart. Saying *"mùng 6 tháng 5 năm 1987, 10 giờ 30 sáng, nữ"* fills all six at
+once.
+
+### It runs on the same engine as Hỏi đáp, and that is the whole of the client
+
+`#fru-voice` sits inside `#fru-form`, above Ngày, and creates a second `window.Dictation` on
+`static/js/dictation.js` — the shared recogniser documented in the section above. Same waveform,
+same live transcript, same token re-mint, same headset preference, and the HUD reuses the chat's
+`.frv2-chat-wave` / `.frv2-chat-transcript` classes rather than declaring a second set of them: two
+controls on one page drawn from two stylesheets is how one of them silently stops matching the
+other. What differs is only `onFinal` — the words go to a parser instead of to the model.
+
+Two behaviours are deliberate and neither is obvious:
+
+- **It fills, it never submits.** The values land in the boxes with a brief `.fru-field-voiced`
+  highlight and the reader presses *Lập lá số* themselves. A misheard digit that cast a chart on its
+  own would be discovered one wrong reading later, which is far more expensive than one glance.
+- **A field nobody mentioned is left alone.** Saying only *"năm 1990"* corrects the year and leaves
+  a day already typed intact, so voice is a way to *edit* the form and not only to fill it from
+  empty.
+
+If the parse comes back with nothing, or with ngày/tháng/năm incomplete, the transcript panel stays
+on screen and the status line names what is missing. Losing the words is the one outcome a
+dictation feature must not have — the reader can always read what was heard and type the rest.
+
+### Rules first, the model only for the gaps — and why that decides the capability flag
+
+`birth_speech.parse()` reads the transcript deterministically (`parse_rules`) and asks luna
+(`llm.parse_birth_speech`) **only** for the fields the rules could not see, merging its answer under
+theirs — a regex that matched "tháng 5" saw the words, while a model that says 5 inferred them, so
+when the two disagree the one that saw the words wins. `source` in the reply says which happened:
+`rules`, `rules+llm`, `llm` or `none`.
+
+That ordering is not a latency optimisation. Azure Speech transcribes Vietnamese dates as digits
+almost all of the time, and a date is a closed, checkable shape — so the rules are right on the
+ordinary sentence, cost nothing, and **keep working when luna is unconfigured or in outage**. Which
+means Speech alone is enough for the feature, and folding it into the chat's `voice` flag (Speech
+**and** the model) would hide a working control on a deployment that has no model. Hence a third
+flag, reported beside the other two:
+
+| `/fate_reader/config` | Needs | Gates |
+| --------------------- | ----- | ----- |
+| `voice` | Speech **and** luna | the Hỏi đáp microphone — its transcript is tidied by the model |
+| `voiceBirth` | Speech alone | the birth form's microphone |
+| `speechSdk` | Speech alone | the SDK bundle URL — **relaxed from "Speech and luna"** in the same change, because the form's control needs the recogniser without needing the model, and a control with no SDK to load is a control that cannot start |
+
+### What the rules read, and the four things that are easy to get wrong
+
+`parse_rules` is order-agnostic — the keywords disambiguate — and every value is dropped unless it
+falls inside the form's own range, so a misheard "ngày 45" becomes an absent day rather than a
+rejected form. Four cases were found by testing and each is load-bearing:
+
+1. **`năm` is both "year" and "five".** In *"tháng năm năm một nghìn chín trăm tám mươi bảy"* the
+   first `năm` is the month's value and only the second introduces the year. So `_after_keyword`
+   walks **every** occurrence of a keyword, not the first, and accepts the first candidate that
+   falls in the field's range.
+2. **Each field bounds how many words its value may occupy** — a month is at most two ("mười hai"),
+   a year up to eight ("một nghìn chín trăm tám mươi bảy"). Without that, a month read greedily
+   swallows the year that follows it.
+3. **`trăm` and `mươi` scale the digit immediately before them, not the running total.**
+   `chín trăm tám mươi bảy` is 900 + 80 + 7; scaling the total instead turns 987 into 9080, which is
+   silently out of range and therefore looks like "nothing was heard".
+4. **The number-first hour.** In Vietnamese `10 giờ 30` is half past ten — the hour is the number
+   *before* `giờ`, the opposite of every other field. Reading it keyword-first turns it into half
+   past thirty. (V1's browser parser learned this too; this is the same rule, server-side.)
+
+Both spoken year forms are handled: the digit run (`một chín tám bảy` → 1987, taken when the phrase
+is nothing but unit words, which is the only case where it is unambiguous) and the compound
+(`một nghìn chín trăm tám mươi bảy` → 1987). `mùng`/`mồng` introduce a day, including as
+`ngày mùng một`; `sáng`/`chiều`/`tối` and am/pm are applied to a 12-hour reading; gender is matched
+on whitespace rather than `\b`, because `\b` is ASCII word characters and a trailing diacritic
+(the `ữ` in `nữ`) defeats it. English keeps a month-name/`M/D/Y` path of its own and the
+Vietnamese day-first numeric read is skipped for it, so `5/6/1987` is June 5th in English and May
+6th in Vietnamese rather than whichever branch ran first.
+
+### The guard — `tools/check_fate_reader_v2_birth_voice.py`
+
+Playwright, dev-only, against a server with `FATE_READER_READING_STRUCTURE_V2=1`. Every part of this
+feature can pass its own test while the feature is dead — the parser has unit cases, the endpoint
+answers a POST, the recogniser is the shared engine with its own checks — and the control can still
+be wired to nothing, hidden behind the wrong flag, or writing into inputs that no longer exist. That
+is exactly how the chat, the saved profiles, the PDF export and the comparison were each lost across
+a cutover with every endpoint still green.
+
+So it **speaks into the browser for real**: the check synthesizes *"Ngày 11 tháng 8 năm 1990."* with
+the platform Speech pool (`speech_pool.synthesize`, 16 kHz 16-bit mono PCM) and launches Chromium
+with `--use-file-for-fake-audio-capture`, so the page hears a genuine Vietnamese sentence, recognises
+it through Azure, posts it to `/api/voice/birth` and fills the boxes. It then asserts ngày/tháng/năm
+hold 11/8/1990, that **no** `/api/chart` went out and the page is still on the form.
+
+The spoken date is deliberately **not** the form's default 6/5/1987, and the check asserts that
+before it starts: speaking the value already in the boxes would let a completely dead control pass,
+because the assertion would be comparing the defaults with themselves. With Speech unavailable the
+fill case is skipped and the silent-device case runs instead — nothing posted, nothing written —
+and with `voiceBirth: false` the check asserts the control is correctly *absent*.
+
+One trap it walked into first: `onStatus` and the parse write to the same status node, so waiting
+for "the status line has text" is satisfied by the engine's own "recognition stopped" message and
+the form gets read before anything is filled. It waits for the `/api/voice/birth` request itself.
 
 ## The maximised Hỏi đáp was unreadable — a dark card under a light page's ink
 

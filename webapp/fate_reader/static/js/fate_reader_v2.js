@@ -29,6 +29,10 @@
     pdfEnabled: false,  // /fate_reader/config `pdf`: the server-side renderer is available
     aiEnabled: false,   // /fate_reader/config `ai`: luna is configured, so a narrative step is real
     voiceEnabled: false, // /fate_reader/config `voice`: Speech *and* luna — dictation needs both
+    // /fate_reader/config `voiceBirth`: Speech alone. Filling the form by voice reads the
+    // transcript with a deterministic parser and only asks luna for what the rules missed, so it
+    // is available on a deployment that has no model at all.
+    voiceBirthEnabled: false,
     chatHistory: [],    // the Hỏi đáp turns, sent back as context and reset with the chart
     chatKey: "",        // which chart the conversation on screen belongs to
     chatBusy: false,
@@ -2613,6 +2617,147 @@
     dictation.prepare();
   }
 
+  // --- voice: filling the birth form by speaking ---------------------------------------------------
+  //
+  // The same shared engine as the chat above, pointed at a different job. What is worth keeping in
+  // mind about this one is that it is gated on *less*: `voiceBirth` is Speech alone, because the
+  // transcript is read by a deterministic parser server-side and the model is only asked for the
+  // fields the rules could not see. A deployment with Speech and no model fills this form by voice
+  // perfectly, so folding it into the chat's `voice` flag would hide a working feature.
+
+  const BIRTH_VOICE_TEXT = Object.assign({}, CHAT_VOICE_TEXT, {
+    "talk.listeningStart": "Đang nghe… hãy đọc ngày sinh, rồi bấm “Dừng”.",
+    "talk.listeningStartMic": "Đang nghe qua {device}… hãy đọc ngày sinh, rồi bấm “Dừng”.",
+  });
+
+  function birthVoiceText(key, vars) {
+    let out = BIRTH_VOICE_TEXT[key] || "";
+    if (vars) {
+      Object.keys(vars).forEach((name) => {
+        out = out.replace("{" + name + "}", vars[name]);
+      });
+    }
+    return out;
+  }
+
+  function birthVoiceStatus(message, isError) {
+    const node = $("fru-voice-status");
+    if (!node) return;
+    node.textContent = message || "";
+    node.hidden = !message;
+    node.classList.toggle("fru-status-err", !!isError);
+  }
+
+  /** Reveal the control only when Speech is configured — a microphone that cannot work is worse
+   *  than an absent one, which is the same rule the export and chat panels follow. */
+  function updateBirthVoiceUI() {
+    const block = $("fru-voice");
+    if (block) block.hidden = !state.voiceBirthEnabled;
+  }
+
+  const BIRTH_FIELD_IDS = {
+    day: "fru-day",
+    month: "fru-month",
+    year: "fru-year",
+    hour: "fru-hour",
+    minute: "fru-minute",
+    gender: "fru-gender",
+  };
+
+  const BIRTH_FIELD_LABELS = {
+    day: "ngày", month: "tháng", year: "năm",
+    hour: "giờ", minute: "phút", gender: "giới tính",
+  };
+
+  /**
+   * Write the parsed fields into the form — and *only* the fields that were parsed.
+   *
+   * Two rules here, both deliberate. A field the speaker did not mention keeps whatever is in the
+   * box, so saying only "năm 1990" corrects the year and leaves a day already typed alone. And
+   * nothing is submitted: the values are filled for review, because a misheard digit that cast a
+   * chart on its own would be discovered several minutes and one wrong reading later.
+   */
+  function fillBirthFields(fields) {
+    const filled = [];
+    Object.keys(BIRTH_FIELD_IDS).forEach((key) => {
+      const value = fields[key];
+      if (value === undefined || value === null || value === "") return;
+      const el = $(BIRTH_FIELD_IDS[key]);
+      if (!el) return;
+      el.value = String(value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      el.classList.add("fru-field-voiced");
+      setTimeout(() => el.classList.remove("fru-field-voiced"), 1600);
+      filled.push(key);
+    });
+    return filled;
+  }
+
+  function bindBirthVoice() {
+    const button = $("fru-voice-btn");
+    if (!button || !window.Dictation) return;
+
+    const label = $("fru-voice-btn-label");
+    const dictation = window.Dictation.create({
+      tokenUrl: BASE + "/speech/token",
+      // Vietnamese first: the form is Vietnamese, so an ambiguous first phrase should land there.
+      languages: ["vi-VN", "en-US"],
+      barClass: "frv2-chat-wave-bar",
+      elements: {
+        button,
+        wave: $("fru-voice-wave"),
+        waveBars: $("fru-voice-wave-bars"),
+        transcript: $("fru-voice-transcript"),
+        transcriptFinal: $("fru-voice-transcript-final"),
+        transcriptPartial: $("fru-voice-transcript-partial"),
+        transcriptEmpty: $("fru-voice-transcript-empty"),
+        airpods: $("fru-voice-airpods"),
+      },
+      text: birthVoiceText,
+      onStatus: (message, isError) => birthVoiceStatus(message, isError),
+      onListening: (listening) => {
+        if (label) label.textContent = listening ? "Dừng" : "Nói ngày sinh";
+      },
+      onFinal: async ({ transcript, language }) => {
+        birthVoiceStatus("Đang đọc ngày sinh bạn vừa nói…");
+        let fields = {};
+        try {
+          const data = await postJSON("/voice/birth",
+            { transcript, lang: language === "en" ? "en" : "vi" });
+          fields = (data && data.fields) || {};
+        } catch (error) {
+          // The words must survive a failed parse: the transcript panel stays on screen so the
+          // reader can read what was heard and type it, which beats an empty form and an apology.
+          birthVoiceStatus((error && error.message)
+            || "Chưa đọc được ngày sinh từ lời nói — bạn có thể nhập tay.", true);
+          return;
+        }
+        const filled = fillBirthFields(fields);
+        if (!filled.length) {
+          birthVoiceStatus("Chưa nhận ra ngày tháng năm sinh trong câu vừa nói. "
+            + "Hãy thử: “mùng 6 tháng 5 năm 1987”.", true);
+          return;
+        }
+        const missing = ["day", "month", "year"].filter((key) => filled.indexOf(key) === -1);
+        const named = filled.map((key) => BIRTH_FIELD_LABELS[key]).join(", ");
+        if (missing.length) {
+          birthVoiceStatus("Đã điền " + named + ". Còn thiếu "
+            + missing.map((key) => BIRTH_FIELD_LABELS[key]).join(", ")
+            + " — hãy nói lại hoặc nhập tay.", true);
+          return;
+        }
+        dictation.hideTranscript();
+        dictation.clearTranscript();
+        birthVoiceStatus("Đã điền " + named + " từ giọng nói của bạn. "
+          + "Xem lại rồi bấm “Lập lá số”.");
+      },
+    });
+
+    button.addEventListener("click", () => { dictation.toggle(); });
+    dictation.prepare();
+  }
+
   function saveBlob(blob, name) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -2741,15 +2886,18 @@
       state.saveEnabled = !!(cfg && cfg.save);
       state.aiEnabled = !!(cfg && cfg.ai);
       state.voiceEnabled = !!(cfg && cfg.voice);
+      state.voiceBirthEnabled = !!(cfg && cfg.voiceBirth);
     } catch (error) {
       state.pdfEnabled = false;
       state.saveEnabled = false;
       state.aiEnabled = false;
       state.voiceEnabled = false;
+      state.voiceBirthEnabled = false;
     }
     updateExportUI();
     updateMatchUI();
     updateChatUI();
+    updateBirthVoiceUI();
   }
 
   // --- boot ---------------------------------------------------------------------------------------
@@ -2935,6 +3083,7 @@
     $("fru-back").addEventListener("click", () => { screen("form"); loadSavedList(); });
     bindMatch();
     bindChat();
+    bindBirthVoice();
     const exportButton = $("frv2-pdf-export");
     if (exportButton) exportButton.addEventListener("click", exportPdf);
     const shareButton = $("frv2-pdf-share");
