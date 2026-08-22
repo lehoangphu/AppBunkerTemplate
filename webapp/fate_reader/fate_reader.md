@@ -12143,6 +12143,35 @@ substitution with **zero** flagged, including *"Nền sức khỏe hay vướng 
 tiếng vào"* — a faithful reading of Quan Phù standing in a domain that cannot hold it. The audit
 changes nothing; it is a list of decisions, not a patch.
 
+### "Not source-locked" was never "may not be read" — the publication policy audit
+
+The sentence that keeps being inferred from this codebase is *"chưa source-lock đầy đủ thì không được
+luận"*, and it is **wrong**. There is no `sourceLocked` boolean anywhere. The decision is
+`claims.interpretation_publishable()`, which routes by *registry* and has three lanes: the
+edition-locked one (`interpretation.publishable`), the **product-approved one**
+(`product_interpretation.publishable`, which has no provenance check at all because a product
+interpretation does not rest on an edition), and a synthesis fallback that is still purely
+provenance-based.
+
+The misreading is easy to come by and expensive: read `interpretation.py` alone and the app appears
+able to speak about **4 of 14** chính tinh. Measured against the live registries it speaks about
+**14 of 14**, because `PR_STAR_AT_MENH_*_v1` covers all of them — 63 of 63 product rules are `ACTIVE`
+and publishable, against 4 of 14 in the source-locked lane and 4 `VERIFIED` sources out of 42. So
+`SOURCE_PENDING ≠ UNPUBLISHABLE` is not a proposal; it is the behaviour already shipping. Provenance
+stays honest while it happens: `PROVENANCE_PRODUCT_POLICY` ranks **below** `LOCKED` and the claim
+takes the worst of its sources, so a product-approved sentence can never report as edition-locked.
+
+[`docs/publication_policy_audit.md`](./docs/publication_policy_audit.md) is the full audit — what the
+policy actually does, the three places source-lock is still broader than it needs to be, the four
+places `SOURCE_PENDING` already publishes honestly, and the list of refusals that must stay. Tuần/Triệt
+is the case worth knowing: `PR_TUAN_v1`/`PR_TRIET_v1` publish today as **modifiers** of the palace
+they sit on, while `FR_TUAN_TRIET_INTERPRETATION_v1.0` stays `SOURCE_PENDING` and keeps refusing the
+causal proposition — the same star, published as "conditions how this expresses" and withheld as
+"acts on that". The audit also settles the auxiliary-star positional-strength question: it is **not**
+blocked by source policy at all — `tuvi._BRIGHTNESS` holds the 14 chính tinh only, so there is no
+miếu/hãm data for a phụ tinh to be conditioned on, and the current consequence is an *over*-claim
+(§6.1), not a withheld reading.
+
 ---
 
 ## One factor set, one definition
