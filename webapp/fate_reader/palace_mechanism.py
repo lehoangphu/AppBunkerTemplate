@@ -745,7 +745,15 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
     template = TPL_MODIFIER_ON_CORE if has_core else TPL_MODIFIER_NO_CORE
     for meaning in order:
         expression.append(template.format(subject=", ".join(grouped[meaning]), meaning=meaning))
-    expression.extend(_relations_of(deep, di.REL_CHANGES_EXPRESSION, di.REL_CONDITIONS))
+    # Layer 3 derives more relationships than Layer 4 should tell. A REL_CHANGES_EXPRESSION relation
+    # restates the modifier's *own* meaning with the pair named — "Cự Môn (Vượng) làm Thai ra ngoài
+    # theo kiểu khác — Thiên hướng của sao biểu hiện thẳng và rõ" — directly under the line that just
+    # said the same thing about Cự Môn. Two headings, one insight, and the reader has to work out
+    # they are the same. Drop the relation when its payload is a meaning this block already carries;
+    # keep it whenever it says something the block has not.
+    expression.extend(line for line in _relations_of(deep, di.REL_CHANGES_EXPRESSION,
+                                                     di.REL_CONDITIONS)
+                      if not any(meaning and meaning in line for meaning in order))
     # An auxiliary MODIFIER reads *after* the tứ hóa and the brightness, because it changes how the
     # core comes out and the tứ hóa is the stronger statement of the same kind. It never reaches the
     # core block, which is what "a phụ tinh does not compete with a chính tinh" means in code rather

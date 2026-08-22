@@ -1729,6 +1729,51 @@ def evaluate(chart: dict) -> list[Firing]:
                         fact_ids=_nonempty(star_fact, _palace_fact_id(chart, "Mệnh")),
                         topic_ids=(), modifies=rid))
 
+    # 25b — the same brightness, at every *other* palace a chính tinh sits in.
+    #
+    # This is a reasoning gap being closed, not doctrine being added. The FACT (`star.bright`) is on
+    # every palace of the chart, and the Knowledge (:data:`BRIGHTNESS_BANDS` and the three
+    # ``PR_BRIGHTNESS_*`` rules) is written about *"thiên hướng của sao"* — the star's own tendency —
+    # with no reference to Mệnh anywhere in it. Firing it only at Mệnh meant Thái Dương Hãm at Quan
+    # Lộc was read with exactly the wording of Thái Dương Miếu, because the state the engine had
+    # already computed never reached the sentence.
+    #
+    # Three properties keep it a modifier rather than a second core:
+    #
+    # * **No new rule family.** The same three band rules, the same ``SCOPE_BRIGHTNESS``, the same
+    #   ``EXPRESSION_MODIFIER`` role. 14 × 12 rules is what this deliberately is not.
+    # * **It modifies the palace's own rule**, exactly as vô chính diệu (§26) and Tuần/Triệt (§24)
+    #   already do. At Mệnh it keeps modifying ``PR_STAR_AT_MENH_*``, because there the star itself
+    #   has a rule to modify and attaching to the palace instead would silently re-anchor a firing
+    #   that has read correctly all along.
+    # * **A modifier carries no topic**, so it is admitted only through the firing it modifies
+    #   (:func:`_admitted_modifiers`), and can never become a paragraph of its own.
+    for name, palace in palaces.items():
+        if name == "Mệnh":
+            continue
+        prid = f"PR_PALACE_{_PALACE_CODE.get(name, '')}_v1"
+        if not publishable(prid)[0]:
+            continue
+        branch = int(palace.get("branch", -1))
+        for star in palace.get("stars") or []:
+            if star.get("kind") != "chính":
+                continue
+            band = brightness_band(str(star.get("bright") or ""))
+            if not band:
+                continue
+            brid = f"PR_BRIGHTNESS_{band}_v1"
+            if not publishable(brid)[0]:
+                continue
+            star_vi = str(star.get("name") or "")
+            star_fact = _star_fact_id(chart, star_vi, branch)
+            if not star_fact:
+                continue
+            out.append(Firing(
+                rule_id=brid, scope=SCOPE_BRIGHTNESS,
+                subject_vi=f"{star_vi} ({star.get('bright')})", palace=name,
+                fact_ids=_nonempty(star_fact, _palace_fact_id(chart, name)),
+                topic_ids=(), modifies=prid))
+
     # 10 — Thân cư.
     for name, palace in palaces.items():
         if not palace.get("isThan"):
