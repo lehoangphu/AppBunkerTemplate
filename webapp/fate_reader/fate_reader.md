@@ -12469,3 +12469,164 @@ without them — the reading stays fluent and approved while ceasing to explain 
   first five.
 - **The period reading is untouched.** The same framework applied to đại vận / lưu niên is the
   obvious next step and was deliberately left for review first.
+
+---
+
+## Part 2 content acceptance — độ sáng that travels, and a rule read off its own axis
+
+Four things were done in one round, and three of the four turned out to be the *same* defect wearing
+different clothes: **a fact the engine had already computed was not reaching the sentence that needed
+it.** None of them needed new doctrine, and that is the finding — the instinct on seeing a gap in a
+reading is to reach for more Knowledge, and every time here the Knowledge was already present and
+un-consulted.
+
+### 1. PR #251 accepted, and merged with the retraction that was waiting for it
+
+`FR_AUX_POSITIONAL_STRENGTH_v1.0` (`tuvi.py`) grades **four** of the ninety phụ tinh — Kình Dương,
+Đà La, Hỏa Tinh, Linh Tinh — `SOURCE_PENDING` and deliberately **never `LOCKED`**, in a table
+separate from the chính tinh one so adopting it cannot lower the provenance of the 168 cells already
+pinned to a named work. Eight stars stay **contested** (Địa Không, Địa Kiếp, Văn Xương, Văn Khúc, Tả
+Phụ, Hữu Bật, Thiên Hình, Thiên Diêu) and seventy-eight are `NOT_APPLICABLE` with a coded reason.
+
+What made this more than a merge is that `main` had, independently, **withheld** those same four
+stars' favourable half — `aux_stars.BRIGHTNESS_CONDITIONED` names the identical four — with a
+`one_sided_reason` that says, in terms, *"the source grants it conditionally on miếu/hãm, and the
+engine's brightness table only covers chính tinh"*. The PR supplies exactly that table. They are two
+halves of one repair, and resolving them as one is why the BEFORE/AFTER now reads:
+
+| Kình Dương @ Phúc Đức (Dậu, Hãm) | |
+| - | - |
+| BEFORE (thuận) | *(withheld — the condition could not be stated)* |
+| AFTER (thuận) | chỗ vướng chỉ đúng phần cần rèn, và cách xử lý học được ở đây thường bền hơn |
+
+Three decisions inside that merge are load-bearing:
+
+- **Precedence is `written domain half > positional half > projected generic half`.** A hand-written
+  `by_axis` sentence is never displaced by a projected one, and a grade never leaves Miếu and Hãm
+  printing the *same* cost sentence — a grade that visibly changes nothing is worse than none.
+- **`BRIGHTNESS_BOUNDARY` split in two.** The unconditional caveat is about the *chart*, so it is
+  false the moment the chart carries a grade; `BRIGHTNESS_BOUNDARY_GRADED` replaces it whenever a
+  grade is known. Keying that swap on "did the halves move" instead printed *"lá số ở đây chưa cho
+  biết vị trí"* on charts that plainly did.
+- **`RETIRED_CLAUSES` now reads `unconditional_text()`, not `all_text()`.** The provenance audit's
+  §5.1 finding against these four was *"in vô điều kiện cho một mệnh đề mà nguồn chỉ cấp có điều
+  kiện"* — the **condition**, not the clause, was what was missing. So a retired clause may return
+  inside `by_state` and only there, and only for a star whose table was adopted. Rewording around the
+  guard instead would have left it green while the same proposition came back under a synonym.
+
+### 2. Độ sáng reaches every palace — a reasoning gap, not a doctrine gap
+
+The FACT (`star.bright`) is on all twelve palaces; the Knowledge (`BRIGHTNESS_BANDS` plus three
+`PR_BRIGHTNESS_*` rules) is written about *"thiên hướng của sao"* with **no reference to Mệnh
+anywhere in it**. Only the firing was Mệnh-only, so Thái Dương Hãm at Tài Bạch was read in the exact
+wording of Thái Dương Miếu.
+
+`evaluate()` §25b fires the *same three rules* at every other palace that has a resident chính tinh,
+attached to that palace's own `PR_PALACE_*` rule exactly as vô chính diệu (§26) and Tuần/Triệt (§24)
+already are. No `14 × 12` rule family, no change to the canonical table, and Mệnh keeps modifying
+`PR_STAR_AT_MENH_*` so a firing that read correctly all along is not silently re-anchored.
+
+| | over 8 charts |
+| - | - |
+| chính tinh carrying a grade | 112 |
+| BEFORE — read with that grade | **10 (8 %)** — Mệnh only |
+| AFTER | **112 (100 %)** |
+
+A vô chính diệu palace correctly gets **no** §25b firing — the star is not there — and what the
+reader sees is the borrowed pair, which the engine already writes as `Thiên Đồng (Vượng)`. Verified
+on 14 VCD palaces.
+
+`check_fate_reader_brightness_propagation.py` also asserts the two properties that would let this
+become a verdict: every band keeps **both** faces, and every brightness firing declares **no topic**,
+so it is admitted only through the firing it modifies and can never become a paragraph of its own.
+
+### 3. The real cause of the 49 unanchored lines in 2.5
+
+Found by **attribution**, not by reading the sentences: `synthesis_roles.domain_core_firings()`
+rebuilds `PR_STAR_AT_MENH_*` at non-Mệnh palaces so every domain can see its resident structure —
+correct, and necessary — but those rules **declare a topic**, and `project_sentence` passes a
+topic-declaring rule through **verbatim**. That short-circuit is right only while a rule is read
+inside its own topic. Off its own axis it published a personality sentence unchanged:
+
+> **2.5 Sức khỏe** — *"Giao tiếp linh hoạt, dễ tạo quan hệ rộng."*
+
+So `_is_domain_agnostic` now asks *"is this rule speaking inside its own domain **here**"* rather
+than *"did it declare a topic"*, and `project_sentence` gained `require_domain`: for a cross-axis
+sentence, "the table had nothing and there is no placeholder" means **withhold**. That is not a
+missing doctrine — it is declining to publish a sentence in a domain nobody wrote it for.
+
+| | baseline | after |
+| - | -: | -: |
+| unanchored lines in 2.5 (14 charts) | **49** | **14** |
+| distinct leading strengths | 7 | **10** |
+| `nothing is withheld by accident` (§14) | passes | **passes** |
+
+The identity path (`_project_one`) is deliberately **not** gated. `user_summary_vi` names the
+*structure*, and a structure is the same structure in any domain — the same argument that lets độ
+sáng travel. Gating it left Phu Thê with no identity at all, which check 16 correctly called worse.
+
+### 4. What reading twenty charts found that no lint did
+
+`fate_reader_part2_acceptance.py` tags every Part 2 palace with the cases it exercises and prints a
+sample per case, so no case is represented only by whichever chart sorted first. All required cases
+appear: 128 one-chính-tinh, 76 two-chính-tinh, 36 vô chính diệu, 88/68/37/21/66 Miếu/Vượng/Đắc/Bình/Hãm,
+40 Tuần, 40 Triệt, 20 Thân cư, 20 of each Tứ Hóa, and all four positional stars at multiple states.
+
+Three defects were visible only in the prose:
+
+- **The same insight under two headings.** A `REL_CHANGES_EXPRESSION` relation restated the
+  modifier's own meaning with the pair named — *"Cự Môn (Vượng) làm Thai ra ngoài theo kiểu khác —
+  Thiên hướng của sao biểu hiện thẳng và rõ"* — directly beneath the line that had just said it.
+  Layer 3 may derive it; Layer 4 does not need to tell it. Dropped when the payload is a meaning the
+  block already carries.
+- **Two domains named in one sentence.** *"Hữu Bật đặt vào **nhà cửa, chỗ ở và tài sản giữ lâu**:
+  **Tài chính** thường xoay xở được…"* The axis subject is generic by design — one noun serves four
+  palaces — which is fine for the family axis and wrong for **Điền Trạch**, **Nô Bộc** and **Thiên
+  Di**. `dp.PALACE_SUBJECT` narrows the noun where the axis misnames the palace. No meaning changes.
+- **A caveat that contradicted its own paragraph** — see `BRIGHTNESS_BOUNDARY` above.
+
+### The performance finding, which was not the point but mattered
+
+§25b's extra firings pushed V2 composition from **2.02 s to 3.82 s** and failed
+`check_fate_reader_reading_v2` check 46 (`V2 ≤ V1`). The cause was pre-existing and merely exposed:
+`_star_fact_id` and `_palace_fact_id` **rebuild the entire canonical fact list per lookup** —
+7,471 + 2,687 rebuilds in one V2 build, about **9 of its 10 profiled seconds**. `evaluate()` now
+indexes once per call and shadows the two helpers.
+
+**V2 3.82 s → 0.47 s**, comfortably below the 2.02 s baseline. Proven answer-identical over four
+charts: **0 firings removed**, 52 added, and every one of the 52 an off-Mệnh brightness firing.
+
+### Regression, this round
+
+| Script | Result |
+| ------ | ------ |
+| `check_fate_reader.py` | passes |
+| `check_fate_reader_reading_v2.py` | **87/87** |
+| `check_fate_reader_synthesis_priority.py` | **26/26** |
+| `check_fate_reader_deep_interpretation.py` | **27/27** |
+| `check_fate_reader_causal_guard.py` | **39/39** |
+| `check_fate_reader_aux_stars.py` | PASS |
+| `check_fate_reader_brightness_propagation.py` | PASS *(new)* |
+| `check_fate_reader_domain_projection.py` | **`DOMAIN_INTERPRETATION_READY_FOR_REVIEW`** — was failing on baseline |
+| `check_fate_reader_14_architecture.py`, `_user_reading`, `_board`, `_compare`, `_export` | pass |
+
+### Knowledge gaps left open, deliberately
+
+- **The eight contested phụ tinh keep no độ sáng table.** Not a coding task: it needs a reviewer to
+  choose a source. Địa Không / Địa Kiếp / Văn Xương / Văn Khúc are the expensive four, withheld not
+  for lack of doctrine but for having too much incompatible doctrine.
+- **`FR_AUX_POSITIONAL_STRENGTH_v1.0` stays `SOURCE_PENDING`.** Source-locking it would be inventing
+  a page number, which is worse than a declared gap.
+- **Hỏa Tinh and Linh Tinh keep their hand-written domain halves at the health, wealth and family
+  axes, so their grade does not move those two sentences** (`conditioned` is False there). Writing
+  4 stars × 5 axes × 3 bands of conditioned domain text is the corpus rot `aux_stars` refuses; the
+  grade is still named in the boundary line. Declared, not hidden.
+- **A hand-written `by_axis` sentence still uses the axis noun**, so Văn Xương at Điền Trạch reads
+  *"Tài chính đi bằng giấy tờ…"*. `PALACE_SUBJECT` cannot reach it without rewriting the sentence,
+  which is a content decision.
+- **14 unanchored lines remain in 2.5, exactly at the threshold** of one per chart. Most are health
+  sentences the checker's anchor list does not recognise — it has `sức`, `mệt`, `hao` but not
+  **`khỏe`** or `chăm`, so *"Phần khỏe của lá số dễ phát huy và thấy rõ"* counts as unanchored. The
+  anchor list was **left alone on purpose**: the check passes without touching it, and widening a
+  test to improve a number it reports is the move this round was told not to make. It does mean the
+  margin is one line.
