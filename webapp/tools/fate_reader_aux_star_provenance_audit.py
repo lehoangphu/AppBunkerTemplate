@@ -59,6 +59,28 @@ It changes nothing. It adds no star, no meaning, no source record and no code pa
 was written for said, in terms, to leave the shipped registry alone. It reads, judges, and fails
 when the thing it judged has moved.
 
+The v1.1 pass, and why this file is now also a regression test
+==============================================================
+
+``FR_AUX_STAR_REGISTRY_v1.1`` acted on this audit: the eleven ungrounded clauses of §8.2 were
+retired or rewritten, ``favourable``/``difficult`` became projectable, noun substitution stopped
+being a licence, the gender condition on Cô Thần / Quả Tú was applied, and ``doctrine`` stopped
+being a constant. Two consequences for this file, and both were choices:
+
+* **Every fingerprint moved, and the verdicts were re-read, not re-pasted.** That is the process the
+  digest guard exists to force, and this is the first time it was exercised for real. The labels
+  that changed are marked where they changed.
+* **The mechanical findings now measure the fix.** P1/P2/P5/P6 were written to expose a defect and
+  they still compute the same numbers from the same live registry — so they are now the proof the
+  defect is gone, and :func:`check_v11_remedies` asserts each one rather than merely printing it.
+  A finding that only ever printed would let the defect return in silence, which is the failure this
+  whole file is about.
+
+The clause findings of §8.2 are kept in :data:`RESOLVED_CLAUSE_FINDINGS` with what was done to each,
+and the registry carries the same eleven fragments in ``aux_stars.RETIRED_CLAUSES`` as a live guard.
+Two records of the same decision is deliberate: one says what was found, the other refuses to let it
+come back.
+
 Run it from ``webapp``::
 
     python tools\\fate_reader_aux_star_provenance_audit.py
@@ -80,7 +102,7 @@ from fate_reader import tuvi  # noqa: E402
 
 AUDIT_ID = "FR_AUX_STAR_PROVENANCE_AUDIT_v1"
 #: The registry content this audit was written against. Bump only with a re-read of the changed star.
-AUDITED_REGISTRY_VERSION = "FR_AUX_STAR_REGISTRY_v1.0"
+AUDITED_REGISTRY_VERSION = "FR_AUX_STAR_REGISTRY_v1.1"
 
 SOURCE_SUPPORTED = "SOURCE_SUPPORTED_SEMANTIC"
 PRODUCT_ABSTRACTION = "PRODUCT_ABSTRACTION_FROM_SOURCE"
@@ -284,10 +306,11 @@ JUDGEMENT: dict[str, tuple[str, str, str]] = {
         "Giải Thần: giải trừ tai ách.",
         "Như Địa Giải."),
     "Tam Thai": (
-        PRODUCT_ONLY,
+        PRODUCT_ABSTRACTION,
         "Tam Thai: cùng Bát Tọa làm tăng vẻ quý hiển, đài các.",
-        "Doctrine nói NÂNG. Product nói 'được nâng HƠN MỨC phần thực đang có' và thêm mặt khó "
-        "'bị đặt cao hơn thực lực, phải gồng'. Vế 'hơn mức thực' là mệnh đề mới. Xem TRACE-5."),
+        "v1.1 — nhãn HẠ từ PRODUCT_INTERPRETATION_ONLY sau khi đọc lại. Câu cũ nói 'được nâng HƠN "
+        "MỨC phần thực đang có' và rút thêm hệ quả 'phải gồng để theo cho kịp'; cả hai đã được gỡ, "
+        "nên phần còn lại là chính điều doctrine nói (NÂNG) ở mức trừu tượng hơn. Xem TRACE-5."),
     "Bát Tọa": (
         PRODUCT_ABSTRACTION,
         "Bát Tọa: cùng Tam Thai, tăng vẻ quý hiển; 'tọa' = chỗ ngồi.",
@@ -450,41 +473,41 @@ JUDGEMENT: dict[str, tuple[str, str, str]] = {
 #: ``--digests`` **only after re-reading the star that moved** — pasting a fresh digest over a
 #: changed meaning is how a stale verdict survives the check that exists to catch it.
 AUDITED_DIGESTS: dict[str, str] = {
-    "Lộc Tồn": "b6640492c9f3",
-    "Kình Dương": "e3edc99b988a",
-    "Đà La": "991dbd0026c5",
-    "Văn Xương": "fb1c20f07907",
+    "Lộc Tồn": "4668170d2630",
+    "Kình Dương": "7fcd1d91da11",
+    "Đà La": "c629f142bbb0",
+    "Văn Xương": "29c1a7492157",
     "Văn Khúc": "0b869b95726b",
-    "Tả Phụ": "febce9de3147",
-    "Hữu Bật": "681063dfc4f7",
-    "Thiên Khôi": "fd342e10335a",
-    "Thiên Việt": "8fce3b6aaac5",
-    "Địa Kiếp": "a970104d283c",
-    "Địa Không": "d7d61d02580e",
-    "Hỏa Tinh": "ddb714e659bf",
-    "Linh Tinh": "4b96c37d9ebc",
-    "Thiên Mã": "ee425b2b4252",
-    "Đào Hoa": "9b4b41004bdd",
-    "Hồng Loan": "513b70b89e6b",
+    "Tả Phụ": "93b18049f211",
+    "Hữu Bật": "f4d46eb9e2f1",
+    "Thiên Khôi": "2d00feb7f7d6",
+    "Thiên Việt": "4f2851541f51",
+    "Địa Kiếp": "6343840c15c0",
+    "Địa Không": "7d47ffd5d881",
+    "Hỏa Tinh": "2d1830f37a84",
+    "Linh Tinh": "854a896f5591",
+    "Thiên Mã": "06c06dcc8ea1",
+    "Đào Hoa": "54ce569bbbe9",
+    "Hồng Loan": "9078d580c862",
     "Thiên Hỷ": "2e2cbca1bb96",
     "Thiên Khốc": "9a51d9d3f128",
-    "Thiên Hư": "ee2d65bf17e3",
-    "Cô Thần": "cfa69e2653ab",
-    "Quả Tú": "956fb4939c8d",
+    "Thiên Hư": "4030bd2d8b43",
+    "Cô Thần": "632b0cdbf7ca",
+    "Quả Tú": "d0541170e8e3",
     "Long Trì": "76e7eb0a2400",
     "Phượng Các": "67164e08d5a3",
     "Hoa Cái": "3de9f568f11f",
-    "Kiếp Sát": "d213d3d0d106",
+    "Kiếp Sát": "7254e3a6f1eb",
     "Phá Toái": "154cef23dbec",
     "Thiên Đức": "2a78f81bd12d",
     "Nguyệt Đức": "3f441f80b075",
-    "Thiên Hình": "83fed973796d",
+    "Thiên Hình": "55cdb5be5fcf",
     "Thiên Diêu": "ea3936d95ba3",
     "Thiên Y": "9f55c78ce7e5",
     "Thiên Giải": "a7065c0bd9f1",
     "Địa Giải": "d52d247045ec",
     "Giải Thần": "2b2cd14dd97e",
-    "Tam Thai": "50a3f5572afe",
+    "Tam Thai": "7cd78371c526",
     "Bát Tọa": "fe29973a7e7a",
     "Ân Quang": "2bad7ad0d525",
     "Thiên Quý": "7d83f31c02bd",
@@ -503,7 +526,7 @@ AUDITED_DIGESTS: dict[str, str] = {
     "Tử Phù": "d0c52198afc6",
     "Tuế Phá": "81855829b21a",
     "Long Đức": "3adc8320751b",
-    "Bạch Hổ": "8ea9e15e9e5c",
+    "Bạch Hổ": "61a63dd217e6",
     "Phúc Đức (TT)": "5230b81ba82f",
     "Điếu Khách": "007397bb8e6d",
     "Trực Phù": "19e04e601e42",
@@ -517,40 +540,58 @@ AUDITED_DIGESTS: dict[str, str] = {
     "Hỷ Thần": "eb97ac984aa3",
     "Bệnh Phù": "e6a508ba3b7f",
     "Đại Hao": "35620fba7fdd",
-    "Phục Binh": "1ae3a56fdfbc",
+    "Phục Binh": "0b6909e4e369",
     "Quan Phủ": "8f008fb72572",
 }
 
-#: Individual clauses inside an otherwise source-answerable star that are product interpretation.
-#: Kept separate from the star-level label on purpose: a star can be a faithful abstraction in its
-#: core and still put an unsupported sentence in front of a reader in one of its two expressions,
-#: and a star-level label alone would hide exactly that.
-CLAUSE_FINDINGS: tuple[tuple[str, str, str], ...] = (
-    ("Địa Không", "favourable",
+#: The eleven §8.2 clause findings **and what v1.1 did with each**. Kept rather than deleted, because
+#: a resolved finding that leaves no trace is a finding that gets re-litigated from scratch — and
+#: every one of these was a *reasonable* sentence, which is exactly why it would be rewritten by
+#: someone acting in good faith. The registry carries the same eleven fragments in
+#: ``aux_stars.RETIRED_CLAUSES`` as a live guard; this is the record of why.
+#:
+#: ``action`` is one of: ``RETIRED`` (the clause is gone and the star now publishes one expression
+#: side with a written reason), ``REWRITTEN`` (the sentence stayed, the unsupported step was removed)
+#: or ``WITHHELD`` (the axis says nothing at all now).
+RESOLVED_CLAUSE_FINDINGS: tuple[tuple[str, str, str, str], ...] = (
+    ("Địa Không", "favourable", "RETIRED",
      "'nhìn thoáng, ít bám chấp, dám nghĩ khác' — đọc 空 theo nghĩa buông chấp; doctrine Tử Vi "
-     "không cấp cho Địa Không một mặt thuận toàn cục."),
-    ("Địa Kiếp", "favourable",
+     "không cấp cho Địa Không một mặt thuận toàn cục. Sao nay chỉ nêu mặt khó, kèm lý do."),
+    ("Địa Kiếp", "favourable", "RETIRED",
      "'quen với việc làm lại, nên bền hơn sau mỗi lần hao' — resilience framing của sản phẩm."),
-    ("Kình Dương", "favourable",
-     "'quyết đoán, dám cắt phần thừa' — doctrine có nét này nhưng ĐIỀU KIỆN theo miếu/hãm; ở đây "
-     "phát ngôn vô điều kiện."),
-    ("Đà La", "favourable",
+    ("Kình Dương", "favourable", "RETIRED",
+     "'quyết đoán, dám cắt phần thừa' — doctrine có nét này nhưng ĐIỀU KIỆN theo miếu/hãm, và "
+     "engine không có bảng độ sáng cho phụ tinh. Giữ lại thay vì phát ngôn vô điều kiện; giới hạn "
+     "dữ liệu được nêu thành boundary cho cả bốn sao Kình / Đà / Hỏa / Linh."),
+    ("Đà La", "favourable", "RETIRED",
      "'chịu được việc dai, ít bỏ dở giữa chừng' — doctrine gần như không cho Đà La mặt thuận."),
-    ("Kiếp Sát", "favourable",
+    ("Kiếp Sát", "favourable", "RETIRED",
      "'phản ứng nhanh khi bị đặt vào thế bất ngờ' — không có trong nguồn."),
-    ("Thiên Hư", "favourable",
+    ("Thiên Hư", "favourable", "RETIRED",
      "'biết mình còn thiếu, nên ít khi tự mãn' — suy luận đạo đức của sản phẩm."),
-    ("Đào Hoa", "by_axis[CAREER]",
-     "'cửa vào thường tới qua người chứ không qua hồ sơ' — mệnh đề mới về cơ chế tuyển dụng."),
-    ("Phục Binh", "by_axis[WEALTH]",
-     "'khoản đáng chú ý thường là khoản không nằm trong bảng đang nhìn' — mệnh đề mới về kế toán."),
-    ("Tam Thai", "core",
-     "'hơn mức phần thực đang có' — doctrine nói NÂNG, không nói THỔI PHỒNG."),
-    ("Thiên Việt", "core",
-     "'cửa mở bất ngờ / gặp may đúng lúc' — differentiator Khôi/Việt do sản phẩm đặt ra."),
-    ("Hữu Bật", "core",
-     "'nhờ cách thu xếp mềm' — differentiator Tả/Hữu do sản phẩm đặt ra."),
+    ("Đào Hoa", "by_axis[CAREER]", "REWRITTEN",
+     "'cửa vào thường tới qua người chứ không qua hồ sơ' là mệnh đề về cơ chế tuyển dụng. Trục "
+     "Quan Lộc nay nói về mức được để ý, đúng phạm vi 'sức hút' của nguồn — và có hai vế biểu hiện "
+     "viết riêng cho trục thay vì mượn bản chung."),
+    ("Phục Binh", "by_axis[WEALTH]", "WITHHELD",
+     "'khoản đáng chú ý thường là khoản không nằm trong bảng đang nhìn' là một mệnh đề về kế toán, "
+     "đi xa hơn cả nghĩa nền vốn đã đổi chủ ngữ (TRACE-6). Trục tài chính nay im lặng."),
+    ("Tam Thai", "core", "REWRITTEN",
+     "'hơn mức phần thực đang có' đã gỡ khỏi core và 'phải gồng để theo cho kịp' khỏi mặt khó; "
+     "nhãn cấp sao hạ xuống PRODUCT_ABSTRACTION_FROM_SOURCE."),
+    ("Thiên Việt", "core", "REWRITTEN",
+     "'cửa mở bất ngờ / gặp may đúng lúc' là một trường nghĩa khác. Khôi/Việt nay giữ đúng MỘT "
+     "trường nghĩa quý nhân, phân biệt ở chỗ hiển và kín — tức theo dương quý / âm quý của nguồn."),
+    ("Hữu Bật", "core", "REWRITTEN",
+     "'nhờ cách thu xếp mềm' là differentiator do sản phẩm đặt ra. Tả/Hữu nay đọc cùng một trường "
+     "nghĩa phụ tá, đúng như nguồn — Xương/Khúc vẫn là cặp duy nhất được phân biệt, vì ở đó nguồn "
+     "thật sự phân biệt."),
 )
+
+#: Kept under the old name so nothing that imported it breaks, and so ``check_coverage`` can still
+#: prove every named star publishes a meaning.
+CLAUSE_FINDINGS: tuple[tuple[str, str, str], ...] = tuple(
+    (name, field, note) for name, field, _action, note in RESOLVED_CLAUSE_FINDINGS)
 
 
 # --- Mechanical findings, recomputed live -------------------------------------------------------
@@ -717,6 +758,94 @@ def check_registry_version() -> list[str]:
     return []
 
 
+def check_judgement_matches_registry() -> list[str]:
+    """This audit's label and the registry's own ``fidelity`` field must be the same string.
+
+    Before v1.1 the registry had nowhere to record this, so the judgement lived only here and the
+    product shipped without it. Now that both exist, they are two copies of one fact — and two
+    copies that are never compared are one fact and one lie waiting to happen.
+    """
+    problems = []
+    for star in speaking_stars():
+        judged = JUDGEMENT.get(star.name, ("",))[0]
+        if judged and star.fidelity != judged:
+            problems.append(f"FIDELITY DISAGREES: {star.name} — audit says {judged}, "
+                            f"registry says {star.fidelity or '(none)'}")
+        if not star.fidelity:
+            problems.append(f"NO FIDELITY: {star.name} publishes a meaning without declaring how "
+                            f"far it stands from the source")
+    return problems
+
+
+def check_v11_remedies() -> list[str]:
+    """The seven findings, asserted rather than printed.
+
+    Each line below was a *measurement* in the v1 pass and is a *requirement* now. That promotion is
+    the point: a finding this tool only ever prints is a finding that can quietly come back, which
+    is the exact shape of every failure this file was written about.
+    """
+    problems = []
+
+    # §8.2 — the eleven clauses. The registry guards the fragments; this proves the guard runs.
+    for name, _field, _action, _note in RESOLVED_CLAUSE_FINDINGS:
+        if name not in ax.REGISTRY:
+            problems.append(f"RESOLVED FINDING STALE: {name} is no longer in the registry")
+    registry_guarded = {name for name, _fragment in ax.RETIRED_CLAUSES}
+    finding_names = {name for name, _f, _a, _n in RESOLVED_CLAUSE_FINDINGS}
+    if registry_guarded != finding_names:
+        problems.append(f"GUARD DRIFT: registry guards {sorted(registry_guarded)}, audit resolved "
+                        f"{sorted(finding_names)}")
+
+    # P1/P2 — an axis override may no longer leave the two generic expressions to walk into the
+    # domain behind it.
+    for star in speaking_stars():
+        for axis_id, reading in star.by_axis.items():
+            if reading is None:
+                continue
+            projected = ax.for_palace(star.name, PALACE_FOR_AXIS[axis_id])
+            if projected is None:
+                continue
+            if projected.favourable and projected.favourable == star.favourable:
+                problems.append(f"UNPROJECTED EXPRESSION: {star.name} @ {axis_id} still prints the "
+                                f"generic favourable under a rewritten core")
+            if projected.difficult and projected.difficult == star.difficult:
+                problems.append(f"UNPROJECTED EXPRESSION: {star.name} @ {axis_id} still prints the "
+                                f"generic difficult under a rewritten core")
+
+    # P5 — the semantic permission has to actually withhold something, or it is a field that reads
+    # like a decision and does nothing, which is what ``doctrine`` used to be.
+    silences = ax.projection_audit()["silenceByReason"]
+    if not silences.get(ax.SILENCE_NO_PERMISSION):
+        problems.append("PERMISSION IS A NO-OP: no star is withheld for lack of semantic permission")
+
+    # P6 — doctrine must discriminate inside the speaking set.
+    levels = {star.doctrine for star in speaking_stars()}
+    if len(levels) < 2:
+        problems.append(f"DOCTRINE IS A CONSTANT AGAIN: every speaking star declares {levels}")
+
+    # §5.1 — the brightness limit is declared as data and rendered as a boundary, not left implicit.
+    for name in ax.BRIGHTNESS_CONDITIONED:
+        star = ax.REGISTRY.get(name)
+        if star is None or ax.BRIGHTNESS_BOUNDARY not in star.boundaries:
+            problems.append(f"BRIGHTNESS LIMIT UNSTATED: {name}")
+
+    # §5.2 — the gender condition is applied, not merely declared.
+    gendered = [s for s in speaking_stars() if s.gender]
+    if len(gendered) < 2:
+        problems.append("GENDER CONDITION MISSING: Cô Thần / Quả Tú still read for both charts")
+    for star in gendered:
+        male = ax.for_palace(star.name, "Mệnh", ax.GENDER_MALE) is not None
+        female = ax.for_palace(star.name, "Mệnh", ax.GENDER_FEMALE) is not None
+        if male == female:
+            problems.append(f"GENDER CONDITION INERT: {star.name} reads the same for both charts")
+
+    # §9 — role stays global. The five by-palace exceptions are expressed as axis readings, so a
+    # later "role by domain" would show up here as a role that is no longer one string.
+    if set(ax.ROLES) != {ax.ROLE_SUPPORT, ax.ROLE_PRESSURE, ax.ROLE_MODIFIER, ax.ROLE_CONTEXT}:
+        problems.append("ROLE VOCABULARY MOVED: §9's answer was to keep four global roles")
+    return problems
+
+
 def summary() -> dict[str, list[str]]:
     by_label: dict[str, list[str]] = {label: [] for label in LABELS}
     for name, (label, _prop, _note) in JUDGEMENT.items():
@@ -789,9 +918,31 @@ def main(argv: list[str]) -> int:
     print(f"    cát-and-PRESSURE or hung-and-SUPPORT stars            : "
           f"{len(role['supportThatIsHungOrPressureThatIsCat'])}")
 
+    print("\n\nWhat v1.1 did with the eleven clause findings")
+    print("-" * 96)
+    by_action: dict[str, list[str]] = {}
+    for name, field_name, action, _note in RESOLVED_CLAUSE_FINDINGS:
+        by_action.setdefault(action, []).append(f"{name}.{field_name}")
+    for action in ("RETIRED", "REWRITTEN", "WITHHELD"):
+        rows = by_action.get(action, [])
+        print(f"  {action:<12}{len(rows):>3}  {', '.join(rows) if rows else '—'}")
+
+    proj = ax.projection_audit()
+    print(f"\n  stars carrying a semantic projection permission        : "
+          f"{proj['starsWithSemanticPermission']}")
+    print(f"  axis readings withheld for lack of that permission     : "
+          f"{proj['silenceByReason'][ax.SILENCE_NO_PERMISSION]}")
+    print(f"  axis overrides that rewrite the expressions too        : "
+          f"{proj['axisOverridesRewritingExpressions']}/{proj['axisOverrides']}")
+    print(f"  stars publishing one expression side, with a reason    : "
+          f"{len(proj['oneSidedStars'])}  {', '.join(proj['oneSidedStars'])}")
+    print(f"  stars carrying doctrine's gender condition             : "
+          f"{proj['starsWithGenderCondition']}")
+
     print("\n\nIntegrity of this audit")
     print("-" * 96)
-    problems = check_registry_version() + check_coverage() + check_digests()
+    problems = (check_registry_version() + check_coverage() + check_digests()
+                + check_judgement_matches_registry() + check_v11_remedies())
     if problems:
         for line in problems:
             print(f"  FAIL  {line}")
@@ -799,6 +950,7 @@ def main(argv: list[str]) -> int:
         return 1
     print(f"  OK  {len(JUDGEMENT)} judgements, each bound to the text it was formed against.")
     print("  OK  coverage asked of the registry, never of this file.")
+    print("  OK  every remedy this audit asked for is asserted, not merely printed.")
     return 0
 
 

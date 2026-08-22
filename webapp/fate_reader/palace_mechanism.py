@@ -195,6 +195,15 @@ TPL_AUX_MEANING = "{star} đặt vào {domain}: {meaning}"
 #: blocks: a benefic with no cost and a malefic with no use are the same error, and separating them
 #: is how one half gets dropped by a caller rendering only the part it liked.
 TPL_AUX_BOTH_SIDES = "Khi biểu hiện thuận, {star} nghiêng về {favourable}; khi lệch, {difficult}."
+#: One side, and the reason the other is absent. This is the rendering half of the registry's
+#: ``one_sided_reason``, and it exists because the alternative is worse than either: a star that
+#: prints only its difficult side with no explanation reads as a paragraph someone forgot to finish,
+#: and a star that prints a manufactured favourable side reads as doctrine. Six of the eleven
+#: ungrounded clauses the provenance audit found were manufactured favourable sides of sát tinh, and
+#: they were manufactured because the old registry refused an entry that declared only one.
+TPL_AUX_ONE_SIDE_FAVOURABLE = "Khi biểu hiện thuận, {star} nghiêng về {favourable}."
+TPL_AUX_ONE_SIDE_DIFFICULT = "Khi lệch, {star} nghiêng về {difficult}."
+TPL_AUX_ONE_SIDE_REASON = "Chỉ nêu một mặt của {star}: {reason}"
 #: What a named star does **not** license. Rendered rather than merely stored, because a boundary the
 #: reader never sees is a boundary the reader supplies themselves.
 #:
@@ -223,6 +232,12 @@ TPL_MINOR_STAR_NOTE = ("Bộ quy tắc chưa gán nghĩa riêng cho: {stars} —
 #: either. Naming them tells the reader the omission was decided rather than forgotten.
 TPL_AUX_NOT_IN_DOMAIN = ("Có nghĩa riêng nhưng chưa có cách đọc được cấp phép cho {domain}: "
                          "{stars}.")
+#: A third kind of nothing, and the reason it is not folded into the one above: a star withheld here
+#: by doctrine's own gender condition is not a star whose meaning fails to reach this domain. Cô Thần
+#: is read chiefly for a male chart and Quả Tú for a female one, and reporting either as "no licensed
+#: reading for this domain" would be untrue in the one way a reader could check.
+TPL_AUX_NOT_FOR_GENDER = ("Nguồn luận các sao sau cho mệnh khác giới với lá số này, nên chúng không "
+                          "được đọc ở đây: {stars}.")
 
 TPL_MODIFIER_ON_CORE = "{subject} đi cùng cấu trúc này: {meaning}"
 #: The same job at a palace that has no resident structure to be "đi cùng". Without it a vô chính
@@ -248,7 +263,8 @@ PALACE_TEMPLATES: tuple[str, ...] = (
     TPL_SUPPORT_STARS, TPL_SUPPORT_SYNTHESIS, TPL_SUPPORT_NATURE,
     TPL_PRESSURE_STARS, TPL_PRESSURE_SYNTHESIS, TPL_PRESSURE_NATURE, TPL_MINOR_STAR_NOTE,
     TPL_AUX_MEANING, TPL_AUX_BOTH_SIDES, TPL_AUX_BOUNDARY, TPL_AUX_BOARD_FACT,
-    TPL_AUX_NOT_IN_DOMAIN,
+    TPL_AUX_ONE_SIDE_FAVOURABLE, TPL_AUX_ONE_SIDE_DIFFICULT, TPL_AUX_ONE_SIDE_REASON,
+    TPL_AUX_NOT_IN_DOMAIN, TPL_AUX_NOT_FOR_GENDER,
     TPL_MODIFIER_ON_CORE, TPL_MODIFIER_NO_CORE, TPL_MODIFIER_NOT_THESIS,
     TPL_CONTEXT_LEAD,
     TPL_SUMMARY_BALANCED, TPL_SUMMARY_PLAIN,
@@ -326,6 +342,10 @@ class PalaceMechanism:
     #: Stars that *do* carry a meaning which this palace's axis declines. A different answer from
     #: the one above, and reported separately for the same reason it is worded separately.
     aux_not_in_domain: tuple[str, ...] = ()
+    #: Stars withheld here by doctrine's own gender condition — Cô Thần for a male chart, Quả Tú for
+    #: a female one. A third answer, because "the sources read this for the other chart" and "this
+    #: domain has no reading for it" are different sentences and only one of them is true.
+    aux_not_for_gender: tuple[str, ...] = ()
     authority: str = AUTHORITY
     version: str = MECHANISM_VERSION
     #: Kept for the review package: which role each firing was read under.
@@ -344,6 +364,7 @@ class PalaceMechanism:
             "namedContext": list(self.named_context),
             "auxWithheld": list(self.aux_withheld),
             "auxNotInDomain": list(self.aux_not_in_domain),
+            "auxNotForGender": list(self.aux_not_for_gender),
             "authority": self.authority,
             "version": self.version,
         }
@@ -426,30 +447,49 @@ def stars_by_role(chart: dict, palace: str,
     return {role: tuple(names[:MAX_STARS_PER_GROUP]) for role, names in grouped.items()}
 
 
-def _aux_lines(chart: dict, palace: str, names, *, with_both_sides: bool = True
-               ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-    """``(meaning lines, boundary lines, withheld, not-in-domain)`` for one group of stars.
+def _gender_of(chart: dict) -> str:
+    """The chart's gender, normalised, or ``""``.
 
-    The last two are the two kinds of silence and they are kept apart deliberately. *Withheld* means
+    Read here rather than plumbed through every caller because the registry's gender condition is a
+    property of the *chart*, and a palace body already holds one. An unrecognised or absent value
+    means "unknown", which the registry treats as "do not apply the condition" — the alternative
+    would withhold a meaning on the strength of a missing input.
+    """
+    return ax.normalise_gender(str(chart.get("gender", "") or ""))
+
+
+def _aux_lines(chart: dict, palace: str, names, *, with_both_sides: bool = True
+               ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...],
+                          tuple[str, ...]]:
+    """``(meaning lines, boundary lines, withheld, not-in-domain, not-for-gender)``.
+
+    The last three are three kinds of silence and they are kept apart deliberately. *Withheld* means
     the registry has no approved meaning for the star at all; *not in domain* means it has one and
-    this palace's axis declines it. Reporting them as one number would say "we know nothing about
-    Văn Xương" when what is true is "we know what Văn Xương means and it says nothing about health".
+    this palace's axis declines it — either because the axis said so outright or because the star's
+    proposition is not native here and nobody wrote a reading for it; *not for gender* means the
+    sources state the reading for the other chart. Reporting them as one number would say "we know
+    nothing about Văn Xương" when what is true is "we know what Văn Xương means and it says nothing
+    about health".
 
     Ordered by the registry's declared weight so the choice of which three stars get a paragraph is
     explainable — "these carry the most" — rather than "these happened to be first on the board".
     """
+    gender = _gender_of(chart)
     readings = []
     withheld: list[str] = []
     not_in_domain: list[str] = []
+    not_for_gender: list[str] = []
     for name in names:
-        reading = ax.for_palace(name, palace)
+        reading, reason = ax._resolve(name, palace, gender)  # noqa: SLF001 — the paired accessor
         if reading is not None:
             readings.append(reading)
             continue
         entry = ax.get(name)
         if entry is None or entry.owner:
             continue
-        if entry.status in ax.SPEAKING_STATUSES:
+        if reason == ax.SILENCE_GENDER:
+            not_for_gender.append(name)
+        elif entry.status in ax.SPEAKING_STATUSES:
             not_in_domain.append(name)
         elif entry.status != ax.STATUS_CONTEXT_ONLY:
             # A CONTEXT_ONLY star is not silent — it is spoken about under "Bối cảnh ngoài cung"
@@ -462,14 +502,36 @@ def _aux_lines(chart: dict, palace: str, names, *, with_both_sides: bool = True
     for index, reading in enumerate(readings[:MAX_AUX_MEANINGS_PER_GROUP]):
         meanings.append(TPL_AUX_MEANING.format(star=reading.name, domain=reading.domain,
                                                meaning=reading.core))
-        if with_both_sides and index < MAX_AUX_BOTH_SIDES \
-                and reading.favourable and reading.difficult:
-            meanings.append(TPL_AUX_BOTH_SIDES.format(star=reading.name,
-                                                      favourable=reading.favourable,
-                                                      difficult=reading.difficult))
+        if with_both_sides and index < MAX_AUX_BOTH_SIDES:
+            meanings.extend(_expression_lines(reading))
         for boundary in reading.boundaries:
             boundaries.append(TPL_AUX_BOUNDARY.format(boundary=boundary))
-    return tuple(meanings), tuple(boundaries), tuple(withheld), tuple(not_in_domain)
+    return (tuple(meanings), tuple(boundaries), tuple(withheld), tuple(not_in_domain),
+            tuple(not_for_gender))
+
+
+def _expression_lines(reading) -> list[str]:
+    """The expression side(s) of one reading, plus the reason when only one of them exists.
+
+    The reason is not decoration. A reader shown one face of a sát tinh and no explanation will
+    supply the missing half themselves, which is the failure mode the registry declined to prevent
+    by writing the half in — so the explanation is what makes withholding a statement rather than
+    a hole.
+    """
+    if reading.favourable and reading.difficult:
+        return [TPL_AUX_BOTH_SIDES.format(star=reading.name, favourable=reading.favourable,
+                                          difficult=reading.difficult)]
+    lines: list[str] = []
+    if reading.favourable:
+        lines.append(TPL_AUX_ONE_SIDE_FAVOURABLE.format(star=reading.name,
+                                                        favourable=reading.favourable))
+    elif reading.difficult:
+        lines.append(TPL_AUX_ONE_SIDE_DIFFICULT.format(star=reading.name,
+                                                       difficult=reading.difficult))
+    if lines and reading.expression_note:
+        lines.append(TPL_AUX_ONE_SIDE_REASON.format(star=reading.name,
+                                                    reason=reading.expression_note))
+    return lines
 
 
 def _anchor_rank(structure: str, subject: str) -> int:
@@ -590,6 +652,7 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
     aux_boundaries: list[str] = []
     aux_withheld: list[str] = []
     aux_not_in_domain: list[str] = []
+    aux_not_for_gender: list[str] = []
 
     support = list(_relations_of(deep, di.REL_REINFORCES))
     if support and theme:
@@ -597,11 +660,13 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
     if support_stars:
         support.append(TPL_SUPPORT_STARS.format(stars=", ".join(support_stars)))
         support.append(TPL_SUPPORT_NATURE)
-    meanings, boundaries, withheld, absent = _aux_lines(chart, palace, by_role[ax.ROLE_SUPPORT])
+    meanings, boundaries, withheld, absent, other_gender = _aux_lines(
+        chart, palace, by_role[ax.ROLE_SUPPORT])
     support.extend(meanings)
     aux_boundaries.extend(boundaries)
     aux_withheld.extend(withheld)
     aux_not_in_domain.extend(absent)
+    aux_not_for_gender.extend(other_gender)
     if support:
         blocks.append(Block(TITLE_SUPPORT, _dedupe(support)))
 
@@ -611,11 +676,13 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
     if pressure_stars:
         pressure.append(TPL_PRESSURE_STARS.format(stars=", ".join(pressure_stars)))
         pressure.append(TPL_PRESSURE_NATURE)
-    meanings, boundaries, withheld, absent = _aux_lines(chart, palace, by_role[ax.ROLE_PRESSURE])
+    meanings, boundaries, withheld, absent, other_gender = _aux_lines(
+        chart, palace, by_role[ax.ROLE_PRESSURE])
     pressure.extend(meanings)
     aux_boundaries.extend(boundaries)
     aux_withheld.extend(withheld)
     aux_not_in_domain.extend(absent)
+    aux_not_for_gender.extend(other_gender)
     if pressure:
         blocks.append(Block(TITLE_PRESSURE, _dedupe(pressure)))
 
@@ -650,12 +717,13 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
     # core comes out and the tứ hóa is the stronger statement of the same kind. It never reaches the
     # core block, which is what "a phụ tinh does not compete with a chính tinh" means in code rather
     # than in a comment.
-    modifier_meanings, boundaries, withheld, absent = _aux_lines(
+    modifier_meanings, boundaries, withheld, absent, other_gender = _aux_lines(
         chart, palace, by_role[ax.ROLE_MODIFIER])
     expression.extend(modifier_meanings)
     aux_boundaries.extend(boundaries)
     aux_withheld.extend(withheld)
     aux_not_in_domain.extend(absent)
+    aux_not_for_gender.extend(other_gender)
     if expression:
         if has_core:
             expression.append(TPL_MODIFIER_NOT_THESIS)
@@ -678,9 +746,10 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
     # Thiên Tài, Thiên Thọ, Lưu Hà, Đẩu Quân and Đường Phù from being silently dropped — which they
     # were, in the first build of this, on all 96 palace bodies. "No star may be forgotten" has to
     # hold at the palace as well as in the audit.
-    _, _, withheld, absent = _aux_lines(chart, palace, by_role[ax.ROLE_CONTEXT])
+    _, _, withheld, absent, other_gender = _aux_lines(chart, palace, by_role[ax.ROLE_CONTEXT])
     aux_withheld.extend(withheld)
     aux_not_in_domain.extend(absent)
+    aux_not_for_gender.extend(other_gender)
     if context:
         blocks.append(Block(TITLE_CONTEXT, _dedupe(context)))
 
@@ -716,6 +785,8 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
     if aux_not_in_domain:
         basis.append(TPL_AUX_NOT_IN_DOMAIN.format(domain=domain,
                                                   stars=", ".join(_dedupe(aux_not_in_domain))))
+    if aux_not_for_gender:
+        basis.append(TPL_AUX_NOT_FOR_GENDER.format(stars=", ".join(_dedupe(aux_not_for_gender))))
     if basis:
         blocks.append(Block(TITLE_BASIS, _dedupe(basis)))
 
@@ -724,6 +795,7 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
         blocks=tuple(blocks), named_support=support_stars, named_pressure=pressure_stars,
         named_modifier=by_role[ax.ROLE_MODIFIER], named_context=by_role[ax.ROLE_CONTEXT],
         aux_withheld=_dedupe(aux_withheld), aux_not_in_domain=_dedupe(aux_not_in_domain),
+        aux_not_for_gender=_dedupe(aux_not_for_gender),
         roles={role: [f.rule_id for f in firings] for role, firings in roles.items() if firings},
     )
 
@@ -754,20 +826,24 @@ def selftest() -> list[str]:
     # claim while the registry's own scan — which did not know the stem — reported clean.
     for name, entry in ax.REGISTRY.items():
         for palace in ps.PALACE_FRAME:
-            reading = ax.for_palace(name, palace)
-            if reading is None:
-                continue
-            lines = [TPL_AUX_MEANING.format(star=name, domain=reading.domain,
-                                            meaning=reading.core)]
-            if reading.favourable and reading.difficult:
-                lines.append(TPL_AUX_BOTH_SIDES.format(star=name, favourable=reading.favourable,
-                                                       difficult=reading.difficult))
-            lines.extend(TPL_AUX_BOUNDARY.format(boundary=b) for b in reading.boundaries)
-            for line in lines:
-                if cg.claims(line, strict=True):
-                    problems.append(f"{name} @ {palace}: câu đã dựng mang tương tác nhân quả")
+            for gender in ("", *ax.GENDERS):
+                reading = ax.for_palace(name, palace, gender)
+                if reading is None:
+                    continue
+                lines = [TPL_AUX_MEANING.format(star=name, domain=reading.domain,
+                                                meaning=reading.core)]
+                lines.extend(_expression_lines(reading))
+                lines.extend(TPL_AUX_BOUNDARY.format(boundary=b) for b in reading.boundaries)
+                for line in lines:
+                    if cg.claims(line, strict=True):
+                        problems.append(
+                            f"{name} @ {palace}: câu đã dựng mang tương tác nhân quả")
         if entry.status == ax.STATUS_CONTEXT_ONLY and entry.note:
             line = TPL_AUX_BOARD_FACT.format(star=name, reason=entry.note)
             if cg.claims(line, strict=True):
                 problems.append(f"{name}: dòng dữ kiện bàn cờ mang tương tác nhân quả")
+    # The gender-withheld line is rendered from names only, but it is still a rendered line and the
+    # stem is part of what the guard reads — the lesson the boundary heading taught this module.
+    if cg.claims(TPL_AUX_NOT_FOR_GENDER.format(stars="Cô Thần, Quả Tú"), strict=True):
+        problems.append("dòng loại trừ theo giới tính mang tương tác nhân quả")
     return problems

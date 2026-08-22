@@ -7,6 +7,14 @@
 không thêm source record, không đổi role, không mở Đại vận / Lưu niên. Đúng yêu cầu: *giữ nguyên
 auxiliary-star registry vừa ship, không mở rộng thêm.*
 
+> **Đã được trả lời — đọc kèm.** `FR_AUX_STAR_REGISTRY_v1.1` đã sửa theo audit này:
+> [`aux_star_semantic_fidelity_v11.md`](./aux_star_semantic_fidelity_v11.md) là BEFORE/AFTER của
+> từng thay đổi. **Tài liệu dưới đây mô tả registry v1.0** và được giữ nguyên như bản ghi của phát
+> hiện; mọi con số trong đó là con số **trước** khi sửa. Riêng phần §10 (khuyến nghị) nay đã có
+> trạng thái: #1 #2 #3 #4 #5 #7 #8 đã làm, #6 chưa (là quyết định doctrine), và P3 giữ nguyên vì sửa
+> nó là thêm doctrine mới. Tool `fate_reader_aux_star_provenance_audit.py` đã được cập nhật sang
+> v1.1 và nay **khẳng định** các phát hiện thay vì chỉ in ra.
+
 Mọi con số trong tài liệu này được **đo trực tiếp từ code**, bằng
 `webapp/tools/fate_reader_aux_star_provenance_audit.py`. Chạy lại bất cứ lúc nào:
 
