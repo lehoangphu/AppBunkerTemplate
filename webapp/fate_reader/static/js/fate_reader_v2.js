@@ -131,6 +131,29 @@
     }
   }
 
+  /**
+   * Drop every stored entry belonging to one reading — its overview and all of its nodes.
+   *
+   * The recovery path in `recoverStaleReading` needs this. A stale overview is served *because* its
+   * key still looks current, so purging is the only way to make the next read miss; deleting the
+   * overview alone would leave the node entries filed under the dead `readingId`, consuming the
+   * quota that the replacement needs.
+   */
+  function storeDropReading(readingId, chart, year) {
+    const ls = storage();
+    if (!ls || !storeState.version) return;
+    try {
+      ls.removeItem(storeKey("overview", overviewId(chart, year)));
+      const prefix = storeKey("node", `${readingId}:`);
+      const doomed = [];
+      for (let i = 0; i < ls.length; i += 1) {
+        const key = ls.key(i);
+        if (key && key.startsWith(prefix)) doomed.push(key);
+      }
+      doomed.forEach((key) => ls.removeItem(key));
+    } catch (err) { /* a purge that fails must never stop the recovery it precedes */ }
+  }
+
   function storeSet(kind, id, payload) {
     const ls = storage();
     if (!ls || !storeState.version) return;
@@ -882,9 +905,15 @@
    * from "being fetched" straight to gone without ever recording that it had finished.
    *
    * A failure marks that entry and offers its own retry rather than replacing the list with a dead
-   * sentence: one card's detail failing must not read like the reading failing. The exception is a
-   * `409`, where the reading on screen is no longer the one the server holds — retrying returns the
-   * same 409, so the reader is told to recast instead of being offered a button that cannot work.
+   * sentence: one card's detail failing must not read like the reading failing.
+   *
+   * A `409` is the one failure that is not about this card at all: the overview on screen was built
+   * from a different semantic snapshot than the one the server holds now, so *every* detail on the
+   * page is refused, not just this one. Retrying the same call cannot help, which is why there is no
+   * retry button — but neither could the advice that used to stand in for one. "Hãy lập lại lá số"
+   * was unactionable: the browser's store is keyed on birth data, so recasting handed back the very
+   * overview that was causing the 409, forever. `recoverStaleReading` is the button that sentence
+   * was pretending to be — it throws the stale reading away and rebuilds from the server.
    */
   function loadNamed(host, label, run, render, failText) {
     const steps = makeSteps(host);
@@ -894,7 +923,14 @@
       stepDone(steps, "node");
       render(payload, steps);
       return true;
-    }).catch((error) => {
+    }).catch(async (error) => {
+      if (error && error.status === 409) {
+        // Repaints the whole reading on success, which detaches `host` — so nothing may be rendered
+        // into it afterwards. That is the point: a detail may never be shown beside an overview
+        // built from a different snapshot (§23), so the overview has to go first.
+        const healed = await recoverStaleReading();
+        if (healed) return false;
+      }
       stepFailed(steps, "node");
       steps.note(failText(error));
       if (error && error.status !== 409) {
@@ -907,6 +943,58 @@
     });
   }
 
+  /**
+   * Throw away a reading the server no longer recognises, rebuild it, and put it on screen.
+   *
+   * A `409 stale_reading` means the `readingId` this page is holding is not the one the server now
+   * builds for this chart. Ordinarily that cannot happen — the store is keyed on a digest of every
+   * module that decides either what a reading says *or* what its `readingId` is
+   * (`reading_v2.CACHE_KEY_MODULES`), so a deploy that can move the id orphans every stored reading.
+   * It is still reachable in one case the key cannot cover: a deploy landing between the overview
+   * call and a section call, minutes apart, in one visit.
+   *
+   * Rare is not the same as recoverable, and before this the reader had no way out at all. So:
+   * purge, rebuild with `refresh` (no cache anywhere may answer with the thing being replaced), and
+   * re-render. `renderReading` resets `state.readingId` and every node map, so the page ends up
+   * wholly consistent rather than a fresh detail beside a stale overview.
+   *
+   * Returns false when it could not help — the rebuild failed, or came back with the same id, which
+   * means the mismatch was never staleness and the reader should see the real error instead of a
+   * silent no-op. One recovery at a time, and never a second for the same id, so a server that
+   * answers 409 unconditionally cannot become a rebuild loop.
+   */
+  let recovering = null;
+  let recoveredFrom = "";
+
+  function recoverStaleReading() {
+    if (recovering) return recovering;
+    const staleId = state.readingId;
+    const chart = state.chart;
+    const year = state.viewYear;
+    if (!staleId || !chart || staleId === recoveredFrom) return Promise.resolve(false);
+    recoveredFrom = staleId;
+    recovering = (async () => {
+      try {
+        storeDropReading(staleId, chart, year);
+        const fresh = await loadOverview(chart, year, true, null);
+        if (!fresh || !fresh.readingId || fresh.readingId === staleId) return false;
+        renderReading(fresh);
+        const parts = $("frv2-parts");
+        if (parts) {
+          const note = el("p", "frv2-status",
+            "Bản đọc đã được cập nhật theo lá số mới nhất. Hãy mở lại phần bạn vừa chọn.");
+          parts.insertBefore(note, parts.firstChild);
+        }
+        return true;
+      } catch (err) {
+        return false;
+      }
+    })();
+    const done = recovering;
+    done.then(() => { recovering = null; }, () => { recovering = null; });
+    return done;
+  }
+
   /** What to call a node in a checklist entry: what it is, never how it is fetched (§57). */
   function nodeLabel(fallbackTitle, cardEl) {
     if (fallbackTitle) return fallbackTitle;
@@ -915,8 +1003,12 @@
   }
 
   function nodeFailText(error) {
+    // Only reached when `recoverStaleReading` has already tried and could not help, so the advice
+    // has to be something that is actually left to do. It used to say "hãy lập lại lá số", which
+    // could not work: recasting re-read the same stored overview. The store has been purged by the
+    // time this is shown, so a reload genuinely rebuilds from the server.
     return error && error.status === 409
-      ? "Bản đọc đã thay đổi. Hãy lập lại lá số."
+      ? "Bản đọc đã thay đổi và không tự cập nhật được. Hãy tải lại trang."
       : "Không tải được phần này.";
   }
 
@@ -1283,6 +1375,9 @@
         const payload = await loadNode(nodeId, true);
         renderNode(payload, host, card);
       } catch (error) {
+        // Same 409 as every other node path, and the same escape from it. On success the reading is
+        // repainted and `wrap` is detached, so there is nothing left to re-enable or to write to.
+        if (error && error.status === 409 && await recoverStaleReading()) return;
         button.disabled = false;
         button.textContent = previous;
         const note = el("p", "frv2-status", nodeFailText(error));
@@ -1664,7 +1759,7 @@
         slot.dataset.loaded = "1";
       },
       (error) => (error && error.status === 409
-        ? "Bản đọc đã thay đổi. Hãy lập lại lá số."
+        ? "Bản đọc đã thay đổi và không tự cập nhật được. Hãy tải lại trang."
         : "Không tải được đại vận này."),
     );
     button.disabled = false;

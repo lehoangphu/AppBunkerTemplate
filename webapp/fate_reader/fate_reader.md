@@ -10044,10 +10044,15 @@ well-formed reading. That is this codebase's recurring failure shape one layer o
 much more expensive the moment the browser caches too.
 
 So `_logic_version()` hashes the **source of the modules that decide what a reading says** —
-`LOGIC_MODULES`, a named list — once at import, and the digest joins the cache key. Named rather than
-derived, because "affects the logic" is a judgement: a module missing from the list is one whose edit
-can be served stale, a module wrongly on it costs one rebuild. Those are not symmetric, so when in
-doubt, add it.
+`LOGIC_MODULES` — *and* the modules that decide **what a stored reading is bound to** —
+`SNAPSHOT_MODULES` — once at import, and the digest of the union (`CACHE_KEY_MODULES`) joins the
+cache key. Named rather than derived, because "affects the logic" is a judgement: a module missing
+from the list is one whose edit can be served stale, a module wrongly on it costs one rebuild. Those
+are not symmetric, so when in doubt, add it.
+
+**The second list was missing, and its absence broke the deep readings.** See
+[When the id moves and the key does not](#when-the-id-moves-and-the-key-does-not) below — it is the
+single most expensive thing in this section and it reads as an unrelated bug report.
 
 It answers both halves of the requirement, and the second half is the one a hand-bumped constant
 cannot give: a deploy that changes nothing about the logic leaves the digest **alone**, so every
@@ -10094,6 +10099,82 @@ false and the page behaves exactly as it did before this existed.
 Measured on the reference chart: a first visit posts one overview request and builds; a second visit
 to the same chart posts **none** and neither does re-opening a section it already has; after a
 logic-version change it rebuilds and the previous deploy's entries are gone.
+
+#### When the id moves and the key does not
+
+This is the failure the section above was one list short of preventing, and it is worth reading in
+full because nothing about how it presents points at a cache.
+
+A stored overview carries a `readingId` — `snapshot.semantic_snapshot_id`, *what the chart means*.
+Every "Xem luận giải chi tiết" sends it back and `/api/user-reading/v2/section` refuses a mismatch
+with `409 stale_reading`, so a detail can never be shown beside an overview built from a different
+snapshot (§23). That check is right and it is not what broke.
+
+What broke is that the key the entry was **stored** under and the id the entry was **bound to** were
+decided by two different sets of modules. `LOGIC_MODULES` answers "what does a reading say";
+`semantic_snapshot_id` is decided by `tuvi.py`, `aux_stars.py`, `snapshot.py`, `patterns.py` and
+thirty more — **none of which were hashed**. So a deploy that moved the astrology moved every
+affected reader's `readingId` and left their cache key exactly where it was:
+
+| | |
+| --- | --- |
+| Deploy | `ece8c3b1` — `tuvi.py`, `aux_stars.py`, `aux_star_positional.py`; no `LOGIC_MODULES` entry |
+| `LOGIC_VERSION` | `df9fa1667510` → **`df9fa1667510`** (unchanged, so every stored reading stayed "valid") |
+| `semantic_snapshot_id` | moved on **2 of 60** sweep charts |
+| What those readers saw | the overview rendered perfectly; **every** deep reading answered `409` |
+
+Two properties made it far worse than an ordinary stale cache, and both are the reason the fix is
+not simply "add the modules":
+
+* **Invisible until the reader taps.** A stale reading is a perfectly well-formed reading, so the
+  page looked right and nothing anywhere reported a fault. It arrived as a user's bug report with a
+  screenshot, which is the most expensive way for this codebase to learn anything.
+* **Permanent.** A `409` deliberately offers no retry, and the advice it gave — *"Bản đọc đã thay
+  đổi. Hãy lập lại lá số."* — could not work: `overviewId()` is keyed on **birth data**, so recasting
+  read the same stored entry straight back out. The only escape was clearing site data, which is not
+  something a reader knows to do or should have to.
+
+So it is fixed on both sides, because each half fails without the other:
+
+1. **`SNAPSHOT_MODULES` joins the key** (`reading_v2.CACHE_KEY_MODULES`, 63 modules). Any deploy that
+   *can* move a `readingId` now orphans every stored reading — including, on the deploy that ships
+   this, the stale ones already sitting in readers' browsers. Running the closure for the first time
+   also found seven modules that decide what a reading **says** and were missing from
+   `LOGIC_MODULES` too (`palace_mechanism.py`, `bazi_synthesis.py`, `architecture*.py`,
+   `structure_gloss.py`, `bazi_interpretation.py`, `bazi_reading.py`) — the same defect, one layer in.
+2. **A `409` now repairs itself** — `recoverStaleReading()` in `fate_reader_v2.js`. It purges the
+   stored overview and every node bound to the dead id, rebuilds with `refresh`, and re-renders. The
+   key cannot cover the one case that remains reachable: a deploy landing *between* the overview call
+   and a section call, minutes apart, in one visit. Rare is not the same as recoverable.
+
+   It re-renders the whole reading rather than dropping the fresh detail into the old page, because
+   the overview on screen is genuinely from another snapshot — §23 applies to the recovery too. It
+   runs once per stale id, so a server answering `409` unconditionally cannot become a rebuild loop,
+   and it returns false when the rebuild comes back with the *same* id, because then the mismatch was
+   never staleness and the reader must see the real error. When it cannot help, the message is now
+   something that is actually left to do (`tải lại trang`) rather than the one that could not.
+
+#### Verification — `python webapp\tools\check_fate_reader_cache_key.py`
+
+**14 checks**, no browser. Every module the reading build reaches is classified as logic, snapshot or
+explicitly non-semantic (`board.py`, `pdf.py`, `progress.py`) — a **new** module fails this until
+somebody decides which it is, which is precisely the decision that silently did not happen. Then:
+every hashed module exists (a rename would otherwise be folded in as `<unreadable>` and freeze part
+of the key), the modules that decide `semantic_snapshot_id` are hashed **by name** so a refactor
+cannot hide one behind an indirection, perturbing any hashed module really moves the digest (63
+probes), and finally the symptom itself end to end — cast a chart, take the overview as the browser
+stores it, ask for six deep readings with the id it published, and confirm an id from another
+snapshot is still refused, so the `409`'s own guarantee is checked alongside the bug it caused.
+
+#### Verification — `python webapp\tools\check_fate_reader_stale_reading_recovery.py`
+
+**11 checks**, Chromium, starts its own server. It rewrites the first overview response in flight to
+carry a foreign `readingId` — which is exactly the state a reader was left in — and nothing else is
+faked: the `409` that follows is the real route refusing a real mismatch. It then asserts the page
+rebuilds (a second overview call), says so, no longer prints the dead-end advice, and that the same
+control opens a real deep reading afterwards. Run against the pre-fix client it fails 4 of 11 and
+reproduces the reported screenshot exactly, including its wording — which is what makes it a
+regression test rather than a description of the fix.
 
 #### Verification — `python webapp\tools\check_fate_reader_v2_refresh_cache.py [base_url]`
 
