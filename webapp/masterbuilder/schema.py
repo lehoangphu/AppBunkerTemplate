@@ -9,6 +9,8 @@ the set of rows present.
 from __future__ import annotations
 
 import threading
+import json
+from datetime import datetime, timezone
 
 from sqlalchemy import (
     Boolean,
@@ -22,6 +24,7 @@ from sqlalchemy import (
     Table,
     Text,
     inspect,
+    select,
     text,
 )
 from sqlalchemy.exc import SQLAlchemyError
@@ -135,6 +138,34 @@ agents = Table(
     Column("last_seen_at", DateTime(timezone=True), nullable=False, index=True),
 )
 
+# Signed-in MasterBuilder accounts.  The role is intentionally stored here rather than inferred from
+# the Google session: it lets the operator grandfather existing task owners and approve upgrades
+# without changing the platform-wide authentication contract.
+users = Table(
+    f"{TABLE_PREFIX}users",
+    metadata,
+    Column("email", String(320), primary_key=True),
+    Column("google_sub", String(255), nullable=True, index=True),
+    Column("name", String(200), nullable=True),
+    Column("role", String(16), nullable=False, default="demo", server_default="demo", index=True),
+    Column("task_count", Integer, nullable=False, default=0, server_default="0"),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+# Upgrade requests are separate so the admin can audit both pending and completed decisions.
+upgrade_requests = Table(
+    f"{TABLE_PREFIX}upgrade_requests",
+    metadata,
+    Column("request_id", String(64), primary_key=True),
+    Column("email", String(320), ForeignKey(f"{TABLE_PREFIX}users.email"), nullable=False, index=True),
+    Column("message", Text, nullable=True),
+    Column("status", String(16), nullable=False, default="pending", server_default="pending", index=True),
+    Column("created_at", DateTime(timezone=True), nullable=False, index=True),
+    Column("reviewed_at", DateTime(timezone=True), nullable=True),
+    Column("reviewed_by", String(320), nullable=True),
+)
+
 # The lifecycle columns were added after the table first shipped, so an existing database already
 # has masterbuilder_tasks without them. create_all() never alters an existing table, so migrate them
 # in explicitly; ADD COLUMN IF NOT EXISTS makes it idempotent and safe to race.
@@ -148,6 +179,17 @@ _MIGRATIONS = (
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS agent_id VARCHAR(128)',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS stale_count INTEGER NOT NULL DEFAULT 0',
     f'ALTER TABLE {tasks.name} ADD COLUMN IF NOT EXISTS report TEXT',
+    f'ALTER TABLE {users.name} ADD COLUMN IF NOT EXISTS google_sub VARCHAR(255)',
+    f'ALTER TABLE {users.name} ADD COLUMN IF NOT EXISTS name VARCHAR(200)',
+    f'ALTER TABLE {users.name} ADD COLUMN IF NOT EXISTS role VARCHAR(16) NOT NULL DEFAULT \'demo\'',
+    f'ALTER TABLE {users.name} ADD COLUMN IF NOT EXISTS task_count INTEGER NOT NULL DEFAULT 0',
+    f'ALTER TABLE {users.name} ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ',
+    f'ALTER TABLE {users.name} ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ',
+    f'ALTER TABLE {upgrade_requests.name} ADD COLUMN IF NOT EXISTS message TEXT',
+    f'ALTER TABLE {upgrade_requests.name} ADD COLUMN IF NOT EXISTS status VARCHAR(16) NOT NULL DEFAULT \'pending\'',
+    f'ALTER TABLE {upgrade_requests.name} ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ',
+    f'ALTER TABLE {upgrade_requests.name} ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ',
+    f'ALTER TABLE {upgrade_requests.name} ADD COLUMN IF NOT EXISTS reviewed_by VARCHAR(320)',
 )
 
 _lock = threading.Lock()
@@ -189,4 +231,84 @@ def ensure_schema() -> None:
                     conn.execute(text(statement))
             except SQLAlchemyError:
                 pass
+        _backfill_users(engine)
         _ready = True
+
+
+_LEGACY_ADMIN_EMAIL = "lehoangphu@gmail.com"
+
+
+def _backfill_users(engine) -> None:
+    """Grandfather task owners and registered app owners as normal users.
+
+    User sessions were never persisted before role support, so the only durable identities available
+    to migrate are task owners and app owners.  New identities are inserted as demo users by the
+    store.  The operation is idempotent and uses PostgreSQL's conflict-safe insert because the
+    deployed database is PostgreSQL and multiple requests may race on first startup.
+    """
+    try:
+        owners: set[str] = {_LEGACY_ADMIN_EMAIL}
+        owner_counts: dict[str, int] = {}
+        with engine.connect() as conn:
+            for row in conn.execute(select(tasks.c.payload)).all():
+                try:
+                    payload = json.loads(row.payload or "{}")
+                except (TypeError, ValueError):
+                    payload = {}
+                owner = payload.get("owner") if isinstance(payload, dict) else None
+                if isinstance(owner, str) and owner.strip():
+                    owner = owner.strip().lower()
+                    owners.add(owner)
+                    owner_counts[owner] = owner_counts.get(owner, 0) + 1
+        try:
+            from registry import SUB_APPS
+
+            owners.update(
+                sub.owner.strip().lower()
+                for sub in SUB_APPS
+                if isinstance(sub.owner, str) and sub.owner.strip()
+            )
+        except Exception:
+            pass
+        now = datetime.now(timezone.utc)
+        with engine.begin() as conn:
+            for email in owners:
+                conn.execute(
+                    text(
+                        f"INSERT INTO {users.name} "
+                        "(email, role, task_count, created_at, updated_at) "
+                        "VALUES (:email, :role, :task_count, :now, :now) "
+                        "ON CONFLICT (email) DO NOTHING"
+                    ),
+                    {
+                        "email": email,
+                        "role": "admin" if email == _LEGACY_ADMIN_EMAIL else "normal",
+                        "task_count": owner_counts.get(email, 0),
+                        "now": now,
+                    },
+                )
+                if email != _LEGACY_ADMIN_EMAIL:
+                    conn.execute(
+                        text(
+                            f"UPDATE {users.name} SET role = 'normal', updated_at = :now "
+                            "WHERE lower(email) = :email AND role = 'demo'"
+                        ),
+                        {"now": now, "email": email},
+                    )
+                if owner_counts.get(email, 0):
+                    conn.execute(
+                        text(
+                            f"UPDATE {users.name} SET task_count = "
+                            "CASE WHEN task_count < :count THEN :count ELSE task_count END "
+                            "WHERE lower(email) = :email"
+                        ),
+                        {"count": owner_counts[email], "email": email},
+                    )
+            conn.execute(
+                text(f"UPDATE {users.name} SET role = 'admin', updated_at = :now WHERE lower(email) = :email"),
+                {"now": now, "email": _LEGACY_ADMIN_EMAIL},
+            )
+    except Exception:
+        # Schema creation must remain as tolerant as the pre-existing queue tables.  A later request
+        # can still create the account lazily when the database is healthy.
+        pass

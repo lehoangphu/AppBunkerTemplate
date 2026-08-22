@@ -12,6 +12,8 @@ agent is **parked inside the server** rather than looping in a client. ``POST
 guarantee — one task, one agent — lives in the database, so any number of waiters is safe.
 """
 
+from __future__ import annotations
+
 from flask import Blueprint, abort, render_template, send_from_directory
 
 from auth import current_user, is_configured
@@ -71,6 +73,7 @@ def index():
         auth_enabled=auth_enabled,
         can_manage_queue=not auth_enabled or bool(owner_email),
         signed_in=bool(owner_email),
+        is_admin_user=bool(owner_email and is_admin(owner_email)),
     )
 
 

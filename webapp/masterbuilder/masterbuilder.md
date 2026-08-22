@@ -18,7 +18,7 @@ parks work in `running` forever.
 A human **dashboard** at `/masterbuilder/` fills and watches the queue; the JSON **API** under
 `/masterbuilder/api` is what agents talk to.
 
-The dashboard has three tabs. **Task builder** files one task: an **App name** picker and a **Task
+The dashboard has three tabs plus an admin-only **Users** tab. **Task builder** files one task: an **App name** picker and a **Task
 instruction** box. The picker is **owner-scoped** — it lists only the apps the signed-in user owns
 (from `registry.SUB_APPS`, filtered by `SubApp.owner == current_user().email`), plus a "Create a new
 app…" choice that reveals a free-text field. **Admin accounts** (listed in
@@ -51,7 +51,7 @@ to the card's top-right corner, out of flow, so the tables begin at the top of t
 42px down it. Nothing can collide with it: the bulk-actions row is hidden until a row is selected,
 the first table's head is a short "Pending 0" on the left, and both reserve a right gutter anyway.
 Every visible row has a selection checkbox, and each table header can
-select or clear the visible page. Selection is retained across pages. For a signed-in user, selecting
+select or clear the visible page. Selection is retained across pages. For a signed-in normal or admin user, selecting
 one or more rows reveals an **Action** control with **Requeue**, **Mark as done** and **Remove** choices;
 applying one action posts all selected ids together, then refreshes every table. Requeue resets a task
 to `ready` and clears its run timestamps and measured usage; Mark as done sets `done` and stamps
@@ -62,10 +62,14 @@ controls**, at any page count (see
 [The pager is windowed because a flex row will not tell you it overflowed](#the-pager-is-windowed-because-a-flex-row-will-not-tell-you-it-overflowed)).
 Agents still claim and complete work programmatically (`POST /api/tasks/claim`, `DELETE
 /api/tasks/{taskId}`, `POST /api/tasks/{taskId}/complete`). Queue actions are restricted to an
-authenticated dashboard session or a direct bearer-token operator; same-origin browser fetches remain
+authenticated normal/admin dashboard session or a direct bearer-token operator; same-origin browser fetches remain
 authorised for reads even when a token is set. When Google sign-in is configured, the action controls
-are available to any signed-in user; when it is not configured, the existing open dashboard behavior
-remains.
+are available to signed-in normal/admin users; demo users can still view the queue but cannot mutate
+it. When it is not configured, the existing open dashboard behavior remains.
+
+The admin-only **Users** tab lists every persisted account and the upgrade-request audit trail. The
+sole administrator (`lehoangphu@gmail.com`) can approve a pending request, atomically promoting its
+demo account to normal.
 
 The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
 **Completed** — Task, Owner, Completed, Running, Waiting, **Cost**. In **Pending** and **Running**
@@ -690,8 +694,8 @@ webapp/masterbuilder/
   speech.py                          # Azure Speech token minting for "Talk to edit" (key stays server-side)
   llm.py                             # gpt-5.6-luna (v1 Responses API) — shapes a dictated transcript into a task instruction
   mailer.py                          # the owner notification, over an acs_pool of two ACS email resources (primary preferred, backup on failure, automatic fail-back)
-  schema.py                          # masterbuilder_tasks + masterbuilder_task_pictures (any-type attachments) tables, lazy-created, race-tolerant, ADD COLUMN migrations
-  store.py                           # DB helpers: list_tasks, counts, page_tasks, stats (per app/user/day/week), add_task, get_task (hydrates attached files), claim_by_id, claim_next, complete_task, normalise_files
+  schema.py                          # masterbuilder_tasks + accounts/upgrade requests + masterbuilder_task_pictures tables, lazy-created, race-tolerant, ADD COLUMN migrations
+  store.py                           # DB helpers: account roles/quota/approvals, list_tasks, counts, page_tasks, stats (per app/user/day/week), add_task, get_task (hydrates attached files), claim_by_id, claim_next, complete_task, normalise_files
   templates/masterbuilder/index.html # dashboard: inlined loading screen (critical CSS + #mb-loading + bootstrap) then language toggle + Task builder (+ Talk to edit, confirm overlay) + Queue (selectable Pending/Running/Completed with bulk actions) + Stat tabs; static text tagged data-i18n*
   templates/masterbuilder/docs.html  # public guides, rendered from docs/*.md (extends base.html)
   docs/api.md                        # agent-facing API reference, published at /masterbuilder/docs
@@ -938,12 +942,26 @@ media query (`<pre>` excepted by name). 128 checks in total across the two pages
 
 ## HTTP contract
 
+### Account roles and demo allowance
+
+When Google sign-in is configured, MasterBuilder persists one account per signed-in email in
+`masterbuilder_users`. Existing task/app owners are grandfathered as `normal`; the existing
+`lehoangphu@gmail.com` account is `admin`. Any other first-seen account is `demo` and may schedule
+three lifetime tasks. The counter is not reduced when tasks are removed. A demo account at the limit
+receives `403 upgrade_required`, may submit one pending request, and an administrator can approve it
+to promote the account to `normal`. Bearer-token agent operations do not use account quotas. When
+Google sign-in is unconfigured, the legacy anonymous/dev behavior remains open and quota-free.
+
 Dashboard (human):
 
 | Method & path | Purpose | Success |
 | --- | --- | --- |
 | `GET /masterbuilder/` | The dashboard page | `200` HTML |
-| `GET /masterbuilder/config` | Capability flags the dashboard reads, and the agent-doc version a waiting agent watches | `200 {apiAuth, persists, talkToEdit, aiBackup, email, emailBackup, emailResources:[{name,role,endpoint,healthy,cooldownSeconds}], agentDocVersion, agentDocUrl, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting, maxFiles, maxFileBytes, maxTotalFileBytes, queue:{ready, readyModels, readyOldestAgeSeconds, unservedModels, stalled}}` — `queue` degrades to nulls (never raises) so the tokenless stall signal survives a database outage; `emailResources` is what the pool learned from real sends, not a probe; the three `maxFile*` numbers are the attachment limits the Task builder enforces client-side so it refuses exactly what the server would |
+| `GET /masterbuilder/config` | Capability flags the dashboard reads, and the agent-doc version a waiting agent watches | `200 {apiAuth, persists, talkToEdit, aiBackup, email, emailBackup, emailResources:[{name,role,endpoint,healthy,cooldownSeconds}], agentDocVersion, agentDocUrl, agentHeartbeatTimeoutSeconds, taskHeartbeatIntervalSeconds, taskStaleTimeoutSeconds, waitMaxSeconds, waitDefaultSeconds, maxWaiters, waiting, maxFiles, maxFileBytes, maxTotalFileBytes, queue:{ready, readyModels, readyOldestAgeSeconds, unservedModels, stalled}, account:null|ACCOUNT, admin}` — `queue` degrades to nulls (never raises) so the tokenless stall signal survives a database outage; `account` is the signed-in user's role/quota snapshot and `admin` controls the user tab; `emailResources` is what the pool learned from real sends, not a probe; the three `maxFile*` numbers are the attachment limits the Task builder enforces client-side so it refuses exactly what the server would |
+| `GET /masterbuilder/api/account` | Signed-in account role, lifetime task usage and pending request | `200 {authenticated, account:{email,name,role,tasksUsed,taskLimit,upgradeRequested,…}}`; anonymous/unconfigured returns `account:null` |
+| `POST /masterbuilder/api/upgrade-requests` | Demo user requests promotion. Body `{message?}` (max 2000 chars); duplicate pending requests are idempotent | `201 {requestId,status,account}` (or `200` for an existing/already-upgraded account) | `400`, `403`, `503` |
+| `GET /masterbuilder/api/admin/users` | Admin-only users and upgrade-request audit list | `200 {users:[…], requests:[…]}` | `403`, `503` |
+| `POST /masterbuilder/api/admin/upgrade-requests/{requestId}/approve` | Admin-only atomic approval and promotion | `200 {requestId,email,status:"approved",account}` | `400`, `403`, `404`, `503` |
 | `POST /masterbuilder/speech/token` | Mint a short-lived Azure Speech token for in-browser dictation (same-origin/authorised) | `200 {token, region}`; `503`/`502` when Speech is unconfigured/unreachable |
 
 JSON API under `/masterbuilder/api` (all JSON):
@@ -952,9 +970,9 @@ JSON API under `/masterbuilder/api` (all JSON):
 | --- | --- | --- | --- |
 | `GET /api/tasks?limit=N&status=ready` | List tasks in a state (default `ready`), priority-first then oldest | `200 {tasks:[{taskId,title,payload,priority,status,createdAt,claimedAt,completedAt,heartbeatAt,agentId,staleCount,creditsUsed,costUsd,costMeasured}], count}` | `401`, `503` |
 | `GET /api/board?perPage=5&pendingPage=&runningPage=&completedPage=` | One page of each table plus counts — powers the dashboard Queue view | `200 {counts:{ready,running,done}, pending:PAGE, running:PAGE, completed:PAGE, queue:{…}, waiting, email:{configured,backup,degraded,serving,resources:[…]}}` where `PAGE = {items:[…], total, page, pages, perPage}`, `queue` is the stall snapshot the Queue banner reads, and `email` is the ACS email pool's health the failover banner reads | `401`, `503` |
-| `POST /api/tasks/bulk` | Dashboard action for selected tasks. Body `{taskIds:[…], action:"requeue"|"complete"|"remove"}`; `requeue` resets tasks to `ready`, `complete` marks them `done`, and `remove` permanently deletes them with their attached files | `200 {action,count,tasks:[…]}` | `400 invalid_request`, `403 forbidden` (unsigned dashboard session when auth is enabled), `401`, `503` |
+| `POST /api/tasks/bulk` | Dashboard action for selected tasks. Body `{taskIds:[…], action:"requeue"|"complete"|"remove"}`; `requeue` resets tasks to `ready`, `complete` marks them `done`, and `remove` permanently deletes them with their attached files | `200 {action,count,tasks:[…]}` | `400 invalid_request`, `403 forbidden` (unsigned or demo dashboard session when auth is enabled), `401`, `503` |
 | `GET /api/stats` | Aggregated statistics over the whole queue — powers the Stat tab | `200 {totals:{ready,running,done,total,apps,users,avgCompleteSeconds,costUsd,costRateUsdPerHour}, byApp:[{app,total,ready,running,done,cost}], byUser:[{user,total,done,cost}], byDay:[{date,created,completed}], byWeek:[{week,created,completed}]}`; `cost`/`costUsd` are USD priced from task runtime (see [Task cost](#task-cost)); time buckets are UTC (day series capped to the last 60, week series to the last 26) | `401`, `503` |
-| `POST /api/tasks` | Create a task (optionally with attached files of any type) | `201 {taskId,title,payload,priority,status,createdAt,files:[…],pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `413` (over the site-wide 32 MB request cap), `503` |
+| `POST /api/tasks` | Create a task (optionally with attached files of any type) | `201 {taskId,title,payload,priority,status,createdAt,files:[…],pictures:[…],…}` | `400 invalid_request`, `401`, `403 forbidden` (owner mismatch / signed out), `403 upgrade_required` after three demo tasks, `413` (over the site-wide 32 MB request cap), `503` |
 | `POST /api/format` | Shape a dictated transcript into a task instruction with the LLM. Body `{transcript, existing?, language?}`; with `existing` the model builds on top of it, else it summarises; `language` (`"vi"`/`"en"`, from the browser's detected dictation language) makes the instruction Vietnamese for Vietnamese speech, else English. Same-origin/authorised | `200 {instruction}` | `400 invalid_request`, `401`, `502`/`503 unavailable` (LLM unconfigured/unreachable) |
 | `DELETE /api/tasks/{taskId}` | **Claim by id.** Atomic `ready → running`, returns the task | `200 {taskId, task:{…}}` | **`404 {error:"not_found", taskId}`** already claimed/gone; `401`, `503` |
 | `POST /api/agents/{agentId}/wait` | **The agent's one call.** Upserts the registration, refreshes every task the agent holds, then **long-polls** until a claimable task exists and claims it atomically. Body `{name, model, waitSeconds?}` (`waitSeconds` clamped to `[0, waitMaxSeconds]`) | **Always `200`** `{agent, task\|null, taskId\|null, reason, ready, claimable, readyModels, readyOldestAgeSeconds, unservedModels, liveAgentModels, stalled, waiting, warning?, heartbeatEverySeconds, taskStaleTimeoutSeconds, agentDocVersion}`; `reason` ∈ `claimed`/`timeout`/`busy`/`no-wait` | `400 invalid_request` (missing `name`/`model`, non-numeric `waitSeconds`), `401`, `503` |
@@ -970,7 +988,7 @@ JSON API under `/masterbuilder/api` (all JSON):
 | `GET /docs/{name}` | **Public** — `<name>.md` serves raw Markdown, a bare `<name>` serves rendered HTML. Allowlisted to `api` and `agent` | `200 text/markdown` / `200 text/html` | `404` for anything not in the allowlist |
 
 - **Error envelope:** `{error, message, taskId?}` with codes `not_found`, `unauthorized`,
-  `invalid_request`, `unavailable`.
+  `invalid_request`, `upgrade_required`, `unavailable`.
 - **Create validation:** `title` must be a non-empty string (trimmed, capped at 200 chars);
   `payload`, if present, must be a JSON object (defaults to `{}`); `priority`, if present, must be an
   integer (bools rejected; defaults to `0`). When `payload.instruction` is a non-empty string the
@@ -1013,6 +1031,16 @@ heartbeat interval (600s) are ignored, because a healthy worker would then be re
 own pings. Blank in `.env.example`.
 
 ## Database — `masterbuilder_tasks`
+
+### Accounts — `masterbuilder_users` and `masterbuilder_upgrade_requests`
+
+`masterbuilder_users` has `email` (PK), optional `google_sub` and `name`, `role` (`admin`, `normal`,
+or `demo`), lifetime `task_count`, and `created_at`/`updated_at` UTC timestamps. New accounts start
+as `demo`; legacy owners are inserted as `normal`, with the fixed admin email promoted to `admin`.
+`masterbuilder_upgrade_requests` has `request_id` (PK), `email` (FK), optional `message`, `status`
+(`pending`/`approved`), `created_at`, and nullable review fields. Schema creation and legacy
+backfill are lazy and idempotent. Approval and quota reservation happen in one transaction; task
+deletion never restores a demo slot.
 
 | Column | Type | Notes |
 | --- | --- | --- |
