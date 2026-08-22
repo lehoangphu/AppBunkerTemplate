@@ -33,6 +33,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import product_interpretation as pi
+from . import synthesis_roles as sr
 from . import ten_gods
 
 AUTHORITY = pi.AUTHORITY_PRODUCT_CROSSCHECK
@@ -288,7 +289,7 @@ REINFORCE_THRESHOLD = 4
 
 def crosscheck(chart: dict, topic_id: str) -> CrossCheck:
     """Compare the two systems on one topic. ``NO_CLEAR_SIGNAL`` whenever either side is silent."""
-    tuvi_firings = [f for f in pi.firings_for_topic(chart, topic_id) if not f.rule.is_modifier]
+    tuvi_firings = [f for f in pi.firings_for_topic(chart, topic_id) if not sr.is_attached(f)]
     bazi_dims_t, bazi_rule_ids, bazi_lines = bazi_dimensions_for_topic(chart, topic_id)
 
     tuvi_dims = {d for f in tuvi_firings for d in f.rule.dimensions}

@@ -46,6 +46,7 @@ from fate_reader import deep_interpretation as di  # noqa: E402
 from fate_reader import product_interpretation as pi  # noqa: E402
 from fate_reader import product_synthesis as ps  # noqa: E402
 from fate_reader import reading_v2 as v2  # noqa: E402
+from fate_reader import synthesis_roles as sr  # noqa: E402
 from fate_reader import user_reading as ur  # noqa: E402
 
 #: §38's review fixture. Named, not defaulted — every number this suite reports is about this chart.
@@ -109,15 +110,37 @@ def main() -> int:
 
     chart, reading = build(FIXTURE)
     records = deep_records(reading)
+    # Every rule the reading is entitled to read. ``pi.evaluate`` emits a per-star firing only for
+    # Mệnh, so a non-Mệnh palace's resident chính tinh is absent from it by construction — the
+    # canonical activation record is deliberately left alone (see ``synthesis_roles.
+    # domain_core_firings``). Those cores are nonetheless facts of this chart: the star is resident,
+    # the rule is publishable, and both the synthesis and the deep layer now read them. Comparing
+    # against ``evaluate`` alone would therefore report the core-binding fix as a traceability
+    # breach, which is the opposite of what it is.
     fired = {f.rule_id for f in pi.evaluate(chart)}
+    #: Every rule the reading is *entitled* to read, which is wider than what ``evaluate`` emits.
+    #: ``evaluate`` publishes a per-star firing only for Mệnh, so a non-Mệnh palace's resident chính
+    #: tinh is absent from it by construction — the canonical activation record is deliberately left
+    #: alone (see ``synthesis_roles.domain_core_firings``). Those cores are nonetheless facts of this
+    #: chart: the star is resident and the rule is publishable, and both the synthesis and the deep
+    #: layer now read them. Comparing citations against ``fired`` alone would report the core-binding
+    #: fix as a traceability breach, which is the opposite of what it is — while check 26 still holds
+    #: ``fired`` itself to being unchanged, which is the property that actually matters.
+    readable = {f.rule_id
+                for f in sr.bind_domain_cores(chart, ps.PALACE_FRAME, pi.evaluate(chart))}
 
     # -- 1. the vocabulary is closed ---------------------------------------------------------------
+    #
+    # Seven since ``PARALLEL_EFFECT`` was added — two cores that both define a domain, agreeing on
+    # nothing and opposing nothing. The count is asserted rather than derived on purpose: this is the
+    # gate that makes adding a relation kind a deliberate act with a reviewed derivation behind it.
     check(1, "the relationship vocabulary is closed and non-empty",
-          len(di.RELATIONSHIP_TYPES) == 6 and len(set(di.RELATIONSHIP_TYPES)) == 6,
+          len(di.RELATIONSHIP_TYPES) == 7 and len(set(di.RELATIONSHIP_TYPES)) == 7,
           ", ".join(di.RELATIONSHIP_TYPES))
     check(2, "every declared template is published to the drift guard",
           all(t in di.DEEP_TEMPLATES for t in (
               di.TPL_MECHANISM_PAIR, di.TPL_MECHANISM_SINGLE, di.TPL_TENSION_SIDES,
+              di.TPL_REL_PARALLEL,
               di.TPL_TWO_SIDED, di.TPL_DEVELOPMENT, di.TPL_TECHNICAL_ANCHOR)),
           f"{len(di.DEEP_TEMPLATES)} templates")
     patterns = v2.structural_patterns()
@@ -174,17 +197,17 @@ def main() -> int:
             if not tension.get("supportingRuleIds"):
                 untraceable.append(f"{nid} tension {tension.get('sideA')}")
             foreign.extend(f"{nid}:{r}" for r in tension.get("supportingRuleIds") or []
-                           if r not in fired)
+                           if r not in readable)
         for step in record.get("developmentPath") or []:
             if not step.get("supportingRuleIds"):
                 untraceable.append(f"{nid} development {step.get('subject')}")
             foreign.extend(f"{nid}:{r}" for r in step.get("supportingRuleIds") or []
-                           if r not in fired)
+                           if r not in readable)
         for relation in record.get("relations") or []:
             if not relation.get("supportingRuleIds"):
                 untraceable.append(f"{nid} relation {relation.get('relationshipType')}")
             foreign.extend(f"{nid}:{r}" for r in relation.get("supportingRuleIds") or []
-                           if r not in fired)
+                           if r not in readable)
     check(11, "every tension, relation and development step names the rules behind it",
           not untraceable, "; ".join(untraceable[:3]))
     check(12, "no record cites a rule this chart never fired", not foreign,

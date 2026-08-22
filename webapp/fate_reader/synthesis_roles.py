@@ -24,6 +24,15 @@ role answers "what job does this factor perform?", not "is it good or bad". The 
   domain but may never draw its conclusion.
 * ``EVIDENCE_ONLY`` — methodology; belongs to the technical evidence, never to a reading.
 
+**This module is the only place a role is decided.** Every consumer — :mod:`fate_reader.
+deep_interpretation`, :mod:`fate_reader.product_synthesis`, :mod:`fate_reader.topic_narrative`,
+:mod:`fate_reader.reading_v2` — asks here rather than re-deriving one, because two layers each
+answering "is this a modifier?" for themselves is not a style problem, it is how a section came to
+be built with no core in it while both layers thought it was well-formed. There were two answers in
+circulation and they differed for exactly two scopes; :data:`ATTACHED_SCOPES` records what the other
+one actually meant, and :func:`is_attached` / :func:`is_modifier_role` / :func:`is_evidential` are
+the three questions a consumer is allowed to ask.
+
 The one behaviour this module adds on top of classification is a **resident domain core**: for a
 non-Mệnh palace that holds a chính tinh, the engine never emits a per-star firing (only Mệnh does),
 so the synthesis had no ``DOMAIN_CORE`` to lead with and fell back to a modifier. :func:
@@ -75,6 +84,21 @@ LEAD_CORE_ROLES: frozenset = frozenset(CORE_ROLES | {COMPOSED_CORE})
 MODIFIER_ROLES: frozenset = frozenset({
     TRANSFORMATION_MODIFIER, EXPRESSION_MODIFIER, TIMING_MODIFIER})
 
+#: Roles that are true of *everyone*, or are not a reading at all. A palace-domain frame and the Âm
+#: Dương profile describe the domain rather than this chart's occupancy of it, and methodology
+#: explains how the reading is made. They may appear in a section; they may never be read as
+#: evidence about this chart, and so may never be a side of a relation, a tension or a mechanism.
+NON_EVIDENTIAL_ROLES: frozenset = frozenset({CONTEXT, EVIDENCE_ONLY})
+
+#: The complement: every role that asserts something about *this* chart. Derived by subtraction on
+#: purpose — a role added later belongs to exactly one side and cannot be forgotten into neither.
+#:
+#: **A modifier role is evidential.** That is the distinction the two layers used to lose: a Tràng
+#: Sinh stage genuinely says something about this chart, it simply does not *define* the domain. So
+#: it may be a side of a relation and may name a side of a tension, and it may not stand where the
+#: core should — which is an ordering rule (:func:`evidential_first`), not an exclusion.
+EVIDENTIAL_ROLES: frozenset = frozenset(ROLES) - NON_EVIDENTIAL_ROLES
+
 #: The default order a reader should meet factors in (§10): a domain core first, then chart
 #: structure, then a major transformation/interaction, then context, then expression modifiers, then
 #: timing. It is a *semantic* order, not a numeric score.
@@ -106,6 +130,32 @@ _SCOPE_ROLE: dict[str, str] = {
     pi.SCOPE_YIN_YANG: CONTEXT,
 }
 
+#: The scopes :attr:`product_interpretation.ProductRule.is_modifier` marks — and it is **not a
+#: role**, which is the confusion this module now refuses to let happen again.
+#:
+#: ``is_modifier`` is a *structural* fact: a firing on one of these scopes carries ``modifies`` and
+#: cannot stand on its own, so it is attached to another firing rather than published beside it. A
+#: *role* answers a different question — does this factor define the domain, or only colour how it
+#: shows. The two are not the same question and their answers differ for exactly two scopes: a Tứ
+#: Hóa and a Tràng Sinh stage stand alone structurally (``is_modifier`` is ``False``) while being
+#: modifier *roles*.
+#:
+#: That gap is what let :mod:`fate_reader.deep_interpretation` call a Tràng Sinh stage "substantive"
+#: while this module called it a ``TIMING_MODIFIER``, and it is why a section could be built with
+#: nothing but modifiers in it and look, from inside that layer, perfectly well-formed. Both
+#: concepts now live here, under names that cannot be mistaken for one another, and
+#: :func:`is_attached` is the only supported way to ask the structural question.
+ATTACHED_SCOPES: frozenset = frozenset(pi.MODIFIER_SCOPES)
+
+# Every attached scope must resolve to a modifier role — an attached firing that claimed to define a
+# domain would be a genuine contradiction rather than the benign asymmetry above. Checked at import,
+# not asserted, so it survives ``python -O`` and fails where the mistake was made.
+_bad_attached = sorted(s for s in ATTACHED_SCOPES if _SCOPE_ROLE.get(s) not in MODIFIER_ROLES)
+if _bad_attached:  # pragma: no cover - a ruleset edit would have to break it
+    raise RuntimeError(
+        f"synthesis_roles: attached scopes must be modifier roles, but {_bad_attached} are not")
+del _bad_attached
+
 #: Named justifications a section can carry for its lead. §10/§38 require any modifier-led section to
 #: say *why* it is led by a modifier rather than by a core; a core-led section records the ordinary
 #: reason for completeness.
@@ -130,9 +180,13 @@ def role_for(firing: pi.Firing) -> str:
     if scope == pi.SCOPE_PALACE_DOMAIN:
         return CONTEXT
     role = _SCOPE_ROLE.get(scope, CONTEXT)
-    # A substantive rule whose own summary is methodology is evidence, not a reading. Rare, but the
-    # role has to be honest about it or the audit would count it as a lead-eligible factor.
-    if role in CORE_ROLES:
+    # A rule whose own summary is methodology is evidence, not a reading. Rare, but the role has to
+    # be honest about it or the audit would count it as a lead-eligible factor — and a consumer
+    # filtering on :func:`is_evidential` would let a "how the reading is made" sentence become the
+    # side of a relation. Applied to every evidential role, not only the cores: the modifier roles
+    # are evidential too (see :data:`EVIDENTIAL_ROLES`), so exempting them would reopen the hole one
+    # scope lower down.
+    if role in EVIDENTIAL_ROLES:
         try:
             summary = firing.rule.user_summary_vi
         except Exception:  # noqa: BLE001 - a missing rule is simply not evidence we can read
@@ -176,6 +230,53 @@ def is_core_lead(lead_role: str) -> bool:
 def is_timing_or_transformation(firing: pi.Firing) -> bool:
     """True for a Tràng Sinh stage or a Tứ Hóa — a factor that tones or emphasises, never defines."""
     return role_for(firing) in (TIMING_MODIFIER, TRANSFORMATION_MODIFIER)
+
+
+def is_modifier_role(firing: pi.Firing) -> bool:
+    """True when this firing *colours* a domain rather than defining one.
+
+    The semantic question. Wider than :func:`is_attached`: a Tứ Hóa and a Tràng Sinh stage are
+    modifier roles that stand alone structurally.
+    """
+    return role_for(firing) in MODIFIER_ROLES
+
+
+def is_attached(firing: pi.Firing) -> bool:
+    """True when this firing cannot stand alone and attaches to another — ``rule.is_modifier``.
+
+    The structural question, and the one every consumer should ask by this name. It decides which
+    firings may be *published beside* the others (a lead) and which are folded into one (a
+    modifier); it does not decide what defines a domain. See :data:`ATTACHED_SCOPES` for why the two
+    are kept apart.
+    """
+    try:
+        return bool(firing.rule.is_modifier)
+    except Exception:  # noqa: BLE001 - a firing with no readable rule is not attached to anything
+        return False
+
+
+def is_evidential(firing: pi.Firing) -> bool:
+    """True when this firing says something about **this** chart.
+
+    False for a palace-domain frame, for the Âm Dương profile and for methodology — each of which is
+    either true of everyone or not a reading at all. This is the predicate a mechanism, a relation
+    or a tension may draw a side from, and it is deliberately *not* "not a modifier": a modifier is
+    evidence, it simply may not stand where the core should.
+    """
+    return role_for(firing) in EVIDENTIAL_ROLES
+
+
+def evidential(firings) -> list[pi.Firing]:
+    """Those of ``firings`` that are evidence about this chart, **cores first**.
+
+    The ordering is the whole of the §10 contract as it applies to the deep layer: every consumer
+    below takes "the first factor that declared this dimension" as the side it names, so putting the
+    cores in front is what makes a core lead a relation, a tension and a mechanism without any of
+    them having to know about roles. Order is stable within a group, so a section with no core reads
+    exactly as it did.
+    """
+    ranked = [f for f in firings if is_evidential(f)]
+    return sorted(ranked, key=lambda f: (0 if role_for(f) in CORE_ROLES else 1,))
 
 
 def lead_rank(firing: pi.Firing) -> int:
@@ -249,6 +350,44 @@ def domain_core_firings(chart: dict, palace_name: str) -> list[pi.Firing]:
             rule_id=rid, scope=pi.SCOPE_STAR_AT_MENH, subject_vi=star_vi, palace=palace_name,
             fact_ids=fact_ids, topic_ids=pi.RULES[rid].topic_ids))
     return out
+
+
+def bind_domain_cores(chart: dict, palaces, firings) -> list[pi.Firing]:
+    """``firings``, with each palace's resident ``DOMAIN_CORE`` bound in when it is not already there.
+
+    The engine emits a per-star firing only for Mệnh, so every other palace's resident chính tinh is
+    invisible to whatever reads :func:`product_interpretation.firings_for_palace`. :mod:
+    `fate_reader.product_synthesis` rebuilt it for the **lead ordering** and stopped there, which
+    left the deep layer reasoning over a set with no core in it: mechanism, relations and tensions
+    for a palace that plainly has a chính tinh were composed out of a frame plus modifiers, and
+    nothing in that layer could tell, because from inside it the set looked complete.
+
+    So the binding happens **before** anything is derived, and it happens here rather than in each
+    consumer, because two consumers rebuilding it separately is how the two layers came to disagree
+    in the first place.
+
+    A vô chính diệu palace yields no core (§19) and a palace already carrying its core is unchanged,
+    so this can only ever add the fact the chart already declared — never invent one.
+    """
+    out = list(firings)
+    present = {(f.rule_id, getattr(f, "palace", "")) for f in out}
+    for palace in tuple(palaces or ()):
+        for firing in domain_core_firings(chart, palace):
+            key = (firing.rule_id, firing.palace)
+            if key in present:
+                continue
+            present.add(key)
+            out.append(firing)
+    return out
+
+
+def has_domain_core(chart: dict, palaces) -> bool:
+    """True when any of ``palaces`` has a resident chính tinh on this chart.
+
+    Asked of the chart, never of a list of section names: an exemption written down as a list
+    outlives the chart it was true for, and then reads as policy.
+    """
+    return any(resident_chinh_tinh(chart, palace) for palace in tuple(palaces or ()))
 
 
 def categorize(firings) -> dict:

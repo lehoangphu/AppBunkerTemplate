@@ -71,6 +71,7 @@ from . import periods
 from . import product_crosscheck
 from . import product_interpretation as pi
 from . import product_synthesis as ps
+from . import synthesis_roles as sr
 from . import user_reading as ur
 
 MODE_V2 = "READING_STRUCTURE_V2"
@@ -1422,7 +1423,7 @@ def _period_dimensions(chart: dict, palace: str) -> tuple[str, ...]:
     palace = _clean(palace)
     if not palace:
         return ()
-    firings = [f for f in pi.firings_for_palace(chart, palace) if not f.rule.is_modifier]
+    firings = [f for f in pi.firings_for_palace(chart, palace) if not sr.is_attached(f)]
     return ps.ordered_dimensions(firings) if firings else ()
 
 
@@ -1467,7 +1468,7 @@ def _part_3(chart: dict, reading: ur.UserReading, view_year: int, axes: dict | N
     # §20's rule, applied to depth: a period may make an existing structural pull louder, and may
     # not introduce one. The natal dimension list is therefore the gate every period and the year
     # are read through.
-    natal_dims = ps.ordered_dimensions([f for f in pi.evaluate(chart) if not f.rule.is_modifier])
+    natal_dims = ps.ordered_dimensions([f for f in pi.evaluate(chart) if not sr.is_attached(f)])
 
     timeline_entries = []
     period_cards: list[dict] = []

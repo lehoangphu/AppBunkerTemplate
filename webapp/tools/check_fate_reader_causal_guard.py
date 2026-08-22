@@ -96,34 +96,27 @@ COMPOSITIONAL_CANARY: tuple[str, ...] = (
     "Hóa Lộc tại Quan Lộc.",
 )
 
-#: **A known defect, bounded rather than fixed — see §5 of the audit report.**
+#: **Fixed.** This used to be a named, dated list of five sections of the fixture's reading that built
+#: their entire deep record — mechanism, relations, tensions — from a ``PALACE_DOMAIN`` frame plus
+#: modifiers and never cited a ``DOMAIN_CORE`` or ``STRUCTURAL_CORE`` at all. None of them was vô
+#: chính diệu, so a resident chính tinh existed and simply was not fed to the deep layer.
 #:
-#: These sections of the fixture's reading build their entire deep record — mechanism, relations,
-#: tensions — from a ``PALACE_DOMAIN`` frame plus modifiers, and never cite a ``DOMAIN_CORE`` or
-#: ``STRUCTURAL_CORE`` at all. **None of them is vô chính diệu**, so a resident chính tinh exists and
-#: simply was not fed to the deep layer — which is the distinction that makes this a defect rather
-#: than correct behaviour. A VCD palace legitimately has no core (§19) and is exempted below by
-#: asking the chart, not by being listed here, so the exemption cannot outlive the chart it was true
-#: for.
+#: The cause was that the two layers disagreed about what a modifier is:
+#: ``deep_interpretation._substantive`` filtered on ``ProductRule.is_modifier``, under which a vòng
+#: Trường Sinh stage and a Tứ Hóa are *substantive*, while ``synthesis_roles`` maps the same firings
+#: to ``TIMING_MODIFIER`` and ``TRANSFORMATION_MODIFIER``. ``product_synthesis`` rebuilt the missing
+#: core for the **lead ordering** (§10/§13) but never put it into the firing set the deep layer
+#: reasons over, so an interaction between two modifiers ended up standing where the core should be.
 #:
-#: The cause is that the two layers disagree about what a modifier is.
-#: ``deep_interpretation._substantive`` filters on ``ProductRule.is_modifier``, under which a vòng
-#: Trường Sinh stage and a Tứ Hóa are *substantive*; ``synthesis_roles`` maps the same firings to
-#: ``TIMING_MODIFIER`` and ``TRANSFORMATION_MODIFIER``. ``product_synthesis`` rebuilds the missing
-#: core for the **lead ordering** (§10/§13) but does not put it into the firing set the deep layer
-#: reasons over, so an interaction between two modifiers ends up standing where the core should be.
+#: Both halves are now closed: :func:`synthesis_roles.bind_domain_cores` binds the resident core into
+#: the deep layer's firing set *before* anything is derived, and
+#: :func:`synthesis_roles.is_evidential` is the one answer to "does this say something about this
+#: chart", so no layer classifies for itself any more.
 #:
-#: Measured on the fixture: 16 nodes carry relations, 7 of them cite no core, 2 of those 7 are VCD
-#: and correct. The five below are the real ones.
-#:
-#: Fixing it changes what readers see and is a doctrine decision, not a guard, so it is left for
-#: review. What is *not* left open is the list growing: check 17 fails on any non-VCD section
-#: outside this set, and check 18 fails when a section in it starts citing a core — so the allowance
-#: cannot silently widen, and cannot rot on after the fix lands.
-KNOWN_CORELESS_SECTIONS: frozenset[str] = frozenset({
-    "axis:HEALTH", "axis:WEALTH",
-    "palace:Huynh Đệ", "palace:Phúc Đức", "palace:Điền Trạch",
-})
+#: The list is gone with the defect, which is the point: check 17 below is now unconditional, and its
+#: only exemption is asked of the **chart** — a section none of whose palaces holds a chính tinh has
+#: no core to cite, and that is true of a vô chính diệu palace and of an axis built entirely from
+#: them. A containment list would have become policy the moment it outlived what it was measuring.
 
 
 PASSED = 0
@@ -194,6 +187,58 @@ def approved_corpus() -> list[str]:
     out.extend(summary for _a, _b, summary in ps.OPPOSED_DIMENSIONS)
     out.extend(ps.PALACE_FRAME.values())
     return [t for t in out if isinstance(t, str) and t.strip()]
+
+
+def section_palaces(node_id: str) -> tuple[str, ...]:
+    """Which palaces a section is built from, so its core can be asked of the chart."""
+    kind, _, name = node_id.partition(":")
+    if kind == "palace":
+        return (name,)
+    if kind == "axis":
+        frame = ps.AXIS_FRAME.get(name)
+        return tuple(frame.palaces) if frame else ()
+    return tuple(ps.PALACE_FRAME)      # chart-wide: every palace is in scope
+
+
+def coreless_sections(chart, reading) -> tuple[list[str], list[str], int]:
+    """``(coreless, no_core_on_chart, modifier_pair_count)`` for one built reading.
+
+    ``coreless`` is the defect: a section whose palaces hold a chính tinh, whose deep record carries
+    relationships, and which cites no core behind them. ``no_core_on_chart`` is the one correct way
+    to cite none — the chart has none to cite.
+    """
+    role_by_rule = {f.rule_id: sr.role_for(f) for f in pi.evaluate(chart)}
+    # A palace's own DOMAIN_CORE is not in ``pi.evaluate``'s output — it is rebuilt on demand by
+    # ``synthesis_roles.domain_core_firings`` (§10/§13). Leaving it out of the map makes every palace
+    # drill-down look coreless, which is a property of the map rather than of the reading.
+    for palace in ps.PALACE_FRAME:
+        for firing in sr.domain_core_firings(chart, palace):
+            role_by_rule.setdefault(firing.rule_id, sr.role_for(firing))
+
+    coreless: list[str] = []
+    no_core_on_chart: list[str] = []
+    modifier_pairs = 0
+    for node_id, node in reading.nodes.items():
+        deep = node.get("deep") or {}
+        relations = deep.get("relations") or ()
+        if not relations:
+            continue
+        for relation in relations:
+            roles = [role_by_rule.get(r) for r in relation.get("supportingRuleIds") or ()]
+            roles = [r for r in roles if r]
+            if roles and all(r in sr.MODIFIER_ROLES for r in roles):
+                modifier_pairs += 1
+        cited = {r for rel in relations for r in rel.get("supportingRuleIds") or ()}
+        cited |= set(deep.get("supportingRuleIds") or ())
+        if not cited or any(role_by_rule.get(r) in sr.CORE_ROLES for r in cited):
+            continue
+        # No core cited. Correct only when the chart has none to cite — a vô chính diệu palace, or
+        # an axis every palace of which is vô chính diệu (§19).
+        if not sr.has_domain_core(chart, section_palaces(node_id)):
+            no_core_on_chart.append(node_id)
+            continue
+        coreless.append(node_id)
+    return coreless, no_core_on_chart, modifier_pairs
 
 
 def main() -> int:
@@ -284,54 +329,25 @@ def main() -> int:
     # wrong when it is all the section has. So the invariant is cited-core presence, per section,
     # which is what "core → … → relationship → conclusion" means once it is made checkable.
     #
-    # Note that the two layers do not agree on what a modifier is, and this is a live finding rather
-    # than an assumption: ``deep_interpretation._substantive`` filters on ``ProductRule.is_modifier``,
-    # under which a vòng Trường Sinh stage is substantive, while ``synthesis_roles`` maps the same
-    # stage to ``TIMING_MODIFIER``. So relations between two role-modifiers do occur (Suy × Bệnh,
-    # Triệt × Lâm Quan on the fixture). None of them displaces a core today, which is what this
-    # asserts; reconciling the two vocabularies is a doctrine decision and is left for review.
-    role_by_rule = {f.rule_id: sr.role_for(f) for f in pi.evaluate(chart)}
-    # A palace's own DOMAIN_CORE is not in ``pi.evaluate``'s output — it is rebuilt on demand by
-    # ``synthesis_roles.domain_core_firings`` when a section would otherwise be led by a modifier
-    # (§10/§13). Leaving it out of the map makes every palace drill-down look coreless, which is a
-    # property of the map rather than of the reading.
-    for palace in ps.PALACE_FRAME:
-        for firing in sr.domain_core_firings(chart, palace):
-            role_by_rule.setdefault(firing.rule_id, sr.role_for(firing))
-    coreless: list[str] = []
-    vcd_exempt: list[str] = []
-    modifier_pairs = 0
-    for node_id, node in reading.nodes.items():
-        deep = node.get("deep") or {}
-        relations = deep.get("relations") or ()
-        if not relations:
-            continue
-        for relation in relations:
-            roles = [role_by_rule.get(r) for r in relation.get("supportingRuleIds") or ()]
-            roles = [r for r in roles if r]
-            if roles and all(r in sr.MODIFIER_ROLES for r in roles):
-                modifier_pairs += 1
-        cited = {r for rel in relations for r in rel.get("supportingRuleIds") or ()}
-        cited |= set(deep.get("supportingRuleIds") or ())
-        if not cited or any(role_by_rule.get(r) in sr.CORE_ROLES for r in cited):
-            continue
-        palace = node_id.split(":", 1)[1] if node_id.startswith("palace:") else ""
-        # A vô chính diệu palace has no resident chính tinh, so having no core is correct (§19) and
-        # is asked of the chart rather than listed, so the exemption cannot outlive it.
-        if palace and sr.is_vcd(chart, palace):
-            vcd_exempt.append(node_id)
-            continue
-        coreless.append(node_id)
-    appeared = set(coreless) - KNOWN_CORELESS_SECTIONS
-    check(17, "no new section lets its relationships stand without citing a core", not appeared,
-          f"{modifier_pairs} modifier-pair relations; {len(coreless)} coreless (all known), "
-          f"{len(vcd_exempt)} vô chính diệu and correct"
-          if not appeared else "NEW: " + "; ".join(sorted(appeared)[:3]))
-    healed = KNOWN_CORELESS_SECTIONS - set(coreless)
-    check(18, "the known-coreless allowance has not rotted", not healed,
-          ("these now cite a core and should leave KNOWN_CORELESS_SECTIONS: "
-           + "; ".join(sorted(healed)[:3])) if healed
-          else f"{len(KNOWN_CORELESS_SECTIONS)} known, still open")
+    # This is now unconditional. The two layers agree on what a modifier is —
+    # ``deep_interpretation`` asks ``synthesis_roles`` rather than ``ProductRule.is_modifier``, which
+    # answers the *structural* question and differs for a Tứ Hóa and a Tràng Sinh stage — and
+    # ``synthesis_roles.bind_domain_cores`` puts the resident chính tinh into the deep layer's firing
+    # set before mechanism, relations or tensions are derived. The only sections still allowed to
+    # cite no core are the ones the **chart** gives no core to, which is asked of the chart per
+    # section rather than listed, so the exemption cannot outlive what made it true.
+    coreless, no_core_on_chart, modifier_pairs = coreless_sections(chart, reading)
+    check(17, "no section lets its relationships stand without citing a core", not coreless,
+          f"{modifier_pairs} modifier-pair relations; {len(no_core_on_chart)} sections the chart "
+          f"gives no core and which correctly cite none"
+          if not coreless else "CORELESS: " + "; ".join(sorted(coreless)[:3]))
+    # The exemption above is derived, so the thing worth pinning is that it stays derived: every
+    # section it excused must really have no resident chính tinh anywhere in its palaces, and the
+    # engine must still be binding the core in everywhere else.
+    wrong = [n for n in no_core_on_chart if sr.has_domain_core(chart, section_palaces(n))]
+    check(18, "the only sections without a core are the ones the chart gives none", not wrong,
+          f"{len(no_core_on_chart)} exempt: " + ("; ".join(sorted(no_core_on_chart)) or "none")
+          if not wrong else "WRONGLY EXEMPT: " + "; ".join(sorted(wrong)[:3]))
 
     # -- the wiring, so the guard cannot be present and unused --------------------------------------
     causal = [v for v in psafe.validate_rendering("Dưỡng kìm Địa Không tại Quan Lộc.", ())
@@ -373,21 +389,115 @@ def main() -> int:
     swept = 0
     sweep_hits: list = []
     total_strings = 0
+    sweep_coreless: list[str] = []
+    sweep_exempt = 0
     for spec in CANARY[:max(1, args.charts)]:
         try:
-            _c, built = build(spec)
+            c, built = build(spec)
         except Exception as exc:  # noqa: BLE001
             check(90 + swept, f"canary chart {spec} builds", False, str(exc)[:80])
             continue
         swept += 1
         texts = reading_strings(built)
         total_strings += len(texts)
-        sweep_hits += [c for t in texts for c in cg.claims(t, strict=True)]
+        sweep_hits += [c2 for t in texts for c2 in cg.claims(t, strict=True)]
+        cl, exempt, _mp = coreless_sections(c, built)
+        sweep_coreless += [f"{spec['year']}:{n}" for n in cl]
+        sweep_exempt += len(exempt)
     check(28, f"all {swept} canary charts build", swept == max(1, args.charts),
           f"{swept}/{max(1, args.charts)}")
     check(29, "no reading on any canary chart makes a causal claim", not sweep_hits,
           f"{total_strings} strings across {swept} charts"
           + (f"; first: {sweep_hits[0].sentence[:70]}" if sweep_hits else ""))
+    # Core-binding is a property of the engine, not of one fixture. A fix that held only on the chart
+    # it was measured against is the shape the old allowance list had, and this is what refuses it.
+    check(30, "no section on any canary chart stands without a core it could have cited",
+          not sweep_coreless,
+          f"{sweep_exempt} sections across {swept} charts the chart gives no core"
+          if not sweep_coreless else "CORELESS: " + "; ".join(sorted(sweep_coreless)[:4]))
+
+    # -- one resolver, asked by every layer -----------------------------------------------------------
+    #
+    # The defect below check 17 was not that a section had no core. It was that two layers each
+    # answered "is this a modifier?" for themselves and got different answers for exactly two scopes,
+    # so neither could see the section was incomplete. These pin the reconciliation itself, because a
+    # fix that only moved the numbers would be reintroduced by the next layer that needs the same
+    # predicate.
+    check(31, "the two questions are declared separately and both live in synthesis_roles",
+          bool(sr.ATTACHED_SCOPES) and sr.ATTACHED_SCOPES == frozenset(pi.MODIFIER_SCOPES)
+          and callable(sr.is_attached) and callable(sr.is_modifier_role)
+          and callable(sr.is_evidential),
+          f"attached={sorted(sr.ATTACHED_SCOPES)}")
+    check(32, "every attached scope is a modifier role, so the two can differ but never contradict",
+          all(sr._SCOPE_ROLE.get(s) in sr.MODIFIER_ROLES for s in sr.ATTACHED_SCOPES),  # noqa: SLF001
+          "; ".join(f"{s}={sr._SCOPE_ROLE.get(s)}" for s in sorted(sr.ATTACHED_SCOPES)))  # noqa: SLF001
+    # The asymmetry, stated as the measurement it used to be a bug in: a Tứ Hóa and a Tràng Sinh
+    # stage stand alone structurally and are still modifier roles. That is now a declared property
+    # rather than a disagreement, and the layer that used to read it the other way is asserted below.
+    standalone_modifiers = sorted({f.scope for f in pi.evaluate(chart)
+                                   if sr.is_modifier_role(f) and not sr.is_attached(f)})
+    check(33, "a Tứ Hóa and a Tràng Sinh stage are modifier roles that stand alone",
+          standalone_modifiers == [pi.SCOPE_TU_HOA, pi.SCOPE_TRANG_SINH]
+          or set(standalone_modifiers) == {pi.SCOPE_TU_HOA, pi.SCOPE_TRANG_SINH},
+          ", ".join(standalone_modifiers) or "none on this chart")
+    disagreeing = [f.rule_id for f in pi.evaluate(chart)
+                   if (f in di._substantive([f])) != sr.is_evidential(f)]  # noqa: SLF001
+    check(34, "the deep layer classifies nothing for itself", not disagreeing,
+          f"{len(list(pi.evaluate(chart)))} firings agree"
+          if not disagreeing else "; ".join(disagreeing[:3]))
+    modifier_leads = [f.rule_id for f in di._substantive(pi.evaluate(chart))[:1]  # noqa: SLF001
+                      if sr.is_modifier_role(f)]
+    check(35, "a modifier never comes first in the deep layer's evidence when a core is present",
+          not modifier_leads or not any(sr.role_for(f) in sr.CORE_ROLES for f in pi.evaluate(chart)),
+          "; ".join(modifier_leads) or "core-first")
+
+    # -- the relation added because core-binding made its absence measurable ---------------------------
+    #
+    # A vocabulary entry that nothing can emit is the same defect as a guard that nothing calls, so
+    # PARALLEL_EFFECT is asserted to fire *and* to keep the two properties that make it free: both
+    # sides are cores, and they share no dimension (or REINFORCES would have said it better).
+    role_by_rule = {f.rule_id: sr.role_for(f) for f in pi.evaluate(chart)}
+    for palace in ps.PALACE_FRAME:
+        for firing in sr.domain_core_firings(chart, palace):
+            role_by_rule.setdefault(firing.rule_id, sr.role_for(firing))
+    parallel = [r for node in reading.nodes.values()
+                for r in ((node.get("deep") or {}).get("relations") or ())
+                if r.get("relationshipType") == di.REL_PARALLEL_EFFECT]
+    check(36, "the parallel-effect relation is emitted, not merely declared", bool(parallel),
+          f"{len(parallel)} on the fixture")
+    not_cores = [r for r in parallel
+                 if not all(role_by_rule.get(rid) in sr.CORE_ROLES
+                            for rid in (r.get("supportingRuleIds") or ()))
+                 or len(r.get("supportingRuleIds") or ()) != 2]
+    check(37, "every parallel-effect relation stands between two cores", not not_cores,
+          f"{len(parallel)} checked" if not not_cores
+          else "; ".join(str(r.get("subjectA")) for r in not_cores[:3]))
+    dims_by_rule = {f.rule_id: set(f.rule.dimensions)
+                    for f in sr.bind_domain_cores(chart, ps.PALACE_FRAME, pi.evaluate(chart))}
+    overlapping = [r for r in parallel
+                   if len(r.get("supportingRuleIds") or ()) == 2
+                   and dims_by_rule.get((r["supportingRuleIds"])[0], set())
+                   & dims_by_rule.get((r["supportingRuleIds"])[1], set())]
+    check(38, "it never fires on a pair that shares a dimension, which REINFORCES already says",
+          not overlapping, f"{len(parallel)} checked"
+          if not overlapping else "; ".join(str(r.get("subjectA")) for r in overlapping[:3]))
+    # One pair of factors, one relation. REINFORCES and LIMITS can both fire on the same two rules —
+    # a chính tinh pair agreeing on one dimension and opposed on another does it routinely — and the
+    # section then tells the reader those two both point the same way and hold each other back.
+    doubled: list[str] = []
+    for nid, node in reading.nodes.items():
+        seen_pairs: dict[frozenset, str] = {}
+        for r in ((node.get("deep") or {}).get("relations") or ()):
+            pair = frozenset(r.get("supportingRuleIds") or ())
+            if len(pair) != 2:
+                continue
+            if pair in seen_pairs:
+                doubled.append(f"{nid}: {seen_pairs[pair]}+{r.get('relationshipType')} "
+                               f"{r.get('subjectA')}/{r.get('subjectB')}")
+            seen_pairs[pair] = str(r.get("relationshipType"))
+    check(39, "no section relates the same two factors twice", not doubled,
+          f"{sum(len((n.get('deep') or {}).get('relations') or ()) for n in reading.nodes.values())}"
+          " relations checked" if not doubled else "; ".join(doubled[:3]))
 
     elapsed = time.time() - started
     print(f"\n{PASSED} passed, {FAILED} failed in {elapsed:.1f}s")

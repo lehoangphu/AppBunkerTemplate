@@ -7476,32 +7476,98 @@ because the passive order *"Hóa Kỵ ở đó được làm nhẹ đi nhờ Tri
 of exactly the claim being refused, and we have no excuse for writing it. Omitting the chart is the
 **strict** reading, not a degraded one: no fired rules means no licensed pair.
 
-`python webapp\tools\check_fate_reader_causal_guard.py` — 29 checks. It pins the refusals *and* the
+`python webapp\tools\check_fate_reader_causal_guard.py` — 39 checks. It pins the refusals *and* the
 absence of false positives, over the whole approved corpus (447 strings) and every string of a built
-reading on six charts (32,433).
+reading on six charts (40,000+), plus the core-binding and one-resolver invariants below.
 
-#### Known gap, bounded not fixed — the domain core can be absent from a deep record
+#### Closed, not bounded — the domain core is now in the deep record
 
 The ordering half of the contract is `DOMAIN CORE → supporting/pressure → modifiers → relationship →
-conclusion`, and an interaction between two modifiers must not stand *in place of* the core. It
-currently can. On the reference chart, 16 nodes carry relations and **7 cite no core at all** — 2 of
-them legitimately (vô chính diệu, §19) and **5 not**: `axis:HEALTH`, `axis:WEALTH`,
-`palace:Huynh Đệ`, `palace:Phúc Đức`, `palace:Điền Trạch` build their whole mechanism, relations and
-tensions from a `PALACE_DOMAIN` frame plus modifiers, while a resident chính tinh exists and was
-never fed to the layer.
+conclusion`, and an interaction between two modifiers must not stand *in place of* the core. It used
+to be able to. On the reference chart, 16 nodes carried relations and **7 cited no core at all** — 2
+of them legitimately (vô chính diệu, §19) and **5 not**: `axis:HEALTH`, `axis:WEALTH`,
+`palace:Huynh Đệ`, `palace:Phúc Đức`, `palace:Điền Trạch` built their whole mechanism, relations and
+tensions from a `PALACE_DOMAIN` frame plus modifiers while a resident chính tinh existed and was
+never fed to the layer. Across the six canary charts it was **33 sections**.
 
-**The cause is that the two layers disagree about what a modifier is.**
-`deep_interpretation._substantive` filters on `ProductRule.is_modifier`, under which a vòng Trường
-Sinh stage and a Tứ Hóa are *substantive* (`PR_TRANG_SINH_DUONG_v1.is_modifier` is `False`); while
+**The cause was that the two layers disagreed about what a modifier is.**
+`deep_interpretation._substantive` filtered on `ProductRule.is_modifier`, under which a vòng Trường
+Sinh stage and a Tứ Hóa are *substantive* (`PR_TRANG_SINH_DUONG_v1.is_modifier` is `False`), while
 `synthesis_roles` maps the same firings to `TIMING_MODIFIER` and `TRANSFORMATION_MODIFIER`.
-`product_synthesis` rebuilds the missing core for the **lead ordering** (§10/§13) but does not put it
-into the firing set the deep layer reasons over.
+`product_synthesis` rebuilt the missing core for the **lead ordering** (§10/§13) and stopped there,
+so it never entered the firing set the deep layer reasons over — and from inside that layer the set
+looked complete, which is why nothing reported it.
 
-Reconciling them changes what readers see, so it is a doctrine decision left for review. What is not
-left open is the list growing: `KNOWN_CORELESS_SECTIONS` is named and dated, check 17 fails on any
-non-VCD section outside it, and check 18 fails when a listed section starts citing a core — so the
-allowance can neither widen silently nor rot on after the fix lands. VCD palaces are exempted by
-asking the chart, never by being listed, so that exemption cannot outlive the chart it was true for.
+Both halves are closed:
+
+- **One resolver.** `synthesis_roles` now owns *both* questions and names them apart.
+  `is_attached()` is the structural one (`rule.is_modifier`: this firing carries `modifies` and
+  cannot stand alone) and `ATTACHED_SCOPES` records it; `is_modifier_role()` and `is_evidential()`
+  are the semantic ones. The two legitimately differ for exactly two scopes — `NATAL_TU_HOA` and
+  `TRANG_SINH_STAGE` stand alone structurally while being modifier *roles* — and an import-time check
+  refuses the one combination that would be a contradiction rather than an asymmetry: an attached
+  scope that is not a modifier role. Every consumer (`deep_interpretation`, `product_synthesis`,
+  `topic_narrative`, `reading_v2`, `product_crosscheck`) asks by name; none re-derives.
+- **Core-binding.** `synthesis_roles.bind_domain_cores(chart, palaces, firings)` adds each palace's
+  resident `DOMAIN_CORE` to a section's firing set **before** mechanism, relations or tensions are
+  derived. `deep_interpretation.for_axis` and `for_palace` both call it. A VCD palace yields none, so
+  nothing is invented, and `pi.evaluate` is untouched — the canonical activation record,
+  `semanticSnapshotId` and `provenanceHash` do not move (check 26 of the deep-interpretation suite
+  still pins that).
+- **`_substantive` is core-first, not modifier-free.** It returns `sr.evidential(firings)`: every
+  firing that says something about *this* chart, cores first. Modifiers stay in — a Tràng Sinh stage
+  is evidence, it simply may not stand where the core should — and because every derivation below
+  names "the first factor that declared this dimension", ordering is all it takes for a core to lead
+  the relation, the tension and the mechanism.
+
+Measured, before → after, over the six canary charts: coreless sections **33 → 0**; relations
+**165 → 344**; tensions **105 → 135**; modifier-pair relations on the fixture **11 → 6**. Nothing was
+lost; the core arriving *adds* the statements it was supposed to be making all along.
+
+One thing core-binding made common enough to be worth closing here: **two branches could fire on the
+same pair of factors**. A chính tinh pair that agrees on one dimension and sits on an opposed pair in
+another produced "Cùng chiều: Thiên Cơ và Cự Môn…" immediately followed by "Ghìm nhau: Thiên Cơ… còn
+Cự Môn…", and a modifier that had already been named beside a core was then named again as changing
+its expression. Both sentences are true; together they read as a contradiction the chart does not
+have. `_relations` now keeps a `used_pairs` set and each branch **searches for the first unspoken
+pair** rather than taking the head of each side — so the more structural statement keeps the pair and
+the later branch still says something about a different one, instead of repeating or being dropped.
+Check 39 pins it.
+
+**`KNOWN_CORELESS_SECTIONS` is deleted.** Check 17 is unconditional and its only exemption is asked
+of the chart, per section: `sr.has_domain_core(chart, section_palaces(node))`. That covers a vô chính
+diệu palace and an axis every palace of which is vô chính diệu (the fixture's `axis:HEALTH`, whose
+only palace is Tật Ách) without either being written down. Check 30 runs the same invariant over all
+six canary charts, so a fix that held only on the chart it was measured against would fail.
+
+#### `PARALLEL_EFFECT` — the one vocabulary addition, and why it is not manufactured
+
+`COMPOSITIONAL_RELATIONS` has named `COMPLEMENTS` / `PARALLEL_EFFECT` since this module shipped, and
+the deep layer could not emit either — a vocabulary entry nothing can produce is the same defect as a
+guard nothing calls. Core-binding is what made the gap measurable: once a section's resident chính
+tinh is in the reasoning set, a domain routinely turns out to be defined by **two** cores.
+
+Measured over the six canary charts: **206 core×core pairs**, of which 108 share a dimension (so
+`REINFORCES` fires), 9 sit on a declared opposed pair (`LIMITS` fires), and **89 produce nothing at
+all** — including Thiên Tướng + Thất Sát on one career axis, and the domain-core-beside-structural-
+core case (`Thân cư Phu Thê` + `Phá Quân`) that `LEAD_REASON_COMPOSED_CORES` already names one layer
+up in prose.
+
+`REL_PARALLEL_EFFECT` fills exactly that hole and nothing wider:
+
+- **core × core only.** A modifier beside a core is already `CHANGES_EXPRESSION`; a modifier beside a
+  modifier is the displacement the ordering contract forbids. Widening it would duplicate a relation
+  or invent one.
+- **fires after `REINFORCES` and `LIMITS`**, and never on a pair either of them can describe, so it
+  can never stand in front of a more specific statement.
+- **asserts co-presence and nothing else.** `TPL_REL_PARALLEL` is built on the same "… nghiêng
+  về …, còn … nghiêng về …" shape the suite already carries as a compositional canary; no verb in it
+  has either subject acting on the other, so no per-pair doctrinal rule is needed or implied. It is
+  classified `CLASS_COMPOSITIONAL` in `DEEP_RELATION_CLASS` like the rest.
+
+Checks 36–38 pin that it is actually emitted (8 on the fixture), that both sides are cores, and that
+it never fires on a pair sharing a dimension. **No meaning was added for Địa Không or any phụ tinh,
+and no doctrine was opened** — every side of every `PARALLEL_EFFECT` is an already-approved firing.
 
 
 
@@ -10961,6 +11027,38 @@ explicitly forbids:
 Each axis and palace now stores the base-thesis contract — `base_structure`, `lead_role`,
 `lead_reason` — so the thesis is derived from the base structure and the modifiers change it, rather
 than a modifier being chosen first and the structure appended afterwards.
+
+### It is also the *only* place a role is decided — and that took a second pass
+
+Shipping the roles did not by itself make the codebase agree about them, because a second answer to
+the same question was already in circulation: `ProductRule.is_modifier`. The two are not the same
+question. `is_modifier` is **structural** — this firing carries `modifies` and cannot stand on its
+own — while a role is **semantic**: does this factor define the domain, or only colour how it shows.
+They differ for exactly two scopes: `NATAL_TU_HOA` and `TRANG_SINH_STAGE` stand alone structurally
+(`PR_TRANG_SINH_DUONG_v1.is_modifier` is `False`) while being modifier roles.
+
+`deep_interpretation` was asking the structural one and calling the answer "substantive", which is
+how a section came to be built out of nothing but modifiers while looking complete from inside that
+layer (see *Composition vs causal modification* above for what that cost). Both questions now live
+here under names that cannot be confused:
+
+| Ask | Function | Means |
+| --- | -------- | ----- |
+| structural | `is_attached(f)` | carries `modifies`; may not be published beside the others. `ATTACHED_SCOPES` records the scopes |
+| semantic | `is_modifier_role(f)` | colours a domain rather than defining it — wider, by those two scopes |
+| semantic | `is_evidential(f)` | says something about *this* chart; false for a frame, the Âm Dương profile and methodology |
+| ordering | `evidential(firings)` | the evidential firings, **cores first** |
+
+An import-time check refuses the one combination that would be a contradiction rather than the benign
+asymmetry above — an attached scope that is not a modifier role — so the two can never drift into
+disagreeing about direction. `deep_interpretation`, `product_synthesis`, `topic_narrative`,
+`reading_v2` and `product_crosscheck` all ask by name; none re-derives.
+
+`bind_domain_cores(chart, palaces, firings)` is the second half: it adds each palace's resident
+`DOMAIN_CORE` to a section's firing set, and the deep layer calls it **before** deriving anything, so
+a mechanism, a relation or a tension can no longer be composed for a palace whose defining structure
+was never handed to it. `has_domain_core(chart, palaces)` is the matching question a check asks
+instead of keeping a list of exempt sections.
 
 Career and the Quan Lộc drill-down now read `base_structure = "Tử Vi (Vượng) + Thiên Tướng (Vượng)
 tại Quan Lộc"`, `lead_role = DOMAIN_CORE`, and the old thesis appears where it belongs, as

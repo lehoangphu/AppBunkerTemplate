@@ -101,9 +101,9 @@ COMPOSITIONAL_RELATIONS: tuple[str, ...] = (
     "REINFORCES", "COMPLEMENTS", "PARALLEL_EFFECT", "TENSION", "CONDITIONS_EXPRESSION",
 )
 
-#: How :mod:`fate_reader.deep_interpretation`'s own six-member vocabulary maps onto the two classes.
+#: How :mod:`fate_reader.deep_interpretation`'s own vocabulary maps onto the two classes.
 #:
-#: Five of the six are compositional by construction, and the reason is in their derivations rather
+#: All of them are compositional by construction, and the reason is in their derivations rather
 #: than in their names: each is emitted only when the chart declared **both** sides, and each renders
 #: through a fixed template that states co-existence. ``LIMITS`` is the one worth arguing about — the
 #: name sounds causal — but its template is symmetric and is about the *net* level of expression
@@ -111,9 +111,12 @@ COMPOSITIONAL_RELATIONS: tuple[str, ...] = (
 #: it fires only on a pair already declared opposed in ``product_synthesis.OPPOSED_DIMENSIONS``.
 #: ``CHANGES_EXPRESSION`` is the near miss: "đổi *cách* biểu hiện" is conditioning of expression,
 #: which the contract permits, and would become causal the moment it said "đổi *bản chất*".
+#: ``PARALLEL_EFFECT`` is the weakest claim in the set and was added last: two cores are both here
+#: and neither is said to touch the other.
 DEEP_RELATION_CLASS: dict[str, str] = {
     "REINFORCES": CLASS_COMPOSITIONAL,
     "LIMITS": CLASS_COMPOSITIONAL,
+    "PARALLEL_EFFECT": CLASS_COMPOSITIONAL,
     "CHANGES_EXPRESSION": CLASS_COMPOSITIONAL,
     "CONDITIONS": CLASS_COMPOSITIONAL,
     "TENSION": CLASS_COMPOSITIONAL,

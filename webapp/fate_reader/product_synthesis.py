@@ -452,8 +452,8 @@ def synthesize_topic(chart: dict, topic_id: str,
     claim layer — the audit tools call it directly on a chart — but when the caller has the claim
     set, §15's traceability is recorded in the object rather than reconstructed later.
     """
-    firings = [f for f in pi.firings_for_topic(chart, topic_id) if not f.rule.is_modifier]
-    modifiers = [f for f in pi.firings_for_topic(chart, topic_id) if f.rule.is_modifier]
+    firings = [f for f in pi.firings_for_topic(chart, topic_id) if not sr.is_attached(f)]
+    modifiers = [f for f in pi.firings_for_topic(chart, topic_id) if sr.is_attached(f)]
     frame = TOPIC_FRAME.get(topic_id, {"noun": topic_id, "lead": topic_id, "asks": ()})
 
     if not firings:
@@ -611,9 +611,9 @@ def synthesize_period(chart: dict, period_kind: str, label: str, palaces: tuple[
     reading can never say something the natal reading would not.
     """
     firings = [f for f in pi.evaluate(chart)
-               if f.palace in palaces and not f.rule.is_modifier]
+               if f.palace in palaces and not sr.is_attached(f)]
     modifiers = [f for f in pi.evaluate(chart)
-                 if f.palace in palaces and f.rule.is_modifier]
+                 if f.palace in palaces and sr.is_attached(f)]
     if not firings:
         return PeriodInterpretation(period_kind=period_kind, label=label, core_theme="",
                                     emphasised_areas=palaces, strengths=(), challenges=(),
@@ -1100,7 +1100,7 @@ def _axis_firings(chart: dict, frame: AxisFrame) -> tuple[list[pi.Firing], list[
         if key in seen:
             continue
         seen.add(key)
-        (modifiers if firing.rule.is_modifier else leads).append(firing)
+        (modifiers if sr.is_attached(firing) else leads).append(firing)
     return leads, modifiers
 
 
@@ -1375,7 +1375,7 @@ def synthesize_axis(chart: dict, axis_id: str,
     roles: list[tuple[str, str]] = []
     for palace in frame.detail_palaces or frame.palaces:
         own = [f for f in leads + modifiers
-               if f.palace == palace and not f.rule.is_modifier and not _is_frame(f)]
+               if f.palace == palace and not sr.is_attached(f) and not _is_frame(f)]
         own_dims = _ordered_dimensions(own) if own else ()
         bits = [t for t in (dp.theme_for(d, axis_id, DIMENSION_THEME) for d in own_dims[:2]) if t]
         if bits:
@@ -1450,8 +1450,8 @@ def palace_firings(chart: dict, palace: str) -> tuple[list[pi.Firing], list[pi.F
     not in the other, which is the class of bug that is invisible until someone reads both.
     """
     firings = pi.firings_for_palace(chart, palace)
-    leads = [f for f in firings if not f.rule.is_modifier]
-    modifiers = [f for f in firings if f.rule.is_modifier]
+    leads = [f for f in firings if not sr.is_attached(f)]
+    modifiers = [f for f in firings if sr.is_attached(f)]
     if leads and not any(sr.is_domain_core(f) for f in leads):
         existing = {(f.rule_id, f.palace) for f in leads}
         core_firings = [f for f in sr.domain_core_firings(chart, palace)

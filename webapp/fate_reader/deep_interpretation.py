@@ -57,6 +57,7 @@ from dataclasses import dataclass
 from . import domain_projection as dp
 from . import product_interpretation as pi
 from . import product_synthesis as ps
+from . import synthesis_roles as sr
 
 AUTHORITY = "FR_DEEP_INTERPRETATION_v1"
 
@@ -75,6 +76,24 @@ DEEP_VERSION = "FR_DEEP_INTERPRETATION_v1.0"
 REL_REINFORCES = "REINFORCES"
 #: A and B sit on the two halves of an opposed pair — each caps how far the other runs.
 REL_LIMITS = "LIMITS"
+#: Two factors that both *define* this domain, agreeing on nothing and opposing nothing — they
+#: simply run side by side, each shaping a different part of it.
+#:
+#: The one relation added after the core-binding fix, and added because the fix made its absence
+#: measurable rather than because the vocabulary looked short. Once a section's resident chính tinh
+#: is bound into the reasoning set, a domain routinely turns out to be defined by **two** cores — a
+#: chính tinh pair such as Thiên Tướng + Thất Sát, or a domain core beside a structural one such as
+#: Thân cư Phu Thê + Phá Quân. Measured over the six canary charts, 89 of 206 core×core pairs shared
+#: no dimension (so ``REINFORCES`` cannot fire) and sat on no declared opposed pair (so ``LIMITS``
+#: cannot), and the deep layer said nothing at all about them standing together — including the
+#: domain-core-beside-structural-core case that :data:`fate_reader.synthesis_roles.
+#: LEAD_REASON_COMPOSED_CORES` already names one layer up.
+#:
+#: It asserts **co-presence and nothing else**: both meanings were declared by the chart, neither is
+#: claimed to act on the other, and no per-pair doctrinal rule is needed or implied. That is exactly
+#: the register :data:`fate_reader.causal_guard.COMPOSITIONAL_RELATIONS` already licensed by name —
+#: the contract knew about ``PARALLEL_EFFECT`` before the engine could emit one.
+REL_PARALLEL_EFFECT = "PARALLEL_EFFECT"
 #: A is a modifier landing where B fires — it changes *how* B comes out, not *whether* it is there.
 REL_CHANGES_EXPRESSION = "CHANGES_EXPRESSION"
 #: A is a chart-wide modifier — it puts a condition on the whole reading rather than on one factor.
@@ -85,7 +104,8 @@ REL_TENSION = "TENSION"
 REL_REDIRECTS = "REDIRECTS"
 
 RELATIONSHIP_TYPES: tuple[str, ...] = (
-    REL_REINFORCES, REL_LIMITS, REL_CHANGES_EXPRESSION, REL_CONDITIONS, REL_TENSION, REL_REDIRECTS,
+    REL_REINFORCES, REL_LIMITS, REL_PARALLEL_EFFECT, REL_CHANGES_EXPRESSION, REL_CONDITIONS,
+    REL_TENSION, REL_REDIRECTS,
 )
 
 #: §41 — the scope a record was derived at, stored so a claim can be traced to the reading that
@@ -214,6 +234,12 @@ TPL_REL_REINFORCES = ("Cùng chiều: {subject_a} và {subject_b} đều chỉ v
                       "lặp lại của lá số chứ không phải một nét lẻ.")
 TPL_REL_LIMITS = ("Ghìm nhau: {subject_a} đẩy về phía {theme_a}, còn {subject_b} giữ lại ở "
                   "{theme_b}, nên mức biểu hiện thật thường nằm ở khoảng giữa.")
+#: Deliberately built on the same shape as :data:`TPL_TENSION_SIDES` ("… nghiêng về …, còn …"), which
+#: the causal-guard suite already carries as a compositional canary. It states two meanings standing
+#: beside each other and stops there: no verb in it has either subject acting on the other, which is
+#: the only thing that would turn a free composition into a claim needing a rule.
+TPL_REL_PARALLEL = ("Song song: {subject_a} nghiêng về {theme_a}, còn {subject_b} nghiêng về "
+                    "{theme_b} — hai phần cùng có mặt ở đây, mỗi phần định hình một mặt khác nhau.")
 TPL_REL_CHANGES = "Đổi cách biểu hiện: {subject_a} làm {subject_b} ra ngoài theo kiểu khác — {meaning}"
 TPL_REL_CONDITIONS = "Điều kiện chung: {subject_a} đặt thêm một điều kiện lên cả phần này — {meaning}"
 TPL_REL_REDIRECTS = ("Kéo sang hướng khác: {subject_a} đưa một phần của trục này về phía {domain}, "
@@ -264,7 +290,8 @@ TPL_RHYTHM_ARC_STEADY = ("Ba chặng liền nhau — {labels} — giữ trọng 
 #: significant; completeness is.
 DEEP_TEMPLATES: tuple[str, ...] = (
     TPL_MECHANISM_PAIR, TPL_MECHANISM_SINGLE,
-    TPL_REL_REINFORCES, TPL_REL_LIMITS, TPL_REL_CHANGES, TPL_REL_CONDITIONS, TPL_REL_REDIRECTS,
+    TPL_REL_REINFORCES, TPL_REL_LIMITS, TPL_REL_PARALLEL, TPL_REL_CHANGES, TPL_REL_CONDITIONS,
+    TPL_REL_REDIRECTS,
     TPL_TENSION_SIDES, TPL_TENSION_SHOWS, TPL_TENSION_WHEN_A, TPL_TENSION_WHEN_B,
     TPL_TENSION_RESOLVE,
     TPL_CONDITION_CONSTRUCTIVE, TPL_CONDITION_DIFFICULT,
@@ -521,10 +548,21 @@ def _subjects_for_dimension(firings, dim: str, limit: int = 3) -> tuple[str, ...
 
 
 def _substantive(firings) -> list:
-    """Firings that say something about *this* chart, rather than framing the domain."""
-    return [f for f in firings
-            if not f.rule.is_modifier and not ps.is_frame_firing(f)
-            and not ps.is_methodology(f.rule.user_summary_vi)]
+    """Firings that say something about *this* chart, rather than framing the domain.
+
+    One question, asked of :mod:`fate_reader.synthesis_roles` and answered there. It used to be
+    asked here, of ``ProductRule.is_modifier``, and that flag answers a *different* question — see
+    :data:`fate_reader.synthesis_roles.ATTACHED_SCOPES`. The gap was two scopes wide: a Tứ Hóa and a
+    Tràng Sinh stage came back "substantive" here while the roles module called them modifiers, so a
+    section built entirely out of them looked complete from inside this layer.
+
+    The result is **core-first**, which is what turns the ordering half of the contract into
+    something the derivations below get for free: each of them names "the first factor that declared
+    this dimension", so a core that is present leads the relation, the tension and the mechanism
+    without any of them knowing what a role is. Modifiers are still in the list — they are evidence
+    about this chart, and excluding them would silently drop real readings rather than order them.
+    """
+    return sr.evidential(firings)
 
 
 # --- Domain projection: a palace-scoped sentence, in the vocabulary of that palace's domain ----------
@@ -590,8 +628,15 @@ def _relations(firings, dims: tuple[str, ...], scope: str, scope_id: str, noun: 
     """
     out: list[InterpretationRelation] = []
     subs = _substantive(firings)
-    mods = [f for f in firings if f.rule.is_modifier]
+    mods = [f for f in firings if sr.is_modifier_role(f)]
     present = set(dims)
+    #: One pair of factors gets **one** relation. Two branches can both fire on the same two rules —
+    #: a chính tinh pair that agrees on one dimension and sits on an opposed pair in another does it
+    #: routinely — and the result reads as a contradiction rather than as two true facts: "Cùng
+    #: chiều: Thiên Cơ và Cự Môn…" immediately followed by "Ghìm nhau: Thiên Cơ… còn Cự Môn…". The
+    #: chart is not confused; the section is. Core-binding did not create this, it made it common,
+    #: which is reason enough to close it here rather than leave it for a reader to reconcile.
+    used_pairs: set[frozenset] = set()
 
     # REINFORCES — the same dimension declared by two distinct rules.
     for dim in dims:
@@ -600,6 +645,7 @@ def _relations(firings, dims: tuple[str, ...], scope: str, scope_id: str, noun: 
             continue
         a, b = agreeing[0], next(f for f in agreeing if f.rule_id != agreeing[0].rule_id)
         rule_ids = (a.rule_id, b.rule_id)
+        used_pairs.add(frozenset(rule_ids))
         out.append(InterpretationRelation(
             relationship_type=REL_REINFORCES, subject_a=a.subject_vi, subject_b=b.subject_vi,
             affected_dimension=dim, scope=scope,
@@ -615,28 +661,85 @@ def _relations(firings, dims: tuple[str, ...], scope: str, scope_id: str, noun: 
             continue
         left = [f for f in subs if dim_a in tuple(f.rule.dimensions)]
         right = [f for f in subs if dim_b in tuple(f.rule.dimensions)]
-        if not left or not right or left[0].rule_id == right[0].rule_id:
+        # The first pair on each side that is two *different* factors and has not already been
+        # spoken about. Searching rather than taking ``left[0]``/``right[0]`` matters: when the head
+        # of each side is the pair REINFORCES just used, taking the head would either repeat it or
+        # drop a real opposition that a lower-ranked factor genuinely carries.
+        pair = next(((x, y) for x in left for y in right
+                     if x.rule_id != y.rule_id
+                     and frozenset((x.rule_id, y.rule_id)) not in used_pairs), None)
+        if pair is None:
             continue
-        rule_ids = (left[0].rule_id, right[0].rule_id)
+        rule_ids = (pair[0].rule_id, pair[1].rule_id)
+        used_pairs.add(frozenset(rule_ids))
         out.append(InterpretationRelation(
-            relationship_type=REL_LIMITS, subject_a=left[0].subject_vi,
-            subject_b=right[0].subject_vi, affected_dimension=dim_b, scope=scope,
-            text=TPL_REL_LIMITS.format(subject_a=left[0].subject_vi, theme_a=_theme(dim_a),
-                                       subject_b=right[0].subject_vi, theme_b=_theme(dim_b)),
+            relationship_type=REL_LIMITS, subject_a=pair[0].subject_vi,
+            subject_b=pair[1].subject_vi, affected_dimension=dim_b, scope=scope,
+            text=TPL_REL_LIMITS.format(subject_a=pair[0].subject_vi, theme_a=_theme(dim_a),
+                                       subject_b=pair[1].subject_vi, theme_b=_theme(dim_b)),
             supporting_rule_ids=rule_ids,
             supporting_claim_ids=_claim_ids(rule_ids, claim_ids_by_rule)))
         break
 
+    # PARALLEL_EFFECT — two cores that both define this domain, agreeing on nothing and opposing
+    # nothing. Placed after REINFORCES and LIMITS on purpose: those two say something more specific
+    # about the same pair when they can fire at all, and this must never stand in front of either.
+    #
+    # Restricted to core × core. A modifier beside a core is already CHANGES_EXPRESSION, and a
+    # modifier beside a modifier is the displacement the ordering contract forbids — so widening
+    # this would either duplicate a relation or manufacture one. Both sides declared their own
+    # meaning; the record adds only that they are both here.
+    cores = [f for f in subs if sr.role_for(f) in sr.CORE_ROLES]
+    opposed_pairs = {frozenset((a, b)) for a, b, _s in ps.OPPOSED_DIMENSIONS}
+    emitted = False
+    for i, a in enumerate(cores):
+        if emitted:
+            break
+        for b in cores[i + 1:]:
+            if a.rule_id == b.rule_id:
+                continue
+            dims_a, dims_b = set(a.rule.dimensions), set(b.rule.dimensions)
+            if dims_a & dims_b:
+                continue                                   # REINFORCES says it better
+            if any(frozenset((x, y)) in opposed_pairs for x in dims_a for y in dims_b):
+                continue                                   # LIMITS says it better
+            dim_a = next((d for d in tuple(a.rule.dimensions) if _theme(d)), "")
+            dim_b = next((d for d in tuple(b.rule.dimensions) if _theme(d)), "")
+            if not dim_a or not dim_b:
+                continue                                   # half a sentence is worse than none
+            rule_ids = (a.rule_id, b.rule_id)
+            if frozenset(rule_ids) in used_pairs:
+                continue                                   # one pair, one relation
+            used_pairs.add(frozenset(rule_ids))
+            out.append(InterpretationRelation(
+                relationship_type=REL_PARALLEL_EFFECT, subject_a=a.subject_vi,
+                subject_b=b.subject_vi, affected_dimension=dim_a, scope=scope,
+                text=TPL_REL_PARALLEL.format(subject_a=a.subject_vi, theme_a=_theme(dim_a),
+                                             subject_b=b.subject_vi, theme_b=_theme(dim_b)),
+                supporting_rule_ids=rule_ids,
+                supporting_claim_ids=_claim_ids(rule_ids, claim_ids_by_rule)))
+            emitted = True
+            break
+
     # CHANGES_EXPRESSION — a modifier landing where a substantive firing is. §10's requirement that a
     # modifier alters HOW the base tendency shows, rather than being appended as its own bullet.
+    #
+    # ``subs`` is core-first and now also contains the modifier roles, so the target is the core when
+    # the palace has one and the next best evidence when it does not — and a modifier can never be
+    # its own target, which is the one shape this pairing must not produce. A pair already spoken
+    # about above is skipped and the next candidate tried, so the more structural statement keeps the
+    # pair and this branch still gets to say something rather than repeating it.
     for mod in mods:
-        target = next((f for f in subs if f.palace and f.palace == mod.palace), None)
+        target = next((f for f in subs
+                       if f.palace and f.palace == mod.palace and f.rule_id != mod.rule_id
+                       and frozenset((mod.rule_id, f.rule_id)) not in used_pairs), None)
         if target is None:
             continue
         meaning = _say(mod.rule.user_summary_vi, mod)
         if not meaning:
             continue
         rule_ids = (mod.rule_id, target.rule_id)
+        used_pairs.add(frozenset(rule_ids))
         out.append(InterpretationRelation(
             relationship_type=REL_CHANGES_EXPRESSION, subject_a=mod.subject_vi,
             subject_b=target.subject_vi,
@@ -649,7 +752,7 @@ def _relations(firings, dims: tuple[str, ...], scope: str, scope_id: str, noun: 
 
     # CONDITIONS — a modifier with nothing on its palace to attach to conditions the whole reading.
     for mod in mods:
-        if any(f.palace and f.palace == mod.palace for f in subs):
+        if any(f.palace and f.palace == mod.palace and f.rule_id != mod.rule_id for f in subs):
             continue
         meaning = _say(mod.rule.user_summary_vi, mod)
         if not meaning:
@@ -968,7 +1071,12 @@ def for_axis(chart: dict, axis_id: str, axis=None, claim_ids_by_rule=None) -> De
     if axis is None:
         axis = ps.synthesize_axis(chart, axis_id, claim_ids_by_rule)
     leads, modifiers = ps.axis_firings(chart, frame)
-    firings = leads + modifiers
+    # §10/§13: the resident chính tinh of each palace on this axis, bound in **before** anything is
+    # derived. ``product_synthesis`` rebuilds it for the lead ordering and stops there, so without
+    # this the deep layer reasons over a set with no core in it and composes a mechanism, a relation
+    # and a tension out of a frame plus modifiers — for a palace that plainly has a chính tinh. A vô
+    # chính diệu palace yields none and is left exactly as it was (§19).
+    firings = sr.bind_domain_cores(chart, frame.palaces, leads + modifiers)
     palace_order = tuple(frame.palaces)
     on_axis = [f for f in firings if not f.palace or f.palace in palace_order] or firings
     dims = axis.dimensions or ps.ordered_dimensions(leads)
@@ -1022,9 +1130,10 @@ def for_palace(chart: dict, palace: str, axis_role: str = "", reading=None,
     """
     if reading is None:
         reading = ps.synthesize_palace(chart, palace, axis_role=axis_role)
-    firings = pi.firings_for_palace(chart, palace)
+    # Same binding as :func:`for_axis`, and for the same reason — see the note there.
+    firings = sr.bind_domain_cores(chart, (palace,), pi.firings_for_palace(chart, palace))
     dims = reading.dimensions or ps.ordered_dimensions(
-        [f for f in firings if not f.rule.is_modifier])
+        [f for f in firings if not sr.is_attached(f)])
     domain = ps.PALACE_FRAME.get(palace, palace)
 
     tensions = build_tensions(firings, dims, domain, claim_ids_by_rule, limit=2)
@@ -1067,7 +1176,7 @@ def for_chart(chart: dict, dims: tuple[str, ...] = (), noun: str = "lá số nà
     """
     firings = list(pi.evaluate(chart))
     if not dims:
-        dims = ps.ordered_dimensions([f for f in firings if not f.rule.is_modifier])
+        dims = ps.ordered_dimensions([f for f in firings if not sr.is_attached(f)])
     tensions = build_tensions(firings, dims, noun, claim_ids_by_rule, limit=limit)
     relations = _relations(firings, dims, SCOPE_OVERVIEW, "chart", noun,
                            claim_ids_by_rule=claim_ids_by_rule)

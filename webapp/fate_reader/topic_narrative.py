@@ -888,8 +888,8 @@ def plan_topic(chart: dict, topic_id: str,
                claim_ids_by_rule: dict[str, tuple[str, ...]] | None = None) -> TopicNarrativePlan:
     """One topic's narrative plan: one thesis, at most one secondary theme, the rest deferred."""
     all_firings = pi.firings_for_topic(chart, topic_id)
-    firings = [f for f in all_firings if not f.rule.is_modifier]
-    modifiers = [f for f in all_firings if f.rule.is_modifier]
+    firings = [f for f in all_firings if not sr.is_attached(f)]
+    modifiers = [f for f in all_firings if sr.is_attached(f)]
     cross = _compact_crosscheck(chart, topic_id)
     themes = rank_themes(firings, TOPIC_DIMENSION_AFFINITY.get(topic_id, frozenset()))
     subject = TOPIC_SUBJECT.get(topic_id, "Phần này")
@@ -927,8 +927,8 @@ def plan_period(chart: dict, period_kind: str, palaces: tuple[str, ...],
     decade's own cung is preferred outright, and affinity breaks the ties beneath it.
     """
     evaluated = pi.evaluate(chart)
-    firings = [f for f in evaluated if f.palace in palaces and not f.rule.is_modifier]
-    modifiers = [f for f in evaluated if f.palace in palaces and f.rule.is_modifier]
+    firings = [f for f in evaluated if f.palace in palaces and not sr.is_attached(f)]
+    modifiers = [f for f in evaluated if f.palace in palaces and sr.is_attached(f)]
 
     # §25 — DOMAIN FIRST, MODIFIER SECOND. The engine emits a per-star firing only for Mệnh, so a
     # decade running on any other palace had **no** ``DOMAIN_CORE`` among its inputs at all, and the
