@@ -2,81 +2,127 @@ param(
   [Parameter(Mandatory)][string]$AgentId,
   [Parameter(Mandatory)][string]$Name,
   [Parameter(Mandatory)][string]$Model,
-  [int]$DocVersion = 2,
-  [int]$MaxSeconds = 900,
+  [int]$DocVersion = 9,
+  [int]$MaxSeconds = 3000,
   [string]$ClaimDir = ".",
   [string]$EnvFile = ".env",
-  [string]$Base = "https://appbunker.org/masterbuilder"
+  [string]$Base = "https://appbunker.org/masterbuilder",
+  [switch]$ScheduledWorker
 )
 $ErrorActionPreference = "Stop"
+
 $token = ((Get-Content -LiteralPath $EnvFile |
   Where-Object { $_ -match '^MASTERBUILDER_API_TOKEN=' }) -replace '^MASTERBUILDER_API_TOKEN=','').Trim()
 if (-not $token) { Write-Host "[wait] FATAL: no MASTERBUILDER_API_TOKEN in $EnvFile"; exit 1 }
-$auth = "Bearer $token"
+$auth = "Authorization: Bearer $token"
 
-function Invoke-Json($method, $url, $body = $null) {
-  $headers = @{ Authorization = $auth }
-  if ($null -ne $body) {
-    $headers["Content-Type"] = "application/json"
-    return Invoke-RestMethod -Method $method -Uri $url -Headers $headers -Body ($body | ConvertTo-Json -Compress)
-  }
-  return Invoke-RestMethod -Method $method -Uri $url -Headers $headers
-}
 function Emit($obj) { $obj | ConvertTo-Json -Depth 12; exit 0 }
-function Check-Version($seen) {
+
+function Test-DocVersion([int]$seen) {
   if ($DocVersion -gt 0 -and $seen -gt 0 -and $seen -ne $DocVersion) {
-    Emit ([pscustomobject]@{ reload = $true; reason = "doc-version-changed"
-      fromVersion = $DocVersion; agentDocVersion = $seen
-      agentDocUrl = "$Base/docs/agent.md" })
+    Emit ([pscustomobject]@{
+      reload          = $true
+      reason          = "doc-version-changed"
+      fromVersion     = $DocVersion
+      agentDocVersion = $seen
+      agentDocUrl     = "$Base/docs/agent.md"
+    })
   }
 }
 
 foreach ($file in @(Get-ChildItem -LiteralPath $ClaimDir -Filter 'mb-claim.*.json' -File -ErrorAction SilentlyContinue |
                     Sort-Object CreationTimeUtc)) {
+  $held = $null
   try { $held = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json } catch {
-    Move-Item -LiteralPath $file.FullName -Destination "$($file.FullName).corrupt" -Force
-    Write-Host "[wait] UNREADABLE claim file kept as corrupt"
+    $dead = "$($file.FullName).corrupt"
+    Move-Item -LiteralPath $file.FullName -Destination $dead -Force
+    Write-Host "[wait] UNREADABLE claim file, kept as $dead"
     continue
   }
-  if (-not $held.taskId) { continue }
-  try { $check = Invoke-Json GET "$Base/api/tasks/$($held.taskId)" } catch {
-    Emit ([pscustomobject]@{ reason = "claim-unverified"; taskId = $held.taskId; claimFile = $file.FullName })
+  if (-not ($held -and $held.taskId)) {
+    Write-Host "[wait] claim file has no taskId; keeping $($file.Name)"
+    continue
   }
-  $live = $check.task
+
+  $raw = curl.exe -s -S --max-time 30 -w "`n%{http_code}" "$Base/api/tasks/$($held.taskId)" -H $auth 2>&1
+  $lines = (($raw | Out-String).TrimEnd("`r","`n")) -split "`n"
+  $code = $lines[-1].Trim()
+  if ($code -ne "200" -and $code -ne "404") {
+    Write-Host "[wait] cannot verify held claim $($held.taskId) (HTTP $code) — keeping $($file.Name)"
+    Emit ([pscustomobject]@{
+      reason     = "claim-unverified"
+      taskId     = $held.taskId
+      claimFile  = $file.FullName
+      httpStatus = $code
+    })
+  }
+  $live = $null
+  if ($code -eq "200") {
+    $live = (($lines[0..($lines.Count - 2)] -join "`n") | ConvertFrom-Json).task
+  }
   if ($live -and $live.status -eq "running" -and $live.agentId -eq $AgentId) {
-    Emit ([pscustomobject]@{ reason = "recovered"; taskId = $live.taskId; task = $live; claimFile = $file.FullName })
+    Write-Host "[wait] recovered an unfinished claim from $($file.Name)"
+    Emit ([pscustomobject]@{
+      reason    = "recovered"
+      taskId    = $live.taskId
+      task      = $live
+      claimFile = $file.FullName
+    })
   }
+  Write-Host "[wait] LOST CLAIM $($held.taskId): status=$($live.status) agent=$($live.agentId) — discarding"
   Remove-Item -LiteralPath $file.FullName -Force
 }
 
 $claimFile = Join-Path $ClaimDir "mb-claim.$PID.json"
 $deadline = (Get-Date).AddSeconds($MaxSeconds)
 $lastVersionCheck = Get-Date
+
 while ($true) {
   $remaining = [int][Math]::Floor(($deadline - (Get-Date)).TotalSeconds)
   if ($remaining -le 0) { break }
-  $body = @{ name = $Name; model = $Model; waitSeconds = [Math]::Min(170, $remaining) }
-  try {
-    $r = Invoke-Json POST "$Base/api/agents/$AgentId/wait" $body
-  } catch {
-    Write-Host "[wait] queue request failed: $_"
+  $body = @{ name = $Name; model = $Model; waitSeconds = [Math]::Min(170, $remaining) } | ConvertTo-Json -Compress
+
+  $out = curl.exe -s -S --max-time ([Math]::Min(200, $remaining + 30)) -w "`n%{http_code}" `
+    -X POST "$Base/api/agents/$AgentId/wait" `
+    -H $auth -H "Content-Type: application/json" -d $body 2>&1
+  $text = ($out | Out-String).TrimEnd("`r","`n")
+  $lines = $text -split "`n"
+  $code = $lines[-1].Trim()
+  $json = $lines[0..($lines.Count - 2)] -join "`n"
+
+  if ($code -ne "200") {
+    Write-Host "[wait] HTTP $code :: $json"
     Start-Sleep -Seconds 10
     continue
   }
+  $r = $json | ConvertFrom-Json
   if ($r.warning) { Write-Host "[wait] WARNING: $($r.warning)" }
+
   if ($r.task) {
     $r | Add-Member -NotePropertyName claimFile -NotePropertyValue $claimFile -Force
     $r | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $claimFile -Encoding UTF8
     Emit $r
   }
-  Check-Version ([int]$r.agentDocVersion)
+
+  Test-DocVersion ([int]$r.agentDocVersion)
   if (((Get-Date) - $lastVersionCheck).TotalSeconds -ge 3600) {
     $lastVersionCheck = Get-Date
-    try { Check-Version ([int](Invoke-RestMethod "$Base/config").agentDocVersion) } catch {
+    try {
+      $cfg = curl.exe -s -S --max-time 30 "$Base/config" | ConvertFrom-Json
+      Write-Host "[wait] hourly doc-version check: $($cfg.agentDocVersion) (running $DocVersion)"
+      Test-DocVersion ([int]$cfg.agentDocVersion)
+    } catch {
       Write-Host "[wait] hourly doc-version check failed: $_"
     }
   }
+
   Write-Host "[wait] $($r.reason); ready=$($r.ready) claimable=$($r.claimable) waiting=$($r.waiting) — re-arming"
-  if ($r.reason -eq "busy") { Start-Sleep -Seconds 5 }
+  if ($r.reason -eq "busy") {
+    if ($ScheduledWorker) {
+      Emit ([pscustomobject]@{ reason = "busy"; ready = $r.ready; waiting = $r.waiting })
+    }
+    Start-Sleep -Seconds 5
+  }
 }
+
 Emit ([pscustomobject]@{ reason = "rearm"; task = $null; maxSeconds = $MaxSeconds })

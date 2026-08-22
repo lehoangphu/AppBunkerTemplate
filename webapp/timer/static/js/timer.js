@@ -128,6 +128,7 @@
       "save.needSignIn": "Hãy đăng nhập để lưu chuỗi.",
       "save.unavailable": "Hiện chưa lưu được — kho lưu trữ không khả dụng.",
       "save.ok": "Đã lưu “{name}”.",
+      "save.autosaved": "Đã tự động lưu.",
       "save.failed": "Không lưu được chuỗi.",
       "yours.heading": "Chuỗi của bạn",
       "yours.hint": "Chỉ bạn sửa và xoá được những chuỗi này. Người khác chỉ xem và dùng.",
@@ -250,6 +251,7 @@
       "save.needSignIn": "Sign in to save a chain.",
       "save.unavailable": "Saving is unavailable right now.",
       "save.ok": "Saved “{name}”.",
+      "save.autosaved": "Auto-saved.",
       "save.failed": "The chain could not be saved.",
       "yours.heading": "Your chains",
       "yours.hint": "Only you can edit or delete these. Everyone else can view and use them.",
@@ -422,6 +424,10 @@
   // fast enough that a whole hour is a couple of seconds of holding.
   const HOLD_DELAY_MS = 450;
   const HOLD_REPEAT_MS = 90;
+  // Text edits are persisted locally immediately, but the named chain is written to the server after
+  // the user pauses briefly. This keeps a sentence-sized edit to one request instead of one request
+  // per keystroke while still making the latest text durable without a Save click.
+  const AUTOSAVE_DEBOUNCE_MS = 700;
   // The closing sound is a *warning*, not a segment: it is played inside the timer it belongs to,
   // when this many seconds are left, and the next timer still starts the instant the current one
   // ends. It used to be a ten-second phase of its own that ran *after* each timer, which made the
@@ -432,6 +438,9 @@
   let seq = 0;
   let chain = [];
   let capabilities = { persists: false, signIn: false, signedIn: false };
+  let autoSaveTimer = 0;
+  let autoSaveInFlight = false;
+  let autoSaveDirty = false;
   // Every chain in the system, which is what Explore shows. There are no built-in chains any more:
   // the app browses what people actually made, and nothing else.
   let exploreChains = [];
@@ -518,6 +527,42 @@
     }
   }
 
+  function autoSaveEligible() {
+    return capabilities.persists && capabilities.signedIn && !isReadOnly()
+      && !!nameText() && chain.some(function (step) { return step.seconds > 0; });
+  }
+
+  function scheduleAutoSave() {
+    autoSaveDirty = true;
+    if (!autoSaveEligible()) {
+      return;
+    }
+    if (autoSaveTimer) {
+      window.clearTimeout(autoSaveTimer);
+    }
+    autoSaveTimer = window.setTimeout(flushAutoSave, AUTOSAVE_DEBOUNCE_MS);
+  }
+
+  async function flushAutoSave() {
+    autoSaveTimer = 0;
+    if (!autoSaveDirty || !autoSaveEligible()) {
+      return;
+    }
+    if (autoSaveInFlight) {
+      return;
+    }
+    autoSaveDirty = false;
+    autoSaveInFlight = true;
+    try {
+      await saveChain({ automatic: true });
+    } finally {
+      autoSaveInFlight = false;
+      if (autoSaveDirty) {
+        scheduleAutoSave();
+      }
+    }
+  }
+
   function restoreChain() {
     let raw = null;
     try {
@@ -574,6 +619,13 @@
     }
   }
 
+  function prefetchEditedVoice(text) {
+    if (!text || !serverVoiceReady() || !audioCtx) {
+      return;
+    }
+    prefetchVoice({ text: text.trim(), style: "intro" });
+  }
+
   function restoreIntro() {
     try {
       const raw = window.localStorage.getItem(INTRO_KEY);
@@ -628,6 +680,7 @@
     committedName = text;
     saveName.value = text;
     persistName();
+    scheduleAutoSave();
     note(nameNote, changed && text ? t("name.saved") : "", false);
   }
 
@@ -907,6 +960,8 @@
     // The first keystroke makes the box the user's, whatever it happens to say at that moment.
     closingDefaulted = false;
     persistClosing();
+    prefetchEditedVoice(closingTextEl.value);
+    scheduleAutoSave();
     // The run head shows the closing line when a chain has finished, so editing it while looking at
     // a finished run must be visible immediately — otherwise the box appears not to work.
     renderRun();
@@ -2309,6 +2364,7 @@
     }
     if (!skipPersist) {
       persistChain();
+      scheduleAutoSave();
     }
   }
 
@@ -2446,6 +2502,7 @@
       label.addEventListener("input", function () {
         step.label = label.value;
         persistChain();
+        scheduleAutoSave();
         if (run.index === index) {
           renderRun();
         }
@@ -2474,6 +2531,7 @@
         resetRun();
         renderList();
         persistChain();
+        scheduleAutoSave();
       });
       actions.appendChild(remove);
 
@@ -2520,6 +2578,8 @@
       introBox.addEventListener("input", function () {
         step.intro = introBox.value;
         persistChain();
+        prefetchEditedVoice(step.intro);
+        scheduleAutoSave();
       });
       introHead.appendChild(introName);
       introHead.appendChild(makeFullscreenToggle(intro, introBox));
@@ -2555,6 +2615,7 @@
       soundSelect.addEventListener("change", function () {
         step.sound = soundId(soundSelect.value);
         persistChain();
+        scheduleAutoSave();
         // Hearing it the moment it is chosen is the whole point of the control; "none" is silence,
         // and `playSound` treats it as such rather than needing a special case here.
         playSound(step.sound);
@@ -3618,28 +3679,44 @@
     }
   }
 
-  async function saveChain() {
+  async function saveChain(options) {
+    const automatic = !!(options && options.automatic);
     // Saving is a click, so the name box may still hold focus and an uncommitted edit. Commit it
     // first: the name that is saved must be the name the user can see.
-    commitName();
+    if (!automatic) {
+      commitName();
+      if (autoSaveTimer) {
+        window.clearTimeout(autoSaveTimer);
+        autoSaveTimer = 0;
+      }
+      autoSaveDirty = false;
+    }
     const name = nameText();
     // The button is disabled while a borrowed chain is open, so this is unreachable by pointer — it
     // is here for the keyboard, for a script, and because "the button was hidden" is not a rule.
     if (isReadOnly()) {
-      note(saveNote, t("borrowed.notice", { who: borrowed.owner || "?" }), true);
+      if (!automatic) {
+        note(saveNote, t("borrowed.notice", { who: borrowed.owner || "?" }), true);
+      }
       return;
     }
     if (!capabilities.signedIn) {
-      note(saveNote, t("save.needSignIn"), true);
+      if (!automatic) {
+        note(saveNote, t("save.needSignIn"), true);
+      }
       return;
     }
     if (!capabilities.persists) {
-      note(saveNote, t("save.unavailable"), true);
+      if (!automatic) {
+        note(saveNote, t("save.unavailable"), true);
+      }
       return;
     }
     if (!name) {
-      note(saveNote, t("save.needName"), true);
-      saveName.focus();
+      if (!automatic) {
+        note(saveNote, t("save.needName"), true);
+        saveName.focus();
+      }
       return;
     }
     const steps = chain
@@ -3653,11 +3730,15 @@
         };
       });
     if (!steps.length) {
-      note(saveNote, t("save.needSteps"), true);
+      if (!automatic) {
+        note(saveNote, t("save.needSteps"), true);
+      }
       return;
     }
 
-    saveBtn.disabled = true;
+    if (!automatic) {
+      saveBtn.disabled = true;
+    }
     const res = await getJson(BASE + "/api/chains", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Accept": "application/json" },
@@ -3676,16 +3757,23 @@
         steps: steps,
       }),
     });
-    saveBtn.disabled = false;
-    if (res.ok) {
-      note(saveNote, t("save.ok", { name: name }), false);
-      loadSavedChains();
-      // Saving publishes: the chain is in Explore for everyone the moment it exists, so the list
-      // the saver is looking at must not be the last one to know.
-      loadExploreChains();
-    } else {
-      note(saveNote, (res.body && res.body.message) || t("save.failed"), true);
+    if (!automatic) {
+      saveBtn.disabled = false;
     }
+    if (res.ok) {
+      note(saveNote, automatic ? t("save.autosaved") : t("save.ok", { name: name }), false);
+      if (!automatic) {
+        loadSavedChains();
+        // Saving publishes: the chain is in Explore for everyone the moment it exists, so the list
+        // the saver is looking at must not be the last one to know.
+        loadExploreChains();
+      }
+    } else {
+      if (!automatic || autoSaveEligible()) {
+        note(saveNote, (res.body && res.body.message) || t("save.failed"), true);
+      }
+    }
+    return res.ok;
   }
 
   // --- Tabs, language, wiring ------------------------------------------------
@@ -3765,7 +3853,11 @@
     }
     addStep();
   });
-  introEl.addEventListener("input", persistIntro);
+  introEl.addEventListener("input", function () {
+    persistIntro();
+    prefetchEditedVoice(introEl.value);
+    scheduleAutoSave();
+  });
   // Reading speed. Two pairs of buttons for two different jobs, and both are plain clicks rather
   // than the hold-to-repeat the duration dials use: there are five steps, so a hold would run off
   // the end before a finger lifted.
@@ -3938,4 +4030,3 @@
     }
   })();
 })();
-

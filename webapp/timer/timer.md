@@ -95,9 +95,9 @@ with the accent `#0e7490`.
 
 **The countdown is entirely client-side.** A chain of timers needs no server to tick, and putting
 the clock on the server would make every step boundary depend on a round trip. So `timer.js` owns
-the whole run, and the server only ever stores the chains people save and hands them back. That is
-also what makes the two capabilities degrade cleanly — with no database and no sign-in the app still
-runs timers perfectly.
+the whole run, and the server stores chains explicitly saved by the user or automatically saved after
+an edit. That is also what makes the two capabilities degrade cleanly — with no database and no
+sign-in the app still runs timers perfectly.
 
 **A chain is a flat list of steps**, `{label, seconds, intro, sound}`. Interval training (Tabata,
 HIIT, Pomodoro) is built as that flat list rather than modelled as a loop, because the flat list is
@@ -290,6 +290,21 @@ question, and the heading and the label said the same word twice.
 **Why blur is "save" at all:** there is no rename endpoint. A chain reaches the database through
 `POST /timer/api/chains` when the save button is pressed, and until then the browser copy *is* the
 name — kept beside the working chain and its introduction, for the same reason those are.
+
+### Text edits save the latest chain and voice
+
+Every editable textbox persists its current value to `localStorage` immediately. When the editor has a
+name, at least one positive-duration timer, an authenticated user and a working database, the same
+edit schedules a server upsert after **700 ms** without further typing. The debounce turns a sentence
+into one request rather than one request per keystroke; edits made while a request is in flight are
+queued and saved after it finishes. Unsigned, unnamed, borrowed or database-less drafts remain local
+and keep the existing Save/sign-in flow.
+
+The chain introduction, each timer introduction and the closing words also call `prefetchEditedVoice`
+with the current text when the audio context and Azure voice are available. The voice URL includes
+the exact text, language, style and speed, so a new edit gets a distinct cache entry and the next
+reading cannot reuse audio for an older sentence. Server voice failures still use the existing
+device-voice fallback.
 
 #### It is the loudest thing on the panel, and that took a specificity fix
 
@@ -2003,4 +2018,3 @@ read.
   language the app speaks — but an unusually slow voice on an unusually long sentence would be moved
   on before it finished. Starting the timers late is the one failure this feature may not have, so
   the trade goes that way on purpose.
-
