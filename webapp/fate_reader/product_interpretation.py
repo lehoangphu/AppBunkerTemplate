@@ -1608,6 +1608,34 @@ def _palace_by_name(chart: dict) -> dict[str, dict]:
     return {str(p.get("name") or ""): p for p in (chart.get("palaces") or [])}
 
 
+def _palace_fact_index(chart: dict) -> dict[str, str]:
+    """``{palace name: fact id}``, built once.
+
+    :func:`_palace_fact_id` and :func:`_star_fact_id` each rebuild the whole canonical fact list to
+    answer one lookup, and :func:`evaluate` asks thousands of times per reading — 7,471 rebuilds of
+    ``palace_mapping_facts`` and 2,687 of ``star_position_facts`` in one V2 build, which profiled as
+    ~9 of its ~10 seconds. Indexing once per call is the same answer, computed once. Kept as helpers
+    beside the originals rather than replacing them, because the single-lookup form is still the
+    right shape for the handful of callers outside this loop.
+    """
+    return {str(f.detail.get("palace") or ""): f.fact_id
+            for f in canon.palace_mapping_facts(chart)
+            if f.layer == canon.LAYER_NATAL}
+
+
+def _star_fact_index(chart: dict) -> dict[tuple[str, int], str]:
+    """``{(star code, branch): fact id}``, built once. See :func:`_palace_fact_index`."""
+    out: dict[tuple[str, int], str] = {}
+    for fact in canon.star_position_facts(chart):
+        head, _, _ = fact.fact_id.partition("=")
+        family, _, code = head.partition(":")
+        if family != _FAM_STAR:
+            continue
+        key = (code, int(fact.detail.get("branch", -1)))
+        out.setdefault(key, fact.fact_id)
+    return out
+
+
 def _palace_fact_id(chart: dict, palace_name: str) -> str:
     for fact in canon.palace_mapping_facts(chart):
         if (fact.layer == canon.LAYER_NATAL
@@ -1644,6 +1672,17 @@ def evaluate(chart: dict) -> list[Firing]:
     out: list[Firing] = []
     palaces = _palace_by_name(chart)
     menh = palaces.get("Mệnh")
+
+    # Index the canonical facts once and shadow the two single-lookup helpers for the rest of this
+    # function. Same answers, same fact ids, same ordering — see :func:`_palace_fact_index` for why.
+    _palace_index = _palace_fact_index(chart)
+    _star_index = _star_fact_index(chart)
+
+    def _palace_fact_id(_chart: dict, palace_name: str) -> str:  # noqa: F811 — deliberate shadow
+        return _palace_index.get(palace_name, "")
+
+    def _star_fact_id(_chart: dict, star_vi: str, branch: int) -> str:  # noqa: F811 — deliberate
+        return _star_index.get((canon.ALL_STAR_CODES.get(star_vi, ""), int(branch)), "")
 
     # A — Âm Dương. Chart-wide, so it cites the Mệnh mapping as its anchor fact.
     profile = foundation.yin_yang_profile(chart)

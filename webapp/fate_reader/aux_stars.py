@@ -1681,11 +1681,18 @@ EXPRESSION_NOTE_NOT_REREAD = ("Hai vế biểu hiện của sao này chưa đư�
                               "nên phần đó được giữ lại thay vì chiếu thẳng.")
 
 
-def _project(text: str, axis_id: str) -> str:
-    """Placeholder voice → this axis's own noun. Empty when the result would leak another domain."""
+def _project(text: str, axis_id: str, palace: str = "") -> str:
+    """Placeholder voice → this domain's own noun. Empty when the result would leak another domain.
+
+    ``palace`` is passed because an auxiliary reading always knows which palace it is being read
+    into, and three palaces are misnamed by their axis noun — see
+    :data:`fate_reader.domain_projection.PALACE_SUBJECT`. Without it a rendered line named two
+    different domains in one sentence: *"Hữu Bật đặt vào nhà cửa, chỗ ở và tài sản giữ lâu: Tài
+    chính thường xoay xở được…"*.
+    """
     if not text:
         return ""
-    moved = dp.substitute_noun(text, axis_id)
+    moved = dp.substitute_noun(text, axis_id, palace)
     return "" if dp.leaks(moved, axis_id) else moved
 
 
@@ -1755,9 +1762,9 @@ def _resolve(name: str, palace: str, gender: str = "",
         if star.native_axes and axis_id not in star.native_axes:
             return None, SILENCE_NO_PERMISSION
         kind = dp.KIND_NOUN
-        core = _project(star.core, axis_id)
-        favourable = _project(star.favourable, axis_id)
-        difficult = _project(star.difficult, axis_id)
+        core = _project(star.core, axis_id, palace)
+        favourable = _project(star.favourable, axis_id, palace)
+        difficult = _project(star.difficult, axis_id, palace)
         if star.one_sided:
             note = star.one_sided_reason
     if not core:
@@ -1773,15 +1780,18 @@ def _resolve(name: str, palace: str, gender: str = "",
         # small error: keeping the generic half would leave Miếu and Hãm printing the *same* cost
         # sentence, i.e. a grade that visibly changes nothing, which is worse than not naming it.
         domain_written = kind == dp.KIND_SEMANTIC
-        moved = (_project(pair[0], axis_id), _project(pair[1], axis_id))
+        moved = (_project(pair[0], axis_id, palace), _project(pair[1], axis_id, palace))
         if moved[0] and not (domain_written and favourable):
             favourable, conditioned = moved[0], True
         if moved[1] and not (domain_written and difficult):
             difficult, conditioned = moved[1], True
-    if conditioned:
-        # The unconditional caveat is now false in this reading's own paragraph: it says the độ sáng
-        # table exists for chính tinh only, and this line was just conditioned on one. Leaving it in
-        # would have the reader told the condition cannot be stated in the sentence that states it.
+    if grade:
+        # Keyed on whether the position is *known*, not on whether the halves moved. The two differ
+        # for Hỏa Tinh and Linh Tinh in an axis whose expression halves are hand-written, where the
+        # domain sentence rightly wins and `conditioned` stays False — and keying on that printed
+        # "lá số ở đây chưa cho biết vị trí" on a chart that plainly does. The unconditional caveat is
+        # about the *chart*, so it is false the moment the chart has a grade, whichever sentence ends
+        # up carrying it.
         boundaries = tuple(BRIGHTNESS_BOUNDARY_GRADED if b == BRIGHTNESS_BOUNDARY else b
                            for b in star.boundaries)
     else:

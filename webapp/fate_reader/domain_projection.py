@@ -224,35 +224,63 @@ _PLACEHOLDERS: tuple[tuple[str, str], ...] = (
 )
 
 
+#: A palace whose **own** domain is narrower than its axis's, with the noun that names it. The axis
+#: subject is deliberately generic — one noun has to serve four palaces — and for most pairs that is
+#: harmless, because "quan hệ gần" is a fair name for Phu Thê, Tử Tức, Phụ Mẫu and Huynh Đệ alike.
+#:
+#: For three it is not, and the mismatch is visible inside a single rendered line, because the
+#: palace body names the palace's own frame in the same sentence that carries the substituted noun:
+#:
+#:     Hữu Bật đặt vào **nhà cửa, chỗ ở và tài sản giữ lâu**: **Tài chính** thường xoay xở được…
+#:
+#: Two different domains, one sentence, and the reader has no way to know which one the claim is
+#: about. Điền Trạch is read on the wealth axis but is not "tài chính"; Nô Bộc and Thiên Di are read
+#: on the career axis but are not "công việc".
+#:
+#: This changes **no meaning** — the sentence keeps its verb, its claim and its hedging, exactly as
+#: :func:`substitute_noun` promises. It only stops the projection calling the domain by the name of
+#: a different domain, which is a Layer 4 wording decision and not a new astrology premise.
+PALACE_SUBJECT: dict[str, tuple[str, str]] = {
+    "Điền Trạch": ("nhà cửa và tài sản giữ lâu", "trong nhà cửa và tài sản giữ lâu"),
+    "Nô Bộc": ("quan hệ đồng sự", "trong quan hệ đồng sự"),
+    "Thiên Di": ("môi trường bên ngoài", "trong môi trường bên ngoài"),
+}
+
+
 def _capitalise(text: str) -> str:
     return text[:1].upper() + text[1:] if text else text
 
 
-def substitute_noun(text: str, axis_id: str) -> str:
-    """Replace the placeholder voice with ``axis_id``'s own noun, preserving sentence shape.
+def substitute_noun(text: str, axis_id: str, palace: str = "") -> str:
+    """Replace the placeholder voice with the domain's own noun, preserving sentence shape.
 
     Pure text, no interpretation: the sentence keeps its verb, its claim and its hedging, and only
     stops calling the domain "this area". That is §14's "translate it, do not remove it" in its
     cheapest form, and it is why the projection table below only has to carry the sentences whose
     *meaning* is domain-bound rather than every sentence that mentions a domain.
+
+    ``palace`` narrows the noun to that palace's own domain where the axis noun would misname it —
+    see :data:`PALACE_SUBJECT`. Omitting it keeps the axis noun, which is what every axis-level
+    caller wants.
     """
     contract = DOMAIN_CONTRACTS.get(axis_id)
     if not contract or not text:
         return text
+    subject, oblique = PALACE_SUBJECT.get(palace, (contract.subject, contract.oblique))
     out = text
     for token, kind in _PLACEHOLDERS:
         if token not in out.casefold():
             continue
         if kind == "oblique":
-            replacement = contract.oblique
+            replacement = oblique
         elif kind == "possessive":
-            replacement = f"của {contract.subject}"
+            replacement = f"của {subject}"
         elif kind == "possessive-lead":
-            replacement = f"Việc của {contract.subject}"
+            replacement = f"Việc của {subject}"
         elif kind == "subject-clause":
-            replacement = f"khi {contract.subject}"
+            replacement = f"khi {subject}"
         else:
-            replacement = contract.subject
+            replacement = subject
         pattern = re.compile(re.escape(token), re.IGNORECASE)
 
         def _sub(match: re.Match) -> str:
