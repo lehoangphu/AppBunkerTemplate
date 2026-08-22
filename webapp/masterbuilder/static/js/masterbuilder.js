@@ -15,7 +15,7 @@
       "lede": "A task queue that agent sessions pull work from. Add tasks here; an agent claims each one by removing it, so two agents never do the same work.",
       "tab.builder": "Task builder",
       "tab.queue": "Queue",
-      "tab.admin": "Users",
+      "tab.admin": "admin",
       "tab.stat": "Stat",
       "builder.heading": "Task builder",
       "builder.signinWarn": "Sign in to see the apps you own and file tasks for them.",
@@ -32,7 +32,7 @@
       "account.unavailable": "Account information is unavailable right now.",
       "admin.heading": "User administration",
       "admin.users": "Users",
-      "admin.requests": "Upgrade requests",
+      "admin.requests": "Pending requests",
       "admin.email": "Email",
       "admin.role": "Role",
       "admin.tasks": "Tasks",
@@ -180,7 +180,7 @@
       "lede": "Hàng đợi công việc để các phiên tác nhân lấy việc. Thêm công việc tại đây; mỗi tác nhân nhận một việc bằng cách gỡ nó khỏi hàng đợi, nên hai tác nhân không bao giờ làm trùng việc.",
       "tab.builder": "Trình tạo công việc",
       "tab.queue": "Hàng đợi",
-      "tab.admin": "Người dùng",
+      "tab.admin": "admin",
       "tab.stat": "Thống kê",
       "builder.heading": "Trình tạo công việc",
       "builder.signinWarn": "Đăng nhập để xem các ứng dụng bạn sở hữu và tạo công việc cho chúng.",
@@ -197,7 +197,7 @@
       "account.unavailable": "Không thể tải thông tin tài khoản lúc này.",
       "admin.heading": "Quản trị người dùng",
       "admin.users": "Người dùng",
-      "admin.requests": "Yêu cầu nâng cấp",
+      "admin.requests": "Yêu cầu đang chờ",
       "admin.email": "Email",
       "admin.role": "Vai trò",
       "admin.tasks": "Công việc",
@@ -686,7 +686,9 @@
       adminUsers.appendChild(row);
     }
     adminRequests.innerHTML = "";
-    (data.requests || []).forEach(function (item) {
+    (data.requests || []).filter(function (item) {
+      return item.status === "pending";
+    }).forEach(function (item) {
       const row = document.createElement("tr");
       [item.email, item.message || "—", item.createdAt ? new Date(item.createdAt).toLocaleString() : "—"]
         .forEach(function (value) {

@@ -67,9 +67,9 @@ authorised for reads even when a token is set. When Google sign-in is configured
 are available to signed-in normal/admin users; demo users can still view the queue but cannot mutate
 it. When it is not configured, the existing open dashboard behavior remains.
 
-The admin-only **Users** tab lists every persisted account and the upgrade-request audit trail. The
+The admin-only **admin** tab lists every persisted account and the pending upgrade requests. The
 sole administrator (`lehoangphu@gmail.com`) can approve a pending request, atomically promoting its
-demo account to normal.
+demo account to normal; approved requests remain available through the admin API's audit response.
 
 The columns per table are: **Pending** — Task, Owner, Added; **Running** — Task, Owner, Claimed;
 **Completed** — Task, Owner, Completed, Running, Waiting, **Cost**. In **Pending** and **Running**
