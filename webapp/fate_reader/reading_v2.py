@@ -2004,11 +2004,72 @@ LOGIC_MODULES: tuple[str, ...] = (
     "product_crosscheck.py", "topic_narrative.py", "periods.py", "decade.py", "annual.py",
     "natal_synthesis.py", "section1.py", "section2.py", "section2_adapter.py", "section3.py",
     "section4.py", "topics.py", "user_copy.py", "vocabulary.py",
+    # Found by ``check_fate_reader_cache_key.py`` when it was first run: every one of these is
+    # reached from the reading build and every one of them can change what a card says, so an edit
+    # to any was being served from a cache keyed on a digest that had not moved. Same defect as
+    # :data:`SNAPSHOT_MODULES` below, one layer in, and equally silent.
+    "architecture.py", "architecture_synthesis.py", "palace_mechanism.py", "structure_gloss.py",
+    "bazi_interpretation.py", "bazi_reading.py", "bazi_synthesis.py",
 )
+
+#: The modules whose source decides ``semantic_snapshot_id`` — the ``readingId`` a stored reading is
+#: **bound to**, not merely built alongside.
+#:
+#: This list exists because leaving it out cost readers their deep readings, silently and
+#: permanently. :data:`LOGIC_MODULES` answers "what does a reading *say*", and every module here is
+#: outside it: an edit to ``tuvi.py`` or ``aux_stars.py`` moves what the chart *means*, so the server
+#: rebuilds a different ``readingId``, while the browser's cache key — built from
+#: :data:`LOGIC_MODULES` alone — did not move. The browser therefore kept serving a stored overview
+#: carrying the *old* id, and every "Xem luận giải chi tiết" on it was refused ``409 stale_reading``
+#: by :func:`api.user_reading_v2_section`, which is exactly the check doing its job against a client
+#: that had been left no way to notice.
+#:
+#: That failure is worse than an ordinary stale cache in two ways, which is why the fix is here
+#: rather than only in the client:
+#:
+#: * it is **invisible until the reader taps** — the overview renders perfectly, because a stale
+#:   reading is a perfectly well-formed reading;
+#: * it is **permanent** — a ``409`` deliberately offers no retry, and the advice it gives ("recast
+#:   the chart") could not help, because the browser's store is keyed on birth data and would hand
+#:   back the same stale overview again.
+#:
+#: Measured on the deploy that shipped it (``ece8c3b1``, which touched ``tuvi.py``, ``aux_stars.py``
+#: and ``aux_star_positional.py`` and no :data:`LOGIC_MODULES` entry): ``LOGIC_VERSION`` stood still
+#: while ``semantic_snapshot_id`` moved on **2 of 60** sweep charts. Every returning reader among
+#: that 3% lost every deep reading on the page until their storage was cleared by hand.
+#:
+#: Derived once from the import closure of :mod:`fate_reader.snapshot` and of the chart builder that
+#: feeds it, then written down — and ``check_fate_reader_cache_key.py`` recomputes that closure and
+#: fails if this list has fallen behind, so the judgement stays explicit but can no longer rot in
+#: silence. Over-inclusion costs one rebuild after a deploy that did not need one; omission costs a
+#: reader their reading, so when in doubt, add it.
+SNAPSHOT_MODULES: tuple[str, ...] = (
+    "aux_star_positional.py", "aux_stars.py", "bazi.py", "bazi_interactions.py", "bazi_periods.py",
+    "bazi_states.py", "canon.py", "causal_guard.py", "claims.py", "domain_projection.py",
+    "foundation.py", "interpretation.py", "layers.py", "lunar.py", "palace_context.py",
+    "palace_state.py", "pattern_engine_v2.py", "pattern_registry_v2.py", "patterns.py",
+    "period_context.py", "provenance.py", "qualification.py", "relations.py", "relevance.py",
+    "reportability.py", "schema.py", "snapshot.py", "sources.py", "star_traits.py", "strength.py",
+    "synthesis.py", "synthesis_roles.py", "ten_gods.py", "tuvi.py",
+)
+
+#: Modules the reading build reaches that decide **neither** what it says nor what it is bound to,
+#: named so that ``check_fate_reader_cache_key.py`` can tell "deliberately excluded" from "nobody
+#: has looked at it yet". A module is only allowed in here when a change to it cannot alter a single
+#: byte of a reading or of ``semantic_snapshot_id``; anything else belongs in a list above, because
+#: over-inclusion costs one rebuild and omission costs a reader their reading.
+NON_SEMANTIC_MODULES: tuple[str, ...] = (
+    "board.py",      # the developer board — never on a reader's path
+    "pdf.py",        # renders an already-built reading into a file; cannot change what it says
+    "progress.py",   # the loading checklist's instrumentation; carries no astrology and no text
+)
+
+#: Every module the cache key is a digest of: what a reading says, plus what it is bound to.
+CACHE_KEY_MODULES: tuple[str, ...] = tuple(sorted(set(LOGIC_MODULES) | set(SNAPSHOT_MODULES)))
 
 
 def _logic_version() -> str:
-    """A digest of the source of every module in :data:`LOGIC_MODULES`, computed once at import.
+    """A digest of the source of every module in :data:`CACHE_KEY_MODULES`, computed once at import.
 
     Why this exists, given that :data:`STRUCTURE_VERSION` and ``COMPOSITION_VERSION_ID`` are already
     in the key: **both are constants somebody has to remember to bump.** A deploy that changes what a
@@ -2024,10 +2085,15 @@ def _logic_version() -> str:
     Read once, at import: a per-request stat of two dozen files would be a syscall storm for an
     answer that cannot change inside a process. A file that cannot be read is folded in by name, so
     the digest still changes if it comes back.
+
+    **It covers two questions, not one.** :data:`LOGIC_MODULES` decides what a reading *says*;
+    :data:`SNAPSHOT_MODULES` decides the ``readingId`` a stored reading is *bound to*. Hashing only
+    the first is what let a deploy move ``semantic_snapshot_id`` under a cache key that stood still —
+    see :data:`SNAPSHOT_MODULES` for what that cost.
     """
     here = os.path.dirname(os.path.abspath(__file__))
     digest = hashlib.sha256()
-    for name in sorted(LOGIC_MODULES):
+    for name in CACHE_KEY_MODULES:
         digest.update(name.encode("utf-8"))
         try:
             with open(os.path.join(here, name), "rb") as handle:
