@@ -12113,6 +12113,36 @@ agreement, and the "no star reads identically on two different axes" test. `aux_
 `check_fate_reader_reading_v2.py` sweep — including check 48, the semantic-drift test that every
 collapsed sentence is approved text or a declared template — passes 87/87 with the registry live.
 
+### Coverage was proved. Fidelity is a separate question, and it has its own audit
+
+Everything above answers *is every star accounted for, and does its meaning reach every palace it is
+licensed for*. It does not answer *is the sentence we publish the thing the doctrine says, and does
+the twelve-palace projection still mean that by the time a reader sees it*. That second question is
+not derivable from code, so it is answered by a reviewer and then **bound to the code it judged**:
+
+```powershell
+cd webapp
+python tools\fate_reader_aux_star_provenance_audit.py
+```
+
+[`docs/aux_star_semantic_provenance_audit.md`](./docs/aux_star_semantic_provenance_audit.md) is the
+readable form; the tool is the source of truth. It carries one provenance label per published
+meaning — `SOURCE_SUPPORTED_SEMANTIC` 27, `PRODUCT_ABSTRACTION_FROM_SOURCE` 33,
+`PRODUCT_INTERPRETATION_ONLY` 8, `SOURCE_PENDING` 1, over the **69** stars this registry wrote a
+meaning for — asks the *registry* which stars those are rather than trusting its own list, and
+**fingerprints every sentence it formed a verdict about**, so editing a meaning without re-reading
+that star fails the run instead of leaving a stale verdict attached to changed text.
+
+Its findings are about the **projection layer, not the registry's meanings**, and three are worth
+knowing before touching either. `core` is the only field written in the placeholder voice, so
+`favourable` and `difficult` are byte-identical in all five axes for **69/69** stars and an axis
+override fixes `core` alone — two thirds of every auxiliary reading is unprojected. The dimension
+contract excludes nothing on four of the five axes, so it can only ever withhold on health. And
+`dp.leaks()` is a 30-phrase noun blocklist, which is why 45 cores reach the health axis by noun
+substitution with **zero** flagged, including *"Nền sức khỏe hay vướng giấy tờ, quy định và lời ra
+tiếng vào"* — a faithful reading of Quan Phù standing in a domain that cannot hold it. The audit
+changes nothing; it is a list of decisions, not a patch.
+
 ---
 
 ## One factor set, one definition
