@@ -15,9 +15,35 @@
       "lede": "A task queue that agent sessions pull work from. Add tasks here; an agent claims each one by removing it, so two agents never do the same work.",
       "tab.builder": "Task builder",
       "tab.queue": "Queue",
+      "tab.admin": "Users",
       "tab.stat": "Stat",
       "builder.heading": "Task builder",
       "builder.signinWarn": "Sign in to see the apps you own and file tasks for them.",
+      "account.demo": "Demo user",
+      "account.normal": "Normal user",
+      "account.admin": "Administrator",
+      "account.usage": "{used} of {limit} free tasks used",
+      "account.unlimited": "Unlimited task scheduling",
+      "account.requestUpgrade": "Request upgrade",
+      "account.pending": "Upgrade request pending review.",
+      "account.requested": "Upgrade request submitted.",
+      "account.upgradeHelp": "You have used all free tasks. Request an upgrade to continue.",
+      "account.upgradeRequired": "Your free task limit is reached. Request an upgrade to continue.",
+      "account.unavailable": "Account information is unavailable right now.",
+      "admin.heading": "User administration",
+      "admin.users": "Users",
+      "admin.requests": "Upgrade requests",
+      "admin.email": "Email",
+      "admin.role": "Role",
+      "admin.tasks": "Tasks",
+      "admin.request": "Upgrade",
+      "admin.message": "Message",
+      "admin.created": "Requested",
+      "admin.action": "Action",
+      "admin.approve": "Approve",
+      "admin.approved": "Approved",
+      "admin.none": "None",
+      "admin.unavailable": "User administration is unavailable right now.",
       "field.appName": "App name",
       "field.model": "Selected LLM Model",
       "advanced.heading": "Advanced",
@@ -154,9 +180,35 @@
       "lede": "Hàng đợi công việc để các phiên tác nhân lấy việc. Thêm công việc tại đây; mỗi tác nhân nhận một việc bằng cách gỡ nó khỏi hàng đợi, nên hai tác nhân không bao giờ làm trùng việc.",
       "tab.builder": "Trình tạo công việc",
       "tab.queue": "Hàng đợi",
+      "tab.admin": "Người dùng",
       "tab.stat": "Thống kê",
       "builder.heading": "Trình tạo công việc",
       "builder.signinWarn": "Đăng nhập để xem các ứng dụng bạn sở hữu và tạo công việc cho chúng.",
+      "account.demo": "Người dùng dùng thử",
+      "account.normal": "Người dùng thường",
+      "account.admin": "Quản trị viên",
+      "account.usage": "Đã dùng {used}/{limit} công việc miễn phí",
+      "account.unlimited": "Không giới hạn số công việc",
+      "account.requestUpgrade": "Yêu cầu nâng cấp",
+      "account.pending": "Yêu cầu nâng cấp đang chờ duyệt.",
+      "account.requested": "Đã gửi yêu cầu nâng cấp.",
+      "account.upgradeHelp": "Bạn đã dùng hết công việc miễn phí. Hãy yêu cầu nâng cấp để tiếp tục.",
+      "account.upgradeRequired": "Bạn đã đạt giới hạn miễn phí. Hãy yêu cầu nâng cấp để tiếp tục.",
+      "account.unavailable": "Không thể tải thông tin tài khoản lúc này.",
+      "admin.heading": "Quản trị người dùng",
+      "admin.users": "Người dùng",
+      "admin.requests": "Yêu cầu nâng cấp",
+      "admin.email": "Email",
+      "admin.role": "Vai trò",
+      "admin.tasks": "Công việc",
+      "admin.request": "Nâng cấp",
+      "admin.message": "Lời nhắn",
+      "admin.created": "Thời gian yêu cầu",
+      "admin.action": "Thao tác",
+      "admin.approve": "Duyệt",
+      "admin.approved": "Đã duyệt",
+      "admin.none": "Không",
+      "admin.unavailable": "Không thể quản trị người dùng lúc này.",
       "field.appName": "Tên ứng dụng",
       "field.model": "Mô hình LLM đã chọn",
       "advanced.heading": "Nâng cao",
@@ -351,6 +403,14 @@
   const agentsError = document.getElementById("mb-agents-error");
   const confirmModel = document.getElementById("mb-confirm-model");
   const advancedDetails = document.getElementById("mb-advanced");
+  const accountPanel = document.getElementById("mb-account");
+  const accountRole = document.getElementById("mb-account-role");
+  const accountUsage = document.getElementById("mb-account-usage");
+  const accountNote = document.getElementById("mb-account-note");
+  const upgradeButton = document.getElementById("mb-upgrade");
+  const adminUsers = document.getElementById("mb-admin-users");
+  const adminRequests = document.getElementById("mb-admin-requests");
+  const adminError = document.getElementById("mb-admin-error");
 
   // Attached files. Each entry: { name, mimeType, size, dataUrl }. Kept in DOM-independent state
   // so the same list survives re-renders (language toggle) and is what gets posted with the task.
@@ -397,7 +457,7 @@
   const bulkAction = document.getElementById("mb-bulk-action");
   const bulkApply = document.getElementById("mb-bulk-apply");
   const bulkClear = document.getElementById("mb-bulk-clear");
-  const canManageQueue = bulkActions && !bulkActions.hidden;
+  let canManageQueue = bulkActions && !bulkActions.hidden;
   // Mirrors the server's task stale timeout (30 minutes by default); refreshed from /config.
   let staleTimeoutSeconds = 30 * 60;
 
@@ -411,6 +471,10 @@
       tab: document.getElementById("mb-tab-queue"),
       panel: document.getElementById("mb-panel-queue"),
     },
+    admin: {
+      tab: document.getElementById("mb-tab-admin"),
+      panel: document.getElementById("mb-panel-admin"),
+    },
     stat: {
       tab: document.getElementById("mb-tab-stat"),
       panel: document.getElementById("mb-panel-stat"),
@@ -419,6 +483,7 @@
 
   function selectTab(name) {
     Object.keys(tabs).forEach(function (key) {
+      if (!tabs[key].tab || !tabs[key].panel) return;
       const active = key === name;
       tabs[key].tab.classList.toggle("is-active", active);
       tabs[key].tab.setAttribute("aria-selected", active ? "true" : "false");
@@ -429,6 +494,9 @@
     }
     if (name === "stat") {
       loadStats();
+    }
+    if (name === "admin") {
+      loadAdminUsers();
     }
   }
 
@@ -441,6 +509,11 @@
   tabs.stat.tab.addEventListener("click", function () {
     selectTab("stat");
   });
+  if (tabs.admin.tab) {
+    tabs.admin.tab.addEventListener("click", function () {
+      selectTab("admin");
+    });
+  }
 
   // --- New-app field toggle -------------------------------------------------
   function syncNewAppField() {
@@ -523,6 +596,149 @@
     el.textContent = message;
     el.hidden = !message;
     el.classList.toggle("mb-note-warn", !!isError);
+  }
+
+  let accountState = null;
+  let demoBlocked = false;
+
+  function renderAccount(account) {
+    accountState = account;
+    if (!accountPanel || !account) return;
+    canManageQueue = account.role === "normal" || account.role === "admin";
+    if (bulkActions && !canManageQueue) {
+      selectedTaskIds.clear();
+    }
+    syncSelectionUi();
+    accountPanel.hidden = false;
+    const roleKey = account.role === "admin" ? "account.admin"
+      : account.role === "normal" ? "account.normal" : "account.demo";
+    accountRole.textContent = t(roleKey);
+    if (account.taskLimit === null || account.taskLimit === undefined) {
+      accountUsage.textContent = t("account.unlimited");
+      demoBlocked = false;
+    } else {
+      accountUsage.textContent = t("account.usage", {
+        used: account.tasksUsed || 0, limit: account.taskLimit,
+      });
+      demoBlocked = (account.tasksUsed || 0) >= account.taskLimit;
+    }
+    if (account.role === "demo" && account.upgradeRequested) {
+      accountNote.textContent = t("account.pending");
+    } else if (demoBlocked) {
+      accountNote.textContent = t("account.upgradeHelp");
+    } else {
+      accountNote.textContent = "";
+    }
+    upgradeButton.hidden = account.role !== "demo" || !!account.upgradeRequested;
+    if (addForm && account.role === "demo") {
+      const submit = addForm.querySelector('button[type="submit"]');
+      if (submit) submit.disabled = demoBlocked;
+    }
+  }
+
+  async function loadAccount() {
+    if (!accountPanel) return;
+    const result = await getJson(BASE + "/api/account");
+    if (result.ok && result.body && result.body.authenticated && result.body.account) {
+      renderAccount(result.body.account);
+    }
+  }
+
+  if (upgradeButton) {
+    upgradeButton.addEventListener("click", async function () {
+      upgradeButton.disabled = true;
+      const result = await getJson(BASE + "/api/upgrade-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      upgradeButton.disabled = false;
+      if (result.ok && result.body) {
+        renderAccount(result.body.account || accountState);
+        note(accountNote, t("account.requested"), false);
+      } else {
+        note(accountNote, (result.body && result.body.message) || t("account.unavailable"), true);
+      }
+    });
+  }
+
+  function renderAdmin(data) {
+    if (!adminUsers || !adminRequests) return;
+    adminUsers.innerHTML = "";
+    (data.users || []).forEach(function (user) {
+      const row = document.createElement("tr");
+      const roleKey = user.role === "admin" ? "account.admin"
+        : user.role === "normal" ? "account.normal" : "account.demo";
+      [user.email, t(roleKey), String(user.tasksUsed || 0)].forEach(function (value) {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+      const requestCell = document.createElement("td");
+      requestCell.textContent = user.upgradeRequested ? t("admin.request") : t("admin.none");
+      row.appendChild(requestCell);
+      adminUsers.appendChild(row);
+    });
+    if (!adminUsers.children.length) {
+      const row = document.createElement("tr");
+      const cell = document.createElement("td");
+      cell.colSpan = 4; cell.textContent = t("table.empty"); row.appendChild(cell);
+      adminUsers.appendChild(row);
+    }
+    adminRequests.innerHTML = "";
+    (data.requests || []).forEach(function (item) {
+      const row = document.createElement("tr");
+      [item.email, item.message || "—", item.createdAt ? new Date(item.createdAt).toLocaleString() : "—"]
+        .forEach(function (value) {
+          const cell = document.createElement("td"); cell.textContent = value; row.appendChild(cell);
+        });
+      const action = document.createElement("td");
+      if (item.status === "pending") {
+        const button = document.createElement("button");
+        button.type = "button"; button.className = "mb-btn mb-btn-primary";
+        button.textContent = t("admin.approve");
+        button.addEventListener("click", async function () {
+          button.disabled = true;
+          const result = await getJson(BASE + "/api/admin/upgrade-requests/"
+            + encodeURIComponent(item.requestId) + "/approve", { method: "POST" });
+          if (!result.ok) {
+            button.disabled = false;
+            note(adminError, (result.body && result.body.message) || t("admin.unavailable"), true);
+            return;
+          }
+          loadAdminUsers();
+        });
+        action.appendChild(button);
+      } else {
+        action.textContent = t("admin.approved");
+      }
+      row.appendChild(action); adminRequests.appendChild(row);
+    });
+    if (!adminRequests.children.length) {
+      const row = document.createElement("tr");
+      const cell = document.createElement("td");
+      cell.colSpan = 4; cell.textContent = t("table.empty"); row.appendChild(cell);
+      adminRequests.appendChild(row);
+    }
+  }
+
+  let adminLoading = false;
+  async function loadAdminUsers() {
+    if (!adminUsers || adminLoading) return;
+    adminLoading = true;
+    const result = await getJson(BASE + "/api/admin/users");
+    adminLoading = false;
+    if (!result.ok || !result.body) {
+      note(adminError, t("admin.unavailable"), true);
+      return;
+    }
+    note(adminError, "", true);
+    renderAdmin(result.body);
+  }
+
+  const adminRefresh = document.getElementById("mb-admin-refresh");
+  if (adminRefresh) {
+    adminRefresh.addEventListener("click", loadAdminUsers);
   }
 
   function renderAgents(data) {
@@ -733,8 +949,8 @@
     if (bulkSelectedCount) {
       bulkSelectedCount.textContent = t("bulk.selected", { n: selected });
     }
-    if (bulkActions && canManageQueue) {
-      bulkActions.hidden = selected === 0;
+    if (bulkActions) {
+      bulkActions.hidden = !canManageQueue || selected === 0;
     }
     document.querySelectorAll(".mb-select-all").forEach(function (selectAll) {
       const board = selectAll.dataset.board;
@@ -1501,6 +1717,10 @@
 
   addForm.addEventListener("submit", function (event) {
     event.preventDefault();
+    if (demoBlocked) {
+      note(addNote, t("account.upgradeRequired"), true);
+      return;
+    }
     const app = chosenApp();
     const instruction = instructionInput.value.trim();
 
@@ -1597,6 +1817,10 @@
 
     if (ok) {
       note(addNote, t("add.success"), false);
+      if (accountState && accountState.role === "demo") {
+        accountState.tasksUsed = (accountState.tasksUsed || 0) + 1;
+        renderAccount(accountState);
+      }
       const filedApp = (pendingTask && pendingTask.payload && pendingTask.payload.app) || "";
       instructionInput.value = "";
       syncClearButton();
@@ -1619,7 +1843,12 @@
       // A 413 comes from the platform's request cap (webapp/app.py), not from this app's own
       // checks, so its body is a bare {error} with no `message` and its wording is about a file
       // rather than a task. Name the real cause instead of showing a generic failure.
-      const message = status === 413
+      if (body && body.account) {
+        renderAccount(body.account);
+      }
+      const message = body && body.error === "upgrade_required"
+        ? t("account.upgradeRequired")
+        : status === 413
         ? t("err.fileTotalTooBig", { mb: Math.floor(maxTotalFileBytes / (1024 * 1024)) })
         : (body && (body.message || body.error)) || t("add.failure", { status: status });
       note(addNote, message, true);
@@ -2019,6 +2248,7 @@
 
   restoreApp();
   syncNewAppField();
+  loadAccount();
   refresh();
   // Keep the board fresh as other agents drain it, but only while the Queue tab is showing.
   setInterval(function () {

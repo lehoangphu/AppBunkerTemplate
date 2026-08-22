@@ -37,6 +37,21 @@ Every route under `/masterbuilder/api` is guarded by an **optional bearer token*
 
 ---
 
+## 1a. Dashboard accounts
+
+When Google sign-in is configured, existing task/app owners are grandfathered as `normal`, while
+`lehoangphu@gmail.com` remains the sole `admin`. Other signed-in accounts start as `demo` and may
+schedule three lifetime tasks. The server atomically reserves each slot; deleting a task does not
+restore it. After the third task, `POST /api/tasks` returns `403 upgrade_required`. Demo users can
+submit `POST /api/upgrade-requests` with an optional `message` (maximum 2000 characters); duplicate
+pending requests return the existing request (`200`, while a new request is `201`). The admin dashboard uses `GET /api/admin/users` and
+approves with `POST /api/admin/upgrade-requests/{requestId}/approve`, promoting the account to
+`normal`. These dashboard endpoints require the signed-in admin session, not just a bearer token.
+Bearer-token worker claims/completions remain unchanged. If Google sign-in is unconfigured, the
+anonymous development dashboard remains open and quota-free.
+
+---
+
 ## 2. The task lifecycle
 
 A task moves through three states. **This is the whole state machine:**
@@ -675,8 +690,8 @@ deletes each found task and its attached files.
 - **200** `{ "action": "requeue" | "complete" | "remove", "count": N, "tasks": [ {task}, … ] }`; unknown ids are
   ignored and `count` reports found tasks.
 - **400** `invalid_request` — malformed body, invalid action, or invalid/too many ids.
-- **403** `forbidden` — a same-origin browser must be signed in when Google sign-in is configured. A
-  direct request with the configured bearer token is also allowed.
+- **403** `forbidden` — a same-origin browser must be signed in as a normal/admin user when Google
+  sign-in is configured. A direct request with the configured bearer token is also allowed.
 - **401** · **503**.
 
 ### `POST /api/tasks`  — **create a task**
@@ -701,7 +716,9 @@ Usually the human dashboard's job, but available to agents. **Owner rules apply*
   the image subset of it).
 - **400** `invalid_request` — bad body/title/priority, or a file that isn't a valid in-limits base64
   data URL.
-- **403** `forbidden` — owner mismatch (see below).
+- **403** `forbidden` — owner mismatch (see below), or `upgrade_required` after a demo account's
+  three lifetime tasks. The latter includes an `account` snapshot; use `POST /api/upgrade-requests`
+  to request promotion.
 - **413** — the whole request body exceeded the site-wide 32 MB cap. Because attachments are base64
   (4/3 larger on the wire), this bites before the 20 MB total does; keep well inside it.
 - **401** · **503**.

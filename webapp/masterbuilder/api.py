@@ -87,8 +87,8 @@ def _authorised() -> bool:
     return False
 
 
-def _queue_actions_authorised() -> bool:
-    """Allow queue mutations to signed-in dashboard users or direct bearer-token operators."""
+def _queue_actions_authorised() -> bool | None:
+    """Allow queue mutations to normal/admin dashboard users or direct bearer-token operators."""
     if not _authorised():
         return False
     token = api_token()
@@ -97,7 +97,15 @@ def _queue_actions_authorised() -> bool:
         return True
     if not _auth_enabled():
         return True
-    return bool(_current_owner())
+    owner = _current_owner()
+    if not owner:
+        return False
+    identity = _current_identity() or {}
+    try:
+        account = store.user_status(owner, identity.get("sub"), identity.get("name"))
+    except RUNTIME_ERRORS:
+        return None
+    return account.get("role") in {store.NORMAL_ROLE, store.ADMIN_ROLE}
 
 
 def _current_owner() -> str | None:
@@ -117,6 +125,22 @@ def _current_owner() -> str | None:
         return None
     email = user.get("email")
     return email or None
+
+
+def _current_identity() -> dict | None:
+    try:
+        from auth import current_user
+
+        user = current_user()
+    except Exception:  # noqa: BLE001
+        return None
+    return user if isinstance(user, dict) else None
+
+
+def _admin_session() -> str | None:
+    """Return the signed-in admin email; bearer-token agents never gain dashboard admin access."""
+    email = _current_owner()
+    return email if is_admin(email) else None
 
 
 def _auth_enabled() -> bool:
@@ -164,6 +188,15 @@ def register_api(bp) -> None:
                 "unservedModels": [],
                 "stalled": False,
             }
+        identity = _current_identity()
+        account = None
+        if identity and identity.get("email"):
+            try:
+                account = store.user_status(
+                    identity["email"], identity.get("sub"), identity.get("name")
+                )
+            except RUNTIME_ERRORS:
+                account = None
         return jsonify(
             apiAuth=bool(api_token()),
             persists=_db_configured(),
@@ -206,7 +239,75 @@ def register_api(bp) -> None:
             maxFileBytes=store.MAX_FILE_BYTES,
             maxTotalFileBytes=store.MAX_TOTAL_FILE_BYTES,
             queue=queue,
+            account=account,
+            admin=bool(_admin_session()),
         )
+
+    @bp.route("/api/account", methods=["GET"])
+    def account():
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        identity = _current_identity()
+        if not _auth_enabled() or not identity or not identity.get("email"):
+            return jsonify(authenticated=False, account=None)
+        try:
+            result = store.user_status(
+                identity["email"], identity.get("sub"), identity.get("name")
+            )
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "Account information is unavailable.", 503)
+        return jsonify(authenticated=True, account=result)
+
+    @bp.route("/api/upgrade-requests", methods=["POST"])
+    def upgrade_request():
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        if not _auth_enabled():
+            return _error("unavailable", "Google sign-in is not configured.", 503)
+        identity = _current_identity()
+        email = (identity or {}).get("email")
+        if not email:
+            return _error("forbidden", "Sign in to request an upgrade.", 403)
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return _error("invalid_request", "A JSON object body is required.", 400)
+        message = data.get("message", "")
+        if not isinstance(message, str) or len(message) > 2000:
+            return _error("invalid_request", "'message' must be at most 2000 characters.", 400)
+        try:
+            result = store.submit_upgrade_request(email, message)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "Account information is unavailable.", 503)
+        return jsonify(result), 201 if result.get("created") else 200
+
+    @bp.route("/api/admin/users", methods=["GET"])
+    def admin_users():
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        admin = _admin_session()
+        if not admin:
+            return _error("forbidden", "Administrator access is required.", 403)
+        try:
+            return jsonify(store.list_users())
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "User administration is unavailable.", 503)
+
+    @bp.route("/api/admin/upgrade-requests/<request_id>/approve", methods=["POST"])
+    def approve_upgrade(request_id):
+        if not _authorised():
+            return _error("unauthorized", "A valid bearer token is required.", 401)
+        admin = _admin_session()
+        if not admin:
+            return _error("forbidden", "Administrator access is required.", 403)
+        if not request_id or len(request_id) > 64:
+            return _error("invalid_request", "A valid request id is required.", 400)
+        try:
+            result = store.approve_upgrade_request(request_id, admin)
+        except RUNTIME_ERRORS:
+            return _error("unavailable", "User administration is unavailable.", 503)
+        if result is None:
+            return _error("not_found", "No such upgrade request.", 404, requestId=request_id)
+        return jsonify(result)
 
     @bp.route("/api/agents", methods=["GET"])
     def list_agents():
@@ -456,7 +557,8 @@ def register_api(bp) -> None:
         #   * a brand-new app (createApp) -> allowed, and the signer becomes its owner.
         # The owner is read from the session, never the body, so it cannot be spoofed. When sign-in
         # is not configured at all, ownership cannot be enforced, so creation stays open.
-        owner = _current_owner()
+        identity = _current_identity()
+        owner = (identity or {}).get("email") or _current_owner()
         if _auth_enabled():
             if not owner:
                 return _error("forbidden", "Sign in to add a task.", 403)
@@ -509,7 +611,20 @@ def register_api(bp) -> None:
 
         try:
             task = store.add_task(
-                title=title.strip(), payload=payload, priority=priority, files=attachments
+                title=title.strip(),
+                payload=payload,
+                priority=priority,
+                files=attachments,
+                owner_email=owner if _auth_enabled() else None,
+                owner_sub=(identity or {}).get("sub"),
+                owner_name=(identity or {}).get("name"),
+            )
+        except store.DemoLimitError as exc:
+            return _error(
+                "upgrade_required",
+                str(exc),
+                403,
+                account=exc.account,
             )
         except RUNTIME_ERRORS:
             return _error("unavailable", "The task queue is unavailable.", 503)
@@ -518,7 +633,10 @@ def register_api(bp) -> None:
     @bp.route("/api/tasks/bulk", methods=["POST"])
     def bulk_update_tasks():
         """Apply a dashboard action to several tasks atomically."""
-        if not _queue_actions_authorised():
+        queue_auth = _queue_actions_authorised()
+        if queue_auth is None:
+            return _error("unavailable", "Account information is unavailable.", 503)
+        if not queue_auth:
             return _error("forbidden", "Queue actions require a signed-in dashboard user.", 403)
         data = request.get_json(silent=True)
         if not isinstance(data, dict):

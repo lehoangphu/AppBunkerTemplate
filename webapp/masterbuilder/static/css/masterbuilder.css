@@ -513,6 +513,33 @@
   color: #8a5a12;
 }
 
+.mb-account {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.8rem;
+  margin: 0 0 1rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.mb-account-usage {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.mb-account .mb-note {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.mb-account .mb-btn {
+  font-size: 0.82rem;
+  padding: 0.4rem 0.7rem;
+}
+
 /* A queue with work in it and no live agent. Loud on purpose: the whole failure is that this state
    is otherwise indistinguishable from a healthy queue, so it must not read as another quiet note. */
 .mb-stalled {
@@ -637,6 +664,19 @@
 
 .mb-panel {
   margin-top: 0;
+}
+
+.mb-admin-section + .mb-admin-section {
+  margin-top: 1.4rem;
+}
+
+.mb-admin-section h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.95rem;
+}
+
+.mb-admin-table {
+  min-width: 36rem;
 }
 
 /* A native select styled to match .mb-input. */

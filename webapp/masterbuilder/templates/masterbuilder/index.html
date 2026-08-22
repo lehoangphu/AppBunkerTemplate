@@ -245,6 +245,10 @@
     <button class="mb-tab" id="mb-tab-queue" type="button" role="tab"
       aria-selected="false" aria-controls="mb-panel-queue"><span data-i18n="tab.queue">Queue</span>
       <span id="mb-count" class="mb-count">0</span></button>
+    {% if is_admin_user %}
+    <button class="mb-tab" id="mb-tab-admin" type="button" role="tab"
+      aria-selected="false" aria-controls="mb-panel-admin" data-i18n="tab.admin">Users</button>
+    {% endif %}
     <button class="mb-tab" id="mb-tab-stat" type="button" role="tab"
       aria-selected="false" aria-controls="mb-panel-stat" data-i18n="tab.stat">Stat</button>
   </div>
@@ -255,6 +259,12 @@
     {% if auth_enabled and not signed_in %}
     <p class="mb-note mb-note-warn" data-i18n="builder.signinWarn">Sign in to see the apps you own and file tasks for them.</p>
     {% endif %}
+    <div id="mb-account" class="mb-account" hidden>
+      <strong id="mb-account-role"></strong>
+      <span id="mb-account-usage" class="mb-account-usage"></span>
+      <p id="mb-account-note" class="mb-note"></p>
+      <button id="mb-upgrade" class="mb-btn" type="button" data-i18n="account.requestUpgrade">Request upgrade</button>
+    </div>
     <form id="mb-add" class="mb-form" autocomplete="off">
       <label class="mb-field">
         <span data-i18n="field.appName">App name</span>
@@ -440,6 +450,37 @@
       </div>
     </div>
   </section>
+
+  {% if is_admin_user %}
+  <section class="mb-card mb-panel" id="mb-panel-admin" role="tabpanel"
+    aria-labelledby="mb-tab-admin" hidden>
+    <div class="mb-queue-head">
+      <h2 data-i18n="admin.heading">User administration</h2>
+      <button id="mb-admin-refresh" class="mb-btn" type="button" data-i18n="btn.refresh">Refresh</button>
+    </div>
+    <p id="mb-admin-error" class="mb-note mb-note-warn" hidden></p>
+    <div class="mb-admin-section">
+      <h3 data-i18n="admin.users">Users</h3>
+      <div class="mb-table-scroll">
+        <table class="mb-table mb-admin-table">
+          <thead><tr><th data-i18n="admin.email">Email</th><th data-i18n="admin.role">Role</th>
+            <th data-i18n="admin.tasks">Tasks</th><th data-i18n="admin.request">Upgrade</th></tr></thead>
+          <tbody id="mb-admin-users"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="mb-admin-section">
+      <h3 data-i18n="admin.requests">Upgrade requests</h3>
+      <div class="mb-table-scroll">
+        <table class="mb-table mb-admin-table">
+          <thead><tr><th data-i18n="admin.email">Email</th><th data-i18n="admin.message">Message</th>
+            <th data-i18n="admin.created">Requested</th><th data-i18n="admin.action">Action</th></tr></thead>
+          <tbody id="mb-admin-requests"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+  {% endif %}
 
   <section class="mb-card mb-panel" id="mb-panel-stat" role="tabpanel"
     aria-labelledby="mb-tab-stat" hidden>

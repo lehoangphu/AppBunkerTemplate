@@ -29,7 +29,7 @@ from sqlalchemy import delete, func, insert, or_, select, text, update
 import db
 
 from . import schema
-from .schema import agents, task_pictures, tasks
+from .schema import agents, task_pictures, tasks, upgrade_requests, users
 
 READY = "ready"
 RUNNING = "running"
@@ -105,6 +105,22 @@ _WAIT_RECHECK_SECONDS = 30
 # platform; over the cap the call answers immediately and the agent short-polls instead, which is
 # slower but never wedged.
 MAX_WAITERS = 6
+
+# Account roles and the lifetime allowance for newly signed-in demo users.  The counter is persisted
+# separately from task rows so removing a task cannot be used to mint another free slot.
+DEMO_ROLE = "demo"
+NORMAL_ROLE = "normal"
+ADMIN_ROLE = "admin"
+DEMO_TASK_LIMIT = 3
+ADMIN_EMAIL = "lehoangphu@gmail.com"
+
+
+class DemoLimitError(PermissionError):
+    """A demo account has used its three free task slots."""
+
+    def __init__(self, account: dict):
+        super().__init__("Demo users may schedule three free tasks; request an upgrade to continue.")
+        self.account = account
 
 
 def task_stale_timeout_seconds() -> int:
@@ -877,12 +893,185 @@ def bulk_update_tasks(task_ids: list[str], action: str) -> list[dict]:
     return [_row_to_task(row) for row in rows]
 
 
+def _clean_email(email: str) -> str:
+    return email.strip().lower()
+
+
+def _user_dict(row, pending: bool = False) -> dict:
+    return {
+        "email": row.email,
+        "name": row.name or "",
+        "role": row.role,
+        "tasksUsed": int(row.task_count or 0),
+        "taskLimit": DEMO_TASK_LIMIT if row.role == DEMO_ROLE else None,
+        "upgradeRequested": bool(pending),
+        "createdAt": _iso(row.created_at),
+        "updatedAt": _iso(row.updated_at),
+    }
+
+
+def _ensure_user_in_tx(conn, email: str, google_sub: str | None = None, name: str | None = None):
+    """Get or create an account while holding the row lock used by task quota accounting."""
+    email = _clean_email(email)
+    row = conn.execute(select(users).where(users.c.email == email).with_for_update()).first()
+    now = _now()
+    if row is None:
+        role = ADMIN_ROLE if email == ADMIN_EMAIL else DEMO_ROLE
+        conn.execute(
+            text(
+                f"INSERT INTO {users.name} "
+                "(email, google_sub, name, role, task_count, created_at, updated_at) "
+                "VALUES (:email, :google_sub, :name, :role, 0, :now, :now) "
+                "ON CONFLICT (email) DO NOTHING"
+            ),
+            {
+                "email": email,
+                "google_sub": google_sub,
+                "name": (name or "")[:200] or None,
+                "role": role,
+                "now": now,
+            },
+        )
+        row = conn.execute(select(users).where(users.c.email == email).with_for_update()).first()
+    else:
+        values = {"updated_at": now}
+        if google_sub:
+            values["google_sub"] = google_sub[:255]
+        if name:
+            values["name"] = name[:200]
+        # The one grandfathered admin can never be demoted by a stale session or a bad migration.
+        if email == ADMIN_EMAIL and row.role != ADMIN_ROLE:
+            values["role"] = ADMIN_ROLE
+        if values:
+            conn.execute(update(users).where(users.c.email == email).values(**values))
+            row = conn.execute(select(users).where(users.c.email == email).with_for_update()).first()
+    return row
+
+
+def user_status(email: str, google_sub: str | None = None, name: str | None = None) -> dict:
+    """Return the signed-in user's role, quota and pending-request state."""
+    schema.ensure_schema()
+    with db.get_engine().begin() as conn:
+        row = _ensure_user_in_tx(conn, email, google_sub, name)
+        pending = conn.execute(
+            select(func.count())
+            .select_from(upgrade_requests)
+            .where(upgrade_requests.c.email == row.email, upgrade_requests.c.status == "pending")
+        ).scalar_one()
+    return _user_dict(row, bool(pending))
+
+
+def submit_upgrade_request(email: str, message: str | None = None) -> dict:
+    """Create one pending upgrade request per user, idempotently."""
+    schema.ensure_schema()
+    email = _clean_email(email)
+    now = _now()
+    with db.get_engine().begin() as conn:
+        user = _ensure_user_in_tx(conn, email)
+        existing = conn.execute(
+            select(upgrade_requests)
+            .where(upgrade_requests.c.email == email, upgrade_requests.c.status == "pending")
+            .order_by(upgrade_requests.c.created_at.desc())
+            .with_for_update()
+        ).first()
+        created = False
+        if existing is None and user.role == DEMO_ROLE:
+            request_id = uuid.uuid4().hex
+            conn.execute(
+                insert(upgrade_requests).values(
+                    request_id=request_id,
+                    email=email,
+                    message=(message or "").strip()[:2000] or None,
+                    status="pending",
+                    created_at=now,
+                )
+            )
+            existing = conn.execute(
+                select(upgrade_requests).where(upgrade_requests.c.request_id == request_id)
+            ).first()
+            created = True
+        return {
+            "requestId": existing.request_id if existing else None,
+            "status": existing.status if existing else ("approved" if user.role != DEMO_ROLE else "pending"),
+            "message": existing.message if existing else None,
+            "createdAt": _iso(existing.created_at) if existing else None,
+            "created": created,
+            "account": _user_dict(user, bool(existing and existing.status == "pending")),
+        }
+
+
+def list_users() -> dict:
+    """Return all accounts and upgrade requests for the admin dashboard."""
+    schema.ensure_schema()
+    with db.get_engine().connect() as conn:
+        user_rows = conn.execute(select(users).order_by(users.c.created_at.asc(), users.c.email.asc())).all()
+        request_rows = conn.execute(
+            select(upgrade_requests).order_by(upgrade_requests.c.created_at.desc())
+        ).all()
+    pending_by_email = {
+        row.email for row in request_rows if row.status == "pending"
+    }
+    return {
+        "users": [_user_dict(row, row.email in pending_by_email) for row in user_rows],
+        "requests": [
+            {
+                "requestId": row.request_id,
+                "email": row.email,
+                "message": row.message or "",
+                "status": row.status,
+                "createdAt": _iso(row.created_at),
+                "reviewedAt": _iso(row.reviewed_at),
+                "reviewedBy": row.reviewed_by,
+            }
+            for row in request_rows
+        ],
+    }
+
+
+def approve_upgrade_request(request_id: str, reviewed_by: str) -> dict | None:
+    """Approve a pending request and promote its account atomically."""
+    schema.ensure_schema()
+    now = _now()
+    with db.get_engine().begin() as conn:
+        request_row = conn.execute(
+            select(upgrade_requests).where(upgrade_requests.c.request_id == request_id).with_for_update()
+        ).first()
+        if request_row is None:
+            return None
+        if request_row.status == "pending":
+            conn.execute(
+                update(users)
+                .where(users.c.email == request_row.email)
+                .values(role=NORMAL_ROLE, updated_at=now)
+            )
+            conn.execute(
+                update(upgrade_requests)
+                .where(upgrade_requests.c.request_id == request_id)
+                .values(status="approved", reviewed_at=now, reviewed_by=_clean_email(reviewed_by))
+            )
+        user = conn.execute(select(users).where(users.c.email == request_row.email)).first()
+        updated_request = conn.execute(
+            select(upgrade_requests).where(upgrade_requests.c.request_id == request_id)
+        ).first()
+    return {
+        "requestId": updated_request.request_id,
+        "email": updated_request.email,
+        "status": updated_request.status,
+        "reviewedAt": _iso(updated_request.reviewed_at),
+        "reviewedBy": updated_request.reviewed_by,
+        "account": _user_dict(user, False),
+    }
+
+
 def add_task(
     title: str,
     payload: dict | None,
     priority: int = 0,
     files: list[dict] | None = None,
     pictures: list[dict] | None = None,
+    owner_email: str | None = None,
+    owner_sub: str | None = None,
+    owner_name: str | None = None,
 ) -> dict:
     """Create one task and return it.
 
@@ -907,6 +1096,16 @@ def add_task(
     now = _now()
     files = files if files is not None else (pictures or [])
     with db.get_engine().begin() as conn:
+        account = None
+        if owner_email:
+            account = _ensure_user_in_tx(conn, owner_email, owner_sub, owner_name)
+            if account.role == DEMO_ROLE and int(account.task_count or 0) >= DEMO_TASK_LIMIT:
+                pending = conn.execute(
+                    select(func.count())
+                    .select_from(upgrade_requests)
+                    .where(upgrade_requests.c.email == account.email, upgrade_requests.c.status == "pending")
+                ).scalar_one()
+                raise DemoLimitError(_user_dict(account, bool(pending)))
         conn.execute(
             insert(tasks).values(
                 task_id=task_id,
@@ -933,6 +1132,12 @@ def add_task(
                     data=item["data"],
                     created_at=now,
                 )
+            )
+        if account is not None:
+            conn.execute(
+                update(users)
+                .where(users.c.email == account.email)
+                .values(task_count=func.coalesce(users.c.task_count, 0) + 1, updated_at=now)
             )
     # Wake every parked agent now, so dispatch latency is the round trip rather than a poll
     # interval. Deliberately after the transaction commits: a waiter that woke early would claim
