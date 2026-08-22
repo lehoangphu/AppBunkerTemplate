@@ -2243,7 +2243,27 @@
   }
 
   let wakeLock = null;
+
+  // The native shell (mobileapp/timer) exposes a message handler so a running chain can hold the
+  // screen awake. This is not a nicety: the Screen Wake Lock API is not available inside an embedded
+  // WKWebView, so in the iOS app `navigator.wakeLock` is undefined and the branch below returns
+  // immediately — the screen would sleep part-way through a countdown, which for a timer is the one
+  // failure that matters. The handler is absent in every browser, so this is a no-op on the web.
+  function signalNativeWakeLock(on) {
+    try {
+      const bridge = window.webkit
+        && window.webkit.messageHandlers
+        && window.webkit.messageHandlers.timerNative;
+      if (bridge) {
+        bridge.postMessage({ type: "wakeLock", on: !!on });
+      }
+    } catch (_e) {
+      /* the shell is optional; never let its absence break a timer */
+    }
+  }
+
   async function acquireWakeLock() {
+    signalNativeWakeLock(true);
     if (!navigator.wakeLock || wakeLock) {
       return;
     }
@@ -2256,6 +2276,7 @@
   }
 
   function releaseWakeLock() {
+    signalNativeWakeLock(false);
     if (wakeLock) {
       try { wakeLock.release(); } catch (_e) { /* ignore */ }
       wakeLock = null;

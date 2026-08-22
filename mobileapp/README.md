@@ -18,3 +18,10 @@ does not fork it.
 | App | Folder | Platform | What it is |
 | --- | ------ | -------- | ---------- |
 | **AppBunker** | [`appbunker/`](appbunker) | Android (Kotlin) | WebView onto `www.appbunker.org` with native Google Sign-In into the site's shared session. |
+| **Timer** | [`timer/`](timer) | iOS (Swift) | WebView onto `/timer` with native Google Sign-In, and a screen held awake while a chain runs. |
+
+Both shells sign in through the same backend endpoint, `POST /auth/native`: Google refuses to run
+its OAuth consent screen in an embedded WebView on either platform, so each app signs in natively and
+hands the resulting ID token to the site, which sets the one shared session cookie. The endpoint
+accepts any of the project's own OAuth client ids as the token audience, because the platforms do not
+agree on which one they use — see `webapp/auth.py::_native_audiences`.

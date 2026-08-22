@@ -1,0 +1,18 @@
+# Xcode / XcodeGen
+# The project is generated from project.yml, so it is not tracked — regenerate with `xcodegen`.
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+build/
+.build/
+
+# Local build settings: client ids and the base URL. Copy Config.xcconfig.example to create it.
+Config.xcconfig
+
+# Swift Package Manager
+.swiftpm/
+Package.resolved
+
+# macOS
+.DS_Store

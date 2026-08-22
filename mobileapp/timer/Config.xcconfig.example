@@ -1,0 +1,33 @@
+// Build settings for the Timer iOS app. Copy to Config.xcconfig and fill in.
+//
+//     cp Config.xcconfig.example Config.xcconfig
+//
+// Config.xcconfig is git-ignored. Nothing here is a secret — an OAuth client id is public by
+// construction, and the iOS client has no client secret at all — but the values differ per Google
+// project, so they are configuration rather than source.
+
+// Where the app points. The deployed Timer app; override for a local server during development.
+//
+// `//` starts a comment in an xcconfig, which would silently truncate this to "https:" — so the
+// slashes are spliced back in from a variable. This is the same trap the reversed client id avoids
+// by having no slashes at all.
+SLASH = /
+TIMER_BASE_URL = https:$(SLASH)$(SLASH)appbunker.org/timer
+
+// The **iOS** OAuth client id, from Google Cloud Console -> Credentials -> OAuth client ID -> iOS.
+// The bundle id registered there must match PRODUCT_BUNDLE_IDENTIFIER (org.appbunker.timer).
+// This is the value the backend needs as GOOGLE_IOS_CLIENT_ID, because GIDSignIn addresses the ID
+// token to this client.
+GOOGLE_IOS_CLIENT_ID = 000000000000-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.apps.googleusercontent.com
+
+// The same value with its dot-separated components reversed — Google's redirect scheme.
+// For 000000000000-abc.apps.googleusercontent.com this is
+// com.googleusercontent.apps.000000000000-abc
+// Xcode splits on '//' inside a value, so a URL-looking string would be truncated; this one has no
+// slashes, which is why it can be written plainly here.
+GOOGLE_IOS_REVERSED_CLIENT_ID = com.googleusercontent.apps.000000000000-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+// The **web** OAuth client id — the same GOOGLE_CLIENT_ID the site uses. Passed to GIDSignIn as its
+// serverClientID so the sign-in also yields a server auth code addressed to the backend. The ID
+// token audience is still the iOS client above; see mobileapp/timer/README.md.
+GOOGLE_WEB_CLIENT_ID = 000000000000-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy.apps.googleusercontent.com
