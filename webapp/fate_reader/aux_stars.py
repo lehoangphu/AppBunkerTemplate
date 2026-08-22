@@ -126,16 +126,25 @@ in writing is a different thing from silence you can fall into.
 
 **What v1.1 deliberately did not do.** No star was added or removed (coverage stays 90/90), no
 Đại vận / Lưu niên was opened, no pairwise interaction rule was written, and **no miếu/hãm condition
-was introduced** — see :data:`BRIGHTNESS_DATA_UNAVAILABLE`, which now states that limit as data
-rather than leaving it as an unwritten gap. ``ROLES`` stays **global**: the five places where the
-sources genuinely read a star differently by palace are expressed through ``by_axis``, which already
-existed for exactly that, rather than by giving role five per-axis variants it has not earned.
+was introduced** — see :data:`BRIGHTNESS_DATA_UNAVAILABLE`, which stated that limit as data rather
+than leaving it as an unwritten gap. ``ROLES`` stays **global**: the five places where the sources
+genuinely read a star differently by palace are expressed through ``by_axis``, which already existed
+for exactly that, rather than by giving role five per-axis variants it has not earned.
+
+**What v1.2 then did.** It supplied the missing half. ``FR_AUX_POSITIONAL_STRENGTH_v1.0`` in
+:mod:`fate_reader.tuvi` grades the four stars §5.1 named, so the condition v1.1 could only *declare*
+can now be *stated*: :attr:`AuxStar.by_state` carries the conditioned expression halves, and Kình
+Dương's and Đà La's favourable side — withheld in v1.1 precisely because it could not be qualified —
+is published wherever the chart says which branch the star sits on, and stays withheld where it does
+not. ``core`` is never conditioned, both halves are required of every band, and nothing here decides
+whether a grade is good or bad.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import aux_star_positional as positional
 from . import domain_projection as dp
 from . import product_interpretation as pi
 from . import sources
@@ -270,22 +279,42 @@ def normalise_gender(value: str) -> str:
 
 # --- Miếu / hãm: a named data limit, deliberately not filled in -------------------------------------
 
-#: Why no auxiliary star here carries a brightness condition, stated so the gap is a declared limit
-#: rather than an oversight nobody wrote down. The sources read **Kình Dương, Đà La, Hỏa Tinh and
-#: Linh Tinh** very differently by position — miếu at tứ mộ for Kình–Đà, at Dần Ngọ Tuất for
-#: Hỏa–Linh — and lean on the favourable face at miếu, on the harmful one at hãm. The engine's
-#: brightness table (``tuvi.BRIGHTNESS_TABLE_ID``) holds **the fourteen chính tinh only**, so there is
-#: no canonical value to condition on. Inventing one would be a guess wearing a doctrine's clothes,
-#: which is worse than the gap, so the registry speaks one global meaning and *says* that it does.
+#: What the auxiliary brightness condition rests on, stated so its authority is visible rather than
+#: assumed. The sources read **Kình Dương, Đà La, Hỏa Tinh and Linh Tinh** very differently by
+#: position — miếu at tứ mộ for Kình–Đà, at Dần Ngọ Tuất for Hỏa–Linh — and lean on the favourable
+#: face at miếu, on the harmful one at hãm.
+#:
+#: v1.1 could not act on that: the engine's brightness table (``tuvi.BRIGHTNESS_TABLE_ID``) held
+#: **the fourteen chính tinh only**, so the registry spoke one global meaning and *said* that it did.
+#: v1.2 supplies ``tuvi.AUX_BRIGHTNESS_TABLE_ID`` for exactly these four. That table is deliberately
+#: **``SOURCE_PENDING`` and never ``LOCKED``**, and it is a separate table from the chính tinh one so
+#: that adopting it cannot quietly lower the provenance of the 168 cells already pinned to a named
+#: work. The condition is now stated; the authority behind it is still stated as what it is.
+BRIGHTNESS_DATA_AVAILABLE = (
+    "Nguồn đọc Kình Dương, Đà La, Hỏa Tinh và Linh Tinh nặng nhẹ khác nhau theo miếu/hãm. Bảng độ "
+    "sáng phụ tinh của sản phẩm (SOURCE_PENDING, không khóa nguồn) chấm bốn sao này, nên registry "
+    "điều kiện hóa hai vế biểu hiện theo vị trí — nghĩa nền thì không đổi theo vị trí.")
+
+#: Kept under its old name so nothing that cites the v1.1 limit silently loses its referent. It
+#: describes the state the registry was in, and is no longer what the registry does.
 BRIGHTNESS_DATA_UNAVAILABLE = (
     "Nguồn đọc Kình Dương, Đà La, Hỏa Tinh và Linh Tinh nặng nhẹ khác nhau theo miếu/hãm. Bảng độ "
     "sáng của engine chỉ có cho chính tinh, nên registry này không điều kiện hóa theo vị trí và "
     "phát ngôn một nghĩa chung — đây là hạn chế dữ liệu đã khai, không phải một lựa chọn luận giải.")
 
-#: The boundary line the four brightness-conditioned stars carry, so a reader of the sentence sees
-#: the limit at the same time as the sentence rather than in a document they will never open.
-BRIGHTNESS_BOUNDARY = ("Nguồn đọc sao này nặng nhẹ khác nhau theo miếu hãm; bảng độ sáng hiện chỉ "
-                       "có cho chính tinh, nên câu ở đây nói ở mức chung cho mọi vị trí.")
+#: The boundary line the four brightness-conditioned stars carry when the caller does **not** know
+#: the position, so a reader of the sentence sees the limit at the same time as the sentence rather
+#: than in a document they will never open.
+BRIGHTNESS_BOUNDARY = ("Nguồn đọc sao này nặng nhẹ khác nhau theo miếu hãm; lá số ở đây chưa cho "
+                       "biết vị trí, nên câu này nói ở mức chung cho mọi vị trí.")
+
+#: The same boundary once the position **is** known and the sentence was conditioned on it. It is a
+#: separate constant rather than a rewrite because both states are real and they say opposite
+#: things: leaving the unconditional wording in a conditioned paragraph tells the reader the grade
+#: could not be applied, in the one sentence that just applied it.
+BRIGHTNESS_BOUNDARY_GRADED = (
+    "Mức sáng ở đây nói về cách biểu hiện mạnh hay khó, không phải tốt hay xấu, và không suy ra một "
+    "sự việc đã định trước.")
 
 #: The four the sources condition on brightness. Named as data so :func:`selftest` can prove each one
 #: actually carries the boundary — a limitation that is documented in a docstring and absent from the
@@ -394,6 +423,19 @@ class AuxStar:
     #: Why only one expression side is published. Required when one is missing, and refused when both
     #: are present — a one-sided star must say which half the source declined to give it.
     one_sided_reason: str = ""
+    #: Per-**positional-state** override of the two expression halves, keyed by the brightness band
+    #: (:data:`fate_reader.product_interpretation.BRIGHTNESS_BANDS`) → ``(favourable, difficult)``.
+    #:
+    #: Only the four stars :mod:`fate_reader.aux_star_positional` adopts carry this, and it exists
+    #: to remove an over-claim rather than to add detail: doctrine grants Kình Dương's *"quyết
+    #: đoán, dám cắt phần thừa"* **conditionally on position**, and until there was a table this
+    #: registry printed it unconditionally on every chart.
+    #:
+    #: ``core`` is deliberately **not** conditioned. The star's base meaning is the same star at
+    #: every branch; what moves is how cleanly and at what cost that meaning comes out. Conditioning
+    #: the core would make Kình Dương at Thìn a different star from Kình Dương at Tý, which is not
+    #: what a độ sáng grade says.
+    by_state: dict[str, tuple[str, str]] = field(default_factory=dict)
     doctrine: str = DOCTRINE_COMMON
     #: How far the published sentence stands from what the named source states. Required of every
     #: star that speaks, so the honest answer is a value rather than an omission.
@@ -477,6 +519,16 @@ class AuxStar:
             raise RegistryError(f"{self.name}: chỉ sao INTERPRETABLE mới có chiếu theo trục")
         if self.status != STATUS_INTERPRETABLE and self.native_axes:
             raise RegistryError(f"{self.name}: chỉ sao INTERPRETABLE mới khai trục bản địa")
+        if self.by_state:
+            if self.status != STATUS_INTERPRETABLE or self.owner:
+                raise RegistryError(f"{self.name}: chỉ sao INTERPRETABLE mới điều kiện theo vị trí")
+            for band, pair in self.by_state.items():
+                if band not in pi.BRIGHTNESS_BANDS:
+                    raise RegistryError(f"{self.name}: mức sáng {band!r} ngoài từ vựng đã có")
+                if len(pair) != 2 or not all(str(text).strip() for text in pair):
+                    # The same rule as the unconditional pair, for the same reason: a band that
+                    # names only the use or only the cost is the half-reading this registry refuses.
+                    raise RegistryError(f"{self.name}: mức sáng {band} thiếu một trong hai mặt")
         if self.status == STATUS_CONTEXT_ONLY and self.role != ROLE_CONTEXT:
             raise RegistryError(f"{self.name}: CONTEXT_ONLY phải mang vai trò CONTEXT")
         # A permission list that already contains every axis permits nothing — it reads like a
@@ -502,6 +554,19 @@ class AuxStar:
 
     def all_text(self) -> tuple[str, ...]:
         """Every string this entry can put in front of a reader."""
+        return (*self.unconditional_text(),
+                *(text for pair in self.by_state.values() for text in pair))
+
+    def unconditional_text(self) -> tuple[str, ...]:
+        """Every string this entry can publish **without knowing the star's position**.
+
+        The distinction is not cosmetic and it is the whole of :data:`RETIRED_CLAUSES`. The
+        provenance audit's §5.1 finding against Kình Dương, Đà La, Hỏa Tinh and Linh Tinh was not
+        *"this clause is ungrounded"* — it was *"this clause is printed **vô điều kiện** for a
+        proposition the sources grant **có điều kiện**"*. A clause retracted for missing its
+        condition is permitted again the moment the condition can be stated, and only then, so the
+        regression guard reads this surface and never :attr:`by_state`.
+        """
         return (self.core, self.favourable, self.difficult, *self.boundaries,
                 *(text for reading in self.by_axis.values() if reading is not None
                   for text in reading.texts()),
@@ -566,6 +631,9 @@ class AuxStar:
                               {"core": reading.core, "favourable": reading.favourable,
                                "difficult": reading.difficult})
                        for axis, reading in self.by_axis.items()},
+            "byState": {band: {"favourable": pair[0], "difficult": pair[1]}
+                        for band, pair in self.by_state.items()},
+            "positionalState": positional.state_of(self.name),
             "nativeAxes": list(self.native_axes),
             "gender": self.gender,
             "weight": self.weight,
@@ -625,12 +693,13 @@ _NOT_HEALTH: tuple[str, ...] = (_SELF_AXIS, _CAREER, _WEALTH, _FAMILY)
 def _interpretable(name, group, role, dims, core, favourable, difficult, boundaries,
                    by_axis=None, weight=50, doctrine=DOCTRINE_COMMON, note="",
                    fidelity=FIDELITY_PRODUCT_ABSTRACTION, native_axes=(), gender="",
-                   one_sided_reason="") -> AuxStar:
+                   one_sided_reason="", by_state=None) -> AuxStar:
     return AuxStar(name=name, group=group, role=role, status=STATUS_INTERPRETABLE,
                    dimensions=dims, core=core, favourable=favourable, difficult=difficult,
                    boundaries=boundaries, by_axis=dict(by_axis or {}), doctrine=doctrine,
                    fidelity=fidelity, native_axes=tuple(native_axes), gender=gender,
-                   one_sided_reason=one_sided_reason, weight=weight, note=note)
+                   one_sided_reason=one_sided_reason, weight=weight, note=note,
+                   by_state=dict(by_state or {}))
 
 
 def _withheld(name, group, status, note, role=ROLE_CONTEXT, doctrine=DOCTRINE_NONE,
@@ -701,9 +770,21 @@ _TRO_SAT: tuple[AuxStar, ...] = (
              "nói thẳng.",
              difficult="dễ để lại vết ở chỗ vừa nói rõ, và phần hàn lại cần lâu hơn phần nói")},
         one_sided_reason=(
-            "Nguồn có cấp cho Kình Dương nét quyết đoán, nhưng cấp theo điều kiện miếu/hãm. Bảng "
-            "độ sáng của engine chỉ có cho chính tinh, nên vế thuận ở đây sẽ là một mệnh đề có "
-            "điều kiện đang được phát ngôn vô điều kiện; registry giữ nó lại thay vì làm thế."),
+            "Nguồn có cấp cho Kình Dương nét quyết đoán, nhưng cấp theo điều kiện miếu/hãm. Khi lá "
+            "số không cho biết vị trí, vế thuận ở đây sẽ là một mệnh đề có điều kiện đang được phát "
+            "ngôn vô điều kiện; registry giữ nó lại thay vì làm thế."),
+        # Miếu ở tứ mộ, hãm ở tứ chính — hai mức, và tám ô của sao này chia trọn vào đó. Đây chính
+        # là điều kiện mà ``one_sided_reason`` ở trên nói tới: khi biết vị trí thì vế thuận được
+        # phát ngôn *kèm* điều kiện, chứ không phải được phát ngôn vô điều kiện.
+        by_state={
+            "STRONG": ("quyết đoán, dám cắt phần thừa và dám chịu phần khó; cạnh sắc ấy nhắm được "
+                       "vào đúng chỗ cần cắt",
+                       "vì nhắm được nên cũng dễ dùng quá tay, và chỗ va thường nằm ngay chỗ đã cố "
+                       "ý đi thẳng"),
+            "WEAK": ("chỗ vướng chỉ đúng phần cần rèn, và cách xử lý học được ở đây thường bền hơn",
+                     "cạnh sắc khó nhắm nên hay va vào chỗ không định va, và tốn thêm một lượt để "
+                     "gỡ"),
+        },
         weight=100),
     _interpretable(
         "Đà La", _G_TRO, ROLE_PRESSURE, (_FRICTION, _EFFORT),
@@ -716,8 +797,14 @@ _TRO_SAT: tuple[AuxStar, ...] = (
              "Nền sức khỏe có phần trì: cái khó ít khi cấp, nhưng lâu tan và hay quay lại.",
              difficult="dễ để một chỗ vướng kéo dài tới mức thành nếp")},
         one_sided_reason=(
-            "Nguồn đọc Đà La ở trì trệ, dây dưa và ám hại ngầm, và gần như không cấp cho sao này "
-            "một mặt thuận. Vế thuận cũ là khung bền bỉ do sản phẩm đọc thêm vào."),
+            "Nguồn đọc Đà La ở trì trệ, dây dưa và ám hại ngầm, và chỉ cấp mặt thuận theo điều kiện "
+            "miếu/hãm. Khi lá số không cho biết vị trí, registry giữ vế thuận lại."),
+        by_state={
+            "STRONG": ("độ ì thành sức bền: phần dai thì giữ được tới cùng và ít bị lung lay",
+                       "vì giữ được nên cũng dễ giữ cả phần đáng bỏ, và chỗ chậm dần thành nếp"),
+            "WEAK": ("phần vướng chỉ ra đúng chỗ cần dọn, và cách gỡ đã học thì dùng lại được",
+                     "dễ dây dưa ở khúc giữa, nên cùng một phần đó tốn thêm một lượt mới xong"),
+        },
         fidelity=_SS,
         weight=100),
     _interpretable(
@@ -855,6 +942,15 @@ _TRO_SAT: tuple[AuxStar, ...] = (
              "lại nói tiếp.",
              "nói ra ngay nên ít chuyện tồn đọng lâu",
              "dễ để một lần nóng làm hỏng phần đã dựng lâu")},
+        # Ba mức, vì bảng chấm hỏa/linh theo tam hợp cục nên có cả ô bình hòa.
+        by_state={
+            "STRONG": ("nhịp mạnh ấy mở được thế bí, và cái đà tạo ra thường đủ để đi tiếp",
+                       "vì bốc mạnh nên đoạn hạ cũng rõ, và phần chưa kịp nguội dễ va vào lượt kế"),
+            "NEUTRAL": ("nhịp bốc vừa phải nên còn chỗ chủ động chọn lúc dùng",
+                        "vì không nổi bật nên phải cố ý mới thành đà; để tự nhiên thì tắt sớm"),
+            "WEAK": ("vì phải xoay xở nên cách giữ nhịp học được ở đây thường kỹ hơn",
+                     "đà lên khó thành, dễ đốt sức ở đoạn đầu rồi hụt đúng đoạn cần"),
+        },
         fidelity=_SS,
         weight=100),
     _interpretable(
@@ -873,6 +969,14 @@ _TRO_SAT: tuple[AuxStar, ...] = (
              "biết muộn.",
              "giữ được hòa khí trong lúc bên trong đang căng",
              "dễ để phần chưa nói tích lại tới mức khó gỡ bằng một lần nói")},
+        by_state={
+            "STRONG": ("phần đọng lại thành sức ngầm: giữ được lâu mà không cần phô ra",
+                       "vì giữ được nên cái căng cũng lâu tan, và người ngoài biết muộn hơn"),
+            "NEUTRAL": ("mức đọng vừa phải nên còn kịp nói ra trước khi nó thành nếp",
+                        "vì không rõ nên dễ bị bỏ qua; phải chủ ý mới thấy phần đang tích"),
+            "WEAK": ("chỗ âm ỉ chỉ đúng phần cần nói ra, và một khi đã nói thì gỡ được nhanh",
+                     "phần chưa nói ra tích dày hơn, nên cái khó lâu tan và hay trở lại"),
+        },
         fidelity=_SS,
         weight=100),
     _interpretable(
@@ -1526,6 +1630,13 @@ class AuxStarReading:
     #: Why fewer than two expression sides are present, in one line. Empty when both are.
     expression_note: str = ""
     weight: int = 50
+    #: The độ sáng word this reading was conditioned on (``Miếu`` … ``Hãm``), or ``""``.
+    grade: str = ""
+    #: The band that word falls in (``STRONG`` / ``NEUTRAL`` / ``WEAK``), or ``""``.
+    band: str = ""
+    #: True when the two expression halves came from :attr:`AuxStar.by_state` rather than the base
+    #: pair. Reported so a reader — and a reviewer — can tell a conditioned line from a global one.
+    conditioned: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -1535,6 +1646,7 @@ class AuxStarReading:
             "expressionNote": self.expression_note,
             "boundaries": list(self.boundaries), "dimensions": list(self.dimensions),
             "projectionKind": self.projection_kind, "weight": self.weight,
+            "grade": self.grade, "band": self.band, "conditioned": self.conditioned,
         }
 
 
@@ -1580,13 +1692,32 @@ def _project(text: str, axis_id: str) -> str:
 _MISSING = object()
 
 
-def _resolve(name: str, palace: str, gender: str = "") -> tuple["AuxStarReading | None", str]:
+def _resolve(name: str, palace: str, gender: str = "",
+             grade: str = "") -> tuple["AuxStarReading | None", str]:
     """``(reading, silence reason)``. Exactly one of the two is meaningful.
 
     Kept as one function on purpose: :func:`for_palace` and :func:`silence_reason` must never be able
     to disagree about *why* a star is quiet, and two implementations of the same ladder is how they
     would. The renderer asks the second question so it can say "the sources read Cô Thần for a male
     chart" instead of "no licensed reading for this domain", which is true of neither.
+
+    ``grade`` is the star's độ sáng word at the branch it sits on, as
+    :func:`fate_reader.tuvi.aux_brightness` gives it. It reaches only the two **expression** halves:
+    passing it changes *how* the star's tendency is said to come out, never *what* the star means.
+
+    The precedence between a positional half and a written domain half is the load-bearing decision
+    here, and it runs **written domain half > positional half > projected generic half**. A written
+    ``by_axis`` half is the star's tendency *re-read for this domain* by hand; a positional half is
+    the same tendency conditioned on strength but still generic. Letting the grade overwrite the
+    domain sentence would trade a domain-correct line for a projected one, which is the exact defect
+    the ``native_axes`` permission exists to stop — so the grade fills what the ladder left empty and
+    never displaces what somebody wrote.
+
+    That ordering is also what finally publishes Kình Dương's and Đà La's favourable half. Both were
+    withheld (see their ``one_sided_reason``) precisely because doctrine grants it *conditionally on
+    miếu/hãm* and the engine had a độ sáng table for chính tinh only. It now has one for these four,
+    so the half is published exactly where the condition can be stated — and stays withheld where the
+    caller does not know the position.
     """
     star = get(name)
     if star is None:
@@ -1632,6 +1763,30 @@ def _resolve(name: str, palace: str, gender: str = "") -> tuple["AuxStarReading 
     if not core:
         return None, SILENCE_LEAKED
 
+    band = pi.brightness_band(grade) if grade else ""
+    pair = star.by_state.get(band) if band else None
+    conditioned = False
+    if pair:
+        # Precedence, per the docstring: a *written domain* half stands; a *projected generic* half
+        # gives way. Both are "non-empty text in the slot", so the distinction is which branch of the
+        # ladder above produced it — `kind` records exactly that. Getting this backwards is not a
+        # small error: keeping the generic half would leave Miếu and Hãm printing the *same* cost
+        # sentence, i.e. a grade that visibly changes nothing, which is worse than not naming it.
+        domain_written = kind == dp.KIND_SEMANTIC
+        moved = (_project(pair[0], axis_id), _project(pair[1], axis_id))
+        if moved[0] and not (domain_written and favourable):
+            favourable, conditioned = moved[0], True
+        if moved[1] and not (domain_written and difficult):
+            difficult, conditioned = moved[1], True
+    if conditioned:
+        # The unconditional caveat is now false in this reading's own paragraph: it says the độ sáng
+        # table exists for chính tinh only, and this line was just conditioned on one. Leaving it in
+        # would have the reader told the condition cannot be stated in the sentence that states it.
+        boundaries = tuple(BRIGHTNESS_BOUNDARY_GRADED if b == BRIGHTNESS_BOUNDARY else b
+                           for b in star.boundaries)
+    else:
+        boundaries = star.boundaries
+
     from . import product_synthesis as ps  # noqa: PLC0415 — lazy: product_synthesis is heavy.
 
     return AuxStarReading(
@@ -1644,15 +1799,19 @@ def _resolve(name: str, palace: str, gender: str = "") -> tuple["AuxStarReading 
         core=core,
         favourable=favourable,
         difficult=difficult,
-        boundaries=star.boundaries,
+        boundaries=boundaries,
         dimensions=star.dimensions,
         projection_kind=kind,
         expression_note=note if not (favourable and difficult) else "",
         weight=star.weight,
+        grade=grade,
+        band=band,
+        conditioned=conditioned,
     ), SILENCE_NONE
 
 
-def for_palace(name: str, palace: str, gender: str = "") -> AuxStarReading | None:
+def for_palace(name: str, palace: str, gender: str = "",
+               grade: str = "") -> AuxStarReading | None:
     """The star's reading at one palace, or ``None`` when nothing is licensed there.
 
     ``None`` is returned for eight separate reasons and every one of them is correct; they are named
@@ -1664,7 +1823,7 @@ def for_palace(name: str, palace: str, gender: str = "") -> AuxStarReading | Non
     ``native_axes`` may reach the rest only through a written ``by_axis`` reading, and where none
     exists the honest output is nothing at all.
     """
-    return _resolve(name, palace, gender)[0]
+    return _resolve(name, palace, gender, grade)[0]
 
 
 def silence_reason(name: str, palace: str, gender: str = "") -> str:
@@ -1852,6 +2011,16 @@ def manifest() -> dict:
 #: guard**, not as history: every one was a reasonable sentence, which is exactly why a later edit
 #: would put it back without noticing. A finding that is only recorded in a document is a finding
 #: with nothing standing behind it.
+#:
+#: The guard reads :meth:`AuxStar.unconditional_text`, not :meth:`AuxStar.all_text`, and the reason
+#: is the audit's own wording. Two different findings are collapsed in this list. Most entries are
+#: clauses with **no doctrinal basis at all** (Địa Không's *"nhìn thoáng, ít bám chấp"* re-reads 空
+#: as Buddhist non-attachment, which Tử Vi does not say) — those may never come back in any form.
+#: But the four brightness-conditioned stars were faulted under §5.1 for something else entirely:
+#: the clause is *"in vô điều kiện cho một mệnh đề mà nguồn chỉ cấp có điều kiện"*. For those, the
+#: condition — not the clause — is what was missing, so publishing the clause inside
+#: :attr:`AuxStar.by_state` is the audit's prescribed repair rather than a regression, and
+#: :func:`selftest` checks that it is only ever done for a star whose độ sáng table was adopted.
 RETIRED_CLAUSES: tuple[tuple[str, str], ...] = (
     ("Địa Không", "nhìn thoáng, ít bám chấp"),
     ("Địa Kiếp", "bền hơn sau mỗi lần hao"),
@@ -1885,9 +2054,18 @@ def selftest() -> list[str]:
         if entry is None:
             problems.append(f"{star_name}: mệnh đề đã rút mà sao không còn trong registry")
             continue
-        if any(fragment in text.casefold() for text in entry.all_text() if text):
+        if any(fragment in text.casefold() for text in entry.unconditional_text() if text):
             problems.append(
                 f"{star_name}: mệnh đề đã rút theo audit quay lại: {fragment!r}")
+        # …and the one place it *may* come back: conditioned on a position the engine can actually
+        # read. Without this second half the narrowing above would be a hole rather than a rule —
+        # any retired clause could return simply by being moved into ``by_state``.
+        if any(fragment in text.casefold()
+               for pair in entry.by_state.values() for text in pair if text) \
+                and not positional.is_adopted(star_name):
+            problems.append(
+                f"{star_name}: mệnh đề đã rút quay lại theo vị trí mà audit chưa nhận bảng độ sáng: "
+                f"{fragment!r}")
 
     for name in BRIGHTNESS_CONDITIONED:
         entry = REGISTRY.get(name)
@@ -1908,6 +2086,25 @@ def selftest() -> list[str]:
             for axis_id in dp.AXIS_IDS:
                 if text and dp.leaks(text, axis_id):
                     problems.append(f"{name}: mặt biểu hiện rò từ vựng {axis_id}: {text[:48]}")
+        # A conditioned pair is rendered exactly where the base pair is, so it obeys exactly the
+        # same rules — and one more: the bands it declares must be the bands the adopted table can
+        # actually produce for this star. A band that can never fire is an unreachable sentence
+        # nobody will ever find wrong, and a band that fires with nothing written falls silently
+        # back to the unconditional text this whole change exists to stop printing.
+        for band, pair in star.by_state.items():
+            for text in pair:
+                for axis_id in dp.AXIS_IDS:
+                    if dp.leaks(text, axis_id):
+                        problems.append(
+                            f"{name} [{band}]: mặt biểu hiện rò từ vựng {axis_id}: {text[:48]}")
+        if star.by_state and not positional.is_adopted(name):
+            problems.append(f"{name}: điều kiện theo vị trí nhưng audit chưa nhận sao này")
+        want_bands = {pi.brightness_band(word)
+                      for word in tuvi.aux_brightness_table().get(name, {}).values()}
+        want_bands.discard("")
+        if want_bands != set(star.by_state):
+            problems.append(
+                f"{name}: mức sáng khai {sorted(star.by_state)} lệch bảng {sorted(want_bands)}")
         # A boundary is rendered verbatim in every axis, so it may not carry any domain's vocabulary.
         for boundary in star.boundaries:
             if dp.is_placeholder(boundary):

@@ -204,6 +204,17 @@ TPL_AUX_BOTH_SIDES = "Khi biểu hiện thuận, {star} nghiêng về {favourabl
 TPL_AUX_ONE_SIDE_FAVOURABLE = "Khi biểu hiện thuận, {star} nghiêng về {favourable}."
 TPL_AUX_ONE_SIDE_DIFFICULT = "Khi lệch, {star} nghiêng về {difficult}."
 TPL_AUX_ONE_SIDE_REASON = "Chỉ nêu một mặt của {star}: {reason}"
+#: The same line for a star the auxiliary độ sáng table grades, with the grade named.
+#:
+#: The grade is said out loud rather than folded silently into the wording, for the reason the whole
+#: change exists: this pair used to be printed unconditionally for a proposition doctrine grants
+#: only conditionally, and a reader who cannot see the condition has no way to tell a conditioned
+#: reading from a global one. The §25 caveat travels **in the same sentence** as the grade — not in
+#: a footnote — because "Hãm" read on its own is exactly the flattening this app refuses, and a
+#: caveat one line away is a caveat the eye skips.
+TPL_AUX_BOTH_SIDES_STATE = (
+    "Ở vị trí này, {star} ở mức {grade} — mức sáng nói về cách biểu hiện, không phải tốt hay xấu. "
+    "Khi biểu hiện thuận, {star} nghiêng về {favourable}; khi lệch, {difficult}.")
 #: What a named star does **not** license. Rendered rather than merely stored, because a boundary the
 #: reader never sees is a boundary the reader supplies themselves.
 #:
@@ -262,7 +273,8 @@ PALACE_TEMPLATES: tuple[str, ...] = (
     TPL_EMBEDDING, TPL_STRUCTURE_CHART,
     TPL_SUPPORT_STARS, TPL_SUPPORT_SYNTHESIS, TPL_SUPPORT_NATURE,
     TPL_PRESSURE_STARS, TPL_PRESSURE_SYNTHESIS, TPL_PRESSURE_NATURE, TPL_MINOR_STAR_NOTE,
-    TPL_AUX_MEANING, TPL_AUX_BOTH_SIDES, TPL_AUX_BOUNDARY, TPL_AUX_BOARD_FACT,
+    TPL_AUX_MEANING, TPL_AUX_BOTH_SIDES, TPL_AUX_BOTH_SIDES_STATE, TPL_AUX_BOUNDARY,
+    TPL_AUX_BOARD_FACT,
     TPL_AUX_ONE_SIDE_FAVOURABLE, TPL_AUX_ONE_SIDE_DIFFICULT, TPL_AUX_ONE_SIDE_REASON,
     TPL_AUX_NOT_IN_DOMAIN, TPL_AUX_NOT_FOR_GENDER,
     TPL_MODIFIER_ON_CORE, TPL_MODIFIER_NO_CORE, TPL_MODIFIER_NOT_THESIS,
@@ -458,6 +470,23 @@ def _gender_of(chart: dict) -> str:
     return ax.normalise_gender(str(chart.get("gender", "") or ""))
 
 
+def aux_star_grades(chart: dict, palace: str) -> dict[str, str]:
+    """``{star name: độ sáng word}`` for the auxiliary stars at ``palace`` that carry one.
+
+    Almost always empty, and that is correct: :mod:`fate_reader.aux_star_positional` grades four of
+    the engine's ninety auxiliary stars, because those are the four whose doctrine is both real and
+    agreed. Read off the chart the engine built rather than recomputed here — the grade is a fact
+    about the board, and a second derivation of it is a second answer waiting to disagree.
+    """
+    out: dict[str, str] = {}
+    for star in _palace_dict(chart, palace).get("stars") or []:
+        name = _clean(str(star.get("name") or ""))
+        grade = str(star.get("bright") or "")
+        if name and grade and str(star.get("kind") or "") != "chính":
+            out[name] = grade
+    return out
+
+
 def _aux_lines(chart: dict, palace: str, names, *, with_both_sides: bool = True
                ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...],
                           tuple[str, ...]]:
@@ -479,8 +508,10 @@ def _aux_lines(chart: dict, palace: str, names, *, with_both_sides: bool = True
     withheld: list[str] = []
     not_in_domain: list[str] = []
     not_for_gender: list[str] = []
+    grades = aux_star_grades(chart, palace)
     for name in names:
-        reading, reason = ax._resolve(name, palace, gender)  # noqa: SLF001 — the paired accessor
+        reading, reason = ax._resolve(name, palace, gender,  # noqa: SLF001 — the paired accessor
+                                      grades.get(name, ""))
         if reading is not None:
             readings.append(reading)
             continue
@@ -519,8 +550,10 @@ def _expression_lines(reading) -> list[str]:
     a hole.
     """
     if reading.favourable and reading.difficult:
-        return [TPL_AUX_BOTH_SIDES.format(star=reading.name, favourable=reading.favourable,
-                                          difficult=reading.difficult)]
+        template = TPL_AUX_BOTH_SIDES_STATE if reading.conditioned else TPL_AUX_BOTH_SIDES
+        return [template.format(star=reading.name, grade=reading.grade,
+                                favourable=reading.favourable,
+                                difficult=reading.difficult)]
     lines: list[str] = []
     if reading.favourable:
         lines.append(TPL_AUX_ONE_SIDE_FAVOURABLE.format(star=reading.name,
@@ -803,6 +836,7 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
 def selftest() -> list[str]:
     """Cheap invariants, for the check suite. Returns a list of problems; empty means healthy."""
     from . import causal_guard as cg  # noqa: PLC0415 — only the audit path needs it
+    from . import tuvi  # noqa: PLC0415 — only the audit path needs the độ sáng table
 
     problems: list[str] = []
     for title in BLOCK_TITLES:
@@ -825,19 +859,25 @@ def selftest() -> list[str]:
     # hạn luận giải" contains ``giải``, a RESOLVES verb, and turned every boundary into a causal
     # claim while the registry's own scan — which did not know the stem — reported clean.
     for name, entry in ax.REGISTRY.items():
+        # Every band the star can be read at, not just the unconditional one: a conditioned pair is
+        # rendered under a *different* stem (TPL_AUX_BOTH_SIDES_STATE), and this whole block exists
+        # because a stem the scan did not know about is how 375 boundaries went unchecked once.
+        grades = [""] + sorted(tuvi.aux_brightness_table().get(name, {}).values())
         for palace in ps.PALACE_FRAME:
             for gender in ("", *ax.GENDERS):
-                reading = ax.for_palace(name, palace, gender)
-                if reading is None:
-                    continue
-                lines = [TPL_AUX_MEANING.format(star=name, domain=reading.domain,
-                                                meaning=reading.core)]
-                lines.extend(_expression_lines(reading))
-                lines.extend(TPL_AUX_BOUNDARY.format(boundary=b) for b in reading.boundaries)
-                for line in lines:
-                    if cg.claims(line, strict=True):
-                        problems.append(
-                            f"{name} @ {palace}: câu đã dựng mang tương tác nhân quả")
+                for grade in grades:
+                    reading = ax.for_palace(name, palace, gender, grade)
+                    if reading is None:
+                        continue
+                    lines = [TPL_AUX_MEANING.format(star=name, domain=reading.domain,
+                                                    meaning=reading.core)]
+                    lines.extend(_expression_lines(reading))
+                    lines.extend(TPL_AUX_BOUNDARY.format(boundary=b) for b in reading.boundaries)
+                    for line in lines:
+                        if cg.claims(line, strict=True):
+                            problems.append(
+                                f"{name} @ {palace} [{grade or 'không mức'}]: "
+                                f"câu đã dựng mang tương tác nhân quả")
         if entry.status == ax.STATUS_CONTEXT_ONLY and entry.note:
             line = TPL_AUX_BOARD_FACT.format(star=name, reason=entry.note)
             if cg.claims(line, strict=True):
