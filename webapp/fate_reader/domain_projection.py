@@ -844,16 +844,26 @@ KIND_WITHHELD = "withheld"
 
 def project_sentence(text: str, axis_id: str, *, domain_agnostic: bool,
                      dimensions: tuple[str, ...] = (),
-                     methodology_test=None) -> tuple[str | None, str]:
+                     methodology_test=None,
+                     require_domain: bool = False) -> tuple[str | None, str]:
     """``(rendered_text_or_None, kind)`` for one approved sentence read into one axis.
 
     ``domain_agnostic`` is the gate, and it is the whole contract: a rule that declared a topic wrote
     its sentence *for* that topic and is passed through untouched, while a rule that declared none
     wrote a placeholder and may not reach a reader until this function has given it a domain.
 
-    ``None`` means withhold. Three things produce it, and all three are better than the alternative:
-    an explicit ``None`` in :data:`PROJECTION`, a dimension the target domain excludes, and — as the
-    last line rather than the first — a leak the table did not anticipate.
+    ``require_domain`` is the third case, and it exists because a sentence can be *neither*. A rule
+    that declared a topic but is being read on a **different** axis — which is what happens when a
+    resident chính tinh is rebuilt at a non-Mệnh palace — wrote its sentence for somewhere else. For
+    those, "the table had nothing to say and the sentence has no placeholder" must mean **withhold**,
+    not "pass it through": passing it through is how *"Giao tiếp linh hoạt, dễ tạo quan hệ rộng"*
+    reached the health card. Withholding here is not a missing doctrine, it is declining to publish a
+    sentence in a domain nobody wrote it for.
+
+    ``None`` means withhold. Four things produce it, and all four are better than the alternative:
+    an explicit ``None`` in :data:`PROJECTION`, a dimension the target domain excludes, a leak the
+    table did not anticipate, and — with ``require_domain`` — a cross-axis sentence the table could
+    not translate at all.
     """
     raw = (text or "").strip()
     if not raw:
@@ -889,6 +899,8 @@ def project_sentence(text: str, axis_id: str, *, domain_agnostic: bool,
         # that — so reaching it means a rule was added without a projection, and dropping the
         # sentence is the safe half of the answer while the check is the loud half.
         return None, KIND_WITHHELD
+    if require_domain and kind == KIND_VERBATIM:
+        return None, KIND_WITHHELD
     return moved, kind
 
 
@@ -896,7 +908,8 @@ def project_expressions(texts, axis_id: str, *, domain_agnostic: bool,
                         source: str = "", rule_id: str = "",
                         dimensions: tuple[str, ...] = (),
                         claim_ids: tuple[str, ...] = (),
-                        methodology_test=None
+                        methodology_test=None,
+                        require_domain: bool = False
                         ) -> tuple[tuple[str, ...], DomainInterpretationProjection | None]:
     """Project a rule's expressions into one axis, with the record that licenses the result."""
     kept: list[str] = []
@@ -905,7 +918,8 @@ def project_expressions(texts, axis_id: str, *, domain_agnostic: bool,
     for text in texts:
         rendered, kind = project_sentence(text, axis_id, domain_agnostic=domain_agnostic,
                                           dimensions=dimensions,
-                                          methodology_test=methodology_test)
+                                          methodology_test=methodology_test,
+                                          require_domain=require_domain)
         kinds.add(kind)
         if rendered is None:
             withheld = True

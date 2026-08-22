@@ -181,20 +181,46 @@ def _readable(items) -> tuple[str, ...]:
 # without being given one.
 
 
-def _is_domain_agnostic(firing: pi.Firing) -> bool:
-    """True when this firing's rule declared no topic, so its wording carries no domain."""
-    return not tuple(firing.rule.topic_ids)
+def _rule_axes(rule) -> set[str]:
+    """The axes a rule's own topics belong to. Empty when the rule declared no topic."""
+    return {dp.AXIS_FOR_TOPIC.get(t, "") for t in tuple(rule.topic_ids)} - {""}
+
+
+def _is_domain_agnostic(firing: pi.Firing, axis_id: str = "") -> bool:
+    """True when this firing's wording carries no domain **of the axis now reading it**.
+
+    Two cases, and conflating them is what put personality sentences on the health card.
+
+    A rule that declared *no* topic wrote a placeholder and has always been projected. A rule that
+    declared one wrote its sentence *for* that topic — so it is passed through verbatim, which is
+    right for as long as the rule is only ever read inside its own topic. That assumption stopped
+    holding when :func:`fate_reader.synthesis_roles.domain_core_firings` began rebuilding
+    ``PR_STAR_AT_MENH_*`` at non-Mệnh palaces so every domain could see its resident structure. The
+    rebuild is correct; what was missed is that the sentence then arrives in an axis nobody wrote it
+    for, and the verbatim short-circuit published it there unchanged — *"Giao tiếp linh hoạt, dễ tạo
+    quan hệ rộng"* under **2.5 Sức khỏe**.
+
+    So the question is not "did this rule declare a topic" but "is this rule speaking inside its own
+    domain **here**". Off its own axis it is treated exactly like a placeholder rule: the projection
+    layer must give it this domain, or it is withheld.
+    """
+    axes = _rule_axes(firing.rule)
+    if not axes:
+        return True
+    return bool(axis_id) and axis_id not in axes
 
 
 def _project(texts, firing: pi.Firing, axis_id: str, sink: list | None = None) -> tuple[str, ...]:
     """Project one firing's expressions into ``axis_id``, recording the projection in ``sink``."""
+    cross_axis = bool(_rule_axes(firing.rule)) and _is_domain_agnostic(firing, axis_id)
     kept, record = dp.project_expressions(
         texts, axis_id,
-        domain_agnostic=_is_domain_agnostic(firing),
+        domain_agnostic=_is_domain_agnostic(firing, axis_id),
         source=firing.rule_id,
         rule_id=firing.rule_id,
         dimensions=tuple(firing.rule.dimensions),
         methodology_test=is_methodology,
+        require_domain=cross_axis,
     )
     if record is not None and sink is not None:
         sink.append(record)
@@ -202,9 +228,20 @@ def _project(texts, firing: pi.Firing, axis_id: str, sink: list | None = None) -
 
 
 def _project_one(text: str, firing: pi.Firing, axis_id: str) -> str:
-    """One sentence, projected. "" when the domain withholds it."""
+    """One sentence, projected. "" when the domain withholds it.
+
+    Deliberately **without** ``require_domain``, unlike :func:`_project`. This path carries the core
+    identity — ``user_summary_vi`` and ``luan_giai_vi`` — and an identity is a statement about the
+    *structure*, which is the same structure whichever domain is reading it; that is the same
+    argument that lets a chính tinh's độ sáng travel with it into every palace. Requiring a domain
+    here withheld the thesis of any palace whose resident core had no translation, and a section with
+    no identity at all is a worse answer than one whose identity is stated in general terms.
+
+    The expression halves are the opposite case and are gated: they say what the structure *looks
+    like here*, so a sentence written for another domain is simply wrong in this one.
+    """
     rendered, _kind = dp.project_sentence(
-        text, axis_id, domain_agnostic=_is_domain_agnostic(firing),
+        text, axis_id, domain_agnostic=_is_domain_agnostic(firing, axis_id),
         dimensions=tuple(firing.rule.dimensions), methodology_test=is_methodology)
     return rendered or ""
 
