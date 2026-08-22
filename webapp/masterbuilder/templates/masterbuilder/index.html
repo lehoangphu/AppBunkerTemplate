@@ -272,6 +272,9 @@
           {% for app in apps %}
           <option value="{{ app }}">{{ app }}</option>
           {% endfor %}
+          {% if is_admin_user %}
+          <option value="AppBunker">AppBunker</option>
+          {% endif %}
           <option value="__new__" data-i18n="option.newApp" {% if auth_enabled and not signed_in %}disabled{% endif %}>Create a new app…</option>
         </select>
       </label>

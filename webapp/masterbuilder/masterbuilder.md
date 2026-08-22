@@ -23,7 +23,8 @@ instruction** box. The picker is **owner-scoped** — it lists only the apps the
 (from `registry.SUB_APPS`, filtered by `SubApp.owner == current_user().email`), plus a "Create a new
 app…" choice that reveals a free-text field. **Admin accounts** (listed in
 `masterbuilder.api.ADMIN_EMAILS`, currently `lehoangphu@gmail.com`, matched case-insensitively) are
-the exception: they see **every** app in the picker and may file a task against any of them. **Signed
+the exception: they see **every** app in the picker, plus a hardcoded `AppBunker` option for generic
+work spanning the platform, and may file a task against any of them. **Signed
 out** (with Google sign-in configured) the
 picker is empty and **the whole App name `<select>` is `disabled`/greyed**, the "Create a new app…"
 option is `disabled`/greyed, the **Add task** button is disabled/greyed, and a note invites the user
