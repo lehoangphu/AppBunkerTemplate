@@ -468,6 +468,161 @@ def brightness_variance(ordered: list[Palace]) -> list[dict]:
     return out
 
 
+# --- Độ sáng của phụ tinh (auxiliary positional strength) -----------------------------------------
+#
+# A **second, separate** table, and every part of that sentence is load-bearing.
+#
+# ``_BRIGHTNESS`` above covers the fourteen chính tinh and says, in terms, that there is no fallback:
+# :func:`_brightness` returns ``""`` for anything not in it. That was correct and it was also the
+# whole of a real gap. ``docs/aux_star_semantic_provenance_audit.md`` §5.1 and
+# ``docs/publication_policy_audit.md`` §6 both landed on the same finding, and it is the opposite of
+# the intuitive one:
+#
+#     Classical doctrine reads Kình Dương, Đà La, Hỏa Tinh and Linh Tinh **very differently by
+#     position**. Because the engine had no cell to condition on, :mod:`fate_reader.aux_stars`
+#     printed one global meaning — so the ``favourable`` half of four sát tinh was being published
+#     **unconditionally** for a proposition doctrine only grants **conditionally**.
+#
+# That is an over-claim, not an under-claim, and this table is what removes it. It is deliberately
+# **not** merged into ``_BRIGHTNESS``: that table is pinned to one author and one work and covers
+# 14×12 with no empty cell, and diluting it with a product-chosen auxiliary table would quietly
+# downgrade the provenance of the chính tinh grades too. Two tables, two ids, two review statuses.
+#
+# **Only four stars are in it, and that is the finding rather than a shortfall.** The audit in
+# :mod:`fate_reader.aux_star_positional` classifies all ninety: four have a table stable enough to
+# adopt, eight have real doctrine that the sources disagree about, and seventy-eight have no
+# positional-strength doctrine at all. Adding a fifth star here without moving it through that audit
+# is how a product guess becomes indistinguishable from doctrine.
+#
+# **A grade is not a verdict.** Miếu is not "good" and Hãm is not "bad" — they say how *easily and
+# how cleanly* the star's own tendency comes out, which is exactly what ``PR_BRIGHTNESS_*`` already
+# says for the chính tinh. :mod:`fate_reader.aux_stars` conditions the ``favourable`` / ``difficult``
+# halves on the band and leaves ``core`` — the star's base meaning — untouched.
+
+#: Product-chosen, so it carries its own id and an honest review status. It is **never** ``LOCKED``.
+AUX_BRIGHTNESS_TABLE_ID = "FR_AUX_POSITIONAL_STRENGTH_v1.0"
+AUX_BRIGHTNESS_TABLE_NAME = "Độ sáng phụ tinh (tứ sát) — bảng do sản phẩm chọn"
+AUX_BRIGHTNESS_TABLE_SOURCE = {
+    "rulesetId": AUX_BRIGHTNESS_TABLE_ID,
+    "family": "Việt Nam",
+    "author": None,
+    "work": None,
+    "editionStatus": (
+        "bảng do sản phẩm chọn từ chỗ các nguồn Việt ngữ đồng thuận; CHƯA khóa được tác giả, ấn bản "
+        "hay số trang cho bất kỳ ô nào"
+    ),
+    "reviewStatus": "SOURCE_PENDING",
+    "fallback": "none",
+    "coverage": (
+        "4 sao × chỉ những địa chi sao đó thực sự an tới; Kình Dương và Đà La phủ kín 8/8 ô, "
+        "Hỏa Tinh và Linh Tinh phủ kín 12/12 ô"
+    ),
+    "basis": (
+        "Kình Dương và Đà La: tứ mộ (Thìn Tuất Sửu Mùi) sáng, tứ chính/tứ sinh hãm — đây là chỗ các "
+        "nguồn Việt ngữ nói giống nhau. Hỏa Tinh và Linh Tinh: phân theo tam hợp cục của địa chi — "
+        "hỏa cục (Dần Ngọ Tuất) miếu, mộc cục (Hợi Mão Mùi) đắc vì mộc sinh hỏa, kim cục "
+        "(Tỵ Dậu Sửu) bình, thủy cục (Thân Tý Thìn) hãm vì thủy khắc hỏa"
+    ),
+}
+
+#: ``(star, branch) → grade code``. Codes are :data:`BRIGHTNESS_GRADES`, the same five the chính tinh
+#: table uses, so nothing downstream needs a second vocabulary.
+_AUX_BRIGHTNESS: dict[tuple[str, int], str] = {}
+
+
+def _fill_aux(star: str, grades: dict[str, tuple[str, ...]]) -> None:
+    for code, branch_names in grades.items():
+        for branch_name in branch_names:
+            _AUX_BRIGHTNESS[(star, CHI.index(branch_name))] = code
+
+
+# Kình Dương only ever lands on eight branches (Lộc Tồn + 1, and Lộc Tồn never sits at tứ mộ), and
+# Đà La on the complementary eight (Lộc Tồn − 1). The classical split partitions both reachable sets
+# **exactly**, with no cell left over and none invented — which is why these two are the strongest
+# adoption case of the four. :func:`fate_reader.aux_star_positional.selftest` proves the coverage
+# against the engine rather than against this comment.
+_fill_aux("Kình Dương", {"M": ("Sửu", "Thìn", "Mùi", "Tuất"),
+                         "H": ("Tý", "Mão", "Ngọ", "Dậu")})
+_fill_aux("Đà La", {"M": ("Sửu", "Thìn", "Mùi", "Tuất"),
+                    "H": ("Dần", "Tỵ", "Thân", "Hợi")})
+# Hỏa Tinh and Linh Tinh reach all twelve, and are graded by the branch's tam hợp cục against their
+# own element (hỏa). The two ends — hỏa cục miếu, thủy cục hãm — are agreed everywhere; the two
+# middle bands are where the schools differ, and that difference is disclosed below rather than
+# resolved silently.
+for _fire_star in ("Hỏa Tinh", "Linh Tinh"):
+    _fill_aux(_fire_star, {"M": ("Dần", "Ngọ", "Tuất"),
+                           "Đ": ("Hợi", "Mão", "Mùi"),
+                           "B": ("Tỵ", "Dậu", "Sửu"),
+                           "H": ("Thân", "Tý", "Thìn")})
+del _fire_star
+
+#: The comparison column — **shown, never read**, exactly like :data:`_BRIGHTNESS_ALT_CELLS`. These
+#: are the cells a reader would find graded differently in another common Vietnamese reading.
+AUX_BRIGHTNESS_ALT_TABLE_ID = "FR_AUX_POSITIONAL_STRENGTH_ALT_v1.0"
+AUX_BRIGHTNESS_ALT_TABLE_NAME = "Cách đọc khác (đối chiếu, không dùng)"
+_AUX_BRIGHTNESS_ALT_CELLS: dict[tuple[str, int], str] = {}
+for _alt_star in ("Kình Dương", "Đà La"):
+    for _alt_branch in ("Sửu", "Thìn", "Mùi", "Tuất"):
+        # Several readings say đắc địa rather than miếu at tứ mộ. Same direction, one grade apart.
+        _AUX_BRIGHTNESS_ALT_CELLS[(_alt_star, CHI.index(_alt_branch))] = "Đ"
+for _alt_star in ("Hỏa Tinh", "Linh Tinh"):
+    for _alt_branch in ("Tỵ", "Dậu", "Sửu", "Hợi", "Mão", "Mùi"):
+        # The two middle cục are given as vượng in readings that grade hỏa/linh on four bands only.
+        _AUX_BRIGHTNESS_ALT_CELLS[(_alt_star, CHI.index(_alt_branch))] = "V"
+del _alt_star, _alt_branch
+
+#: The stars this table grades, in board order. Read by the audit and by the check tool, so nobody
+#: has to infer the adopted set by scanning the cells.
+AUX_BRIGHTNESS_STARS: tuple[str, ...] = ("Kình Dương", "Đà La", "Hỏa Tinh", "Linh Tinh")
+
+
+def aux_brightness_table() -> dict[str, dict[str, str]]:
+    """The adopted table as ``{star: {branch name: grade word}}``. A copy; callers may not mutate."""
+    out: dict[str, dict[str, str]] = {star: {} for star in AUX_BRIGHTNESS_STARS}
+    for (star, branch), code in _AUX_BRIGHTNESS.items():
+        out[star][CHI[branch]] = _BR_WORD[code]
+    return out
+
+
+def _aux_brightness(name: str, branch: int) -> str:
+    """Full độ-sáng word for a phụ tinh at a branch, or ``''`` when this table does not grade it.
+
+    ``''`` is the answer for eighty-six of the ninety auxiliary stars and it is a real answer, not a
+    hole: :mod:`fate_reader.aux_star_positional` records, per star, whether the concept is contested
+    or simply does not apply. There is **no fallback** here for the same reason there is none for the
+    chính tinh — a guessed grade is indistinguishable from a doctrinal one once it is printed.
+    """
+    code = _AUX_BRIGHTNESS.get((name, branch))
+    return _BR_WORD[code] if code else ""
+
+
+def aux_brightness_variance(ordered: list[Palace]) -> list[dict]:
+    """Phụ tinh on *this* chart whose độ sáng another common reading grades differently."""
+    out: list[dict] = []
+    for palace in ordered:
+        for star in palace.stars:
+            if star.get("kind") == "chính":
+                continue
+            alt = _AUX_BRIGHTNESS_ALT_CELLS.get((star["name"], palace.branch))
+            if not alt:
+                continue
+            out.append(
+                {
+                    "star": star["name"],
+                    "palace": palace.name,
+                    "branchName": CHI[palace.branch],
+                    "branch": palace.branch,
+                    "grade": _aux_brightness(star["name"], palace.branch),
+                    "table": AUX_BRIGHTNESS_TABLE_ID,
+                    "tableName": AUX_BRIGHTNESS_TABLE_NAME,
+                    "altGrade": _BR_WORD[alt],
+                    "altTable": AUX_BRIGHTNESS_ALT_TABLE_ID,
+                    "altTableName": AUX_BRIGHTNESS_ALT_TABLE_NAME,
+                }
+            )
+    return out
+
+
 # --- Phụ tinh (minor / auxiliary stars) -----------------------------------------------------------
 #
 # The dozens of secondary stars a full chart carries. Each formula below is the classical rule,
@@ -670,6 +825,21 @@ RULESET = {
     "brightnessVarianceCoverage": (
         "một phần — chỉ các ô đã đối chiếu được giữa hai bảng, chưa phải toàn bộ 14×12"
     ),
+    # Độ sáng của **phụ tinh** is a separate, product-chosen table with its own id, its own honest
+    # review status and only four stars in it. It is declared apart from ``brightnessTable`` on
+    # purpose: merging a SOURCE_PENDING product table into a table pinned to an author and a work
+    # would downgrade the provenance of all 168 chính tinh cells to buy four sát tinh a grade.
+    "auxBrightnessTable": AUX_BRIGHTNESS_TABLE_ID,
+    "auxBrightnessTableName": AUX_BRIGHTNESS_TABLE_NAME,
+    "auxBrightnessSource": AUX_BRIGHTNESS_TABLE_SOURCE,
+    "auxBrightnessStars": list(AUX_BRIGHTNESS_STARS),
+    "auxBrightnessFallback": "none",
+    "auxBrightnessAltTable": AUX_BRIGHTNESS_ALT_TABLE_ID,
+    "auxBrightnessAltTableName": AUX_BRIGHTNESS_ALT_TABLE_NAME,
+    "auxBrightnessCoverage": (
+        "4/90 phụ tinh được chấm độ sáng; 8 sao có doctrine nhưng các nguồn bất đồng nên bị giữ lại; "
+        "78 sao không áp dụng khái niệm này — xem fate_reader.aux_star_positional"
+    ),
     "tableMix": (
         f"tứ hóa {TU_HOA_TABLE_ID} + độ sáng {BRIGHTNESS_TABLE_ID} (lai ghép có khai báo, "
         "không trộn ô giữa hai bảng)"
@@ -828,6 +998,8 @@ class Chart:
     tu_hoa_caveats: list[str] = field(default_factory=list)
     # Cells where this chart's độ sáng is a school choice rather than a fact.
     brightness_variance: list[dict] = field(default_factory=list)
+    # The same, for the four phụ tinh the product-chosen auxiliary table grades.
+    aux_brightness_variance: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         dai_van_by_branch = {d["branch"]: d for d in self.dai_van}
@@ -919,6 +1091,7 @@ class Chart:
             "tuHoaCaveats": self.tu_hoa_caveats,
             "tuHoaVariance": self.tu_hoa_variance,
             "brightnessVariance": self.brightness_variance,
+            "auxBrightnessVariance": self.aux_brightness_variance,
             "palaceRelations": _palace_relations([by_branch[b] for b in range(12)]),
             "ruleset": RULESET,
         }
@@ -1026,6 +1199,7 @@ def build_chart(dd: int, mm: int, yy: int, hour: int, gender: str, view_year: in
         tu_hoa=tu_hoa,
         tu_hoa_caveats=tu_hoa_caveats,
         brightness_variance=brightness_variance(ordered),
+        aux_brightness_variance=aux_brightness_variance(ordered),
     )
 
 
@@ -1637,7 +1811,7 @@ def _place_support_stars(
 ) -> None:
     for name, branch in _support_star_branches(year_can, year_chi, hour_branch, month,
                                                gender).items():
-        _add_star(ordered, branch, name)
+        _add_star(ordered, branch, name, "phụ", _aux_brightness(name, branch))
 
     _place_minor_stars(ordered, year_can, year_chi, hour_branch, month, day, menh, than)
     _place_vong_stars(ordered, year_can, year_chi, cuc, _LOC_TON[year_can], gender)
@@ -1734,7 +1908,7 @@ def _place_minor_stars(
 ) -> None:
     for name, branch in _minor_star_branches(year_can, year_chi, hour_branch, month, day,
                                              menh, than).items():
-        _add_star(ordered, branch, name)
+        _add_star(ordered, branch, name, "phụ", _aux_brightness(name, branch))
 
 
 def _place_luu_stars(

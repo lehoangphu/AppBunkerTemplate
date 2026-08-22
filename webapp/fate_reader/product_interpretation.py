@@ -1608,6 +1608,34 @@ def _palace_by_name(chart: dict) -> dict[str, dict]:
     return {str(p.get("name") or ""): p for p in (chart.get("palaces") or [])}
 
 
+def _palace_fact_index(chart: dict) -> dict[str, str]:
+    """``{palace name: fact id}``, built once.
+
+    :func:`_palace_fact_id` and :func:`_star_fact_id` each rebuild the whole canonical fact list to
+    answer one lookup, and :func:`evaluate` asks thousands of times per reading — 7,471 rebuilds of
+    ``palace_mapping_facts`` and 2,687 of ``star_position_facts`` in one V2 build, which profiled as
+    ~9 of its ~10 seconds. Indexing once per call is the same answer, computed once. Kept as helpers
+    beside the originals rather than replacing them, because the single-lookup form is still the
+    right shape for the handful of callers outside this loop.
+    """
+    return {str(f.detail.get("palace") or ""): f.fact_id
+            for f in canon.palace_mapping_facts(chart)
+            if f.layer == canon.LAYER_NATAL}
+
+
+def _star_fact_index(chart: dict) -> dict[tuple[str, int], str]:
+    """``{(star code, branch): fact id}``, built once. See :func:`_palace_fact_index`."""
+    out: dict[tuple[str, int], str] = {}
+    for fact in canon.star_position_facts(chart):
+        head, _, _ = fact.fact_id.partition("=")
+        family, _, code = head.partition(":")
+        if family != _FAM_STAR:
+            continue
+        key = (code, int(fact.detail.get("branch", -1)))
+        out.setdefault(key, fact.fact_id)
+    return out
+
+
 def _palace_fact_id(chart: dict, palace_name: str) -> str:
     for fact in canon.palace_mapping_facts(chart):
         if (fact.layer == canon.LAYER_NATAL
@@ -1644,6 +1672,17 @@ def evaluate(chart: dict) -> list[Firing]:
     out: list[Firing] = []
     palaces = _palace_by_name(chart)
     menh = palaces.get("Mệnh")
+
+    # Index the canonical facts once and shadow the two single-lookup helpers for the rest of this
+    # function. Same answers, same fact ids, same ordering — see :func:`_palace_fact_index` for why.
+    _palace_index = _palace_fact_index(chart)
+    _star_index = _star_fact_index(chart)
+
+    def _palace_fact_id(_chart: dict, palace_name: str) -> str:  # noqa: F811 — deliberate shadow
+        return _palace_index.get(palace_name, "")
+
+    def _star_fact_id(_chart: dict, star_vi: str, branch: int) -> str:  # noqa: F811 — deliberate
+        return _star_index.get((canon.ALL_STAR_CODES.get(star_vi, ""), int(branch)), "")
 
     # A — Âm Dương. Chart-wide, so it cites the Mệnh mapping as its anchor fact.
     profile = foundation.yin_yang_profile(chart)
@@ -1728,6 +1767,51 @@ def evaluate(chart: dict) -> list[Firing]:
                         subject_vi=f"{star_vi} ({star.get('bright')})", palace="Mệnh",
                         fact_ids=_nonempty(star_fact, _palace_fact_id(chart, "Mệnh")),
                         topic_ids=(), modifies=rid))
+
+    # 25b — the same brightness, at every *other* palace a chính tinh sits in.
+    #
+    # This is a reasoning gap being closed, not doctrine being added. The FACT (`star.bright`) is on
+    # every palace of the chart, and the Knowledge (:data:`BRIGHTNESS_BANDS` and the three
+    # ``PR_BRIGHTNESS_*`` rules) is written about *"thiên hướng của sao"* — the star's own tendency —
+    # with no reference to Mệnh anywhere in it. Firing it only at Mệnh meant Thái Dương Hãm at Quan
+    # Lộc was read with exactly the wording of Thái Dương Miếu, because the state the engine had
+    # already computed never reached the sentence.
+    #
+    # Three properties keep it a modifier rather than a second core:
+    #
+    # * **No new rule family.** The same three band rules, the same ``SCOPE_BRIGHTNESS``, the same
+    #   ``EXPRESSION_MODIFIER`` role. 14 × 12 rules is what this deliberately is not.
+    # * **It modifies the palace's own rule**, exactly as vô chính diệu (§26) and Tuần/Triệt (§24)
+    #   already do. At Mệnh it keeps modifying ``PR_STAR_AT_MENH_*``, because there the star itself
+    #   has a rule to modify and attaching to the palace instead would silently re-anchor a firing
+    #   that has read correctly all along.
+    # * **A modifier carries no topic**, so it is admitted only through the firing it modifies
+    #   (:func:`_admitted_modifiers`), and can never become a paragraph of its own.
+    for name, palace in palaces.items():
+        if name == "Mệnh":
+            continue
+        prid = f"PR_PALACE_{_PALACE_CODE.get(name, '')}_v1"
+        if not publishable(prid)[0]:
+            continue
+        branch = int(palace.get("branch", -1))
+        for star in palace.get("stars") or []:
+            if star.get("kind") != "chính":
+                continue
+            band = brightness_band(str(star.get("bright") or ""))
+            if not band:
+                continue
+            brid = f"PR_BRIGHTNESS_{band}_v1"
+            if not publishable(brid)[0]:
+                continue
+            star_vi = str(star.get("name") or "")
+            star_fact = _star_fact_id(chart, star_vi, branch)
+            if not star_fact:
+                continue
+            out.append(Firing(
+                rule_id=brid, scope=SCOPE_BRIGHTNESS,
+                subject_vi=f"{star_vi} ({star.get('bright')})", palace=name,
+                fact_ids=_nonempty(star_fact, _palace_fact_id(chart, name)),
+                topic_ids=(), modifies=prid))
 
     # 10 — Thân cư.
     for name, palace in palaces.items():

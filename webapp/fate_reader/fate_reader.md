@@ -27,7 +27,9 @@ webapp/fate_reader/
   pdf.py                            # the PDF renderer behind /api/export-pdf (fpdf2 + the embedded DejaVu font). Rows are prefixed with marks it draws as styling: ▸ card title, ▹ block sub-heading, ★ card headline, ¶ prose paragraph, ◆/◈/◇/◊ the tinted Nói gọn panel, anything else a bullet. `stamp: False` moves the ruleset stamp off the cover (the reader's export carries it under Phương pháp & nguồn instead)
   board.py                          # 0.3 as a LÁ SỐ rather than a list of twelve boxes: the conventional 4x4 form, palaces placed by BRANCH (never by palace order) with the thiên bàn in the middle four cells. Positions and labels only — it computes no astrology. ĐV. is read straight out of chart.daiVan[current].hanPalaces, LN. rotates this chart's OWN ring onto luuNien.menhBranch (read off the chart, so it cannot disagree with the engine about palace order), and every star's ngũ hành colour and its cát/hung column come from star_traits (a stored table), never from anything this module works out. Guarded by tools/check_fate_reader_board.py
   user_pdf.py                       # THE EXPORT IS THE PAGE: composes the PDF document from UserReading.user_payload() — the same object the browser renders — in the same order fate_reader_user.js paints it. Cards are written opened (the deep body, not the collapsed face, because on screen the two are alternatives), nothing the page does not render is added, and prose stays prose. Guarded by tools/check_fate_reader_pdf_matches_page.py. build_document_v2() is the same rule under READING_STRUCTURE_V2, where the page holds only what the reader has opened: it walks the overview payload and splices in ONLY the nodes named by openNodeIds/openTopicIds, so an unopened (or re-collapsed) node is absent from the file. Guarded by tools/check_fate_reader_pdf_v2_matches_page.py and tools/check_fate_reader_v2_export_ui.py
-  lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude (by date, and by Julian date for solving term instants)  tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành
+  lunar.py                          # solar -> lunar conversion (Hồ Ngọc Đức), year/day can-chi, solar longitude (by date, and by Julian date for solving term instants)  tuvi.py                           # the chart engine: palaces, stars, cục, đại vận, tứ trụ, ngũ hành. Owns TWO độ sáng tables, kept apart on purpose: VI_THAI_THU_LANG_v1.0 for the 14 chính tinh (14×12, no empty cell, pinned to an author and a work) and FR_AUX_POSITIONAL_STRENGTH_v1.0 for exactly four phụ tinh (product-chosen, SOURCE_PENDING, never LOCKED). Each has a comparison column that is shown and never read
+  aux_stars.py                      # the interpretation registry for all 90 auxiliary stars: one atomic core meaning per star projected into twelve palaces, a functional role (SUPPORT/PRESSURE/MODIFIER/CONTEXT) that is deliberately not the cát/hung column, both expression halves always, declared boundaries, per-axis overrides, and — since the positional-strength work — by_state, which conditions those two halves on the độ sáng band while leaving core untouched
+  aux_star_positional.py            # the positional-strength classification of all 90 auxiliary stars, and nothing else: ADOPTED (4) / CONTESTED (8) / NOT_APPLICABLE (78), five structural reasons, and a selftest proving the table in tuvi.py grades exactly the adopted set at exactly the branches each of those stars can actually reach
   relations.py                      # CANONICAL EARTHLY BRANCH RELATIONS: the one table for quan hệ địa chi — lục hợp / lục xung / tam hợp / lục hại / tương hình (tam hình, vô lễ, tự hình) / tương phá — with a declared precedence, a participants[] group model (1–3 branches, so tự hình and tam hình are expressible), directed edges where the doctrine has them, MEMBERSHIP / PARTIAL / COMPLETE formations evaluated against named occurrences, a versioned + content-hashed registry contract (35 groups, counts asserted), and the two questions kept apart: resolve_pair_relations (membership) vs resolve_group_status → RelationGroupMatch (completion on DISTINCT members, delegating to formation_for so there is one completion algorithm). Consumers read view()/relation_codes(), never the headline alone. Imports nothing but the branch names, so every layer can read it
   periods.py                        # the CANONICAL PERIOD: PeriodRef, the one source of every age→year span. TUVI_DECADE runs on tuổi mụ (birth_year + age − 1) and is refused at construction unless it covers exactly 10 ages and 10 years; BAZI_LUCK_PILLAR runs on decimal solar-term age and is a different type, so the two clocks can never be printed into one range
   canon.py                          # the CANONICAL FACT LAYER: locked, structured facts with stable fact_ids — star_position, flanked_branch (geometry only, refuses a palace name at construction), palace_mapping (the only family that names a palace, one per layer, via the one resolver), branch_relation (re-exports relations.py as the canonical API; every fact carries its layerSignature/mixedLayer and its groups' completion status), void_position, transformation — plus pillar_relations (what a chi is to the tứ trụ, the answer that did not exist), transformation_label (the only thing allowed to join a hóa to a star) and report_snapshot (one immutable, content-addressed ReportCalculationSnapshot per report)
@@ -12265,10 +12267,116 @@ places `SOURCE_PENDING` already publishes honestly, and the list of refusals tha
 is the case worth knowing: `PR_TUAN_v1`/`PR_TRIET_v1` publish today as **modifiers** of the palace
 they sit on, while `FR_TUAN_TRIET_INTERPRETATION_v1.0` stays `SOURCE_PENDING` and keeps refusing the
 causal proposition — the same star, published as "conditions how this expresses" and withheld as
-"acts on that". The audit also settles the auxiliary-star positional-strength question: it is **not**
-blocked by source policy at all — `tuvi._BRIGHTNESS` holds the 14 chính tinh only, so there is no
-miếu/hãm data for a phụ tinh to be conditioned on, and the current consequence is an *over*-claim
-(§6.1), not a withheld reading.
+"acts on that". The audit also settled the auxiliary-star positional-strength question: it is **not**
+blocked by source policy at all — `tuvi._BRIGHTNESS` held the 14 chính tinh only, so there was no
+miếu/hãm data for a phụ tinh to be conditioned on, and the consequence was an *over*-claim (§6.1),
+not a withheld reading. **That gap is now closed** — see the next section.
+
+---
+
+## Positional strength for phụ tinh: `aux_star_positional.py`
+
+The audit above ended with a decision waiting for a human: *do we adopt a positional-strength table
+for the auxiliary stars, and if so do we condition the four sát tinh on it?* Both were approved, and
+this is what they turned into. Read
+[`docs/aux_star_positional_strength_audit.md`](./docs/aux_star_positional_strength_audit.md) for the
+full classification; this section is the shape of the code.
+
+**It removes an over-claim; it does not add content.** Until now a chart with **Kình Dương at Dậu
+(hãm)** printed *"quyết đoán, dám cắt phần thừa và dám chịu phần khó"* — the **miếu** reading —
+because nothing in the pipeline knew the two cases differed. The `favourable` half of four sát tinh
+was published unconditionally for a proposition doctrine grants conditionally. Conditioning it makes
+the reading more cautious, which is why this is worth doing at all.
+
+### Three modules, each keeping what it already owned
+
+| Module | Adds |
+| ------ | ---- |
+| `tuvi.py` | `AUX_BRIGHTNESS_TABLE_ID = FR_AUX_POSITIONAL_STRENGTH_v1.0`, `_AUX_BRIGHTNESS`, `_aux_brightness()`, `aux_brightness_table()`, `aux_brightness_variance()`, and `auxBrightness*` in the disclosed ruleset. `_place_support_stars` / `_place_minor_stars` now pass a grade to `_add_star`, so `star["bright"]` is populated for a phụ tinh exactly as it always was for a chính tinh. |
+| `aux_star_positional.py` | The classification of **all 90** stars and nothing else. Three states, five structural reasons, `audit()`, `selftest()`. |
+| `aux_stars.py` | `AuxStar.by_state` — band → `(favourable, difficult)` — and `for_palace(name, palace, grade="")`. |
+| `palace_mechanism.py` | `aux_star_grades()` reads the grade off the chart, and `TPL_AUX_BOTH_SIDES_STATE` names it in the rendered line. |
+
+**No new scope, authority, rule family or framework.** The bands are
+`product_interpretation.BRIGHTNESS_BANDS` — the same `STRONG / NEUTRAL / WEAK` the chính tinh
+modifier uses — so there is no second vocabulary to keep in step.
+
+### The table: four stars, and the coverage is exact
+
+`FR_AUX_POSITIONAL_STRENGTH_v1.0` is **product-chosen**, `reviewStatus = SOURCE_PENDING`, and is
+deliberately **separate** from `VI_THAI_THU_LANG_v1.0`: folding a SOURCE_PENDING product table into
+one pinned to an author and a work would downgrade the provenance of all 168 chính tinh cells to buy
+four sát tinh a grade.
+
+* **Kình Dương** (Lộc Tồn + 1) reaches exactly 8 branches, **Đà La** (Lộc Tồn − 1) the complementary
+  8, and Lộc Tồn never sits at tứ mộ. The classical split — sáng at tứ mộ, hãm at tứ chính (Kình) /
+  tứ sinh (Đà) — **partitions both reachable sets exactly**: 8/8 each, nothing left over and nothing
+  inferred. That is the strongest adoption case in the lục sát.
+* **Hỏa Tinh / Linh Tinh** reach all 12 and are graded by the branch's tam hợp cục against their own
+  hỏa: hỏa cục miếu, mộc cục đắc, kim cục bình, thủy cục hãm. 12/12 each.
+
+`FR_AUX_POSITIONAL_STRENGTH_ALT_v1.0` is the comparison column — **shown, never read**, exactly like
+`_BRIGHTNESS_ALT_CELLS`, and surfaced per chart as `auxBrightnessVariance` (15 cells over the 8 check
+charts).
+
+### 4 adopted, 8 contested, 78 not applicable — and the majority answer is the finding
+
+Vietnamese doctrine grades độ sáng for the chính tinh and the lục sát; it does not grade Long Trì,
+Tam Thai or Bác Sĩ. Inventing cells for them would make the table look complete and the reading
+fictional.
+
+* **8 contested** — Địa Không, Địa Kiếp, Văn Xương, Văn Khúc, Tả Phụ, Hữu Bật, Thiên Hình, Thiên
+  Diêu. Real doctrine, incompatible tables, each disagreement written down. Không/Kiếp/Xương/Khúc are
+  the expensive withholdings: they *are* the "meaning changes a lot by position" group, and they are
+  held back not for want of doctrine but for having too much of it.
+* **78 not applicable**, under five reasons: `NO_DOCTRINE` (40), `POSITION_IS_IDENTITY` (28, the vòng
+  Thái Tuế and vòng Bác Sĩ plus Thiên La/Địa Võng/Thiên Thương/Thiên Sứ), `OWN_SCALE` (12 — vòng
+  Tràng Sinh **is** a twelve-stage scale, so a second one double-counts), `NO_DISCRIMINATION` (7 —
+  *"Đào Hoa cư tứ chính"* is a placement statement, not a grade) and `GRADED_OTHERWISE` (3 — Khôi/Việt
+  are graded day/night, Thiên Mã by its company).
+
+`hasDoctrine` is reported as ADOPTED ∪ CONTESTED = 12. A fourth count carrying the same information
+would only be a way for two fields to disagree.
+
+### A grade conditions the expression and never the meaning
+
+`core` is byte-identical at every band, and the check tool asserts it: Kình Dương at Thìn and Kình
+Dương at Tý are the **same star**; what moves is how cleanly and at what cost the tendency comes out.
+`AuxStar.__post_init__` refuses a band that declares only one of the two halves, exactly as it
+refuses a one-sided INTERPRETABLE star — a `WEAK` band with only the cost left is precisely where
+"Hãm = xấu" gets in, and it would look reasonable on the way in.
+
+The rendered line carries the grade **and the caveat in the same sentence**:
+
+> Ở vị trí này, Kình Dương ở mức Miếu — mức sáng nói về cách biểu hiện, không phải tốt hay xấu. Khi
+> biểu hiện thuận, …; khi lệch, …
+
+A caveat one line away is a caveat the eye skips.
+
+### `product_interpretation.py:1687` is deliberately **not** loosened
+
+The earlier audit proposed widening that loop so `PR_BRIGHTNESS_*` could attach to a phụ tinh firing.
+It was not done. Those modifiers only fire alongside the firing they `modifies`, and those are
+`PR_STAR_AT_MENH_*`, which exist for chính tinh only; reaching phụ tinh needs a new
+`PR_AUX_STAR_AT_MENH_*` rule family. But auxiliary-star meaning already has an owner — `aux_stars.py`,
+whose own docstring forbids "publishing a second answer for the same star". That family would be a
+second owner, i.e. new architecture. The modifier mechanism that owns phụ tinh expression is
+`aux_stars`, and the grade goes there.
+
+### Verifying it
+
+```powershell
+cd webapp
+python tools\check_fate_reader_aux_stars.py     # sections 7, 7b, 7c
+```
+
+On 8 real charts it proves: 90/90 classified; the table grades exactly the adopted set and exactly
+the branches each adopted star can reach (a missing cell is a silent fallback, a surplus cell is
+decoration that looks like doctrine); **0** adopted stars appear ungraded on a real chart; `core` is
+constant across bands; each band yields a *different* expression pair; each band keeps both halves;
+the **65** unadopted speaking stars read identically whether or not a grade is passed; and the
+comparison column discloses at least one cell. Section 7c prints the BEFORE/AFTER rather than only
+asserting it, because a reader being able to see the condition is the whole point.
 
 ### The four layers, and the one line that contradicted the chart
 
@@ -12361,3 +12469,164 @@ without them — the reading stays fluent and approved while ceasing to explain 
   first five.
 - **The period reading is untouched.** The same framework applied to đại vận / lưu niên is the
   obvious next step and was deliberately left for review first.
+
+---
+
+## Part 2 content acceptance — độ sáng that travels, and a rule read off its own axis
+
+Four things were done in one round, and three of the four turned out to be the *same* defect wearing
+different clothes: **a fact the engine had already computed was not reaching the sentence that needed
+it.** None of them needed new doctrine, and that is the finding — the instinct on seeing a gap in a
+reading is to reach for more Knowledge, and every time here the Knowledge was already present and
+un-consulted.
+
+### 1. PR #251 accepted, and merged with the retraction that was waiting for it
+
+`FR_AUX_POSITIONAL_STRENGTH_v1.0` (`tuvi.py`) grades **four** of the ninety phụ tinh — Kình Dương,
+Đà La, Hỏa Tinh, Linh Tinh — `SOURCE_PENDING` and deliberately **never `LOCKED`**, in a table
+separate from the chính tinh one so adopting it cannot lower the provenance of the 168 cells already
+pinned to a named work. Eight stars stay **contested** (Địa Không, Địa Kiếp, Văn Xương, Văn Khúc, Tả
+Phụ, Hữu Bật, Thiên Hình, Thiên Diêu) and seventy-eight are `NOT_APPLICABLE` with a coded reason.
+
+What made this more than a merge is that `main` had, independently, **withheld** those same four
+stars' favourable half — `aux_stars.BRIGHTNESS_CONDITIONED` names the identical four — with a
+`one_sided_reason` that says, in terms, *"the source grants it conditionally on miếu/hãm, and the
+engine's brightness table only covers chính tinh"*. The PR supplies exactly that table. They are two
+halves of one repair, and resolving them as one is why the BEFORE/AFTER now reads:
+
+| Kình Dương @ Phúc Đức (Dậu, Hãm) | |
+| - | - |
+| BEFORE (thuận) | *(withheld — the condition could not be stated)* |
+| AFTER (thuận) | chỗ vướng chỉ đúng phần cần rèn, và cách xử lý học được ở đây thường bền hơn |
+
+Three decisions inside that merge are load-bearing:
+
+- **Precedence is `written domain half > positional half > projected generic half`.** A hand-written
+  `by_axis` sentence is never displaced by a projected one, and a grade never leaves Miếu and Hãm
+  printing the *same* cost sentence — a grade that visibly changes nothing is worse than none.
+- **`BRIGHTNESS_BOUNDARY` split in two.** The unconditional caveat is about the *chart*, so it is
+  false the moment the chart carries a grade; `BRIGHTNESS_BOUNDARY_GRADED` replaces it whenever a
+  grade is known. Keying that swap on "did the halves move" instead printed *"lá số ở đây chưa cho
+  biết vị trí"* on charts that plainly did.
+- **`RETIRED_CLAUSES` now reads `unconditional_text()`, not `all_text()`.** The provenance audit's
+  §5.1 finding against these four was *"in vô điều kiện cho một mệnh đề mà nguồn chỉ cấp có điều
+  kiện"* — the **condition**, not the clause, was what was missing. So a retired clause may return
+  inside `by_state` and only there, and only for a star whose table was adopted. Rewording around the
+  guard instead would have left it green while the same proposition came back under a synonym.
+
+### 2. Độ sáng reaches every palace — a reasoning gap, not a doctrine gap
+
+The FACT (`star.bright`) is on all twelve palaces; the Knowledge (`BRIGHTNESS_BANDS` plus three
+`PR_BRIGHTNESS_*` rules) is written about *"thiên hướng của sao"* with **no reference to Mệnh
+anywhere in it**. Only the firing was Mệnh-only, so Thái Dương Hãm at Tài Bạch was read in the exact
+wording of Thái Dương Miếu.
+
+`evaluate()` §25b fires the *same three rules* at every other palace that has a resident chính tinh,
+attached to that palace's own `PR_PALACE_*` rule exactly as vô chính diệu (§26) and Tuần/Triệt (§24)
+already are. No `14 × 12` rule family, no change to the canonical table, and Mệnh keeps modifying
+`PR_STAR_AT_MENH_*` so a firing that read correctly all along is not silently re-anchored.
+
+| | over 8 charts |
+| - | - |
+| chính tinh carrying a grade | 112 |
+| BEFORE — read with that grade | **10 (8 %)** — Mệnh only |
+| AFTER | **112 (100 %)** |
+
+A vô chính diệu palace correctly gets **no** §25b firing — the star is not there — and what the
+reader sees is the borrowed pair, which the engine already writes as `Thiên Đồng (Vượng)`. Verified
+on 14 VCD palaces.
+
+`check_fate_reader_brightness_propagation.py` also asserts the two properties that would let this
+become a verdict: every band keeps **both** faces, and every brightness firing declares **no topic**,
+so it is admitted only through the firing it modifies and can never become a paragraph of its own.
+
+### 3. The real cause of the 49 unanchored lines in 2.5
+
+Found by **attribution**, not by reading the sentences: `synthesis_roles.domain_core_firings()`
+rebuilds `PR_STAR_AT_MENH_*` at non-Mệnh palaces so every domain can see its resident structure —
+correct, and necessary — but those rules **declare a topic**, and `project_sentence` passes a
+topic-declaring rule through **verbatim**. That short-circuit is right only while a rule is read
+inside its own topic. Off its own axis it published a personality sentence unchanged:
+
+> **2.5 Sức khỏe** — *"Giao tiếp linh hoạt, dễ tạo quan hệ rộng."*
+
+So `_is_domain_agnostic` now asks *"is this rule speaking inside its own domain **here**"* rather
+than *"did it declare a topic"*, and `project_sentence` gained `require_domain`: for a cross-axis
+sentence, "the table had nothing and there is no placeholder" means **withhold**. That is not a
+missing doctrine — it is declining to publish a sentence in a domain nobody wrote it for.
+
+| | baseline | after |
+| - | -: | -: |
+| unanchored lines in 2.5 (14 charts) | **49** | **14** |
+| distinct leading strengths | 7 | **10** |
+| `nothing is withheld by accident` (§14) | passes | **passes** |
+
+The identity path (`_project_one`) is deliberately **not** gated. `user_summary_vi` names the
+*structure*, and a structure is the same structure in any domain — the same argument that lets độ
+sáng travel. Gating it left Phu Thê with no identity at all, which check 16 correctly called worse.
+
+### 4. What reading twenty charts found that no lint did
+
+`fate_reader_part2_acceptance.py` tags every Part 2 palace with the cases it exercises and prints a
+sample per case, so no case is represented only by whichever chart sorted first. All required cases
+appear: 128 one-chính-tinh, 76 two-chính-tinh, 36 vô chính diệu, 88/68/37/21/66 Miếu/Vượng/Đắc/Bình/Hãm,
+40 Tuần, 40 Triệt, 20 Thân cư, 20 of each Tứ Hóa, and all four positional stars at multiple states.
+
+Three defects were visible only in the prose:
+
+- **The same insight under two headings.** A `REL_CHANGES_EXPRESSION` relation restated the
+  modifier's own meaning with the pair named — *"Cự Môn (Vượng) làm Thai ra ngoài theo kiểu khác —
+  Thiên hướng của sao biểu hiện thẳng và rõ"* — directly beneath the line that had just said it.
+  Layer 3 may derive it; Layer 4 does not need to tell it. Dropped when the payload is a meaning the
+  block already carries.
+- **Two domains named in one sentence.** *"Hữu Bật đặt vào **nhà cửa, chỗ ở và tài sản giữ lâu**:
+  **Tài chính** thường xoay xở được…"* The axis subject is generic by design — one noun serves four
+  palaces — which is fine for the family axis and wrong for **Điền Trạch**, **Nô Bộc** and **Thiên
+  Di**. `dp.PALACE_SUBJECT` narrows the noun where the axis misnames the palace. No meaning changes.
+- **A caveat that contradicted its own paragraph** — see `BRIGHTNESS_BOUNDARY` above.
+
+### The performance finding, which was not the point but mattered
+
+§25b's extra firings pushed V2 composition from **2.02 s to 3.82 s** and failed
+`check_fate_reader_reading_v2` check 46 (`V2 ≤ V1`). The cause was pre-existing and merely exposed:
+`_star_fact_id` and `_palace_fact_id` **rebuild the entire canonical fact list per lookup** —
+7,471 + 2,687 rebuilds in one V2 build, about **9 of its 10 profiled seconds**. `evaluate()` now
+indexes once per call and shadows the two helpers.
+
+**V2 3.82 s → 0.47 s**, comfortably below the 2.02 s baseline. Proven answer-identical over four
+charts: **0 firings removed**, 52 added, and every one of the 52 an off-Mệnh brightness firing.
+
+### Regression, this round
+
+| Script | Result |
+| ------ | ------ |
+| `check_fate_reader.py` | passes |
+| `check_fate_reader_reading_v2.py` | **87/87** |
+| `check_fate_reader_synthesis_priority.py` | **26/26** |
+| `check_fate_reader_deep_interpretation.py` | **27/27** |
+| `check_fate_reader_causal_guard.py` | **39/39** |
+| `check_fate_reader_aux_stars.py` | PASS |
+| `check_fate_reader_brightness_propagation.py` | PASS *(new)* |
+| `check_fate_reader_domain_projection.py` | **`DOMAIN_INTERPRETATION_READY_FOR_REVIEW`** — was failing on baseline |
+| `check_fate_reader_14_architecture.py`, `_user_reading`, `_board`, `_compare`, `_export` | pass |
+
+### Knowledge gaps left open, deliberately
+
+- **The eight contested phụ tinh keep no độ sáng table.** Not a coding task: it needs a reviewer to
+  choose a source. Địa Không / Địa Kiếp / Văn Xương / Văn Khúc are the expensive four, withheld not
+  for lack of doctrine but for having too much incompatible doctrine.
+- **`FR_AUX_POSITIONAL_STRENGTH_v1.0` stays `SOURCE_PENDING`.** Source-locking it would be inventing
+  a page number, which is worse than a declared gap.
+- **Hỏa Tinh and Linh Tinh keep their hand-written domain halves at the health, wealth and family
+  axes, so their grade does not move those two sentences** (`conditioned` is False there). Writing
+  4 stars × 5 axes × 3 bands of conditioned domain text is the corpus rot `aux_stars` refuses; the
+  grade is still named in the boundary line. Declared, not hidden.
+- **A hand-written `by_axis` sentence still uses the axis noun**, so Văn Xương at Điền Trạch reads
+  *"Tài chính đi bằng giấy tờ…"*. `PALACE_SUBJECT` cannot reach it without rewriting the sentence,
+  which is a content decision.
+- **14 unanchored lines remain in 2.5, exactly at the threshold** of one per chart. Most are health
+  sentences the checker's anchor list does not recognise — it has `sức`, `mệt`, `hao` but not
+  **`khỏe`** or `chăm`, so *"Phần khỏe của lá số dễ phát huy và thấy rõ"* counts as unanchored. The
+  anchor list was **left alone on purpose**: the check passes without touching it, and widening a
+  test to improve a number it reports is the move this round was told not to make. It does mean the
+  margin is one line.
