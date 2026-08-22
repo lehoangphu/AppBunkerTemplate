@@ -47,20 +47,32 @@ contract :mod:`fate_reader.deep_interpretation` holds itself to:
 
 Two consequences are worth stating outright, because both were tempting and both are refused.
 
-**A phụ tinh is named, and is not given a meaning.** The brief asks for Thiên Khôi, Địa Kiếp,
-Kình Dương and their neighbours to be visible and grouped by the job they do, and they now are —
-grouped by the **cát / hung nature** :mod:`fate_reader.star_traits` already publishes and §0.3
-already draws on the board. What this module will not do is attach a sentence of meaning to one of
-them, because this ruleset has no approved meaning for any minor star: there are placement rules in
-:mod:`fate_reader.sources` saying *where* Thiên Khôi goes and nothing anywhere saying what it does.
-Writing one here would be the presentation layer inventing doctrine, which is the single thing the
-whole V2 pipeline is built to make impossible. :data:`TPL_MINOR_STAR_NOTE` says so on the page rather
-than leaving the reader to assume the omission is an oversight.
+**A phụ tinh is named, grouped by the job it does, and given a meaning.** This is the part that
+changed. The module shipped saying the opposite — it named Thiên Khôi, Địa Kiếp and Kình Dương,
+sorted them into the cát/hung columns :mod:`fate_reader.star_traits` publishes, and printed
+:data:`TPL_MINOR_STAR_NOTE` to say the ruleset had no meaning for any of them. That was true and it
+covered **78 of the engine's 90 auxiliary stars**. :mod:`fate_reader.aux_stars` now holds one
+approved meaning per star, already projected into the palace's own axis, so this module renders it
+the same way it renders a rule's ``user_summary_vi``: it chooses *where* the line goes and writes no
+astrology of its own. The note survives, reworded, and now names only the stars still withheld —
+because a blanket disclaimer over stars that do carry a meaning tells the reader to discount the
+paragraph they just read.
+
+Two consequences of that are worth stating, because both were tempting and both are refused.
+
+**A star's job is not its column.** ``cát`` and ``hung`` decide which side of the cell §0.3 draws a
+name on; they do not decide what the star does in a reading. :func:`stars_by_role` therefore groups
+by :mod:`fate_reader.aux_stars`'s declared role — Thiên Mã is cát and is a modifier, Thiên Diêu is
+hung and is a modifier, Thiên Thương is hung and is a fact about the board — while the two name
+lists keep reading from the published nature, so the board and the body never disagree about a
+column. No role is a core role, so a phụ tinh cannot reach the block that defines the domain.
 
 **A pressure factor is a condition of expression, never an event.** Địa Kiếp does not mean collapse,
 a difficult Phu Thê does not mean divorce, and a difficult Tật Ách does not name an illness. The
 counterbalance templates below are worded so that the safety rule is carried by the sentence itself
-and cannot be lost by a caller rendering it somewhere else.
+and cannot be lost by a caller rendering it somewhere else — and every star's own boundaries
+(*Phục Binh is not betrayal, Đào Hoa is not an affair, Thiên Mã is not emigration*) are rendered into
+the technical basis rather than left in the registry where a reader would never meet them.
 
 Why the palace's own frame is the domain
 ========================================
@@ -79,6 +91,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import aux_stars as ax
 from . import deep_interpretation as di
 from . import domain_projection as dp
 from . import product_interpretation as pi
@@ -167,12 +180,49 @@ TPL_PRESSURE_SYNTHESIS = ("Đặt cạnh cấu trúc nền, nhóm này tạo l�
 TPL_PRESSURE_NATURE = ("Những sao này được xếp hung theo bảng sao đã công bố, tức phần thường được "
                        "đọc là tạo áp lực lên cấu trúc nền — một điều kiện biểu hiện, không phải "
                        "một sự việc chắc chắn xảy ra.")
+
+# --- phụ tinh: the registry's four lines -----------------------------------------------------------
+#
+# Every one of these renders text :mod:`fate_reader.aux_stars` already approved and already projected
+# into this palace's axis. This module chooses *where* the line goes and nothing else — the same
+# contract it holds for a rule's ``user_summary_vi``.
+
+#: One auxiliary star, read into this palace's own domain noun. The domain is repeated per star on
+#: purpose: it is what stops the same star reading identically at Tài Bạch and at Tật Ách, which is
+#: the defect a single shared meaning would have reintroduced.
+TPL_AUX_MEANING = "{star} đặt vào {domain}: {meaning}"
+#: The two sides, together, for the stars a block leads with. Kept as one line rather than two
+#: blocks: a benefic with no cost and a malefic with no use are the same error, and separating them
+#: is how one half gets dropped by a caller rendering only the part it liked.
+TPL_AUX_BOTH_SIDES = "Khi biểu hiện thuận, {star} nghiêng về {favourable}; khi lệch, {difficult}."
+#: What a named star does **not** license. Rendered rather than merely stored, because a boundary the
+#: reader never sees is a boundary the reader supplies themselves.
+#:
+#: The stem deliberately avoids the word *luận giải*. ``giải`` is a ``RESOLVES`` verb in
+#: :data:`fate_reader.causal_guard.CAUSAL_VERBS`, and a boundary sentence already contains two things
+#: the guard reads as factors — the star's own name and the stage **Suy** hiding inside the phrase
+#: *không suy ra* — so the innocuous heading "Giới hạn luận giải" turned every one of 375 rendered
+#: boundaries into a causal claim in strict mode. Found by the check tool, not by reading.
+TPL_AUX_BOUNDARY = "Giới hạn của cách đọc này: {boundary}"
+#: A star whose position is identical on every chart. Saying so is the reading; giving it a personal
+#: meaning would be a sentence true of everybody.
+TPL_AUX_BOARD_FACT = "{star} là dữ kiện cố định của bàn cờ chứ không phải nhận định riêng: {reason}"
 #: The honest note about what a named star is and is not being claimed to mean here. It sits in the
 #: technical basis rather than beside the names, so the groups read as a reading and the epistemic
 #: status is still stated once, in full, where a reader who wants it will look.
-TPL_MINOR_STAR_NOTE = ("Bộ quy tắc hiện dùng chưa gán nghĩa riêng cho từng phụ tinh, nên các sao "
-                       "trên chỉ được nêu ở mức có mặt và xếp nhóm theo cát/hung đã công bố, không "
-                       "suy ra sự việc.")
+#:
+#: It used to cover **every** phụ tinh, because the ruleset had no meaning for any of them. It now
+#: covers only the ones still withheld, and names them — a blanket disclaimer over stars that *do*
+#: carry a meaning would tell the reader to discount the paragraph they just read.
+TPL_MINOR_STAR_NOTE = ("Bộ quy tắc chưa gán nghĩa riêng cho: {stars} — các sao này đã có quy tắc an "
+                       "sao nhưng chưa có căn cứ luận giải được duyệt, nên chỉ được nêu ở mức có "
+                       "mặt, không suy ra sự việc.")
+#: A different kind of nothing, and collapsing the two would be the defect this whole registry is
+#: about. These stars **do** carry an approved meaning — it simply has no licensed reading in *this*
+#: palace's domain, which is why Văn Xương says nothing at Tật Ách and Đào Hoa says nothing there
+#: either. Naming them tells the reader the omission was decided rather than forgotten.
+TPL_AUX_NOT_IN_DOMAIN = ("Có nghĩa riêng nhưng chưa có cách đọc được cấp phép cho {domain}: "
+                         "{stars}.")
 
 TPL_MODIFIER_ON_CORE = "{subject} đi cùng cấu trúc này: {meaning}"
 #: The same job at a palace that has no resident structure to be "đi cùng". Without it a vô chính
@@ -197,6 +247,8 @@ PALACE_TEMPLATES: tuple[str, ...] = (
     TPL_EMBEDDING, TPL_STRUCTURE_CHART,
     TPL_SUPPORT_STARS, TPL_SUPPORT_SYNTHESIS, TPL_SUPPORT_NATURE,
     TPL_PRESSURE_STARS, TPL_PRESSURE_SYNTHESIS, TPL_PRESSURE_NATURE, TPL_MINOR_STAR_NOTE,
+    TPL_AUX_MEANING, TPL_AUX_BOTH_SIDES, TPL_AUX_BOUNDARY, TPL_AUX_BOARD_FACT,
+    TPL_AUX_NOT_IN_DOMAIN,
     TPL_MODIFIER_ON_CORE, TPL_MODIFIER_NO_CORE, TPL_MODIFIER_NOT_THESIS,
     TPL_CONTEXT_LEAD,
     TPL_SUMMARY_BALANCED, TPL_SUMMARY_PLAIN,
@@ -221,6 +273,20 @@ _TRANG_SINH: frozenset = frozenset(star_traits.TRANG_SINH)
 #: routinely carries a dozen — a complete list is an inventory, which is the thing the grouping is
 #: meant to replace.
 MAX_STARS_PER_GROUP = 5
+
+#: At most this many *meanings* per group, and it is a smaller number than the names on purpose. A
+#: palace can hold eight benefics; eight paragraphs about them would bury the resident structure the
+#: whole body is ordered to lead with. The names still all appear — a reader sees the full group and
+#: reads the ones that carry the most weight.
+MAX_AUX_MEANINGS_PER_GROUP = 3
+
+#: How many of those also get their two-sided line. One sentence per star is a reading; three is a
+#: page about phụ tinh sitting where the palace's own thesis should be.
+MAX_AUX_BOTH_SIDES = 2
+
+#: How many boundaries reach the technical basis. Every star's boundaries are in the registry and in
+#: the review package; the body carries the ones belonging to the stars it actually spoke about.
+MAX_AUX_BOUNDARIES = 4
 
 
 @dataclass(frozen=True)
@@ -249,6 +315,17 @@ class PalaceMechanism:
     blocks: tuple[Block, ...] = ()
     named_support: tuple[str, ...] = ()
     named_pressure: tuple[str, ...] = ()
+    #: Auxiliary stars read as modifiers or as board context rather than as support or pressure.
+    #: Carried separately because the cát/hung columns cannot express either job, and a caller that
+    #: wants "which stars did this palace actually speak about" needs all four lists.
+    named_modifier: tuple[str, ...] = ()
+    named_context: tuple[str, ...] = ()
+    #: Stars present at this palace that the registry deliberately withholds a meaning for. Named,
+    #: so "we have nothing to say about this one" is reportable instead of merely absent.
+    aux_withheld: tuple[str, ...] = ()
+    #: Stars that *do* carry a meaning which this palace's axis declines. A different answer from
+    #: the one above, and reported separately for the same reason it is worded separately.
+    aux_not_in_domain: tuple[str, ...] = ()
     authority: str = AUTHORITY
     version: str = MECHANISM_VERSION
     #: Kept for the review package: which role each firing was read under.
@@ -263,6 +340,10 @@ class PalaceMechanism:
             "blocks": [b.to_dict() for b in self.blocks],
             "namedSupport": list(self.named_support),
             "namedPressure": list(self.named_pressure),
+            "namedModifier": list(self.named_modifier),
+            "namedContext": list(self.named_context),
+            "auxWithheld": list(self.aux_withheld),
+            "auxNotInDomain": list(self.aux_not_in_domain),
             "authority": self.authority,
             "version": self.version,
         }
@@ -294,6 +375,20 @@ def _palace_dict(chart: dict, palace: str) -> dict:
     return {}
 
 
+def resident_aux_stars(chart: dict, palace: str) -> tuple[str, ...]:
+    """Every auxiliary star resident at ``palace``, in board order, minus the ones read elsewhere."""
+    out: list[str] = []
+    for star in _palace_dict(chart, palace).get("stars") or []:
+        name = _clean(str(star.get("name") or ""))
+        if not name or str(star.get("kind") or "") not in NAMEABLE_KINDS:
+            continue
+        if star_traits.canonical_name(name) in _TRANG_SINH:
+            continue
+        if name not in out:
+            out.append(name)
+    return tuple(out)
+
+
 def named_stars(chart: dict, palace: str, nature: str,
                 table: dict | None = None) -> tuple[str, ...]:
     """The stars resident at ``palace`` whose published nature is ``nature``.
@@ -304,18 +399,77 @@ def named_stars(chart: dict, palace: str, nature: str,
     disagreeing about the same star.
     """
     rows = star_traits.lookup() if table is None else table
-    out: list[str] = []
-    for star in _palace_dict(chart, palace).get("stars") or []:
-        name = _clean(str(star.get("name") or ""))
-        if not name or str(star.get("kind") or "") not in NAMEABLE_KINDS:
-            continue
-        if star_traits.canonical_name(name) in _TRANG_SINH:
-            continue
-        if star_traits.traits_for(name, rows)[1] != nature:
-            continue
-        if name not in out:
-            out.append(name)
+    out = [name for name in resident_aux_stars(chart, palace)
+           if star_traits.traits_for(name, rows)[1] == nature]
     return tuple(out[:MAX_STARS_PER_GROUP])
+
+
+def stars_by_role(chart: dict, palace: str,
+                  table: dict | None = None) -> dict[str, tuple[str, ...]]:
+    """The palace's auxiliary stars, grouped by the **job** they do rather than by their column.
+
+    This is the distinction the registry exists for and it is worth stating plainly: ``cát`` and
+    ``hung`` are a *display* split — which side of the cell a name is drawn on — and reading them as
+    good and bad is the flattening this work was asked to remove. Thiên Mã is cát and modifies how a
+    palace comes out rather than supporting it; Thiên Diêu is hung and does the same; Thiên Thương is
+    hung and describes the board rather than the person.
+
+    Anything the registry does not know falls back to its published nature, so a star added to the
+    engine tomorrow is grouped sensibly rather than dropped — and :func:`fate_reader.aux_stars.audit`
+    fails loudly in the same build, which is the half that gets it fixed.
+    """
+    rows = star_traits.lookup() if table is None else table
+    grouped: dict[str, list[str]] = {role: [] for role in ax.ROLES}
+    for name in resident_aux_stars(chart, palace):
+        role = ax.role_of(name, star_traits.traits_for(name, rows)[1])
+        grouped[role].append(name)
+    return {role: tuple(names[:MAX_STARS_PER_GROUP]) for role, names in grouped.items()}
+
+
+def _aux_lines(chart: dict, palace: str, names, *, with_both_sides: bool = True
+               ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """``(meaning lines, boundary lines, withheld, not-in-domain)`` for one group of stars.
+
+    The last two are the two kinds of silence and they are kept apart deliberately. *Withheld* means
+    the registry has no approved meaning for the star at all; *not in domain* means it has one and
+    this palace's axis declines it. Reporting them as one number would say "we know nothing about
+    Văn Xương" when what is true is "we know what Văn Xương means and it says nothing about health".
+
+    Ordered by the registry's declared weight so the choice of which three stars get a paragraph is
+    explainable — "these carry the most" — rather than "these happened to be first on the board".
+    """
+    readings = []
+    withheld: list[str] = []
+    not_in_domain: list[str] = []
+    for name in names:
+        reading = ax.for_palace(name, palace)
+        if reading is not None:
+            readings.append(reading)
+            continue
+        entry = ax.get(name)
+        if entry is None or entry.owner:
+            continue
+        if entry.status in ax.SPEAKING_STATUSES:
+            not_in_domain.append(name)
+        elif entry.status != ax.STATUS_CONTEXT_ONLY:
+            # A CONTEXT_ONLY star is not silent — it is spoken about under "Bối cảnh ngoài cung"
+            # as a property of the board, so listing it here would report it as a gap twice.
+            withheld.append(name)
+    readings.sort(key=lambda r: (-r.weight, r.name))
+
+    meanings: list[str] = []
+    boundaries: list[str] = []
+    for index, reading in enumerate(readings[:MAX_AUX_MEANINGS_PER_GROUP]):
+        meanings.append(TPL_AUX_MEANING.format(star=reading.name, domain=reading.domain,
+                                               meaning=reading.core))
+        if with_both_sides and index < MAX_AUX_BOTH_SIDES \
+                and reading.favourable and reading.difficult:
+            meanings.append(TPL_AUX_BOTH_SIDES.format(star=reading.name,
+                                                      favourable=reading.favourable,
+                                                      difficult=reading.difficult))
+        for boundary in reading.boundaries:
+            boundaries.append(TPL_AUX_BOUNDARY.format(boundary=boundary))
+    return tuple(meanings), tuple(boundaries), tuple(withheld), tuple(not_in_domain)
 
 
 def _anchor_rank(structure: str, subject: str) -> int:
@@ -425,12 +579,17 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
 
     # -- Yếu tố hỗ trợ / gây áp lực --------------------------------------------------------------
     #
-    # Two populations, and they are kept apart because they license different sentences. A
+    # Three populations now, and they are kept apart because they license different sentences. A
     # *relation* was derived from two firings that declared the same (or opposed) dimension, so it
-    # may name that dimension. A *star* carries a published cát/hung nature and no dimension at all,
-    # so it may be grouped and may not be given one.
+    # may name that dimension. A *star name* carries a published cát/hung nature and may be grouped
+    # by it. A *star meaning* comes from :mod:`fate_reader.aux_stars`, already projected into this
+    # palace's axis — so it may say what the star means here, and may not say it acts on anything.
+    by_role = stars_by_role(chart, palace, table)
     support_stars = named_stars(chart, palace, star_traits.CAT, table)
     pressure_stars = named_stars(chart, palace, star_traits.HUNG, table)
+    aux_boundaries: list[str] = []
+    aux_withheld: list[str] = []
+    aux_not_in_domain: list[str] = []
 
     support = list(_relations_of(deep, di.REL_REINFORCES))
     if support and theme:
@@ -438,6 +597,11 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
     if support_stars:
         support.append(TPL_SUPPORT_STARS.format(stars=", ".join(support_stars)))
         support.append(TPL_SUPPORT_NATURE)
+    meanings, boundaries, withheld, absent = _aux_lines(chart, palace, by_role[ax.ROLE_SUPPORT])
+    support.extend(meanings)
+    aux_boundaries.extend(boundaries)
+    aux_withheld.extend(withheld)
+    aux_not_in_domain.extend(absent)
     if support:
         blocks.append(Block(TITLE_SUPPORT, _dedupe(support)))
 
@@ -447,6 +611,11 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
     if pressure_stars:
         pressure.append(TPL_PRESSURE_STARS.format(stars=", ".join(pressure_stars)))
         pressure.append(TPL_PRESSURE_NATURE)
+    meanings, boundaries, withheld, absent = _aux_lines(chart, palace, by_role[ax.ROLE_PRESSURE])
+    pressure.extend(meanings)
+    aux_boundaries.extend(boundaries)
+    aux_withheld.extend(withheld)
+    aux_not_in_domain.extend(absent)
     if pressure:
         blocks.append(Block(TITLE_PRESSURE, _dedupe(pressure)))
 
@@ -477,6 +646,16 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
     for meaning in order:
         expression.append(template.format(subject=", ".join(grouped[meaning]), meaning=meaning))
     expression.extend(_relations_of(deep, di.REL_CHANGES_EXPRESSION, di.REL_CONDITIONS))
+    # An auxiliary MODIFIER reads *after* the tứ hóa and the brightness, because it changes how the
+    # core comes out and the tứ hóa is the stronger statement of the same kind. It never reaches the
+    # core block, which is what "a phụ tinh does not compete with a chính tinh" means in code rather
+    # than in a comment.
+    modifier_meanings, boundaries, withheld, absent = _aux_lines(
+        chart, palace, by_role[ax.ROLE_MODIFIER])
+    expression.extend(modifier_meanings)
+    aux_boundaries.extend(boundaries)
+    aux_withheld.extend(withheld)
+    aux_not_in_domain.extend(absent)
     if expression:
         if has_core:
             expression.append(TPL_MODIFIER_NOT_THESIS)
@@ -486,6 +665,22 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
     context = list(_relations_of(deep, di.REL_REDIRECTS))
     if _clean(architecture_context):
         context.insert(0, TPL_CONTEXT_LEAD.format(context=_clean(architecture_context)))
+    # Four stars sit on the same branch on every chart ever built — Thiên Thương on Nô Bộc, Thiên Sứ
+    # on Tật Ách, Thiên La on Thìn, Địa Võng on Tuất. A personal meaning for any of them would be a
+    # sentence true of everybody, so they are stated as what they are: a property of the board.
+    for name in by_role[ax.ROLE_CONTEXT]:
+        entry = ax.get(name)
+        if entry is None or entry.status != ax.STATUS_CONTEXT_ONLY or not entry.note:
+            continue
+        context.append(TPL_AUX_BOARD_FACT.format(star=name, reason=entry.note))
+    # A star whose meaning is *withheld* also arrives in the CONTEXT group, because a withheld entry
+    # has no support/pressure job to be sorted into. Running the same collector over it is what stops
+    # Thiên Tài, Thiên Thọ, Lưu Hà, Đẩu Quân and Đường Phù from being silently dropped — which they
+    # were, in the first build of this, on all 96 palace bodies. "No star may be forgotten" has to
+    # hold at the palace as well as in the audit.
+    _, _, withheld, absent = _aux_lines(chart, palace, by_role[ax.ROLE_CONTEXT])
+    aux_withheld.extend(withheld)
+    aux_not_in_domain.extend(absent)
     if context:
         blocks.append(Block(TITLE_CONTEXT, _dedupe(context)))
 
@@ -515,20 +710,28 @@ def build(chart: dict, palace: str, *, reading=None, deep=None, axis_role: str =
     # -- Cơ sở luận giải -------------------------------------------------------------------------
     basis = [a.text for a in (deep.technical_anchors if deep else ())]
     basis.extend(c for c in reading.conditions if not ps.is_methodology(c))
-    if support_stars or pressure_stars:
-        basis.append(TPL_MINOR_STAR_NOTE)
+    basis.extend(_dedupe(aux_boundaries)[:MAX_AUX_BOUNDARIES])
+    if aux_withheld:
+        basis.append(TPL_MINOR_STAR_NOTE.format(stars=", ".join(_dedupe(aux_withheld))))
+    if aux_not_in_domain:
+        basis.append(TPL_AUX_NOT_IN_DOMAIN.format(domain=domain,
+                                                  stars=", ".join(_dedupe(aux_not_in_domain))))
     if basis:
         blocks.append(Block(TITLE_BASIS, _dedupe(basis)))
 
     return PalaceMechanism(
         palace=palace, domain=domain, base_structure=structure, is_vcd=vcd,
         blocks=tuple(blocks), named_support=support_stars, named_pressure=pressure_stars,
+        named_modifier=by_role[ax.ROLE_MODIFIER], named_context=by_role[ax.ROLE_CONTEXT],
+        aux_withheld=_dedupe(aux_withheld), aux_not_in_domain=_dedupe(aux_not_in_domain),
         roles={role: [f.rule_id for f in firings] for role, firings in roles.items() if firings},
     )
 
 
 def selftest() -> list[str]:
     """Cheap invariants, for the check suite. Returns a list of problems; empty means healthy."""
+    from . import causal_guard as cg  # noqa: PLC0415 — only the audit path needs it
+
     problems: list[str] = []
     for title in BLOCK_TITLES:
         if not title.strip():
@@ -538,4 +741,33 @@ def selftest() -> list[str]:
             problems.append(f"malformed template: {template[:40]}")
     if len(set(BLOCK_TITLES)) != len(BLOCK_TITLES):
         problems.append("duplicate block title")
+    # No auxiliary role may be a core role: a phụ tinh that could reach the "Cơ chế nền" block would
+    # be competing with the resident chính tinh, which is the one thing the body's order forbids.
+    for role in ax.ROLES:
+        if role in sr.CORE_ROLES:
+            problems.append(f"aux role {role} trùng với vai trò lõi")
+    problems.extend(ax.selftest())
+
+    # The causal scan belongs here rather than in the registry, and that is not a detail. A meaning
+    # is safe or unsafe *as rendered*, and the stem is part of what is rendered: the heading "Giới
+    # hạn luận giải" contains ``giải``, a RESOLVES verb, and turned every boundary into a causal
+    # claim while the registry's own scan — which did not know the stem — reported clean.
+    for name, entry in ax.REGISTRY.items():
+        for palace in ps.PALACE_FRAME:
+            reading = ax.for_palace(name, palace)
+            if reading is None:
+                continue
+            lines = [TPL_AUX_MEANING.format(star=name, domain=reading.domain,
+                                            meaning=reading.core)]
+            if reading.favourable and reading.difficult:
+                lines.append(TPL_AUX_BOTH_SIDES.format(star=name, favourable=reading.favourable,
+                                                       difficult=reading.difficult))
+            lines.extend(TPL_AUX_BOUNDARY.format(boundary=b) for b in reading.boundaries)
+            for line in lines:
+                if cg.claims(line, strict=True):
+                    problems.append(f"{name} @ {palace}: câu đã dựng mang tương tác nhân quả")
+        if entry.status == ax.STATUS_CONTEXT_ONLY and entry.note:
+            line = TPL_AUX_BOARD_FACT.format(star=name, reason=entry.note)
+            if cg.claims(line, strict=True):
+                problems.append(f"{name}: dòng dữ kiện bàn cờ mang tương tác nhân quả")
     return problems
