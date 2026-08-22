@@ -3694,6 +3694,69 @@ def format_dictation(transcript: str, lang: str = "vi") -> str:
     return _respond(instructions, user, _DICTATION_MAX_OUTPUT_TOKENS)
 
 
+_BIRTH_SPEECH_MAX_OUTPUT_TOKENS = 400
+
+_BIRTH_SPEECH_SYSTEM = (
+    "You extract birth data from a short dictated sentence and return ONLY a minified JSON object. "
+    "Keys: day (1-31), month (1-12), year (1900-2100), hour (0-23), minute (0-59), "
+    'gender ("nam" for male, "nữ" for female). '
+    "Use null for anything the speaker did not state — never guess, never fill a field from "
+    "today's date, and never invent a year. "
+    "The speech is usually Vietnamese: 'ngày' = day, 'tháng' = month, 'năm' = year, 'giờ' = hour, "
+    "'phút' = minute, 'mùng'/'mồng' introduces a day. Dates are day-first. "
+    "A year may be spoken digit by digit ('một chín tám bảy' = 1987) or as a whole number "
+    "('một nghìn chín trăm tám mươi bảy' = 1987). "
+    "In '10 giờ 30' the hour is 10 and the minute is 30 — the number BEFORE 'giờ' is the hour. "
+    "Apply 'chiều'/'tối' (afternoon/evening, pm) and 'sáng' (morning, am) to a 12-hour reading. "
+    "The date is the solar (dương lịch) calendar; do not convert anything. "
+    'Example: "mùng 6 tháng 5 năm 1987, 10 giờ 30 sáng, nữ" -> '
+    '{"day":6,"month":5,"year":1987,"hour":10,"minute":30,"gender":"nữ"}. '
+    "Return the JSON object and nothing else — no prose, no code fence."
+)
+
+
+def parse_birth_speech(transcript: str, lang: str = "vi") -> dict:
+    """Extract birth fields from a dictated sentence, as a plain dict of ints and a gender string.
+
+    This is the **gap-filler** behind ``birth_speech.parse``: the deterministic reader runs first
+    and this is only asked for the fields it could not see, so a deployment with no model still
+    fills the form by voice. Values it cannot find come back absent rather than as a guess, which
+    is why the prompt is emphatic about ``null`` — a hallucinated year is worse than an empty box,
+    because the reader has no way to know it was invented.
+
+    Raises :class:`LLMError` on any failure so the caller can fall back to the rule result.
+    """
+    lang = _norm_lang(lang)
+    transcript = (transcript or "").strip()
+    if not transcript:
+        raise LLMError("Chưa nghe thấy nội dung nào." if lang != "en" else "Nothing was dictated.")
+    raw = _respond(
+        _BIRTH_SPEECH_SYSTEM,
+        f"SPOKEN SENTENCE ({'Vietnamese' if lang != 'en' else 'English'}):\n{transcript}",
+        _BIRTH_SPEECH_MAX_OUTPUT_TOKENS,
+    )
+    parsed = _parse_json_object(raw)
+    if not parsed:
+        raise LLMError("Model returned no JSON object for the dictated birth data.")
+    out: dict = {}
+    for key in ("day", "month", "year", "hour", "minute"):
+        value = parsed.get(key)
+        if isinstance(value, bool) or value is None:
+            continue
+        try:
+            out[key] = int(value)
+        except (TypeError, ValueError):
+            continue
+    gender = parsed.get("gender")
+    if isinstance(gender, str):
+        gender = gender.strip().lower()
+        if gender in ("nam", "male", "m"):
+            out["gender"] = "nam"
+        elif gender in ("nữ", "nu", "female", "f"):
+            out["gender"] = "nữ"
+    return out
+
+
 def _current_dai_van(chart: dict) -> dict | None:
     """The major period (đại vận) covering the person's current âm-age, or ``None``.
 

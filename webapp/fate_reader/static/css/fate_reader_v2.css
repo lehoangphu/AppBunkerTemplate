@@ -1108,3 +1108,63 @@
 .frv2-chat-fs-body .frv2-chat-input {
   min-height: 6.5rem;
 }
+
+/* --- voice entry on the birth form ---------------------------------------------------------------
+
+   The control that fills Ngày / Tháng / Năm by speaking. It reuses the chat's HUD classes for the
+   waveform and transcript (`.frv2-chat-wave`, `.frv2-chat-transcript` and their children) rather
+   than declaring a second set: the two are the same shared recogniser and a divergent copy is how
+   one of them quietly stops matching the other. Only the layout around them is new. */
+
+.fru-voice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin: 0 0 1.1rem;
+  padding: 0.85rem;
+  border: 1px solid var(--fru-line, rgba(255, 255, 255, 0.16));
+  border-radius: 12px;
+}
+
+.fru-voice[hidden] {
+  display: none;
+}
+
+.fru-voice-row {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+
+.fru-voice-btn {
+  flex: 0 0 auto;
+}
+
+.fru-voice-hint {
+  margin: 0;
+  flex: 1 1 12rem;
+  min-width: 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--fru-ink-faint, rgba(255, 255, 255, 0.55));
+}
+
+.fru-voice-status {
+  margin: 0;
+}
+
+/* A short highlight on each box the voice just wrote, so the reader can see *which* fields moved
+   without reading all six. It fades rather than flashing, and is dropped entirely under
+   prefers-reduced-motion — a form field is not the place to insist on an animation. */
+.fru-field-voiced {
+  border-color: var(--fru-accent, #c9a227);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fru-accent, #c9a227) 35%, transparent);
+  transition: box-shadow 400ms ease, border-color 400ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fru-field-voiced {
+    transition: none;
+  }
+}
