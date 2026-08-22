@@ -12021,16 +12021,20 @@ Ninety stars × twelve palaces is 1,080 paragraphs, and a corpus that size rots.
 3. either way, the palace's own frame noun from `product_synthesis.PALACE_FRAME` wraps it, so the
    twelve cung differ even where two share an axis.
 
-`for_palace()` returns `None` — a real answer — for four separate reasons: the star is unregistered,
-its meaning is owned elsewhere, its status does not speak, or **this axis declines it**, either
-explicitly or because every dimension it speaks in is one the axis contract excludes. That last is
-what keeps Đào Hoa out of a health reading without keeping it out of the registry, and the palace
-body says so with `TPL_AUX_NOT_IN_DOMAIN` rather than falling silent.
+`for_palace()` returns `None` — a real answer — for **eight** separate reasons, and `silence_reason()`
+names which one applied (`aux_stars.SILENCE_REASONS`): the star is unregistered, its meaning is owned
+elsewhere, its status does not speak, the axis declines it outright, every dimension it speaks in is
+one the axis contract excludes, the projected sentence leaked another domain's vocabulary — or the
+two v1.1 added: **doctrine states the star's reading for the other gender** (`SILENCE_GENDER`), and
+**the proposition has no semantic permission to be here** (`SILENCE_NO_PERMISSION`). The palace body
+reports each kind separately with `TPL_AUX_NOT_IN_DOMAIN` and `TPL_AUX_NOT_FOR_GENDER` rather than
+falling silent.
 
-The two kinds of silence are kept apart deliberately, and the wording is the whole point: *withheld*
+The kinds of silence are kept apart deliberately, and the wording is the whole point: *withheld*
 means the registry has no meaning for the star; *not in domain* means it has one and this palace
-declines it. Reporting them as one number would tell a reader "we know nothing about Văn Xương" when
-what is true is "we know what Văn Xương means and it says nothing about health".
+declines it; *not for gender* means the sources state it for the other chart. Reporting them as one
+number would tell a reader "we know nothing about Văn Xương" when what is true is "we know what Văn
+Xương means and it says nothing about health".
 
 Địa Kiếp, read across the five palaces the brief named:
 
@@ -12042,12 +12046,65 @@ what is true is "we know what Văn Xương means and it says nothing about healt
 | Phu Thê | Quan hệ gần tốn phần vun đắp: công bỏ ra hay rơi rớt trước khi thành cái người kia nhận được |
 | Tật Ách | Nền sức khỏe hao trước khi thấy: sức đi mất trên đường chứ không mất ở đích |
 
-### Both sides, always
+### v1.1 — the projection was the part that was wrong
 
-`AuxStar.__post_init__` refuses an `INTERPRETABLE` star that declares only `favourable` or only
-`difficult`. A benefic with no cost and a malefic with no use are the same error, and the registry
-cannot hold one even transiently. The rendered pair is one sentence (`TPL_AUX_BOTH_SIDES`) rather
-than two blocks, so a caller cannot render the half it liked.
+`FR_AUX_STAR_PROVENANCE_AUDIT_v1` measured this registry rather than describing it, and its three
+numbers are why `FR_AUX_STAR_REGISTRY_v1.1` exists. The full BEFORE/AFTER trace is
+[`docs/aux_star_semantic_fidelity_v11.md`](docs/aux_star_semantic_fidelity_v11.md); the mechanism
+changes are these four.
+
+**1. An axis override now rewrites all three fields.** `core`, `favourable` and `difficult` were
+projected by one code path, but only `core` carries a placeholder — so `substitute_noun` ran over the
+two expressions and changed nothing, and **69 of 69 stars printed byte-identical expressions on all
+five axes**. An axis override made it worse rather than better: it replaced `core` and left the
+generic pair in place, so **Địa Kiếp @ Tật Ách**, hand-written for health, still printed a favourable
+side nobody had ever read as a sentence about health. `AxisReading(core, favourable, difficult)` fixes
+it, and an override that supplies only a core **withholds** the two expressions rather than letting
+them inherit. 26 of 36 overrides now write their own pair; the other 10 withhold and say so.
+
+**2. Noun substitution stopped being a licence.** `Quan Phù` means *quan phi, vướng cửa quan*, which
+is faithful — and substituting the health noun into it printed *"Nền sức khỏe hay vướng giấy tờ, quy
+định và lời ra tiếng vào"*. Nothing was locally wrong: doctrine, core, the substitution and
+`dp.leaks()` all behaved exactly as written. The thing being projected was **a noun, not a
+proposition**, and the leak guard could not see it — it is a 30-phrase vocabulary blocklist and
+**45 of 45** noun-projected health cores passed it. `AuxStar.native_axes` is the missing permission:
+it declares the axes a star's proposition natively speaks about, is checked **before** the
+substitution rather than after, and cannot be evaded by rephrasing. 14 stars declare one; 17 axis
+readings are withheld because of it.
+
+**3. "Both sides, always" was manufacturing the sentences it was meant to prevent.** Six of the
+eleven ungrounded clauses the audit found sat in the `favourable` of a sát tinh, and the cause was
+structural: the constructor refused an `INTERPRETABLE` star that declared only one side, and the
+sources give a sát tinh only one. The intent is kept — a cát tinh with no cost and a sát tinh with no
+use are the same error — as a default that can be escaped exactly once, by writing
+`one_sided_reason`. Six stars now publish one side with a stated reason, and all six are sát tinh:
+Địa Không, Địa Kiếp, Kình Dương, Đà La, Kiếp Sát, Thiên Hư. `TPL_AUX_ONE_SIDE_*` renders the side and
+the reason together, because a reader shown one face and no explanation supplies the other themselves.
+
+**4. Doctrine's gender condition is applied.** The sources read **Cô Thần chiefly for a male chart and
+Quả Tú for a female one**. Unlike miếu/hãm this needed no data the engine lacks — gender is an input
+to every chart — so it was the one doctrinal condition dropped for no reason at all. An *unknown*
+gender never silences anything: a caller with no chart in hand still sees every star, because silence
+bought by an absent input is the worst kind.
+
+**What v1.1 deliberately did not do.** No star added or removed (coverage stays 90/90), no Đại vận /
+Lưu niên, no pairwise interaction rule, and **no miếu/hãm condition** — `tuvi.BRIGHTNESS_TABLE_ID`
+holds the fourteen chính tinh only, so there is no canonical value to condition a phụ tinh on.
+`BRIGHTNESS_DATA_UNAVAILABLE` states that as data and the four affected stars — Kình Dương, Đà La,
+Hỏa Tinh, Linh Tinh — each carry it as a rendered boundary, so the reader meets the limit at the same
+time as the sentence. `ROLES` also stays **global**: the five places where the sources genuinely read
+a star differently by palace (Thiên Hình at Quan Lộc, Lộc Tồn at Mệnh, Đào Hoa, Thiên Mã, Cô Thần /
+Quả Tú) are expressed through `by_axis`, which already existed for exactly that, rather than by giving
+role five per-axis variants it has not earned — the audit measured role as predictable from the
+cát/hung column in **59 of 69** stars.
+
+### Both sides by default, one side with a reason
+
+`AuxStar.__post_init__` refuses an `INTERPRETABLE` star that declares **neither** expression, and
+refuses a star that declares only one **without saying why**. A benefic with no cost and a malefic
+with no use are the same error; so is a malefic given a use the sources never gave it. The rendered
+pair is one sentence (`TPL_AUX_BOTH_SIDES`) rather than two blocks, so a caller cannot render the
+half it liked.
 
 ### Boundaries are data, and they are rendered
 
@@ -12066,12 +12123,37 @@ be phrased around the banned noun rather than negating it. `pi.FORBIDDEN_ABSOLUT
 chắn*, so the boundaries say "không suy ra" rather than "không chắc chắn". Both are enforced at
 construction.
 
-### Provenance: two fields, because they are two questions
+### Provenance: three fields, because they are three questions
 
 `doctrine` says whether the star's **semantic field** is settled in the classical Vietnamese material
-this ruleset names (`DOCTRINE_COMMON` 86 / `DOCTRINE_CONTESTED` 3 / `DOCTRINE_NONE` 1). `authority`
-says who wrote the **sentence**, and for every star here that is `PRODUCT_INTERPRETATION`: this app
-reduced the doctrine to a dimension vocabulary and phrased it.
+this ruleset names. `fidelity` says **how far the published sentence stands from that field**.
+`authority` says who wrote the **sentence**, and for every star here that is
+`PRODUCT_INTERPRETATION`: this app reduced the doctrine to a dimension vocabulary and phrased it.
+
+`fidelity` is new in v1.1 and it exists because the audit proved `doctrine` was a constant wearing
+the costume of data: **all 69 speaking stars declared `DOCTRINE_COMMON`**, while two of them — Ân
+Quang and Thiên Quý — carried a `note` saying in terms that their meaning was product interpretation
+added after S2.7 had *deliberately declined* to assign one. Only one of the two was machine-readable,
+and it was the wrong one.
+
+| Field | Values, over the 69 stars that publish a meaning |
+| ----- | ------------------------------------------------ |
+| `doctrine` | `DOCTRINE_COMMON` 62 · `DOCTRINE_CONTESTED` 3 · `DOCTRINE_NONE` 4 |
+| `fidelity` | `SOURCE_SUPPORTED_SEMANTIC` 27 · `PRODUCT_ABSTRACTION_FROM_SOURCE` 34 · `PRODUCT_INTERPRETATION_ONLY` 7 · `SOURCE_PENDING` 1 |
+
+The four fidelity levels are byte-identical to the audit's own labels, so the registry and the tool
+that judges it cannot drift apart on spelling — and `check_judgement_matches_registry()` asserts
+star-by-star that they say the same thing. They are **not a quality ranking**: a good
+`PRODUCT_ABSTRACTION_FROM_SOURCE` is worth more to a reader than a timid
+`SOURCE_SUPPORTED_SEMANTIC`. They say only what can be defended by pointing at a book.
+
+One implication is enforced at construction, and it is the one that must hold: **a star may not
+declare `SOURCE_SUPPORTED_SEMANTIC` unless its `doctrine` is `DOCTRINE_COMMON`** — you cannot restate
+a semantic field the sources have not settled. Symmetrically, a star publishing on an unsettled basis
+(`fidelity = SOURCE_PENDING`, which is Thiên Không alone) may not claim `DOCTRINE_COMMON`. Note that
+`fidelity = SOURCE_PENDING` is a different statement from the *status* `SOURCE_PENDING`: the status
+withholds the meaning entirely, the fidelity level says a meaning **is** being published on an
+unsettled base.
 
 **Nothing in this file is source-locked, and `provenance_audit()["sourceLocked"]` is asserted to be
 `0`.** Two independent reasons, and either alone is sufficient: the placement records in `sources.py`
@@ -12126,22 +12208,38 @@ python tools\fate_reader_aux_star_provenance_audit.py
 ```
 
 [`docs/aux_star_semantic_provenance_audit.md`](./docs/aux_star_semantic_provenance_audit.md) is the
-readable form; the tool is the source of truth. It carries one provenance label per published
-meaning — `SOURCE_SUPPORTED_SEMANTIC` 27, `PRODUCT_ABSTRACTION_FROM_SOURCE` 33,
-`PRODUCT_INTERPRETATION_ONLY` 8, `SOURCE_PENDING` 1, over the **69** stars this registry wrote a
+readable form of the audit; the tool is the source of truth. It carries one provenance label per
+published meaning — `SOURCE_SUPPORTED_SEMANTIC` 27, `PRODUCT_ABSTRACTION_FROM_SOURCE` 34,
+`PRODUCT_INTERPRETATION_ONLY` 7, `SOURCE_PENDING` 1, over the **69** stars this registry wrote a
 meaning for — asks the *registry* which stars those are rather than trusting its own list, and
 **fingerprints every sentence it formed a verdict about**, so editing a meaning without re-reading
 that star fails the run instead of leaving a stale verdict attached to changed text.
 
-Its findings are about the **projection layer, not the registry's meanings**, and three are worth
-knowing before touching either. `core` is the only field written in the placeholder voice, so
-`favourable` and `difficult` are byte-identical in all five axes for **69/69** stars and an axis
-override fixes `core` alone — two thirds of every auxiliary reading is unprojected. The dimension
-contract excludes nothing on four of the five axes, so it can only ever withhold on health. And
-`dp.leaks()` is a 30-phrase noun blocklist, which is why 45 cores reach the health axis by noun
-substitution with **zero** flagged, including *"Nền sức khỏe hay vướng giấy tờ, quy định và lời ra
-tiếng vào"* — a faithful reading of Quan Phù standing in a domain that cannot hold it. The audit
-changes nothing; it is a list of decisions, not a patch.
+**That guard has now been exercised for real.** `FR_AUX_STAR_REGISTRY_v1.1` acted on the audit, every
+fingerprint moved, and each changed star was re-read before a new digest was pasted — which is the
+process, not a formality. Tam Thai's star-level label came *down* from
+`PRODUCT_INTERPRETATION_ONLY` to `PRODUCT_ABSTRACTION_FROM_SOURCE` as a result, because the clause
+that had earned it (*"hơn mức phần thực đang có"* — doctrine says **lift**, not **inflate**) was
+removed.
+
+Its findings were about the **projection layer, not the registry's meanings**, and v1.1 answered
+them. `favourable` and `difficult` were byte-identical in all five axes for **69/69** stars because
+only `core` carries a placeholder, and an axis override rewrote `core` alone — two thirds of every
+auxiliary reading was unprojected; `AxisReading` now overrides all three and withholds what it does
+not rewrite. `dp.leaks()` is a 30-phrase noun blocklist, which is why 45 cores reached the health
+axis by noun substitution with **zero** flagged, including *"Nền sức khỏe hay vướng giấy tờ, quy định
+và lời ra tiếng vào"* — a faithful reading of Quan Phù standing in a domain that cannot hold it;
+`native_axes` is now checked before the substitution rather than after it. The eleven clause-level
+findings of §8.2 were resolved — 6 retired, 4 rewritten, 1 withheld — and both halves of that decision
+are kept: `aux_stars.RETIRED_CLAUSES` guards the fragments live, and
+`RESOLVED_CLAUSE_FINDINGS` records why. `check_v11_remedies()` asserts each finding rather than
+printing it, because a finding that only ever printed is a finding that can come back in silence.
+
+Two findings are deliberately **not** acted on, and both are named in
+[`docs/aux_star_semantic_fidelity_v11.md`](./docs/aux_star_semantic_fidelity_v11.md): the dimension
+contract still excludes nothing on four of five axes (fixing it means writing new doctrine), and
+Địa Không / Thiên Không / Tử Phù still share one `(dimensions, role)` cell (separating them is a
+doctrine decision, not a mechanism change).
 
 ---
 
